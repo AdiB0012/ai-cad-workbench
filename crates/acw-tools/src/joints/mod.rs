@@ -262,7 +262,8 @@ pub fn suggest(
     input: &SuggestJointsInput,
 ) -> Result<Outcome, ToolError> {
     let pieces = (&input.a, &input.b);
-    let meeting = Meeting::of(gate, model, pieces, input.fit, input.screw.as_ref())?;
+    // With the fit and the screw a joint takes when its call names none.
+    let meeting = Meeting::of(gate, model, pieces, None, None)?;
     let ask = meeting.ask(None, false);
     let drafts = Kind::ALL
         .iter()

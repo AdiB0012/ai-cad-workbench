@@ -37,8 +37,8 @@ pub struct AddJointInput {
     /// The screw of a flange; M3 when left out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub screw: Option<Size>,
-    /// How many pins, lugs, tabs, fingers, tails or keys; by the seam's
-    /// length when left out.
+    /// How many pins, lugs, tabs, fingers, tails or keys; left out, the
+    /// app chooses.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1, max = 12))]
     pub count: Option<u32>,
@@ -144,7 +144,7 @@ impl Tool for AddJoint {
         risk: Risk::Safe,
         executor: &[Runs::Worker, Runs::Rules, Runs::Worker],
         fit_critical: true,
-        summary: "Joins two pieces where they meet, such as the halves of a part split to fit the printer (F-507). One call builds both sides on the two faces: pins and their holes, lugs with screw holes and heat inserts, a lap, a dovetail and so on. The rules engine places it along the cut and sizes it, with the clearance from each part's fit table (AD-04, AD-13). Ask suggest_joints first which kinds fit the cut.",
+        summary: "Joins two pieces where they meet, such as the halves of a split part (F-507): one call builds both sides. The app places the joint along the cut and sizes it, with the clearance from each part's fit table (AD-04, AD-13). Ask suggest_joints first which kinds fit.",
         requirements: &["F-507", "F-503", "F-501"],
         errors: &FEATURE_ERRORS,
     };

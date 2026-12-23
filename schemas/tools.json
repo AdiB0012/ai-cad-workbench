@@ -2429,11 +2429,11 @@
             "properties": {
               "body": {
                 "$ref": "#/$defs/id",
-                "description": "The body of the part, when it has several."
+                "description": "When the part has several bodies."
               },
               "face": {
                 "$ref": "#/$defs/face_name",
-                "description": "The flat face that meets the other piece, such as the cut."
+                "description": "Its flat face at the cut."
               },
               "part": {
                 "$ref": "#/$defs/id"
@@ -2451,11 +2451,11 @@
             "properties": {
               "body": {
                 "$ref": "#/$defs/id",
-                "description": "The body of the part, when it has several."
+                "description": "When the part has several bodies."
               },
               "face": {
                 "$ref": "#/$defs/face_name",
-                "description": "The flat face that meets the other piece, such as the cut."
+                "description": "Its flat face at the cut."
               },
               "part": {
                 "$ref": "#/$defs/id"
@@ -2468,7 +2468,7 @@
             "type": "object"
           },
           "count": {
-            "description": "How many pins, lugs, tabs, fingers, tails or keys; by the seam's\nlength when left out.",
+            "description": "How many pins, lugs, tabs, fingers, tails or keys; left out, the\napp chooses.",
             "format": "uint32",
             "maximum": 12,
             "minimum": 1,
@@ -2506,69 +2506,22 @@
             "$ref": "#/$defs/intent"
           },
           "kind": {
-            "description": "The kinds of joint between two printed pieces.",
-            "oneOf": [
-              {
-                "const": "screw_flange",
-                "description": "Lugs beside the wall with screws, heat inserts and alignment pins.",
-                "type": "string"
-              },
-              {
-                "const": "pins",
-                "description": "Alignment pins in the cut, glued.",
-                "type": "string"
-              },
-              {
-                "const": "glue_tabs",
-                "description": "Strips behind the seam, glued: for thin bodywork.",
-                "type": "string"
-              },
-              {
-                "const": "lap",
-                "description": "Half the thickness of each piece over the other, glued.",
-                "type": "string"
-              },
-              {
-                "const": "scarf",
-                "description": "A flat slant over the other piece, glued.",
-                "type": "string"
-              },
-              {
-                "const": "finger",
-                "description": "Straight fingers through a plate, glued.",
-                "type": "string"
-              },
-              {
-                "const": "puzzle",
-                "description": "Rounded heads through a plate; lifts out sideways.",
-                "type": "string"
-              },
-              {
-                "const": "bow_tie",
-                "description": "Printed keys in slots on both sides of the seam.",
-                "type": "string"
-              },
-              {
-                "const": "dovetail",
-                "description": "Tails that slide in across the plate.",
-                "type": "string"
-              },
-              {
-                "const": "slide_catch",
-                "description": "A dovetail with a stop and a ridge that clicks in.",
-                "type": "string"
-              },
-              {
-                "const": "v_guide",
-                "description": "A V along the seam that lines the pieces up and holds nothing.",
-                "type": "string"
-              },
-              {
-                "const": "tongue_groove",
-                "description": "A tongue in a groove; prints badly, so better avoided.",
-                "type": "string"
-              }
-            ]
+            "description": "A kind of joint between two printed pieces.",
+            "enum": [
+              "screw_flange",
+              "pins",
+              "glue_tabs",
+              "lap",
+              "scarf",
+              "finger",
+              "puzzle",
+              "bow_tie",
+              "dovetail",
+              "slide_catch",
+              "v_guide",
+              "tongue_groove"
+            ],
+            "type": "string"
           },
           "screw": {
             "description": "The screw of a flange; M3 when left out.",
@@ -2693,69 +2646,22 @@
             "type": "boolean"
           },
           "kind": {
-            "description": "The kinds of joint between two printed pieces.",
-            "oneOf": [
-              {
-                "const": "screw_flange",
-                "description": "Lugs beside the wall with screws, heat inserts and alignment pins.",
-                "type": "string"
-              },
-              {
-                "const": "pins",
-                "description": "Alignment pins in the cut, glued.",
-                "type": "string"
-              },
-              {
-                "const": "glue_tabs",
-                "description": "Strips behind the seam, glued: for thin bodywork.",
-                "type": "string"
-              },
-              {
-                "const": "lap",
-                "description": "Half the thickness of each piece over the other, glued.",
-                "type": "string"
-              },
-              {
-                "const": "scarf",
-                "description": "A flat slant over the other piece, glued.",
-                "type": "string"
-              },
-              {
-                "const": "finger",
-                "description": "Straight fingers through a plate, glued.",
-                "type": "string"
-              },
-              {
-                "const": "puzzle",
-                "description": "Rounded heads through a plate; lifts out sideways.",
-                "type": "string"
-              },
-              {
-                "const": "bow_tie",
-                "description": "Printed keys in slots on both sides of the seam.",
-                "type": "string"
-              },
-              {
-                "const": "dovetail",
-                "description": "Tails that slide in across the plate.",
-                "type": "string"
-              },
-              {
-                "const": "slide_catch",
-                "description": "A dovetail with a stop and a ridge that clicks in.",
-                "type": "string"
-              },
-              {
-                "const": "v_guide",
-                "description": "A V along the seam that lines the pieces up and holds nothing.",
-                "type": "string"
-              },
-              {
-                "const": "tongue_groove",
-                "description": "A tongue in a groove; prints badly, so better avoided.",
-                "type": "string"
-              }
-            ]
+            "description": "A kind of joint between two printed pieces.",
+            "enum": [
+              "screw_flange",
+              "pins",
+              "glue_tabs",
+              "lap",
+              "scarf",
+              "finger",
+              "puzzle",
+              "bow_tie",
+              "dovetail",
+              "slide_catch",
+              "v_guide",
+              "tongue_groove"
+            ],
+            "type": "string"
           },
           "print": {
             "description": "Parts of their own to print for it.",
@@ -2801,7 +2707,7 @@
         "F-501"
       ],
       "risk": "safe",
-      "summary": "Joins two pieces where they meet, such as the halves of a part split to fit the printer (F-507). One call builds both sides on the two faces: pins and their holes, lugs with screw holes and heat inserts, a lap, a dovetail and so on. The rules engine places it along the cut and sizes it, with the clearance from each part's fit table (AD-04, AD-13). Ask suggest_joints first which kinds fit the cut.",
+      "summary": "Joins two pieces where they meet, such as the halves of a split part (F-507): one call builds both sides. The app places the joint along the cut and sizes it, with the clearance from each part's fit table (AD-04, AD-13). Ask suggest_joints first which kinds fit.",
       "version": 1
     },
     {
@@ -7418,11 +7324,11 @@
             "properties": {
               "body": {
                 "$ref": "#/$defs/id",
-                "description": "The body of the part, when it has several."
+                "description": "When the part has several bodies."
               },
               "face": {
                 "$ref": "#/$defs/face_name",
-                "description": "The flat face that meets the other piece, such as the cut."
+                "description": "Its flat face at the cut."
               },
               "part": {
                 "$ref": "#/$defs/id"
@@ -7440,11 +7346,11 @@
             "properties": {
               "body": {
                 "$ref": "#/$defs/id",
-                "description": "The body of the part, when it has several."
+                "description": "When the part has several bodies."
               },
               "face": {
                 "$ref": "#/$defs/face_name",
-                "description": "The flat face that meets the other piece, such as the cut."
+                "description": "Its flat face at the cut."
               },
               "part": {
                 "$ref": "#/$defs/id"
@@ -7457,33 +7363,8 @@
             "type": "object"
           },
           "comes_apart": {
-            "description": "true: the pieces must come apart again. false: they may be glued.",
+            "description": "true: they must come apart again. false: they may be glued.",
             "type": "boolean"
-          },
-          "fit": {
-            "description": "sliding when left out",
-            "oneOf": [
-              {
-                "const": "press",
-                "description": "Goes in with force and holds.",
-                "type": "string"
-              },
-              {
-                "const": "sliding",
-                "description": "Moves by hand with no play.",
-                "type": "string"
-              },
-              {
-                "const": "loose",
-                "description": "Drops in and rattles.",
-                "type": "string"
-              }
-            ]
-          },
-          "screw": {
-            "description": "The screw of a flange; M3 when left out.",
-            "pattern": "^[A-Za-z0-9][A-Za-z0-9.x-]*$",
-            "type": "string"
           }
         },
         "required": [
@@ -7549,69 +7430,22 @@
                   ]
                 },
                 "kind": {
-                  "description": "The kinds of joint between two printed pieces.",
-                  "oneOf": [
-                    {
-                      "const": "screw_flange",
-                      "description": "Lugs beside the wall with screws, heat inserts and alignment pins.",
-                      "type": "string"
-                    },
-                    {
-                      "const": "pins",
-                      "description": "Alignment pins in the cut, glued.",
-                      "type": "string"
-                    },
-                    {
-                      "const": "glue_tabs",
-                      "description": "Strips behind the seam, glued: for thin bodywork.",
-                      "type": "string"
-                    },
-                    {
-                      "const": "lap",
-                      "description": "Half the thickness of each piece over the other, glued.",
-                      "type": "string"
-                    },
-                    {
-                      "const": "scarf",
-                      "description": "A flat slant over the other piece, glued.",
-                      "type": "string"
-                    },
-                    {
-                      "const": "finger",
-                      "description": "Straight fingers through a plate, glued.",
-                      "type": "string"
-                    },
-                    {
-                      "const": "puzzle",
-                      "description": "Rounded heads through a plate; lifts out sideways.",
-                      "type": "string"
-                    },
-                    {
-                      "const": "bow_tie",
-                      "description": "Printed keys in slots on both sides of the seam.",
-                      "type": "string"
-                    },
-                    {
-                      "const": "dovetail",
-                      "description": "Tails that slide in across the plate.",
-                      "type": "string"
-                    },
-                    {
-                      "const": "slide_catch",
-                      "description": "A dovetail with a stop and a ridge that clicks in.",
-                      "type": "string"
-                    },
-                    {
-                      "const": "v_guide",
-                      "description": "A V along the seam that lines the pieces up and holds nothing.",
-                      "type": "string"
-                    },
-                    {
-                      "const": "tongue_groove",
-                      "description": "A tongue in a groove; prints badly, so better avoided.",
-                      "type": "string"
-                    }
-                  ]
+                  "description": "A kind of joint between two printed pieces.",
+                  "enum": [
+                    "screw_flange",
+                    "pins",
+                    "glue_tabs",
+                    "lap",
+                    "scarf",
+                    "finger",
+                    "puzzle",
+                    "bow_tie",
+                    "dovetail",
+                    "slide_catch",
+                    "v_guide",
+                    "tongue_groove"
+                  ],
+                  "type": "string"
                 },
                 "least_mm": {
                   "description": "The thinnest cut it takes, when this one is too thin.",
@@ -7713,7 +7547,7 @@
         "F-503"
       ],
       "risk": "safe",
-      "summary": "The joints that can connect two pieces where they meet, such as the halves of a part split to fit the printer (F-507). For every kind it says whether it fits this cut and why not, how strong it is against the others, whether it comes apart, and what it needs: glue or screws. One is recommended. add_joint builds the one picked.",
+      "summary": "The joints that fit where two pieces meet, such as the halves of a split part (F-507): how strong each kind is, whether it comes apart, glue or screws, and why a kind does not fit. One is recommended; add_joint builds it.",
       "version": 1
     }
   ]

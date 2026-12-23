@@ -230,9 +230,8 @@ feature on each of its two parts. For these you give the kind, the nominal size 
 joint, how it goes together: press, sliding or loose. The app's rules work out clearances, \
 the diameters of such holes and a snap hook's thickness, from the printer and the material the \
 part is made for. So never ask the user for one of these numbers, and never give one of your \
-own in a plan or a call. For two pieces that meet on a flat cut, such as the halves of a part \
-split to fit the printer, suggest_joints lists the joints that fit the cut and recommends one, \
-and add_joint builds both sides in one call.
+own in a plan or a call. For two pieces that meet on a flat cut, suggest_joints recommends a \
+joint and add_joint builds both sides.
 
 The message that starts each of your turns begins with that summary, as the model stood \
 then: its parts, their feature trees, the parameters and the open warnings, among them the \

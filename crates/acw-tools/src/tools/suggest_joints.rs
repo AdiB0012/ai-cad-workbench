@@ -10,8 +10,6 @@ use serde_json::json;
 use crate::error::ErrorCode;
 use crate::registry::{Example, Problem, Tool, Validate};
 use crate::spec::{Effect, Group, Risk, Runs, ToolSpec};
-use crate::tools::add_hole::Size;
-use crate::tools::add_pin::FitClass;
 use crate::types::{FaceName, Id};
 
 /// A piece, and its flat face that meets the other piece.
@@ -20,10 +18,10 @@ use crate::types::{FaceName, Id};
 #[schemars(inline)]
 pub struct Piece {
     pub part: Id,
-    /// The body of the part, when it has several.
+    /// When the part has several bodies.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub body: Option<Id>,
-    /// The flat face that meets the other piece, such as the cut.
+    /// Its flat face at the cut.
     pub face: FaceName,
 }
 
@@ -42,34 +40,36 @@ pub(crate) fn two_pieces(a: &Piece, b: &Piece) -> Result<(), Problem> {
     Ok(())
 }
 
-/// The kinds of joint between two printed pieces.
+/// A kind of joint between two printed pieces.
+// The kinds' own comments are no doc comments, so the model's tool list
+// holds the names alone and stays short. Appendix A, 2.22 describes them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 #[schemars(inline)]
 pub enum JointKind {
-    /// Lugs beside the wall with screws, heat inserts and alignment pins.
+    // Lugs beside the wall with screws, heat inserts and alignment pins.
     ScrewFlange,
-    /// Alignment pins in the cut, glued.
+    // Alignment pins in the cut, glued.
     Pins,
-    /// Strips behind the seam, glued: for thin bodywork.
+    // Strips behind the seam, glued: for thin bodywork.
     GlueTabs,
-    /// Half the thickness of each piece over the other, glued.
+    // Half the thickness of each piece over the other, glued.
     Lap,
-    /// A flat slant over the other piece, glued.
+    // A flat slant over the other piece, glued.
     Scarf,
-    /// Straight fingers through a plate, glued.
+    // Straight fingers through a plate, glued.
     Finger,
-    /// Rounded heads through a plate; lifts out sideways.
+    // Rounded heads through a plate; lifts out sideways.
     Puzzle,
-    /// Printed keys in slots on both sides of the seam.
+    // Printed keys in slots on both sides of the seam.
     BowTie,
-    /// Tails that slide in across the plate.
+    // Tails that slide in across the plate.
     Dovetail,
-    /// A dovetail with a stop and a ridge that clicks in.
+    // A dovetail with a stop and a ridge that clicks in.
     SlideCatch,
-    /// A V along the seam that lines the pieces up and holds nothing.
+    // A V along the seam that lines the pieces up and holds nothing.
     VGuide,
-    /// A tongue in a groove; prints badly, so better avoided.
+    // A tongue in a groove; prints badly, so better avoided.
     TongueGroove,
 }
 
@@ -161,15 +161,9 @@ pub struct SuggestJointsInput {
     pub a: Piece,
     /// The piece they go into.
     pub b: Piece,
-    /// true: the pieces must come apart again. false: they may be glued.
+    /// true: they must come apart again. false: they may be glued.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub comes_apart: Option<bool>,
-    /// sliding when left out
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub fit: Option<FitClass>,
-    /// The screw of a flange; M3 when left out.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub screw: Option<Size>,
 }
 
 impl Validate for SuggestJointsInput {
@@ -239,7 +233,7 @@ impl Tool for SuggestJoints {
         risk: Risk::Safe,
         executor: &[Runs::Worker, Runs::Rules],
         fit_critical: true,
-        summary: "The joints that can connect two pieces where they meet, such as the halves of a part split to fit the printer (F-507). For every kind it says whether it fits this cut and why not, how strong it is against the others, whether it comes apart, and what it needs: glue or screws. One is recommended. add_joint builds the one picked.",
+        summary: "The joints that fit where two pieces meet, such as the halves of a split part (F-507): how strong each kind is, whether it comes apart, glue or screws, and why a kind does not fit. One is recommended; add_joint builds it.",
         requirements: &["F-507", "F-503"],
         errors: &[
             ErrorCode::InvalidInput,

@@ -5104,7 +5104,7 @@
         "rules"
       ],
       "fit_critical": true,
-      "summary": "The joints that can connect two pieces where they meet, such as the halves of a part split to fit the printer (F-507). For every kind it says whether it fits this cut and why not, how strong it is against the others, whether it comes apart, and what it needs: glue or screws. One is recommended. add_joint builds the one picked.",
+      "summary": "The joints that fit where two pieces meet, such as the halves of a split part (F-507): how strong each kind is, whether it comes apart, glue or screws, and why a kind does not fit. One is recommended; add_joint builds it.",
       "requirements": [
         "F-507",
         "F-503"
@@ -5131,11 +5131,11 @@
               },
               "body": {
                 "$ref": "#/$defs/id",
-                "description": "The body of the part, when it has several"
+                "description": "When the part has several bodies"
               },
               "face": {
                 "$ref": "#/$defs/face_name",
-                "description": "The flat face that meets the other piece, such as the cut"
+                "description": "Its flat face at the cut"
               }
             }
           },
@@ -5153,30 +5153,17 @@
               },
               "body": {
                 "$ref": "#/$defs/id",
-                "description": "The body of the part, when it has several"
+                "description": "When the part has several bodies"
               },
               "face": {
                 "$ref": "#/$defs/face_name",
-                "description": "The flat face that meets the other piece, such as the cut"
+                "description": "Its flat face at the cut"
               }
             }
           },
           "comes_apart": {
             "type": "boolean",
-            "description": "true: the pieces must come apart again; false: they may be glued. Left out, the recommendation goes by the cut alone"
-          },
-          "fit": {
-            "enum": [
-              "press",
-              "sliding",
-              "loose"
-            ],
-            "description": "The fit class of every clearance in the joint; sliding when left out"
-          },
-          "screw": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9][A-Za-z0-9.x-]*$",
-            "description": "The screw of a flange, such as M3, which it takes when left out"
+            "description": "true: they must come apart again; false: they may be glued. Left out, the recommendation goes by the cut alone"
           }
         }
       },
@@ -5379,7 +5366,7 @@
         "worker"
       ],
       "fit_critical": true,
-      "summary": "Joins two pieces where they meet, such as the halves of a part split to fit the printer (F-507). One call builds both sides on the two faces: pins and their holes, lugs with screw holes and heat inserts, a lap, a dovetail and so on. The rules engine places it along the cut and sizes it, with the clearance from each part's fit table (AD-04, AD-13). Ask suggest_joints first which kinds fit the cut.",
+      "summary": "Joins two pieces where they meet, such as the halves of a split part (F-507): one call builds both sides. The app places the joint along the cut and sizes it, with the clearance from each part's fit table (AD-04, AD-13). Ask suggest_joints first which kinds fit.",
       "requirements": [
         "F-507",
         "F-503",
@@ -5417,11 +5404,11 @@
               },
               "body": {
                 "$ref": "#/$defs/id",
-                "description": "The body of the part, when it has several"
+                "description": "When the part has several bodies"
               },
               "face": {
                 "$ref": "#/$defs/face_name",
-                "description": "The flat face that meets the other piece, such as the cut"
+                "description": "Its flat face at the cut"
               }
             }
           },
@@ -5439,11 +5426,11 @@
               },
               "body": {
                 "$ref": "#/$defs/id",
-                "description": "The body of the part, when it has several"
+                "description": "When the part has several bodies"
               },
               "face": {
                 "$ref": "#/$defs/face_name",
-                "description": "The flat face that meets the other piece, such as the cut"
+                "description": "Its flat face at the cut"
               }
             }
           },
@@ -5481,7 +5468,7 @@
             "type": "integer",
             "minimum": 1,
             "maximum": 12,
-            "description": "How many pins, lugs, tabs, fingers, tails or keys; by the seam's length when left out. A lap, a scarf, a V guide and a tongue and groove run along the whole seam and take none"
+            "description": "How many pins, lugs, tabs, fingers, tails or keys; left out, the app chooses. A lap, a scarf, a V guide and a tongue and groove run along the whole seam and take none"
           },
           "flip": {
             "type": "boolean",

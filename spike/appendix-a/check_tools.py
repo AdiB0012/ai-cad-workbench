@@ -98,8 +98,8 @@ JOINT_FIELD = re.compile(
     r"(^|_)(hole_d|slot|socket|clearance|gap|fit|thickness)(_[a-z]+)?_mm$"
 )
 FIT_CLASSES = ["press", "sliding", "loose"]
-# The tools that plan or build a whole joint, both ends in one call (F-507).
-WHOLE_JOINTS = {"suggest_joints", "add_joint"}
+# The tools that build a whole joint, both ends in one call (F-507).
+WHOLE_JOINTS = {"add_joint"}
 # Sizes that must be greater than zero.
 SIZE_FIELD = re.compile(
     r"^(radius|thickness|distance|distance2|spacing|diameter|depth|d|length)_mm$"
