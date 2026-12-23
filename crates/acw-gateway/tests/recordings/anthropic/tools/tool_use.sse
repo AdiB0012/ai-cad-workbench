@@ -1,8 +1,9 @@
 : Written from the Messages API's documented stream for tool use, for a model
 : that thinks with its thinking omitted. The ids and the signature are made up.
+: Most of the request came from the prompt cache.
 
 event: message_start
-data: {"type":"message_start","message":{"model":"claude-opus-5-5","id":"msg_01MadeUpMessageId00000001","type":"message","role":"assistant","content":[],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":412,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":3}}}
+data: {"type":"message_start","message":{"model":"claude-opus-5-5","id":"msg_01MadeUpMessageId00000001","type":"message","role":"assistant","content":[],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":12,"cache_creation_input_tokens":100,"cache_read_input_tokens":300,"output_tokens":3}}}
 
 event: content_block_start
 data: {"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":"","signature":""}}

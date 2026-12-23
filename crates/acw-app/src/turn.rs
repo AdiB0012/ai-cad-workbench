@@ -19,16 +19,22 @@ pub fn price_of(models: &ModelSettings) -> Option<Price> {
 }
 
 /// What the tokens of `kind`'s model cost. A price the user set goes first,
-/// then the built-in one. Claude on the user's plan costs nothing per
-/// token, and neither does a server on this computer, unless the user set a
-/// price: it may pass requests on to a paid one. A model without a known
-/// price, such as one on another server, is held to the other limits only.
+/// then the built-in one. Under a set price, Claude's cached tokens keep
+/// their share of the input price. Claude on the user's plan costs nothing
+/// per token, and neither does a server on this computer, unless the user
+/// set a price: it may pass requests on to a paid one. A model without a
+/// known price, such as one on another server, is held to the other limits
+/// only.
 pub fn price_at(models: &ModelSettings, kind: ProviderKind) -> Option<Price> {
     if let Some(set) = models
         .prices(kind)
         .and_then(|prices| prices.get(models.model(kind)))
     {
-        return Some((*set).into());
+        let price = Price::from(*set);
+        return Some(match kind {
+            ProviderKind::Anthropic => price.cached_as_claude(&models.anthropic.model),
+            _ => price,
+        });
     }
     match kind {
         ProviderKind::Anthropic => acw_gateway::price::claude(&models.anthropic.model),
@@ -346,10 +352,16 @@ mod tests {
             input_usd_per_mtok: 1.0,
             output_usd_per_mtok: 3.0,
         };
-        for kind in [ProviderKind::Anthropic, ProviderKind::OpenaiCompatible] {
+        // Claude's cached tokens keep their share of the input price.
+        let claude = Price::flat(1.0, 3.0).cached_as_claude(&models.anthropic.model);
+        assert!(claude.cache_read_usd_per_mtok < 1.0);
+        for (kind, price) in [
+            (ProviderKind::Anthropic, claude),
+            (ProviderKind::OpenaiCompatible, Price::flat(1.0, 3.0)),
+        ] {
             let model = models.model(kind).to_owned();
             models.prices_mut(kind).unwrap().insert(model, set);
-            assert_eq!(price_at(&models, kind), Some(Price::flat(1.0, 3.0)));
+            assert_eq!(price_at(&models, kind), Some(price));
         }
         // It holds for that model alone.
         models.anthropic.model = "claude-opus-5-5".into();

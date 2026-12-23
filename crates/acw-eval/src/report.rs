@@ -79,8 +79,14 @@ pub struct Usage {
     /// The calls that failed or did not run.
     pub failed_calls: u64,
     /// Input and output tokens, as the provider reported them; estimated
-    /// for the reference solutions.
+    /// for the reference solutions. Input counts cached tokens too.
     pub input_tokens: u64,
+    /// The input tokens read from the provider's prompt cache and written
+    /// to it, where it prices them apart (F-305).
+    #[serde(default)]
+    pub cache_read_tokens: u64,
+    #[serde(default)]
+    pub cache_write_tokens: u64,
     pub output_tokens: u64,
     /// The input tokens of the largest request, for the context window a
     /// model needs (F-307).
@@ -94,11 +100,31 @@ pub struct Usage {
 }
 
 impl Usage {
+    /// Counts one reply's tokens.
+    pub fn count(&mut self, reply: acw_gateway::Usage) {
+        self.input_tokens += reply.input_tokens;
+        self.cache_read_tokens += reply.cache_read_tokens;
+        self.cache_write_tokens += reply.cache_write_tokens;
+        self.output_tokens += reply.output_tokens;
+        self.largest_input = self.largest_input.max(reply.input_tokens);
+    }
+
+    /// The share of the input tokens that came from the prompt cache.
+    pub fn cached_share(&self) -> f64 {
+        if self.input_tokens == 0 {
+            0.0
+        } else {
+            self.cache_read_tokens as f64 / self.input_tokens as f64
+        }
+    }
+
     pub fn add(&mut self, other: &Usage) {
         self.requests += other.requests;
         self.tool_calls += other.tool_calls;
         self.failed_calls += other.failed_calls;
         self.input_tokens += other.input_tokens;
+        self.cache_read_tokens += other.cache_read_tokens;
+        self.cache_write_tokens += other.cache_write_tokens;
         self.output_tokens += other.output_tokens;
         self.largest_input = self.largest_input.max(other.largest_input);
         self.cost_usd = match (self.cost_usd, other.cost_usd) {
@@ -360,11 +386,13 @@ pub fn summary(run: &RunResult, comparison: Option<&Comparison>, min_pass: Optio
     let u = &run.usage;
     let _ = writeln!(
         out,
-        "Used {} replies, {} tool calls ({} failed), {} input and {} output tokens, {} and {:.0} s.",
+        "Used {} replies, {} tool calls ({} failed), {} input tokens ({} read from the prompt cache) \
+         and {} output tokens, {} and {:.0} s.",
         u.requests,
         u.tool_calls,
         u.failed_calls,
         u.input_tokens,
+        pct(u.cached_share()),
         u.output_tokens,
         usd(u.cost_usd),
         u.seconds

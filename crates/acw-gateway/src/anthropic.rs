@@ -159,6 +159,14 @@ pub fn from_model(answer: &Value) -> Capabilities {
     }
 }
 
+/// Asks the API to keep the request up to here in its prompt cache for 5
+/// minutes, counted from the last request that used it (F-305). A turn's
+/// requests follow each other faster than that. The hour the API also
+/// offers costs twice the input price to write.
+fn cache_mark() -> Value {
+    json!({ "type": "ephemeral" })
+}
+
 /// One Claude model, reached through the Messages API.
 #[derive(Debug, Clone)]
 pub struct Anthropic {
@@ -222,13 +230,28 @@ impl Anthropic {
             "max_tokens": request.max_tokens,
             "messages": messages,
             "stream": true,
+            // The conversation up to its last block: a turn's next request
+            // starts with all of this one.
+            "cache_control": cache_mark(),
         });
-        if !request.system.is_empty() {
-            body["system"] = json!(request.system);
-        }
+        // The API puts the tools before the instructions, so a mark on the
+        // instructions covers both. Every request of a phase shares them,
+        // also after a cut or a new message changed the conversation.
         if !request.tools.is_empty() {
-            let tools: Vec<Value> = request.tools.iter().map(tool_json).collect();
+            let mut tools: Vec<Value> = request.tools.iter().map(tool_json).collect();
+            if request.system.is_empty()
+                && let Some(last) = tools.last_mut()
+            {
+                last["cache_control"] = cache_mark();
+            }
             body["tools"] = json!(tools);
+        }
+        if !request.system.is_empty() {
+            body["system"] = json!([{
+                "type": "text",
+                "text": request.system,
+                "cache_control": cache_mark(),
+            }]);
         }
         body
     }
@@ -450,6 +473,8 @@ enum Block {
 struct Read {
     stop: Stop,
     usage: Usage,
+    /// The input tokens that have to do with no cache.
+    plain_input: u64,
     /// The content blocks by their index.
     blocks: BTreeMap<u64, Block>,
     /// A thinking block came: the model reasoned.
@@ -576,11 +601,22 @@ impl Read {
     }
 
     /// Takes the counts a usage object gives; the later counts of a
-    /// stream are the totals so far.
+    /// stream are the totals so far. The API's `input_tokens` leaves out
+    /// what was read from the cache or written to it.
     fn take_usage(&mut self, usage: &Value) {
-        if let Some(input) = usage["input_tokens"].as_u64() {
-            self.usage.input_tokens = input;
+        if let Some(plain) = usage["input_tokens"].as_u64() {
+            self.plain_input = plain;
         }
+        if let Some(read) = usage["cache_read_input_tokens"].as_u64() {
+            self.usage.cache_read_tokens = read;
+        }
+        if let Some(written) = usage["cache_creation_input_tokens"].as_u64() {
+            self.usage.cache_write_tokens = written;
+        }
+        self.usage.input_tokens = self
+            .plain_input
+            .saturating_add(self.usage.cache_read_tokens)
+            .saturating_add(self.usage.cache_write_tokens);
         if let Some(output) = usage["output_tokens"].as_u64() {
             self.usage.output_tokens = output;
         }
@@ -718,6 +754,42 @@ mod tests {
                 .unwrap()
                 .contains("oneOf")
         );
+    }
+
+    /// F-305: the marks follow the part that later requests repeat: the
+    /// tools and the instructions, then the conversation.
+    #[test]
+    fn the_request_asks_the_api_to_cache_what_the_next_one_repeats() {
+        let net = Arc::new(Net::new(true, String::new).unwrap());
+        let keys = Keys::new(
+            Keychain::with_store(Arc::new(MemoryStore::default())),
+            PROVIDER,
+        );
+        let adapter = Anthropic::new(net, keys, "claude-opus-5-5");
+        let tool = |name: &str| ToolDef {
+            name: name.into(),
+            description: String::new(),
+            input_schema: json!({ "type": "object" }),
+        };
+        let mut request = ChatRequest {
+            system: "Lengths are in millimetres.".into(),
+            messages: vec![Message {
+                role: Role::User,
+                parts: vec![Part::Text("a".into())],
+            }],
+            max_tokens: 10,
+            tools: vec![tool("measure"), tool("add_hole")],
+        };
+        let mark = json!({ "type": "ephemeral" });
+        let body = adapter.body(&request);
+        assert_eq!(body["cache_control"], mark);
+        assert_eq!(body["system"][0]["cache_control"], mark);
+        assert_eq!(body["tools"][1].get("cache_control"), None);
+        // Without instructions, the last tool carries the mark.
+        request.system.clear();
+        let body = adapter.body(&request);
+        assert_eq!(body["tools"][0].get("cache_control"), None);
+        assert_eq!(body["tools"][1]["cache_control"], mark);
     }
 
     #[test]

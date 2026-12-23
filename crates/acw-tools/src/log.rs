@@ -100,10 +100,20 @@ pub enum Event {
         provider: String,
         model: String,
         input_tokens: u64,
+        /// Those of `input_tokens` the provider read from its prompt cache,
+        /// and those it wrote there; left out where it used none.
+        #[serde(default, skip_serializing_if = "is_zero")]
+        cache_read_tokens: u64,
+        #[serde(default, skip_serializing_if = "is_zero")]
+        cache_write_tokens: u64,
         output_tokens: u64,
         /// `None` when the model's price was unknown.
         cost_usd: Option<f64>,
     },
+}
+
+fn is_zero(tokens: &u64) -> bool {
+    *tokens == 0
 }
 
 /// Where events go. Writing the log never blocks an edit: the journal

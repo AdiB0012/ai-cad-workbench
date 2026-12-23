@@ -571,12 +571,25 @@ fn a_replys_cost_is_kept_and_changes_no_model() {
         provider: "anthropic".into(),
         model: "claude-sonnet-5-5".into(),
         input_tokens: 1200,
+        cache_read_tokens: 1000,
+        cache_write_tokens: 0,
         output_tokens: 300,
-        cost_usd: Some(0.0054),
+        cost_usd: Some(0.0035),
     };
     log.record(&used);
     let line = to_line(&used);
     assert_eq!(from_lines(&line).unwrap(), std::slice::from_ref(&used));
+    // A log from before the cache was counted reads as one that used none.
+    assert!(!line.contains("cache_write_tokens"), "{line}");
+    let before = line.replace("\"cache_read_tokens\":1000,", "");
+    assert!(matches!(
+        from_lines(&before).unwrap()[..],
+        [Event::Usage {
+            input_tokens: 1200,
+            cache_read_tokens: 0,
+            ..
+        }]
+    ));
 
     let mut replayed = start();
     let mut again = MemoryLog::default();

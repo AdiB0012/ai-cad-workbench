@@ -36,7 +36,7 @@ use serde_json::Value;
 
 use crate::Error;
 use crate::hidden;
-use crate::models::{Estimating, MemoryKeys, ModelSpec, Shared};
+use crate::models::{Estimating, MemoryKeys, ModelSpec, PromptCache, Shared};
 use crate::report::{Finding, RoundResult, TaskResult, Usage};
 use crate::task::{PlanEdit, Questions, Reference, Round, Selection, Suite, Task};
 
@@ -105,6 +105,8 @@ pub struct Harness {
     window_tokens: Option<u32>,
     /// Why the provider gave no reply, in the task that runs.
     provider_failed: Option<String>,
+    /// What a prompt cache would hold of the reference solutions' requests.
+    cache: Arc<PromptCache>,
 }
 
 impl Harness {
@@ -169,6 +171,7 @@ impl Harness {
             price: None,
             window_tokens: None,
             provider_failed: None,
+            cache: Arc::default(),
         };
         harness.connect(setup)?;
         Ok(harness)
@@ -334,7 +337,8 @@ impl Harness {
     ) -> Result<Vec<RoundResult>, String> {
         if self.model == ModelSpec::Reference {
             let reference = suite.reference(&task.id).map_err(|e| e.to_string())?;
-            self.wb.set_provider(Some(reference_model(&reference)));
+            let model = reference_model(&reference, &self.cache);
+            self.wb.set_provider(Some(model));
         }
         let folder = self.out.join("projects").join(&task.id);
         if folder.exists() {
@@ -569,9 +573,7 @@ impl Harness {
             }
             if let Outcome::Ended(reply) = &outcome {
                 usage.requests += 1;
-                usage.input_tokens += reply.usage.input_tokens;
-                usage.output_tokens += reply.usage.output_tokens;
-                usage.largest_input = usage.largest_input.max(reply.usage.input_tokens);
+                usage.count(reply.usage);
                 usage.tool_calls += reply
                     .content
                     .iter()
@@ -657,7 +659,7 @@ impl Harness {
 
 /// The scripted model that plays a reference solution, reporting the
 /// tokens a real model's replies would take.
-pub fn reference_model(reference: &Reference) -> Arc<dyn Provider> {
+pub fn reference_model(reference: &Reference, cache: &Arc<PromptCache>) -> Arc<dyn Provider> {
     let scripts = reference.replies.iter().map(|reply| {
         reply
             .calls
@@ -666,10 +668,10 @@ pub fn reference_model(reference: &Reference) -> Arc<dyn Provider> {
                 script.calling(&call.tool, call.input.clone())
             })
     });
-    Arc::new(Estimating::new(Shared(Arc::new(Scripted::new(
-        "reference",
-        scripts,
-    )))))
+    Arc::new(Estimating::new(
+        Shared(Arc::new(Scripted::new("reference", scripts))),
+        Arc::clone(cache),
+    ))
 }
 
 /// Whether a failure is the provider's and may pass by itself.

@@ -52,6 +52,7 @@ impl Script {
                 usage: Usage {
                     input_tokens: 10,
                     output_tokens: pieces.len() as u64,
+                    ..Usage::default()
                 },
                 content: Vec::new(),
                 thought: false,

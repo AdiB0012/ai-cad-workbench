@@ -11,7 +11,8 @@ every commit (docs/architecture.md, "Tests"). One folder per adapter.
   status in the expectation's `http_status`.
 - `<case>.expect.json` says what the adapter must make of the answer: the
   `text` it streamed, then the `stop` and `usage` of a reply, or the `error`
-  with its `code` and whole `detail`. A `content` list, where given, is the
+  with its `code` and whole `detail`. `usage` names the tokens read from the
+  provider's prompt cache and written to it where there are any. A `content` list, where given, is the
   reply's parts in order: `text`, `tool_call` and `opaque` (a thinking block
   the adapter sends back unchanged). `thought`, where given, says whether
   the model reasoned before or between its text (F-302); the adapter must

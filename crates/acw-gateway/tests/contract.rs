@@ -289,10 +289,7 @@ async fn replay_one(
                 assert_eq!(&json!(outcome.thought), thought, "{name}: thinking piece");
             }
             assert_eq!(
-                json!({
-                    "input_tokens": reply.usage.input_tokens,
-                    "output_tokens": reply.usage.output_tokens,
-                }),
+                common::usage_json(reply.usage),
                 expect["usage"],
                 "{name}: usage"
             );

@@ -1000,6 +1000,8 @@ impl Workbench {
                 provider: bill.provider.to_owned(),
                 model: bill.model.clone(),
                 input_tokens: usage.input_tokens,
+                cache_read_tokens: usage.cache_read_tokens,
+                cache_write_tokens: usage.cache_write_tokens,
                 output_tokens: usage.output_tokens,
                 cost_usd,
             });
@@ -4899,8 +4901,8 @@ mod tests {
                 unreachable!()
             };
             reply.usage = acw_gateway::Usage {
-                input_tokens: 0,
                 output_tokens: tokens,
+                ..acw_gateway::Usage::default()
             };
             Outcome::Ended(reply)
         };
