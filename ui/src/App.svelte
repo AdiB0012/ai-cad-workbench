@@ -167,7 +167,7 @@
       <!-- Over the model, between the side panels, so it never covers the
            assistant's message box or the project tree. -->
       {#if coreState.failure && view.dialog !== 'recovery'}
-        <div class="notice"><Notice failure={coreState.failure} /></div>
+        <div class="notice" class:beside={menu.bar !== null}><Notice failure={coreState.failure} /></div>
       {/if}
       {#if coreState.fixes}
         <div class="fixes"><FixCard view={coreState.fixes} /></div>
@@ -230,6 +230,13 @@
     transform: translateX(-50%);
     width: min(420px, calc(100% - 32px));
     z-index: 10;
+  }
+  /* A form of the tool bar takes the left side. */
+  .notice.beside {
+    left: auto;
+    right: 12px;
+    transform: none;
+    width: min(420px, max(220px, 100% - 356px));
   }
   /* At the side, so a fix's ghost stays in view (F-214), below the view menu. */
   .fixes {

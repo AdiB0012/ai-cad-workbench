@@ -113,6 +113,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
       await page.keyboard.type('1,5');
       // A face is no edge. The radius stays while the right thing is picked.
       await clickAt(page, TOP);
+      await expect(fillet.getByLabel('Radius')).toBeFocused();
       await expect(fillet.getByRole('status')).toHaveText(['Only edges of one body go in here. Pick an edge in the view. Shift adds more.']);
       await expect(add(page, 'Fillet')).toBeDisabled();
       await clickAt(page, FRONT_EDGE);
@@ -204,7 +205,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
       await page.evaluate(() =>
         window.__acwMockCore?.invoke('edit_call', {
           tool: 'add_sketch',
-          input: { part: 'motor_mount', id: 'pocket', intent: 'A pocket for the cable', on: { face: 'base.end' }, entities: [{ id: 'c', type: 'circle', center_mm: [0, 0], radius_mm: 5 }] },
+          input: { part: 'motor_mount', id: 'pocket', intent: 'A pocket for the cable', on: { face: 'base.end' }, entities: [{ id: 'c', circle: { centre_mm: [0, 0], d_mm: 10 } }] },
           label: 'Add motor_mount.pocket',
           based_on: 0,
         }),
@@ -216,6 +217,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
       await button(page, 'Extrude').click();
       const extrude = form(page, 'Extrude');
       await expect(extrude.getByLabel('Sketch')).toHaveValue('pocket');
+      await expect(extrude.getByLabel('Distance')).toBeFocused();
       await extrude.getByLabel('Distance').fill('2');
       // A part has one body, so a new one is not on offer once it is there.
       await expect(extrude.getByLabel('Operation').locator('option')).toHaveText(['Choose…', 'Add to the body', 'Cut from the body', 'Keep the overlap']);

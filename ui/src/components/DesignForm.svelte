@@ -111,10 +111,13 @@
     });
   });
 
-  onMount(() => {
-    // The feature picked in the tree as the form opens is what it is about.
+  // The feature picked in the tree as the form opens is what it is about.
+  untrack(() => {
     const feature = core.selection;
     if (feature && feature.part === part?.id) take(feature.part, feature.feature.id, false);
+  });
+
+  onMount(() => {
     menu.onfeature = (id, name) => {
       const asks = namesFeatures(form).length > 0;
       misfit = take(id, name, true) || !asks ? null : name;
@@ -124,6 +127,12 @@
 
   function close(): void {
     menu.bar = null;
+  }
+
+  // A click in the view picks for the form, so the focus stays in it: what
+  // the user types next is its value, not a shortcut of the view.
+  function onmousedown(event: MouseEvent): void {
+    if (event.target instanceof HTMLCanvasElement && box?.contains(document.activeElement)) event.preventDefault();
   }
 
   // Escape leaves the form, also with the focus in the view. In a text field
@@ -137,7 +146,7 @@
   }
 </script>
 
-<svelte:document {onkeydown} />
+<svelte:document {onkeydown} {onmousedown} />
 
 <div class="form" role="dialog" aria-labelledby="design-form-title" bind:this={box}>
   <h2 id="design-form-title">{t(ways.length > 1 && way.group === null ? way.label : `design.${button}`)}</h2>
