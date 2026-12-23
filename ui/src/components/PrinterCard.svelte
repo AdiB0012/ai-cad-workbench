@@ -2,7 +2,8 @@
   // What the part on the plate prints on, at the foot of Print prep's list
   // as the mockup draws it: the printer, its nozzle, the material and the
   // plate (F-800), and whether the fit table was measured on that printer
-  // (F-501). Without a part it is the project's target.
+  // (F-501). A warning the user accepted to print with supports says to turn
+  // them on in the slicer (F-900). Without a part it is the project's target.
   import { getContext } from 'svelte';
   import type { CoreState } from '../lib/core-state.svelte';
   import { t } from '../lib/i18n/index.svelte';
@@ -17,7 +18,9 @@
   const part = $derived(partOnPlate(core, view));
   const made = $derived((part ?? core.project)?.made_for ?? null);
   const target = $derived(made?.target ?? null);
-  const table = $derived(fitTable(made, core.checks.find((c) => c.part === part?.id)));
+  const checks = $derived(core.checks.find((c) => c.part === part?.id));
+  const table = $derived(fitTable(made, checks));
+  const supports = $derived(checks?.accepted.some((a) => a.supports) ?? false);
 </script>
 
 {#if core.project}
@@ -33,6 +36,7 @@
         <span class={['dot', table.ok ? 'ok' : 'warn']} aria-hidden="true"></span>{t(table.text)}
       </p>
     {/if}
+    {#if supports}<p class="what" data-supports>{t('checks.supports')}</p>{/if}
     <div class="acts">
       <ActionButton id="prep.target" variant="text" />
       {#if table?.step === 'coupon'}<ActionButton id="prep.coupon" variant="text" />{/if}

@@ -62,6 +62,10 @@ pub struct OpenedInSlicer {
     /// The settings to pick in the slicer. Left out when the target pins none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub settings: Option<SlicerSettings>,
+    /// true when the user accepted a warning that needs it, such as an
+    /// overhang: turn supports on in the slicer (F-900). Left out otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub supports: Option<bool>,
 }
 
 /// Opens the file `exported` names in `slicer`, and says so in the answer.

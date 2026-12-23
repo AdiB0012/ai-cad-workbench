@@ -19,6 +19,7 @@
 //! - **Checked:** every check the app runs has a result for this version
 //!   and the target the part is made for now, and none has a finding. A
 //!   finding holds the part at Modeled and counts as a warning (AD-17). A
+//!   warning the user accepted holds nothing and is counted apart. A
 //!   check that has not run, or ran on another version or target, keeps the
 //!   part from counting as Checked.
 //! - **Print-ready:** Checked, and a slicer 3MF holds this version: print
@@ -84,14 +85,18 @@ pub enum Geometry {
 #[serde(rename_all = "snake_case")]
 pub enum Outcome {
     Pass,
+    /// A warning the user accepted, such as an overhang to print with
+    /// supports. It holds nothing.
+    Accepted,
     Warn,
     Fail,
 }
 
 impl Outcome {
-    /// A warning or a failure: what holds the status (AD-17).
+    /// A warning or a failure: what holds the status (AD-17). One the user
+    /// accepted holds it no more.
     pub fn is_finding(self) -> bool {
-        self != Self::Pass
+        matches!(self, Self::Warn | Self::Fail)
     }
 }
 
@@ -155,6 +160,9 @@ pub struct Lifecycle {
     /// target. Each shows as a warning and holds the part at Modeled
     /// (AD-17).
     pub warnings: usize,
+    /// The warnings of this version the user accepted for the part's
+    /// target. They hold nothing.
+    pub accepted: usize,
     /// The part has features but does not rebuild, so it is Planned.
     pub failed: bool,
     /// An earlier version of the part was printed and this one was not:
@@ -231,6 +239,10 @@ pub fn derive(facts: &Facts<'_>) -> Lifecycle {
         None => Vec::new(),
     };
     let warnings = results.iter().filter(|c| c.outcome.is_finding()).count();
+    let accepted = results
+        .iter()
+        .filter(|c| c.outcome == Outcome::Accepted)
+        .count();
     let checked = !facts.required.is_empty()
         && warnings == 0
         && facts
@@ -269,6 +281,7 @@ pub fn derive(facts: &Facts<'_>) -> Lifecycle {
     Lifecycle {
         status,
         warnings,
+        accepted,
         failed,
         outdated,
         next,
@@ -421,6 +434,7 @@ mod tests {
             Lifecycle {
                 status: Status::Planned,
                 warnings: 0,
+                accepted: 0,
                 failed: false,
                 outdated: false,
                 next: NextStep {
@@ -474,6 +488,7 @@ mod tests {
             Lifecycle {
                 status: Status::Checked,
                 warnings: 0,
+                accepted: 0,
                 failed: false,
                 outdated: false,
                 next: NextStep {
@@ -525,6 +540,7 @@ mod tests {
             Lifecycle {
                 status: Status::Modeled,
                 warnings: 2,
+                accepted: 0,
                 failed: false,
                 outdated: false,
                 next: NextStep {
@@ -542,6 +558,54 @@ mod tests {
                 },
             }
         );
+    }
+
+    /// F-900: a warning the user accepted holds nothing, and a failure
+    /// beside it still does.
+    #[test]
+    fn an_accepted_warning_lets_the_part_become_checked() {
+        let mut checks = passing(V1, PLA);
+        checks[0].outcome = Outcome::Accepted;
+        let facts = Facts {
+            checks: &checks,
+            ..modeled()
+        };
+        let life = derive(&facts);
+        assert_eq!(life.status, Status::Checked);
+        assert_eq!((life.warnings, life.accepted), (0, 1));
+        assert!(life.next.blockers.is_empty());
+
+        // With the slicer's file of this version, it is Print-ready.
+        let prepared = Facts {
+            prepared: &["11111111"],
+            ..facts
+        };
+        let life = derive(&prepared);
+        assert_eq!((life.status, life.accepted), (Status::PrintReady, 1));
+
+        // Another check's warning still holds it, and is the only blocker.
+        let mut more = checks.clone();
+        more[1].outcome = Outcome::Warn;
+        let life = derive(&Facts {
+            checks: &more,
+            ..facts
+        });
+        assert_eq!(life.status, Status::Modeled);
+        assert_eq!((life.warnings, life.accepted), (1, 1));
+        assert_eq!(
+            life.next.blockers,
+            [Blocker::Finding {
+                check: "min_wall".into(),
+                outcome: Outcome::Warn,
+            }]
+        );
+
+        // One accepted for another target is not counted.
+        let petg = Facts {
+            target: Some(PETG),
+            ..facts
+        };
+        assert_eq!(derive(&petg).accepted, 0);
     }
 
     #[test]
@@ -623,6 +687,7 @@ mod tests {
             Lifecycle {
                 status: Status::Printed,
                 warnings: 0,
+                accepted: 0,
                 failed: false,
                 outdated: false,
                 next: NextStep {

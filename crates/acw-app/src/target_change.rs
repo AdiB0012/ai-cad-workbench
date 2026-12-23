@@ -120,6 +120,7 @@ pub struct BestChange {
 pub struct Standing {
     pub status: lifecycle::Status,
     pub warnings: usize,
+    pub accepted: usize,
     pub failed: bool,
     pub outdated: bool,
 }
@@ -129,6 +130,7 @@ impl From<&Lifecycle> for Standing {
         Self {
             status: life.status,
             warnings: life.warnings,
+            accepted: life.accepted,
             failed: life.failed,
             outdated: life.outdated,
         }
@@ -466,6 +468,7 @@ mod tests {
             standing: Standing {
                 status: lifecycle::Status::Modeled,
                 warnings: 0,
+                accepted: 0,
                 failed: false,
                 outdated: false,
             },

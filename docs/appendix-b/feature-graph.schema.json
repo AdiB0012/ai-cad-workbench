@@ -54,6 +54,120 @@
         }
       }
     },
+    "accepted": {
+      "description": "The print warnings the user accepted (section 2, F-900).",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": [
+          "check",
+          "target",
+          "found"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "check": {
+            "enum": [
+              "overhang",
+              "horizontal_hole",
+              "bridge",
+              "trapped_volume",
+              "min_wall",
+              "build_volume"
+            ]
+          },
+          "target": {
+            "$ref": "#/$defs/id"
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
+          },
+          "found": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "value_mm": {
+                "type": "number"
+              },
+              "limit_mm": {
+                "type": "number"
+              },
+              "count": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "angle_deg": {
+                "type": "number"
+              },
+              "limit_deg": {
+                "type": "number"
+              },
+              "faces": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "unnamed_count": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "size_mm": {
+                "type": "array",
+                "minItems": 3,
+                "maxItems": 3,
+                "items": {
+                  "type": "number"
+                }
+              },
+              "usable_mm": {
+                "type": "array",
+                "minItems": 3,
+                "maxItems": 3,
+                "items": {
+                  "type": "number"
+                }
+              },
+              "zones": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "turned": {
+                "type": "boolean"
+              }
+            }
+          },
+          "outline": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "if": {
+          "properties": {
+            "check": {
+              "const": "build_volume"
+            }
+          }
+        },
+        "then": {
+          "required": [
+            "outline"
+          ]
+        },
+        "else": {
+          "not": {
+            "required": [
+              "outline"
+            ]
+          }
+        }
+      }
+    },
     "bodies": {
       "type": "array",
       "items": {

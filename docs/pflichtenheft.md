@@ -9,7 +9,7 @@ The AI CAD Workbench is a desktop app where an AI agent builds parametric CAD mo
 | Item | Value |
 | --- | --- |
 | Product | AI CAD Workbench (working title) |
-| Document | Pflichtenheft, version 0.21, draft |
+| Document | Pflichtenheft, version 0.22, draft |
 | Architecture and specification | Drafted by Claude as senior architect and developer |
 | Basis | No separate Lastenheft exists. This document covers both the owner's wishes and the technical answer to them. |
 
@@ -19,13 +19,21 @@ The AI CAD Workbench is a desktop app where an AI agent builds parametric CAD mo
 
 **Releases.** R0 spike, R1 MVP (one part that prints and fits), R2 build-around, R3 optimize, R4 later. Section 9 has the plan and the effort.
 
-### Changes in version 0.21
+### Changes in version 0.22
 
-Version 0.21 describes the list of recent projects (ACW-96). It adds no requirement ID. The specification had nothing on how the user gets back to a project; the list comes from the app review the owner asked for on 2026-12-23, and the owner can change or drop it.
+Version 0.22 describes the list of recent projects (ACW-96). It adds no requirement ID. The specification had nothing on how the user gets back to a project; the list comes from the app review the owner asked for on 2026-12-23, and the owner can change or drop it.
 
 | Area | Change |
 | --- | --- |
 | User interface | Without an open project, the window shows the projects opened last. The project's name at the top opens the same list. The project plan of F-901 stays in R2. |
+
+### Changes in version 0.21
+
+Version 0.21 records the owner's decision of 2026-12-23 that the user may accept a warning of a print check (ACW-101). Only warnings: a failure still blocks the part.
+
+| Area | Change |
+| --- | --- |
+| Workflow, part lifecycle and print feedback | F-900: an accepted warning no longer holds the part. It counts for that finding on that target alone, and only the user can accept it. The table says so for Checked. |
 
 ### Changes in version 0.20
 
@@ -544,7 +552,7 @@ Sections 4.1 to 4.8 say what the app can do. This section fixes the path through
 | --- | --- | --- |
 | Planned | Named in the project plan; no geometry yet | Project plan |
 | Modeled | Geometry exists and rebuilds without errors | Rebuild |
-| Checked | Size, clearance and print checks pass for the target | Checks |
+| Checked | Size, clearance and print checks pass for the target, or the user accepted what they warn of | Checks |
 | Print-ready | Oriented, split if needed and placed in the 3MF | Print prep |
 | Printed | A print of this exact version is recorded | User |
 | Fit confirmed | The user confirmed that the printed part fits | User |
@@ -553,7 +561,7 @@ An edit that changes a part's geometry returns it to Modeled and marks its earli
 
 | ID | Requirement | Priority | Release |
 | --- | --- | --- | --- |
-| F-900 | Part lifecycle: every part and split piece carries one status from the table above, shown in the project tree. The app derives the status from the model, the checks and the print records. Only Printed and Fit confirmed are set by the user. | Must | R1 |
+| F-900 | Part lifecycle: every part and split piece carries one status from the table above, shown in the project tree. The app derives the status from the model, the checks and the print records. Only Printed and Fit confirmed are set by the user. The user, never the AI, can accept a warning of a print check, with a reason such as "print it with supports", so that it no longer holds the part. That counts for this finding on this target: a new place, a worse value or another target brings the warning back. A failure cannot be accepted. | Must | R1 |
 | F-901 | Project plan: a work breakdown for the whole build that persists across sessions, with parts, order, dependencies, status and open questions. The AI proposes it from the user's brief, and the user edits it. Every session opens with the plan and a proposed next step. | Must | R2 |
 | F-902 | One command path: hand edits, chat, scripts and MCP clients change the model through the same tool registry. Undo, the action log and the intent record work the same for all of them. | Must | R1 |
 | F-903 | Print record: when the user marks a part as printed, the app stores the part version, target, material, date and result. A later geometry change marks the record as outdated. | Must | R1 |

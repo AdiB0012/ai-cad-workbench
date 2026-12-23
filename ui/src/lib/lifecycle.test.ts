@@ -6,6 +6,7 @@ import { lifecycleLabel, lifecycleTitle } from './lifecycle';
 const life = (status: LifecycleStatus, more: Partial<Lifecycle> = {}): Lifecycle => ({
   status,
   warnings: 0,
+  accepted: 0,
   failed: false,
   outdated: false,
   next: { step: null, blockers: [] },
@@ -37,6 +38,16 @@ describe('the lifecycle status beside a part (F-900)', () => {
       'A print of this version is recorded. Check findings are open. The print stands, but fix them before you print again.',
     );
     expect(lifecycleTitle(life('fit_confirmed', { warnings: 2 }), t)).not.toContain('Modeled');
+  });
+
+  it('counts the warnings the user accepted, which hold nothing (F-900)', () => {
+    expect(lifecycleLabel(life('checked', { accepted: 1 }), t)).toBe('Checked · 1 accepted');
+    expect(lifecycleLabel(life('modeled', { warnings: 1, accepted: 2 }), t)).toBe('Modeled · 1 warning · 2 accepted');
+    expect(lifecycleTitle(life('print_ready', { accepted: 1 }), t)).toBe(
+      'Checked, and placed in a 3MF for the slicer. You accepted a warning of the checks, so it no longer holds the part.',
+    );
+    setLocale('de');
+    expect(lifecycleLabel(life('checked', { accepted: 1 }), t)).toBe('Geprüft · 1 akzeptiert');
   });
 
   it('says when a part does not rebuild, and when its print is outdated', () => {
