@@ -915,6 +915,54 @@ fn a_turn_past_its_tool_call_limit_stops_with_a_message() {
     assert_eq!(s.next_chat()["messages"][3]["text"], "Ok.");
 }
 
+/// ACW-193, "Done when": the card says before the approval that the plan
+/// needs more than the limits per request; approved, a build of 80 tool
+/// calls runs to Verify on the default settings (F-209).
+#[test]
+fn a_plan_beyond_the_limits_says_so_and_builds_once_approved() {
+    let mut large = plan();
+    large["call_count"] = json!(80);
+    let build = (1..=80).map(|n| {
+        let size = json!({ "name": format!("size_{n}"), "value": "3 mm", "intent": "A size" });
+        Script::reply(&["Next."]).calling("set_parameter", size)
+    });
+    let replies = std::iter::once(Script::reply(&["The plan."]).calling("submit_plan", large))
+        .chain(build)
+        .chain([Script::reply(&["Built."])]);
+    let model = Arc::new(Scripted::new("scripted model", replies));
+    let s = session(Some(Arc::clone(&model)));
+    let planned = planned(&s);
+    assert_eq!(planned["limits"]["tool_calls"], 50);
+    let raises = json!({ "calls": 80, "tool_calls": 120, "tokens": 5_200_000 });
+    assert_eq!(planned["plans"][0]["raises"], raises);
+    // A user who allows more calls is told of the tokens alone.
+    let limits = json!({ "tool_calls": 200, "minutes": 15, "tokens": 1_000_000, "cost_usd": 2.0 });
+    let _ = s.invoke("limits_set", json!({ "limits": limits }));
+    let raises = json!({ "calls": 80, "tool_calls": null, "tokens": 5_200_000 });
+    assert_eq!(s.next_chat()["plans"][0]["raises"], raises);
+    let limits = json!({ "tool_calls": 50, "minutes": 15, "tokens": 1_000_000, "cost_usd": 2.0 });
+    let _ = s.invoke("limits_set", json!({ "limits": limits }));
+    s.next_chat();
+
+    let reply = planned["messages"][1]["id"].clone();
+    s.invoke("chat_approve", json!({ "plan": reply, "edited": null }))
+        .unwrap();
+    let started = s.next_chat();
+    assert_eq!(started["plans"][0]["state"], "building");
+    assert!(started["plans"][0]["raises"].is_null());
+    let ended = loop {
+        let chat = s.next_chat();
+        if chat["turn"].is_null() {
+            break chat;
+        }
+    };
+    assert_eq!(ended["plans"][0]["state"], "review", "{ended}");
+    assert_eq!(ended["waiting"], "review");
+    assert_eq!(model.requests().len(), 82);
+    // The user's own limits stay as they were.
+    assert_eq!(ended["limits"], limits);
+}
+
 /// A limit outside its range is refused, and the limits stay as they were.
 #[test]
 fn a_limit_outside_its_range_is_refused() {

@@ -4,6 +4,8 @@
   // its steps and limits or removes a check, then approves it, and the
   // assistant builds it. The key sizes become parameters with sliders
   // (F-102); the edit can take one out, and the size is then a plain number.
+  // A plan beyond the user's limits per request says what its build may use
+  // instead (F-209).
   // After the build the core measures each check, so
   // the marks are the app's, never the assistant's (AD-18). A build that
   // waits for the user's decision shows its preview, with Accept and Reject,
@@ -14,6 +16,7 @@
   import type { Actions } from '../lib/actions';
   import type { ChatPlan, PlanAssertion, PlanCheck, PlanInput, PlanParameter } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
+  import { count } from '../lib/costs';
   import { t } from '../lib/i18n/index.svelte';
   import ActionButton from './ActionButton.svelte';
   import Icon from './Icon.svelte';
@@ -60,6 +63,7 @@
       steps: plain.steps.map((step) => step.trim()),
       // The card does not show them; the build has them at hand (F-307).
       ...(plain.tools ? { tools: plain.tools } : {}),
+      ...(plain.call_count ? { call_count: plain.call_count } : {}),
       assertions: plain.assertions.map((a) => {
         const kept: PlanAssertion = { ...a };
         for (const key of ['min_mm', 'max_mm'] as const) {
@@ -347,6 +351,28 @@
       <span>{t('plan.verified', { held: String(held), all: String(checks.length) })}</span>
     </p>
   {/if}
+  {#if approvable && plan.raises}
+    <!-- F-209: a plan beyond the limits per request says so before it is approved. -->
+    <div class="raises" role="note" data-testid="plan-raises">
+      <p>{t('plan.raises', { calls: count(plan.raises.calls) })}</p>
+      <ul>
+        {#if plan.raises.tool_calls !== null}
+          <li>
+            {t('plan.raises.toolCalls', {
+              allowed: count(plan.raises.tool_calls),
+              limit: count(chat.limits.tool_calls),
+            })}
+          </li>
+        {/if}
+        {#if plan.raises.tokens !== null}
+          <li>
+            {t('plan.raises.tokens', { allowed: count(plan.raises.tokens), limit: count(chat.limits.tokens) })}
+          </li>
+        {/if}
+      </ul>
+      <p>{t('plan.raises.rest')}</p>
+    </div>
+  {/if}
   {#if approvable}
     <div class="foot">
       {#if editing}<ActionButton id="chat.discardEdit" variant="text" tone="secondary" />{/if}
@@ -507,6 +533,22 @@
   }
   [data-all-hold='true'] .dot {
     background: var(--ok);
+  }
+  .raises {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 8px 12px;
+    border-top: 1px solid var(--warn);
+    font-size: 12px;
+    background: var(--warn-soft);
+  }
+  .raises p,
+  .raises ul {
+    margin: 0;
+  }
+  .raises ul {
+    padding-left: 20px;
   }
   .note {
     margin: 0;

@@ -8460,6 +8460,7 @@
               "to": "rail_right.side[e_in]"
             }
           ],
+          "call_count": 8,
           "parameters": [
             {
               "name": "floor_length",
@@ -8581,6 +8582,13 @@
             "minItems": 1,
             "type": "array"
           },
+          "call_count": {
+            "description": "About how many calls the build takes: one per sketch, feature,\nparameter and place.",
+            "format": "uint32",
+            "maximum": 1000,
+            "minimum": 1,
+            "type": "integer"
+          },
           "parameters": {
             "description": "The key sizes: parameters the user changes later with a slider, such\nas plate_length at 60 mm. Never a size the app's rules decide.",
             "items": {
@@ -8617,7 +8625,7 @@
             "type": "string"
           },
           "tools": {
-            "description": "Every tool the steps need. The build has these at hand.",
+            "description": "Every tool the steps need.",
             "items": {
               "enum": [
                 "add_alignment_pin",

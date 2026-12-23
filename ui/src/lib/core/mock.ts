@@ -45,6 +45,7 @@ import type {
   PlanCheck,
   PlaceView,
   PlanInput,
+  PlanRaises,
   PreviewView,
   RecentItem,
   RecoveryView,
@@ -2072,7 +2073,21 @@ export function createMockCore(
 
   /** Plans that waited for approval and were not approved are set aside by a new turn. */
   function setAside(plans: ChatPlan[]): ChatPlan[] {
-    return plans.map((p) => (p.state === 'proposed' ? { ...p, state: 'set_aside' } : p));
+    return plans.map((p) => (p.state === 'proposed' ? { ...p, state: 'set_aside', raises: null } : p));
+  }
+
+  /** What the build of `plan` may use beyond the user's limits, as the core reckons it (`acw-agent`, F-209). */
+  function raisesOf(plan: PlanInput): PlanRaises | null {
+    const calls = Math.min(Math.max(plan.call_count ?? 0, plan.steps.length), 1000);
+    const allowed = Math.min(calls + Math.max(Math.floor(calls / 2), 10), 1000);
+    const needed = allowed * 25_000 + (allowed * allowed * 300) / 2;
+    const tokens = Math.min(Math.ceil(needed / 100_000) * 100_000, 100_000_000);
+    const raises: PlanRaises = {
+      calls,
+      tool_calls: allowed > limits.tool_calls ? allowed : null,
+      tokens: tokens > limits.tokens ? tokens : null,
+    };
+    return raises.tool_calls === null && raises.tokens === null ? null : raises;
   }
 
   /** `submit_plan`'s rules, as far as the card can break them (Appendix A). */
@@ -2159,6 +2174,7 @@ export function createMockCore(
           state: 'proposed',
           proposed: structuredClone(submitted.input) as PlanInput,
           approved: null,
+          raises: raisesOf(structuredClone(submitted.input) as PlanInput),
           verdict: null,
           rounds: 0,
           ended: null,
@@ -2784,7 +2800,7 @@ export function createMockCore(
         ...state.chat,
         messages: [...state.chat.messages, user, streaming(turn)],
         turn,
-        plans: state.chat.plans.map((p) => (p === card ? { ...p, state: 'building', approved } : p)),
+        plans: state.chat.plans.map((p) => (p === card ? { ...p, state: 'building', approved, raises: null } : p)),
         waiting: null,
       };
       const result = applied();
@@ -2939,6 +2955,10 @@ export function createMockCore(
       if (wrong) return fail('limits_invalid', wrong);
       // They hold even when the file cannot be written, as in the core.
       limits = { ...next };
+      changeChat((chat) => ({
+        ...chat,
+        plans: chat.plans.map((p) => (p.state === 'proposed' ? { ...p, raises: raisesOf(p.proposed) } : p)),
+      }));
       return savedSettings();
     },
     chat_attach_image: () => {

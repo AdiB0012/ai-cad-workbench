@@ -133,9 +133,9 @@ impl From<LimitSettings> for acw_agent::Limits {
 
 /// The range each limit takes: from a turn that can do something to one
 /// that cannot run away.
-pub const TOOL_CALLS: std::ops::RangeInclusive<u32> = 1..=1_000;
+pub const TOOL_CALLS: std::ops::RangeInclusive<u32> = 1..=acw_agent::MAX_TOOL_CALLS;
 pub const MINUTES: std::ops::RangeInclusive<u32> = 1..=240;
-pub const TOKENS: std::ops::RangeInclusive<u64> = 1_000..=100_000_000;
+pub const TOKENS: std::ops::RangeInclusive<u64> = 1_000..=acw_agent::MAX_TURN_TOKENS;
 pub const COST_USD: std::ops::RangeInclusive<f64> = 0.01..=1_000.0;
 
 impl LimitSettings {
