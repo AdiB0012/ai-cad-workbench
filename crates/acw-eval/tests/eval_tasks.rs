@@ -278,6 +278,19 @@ fn a_wrong_answer_fails_the_check_that_names_the_mistake() {
         ["spacing captive_nut M4 to clearance M4 40 mm"]
     );
 
+    // A smooth loft whose belly bulges, with a plan that lets it: the print
+    // checks pass, so only its size and its volume show it (F-101).
+    let result = planted.run(&mut h, "smooth-bottle", |a| {
+        for at in [0, 1] {
+            input(a, "submit_plan", None)["assertions"][at]["max_mm"] = json!(90);
+        }
+        a.replies.remove(2);
+    });
+    assert_eq!(
+        failed(&result),
+        ["box 60 x 60 x 130 mm", "volume 277000 mm³"]
+    );
+
     // A dovetail wider than asked, the same on both ends: it still slides.
     let result = planted.run(&mut h, "dovetail-slide", |a| {
         for call in a.replies.iter_mut().flat_map(|r| &mut r.calls) {

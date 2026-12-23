@@ -1,0 +1,322 @@
+{
+  "replies": [
+    {
+      "text": "The request is complete, so here is the plan.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "A solid bottle, 130 mm high, 60 mm across below and 30 mm at the neck",
+            "steps": [
+              "Create the part bottle",
+              "Round profiles at the foot, the shoulder, the neck and the top",
+              "One smooth loft through them, with a straight belly"
+            ],
+            "tools": [
+              "create_part",
+              "add_sketch",
+              "add_loft",
+              "set_feature"
+            ],
+            "assertions": [
+              {
+                "id": "wide",
+                "kind": "size",
+                "part": "bottle",
+                "axis": "X",
+                "min_mm": 59.9,
+                "max_mm": 61
+              },
+              {
+                "id": "deep",
+                "kind": "size",
+                "part": "bottle",
+                "axis": "Y",
+                "min_mm": 59.9,
+                "max_mm": 61
+              },
+              {
+                "id": "high",
+                "kind": "size",
+                "part": "bottle",
+                "axis": "Z",
+                "min_mm": 129.95,
+                "max_mm": 130.05
+              },
+              {
+                "id": "checks",
+                "kind": "checks_pass",
+                "part": "bottle"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "The profiles, then the loft.",
+      "calls": [
+        {
+          "tool": "create_part",
+          "input": {
+            "part": "bottle"
+          }
+        },
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "bottle",
+            "id": "foot",
+            "intent": "The foot of the bottle",
+            "on": {
+              "plane": "XY",
+              "offset_mm": 0
+            },
+            "entities": [
+              {
+                "id": "c",
+                "circle": {
+                  "centre_mm": [
+                    0,
+                    0
+                  ],
+                  "d_mm": 60
+                }
+              }
+            ]
+          }
+        },
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "bottle",
+            "id": "shoulder",
+            "intent": "Where the belly ends",
+            "on": {
+              "plane": "XY",
+              "offset_mm": 80
+            },
+            "entities": [
+              {
+                "id": "c",
+                "circle": {
+                  "centre_mm": [
+                    0,
+                    0
+                  ],
+                  "d_mm": 60
+                }
+              }
+            ]
+          }
+        },
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "bottle",
+            "id": "neck",
+            "intent": "Where the neck starts",
+            "on": {
+              "plane": "XY",
+              "offset_mm": 100
+            },
+            "entities": [
+              {
+                "id": "c",
+                "circle": {
+                  "centre_mm": [
+                    0,
+                    0
+                  ],
+                  "d_mm": 30
+                }
+              }
+            ]
+          }
+        },
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "bottle",
+            "id": "top",
+            "intent": "The top of the neck",
+            "on": {
+              "plane": "XY",
+              "offset_mm": 130
+            },
+            "entities": [
+              {
+                "id": "c",
+                "circle": {
+                  "centre_mm": [
+                    0,
+                    0
+                  ],
+                  "d_mm": 30
+                }
+              }
+            ]
+          }
+        },
+        {
+          "tool": "add_loft",
+          "input": {
+            "part": "bottle",
+            "id": "shape",
+            "intent": "The bottle in one smooth surface",
+            "profiles": [
+              "foot",
+              "shoulder",
+              "neck",
+              "top"
+            ],
+            "operation": "new"
+          }
+        }
+      ]
+    },
+    {
+      "text": "The loft bulges between the foot and the shoulder. A profile close below the shoulder keeps the belly straight, and one close above the neck does the same there.",
+      "calls": [
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "bottle",
+            "id": "belly",
+            "intent": "Keeps the belly straight",
+            "on": {
+              "plane": "XY",
+              "offset_mm": 70
+            },
+            "entities": [
+              {
+                "id": "c",
+                "circle": {
+                  "centre_mm": [
+                    0,
+                    0
+                  ],
+                  "d_mm": 60
+                }
+              }
+            ]
+          }
+        },
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "bottle",
+            "id": "collar",
+            "intent": "Keeps the neck straight",
+            "on": {
+              "plane": "XY",
+              "offset_mm": 110
+            },
+            "entities": [
+              {
+                "id": "c",
+                "circle": {
+                  "centre_mm": [
+                    0,
+                    0
+                  ],
+                  "d_mm": 30
+                }
+              }
+            ]
+          }
+        },
+        {
+          "tool": "set_feature",
+          "input": {
+            "part": "bottle",
+            "id": "shape",
+            "set": {
+              "profiles": [
+                "foot",
+                "belly",
+                "shoulder",
+                "neck",
+                "collar",
+                "top"
+              ]
+            },
+            "move_after": "collar"
+          }
+        }
+      ]
+    },
+    {
+      "text": "The bottle is built, and its belly is straight."
+    },
+    {
+      "text": "The top moves up by 20 mm.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "The bottle with a neck 20 mm longer, 150 mm high",
+            "steps": [
+              "Move the top profile from 130 to 150 mm"
+            ],
+            "tools": [
+              "set_feature"
+            ],
+            "assertions": [
+              {
+                "id": "wide",
+                "kind": "size",
+                "part": "bottle",
+                "axis": "X",
+                "min_mm": 59.9,
+                "max_mm": 61
+              },
+              {
+                "id": "deep",
+                "kind": "size",
+                "part": "bottle",
+                "axis": "Y",
+                "min_mm": 59.9,
+                "max_mm": 61
+              },
+              {
+                "id": "high",
+                "kind": "size",
+                "part": "bottle",
+                "axis": "Z",
+                "min_mm": 149.95,
+                "max_mm": 150.05
+              },
+              {
+                "id": "checks",
+                "kind": "checks_pass",
+                "part": "bottle"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "The top profile.",
+      "calls": [
+        {
+          "tool": "set_feature",
+          "input": {
+            "part": "bottle",
+            "id": "top",
+            "set": {
+              "on": {
+                "plane": "XY",
+                "offset_mm": 150
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "text": "The neck is 20 mm longer, and the belly is as it was."
+    }
+  ]
+}

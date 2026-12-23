@@ -196,6 +196,8 @@ class Replay:
     # What each face reference resolved to, under (feature, name), in the
     # order the rebuild met them: the reference check's report (F-106).
     references: dict[tuple[str, str], dict[str, Any]] = field(default_factory=dict)
+    # How far each smooth loft swings out, and between which profiles.
+    swings: dict[str, dict[str, Any]] = field(default_factory=dict)
 
     def body(self, name: str, feature: str) -> Body:
         found = self.bodies.get(name)
@@ -724,6 +726,9 @@ def do_loft(replay: Replay, f: dict[str, Any]) -> None:
             if faces:
                 names.add(f"{fid}.side[{eid}]", faces)
         tool = made.solid
+        swing = made.swing
+        replay.swings[fid] = {"mm": swing.mm, "thickness_mm": swing.thickness_mm,
+                              "between": [ids[swing.gap], ids[swing.gap + 1]]}
     if _volume(tool) <= MIN_VOLUME_MM3:
         raise RebuildError("INVALID_INPUT", fid,
                            "the profiles span no volume; place them on different planes")
@@ -2102,7 +2107,10 @@ def replay(params: dict[str, Any]) -> tuple[Replay, list[dict[str, Any]]]:
                                f"the worker failed: {type(err).__name__}: {err}") from err
         for body in state.bodies.values():
             body.check(fid)
-        features.append({"id": fid, "faces_made": _made_by(fid, state)})
+        made = {"id": fid, "faces_made": _made_by(fid, state)}
+        if fid in state.swings:
+            made["swing"] = state.swings[fid]
+        features.append(made)
     return state, features
 
 
@@ -2138,6 +2146,10 @@ def rebuild_part(params: dict[str, Any]) -> dict[str, Any]:
 
     `frames` says beside a body's `names` which plane or axis each named
     face lies on, by which the core places the part (F-111).
+
+    A smooth loft's entry in `features` has its `swing`: how far its surface
+    swings out where it does so most for the loft's thickness, and between
+    which two profiles (`acw_geometry.swing`).
 
     With an `orientation`, the result says beside the bodies as modeled how
     the part prints: which way is up and the box of the turned part, or why

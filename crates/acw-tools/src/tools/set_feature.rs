@@ -69,6 +69,27 @@ impl Validate for SetFeatureInput {
     }
 }
 
+/// What `set_feature@1` measures: what every edit does and, for a smooth
+/// loft, how far it strays, as `add_loft@1` says it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(inline)]
+pub struct SetFeatureMeasure {
+    /// Volume of the part's body after the change
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub volume_mm3: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub volume_change_mm3: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bbox_mm: Option<BBox>,
+    /// Names the feature made (Appendix B, 5.1)
+    pub faces_made: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stray_mm: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stray_between: Option<[Id; 2]>,
+}
+
 pub struct SetFeature;
 
 impl Tool for SetFeature {
@@ -92,7 +113,7 @@ impl Tool for SetFeature {
         ],
     };
     type Input = SetFeatureInput;
-    type Measure = EditMeasure;
+    type Measure = SetFeatureMeasure;
     // A null in `set` leaves the field out of the feature (Appendix A, 2.1).
     const NULL_ENTRIES: &'static [&'static str] = &["set"];
 
