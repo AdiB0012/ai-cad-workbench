@@ -364,6 +364,34 @@ fn the_summary_and_plan_come_from_the_core() {
     assert_eq!(path.transactions().view(), path.transactions().state());
 }
 
+/// ACW-192: a call's result does not repeat the part, so a model reads what
+/// a feature was made with here, in the form `set_feature` takes it.
+#[test]
+fn the_summary_says_what_a_feature_was_made_with() {
+    let mut path = motor_mount();
+    let mut log = MemoryLog::default();
+    let agent = Context::agent(Phase::Act);
+    path.begin(&agent, 128, AT, &mut log).unwrap();
+    let mut read = |input: Value| path.call(&agent, request("get_model_summary", &input), &mut log);
+
+    let all = read(json!({ "detail": "inputs" }));
+    let part = &all.measure["parts"][0];
+    assert_eq!(part["features"], json!(["base", "motor_bore", "gussets"]));
+    assert_eq!(part["inputs"].as_object().unwrap().len(), 3);
+    let base = json!({ "type": "extrude", "distance_mm": { "expr": "base_t" } });
+    assert_eq!(part["inputs"]["base"], base);
+
+    let one = read(json!({ "part": "motor_mount", "feature": "base" }));
+    assert_eq!(one.measure["parts"][0]["inputs"], json!({ "base": base }));
+    let err = read(json!({ "part": "motor_mount", "feature": "lid" }))
+        .error
+        .unwrap();
+    assert_eq!(err.field.as_deref(), Some("feature"));
+    // The summary each turn starts with has none of it.
+    let usual = read(json!({}));
+    assert_eq!(usual.measure["parts"][0].get("inputs"), None);
+}
+
 /// A summary warns about parameters that do not resolve.
 #[test]
 fn the_summary_warns_about_broken_parameters() {

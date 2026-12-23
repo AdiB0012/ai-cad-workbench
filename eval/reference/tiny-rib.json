@@ -8,6 +8,7 @@
           "input": {
             "summary": "The rib 1 mm thick",
             "steps": ["Set the rib's outline to 40 x 1 mm"],
+            "tools": ["edit_sketch"],
             "assertions": [
               {
                 "id": "long",

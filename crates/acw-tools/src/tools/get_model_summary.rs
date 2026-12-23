@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::error::ErrorCode;
-use crate::registry::{Example, Tool, Validate};
+use crate::registry::{Example, Problem, Tool, Validate};
 use crate::spec::{Effect, Group, Risk, Runs, ToolSpec};
 use crate::types::Id;
 
@@ -20,6 +20,8 @@ pub enum Detail {
     Outline,
     /// Feature trees and parameters.
     Features,
+    /// Also what each feature was made with, as set_feature takes it.
+    Inputs,
     /// Also every face name.
     Names,
 }
@@ -33,15 +35,47 @@ pub struct GetModelSummaryInput {
     // Each of its values says what it gives.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<Detail>,
+    /// Only the inputs of this feature of `part`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub feature: Option<Id>,
 }
 
-impl Validate for GetModelSummaryInput {}
+impl GetModelSummaryInput {
+    /// The detail the call asks for: a call that names a feature reads its
+    /// inputs.
+    pub fn level(&self) -> Detail {
+        match (self.detail, &self.feature) {
+            (Some(detail), _) => detail,
+            (None, Some(_)) => Detail::Inputs,
+            (None, None) => Detail::Features,
+        }
+    }
+}
+
+impl Validate for GetModelSummaryInput {
+    fn validate(&self) -> Result<(), Problem> {
+        if self.feature.is_none() {
+            return Ok(());
+        }
+        if self.part.is_none() {
+            return Err(Problem::new("part", "name the part the feature is in"));
+        }
+        if self.level() != Detail::Inputs {
+            return Err(Problem::new(
+                "detail",
+                "a call that names a feature reads its inputs: leave detail out",
+            ));
+        }
+        Ok(())
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ModelSummary {
     /// Each part. `made_for` is there for a part with a target of its own,
-    /// `orientation` for one that was laid on the plate (F-506).
+    /// `orientation` for one that was laid on the plate (F-506). `inputs`
+    /// holds each feature's type and inputs by its id, at that detail.
     pub parts: Vec<Map<String, Value>>,
     /// What the project's parts are made for: printer, nozzle, material and
     /// plate (F-800). None while the project has no target.

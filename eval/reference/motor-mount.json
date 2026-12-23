@@ -13,6 +13,7 @@
               "A plain 7 mm hole in the middle",
               "Four M3 clearance holes round it"
             ],
+            "tools": ["create_part", "add_sketch", "add_extrude", "add_hole"],
             "assertions": [
               {
                 "id": "long",
@@ -137,6 +138,7 @@
               "Set the screw holes to M2.5",
               "Open the mount in the slicer"
             ],
+            "tools": ["set_feature", "open_in_slicer"],
             "assertions": [
               {
                 "id": "long",

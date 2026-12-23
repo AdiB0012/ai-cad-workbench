@@ -332,8 +332,49 @@ pub(crate) fn rewrite_quantities(value: &mut Value, f: &mut impl FnMut(&str) -> 
     }
 }
 
+/// What the features of `part` were made with, by their ids, or `only` that
+/// one: the feature's type, its inputs as `set_feature` takes them, and
+/// whether it is suppressed. A call's result says what the call made and not
+/// what the part holds, so this is where a model reads it (F-307).
+fn feature_inputs(
+    part: &str,
+    only: Option<&str>,
+    model: &ProjectState,
+) -> Result<Value, ToolError> {
+    let features = model
+        .part(part)
+        .and_then(|graph| graph.get("features"))
+        .and_then(Value::as_array);
+    let inputs: Map<String, Value> = features
+        .into_iter()
+        .flatten()
+        .filter_map(|feature| {
+            let id = feature.get("id")?.as_str()?;
+            if only.is_some_and(|only| only != id) {
+                return None;
+            }
+            let mut inputs = crate::edit::to_input(feature);
+            let fields = inputs.as_object_mut()?;
+            fields.remove("id");
+            for kept in ["type", "suppressed"] {
+                if let Some(value) = feature.get(kept) {
+                    fields.insert(kept.into(), value.clone());
+                }
+            }
+            Some((id.to_string(), inputs))
+        })
+        .collect();
+    match only {
+        Some(only) if inputs.is_empty() => Err(invalid(
+            "feature",
+            format!("{part} has no feature {only:?}"),
+        )),
+        _ => Ok(Value::Object(inputs)),
+    }
+}
+
 fn summary(input: &GetModelSummaryInput, model: &ProjectState) -> Result<Outcome, ToolError> {
-    let detail = input.detail.unwrap_or(Detail::Features);
+    let detail = input.level();
     let parts: Vec<&str> = match &input.part {
         Some(part) if model.part(part.as_str()).is_none() => {
             return Err(invalid(
@@ -385,6 +426,12 @@ fn summary(input: &GetModelSummaryInput, model: &ProjectState) -> Result<Outcome
                 .map(|fs| fs.iter().filter_map(|f| f.get("id").cloned()).collect())
                 .unwrap_or_default();
             entry.insert("features".into(), Value::Array(features));
+        }
+        if detail == Detail::Inputs {
+            entry.insert(
+                "inputs".into(),
+                feature_inputs(part, input.feature.as_ref().map(|id| id.as_str()), model)?,
+            );
         }
         out_parts.push(Value::Object(entry));
     }

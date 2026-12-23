@@ -13,6 +13,7 @@
               "An opening 20 mm long and 8 mm wide with round ends in the middle, so 12 mm between the centres of its ends",
               "Round the top edge with 1 mm all the way round"
             ],
+            "tools": ["create_part", "add_sketch", "add_extrude", "add_fillet"],
             "assertions": [
               {
                 "id": "long",
@@ -139,6 +140,7 @@
               "Make the corners 10 mm",
               "Make the opening 30 mm long, so 22 mm between the centres of its ends"
             ],
+            "tools": ["edit_sketch"],
             "assertions": [
               {
                 "id": "long",

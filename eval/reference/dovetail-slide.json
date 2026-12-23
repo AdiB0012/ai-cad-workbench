@@ -13,6 +13,7 @@
               "Create the part slider: 60 x 30 x 8 mm",
               "The tail along the middle of its top"
             ],
+            "tools": ["create_part", "add_sketch", "add_extrude", "add_dovetail"],
             "assertions": [
               {
                 "id": "body_long",
@@ -172,6 +173,7 @@
           "input": {
             "summary": "The dovetail with a loose fit",
             "steps": ["Set the slot's fit to loose", "Set the tail's fit to loose"],
+            "tools": ["set_feature"],
             "assertions": [
               {
                 "id": "body_long",

@@ -13,6 +13,7 @@
               "Create the part cap: 30 x 30 x 14 mm",
               "The pin's hole in the cap's top, with a sliding fit"
             ],
+            "tools": ["create_part", "add_sketch", "add_extrude", "add_pin"],
             "assertions": [
               {
                 "id": "base_long",
@@ -171,6 +172,7 @@
           "input": {
             "summary": "The pin and its hole at 8 mm",
             "steps": ["Set the pin to 8 mm", "Set its hole to 8 mm"],
+            "tools": ["set_feature"],
             "assertions": [
               {
                 "id": "base_long",
