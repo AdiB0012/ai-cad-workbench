@@ -10,6 +10,7 @@ use std::sync::{Arc, RwLock};
 use acw_core::transaction::NoJournal;
 use acw_core::{ChangeSet, ProjectState, Transactions};
 use acw_print::{Catalog, Target};
+use acw_tools::calibration::repin;
 use acw_tools::target::pinned;
 use acw_tools::{
     Actor, CommandPath, Confirmation, Context, CoreExecutor, Envelope, ErrorCode, Geometry,
@@ -148,7 +149,7 @@ fn catalog(calibrated: Vec<Value>) -> SharedCatalog {
 }
 
 /// Two parts made for PLA on a P1S, `plate` with two M3 inserts and a
-/// sliding pin hole, `lid` with nothing from the fit table. With `tpu`,
+/// plain vent, `lid` with nothing from the fit table. With `tpu`,
 /// `tyre` has its own TPU target and an M3 insert.
 fn project(shared: SharedCatalog, tpu: bool) -> CommandPath {
     let mut state = ProjectState::new();
@@ -391,4 +392,43 @@ fn the_core_alone_has_no_calibration() {
     assert!(err.message.contains("calibrate"), "{err:?}");
     // The calibrated path still works.
     ok(&mut path, "apply_calibration", json!({}));
+}
+
+/// F-501, F-904: any table can be pinned on its target, such as a default
+/// one corrected from a print. Only the table changes, and several targets
+/// move in one change.
+#[test]
+fn a_target_takes_any_fit_table_and_keeps_everything_else() {
+    let path = project(catalog(Vec::new()), true);
+    let model = state(&path);
+    let corrected = |name: &str, more_mm: f64| {
+        let mut table = target(&path, name).fit_table;
+        table.hole_shrink_mm += more_mm;
+        table
+    };
+    let (pla, tpu) = (corrected(PLA, 0.05), corrected(TPU, 0.05));
+
+    let one = repin(model, [(PLA, &pla)]).unwrap();
+    assert_eq!(one.parts(), ["plate"]);
+    let sizes = one.sizes();
+    assert_eq!(sizes.len(), 1, "{sizes:?}");
+    assert_eq!(sizes[0].feature, "inserts");
+    assert!(sizes[0].now_mm > sizes[0].was_mm, "{sizes:?}");
+    // Byte for byte, all but the table stays.
+    let mut expected = model.target(PLA).unwrap().clone();
+    expected["fit_table"] = serde_json::to_value(&pla).unwrap();
+    assert_eq!(one.after.target(PLA), Some(&expected));
+    assert_eq!(one.after.target(TPU), model.target(TPU));
+
+    let both = repin(model, [(PLA, &pla), (TPU, &tpu)]).unwrap();
+    assert_eq!(both.parts(), ["plate", "tyre"]);
+    let mut after = model.clone();
+    let inverse = after.apply(&both.change).unwrap();
+    assert_eq!(after, both.after);
+    after.apply(&inverse).unwrap();
+    assert_eq!(&after, model);
+
+    let err = repin(model, [("other", &pla)]).unwrap_err();
+    assert_eq!(err.code, ErrorCode::InvalidInput);
+    assert!(err.message.contains(PLA), "{err:?}");
 }
