@@ -4245,7 +4245,12 @@ mod tests {
         let model = Arc::new(Scripted::new("scripted", [Script::reply(&["Ok"])]));
         wb.set_provider(Some(model));
         let handle = mesh_of(&wb).bodies[0].handle.clone();
-        wb.select(&Target::Face { handle, face: 1 }, false).unwrap();
+        let face = Target::Face {
+            handle,
+            face: 1,
+            part: None,
+        };
+        wb.select(&face, false).unwrap();
         let png = b"\x89PNG\r\n\x1a\n-sketch".to_vec();
         wb.chat_attach("sketch.png", png).unwrap();
         wb.publish();
@@ -7142,11 +7147,13 @@ mod tests {
         let face = Target::Face {
             handle: handle.clone(),
             face: 1,
+            part: Some("plate".into()),
         };
         wb.select(&face, false).unwrap();
         let edge = Target::Edge {
             handle: handle.clone(),
             faces: [0, 1],
+            part: None,
         };
         wb.select(&edge, true).unwrap();
         wb.select(

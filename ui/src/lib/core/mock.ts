@@ -965,8 +965,41 @@ export function mockProjects(): Record<string, MockProject> {
     before: {},
     printed: ['mount', 'lid'],
   };
+  // Four parts of a car, each sketched where it goes, so the nose cone
+  // hides the wheels in it (F-109). The two wheels are of one shape and
+  // stand in one place, so they share a mesh.
+  const sketched = (id: string, centre_mm: [number, number], [w_mm, h_mm, depth]: [number, number, number], why: string): PartView => ({
+    id,
+    made_for,
+    lifecycle: MOCK_MODELED,
+    weight: null,
+    aliases: {},
+    prints: [],
+    fits_off: [],
+    features: [
+      feature('outline', 'sketch', { on: { plane: 'XY' }, entities: [{ id: 'r', rect: { centre_mm, w_mm, h_mm } }] }, `Outline of the ${id}`, 'user'),
+      feature('body', 'extrude', { profile: 'outline', distance_mm: depth, operation: 'new' }, why),
+      ...(id.startsWith('wheel')
+        ? [feature('hub', 'hole', { face: 'body.end', kind: 'bearing_seat', size: '608', at: [{ id: 'c', at_mm: [0, 0] }] }, 'The wheel runs on a 608 bearing')]
+        : []),
+    ],
+  });
+  const car: MockProject = {
+    name: 'car',
+    made_for,
+    parts: [
+      sketched('nose_cone', [90, 0], [180, 70, 50], 'Nose that carries the front wing'),
+      sketched('side_pod', [60, 40], [120, 30, 40], 'Side pod beside the cockpit'),
+      sketched('wheel_front', [60, 0], [40, 40, 25], 'Wheel for the front axle'),
+      sketched('wheel_rear', [60, 0], [40, 40, 25], 'Wheel for the rear axle'),
+    ],
+    parameters: [],
+    history: { undo: [], redo: [] },
+    before: {},
+  };
   return {
     '/projects/gearbox': gearbox,
+    '/projects/car': car,
     '/projects/hinges': hinges,
     '/projects/axle': axle,
     '/projects/enclosure': enclosure,

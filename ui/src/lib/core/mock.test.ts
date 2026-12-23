@@ -655,6 +655,26 @@ describe('mocked core', () => {
     expect((await core.invoke('project_snapshot')).slices.selection).toEqual([]);
   });
 
+  it('names the part a click names when two parts share a mesh, as the core does (F-109)', async () => {
+    const core = createMockCore();
+    await core.invoke('project_open', { folder: '/projects/car' });
+    const { meshes } = (await core.invoke('project_snapshot')).slices;
+    const handles = Object.fromEntries(meshes.map((m) => [m.part, m.bodies[0]?.handle ?? '']));
+    // The two wheels are of one shape and stand in one place.
+    expect(handles.wheel_rear).toBe(handles.wheel_front);
+    expect(new Set(Object.values(handles)).size).toBe(3);
+    const click = async (part?: string) => {
+      await core.invoke('selection_set', { target: { face: { handle: handles.wheel_rear ?? '', face: 1, part } }, add: false });
+      return (await core.invoke('project_snapshot')).slices.selection.map((s) => s.part);
+    };
+    expect(await click('wheel_rear')).toEqual(['wheel_rear']);
+    expect(await click('wheel_front')).toEqual(['wheel_front']);
+    // Without a part, the first with this mesh.
+    expect(await click()).toEqual(['wheel_front']);
+    // A part that does not show this mesh.
+    await expect(click('nose_cone')).rejects.toMatchObject({ code: 'not_shown' });
+  });
+
   it('offers fixes for a change that fails, one after the other, and keeps the last good state (F-214)', async () => {
     const core = createMockCore();
     await core.invoke('project_open', { folder: '/projects/gearbox' });

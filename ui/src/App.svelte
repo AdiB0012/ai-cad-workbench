@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, setContext } from 'svelte';
+  import { onMount, setContext, untrack } from 'svelte';
   import AssistantPanel from './components/AssistantPanel.svelte';
   import ChatMenu from './components/ChatMenu.svelte';
   import ChecksPanel from './components/ChecksPanel.svelte';
@@ -28,6 +28,7 @@
   import { EditMenu } from './lib/menu/edit-menu.svelte';
   import { registerExportActions, registerProjectActions } from './lib/project-actions';
   import { registerShellActions } from './lib/shell-actions';
+  import { partsPointedAt, registerPartVisibility, registerVisibilityActions } from './lib/visibility';
   import { View, systemTheme } from './lib/view.svelte';
 
   const view = new View(systemTheme());
@@ -38,6 +39,7 @@
   registerShellActions(actions, view);
   registerProjectActions(actions, coreState);
   registerFirstRunActions(actions, coreState, view);
+  registerVisibilityActions(actions, coreState, view);
   setContext('view', view);
   setContext('actions', actions);
   setContext('core', coreState);
@@ -48,6 +50,36 @@
   $effect.pre(() => {
     const removes = coreState.parts.map((part) => registerExportActions(actions, coreState, view, part.id));
     return () => removes.forEach((remove) => remove());
+  });
+
+  // So do the eyes of the parts (F-109).
+  $effect.pre(() => {
+    const removes = coreState.parts.map((part) => registerPartVisibility(actions, coreState, view, part.id));
+    return () => removes.forEach((remove) => remove());
+  });
+
+  // Another project starts with every part in view. A part that is gone is
+  // no longer hidden, so one that an undo brings back shows.
+  const folder = $derived(coreState.project?.folder ?? null);
+  $effect.pre(() => {
+    void folder;
+    untrack(() => view.hidden.clear());
+  });
+  $effect.pre(() => {
+    const ids = coreState.parts.map((part) => part.id);
+    untrack(() => view.keepHidden(ids));
+  });
+
+  // The parts a new plan or a waiting change points at show again when it
+  // arrives (F-109), also when one fix's preview takes the place of
+  // another's. The user may hide them once more meanwhile.
+  const plan = $derived(coreState.chat.plans.find((p) => p.state === 'proposed')?.reply ?? null);
+  const pointedAt = $derived(partsPointedAt(coreState).join(' '));
+  $effect.pre(() => {
+    void plan;
+    void coreState.fixes?.previewing;
+    void pointedAt;
+    untrack(() => view.setHidden(partsPointedAt(coreState), false));
   });
 
   let info = $state<AppInfo | null>(null);
@@ -188,13 +220,13 @@
     width: min(420px, calc(100% - 32px));
     z-index: 10;
   }
-  /* At the side, so a fix's ghost stays in view (F-214). */
+  /* At the side, so a fix's ghost stays in view (F-214), below the view menu. */
   .fixes {
     position: absolute;
-    top: 12px;
+    top: 52px;
     right: 12px;
     width: min(340px, calc(100% - 24px));
-    max-height: calc(100% - 24px);
+    max-height: calc(100% - 64px);
     display: flex;
     flex-direction: column;
     z-index: 9;
