@@ -252,8 +252,10 @@ export class ViewportScene {
   private replaced = new Set<string>();
   /** The bodies of hidden parts: kept, but neither drawn nor picked, cut or fitted (F-109). */
   private hidden = new Set<string>();
-  /** Called when the camera moved, by the user or by a view. */
-  onmove: (() => void) | null = null;
+  /** Called when the camera moved: by the user, or by the scene for a view or a fit. */
+  onmove: ((byUser: boolean) => void) | null = null;
+  /** The scene places the camera now, so the move is not the user's. */
+  private placing = false;
 
   constructor(canvas: HTMLCanvasElement, colors: SceneColors) {
     this.renderer = new WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
@@ -267,7 +269,7 @@ export class ViewportScene {
     this.controls.enableDamping = false;
     this.controls.addEventListener('change', () => {
       this.requestRender();
-      this.onmove?.();
+      this.onmove?.(!this.placing);
     });
 
     // Light from the sky, and a headlight that turns with the camera, so
@@ -289,12 +291,9 @@ export class ViewportScene {
   /**
    * Draws `bodies` and nothing else. A body drawn before keeps its
    * geometry, also when it stands elsewhere now; one no longer listed is
-   * removed and freed. When the first
-   * bodies appear in an empty scene, the iso view fits them. On a plate the
-   * camera stays, since the plate was there to look at.
+   * removed and freed. The camera stays: `Framing` says when it moves.
    */
   setBodies(bodies: SceneBody[]): void {
-    const wasEmpty = this.bodies.size === 0;
     const listed = new Set(bodies.map((b) => b.key));
     for (const [key, drawn] of this.bodies) {
       if (!listed.has(key)) {
@@ -335,9 +334,6 @@ export class ViewportScene {
       drawn.waiting = body.waiting;
       drawn.standard = body.standard;
       this.dress(body.key, drawn);
-    }
-    if (wasEmpty && this.bodies.size > 0 && !this.plate.shown) {
-      this.lookFrom('iso');
     }
     this.requestRender();
   }
@@ -870,14 +866,49 @@ export class ViewportScene {
    * on where the camera was.
    */
   lookFrom(view: StandardView, around: Iterable<string> = []): void {
-    const middle = new Box3();
-    for (const key of around) {
+    this.aim(directionOf(view), this.boxOf(around), true);
+  }
+
+  /**
+   * Looks at the bodies `keys` names, of the model and of the ghost, from
+   * where the camera looks now, close enough that they fill the view. With
+   * none of them in view, the camera stays.
+   */
+  frameBodies(keys: ReadonlySet<string>): void {
+    const box = this.ghost.expand(this.boxOf(keys), keys);
+    if (!box.isEmpty()) {
+      const radius = box.getSize(new Vector3()).length() / 2;
+      this.place(box.getCenter(new Vector3()), this.direction(), this.distanceFor(Math.max(radius, 1)));
+    }
+  }
+
+  /** Whether the picture holds all of the bodies `keys` names that are in view, of the model and of the ghost. */
+  holds(keys: ReadonlySet<string>): boolean {
+    const { min, max } = this.ghost.expand(this.boxOf(keys), keys);
+    if (min.x > max.x) {
+      return true;
+    }
+    this.camera.updateMatrixWorld();
+    return [min.x, max.x].every((x) =>
+      [min.y, max.y].every((y) =>
+        [min.z, max.z].every((z) => {
+          const corner = new Vector3(x, y, z).project(this.camera);
+          return Math.max(Math.abs(corner.x), Math.abs(corner.y), Math.abs(corner.z)) <= 1;
+        }),
+      ),
+    );
+  }
+
+  /** The box around the model's bodies that `keys` names, without the hidden ones, in mm. */
+  private boxOf(keys: Iterable<string>): Box3 {
+    const box = new Box3();
+    for (const key of keys) {
       const drawn = this.hidden.has(key) ? undefined : this.bodies.get(key);
       if (drawn) {
-        middle.expandByObject(drawn.mesh);
+        box.expandByObject(drawn.mesh);
       }
     }
-    this.aim(directionOf(view), middle, true);
+    return box;
   }
 
   /** The standard view the camera shows, or `null` once the user turned it. Moving and zooming keep it. */
@@ -919,7 +950,9 @@ export class ViewportScene {
   private place(target: Vector3, direction: Vector3, distance: number): void {
     this.camera.position.copy(target).addScaledVector(direction, distance);
     this.controls.target.copy(target);
+    this.placing = true;
     this.controls.update();
+    this.placing = false;
     this.requestRender();
   }
 
