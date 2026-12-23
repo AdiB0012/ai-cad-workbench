@@ -34,6 +34,7 @@ use crate::preview::{Measured, PreviewView, Side};
 use crate::printers::{DEFAULT_PRINTER, Printers, PrintersView};
 use crate::prints::PrintView;
 use crate::privacy::PrivacyView;
+use crate::problems::{LastRun, Problems, SessionLog};
 use crate::selection::{Selected, Target};
 use crate::settings::{AppSettings, LimitSettings, ProviderKind};
 use crate::target::{MadeFor, TargetChoices};
@@ -124,6 +125,9 @@ pub struct Slices {
     pub first_run: crate::first_run::FirstRunView,
     /// The slicer that opens the user's parts, and what else could (F-509).
     pub slicer: SlicerView,
+    /// How the last run of the app ended, when it crashed or was ended
+    /// from outside, until the user closes the notice (NF-16).
+    pub last_run: Option<LastRun>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -605,7 +609,7 @@ impl From<acw_store::Error> for Failure {
 struct Open {
     session: Session,
     path: CommandPath,
-    log: FileActionLog,
+    log: SessionLog,
 }
 
 impl Open {
@@ -615,10 +619,14 @@ impl Open {
         geometry: Box<dyn Geometry + Send>,
         catalog: SharedCatalog,
         programs: Programs,
+        problems: Problems,
     ) -> Self {
         // One action log per session, named after the time it started.
         let root = opened.session.project().root();
-        let log = FileActionLog::create(root, &at.replace(':', "-"));
+        let log = SessionLog {
+            file: FileActionLog::create(root, &at.replace(':', "-")),
+            problems,
+        };
         let slicer = ProjectSlicer::new(root, programs);
         Self {
             path: CommandPath::new(
@@ -740,6 +748,11 @@ pub struct Workbench {
     /// The slicer and the file manager, shared with the open project's
     /// tools (F-509).
     programs: Programs,
+    /// The app's own logs: the open project's calls go there in outline
+    /// (NF-16).
+    problems: Problems,
+    /// How the last run ended, until the user closes the notice.
+    last_run: Option<LastRun>,
 }
 
 /// How many servers' answers the models slice keeps.
@@ -841,6 +854,8 @@ impl Workbench {
             costs: crate::costs::Costs::default(),
             catalog: SharedCatalog::default(),
             programs: Programs::default(),
+            problems: Problems::default(),
+            last_run: None,
         };
         bench.restock();
         bench
@@ -1347,6 +1362,17 @@ impl Workbench {
         }
     }
 
+    /// The app's own logs, and what they say of its last run (NF-16).
+    pub fn set_problems(&mut self, problems: Problems) {
+        self.last_run = problems.last_run();
+        self.problems = problems;
+    }
+
+    /// The user has read how the last run ended.
+    pub fn last_run_dismiss(&mut self) {
+        self.last_run = None;
+    }
+
     /// The model the assistant talks to, or none (F-300). Its price is
     /// unknown, so its turns are held to every limit but the cost.
     pub fn set_provider(&mut self, provider: Option<Arc<dyn Provider>>) {
@@ -1781,8 +1807,9 @@ impl Workbench {
                 let geometry = (self.geometry)(opened.session.project().root());
                 let catalog = Arc::clone(&self.catalog);
                 let programs = self.programs.clone();
+                let problems = self.problems.clone();
                 Phase::Open(Box::new(Open::new(
-                    *opened, at, geometry, catalog, programs,
+                    *opened, at, geometry, catalog, programs, problems,
                 )))
             }
             Opening::Recover(recovery) => Phase::Recovering(recovery),
@@ -2713,6 +2740,7 @@ impl Workbench {
             .view(&self.settings.models, self.project_folder().as_deref());
         slices.first_run = crate::first_run::view(&self.settings);
         slices.slicer = self.programs.view();
+        slices.last_run = self.last_run.clone();
         slices
     }
 
@@ -2813,6 +2841,7 @@ impl Workbench {
                     target_change: None,
                     first_run: crate::first_run::FirstRunView::default(),
                     slicer: SlicerView::default(),
+                    last_run: None,
                 }
             }
         }
@@ -8631,6 +8660,7 @@ mod tests {
             panic!("no project is open");
         };
         open.log
+            .file
             .read()
             .unwrap()
             .into_iter()

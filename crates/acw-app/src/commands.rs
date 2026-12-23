@@ -227,6 +227,19 @@ impl Bench {
         }
     }
 
+    /// The app's own logs (NF-16), before the window starts: its first
+    /// snapshot says how the last run ended.
+    pub fn set_problems(&self, problems: crate::problems::Problems) {
+        let mut bench = self
+            .workbench
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        bench.set_problems(problems);
+        if bench.publish().is_some() {
+            *self.shown.lock().unwrap_or_else(PoisonError::into_inner) = bench.snapshot();
+        }
+    }
+
     /// Opens the library database in the app-data `folder` on a blocking
     /// thread (F-502). Until it is open, the window shows the built-in
     /// materials and edits wait; if it does not open, the window says why.

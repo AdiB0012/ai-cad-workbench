@@ -38,12 +38,16 @@
 //!
 //! The assistant's conversations are files of a project too ([`chats`],
 //! D-11). What a line of one means is `acw-agent`'s business.
+//!
+//! The [`logs`] are files in the app's own log folder: they have a size
+//! limit, and a mark there tells a run of the app that crashed (NF-16).
 
 pub mod chats;
 pub mod error;
 pub mod files;
 pub mod layout;
 pub mod library;
+pub mod logs;
 pub mod migrate;
 pub mod project;
 pub mod session;
@@ -52,5 +56,6 @@ pub use chats::{ChatFile, Listed};
 pub use error::Error;
 pub use library::ledger::{LedgerRow, LedgerTotal};
 pub use library::{CalibrationRow, Library, MaterialRow, PrinterRow};
+pub use logs::{RunMark, SizedLog};
 pub use project::{Manifest, Params, Project};
 pub use session::{AutosaveClock, FileJournal, Opened, Opening, Recovery, Session};

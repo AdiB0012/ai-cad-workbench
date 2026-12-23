@@ -30,6 +30,7 @@ use serde::Serialize;
 use serde_json::{Map, Value, json};
 
 use crate::Error;
+use crate::problems::{Problems, worker_log};
 use crate::turn::Halt;
 use crate::workbench::MakeGeometry;
 
@@ -244,8 +245,13 @@ pub struct Started {
 /// makes each project's geometry. The worker itself starts on the first
 /// rebuild and is kept warm (architecture, "Runtime processes"); its own
 /// output goes to `geometry.log` in the app's log folder. `halt` stops the
-/// worker's running call when the user stops an AI turn (F-209).
-pub fn start<R: tauri::Runtime>(app: &tauri::AppHandle<R>, halt: Halt) -> Result<Started, Error> {
+/// worker's running call when the user stops an AI turn (F-209). `problems`
+/// keeps its crashes, also those a retry hides (NF-16).
+pub fn start<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    halt: Halt,
+    problems: Problems,
+) -> Result<Started, Error> {
     use tauri::Manager as _;
     let resource_dir = app
         .path()
@@ -261,7 +267,7 @@ pub fn start<R: tauri::Runtime>(app: &tauri::AppHandle<R>, halt: Halt) -> Result
     let log = app.path().app_log_dir().ok().and_then(|dir| {
         std::fs::create_dir_all(&dir)
             .ok()
-            .map(|()| dir.join("geometry.log"))
+            .map(|()| worker_log(&dir))
     });
     let app_cache = app.path().app_cache_dir().ok();
     let mut spec = worker_spec(python, log);
@@ -269,6 +275,7 @@ pub fn start<R: tauri::Runtime>(app: &tauri::AppHandle<R>, halt: Halt) -> Result
         spec = with_app_cache(spec, folder);
     }
     let (supervisor, make) = session(spec, halt);
+    supervisor.on_failure(move |err, said| problems.worker_failed(err, said));
     let exporter = Exporter::new(supervisor, app_cache.as_deref());
     Ok(Started { make, exporter })
 }

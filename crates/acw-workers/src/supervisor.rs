@@ -13,16 +13,19 @@
 //!   it needs, so a restarted worker needs nothing restored, and the core's
 //!   journal keeps every edit (NF-08).
 //! - One call at a time per worker; the R2 pool runs parts in parallel.
+//! - A failure that a retry or a restart hides is still told, to the
+//!   function given to [`Supervisor::on_failure`]: the app's error log
+//!   keeps it, with what the worker last wrote (NF-16).
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::process::Stdio;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use tokio::io::BufReader;
+use tokio::io::{AsyncReadExt, AsyncSeekExt, BufReader};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 use tokio::sync::{Mutex, watch};
 use tokio::task::JoinHandle;
@@ -90,6 +93,14 @@ impl WorkerSpec {
     }
 }
 
+/// How much of what a worker wrote goes with its failure: enough for the
+/// trace of a crash.
+const SAID: u64 = 8 * 1024;
+
+/// Gets each failure of a worker, with the end of what it wrote to its log
+/// file since it started.
+type OnFailure = Box<dyn Fn(&WorkerError, &str) + Send + Sync>;
+
 /// What the supervisor knows about a worker, for logs and the status bar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct WorkerStatus {
@@ -115,6 +126,10 @@ struct Record {
     pid: Option<u32>,
     running: bool,
     stopped: bool,
+    /// How long the log file was when the running worker started.
+    log_from: u64,
+    /// The last answer to `health`.
+    health: Option<Value>,
 }
 
 /// How a worker process ended.
@@ -145,6 +160,26 @@ enum Failure {
     Cancelled,
 }
 
+impl Failure {
+    fn error(self, worker: String, method: String, exit: Exit, limit: Duration) -> WorkerError {
+        match self {
+            Self::Died => WorkerError::Crashed {
+                worker,
+                method,
+                code: exit.code,
+                signal: exit.signal,
+            },
+            Self::Protocol(message) => WorkerError::Protocol { worker, message },
+            Self::TimedOut => WorkerError::TimedOut {
+                worker,
+                method,
+                limit,
+            },
+            Self::Cancelled => WorkerError::Cancelled { worker, method },
+        }
+    }
+}
+
 struct Slot {
     spec: WorkerSpec,
     /// Held for the whole of a call, so a worker has one call at a time.
@@ -153,6 +188,7 @@ struct Slot {
     /// Bumped by [`Supervisor::cancel`]; a call that sees it change stops.
     cancel: watch::Sender<u64>,
     next_id: AtomicU64,
+    on_failure: Arc<OnceLock<OnFailure>>,
 }
 
 impl Slot {
@@ -169,6 +205,7 @@ impl Slot {
             worker: self.spec.name.clone(),
             source,
         };
+        let mut log_from = 0;
         let stderr = match &self.spec.log_file {
             Some(path) => {
                 if let Some(dir) = path.parent() {
@@ -180,6 +217,7 @@ impl Slot {
                     .open(path)
                     .await
                     .map_err(start_error)?;
+                log_from = file.metadata().await.map_or(0, |log| log.len());
                 Stdio::from(file.into_std().await)
             }
             None => Stdio::null(),
@@ -210,6 +248,7 @@ impl Slot {
         record.starts += 1;
         record.pid = child.id();
         record.running = true;
+        record.log_from = log_from;
         Ok(Process {
             child,
             stdin,
@@ -231,12 +270,52 @@ impl Slot {
         record.next_start = Some(Instant::now() + self.spec.backoff(record.failures_in_row));
     }
 
+    /// Tells a failure to whoever asked for them. A cancelled call is no
+    /// failure: the user or a newer edit stopped it.
+    async fn tell(&self, err: &WorkerError) {
+        if matches!(err, WorkerError::Cancelled { .. }) {
+            return;
+        }
+        if let Some(on_failure) = self.on_failure.get() {
+            on_failure(err, &self.said().await);
+        }
+    }
+
+    /// The end of what the worker wrote to its log file since it started.
+    /// Empty without a log file, and when it cannot be read.
+    async fn said(&self) -> String {
+        let Some(path) = &self.spec.log_file else {
+            return String::new();
+        };
+        let from = self.record().log_from;
+        let read = async {
+            let mut log = tokio::fs::File::open(path).await?;
+            let start = from.max(log.metadata().await?.len().saturating_sub(SAID));
+            log.seek(std::io::SeekFrom::Start(start)).await?;
+            let mut bytes = Vec::new();
+            log.take(SAID).read_to_end(&mut bytes).await?;
+            std::io::Result::Ok(bytes)
+        };
+        let bytes = read.await.unwrap_or_default();
+        String::from_utf8_lossy(&bytes).into_owned()
+    }
+
     /// Kill a process the supervisor gave up on.
     async fn kill(&self, process: Option<Process>) {
         if let Some(mut process) = process {
             let _ = process.child.start_kill();
             let _ = process.child.wait().await;
         }
+    }
+
+    /// End a process after `failure`: one that died says how, any other is
+    /// killed.
+    async fn end(&self, process: Option<Process>, failure: &Failure) -> Exit {
+        if matches!(failure, Failure::Died) {
+            return self.ended(process).await;
+        }
+        self.kill(process).await;
+        Exit::default()
     }
 
     /// How a process that closed its pipe ended. It gets a moment to exit
@@ -318,6 +397,7 @@ impl Slot {
                 Ok(process) => *guard = Some(process),
                 Err(err) => {
                     self.failed();
+                    self.tell(&err).await;
                     return Err(err);
                 }
             }
@@ -335,6 +415,9 @@ impl Slot {
         match outcome {
             Ok(Reply::Result(value)) => {
                 self.succeeded();
+                if method == "health" {
+                    self.record().health = Some(value.clone());
+                }
                 Ok(value)
             }
             Ok(Reply::Error(err)) => {
@@ -349,30 +432,11 @@ impl Slot {
                 })
             }
             Err(failure) => {
-                let process = guard.take();
-                let exit = match failure {
-                    Failure::Died => self.ended(process).await,
-                    _ => {
-                        self.kill(process).await;
-                        Exit::default()
-                    }
-                };
+                let exit = self.end(guard.take(), &failure).await;
                 self.failed();
-                Err(match failure {
-                    Failure::Died => WorkerError::Crashed {
-                        worker,
-                        method,
-                        code: exit.code,
-                        signal: exit.signal,
-                    },
-                    Failure::Protocol(message) => WorkerError::Protocol { worker, message },
-                    Failure::TimedOut => WorkerError::TimedOut {
-                        worker,
-                        method,
-                        limit,
-                    },
-                    Failure::Cancelled => WorkerError::Cancelled { worker, method },
-                })
+                let err = failure.error(worker, method, exit, limit);
+                self.tell(&err).await;
+                Err(err)
             }
         }
     }
@@ -397,23 +461,34 @@ impl Slot {
             if starts > 0 && due {
                 match self.start().await {
                     Ok(process) => *guard = Some(process),
-                    Err(_) => self.failed(),
+                    Err(err) => {
+                        self.failed();
+                        self.tell(&err).await;
+                    }
                 }
             }
             return;
         };
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        let health = timeout(
-            self.spec.health_limit,
-            Self::exchange(process, id, "health", json!({})),
-        )
-        .await;
+        let limit = self.spec.health_limit;
+        let health = timeout(limit, Self::exchange(process, id, "health", json!({}))).await;
         // A worker that does not answer health, or answers it with an
         // error, is not fit for the next call.
-        if !matches!(health, Ok(Ok(Reply::Result(_)))) {
-            self.kill(guard.take()).await;
-            self.failed();
-        }
+        let failure = match health {
+            Ok(Ok(Reply::Result(value))) => {
+                self.record().health = Some(value);
+                return;
+            }
+            Ok(Ok(Reply::Error(err))) => {
+                Failure::Protocol(format!("health answered an error: {}", err.message))
+            }
+            Ok(Err(failure)) => failure,
+            Err(_) => Failure::TimedOut,
+        };
+        let exit = self.end(guard.take(), &failure).await;
+        self.failed();
+        let err = failure.error(self.spec.name.clone(), "health".into(), exit, limit);
+        self.tell(&err).await;
     }
 
     async fn shutdown(&self) {
@@ -446,6 +521,7 @@ impl Slot {
 pub struct Supervisor {
     slots: BTreeMap<String, Arc<Slot>>,
     heartbeats: Vec<JoinHandle<()>>,
+    on_failure: Arc<OnceLock<OnFailure>>,
 }
 
 impl Supervisor {
@@ -455,6 +531,7 @@ impl Supervisor {
     pub fn new(specs: impl IntoIterator<Item = WorkerSpec>) -> Self {
         let mut slots = BTreeMap::new();
         let mut heartbeats = Vec::new();
+        let on_failure = Arc::new(OnceLock::new());
         for spec in specs {
             let (cancel, _) = watch::channel(0);
             let every = spec.heartbeat_every;
@@ -464,6 +541,7 @@ impl Supervisor {
                 record: std::sync::Mutex::new(Record::default()),
                 cancel,
                 next_id: AtomicU64::new(1),
+                on_failure: Arc::clone(&on_failure),
             });
             if !every.is_zero() {
                 let beat = Arc::clone(&slot);
@@ -476,7 +554,20 @@ impl Supervisor {
             }
             slots.insert(slot.spec.name.clone(), slot);
         }
-        Self { slots, heartbeats }
+        Self {
+            slots,
+            heartbeats,
+            on_failure,
+        }
+    }
+
+    /// Calls `told` for each worker that crashes, runs out of time, breaks
+    /// the protocol or does not start, also when a retry or the heartbeat
+    /// makes good for it. `told` also gets the end of what the worker wrote
+    /// to its log file since it started. It is set once; it runs on the
+    /// call's own task, so it is quick.
+    pub fn on_failure(&self, told: impl Fn(&WorkerError, &str) + Send + Sync + 'static) {
+        let _ = self.on_failure.set(Box::new(told));
     }
 
     fn slot(&self, worker: &str) -> Result<&Arc<Slot>, WorkerError> {
@@ -548,6 +639,12 @@ impl Supervisor {
             starts: record.starts,
             failures_in_row: record.failures_in_row,
         })
+    }
+
+    /// The worker's last answer to `health`, by a call or the heartbeat:
+    /// its versions and the kernel's state.
+    pub fn health(&self, worker: &str) -> Option<Value> {
+        self.slots.get(worker)?.record().health.clone()
     }
 
     /// Stop every worker: ask it to shut down, and kill it if it does not.

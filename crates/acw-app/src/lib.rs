@@ -32,7 +32,9 @@ pub mod preview;
 pub mod printers;
 pub mod prints;
 pub mod privacy;
+pub mod problems;
 pub mod report;
+pub mod scrub;
 pub mod selection;
 pub mod settings;
 pub mod startup;
@@ -52,6 +54,8 @@ use tauri::{AppHandle, Manager, RunEvent, Runtime};
 pub use args::Options;
 use commands::Bench;
 pub use error::Error;
+use problems::Problems;
+use scrub::Scrub;
 use startup::{EXIT_FAILED, EXIT_NOT_READY, EXIT_USAGE, SMOKE_TIMEOUT_MS, SmokeReport, StartClock};
 use workbench::Workbench;
 
@@ -67,6 +71,9 @@ pub struct Shell {
     /// pick, such as a test's scripted one. `None` connects the settings'
     /// model at start (F-300).
     pub provider: Option<Arc<dyn Provider>>,
+    /// The app's own logs, which a problem report is made from (NF-16). A
+    /// shell without them keeps nothing.
+    pub problems: Problems,
 }
 
 impl std::fmt::Debug for Shell {
@@ -90,6 +97,7 @@ impl Shell {
             clock: Arc::new(clock),
             smoke_timeout: Duration::from_millis(SMOKE_TIMEOUT_MS),
             provider: None,
+            problems: Problems::default(),
         }
     }
 
@@ -114,6 +122,8 @@ pub fn builder<R: Runtime>(builder: tauri::Builder<R>, shell: Shell) -> tauri::B
         .then(|| (Arc::clone(&shell.clock), shell.smoke_timeout));
     let bench = Bench::default();
     bench.set_provider(shell.provider.clone());
+    bench.set_problems(shell.problems.clone());
+    let problems = shell.problems.clone();
     let saver = bench.clone();
     let rebuilder = bench.clone();
     let meshes = bench.clone();
@@ -240,7 +250,7 @@ pub fn builder<R: Runtime>(builder: tauri::Builder<R>, shell: Shell) -> tauri::B
             networker.look_for_slicers_in_background(app.handle());
             // Without the worker, parameters still change; parts do not
             // (F-104).
-            match geometry::start(app.handle(), rebuilder.worker_halt()) {
+            match geometry::start(app.handle(), rebuilder.worker_halt(), problems) {
                 Ok(started) => {
                     rebuilder.set_geometry(started.make);
                     app.state::<calibration::Coupons>().set(started.exporter);
@@ -359,9 +369,24 @@ where
     if options.check_geometry {
         return geometry::run_check(context.package_info());
     }
-    let shell = Shell::new(options, clock);
+    let mut shell = Shell::new(options, clock);
+    // From here on the app keeps what goes wrong, a failed start included.
+    // A smoke run is a check of the installer, not a use of the app.
+    if !shell.options.smoke
+        && let Some(folder) = problems::folder(&context.config().identifier)
+    {
+        shell.problems = Problems::new(&folder, Scrub::system());
+        report::keep(shell.problems.clone());
+        shell.problems.start_run();
+    }
+    let problems = shell.problems.clone();
     match builder(tauri::Builder::default(), shell).build(context) {
-        Ok(app) => app.run_return(|handle, event| save_on_exit(handle, &event)),
+        Ok(app) => {
+            let code = app.run_return(|handle, event| save_on_exit(handle, &event));
+            // The project is saved and closed: this run ended as it should.
+            problems.finish_run();
+            code
+        }
         Err(err) => {
             crate::report!("{}", Error::from(err));
             EXIT_FAILED
