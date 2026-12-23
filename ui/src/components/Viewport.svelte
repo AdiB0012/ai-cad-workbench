@@ -18,6 +18,7 @@
     type SceneColors,
     type Section,
   } from '../lib/viewport/scene';
+  import { pictureKey, pictureStands } from '../lib/viewport/picture';
   import { STANDARD_VIEWS, VIEW_KEYS, type StandardView } from '../lib/viewport/views';
   import { ghostOf, hiddenKeys, plateGhost, plateStands, replacedBy, sceneBodies, standsOf, type Ghost, type Stand } from '../lib/viewport/stands';
   import type { SelectTarget, Selected } from '../lib/core';
@@ -414,6 +415,17 @@
     };
   }
 
+  /** How long the model stays as it is before its picture is drawn. */
+  const PICTURE_WAIT_MS = 1000;
+
+  /** The bytes of `blob` in base64. */
+  async function base64Of(blob: Blob): Promise<string> {
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    let text = '';
+    for (const byte of bytes) text += String.fromCharCode(byte);
+    return btoa(text);
+  }
+
   /** Calls `changed` whenever the device pixel ratio changes. */
   function watchPixelRatio(changed: () => void): () => void {
     let query: MediaQueryList | null = null;
@@ -584,6 +596,38 @@
       if (reports || (!appears && (switched || goes))) current.fitView();
       else if (appears) current.fitPlate();
     });
+  });
+
+  // ACW-96: the list of recent projects shows a small picture of each model.
+  // It is drawn when the model has not changed for a moment, so an edit in
+  // steps draws one, and it shows the whole model, whatever the view hides.
+  let pictured = '';
+  $effect(() => {
+    const current = scene;
+    const folder = core.project?.folder;
+    const bodies = pictureStands(core.meshes, core.places);
+    // The meshes load after the core named them, some later than that moment.
+    void drawn;
+    if (!current || folder === undefined || bodies === null || bodies.length === 0) {
+      return;
+    }
+    const key = pictureKey(folder, bodies);
+    const kept = core.recent.items.some((item) => item.folder === folder && item.picture !== null);
+    if (key === pictured && kept) {
+      return;
+    }
+    const later = setTimeout(() => {
+      const loaded = sceneBodies(bodies, loadedBodies);
+      // A mesh that did not load would be missing in the picture.
+      if (loaded.length < bodies.length) {
+        return;
+      }
+      pictured = key;
+      current.picture(loaded)?.toBlob((png) => {
+        if (png) void base64Of(png).then((picture) => core.keepPicture(folder, picture));
+      });
+    }, PICTURE_WAIT_MS);
+    return () => clearTimeout(later);
   });
 
   // The user hid a part or shows it again. New meshes are followed above,

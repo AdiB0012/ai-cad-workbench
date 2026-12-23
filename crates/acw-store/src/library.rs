@@ -22,6 +22,7 @@ use crate::error::Error;
 
 pub mod chats;
 pub mod ledger;
+pub mod recent;
 
 /// The library's file name in the app-data folder.
 pub const FILE_NAME: &str = "library.sqlite3";
@@ -74,6 +75,19 @@ pub const MIGRATIONS: &[&str] = &[
     // somewhere else, so its text counts as outside text.
     "CREATE TABLE chat_files (
         sha256 TEXT PRIMARY KEY NOT NULL
+    ) STRICT;",
+    // Version 6 (ACW-96): the projects opened last. `key` is the folder's
+    // real path, `folder` the path as the user opened it, `opened_at` RFC
+    // 3339 in UTC. `picture` is a small PNG of the model. A higher `id` was
+    // opened later.
+    "CREATE TABLE recent_projects (
+        id INTEGER PRIMARY KEY NOT NULL,
+        key TEXT UNIQUE NOT NULL,
+        folder TEXT NOT NULL,
+        name TEXT NOT NULL,
+        opened_at TEXT NOT NULL,
+        picture BLOB,
+        picture_sha256 TEXT
     ) STRICT;",
 ];
 
@@ -381,12 +395,13 @@ mod tests {
     #[test]
     fn a_new_library_has_the_current_schema_and_no_rows() {
         let library = Library::in_memory().unwrap();
-        assert_eq!(version(library.path(), &library.conn).unwrap(), 5);
-        assert_eq!(schema_version(), 5);
+        assert_eq!(version(library.path(), &library.conn).unwrap(), 6);
+        assert_eq!(schema_version(), 6);
         assert!(library.ledger_month("2026-12").unwrap().is_empty());
         assert!(library.materials().unwrap().is_empty());
         assert!(library.calibrations().unwrap().is_empty());
         assert!(library.printers().unwrap().is_empty());
+        assert!(library.recent_projects().unwrap().is_empty());
     }
 
     fn calibration(printer: &str, material: &str, toml: &str) -> CalibrationRow {

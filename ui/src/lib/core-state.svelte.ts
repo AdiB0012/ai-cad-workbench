@@ -48,6 +48,7 @@ import type {
   TargetChoices,
   Selected,
   ProjectInfo,
+  RecentView,
   RecoveryView,
   SavedCoupon,
   Slicer,
@@ -164,6 +165,10 @@ export class CoreState {
   firstRun = $state<FirstRunView>({ open: false, printer_picked: false, printable_s: null });
   /** The slicer that opens the user's parts, and what else could (F-509): the core's slicer slice. */
   slicer = $state<SlicerInUse>({ looked: false, found: [], chosen: null, in_use: null });
+  /** The projects opened last (ACW-96): the core's recent slice. */
+  recent = $state<RecentView>({ items: [], error: null });
+  /** The recent project that opens now: its drive may take some seconds to answer. */
+  openingRecent = $state<string | null>(null);
   /** What the open project and its parts can be made for (F-800): the core's targets slice. */
   targets = $state<TargetChoices>({ printers: [], materials: [] });
   /**
@@ -357,6 +362,7 @@ export class CoreState {
     if (set.target_change !== undefined) this.targetChange = set.target_change;
     if (set.first_run !== undefined) this.firstRun = set.first_run;
     if (set.slicer !== undefined) this.slicer = set.slicer;
+    if (set.recent !== undefined) this.recent = set.recent;
     this.revision = revision;
     const still = [];
     for (const waiter of this.waiting) {
@@ -428,14 +434,76 @@ export class CoreState {
    * so it does not count as pending.
    */
   async pickAnd(command: 'project_open' | 'project_create', title: string): Promise<boolean> {
-    let folder: string | null;
+    const folder = await this.pickFolder(title);
+    return folder === null ? false : this.run(command, { folder });
+  }
+
+  /** The folder the user picks in the system's picker, or `null`. */
+  private async pickFolder(title: string): Promise<string | null> {
     try {
-      folder = await this.core.invoke('project_pick_folder', { title });
+      return await this.core.invoke('project_pick_folder', { title });
+    } catch (err) {
+      this.failed(err);
+      return null;
+    }
+  }
+
+  /**
+   * Opens the recent project in `folder` (ACW-96). It skips the queue: a
+   * drive that does not answer takes some seconds to say so, and holds up
+   * no other command meanwhile. Resolves to whether it opened.
+   */
+  async openRecent(folder: string): Promise<boolean> {
+    if (this.openingRecent !== null) return false;
+    this.openingRecent = folder;
+    this.pending += 1;
+    try {
+      const applied = await this.core.invoke('recent_open', { folder });
+      this.failure = null;
+      await this.caughtUp(applied.revision);
+      return true;
     } catch (err) {
       this.failed(err);
       return false;
+    } finally {
+      this.pending -= 1;
+      this.openingRecent = null;
     }
-    return folder === null ? false : this.run(command, { folder });
+  }
+
+  /** Lets the user show where the recent project of `folder` is now, and opens it there. */
+  async findRecent(folder: string, title: string): Promise<boolean> {
+    const to = await this.pickFolder(title);
+    return to === null ? false : this.run('recent_moved', { folder, to });
+  }
+
+  /** Takes a project off the list of recent ones; its folder stays. */
+  removeRecent(folder: string): Promise<boolean> {
+    return this.run('recent_remove', { folder });
+  }
+
+  /** Asks the core to look again whether the recent projects are where the list says. */
+  lookForRecent(): void {
+    this.core.invoke('recent_look').catch((err: unknown) => console.error('recent_look failed:', err));
+  }
+
+  /** The picture of a recent project, a PNG in base64, or `null`: without it the list still works. */
+  async recentPicture(folder: string): Promise<string | null> {
+    try {
+      return await this.core.invoke('recent_picture', { folder });
+    } catch (err) {
+      console.error('recent_picture failed:', err);
+      return null;
+    }
+  }
+
+  /** Hands the core a picture of the open project's model. Nobody waits for it, so a failure stops nothing. */
+  async keepPicture(folder: string, picture: string): Promise<void> {
+    try {
+      await this.core.invoke('project_picture', { folder, picture });
+    } catch (err) {
+      console.error('project_picture failed:', err);
+    }
   }
 
   /** Undo, based on the model revision the window shows when it is sent (F-205). */

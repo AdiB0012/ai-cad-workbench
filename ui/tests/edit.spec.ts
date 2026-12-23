@@ -352,7 +352,7 @@ test('another project starts with no pick and no answer', async ({ page }) => {
   await page.keyboard.press('Enter');
   await expect(page.getByRole('banner')).toContainText('No project open');
   await page.evaluate(() => window.__acwMockCore?.pickFolder('/projects/gearbox'));
-  await panel(page).getByRole('button', { name: 'Open project…' }).click();
+  await page.getByRole('main', { name: 'Your projects' }).getByRole('button', { name: 'Open project…' }).click();
   await expect(page.getByRole('banner')).toContainText('gearbox');
 
   await expect(properties(page)).toContainText('Select a feature to see its properties.');

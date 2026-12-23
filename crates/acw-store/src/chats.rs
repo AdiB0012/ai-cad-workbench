@@ -344,7 +344,7 @@ impl ChatFile {
     }
 }
 
-fn hex(digest: Sha256) -> String {
+pub(crate) fn hex(digest: Sha256) -> String {
     digest
         .finalize()
         .iter()
