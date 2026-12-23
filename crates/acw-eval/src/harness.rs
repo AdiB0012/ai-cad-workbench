@@ -265,8 +265,15 @@ impl Harness {
                     .map_err(|f| Error::Setup(f.detail))?;
             }
         }
-        if !self.wb.snapshot().slices.chat.model.is_some() {
-            return Err(Error::Setup("no model is connected".into()));
+        // The snapshot holds what was published last.
+        self.wb.publish();
+        let slices = self.wb.snapshot().slices;
+        if slices.chat.model.is_none() {
+            let why = slices.models.error.map(|f| format!(": {}", f.detail));
+            return Err(Error::Setup(format!(
+                "the model did not connect{}",
+                why.unwrap_or_default()
+            )));
         }
         self.window_tokens = self.wb.abilities().context_tokens;
         Ok(())
