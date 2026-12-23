@@ -1702,6 +1702,18 @@ export interface Edited {
   result: EditResult;
 }
 
+/** One of the calls that a hand edit makes together: a tool and its input. */
+export interface EditCall {
+  tool: string;
+  input: unknown;
+}
+
+/** What `edit_calls` would answer, and its ghost: `null` when a call is refused. */
+export interface EditDraft {
+  result: EditResult;
+  preview: PreviewView | null;
+}
+
 /**
  * A tool the right-click menu may offer (F-120): one a model may call too,
  * that changes or reads the model, with its input schema (Appendix A).
@@ -1834,6 +1846,13 @@ export interface Commands {
   };
   /** What `edit_call` would answer, committing nothing (architecture, "Live edits"). */
   edit_preview: { args: { tool: string; input: unknown; based_on: number }; result: EditResult };
+  /**
+   * Several calls as one hand edit, such as a sketch and its extrusion: they
+   * commit together as one undo step named `label`, or not at all (F-902).
+   */
+  edit_calls: { args: { calls: EditCall[]; label: string; based_on: number }; result: Edited };
+  /** What `edit_calls` would answer, with the model as it would be; it commits nothing. */
+  edit_calls_preview: { args: { calls: EditCall[]; based_on: number }; result: EditDraft };
   /**
    * Corrects the fit table of a part's printer and material from what the
    * user reported on its prints (F-904): the library keeps the corrected

@@ -103,6 +103,11 @@ function everNeeded(schema: Schema): string[] {
   return [schema, ...branches].flatMap((s) => ((s as Schema | undefined)?.required ?? []) as string[]);
 }
 
+/** Whether the choice `name` is one of `deciding`, so it goes before the fields that follow from it. A number, such as a cut's distance, stays where it is. */
+function decides(deciding: string[], name: string, kind: FieldKind): boolean {
+  return kind.kind === 'choice' && deciding.includes(name);
+}
+
 /**
  * Tools whose schema alone makes no right form. `place_part` without `on`
  * takes the part out of its place, and no short form asks for a place on
@@ -153,7 +158,7 @@ export function formFor(tool: MenuTool, target: Target): ToolForm | null {
   }
   // What decides the other fields comes first, and a position last.
   const first = deciding(schema);
-  const place = ({ name, kind }: AskedField) => (first.includes(name) ? 0 : kind.kind === 'position' ? 2 : 1);
+  const place = ({ name, kind }: AskedField) => (decides(first, name, kind) ? 0 : kind.kind === 'position' ? 2 : 1);
   asks.sort((a, b) => place(a) - place(b));
   return { tool, target, field, value: valueFor(field, fields[field]!, target.references)!, asks, needs: [] };
 }
@@ -243,7 +248,7 @@ export function barForm(tool: MenuTool, target: Target, group: string | null = n
   // Picks come first, then what decides the other fields, and a position last.
   const first = deciding(tool.input);
   const place = ({ name, kind }: AskedField) =>
-    kind.kind === 'pick' ? 0 : first.includes(name) ? 1 : kind.kind === 'position' ? 3 : 2;
+    kind.kind === 'pick' ? 0 : decides(first, name, kind) ? 1 : kind.kind === 'position' ? 3 : 2;
   asks.sort((a, b) => place(a) - place(b));
   return { tool, target, field: null, value: null, asks, needs };
 }
@@ -278,7 +283,7 @@ export function formsFor(tools: MenuTool[], target: Target | null): ToolForm[] {
     .sort((a, b) => rank(a) - rank(b) || a.tool.name.localeCompare(b.tool.name));
 }
 
-/** What the user has typed, by field. A position is its X and Y, `features` and `profiles` the ticked ids. */
+/** What the user has typed, by field. Positions are the X and Y of each, one after the other; `features` and `profiles` the ticked ids. */
 export type Values = Record<string, string | boolean | string[]>;
 
 /** The feature types a mirror copies from its body (Appendix B, 4.3). It also copies a standard part, which has no body. */
@@ -368,6 +373,11 @@ export function stillOffered(form: ToolForm, part: PartView | undefined, typed: 
   return values;
 }
 
+/** The positions a field holds, each its X and Y. */
+export function pairsOf(typed: string[]): [string, string][] {
+  return typed.flatMap((x, i): [string, string][] => (i % 2 === 0 ? [[x, typed[i + 1] ?? '']] : []));
+}
+
 /** A field's value as the tool takes it, or `undefined` while it is empty. */
 function given(form: ToolForm, { name, kind }: AskedField, values: Values, parameters: string[]): InputValue | undefined {
   const typed = values[name];
@@ -385,7 +395,7 @@ function given(form: ToolForm, { name, kind }: AskedField, values: Values, param
     if (kind.kind === 'sketches') return typed.length > 1 ? typed : undefined;
     if (kind.kind !== 'position') return typed.length > 0 ? typed : undefined;
     if (typed.some((text) => text.trim() === '')) return undefined;
-    return [{ id: 'p1', at_mm: typed.map((text) => quantityValue(text, parameters)) }];
+    return pairsOf(typed).map((at, i) => ({ id: `p${i + 1}`, at_mm: at.map((text) => quantityValue(text, parameters)) }));
   }
   const text = typed.trim();
   // A word picked while the field still offered it is not sent.

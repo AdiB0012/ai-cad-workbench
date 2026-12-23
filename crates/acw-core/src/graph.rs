@@ -558,7 +558,8 @@ feature_type!(
     /// A sketch's closed loops pushed along the sketch normal.
     Extrude {
         pub profile: String,
-        /// The total length, also for a symmetric extrusion.
+        /// The total length, also for a symmetric extrusion, or `through`
+        /// for a cut through the whole body.
         pub distance: Quantity,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub direction: Option<Direction>,

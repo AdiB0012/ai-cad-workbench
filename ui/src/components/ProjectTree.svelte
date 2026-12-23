@@ -10,7 +10,8 @@
   // right-click, or the keyboard's menu key, opens the menu of a feature or
   // a part (F-120). The eye beside each part hides it in the viewport and
   // shows it again, and the button below the eye shows only that part
-  // (F-109). Below the properties, the prints of the part in view
+  // (F-109). "New part" adds an empty one, and its row offers the first
+  // shape (F-107). Below the properties, the prints of the part in view
   // (F-903). Print prep has them beside the assistant and folds the tree
   // away below its own list; folded, its actions stay in the palette.
   import { getContext, tick } from 'svelte';
@@ -19,11 +20,13 @@
   import { t } from '../lib/i18n/index.svelte';
   import { massLine, massTitle } from '../lib/mass';
   import { lifecycleLabel, lifecycleTitle } from '../lib/lifecycle';
+  import { openTool } from '../lib/menu/design-bar';
   import type { EditMenu } from '../lib/menu/edit-menu.svelte';
   import ActionButton from './ActionButton.svelte';
   import ExportMenu from './ExportMenu.svelte';
   import Icon from './Icon.svelte';
   import FeatureProperties from './FeatureProperties.svelte';
+  import NewPart from './NewPart.svelte';
   import ParameterList from './ParameterList.svelte';
   import PartPrints from './PartPrints.svelte';
   import type { View } from '../lib/view.svelte';
@@ -57,7 +60,35 @@
     );
     return () => removes.forEach((remove) => remove());
   });
+  // An empty part offers its first shape (F-107).
+  $effect.pre(() => {
+    const removes = core.parts
+      .filter((part) => part.features.length === 0)
+      .map(({ id }) =>
+        actions.register({
+          id: `part.shape.${id}`,
+          label: () => 'menu.shape',
+          title: () => 'menu.shapePartTitle',
+          palette: false,
+          enabled: () => actions.get('design.sketch').enabled?.() ?? true,
+          why: () => actions.get('design.sketch').why?.() ?? null,
+          run: () => void firstShape(id),
+        }),
+      );
+    return () => removes.forEach((remove) => remove());
+  });
   let tree = $state<HTMLElement>();
+
+  /** Opens the shape form on `part`, which is selected so the form works on it. */
+  async function firstShape(part: string): Promise<void> {
+    if (await core.selectTarget({ part: { part } }, false)) openTool({ actions, view, menu }, 'sketch');
+  }
+
+  /** A new part is empty, so the next step is its first shape. */
+  async function offerShape(part: string): Promise<void> {
+    await tick();
+    tree?.querySelector<HTMLElement>(`[data-action="${CSS.escape(`part.shape.${part}`)}"]`)?.focus();
+  }
 
   function isPicked(part: string, feature: string): boolean {
     const picked = core.selection;
@@ -146,9 +177,13 @@
   {/if}
   <div id="project-tree" class="tree" hidden={folds && !view.treeOpen} bind:this={tree}>
     <section aria-labelledby="project-parts">
-      <h3 id="project-parts">{t('project.parts')}</h3>
+      <header>
+        <h3 id="project-parts">{t('project.parts')}</h3>
+        <ActionButton id="part.new"><Icon name="plus" size={14} /></ActionButton>
+      </header>
+      {#if menu.naming}<NewPart oncreated={offerShape} />{/if}
       {#if core.parts.length === 0}
-        <p class="empty">{t('project.noParts')}</p>
+        {#if !menu.naming}<p class="empty">{t('project.noParts')}</p>{/if}
       {:else}
         <ul class="parts">
           {#each core.parts as part (part.id)}
@@ -172,7 +207,9 @@
               {#if part.weight}
                 <p class="mass" data-mass={part.id} title={massTitle(part.weight, t)}>{massLine(part.weight, t)}</p>
               {/if}
-              {#if part.features.length > 0}
+              {#if part.features.length === 0}
+                <div class="first"><ActionButton id={`part.shape.${part.id}`} variant="text" tone="secondary" /></div>
+              {:else}
                 {@const ids = part.features.map((f) => f.id)}
                 <ul class="features" role="listbox" aria-label={t('project.featuresOf', { part: part.id })}>
                   {#each part.features as feature, index (feature.id)}
@@ -235,6 +272,22 @@
     font-size: 12px;
     font-weight: 600;
     color: var(--muted);
+  }
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin: 0 0 6px;
+  }
+  header h3 {
+    margin: 0;
+  }
+  header :global(.ib) {
+    width: 24px;
+    height: 24px;
+  }
+  .first {
+    padding: 4px 0 2px;
   }
   .fold button {
     display: flex;

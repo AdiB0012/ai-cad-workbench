@@ -46,10 +46,11 @@ function faces(opacity: number): MeshStandardMaterial {
     transparent: true,
     opacity,
     depthWrite: false,
-    // Where the ghost lies on a face of the model, the ghost shows.
+    // Where the ghost lies on a face of the model, the ghost shows, also
+    // over the colour of a picked face, which lies between the two.
     polygonOffset: true,
-    polygonOffsetFactor: -1,
-    polygonOffsetUnits: -1,
+    polygonOffsetFactor: -3,
+    polygonOffsetUnits: -3,
   });
 }
 

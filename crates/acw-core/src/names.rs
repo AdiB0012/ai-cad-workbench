@@ -118,6 +118,32 @@ pub fn is_identifier(text: &str) -> bool {
         && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
 }
 
+/// The longest part id. It becomes a file name, and the whole path must stay
+/// short enough for Windows.
+pub const MAX_PART_ID_LEN: usize = 64;
+
+/// Names Windows keeps for devices. A file named after one, with any
+/// extension, cannot be written or checked out there.
+const WINDOWS_RESERVED: [&str; 22] = [
+    "con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8",
+    "com9", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
+];
+
+/// Why `id` cannot name a part, or `None` when it can. A part id is also a
+/// file name (D-02), so it is an identifier of at most [`MAX_PART_ID_LEN`]
+/// characters and not a name Windows reserves.
+pub fn part_id_problem(id: &str) -> Option<&'static str> {
+    if !is_identifier(id) {
+        Some("a part id is a lower-case letter, then a-z, 0-9 or _")
+    } else if id.len() > MAX_PART_ID_LEN {
+        Some("the part's file takes its id, which has at most 64 characters")
+    } else if WINDOWS_RESERVED.contains(&id) {
+        Some("the part's file takes its id, and Windows keeps this name for a device")
+    } else {
+        None
+    }
+}
+
 impl FaceName {
     /// Parses a whole face name. The message says what is wrong.
     pub fn parse(text: &str) -> Result<Self, String> {

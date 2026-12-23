@@ -248,7 +248,7 @@ pub const QUANTITY_FIELDS: [&str; 27] = [
     "width",
 ];
 
-/// The word a hole's depth takes in place of a quantity.
+/// The word a hole's depth and a cut's distance take in place of a quantity.
 pub(crate) const THROUGH: &str = "through";
 
 /// The features, as `part/feature`, whose quantity fields use any of
@@ -316,8 +316,9 @@ pub(crate) fn rewrite_quantities(value: &mut Value, f: &mut impl FnMut(&str) -> 
             for (key, item) in map {
                 let quantity = QUANTITY_FIELDS.contains(&key.as_str());
                 match item {
-                    // A hole that goes through has a word for its depth.
-                    Value::String(text) if key == "depth" && text == THROUGH => {}
+                    // A hole or a cut that goes through has a word for it.
+                    Value::String(text)
+                        if matches!(key.as_str(), "depth" | "distance") && text == THROUGH => {}
                     Value::String(_) if quantity => write(item, f),
                     Value::Array(items) if quantity && items.iter().all(Value::is_string) => {
                         items.iter_mut().for_each(|v| write(v, f));

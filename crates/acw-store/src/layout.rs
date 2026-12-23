@@ -58,22 +58,13 @@ pub fn export_cache_dir(root: &std::path::Path) -> std::path::PathBuf {
     root.join(CACHE).join(EXPORT_CACHE)
 }
 
-/// The longest part id. It becomes a file name, and the whole path must stay
-/// short enough for Windows.
-pub const MAX_PART_ID_LEN: usize = 64;
+/// The longest part id.
+pub use acw_core::names::MAX_PART_ID_LEN;
 
-/// Names Windows keeps for devices. A file named after one, with any
-/// extension, cannot be written or checked out there.
-const WINDOWS_RESERVED: [&str; 22] = [
-    "con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8",
-    "com9", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
-];
-
-/// True for a part id: a lower-case letter, then lower-case letters, digits
-/// and `_` (Appendix B, section 3). A part id is also a file name, so it is
-/// at most [`MAX_PART_ID_LEN`] characters and not a name Windows reserves.
+/// True for a part id, which is also a file name
+/// ([`acw_core::names::part_id_problem`]).
 pub fn is_part_id(id: &str) -> bool {
-    is_name(id) && id.len() <= MAX_PART_ID_LEN && !WINDOWS_RESERVED.contains(&id)
+    acw_core::names::part_id_problem(id).is_none()
 }
 
 /// True for a name a file may hold as a key, such as a parameter name: a
