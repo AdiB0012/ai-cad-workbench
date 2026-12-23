@@ -390,7 +390,7 @@ fn pieces_drawn_apart_are_joined_middle_on_middle() {
 }
 
 /// The pieces can be two bodies of one part, as a split may leave them. The
-/// face says which body a piece is, so the call need not.
+/// face says which body a piece is.
 #[test]
 #[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
 fn two_bodies_of_one_part_are_joined() {
@@ -415,8 +415,8 @@ fn two_bodies_of_one_part_are_joined() {
                     "distance_mm": 50, "direction": direction, "operation": "new", "body": id }),
         );
     }
-    let [a, b] = ["left", "right"]
-        .map(|id| json!({ "part": "beam", "body": id, "face": format!("{id}.start") }));
+    let [a, b] =
+        ["left", "right"].map(|id| json!({ "part": "beam", "face": format!("{id}.start") }));
     let found = bench.call("suggest_joints", json!({ "a": a, "b": b }));
     let fits: Vec<String> = found["joints"]
         .as_array()
@@ -428,9 +428,7 @@ fn two_bodies_of_one_part_are_joined() {
     assert!(fits.len() > 7, "{fits:?}");
     let mut pairs = Vec::new();
     for kind in &fits {
-        let mut call = joint(kind, &a, &b);
-        call["a"].as_object_mut().unwrap().remove("body");
-        bench.call("add_joint", call);
+        bench.call("add_joint", joint(kind, &a, &b));
         let [a, b] = ["left", "right"].map(|id| bench.half("beam", id));
         pairs.push(pair(&bench, "beam", kind, a, b));
         bench
@@ -440,9 +438,7 @@ fn two_bodies_of_one_part_are_joined() {
     }
     go_together(&pairs);
 
-    let wrong = json!({ "part": "beam", "body": "left", "face": "right.start" });
-    let refused = bench.run("add_joint", &joint("lap", &wrong, &b));
-    assert_eq!(refused.error.unwrap().field.as_deref(), Some("a.body"));
+    // Two faces of one body are no two pieces.
     let twice = json!({ "part": "beam", "face": "left.end" });
     let refused = bench.run("add_joint", &joint("lap", &a, &twice));
     assert_eq!(refused.error.unwrap().field.as_deref(), Some("b.face"));

@@ -410,7 +410,8 @@ fn answers_keep_the_request_they_answer() {
 /// A result shorter than its note stays as it is (ACW-48 review).
 #[test]
 fn small_results_are_never_cut_into_longer_notes() {
-    let window = 8_192;
+    // Room for a turn of these words beside the tools, not for all twelve.
+    let window = 10_000;
     let mut chat = with_window(Some(window));
     let words = "words ".repeat(150);
     for n in 0..12 {

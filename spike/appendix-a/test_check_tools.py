@@ -113,7 +113,7 @@ CASES: dict[str, tuple[Callable[[dict[str, Any]], None], str]] = {
     "a name defined twice": (_duplicate_name, "defined twice"),
     "a feature type without a tool": (_missing_feature_tool, "no add_boolean"),
     "a read tool that asks for confirmation": (_confirming_read, "needs no confirmation"),
-    "one full definition too many": (_one_too_many, "42 full definitions"),
+    "one full definition too many": (_one_too_many, "44 full definitions"),
 }
 
 

@@ -37,12 +37,14 @@ mod get_model_summary;
 pub mod mass_properties;
 pub mod measure;
 pub mod open_in_slicer;
+pub mod place_part;
 pub mod propose_fit_correction;
 pub mod record_print;
 pub mod report_fit;
 pub mod set_alias;
 pub mod set_feature;
 mod set_parameter;
+pub mod set_skeleton;
 pub mod set_target;
 pub mod split_joint;
 pub mod submit_plan;
@@ -149,6 +151,8 @@ catalogue! {
     AddBoolean => add_boolean::AddBoolean,
     DeleteFeature => delete_feature::DeleteFeature,
     SetAlias => set_alias::SetAlias,
+    SetSkeleton => set_skeleton::SetSkeleton,
+    PlacePart => place_part::PlacePart,
     // Manufacturing
     AddHole => AddHole,
     AddPin => add_pin::AddPin,

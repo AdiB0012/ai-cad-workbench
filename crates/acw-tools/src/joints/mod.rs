@@ -33,7 +33,7 @@ use crate::tools::add_joint::{
 };
 use crate::tools::add_pin;
 use crate::tools::suggest_joints::{
-    JointOption, MAIN, Piece, SuggestJointsInput, Suggested, WhyNot as Reason,
+    JointOption, Piece, SuggestJointsInput, Suggested, WhyNot as Reason,
 };
 
 mod plan;
@@ -45,6 +45,8 @@ use section::{Cut, Outline, P, Strip, degrees};
 /// The screw a flange takes when the call names none: the reference car's
 /// own size.
 const SCREW: &str = "M3";
+/// The body a feature without one works on (Appendix B, 4.1).
+const MAIN: &str = "main";
 /// How far beside the two pieces a bow-tie key is drawn.
 const ASIDE_MM: f64 = 10.0;
 
@@ -82,8 +84,10 @@ impl Meeting {
             return Err(ToolError::invalid(
                 "b.face",
                 format!(
-                    "both faces lie on body {:?}: a joint connects two pieces",
-                    outline_a.body
+                    "a joint connects two pieces, and both faces lie on body {:?} of part {:?}: \
+                     name a face of another part, or of another body",
+                    outline_a.body,
+                    b.part.as_str()
                 ),
             )
             .in_part(b.part.as_str()));
@@ -234,20 +238,7 @@ fn outline(
     piece: &Piece,
 ) -> Result<Outline, ToolError> {
     let answer = query(gate, model, field, piece, json!({ "what": "outline" }))?;
-    let outline = Outline::read(&answer).ok_or_else(|| unreadable("outline"))?;
-    match &piece.body {
-        // The joint's features go on the body the face lies on.
-        Some(body) if body.as_str() != outline.body => Err(ToolError::invalid(
-            format!("{field}.body"),
-            format!(
-                "face {:?} lies on body {:?}, not on {body:?}",
-                piece.face.as_str(),
-                outline.body
-            ),
-        )
-        .in_part(piece.part.as_str())),
-        _ => Ok(outline),
-    }
+    Outline::read(&answer).ok_or_else(|| unreadable("outline"))
 }
 
 /// What the planner asks the worker about one piece, in the frame of its

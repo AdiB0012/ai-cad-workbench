@@ -1,0 +1,204 @@
+//! `place_part@1`: put a part in its place on the skeleton, move it, or
+//! take it out of the assembly (F-111, F-117).
+
+use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
+use serde::de::{self, Deserializer};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use std::borrow::Cow;
+
+use crate::registry::{Example, Problem, Tool, Validate};
+use crate::spec::{Effect, Group, Risk, Runs, ToolSpec};
+use crate::tools::set_skeleton::PLACING_ERRORS;
+use crate::types::*;
+
+/// An axis of the part, through its origin.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(inline)]
+pub struct ByAxis {
+    pub axis: BaseAxis,
+}
+
+/// A face of the part.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(inline)]
+pub struct ByFace {
+    pub face: FaceName,
+}
+
+/// What of the part is held: a face or an axis of its own.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum Anchor {
+    Axis(ByAxis),
+    Face(ByFace),
+}
+
+/// An anchor as written, before its form is chosen. Reading it through
+/// serde keeps the path of every inner field.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawAnchor {
+    axis: Option<BaseAxis>,
+    face: Option<FaceName>,
+}
+
+impl<'de> Deserialize<'de> for Anchor {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let raw = RawAnchor::deserialize(deserializer)?;
+        match (raw.axis, raw.face) {
+            (Some(axis), None) => Ok(Self::Axis(ByAxis { axis })),
+            (None, Some(face)) => Ok(Self::Face(ByFace { face })),
+            _ => Err(de::Error::custom(
+                "an anchor is {\"face\": \"<face name>\"} or {\"axis\": \"X\" | \"Y\" | \"Z\"}; \
+                 leave it out to hold the part by its origin",
+            )),
+        }
+    }
+}
+
+impl JsonSchema for Anchor {
+    fn schema_name() -> Cow<'static, str> {
+        "anchor".into()
+    }
+    fn json_schema(generator: &mut SchemaGenerator) -> Schema {
+        let axis = generator.subschema_for::<ByAxis>();
+        let face = generator.subschema_for::<ByFace>();
+        json_schema!({ "oneOf": [face, axis] })
+    }
+}
+
+/// An element of the skeleton, by name (Appendix B, 5.3).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(inline)]
+pub struct OnSkeleton {
+    pub skeleton: Id,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PlacePartInput {
+    pub part: Id,
+    /// The place's name, such as wheel_fl, for a part that stands in
+    /// several places. The part's own id when left out. A place of this
+    /// name is replaced.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<Id>,
+    /// What the part stands on. Leave it out to take the part out of this
+    /// place.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on: Option<OnSkeleton>,
+    /// What of the part goes there: a flat face, a round face by its axis,
+    /// or an axis of the part. The part's origin when left out. The part
+    /// turns the shortest way: a flat face against a plane, everything else
+    /// along the element.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchor: Option<Anchor>,
+    /// Moves the part from there along the project's X, Y and Z.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offset_mm: Option<[Length; 3]>,
+    /// Turns the part about its anchor: about the project's X, then Y, then
+    /// Z.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn_deg: Option<[Angle; 3]>,
+    /// Turns the anchor the other way round, such as for a wheel on the
+    /// right side.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flip: Option<bool>,
+    /// Why it stands there, in one sentence (F-207).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub intent: Option<Intent>,
+}
+
+impl PlacePartInput {
+    /// The place's name: the part's id when the call gives none.
+    pub fn place(&self) -> &str {
+        self.place.as_ref().unwrap_or(&self.part).as_str()
+    }
+}
+
+impl Validate for PlacePartInput {
+    fn validate(&self) -> Result<(), Problem> {
+        let given = [
+            ("anchor", self.anchor.is_some()),
+            ("offset_mm", self.offset_mm.is_some()),
+            ("turn_deg", self.turn_deg.is_some()),
+            ("flip", self.flip.is_some()),
+        ];
+        if self.on.is_none()
+            && let Some((field, _)) = given.into_iter().find(|(_, given)| *given)
+        {
+            return Err(Problem::new(
+                "on",
+                format!(
+                    "{field} says how the part stands, but on, what it stands on, is missing; \
+                     give on, or leave everything but the part and the place out to remove it"
+                ),
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// What `place_part@1` reports.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PlaceMeasure {
+    pub place: String,
+    pub part: String,
+    /// Where the part's origin stands in the project; none once the part is
+    /// out of this place.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin_mm: Option<[f64; 3]>,
+    /// The box around the part's box where it stands, in the project: the
+    /// part's own box unless it is turned by other than right angles. None
+    /// for a part without a body.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bbox_mm: Option<BBox>,
+}
+
+pub struct PlacePart;
+
+impl Tool for PlacePart {
+    const SPEC: ToolSpec = ToolSpec {
+        name: "place_part",
+        version: 1,
+        group: Group::Modeling,
+        effect: Effect::Propose,
+        risk: Risk::Safe,
+        executor: &[Runs::Core, Runs::Worker],
+        fit_critical: false,
+        summary: "Put a part in its place in the project, on an element of the skeleton, or take it out (F-111). It says where the part stands, not what it is: the part's geometry and version stay. A part may stand in several places, such as one wheel at four corners.",
+        requirements: &["F-111", "F-117", "F-119"],
+        errors: &PLACING_ERRORS,
+    };
+    type Input = PlacePartInput;
+    type Measure = PlaceMeasure;
+
+    fn example() -> Example {
+        Example {
+            input: json!({
+                "part": "wheel",
+                "place": "wheel_fl",
+                "on": { "skeleton": "front_axle" },
+                "anchor": { "face": "bore.wall" },
+                "offset_mm": [0, { "expr": "track / 2" }, 0],
+                "intent": "The front left wheel"
+            }),
+            measure: json!({
+                "place": "wheel_fl",
+                "part": "wheel",
+                "origin_mm": [215.0, 80.0, 30.0],
+                "bbox_mm": {
+                    "min": [185.0, 80.0, 0.0],
+                    "max": [245.0, 105.0, 60.0],
+                    "size": [60.0, 25.0, 60.0]
+                }
+            }),
+            warnings: vec![],
+        }
+    }
+}

@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use acw_core::{Element, Placement, assembly, skeleton};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
@@ -54,6 +55,22 @@ pub struct Params {
 struct TargetsLock {
     schema_version: u32,
     targets: BTreeMap<String, serde_json::Value>,
+}
+
+/// `skeleton.json`: the project's named planes, axes and points (F-117).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SkeletonFile {
+    schema_version: u32,
+    elements: BTreeMap<String, Element>,
+}
+
+/// `assembly.json`: where each part stands (F-111).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AssemblyFile {
+    schema_version: u32,
+    placements: BTreeMap<String, Placement>,
 }
 
 /// A project folder, opened.
@@ -221,32 +238,13 @@ impl Project {
     /// is not checked here.
     pub fn read_targets(&self) -> Result<BTreeMap<String, serde_json::Value>, Error> {
         let path = self.root.join(layout::TARGETS);
-        if !path.is_file() {
+        let Some(lock) = read_versioned::<TargetsLock>(&path, SCHEMA_VERSION)? else {
             return Ok(BTreeMap::new());
-        }
+        };
         let invalid = |message: String| Error::Invalid {
             path: path.clone(),
             message,
         };
-        let file: serde_json::Value = from_json(&path, &read_text(&path)?)?;
-        // The version first: a newer file may hold fields this app does
-        // not know (NF-22).
-        let version = file
-            .get("schema_version")
-            .and_then(serde_json::Value::as_u64)
-            .and_then(|v| u32::try_from(v).ok())
-            .ok_or_else(|| invalid("schema_version is missing or not a whole number".into()))?;
-        if version != SCHEMA_VERSION {
-            return Err(Error::UnsupportedVersion {
-                path: path.clone(),
-                found: version,
-                supported: SCHEMA_VERSION,
-            });
-        }
-        let lock: TargetsLock = serde_json::from_value(file).map_err(|e| Error::Json {
-            path: path.clone(),
-            message: e.to_string(),
-        })?;
         for (name, target) in &lock.targets {
             if !layout::is_name(name) {
                 return Err(invalid(format!(
@@ -268,6 +266,50 @@ impl Project {
             targets,
         };
         write_atomic(&path, &to_json(&path, &lock)?)
+    }
+
+    /// The skeleton in `skeleton.json`, by name (F-117). A project without
+    /// the file, such as one from before it, has none.
+    pub fn read_skeleton(&self) -> Result<BTreeMap<String, Element>, Error> {
+        let path = self.root.join(layout::SKELETON);
+        let file = read_versioned::<SkeletonFile>(&path, skeleton::SCHEMA_VERSION)?;
+        Ok(file.map(|file| file.elements).unwrap_or_default())
+    }
+
+    /// Write `skeleton.json`, pretty and with sorted keys. A project gets
+    /// the file with its first element.
+    pub fn write_skeleton(&self, elements: BTreeMap<String, Element>) -> Result<(), Error> {
+        let path = self.root.join(layout::SKELETON);
+        if elements.is_empty() && !path.exists() {
+            return Ok(());
+        }
+        let file = SkeletonFile {
+            schema_version: skeleton::SCHEMA_VERSION,
+            elements,
+        };
+        write_atomic(&path, &to_json(&path, &file)?)
+    }
+
+    /// The placements in `assembly.json`, by id (F-111). A project without
+    /// the file has none.
+    pub fn read_placements(&self) -> Result<BTreeMap<String, Placement>, Error> {
+        let path = self.root.join(layout::ASSEMBLY);
+        let file = read_versioned::<AssemblyFile>(&path, assembly::SCHEMA_VERSION)?;
+        Ok(file.map(|file| file.placements).unwrap_or_default())
+    }
+
+    /// Write `assembly.json`, pretty and with sorted keys. A project gets
+    /// the file with its first placement.
+    pub fn write_placements(&self, placements: BTreeMap<String, Placement>) -> Result<(), Error> {
+        let path = self.root.join(layout::ASSEMBLY);
+        if placements.is_empty() && !path.exists() {
+            return Ok(());
+        }
+        let file = AssemblyFile {
+            schema_version: assembly::SCHEMA_VERSION,
+            placements,
+        };
+        write_atomic(&path, &to_json(&path, &file)?)
     }
 
     /// Remove a part's feature graph and its generated script.
@@ -358,6 +400,37 @@ impl Project {
         }
         Ok(())
     }
+}
+
+/// A JSON project file of schema version `supported`, or `None` when the
+/// project has no such file. The version comes first: a newer file may hold
+/// fields this app does not know (NF-22).
+fn read_versioned<T: DeserializeOwned>(path: &Path, supported: u32) -> Result<Option<T>, Error> {
+    if !path.is_file() {
+        return Ok(None);
+    }
+    let file: serde_json::Value = from_json(path, &read_text(path)?)?;
+    let found = file
+        .get("schema_version")
+        .and_then(serde_json::Value::as_u64)
+        .and_then(|v| u32::try_from(v).ok())
+        .ok_or_else(|| Error::Invalid {
+            path: path.to_path_buf(),
+            message: "schema_version is missing or not a whole number".into(),
+        })?;
+    if found != supported {
+        return Err(Error::UnsupportedVersion {
+            path: path.to_path_buf(),
+            found,
+            supported,
+        });
+    }
+    serde_json::from_value(file)
+        .map(Some)
+        .map_err(|e| Error::Json {
+            path: path.to_path_buf(),
+            message: e.to_string(),
+        })
 }
 
 /// Read a TOML file and bring it to [`SCHEMA_VERSION`]. Returns the table

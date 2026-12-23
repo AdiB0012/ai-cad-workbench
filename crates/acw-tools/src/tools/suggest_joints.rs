@@ -8,41 +8,24 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::error::ErrorCode;
-use crate::registry::{Example, Problem, Tool, Validate};
+use crate::registry::{Example, Tool, Validate};
 use crate::spec::{Effect, Group, Risk, Runs, ToolSpec};
 use crate::types::{FaceName, Id};
 
-/// A piece, and its flat face that meets the other piece.
+/// A piece, by its flat face that meets the other piece: a part, or the body
+/// of a part that the face lies on.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(inline)]
 pub struct Piece {
     pub part: Id,
-    /// When the part has several bodies.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub body: Option<Id>,
     /// Its flat face at the cut.
     pub face: FaceName,
 }
 
-/// The body a piece without one stands for (Appendix B, 4.1).
-pub(crate) const MAIN: &str = "main";
-
-/// Refuses two pieces that are one.
-pub(crate) fn two_pieces(a: &Piece, b: &Piece) -> Result<(), Problem> {
-    let body = |piece: &Piece| piece.body.as_ref().map_or(MAIN.to_string(), Id::to_string);
-    if a.part == b.part && body(a) == body(b) {
-        return Err(Problem::new(
-            "b",
-            "a joint connects two pieces: name another part, or another body of this one",
-        ));
-    }
-    Ok(())
-}
-
 /// A kind of joint between two printed pieces.
 // The kinds' own comments are no doc comments, so the model's tool list
-// holds the names alone and stays short. Appendix A, 2.22 describes them.
+// holds the names alone and stays short. Appendix A, 2.23 describes them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 #[schemars(inline)]
@@ -166,11 +149,9 @@ pub struct SuggestJointsInput {
     pub comes_apart: Option<bool>,
 }
 
-impl Validate for SuggestJointsInput {
-    fn validate(&self) -> Result<(), Problem> {
-        two_pieces(&self.a, &self.b)
-    }
-}
+// Whether the faces lie on two pieces only the model can tell: they may be
+// two bodies of one part.
+impl Validate for SuggestJointsInput {}
 
 /// One kind of joint on this cut.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]

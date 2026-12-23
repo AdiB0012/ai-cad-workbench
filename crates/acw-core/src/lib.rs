@@ -17,6 +17,8 @@
 //!   from, and what each hole took (F-503).
 //! - [`standard`]: standard parts, from a size's name to finished numbers
 //!   (F-401).
+//! - [`skeleton`]: the project's named planes, axes and points (F-117).
+//! - [`assembly`]: placed parts, and where each one stands (F-111).
 //! - [`state`]: the project state in memory, and change sets with exact
 //!   inverses.
 //! - [`prints`]: print records, and whether a part is printed in its
@@ -26,6 +28,7 @@
 //! - [`transaction`]: the one writer: the staged workspace, commits, and
 //!   undo and redo (F-105).
 
+pub mod assembly;
 pub mod error;
 pub mod expr;
 pub mod fits;
@@ -35,15 +38,18 @@ pub mod names;
 pub mod params;
 pub mod prints;
 pub mod rebuild;
+pub mod skeleton;
 pub mod standard;
 pub mod state;
 pub mod transaction;
 pub mod units;
 
+pub use assembly::{Placement, Pose};
 pub use error::Error;
 pub use expr::Expr;
 pub use params::{Evaluation, FeatureUses, ParameterSet};
 pub use prints::{FeatureFit, FitReport, PrintRecord, PrintResult};
+pub use skeleton::{Element, Frame};
 pub use state::{Author, ChangeSet, Intent, ProjectState};
 pub use transaction::{Journal, JournalEntry, Source, Transactions};
 pub use units::{Dimension, Quantity};

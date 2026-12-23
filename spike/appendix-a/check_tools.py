@@ -61,7 +61,7 @@ ERRORS = {
     "DENIED",
 }
 # Every feature type that a tool of its own adds. A split joint has none:
-# add_joint writes both of its ends (section 2.22, F-507).
+# add_joint writes both of its ends (section 2.23, F-507).
 FEATURE_TYPES = [
     "sketch",
     "extrude",
@@ -111,7 +111,7 @@ REFERENCE_DEFS = {"face_ref", "face_name", "edge_pair", "named_edge_ref"}
 LATER_REFERENCES = {"submit_plan"}
 TABLE_KINDS = ["heat_insert", "tapped", "captive_nut", "bearing_seat"]
 REQ_ID = re.compile(r"^(F|NF|D|UC|AC)-\d+$|^AD-\d+$")
-FULL_COUNT = 41
+FULL_COUNT = 43
 
 
 def load() -> dict[str, Any]:

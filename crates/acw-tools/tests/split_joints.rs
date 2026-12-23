@@ -419,7 +419,7 @@ fn a_joint_that_does_not_fit_is_refused_with_the_reason() {
         (
             "pins",
             json!({ "b": { "part": "front", "face": "base.end" } }),
-            "b",
+            "b.face",
             "a joint connects two pieces",
         ),
         (

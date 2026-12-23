@@ -13,11 +13,13 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use acw_core::error::Fault;
 use acw_core::{Author, ChangeSet, Dimension, Intent, ProjectState};
 use serde_json::{Map, Value, json};
 
 use crate::add;
 use crate::alias;
+use crate::assembly;
 use crate::delete;
 use crate::envelope::Outcome;
 use crate::error::{ErrorCode, ToolError};
@@ -29,7 +31,8 @@ use crate::tools::{Call, Detail, GetModelSummaryInput, SetParameterInput};
 
 /// Runs `get_model_summary`, `set_parameter`, `set_feature`, `record_print`,
 /// `ask_questions`, `submit_plan`, the modeling tools of Appendix A, 3.3
-/// that have full definitions, and the manufacturing tools that add a
+/// that have full definitions, `set_skeleton`, `place_part`, and the
+/// manufacturing tools that add a
 /// feature. The measurements of `set_feature` and
 /// of every tool that adds a feature, but a sketch, come from the rebuild
 /// that checks its change (`Outcome::measure_from`).
@@ -69,6 +72,9 @@ impl Executor for CoreExecutor {
             Call::AddStandardPart(input) => add::standard_part(input, ctx, model),
             Call::DeleteFeature(input) => delete::delete_feature(input, ctx, model),
             Call::SetAlias(input) => alias::set_alias(input, model),
+            // The skeleton and the placed parts (F-111, F-117).
+            Call::SetSkeleton(input) => assembly::set_skeleton(input, ctx, model),
+            Call::PlacePart(input) => assembly::place_part(input, ctx, model),
             Call::CreatePart(input) => add::create_part(input, model),
             // Manufacturing targets (F-800), from the built-in data alone.
             Call::SetTarget(input) => {
@@ -177,11 +183,19 @@ fn set_parameter(
     };
     let changed = after.params().dependents(name);
     let used_by = features_using(&after, &changed);
-    let mut outcome = Outcome::measured(&json!({
+    let mut measure = json!({
         "value_resolved": value.value,
         "unit": unit,
         "used_by": used_by,
-    }));
+    });
+    // F-119: what hangs on it beside the features.
+    let (elements, places) = layout_using(&after, &changed);
+    for (field, names) in [("elements", elements), ("places", places)] {
+        if !names.is_empty() {
+            measure[field] = json!(names);
+        }
+    }
+    let mut outcome = Outcome::measured(&measure);
     outcome.affected = used_by
         .iter()
         .filter_map(|f| f.split_once('/').map(|(part, _)| part.to_string()))
@@ -247,6 +261,27 @@ pub fn features_using(model: &ProjectState, names: &BTreeSet<String>) -> Vec<Str
         }
     }
     found.into_iter().collect()
+}
+
+/// The elements of the skeleton, and the places by their offset or turn,
+/// whose expressions use any of `names` (F-117).
+pub fn layout_using(model: &ProjectState, names: &BTreeSet<String>) -> (Vec<String>, Vec<String>) {
+    let uses = |quantities: Vec<(String, &str)>| {
+        quantities.iter().any(|(_, text)| {
+            acw_core::expr::parse(text).is_ok_and(|e| e.names().iter().any(|n| names.contains(n)))
+        })
+    };
+    let elements = model
+        .skeleton()
+        .filter(|(_, element)| uses(element.quantities()))
+        .map(|(name, _)| name.to_string())
+        .collect();
+    let places = model
+        .placements()
+        .filter(|(_, placement)| uses(placement.quantities()))
+        .map(|(id, _)| id.to_string())
+        .collect();
+    (elements, places)
 }
 
 /// The strings inside quantity fields, at any depth.
@@ -340,6 +375,23 @@ fn summary(input: &GetModelSummaryInput, model: &ProjectState) -> Result<Outcome
     warnings.extend(evaluation.errors.iter().map(|(name, err)| {
         json!({ "code": "PARAMETER_ERROR", "parameter": name, "message": err.to_string() })
     }));
+    // F-117: an element or a place that does not resolve says so here. Only
+    // the rebuild gate knows whether a face that holds a part is there.
+    for (name, element) in model.skeleton() {
+        if let Err(err) = element.resolve(name, &evaluation) {
+            warnings.push(json!({
+                "code": "SKELETON_ERROR", "element": name, "message": err.to_string()
+            }));
+        }
+    }
+    for (place, placement) in model.placements() {
+        if let Err(err) = placement.mount(place, model, &evaluation) {
+            warnings.push(json!({
+                "code": "PLACE_ERROR", "place": place, "part": placement.part,
+                "message": err.to_string()
+            }));
+        }
+    }
     if model.default_target().is_none() {
         warnings.push(json!({
             "code": "NO_TARGET",
@@ -362,6 +414,24 @@ fn summary(input: &GetModelSummaryInput, model: &ProjectState) -> Result<Outcome
     });
     if let Some(made_for) = made_for {
         measure["made_for"] = json!(made_for);
+    }
+    if detail != Detail::Outline {
+        let skeleton: BTreeMap<&str, String> = model
+            .skeleton()
+            .map(|(name, element)| (name, assembly::element_line(element)))
+            .collect();
+        let only = input.part.as_ref().map(|part| part.as_str());
+        let places: BTreeMap<&str, String> = model
+            .placements()
+            .filter(|(_, placement)| only.is_none_or(|part| placement.part == part))
+            .map(|(id, placement)| (id, assembly::place_line(placement)))
+            .collect();
+        if !skeleton.is_empty() {
+            measure["skeleton"] = json!(skeleton);
+        }
+        if !places.is_empty() {
+            measure["places"] = json!(places);
+        }
     }
     Ok(Outcome {
         quotes_outside_text,
@@ -391,6 +461,14 @@ pub fn from_core(err: acw_core::Error) -> ToolError {
         }
         E::NothingToUndo | E::NothingToRedo | E::Journal { .. } => ErrorCode::Denied,
         E::Reference { .. } => ErrorCode::RefNotFound,
+        E::PlacementReference {
+            fault: Fault::NoElement | Fault::NoFace,
+            ..
+        } => ErrorCode::RefNotFound,
+        E::PlacementReference {
+            fault: Fault::SeveralFaces,
+            ..
+        } => ErrorCode::RefAmbiguous,
         _ => ErrorCode::InvalidInput,
     };
     let message = err.to_string();
@@ -410,6 +488,13 @@ pub fn from_core(err: acw_core::Error) -> ToolError {
             reference,
             ..
         } => (part, feature, field, reference),
+        E::Placement { part, field, .. } => (part, String::new(), field, String::new()),
+        E::PlacementReference {
+            part,
+            reference,
+            fault,
+            ..
+        } => (part, String::new(), fault.field().to_string(), reference),
         _ => return ToolError::new(code, message),
     };
     let mut out = ToolError::new(code, message).in_part(part);

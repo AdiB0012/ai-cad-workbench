@@ -1,0 +1,28 @@
+{
+  "text": "",
+  "thought": true,
+  "stop": "tool_use",
+  "usage": { "input_tokens": 412, "output_tokens": 120, "cache_read_tokens": 300, "cache_write_tokens": 100 },
+  "content": [
+    {
+      "opaque": {
+        "provider": "anthropic",
+        "data": { "type": "thinking", "thinking": "", "signature": "EqQBCgIYAhIMMadeUpSignature0003" }
+      }
+    },
+    {
+      "tool_call": {
+        "id": "toolu_01MadeUpCallId0000000010",
+        "name": "measure",
+        "input": { "part": "plate", "of": "bbox" }
+      }
+    },
+    {
+      "opaque": {
+        "provider": "anthropic",
+        "data": { "type": "thinking", "thinking": "", "signature": "EqQBCgIYAhIMMadeUpSignature0004" }
+      }
+    },
+    { "tool_call": { "id": "toolu_01MadeUpCallId0000000011", "name": "measure", "input": { "part": "lid" } } }
+  ]
+}

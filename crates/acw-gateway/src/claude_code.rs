@@ -55,6 +55,7 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::process::{Child, Command};
 
+use crate::anthropic::{OFF_SCHEMA, off_schema};
 use crate::capabilities::{Capabilities, Detection, Source};
 use crate::http::{self, clean};
 use crate::{
@@ -1002,6 +1003,9 @@ impl Read {
         ) {
             return Ok(Some(Step::CutOff(self.take_reply(Stop::MaxTokens))));
         }
+        if self.stop.as_deref() == Some(OFF_SCHEMA) {
+            return Err(off_schema());
+        }
         if self.content.iter().any(|p| matches!(p, Part::ToolCall(_))) {
             return Ok(Some(Step::Calls(self.take_reply(Stop::ToolUse))));
         }
@@ -1062,6 +1066,7 @@ impl Read {
                     message: "the model declined to answer".into(),
                 });
             }
+            Some(OFF_SCHEMA) => return Err(off_schema()),
             _ => Stop::End,
         };
         Ok(self.take_reply(stop))
@@ -1743,6 +1748,21 @@ mod tests {
                 assert!(inputs.is_empty());
             }
         }
+    }
+
+    #[test]
+    fn a_reply_that_missed_its_schema_fails_and_none_of_its_calls_runs() {
+        let mut read = reader();
+        let mut events = vec![message(10)];
+        events.extend(call(0, "c1", "mcp__acw__measure", "{\"part\":\"lid\"}"));
+        events.extend(end(OFF_SCHEMA, 100));
+        assert_eq!(feed(&mut read, &events), Err(off_schema()));
+
+        // A run without tools says so in its result.
+        let frame = json!({
+            "type": "result", "subtype": "success", "is_error": false, "stop_reason": OFF_SCHEMA,
+        });
+        assert_eq!(Read::default().result(&frame), Err(off_schema()));
     }
 
     #[test]

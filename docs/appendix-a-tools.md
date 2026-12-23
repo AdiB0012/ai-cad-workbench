@@ -4,7 +4,7 @@ Dec 23, 2026
 
 ## Document information
 
-**Version.** 0.27, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.28, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** F-201 and F-202, and the R1 requirements the tools serve. Appendix B is the feature graph the tools write. The R0 spike adds two lessons: what an untyped MCP server taught (ACW-13), and how names and references hold (ACW-17, ACW-18).
 
@@ -17,14 +17,25 @@ Dec 23, 2026
 
 From R1, each tool is defined once in Rust, and its schema, documentation and MCP descriptor are generated (NF-24). The generated schemas must accept the examples in this appendix.
 
-### Changes in version 0.27
+### Changes in version 0.28
 
-Version 0.27 adds the joints between two pieces, `suggest_joints` and `add_joint` (ACW-112, F-507).
+Version 0.28 adds the joints between two pieces, `suggest_joints` and `add_joint` (ACW-112, F-507).
 
 | Area | Change |
 | --- | --- |
-| 2.22 Joints between two pieces | New: the twelve kinds, how the app says which fit a cut, what one call builds on both pieces, and what it refuses. |
-| 3. Catalogue | Both tools are full: 41 full definitions. |
+| 2.23 Joints between two pieces | New: the twelve kinds, how the app says which fit a cut, what one call builds on both pieces, and what it refuses. |
+| 3. Catalogue | Both tools are full: 43 full definitions. |
+
+### Changes in version 0.27
+
+Version 0.27 adds the skeleton and the places of the parts (ACW-94, F-111, F-117, F-119).
+
+| Area | Change |
+| --- | --- |
+| 2.22 Skeleton and places | New: `set_skeleton` and `place_part`, both in full. |
+| 2.2 Results | `moves` lists the places a change moves, beside the parts it rebuilds. |
+| 2.7 Removing, naming and new parts | `delete_part` takes the part's places with it. |
+| 3. Catalogue | `set_parameter` names the skeleton elements and places that use the parameter, and the model summary holds both. |
 
 ### Changes in version 0.26
 
@@ -293,7 +304,8 @@ This appendix adds the rules in section 2 and fills the catalogue in section 3.
 
 ### 2.2 Results
 
-- **The envelope** is the architecture's: `ok`, `change`, `measure`, `warnings`, `affected`.
+- **The envelope** is the architecture's: `ok`, `change`, `measure`, `warnings`, `affected`, `moves`.
+- **`moves`** lists each place whose part stands elsewhere after the change, with the part (F-119). A part that only moves is not in `affected`: it is not rebuilt and keeps its version (2.22).
 - **Measurements.** Each definition fixes its `measure` fields, with their units in their names, so Verify can compare them with the plan's assertions (AD-18).
 - **Feature tools** report the part's volume and its change, the bounding box, and `faces_made`: the names the feature made. The agent refers to faces by those names in later calls.
 - **Edits** report the same fields, measured on the rebuild that checked the edit. The volume and box are the part's, over every body it holds after the edit: a helper body that a `boolean` used up counts in the body it went into. A part with no body left has no measurements, and the edit carries `MEASURE_MISSING`. A part of standard parts alone never had one, so the edit reports `faces_made` only (2.11). `faces_made` lists only the names the edit made: none when an edit keeps the feature's names, all of them when a suppressed feature comes back.
@@ -321,7 +333,7 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 | The server ran free Python, and a failed script came back as text, not as an error | Every input is typed, and every error is one of the fixed codes |
 | The model picked a hole's diameter itself | A fit-critical size is never an input |
 | Faces had no stable names | Every reference is a name from Appendix B |
-| It offered 47 tools at once (spike notes on ACW-13) | Each phase offers only its own tools, and R1 has the 40 below |
+| It offered 47 tools at once (spike notes on ACW-13) | Each phase offers only its own tools, of the 42 below |
 
 ### 2.6 Finding faces
 
@@ -345,6 +357,7 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
   - It reports like an edit, over the whole part: `faces_made` lists the names the part has again, such as faces a deleted cut had taken away.
 - **`delete_part`** removes a part and its file. It is `confirm`, so it waits for the user's click, whoever calls it: the AI's turn asks with an Allow card, and the right-click menu asks in a dialog first (F-209). The call fails with `DENIED` without that click, and with `INVALID_INPUT` for a part that does not exist.
   - Parts meet only through the skeleton and named interfaces, never through each other's faces (architecture rule 9), so no other part stops the deletion.
+  - The part's places go with it, and the result lists them (2.22).
   - The intent records of its features stay, as a deleted feature's record does (F-207). The call's `intent`, when given, is a record of its own, `delete.<part>.<n>`, numbered from 1, since a part of the same id may be made and deleted again.
   - It reports the part and the ids of the features it held, in their order. One undo brings the part back whole.
 - **`set_alias`** adds an alias, points it at another face name, or removes it when `face` is left out. It reports the face it points at and the one it pointed at before (`was`). An alias points at a face name some feature makes, never at another alias (Appendix B, 5.1). A reference that uses the alias follows it to its new face, so the part rebuilds. An alias a reference still uses cannot be removed (`INVALID_INPUT`).
@@ -532,9 +545,23 @@ After a print, the user says how each hole, seat and joint of the part fits, and
 - **What `slicer` says.** It names the slicer that was started with the file. Whether it shows the part, the app cannot see. No answer names a path on the user's computer (NF-13).
 - It fails as `export_slicer_3mf` does, and then no slicer starts.
 
-### 2.22 Joints between two pieces
+### 2.22 Skeleton and places
 
-`suggest_joints` and `add_joint` connect two pieces where they meet, such as the halves of a part split to fit the printer (F-507). A piece is a part, or one body of a part, with the flat face that meets the other piece.
+`set_skeleton` shapes the layout of the project, and `place_part` puts the parts on it (F-111, F-117). What they write, and how a part comes to stand, is in the architecture, "Skeleton and placed parts".
+
+- **An element** is a plane level with a base plane, an axis along X, Y or Z, or a point. The call gives exactly one of `plane`, `axis` and `point_mm`. Without any, it removes the element. An element of that name is replaced as a whole.
+- **Values are expressions** of the project's parameters, such as `{"expr": "wheelbase / 2"}`. Elements never name each other: what two of them share is a parameter. The layout values of F-411, such as the wheelbase and the ride height, are therefore parameters the elements use.
+- **A place** holds one part by an anchor on one element, `on`. The anchor is a flat face, a round face by its axis, or an axis of the part, and the part's origin when left out. `offset_mm` and `turn_deg` go along and about the project's axes, and `flip` turns the anchor the other way round.
+- **A part may stand in several places,** such as one wheel at four corners. `place` names each one, and is the part's id when left out. A call without `on` takes the part out of the place.
+- **Names stay names.** A place on an element or a face that does not exist is `REF_NOT_FOUND`, and a face whose pieces lie on no one plane or axis is `REF_AMBIGUOUS`. A face that is neither flat nor round is `INVALID_INPUT`. A part is never put at the nearest face or element (F-106).
+- **A change may not break a place.** A call that takes away an element or a face that a part stands by is refused with `REF_NOT_FOUND`, whichever tool it is. The error names the part, its places and what is gone. A place that was broken before, as after a hand edit of the files, blocks no change elsewhere.
+- **The measurements.** `set_skeleton` gives the element's point and direction with every expression resolved, and the places on it. `place_part` gives where the part's origin and its box are in the project. `set_parameter` lists the elements and the places that use the parameter.
+- **Before it is applied.** A preview of the call gives the same `moves`, so the window lists the parts a change moves before the user applies it (F-119).
+- Their intent records are `skeleton.<name>` and `place.<place>` (F-207).
+
+### 2.23 Joints between two pieces
+
+`suggest_joints` and `add_joint` connect two pieces where they meet, such as the halves of a part split to fit the printer (F-507). A piece is a part, or one body of a part, and the call names it by its flat face that meets the other piece: a face lies on one body, so the call names no body.
 
 - **Twelve kinds.** Their strength ranks them against each other, from 1 to 3; it is no load.
 
@@ -558,19 +585,19 @@ After a print, the user says how each hole, seat and joint of the part fits, and
 - **No call gives a size.** The rules engine sizes the joint for the cut's thickness, and the app places it along the seam where both pieces have the material for it (AD-04). `count` asks for another number of places, `screw` for another screw in a flange, and `flip` for the other side of the plate. Both pieces need a target: every clearance is the fit class's, from the fit table of the part whose feature takes it. The room is checked with the larger of the two.
 - **Where the pieces lie.** When the two faces lie on each other as drawn, the joint stands where they meet, and `in_place` is true. Otherwise the pieces were drawn apart: the joint lays the middles of the two faces on each other. Nothing moves either piece.
 - **What it gives.** `added` lists the features by part, `buy` the screws and heat inserts, `print` the parts of its own, and `adds_mm` how much longer piece `a` got, which counts against the printer's volume (F-802). `adds_b_mm` says the same of piece `b`, where it is not zero. `fit_sources` names the fit tables. A default one gives one `FIT_UNCALIBRATED` for each part, as a hole by kind does (2.13).
-- **Refused** with `INVALID_INPUT` at `kind` when the kind does not fit the cut, with the reason; at `a.part` or `b.part` when the part does not exist or has no usable target; at `a.face` or `b.face` when the face is not flat; and at `b` when both pieces are the same body.
+- **Refused** with `INVALID_INPUT` at `kind` when the kind does not fit the cut, with the reason; at `a.part` or `b.part` when the part does not exist or has no usable target; at `a.face` or `b.face` when the face is not flat; and at `b.face` when both faces lie on the same body.
 - **Which piece is which.** `a` carries the pins, the tails and the tongues, `b` takes them. A screw flange whose screws only a driver behind `b` reaches has its alignment pins on `b`, beside the screws' heads. A plug makes its piece longer and is best printed on the piece with more room on the plate.
 - The sizes, the order and the strengths are agent choices from published practice (ACW-112). The owner can change them, and the first test prints may.
 
 ## 3. Catalogue
 
-"Full" marks the 41 tools defined in full in `tools-v1.json`. They were chosen as the ones an R1 session calls most: reading the model, the clarify and plan steps, every F-101 feature, removing and naming, a new part, its target and removing it, holes, pins, dovetails and snap fits, joints between two pieces, checks, standard parts, export, the file for the slicer and opening it there. `record_print` joins them because the window calls it, and `apply_calibration` because the window's one click after a calibration calls it. The others have one-line entries and get full definitions in a later version.
+"Full" marks the 43 tools defined in full in `tools-v1.json`. They were chosen as the ones an R1 session calls most: reading the model, the clarify and plan steps, every F-101 feature, removing and naming, a new part, its target and removing it, the skeleton and the parts' places on it, holes, pins, dovetails and snap fits, joints between two pieces, checks, standard parts, export, the file for the slicer and opening it there. `record_print` joins them because the window calls it, and `apply_calibration` because the window's one click after a calibration calls it. The others have one-line entries and get full definitions in a later version.
 
 ### 3.1 Query
 
 | Tool | Full | Effect | Risk | Does | Requirements |
 | --- | --- | --- | --- | --- | --- |
-| `get_model_summary@1` | yes | read | safe | The compact model summary the agent works from: parts, feature trees with names, parameters, targets, open warnings (F-307). | F-307, F-110 |
+| `get_model_summary@1` | yes | read | safe | The compact model summary the agent works from: parts, feature trees with names, parameters, the skeleton and the parts placed on it, targets, open warnings (F-307). | F-307, F-110, F-117 |
 | `measure@1` | yes | read | safe | Exact measurements of named faces, edges or a whole part from the kernel, never from the mesh (F-109): size, distance, angle, radius, area. | F-109, F-201 |
 | `find_faces@1` | yes | read | safe | Names of the faces that match a description: by feature, role, surface type, normal or position. The agent picks references from the answer, never by index (F-106). A standard part's faces are listed only when feature names the add_standard_part feature, or the pattern or mirror that copied it. | F-106, F-110 |
 
@@ -584,7 +611,7 @@ After a print, the user says how each hole, seat and joint of the part fits, and
 
 | Tool | Full | Effect | Risk | Does | Requirements |
 | --- | --- | --- | --- | --- | --- |
-| `set_parameter@1` | yes | propose | safe | Create or change a named parameter with units, as a value or an expression (F-102). Every feature that uses it rebuilds. | F-102, F-107 |
+| `set_parameter@1` | yes | propose | safe | Create or change a named parameter with units, as a value or an expression (F-102). Every feature that uses it rebuilds, and every part placed by it moves. | F-102, F-107, F-119 |
 | `set_feature@1` | yes | propose | safe | Change inputs of an existing feature, suppress it or move it (F-107). Fields the call leaves out keep their value. | F-107 |
 | `add_sketch@1` | yes | propose | safe | A sketch on a base plane or a planar face, with lines, arcs, circles and points that each carry an id (Appendix B, 4.2). | F-101, F-106 |
 | `edit_sketch@1` | yes | propose | safe | Add, change or delete entities of a sketch. A changed entity keeps its id; a new one needs a new id (Appendix B, 5.1 rule 1). | F-101, F-106, F-107 |
@@ -600,6 +627,8 @@ After a print, the user says how each hole, seat and joint of the part fits, and
 | `add_boolean@1` | yes | propose | safe | Add, cut or intersect a helper body into a body; the helper body is used up. | F-101 |
 | `delete_feature@1` | yes | propose | safe | Remove a feature. References to its names fail loudly and start guided recovery. | F-107 |
 | `set_alias@1` | yes | propose | safe | Give a face name a short alias, such as top. | F-106, F-110 |
+| `set_skeleton@1` | yes | propose | safe | Create or change a named plane, axis or point of the project's skeleton, or remove it when no kind is given (F-117). Its values may be expressions of parameters, such as wheelbase / 2. Parts stand on it with place_part, and move with it. | F-117, F-119, F-411 |
+| `place_part@1` | yes | propose | safe | Put a part in its place in the project, on an element of the skeleton, or take it out (F-111). It says where the part stands, not what it is: the part's geometry and version stay. A part may stand in several places, such as one wheel at four corners. | F-111, F-117, F-119 |
 
 ### 3.4 Manufacturing
 
@@ -641,7 +670,7 @@ After a print, the user says how each hole, seat and joint of the part fits, and
 | `apply_calibration@1` | yes | propose | confirm | Move the project to the user's calibration: each target takes the library's calibrated fit table for its printer and material. Lists the parts and the numbers it changes. | F-501, AD-13 |
 | `record_print@1` | yes | propose | never_ai | The user marks a part version as printed, with target, material and result. | F-903, F-900 |
 | `report_fit@1` | yes | propose | never_ai | The user reports for each hole, seat or joint of a print: fits, too tight or too loose, with the measured size if known. | F-904, F-900 |
-| `delete_part@1` | yes | propose | confirm | Remove a part file. | F-209 |
+| `delete_part@1` | yes | propose | confirm | Remove a part file, and the part's places in the project. | F-209 |
 
 ## 4. Open points for the owner
 
@@ -650,4 +679,4 @@ After a print, the user says how each hole, seat and joint of the part fits, and
 3. **Clarify and plan as tools.** This draft makes `ask_questions` and `submit_plan` tool calls, so every model reports them the same way, and Verify reads the plan's assertions as data. The assertion kinds follow the architecture's open question: size, hole, clearance, passed checks, fit in the build volume. The R1 evaluation tasks will show which are missing.
 4. **Export file names.** A name with the version hash never overwrites another version (F-209), but it is not easy to read. A readable name would need a confirmation before it overwrites.
 5. **Standard parts in R1** (F-401). They are references inside a part (section 2.11; Appendix B, 4.3), so a hole or a seat can be checked in R1. An agent chose this for ACW-50, and the owner has not confirmed it. The other choice is to let them wait for assemblies in R2. Assemblies can still place them as parts of their own.
-6. **Joints between two pieces** (F-507). The kinds, their sizes, their strengths and the order they are recommended in are agent choices from published practice (ACW-112, section 2.22). The owner can change them.
+6. **Joints between two pieces** (F-507). The kinds, their sizes, their strengths and the order they are recommended in are agent choices from published practice (ACW-112, section 2.23). The owner can change them.

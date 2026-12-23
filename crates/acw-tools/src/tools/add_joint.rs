@@ -12,7 +12,7 @@ use crate::spec::{Effect, Group, Risk, Runs, ToolSpec};
 use crate::tools::add_extrude::FEATURE_ERRORS;
 use crate::tools::add_hole::Size;
 use crate::tools::add_pin::FitClass;
-use crate::tools::suggest_joints::{Glue, JointKind, Piece, two_pieces};
+use crate::tools::suggest_joints::{Glue, JointKind, Piece};
 use crate::types::{Id, Intent};
 
 pub struct AddJoint;
@@ -49,7 +49,6 @@ pub struct AddJointInput {
 
 impl Validate for AddJointInput {
     fn validate(&self) -> Result<(), Problem> {
-        two_pieces(&self.a, &self.b)?;
         if self.screw.is_some() && self.kind != JointKind::ScrewFlange {
             return Err(Problem::new("screw", "only a screw_flange takes a screw"));
         }
