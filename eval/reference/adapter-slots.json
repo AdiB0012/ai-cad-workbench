@@ -1,0 +1,246 @@
+{
+  "replies": [
+    {
+      "text": "The request is complete, so here is the plan.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "A 60 x 40 x 4 mm adapter plate with 5 mm round corners and two slots for M3 screws",
+            "steps": [
+              "Create the part adapter",
+              "A 60 x 40 mm plate with corners of 5 mm, 4 mm thick",
+              "Two slots 3.4 mm wide, 8 mm between the centres of their ends, 18 mm left and right of the middle"
+            ],
+            "assertions": [
+              {
+                "id": "long",
+                "kind": "size",
+                "part": "adapter",
+                "axis": "X",
+                "min_mm": 59.95,
+                "max_mm": 60.05
+              },
+              {
+                "id": "wide",
+                "kind": "size",
+                "part": "adapter",
+                "axis": "Y",
+                "min_mm": 39.95,
+                "max_mm": 40.05
+              },
+              {
+                "id": "high",
+                "kind": "size",
+                "part": "adapter",
+                "axis": "Z",
+                "min_mm": 3.95,
+                "max_mm": 4.05
+              },
+              {
+                "id": "slot_width",
+                "kind": "clearance",
+                "part": "adapter",
+                "ref": "slots.side[left.south]",
+                "to": "slots.side[left.north]",
+                "min_mm": 3.35,
+                "max_mm": 3.45
+              },
+              {
+                "id": "between_slots",
+                "kind": "clearance",
+                "part": "adapter",
+                "ref": "slots.side[left.south]",
+                "to": "slots.side[right.north]",
+                "min_mm": 32.55,
+                "max_mm": 32.65
+              },
+              {"id": "checks", "kind": "checks_pass", "part": "adapter"}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "The plate, then its slots.",
+      "calls": [
+        {"tool": "create_part", "input": {"part": "adapter"}},
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "adapter",
+            "id": "outline",
+            "intent": "The rounded outline of the adapter plate",
+            "on": {"plane": "XY"},
+            "entities": [
+              {
+                "id": "plate",
+                "rect": {
+                  "centre_mm": [0, 0],
+                  "length_mm": 60,
+                  "width_mm": 40,
+                  "corner_radius_mm": 5
+                }
+              }
+            ]
+          }
+        },
+        {
+          "tool": "add_extrude",
+          "input": {
+            "part": "adapter",
+            "id": "base",
+            "intent": "The adapter plate",
+            "profile": "outline",
+            "distance_mm": 4,
+            "operation": "new"
+          }
+        },
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "adapter",
+            "id": "slot_outline",
+            "intent": "The two slots along the short side",
+            "on": {"face": "base.end"},
+            "entities": [
+              {
+                "id": "left",
+                "slot": {
+                  "centre_mm": [-18, 0],
+                  "between_centres_mm": 8,
+                  "width_mm": 3.4,
+                  "angle_deg": 90
+                }
+              },
+              {
+                "id": "right",
+                "slot": {
+                  "centre_mm": [18, 0],
+                  "between_centres_mm": 8,
+                  "width_mm": 3.4,
+                  "angle_deg": 90
+                }
+              }
+            ]
+          }
+        },
+        {
+          "tool": "add_extrude",
+          "input": {
+            "part": "adapter",
+            "id": "slots",
+            "intent": "The slots the screws move in",
+            "profile": "slot_outline",
+            "distance_mm": 4,
+            "operation": "cut",
+            "direction": "reverse"
+          }
+        }
+      ]
+    },
+    {"text": "The adapter plate is built with both slots."},
+    {
+      "text": "The slots get longer and the corners rounder.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "The adapter plate with 12 mm of travel in its slots and 8 mm round corners",
+            "steps": [
+              "Make both slots 12 mm between the centres of their ends",
+              "Make the corners 8 mm"
+            ],
+            "assertions": [
+              {
+                "id": "long",
+                "kind": "size",
+                "part": "adapter",
+                "axis": "X",
+                "min_mm": 59.95,
+                "max_mm": 60.05
+              },
+              {
+                "id": "wide",
+                "kind": "size",
+                "part": "adapter",
+                "axis": "Y",
+                "min_mm": 39.95,
+                "max_mm": 40.05
+              },
+              {
+                "id": "high",
+                "kind": "size",
+                "part": "adapter",
+                "axis": "Z",
+                "min_mm": 3.95,
+                "max_mm": 4.05
+              },
+              {
+                "id": "slot_width",
+                "kind": "clearance",
+                "part": "adapter",
+                "ref": "slots.side[left.south]",
+                "to": "slots.side[left.north]",
+                "min_mm": 3.35,
+                "max_mm": 3.45
+              },
+              {"id": "checks", "kind": "checks_pass", "part": "adapter"}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "The slots, then the corners.",
+      "calls": [
+        {
+          "tool": "edit_sketch",
+          "input": {
+            "part": "adapter",
+            "id": "slot_outline",
+            "upsert": [
+              {
+                "id": "left",
+                "slot": {
+                  "centre_mm": [-18, 0],
+                  "between_centres_mm": 12,
+                  "width_mm": 3.4,
+                  "angle_deg": 90
+                }
+              },
+              {
+                "id": "right",
+                "slot": {
+                  "centre_mm": [18, 0],
+                  "between_centres_mm": 12,
+                  "width_mm": 3.4,
+                  "angle_deg": 90
+                }
+              }
+            ]
+          }
+        },
+        {
+          "tool": "edit_sketch",
+          "input": {
+            "part": "adapter",
+            "id": "outline",
+            "upsert": [
+              {
+                "id": "plate",
+                "rect": {
+                  "centre_mm": [0, 0],
+                  "length_mm": 60,
+                  "width_mm": 40,
+                  "corner_radius_mm": 8
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {"text": "The screws can move 12 mm now, and the corners are 8 mm."}
+  ]
+}

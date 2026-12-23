@@ -38,6 +38,10 @@ STANDARD_ROLES = {
     "bearing": {"top", "bottom", "outer", "bore", "chamfer"},
     "shaft": {"top", "bottom", "outer"},
 }
+# The sides of a rectangle and a slot, and a rectangle's round corners
+# (section 4.2).
+SIDES = {"south", "east", "north", "west"}
+CORNERS = {"south_east", "north_east", "north_west", "south_west"}
 # Where a standard part's face gives a plane: its only uses inside a part
 # (section 6, rule 8).
 PLANE_FIELDS = {("sketch", "on"), ("mirror", "plane"), ("standard_part", "on")}
@@ -68,6 +72,31 @@ SPLIT_ROLES: dict[str, tuple[set[str], set[str]]] = {
     "lug": (RUN | {"side[front]", "top", "bottom"}, set()),
 }
 TABLE_DEPTH_KINDS = {"heat_insert", "tapped", "captive_nut", "bearing_seat"}
+
+
+def curves(entity: dict[str, Any]) -> set[str]:
+    """The names an entity gives the faces made from it (section 5.1): its
+    id, or for a shape ``<id>.<side>``."""
+    eid = entity["id"]
+    if "rect" in entity:
+        sides = SIDES | (CORNERS if "corner_radius" in entity["rect"] else set())
+    elif "slot" in entity:
+        sides = SIDES
+    elif "polygon" in entity:
+        count = entity["polygon"]["sides"]
+        sides = {f"s{i}" for i in range(1, (count if isinstance(count, int) else 100) + 1)}
+    else:
+        return set() if "point" in entity else {eid}
+    return {f"{eid}.{side}" for side in sides}
+
+
+def lines(entity: dict[str, Any]) -> set[str]:
+    """The straight curves among them, which can be an axis (section 5.2)."""
+    if "rect" in entity:
+        return {f"{entity['id']}.{side}" for side in SIDES}
+    if "slot" in entity:
+        return {f"{entity['id']}.south", f"{entity['id']}.north"}
+    return curves(entity) if entity.keys() & {"line", "polygon"} else set()
 
 
 @dataclass
@@ -238,11 +267,11 @@ class Rules:
                     "and will be REF_NOT_FOUND"
                 )
         if "sketch_line" in ref:
-            sid, eid = ref["sketch_line"].split(".")
+            sid, eid = ref["sketch_line"].split(".", 1)
             sketch = self.by_id.get(sid)
             if sketch is None or sketch["type"] != "sketch":
                 self.error(fid, f"{path}: {sid!r} is no earlier sketch")
-            elif not any(e["id"] == eid and "line" in e for e in sketch["entities"]):
+            elif eid not in {name for e in sketch["entities"] for name in lines(e)}:
                 self.error(fid, f"{path}: sketch {sid!r} has no line {eid!r}")
 
     # ---- names -------------------------------------------------------------------
@@ -296,8 +325,8 @@ class Rules:
             sketch = self.by_id.get(f["profiles"][0] if t == "loft" else f["profile"], {})
             if sketch.get("type") != "sketch":
                 return f"{name!r}: {f['id']!r} has no sketch profile"
-            entities = {e["id"] for e in sketch["entities"]}
-            m = re.fullmatch(r"side\[([a-z][a-z0-9_]*)\]", role)
+            entities = {name for e in sketch["entities"] for name in curves(e)}
+            m = re.fullmatch(r"side\[([a-z][a-z0-9_.]*)\]", role)
             if m:
                 return (
                     None

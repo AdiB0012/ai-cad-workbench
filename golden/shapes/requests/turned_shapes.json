@@ -1,0 +1,282 @@
+{
+  "features": [
+    {
+      "body": "main",
+      "entities": [
+        {
+          "id": "bar.south",
+          "line": {
+            "from_mm": [
+              -12.32050807568,
+              -18.660254037839998
+            ],
+            "to_mm": [
+              22.32050807568,
+              1.3397459621600003
+            ]
+          }
+        },
+        {
+          "arc": {
+            "from_mm": [
+              22.32050807568,
+              1.3397459621600003
+            ],
+            "through_mm": [
+              26.97976633856758,
+              7.411809548977894
+            ],
+            "to_mm": [
+              25.980762113519997,
+              15.0
+            ]
+          },
+          "id": "bar.south_east"
+        },
+        {
+          "arc": {
+            "from_mm": [
+              25.980762113519997,
+              15.0
+            ],
+            "through_mm": [
+              19.908698526702103,
+              19.659258262887583
+            ],
+            "to_mm": [
+              12.32050807568,
+              18.660254037839998
+            ]
+          },
+          "id": "bar.north_east"
+        },
+        {
+          "id": "bar.north",
+          "line": {
+            "from_mm": [
+              12.32050807568,
+              18.660254037839998
+            ],
+            "to_mm": [
+              -22.32050807568,
+              -1.3397459621600003
+            ]
+          }
+        },
+        {
+          "arc": {
+            "from_mm": [
+              -22.32050807568,
+              -1.3397459621600003
+            ],
+            "through_mm": [
+              -26.97976633856758,
+              -7.411809548977894
+            ],
+            "to_mm": [
+              -25.980762113519997,
+              -15.0
+            ]
+          },
+          "id": "bar.north_west"
+        },
+        {
+          "arc": {
+            "from_mm": [
+              -25.980762113519997,
+              -15.0
+            ],
+            "through_mm": [
+              -19.908698526702103,
+              -19.659258262887583
+            ],
+            "to_mm": [
+              -12.32050807568,
+              -18.660254037839998
+            ]
+          },
+          "id": "bar.south_west"
+        }
+      ],
+      "hash": "7b9cfc479d948f534b005c91abda717889e409240abb17f64aaef5b80e45bdc4",
+      "id": "outline",
+      "on": {
+        "offset_mm": 0.0,
+        "plane": "XY"
+      },
+      "type": "sketch"
+    },
+    {
+      "body": "main",
+      "direction": "normal",
+      "distance_mm": 6.0,
+      "hash": "4889ee5ccfa8b3d135e509666e845378cfb540ef485ec26d5ff915fa1ca08fb0",
+      "id": "base",
+      "operation": "new",
+      "profile": "outline",
+      "type": "extrude"
+    },
+    {
+      "body": "main",
+      "entities": [
+        {
+          "id": "hex.s1",
+          "line": {
+            "from_mm": [
+              5.0,
+              2.886751345949591
+            ],
+            "to_mm": [
+              0.0,
+              5.773502691894795
+            ]
+          }
+        },
+        {
+          "id": "hex.s2",
+          "line": {
+            "from_mm": [
+              0.0,
+              5.773502691894795
+            ],
+            "to_mm": [
+              -5.0,
+              2.8867513459452043
+            ]
+          }
+        },
+        {
+          "id": "hex.s3",
+          "line": {
+            "from_mm": [
+              -5.0,
+              2.8867513459452043
+            ],
+            "to_mm": [
+              -5.0,
+              -2.886751345949591
+            ]
+          }
+        },
+        {
+          "id": "hex.s4",
+          "line": {
+            "from_mm": [
+              -5.0,
+              -2.886751345949591
+            ],
+            "to_mm": [
+              0.0,
+              -5.773502691894795
+            ]
+          }
+        },
+        {
+          "id": "hex.s5",
+          "line": {
+            "from_mm": [
+              0.0,
+              -5.773502691894795
+            ],
+            "to_mm": [
+              5.0,
+              -2.8867513459452043
+            ]
+          }
+        },
+        {
+          "id": "hex.s6",
+          "line": {
+            "from_mm": [
+              5.0,
+              -2.8867513459452043
+            ],
+            "to_mm": [
+              5.0,
+              2.886751345949591
+            ]
+          }
+        }
+      ],
+      "hash": "2e57d36eb1897c1a6f4bc66957e64e70bc498371670f2d5bb04e2f0c4f792d00",
+      "id": "nut",
+      "on": {
+        "expect": "one",
+        "face": "base.end"
+      },
+      "type": "sketch"
+    },
+    {
+      "body": "main",
+      "direction": "normal",
+      "distance_mm": 4.0,
+      "hash": "5ccc7d0b38eae516392c6a6f5b19bd2b340c11a03d299a020fed661313ed7219",
+      "id": "boss",
+      "operation": "add",
+      "profile": "nut",
+      "type": "extrude"
+    },
+    {
+      "body": "main",
+      "entities": [
+        {
+          "id": "pin.s1",
+          "line": {
+            "from_mm": [
+              0.0,
+              9.2
+            ],
+            "to_mm": [
+              -1.0392304845407998,
+              7.4
+            ]
+          }
+        },
+        {
+          "id": "pin.s2",
+          "line": {
+            "from_mm": [
+              -1.0392304845407998,
+              7.4
+            ],
+            "to_mm": [
+              1.0392304845407998,
+              7.4
+            ]
+          }
+        },
+        {
+          "id": "pin.s3",
+          "line": {
+            "from_mm": [
+              1.0392304845407998,
+              7.4
+            ],
+            "to_mm": [
+              0.0,
+              9.2
+            ]
+          }
+        }
+      ],
+      "hash": "97bfbe97341ce4f60cef1ebb109d808dc5d27195b6607078216a155409c187b3",
+      "id": "pocket",
+      "on": {
+        "expect": "one",
+        "face": "boss.side[hex.s5]"
+      },
+      "type": "sketch"
+    },
+    {
+      "body": "main",
+      "direction": "reverse",
+      "distance_mm": 0.6,
+      "hash": "45ad982a35075c9aa84ee41e0ab13b8736f72f140533a2505db0f8d6fc7cb65e",
+      "id": "mark",
+      "operation": "cut",
+      "profile": "pocket",
+      "type": "extrude"
+    }
+  ],
+  "part": "turned_shapes"
+}

@@ -4,7 +4,7 @@ Dec 23, 2026
 
 ## Document information
 
-**Version.** 0.29, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.30, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** F-201 and F-202, and the R1 requirements the tools serve. Appendix B is the feature graph the tools write. The R0 spike adds two lessons: what an untyped MCP server taught (ACW-13), and how names and references hold (ACW-17, ACW-18).
 
@@ -16,6 +16,16 @@ Dec 23, 2026
 - `spike/appendix-a/check_tools.py` checks every definition against the contract, the tool rules and Appendix B.
 
 From R1, each tool is defined once in Rust, and its schema, documentation and MCP descriptor are generated (NF-24). The generated schemas must accept the examples in this appendix.
+
+### Changes in version 0.30
+
+Version 0.30 draws a rectangle, a slot and a regular polygon by their sizes (ACW-93, F-101).
+
+| Area | Change |
+| --- | --- |
+| 2.1 Inputs | The bounds of a shape's sizes. |
+| 2.25 Shapes in a sketch | New: when a call takes a shape, how it changes one, and which errors a shape gives. |
+| 3. Catalogue | `add_sketch@1` and `edit_sketch@1` take `rect`, `slot` and `polygon`, and a sketch line may be a side of a shape. |
 
 ### Changes in version 0.29
 
@@ -299,7 +309,7 @@ This appendix adds the rules in section 2 and fills the catalogue in section 3.
 ### 2.1 Inputs
 
 - **Units in field names.** A length field ends in `_mm` and an angle in `_deg`, points included (`from_mm`, `at_mm`). A value is a number in that unit, or an expression with units such as `{"expr": "rail_h"}` (F-102, NF-21). The core writes it into the feature graph as a quantity with units under the name without the suffix: a `6` in `distance_mm` becomes `"distance": "6 mm"` (Appendix B, section 3). Integer fields are counts and are named as counts.
-- **Bounds.** A radius, distance, thickness, spacing, diameter or depth is above zero. An angle of a revolve or a polar pattern lies above 0 and at most 360 degrees. The schema checks numbers, and the core checks an expression's resolved value against the same bounds (`INVALID_INPUT`).
+- **Bounds.** A radius, distance, thickness, spacing, diameter or depth is above zero. An angle of a revolve or a polar pattern lies above 0 and at most 360 degrees. A shape's length, width, corner radius and distance between centres are above zero too, and a polygon has 3 to 100 sides. The schema checks numbers, and the core checks an expression's resolved value against the same bounds (`INVALID_INPUT`).
 - **What a feature tool takes.** A tool that adds a feature takes the part, the feature's `id`, and `intent`: one sentence on why the feature exists. The core stores the sentence in `intent.jsonl` and writes its id into the graph (F-207).
   - The new feature goes at the end of its part. A part that already has a feature of that id refuses the call (`INVALID_INPUT`).
   - Its intent record is `feature.<part>.<feature>`. A feature of the same id that was deleted keeps its record, so the new one takes the first free `feature.<part>.<feature>.<n>`, from 2 on.
@@ -374,7 +384,7 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 - **`set_alias`** adds an alias, points it at another face name, or removes it when `face` is left out. It reports the face it points at and the one it pointed at before (`was`). An alias points at a face name some feature makes, never at another alias (Appendix B, 5.1). A reference that uses the alias follows it to its new face, so the part rebuilds. An alias a reference still uses cannot be removed (`INVALID_INPUT`).
 - **`create_part`** adds a part with no body and no feature. Its first feature declares its body. A part that exists already refuses the call. A part gets its own manufacturing target from `set_target`, as every part does (F-800). `create_part` is `safe` and `set_target` is `confirm`, so a new part cannot change a target without the user's click.
 - **`add_boolean`** never makes a body, so its `operation` has no `new`, and its `tool` is another body than the one it changes. It names no faces, so `faces_made` is empty.
-- **`add_loft`** lists each profile once. Each profile is one loop without holes; the rebuild refuses others. **`add_sweep`** takes another sketch as its path than its profile. A path is open lines and arcs, so a path with a circle is `INVALID_INPUT`.
+- **`add_loft`** lists each profile once. Each profile is one loop without holes; the rebuild refuses others. **`add_sweep`** takes another sketch as its path than its profile. A path is open lines and arcs, so a path with a circle or a shape is `INVALID_INPUT`.
 
 ### 2.8 Plans and Verify
 
@@ -613,6 +623,17 @@ After a print, the user says how each hole, seat and joint of the part fits, and
 - **A face an edit takes away.** The choice is kept by the face's name, so an edit elsewhere leaves it. An edit that takes the face away, bends it or grows the part past it goes through with the warning `ORIENTATION_LOST` (AD-17). The part then has no check results and no file for the slicer until it is laid down again: no other way is taken in its place (F-106). `score_orientations` says so in `lost`.
 - **`best`** in `check_printability`, `export` and `export_slicer_3mf` is the way the part was laid down, since the user's pick is the best. While nobody has laid it down, it is the first way of `score_orientations`. It changes nothing in the project.
 
+### 2.25 Shapes in a sketch
+
+`add_sketch` and `edit_sketch` take a rectangle, a slot and a regular polygon as one entity by its sizes (F-101). Appendix B, section 4.2 says what each holds and how its sides are named.
+
+- **A shape before its parts.** An outline that is a rectangle, a slot, a regular polygon or a circle is one entity. Lines and arcs are for the others. So the model never works out a corner, or the middle of an arc (AD-04), and one number changes the shape.
+- **Sizes** take numbers and expressions like any other. A slot's `between_centres_mm` is how far a screw in it can move. Its `width_mm` is the width as drawn: the rules engine adds no clearance, as it does for a hole by kind (2.13).
+- **A change** gives the whole shape again under its id, as for every entity, or changes the parameter the size follows. The faces keep their names, so a fillet on a neighbouring edge stays.
+- **A corner radius too large** for its rectangle is `INVALID_INPUT` at `entities[i].rect.corner_radius`, and the message names the largest that fits. So is a parameter that would make one.
+- **A polygon** takes exactly one of `across_flats_mm` and `across_corners_mm`.
+- **Measurements** are those of the lines and arcs the shape draws: one closed loop and its area.
+
 ## 3. Catalogue
 
 "Full" marks the 45 tools defined in full in `tools-v1.json`. They were chosen as the ones an R1 session calls most: reading the model, the clarify and plan steps, every F-101 feature, removing and naming, a new part, its target and removing it, the skeleton and the parts' places on it, holes, pins, dovetails and snap fits, joints between two pieces, checks, how a part lies on the plate, standard parts, export, the file for the slicer and opening it there. `record_print` joins them because the window calls it, and `apply_calibration` because the window's one click after a calibration calls it. The others have one-line entries and get full definitions in a later version.
@@ -637,7 +658,7 @@ After a print, the user says how each hole, seat and joint of the part fits, and
 | --- | --- | --- | --- | --- | --- |
 | `set_parameter@1` | yes | propose | safe | Create or change a named parameter with units, as a value or an expression (F-102). Every feature that uses it rebuilds, and every part placed by it moves. | F-102, F-107, F-119 |
 | `set_feature@1` | yes | propose | safe | Change inputs of an existing feature, suppress it or move it (F-107). Fields the call leaves out keep their value. | F-107 |
-| `add_sketch@1` | yes | propose | safe | A sketch on a base plane or a planar face, with lines, arcs, circles and points that each carry an id (Appendix B, 4.2). | F-101, F-106 |
+| `add_sketch@1` | yes | propose | safe | A sketch on a base plane or a planar face. Its entities each carry an id. Draw a rectangle, a slot, a regular polygon or a circle as one entity, and other outlines from lines and arcs (Appendix B, 4.2). | F-101, F-106 |
 | `edit_sketch@1` | yes | propose | safe | Add, change or delete entities of a sketch. A changed entity keeps its id; a new one needs a new id (Appendix B, 5.1 rule 1). | F-101, F-106, F-107 |
 | `add_extrude@1` | yes | propose | safe | Extrude a sketch's closed loops: a new body, or add, cut or intersect. distance_mm is the total length (Appendix B, 4.3). | F-101 |
 | `add_revolve@1` | yes | propose | safe | Revolve a sketch's closed loops about an axis with a sense (Appendix B, 5.2). | F-101 |

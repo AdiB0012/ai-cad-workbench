@@ -1,0 +1,28 @@
+{"at":"2026-12-23T00:00:00Z","author":"user","feature":"outline","id":"t1","part":"rounded_plate","schema_version":1,"text":"The plate's outline, one rounded rectangle"}
+{"at":"2026-12-23T00:00:00Z","author":"user","feature":"base","id":"t2","part":"rounded_plate","schema_version":1,"text":"The plate itself"}
+{"at":"2026-12-23T00:00:00Z","author":"user","feature":"stop","id":"t3","part":"rounded_plate","schema_version":1,"text":"A stop screw in the short side"}
+{"at":"2026-12-23T00:00:00Z","author":"user","feature":"rim","id":"t4","part":"rounded_plate","schema_version":1,"text":"Round the whole upper rim"}
+{"at":"2026-12-23T00:00:00Z","author":"user","feature":"outline","id":"t5","part":"rounded_plate_wider","schema_version":1,"text":"The plate's outline, one rounded rectangle"}
+{"at":"2026-12-23T00:00:00Z","author":"user","feature":"base","id":"t6","part":"rounded_plate_wider","schema_version":1,"text":"The plate itself"}
+{"at":"2026-12-23T00:00:00Z","author":"user","feature":"stop","id":"t7","part":"rounded_plate_wider","schema_version":1,"text":"A stop screw in the short side"}
+{"at":"2026-12-23T00:00:00Z","author":"user","feature":"rim","id":"t8","part":"rounded_plate_wider","schema_version":1,"text":"Round the whole upper rim"}
+{"at":"2026-12-23T00:00:00Z","author":"user","feature":"outline","id":"t9","part":"slotted_plate","schema_version":1,"text":"The plate's outline"}
+{"at":"2026-12-23T00:00:00Z","author":"user","feature":"base","id":"t10","part":"slotted_plate","schema_version":1,"text":"The plate itself"}
+{"at":"2026-12-23T00:00:00Z","author":"user","feature":"slots","id":"t11","part":"slotted_plate","schema_version":1,"text":"Two slots to adjust the plate along Y"}
+{"at":"2026-12-23T00:00:00Z","author":"user","feature":"adjust","id":"t12","part":"slotted_plate","schema_version":1,"text":"The slots go through"}
+{"at":"2026-12-23T00:00:00Z","author":"user","feature":"mouth","id":"t13","part":"slotted_plate","schema_version":1,"text":"Soft slot edges under the screw heads"}
+{"at":"2026-12-23T00:00:00Z","author":"user","feature":"outline","id":"t14","part":"slotted_plate_longer","schema_version":1,"text":"The plate's outline"}
+{"at":"2026-12-23T00:00:00Z","author":"user","feature":"base","id":"t15","part":"slotted_plate_longer","schema_version":1,"text":"The plate itself"}
+{"at":"2026-12-23T00:00:00Z","author":"user","feature":"slots","id":"t16","part":"slotted_plate_longer","schema_version":1,"text":"Two slots to adjust the plate along Y"}
+{"at":"2026-12-23T00:00:00Z","author":"user","feature":"adjust","id":"t17","part":"slotted_plate_longer","schema_version":1,"text":"The slots go through"}
+{"at":"2026-12-23T00:00:00Z","author":"user","feature":"mouth","id":"t18","part":"slotted_plate_longer","schema_version":1,"text":"Soft slot edges under the screw heads"}
+{"at":"2026-12-23T00:00:00Z","author":"user","feature":"outline","id":"t19","part":"turned_shapes","schema_version":1,"text":"A bar with round ends: the largest corner radius that fits"}
+{"at":"2026-12-23T00:00:00Z","author":"user","feature":"base","id":"t20","part":"turned_shapes","schema_version":1,"text":"The bar itself"}
+{"at":"2026-12-23T00:00:00Z","author":"user","feature":"nut","id":"t21","part":"turned_shapes","schema_version":1,"text":"A hexagon for a 10 mm wrench"}
+{"at":"2026-12-23T00:00:00Z","author":"user","feature":"boss","id":"t22","part":"turned_shapes","schema_version":1,"text":"The hexagon stands on the bar"}
+{"at":"2026-12-23T00:00:00Z","author":"user","feature":"pocket","id":"t23","part":"turned_shapes","schema_version":1,"text":"A triangle that marks one side"}
+{"at":"2026-12-23T00:00:00Z","author":"user","feature":"mark","id":"t24","part":"turned_shapes","schema_version":1,"text":"The mark is sunk"}
+{"at":"2026-12-23T00:00:00Z","author":"user","feature":"section","id":"t25","part":"knob","schema_version":1,"text":"Half the section of a flat knob"}
+{"at":"2026-12-23T00:00:00Z","author":"user","feature":"knob","id":"t26","part":"knob","schema_version":1,"text":"Turned about the section's inner side"}
+{"at":"2026-12-23T00:00:00Z","author":"user","feature":"grip","id":"t27","part":"knob","schema_version":1,"text":"The section of a groove in the rim"}
+{"at":"2026-12-23T00:00:00Z","author":"user","feature":"groove","id":"t28","part":"knob","schema_version":1,"text":"A groove for the fingers"}

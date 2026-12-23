@@ -1,0 +1,73 @@
+{
+  "aliases": {},
+  "bodies": [
+    "main"
+  ],
+  "features": [
+    {
+      "entities": [
+        {
+          "id": "disc",
+          "rect": {
+            "centre": [
+              "6 mm",
+              "2 mm"
+            ],
+            "length": "12 mm",
+            "width": "4 mm"
+          }
+        }
+      ],
+      "id": "section",
+      "intent": "t25",
+      "on": {
+        "plane": "XZ"
+      },
+      "type": "sketch"
+    },
+    {
+      "axis": {
+        "sketch_line": "section.disc.west"
+      },
+      "id": "knob",
+      "intent": "t26",
+      "operation": "new",
+      "profile": "section",
+      "type": "revolve"
+    },
+    {
+      "entities": [
+        {
+          "id": "line",
+          "slot": {
+            "angle": "90 deg",
+            "between_centres": "2 mm",
+            "centre": [
+              "12 mm",
+              "2 mm"
+            ],
+            "width": "1 mm"
+          }
+        }
+      ],
+      "id": "grip",
+      "intent": "t27",
+      "on": {
+        "plane": "XZ"
+      },
+      "type": "sketch"
+    },
+    {
+      "axis": {
+        "sketch_line": "section.disc.west"
+      },
+      "id": "groove",
+      "intent": "t28",
+      "operation": "cut",
+      "profile": "grip",
+      "type": "revolve"
+    }
+  ],
+  "part": "knob",
+  "schema_version": 1
+}

@@ -85,6 +85,12 @@ fn the_right_answers_to_the_parts_with_fits_pass() {
 
 #[test]
 #[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn the_right_answers_to_the_shapes_pass() {
+    right_answers_pass(Group::Shapes);
+}
+
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
 fn the_right_answers_to_the_assemblies_pass() {
     right_answers_pass(Group::Assembly);
 }
@@ -372,6 +378,43 @@ fn a_wrong_answer_fails_the_check_that_names_the_mistake() {
 
 /// Each print fix starts from a part with the fault it names: a model that
 /// changes nothing and says it is done fails the task's print check.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn a_wrong_shape_fails_the_check_that_names_the_mistake() {
+    let planted = Planted::new();
+    let dir = TempDir::new().unwrap();
+    let mut h = harness(dir.path());
+
+    // The opening's whole length taken for the distance between the centres
+    // of its ends.
+    let result = planted.run(&mut h, "cable-cover", |a| {
+        let drawn = &mut input(a, "add_sketch", Some("opening_outline"))["entities"][0];
+        drawn["slot"]["between_centres_mm"] = json!(20);
+    });
+    assert_eq!(failed(&result), ["slot 12 x 8 mm x1", "volume 11415.2 mm³"]);
+
+    // Slots of the right size, too close to each other.
+    let result = planted.run(&mut h, "adapter-slots", |a| {
+        let sketch = input(a, "add_sketch", Some("slot_outline"));
+        sketch["entities"][1]["slot"]["centre_mm"] = json!([12, 0]);
+        // The plan's own distance between the slots goes, or Verify fails.
+        let checks = input(a, "submit_plan", None)["assertions"].as_array_mut();
+        checks.unwrap().retain(|c| c["id"] != "between_slots");
+    });
+    assert_eq!(failed(&result), ["slot 8 x 3.4 mm x2"]);
+
+    // Only one of the two slots gets longer.
+    let result = planted.run_rounds(&mut h, "adapter-slots", 2, |a| {
+        let longer = input(a, "edit_sketch", Some("slot_outline"));
+        longer["upsert"].as_array_mut().unwrap().pop();
+    });
+    assert_eq!(
+        failed(&result),
+        ["slot 12 x 3.4 mm x2", "volume 8981.2 mm³"]
+    );
+    h.shutdown();
+}
+
 #[test]
 #[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
 fn a_print_fix_that_fixes_nothing_fails() {

@@ -77,10 +77,12 @@ pub struct Assertion {
     /// clearance: the face the distance is measured from, named as its
     /// feature names it (Appendix B, 5.1), or an alias. An extrude `base`
     /// names `base.start` on its sketch's plane, `base.end` at its far end
-    /// and `base.side[e]` for each sketch entity `e`. A pocket is an extrude
-    /// too: its floor is its `.end`, or its `.start` when it is symmetric. A
-    /// hole at point `a` names `holes[a].wall`, and its floor
-    /// `holes[a].floor`, or `holes[a].seat` for a bearing seat.
+    /// and `base.side[e]` for each line, arc or circle `e` of the sketch. A
+    /// rect or slot `e` names `base.side[e.south]`, east, north and west, as
+    /// on a map with its length running east. A pocket is an extrude too:
+    /// its floor is its `.end`, or its `.start` when it is symmetric. A hole
+    /// at point `a` names `holes[a].wall`, and its floor `holes[a].floor`,
+    /// or `holes[a].seat` for a bearing seat.
     #[serde(rename = "ref", default, skip_serializing_if = "Option::is_none")]
     pub reference: Option<FaceName>,
     /// clearance: the face the distance is measured to, named as `ref` is.

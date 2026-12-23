@@ -7,7 +7,7 @@ use std::sync::LazyLock;
 
 use acw_gateway::ToolDef;
 use acw_tools::{Context, Phase, Registry, catalogue};
-use serde_json::json;
+use serde_json::{Value, json};
 
 /// The tool lists of this build, made once from the registry.
 struct Toolbox {
@@ -29,7 +29,7 @@ static TOOLBOX: LazyLock<Toolbox> = LazyLock::new(|| {
                 name: spec.name.to_string(),
                 description: spec.summary.to_string(),
                 input_schema: catalogue::inlined_input(&catalogue, &spec.id())
-                    .unwrap_or_else(|| json!({ "type": "object" })),
+                    .map_or_else(|| json!({ "type": "object" }), with_short_expressions),
             })
             .collect()
     };
@@ -39,6 +39,33 @@ static TOOLBOX: LazyLock<Toolbox> = LazyLock::new(|| {
         act: offered(Phase::Act),
     }
 });
+
+/// `schema` with every `{"expr": "..."}` in it kept to its name and type. A
+/// length, an angle or a count takes one, so a sketch's entities repeat it
+/// some twenty times. What goes is what the registry checks in any case: that
+/// the text is not empty and that no other field stands beside it.
+fn with_short_expressions(mut schema: Value) -> Value {
+    fn shorten(value: &mut Value) {
+        match value {
+            Value::Object(map) => {
+                let expression = map
+                    .get("properties")
+                    .and_then(Value::as_object)
+                    .is_some_and(|fields| fields.len() == 1 && fields.contains_key("expr"));
+                if expression {
+                    map.remove("additionalProperties");
+                    map.insert("properties".into(), json!({ "expr": { "type": "string" } }));
+                } else {
+                    map.values_mut().for_each(shorten);
+                }
+            }
+            Value::Array(items) => items.iter_mut().for_each(shorten),
+            _ => {}
+        }
+    }
+    shorten(&mut schema);
+    schema
+}
 
 /// The tools a request in `phase` offers, in name order, so the list is the
 /// same for every request of the phase (architecture, "Context builder").
@@ -143,6 +170,30 @@ mod tests {
                 "{}",
                 tool.name
             );
+        }
+    }
+
+    /// ACW-93: a sketch's shapes repeat a length many times.
+    #[test]
+    fn an_expression_is_short_and_still_says_what_it_takes() {
+        let tools = offered(Phase::Act);
+        let sketch = tools.iter().find(|t| t.name == "add_sketch").unwrap();
+        let rect = &sketch.input_schema["properties"]["entities"]["items"]["properties"]["rect"];
+        assert_eq!(
+            rect["properties"]["width_mm"]["oneOf"],
+            json!([
+                { "type": "number", "exclusiveMinimum": 0 },
+                {
+                    "type": "object",
+                    "properties": { "expr": { "type": "string" } },
+                    "required": ["expr"]
+                }
+            ])
+        );
+        assert_eq!(rect["additionalProperties"], json!(false));
+        for tool in &tools {
+            let text = tool.input_schema.to_string();
+            assert!(!text.contains(r#""expr":{"minLength""#), "{}", tool.name);
         }
     }
 }

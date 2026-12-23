@@ -236,7 +236,7 @@
           "properties": {
             "sketch_line": {
               "type": "string",
-              "pattern": "^[a-z][a-z0-9_]*\\.[a-z][a-z0-9_]*$"
+              "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*){1,2}$"
             },
             "reverse": {
               "type": "boolean"
@@ -448,6 +448,101 @@
           "properties": {
             "at": {
               "$ref": "#/$defs/point"
+            }
+          }
+        },
+        "rect": {
+          "type": "object",
+          "required": [
+            "centre",
+            "length",
+            "width"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "centre": {
+              "$ref": "#/$defs/point"
+            },
+            "length": {
+              "$ref": "#/$defs/quantity"
+            },
+            "width": {
+              "$ref": "#/$defs/quantity"
+            },
+            "corner_radius": {
+              "$ref": "#/$defs/quantity"
+            },
+            "angle": {
+              "$ref": "#/$defs/quantity"
+            }
+          }
+        },
+        "slot": {
+          "type": "object",
+          "required": [
+            "centre",
+            "between_centres",
+            "width"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "centre": {
+              "$ref": "#/$defs/point"
+            },
+            "between_centres": {
+              "$ref": "#/$defs/quantity"
+            },
+            "width": {
+              "$ref": "#/$defs/quantity"
+            },
+            "angle": {
+              "$ref": "#/$defs/quantity"
+            }
+          }
+        },
+        "polygon": {
+          "type": "object",
+          "required": [
+            "centre",
+            "sides"
+          ],
+          "oneOf": [
+            {
+              "required": [
+                "across_flats"
+              ]
+            },
+            {
+              "required": [
+                "across_corners"
+              ]
+            }
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "centre": {
+              "$ref": "#/$defs/point"
+            },
+            "sides": {
+              "oneOf": [
+                {
+                  "type": "integer",
+                  "minimum": 3,
+                  "maximum": 100
+                },
+                {
+                  "$ref": "#/$defs/quantity"
+                }
+              ]
+            },
+            "across_flats": {
+              "$ref": "#/$defs/quantity"
+            },
+            "across_corners": {
+              "$ref": "#/$defs/quantity"
+            },
+            "angle": {
+              "$ref": "#/$defs/quantity"
             }
           }
         }

@@ -1,0 +1,246 @@
+{
+  "features": [
+    {
+      "body": "main",
+      "entities": [
+        {
+          "id": "plate.south",
+          "line": {
+            "from_mm": [
+              -30.0,
+              -20.0
+            ],
+            "to_mm": [
+              30.0,
+              -20.0
+            ]
+          }
+        },
+        {
+          "id": "plate.east",
+          "line": {
+            "from_mm": [
+              30.0,
+              -20.0
+            ],
+            "to_mm": [
+              30.0,
+              20.0
+            ]
+          }
+        },
+        {
+          "id": "plate.north",
+          "line": {
+            "from_mm": [
+              30.0,
+              20.0
+            ],
+            "to_mm": [
+              -30.0,
+              20.0
+            ]
+          }
+        },
+        {
+          "id": "plate.west",
+          "line": {
+            "from_mm": [
+              -30.0,
+              20.0
+            ],
+            "to_mm": [
+              -30.0,
+              -20.0
+            ]
+          }
+        }
+      ],
+      "hash": "33ca87fbfe0ea148cdb36482cfe2e61a74752eee698dcf83a82f380eff9ace8f",
+      "id": "outline",
+      "on": {
+        "offset_mm": 0.0,
+        "plane": "XY"
+      },
+      "type": "sketch"
+    },
+    {
+      "body": "main",
+      "direction": "normal",
+      "distance_mm": 6.0,
+      "hash": "4889ee5ccfa8b3d135e509666e845378cfb540ef485ec26d5ff915fa1ca08fb0",
+      "id": "base",
+      "operation": "new",
+      "profile": "outline",
+      "type": "extrude"
+    },
+    {
+      "body": "main",
+      "entities": [
+        {
+          "id": "left.south",
+          "line": {
+            "from_mm": [
+              -16.3,
+              -5.0
+            ],
+            "to_mm": [
+              -16.3,
+              5.0
+            ]
+          }
+        },
+        {
+          "arc": {
+            "from_mm": [
+              -16.3,
+              5.0
+            ],
+            "through_mm": [
+              -18.0,
+              6.7
+            ],
+            "to_mm": [
+              -19.7,
+              5.0
+            ]
+          },
+          "id": "left.east"
+        },
+        {
+          "id": "left.north",
+          "line": {
+            "from_mm": [
+              -19.7,
+              5.0
+            ],
+            "to_mm": [
+              -19.7,
+              -5.0
+            ]
+          }
+        },
+        {
+          "arc": {
+            "from_mm": [
+              -19.7,
+              -5.0
+            ],
+            "through_mm": [
+              -18.0,
+              -6.7
+            ],
+            "to_mm": [
+              -16.3,
+              -5.0
+            ]
+          },
+          "id": "left.west"
+        },
+        {
+          "id": "right.south",
+          "line": {
+            "from_mm": [
+              19.7,
+              -5.0
+            ],
+            "to_mm": [
+              19.7,
+              5.0
+            ]
+          }
+        },
+        {
+          "arc": {
+            "from_mm": [
+              19.7,
+              5.0
+            ],
+            "through_mm": [
+              18.0,
+              6.7
+            ],
+            "to_mm": [
+              16.3,
+              5.0
+            ]
+          },
+          "id": "right.east"
+        },
+        {
+          "id": "right.north",
+          "line": {
+            "from_mm": [
+              16.3,
+              5.0
+            ],
+            "to_mm": [
+              16.3,
+              -5.0
+            ]
+          }
+        },
+        {
+          "arc": {
+            "from_mm": [
+              16.3,
+              -5.0
+            ],
+            "through_mm": [
+              18.0,
+              -6.7
+            ],
+            "to_mm": [
+              19.7,
+              -5.0
+            ]
+          },
+          "id": "right.west"
+        }
+      ],
+      "hash": "7dd3d3e7715e02eb1361f2da96d816ba2696fcb6d3683ac11564787247419955",
+      "id": "slots",
+      "on": {
+        "expect": "one",
+        "face": "base.end"
+      },
+      "type": "sketch"
+    },
+    {
+      "body": "main",
+      "direction": "reverse",
+      "distance_mm": 6.0,
+      "hash": "4d47239d21c8835bff894f723b40cd75ae5c68c74542e6507b813c9918a0fe19",
+      "id": "adjust",
+      "operation": "cut",
+      "profile": "slots",
+      "type": "extrude"
+    },
+    {
+      "body": "main",
+      "edges": [
+        {
+          "edge": [
+            "base.end",
+            "adjust.side[left.south]"
+          ],
+          "expect": "one",
+          "id": "left"
+        },
+        {
+          "edge": [
+            "base.end",
+            "adjust.side[right.east]"
+          ],
+          "expect": "one",
+          "id": "right"
+        }
+      ],
+      "hash": "14eb5ec251315d60ba685372cd6f235e13f967f30f84e046c1be08b11800af36",
+      "id": "mouth",
+      "radius_mm": 0.5,
+      "type": "fillet"
+    }
+  ],
+  "part": "slotted_plate"
+}

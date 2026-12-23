@@ -39,8 +39,8 @@ pub struct Task {
     pub rounds: Vec<Round>,
 }
 
-/// The groups of the suite (spec section 10): three in R1, and the
-/// assemblies of R2.
+/// The groups of the suite (spec section 10): three in R1, the shapes of a
+/// sketch, and the assemblies of R2.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Group {
@@ -50,17 +50,27 @@ pub enum Group {
     Fits,
     /// Print fixes: a part the print checks find fault with.
     PrintFix,
+    /// Shapes of a sketch by their sizes: slots and rounded rectangles
+    /// (F-101).
+    Shapes,
     /// Assemblies: parts placed against the skeleton (F-111, F-117).
     Assembly,
 }
 
 impl Group {
-    pub const ALL: [Self; 4] = [Self::Simple, Self::Fits, Self::PrintFix, Self::Assembly];
+    pub const ALL: [Self; 5] = [
+        Self::Simple,
+        Self::Fits,
+        Self::PrintFix,
+        Self::Shapes,
+        Self::Assembly,
+    ];
 
     /// Whether AC-01 and AC-02 count the group: they ask for a pass rate
-    /// over the tasks of R1.
+    /// over the 20 tasks of R1. The groups added since stay out of it, so a
+    /// run compares with the ones before.
     pub fn in_r1(self) -> bool {
-        self != Self::Assembly
+        matches!(self, Self::Simple | Self::Fits | Self::PrintFix)
     }
 
     pub fn name(self) -> &'static str {
@@ -68,6 +78,7 @@ impl Group {
             Self::Simple => "simple",
             Self::Fits => "fits",
             Self::PrintFix => "print_fix",
+            Self::Shapes => "shapes",
             Self::Assembly => "assembly",
         }
     }
@@ -231,6 +242,20 @@ pub enum Check {
         holes: [HoleSort; 2],
         mm: f64,
     },
+    /// At least `count` straight slots with round ends, `width_mm` wide and
+    /// `between_mm` from the centre of one end to that of the other, however
+    /// they were made. With `pitch_mm`, the nearest ends of two such slots
+    /// lie that far apart, centre to centre.
+    Slot {
+        #[serde(default)]
+        part: PartName,
+        width_mm: f64,
+        between_mm: f64,
+        #[serde(default = "one")]
+        count: usize,
+        #[serde(default)]
+        pitch_mm: Option<f64>,
+    },
     /// At least `count` features of a type that are not suppressed, each
     /// with the inputs `with` names, as the feature graph holds them
     /// (Appendix B), such as `end = "hole"`. A number is a length in mm.
@@ -353,6 +378,7 @@ impl Check {
             Self::Volume { .. } => "volume",
             Self::Hole { .. } => "hole",
             Self::Spacing { .. } => "spacing",
+            Self::Slot { .. } => "slot",
             Self::Feature { .. } => "feature",
             Self::ChecksPass { .. } => "checks_pass",
             Self::FitsTarget { .. } => "fits_target",
@@ -456,7 +482,12 @@ impl Suite {
                         pitch_mm: Some(_),
                         count: 0 | 1,
                         ..
-                    } => Some("a pitch needs a count of two holes or more"),
+                    }
+                    | Check::Slot {
+                        pitch_mm: Some(_),
+                        count: 0 | 1,
+                        ..
+                    } => Some("a pitch needs a count of two or more"),
                     Check::Hole {
                         hole_kind: HoleKind::Plain,
                         corrected_mm,

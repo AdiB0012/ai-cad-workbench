@@ -13,14 +13,17 @@ fn suite() -> Suite {
 }
 
 #[test]
-fn the_suite_has_the_20_tasks_of_r1_in_three_groups_and_the_first_assembly() {
+fn the_suite_has_the_20_tasks_of_r1_in_three_groups_and_the_groups_after_it() {
     let suite = suite();
     let tasks = |group: Group| suite.tasks.iter().filter(|t| t.group == group).count();
     for group in [Group::Simple, Group::Fits, Group::PrintFix] {
         assert!(tasks(group) >= 5, "{} has {}", group.name(), tasks(group));
     }
+    let r1 = suite.tasks.iter().filter(|t| t.group.in_r1());
+    assert_eq!(r1.count(), 20);
+    assert_eq!(tasks(Group::Shapes), 2);
     assert_eq!(tasks(Group::Assembly), 1);
-    assert_eq!(suite.tasks.len(), 21);
+    assert_eq!(suite.tasks.len(), 23);
 }
 
 /// "References intact after one follow-up change": each task changes a part
@@ -62,6 +65,12 @@ fn the_suite_covers_what_other_tickets_left_to_it() {
             .iter()
             .any(|t| t.covers.iter().any(|id| id == "F-506"))
     );
+    // F-101: a slot is measured, and round corners change (ACW-93).
+    let slots = |r: &&acw_eval::task::Round| {
+        let slot = |c: &Check| matches!(c, Check::Slot { .. });
+        r.checks.iter().any(slot)
+    };
+    assert!(rounds().filter(slots).count() >= 4);
     // F-904: a hole is corrected from the user's report on a print.
     assert!(rounds().flat_map(|r| &r.checks).any(|c| matches!(
         c,

@@ -211,10 +211,14 @@ fn set_parameter(
 /// (Appendix B, `quantity`, `count` and `point`). Only these are read for
 /// parameter names, so an operation such as `cut` or an entity id is never
 /// taken for a parameter of the same name.
-const QUANTITY_FIELDS: [&str; 21] = [
+const QUANTITY_FIELDS: [&str; 26] = [
+    "across_corners",
+    "across_flats",
     "angle",
     "at",
+    "between_centres",
     "centre",
+    "corner_radius",
     "count",
     "d",
     "depth",
@@ -225,6 +229,7 @@ const QUANTITY_FIELDS: [&str; 21] = [
     "length",
     "offset",
     "radius",
+    "sides",
     "spacing",
     "thickness",
     "through",

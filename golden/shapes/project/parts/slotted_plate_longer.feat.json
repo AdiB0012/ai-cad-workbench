@@ -1,0 +1,104 @@
+{
+  "aliases": {},
+  "bodies": [
+    "main"
+  ],
+  "features": [
+    {
+      "entities": [
+        {
+          "id": "plate",
+          "rect": {
+            "centre": [
+              "0 mm",
+              "0 mm"
+            ],
+            "length": "plate_l",
+            "width": "plate_w"
+          }
+        }
+      ],
+      "id": "outline",
+      "intent": "t14",
+      "on": {
+        "plane": "XY"
+      },
+      "type": "sketch"
+    },
+    {
+      "distance": "plate_t",
+      "id": "base",
+      "intent": "t15",
+      "operation": "new",
+      "profile": "outline",
+      "type": "extrude"
+    },
+    {
+      "entities": [
+        {
+          "id": "left",
+          "slot": {
+            "angle": "90 deg",
+            "between_centres": "slot_l * 1.6",
+            "centre": [
+              "-18 mm",
+              "0 mm"
+            ],
+            "width": "3.4 mm"
+          }
+        },
+        {
+          "id": "right",
+          "slot": {
+            "angle": "90 deg",
+            "between_centres": "slot_l * 1.6",
+            "centre": [
+              "18 mm",
+              "0 mm"
+            ],
+            "width": "3.4 mm"
+          }
+        }
+      ],
+      "id": "slots",
+      "intent": "t16",
+      "on": {
+        "face": "base.end"
+      },
+      "type": "sketch"
+    },
+    {
+      "direction": "reverse",
+      "distance": "plate_t",
+      "id": "adjust",
+      "intent": "t17",
+      "operation": "cut",
+      "profile": "slots",
+      "type": "extrude"
+    },
+    {
+      "edges": [
+        {
+          "edge": [
+            "base.end",
+            "adjust.side[left.south]"
+          ],
+          "id": "left"
+        },
+        {
+          "edge": [
+            "base.end",
+            "adjust.side[right.east]"
+          ],
+          "id": "right"
+        }
+      ],
+      "id": "mouth",
+      "intent": "t18",
+      "radius": "0.5 mm",
+      "type": "fillet"
+    }
+  ],
+  "part": "slotted_plate_longer",
+  "schema_version": 1
+}

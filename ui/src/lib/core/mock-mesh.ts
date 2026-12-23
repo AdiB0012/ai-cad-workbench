@@ -136,8 +136,8 @@ function footprint(entities: InputValue | undefined, parameters: ParameterView[]
     const d = resolve(shape.d_mm, parameters);
     return d === null ? null : { size: [d, d], centre };
   }
-  const w = resolve(shape.w_mm, parameters);
-  const h = resolve(shape.h_mm, parameters);
+  const w = resolve(shape.length_mm, parameters);
+  const h = resolve(shape.width_mm, parameters);
   return w === null || h === null ? null : { size: [w, h], centre };
 }
 
