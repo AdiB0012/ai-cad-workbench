@@ -1,6 +1,7 @@
 use super::*;
 use crate::hole::hole;
 use crate::joint::{DovetailEnd, PinEnd, PinKind, dovetail, pin};
+use crate::split::{End, Layout, Shape, split};
 use crate::standard::builtin;
 
 /// The default table of a P1S for PLA, as `data/fits/` ships it.
@@ -109,6 +110,22 @@ fn a_measured_metal_part_s_hole_gets_the_shrink_it_had() {
     let drawn = hole(builtin().unwrap(), HoleKind::BearingSeat, "608", &next).unwrap();
     // 22 + 2 x 0.188 - 0.10: printed, 21.9 mm, as the seat is meant to be.
     assert_eq!(drawn.diameter_mm, 22.276);
+}
+
+/// A lap's or a scarf's socket is a step in the piece: it has no second wall
+/// to measure to, so only the verdict counts.
+#[test]
+fn the_socket_of_a_lap_takes_no_measured_size() {
+    let layout = Layout {
+        width_mm: Some(6.0),
+        depth_mm: Some(12.0),
+        ..Layout::default()
+    };
+    let lap = split(Shape::Lap, End::Socket, layout, Sliding, Some(&pla())).unwrap();
+    let lap = FitBasis::split(&lap, &pla());
+    assert_eq!(lap.corrected(TooTight, None).unwrap(), Some(0.25));
+    let err = lap.corrected(TooTight, Some(3.0)).unwrap_err();
+    assert!(err.to_string().contains("one wall"), "{err}");
 }
 
 #[test]

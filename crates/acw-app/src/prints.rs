@@ -67,6 +67,9 @@ pub struct FitRow {
     pub size: Option<String>,
     /// The size the user can measure, as it was drawn.
     pub drawn_mm: f64,
+    /// Whether a measured size says how it fits; a lap's or a scarf's
+    /// socket has one wall only.
+    pub measurable: bool,
     /// Sized by the rules engine. A plain hole is not, and need not be
     /// reported.
     pub sized: bool,
@@ -159,6 +162,7 @@ fn rows(record: &PrintRecord, current: Option<&str>, points: &[FitPoint]) -> Vec
                 kind: point.kind,
                 size: point.size.clone(),
                 drawn_mm: point.basis.drawn_mm,
+                measurable: point.basis.two_walls,
                 sized: point.basis.from_table,
                 fit: said.map(|f| f.fit),
                 measured_mm: said.and_then(|f| f.measured_mm),

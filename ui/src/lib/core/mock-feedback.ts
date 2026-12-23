@@ -76,6 +76,7 @@ export function withFits(part: PartView, points: MockPoint[], feedback: MockFeed
         kind: p.kind,
         size: p.size,
         drawn_mm: p.drawn_mm,
+        measurable: p.measurable,
         sized: p.sized,
         fit: word?.fit ?? null,
         measured_mm: word?.measured_mm ?? null,

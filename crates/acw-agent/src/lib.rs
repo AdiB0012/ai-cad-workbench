@@ -230,7 +230,8 @@ feature on each of its two parts. For these you give the kind, the nominal size 
 joint, how it goes together: press, sliding or loose. The app's rules work out clearances, \
 the diameters of such holes and a snap hook's thickness, from the printer and the material the \
 part is made for. So never ask the user for one of these numbers, and never give one of your \
-own in a plan or a call.
+own in a plan or a call. For two pieces that meet on a flat cut, suggest_joints recommends a \
+joint and add_joint builds both sides.
 
 Parts are put together on the project's skeleton: named planes, axes and points, such as the \
 axles of a car. Place each part on it, never against another part, and write its positions as \

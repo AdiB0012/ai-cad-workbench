@@ -118,7 +118,7 @@ from acw_geometry.standard import generate
 # Feature types this worker build replays (F-101).
 SUPPORTED = ("sketch", "extrude", "revolve", "loft", "sweep", "fillet", "chamfer", "shell",
              "boolean", "pattern", "mirror", "hole", "standard_part", "pin", "alignment_pin",
-             "dovetail", "snap_fit")
+             "dovetail", "snap_fit", "split_joint")
 
 
 @dataclass
@@ -1298,7 +1298,8 @@ def _ran_out(anchor: Anchor) -> str:
     do instead. Only a plain or clearance hole's depth is the call's; a
     joint's comes from its layout and the fit."""
     kind = anchor.kind
-    gone = f"{'slot' if kind == 'dovetail' else 'hole'} {anchor.label} runs out of the part"
+    what = {"dovetail": "slot", "split_joint": "socket"}.get(kind, "hole")
+    gone = f"{what} {anchor.label} runs out of the part"
     if kind in ("plain", "clearance"):
         return f"{gone}, so it has no floor; drill it through, or make it shallower"
     if kind == "pin_hole":
@@ -1309,6 +1310,9 @@ def _ran_out(anchor: Anchor) -> str:
         return (f"{gone}: the part is thinner there than the slot, which runs the tail's "
                 "depth and the fit deep; make the part thicker there, or the dovetail "
                 "shallower")
+    if kind == "split_joint":
+        return (f"{gone}: the part is thinner there than the socket, which runs the plug's "
+                "height and the fit deep; make the part thicker there, or the joint smaller")
     what = {
         "heat_insert": "the insert's hole",
         "tapped": "the screw's thread",
@@ -1787,6 +1791,141 @@ def do_snap_fit(replay: Replay, f: dict[str, Any]) -> None:
             anchors=anchors)
 
 
+SPLIT_ENDS = ("plug", "socket")
+
+
+def _corners(f: dict[str, Any]) -> list[tuple[list[float], list[float] | None, str | None]]:
+    """The outline the core sent: each corner's place and an arc's middle,
+    along the way the feature points and up the face's normal, and the role
+    of the face its edge sweeps."""
+    corners = []
+    for corner in f["outline"]:
+        places = [corner["at_mm"], corner.get("via_mm")]
+        for place in places[: 1 if places[1] is None else 2]:
+            if not (isinstance(place, list) and len(place) == 2
+                    and all(isinstance(c, (int, float)) and math.isfinite(c) for c in place)):
+                raise RebuildError("INVALID_INPUT", f["id"],
+                                   "an outline's corner is a place: two finite numbers in mm")
+        corners.append((places[0], places[1], corner.get("role")))
+    if len(corners) < 3:
+        raise RebuildError("INVALID_INPUT", f["id"], "an outline has three corners or more")
+    return corners
+
+
+def _trimmed(fid: str, what: str, solid: TopoDS_Shape, names: Names,
+             faces: list[TopoDS_Face], rise: gp_Vec) -> tuple[TopoDS_Shape, Names]:
+    """`solid` cut to the outline of the `faces` it stands on, which are
+    swept along `rise`, past its top. The faces the outline cuts are named
+    `outer`: they go on where the sides of the part end."""
+    skins = Names()
+    columns = []
+    for face in faces:
+        column = BRepPrimAPI_MakePrism(face, rise)
+        column.Build()
+        if not column.IsDone():
+            raise RebuildError("KERNEL_FAILED", fid, f"the kernel made no {what}")
+        ends = (column.FirstShape(), column.LastShape())
+        skins.add("outer", [side for side in faces_of(column.Shape())
+                            if not any(side.IsSame(end) for end in ends)])
+        columns.append(column.Shape())
+    common = BRepAlgoAPI_Common()
+    common.SetArguments(_shapes([solid]))
+    common.SetTools(_shapes(columns))
+    common.Build()
+    if not common.IsDone():
+        raise RebuildError("KERNEL_FAILED", fid, f"the kernel made no {what}")
+    kept = common.Shape()
+    if not subshapes(kept, TopAbs_SOLID):
+        raise RebuildError("INVALID_INPUT", fid, f"{what} lies off the face it stands on")
+    for part in (names, skins):
+        part.carry(BuilderHistory(common), kept, fid)
+    names.absorb(skins)
+    names.lost.clear()
+    return kept, names
+
+
+def do_split_joint(replay: Replay, f: dict[str, Any]) -> None:
+    """One end of a joint between the pieces of a split part, at each point
+    of a planar face (F-507).
+
+    The points lie in the face's frame, as a hole's do, and each points
+    `toward_deg` from the frame's x axis. The core draws the profile: its
+    `outline` lies in the plane of that direction and the face's normal, and
+    is swept square to both, `length_mm` long with its middle at the point
+    and `extend_mm` past each end. End `plug` adds the profile, and with
+    `trim` only what lies over the face it stands on; end `socket` cuts it.
+    Each face is named after its corner's `role`, `f[<id>].<role>`, the ends
+    of the run `.start` and `.end`, and the sides a trimmed plug shares with
+    its part `.outer`.
+    """
+    fid = f["id"]
+    end = f.get("end")
+    if end not in SPLIT_ENDS:
+        raise RebuildError("INVALID_INPUT", fid,
+                           f"a split joint's end is one of {', '.join(SPLIT_ENDS)}, not {end!r}")
+    body_name = f.get("body", "main")
+    body = replay.body(body_name, fid)
+    on = f["on"]
+    faces = replay.named(body, on["face"], _expect(on, fid), fid)
+    frame = planar_frame(faces, fid, on["face"])
+    extend = f.get("extend_mm", 0.0)
+    if not isinstance(extend, (int, float)) or isinstance(extend, bool) or extend < 0:
+        raise RebuildError("INVALID_INPUT", fid, "extend_mm must be a length of zero or more")
+    run = _length(f, "length_mm") + 2 * extend
+    corners = _corners(f)
+    plug = end == "plug"
+    out = 1.0 if plug else -1.0
+    normal = gp_Dir(*frame.normal)
+    x, y = gp_Vec(gp_Dir(*frame.x)), gp_Vec(gp_Dir(*frame.y))
+    names = Names()
+    tools: list[TopoDS_Shape] = []
+    anchors: list[Anchor] = []
+    solids = len(subshapes(body.shape, TopAbs_SOLID))
+    for spec in f["points"]:
+        pid, point, toward = spec["id"], frame.point(spec["at_mm"]), spec["toward_deg"]
+        what = f"the {end} at {pid!r}"
+        if not _inside(faces, point):
+            raise RebuildError(
+                "INVALID_INPUT", fid,
+                f"point {pid!r} at {_at(point)} lies off the face the joint is on",
+                reference=on["face"])
+        turn = math.radians(toward)
+        ahead = x.Multiplied(math.cos(turn)).Added(y.Multiplied(math.sin(turn)))
+        up = gp_Vec(normal).Multiplied(out)
+        left = gp_Vec(normal).Crossed(ahead)
+        base = point.Translated(left.Multiplied(-run / 2))
+
+        def at(place: list[float], base: gp_Pnt = base, ahead: gp_Vec = ahead,
+               up: gp_Vec = up) -> gp_Pnt:
+            return base.Translated(ahead.Multiplied(place[0]).Added(up.Multiplied(place[1])))
+
+        solid, made = _prism(
+            fid, what,
+            [(at(place), None if via is None else at(via), role) for place, via, role in corners],
+            left.Multiplied(run))
+        swept = Names()
+        for role, role_faces in made.items():
+            swept.add(role, role_faces)
+        if f.get("trim", False):
+            top = max(place[1] for corner in corners for place in corner[:2] if place is not None)
+            solid, swept = _trimmed(fid, what, solid, swept, faces, up.Multiplied(top + 1.0))
+        for role, role_faces in swept.faces.items():
+            names.add(f"{fid}[{pid}].{role}", role_faces)
+        tools.append(solid)
+        floor = f"{fid}[{pid}].floor"
+        anchors.append(Anchor(f"{fid}[{pid}]", point, normal,
+                              None if plug or floor not in names.faces else floor,
+                              kind="split_joint"))
+    combine(replay, fid, body_name, "add" if plug else "cut", _compound(tools), names,
+            anchors=anchors)
+    body = replay.body(body_name, fid)
+    if plug and len(subshapes(body.shape, TopAbs_SOLID)) > solids:
+        raise RebuildError("INVALID_INPUT", fid,
+                           "the joint does not touch the part everywhere: it would add a loose "
+                           "solid")
+    _floors_kept(body, anchors, fid)
+
+
 HANDLERS: dict[str, Callable[[Replay, dict[str, Any]], None]] = {
     "sketch": do_sketch,
     "extrude": do_extrude,
@@ -1805,6 +1944,7 @@ HANDLERS: dict[str, Callable[[Replay, dict[str, Any]], None]] = {
     "alignment_pin": do_pin,
     "dovetail": do_dovetail,
     "snap_fit": do_snap_fit,
+    "split_joint": do_split_joint,
 }
 
 

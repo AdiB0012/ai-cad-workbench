@@ -4,7 +4,7 @@ Dec 23, 2026
 
 ## Document information
 
-**Version.** 0.27, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.28, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** F-201 and F-202, and the R1 requirements the tools serve. Appendix B is the feature graph the tools write. The R0 spike adds two lessons: what an untyped MCP server taught (ACW-13), and how names and references hold (ACW-17, ACW-18).
 
@@ -16,6 +16,15 @@ Dec 23, 2026
 - `spike/appendix-a/check_tools.py` checks every definition against the contract, the tool rules and Appendix B.
 
 From R1, each tool is defined once in Rust, and its schema, documentation and MCP descriptor are generated (NF-24). The generated schemas must accept the examples in this appendix.
+
+### Changes in version 0.28
+
+Version 0.28 adds the joints between two pieces, `suggest_joints` and `add_joint` (ACW-112, F-507).
+
+| Area | Change |
+| --- | --- |
+| 2.23 Joints between two pieces | New: the twelve kinds, how the app says which fit a cut, what one call builds on both pieces, and what it refuses. |
+| 3. Catalogue | Both tools are full: 43 full definitions. |
 
 ### Changes in version 0.27
 
@@ -509,7 +518,7 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 
 After a print, the user says how each hole, seat and joint of the part fits, and the app corrects what does not (F-904, AC-17). `report_fit` keeps the user's word; `propose_fit_correction` turns it into a correction. No call takes or picks a number: every one comes from the rules engine (AD-04).
 
-- **What can be reported.** Every hole, bearing seat, and end of a joint that takes the other in: a pin's or an alignment pin's hole, a dovetail's slot, a snap fit's catch. The answer is `fits`, `too_tight` or `too_loose`, with `measured_mm` if the user knows the size: a diameter, a nut pocket's width across flats, a slot's width at its face, or a catch's width across the arm. A pattern's or a mirror's copies are reported with the feature they copy.
+- **What can be reported.** Every hole, bearing seat, and end of a joint that takes the other in: a pin's or an alignment pin's hole, a dovetail's slot, a snap fit's catch, the socket of a split joint. The answer is `fits`, `too_tight` or `too_loose`, with `measured_mm` if the user knows the size: a diameter, a nut pocket's width across flats, a slot's or a socket's width at its face, or a catch's width across the arm. The socket of a lap or a scarf has one wall only, so its report takes no size. A pattern's or a mirror's copies are reported with the feature they copy.
 - **On which print.** `report_fit` takes a print's `record`, one that came out, on the printer and in the material the part is made for now: another pair has other fits, so any other print is `INVALID_INPUT` at `record`. A print of the part's version now answers for all its features. An older one answers for a feature as long as the part draws it at the size that was printed, so a report still counts for the holes a later change left alone. A feature drawn at another size now is `INVALID_INPUT`: report on a print of the part as it is. For a feature that several prints show, a report on a print of the version now speaks first, then the newest.
 - **Each call adds.** It changes the answer of the features it names and keeps the others. It is one undo step.
 - **Fit confirmed** (F-900). The print is of the part as it is now, every hole by kind and every joint is reported, and everything reported fits. A plain hole can be reported and need not be, since the design gives its size, but one that does not fit holds the part back. A part with nothing to report by feature is confirmed with an empty `fits`: the part fits as a whole. That is refused while something reported does not fit.
@@ -550,9 +559,39 @@ After a print, the user says how each hole, seat and joint of the part fits, and
 - **Before it is applied.** A preview of the call gives the same `moves`, so the window lists the parts a change moves before the user applies it (F-119).
 - Their intent records are `skeleton.<name>` and `place.<place>` (F-207).
 
+### 2.23 Joints between two pieces
+
+`suggest_joints` and `add_joint` connect two pieces where they meet, such as the halves of a part split to fit the printer (F-507). A piece is a part, or one body of a part, and the call names it by its flat face that meets the other piece: a face lies on one body, so the call names no body.
+
+- **Twelve kinds.** Their strength ranks them against each other, from 1 to 3; it is no load.
+
+  | Kind | What it is | Strength | Comes apart | Needs |
+  | --- | --- | --- | --- | --- |
+  | `screw_flange` | Lugs beside the wall with screws and heat inserts, lined up by alignment pins | 3 | yes | screws, heat inserts |
+  | `pins` | Alignment pins in the cut | 2 | no | glue |
+  | `glue_tabs` | Strips behind the seam, for thin bodywork | 2 | no | glue |
+  | `lap` | Half the thickness of each piece over the other | 3 | no | glue |
+  | `scarf` | A flat slant over the other piece: the least visible seam | 3 | no | glue |
+  | `finger` | Straight fingers through a plate | 2 | no | glue |
+  | `puzzle` | Rounded heads through a plate, which lift out sideways | 1 | yes | glue, for strength |
+  | `bow_tie` | A printed key in a slot on both sides of the seam | 1 | yes | a key to print; glue, for strength |
+  | `dovetail` | Tails that slide in across the plate | 2 | yes | nothing |
+  | `slide_catch` | A dovetail with a stop and a ridge that clicks in | 2 | yes | nothing |
+  | `v_guide` | A V along the seam, which lines the pieces up and holds nothing | 1 | yes | nothing |
+  | `tongue_groove` | A tongue in a groove; prints badly, so `avoid` is true | 1 | yes | glue, for strength |
+
+- **`suggest_joints`** looks at the cut and lists every kind with whether it fits. `why_not` says why one does not: the cut is `too_thin` or `too_thick`, with the least or the most thickness it takes; it is `not_a_strip`, one straight strip of even thickness; there is `no_room` along the seam; the pieces have `no_depth` behind the cut; or a screwdriver has `no_access` to the screws. One kind is `recommended`, the first that fits in an order the cut's form and `comes_apart` give (architecture, "Rules engine"). It looks at the cut with the sliding fit and the M3 screws that `add_joint` takes when its call names none, so `add_joint` can still refuse a looser fit or a larger screw.
+- **`add_joint`** builds the kind on both pieces in one change, so the two halves always match and one undo takes the whole joint back. It makes ordinary features, whose ids start with the joint's: `split_joint`, `alignment_pin`, `dovetail` and `hole` (Appendix B, 4.3). `set_feature` changes one of them like any other, and `delete_feature` removes it. A bow-tie key is a part of its own, `<id>_key`, drawn beside the two pieces and made for the target of piece `a`.
+- **No call gives a size.** The rules engine sizes the joint for the cut's thickness, and the app places it along the seam where both pieces have the material for it (AD-04). `count` asks for another number of places, `screw` for another screw in a flange, and `flip` for the other side of the plate. Both pieces need a target: every clearance is the fit class's, from the fit table of the part whose feature takes it. The room is checked with the larger of the two.
+- **Where the pieces lie.** When the two faces lie on each other as drawn, the joint stands where they meet, and `in_place` is true. Otherwise the pieces were drawn apart: the joint lays the middles of the two faces on each other. Nothing moves either piece.
+- **What it gives.** `added` lists the features by part, `buy` the screws and heat inserts, `print` the parts of its own, and `adds_mm` how much longer piece `a` got, which counts against the printer's volume (F-802). `adds_b_mm` says the same of piece `b`, where it is not zero. `fit_sources` names the fit tables. A default one gives one `FIT_UNCALIBRATED` for each part, as a hole by kind does (2.13).
+- **Refused** with `INVALID_INPUT` at `kind` when the kind does not fit the cut, with the reason; at `a.part` or `b.part` when the part does not exist or has no usable target; at `a.face` or `b.face` when the face is not flat; and at `b.face` when both faces lie on the same body.
+- **Which piece is which.** `a` carries the pins, the tails and the tongues, `b` takes them. A screw flange whose screws only a driver behind `b` reaches has its alignment pins on `b`, beside the screws' heads. A plug makes its piece longer and is best printed on the piece with more room on the plate.
+- The sizes, the order and the strengths are agent choices from published practice (ACW-112). The owner can change them, and the first test prints may.
+
 ## 3. Catalogue
 
-"Full" marks the 41 tools defined in full in `tools-v1.json`. They were chosen as the ones an R1 session calls most: reading the model, the clarify and plan steps, every F-101 feature, removing and naming, a new part, its target and removing it, the skeleton and the parts' places on it, holes, pins, dovetails and snap fits, checks, standard parts, export, the file for the slicer and opening it there. `record_print` joins them because the window calls it, and `apply_calibration` because the window's one click after a calibration calls it. The others have one-line entries and get full definitions in a later version.
+"Full" marks the 43 tools defined in full in `tools-v1.json`. They were chosen as the ones an R1 session calls most: reading the model, the clarify and plan steps, every F-101 feature, removing and naming, a new part, its target and removing it, the skeleton and the parts' places on it, holes, pins, dovetails and snap fits, joints between two pieces, checks, standard parts, export, the file for the slicer and opening it there. `record_print` joins them because the window calls it, and `apply_calibration` because the window's one click after a calibration calls it. The others have one-line entries and get full definitions in a later version.
 
 ### 3.1 Query
 
@@ -599,6 +638,8 @@ After a print, the user says how each hole, seat and joint of the part fits, and
 | `check_printability@1` | yes | read | safe | R1 print checks against the part's target: overhangs, minimum wall and smallest feature against the nozzle (F-504), and the fit in the usable build volume (F-802). | F-504, F-802, F-801 |
 | `add_pin@1` | yes | propose | safe | Pin joints by size and fit class (F-503). Each end is a call on its own part, with the same diameter, length and fit: end pin builds the pins as given; end hole cuts the holes they go into, which the rules engine makes wider and deeper by the fit from the part's fit table in targets.lock (AD-04, AD-13). | F-503, F-501, F-101 |
 | `add_snap_fit@1` | yes | propose | safe | Cantilever snap fits by size, use and fit class (F-503). Each end is a call on its own part, with the same length, width, undercut and fit: end hook builds arms with a barb, whose thickness the rules engine sizes from the part's material so the arm bends within its strain limit; end catch cuts the pockets the barbs drop into, which the rules engine makes wider, longer and deeper by the fit from the part's fit table in targets.lock (AD-04, AD-13). | F-503, F-501, F-101 |
+| `suggest_joints@1` | yes | read | safe | The joints that fit where two pieces meet, such as the halves of a split part (F-507): how strong each kind is, whether it comes apart, glue or screws, and why a kind does not fit. One is recommended; add_joint builds it. | F-507, F-503 |
+| `add_joint@1` | yes | propose | safe | Joins two pieces where they meet, such as the halves of a split part (F-507): one call builds both sides. The app places the joint along the cut and sizes it, with the clearance from each part's fit table (AD-04, AD-13). Ask suggest_joints first which kinds fit. | F-507, F-503, F-501 |
 | `add_dovetail@1` | yes | propose | safe | A dovetail joint by size and fit class (F-503). Each end is a call on its own part, with the same run, depth, width and fit: end tail builds a rail standing on the face, widening along 60 degree flanks; end slot cuts the slot it slides into, which the rules engine makes wider, deeper and longer by the fit from the part's fit table in targets.lock (AD-04, AD-13). | F-503, F-501, F-101 |
 | `add_alignment_pin@1` | yes | propose | safe | Alignment pin and socket pair by size and fit class (F-503). Each end is a call on its own part, with the same diameter, length and fit: end pin builds the pins, end hole the sockets. The diameter is a dowel pin size (ISO 8734); the rules engine adds its chamfer at the pin's tip and the socket's mouth, and makes the socket wider and deeper by the fit from the part's fit table in targets.lock (AD-04, AD-13). | F-503, F-501, F-101 |
 | `get_fit@1` |  | read | safe | What a hole kind and size, or a fit class, resolves to in the part's targets.lock, with its source. | F-501, F-503 |
@@ -638,3 +679,4 @@ After a print, the user says how each hole, seat and joint of the part fits, and
 3. **Clarify and plan as tools.** This draft makes `ask_questions` and `submit_plan` tool calls, so every model reports them the same way, and Verify reads the plan's assertions as data. The assertion kinds follow the architecture's open question: size, hole, clearance, passed checks, fit in the build volume. The R1 evaluation tasks will show which are missing.
 4. **Export file names.** A name with the version hash never overwrites another version (F-209), but it is not easy to read. A readable name would need a confirmation before it overwrites.
 5. **Standard parts in R1** (F-401). They are references inside a part (section 2.11; Appendix B, 4.3), so a hole or a seat can be checked in R1. An agent chose this for ACW-50, and the owner has not confirmed it. The other choice is to let them wait for assemblies in R2. Assemblies can still place them as parts of their own.
+6. **Joints between two pieces** (F-507). The kinds, their sizes, their strengths and the order they are recommended in are agent choices from published practice (ACW-112, section 2.23). The owner can change them.
