@@ -156,6 +156,31 @@ fn a_reply_streams_in_pieces_and_ends_in_the_conversation() {
     assert_eq!(asked[1].messages.len(), 3);
 }
 
+/// NF-05: the window hears of a step before the step is written to the
+/// conversation's file, so a slow disk holds up nothing the user sees. The
+/// list of conversations follows in a patch of its own.
+#[test]
+fn the_window_does_not_wait_until_the_conversation_is_written() {
+    let model = Arc::new(Scripted::new("scripted model", [Script::reply(&["Yes."])]));
+    let s = session(Some(model));
+    s.invoke("chat_send", json!({ "text": "Is it there?" }))
+        .unwrap();
+    let mut patches = Vec::new();
+    while patches.len() < 3 {
+        patches.push(s.next_patch());
+    }
+    // Tauri's listeners can hand on an event late; the revision has the order.
+    patches.sort_by_key(|p| p["revision"].as_u64());
+    let [asked, kept, ended] = &patches[..] else {
+        unreachable!("three patches")
+    };
+    assert_eq!(asked["set"]["chat"]["messages"][0]["text"], "Is it there?");
+    assert!(asked["set"]["chats"].is_null(), "{asked}");
+    assert_eq!(kept["set"]["chats"]["items"][0]["first"], "Is it there?");
+    assert!(kept["set"]["chat"].is_null(), "{kept}");
+    assert_eq!(ended["set"]["chat"]["messages"][1]["text"], "Yes.");
+}
+
 /// The conversation is there when the project opens again, the model gets
 /// it, and a new one sends the model none of it; the user goes back to the
 /// first (D-11).

@@ -554,13 +554,11 @@ impl Bench {
         // must already be one a stop finds.
         self.let_go_of_replies(bench.chat_turn());
         self.follow_turn(app, &bench);
-        if let Some(patch) = bench.publish() {
-            *self.shown.lock().unwrap_or_else(PoisonError::into_inner) = bench.snapshot();
-            // A patch that does not arrive leaves a gap; the UI then asks
-            // for a snapshot.
-            if let Err(err) = app.emit(STATE_PATCH, &patch) {
-                crate::report!("state:patch {} not sent: {err}", patch.revision);
-            }
+        self.show(app, &mut bench);
+        // Only now: the write waits for the disk, and the window must not
+        // wait with it (NF-05).
+        if bench.save_conversation() {
+            self.show(app, &mut bench);
         }
         let waiting = bench.view_waiting() || bench.checks_waiting();
         let revision = bench.revision();
@@ -569,6 +567,19 @@ impl Bench {
             self.build_view(app);
         }
         result.map(|answer| (answer, Applied { revision }))
+    }
+
+    /// Sends the window what changed since the last patch, if anything did.
+    fn show<R: Runtime>(&self, app: &AppHandle<R>, bench: &mut Workbench) {
+        let Some(patch) = bench.publish() else {
+            return;
+        };
+        *self.shown.lock().unwrap_or_else(PoisonError::into_inner) = bench.snapshot();
+        // A patch that does not arrive leaves a gap; the UI then asks for a
+        // snapshot.
+        if let Err(err) = app.emit(STATE_PATCH, &patch) {
+            crate::report!("state:patch {} not sent: {err}", patch.revision);
+        }
     }
 
     /// Build the parts that wait for their meshes on a thread of their
