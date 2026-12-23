@@ -118,9 +118,21 @@ impl Entry {
 
 /// Read and check a tool's input.
 pub(crate) fn read_input<T: Tool>(input: &Value) -> Result<T::Input, ToolError> {
+    read_fields(input, T::NULL_ENTRIES).map_err(|mut err| {
+        err.tool = Some(T::SPEC.id());
+        err
+    })
+}
+
+/// Read and check an object of named fields, such as a tool's input.
+/// `null_entries` are the fields whose entries may be null
+/// ([`Tool::NULL_ENTRIES`]).
+pub(crate) fn read_fields<I: DeserializeOwned + Validate>(
+    input: &Value,
+    null_entries: &[&str],
+) -> Result<I, ToolError> {
     let (part, feature) = names_in(input);
     let locate = |mut err: ToolError| {
-        err.tool = Some(T::SPEC.id());
         err.part.clone_from(&part);
         err.feature.clone_from(&feature);
         err
@@ -131,13 +143,13 @@ pub(crate) fn read_input<T: Tool>(input: &Value) -> Result<T::Input, ToolError> 
             "the input is an object of named fields",
         )));
     }
-    if let Some(path) = find_null(input, String::new(), T::NULL_ENTRIES) {
+    if let Some(path) = find_null(input, String::new(), null_entries) {
         return Err(locate(ToolError::invalid(
             path,
             "null is not a value; leave the field out instead",
         )));
     }
-    let typed: T::Input = serde_path_to_error::deserialize(input).map_err(|err| {
+    let typed: I = serde_path_to_error::deserialize(input).map_err(|err| {
         let message = err.inner().to_string();
         let field = field_of(&err.path().to_string(), &message);
         locate(ToolError::invalid(field, message))

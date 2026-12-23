@@ -27,6 +27,9 @@
 //! - [`snap`]: cantilever snap fits (F-503), from the call's layout, the
 //!   material's strain limit and the fit table to the numbers of the hook
 //!   and its catch.
+//! - [`split`]: the joints that connect the pieces of a split part (F-507):
+//!   the profile and the numbers of each end, and what each kind of joint
+//!   is good for and how it is sized for a cut.
 //! - [`feedback`]: fit corrections from a print (F-904), for one feature
 //!   or for the whole fit table.
 //! - [`printability`]: the limits of the printability checks (F-504),
@@ -52,6 +55,7 @@ pub mod material;
 pub mod printability;
 pub mod snap;
 pub mod source;
+pub mod split;
 pub mod standard;
 
 pub use catalog::{Entry, Origin, catalog};

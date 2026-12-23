@@ -25,6 +25,7 @@ use acw_rules::fit::FitTable;
 use acw_rules::hole::{FitValue, HoleSize};
 use acw_rules::joint::{DovetailSize, PinSize};
 use acw_rules::snap::{CatchSize, HookSize};
+use acw_rules::split::SplitSize;
 use serde::Deserialize as _;
 use serde_json::Value;
 
@@ -113,9 +114,10 @@ fn read_table(target: &Value) -> Result<(String, FitTable, Material), String> {
     Ok((id.to_string(), table, material))
 }
 
-/// A hole by kind, or a pin's hole, a dovetail's slot or a snap fit's
-/// catch, whose numbers came from a fit table: what a flag on default fits (F-501), a re-check after
-/// a target change (F-805) and a fit correction (F-904) read.
+/// A hole by kind, or a pin's hole, a dovetail's slot, a snap fit's catch or
+/// a split part's joint, whose numbers came from a fit table: what a flag on
+/// default fits (F-501), a re-check after a target change (F-805) and a fit
+/// correction (F-904) read.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FitUse {
     /// The feature's id: a hole by kind, or a joint's hole or slot.
@@ -176,6 +178,8 @@ pub enum FitSize {
     Dovetail(DovetailSize),
     /// A snap fit's catch.
     SnapCatch(CatchSize),
+    /// A split part's joint: a socket, a glue tab's gap, or a catch (F-507).
+    Split(SplitSize),
 }
 
 impl FitSize {
@@ -186,12 +190,15 @@ impl FitSize {
             Self::Pin(size) => &size.uses,
             Self::Dovetail(size) => &size.uses,
             Self::SnapCatch(size) => &size.uses,
+            Self::Split(size) => &size.uses,
         }
     }
 
     /// The numbers, in mm, each under the name the rebuild request gives
     /// it, such as `diameter_mm`. A number the feature does not have, such
-    /// as a through hole's depth, is left out.
+    /// as a through hole's depth, is left out. A split part's joint goes out
+    /// as an outline, so its numbers are the outline's own: how wide it is
+    /// at the face, how deep, and a glue tab's gap.
     pub fn numbers(&self) -> Vec<(&'static str, f64)> {
         let mut numbers = Vec::new();
         let mut put = |name: &'static str, mm: Option<f64>| {
@@ -222,6 +229,11 @@ impl FitSize {
                 put("width_mm", Some(size.width_mm));
                 put("length_mm", Some(size.length_mm));
                 put("depth_mm", Some(size.depth_mm));
+            }
+            Self::Split(size) => {
+                put("width_mm", Some(size.width_mm));
+                put("depth_mm", Some(size.depth_mm));
+                put("gap_mm", size.gap_mm);
             }
         }
         numbers
