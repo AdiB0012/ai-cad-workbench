@@ -12,7 +12,7 @@
   import { t, type MessageKey } from '../lib/i18n/index.svelte';
   import { fieldName, optionName, pickHint, toolName } from '../lib/menu/actions';
   import type { DesignTool } from '../lib/menu/design-bar';
-  import type { Question } from '../lib/menu/edit-menu.svelte';
+  import type { EditMenu, Question } from '../lib/menu/edit-menu.svelte';
   import {
     choicesOf,
     cutsAway,
@@ -21,6 +21,7 @@
     PICKED,
     shownFields,
     startValues,
+    stillOffered,
     takesPick,
     type ShownField,
     type ToolForm,
@@ -38,6 +39,7 @@
     typed = $bindable({}),
     scope,
     locked = null,
+    keepsFocus = () => false,
     onclose,
     onquestion,
   }: {
@@ -48,6 +50,8 @@
     scope: 'tool' | `design.${DesignTool}`;
     /** Why the core takes no change now, if so. */
     locked?: MessageKey | null;
+    /** Whether the user is still choosing in a field outside this form as it opens, so it leaves the focus there. */
+    keepsFocus?: () => boolean;
     /** The form is done, or the user leaves it. */
     onclose: () => void;
     /** A tool that needs the user's OK asks for it instead of running (F-209). */
@@ -56,26 +60,28 @@
 
   const actions = getContext<Actions>('actions');
   const core = getContext<CoreState>('core');
+  const menu = getContext<EditMenu>('menu');
 
   /** A call as it was sent, to tell whether what came back is still about the form. */
   interface Sent {
     key: string;
     /** The tool's refusal, or `null` when the call did not reach it; `core.failure` then says why. */
     result: EditResult | null;
-    /** The feature the call would have added, when the part had none of that name. */
-    adds: string | null;
+    /** The feature the call would have added, when its part had none of that name. */
+    adds: { part: string; id: string } | null;
   }
 
   /** Whether the project tree stays usable beside the form, so a click there fills it. */
   const beside = $derived(form.field === null);
   const name = $derived(toolName(form.tool.name));
   const part = $derived(core.parts.find((p) => p.id === form.target.part));
-  const values = $derived<Values>({ ...startValues(form, part, name), ...typed });
+  const values = $derived<Values>({ ...startValues(form, part, name), ...stillOffered(form, part, typed) });
   const fields = $derived(shownFields(form, values));
   const moved = $derived(movedFrom(form, values, part));
   const input = $derived(inputOf(form, values, core.parameters.map((p) => p.name)));
   const own = $derived((form.tool.input.properties ?? {}) as Record<string, unknown>);
-  let sending = $state(false);
+  /** The form is gone, such as after a change of mode: a late answer closes nothing else. */
+  let gone = false;
   let last = $state.raw<Sent | null>(null);
   /** The refusal of the last try. It is about that call, so another input hides it. */
   const refused = $derived(last && last.key === JSON.stringify(input) ? last : null);
@@ -123,7 +129,7 @@
 
   /** The user's way out. A call under way can no longer be taken back, so the form waits for its answer. */
   export function cancel(): void {
-    if (!sending) onclose();
+    if (!menu.sending) onclose();
   }
 
   /** Puts the focus into the first value to type, or into the first field when each has one. */
@@ -134,7 +140,7 @@
 
   async function apply(): Promise<void> {
     const call: Record<string, InputValue> | null = input;
-    if (!call || sending || locked !== null) return;
+    if (!call || menu.sending || locked !== null) return;
     const id = typeof call.id === 'string' ? call.id : null;
     const at = form.target.part;
     const label = t(id === null ? 'edit.tool' : 'edit.add', { feature: id === null ? at : `${at}.${id}`, tool: name });
@@ -143,15 +149,16 @@
       return;
     }
     const isNew = part?.features.every((f) => f.id !== id) ?? false;
-    sending = true;
+    menu.sending = true;
     const result = await core.edit(form.tool.name, call, label);
-    sending = false;
+    menu.sending = false;
+    if (gone) return;
     if (result?.ok) {
       // The new feature is picked, so its properties show what changed.
       if (id !== null) core.select(at, id);
       onclose();
     } else {
-      last = { key: JSON.stringify(call), result, adds: isNew ? id : null };
+      last = { key: JSON.stringify(call), result, adds: isNew && id !== null ? { part: at, id } : null };
     }
   }
 
@@ -159,7 +166,7 @@
   // feature is there now, so the form is done.
   $effect(() => {
     const adds = last?.adds;
-    if (adds && part?.features.some((f) => f.id === adds)) onclose();
+    if (adds && adds.part === part?.id && part.features.some((f) => f.id === adds.id)) onclose();
   });
 
   $effect.pre(() => {
@@ -168,16 +175,19 @@
         id: `${scope}.apply`,
         label: () => ('id' in own ? 'form.add' : 'form.apply'),
         palette: false,
-        enabled: () => input !== null && !sending && locked === null,
+        enabled: () => input !== null && !menu.sending && locked === null,
         why: () => locked,
         run: () => void apply(),
       }),
-      actions.register({ id: `${scope}.cancel`, label: () => 'form.cancel', palette: false, enabled: () => !sending, run: cancel }),
+      actions.register({ id: `${scope}.cancel`, label: () => 'form.cancel', palette: false, enabled: () => !menu.sending, run: cancel }),
     ];
     return () => removes.forEach((remove) => remove());
   });
 
-  onMount(focus);
+  onMount(() => {
+    if (!keepsFocus()) focus();
+    return () => (gone = true);
+  });
 
   function onkeydown(event: KeyboardEvent): void {
     if (event.key === 'Enter' && !event.isComposing && event.target instanceof HTMLInputElement) {
@@ -210,7 +220,7 @@
 {#snippet ask({ name: field, kind, required }: ShownField)}
   {#if kind.kind === 'features' || kind.kind === 'sketches'}
     {@const options = choicesOf(kind.kind, form, part)}
-    {@const ticked = list(field).filter((id) => options.includes(id))}
+    {@const ticked = list(field)}
     <fieldset class="field features">
       <legend>{fieldName(field)}</legend>
       <div class="ticks">
@@ -342,7 +352,7 @@
   {#if locked}<p class="hint" role="status">{t(locked)}</p>{/if}
 </div>
 <div class="choices">
-  <Working busy={sending} />
+  <Working busy={menu.sending} />
   <ActionButton id={`${scope}.cancel`} variant="text" tone="secondary" />
   <ActionButton id={`${scope}.apply`} variant="text" tone="primary" />
 </div>

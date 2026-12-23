@@ -33,6 +33,7 @@
   let misfit = $state<string | null>(null);
   let fields = $state<ToolFields>();
   let box = $state<HTMLElement>();
+  let partSelect = $state<HTMLSelectElement>();
 
   const form = $derived(part ? formIn(part.id) : null);
   /** What to do while no part is chosen: a pick in the view that the tool takes chooses its part too. */
@@ -138,7 +139,7 @@
   // Escape leaves the form, also with the focus in the view. In a text field
   // elsewhere the key stays with that field.
   function onkeydown(event: KeyboardEvent): void {
-    if (event.key !== 'Escape' || event.defaultPrevented || view.dialog !== null || menu.open) return;
+    if (event.key !== 'Escape' || event.isComposing || event.defaultPrevented || view.dialog !== null || menu.open) return;
     if (isTextField(event.target) && !box?.contains(event.target as Node)) return;
     event.preventDefault();
     if (fields) fields.cancel();
@@ -164,7 +165,7 @@
     {#if core.parts.length > 1 || !part}
       <div class="part">
         <label for="design-part">{t('design.part')}</label>
-        <select id="design-part" value={part?.id ?? ''} onchange={(event) => goTo(event.currentTarget.value)}>
+        <select id="design-part" bind:this={partSelect} value={part?.id ?? ''} onchange={(event) => goTo(event.currentTarget.value)}>
           {#if !part}<option value="">{t('form.choose')}</option>{/if}
           {#each core.parts as { id } (id)}<option value={id}>{id}</option>{/each}
         </select>
@@ -172,7 +173,15 @@
     {/if}
     {#if form}
       {#if misfit}<p class="misfit" role="status">{t('design.misfit', { feature: misfit })}</p>{/if}
-      <ToolFields bind:this={fields} bind:typed {form} scope={`design.${button}`} locked={lockedBy(core)} onclose={close} />
+      <ToolFields
+        bind:this={fields}
+        bind:typed
+        {form}
+        scope={`design.${button}`}
+        locked={lockedBy(core)}
+        keepsFocus={() => partSelect !== undefined && document.activeElement === partSelect}
+        onclose={close}
+      />
     {:else}
       <p class="misfit" role="status">{choose}</p>
     {/if}

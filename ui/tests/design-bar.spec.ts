@@ -408,6 +408,102 @@ test('a refused call stays in the form with the reason, and a form can be left (
   expect(errors).toEqual([]);
 });
 
+test('no other form opens while a call is under way, and its answer closes only its own (AD-16)', async ({ page }) => {
+  const { errors } = await openGearbox(page);
+  await page.evaluate(() => window.__acwMockCore?.slow('edit_call', 1500));
+  await clickAt(page, RIGHT_EDGE);
+  await button(page, 'Fillet').click();
+  const fillet = form(page, 'Fillet');
+  await fillet.getByLabel('Radius').fill('2');
+  await page.keyboard.press('Enter');
+  for (const name of BUTTONS) await expect(button(page, name)).toBeDisabled();
+  await expect(button(page, 'Hole')).toHaveAttribute('title', 'The last change is still being made. Wait for it.');
+  await clickAt(page, RIGHT_EDGE, { button: 'right' });
+  await expect(page.getByRole('menuitem', { name: 'Chamfer…' })).toBeDisabled();
+  await page.keyboard.press('Escape');
+  // The form cannot be left before the answer, which closes it.
+  await page.keyboard.press('Escape');
+  await expect(fillet).toBeVisible();
+  await expect(fillet).toHaveCount(0);
+  await expect(button(page, 'Hole')).toBeEnabled();
+  await expect(feature(page, 'motor_mount.fillet_1')).toBeVisible();
+
+  // Another mode leaves the form at once. The answer then finds it gone.
+  await button(page, 'Mirror').click();
+  await form(page, 'Mirror').getByLabel('bolt_holes').check();
+  await form(page, 'Mirror').getByLabel('Mirror plane').selectOption('YZ');
+  await add(page, 'Mirror').click();
+  const modes = page.getByRole('navigation', { name: 'Mode' });
+  await modes.getByRole('button', { name: 'Print prep' }).click();
+  await modes.getByRole('button', { name: 'Design' }).click();
+  await expect(form(page, 'Mirror')).toHaveCount(0);
+  await expect(button(page, 'Hole')).toBeDisabled();
+  await expect(feature(page, 'motor_mount.mirror_1')).toBeVisible();
+  await button(page, 'Hole').click();
+  await expect(form(page, 'Hole')).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test('an open form follows the model and the part it works on (F-107, F-214)', async ({ page }) => {
+  const { errors } = await openGearbox(page);
+  // A sketch that an undo takes away goes from the form, and a redo brings it back.
+  await page.evaluate(() =>
+    window.__acwMockCore?.invoke('edit_call', {
+      tool: 'add_sketch',
+      input: { part: 'motor_mount', id: 'rib', intent: 'A rib across the plate', on: { face: 'base.end' }, entities: [{ id: 'c', circle: { centre_mm: [0, 0], d_mm: 10 } }] },
+      label: 'Add motor_mount.rib',
+      based_on: 0,
+    }),
+  );
+  await feature(page, 'motor_mount.rib').click();
+  await button(page, 'Extrude').click();
+  const extrude = form(page, 'Extrude');
+  await extrude.getByLabel('Distance').fill('2');
+  await extrude.getByLabel('Operation').selectOption('add');
+  await expect(extrude.getByLabel('Sketch')).toHaveValue('rib');
+  await expect(add(page, 'Extrude')).toBeEnabled();
+  await page.locator('[data-action="edit.undo"]').click();
+  await expect(feature(page, 'motor_mount.rib')).toHaveCount(0);
+  await expect(extrude.getByLabel('Sketch')).toHaveValue('');
+  await expect(add(page, 'Extrude')).toBeDisabled();
+  await page.locator('[data-action="edit.redo"]').click();
+  await expect(extrude.getByLabel('Sketch')).toHaveValue('rib');
+  await expect(add(page, 'Extrude')).toBeEnabled();
+
+  // A refusal on one part is not about a feature of that name on another.
+  await clickAt(page, RIGHT_EDGE);
+  await button(page, 'Fillet').click();
+  const fillet = form(page, 'Fillet');
+  await fillet.getByLabel('Name').fill('lightening');
+  await fillet.getByLabel('Radius').fill('2 +');
+  await add(page, 'Fillet').click();
+  await expect(fillet.getByRole('status').filter({ hasText: 'radius_mm does not evaluate' })).toBeVisible();
+  await expect(feature(page, 'spur_gear.lightening')).toHaveCount(1);
+  await fillet.getByLabel('Part').selectOption('spur_gear');
+  await expect(fillet.getByRole('status').filter({ hasText: 'radius_mm does not evaluate' })).toHaveCount(0);
+  await expect(fillet.getByLabel('Radius')).toHaveValue('2 +');
+  await expect(fillet.getByLabel('Name')).toHaveValue('lightening');
+  expect(errors).toEqual([]);
+});
+
+test('the keyboard chooses the part and stays there, and Escape in an input method is not the form\'s', async ({ page }) => {
+  const { errors } = await openGearbox(page);
+  await button(page, 'Mirror').click();
+  const mirror = form(page, 'Mirror');
+  const part = mirror.getByLabel('Part');
+  await part.focus();
+  await part.selectOption('motor_mount');
+  await expect(mirror.getByLabel('Why')).toBeVisible();
+  await expect(part).toBeFocused();
+
+  await mirror.getByLabel('Why').focus();
+  await page.evaluate(() => document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', isComposing: true, bubbles: true, cancelable: true })));
+  await expect(mirror).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(mirror).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
 test('the bar locks while the assistant builds and while its change waits (AD-16, F-205)', async ({ page }) => {
   const { errors } = await openGearbox(page);
   await clickAt(page, RIGHT_EDGE);

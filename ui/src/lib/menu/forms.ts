@@ -327,6 +327,24 @@ export function startValues(form: ToolForm, part: PartView | undefined, reason: 
   return values;
 }
 
+/**
+ * `typed` without the sketches and features the form no longer offers. The
+ * tool bar's form stays open while the model changes, so an undo can take
+ * away what was picked. The form then asks again, and never puts another
+ * sketch in its place. A redo brings back what was picked.
+ */
+export function stillOffered(form: ToolForm, part: PartView | undefined, typed: Values): Values {
+  const values = { ...typed };
+  for (const { name, kind } of form.asks) {
+    if (kind.kind !== 'sketch' && kind.kind !== 'sketches' && kind.kind !== 'features') continue;
+    const value = values[name];
+    const offered = choicesOf(kind.kind, form, part);
+    if (Array.isArray(value)) values[name] = value.filter((id) => offered.includes(id));
+    else if (typeof value === 'string' && !offered.includes(value)) values[name] = '';
+  }
+  return values;
+}
+
 /** A field's value as the tool takes it, or `undefined` while it is empty. */
 function given(form: ToolForm, { name, kind }: AskedField, values: Values, parameters: string[]): InputValue | undefined {
   const typed = values[name];

@@ -16,6 +16,7 @@ import {
   PICKED,
   shownFields,
   startValues,
+  stillOffered,
   takesPick,
   takesReferences,
   targetIn,
@@ -458,6 +459,23 @@ describe("the tool bar's forms", () => {
     expect(send(mirror, part, { features: ['screws'], plane: 'YZ', 'plane.offset_mm': '-wall' })).toMatchObject({
       plane: { plane: 'YZ', offset_mm: { expr: '-wall' } },
     });
+  });
+
+  it('send no sketch or feature that is gone while the form was open (F-107)', () => {
+    const [pocket, screws] = [feature('pocket', 'sketch'), feature('screws', 'hole')];
+    const now = plate({ ...pocket, suppressed: true }, screws);
+    const typed: Values = { profile: 'pocket', profiles: ['outline', 'pocket'], features: ['base', 'gone'], operation: 'add', distance_mm: '2' };
+    const left = (name: string) => stillOffered(formOn(name, now), now, typed);
+    // The form asks again, also with one sketch left: that is not the one the user picked.
+    expect(left('add_extrude').profile).toBe('');
+    expect(send(formOn('add_extrude', now), now, left('add_extrude'))).toBeNull();
+    // One outline makes no loft.
+    expect(left('add_loft').profiles).toEqual(['outline']);
+    expect(send(formOn('add_loft', now), now, left('add_loft'))).toBeNull();
+    expect(send(formOn('add_mirror', now), now, { ...left('add_mirror'), plane: 'YZ' })).toMatchObject({ features: ['base'] });
+    // What is still there stays, in the order it was picked.
+    const back = plate(pocket, screws);
+    expect(stillOffered(formOn('add_loft', back), back, { profiles: ['pocket', 'outline'] })).toEqual({ profiles: ['pocket', 'outline'] });
   });
 
   it('make the first body from the first sketch, and work on it from then on', () => {

@@ -65,6 +65,7 @@ export function whyNot(core: CoreState, id: DesignTool): MessageKey | null {
 export function registerDesignActions(actions: Actions, core: CoreState, view: View, menu: EditMenu): void {
   for (const id of DESIGN_BUTTONS) {
     const tools: readonly Way[] = DESIGN_TOOLS[id];
+    const why = (): MessageKey | null => whyNot(core, id) ?? (menu.sending ? 'design.sending' : null);
     actions.register({
       id: `design.${id}`,
       label: () => `design.${id}`,
@@ -72,9 +73,9 @@ export function registerDesignActions(actions: Actions, core: CoreState, view: V
       enabled: () =>
         core.project !== null &&
         core.recovery === null &&
-        whyNot(core, id) === null &&
+        why() === null &&
         tools.every(({ tool }) => core.tools.some((offered) => offered.name === tool)),
-      why: () => whyNot(core, id),
+      why,
       pressed: () => menu.bar === id,
       run: () => {
         view.mode = 'design';

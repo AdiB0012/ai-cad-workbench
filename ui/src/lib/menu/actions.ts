@@ -82,6 +82,8 @@ export function selectionEntries({ actions, core, view, menu }: MenuContext): En
       label: () => 'menu.tool',
       title: () => 'menu.toolTitle',
       params: () => ({ tool: toolName(form.tool.name) }),
+      enabled: () => !menu.sending,
+      why: () => (menu.sending ? 'design.sending' : null),
       run: () => {
         // One form at a time: this one has the selection already.
         menu.bar = null;

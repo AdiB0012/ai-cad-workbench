@@ -515,6 +515,7 @@
   "design.noPart": "The project has no part to work on yet.",
   "design.waiting": "Accept or reject the preview first.",
   "design.busy": "The assistant is at work. Wait for it, or stop it first.",
+  "design.sending": "The last change is still being made. Wait for it.",
   "tool.add_fillet": "Fillet",
   "tool.add_chamfer": "Chamfer",
   "tool.add_hole": "Hole",

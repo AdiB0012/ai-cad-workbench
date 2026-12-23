@@ -35,6 +35,11 @@ export class EditMenu {
   /** The button of the Design tool bar whose form is open beside the view. */
   bar = $state<DesignTool | null>(null);
   /**
+   * Whether the core works on what a form sent. No other form opens until
+   * it has answered, so the answer always finds the form it is for.
+   */
+  sending = $state(false);
+  /**
    * Takes a feature the user picked in the project tree, while the tool
    * bar's form is open: a sketch or a feature to copy fills its field. An
    * arrow key that only passes over a feature picks nothing for it.

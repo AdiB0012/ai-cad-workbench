@@ -515,6 +515,7 @@
   "design.noPart": "Das Projekt hat noch kein Teil zum Bearbeiten.",
   "design.waiting": "Nehmen Sie zuerst die Vorschau an oder lehnen Sie sie ab.",
   "design.busy": "Der Assistent arbeitet. Warten Sie auf ihn oder stoppen Sie ihn zuerst.",
+  "design.sending": "Die letzte Änderung läuft noch. Warten Sie, bis sie fertig ist.",
   "tool.add_fillet": "Verrundung",
   "tool.add_chamfer": "Fase",
   "tool.add_hole": "Bohrung",
