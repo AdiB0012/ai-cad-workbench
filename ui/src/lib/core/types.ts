@@ -235,10 +235,14 @@ export interface Selected {
   reference: { face: string; expect?: 'all' } | { edge: [string, string] } | null;
 }
 
-/** What the window clicked, for the core to name (F-110). */
+/**
+ * What the window clicked, for the core to name (F-110). Parts of one shape
+ * share a mesh, so `part` says which of them the window shows there (F-109);
+ * without it, the core takes the first.
+ */
 export type SelectTarget =
-  | { face: { handle: string; face: number } }
-  | { edge: { handle: string; faces: [number, number] } }
+  | { face: { handle: string; face: number; part?: string } }
+  | { edge: { handle: string; faces: [number, number]; part?: string } }
   | { part: { part: string } };
 
 /** What the window shows. Each slice has its own store in the UI. */
@@ -280,6 +284,35 @@ export interface Slices {
   target_change: TargetChangeView | null;
   /** The first-run guide (spec section 7, "First run"). */
   first_run: FirstRunView;
+  /** The slicer that opens the user's parts, and what else could (F-509). */
+  slicer: SlicerInUse;
+}
+
+/** A slicer that opens a part with one click, as the settings name it (F-509). */
+export type SlicerApp = 'bambustudio' | 'orcaslicer' | 'prusaslicer';
+
+/** What opens the user's parts, as the core's last look at this computer found it (F-509). */
+export interface SlicerInUse {
+  /** Whether the app has looked for slicers yet; it does so at its start. */
+  looked: boolean;
+  /** The slicers found on this computer. */
+  found: { app: SlicerApp; name: string }[];
+  /** What the user picked in Settings; `null` until then, when the first one found is in use. */
+  chosen: ChosenSlicer | null;
+  /** The name of the slicer that opens the parts; `null` when there is none. */
+  in_use: string | null;
+}
+
+/** The slicer the user picked: one the app found, or a program they pointed at. */
+export interface ChosenSlicer {
+  /** `null` for a program the user pointed at. */
+  app: SlicerApp | null;
+  /** Its name; empty for a program that cannot be used. */
+  name: string;
+  /** The path of the program the user pointed at. */
+  program: string | null;
+  /** Why it cannot be used now; the first slicer found stands in for it. */
+  problem: 'missing' | 'not_a_program' | 'not_executable' | null;
 }
 
 /** What the core keeps of the first-run guide; its steps show the other slices. */
@@ -1491,8 +1524,15 @@ export interface Commands {
   selection_clear: { args: NoArgs; result: Applied };
   /** A read tool on the committed model, such as `measure` (F-109); it changes nothing. */
   read_call: { args: { tool: string; input: unknown }; result: EditResult };
-  /** An export tool, such as `export`, on the committed model: it writes a file to the project's `exports/` and names it (F-702). `label` names the call in the action log. */
-  export_call: { args: { tool: string; input: unknown; label: string }; result: EditResult };
+  /**
+   * An export tool, such as `export`, on the committed model: it writes a
+   * file to the project's `exports/` and names it (F-702). `label` names the
+   * call in the action log. `confirmed` is the user's click for a `confirm`
+   * tool, as for `edit_call`: `open_in_slicer` starts their slicer (F-509).
+   */
+  export_call: { args: { tool: string; input: unknown; label: string; confirmed?: boolean }; result: EditResult };
+  /** Shows a file of the project's `exports/`, as the export's answer named it, in the system's file manager (F-702). */
+  export_show: { args: { file: string }; result: null };
   /** Sends a message with the attached images and the selection (F-200); the reply streams as `agent:stream`. */
   chat_send: { args: { text: string }; result: Applied };
   /** Answers the assistant's questions, one each in order; `null` takes the default. The turn plans from them (F-203). */
@@ -1569,6 +1609,12 @@ export interface Commands {
   printers_set_default: { args: { id: string }; result: Applied };
   /** Opens or closes the first-run guide (spec section 7, "First run"). */
   first_run_set: { args: { open: boolean }; result: Applied };
+  /** Looks again for the slicers on this computer (F-509). */
+  slicer_look: { args: NoArgs; result: Applied };
+  /** Opens the user's parts in `slicer`, one the last look found, from now on (F-509). */
+  slicer_use: { args: { slicer: SlicerApp }; result: Applied };
+  /** The system's file picker for a slicer's program, which opens the parts from then on; `null` when the user cancels (F-509). */
+  slicer_pick: { args: { title: string; filter: string }; result: Applied | null };
 }
 
 /** The commands that change what the window shows; each answers with {@link Applied}. */
@@ -1614,7 +1660,9 @@ export type ChangeCommand =
   | 'printers_import'
   | 'printers_remove'
   | 'printers_set_default'
-  | 'first_run_set';
+  | 'first_run_set'
+  | 'slicer_look'
+  | 'slicer_use';
 
 export type CommandName = keyof Commands;
 

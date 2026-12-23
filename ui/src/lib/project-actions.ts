@@ -56,13 +56,33 @@ export const EXPORT_KINDS: readonly { id: ExportKind; name: MessageKey; use: Mes
   { id: 'stl', name: 'export.name.stl', use: 'export.use.stl' },
 ];
 
+/** The words of the button that opens a part in the slicer in use, such as "Open in Bambu Studio" (F-509). */
+export function openInSlicerText(state: CoreState): string {
+  const slicer = state.slicer.in_use;
+  return slicer === null ? t('slicer.open') : t('slicer.openIn', { slicer });
+}
+
+/** Lets the user point at their slicer's program (F-509). Resolves to whether they picked one that can be used. */
+export function pickSlicer(state: CoreState): Promise<boolean> {
+  return state.pickSlicer(t('slicer.pickTitle'), t('slicer.pickFilter'));
+}
+
 /**
- * Registers the exports of `part`, one action per kind, and returns what
+ * Registers the exports of `part`, one action per kind, with the ones that
+ * open it in the slicer and show its last file (F-509), and returns what
  * takes them out again. The palette lists them whatever the panels show
  * (NF-20). The part's row says how an export went, so the project panel
  * opens for it.
  */
 export function registerExportActions(actions: Actions, state: CoreState, view: View, part: string): () => void {
+  // The slicer's name comes from the program the user picked, so it is a
+  // parameter, never part of a key.
+  const openLabel = (): MessageKey => (state.slicer.in_use === null ? 'slicer.openPart' : 'slicer.openPartIn');
+  const openParams = () => ({ part, slicer: state.slicer.in_use ?? '' });
+  const open = () => {
+    view.expand('project');
+    void state.openInSlicer(part, t(openLabel(), openParams()));
+  };
   const removes = EXPORT_KINDS.map((kind) => {
     const label: MessageKey = kind.id === 'slicer' ? 'export.forSlicer' : 'export.as';
     const params = () => ({ part, format: t(kind.name) });
@@ -76,6 +96,40 @@ export function registerExportActions(actions: Actions, state: CoreState, view: 
       },
     });
   });
+  removes.push(
+    actions.register({
+      id: `slicer.open.${part}`,
+      label: openLabel,
+      params: openParams,
+      // A second click while the first writes the file would open it twice.
+      enabled: () => state.exporting === null,
+      run: open,
+    }),
+    // The row offers it when no slicer opened the file: the pick, then the part in it.
+    actions.register({
+      id: `slicer.pick.${part}`,
+      label: () => 'slicer.pick',
+      title: () => 'slicer.pickFor',
+      params: () => ({ part }),
+      palette: false,
+      enabled: () => state.exporting === null,
+      run: () =>
+        void pickSlicer(state).then((picked) => {
+          if (picked) open();
+        }),
+    }),
+    actions.register({
+      id: `export.show.${part}`,
+      label: () => 'export.show',
+      title: () => 'export.showTitle',
+      params: () => ({ part }),
+      enabled: () => state.exportedFile(part) !== null,
+      run: () => {
+        const file = state.exportedFile(part);
+        if (file !== null) void state.showExport(file);
+      },
+    }),
+  );
   return () => removes.forEach((remove) => remove());
 }
 

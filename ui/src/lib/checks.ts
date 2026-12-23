@@ -245,7 +245,7 @@ export function selectionOf(meshes: PartMesh[], part: string, names: readonly st
       for (const { body, face } of carriers) click(body, face);
     }
   }
-  return clicks.map((face, i) => ({ target: { face }, add: i > 0 }));
+  return clicks.map((face, i) => ({ target: { face: { ...face, part } }, add: i > 0 }));
 }
 
 /**

@@ -33,6 +33,8 @@ const sent = (page: Page, command: string) =>
 const TOP: [number, number, number] = [30, 0, 4];
 const FRONT_EDGE: [number, number, number] = [30, -20, 4];
 const RIGHT_EDGE: [number, number, number] = [60, 0, 4];
+/** What the menu offers to view the selected part among the others, with their keys (F-109). */
+const VIEW_ENTRIES = ['Show only this part I', 'Hide this part H'];
 
 test('a fillet, a chamfer and an insert hole made from the menu are tool calls in the history (AC-23, AC-05)', async ({
   page,
@@ -42,7 +44,7 @@ test('a fillet, a chamfer and an insert hole made from the menu are tool calls i
 
   // A right-click selects the edge, and the menu offers what takes edges.
   await menuAt(page, FRONT_EDGE);
-  await expect(entries(page)).toHaveText(['Fillet…', 'Chamfer…', 'Revolve…', 'Measure', 'Ask the AI']);
+  await expect(entries(page)).toHaveText(['Fillet…', 'Chamfer…', 'Revolve…', 'Measure', 'Ask the AI', ...VIEW_ENTRIES]);
   await expect(page.getByRole('region', { name: 'Selection' }).getByRole('listitem')).toHaveText([
     'motor_mount: the edge between base.end and base.side[front]',
   ]);
@@ -54,7 +56,7 @@ test('a fillet, a chamfer and an insert hole made from the menu are tool calls i
   await expect(canvas(page)).toHaveAttribute('data-marked', '2');
   await menuAt(page, RIGHT_EDGE);
   await expect(menu(page)).toHaveAccessibleName('Actions for 2 selected');
-  await expect(entries(page)).toHaveText(['Fillet…', 'Chamfer…', 'Measure', 'Ask the AI']);
+  await expect(entries(page)).toHaveText(['Fillet…', 'Chamfer…', 'Measure', 'Ask the AI', ...VIEW_ENTRIES]);
   await entries(page).filter({ hasText: 'Fillet…' }).click();
   const fillet = page.getByRole('dialog', { name: 'Fillet' });
   await expect(fillet.getByRole('list', { name: 'Selection' }).getByRole('listitem')).toHaveCount(2);
@@ -93,6 +95,7 @@ test('a fillet, a chamfer and an insert hole made from the menu are tool calls i
     'Name the face…',
     'Measure',
     'Ask the AI',
+    ...VIEW_ENTRIES,
   ]);
   await entries(page).filter({ hasText: 'Hole…' }).click();
   const hole = page.getByRole('dialog', { name: 'Hole' });
@@ -465,7 +468,7 @@ test('the keyboard opens a feature\'s and a part\'s menu', async ({ page }) => {
   await expect(feature(page, 'motor_mount.base')).toBeFocused();
   const part = panel(page).getByRole('button', { name: 'motor_mount', exact: true });
   await part.press('ContextMenu');
-  await expect(entries(page)).toHaveText(['Ask the AI', 'Delete part…']);
+  await expect(entries(page)).toHaveText(['Ask the AI', ...VIEW_ENTRIES, 'Delete part…']);
   await expect(part).toHaveAttribute('aria-pressed', 'true');
 });
 
@@ -484,7 +487,7 @@ test('deleting a part asks first, and only the click sends it as confirmed (F-20
 
   // A face of a part that is selected whole opens the part's menu.
   await menuAt(page, [90, 0, 8]);
-  await expect(entries(page)).toHaveText(['Ask the AI', 'Delete part…']);
+  await expect(entries(page)).toHaveText(['Ask the AI', ...VIEW_ENTRIES, 'Delete part…']);
   await entries(page).filter({ hasText: 'Delete part…' }).click();
   await question.getByRole('button', { name: 'Delete' }).click();
   await expect(question).toHaveCount(0);
@@ -515,7 +518,7 @@ test('measuring and asking the AI work on the selection', async ({ page }) => {
   // Faces and edges together: only what takes both.
   await clickAt(page, TOP, { modifiers: ['Shift'] });
   await menuAt(page, TOP);
-  await expect(entries(page)).toHaveText(['Measure', 'Ask the AI']);
+  await expect(entries(page)).toHaveText(['Measure', 'Ask the AI', ...VIEW_ENTRIES]);
   await page.getByRole('button', { name: 'Minimize the assistant' }).click();
   await expect(menu(page)).toHaveCount(0);
   await menuAt(page, TOP);
@@ -602,7 +605,7 @@ test('the menu keeps inside the window', async ({ page }) => {
   const box = (await menu(page).boundingBox())!;
   expect(box.y).toBeGreaterThanOrEqual(0);
   expect(box.y + box.height).toBeLessThanOrEqual(460);
-  // Another press closes it.
-  await page.getByRole('main').click({ position: { x: 300, y: 20 } });
+  // Another press closes it, here on the empty canvas left of the view menu.
+  await page.getByRole('main').click({ position: { x: 200, y: 20 } });
   await expect(menu(page)).toHaveCount(0);
 });

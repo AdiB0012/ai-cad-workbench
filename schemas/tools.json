@@ -6226,6 +6226,119 @@
       "version": 1
     },
     {
+      "effect": "io",
+      "errors": [
+        "INVALID_INPUT",
+        "LIMIT_EXCEEDED",
+        "WORKER_CRASHED",
+        "CHECK_FAILED"
+      ],
+      "example": {
+        "input": {
+          "part": "motor_mount"
+        },
+        "measure": {
+          "bytes": 96211,
+          "file": "exports/motor_mount-3f9a2c1e-print.3mf",
+          "made_for": "Bambu Lab P1S · 0.4 mm nozzle · PLA · Bambu Textured PEI Plate",
+          "settings": {
+            "bottom_layer_count": 3,
+            "layer_height_mm": 0.2,
+            "line_width_mm": 0.42,
+            "sparse_infill_pct": 15.0,
+            "top_layer_count": 5,
+            "wall_count": 2
+          },
+          "slicer": "Bambu Studio",
+          "target": "bambu_lab_p1s_0_4_stainless_steel_textured_pei_pla",
+          "triangles": 4380,
+          "version": "3f9a2c1e",
+          "volume_mm3": 18420.5
+        }
+      },
+      "executor": [
+        "worker",
+        "core",
+        "program"
+      ],
+      "fit_critical": false,
+      "group": "export",
+      "id": "open_in_slicer@1",
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "part": {
+            "$ref": "#/$defs/id"
+          }
+        },
+        "required": [
+          "part"
+        ],
+        "type": "object"
+      },
+      "measure": {
+        "additionalProperties": false,
+        "description": "What `export_slicer_3mf` answers about the file, and where it was opened.",
+        "properties": {
+          "bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "file": {
+            "description": "The file, from the project folder.",
+            "type": "string"
+          },
+          "made_for": {
+            "description": "Printer, nozzle, material and plate: what to pick in the slicer.",
+            "type": "string"
+          },
+          "settings": {
+            "$ref": "#/$defs/SlicerSettings",
+            "description": "The settings to pick in the slicer. Left out when the target pins none."
+          },
+          "slicer": {
+            "description": "The slicer the file was opened in. Left out, with a SLICER_NOT_OPENED warning that says why, when the file was written but no slicer started.",
+            "type": "string"
+          },
+          "target": {
+            "description": "The name of the target the file is made for (F-800).",
+            "type": "string"
+          },
+          "triangles": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "version": {
+            "description": "The part's version: the first digits of its geometry hash (AD-14).",
+            "type": "string"
+          },
+          "volume_mm3": {
+            "format": "double",
+            "type": "number"
+          }
+        },
+        "required": [
+          "file",
+          "version",
+          "bytes",
+          "target",
+          "made_for"
+        ],
+        "type": "object"
+      },
+      "name": "open_in_slicer",
+      "requirements": [
+        "F-509",
+        "section 4.8",
+        "F-800"
+      ],
+      "risk": "confirm",
+      "summary": "Opens a part in the user's slicer, such as Bambu Studio: writes the 3MF of export_slicer_3mf to exports/ and starts the slicer with it (F-509). The user picks the printer, filament and settings there, slices and prints; nothing prints by itself. In a build, call it after the last change: the slicer keeps the part as it was then.",
+      "version": 1
+    },
+    {
       "effect": "propose",
       "errors": [
         "INVALID_INPUT",

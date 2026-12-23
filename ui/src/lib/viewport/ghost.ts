@@ -56,6 +56,8 @@ export class GhostLayer {
   /** What the scene draws: one group per body. */
   readonly group = new Group();
   private readonly bodies = new Map<string, Body>();
+  /** The handles of the bodies whose part the user hid (F-109). */
+  private hidden = new Set<string>();
   private readonly faces = faces(OPACITY);
   private readonly waitingFaces = faces(WAITING_OPACITY);
   private readonly edges = new LineDashedMaterial({ dashSize: 1, gapSize: 0.6 });
@@ -106,7 +108,25 @@ export class GhostLayer {
       body.waiting = waiting;
       body.mesh.material = waiting ? this.waitingFaces : this.faces;
       body.edges.material = waiting ? this.waitingEdges : this.edges;
+      body.group.visible = !this.hidden.has(handle);
     }
+    this.dashes();
+  }
+
+  /**
+   * Hides the bodies `handles` names, and shows every other one (F-109). A
+   * hidden body stays loaded, so it shows again at once.
+   */
+  setHidden(handles: Iterable<string>): void {
+    this.hidden = new Set(handles);
+    for (const [handle, { group }] of this.bodies) {
+      group.visible = !this.hidden.has(handle);
+    }
+    this.dashes();
+  }
+
+  /** Makes the dashes fit the size of what the ghost shows. */
+  private dashes(): void {
     const box = this.expand(new Box3());
     if (!box.isEmpty()) {
       const dash = Math.max(box.getSize(new Vector3()).length() * DASH, MIN_DASH);
@@ -117,14 +137,19 @@ export class GhostLayer {
     }
   }
 
-  /** How many bodies it draws. */
+  /** How many bodies it shows. */
   get size(): number {
-    return this.bodies.size;
+    return this.shown().length;
+  }
+
+  /** The bodies it shows: all but the hidden ones. */
+  private shown(): Body[] {
+    return [...this.bodies.values()].filter((body) => body.group.visible);
   }
 
   /** How many of them wait for a rebuild, for tests. */
   get waiting(): number {
-    return [...this.bodies.values()].filter((b) => b.waiting).length;
+    return this.shown().filter((b) => b.waiting).length;
   }
 
   /** The length of a dash, in mm, for tests. */
@@ -132,9 +157,9 @@ export class GhostLayer {
     return this.edges.dashSize;
   }
 
-  /** Grows `box` around the ghost, and returns it. */
+  /** Grows `box` around what the ghost shows, and returns it. */
   expand(box: Box3): Box3 {
-    for (const { group } of this.bodies.values()) {
+    for (const { group } of this.shown()) {
       box.expandByObject(group);
     }
     return box;

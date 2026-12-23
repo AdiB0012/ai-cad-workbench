@@ -33,18 +33,24 @@ pub struct Selected {
 
 /// What the window clicked: a face or an edge of a body's mesh, by the
 /// mesh's handle and its face numbers (architecture, "Caches and meshes"),
-/// or a part by its id.
+/// or a part by its id. A handle names a mesh by its content, so parts of
+/// one shape, such as two wheels, share it: `part` says which of them the
+/// window shows there (F-109).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Target {
     Face {
         handle: String,
         face: usize,
+        #[serde(default)]
+        part: Option<String>,
     },
     /// An edge lies between two faces, so it is named by them.
     Edge {
         handle: String,
         faces: [usize; 2],
+        #[serde(default)]
+        part: Option<String>,
     },
     Part {
         part: String,
@@ -94,15 +100,22 @@ fn face_ref(name: &str, own: bool) -> Value {
     }
 }
 
-/// The part and body whose mesh is `handle`, among the parts the viewport
-/// shows.
-fn body<'a>(meshes: &'a [PartMesh], handle: &str) -> Option<(&'a PartMesh, &'a BodyMesh)> {
-    meshes.iter().find_map(|part| {
-        part.bodies
-            .iter()
-            .find(|b| b.handle == handle)
-            .map(|b| (part, b))
-    })
+/// The part and body whose mesh is `handle`, among the parts of the model:
+/// of `named` alone, or without one the first that has it.
+fn body<'a>(
+    meshes: &'a [PartMesh],
+    handle: &str,
+    named: Option<&str>,
+) -> Option<(&'a PartMesh, &'a BodyMesh)> {
+    meshes
+        .iter()
+        .filter(|part| named.is_none_or(|id| part.part == id))
+        .find_map(|part| {
+            part.bodies
+                .iter()
+                .find(|b| b.handle == handle)
+                .map(|b| (part, b))
+        })
 }
 
 /// Whether faces `a` and `b` of `body` meet in an edge.
@@ -131,8 +144,8 @@ pub fn resolve(target: &Target, meshes: &[PartMesh]) -> Result<Selected, Failure
                 reference: None,
             })
             .ok_or_else(gone),
-        Target::Face { handle, face } => {
-            let (part, body) = body(meshes, handle).ok_or_else(gone)?;
+        Target::Face { handle, face, part } => {
+            let (part, body) = body(meshes, handle, part.as_deref()).ok_or_else(gone)?;
             let (name, own) = name_of(part, body, *face).ok_or_else(unnamed)?;
             Ok(Selected {
                 part: part.part.clone(),
@@ -143,8 +156,9 @@ pub fn resolve(target: &Target, meshes: &[PartMesh]) -> Result<Selected, Failure
         Target::Edge {
             handle,
             faces: [a, b],
+            part,
         } => {
-            let (part, body) = body(meshes, handle).ok_or_else(gone)?;
+            let (part, body) = body(meshes, handle, part.as_deref()).ok_or_else(gone)?;
             if a == b || !meet(body, *a, *b) {
                 return Err(gone());
             }
@@ -251,6 +265,7 @@ mod tests {
             &Target::Face {
                 handle: "h1".into(),
                 face,
+                part: None,
             },
             meshes,
         )
@@ -308,6 +323,7 @@ mod tests {
                 &Target::Edge {
                     handle: "h1".into(),
                     faces,
+                    part: None,
                 },
                 &meshes,
             )
@@ -331,10 +347,50 @@ mod tests {
             &Target::Face {
                 handle: "old".into(),
                 face: 0,
+                part: None,
             },
             &meshes,
         );
         assert_eq!(stale.unwrap_err().code, "not_shown");
+    }
+
+    #[test]
+    fn a_click_on_a_mesh_two_parts_share_selects_the_part_it_names() {
+        // Two parts of one shape have one mesh, named by its content.
+        let mut meshes = plate(MeshState::Ready, FACES, EDGES);
+        meshes.push(PartMesh {
+            part: "lid".into(),
+            ..meshes[0].clone()
+        });
+        let face = |part: Option<&str>| {
+            let target = Target::Face {
+                handle: "h1".into(),
+                face: 0,
+                part: part.map(Into::into),
+            };
+            resolve(&target, &meshes).map(|s| s.part)
+        };
+        assert_eq!(face(Some("plate")).unwrap(), "plate");
+        assert_eq!(face(Some("lid")).unwrap(), "lid");
+        // Without a part, the first that has the mesh.
+        assert_eq!(face(None).unwrap(), "plate");
+        assert_eq!(face(Some("gone")).unwrap_err().code, "not_shown");
+        let edge = Target::Edge {
+            handle: "h1".into(),
+            faces: [0, 1],
+            part: Some("lid".into()),
+        };
+        assert_eq!(resolve(&edge, &meshes).unwrap().part, "lid");
+        // The window may leave the part out.
+        let sent = json!({ "face": { "handle": "h1", "face": 0 } });
+        assert_eq!(
+            serde_json::from_value::<Target>(sent).unwrap(),
+            Target::Face {
+                handle: "h1".into(),
+                face: 0,
+                part: None,
+            }
+        );
     }
 
     #[test]
@@ -349,6 +405,7 @@ mod tests {
             &Target::Edge {
                 handle: "h1".into(),
                 faces: [0, 2],
+                part: None,
             },
             &split,
         );
@@ -363,6 +420,7 @@ mod tests {
             &Target::Edge {
                 handle: "h1".into(),
                 faces: [0, 1],
+                part: None,
             },
             &meshes,
         )
