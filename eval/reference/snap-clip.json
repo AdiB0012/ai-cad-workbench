@@ -1,0 +1,231 @@
+{
+  "replies": [
+    {
+      "text": "Here is the plan.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "A lid with a snap hook and a keeper with its catch",
+            "steps": [
+              "Create the part lid: 40 x 30 x 4 mm",
+              "The hook in the middle of its top, its barb along the long side",
+              "Create the part keeper: 40 x 20 x 10 mm",
+              "The catch in the middle of its top"
+            ],
+            "assertions": [
+              {
+                "id": "lid_long",
+                "kind": "size",
+                "part": "lid",
+                "axis": "X",
+                "min_mm": 39.95,
+                "max_mm": 40.05
+              },
+              {
+                "id": "lid_wide",
+                "kind": "size",
+                "part": "lid",
+                "axis": "Y",
+                "min_mm": 29.95,
+                "max_mm": 30.05
+              },
+              {
+                "id": "keeper_long",
+                "kind": "size",
+                "part": "keeper",
+                "axis": "X",
+                "min_mm": 39.95,
+                "max_mm": 40.05
+              },
+              {
+                "id": "keeper_wide",
+                "kind": "size",
+                "part": "keeper",
+                "axis": "Y",
+                "min_mm": 19.95,
+                "max_mm": 20.05
+              },
+              {
+                "id": "keeper_high",
+                "kind": "size",
+                "part": "keeper",
+                "axis": "Z",
+                "min_mm": 9.95,
+                "max_mm": 10.05
+              },
+              {"id": "fits", "kind": "fits_target", "part": "lid"},
+              {"id": "checks", "kind": "checks_pass", "part": "keeper"}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "The lid with the hook.",
+      "calls": [
+        {"tool": "create_part", "input": {"part": "lid"}},
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "lid",
+            "id": "outline",
+            "intent": "The outline of the lid",
+            "on": {"plane": "XY"},
+            "entities": [
+              {"id": "front", "line": {"from_mm": [-20, -15], "to_mm": [20, -15]}},
+              {"id": "right", "line": {"from_mm": [20, -15], "to_mm": [20, 15]}},
+              {"id": "back", "line": {"from_mm": [20, 15], "to_mm": [-20, 15]}},
+              {"id": "left", "line": {"from_mm": [-20, 15], "to_mm": [-20, -15]}}
+            ]
+          }
+        },
+        {
+          "tool": "add_extrude",
+          "input": {
+            "part": "lid",
+            "id": "block",
+            "intent": "The lid",
+            "profile": "outline",
+            "distance_mm": 4,
+            "operation": "new"
+          }
+        },
+        {
+          "tool": "add_snap_fit",
+          "input": {
+            "part": "lid",
+            "id": "clip",
+            "intent": "The snap that joins lid and keeper",
+            "on": {"face": "block.end"},
+            "at": [{"id": "middle", "at_mm": [0, 0]}],
+            "end": "hook",
+            "toward_deg": 0,
+            "length_mm": 15,
+            "width_mm": 6,
+            "undercut_mm": 1.2,
+            "use": "once",
+            "fit": "sliding"
+          }
+        }
+      ]
+    },
+    {
+      "text": "The keeper with the catch.",
+      "calls": [
+        {"tool": "create_part", "input": {"part": "keeper"}},
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "keeper",
+            "id": "outline",
+            "intent": "The outline of the keeper",
+            "on": {"plane": "XY"},
+            "entities": [
+              {"id": "front", "line": {"from_mm": [-20, -10], "to_mm": [20, -10]}},
+              {"id": "right", "line": {"from_mm": [20, -10], "to_mm": [20, 10]}},
+              {"id": "back", "line": {"from_mm": [20, 10], "to_mm": [-20, 10]}},
+              {"id": "left", "line": {"from_mm": [-20, 10], "to_mm": [-20, -10]}}
+            ]
+          }
+        },
+        {
+          "tool": "add_extrude",
+          "input": {
+            "part": "keeper",
+            "id": "block",
+            "intent": "The keeper",
+            "profile": "outline",
+            "distance_mm": 10,
+            "operation": "new"
+          }
+        },
+        {
+          "tool": "add_snap_fit",
+          "input": {
+            "part": "keeper",
+            "id": "clip",
+            "intent": "The snap that joins lid and keeper",
+            "on": {"face": "block.end"},
+            "at": [{"id": "middle", "at_mm": [0, 0]}],
+            "end": "catch",
+            "toward_deg": 0,
+            "length_mm": 15,
+            "width_mm": 6,
+            "undercut_mm": 1.2,
+            "use": "once",
+            "fit": "sliding"
+          }
+        }
+      ]
+    },
+    {"text": "Both parts are built."},
+    {
+      "text": "For repeated use the arm bends less far within its limit, so it gets thinner.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "The hook sized for repeated use, its catch to match",
+            "steps": ["Set the hook to repeated use", "Set the catch to match"],
+            "assertions": [
+              {
+                "id": "lid_long",
+                "kind": "size",
+                "part": "lid",
+                "axis": "X",
+                "min_mm": 39.95,
+                "max_mm": 40.05
+              },
+              {
+                "id": "lid_wide",
+                "kind": "size",
+                "part": "lid",
+                "axis": "Y",
+                "min_mm": 29.95,
+                "max_mm": 30.05
+              },
+              {
+                "id": "keeper_long",
+                "kind": "size",
+                "part": "keeper",
+                "axis": "X",
+                "min_mm": 39.95,
+                "max_mm": 40.05
+              },
+              {
+                "id": "keeper_wide",
+                "kind": "size",
+                "part": "keeper",
+                "axis": "Y",
+                "min_mm": 19.95,
+                "max_mm": 20.05
+              },
+              {
+                "id": "keeper_high",
+                "kind": "size",
+                "part": "keeper",
+                "axis": "Z",
+                "min_mm": 9.95,
+                "max_mm": 10.05
+              },
+              {"id": "fits", "kind": "fits_target", "part": "lid"},
+              {"id": "checks", "kind": "checks_pass", "part": "keeper"}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "Both ends.",
+      "calls": [
+        {"tool": "set_feature", "input": {"part": "lid", "id": "clip", "set": {"use": "repeated"}}},
+        {
+          "tool": "set_feature",
+          "input": {"part": "keeper", "id": "clip", "set": {"use": "repeated"}}
+        }
+      ]
+    },
+    {"text": "The hook is sized for repeated use."}
+  ]
+}

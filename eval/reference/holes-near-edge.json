@@ -1,0 +1,72 @@
+{
+  "replies": [
+    {
+      "text": "Beside the holes only half a millimetre is left.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "The holes 5 mm from both edges",
+            "steps": ["Move the four holes to 5 mm from both edges"],
+            "assertions": [
+              {
+                "id": "long",
+                "kind": "size",
+                "part": "plate",
+                "axis": "X",
+                "min_mm": 49.95,
+                "max_mm": 50.05
+              },
+              {
+                "id": "wide",
+                "kind": "size",
+                "part": "plate",
+                "axis": "Y",
+                "min_mm": 29.95,
+                "max_mm": 30.05
+              },
+              {
+                "id": "high",
+                "kind": "size",
+                "part": "plate",
+                "axis": "Z",
+                "min_mm": 3.95,
+                "max_mm": 4.05
+              },
+              {
+                "id": "screws",
+                "kind": "hole",
+                "part": "plate",
+                "feature": "screws",
+                "hole_kind": "clearance",
+                "size": "M3"
+              },
+              {"id": "checks", "kind": "checks_pass", "part": "plate"}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "One change.",
+      "calls": [
+        {
+          "tool": "set_feature",
+          "input": {
+            "part": "plate",
+            "id": "screws",
+            "set": {
+              "at": [
+                {"id": "front_left", "at_mm": [-20, -10]},
+                {"id": "front_right", "at_mm": [20, -10]},
+                {"id": "back_right", "at_mm": [20, 10]},
+                {"id": "back_left", "at_mm": [-20, 10]}
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {"text": "The holes are 5 mm from both edges."}
+  ]
+}

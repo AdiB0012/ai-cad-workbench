@@ -1,0 +1,572 @@
+//! The hidden checks (spec section 10): measured by code on the project as
+//! it was saved after the round, never by the model and never shown to
+//! it (AD-18).
+//!
+//! The runner reads the project's files into a command path of its own,
+//! with the same geometry worker, so a check sees what a user who opens
+//! the project would see. The measurements are the core's: Verify's for
+//! sizes, holes and print checks, `measure` for the box, `mass_properties`
+//! for the volume, `check_printability` for one check. The diameter a hole
+//! by kind must have comes from the rules engine and the part's fit table
+//! in `targets.lock` (F-503, AD-13), never from the task file.
+
+use std::path::Path;
+use std::sync::Arc;
+
+use acw_core::fits::Fits;
+use acw_core::units::Dimension;
+use acw_core::{ProjectState, Transactions};
+use acw_store::session::load_state;
+use acw_store::{Project, layout};
+use acw_tools::tools::submit_plan::SubmitPlanInput;
+use acw_tools::verify::{Depth, Status};
+use acw_tools::{CommandPath, CoreExecutor, Registry};
+use acw_workers::Supervisor;
+use serde_json::{Value, json};
+
+use acw_app::geometry::WorkerGeometry;
+
+use crate::report::Finding;
+use crate::task::{Check, HoleKind, PartName};
+
+/// How far a measured hole's diameter may be from the one it should have:
+/// the kernel's rounding, far below what a print shows (NF-21).
+const HOLE_SLACK_MM: f64 = 0.01;
+
+/// How far apart two holes may be from the pitch a check names.
+const PITCH_SLACK_MM: f64 = 0.05;
+
+/// How far a feature's length may be from the one a check names: rounding
+/// in an expression.
+const LENGTH_SLACK_MM: f64 = 1e-6;
+
+/// A check's name in the report, such as `hole clearance M3`.
+pub fn name(check: &Check) -> String {
+    match check {
+        Check::Parts { count } => format!("parts {count}"),
+        Check::Box { mm, .. } => format!("box {} x {} x {} mm", mm[0], mm[1], mm[2]),
+        Check::Size {
+            axis,
+            min_mm,
+            max_mm,
+            ..
+        } => format!("size {} {min_mm} to {max_mm} mm", axis.name()),
+        Check::Volume { mm3, .. } => format!("volume {mm3} mm³"),
+        Check::Hole {
+            hole_kind,
+            size,
+            diameter_mm,
+            count,
+            ..
+        } => format!("hole {} x{count}", sort(*hole_kind, size, *diameter_mm)),
+        Check::Spacing { holes, mm, .. } => {
+            let [a, b] = holes
+                .each_ref()
+                .map(|h| sort(h.hole_kind, &h.size, h.diameter_mm));
+            format!("spacing {a} to {b} {mm} mm")
+        }
+        Check::Feature { feature, count, .. } => format!("feature {feature} x{count}"),
+        Check::ChecksPass { .. } => "checks_pass".into(),
+        Check::FitsTarget { .. } => "fits_target".into(),
+        Check::PrintCheck { check, status, .. } => format!("print_check {check} {status}"),
+    }
+}
+
+/// A sort of hole as the report names it, such as `clearance M3`.
+fn sort(kind: HoleKind, size: &Option<String>, diameter_mm: Option<f64>) -> String {
+    let what = match (size, diameter_mm) {
+        (Some(size), _) => size.clone(),
+        (None, Some(d)) => format!("{d} mm"),
+        (None, None) => String::new(),
+    };
+    format!("{} {what}", kind.name())
+}
+
+/// Measures `checks` on the project saved in `root`.
+pub fn measure(
+    checks: &[Check],
+    root: &Path,
+    supervisor: &Arc<Supervisor>,
+    runtime: &tokio::runtime::Handle,
+) -> Vec<Finding> {
+    let state = match Project::open(root).and_then(|p| load_state(&p)) {
+        Ok(state) => state,
+        Err(err) => {
+            return checks
+                .iter()
+                .map(|c| Finding::fail(name(c), format!("the saved project does not open: {err}")))
+                .collect();
+        }
+    };
+    let geometry = WorkerGeometry::new(Arc::clone(supervisor), runtime.clone())
+        .with_meshes(&layout::mesh_dir(root));
+    let mut measurer = Measurer {
+        path: CommandPath::new(
+            Registry::new(),
+            Box::new(CoreExecutor),
+            Box::new(geometry),
+            Transactions::new(state.clone(), 1),
+        ),
+        state,
+    };
+    checks.iter().map(|c| measurer.check(c)).collect()
+}
+
+struct Measurer {
+    path: CommandPath,
+    state: ProjectState,
+}
+
+/// What one part showed: what was measured, or why it failed.
+type Shown = Result<String, String>;
+
+/// The holes a check found.
+struct Holes {
+    diameter_mm: f64,
+    /// The names of their walls.
+    walls: Vec<String>,
+    /// What came close and why it does not count, for the report.
+    others: Vec<String>,
+}
+
+impl Holes {
+    fn of(diameter_mm: f64) -> Self {
+        Self {
+            diameter_mm,
+            walls: Vec::new(),
+            others: Vec::new(),
+        }
+    }
+}
+
+impl Measurer {
+    fn check(&mut self, check: &Check) -> Finding {
+        let title = name(check);
+        if let Check::Parts { count } = check {
+            let parts = self.parts();
+            return if parts.len() == *count {
+                Finding::pass(
+                    title,
+                    format!("{} part(s): {}", parts.len(), parts.join(", ")),
+                )
+            } else {
+                Finding::fail(
+                    title,
+                    format!("{} part(s): {}", parts.len(), parts.join(", ")),
+                )
+            };
+        }
+        let which = match check {
+            Check::Parts { .. } => &None,
+            Check::Box { part, .. }
+            | Check::Size { part, .. }
+            | Check::Volume { part, .. }
+            | Check::Hole { part, .. }
+            | Check::Spacing { part, .. }
+            | Check::Feature { part, .. }
+            | Check::ChecksPass { part }
+            | Check::FitsTarget { part }
+            | Check::PrintCheck { part, .. } => part,
+        };
+        let parts = match self.resolve(which) {
+            Ok(parts) => parts,
+            Err(why) => return Finding::fail(title, why),
+        };
+        let mut failures = Vec::new();
+        for part in &parts {
+            match self.on_part(check, part) {
+                Ok(detail) => return Finding::pass(title, format!("{part}: {detail}")),
+                Err(why) => failures.push(format!("{part}: {why}")),
+            }
+        }
+        Finding::fail(title, failures.join("; "))
+    }
+
+    fn parts(&self) -> Vec<String> {
+        self.state.part_ids().map(str::to_string).collect()
+    }
+
+    /// The parts a check is about: the only part, a named one, or every
+    /// one for `*`.
+    fn resolve(&self, which: &PartName) -> Result<Vec<String>, String> {
+        let parts = self.parts();
+        match which.as_deref() {
+            None if parts.len() == 1 => Ok(parts),
+            None => Err(format!(
+                "the check is about the only part, and the project has {}: {}",
+                parts.len(),
+                parts.join(", ")
+            )),
+            Some("*") if !parts.is_empty() => Ok(parts),
+            Some("*") => Err("the project has no part".into()),
+            Some(name) if parts.iter().any(|p| p == name) => Ok(vec![name.to_string()]),
+            Some(name) => Err(format!(
+                "there is no part {name:?}; the parts are {}",
+                parts.join(", ")
+            )),
+        }
+    }
+
+    fn on_part(&mut self, check: &Check, part: &str) -> Shown {
+        match check {
+            Check::Parts { .. } => Ok(String::new()),
+            Check::Box { mm, tol_mm, .. } => self.boxed(part, *mm, *tol_mm),
+            Check::Size {
+                axis,
+                min_mm,
+                max_mm,
+                ..
+            } => self.verify(json!({
+                "id": "hidden", "kind": "size", "part": part, "axis": axis.name(),
+                "min_mm": min_mm, "max_mm": max_mm,
+            })),
+            Check::Volume { mm3, tol_pct, .. } => self.volume(part, *mm3, *tol_pct),
+            Check::Hole {
+                hole_kind,
+                size,
+                diameter_mm,
+                count,
+                pitch_mm,
+                ..
+            } => {
+                let holes = self.holes(part, *hole_kind, size.as_deref(), *diameter_mm)?;
+                self.enough(part, &holes, *count, *pitch_mm)
+            }
+            Check::Spacing { holes, mm, .. } => {
+                let mut found = Vec::new();
+                for h in holes {
+                    let sort = self.holes(part, h.hole_kind, h.size.as_deref(), h.diameter_mm)?;
+                    self.enough(part, &sort, 1, None)?;
+                    found.push(sort);
+                }
+                let nearest = self.nearest(part, &found[0], &found[1])?;
+                as_far_as(nearest, *mm, format!("{} mm apart", round(nearest)))
+            }
+            Check::Feature {
+                feature,
+                count,
+                with,
+                ..
+            } => {
+                let found = self
+                    .features(part)
+                    .into_iter()
+                    .filter(|f| f["type"] == feature.as_str() && f["suppressed"] != true)
+                    .filter(|f| with.iter().all(|(k, v)| self.is(&f[k], v)))
+                    .count();
+                if found >= *count {
+                    Ok(format!("{found} {feature} feature(s)"))
+                } else {
+                    Err(format!(
+                        "{found} {feature} feature(s), and {count} are needed"
+                    ))
+                }
+            }
+            Check::ChecksPass { .. } => {
+                self.verify(json!({ "id": "hidden", "kind": "checks_pass", "part": part }))
+            }
+            Check::FitsTarget { .. } => {
+                self.verify(json!({ "id": "hidden", "kind": "fits_target", "part": part }))
+            }
+            Check::PrintCheck { check, status, .. } => {
+                let read = self.read(
+                    "check_printability",
+                    json!({ "part": part, "checks": [check] }),
+                )?;
+                let result = read["results"]
+                    .as_array()
+                    .and_then(|r| r.iter().find(|r| r["check"] == check.as_str()))
+                    .ok_or_else(|| format!("check_printability gave no {check} result"))?;
+                if result["status"] == status.as_str() {
+                    Ok(format!("{check} {status}"))
+                } else {
+                    Err(format!("{check} is {}: {result}", result["status"]))
+                }
+            }
+        }
+    }
+
+    /// A read tool on the saved model.
+    fn read(&mut self, tool: &str, input: Value) -> Result<Value, String> {
+        let envelope = self.path.core_read(tool, &input);
+        if envelope.ok {
+            Ok(Value::Object(envelope.measure))
+        } else {
+            Err(envelope
+                .error
+                .map_or_else(|| format!("{tool} failed"), |e| e.message.clone()))
+        }
+    }
+
+    /// One assertion, measured by Verify as a plan's would be (AD-18).
+    fn verify(&mut self, assertion: Value) -> Shown {
+        let plan: SubmitPlanInput = serde_json::from_value(json!({
+            "steps": ["the hidden check"],
+            "assertions": [assertion],
+        }))
+        .map_err(|e| format!("the check does not make an assertion: {e}"))?;
+        let verdict = self.path.verify(&plan, Depth::Full, None);
+        let Some(found) = verdict.checks.first() else {
+            return Err("Verify measured nothing".into());
+        };
+        let said = found
+            .measured_mm
+            .map(|m| format!("measured {}", round(m)))
+            .into_iter()
+            .chain(found.detail.clone())
+            .collect::<Vec<_>>()
+            .join(", ");
+        match found.status {
+            Status::Passed => Ok(if said.is_empty() {
+                "passed".into()
+            } else {
+                said
+            }),
+            Status::Failed => Err(said),
+            Status::Pending | Status::Unchecked => Err(format!("not checked: {said}")),
+        }
+    }
+
+    fn boxed(&mut self, part: &str, want: [f64; 3], tol_mm: f64) -> Shown {
+        let read = self.read("measure", json!({ "part": part, "what": "bbox" }))?;
+        let size: Vec<f64> = read["bbox_mm"]["size"]
+            .as_array()
+            .map(|s| s.iter().filter_map(Value::as_f64).collect())
+            .unwrap_or_default();
+        if size.len() != 3 {
+            return Err(format!("measure gave no box: {read}"));
+        }
+        let mut have = size.clone();
+        have.sort_by(f64::total_cmp);
+        let mut want = want.to_vec();
+        want.sort_by(f64::total_cmp);
+        let shown = format!(
+            "{} x {} x {} mm",
+            round(size[0]),
+            round(size[1]),
+            round(size[2])
+        );
+        if have.iter().zip(&want).all(|(h, w)| (h - w).abs() <= tol_mm) {
+            Ok(shown)
+        } else {
+            Err(format!("the box is {shown}"))
+        }
+    }
+
+    fn volume(&mut self, part: &str, want: f64, tol_pct: f64) -> Shown {
+        let read = self.read("mass_properties", json!({ "part": part }))?;
+        let have = read["volume_mm3"]
+            .as_f64()
+            .ok_or_else(|| format!("mass_properties gave no volume: {read}"))?;
+        let shown = format!("{} mm³", round(have));
+        if (have - want).abs() <= want.abs() * tol_pct / 100.0 {
+            Ok(shown)
+        } else {
+            Err(format!("the volume is {shown}"))
+        }
+    }
+
+    /// The part's features, as its graph holds them.
+    fn features(&self, part: &str) -> Vec<Value> {
+        self.state
+            .part(part)
+            .and_then(|g| g["features"].as_array().cloned())
+            .unwrap_or_default()
+    }
+
+    /// Whether a feature's input is what the check wants. A number is a
+    /// length in mm: the graph holds lengths as expressions, which may use
+    /// a parameter (F-102).
+    fn is(&self, have: &Value, want: &Value) -> bool {
+        match (have.as_str(), want.as_f64()) {
+            (Some(source), Some(want)) => self
+                .state
+                .params()
+                .evaluate()
+                .resolve(source, Dimension::LENGTH)
+                .is_ok_and(|mm| (mm - want).abs() <= LENGTH_SLACK_MM),
+            _ => have == want,
+        }
+    }
+
+    /// The names of the part's cylindrical faces.
+    fn cylinders(&mut self, part: &str) -> Result<Vec<String>, String> {
+        let read = self.read("find_faces", json!({ "part": part, "surface": "cylinder" }))?;
+        Ok(read["faces"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|f| f["name"].as_str().map(str::to_string))
+            .collect())
+    }
+
+    /// The holes of one sort the part has.
+    fn holes(
+        &mut self,
+        part: &str,
+        kind: HoleKind,
+        size: Option<&str>,
+        diameter_mm: Option<f64>,
+    ) -> Result<Holes, String> {
+        match (kind.rules(), size, diameter_mm) {
+            (None, _, Some(d)) => self.plain_holes(part, d),
+            (Some(rules), Some(size), _) => self.fit_holes(part, kind, rules, size),
+            _ => Err("the check names no size or diameter".into()),
+        }
+    }
+
+    /// The plain holes of `diameter_mm`: the cylindrical faces of that
+    /// diameter, however they were made, so a circle in the first sketch
+    /// counts as a drilled hole does. A rounded outside of the same
+    /// diameter would count too, so a task also checks the volume or picks
+    /// diameters its outside does not have.
+    fn plain_holes(&mut self, part: &str, diameter_mm: f64) -> Result<Holes, String> {
+        let mut holes = Holes::of(diameter_mm);
+        for face in self.cylinders(part)? {
+            let read = self.read(
+                "measure",
+                json!({ "part": part, "what": "radius", "refs": [{ "face": face, "expect": "all" }] }),
+            )?;
+            match read["radius_mm"].as_f64().map(|r| r * 2.0) {
+                Some(d) if (d - diameter_mm).abs() <= HOLE_SLACK_MM => holes.walls.push(face),
+                Some(d) => holes.others.push(format!("{face} is {} mm", round(d))),
+                None => return Err(format!("measure gave no radius of {face}: {read}")),
+            }
+        }
+        Ok(holes)
+    }
+
+    /// The holes of a kind the part has: each `hole` feature's diameter,
+    /// measured by Verify, against the one the fit table gives, and as many
+    /// holes as it has walls, the copies of patterns and mirrors included.
+    fn fit_holes(
+        &mut self,
+        part: &str,
+        kind: HoleKind,
+        rules: acw_rules::hole::HoleKind,
+        size: &str,
+    ) -> Result<Holes, String> {
+        let want = self.fit_diameter(part, rules, size)?;
+        let walls = self.cylinders(part)?;
+        let mut holes = Holes::of(want);
+        for feature in self.features(part) {
+            let of_kind = feature["type"] == "hole" && feature["kind"] == kind.name();
+            let Some(id) = feature["id"].as_str().filter(|_| of_kind) else {
+                continue;
+            };
+            if feature["suppressed"] == true {
+                continue;
+            }
+            let measured = self.verify(json!({
+                "id": "hidden", "kind": "hole", "part": part, "feature": id,
+                "hole_kind": kind.name(), "size": size,
+                "min_mm": want - HOLE_SLACK_MM, "max_mm": want + HOLE_SLACK_MM,
+            }));
+            match measured {
+                Ok(_) => holes
+                    .walls
+                    .extend(walls.iter().filter(|w| is_wall_of(w, id)).cloned()),
+                Err(why) => holes.others.push(format!("{id}: {why}")),
+            }
+        }
+        Ok(holes)
+    }
+
+    /// Whether the holes are enough, and as far apart as they must be.
+    fn enough(&mut self, part: &str, holes: &Holes, count: usize, pitch_mm: Option<f64>) -> Shown {
+        let made = holes.walls.len();
+        let mut shown = format!("{made} hole(s) of {} mm", round(holes.diameter_mm));
+        if !holes.others.is_empty() {
+            shown.push_str(&format!(" (others: {})", holes.others.join("; ")));
+        }
+        if made < count {
+            return Err(format!("{shown}, and {count} are needed"));
+        }
+        let Some(want) = pitch_mm else {
+            return Ok(shown);
+        };
+        let nearest = self.nearest(part, holes, holes)?;
+        shown.push_str(&format!(", the nearest two {} mm apart", round(nearest)));
+        as_far_as(nearest, want, shown)
+    }
+
+    /// How far the nearest two holes of `a` and `b` lie apart, centre to
+    /// centre: the gap between their parallel walls and a radius on each
+    /// side.
+    fn nearest(&mut self, part: &str, a: &Holes, b: &Holes) -> Result<f64, String> {
+        let mut nearest = f64::INFINITY;
+        for one in &a.walls {
+            for other in b.walls.iter().filter(|w| *w != one) {
+                let read = self.read(
+                    "measure",
+                    json!({
+                        "part": part, "what": "distance",
+                        "refs": [
+                            { "face": one, "expect": "all" },
+                            { "face": other, "expect": "all" },
+                        ],
+                    }),
+                )?;
+                let gap = read["distance_mm"]
+                    .as_f64()
+                    .ok_or_else(|| format!("measure gave no distance: {read}"))?;
+                nearest = nearest.min(gap + (a.diameter_mm + b.diameter_mm) / 2.0);
+            }
+        }
+        Ok(nearest)
+    }
+
+    /// The diameter the rules engine gives a hole of `kind` and `size` with
+    /// the part's fit table (F-503, AD-13).
+    fn fit_diameter(
+        &self,
+        part: &str,
+        kind: acw_rules::hole::HoleKind,
+        size: &str,
+    ) -> Result<f64, String> {
+        let table = match Fits::of_part(&self.state, part) {
+            Fits::Table { table, .. } => table,
+            Fits::Missing(why) => return Err(why),
+        };
+        let parts = acw_rules::standard::builtin().map_err(|e| e.to_string())?;
+        acw_rules::hole::hole(parts, kind, size, &table)
+            .map(|h| h.diameter_mm)
+            .map_err(|e| e.to_string())
+    }
+}
+
+/// Passes with what was shown when two holes lie as far apart as wanted.
+fn as_far_as(have: f64, want: f64, shown: String) -> Shown {
+    if (have - want).abs() <= PITCH_SLACK_MM {
+        Ok(shown)
+    } else {
+        Err(format!("{shown}, not {want} mm"))
+    }
+}
+
+/// Whether `face` is the wall of one of `hole`'s holes, or of a copy of
+/// one, such as `row[2]/screws[a].wall` (Appendix B, 5.1).
+fn is_wall_of(face: &str, hole: &str) -> bool {
+    let own = face.rsplit('/').next().unwrap_or(face);
+    own.strip_prefix(hole)
+        .is_some_and(|rest| rest.starts_with('[') && rest.ends_with("].wall"))
+}
+
+/// A length as the report shows it: to a thousandth.
+fn round(mm: f64) -> f64 {
+    (mm * 1000.0).round() / 1000.0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_wall_of;
+
+    #[test]
+    fn a_wall_belongs_to_its_hole_and_its_copies() {
+        assert!(is_wall_of("screws[a].wall", "screws"));
+        assert!(is_wall_of("row[2]/screws[a].wall", "screws"));
+        assert!(!is_wall_of("screws2[a].wall", "screws"));
+        assert!(!is_wall_of("screws[a].floor", "screws"));
+        assert!(!is_wall_of("row[2]/screws[a].wall", "row"));
+    }
+}

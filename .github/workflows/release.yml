@@ -20,8 +20,7 @@ concurrency:
 
 jobs:
   # First, so a release that cannot pass spends no build minutes: a layer
-  # that is not built yet, such as the agent evaluation suite (ACW-74), or
-  # a tag that is not the app's version.
+  # that is not built yet, or a tag that is not the app's version.
   gate:
     name: Release gate
     runs-on: ubuntu-24.04
@@ -59,7 +58,7 @@ jobs:
     name: Agent evaluation
     needs: gate
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@v5
       # The packages ci.yml installs for the app's crate.
@@ -73,10 +72,33 @@ jobs:
           python-version: "3.12"
       - name: uv
         run: python -m pip install --require-hashes --only-binary=":all:" -r workers/build-tools.txt
+      # The build runs without the key, so no build script can read it.
+      - name: Build the evaluation runner
+        run: cargo build -p acw-eval --release --locked
+      # The last run's results, which this one is compared with. The key
+      # never matches, so the newest run with this prefix is restored. A tag
+      # sees the runs on main only, not those on other tags.
+      - uses: actions/cache@v6
+        with:
+          path: target/eval/*/latest.json
+          key: eval-results-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: eval-results-
       - name: Model suites
         env:
           ACW_LIVE_ANTHROPIC_KEY: ${{ secrets.ACW_LIVE_ANTHROPIC_KEY }}
         run: python tools/run_tests.py release --kind model
+      - name: Summary
+        if: always()
+        run: cat target/eval/*/*/summary.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: evaluation
+          path: |
+            target/eval/*/*/results.json
+            target/eval/*/*/summary.md
+            target/eval/*/*/transcripts/
+          retention-days: 90
 
   draft:
     name: Draft release

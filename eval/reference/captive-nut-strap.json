@@ -1,0 +1,204 @@
+{
+  "replies": [
+    {
+      "text": "Here is the plan.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "A 60 x 16 x 8 mm strap with a captive M4 nut and an M4 clearance hole",
+            "steps": [
+              "Create the part strap",
+              "A 60 x 16 mm strap, 8 mm thick",
+              "A captive M4 nut 10 mm from the left end",
+              "An M4 clearance hole 10 mm from the right end"
+            ],
+            "assertions": [
+              {
+                "id": "long",
+                "kind": "size",
+                "part": "strap",
+                "axis": "X",
+                "min_mm": 59.95,
+                "max_mm": 60.05
+              },
+              {
+                "id": "wide",
+                "kind": "size",
+                "part": "strap",
+                "axis": "Y",
+                "min_mm": 15.95,
+                "max_mm": 16.05
+              },
+              {
+                "id": "high",
+                "kind": "size",
+                "part": "strap",
+                "axis": "Z",
+                "min_mm": 7.95,
+                "max_mm": 8.05
+              },
+              {
+                "id": "nut",
+                "kind": "hole",
+                "part": "strap",
+                "feature": "nut",
+                "hole_kind": "captive_nut",
+                "size": "M4"
+              },
+              {
+                "id": "screw",
+                "kind": "hole",
+                "part": "strap",
+                "feature": "screw",
+                "hole_kind": "clearance",
+                "size": "M4"
+              },
+              {"id": "checks", "kind": "checks_pass", "part": "strap"}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "The strap, then both holes.",
+      "calls": [
+        {"tool": "create_part", "input": {"part": "strap"}},
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "strap",
+            "id": "outline",
+            "intent": "The outline of the strap",
+            "on": {"plane": "XY"},
+            "entities": [
+              {"id": "front", "line": {"from_mm": [-30, -8], "to_mm": [30, -8]}},
+              {"id": "right", "line": {"from_mm": [30, -8], "to_mm": [30, 8]}},
+              {"id": "back", "line": {"from_mm": [30, 8], "to_mm": [-30, 8]}},
+              {"id": "left", "line": {"from_mm": [-30, 8], "to_mm": [-30, -8]}}
+            ]
+          }
+        },
+        {
+          "tool": "add_extrude",
+          "input": {
+            "part": "strap",
+            "id": "strap",
+            "intent": "The strap",
+            "profile": "outline",
+            "distance_mm": 8,
+            "operation": "new"
+          }
+        },
+        {
+          "tool": "add_hole",
+          "input": {
+            "part": "strap",
+            "id": "nut",
+            "intent": "The nut is held here",
+            "on": {"face": "strap.end"},
+            "kind": "captive_nut",
+            "at": [{"id": "left", "at_mm": [-20, 0]}],
+            "size": "M4"
+          }
+        },
+        {
+          "tool": "add_hole",
+          "input": {
+            "part": "strap",
+            "id": "screw",
+            "intent": "The screw passes through",
+            "on": {"face": "strap.end"},
+            "kind": "clearance",
+            "at": [{"id": "right", "at_mm": [20, 0]}],
+            "size": "M4",
+            "depth_mm": "through"
+          }
+        }
+      ]
+    },
+    {"text": "The strap is built."},
+    {
+      "text": "The outline and both holes move.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "The strap 80 mm long, its holes 10 mm from the ends",
+            "steps": ["Set the outline to 80 x 16 mm", "Move both holes to 10 mm from the new ends"],
+            "assertions": [
+              {
+                "id": "long",
+                "kind": "size",
+                "part": "strap",
+                "axis": "X",
+                "min_mm": 79.95,
+                "max_mm": 80.05
+              },
+              {
+                "id": "wide",
+                "kind": "size",
+                "part": "strap",
+                "axis": "Y",
+                "min_mm": 15.95,
+                "max_mm": 16.05
+              },
+              {
+                "id": "high",
+                "kind": "size",
+                "part": "strap",
+                "axis": "Z",
+                "min_mm": 7.95,
+                "max_mm": 8.05
+              },
+              {
+                "id": "nut",
+                "kind": "hole",
+                "part": "strap",
+                "feature": "nut",
+                "hole_kind": "captive_nut",
+                "size": "M4"
+              },
+              {
+                "id": "screw",
+                "kind": "hole",
+                "part": "strap",
+                "feature": "screw",
+                "hole_kind": "clearance",
+                "size": "M4"
+              },
+              {"id": "checks", "kind": "checks_pass", "part": "strap"}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "The outline, then the holes.",
+      "calls": [
+        {
+          "tool": "edit_sketch",
+          "input": {
+            "part": "strap",
+            "id": "outline",
+            "upsert": [
+              {"id": "front", "line": {"from_mm": [-40, -8], "to_mm": [40, -8]}},
+              {"id": "right", "line": {"from_mm": [40, -8], "to_mm": [40, 8]}},
+              {"id": "back", "line": {"from_mm": [40, 8], "to_mm": [-40, 8]}},
+              {"id": "left", "line": {"from_mm": [-40, 8], "to_mm": [-40, -8]}}
+            ]
+          }
+        },
+        {
+          "tool": "set_feature",
+          "input": {"part": "strap", "id": "nut", "set": {"at": [{"id": "left", "at_mm": [-30, 0]}]}}
+        },
+        {
+          "tool": "set_feature",
+          "input": {"part": "strap", "id": "screw", "set": {"at": [{"id": "right", "at_mm": [30, 0]}]}}
+        }
+      ]
+    },
+    {"text": "The strap is 80 mm long."}
+  ]
+}

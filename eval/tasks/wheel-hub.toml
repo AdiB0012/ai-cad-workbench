@@ -1,0 +1,50 @@
+# A round part with a ring of holes, as the reference car's wheels need.
+id = "wheel-hub"
+group = "simple"
+title = "Wheel hub with a ring of five holes, then six"
+covers = ["F-101"]
+
+[[round]]
+say = "Make a wheel hub: a disc 50 mm in diameter and 8 mm thick, with a round boss of 20 mm diameter that rises another 10 mm from the middle of its top. A plain 6 mm hole goes through the whole hub along its axis. Five plain 5 mm holes go through the disc, evenly spaced on a circle of 36 mm diameter."
+questions = "none"
+
+  [[round.check]]
+  kind = "box"
+  mm = [50, 50, 18]
+
+  [[round.check]]
+  kind = "hole"
+  hole_kind = "plain"
+  diameter_mm = 6
+
+  # Neighbours on the ring: 36 mm x sin(36 deg).
+  [[round.check]]
+  kind = "hole"
+  hole_kind = "plain"
+  diameter_mm = 5
+  count = 5
+  pitch_mm = 21.16
+
+  [[round.check]]
+  kind = "volume"
+  mm3 = 17555.2
+  tol_pct = 0.3
+
+[[round]]
+say = "Six holes on that circle instead of five."
+
+  [[round.check]]
+  kind = "box"
+  mm = [50, 50, 18]
+
+  [[round.check]]
+  kind = "hole"
+  hole_kind = "plain"
+  diameter_mm = 5
+  count = 6
+  pitch_mm = 18
+
+  [[round.check]]
+  kind = "volume"
+  mm3 = 17398.1
+  tol_pct = 0.3

@@ -1,0 +1,55 @@
+[
+  {"tool": "create_part", "input": {"part": "bracket"}},
+  {
+    "tool": "add_sketch",
+    "input": {
+      "part": "bracket",
+      "id": "outline",
+      "intent": "The outline of the block",
+      "on": {"plane": "XY"},
+      "entities": [
+        {"id": "front", "line": {"from_mm": [-15, -15], "to_mm": [15, -15]}},
+        {"id": "right", "line": {"from_mm": [15, -15], "to_mm": [15, 15]}},
+        {"id": "back", "line": {"from_mm": [15, 15], "to_mm": [-15, 15]}},
+        {"id": "left", "line": {"from_mm": [-15, 15], "to_mm": [-15, -15]}}
+      ]
+    }
+  },
+  {
+    "tool": "add_extrude",
+    "input": {
+      "part": "bracket",
+      "id": "block",
+      "intent": "The block",
+      "profile": "outline",
+      "distance_mm": 20,
+      "operation": "new"
+    }
+  },
+  {
+    "tool": "add_sketch",
+    "input": {
+      "part": "bracket",
+      "id": "ledge_outline",
+      "intent": "The ledge's outline",
+      "on": {"plane": "XY", "offset_mm": 16},
+      "entities": [
+        {"id": "front", "line": {"from_mm": [15, -15], "to_mm": [30, -15]}},
+        {"id": "tip", "line": {"from_mm": [30, -15], "to_mm": [30, 15]}},
+        {"id": "back", "line": {"from_mm": [30, 15], "to_mm": [15, 15]}},
+        {"id": "root", "line": {"from_mm": [15, 15], "to_mm": [15, -15]}}
+      ]
+    }
+  },
+  {
+    "tool": "add_extrude",
+    "input": {
+      "part": "bracket",
+      "id": "ledge",
+      "intent": "The ledge a cover rests on",
+      "profile": "ledge_outline",
+      "distance_mm": 4,
+      "operation": "add"
+    }
+  }
+]

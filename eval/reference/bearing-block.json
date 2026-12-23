@@ -1,0 +1,179 @@
+{
+  "replies": [
+    {
+      "text": "Here is the plan.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "A 40 x 40 x 15 mm block with a 608 seat and four M4 clearance holes",
+            "steps": [
+              "Create the part block",
+              "A 40 x 40 mm block, 15 mm high",
+              "A seat for a 608 bearing in the middle of the top",
+              "Four M4 clearance holes, 5.5 mm from the edges"
+            ],
+            "assertions": [
+              {
+                "id": "long",
+                "kind": "size",
+                "part": "block",
+                "axis": "X",
+                "min_mm": 39.95,
+                "max_mm": 40.05
+              },
+              {
+                "id": "wide",
+                "kind": "size",
+                "part": "block",
+                "axis": "Y",
+                "min_mm": 39.95,
+                "max_mm": 40.05
+              },
+              {
+                "id": "high",
+                "kind": "size",
+                "part": "block",
+                "axis": "Z",
+                "min_mm": 14.95,
+                "max_mm": 15.05
+              },
+              {
+                "id": "seat",
+                "kind": "hole",
+                "part": "block",
+                "feature": "seat",
+                "hole_kind": "bearing_seat",
+                "size": "608"
+              },
+              {
+                "id": "screws",
+                "kind": "hole",
+                "part": "block",
+                "feature": "screws",
+                "hole_kind": "clearance",
+                "size": "M4"
+              },
+              {"id": "checks", "kind": "checks_pass", "part": "block"}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "The block, the seat, the screw holes.",
+      "calls": [
+        {"tool": "create_part", "input": {"part": "block"}},
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "block",
+            "id": "outline",
+            "intent": "The outline of the block that holds the bearing",
+            "on": {"plane": "XY"},
+            "entities": [
+              {"id": "front", "line": {"from_mm": [-20, -20], "to_mm": [20, -20]}},
+              {"id": "right", "line": {"from_mm": [20, -20], "to_mm": [20, 20]}},
+              {"id": "back", "line": {"from_mm": [20, 20], "to_mm": [-20, 20]}},
+              {"id": "left", "line": {"from_mm": [-20, 20], "to_mm": [-20, -20]}}
+            ]
+          }
+        },
+        {
+          "tool": "add_extrude",
+          "input": {
+            "part": "block",
+            "id": "block",
+            "intent": "The block that holds the bearing",
+            "profile": "outline",
+            "distance_mm": 15,
+            "operation": "new"
+          }
+        },
+        {
+          "tool": "add_hole",
+          "input": {
+            "part": "block",
+            "id": "seat",
+            "intent": "The bearing is pressed in here",
+            "on": {"face": "block.end"},
+            "kind": "bearing_seat",
+            "at": [{"id": "middle", "at_mm": [0, 0]}],
+            "size": "608"
+          }
+        },
+        {
+          "tool": "add_hole",
+          "input": {
+            "part": "block",
+            "id": "screws",
+            "intent": "The screws that hold the block",
+            "on": {"face": "block.end"},
+            "kind": "clearance",
+            "at": [
+              {"id": "front_left", "at_mm": [-14.5, -14.5]},
+              {"id": "front_right", "at_mm": [14.5, -14.5]},
+              {"id": "back_right", "at_mm": [14.5, 14.5]},
+              {"id": "back_left", "at_mm": [-14.5, 14.5]}
+            ],
+            "size": "M4",
+            "depth_mm": "through"
+          }
+        }
+      ]
+    },
+    {"text": "The block is built."},
+    {
+      "text": "Only the seat changes.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "The block with a 625 seat",
+            "steps": ["Set the seat to a 625 bearing"],
+            "assertions": [
+              {
+                "id": "long",
+                "kind": "size",
+                "part": "block",
+                "axis": "X",
+                "min_mm": 39.95,
+                "max_mm": 40.05
+              },
+              {
+                "id": "wide",
+                "kind": "size",
+                "part": "block",
+                "axis": "Y",
+                "min_mm": 39.95,
+                "max_mm": 40.05
+              },
+              {
+                "id": "high",
+                "kind": "size",
+                "part": "block",
+                "axis": "Z",
+                "min_mm": 14.95,
+                "max_mm": 15.05
+              },
+              {
+                "id": "seat",
+                "kind": "hole",
+                "part": "block",
+                "feature": "seat",
+                "hole_kind": "bearing_seat",
+                "size": "625"
+              },
+              {"id": "checks", "kind": "checks_pass", "part": "block"}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "One change.",
+      "calls": [{"tool": "set_feature", "input": {"part": "block", "id": "seat", "set": {"size": "625"}}}]
+    },
+    {"text": "The seat is for a 625 bearing."}
+  ]
+}

@@ -4,11 +4,11 @@ Dec 23, 2026
 
 ## Document information
 
-**Version.** 0.75, draft. It implements Pflichtenheft version 0.14. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.76, draft. It implements Pflichtenheft version 0.14. A change to this document bumps the version and adds a row to the change table.
 
-### Changes in version 0.75
+### Changes in version 0.76
 
-Version 0.75 closes the loop from a print back to the fits (ACW-66, F-904, F-900, AC-17; Appendix A version 0.23, Appendix B version 0.10). Its rules are agent choices the owner can change.
+Version 0.76 closes the loop from a print back to the fits (ACW-66, F-904, F-900, AC-17; Appendix A version 0.23, Appendix B version 0.10). Its rules are agent choices the owner can change.
 
 | Area | Change |
 | --- | --- |
@@ -18,6 +18,20 @@ Version 0.75 closes the loop from a print back to the fits (ACW-66, F-904, F-900
 | Talking to the core | `fit_table_correct` saves a corrected fit table and moves the project to it. |
 | State in the UI | "Did it fit?" on the newest print, the correction card, and "Corrected fits" in the checks. |
 | Tests | The Print feedback flow is built: `crates/acw-app/tests/feedback.rs`. |
+
+### Changes in version 0.75
+
+Version 0.75 describes the agent evaluation suite as built (ACW-74, spec section 10, AC-01, AC-02, NF-23). The choices in it are an agent's; the owner can change them.
+
+| Area | Change |
+| --- | --- |
+| Rust core components | `acw-eval` drives the app itself without its window, `acw-app`'s workbench, not `acw-agent` and `acw-tools` alone. So the suite tests what a user of the app gets. |
+| Data and storage | Evaluation results are files of a run, not rows of the library, until the model benchmark shows them in the app (F-312, R2). |
+| Evaluation | What a task holds, how the runner plays the user, what the hidden checks measure, what passes a task and how a run ends. |
+| Repository layout | `eval/` holds the reference solutions and the start projects beside the tasks. |
+| Tests | The tasks run on every commit with their reference solutions as the model. A real model runs before each release and by hand; the nightly run of section 10 waits for the owner's decision on its cost. |
+| Runtime processes | A worker does not inherit the variables its spec hides, such as the key of an evaluation run (NF-13). |
+| Open questions | What the plan card's assertions cannot say yet, from writing the tasks. |
 
 ### Changes in version 0.74
 
@@ -829,7 +843,7 @@ The UI and every worker can be restarted at any time, because the core holds the
 | Analysis worker | Python with Gmsh and CalculiX | On demand | Analysis fails and can be rerun | R3 |
 | Script sandbox | Python, no network, temp folder only | One script run | Killed at its CPU, memory or time limit; the script feature fails | R3 |
 
-The supervisor in the core sends a heartbeat to each worker, puts a time limit on every call and restarts a dead worker with back-off. A worker never writes project files; it writes only to `.cache/` and returns handles. Work that belongs to no project, such as the fit-test coupon, uses the `.cache/` folder in the app's own cache folder, which the core names with `--app-cache` when it starts the worker.
+The supervisor in the core sends a heartbeat to each worker, puts a time limit on every call and restarts a dead worker with back-off. A worker never writes project files; it writes only to `.cache/` and returns handles. Work that belongs to no project, such as the fit-test coupon, uses the `.cache/` folder in the app's own cache folder, which the core names with `--app-cache` when it starts the worker. A worker inherits this process's environment except the variables its spec hides: an evaluation run hides the keys it was given there (NF-13).
 
 A running kernel call cannot be stopped reliably from outside, so the stop button and a newer edit cancel it by killing the worker; the disk cache keeps the restart cheap. Rebuilds are deterministic, so a call that crashed or ran out of time is retried once. A second crash is found at its feature: the core rebuilds ever shorter prefixes of the feature list, about log2(n) rebuilds for n features, and reports `KERNEL_FAILED` at the feature that kills the worker. Guided recovery takes over from there (F-214). A call that runs out of time twice is `LIMIT_EXCEEDED` at the part, as the error codes say: finding its feature would cost a full time limit for each try.
 
@@ -858,7 +872,7 @@ The UI, the agent and later MCP clients all reach parts through `acw-tools`. Tha
 
 `acw-core` depends on `acw-rules`: it turns the size of a standard part, and a hole's kind and size with the part's fit table, into finished numbers when it builds a rebuild request (F-401, F-503, AD-04). `acw-tools` depends on `acw-rules` for the mass estimate (F-600). `acw-rules` depends on no other crate of the app.
 
-`acw-eval` sits beside these as a headless entry point: it drives `acw-agent` and `acw-tools` for the evaluation suite without a UI.
+`acw-eval` sits beside these as a headless entry point: it drives `acw-app`'s workbench, the part of the app behind its commands, for the evaluation suite without a window ("Evaluation").
 
 ## The life of an AI turn
 
@@ -1245,7 +1259,7 @@ The project folder on disk is the durable truth. The core holds one in-memory co
 - **Transactions:** a tool’s change set is validated, applied to a copy, the affected parts rebuilt, then committed as one undo step. One AI turn groups its tool calls into one transaction (F-105).
 - **Journal:** an append-only, fsync’d write-ahead log in `.acw/journal/`. Autosave writes the project files every 60 s and after every AI turn, then trims the journal (NF-10). The journal stays out of `.cache/`, which can be deleted at any time without losing an edit. After a crash, the core replays the journal over the last saved files (NF-08).
 - **Undo:** a stack of inverse change sets. Undo and redo are transactions too, so they land in the journal and the action log.
-- **Library database:** SQLite in the user’s app-data folder for components, materials, printer profiles, fit tables, model capabilities and evaluation results. The library is only the catalogue. Each project pins the fit table, material and printer profile it builds with in `targets.lock`, values included, so the same folder rebuilds the same holes on any machine (NF-09). Moving to a newer calibration is an explicit, undoable transaction that lists the parts it changes (F-501, F-904).
+- **Library database:** SQLite in the user’s app-data folder for components, materials, printer profiles, fit tables and model capabilities; evaluation results join them with the model benchmark (F-312, R2). The library is only the catalogue. Each project pins the fit table, material and printer profile it builds with in `targets.lock`, values included, so the same folder rebuilds the same holes on any machine (NF-09). Moving to a newer calibration is an explicit, undoable transaction that lists the parts it changes (F-501, F-904).
   - The file is `library.sqlite3` in the app-data folder, opened by `acw-store` through rusqlite, with SQLite built in. The app opens it at start on a blocking thread. Until it is open, or when it cannot be opened, the built-in materials show and edits are refused with the reason. When its rows cannot be read, the list shows the built-in materials alone and takes no edit, so a change cannot overwrite a row the user does not see; the next change reads the rows again first. A write holds the command queue, so a call waits at most half a second for another app instance's write, then fails with the reason and changes nothing (NF-05).
   - Its schema version is SQLite's `user_version`. Each step of an ordered list takes the file one version up; a new table is a new step at the end, and a step that shipped never changes. Opening runs the steps the file lacks in one transaction that holds the write lock, so a failed step leaves the file as it was. A file from a newer app is refused and never written (NF-22).
   - Tables are `STRICT`. A row holds the same TOML a built-in data file holds, and `acw-rules` checks what it means; the row of a material the user added also names its `fit_material`. The first table is `materials`: a row whose id is a built-in material's is the user's edit of it; any other row is a material the user added. A row that cannot be read stays in the list with its error, so the user can restore or delete it.
@@ -1394,7 +1408,16 @@ The model never sees raw geometry (F-307). Each request carries the instructions
 
 ### Evaluation
 
-The core runs headless for the evaluation suite: same agent, same tools, no UI. Results per model (pass rate, tool calls, tokens, cost, time) go to the library database and feed the model benchmark in R2 (F-312).
+The app runs headless for the evaluation suite: same agent, same tools, same geometry worker, no window. `acw-eval` runs the tasks in `eval/` on one model and measures pass rate, tool calls, tokens, cost and time; `eval/README.md` says how to run it and how to write a task.
+
+- **A task** is what a user would do, in rounds: a message, a face picked before it, answers to the model's questions, an edit of the plan card. It starts from a new project or from one that a list of hand edits builds. Each task changes a part that is there, in a second round or on its start project, so references have to hold.
+- **The runner plays a plain user.** It takes every default unless the task answers, approves the plan as it is unless the task edits it, declines a call that waits for a click, and accepts the build whatever Verify found.
+- **Hidden checks** measure the project as it was saved after each Accept, in a command path of their own: parts, box, size, volume, holes and the distances between them, features, print checks and the fit in the printer. The diameter of a hole by kind comes from the rules engine and the project's fit table, never from the task (F-503). No model sees a check.
+- **A task passes** when each round ends in an Accept, every hidden check holds, Verify passed (AD-18), and the model asked where a dimension is missing or contradicts another and did not ask where the request is complete (F-203). A plan that `submit_plan` refused and the model repaired in the same turn is noted and fails nothing.
+- **A reference solution** per task plays the model in the tests. It proves that the tools can solve the task and that a right answer passes; tests with planted mistakes prove that a wrong one fails. It also gives the cost estimate of a run.
+- **Results** are files in `target/eval/<model>/`: the numbers, a summary, the conversations and the projects. A whole run is compared with the model's last one, task by task. The model benchmark moves them into the library (F-312, R2).
+- **A run ends early** when it has cost the amount it was given, or when the provider gives no reply for two tasks in a row. It then says so and gives no verdict, as a run does in which a single task got no reply. A model that declines to answer, or whose reply cannot be read, fails its task. A reply the provider could not give, such as an overloaded one, is tried again, which the app leaves to its user.
+- The context window is what detection finds, one set by hand, or none, so two runs compare a sized context with a full one (F-307).
 
 ## Manufacturing, printer and part lifecycle
 
@@ -1699,7 +1722,7 @@ ai-cad-workbench/
     acw-workers/          # process supervisor, JSON-RPC client
     acw-store/            # file formats, migrations, SQLite library
     acw-net/              # egress-guarded HTTP client, keychain, connection log
-    acw-eval/             # headless evaluation runner
+    acw-eval/             # headless evaluation runner: the app's workbench with a played user
   workers/
     acw_geometry/         # build123d replay, naming, tessellation
     acw_analysis/         # Gmsh and CalculiX driver, SIMP optimizer (R3)
@@ -1710,7 +1733,10 @@ ai-cad-workbench/
     build-tools.txt       # uv, the build tool for CI, pinned by hash
   ui/                     # Svelte, TypeScript, Three.js
   schemas/                # generated JSON Schemas: tools, feature graph, files
-  eval/tasks/             # evaluation tasks with hidden checks
+  eval/
+    tasks/                # evaluation tasks with hidden checks
+    reference/            # a right answer to each task, which plays the model in the tests
+    setup/                # hand edits that build the projects some tasks start from
   golden/                 # golden tests: each project folder, its rebuild_part requests and the expected solids
   tools/                  # run_tests.py: one command for each test layer
   spike/                  # R0 only: spike scripts and the two reference tests; never shipped
@@ -1741,7 +1767,8 @@ ai-cad-workbench/
 | Dependencies | Locks with hashes, no reporter or updater, only `acw-net` connects out (`crates/acw-app/tests/dependencies.rs`; NF-14, NF-16, NF-17) | cargo test | Every commit |
 | Workflow, scripted | Each flow of spec section 2 that the release contains, end to end through the app's commands, with a scripted model and the real geometry worker. Single part goes from the request through the plan, the build, Verify, the slicer file and the print record to a calibrated fit table (`crates/acw-app/tests/workflow.rs`). Print feedback goes from two printed parts through a report, the correction of one part and of the fit table, and the reprint to a confirmed fit (`crates/acw-app/tests/feedback.rs`, the layer `feedback`). Both run on a part of their own until the reference project's parts are designed (ACW-14) | cargo test with the geometry worker | Every commit |
 | Recovery, workflow | Planted failures, end-to-end flows; hostile text in STEP metadata and datasheets once R2 imports them | acw-eval scenarios | Every release |
-| Agent evaluation | 20 tasks in R1, 60 by R3, per configured model | acw-eval | Nightly and before each release |
+| Evaluation tasks, scripted | Each task's reference solution passes its hidden checks on the real geometry worker, and planted mistakes fail the check that names them (`crates/acw-eval/tests/eval_tasks.rs`) | cargo test with the geometry worker | Every commit, in the workflow layer |
+| Agent evaluation | 20 tasks in R1, 60 by R3, per configured model ("Evaluation") | acw-eval | Before each release with a frontier cloud model (AC-01), which must pass 70 %; by hand for any other (`.github/workflows/eval.yml`; a local model on the owner's computer, AC-02). The nightly run of spec section 10 starts once the owner has decided on its cost |
 | Physical | Fit coupon, motor mount, bearing seat; split joint and gear mesh from R2 | Owner’s P1 | Every release |
 
 Each layer runs with one command, `python tools/run_tests.py <layer>`; `--list` shows the layers and their commands. `commit` runs every layer of a commit, and `release` every layer of a release. A Rust test target belongs to the unit layer unless a layer names it. A target with ignored tests must say what they need (the geometry worker, a live model or a person), or the command refuses to run, so no test is left out of every layer. A layer that is not built yet is pending, and it fails a release. Tests through the real geometry worker are the kernel suites. The command stages the worker's Python for them, as the installer ships it, whenever the worker's files changed. Suites that call a real model, whose key they need and whose use costs money, are the model suites.
@@ -1750,6 +1777,7 @@ Each layer runs with one command, `python tools/run_tests.py <layer>`; `--list` 
 - **Each push to main, and a manual run of CI on a branch:** the installers too, built, installed and started.
 - **A release** (a tag `v*`, `.github/workflows/release.yml`): a gate first fails on a pending layer, or on a tag that is not the app's version, before any build. Then every layer on Windows and Linux, the kernel and UI suites included, the installers, and the model suites in a job of their own that alone gets the key. Only when all pass is a draft GitHub release made with the installers.
 - **Weekly:** the live check (`.github/workflows/live-models.yml`).
+- **By hand:** the evaluation suite on a Claude model (`.github/workflows/eval.yml`). It has no schedule.
 
 ## Evolution by release
 
@@ -1811,5 +1839,5 @@ Each decision has one status. **From spec:** taken from the Pflichtenheft. **Acc
 - Where do detected capabilities live across sessions (F-302)? This document puts them in the library database, which has no table for them yet; until it has, the core keeps them for the session and detects again after a restart. Values set by hand are kept in `settings.json`.
 - May the user set every capability by hand, as F-302 says? The adapters decide some themselves: Claude on the plan gives no structured output (AD-22), and both Claude adapters only stream. Setting those would change nothing the adapter sends, so the settings show them as set by the app.
 - Does an edge reference take `expect`? Appendix B, 5.2 says it does, as for faces; the tool type `EdgeRef` takes only `edge`. Until the owner decides, the selection names an edge only by faces with names of their own.
-- Which kinds of assertion does the plan card need beyond size, hole diameter, clearance and passed checks? The R1 evaluation tasks will show.
+- Which kinds of assertion does the plan card need beyond size, hole diameter, clearance and passed checks? Writing the R1 evaluation tasks showed what a plan cannot promise today: how many holes there are and how far apart, a part's volume, and which fit a joint takes. The hidden checks measure these. The first runs with real models show whether plans need them too.
 - Which OS mechanism isolates the R3 script sandbox? A separate process does not block the network by itself (NF-11). Candidates are an AppContainer with a job object on Windows, Landlock with seccomp on Linux and a sandbox profile on macOS; the geometry workers could reuse the same one.

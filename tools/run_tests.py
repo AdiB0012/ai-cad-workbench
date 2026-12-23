@@ -85,6 +85,7 @@ IGNORED = {
     "recovery": "kernel",
     "workflow": "kernel",
     "feedback": "kernel",
+    "eval_tasks": "kernel",
     "stop": "kernel",
     "live": "live",
     # Claude Code signed in with a Claude plan, or on this computer.
@@ -172,9 +173,9 @@ LAYERS: tuple[Layer, ...] = (
     ),
     Layer(
         "workflow",
-        "The Single part flow of spec section 2, end to end with a scripted model and the real worker",
+        "The Single part flow of spec section 2 and the evaluation suite's tasks, with a scripted model and the real worker",
         COMMIT,
-        rust=("workflow",),
+        rust=("workflow", "eval_tasks"),
     ),
     Layer(
         "ui",
@@ -206,11 +207,23 @@ LAYERS: tuple[Layer, ...] = (
         rust=("injection",),
     ),
     # Suites of kind `model`: the release's evaluation job gives them the key.
+    # A run costs money (eval/README.md), so it stops at an amount. AC-02's
+    # local model runs on the owner's computer (memory.md), not here.
     Layer(
         "eval",
-        "The agent evaluation suite against each configured model (AC-01, AC-02)",
+        "The agent evaluation suite with a frontier cloud model: at least 70% of its tasks pass (AC-01)",
         RELEASE,
-        pending="ACW-74",
+        extra=(
+            (
+                "eval-anthropic",
+                "model",
+                ROOT,
+                (
+                    *("cargo", "run", "-p", "acw-eval", "--release", "--locked", "--", "run"),
+                    *("--model", "anthropic:claude-sonnet-5-5", "--min-pass", "0.70", "--max-usd", "20"),
+                ),
+            ),
+        ),
     ),
     Layer(
         "live",

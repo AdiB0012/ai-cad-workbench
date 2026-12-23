@@ -47,6 +47,9 @@ pub struct WorkerSpec {
     /// the kernel's printed output there too, so the pipe carries only
     /// messages. None discards it.
     pub log_file: Option<PathBuf>,
+    /// Variables of this process that the worker does not inherit, such as
+    /// a key the evaluation runner takes from its environment (NF-13).
+    pub hidden_env: Vec<String>,
     /// The time limit of a call that names none.
     pub call_limit: Duration,
     /// How often an idle worker is checked. Zero turns the heartbeat off.
@@ -66,6 +69,7 @@ impl WorkerSpec {
             program: program.into(),
             args: Vec::new(),
             log_file: None,
+            hidden_env: Vec::new(),
             call_limit: Duration::from_secs(60),
             heartbeat_every: Duration::from_secs(5),
             health_limit: Duration::from_secs(2),
@@ -187,6 +191,9 @@ impl Slot {
             .stdout(Stdio::piped())
             .stderr(stderr)
             .kill_on_drop(true);
+        for name in &self.spec.hidden_env {
+            command.env_remove(name);
+        }
         // The release app on Windows has no console, so a console program
         // such as python.exe would open a window of its own.
         #[cfg(windows)]

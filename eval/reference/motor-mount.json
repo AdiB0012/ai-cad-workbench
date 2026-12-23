@@ -1,0 +1,187 @@
+{
+  "replies": [
+    {
+      "text": "Here is the plan.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "A 50 x 40 x 4 mm motor mount with a 7 mm hole and four M3 clearance holes",
+            "steps": [
+              "Create the part mount",
+              "A 50 x 40 mm plate, 4 mm thick",
+              "A plain 7 mm hole in the middle",
+              "Four M3 clearance holes round it"
+            ],
+            "assertions": [
+              {
+                "id": "long",
+                "kind": "size",
+                "part": "mount",
+                "axis": "X",
+                "min_mm": 49.95,
+                "max_mm": 50.05
+              },
+              {
+                "id": "wide",
+                "kind": "size",
+                "part": "mount",
+                "axis": "Y",
+                "min_mm": 39.95,
+                "max_mm": 40.05
+              },
+              {
+                "id": "high",
+                "kind": "size",
+                "part": "mount",
+                "axis": "Z",
+                "min_mm": 3.95,
+                "max_mm": 4.05
+              },
+              {
+                "id": "boss",
+                "kind": "hole",
+                "part": "mount",
+                "feature": "boss",
+                "hole_kind": "plain",
+                "min_mm": 6.95,
+                "max_mm": 7.05
+              },
+              {
+                "id": "screws",
+                "kind": "hole",
+                "part": "mount",
+                "feature": "screws",
+                "hole_kind": "clearance",
+                "size": "M3"
+              },
+              {"id": "checks", "kind": "checks_pass", "part": "mount"}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "The plate, then the holes.",
+      "calls": [
+        {"tool": "create_part", "input": {"part": "mount"}},
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "mount",
+            "id": "outline",
+            "intent": "The outline of the plate the motor sits on",
+            "on": {"plane": "XY"},
+            "entities": [
+              {"id": "front", "line": {"from_mm": [-25, -20], "to_mm": [25, -20]}},
+              {"id": "right", "line": {"from_mm": [25, -20], "to_mm": [25, 20]}},
+              {"id": "back", "line": {"from_mm": [25, 20], "to_mm": [-25, 20]}},
+              {"id": "left", "line": {"from_mm": [-25, 20], "to_mm": [-25, -20]}}
+            ]
+          }
+        },
+        {
+          "tool": "add_extrude",
+          "input": {
+            "part": "mount",
+            "id": "plate",
+            "intent": "The plate the motor sits on",
+            "profile": "outline",
+            "distance_mm": 4,
+            "operation": "new"
+          }
+        },
+        {
+          "tool": "add_hole",
+          "input": {
+            "part": "mount",
+            "id": "boss",
+            "intent": "The shaft's boss passes through",
+            "on": {"face": "plate.end"},
+            "kind": "plain",
+            "at": [{"id": "shaft", "at_mm": [0, 0]}],
+            "diameter_mm": 7,
+            "depth_mm": "through"
+          }
+        },
+        {
+          "tool": "add_hole",
+          "input": {
+            "part": "mount",
+            "id": "screws",
+            "intent": "The motor's screws pass through",
+            "on": {"face": "plate.end"},
+            "kind": "clearance",
+            "at": [
+              {"id": "right", "at_mm": [8, 0]},
+              {"id": "left", "at_mm": [-8, 0]},
+              {"id": "above", "at_mm": [0, 9.5]},
+              {"id": "below", "at_mm": [0, -9.5]}
+            ],
+            "size": "M3",
+            "depth_mm": "through"
+          }
+        }
+      ]
+    },
+    {"text": "The mount is built."},
+    {
+      "text": "Two changes.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "The mount 6 mm thick, for M2.5 screws",
+            "steps": ["Set the plate's thickness to 6 mm", "Set the screw holes to M2.5"],
+            "assertions": [
+              {
+                "id": "long",
+                "kind": "size",
+                "part": "mount",
+                "axis": "X",
+                "min_mm": 49.95,
+                "max_mm": 50.05
+              },
+              {
+                "id": "wide",
+                "kind": "size",
+                "part": "mount",
+                "axis": "Y",
+                "min_mm": 39.95,
+                "max_mm": 40.05
+              },
+              {
+                "id": "high",
+                "kind": "size",
+                "part": "mount",
+                "axis": "Z",
+                "min_mm": 5.95,
+                "max_mm": 6.05
+              },
+              {
+                "id": "screws",
+                "kind": "hole",
+                "part": "mount",
+                "feature": "screws",
+                "hole_kind": "clearance",
+                "size": "M2.5"
+              },
+              {"id": "checks", "kind": "checks_pass", "part": "mount"}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "Both changes.",
+      "calls": [
+        {
+          "tool": "set_feature",
+          "input": {"part": "mount", "id": "plate", "set": {"distance_mm": 6}}
+        },
+        {"tool": "set_feature", "input": {"part": "mount", "id": "screws", "set": {"size": "M2.5"}}}
+      ]
+    },
+    {"text": "The mount is 6 mm thick and takes M2.5 screws."}
+  ]
+}
