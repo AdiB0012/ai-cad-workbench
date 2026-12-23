@@ -109,6 +109,8 @@ export interface PartView {
   features: FeatureView[];
   /** The part's print records, newest first (F-903). */
   prints: PrintView[];
+  /** The holes, seats and joints that do not fit by the newest print that shows them: a correction is due (F-904). */
+  fits_off: string[];
 }
 
 /** A print of a part version that the user recorded (F-903). */
@@ -126,6 +128,43 @@ export interface PrintView {
   printed_with: TargetView | null;
   /** The part has changed since: its version now is another one (AD-14). */
   outdated: boolean;
+  /** The print the user is asked to report on (F-904): one of the part's version now before a newer one of another. At most one print of a part. */
+  asks: boolean;
+  /** Made on another printer or in another material than the part is made for now, so its fits are not the part's. */
+  other_target: boolean;
+  /** The holes, seats and joints the print shows as the part is drawn now (F-904). Empty for a failed print. */
+  fits: FitRow[];
+  /** What the user reported on features that have changed since. */
+  past: PastFit[];
+  /** The part has no hole by kind and no joint, so the user can say that it fits as a whole. */
+  whole: boolean;
+  /** The part is Fit confirmed by this print (F-900). */
+  confirmed: boolean;
+}
+
+/** How a hole, a seat or a joint of a print fits (F-904). */
+export type FitVerdict = 'fits' | 'too_tight' | 'too_loose';
+
+/** One hole, seat or joint of a print, and what the user said of it. */
+export interface FitRow {
+  feature: string;
+  /** A hole's kind, such as `heat_insert` or `plain`, or a joint's feature type, such as `pin`. */
+  kind: string;
+  /** The standard size a hole by kind names, such as `M3`. */
+  size: string | null;
+  /** The size the user can measure, as it was drawn. */
+  drawn_mm: number;
+  /** Sized by the rules engine. A plain hole is not, and need not be reported. */
+  sized: boolean;
+  fit: FitVerdict | null;
+  measured_mm: number | null;
+}
+
+/** What the user said of a feature that is no longer drawn as printed. */
+export interface PastFit {
+  feature: string;
+  fit: FitVerdict;
+  measured_mm: number | null;
 }
 
 export interface ParameterView {
@@ -314,7 +353,7 @@ export interface PartChecks {
 export interface FitFlag {
   /** The features whose numbers came from the fit table, by id, in the part's order. */
   features: string[];
-  /** Where they came from, such as `default:bambu-lab-p1s/pla`. */
+  /** Where they came from, such as `default:bambu-lab-p1s/pla`, or `corrected:…` for a default table corrected from the user's prints (F-904). */
   fit_source: string;
   /** The material the table is for, by name: for a material the user added, the built-in one to calibrate. */
   material: string;
@@ -326,6 +365,8 @@ export interface FitFlag {
    * for the part, or its target breaks a rule.
    */
   ready: string[];
+  /** What they move to is a default table corrected from the user's prints, not a calibration (F-904). */
+  ready_corrected: boolean;
 }
 
 /** One number `apply_calibration` changed, in mm (F-501). */
@@ -352,6 +393,45 @@ export interface CalibrationMeasure {
   targets: MovedTarget[];
   parts: string[];
   sizes: CalibrationSize[];
+}
+
+/** One hole, seat or joint that `propose_fit_correction` corrects for its part alone (F-904). */
+export interface FeatureCorrection {
+  feature: string;
+  fit: FitVerdict;
+  measured_mm?: number;
+  /** The print it was reported on. */
+  record: number;
+  /** The fit value that decides its size: `press`, `sliding`, `loose` or `hole_shrink`. */
+  value: string;
+  was_per_side_mm: number;
+  now_per_side_mm: number;
+  was_mm: number;
+  now_mm: number;
+}
+
+/** The same correction in the fit table, which the user makes for every part that uses it. */
+export interface FitTableCorrection {
+  fit_source: string;
+  values: { value: string; was_mm: number; now_mm: number }[];
+  /** The part's reported features the corrected table makes right. */
+  corrects: string[];
+  /** Those it does not, each with why. */
+  leaves: { feature: string; why: string }[];
+  targets: string[];
+  parts: string[];
+  sizes: CalibrationSize[];
+}
+
+/** What `propose_fit_correction` measures. */
+export interface CorrectionMeasure {
+  part: string;
+  made_for: string;
+  this_part: FeatureCorrection[];
+  fit_table?: FitTableCorrection;
+  /** Why the fit table cannot take it, in the core's words. */
+  no_fit_table?: string;
+  recommended: 'this_part' | 'fit_table';
 }
 
 /** A feature, by its part and id. */
@@ -587,6 +667,8 @@ export interface FitTableView {
   material: string;
   /** False while the table is the printer's default. */
   calibrated: boolean;
+  /** A default table corrected from the user's prints (F-904): the values no print showed are still the default's. */
+  corrected: boolean;
   /** The built-in printer whose default this is, by name, where it is not the printer's own: an imported one has none (F-500). */
   default_of: string | null;
   press_mm: number;
@@ -1350,6 +1432,13 @@ export interface Commands {
   };
   /** What `edit_call` would answer, committing nothing (architecture, "Live edits"). */
   edit_preview: { args: { tool: string; input: unknown; based_on: number }; result: EditResult };
+  /**
+   * Corrects the fit table of a part's printer and material from what the
+   * user reported on its prints (F-904): the library keeps the corrected
+   * table and the project moves to it, in one undo step. The core works the
+   * numbers out; the result measures what `apply_calibration` does.
+   */
+  fit_table_correct: { args: { part: string; label: string; based_on: number }; result: Edited };
   /** Selects what the window clicked; with `add`, it joins the selection or leaves it (F-110). */
   selection_set: { args: { target: SelectTarget; add: boolean }; result: Applied };
   selection_clear: { args: NoArgs; result: Applied };

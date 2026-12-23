@@ -106,7 +106,7 @@ REFERENCE_DEFS = {"face_ref", "face_name", "edge_pair", "named_edge_ref"}
 LATER_REFERENCES = {"submit_plan"}
 TABLE_KINDS = ["heat_insert", "tapped", "captive_nut", "bearing_seat"]
 REQ_ID = re.compile(r"^(F|NF|D|UC|AC)-\d+$|^AD-\d+$")
-FULL_COUNT = 36
+FULL_COUNT = 38
 
 
 def load() -> dict[str, Any]:
@@ -390,6 +390,10 @@ def raw_sizes(t: dict[str, Any], defs: dict[str, Any]) -> list[str]:
     properties = t["input"].get("properties", {})
     if "kind" not in properties and "fit" in properties:
         return joint_sizes(t, defs)
+    if properties and not takes_numbers(t["input"], defs):
+        # propose_fit_correction: with no number in the call, no size can
+        # come from it (F-904).
+        return []
     if "kind" not in properties:
         return [f"{n}: fit-critical, but has no kind to say where its sizes come from"]
     v = validator(t["input"], defs)
@@ -409,6 +413,13 @@ def raw_sizes(t: dict[str, Any], defs: dict[str, Any]) -> list[str]:
                 problems.append(f"{n}: takes a raw {'/'.join(path)} for the kind {kind}")
                 break
     return problems
+
+
+def takes_numbers(schema: dict[str, Any], defs: dict[str, Any]) -> bool:
+    """Whether an input can hold a number or an expression anywhere."""
+    reached = [schema, *(defs[name] for name in reachable(schema, defs))]
+    text = json.dumps(reached)
+    return any(word in text for word in ('"number"', '"integer"', '"expr"'))
 
 
 def joint_sizes(t: dict[str, Any], defs: dict[str, Any]) -> list[str]:

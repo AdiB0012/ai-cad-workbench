@@ -20,6 +20,9 @@ import type {
   PrintView,
 } from './types';
 
+/** What each hole, seat and joint of a part is drawn at, by feature (mock-feedback.ts). */
+export type Sizes = Record<string, number>;
+
 /** What the mocked core knows of a project's slicer files, by part and version. */
 export interface MockLifecycleFacts {
   /** The versions of each part that a slicer 3MF holds (F-509). */
@@ -47,8 +50,10 @@ export const REQUIRED_CHECKS: CheckName[] = ['overhang', 'min_wall', 'smallest_f
  * them, with each expression resolved. An edit to a parameter the part does
  * not use, an alias or an intent leaves it as it was, and so does a standard
  * part placed for reference, which is not made with the part (F-401).
+ * `sizes` holds what each hole, seat and joint is drawn at: a corrected fit
+ * table or feature makes another part (F-904).
  */
-export function mockVersion(part: PartView, parameters: ParameterView[]): string {
+export function mockVersion(part: PartView, parameters: ParameterView[], sizes: Sizes = {}): string {
   const resolve = (value: InputValue): InputValue => {
     if (Array.isArray(value)) return value.map(resolve);
     if (typeof value !== 'object' || value === null) return value;
@@ -60,12 +65,12 @@ export function mockVersion(part: PartView, parameters: ParameterView[]): string
   const features = part.features
     .filter((f) => !f.suppressed && f.kind !== 'standard_part')
     .map((f) => [f.id, f.kind, resolve(f.inputs)]);
-  return JSON.stringify([part.id, features]);
+  return JSON.stringify([part.id, features, sizes]);
 }
 
 /** The part's version by its first 8 digits, as a print record and a file name carry it. */
-export function mockPartVersion(part: PartView, parameters: ParameterView[]): string {
-  return mockHandle(mockVersion(part, parameters)).slice(0, 8);
+export function mockPartVersion(part: PartView, parameters: ParameterView[], sizes: Sizes = {}): string {
+  return mockHandle(mockVersion(part, parameters, sizes)).slice(0, 8);
 }
 
 function add(by: Map<string, Set<string>>, part: string, version: string): void {
@@ -73,32 +78,45 @@ function add(by: Map<string, Set<string>>, part: string, version: string): void 
 }
 
 /** A print of `part` as it is now, recorded `at`, as `record_print` keeps it. */
-export function mockPrint(part: PartView, made: MadeFor, parameters: ParameterView[], id: number, at: string): PrintView {
+export function mockPrint(part: PartView, made: MadeFor, parameters: ParameterView[], id: number, at: string, sizes: Sizes = {}): PrintView {
   return {
     id,
-    version: mockPartVersion(part, parameters),
+    version: mockPartVersion(part, parameters, sizes),
     at,
     result: 'ok',
     note: null,
     target: made.name,
     printed_with: structuredClone(made.target),
     outdated: false,
+    // The mocked core fills these for each patch (mock-feedback.ts).
+    asks: false,
+    other_target: false,
+    fits: [],
+    past: [],
+    whole: false,
+    confirmed: false,
   };
 }
 
 /** The parts a mock project opens with: `printed` parts have a print of the version they open with. */
-export function openingPrints(parts: PartView[], parameters: ParameterView[], printed: string[] = [], at = ''): PartView[] {
+export function openingPrints(
+  parts: PartView[],
+  parameters: ParameterView[],
+  printed: string[] = [],
+  at = '',
+  sizesOf: (part: PartView) => Sizes = () => ({}),
+): PartView[] {
   let id = 0;
   return parts.map((part) => {
     if (!printed.includes(part.id) || !part.made_for) return part;
     id += 1;
-    return { ...part, prints: [mockPrint(part, part.made_for, parameters, id, at)] };
+    return { ...part, prints: [mockPrint(part, part.made_for, parameters, id, at, sizesOf(part))] };
   });
 }
 
 /** Note that a slicer 3MF now holds the part's version, as `export_slicer_3mf` writes it. */
-export function prepare(facts: MockLifecycleFacts, part: PartView, parameters: ParameterView[]): void {
-  add(facts.prepared, part.id, mockVersion(part, parameters));
+export function prepare(facts: MockLifecycleFacts, part: PartView, parameters: ParameterView[], sizes: Sizes): void {
+  add(facts.prepared, part.id, mockVersion(part, parameters, sizes));
 }
 
 /** The part's lifecycle, as the core derives it from its rebuild, its checks, its files and its prints. */
@@ -108,12 +126,15 @@ export function mockLifecycle(
   checks: PartChecks | undefined,
   parameters: ParameterView[],
   facts: MockLifecycleFacts,
+  sizes: Sizes = {},
 ): Lifecycle {
-  const version = mockVersion(part, parameters);
+  const version = mockVersion(part, parameters, sizes);
   // F-903: only a print that came out counts, and only of this version.
-  const short = mockPartVersion(part, parameters);
+  const short = mockPartVersion(part, parameters, sizes);
   const came = part.prints.filter((p) => p.result === 'ok');
   const printed = came.some((p) => p.version === short);
+  // F-904: the user said of such a print that everything fits.
+  const confirmed = came.some((p) => p.version === short && p.confirmed);
   const results = checks?.results ?? [];
   const warnings = results.filter((r) => r.status !== 'pass').length;
   // A check the target cannot measure does not hold the part.
@@ -125,15 +146,17 @@ export function mockLifecycle(
   const stopped = mesh?.state === 'failed' && !failed;
   // Standard parts are references, no body of the part (F-401).
   const bodiless = mesh?.state === 'ready' && !mesh.bodies.some((b) => !b.standard_part);
-  const status = printed
-    ? 'printed'
-    : failed || bodiless
-      ? 'planned'
-      : !checked
-        ? 'modeled'
-        : prepared
-          ? 'print_ready'
-          : 'checked';
+  const status = confirmed
+    ? 'fit_confirmed'
+    : printed
+      ? 'printed'
+      : failed || bodiless
+        ? 'planned'
+        : !checked
+          ? 'modeled'
+          : prepared
+            ? 'print_ready'
+            : 'checked';
   const next = mockNextStep(status, {
     failed,
     building: mesh?.state === 'building',
@@ -188,7 +211,9 @@ function mockNextStep(
       return { step: 'printed', blockers };
     }
     case 'printed': {
-      const print = newest('ok');
+      // One on the part's own printer and material before any other: it can be reported on.
+      const own = facts.prints.filter((p) => p.result === 'ok' && !p.other_target).map((p) => p.id);
+      const print = own.length > 0 ? Math.max(...own) : newest('ok');
       if (print !== null) blockers.push({ kind: 'fit_unconfirmed', print });
       return { step: 'fit_confirmed', blockers };
     }

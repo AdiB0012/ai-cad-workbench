@@ -72,7 +72,12 @@ pub enum Calibration {
     /// A built-in default, not measured on the user's printer. Parts built
     /// on it are flagged (F-501).
     Uncalibrated,
-    /// Measured with the fit-test coupon on the user's printer.
+    /// A default with one or more values corrected from the user's reports
+    /// on their prints (F-904). The other values are not measured, so parts
+    /// built on it stay flagged until the coupon is printed.
+    Corrected,
+    /// Measured with the fit-test coupon on the user's printer. A value
+    /// corrected from a print since then leaves it calibrated.
     Calibrated,
 }
 
@@ -143,6 +148,7 @@ impl FitTable {
     pub fn fit_source(&self) -> String {
         let kind = match self.calibration {
             Calibration::Uncalibrated => "default",
+            Calibration::Corrected => "corrected",
             Calibration::Calibrated => "calibrated",
         };
         format!("{kind}:{}/{}", self.printer, self.material)
@@ -175,12 +181,12 @@ impl FitTable {
         })
     }
 
-    /// The calibration the library keeps for `printer` and `material`,
-    /// read from its TOML text. The text must name that pair, be a
-    /// calibrated table and keep the rules of [`FitTable::validate`]: a
+    /// The table the library keeps for `printer` and `material`, read from
+    /// its TOML text. The text must name that pair, be a calibrated table or
+    /// a corrected default, and keep the rules of [`FitTable::validate`]: a
     /// row edited outside the app, or written by an app with other rules,
     /// is refused, never used.
-    pub fn calibrated_from_toml(printer: &str, material: &str, text: &str) -> Result<Self, Error> {
+    pub fn kept_from_toml(printer: &str, material: &str, text: &str) -> Result<Self, Error> {
         let refuse = |message: String| Error::FitTable {
             table: format!("{printer} {material}"),
             message,
@@ -193,8 +199,8 @@ impl FitTable {
                 table.printer, table.material
             )));
         }
-        if !table.is_calibrated() {
-            return Err(refuse("is not a calibrated table".into()));
+        if table.calibration == Calibration::Uncalibrated {
+            return Err(refuse("is a default table, which the app ships".into()));
         }
         table.validate()?;
         Ok(table)

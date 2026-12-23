@@ -140,6 +140,9 @@ pub struct PartView {
     /// The part's print records, newest first, each marked outdated once
     /// the part has changed since (F-903, AD-14).
     pub prints: Vec<PrintView>,
+    /// The features the user's prints show not to fit as they are drawn
+    /// now, so `propose_fit_correction` has something to correct (F-904).
+    pub fits_off: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -1199,12 +1202,7 @@ impl Workbench {
         report: &acw_rules::fit::CouponReport,
     ) -> Result<(), Failure> {
         let table = self.preview_calibration(printer, material, report)?;
-        let library = self.materials.shared_library().map_err(|why| {
-            Failure::new(
-                "library_unavailable",
-                format!("the library database cannot keep fit calibrations: {why}"),
-            )
-        })?;
+        let library = self.materials.shared_library().map_err(no_calibrations)?;
         crate::calibration::keep(library, &table)?;
         self.calibrated
             .insert((printer.to_owned(), material.to_owned()), Ok(table));
@@ -1766,6 +1764,81 @@ impl Workbench {
                 .map(|search| Failed::new(search, Some(label.to_string()), based_on));
         }
         Ok(envelope.into())
+    }
+
+    /// Corrects the fit table of `part`'s printer and material from what
+    /// the user reported on its prints (F-904, F-501): the library keeps
+    /// the corrected table, and every target of the project that pinned the
+    /// old one moves to it, in one undo step. It is the user's click on
+    /// what `propose_fit_correction` reported, and the numbers are worked
+    /// out again here, never taken from the window (AD-04).
+    ///
+    /// A correction that cannot be made, or a part that does not rebuild
+    /// with it, is an answer, as for [`Workbench::edit`], and the library
+    /// then holds what it held before. A table there that does not read
+    /// may be a calibration, so it is never replaced.
+    pub fn correct_fit_table(
+        &mut self,
+        part: &str,
+        label: &str,
+        based_on: u64,
+        at: &str,
+    ) -> Result<EditResult, Failure> {
+        let catalog = self
+            .catalog
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let Open { path, .. } = self.open_mut()?;
+        check_base(path, based_on)?;
+        let transactions = path.transactions();
+        if transactions.is_staging() {
+            return Err(Failure::new(
+                "refused",
+                "a change is waiting: accept or reject it first",
+            ));
+        }
+        let refused = |err: ToolError| EditResult::from(Envelope::from(Err(err)));
+        let user = Context::user();
+        let state = transactions.state();
+        let change = match acw_tools::fit_feedback::correction(state, part, &catalog, &user) {
+            Ok(found) => match found.table {
+                Ok(change) => change,
+                Err(why) => return Ok(refused(ToolError::invalid("part", why).in_part(part))),
+            },
+            Err(err) => return Ok(refused(err)),
+        };
+        let table = change.correction.table;
+        let pair = (table.printer.clone(), table.material.clone());
+        if let Some(Err(why)) = self.calibrated.get(&pair) {
+            let message = format!(
+                "the library's fit table for this printer and material cannot be read, and the \
+                 correction would replace it ({why}): calibrate the pair again in Settings > \
+                 Printers and calibration"
+            );
+            return Ok(refused(ToolError::invalid("part", message).in_part(part)));
+        }
+        let library = self.materials.shared_library().map_err(no_calibrations)?;
+        let row = library
+            .calibrations()?
+            .into_iter()
+            .find(|row| row.printer == pair.0 && row.material == pair.1);
+        crate::calibration::keep(library, &table)?;
+        let before = self.calibrated.insert(pair.clone(), Ok(table));
+        self.restock();
+        let input = serde_json::json!({ "targets": change.targets });
+        let edited = self.edit("apply_calibration", &input, label, true, based_on, at);
+        if !edited.as_ref().is_ok_and(|result| result.ok) {
+            match before {
+                Some(before) => self.calibrated.insert(pair.clone(), before),
+                None => self.calibrated.remove(&pair),
+            };
+            self.restock();
+            let library = self.materials.shared_library().map_err(no_calibrations)?;
+            crate::calibration::put_back(library, &pair.0, &pair.1, row.as_ref())?;
+        }
+        self.show_fits();
+        edited
     }
 
     /// Looks for the fixes of a part that does not rebuild, such as one
@@ -2449,21 +2522,25 @@ impl Workbench {
                         state
                             .part_ids()
                             .zip(crate::target::of_parts(state))
-                            .map(|(id, made_for)| PartView {
-                                id: id.to_string(),
-                                made_for,
-                                weight: self.weight_of(id, &mut weigher),
-                                lifecycle: crate::lifecycle::of(
-                                    state,
-                                    id,
-                                    &evaluation,
-                                    self.geometry_of(id),
-                                    self.checks.iter().find(|c| c.part == id),
-                                    &exports,
-                                ),
-                                aliases: aliases_of(state.part(id)),
-                                features: features_of(state.part(id), state),
-                                prints: crate::prints::of_part(state, id, &evaluation),
+                            .map(|(id, made_for)| {
+                                let printed = crate::prints::of_part(state, id, &evaluation);
+                                PartView {
+                                    id: id.to_string(),
+                                    made_for,
+                                    weight: self.weight_of(id, &mut weigher),
+                                    lifecycle: crate::lifecycle::of(
+                                        state,
+                                        id,
+                                        &evaluation,
+                                        self.geometry_of(id),
+                                        self.checks.iter().find(|c| c.part == id),
+                                        &exports,
+                                    ),
+                                    aliases: aliases_of(state.part(id)),
+                                    features: features_of(state.part(id), state),
+                                    prints: printed.prints,
+                                    fits_off: printed.off,
+                                }
                             })
                             .collect()
                     },
@@ -2770,6 +2847,14 @@ fn an_edit(path: &CommandPath, tool: &str) -> Result<(), Failure> {
             format!("there is no tool {tool:?}"),
         )),
     }
+}
+
+/// Why no fit table can be kept: the library database did not open.
+fn no_calibrations(why: impl std::fmt::Display) -> Failure {
+    Failure::new(
+        "library_unavailable",
+        format!("the library database cannot keep fit calibrations: {why}"),
+    )
 }
 
 /// Refuse a tool that is not an export: the window's export command writes
@@ -5627,6 +5712,231 @@ mod tests {
         wb.publish();
         assert!(!default_target(&wb).fit_table.is_calibrated());
         assert_eq!(fit_flag(&wb).unwrap().ready, ready);
+    }
+
+    /// The user's click on `tool`, as the window sends one.
+    fn clicked(wb: &mut Workbench, tool: &str, input: &Value) -> EditResult {
+        let based_on = shown_revision(wb);
+        let result = wb.edit(tool, input, tool, true, based_on, AT).unwrap();
+        wb.publish();
+        result
+    }
+
+    /// The plate with inserts, rebuilt with a body by `geometry`, printed,
+    /// and its inserts reported too tight.
+    fn too_tight(dir: &TempDir, geometry: Meshes) -> Workbench {
+        let mut wb = inserts(dir);
+        let folder = PathBuf::from(&project(&wb.snapshot().slices).folder);
+        wb.close().unwrap();
+        wb.set_geometry(Arc::new(move |root: &Path| {
+            Box::new(Meshes {
+                root: Some(root.to_path_buf()),
+                ..geometry.clone()
+            })
+        }));
+        wb.open(&folder, AT).unwrap();
+        wb.publish();
+        let print = serde_json::json!({ "part": "plate", "result": "ok" });
+        assert!(clicked(&mut wb, "record_print", &print).ok);
+        let tight = serde_json::json!({ "record": 1, "fits": [
+            { "feature": "inserts", "fit": "too_tight" }] });
+        assert!(clicked(&mut wb, "report_fit", &tight).ok);
+        wb
+    }
+
+    /// The library's fit table for PLA on the P1S, as Settings shows it.
+    fn pla_table(wb: &Workbench) -> crate::calibration::TableView {
+        let fits = wb.snapshot().slices.fits;
+        let of = |t: &&crate::calibration::TableView| {
+            t.printer == "bambu-lab-p1s" && t.material == "pla"
+        };
+        fits.tables.iter().find(of).unwrap().clone()
+    }
+
+    /// F-904, F-900: a print lists its holes, seats and joints with what
+    /// the user said, and a print whose fits all fit confirms the part.
+    #[test]
+    fn a_print_shows_its_fits_and_confirms_the_part_once_they_fit() {
+        use acw_core::lifecycle::Status;
+        use acw_core::prints::Verdict;
+        let dir = TempDir::new().unwrap();
+        let mut wb = too_tight(&dir, Meshes::default());
+        let shown = wb.snapshot().slices.parts[0].clone();
+        assert_eq!(shown.fits_off, ["inserts"]);
+        assert_eq!(shown.lifecycle.status, Status::Printed);
+        let print = &shown.prints[0];
+        assert!(!print.confirmed && !print.whole);
+        assert_eq!(print.fits.len(), 1);
+        let row = &print.fits[0];
+        assert_eq!((row.kind, row.size.as_deref()), ("heat_insert", Some("M3")));
+        assert_eq!((row.drawn_mm, row.sized), (4.404, true));
+        assert_eq!(row.fit, Some(Verdict::TooTight));
+
+        let fine = serde_json::json!({ "record": 1, "fits": [
+            { "feature": "inserts", "fit": "fits" }] });
+        assert!(clicked(&mut wb, "report_fit", &fine).ok);
+        let shown = wb.snapshot().slices.parts[0].clone();
+        assert!(shown.prints[0].confirmed);
+        assert!(shown.fits_off.is_empty());
+        assert_eq!(shown.lifecycle.status, Status::FitConfirmed);
+    }
+
+    /// F-904, F-501, AD-13: one click corrects the fit table. The library
+    /// keeps it for later projects, this project moves to it in one undo
+    /// step, and the print is outdated.
+    #[test]
+    fn a_click_corrects_the_fit_table_in_the_library_and_the_project() {
+        let dir = TempDir::new().unwrap();
+        let mut wb = too_tight(&dir, Meshes::default());
+        let default = pla_table(&wb);
+        assert!(!default.corrected);
+
+        let based_on = shown_revision(&wb);
+        let done = wb
+            .correct_fit_table("plate", "Correct the fit table", based_on, AT)
+            .unwrap();
+        assert!(done.ok, "{:?}", done.error);
+        assert_eq!(done.measure["sizes"][0]["was_mm"], 4.404);
+        assert_eq!(done.measure["sizes"][0]["now_mm"], 4.513);
+        wb.publish();
+        let table = pla_table(&wb);
+        assert!(table.corrected && !table.calibrated);
+        assert!(table.hole_shrink_mm > default.hole_shrink_mm);
+        assert_eq!(table.press_mm, default.press_mm);
+        assert_eq!(table.sources, default.sources);
+        let pinned = default_target(&wb).fit_table;
+        assert_eq!(pinned.hole_shrink_mm, table.hole_shrink_mm);
+        assert_eq!(pinned.fit_source(), "corrected:bambu-lab-p1s/pla");
+        let flag = fit_flag(&wb).unwrap();
+        assert_eq!(flag.fit_source, "corrected:bambu-lab-p1s/pla");
+        assert!(!flag.calibrated && flag.ready.is_empty() && !flag.ready_corrected);
+        let shown = wb.snapshot().slices;
+        assert_eq!(shown.history.undo[0], "Correct the fit table");
+        assert!(shown.parts[0].prints[0].outdated);
+        assert!(shown.parts[0].fits_off.is_empty());
+        // The report stays, as one on a hole that has changed since.
+        assert!(shown.parts[0].prints[0].fits.is_empty());
+        assert_eq!(shown.parts[0].prints[0].past[0].feature, "inserts");
+
+        // Undo takes the project back. The library keeps the table, so the
+        // note offers to move to it again.
+        wb.undo(shown_revision(&wb), AT).unwrap();
+        wb.publish();
+        assert_eq!(default_target(&wb).fit_table.fit_source(), default_source());
+        assert!(pla_table(&wb).corrected);
+        let flag = fit_flag(&wb).unwrap();
+        assert!(flag.ready_corrected, "{flag:?}");
+        assert_eq!(flag.ready.len(), 1);
+        assert_eq!(wb.snapshot().slices.parts[0].fits_off, ["inserts"]);
+
+        // A new project starts on it.
+        wb.close().unwrap();
+        wb.create(&dir.path().join("next"), AT).unwrap();
+        assert_eq!(
+            default_target(&wb).fit_table.fit_source(),
+            "corrected:bambu-lab-p1s/pla"
+        );
+    }
+
+    /// F-501: what is drawn the same in PLA and in PETG still fits
+    /// otherwise, so a print in the one says nothing of the part once it is
+    /// made for the other.
+    #[test]
+    fn a_print_in_another_material_confirms_nothing() {
+        use acw_core::lifecycle::Status;
+        let dir = TempDir::new().unwrap();
+        let mut wb = too_tight(&dir, Meshes::default());
+        let fine = serde_json::json!({ "record": 1, "fits": [
+            { "feature": "inserts", "fit": "fits" }] });
+        assert!(clicked(&mut wb, "report_fit", &fine).ok);
+        let shown = wb.snapshot().slices.parts[0].clone();
+        assert_eq!(shown.lifecycle.status, Status::FitConfirmed);
+        assert!(shown.prints[0].asks && !shown.prints[0].other_target);
+
+        let petg = serde_json::json!({ "material": "petg" });
+        assert!(clicked(&mut wb, "set_target", &petg).ok);
+        let shown = wb.snapshot().slices.parts[0].clone();
+        let print = &shown.prints[0];
+        assert!(!print.outdated, "the holes are drawn as before");
+        assert!(print.other_target && !print.asks && !print.confirmed);
+        assert_eq!(shown.lifecycle.status, Status::Printed);
+        let refused = clicked(&mut wb, "report_fit", &fine);
+        let message = refused.error.unwrap().message.clone();
+        assert!(message.contains("print it again"), "{message}");
+
+        let pla = serde_json::json!({ "material": "pla" });
+        assert!(clicked(&mut wb, "set_target", &pla).ok);
+        let shown = wb.snapshot().slices.parts[0].clone();
+        assert_eq!(shown.lifecycle.status, Status::FitConfirmed);
+    }
+
+    /// A table the app cannot read may be a calibration: a correction never
+    /// takes its place.
+    #[test]
+    fn a_correction_keeps_a_library_table_that_does_not_read() {
+        let dir = TempDir::new().unwrap();
+        let mut wb = too_tight(&dir, Meshes::default());
+        let row = acw_store::CalibrationRow {
+            printer: "bambu-lab-p1s".into(),
+            material: "pla".into(),
+            toml: "from another version".into(),
+        };
+        let library = wb.materials.shared_library().unwrap();
+        library.save_calibration(&row).unwrap();
+        wb.calibrated = crate::calibration::load(library).unwrap();
+        wb.restock();
+        let refused = wb
+            .correct_fit_table("plate", "Correct", shown_revision(&wb), AT)
+            .unwrap();
+        let message = refused.error.unwrap().message.clone();
+        assert!(message.contains("cannot be read"), "{message}");
+        let library = wb.materials.shared_library().unwrap();
+        assert_eq!(library.calibrations().unwrap(), [row]);
+        assert!(!default_target(&wb).fit_table.is_calibrated());
+    }
+
+    fn default_source() -> &'static str {
+        "default:bambu-lab-p1s/pla"
+    }
+
+    /// A correction that cannot be made leaves the library as it was: with
+    /// nothing reported, and when a part does not rebuild with it.
+    #[test]
+    fn a_correction_that_fails_leaves_the_library_as_it_was() {
+        let dir = TempDir::new().unwrap();
+        let geometry = Meshes::default();
+        let mut wb = too_tight(&dir, geometry.clone());
+        let before = pla_table(&wb);
+        *geometry.fail.lock().unwrap() = Some(ToolError::new(
+            acw_tools::ErrorCode::KernelFailed,
+            "the wall is gone",
+        ));
+        let failed = wb
+            .correct_fit_table("plate", "Correct", shown_revision(&wb), AT)
+            .unwrap();
+        assert!(!failed.ok);
+        wb.publish();
+        assert_eq!(pla_table(&wb), before);
+        assert!(!default_target(&wb).fit_table.is_calibrated());
+        let flag = fit_flag(&wb).unwrap();
+        assert!(flag.ready.is_empty() && !flag.ready_corrected, "{flag:?}");
+        *geometry.fail.lock().unwrap() = None;
+
+        // A click on what an older window showed changes nothing.
+        let stale = wb.correct_fit_table("plate", "Correct", shown_revision(&wb) + 1, AT);
+        assert!(stale.is_err());
+        let fine = serde_json::json!({ "record": 1, "fits": [
+            { "feature": "inserts", "fit": "fits" }] });
+        assert!(clicked(&mut wb, "report_fit", &fine).ok);
+        let nothing = wb
+            .correct_fit_table("plate", "Correct", shown_revision(&wb), AT)
+            .unwrap();
+        assert_eq!(
+            nothing.error.map(|e| e.code),
+            Some(acw_tools::ErrorCode::InvalidInput)
+        );
+        wb.publish();
+        assert_eq!(pla_table(&wb), before);
     }
 
     /// F-903, AD-14: the user's record shows on its part, turns outdated

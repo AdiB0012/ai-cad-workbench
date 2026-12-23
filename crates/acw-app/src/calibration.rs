@@ -98,14 +98,30 @@ pub fn load(library: &Library) -> Result<Calibrated, Failure> {
         .calibrations()?
         .into_iter()
         .map(|row| {
-            let table = FitTable::calibrated_from_toml(&row.printer, &row.material, &row.toml)
+            let table = FitTable::kept_from_toml(&row.printer, &row.material, &row.toml)
                 .map_err(|err| err.to_string());
             ((row.printer, row.material), table)
         })
         .collect())
 }
 
-/// Keeps a calibrated table in the library, in place of the pair's last.
+/// Puts back what the library held for a printer and a material before a
+/// table was kept that is not used after all: `row`, or nothing.
+pub fn put_back(
+    library: &Library,
+    printer: &str,
+    material: &str,
+    row: Option<&CalibrationRow>,
+) -> Result<(), Failure> {
+    match row {
+        Some(row) => library.save_calibration(row)?,
+        None => library.remove_calibration(printer, material)?,
+    }
+    Ok(())
+}
+
+/// Keeps a calibrated table, or one corrected from a print, in the library,
+/// in place of the pair's last.
 pub fn keep(library: &Library, table: &FitTable) -> Result<(), Failure> {
     let row = CalibrationRow {
         printer: table.printer.clone(),
@@ -164,6 +180,9 @@ pub struct TableView {
     pub printer: String,
     pub material: String,
     pub calibrated: bool,
+    /// A default table corrected from the user's prints (F-904): the values
+    /// no print showed are still the default's.
+    pub corrected: bool,
     /// The built-in printer whose default table this is, by name, where it
     /// is not the printer's own: an imported printer has none (F-500).
     pub default_of: Option<String>,
@@ -197,6 +216,7 @@ impl TableView {
             printer: table.printer.clone(),
             material: table.material.clone(),
             calibrated: table.is_calibrated(),
+            corrected: table.calibration == fit::Calibration::Corrected,
             default_of: None,
             press_mm: table.press_mm,
             sliding_mm: table.sliding_mm,
@@ -262,17 +282,22 @@ fn lists(
         };
         for material in &materials {
             let key = (printer.id.clone(), material.id.clone());
-            let unreadable = match calibrated.get(&key) {
-                Some(Ok(table)) => {
+            let (unreadable, corrected) = match calibrated.get(&key) {
+                Some(Ok(table)) if table.is_calibrated() => {
                     tables.push(TableView::of(table, Vec::new()));
                     continue;
                 }
-                Some(Err(why)) => Some(why.clone()),
-                None => None,
+                // The values no print corrected are the default's, so its
+                // sources show too (F-904).
+                Some(Ok(table)) => (None, Some(table.clone())),
+                Some(Err(why)) => (Some(why.clone()), None),
+                None => (None, None),
             };
-            let table = defaults.table(&material.id).ok_or_else(|| {
-                format!("no default fit table for {} {}", printer.id, material.id)
-            })?;
+            let table = corrected
+                .or_else(|| defaults.table(&material.id))
+                .ok_or_else(|| {
+                    format!("no default fit table for {} {}", printer.id, material.id)
+                })?;
             let cited = defaults
                 .materials
                 .get(&material.id)

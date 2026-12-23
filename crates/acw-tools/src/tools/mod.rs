@@ -35,7 +35,9 @@ pub mod find_faces;
 mod get_model_summary;
 pub mod mass_properties;
 pub mod measure;
+pub mod propose_fit_correction;
 pub mod record_print;
+pub mod report_fit;
 pub mod set_alias;
 pub mod set_feature;
 mod set_parameter;
@@ -125,6 +127,7 @@ catalogue! {
     ApplyCalibration => apply_calibration::ApplyCalibration,
     DeletePart => delete_part::DeletePart,
     RecordPrint => record_print::RecordPrint,
+    ReportFit => report_fit::ReportFit,
     // Modeling
     SetParameter => SetParameter,
     SetFeature => set_feature::SetFeature,
@@ -148,6 +151,7 @@ catalogue! {
     AddDovetail => add_dovetail::AddDovetail,
     AddAlignmentPin => add_alignment_pin::AddAlignmentPin,
     AddSnapFit => add_snap_fit::AddSnapFit,
+    ProposeFitCorrection => propose_fit_correction::ProposeFitCorrection,
     CheckPrintability => check_printability::CheckPrintability,
     // Component
     AddStandardPart => add_standard_part::AddStandardPart,
