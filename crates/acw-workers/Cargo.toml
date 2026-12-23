@@ -4,6 +4,7 @@ description = "Starts, watches and restarts worker processes; JSON-RPC 2.0 clien
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license-file.workspace = true
 publish.workspace = true
 
 [lints]

@@ -49,4 +49,12 @@ npm --prefix ui run tauri -- build
 
 ## Licence
 
-Not chosen yet. Apache 2.0 is proposed and will be decided during R0. Until a licence file is added, all rights are reserved.
+The app is under the [Apache License 2.0 with the Commons Clause](LICENSE). In short, and the file decides:
+
+- You may use it for free, also at work.
+- You may change it and share it, changed or not, if you pass this licence along.
+- You may not sell it or a changed version of it, nor a service whose value comes entirely or substantially from it, such as hosting it or paid support for it.
+
+Because of the last point the app is source-available, not open source as the [Open Source Initiative](https://opensource.org/osd) defines it.
+
+The libraries it ships with keep their own licences. [NOTICE](NOTICE) names those that ask for more than a mention.

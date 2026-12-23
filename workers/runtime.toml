@@ -8,7 +8,10 @@
 # `prune` lists what is removed after unpacking, as globs under `python/`: Tk,
 # IDLE and turtle, which the worker never loads. Tk would also pull its Tcl
 # libraries into the Linux AppImage, and the Windows Tcl tree holds Python 2
-# files that do not compile. Every pattern must match.
+# files that do not compile. On Linux `_dbm` goes too: it has Berkeley DB
+# 6.0.19 built in, whose Sleepycat License asks that software using it be
+# freely redistributable, which the app's Commons Clause may not meet
+# (AD-24, NF-25). The worker never loads it. Every pattern must match.
 #
 # To move to a new Python or release: change `version` and `release`, copy
 # both archive names and checksums from the new release's SHA256SUMS, and run
@@ -30,6 +33,7 @@ prune = [
     "lib/tk[0-9]*",
     "lib/itcl[0-9]*",
     "lib/thread[0-9]*",
+    "lib/python3.12/lib-dynload/_dbm.*",
     "lib/python3.12/lib-dynload/_tkinter.*",
     "lib/python3.12/tkinter",
     "lib/python3.12/idlelib",
