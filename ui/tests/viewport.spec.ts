@@ -285,7 +285,7 @@ test('a click selects a face or an edge as a named reference, and a part from th
   const sent = await page.evaluate(
     () => window.__acwMockCore?.calls.filter((c) => c.command === 'selection_set').map((c) => c.args) ?? [],
   );
-  expect(sent).toEqual([{ target: { face: { handle: expect.stringMatching(/^[0-9a-f]{64}$/), face: 1 } }, add: false }]);
+  expect(sent).toEqual([{ target: { face: { handle: expect.stringMatching(/^[0-9a-f]{64}$/), face: 1, part: 'motor_mount' } }, add: false }]);
 
   // Shift adds; the core names each.
   await canvas(page).click({

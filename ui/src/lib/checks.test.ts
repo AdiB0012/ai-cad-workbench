@@ -234,12 +234,12 @@ describe('a finding finds its faces in the meshes', () => {
 
   it('selects each name once, the first alone and the others added', () => {
     expect(selectionOf(MESHES, 'bracket', ['lip.side[e1]', 'pin.side'])).toEqual([
-      { target: { face: { handle: 'a', face: 2 } }, add: false },
-      { target: { face: { handle: 'b', face: 0 } }, add: true },
+      { target: { face: { handle: 'a', face: 2, part: 'bracket' } }, add: false },
+      { target: { face: { handle: 'b', face: 0, part: 'bracket' } }, add: true },
     ]);
     // One click selects a name both sides of the ledge carry.
     expect(selectionOf(LEDGE, 'ledge', ['slab.start'])).toEqual([
-      { target: { face: { handle: 'l', face: 0 } }, add: false },
+      { target: { face: { handle: 'l', face: 0, part: 'ledge' } }, add: false },
     ]);
     expect(selectionOf(MESHES, 'bracket', ['gone'])).toEqual([]);
   });
@@ -252,8 +252,8 @@ describe('a finding finds its faces in the meshes', () => {
       bodies: [{ ...LEDGE[0]!.bodies[0]!, faces: [['slab.start', 'cut.end'], ['slab.start'], ['slab.end']] }],
     }];
     expect(selectionOf(cut, 'ledge', ['slab.start', 'cut.end'])).toEqual([
-      { target: { face: { handle: 'l', face: 1 } }, add: false },
-      { target: { face: { handle: 'l', face: 0 } }, add: true },
+      { target: { face: { handle: 'l', face: 1, part: 'ledge' } }, add: false },
+      { target: { face: { handle: 'l', face: 0, part: 'ledge' } }, add: true },
     ]);
     // A name no click selects goes through each face that carries it, by
     // the names those clicks select, each once.
@@ -262,8 +262,8 @@ describe('a finding finds its faces in the meshes', () => {
       bodies: [{ ...LEDGE[0]!.bodies[0]!, faces: [['wide', 'a.end'], ['wide', 'b.end'], ['wide', 'b.end']] }],
     }];
     expect(selectionOf(shared, 'ledge', ['wide'])).toEqual([
-      { target: { face: { handle: 'l', face: 0 } }, add: false },
-      { target: { face: { handle: 'l', face: 1 } }, add: true },
+      { target: { face: { handle: 'l', face: 0, part: 'ledge' } }, add: false },
+      { target: { face: { handle: 'l', face: 1, part: 'ledge' } }, add: true },
     ]);
   });
 });

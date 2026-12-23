@@ -89,7 +89,7 @@ test('a warning shows yellow, and Show selects its face and frames it (F-504)', 
   const sent = await page.evaluate(
     () => window.__acwMockCore?.calls.filter((c) => c.command === 'selection_set').map((c) => c.args) ?? [],
   );
-  expect(sent).toEqual([{ target: { face: { handle: expect.stringMatching(/^[0-9a-f]{64}$/), face: 2 } }, add: false }]);
+  expect(sent).toEqual([{ target: { face: { handle: expect.stringMatching(/^[0-9a-f]{64}$/), face: 2, part: 'motor_mount' } }, add: false }]);
   // The view turned to the face: its middle is now in the middle of the canvas.
   const box = (await canvas(page).boundingBox())!;
   const after = (await page.evaluate((at) => window.__acwScene?.screenPoint(at), centre))!;

@@ -235,10 +235,14 @@ export interface Selected {
   reference: { face: string; expect?: 'all' } | { edge: [string, string] } | null;
 }
 
-/** What the window clicked, for the core to name (F-110). */
+/**
+ * What the window clicked, for the core to name (F-110). Parts of one shape
+ * share a mesh, so `part` says which of them the window shows there (F-109);
+ * without it, the core takes the first.
+ */
 export type SelectTarget =
-  | { face: { handle: string; face: number } }
-  | { edge: { handle: string; faces: [number, number] } }
+  | { face: { handle: string; face: number; part?: string } }
+  | { edge: { handle: string; faces: [number, number]; part?: string } }
   | { part: { part: string } };
 
 /** What the window shows. Each slice has its own store in the UI. */

@@ -7,7 +7,7 @@
   // to the part's checks, as does a rebuild that stopped, since they say why;
   // a part that does not rebuild to its fixes, a missing target to the
   // picker, and a print to its record. A running rebuild links nowhere: the
-  // user waits it out.
+  // user waits it out. A click also shows the part when it was hidden (F-109).
   //
   // While the step is to export the part or to print it, and nothing blocks
   // it, the bar offers the button that does it: the part opens in the
@@ -77,7 +77,10 @@
             params: () => ({ part: id }),
             // While a change waits as a preview, the search has no model of its own.
             enabled: () => core.pendingChange === null && core.chat.turn === null,
-            run: () => void core.searchFixes(id),
+            run: () => {
+              view.setHidden([id], false);
+              void core.searchFixes(id);
+            },
           });
         case 'target':
           return actions.register({
@@ -85,6 +88,7 @@
             label: () => 'target.chooseOf',
             params: () => ({ part: id }),
             run: () => {
+              view.setHidden([id], false);
               if (actions.has(`target.choose.${id}`)) actions.run(`target.choose.${id}`);
             },
           });

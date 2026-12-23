@@ -57,6 +57,23 @@ describe('the ghost of a waiting change (F-205)', () => {
     expect(opacity(a!)).toBe(opacity(b!));
   });
 
+  it('hides the bodies of a hidden part, takes no room for them, and shows them again (F-109)', () => {
+    const layer = new GhostLayer();
+    layer.set([body('a', 10), body('b', 20, true)]);
+    const dash = layer.dash;
+    layer.setHidden(['b']);
+    expect(layer.group.children.map((g) => g.visible)).toEqual([true, false]);
+    expect([layer.size, layer.waiting]).toEqual([1, 0]);
+    expect(layer.expand(new Box3()).max.x).toBe(10);
+    expect(layer.dash).toBeLessThan(dash);
+    // Drawn again with the same meshes, it stays hidden.
+    layer.set([body('a', 10), body('b', 20, true)]);
+    expect(layer.size).toBe(1);
+    layer.setHidden([]);
+    expect([layer.size, layer.waiting]).toEqual([2, 1]);
+    expect(layer.dash).toBe(dash);
+  });
+
   it('dashes its edges in proportion to its size', () => {
     const layer = new GhostLayer();
     layer.set([body('small', 6)]);

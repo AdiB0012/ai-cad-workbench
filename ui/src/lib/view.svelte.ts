@@ -1,5 +1,6 @@
 // View state: which mode, panels and theme the window shows. It holds no
 // model data (AD-01): the model's state comes only from the core.
+import { SvelteSet } from 'svelte/reactivity';
 import type { CheckName } from './core';
 import type { ModeId } from './modes';
 
@@ -72,6 +73,11 @@ export class View {
   });
 
   /**
+   * The parts the user hid in the viewport, by id (F-109). It belongs to the
+   * window, not to the model: no undo step, nothing in the project's files.
+   */
+  readonly hidden = new SvelteSet<string>();
+  /**
    * Faces the viewport frames next, by part and name: a click on a check's
    * finding asks for them (F-504). `seq` makes each click a new request.
    */
@@ -98,17 +104,44 @@ export class View {
     this.theme = theme;
   }
 
-  /** Asks the viewport to frame the faces `faces` of `part`. */
+  /** Hides `parts` in the viewport, or shows them again (F-109). */
+  setHidden(parts: Iterable<string>, hidden: boolean): void {
+    for (const part of parts) {
+      if (hidden) this.hidden.add(part);
+      else this.hidden.delete(part);
+    }
+  }
+
+  /** Shows `parts` in the viewport and hides every other one of `all` (F-109). */
+  showOnly(parts: readonly string[], all: readonly string[]): void {
+    this.setHidden(all, true);
+    this.setHidden(parts, false);
+  }
+
+  /** Whether the viewport shows `parts` and no other one of `all`, while there are others. */
+  showsOnly(parts: readonly string[], all: readonly string[]): boolean {
+    return parts.length > 0 && parts.length < all.length && all.every((id) => this.hidden.has(id) !== parts.includes(id));
+  }
+
+  /** Forgets the hidden parts that are not among `ids`, the model's parts now. */
+  keepHidden(ids: readonly string[]): void {
+    this.setHidden([...this.hidden].filter((id) => !ids.includes(id)), false);
+  }
+
+  /** Asks the viewport to frame the faces `faces` of `part`, and shows the part if it was hidden. */
   frame(part: string, faces: string[]): void {
+    this.setHidden([part], false);
     this.focus = { part, faces: [...faces], seq: (this.focus?.seq ?? 0) + 1 };
   }
 
   /**
    * Brings a cause into view: a part's checks, or one check of it, on the
    * open Checks tab, or a print record in the open project panel (F-906).
-   * What a new target changed is on the Checks tab too (F-805).
+   * What a new target changed is on the Checks tab too (F-805). A hidden
+   * part shows again in the viewport (F-109).
    */
   show(reveal: Reveal): void {
+    if (typeof reveal !== 'string') this.setHidden([reveal.part], false);
     if (typeof reveal !== 'string' && 'print' in reveal) {
       this.expand('project');
     } else {
