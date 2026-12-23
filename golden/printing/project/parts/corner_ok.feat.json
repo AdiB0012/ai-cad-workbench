@@ -1,0 +1,122 @@
+{
+  "aliases": {},
+  "bodies": [
+    "main"
+  ],
+  "features": [
+    {
+      "entities": [
+        {
+          "id": "e0",
+          "line": {
+            "from": [
+              "0 mm",
+              "0 mm"
+            ],
+            "to": [
+              "30 mm",
+              "0 mm"
+            ]
+          }
+        },
+        {
+          "id": "e1",
+          "line": {
+            "from": [
+              "30 mm",
+              "0 mm"
+            ],
+            "to": [
+              "30 mm",
+              "6 mm"
+            ]
+          }
+        },
+        {
+          "id": "e2",
+          "line": {
+            "from": [
+              "30 mm",
+              "6 mm"
+            ],
+            "to": [
+              "20 mm",
+              "6 mm"
+            ]
+          }
+        },
+        {
+          "id": "e3",
+          "line": {
+            "from": [
+              "20 mm",
+              "6 mm"
+            ],
+            "to": [
+              "10 mm",
+              "16 mm"
+            ]
+          }
+        },
+        {
+          "id": "e4",
+          "line": {
+            "from": [
+              "10 mm",
+              "16 mm"
+            ],
+            "to": [
+              "10 mm",
+              "30 mm"
+            ]
+          }
+        },
+        {
+          "id": "e5",
+          "line": {
+            "from": [
+              "10 mm",
+              "30 mm"
+            ],
+            "to": [
+              "0 mm",
+              "30 mm"
+            ]
+          }
+        },
+        {
+          "id": "e6",
+          "line": {
+            "from": [
+              "0 mm",
+              "30 mm"
+            ],
+            "to": [
+              "0 mm",
+              "0 mm"
+            ]
+          }
+        }
+      ],
+      "id": "section",
+      "intent": "p24",
+      "on": {
+        "plane": "XZ"
+      },
+      "type": "sketch"
+    },
+    {
+      "distance": "16 mm",
+      "id": "post",
+      "intent": "p24",
+      "operation": "new",
+      "profile": "section",
+      "type": "extrude"
+    }
+  ],
+  "orientation": {
+    "load": "Z"
+  },
+  "part": "corner_ok",
+  "schema_version": 1
+}

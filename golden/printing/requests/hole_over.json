@@ -1,0 +1,111 @@
+{
+  "features": [
+    {
+      "body": "main",
+      "entities": [
+        {
+          "id": "e0",
+          "line": {
+            "from_mm": [
+              0.0,
+              0.0
+            ],
+            "to_mm": [
+              24.0,
+              0.0
+            ]
+          }
+        },
+        {
+          "id": "e1",
+          "line": {
+            "from_mm": [
+              24.0,
+              0.0
+            ],
+            "to_mm": [
+              24.0,
+              20.0
+            ]
+          }
+        },
+        {
+          "id": "e2",
+          "line": {
+            "from_mm": [
+              24.0,
+              20.0
+            ],
+            "to_mm": [
+              0.0,
+              20.0
+            ]
+          }
+        },
+        {
+          "id": "e3",
+          "line": {
+            "from_mm": [
+              0.0,
+              20.0
+            ],
+            "to_mm": [
+              0.0,
+              0.0
+            ]
+          }
+        }
+      ],
+      "hash": "3cf18926e74e8d4cd7fe929e9f34dc94810879708568ac998abd52271f0ee02d",
+      "id": "section",
+      "on": {
+        "offset_mm": 0.0,
+        "plane": "XZ"
+      },
+      "type": "sketch"
+    },
+    {
+      "body": "main",
+      "direction": "normal",
+      "distance_mm": 16.0,
+      "hash": "e7cc104b26376cea9545bae33f371fe511ccdd04d8947fac56f451cf4a826130",
+      "id": "block",
+      "operation": "new",
+      "profile": "section",
+      "type": "extrude"
+    },
+    {
+      "body": "main",
+      "entities": [
+        {
+          "circle": {
+            "centre_mm": [
+              12.0,
+              10.0
+            ],
+            "d_mm": 6.4
+          },
+          "id": "rim"
+        }
+      ],
+      "hash": "147407834b98855d8b4c8ff5bdf85282082ad9be5bb63c70d6ff4456cd07a9c6",
+      "id": "bore_sketch",
+      "on": {
+        "offset_mm": 0.0,
+        "plane": "XZ"
+      },
+      "type": "sketch"
+    },
+    {
+      "body": "main",
+      "direction": "normal",
+      "distance_mm": 16.0,
+      "hash": "55ddb2c76fef602e532e7d84fa57a4b7dc97f6817780bb373008fd83cd375824",
+      "id": "bore",
+      "operation": "cut",
+      "profile": "bore_sketch",
+      "type": "extrude"
+    }
+  ],
+  "part": "hole_over"
+}

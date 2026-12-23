@@ -1,0 +1,105 @@
+{
+  "features": [
+    {
+      "body": "main",
+      "entities": [
+        {
+          "id": "e0",
+          "line": {
+            "from_mm": [
+              0.0,
+              0.0
+            ],
+            "to_mm": [
+              12.0,
+              0.0
+            ]
+          }
+        },
+        {
+          "id": "e1",
+          "line": {
+            "from_mm": [
+              12.0,
+              0.0
+            ],
+            "to_mm": [
+              12.0,
+              10.0
+            ]
+          }
+        },
+        {
+          "id": "e2",
+          "line": {
+            "from_mm": [
+              12.0,
+              10.0
+            ],
+            "to_mm": [
+              22.0,
+              20.0
+            ]
+          }
+        },
+        {
+          "id": "e3",
+          "line": {
+            "from_mm": [
+              22.0,
+              20.0
+            ],
+            "to_mm": [
+              22.0,
+              24.0
+            ]
+          }
+        },
+        {
+          "id": "e4",
+          "line": {
+            "from_mm": [
+              22.0,
+              24.0
+            ],
+            "to_mm": [
+              0.0,
+              24.0
+            ]
+          }
+        },
+        {
+          "id": "e5",
+          "line": {
+            "from_mm": [
+              0.0,
+              24.0
+            ],
+            "to_mm": [
+              0.0,
+              0.0
+            ]
+          }
+        }
+      ],
+      "hash": "7edcc8308ef0b1847f1a06aaeda4225ef1d264512b9ccb4e0cc6a4f3d5356b33",
+      "id": "section",
+      "on": {
+        "offset_mm": 0.0,
+        "plane": "XZ"
+      },
+      "type": "sketch"
+    },
+    {
+      "body": "main",
+      "direction": "normal",
+      "distance_mm": 16.0,
+      "hash": "c6333265713ccc45afb5577859d125880b925e048e179191111cec053fd2a1e2",
+      "id": "arm",
+      "operation": "new",
+      "profile": "section",
+      "type": "extrude"
+    }
+  ],
+  "part": "overhang_ok"
+}

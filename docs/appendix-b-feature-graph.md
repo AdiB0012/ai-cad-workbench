@@ -4,7 +4,7 @@ Dec 23, 2026
 
 ## Document information
 
-**Version.** 0.15, draft for review. It completes Pflichtenheft version 0.3, section 5, and architecture version 0.2, "Geometry worker, feature graph and stable references". A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.16, draft for review. It completes Pflichtenheft version 0.3, section 5, and architecture version 0.2, "Geometry worker, feature graph and stable references". A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** The R0 reference tests ACW-17 (inside one part) and ACW-18 (between two parts), in `spike/references/`. Their README has the measurements behind the rules in section 5.
 
@@ -16,13 +16,17 @@ Dec 23, 2026
 
 From R1, the schema in `schemas/` is generated from the Rust definition, and it must accept the same files (NF-24).
 
-### Changes in version 0.15
+### Changes in version 0.16
 
-Version 0.15 says what a loft does between its profiles (ACW-187, F-101).
+Version 0.16 says what a loft does between its profiles (ACW-187, F-101).
 
 | Area | Change |
 | --- | --- |
 | 4.3 | A smooth loft is a cubic spline surface: a profile shapes the loft near it, and hardly at the far end. The schema stays as it is. |
+
+### Changes in version 0.15
+
+Version 0.15 says that the main load in a part's `orientation` also turns on the check of sharp corners (ACW-100, F-504). The files stay as they are.
 
 ### Changes in version 0.14
 
@@ -196,7 +200,7 @@ It never holds:
 | --- | --- |
 | `face` | The name of the flat face that lies on the plate, such as `"wing.end"`; never an alias |
 | `up` | Instead of a face, the direction of the model that points up: `+X`, `-X`, `+Y`, `-Y`, `+Z` or `-Z` |
-| `load` | The axis of the model the part is mainly loaded along, `X`, `Y` or `Z`, for the score. Absent, the part's shape suggests one |
+| `load` | The axis of the model the part is mainly loaded along, `X`, `Y` or `Z`, for the score and for the check of sharp corners (F-504). Absent, the part's shape suggests one for the score, and the corners are not checked |
 
 The file is pretty-printed with stable key order, so a git diff shows only what changed (F-100).
 

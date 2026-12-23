@@ -158,9 +158,17 @@ impl Geometry for Kernel {
             json!([])
         };
         let walls = json!({ "thinnest_mm": t, "faces": faces, "unnamed": 0 });
+        // A part 7 mm thick starts in mid-air, over a long bridge.
+        let odd = t == 7.0;
+        let named = |face: &str| if odd { json!([face]) } else { json!([]) };
         Ok(json!({ "part": request["part"],
             "overhang": { "angle_deg": 0.0, "faces": [], "unnamed": 0 },
-            "min_wall": walls, "smallest_feature": walls }))
+            "horizontal_hole": { "widest_mm": null, "faces": [], "unnamed": 0 },
+            "bridge": { "longest_mm": if odd { json!(24.0) } else { Value::Null }, "faces": named("slot.end"), "unnamed": 0 },
+            "island": { "count": u32::from(odd), "faces": named("boss.start"), "unnamed": 0 },
+            "trapped_volume": { "count": 0, "faces": [], "unnamed": 0 },
+            "min_wall": walls, "smallest_feature": walls,
+            "sharp_corner": { "count": 1, "faces": ["base.end", "post.side[a]"], "unnamed": 0 } }))
     }
 
     fn query(&mut self, request: &Value) -> Result<Value, ToolError> {
@@ -435,6 +443,43 @@ fn checks_pass_holds_only_when_every_print_check_passes() {
         "{detail}"
     );
     assert!(!detail.contains("smallest_feature"), "{detail}");
+}
+
+/// F-504, AD-18: Verify reads the same results as the Checks tab. A bridge
+/// that is too long and an island hold the part, each with its measure; a
+/// sharp corner is only a note, so the part passes and says it.
+#[test]
+fn checks_pass_names_a_bridge_and_an_island_and_lets_a_note_through() {
+    let mut log = MemoryLog::default();
+    let mut built = |thick: f64| {
+        let mut path = made_for_a_p1s(&Kernel::default());
+        path.begin(&Context::agent(Phase::Act), 1, AT, &mut log)
+            .unwrap();
+        build(&mut path, thick, 3.0);
+        let load = json!({ "part": "plate", "load": "Z" });
+        let laid = path.call(
+            &Context::agent(Phase::Act),
+            request("set_orientation", &load),
+            &mut log,
+        );
+        assert!(laid.ok, "{laid:?}");
+        path.verify(&typed(&plan()), Depth::Full, None).checks[4].clone()
+    };
+    let odd = built(7.0);
+    assert_eq!(odd.status, Status::Failed);
+    assert_eq!(
+        odd.detail.as_deref(),
+        Some(
+            "bridge warns: 24.00 mm, over 10.00 mm, on slot.end; \
+             island fails: 1, on boss.start"
+        )
+    );
+    let noted = built(4.0);
+    assert_eq!(noted.status, Status::Passed);
+    assert_eq!(
+        noted.detail.as_deref(),
+        Some("sharp_corner notes: 1, on base.end, post.side[a]")
+    );
 }
 
 #[test]

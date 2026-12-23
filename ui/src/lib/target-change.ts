@@ -2,7 +2,7 @@
 // to the parts (F-805). The core checks the parts again and compares; this
 // file only words the result. Names come from the project's files and show
 // as text (F-810).
-import type { CheckChange, RetargetedPart, TargetChangeView, TargetGroup, TargetView } from './core';
+import type { CheckChange, PrintCheckStatus, RetargetedPart, TargetChangeView, TargetGroup, TargetView } from './core';
 import { checkName, checksError, resultLabel, statusName } from './checks';
 import { fitOrigin, listed, partSizeLine } from './fits';
 import { t, type MessageKey } from './i18n/index.svelte';
@@ -102,7 +102,7 @@ export function checkLine({ check, was, now }: CheckChange): string {
 }
 
 /** Everything the list says below a part's name, a line each, with the badge of a check. */
-export function partLines(part: RetargetedPart): { text: string; badge?: 'pass' | 'warn' | 'fail' | 'none' }[] {
+export function partLines(part: RetargetedPart): { text: string; badge?: PrintCheckStatus | 'none' }[] {
   return [
     ...part.checks.map((check) => ({ text: checkLine(check), badge: check.now?.status ?? ('none' as const) })),
     ...(part.error ? [{ text: checksError(part.error) }] : []),

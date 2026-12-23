@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { standsOf } from './viewport/stands';
-import { checksError, facesNamed, notCheckedDetail, resultDetail, resultLabel, selectionOf, statusName } from './checks';
+import { checkName, checksError, facesNamed, foundNothing, notCheckedDetail, resultDetail, resultLabel, selectionOf, statusName } from './checks';
 import type { CheckResult, MadeFor, PartMesh, PartView } from './core';
 import { mockChecks, mockVolume, worstOf } from './core/mock-checks';
 import type { MockBox } from './core/mock-mesh';
@@ -68,7 +68,7 @@ describe('the words for a check result (F-504)', () => {
     const pass: CheckResult = { check: 'overhang', status: 'pass', angle_deg: 30, limit_deg: 45, faces: [] };
     expect(resultLabel(pass)).toBe('Overhangs');
     expect(resultDetail(pass)).toBe('The steepest overhang is 30° from vertical; up to 45° prints without support.');
-    expect(resultDetail({ ...pass, angle_deg: 0 })).toBe('Nothing hangs over more than 45° from vertical.');
+    expect(resultDetail({ ...pass, angle_deg: 0 })).toBe('Nothing hangs free more than 45° from vertical.');
   });
 
   it('names a wall thinner than its limit, and the faces on both its sides', () => {
@@ -118,6 +118,75 @@ describe('the words for a check result (F-504)', () => {
       'The thinnest detail is 4.00 mm; the nozzle draws down to 0.40 mm.',
     );
     expect(statusName('fail')).toBe('Fail');
+  });
+
+  it('measures a hole on its side and a bridge against what prints without support', () => {
+    const hole: CheckResult = { check: 'horizontal_hole', status: 'warn', value_mm: 13, limit_mm: 6.35, faces: ['bore.side[c]'] };
+    expect(resultLabel(hole)).toBe('Horizontal hole 13.00 mm');
+    expect(resultDetail(hole)).toBe('bore.side[c] lies on its side and is 13.00 mm wide. Above 6.35 mm the top sags without support.');
+    expect(resultDetail({ ...hole, faces: ['a.side[c]', 'b.side[c]'] })).toBe(
+      'a.side[c], b.side[c] lie on their side, up to 13.00 mm wide. Above 6.35 mm the top sags without support.',
+    );
+    expect(resultDetail({ ...hole, faces: [] })).toMatch(/^A hole without a name lies on its side and is 13\.00 mm wide\./);
+    const small: CheckResult = { ...hole, status: 'pass', value_mm: 3.4, faces: [] };
+    expect(resultLabel(small)).toBe('Horizontal holes');
+    expect(resultDetail(small)).toBe('The widest hole on its side is 3.40 mm; up to 6.35 mm prints without support.');
+
+    const bridge: CheckResult = { check: 'bridge', status: 'warn', value_mm: 24, limit_mm: 10, faces: ['slot.side[top]'] };
+    expect(resultLabel(bridge)).toBe('Bridge 24.00 mm');
+    expect(resultDetail(bridge)).toBe('slot.side[top] spans 24.00 mm between its ends. Above 10.00 mm it sags without support.');
+    expect(resultDetail({ ...bridge, status: 'pass', value_mm: 10, faces: [] })).toBe(
+      'The longest bridge spans 10.00 mm; up to 10.00 mm prints without support.',
+    );
+  });
+
+  it('counts islands, trapped support and sharp corners', () => {
+    const island: CheckResult = { check: 'island', status: 'fail', count: 1, faces: ['boss.start'] };
+    expect(resultLabel(island)).toBe('Floating island');
+    expect(resultLabel({ ...island, count: 2 })).toBe('2 floating islands');
+    expect(resultDetail(island)).toBe('boss.start starts in mid-air: there is no layer below to print it on.');
+    const trapped: CheckResult = { check: 'trapped_volume', status: 'warn', count: 2, faces: ['void.end'] };
+    expect(resultLabel(trapped)).toBe('Trapped support in 2 hollows');
+    expect(resultDetail(trapped)).toBe(
+      'void.end is the roof of a closed hollow and needs support, which nothing can take out again.',
+    );
+    const corner: CheckResult = { check: 'sharp_corner', status: 'note', count: 1, faces: ['base.end', 'post.side[a]'] };
+    expect(resultLabel(corner)).toBe('Sharp corner');
+    expect(resultDetail(corner)).toBe(
+      'base.end, post.side[a] meet at sharp inside corners across the main load, where a part breaks first. A fillet or a chamfer makes them stronger.',
+    );
+    expect(statusName('note')).toBe('Note');
+  });
+
+  it('names six faces of a long list and counts the rest', () => {
+    const faces = Array.from({ length: 9 }, (_, i) => `f${i}.end`);
+    const island: CheckResult = { check: 'island', status: 'fail', count: 9, faces };
+    expect(resultDetail(island)).toMatch(/^f0\.end, f1\.end, f2\.end, f3\.end, f4\.end, f5\.end and 3 more faces start in mid-air/);
+    // One more than six is named too: its name is no longer than the words.
+    expect(resultDetail({ ...island, faces: faces.slice(0, 7) })).toMatch(/f5\.end, f6\.end start in mid-air/);
+  });
+
+  it('knows a check that found nothing of its kind from one that measured something', () => {
+    const none: CheckResult[] = [
+      { check: 'horizontal_hole', status: 'pass', limit_mm: 6.35, faces: [] },
+      { check: 'bridge', status: 'pass', limit_mm: 10, faces: [] },
+      { check: 'island', status: 'pass', count: 0, faces: [] },
+      { check: 'trapped_volume', status: 'pass', count: 0, faces: [] },
+      { check: 'sharp_corner', status: 'pass', count: 0, faces: [] },
+    ];
+    expect(none.every(foundNothing)).toBe(true);
+    const some: CheckResult[] = [
+      { check: 'horizontal_hole', status: 'pass', value_mm: 3.4, limit_mm: 6.35, faces: [] },
+      { check: 'sharp_corner', status: 'note', count: 2, faces: ['a.end'] },
+      { check: 'overhang', status: 'pass', angle_deg: 0, limit_deg: 45, faces: [] },
+      { check: 'min_wall', status: 'pass', limit_mm: 0.84, faces: [] },
+    ];
+    expect(some.some(foundNothing)).toBe(false);
+    // Each still has its own words, for a tool answer or the palette.
+    for (const result of none) {
+      expect(resultLabel(result)).toBe(checkName(result.check));
+      expect(resultDetail(result)).toMatch(/^No /);
+    }
   });
 
   it('says why a check did not run in the core words', () => {
@@ -294,13 +363,17 @@ describe("the mocked core's checks", () => {
     const [bracket, lid, sketch, unaimed] = mockChecks([...MESHES, failed, empty, loose], parts, boxes, usableOf, new Map());
     expect(bracket!.worst).toBe('pass');
     expect(bracket!.made_for).toEqual(P1S);
-    expect(bracket!.results.map((r) => r.check)).toEqual(['overhang', 'min_wall', 'smallest_feature', 'build_volume']);
-    expect(bracket!.results.slice(0, 3).map((r) => [r.status, r.limit_deg ?? r.limit_mm])).toEqual([
-      ['pass', 45],
-      ['pass', 0.84],
-      ['pass', 0.4],
+    expect(bracket!.results.map((r) => [r.check, r.status, r.limit_deg ?? r.limit_mm])).toEqual([
+      ['overhang', 'pass', 45],
+      ['horizontal_hole', 'pass', 6.35],
+      ['bridge', 'pass', 10],
+      ['island', 'pass', undefined],
+      ['trapped_volume', 'pass', undefined],
+      ['min_wall', 'pass', 0.84],
+      ['smallest_feature', 'pass', 0.4],
+      ['build_volume', 'pass', undefined],
     ]);
-    expect(bracket!.results[3]).toEqual({ check: 'build_volume', status: 'pass', size_mm: [60, 40, 4], usable_mm: [256, 256, 250] });
+    expect(bracket!.results.at(-1)).toEqual({ check: 'build_volume', status: 'pass', size_mm: [60, 40, 4], usable_mm: [256, 256, 250] });
     expect(bracket!.not_checked).toEqual([]);
     expect(lid!.state).toBe('unchecked');
     expect(lid!.error?.code).toBe('not_built');

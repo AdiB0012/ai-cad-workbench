@@ -1,0 +1,25 @@
+{"at":"2026-12-23T00:00:00Z","author":"user","feature":"foot","id":"p1","part":"motor_bracket","schema_version":1,"text":"The foot the bracket is screwed down by"}
+{"at":"2026-12-23T00:00:00Z","author":"user","feature":"upright","id":"p2","part":"motor_bracket","schema_version":1,"text":"The upright the motor sits on"}
+{"at":"2026-12-23T00:00:00Z","author":"user","feature":"bore","id":"p3","part":"motor_bracket","schema_version":1,"text":"The motor's bearing boss passes through"}
+{"at":"2026-12-23T00:00:00Z","author":"user","feature":"motor_screws","id":"p4","part":"motor_bracket","schema_version":1,"text":"Four M3 screws hold the motor, 19 and 25 mm apart"}
+{"at":"2026-12-23T00:00:00Z","author":"user","feature":"foot_screws","id":"p5","part":"motor_bracket","schema_version":1,"text":"Two M3 screws hold the foot"}
+{"at":"2026-12-23T00:00:00Z","author":"user","feature":"block","id":"p6","part":"hole_ok","schema_version":1,"text":"A block with a hole on its side"}
+{"at":"2026-12-23T00:00:00Z","author":"user","feature":"bore","id":"p7","part":"hole_ok","schema_version":1,"text":"The widest hole that prints on its side"}
+{"at":"2026-12-23T00:00:00Z","author":"user","feature":"block","id":"p8","part":"hole_over","schema_version":1,"text":"A block with a hole on its side"}
+{"at":"2026-12-23T00:00:00Z","author":"user","feature":"bore","id":"p9","part":"hole_over","schema_version":1,"text":"A hole just wider than that"}
+{"at":"2026-12-23T00:00:00Z","author":"user","feature":"block","id":"p10","part":"bridge_ok","schema_version":1,"text":"A block with a tunnel"}
+{"at":"2026-12-23T00:00:00Z","author":"user","feature":"tunnel","id":"p11","part":"bridge_ok","schema_version":1,"text":"A tunnel as wide as a roof bridges"}
+{"at":"2026-12-23T00:00:00Z","author":"user","feature":"block","id":"p12","part":"bridge_over","schema_version":1,"text":"A block with a tunnel"}
+{"at":"2026-12-23T00:00:00Z","author":"user","feature":"tunnel","id":"p13","part":"bridge_over","schema_version":1,"text":"A tunnel just wider than that"}
+{"at":"2026-12-23T00:00:00Z","author":"user","feature":"arm","id":"p14","part":"overhang_ok","schema_version":1,"text":"An arm whose underside leans out by 45 degrees"}
+{"at":"2026-12-23T00:00:00Z","author":"user","feature":"arm","id":"p15","part":"overhang_over","schema_version":1,"text":"An arm whose underside leans out a little further"}
+{"at":"2026-12-23T00:00:00Z","author":"user","feature":"frame","id":"p16","part":"island_ok","schema_version":1,"text":"A frame with an opening"}
+{"at":"2026-12-23T00:00:00Z","author":"user","feature":"tooth","id":"p17","part":"island_ok","schema_version":1,"text":"A tooth from the opening's roof down to the plate"}
+{"at":"2026-12-23T00:00:00Z","author":"user","feature":"frame","id":"p18","part":"island_over","schema_version":1,"text":"A frame with an opening"}
+{"at":"2026-12-23T00:00:00Z","author":"user","feature":"tooth","id":"p19","part":"island_over","schema_version":1,"text":"A tooth that ends just above the plate"}
+{"at":"2026-12-23T00:00:00Z","author":"user","feature":"block","id":"p20","part":"hollow_ok","schema_version":1,"text":"A block that is closed all round"}
+{"at":"2026-12-23T00:00:00Z","author":"user","feature":"hollow","id":"p21","part":"hollow_ok","schema_version":1,"text":"A closed hollow whose roof prints by itself"}
+{"at":"2026-12-23T00:00:00Z","author":"user","feature":"block","id":"p22","part":"hollow_over","schema_version":1,"text":"A block that is closed all round"}
+{"at":"2026-12-23T00:00:00Z","author":"user","feature":"hollow","id":"p23","part":"hollow_over","schema_version":1,"text":"A closed hollow whose roof is just wider"}
+{"at":"2026-12-23T00:00:00Z","author":"user","feature":"post","id":"p24","part":"corner_ok","schema_version":1,"text":"A post whose foot runs out at 45 degrees"}
+{"at":"2026-12-23T00:00:00Z","author":"user","feature":"post","id":"p25","part":"corner_over","schema_version":1,"text":"A post whose foot runs out a little steeper"}

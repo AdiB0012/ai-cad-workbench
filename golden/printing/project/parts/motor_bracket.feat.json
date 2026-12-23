@@ -1,0 +1,246 @@
+{
+  "aliases": {},
+  "bodies": [
+    "main"
+  ],
+  "features": [
+    {
+      "entities": [
+        {
+          "id": "f0",
+          "line": {
+            "from": [
+              "-bracket_w / 2",
+              "-foot_d"
+            ],
+            "to": [
+              "bracket_w / 2",
+              "-foot_d"
+            ]
+          }
+        },
+        {
+          "id": "f1",
+          "line": {
+            "from": [
+              "bracket_w / 2",
+              "-foot_d"
+            ],
+            "to": [
+              "bracket_w / 2",
+              "0 mm"
+            ]
+          }
+        },
+        {
+          "id": "f2",
+          "line": {
+            "from": [
+              "bracket_w / 2",
+              "0 mm"
+            ],
+            "to": [
+              "-bracket_w / 2",
+              "0 mm"
+            ]
+          }
+        },
+        {
+          "id": "f3",
+          "line": {
+            "from": [
+              "-bracket_w / 2",
+              "0 mm"
+            ],
+            "to": [
+              "-bracket_w / 2",
+              "-foot_d"
+            ]
+          }
+        }
+      ],
+      "id": "foot_sketch",
+      "intent": "p1",
+      "on": {
+        "plane": "XY"
+      },
+      "type": "sketch"
+    },
+    {
+      "distance": "plate_t",
+      "id": "foot",
+      "intent": "p1",
+      "operation": "new",
+      "profile": "foot_sketch",
+      "type": "extrude"
+    },
+    {
+      "entities": [
+        {
+          "id": "u0",
+          "line": {
+            "from": [
+              "-bracket_w / 2",
+              "0 mm"
+            ],
+            "to": [
+              "bracket_w / 2",
+              "0 mm"
+            ]
+          }
+        },
+        {
+          "id": "u1",
+          "line": {
+            "from": [
+              "bracket_w / 2",
+              "0 mm"
+            ],
+            "to": [
+              "bracket_w / 2",
+              "bracket_w"
+            ]
+          }
+        },
+        {
+          "id": "u2",
+          "line": {
+            "from": [
+              "bracket_w / 2",
+              "bracket_w"
+            ],
+            "to": [
+              "-bracket_w / 2",
+              "bracket_w"
+            ]
+          }
+        },
+        {
+          "id": "u3",
+          "line": {
+            "from": [
+              "-bracket_w / 2",
+              "bracket_w"
+            ],
+            "to": [
+              "-bracket_w / 2",
+              "0 mm"
+            ]
+          }
+        }
+      ],
+      "id": "upright_sketch",
+      "intent": "p2",
+      "on": {
+        "plane": "XZ"
+      },
+      "type": "sketch"
+    },
+    {
+      "distance": "plate_t",
+      "id": "upright",
+      "intent": "p2",
+      "operation": "add",
+      "profile": "upright_sketch",
+      "type": "extrude"
+    },
+    {
+      "entities": [
+        {
+          "circle": {
+            "centre": [
+              "0 mm",
+              "axis_h"
+            ],
+            "d": "bore_d"
+          },
+          "id": "rim"
+        }
+      ],
+      "id": "bore_sketch",
+      "intent": "p3",
+      "on": {
+        "plane": "XZ"
+      },
+      "type": "sketch"
+    },
+    {
+      "distance": "plate_t",
+      "id": "bore",
+      "intent": "p3",
+      "operation": "cut",
+      "profile": "bore_sketch",
+      "type": "extrude"
+    },
+    {
+      "at": [
+        {
+          "at": [
+            "-9.5 mm",
+            "axis_h"
+          ],
+          "id": "left"
+        },
+        {
+          "at": [
+            "9.5 mm",
+            "axis_h"
+          ],
+          "id": "right"
+        },
+        {
+          "at": [
+            "0 mm",
+            "axis_h - 12.5 mm"
+          ],
+          "id": "low"
+        },
+        {
+          "at": [
+            "0 mm",
+            "axis_h + 12.5 mm"
+          ],
+          "id": "high"
+        }
+      ],
+      "depth": "through",
+      "diameter": "screw_d",
+      "id": "motor_screws",
+      "intent": "p4",
+      "kind": "plain",
+      "on": {
+        "face": "upright.end"
+      },
+      "type": "hole"
+    },
+    {
+      "at": [
+        {
+          "at": [
+            "-14 mm",
+            "-20 mm"
+          ],
+          "id": "left"
+        },
+        {
+          "at": [
+            "14 mm",
+            "-20 mm"
+          ],
+          "id": "right"
+        }
+      ],
+      "depth": "through",
+      "diameter": "screw_d",
+      "id": "foot_screws",
+      "intent": "p5",
+      "kind": "plain",
+      "on": {
+        "face": "foot.end"
+      },
+      "type": "hole"
+    }
+  ],
+  "part": "motor_bracket",
+  "schema_version": 1
+}

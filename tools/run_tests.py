@@ -84,6 +84,7 @@ IGNORED = {
     "rebuild_time": "kernel",
     "coupon": "kernel",
     "joint_halves": "kernel",
+    "print_checks": "kernel",
     "recovery": "kernel",
     "workflow": "kernel",
     "feedback": "kernel",
@@ -158,7 +159,7 @@ LAYERS: tuple[Layer, ...] = (
         "golden",
         "Golden projects rebuild to the recorded solids, in the worker and through the core",
         COMMIT,
-        rust=("golden", "rebuild", "rebuild_time", "coupon", "joint_halves"),
+        rust=("golden", "rebuild", "rebuild_time", "coupon", "joint_halves", "print_checks"),
         python=("test_golden.py", "test_references.py", "test_rebuild_time.py"),
     ),
     Layer(

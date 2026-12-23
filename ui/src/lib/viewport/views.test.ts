@@ -1,6 +1,6 @@
 import { Quaternion, Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
-import { directionOf, STANDARD_VIEWS, turnedTo, VIEW_KEYS, viewOf, type StandardView } from './views';
+import { directionOf, showing, STANDARD_VIEWS, turnedTo, VIEW_KEYS, viewOf, type StandardView } from './views';
 
 /** Where the axis `axis` points on the screen of a camera in `view`: [right, up, towards the user]. */
 function onScreen(view: StandardView, axis: [number, number, number]): number[] {
@@ -57,5 +57,33 @@ describe('the standard views (F-109)', () => {
 
   it('each has a key of its own', () => {
     expect(new Set(STANDARD_VIEWS.map((view) => VIEW_KEYS[view])).size).toBe(STANDARD_VIEWS.length);
+  });
+});
+
+describe('looking at faces (F-504)', () => {
+  const iso = directionOf('iso');
+  const down = new Vector3(0, 0, -1);
+
+  it('keeps the direction while it shows any of them', () => {
+    expect(showing(iso, [new Vector3(0, 0, 1)])).toBe(iso);
+    // The wall of a hole faces every way.
+    expect(showing(iso, [down, new Vector3(0, -1, 0)])).toBe(iso);
+    expect(showing(iso, [])).toEqual(iso);
+  });
+
+  it('goes to the other side of an underside', () => {
+    const below = showing(iso, [down, down]);
+    expect(below.length()).toBeCloseTo(1, 9);
+    expect(below.dot(down)).toBeGreaterThan(0.45);
+    // It still looks from the front and the right.
+    expect(below.x).toBeGreaterThan(0.5);
+    expect(below.y).toBeLessThan(-0.5);
+  });
+
+  it('turns to a face it sees from its edge', () => {
+    const front = directionOf('front');
+    const from = showing(front, [new Vector3(2, 0, 0)]);
+    expect(from.x).toBeGreaterThan(0.4);
+    expect(from.y).toBeLessThan(-0.8);
   });
 });

@@ -1,0 +1,115 @@
+{
+  "bodies": {
+    "main": {
+      "area_centre_mm": [
+        15.0,
+        -8.0,
+        12.134454
+      ],
+      "area_inertia_mm4": [
+        369765.826331,
+        627376.492997,
+        510197.333333,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "area_mm2": 3808.0,
+      "bbox_mm": {
+        "max": [
+          30.0,
+          0.0,
+          24.0
+        ],
+        "min": [
+          0.0,
+          -16.0,
+          0.0
+        ],
+        "size": [
+          30.0,
+          16.0,
+          24.0
+        ]
+      },
+      "centre_mm": [
+        15.0,
+        -8.0,
+        13.454545
+      ],
+      "edges": 36,
+      "faces": 14,
+      "inertia_mm5": [
+        600622.545455,
+        1164590.545455,
+        924416.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "names": {
+        "frame.end": 1,
+        "frame.side[e0]": 2,
+        "frame.side[e1]": 1,
+        "frame.side[e2]": 1,
+        "frame.side[e3]": 1,
+        "frame.start": 1,
+        "opening.side[t1]": 1,
+        "opening.side[t2]": 2,
+        "opening.side[t3]": 1,
+        "tooth.end": 1,
+        "tooth.side[k0]": 1,
+        "tooth.side[k1]": 1,
+        "tooth.side[k3]": 1,
+        "tooth.start": 1
+      },
+      "solids": 1,
+      "volume_mm3": 8448.0
+    }
+  },
+  "features": [
+    {
+      "faces_made": [],
+      "id": "section"
+    },
+    {
+      "faces_made": [
+        "frame.end",
+        "frame.side[e0]",
+        "frame.side[e1]",
+        "frame.side[e2]",
+        "frame.side[e3]",
+        "frame.start"
+      ],
+      "id": "frame"
+    },
+    {
+      "faces_made": [],
+      "id": "opening_sketch"
+    },
+    {
+      "faces_made": [
+        "opening.side[t1]",
+        "opening.side[t2]",
+        "opening.side[t3]"
+      ],
+      "id": "opening"
+    },
+    {
+      "faces_made": [],
+      "id": "tooth_sketch"
+    },
+    {
+      "faces_made": [
+        "tooth.end",
+        "tooth.side[k0]",
+        "tooth.side[k1]",
+        "tooth.side[k3]",
+        "tooth.start"
+      ],
+      "id": "tooth"
+    }
+  ],
+  "part": "island_ok",
+  "references": []
+}

@@ -1,0 +1,106 @@
+{
+  "aliases": {},
+  "bodies": [
+    "main"
+  ],
+  "features": [
+    {
+      "entities": [
+        {
+          "id": "e0",
+          "line": {
+            "from": [
+              "0 mm",
+              "0 mm"
+            ],
+            "to": [
+              "12 mm",
+              "0 mm"
+            ]
+          }
+        },
+        {
+          "id": "e1",
+          "line": {
+            "from": [
+              "12 mm",
+              "0 mm"
+            ],
+            "to": [
+              "12 mm",
+              "10 mm"
+            ]
+          }
+        },
+        {
+          "id": "e2",
+          "line": {
+            "from": [
+              "12 mm",
+              "10 mm"
+            ],
+            "to": [
+              "22.4 mm",
+              "20 mm"
+            ]
+          }
+        },
+        {
+          "id": "e3",
+          "line": {
+            "from": [
+              "22.4 mm",
+              "20 mm"
+            ],
+            "to": [
+              "22.4 mm",
+              "24 mm"
+            ]
+          }
+        },
+        {
+          "id": "e4",
+          "line": {
+            "from": [
+              "22.4 mm",
+              "24 mm"
+            ],
+            "to": [
+              "0 mm",
+              "24 mm"
+            ]
+          }
+        },
+        {
+          "id": "e5",
+          "line": {
+            "from": [
+              "0 mm",
+              "24 mm"
+            ],
+            "to": [
+              "0 mm",
+              "0 mm"
+            ]
+          }
+        }
+      ],
+      "id": "section",
+      "intent": "p15",
+      "on": {
+        "plane": "XZ"
+      },
+      "type": "sketch"
+    },
+    {
+      "distance": "16 mm",
+      "id": "arm",
+      "intent": "p15",
+      "operation": "new",
+      "profile": "section",
+      "type": "extrude"
+    }
+  ],
+  "part": "overhang_over",
+  "schema_version": 1
+}
