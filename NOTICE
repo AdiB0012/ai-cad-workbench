@@ -1,0 +1,26 @@
+AI CAD Workbench
+Copyright 2026 AdiB0012 (https://github.com/AdiB0012)
+
+Licensed under the Apache License, Version 2.0, with the “Commons Clause”
+License Condition v1.0, which takes away the right to Sell the software. The
+file LICENSE beside this one holds both texts.
+
+This license covers the app's own code, data and documents. An installer also
+carries software by others. Each part keeps its own license, and the Commons
+Clause does not apply to it. Most are under permissive licenses, such as MIT,
+BSD and Apache 2.0. These ask for more:
+
+- Open CASCADE Technology (https://dev.opencascade.org), the geometry kernel:
+  LGPL 2.1 with the Open CASCADE exception. It ships unmodified, as shared
+  libraries in the folder cadquery_ocp_novtk.libs of the bundled Python, where
+  they can be replaced.
+- FreeImage, which came with the kernel. This software uses the FreeImage open
+  source image library. See http://freeimage.sourceforge.net for details.
+  FreeImage is used under the FreeImage Public License, version 1.0.
+- LibRaw (https://www.libraw.org), which came with the kernel: LGPL 2.1.
+- The Rust crates cssparser, cssparser-macros, dtoa-short, option-ext and
+  selectors (https://crates.io) and the Python package certifi
+  (https://pypi.org/project/certifi): MPL 2.0, unmodified.
+- The GCC runtime libraries libgomp and libgfortran: GPL 3.0 with the GCC
+  Runtime Library Exception. libquadmath: LGPL 2.1.
+- In the AppImage, WebKitGTK and GTK from the build system: LGPL.

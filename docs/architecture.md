@@ -4,7 +4,17 @@ Dec 23, 2026
 
 ## Document information
 
-**Version.** 0.90, draft. It implements Pflichtenheft version 0.17. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.91, draft. It implements Pflichtenheft version 0.18. A change to this document bumps the version and adds a row to the change table.
+
+### Changes in version 0.91
+
+Version 0.91 records the app's license, which the owner chose on 2026-12-23, and what checking the parts the app ships with against it found (ACW-181, NF-25; Pflichtenheft version 0.18).
+
+| Area | Change |
+| --- | --- |
+| Decisions | AD-24: Apache 2.0 with the Commons Clause. |
+| The app's license | New: where the license is named, what the check of the shipped parts covered, and what it found. |
+| Build and packaging | The installers carry `LICENSE` and `NOTICE`. The Linux runtime ships without Berkeley DB. |
 
 ### Changes in version 0.90
 
@@ -2009,6 +2019,8 @@ One repository holds a Cargo workspace, a Python package for the workers and the
 
 ```
 ai-cad-workbench/
+  LICENSE                 # Apache 2.0 with the Commons Clause (AD-24)
+  NOTICE                  # copyright, and the shipped parts whose licenses ask for more than a mention
   Cargo.toml              # workspace, Cargo.lock committed
   docs/                   # Pflichtenheft, architecture, Appendix A and B
   crates/
@@ -2050,9 +2062,20 @@ ai-cad-workbench/
 - Tauri’s bundler makes the Windows installer and the Linux AppImage and .deb; macOS follows in R2.
 - CI installs each installer and starts the app twice with `--smoke`. The app waits until the UI has painted its first frame, prints the start time and exits; the warm start fails CI above 5 s (NF-06).
 - A pinned standalone Python with build123d and OCP ships inside the installer, so no system Python is needed (AD-19). The supervisor starts the geometry worker lazily and keeps it warm (NF-06). The worker runs in Python's isolated mode, so environment variables and the user's packages cannot change what it loads. A release build runs only its bundled Python; a debug build can name another one with `ACW_PYTHON`. Loading OCP holds the interpreter for a moment, so the geometry worker's heartbeat allows 10 s per answer.
-- The installer job stages the runtime with `workers/stage_runtime.py`: it checks the archive's hash, removes Tk, IDLE and turtle, installs the locked wheels and runs the kernel's self-test. Its licence audit reads each package's licence expression, whole License field and classifiers. It fails on GPL or AGPL (NF-25) and on a package that names no licence. A package checked by hand is listed with its version in `workers/runtime.toml`. After install, `acw-app --check-geometry` starts the worker on the bundled Python and records its start time and its slowest `health` answer, which fails the check above the heartbeat's limit; the job also records the install size per OS.
+- The installer job stages the runtime with `workers/stage_runtime.py`: it checks the archive's hash, removes Tk, IDLE and turtle, and Berkeley DB on Linux ("The app's license"), installs the locked wheels and runs the kernel's self-test. Its licence audit reads each package's licence expression, whole License field and classifiers. It fails on GPL or AGPL (NF-25) and on a package that names no licence. A package checked by hand is listed with its version in `workers/runtime.toml`. After install, `acw-app --check-geometry` starts the worker on the bundled Python and records its start time and its slowest `health` answer, which fails the check above the heartbeat's limit; the job also records the install size per OS.
 - Rust and Python dependencies are locked with hashes, and releases are signed (NF-14).
 - A licence check in CI confirms that GPL and AGPL tools are only called as separate programs (NF-25).
+- Each installer carries `LICENSE` and `NOTICE` beside the app's other resources (`crates/acw-app/tauri.bundle.json`).
+
+### The app's license
+
+- The app is under Apache 2.0 with the Commons Clause (AD-24). `LICENSE` holds both texts, the clause first, so nobody who opens it takes the app for plain Apache 2.0. `NOTICE` names the copyright holder and the shipped parts whose licenses ask for more than a mention.
+- No SPDX identifier names the pair. The crates therefore name the file (`license-file`), and so does `ui/package.json`. The Python project and the installers use the identifier `LicenseRef-Apache-2.0-with-Commons-Clause`. A test checks the crates and the installers' files (`crates/acw-app/tests/dependencies.rs`).
+- The clause holds for the app's own code only. A shipped part keeps its license, and with it the right to sell that part.
+- The GPL and the AGPL allow no further restriction such as the clause. So the app's code cannot be combined with GPL or AGPL code; such tools stay separate programs (NF-25).
+- On 2026-12-23 every part the installers ship was checked against the license: the Rust crates of the app on Windows and Linux, the npm packages in the UI, the Python packages, the native libraries inside their wheels and the bundled Python itself. All may ship with the app, but one: the bundled Python for Linux has Berkeley DB 6.0.19 built into its `_dbm` module. Its Sleepycat License asks that software using it be freely redistributable, which the Commons Clause may not meet. The worker never loads the module, so the stage script removes it.
+- The stage script's audit reads what a package says about itself. The kernel's wheel names only Apache 2.0, yet also carries OpenCascade (LGPL), FreeImage (its own license or the GPL; the app takes its own) and LibRaw (LGPL or CDDL). A new or updated wheel with native libraries therefore needs a look by hand.
+- The shipped data holds sizes and material values, each with its source. They are facts: no file of a vendor, a standard or a slicer is copied.
 
 ### Tests
 
@@ -2131,13 +2154,14 @@ Each decision has one status. **From spec:** taken from the Pflichtenheft. **Acc
 | AD-21 | The OS keychain in `acw-net` is keyring-core with one store crate per system: windows-native-keyring-store, and zbus-secret-service-keyring-store with RustCrypto. No file fallback | keyring-core is the maintained successor of the keyring crate, MIT or Apache 2.0. zbus speaks D-Bus in Rust, so Linux needs no libdbus at build or run time. On Windows a key is saved with Local persistence, so it never roams to other computers of a domain. The owner accepted this on ACW-47 | Accepted |
 | AD-22 | Claude on the user's own plan runs through their Claude Code: the adapter starts `claude -p` with stream-json, and Claude Code holds the sign-in and makes the connection. The app never handles a claude.ai sign-in, and the API key stays the default for anyone else. Claude Code's own tools are off; AD-23 says how it calls the app's | The owner wants to use his Claude plan without an API key, for his own use. Anthropic's help article "Use the Claude Agent SDK with your Claude plan" (support.claude.com, article 15036540, read 2026-12-19) says `claude -p` draws from the plan's limits when Claude Code is signed in with the plan. Running the CLI needs no new dependency and no SDK. Claude Code connects on its own, outside `acw-net` (rule 10): the guard refuses a reply in local-only mode before the program starts, and logs the main host once it runs. The owner accepted this on ACW-80 | Accepted |
 | AD-23 | Claude on the user's plan calls the app's tools over the app's own MCP server, and the app's agent loop drives every step. Claude Code runs across the steps of a turn: a message that calls tools comes back to the loop as a reply, the loop runs the calls, and the next request hands Claude Code their results. Each run gets a server and a random token of its own, over MCP's streamable HTTP on loopback. The token travels in an environment variable that the configuration file names | One loop keeps one set of rules: the tool gate, the tools of each phase, the turn's limits, the stop, the Allow card and Verify hold as with an API key, and one turn stays one transaction (AD-16, AD-18). Had Claude Code driven the turn, each of them would need a second version that waits inside a tool call. A new Claude Code for every step would lose the model's own record of the turn, its thinking and its prompt cache. HTTP on loopback lets the server live in the app; stdio would need a helper program that Claude Code starts and that reaches the app by another channel. A command line can be read by every program on the computer, and a file outlives a crash; an environment variable has neither problem. `acw-mcp` uses rmcp, as spec section 8 names it. Checked against Claude Code 2.1.355. The owner decided on ACW-83 that the tools come over the app's MCP server | Accepted |
+| AD-24 | The app is under Apache 2.0 with the Commons Clause. That makes it source-available, not open source as the Open Source Initiative defines it | The owner wants everyone to use, change and share the app for free, also at work, and nobody else to sell it or a changed version. Apache 2.0 alone allows selling. A license can be loosened later, but a version once released under a looser one stays free to use that way. The owner chose this on 2026-12-23 (ACW-19) | Accepted |
 
 ### Open questions
 
 - Which naming rules survive the R0 reference tests? Can the worker read the kernel’s history for every feature type through OCP, and do role names cover fillets and patterns?
 - Is the mesh path fast enough on Windows for a 1-million-triangle part: the cache file from the worker, then `mesh://` into the webview? R0 measures both legs. The fallbacks are binary frames from the worker and Tauri’s raw binary IPC.
 - Is an AMS attached to the owner's P1S? This decides material routing (F-806).
-- Does the planegcs port’s licence allow shipping inside an Apache 2.0 app?
+- Does the planegcs port’s licence allow shipping inside the app, under the license of AD-24?
 - Do release builds offer Claude on the user's plan? AD-22 covers the owner's own use; for anyone else the API key is the default.
 - Where do detected capabilities live across sessions (F-302)? This document puts them in the library database, which has no table for them yet; until it has, the core keeps them for the session and detects again after a restart. Values set by hand are kept in `settings.json`.
 - May the user set every capability by hand, as F-302 says? The adapters decide some themselves: Claude on the plan gives no structured output (AD-22), and both Claude adapters only stream. Setting those would change nothing the adapter sends, so the settings show them as set by the app.

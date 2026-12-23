@@ -4,6 +4,7 @@ description = "The agent evaluation suite's headless runner: the app's agent and
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license-file.workspace = true
 publish.workspace = true
 
 [lints]

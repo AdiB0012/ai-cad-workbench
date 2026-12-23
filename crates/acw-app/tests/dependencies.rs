@@ -1,6 +1,7 @@
-//! What the app is built from (NF-14, NF-16, NF-17): every locked package
-//! is pinned by its hash, no package reports on the user or updates the
-//! app, and only `acw-net` opens connections to other computers (AD-08).
+//! What the app is built from (NF-14, NF-16, NF-17, NF-25): every locked
+//! package is pinned by its hash, no package reports on the user or updates
+//! the app, only `acw-net` opens connections to other computers (AD-08), and
+//! the app's license is named and shipped (AD-24).
 
 // Test helpers sit outside #[test] functions, where clippy.toml allows unwrap.
 #![allow(clippy::unwrap_used)]
@@ -465,5 +466,41 @@ fn the_geometry_worker_imports_no_network_module() {
                 );
             }
         }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// NF-25: the app's own license
+
+/// `LICENSE` holds the Commons Clause and Apache 2.0, every crate names it,
+/// and every installer carries it and `NOTICE` (AD-24).
+#[test]
+fn every_crate_and_installer_names_the_license() {
+    let license = read("LICENSE");
+    let clause = license.find("“Commons Clause” License Condition v1.0");
+    let apache = license.find("Version 2.0, January 2004");
+    assert!(clause.is_some() && apache.is_some(), "LICENSE lacks a text");
+
+    let workspace = toml("Cargo.toml");
+    assert_eq!(
+        workspace["workspace"]["package"]["license-file"].as_str(),
+        Some("LICENSE")
+    );
+    for (name, manifest) in crates() {
+        let inherited = manifest["package"]
+            .get("license-file")
+            .and_then(|l| l.get("workspace"))
+            .and_then(toml::Value::as_bool);
+        assert_eq!(inherited, Some(true), "{name} names no license file");
+    }
+
+    let bundle: Value = serde_json::from_str(&read("crates/acw-app/tauri.bundle.json")).unwrap();
+    for file in ["LICENSE", "NOTICE"] {
+        assert!(root().join(file).is_file(), "{file} is missing");
+        assert_eq!(
+            bundle["bundle"]["resources"][format!("../../{file}")],
+            file,
+            "the installers lack {file}"
+        );
     }
 }

@@ -3,6 +3,8 @@ name = "acw-workers"
 version = "0.1.0"
 description = "Worker processes of the AI CAD Workbench: the geometry worker in R1."
 requires-python = "==3.12.*"
+# Apache 2.0 with the Commons Clause: the file LICENSE at the repository's root.
+license = "LicenseRef-Apache-2.0-with-Commons-Clause"
 dependencies = [
     "build123d==0.13.0",
     # Packs display meshes (mesh.py). Already in the runtime through build123d.

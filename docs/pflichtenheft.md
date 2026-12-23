@@ -9,7 +9,7 @@ The AI CAD Workbench is a desktop app where an AI agent builds parametric CAD mo
 | Item | Value |
 | --- | --- |
 | Product | AI CAD Workbench (working title) |
-| Document | Pflichtenheft, version 0.17, draft |
+| Document | Pflichtenheft, version 0.18, draft |
 | Architecture and specification | Drafted by Claude as senior architect and developer |
 | Basis | No separate Lastenheft exists. This document covers both the owner's wishes and the technical answer to them. |
 
@@ -18,6 +18,14 @@ The AI CAD Workbench is a desktop app where an AI agent builds parametric CAD mo
 **Priority.** Must, Should or Could. Anything the product will not do is listed under non-goals in section 1.
 
 **Releases.** R0 spike, R1 MVP (one part that prints and fits), R2 build-around, R3 optimize, R4 later. Section 9 has the plan and the effort.
+
+### Changes in version 0.18
+
+Version 0.18 records the owner's decision on the app's license (ACW-19, ACW-181).
+
+| Area | Change |
+| --- | --- |
+| Open decisions | The app is under Apache 2.0 with the Commons Clause, in place of Apache 2.0 alone. Everyone may use, change and share it; nobody else may sell it. |
 
 ### Changes in version 0.17
 
@@ -888,7 +896,7 @@ All except the product name should be settled during the R0 spike.
 | Daily printer connection path | Bambu Connect; Developer Mode only if the owner accepts losing Bambu cloud and the Handy app | Keeps cloud features unless the owner opts out |
 | UI technology | Tauri with a web viewport (Three.js), decided | Mature 3D viewer, fast UI work, Rust backend; native egui and wgpu is the fallback |
 | Source of truth for parts | Typed feature graph in JSON (section 5) | Tools can validate and edit it safely |
-| App license | Open source under Apache 2.0 | Compatible with build123d and OpenCascade; invites contributors |
+| App license | Apache 2.0 with the Commons Clause, decided | Anyone may use, change and share the app for free, also at work, and nobody else may sell it. With the clause it is source-available, not open source as the Open Source Initiative defines it. The parts the app ships with allow it (architecture, AD-24) |
 | Target hardware for local models | 16–24 GB VRAM class | Sets the bar for AC-02 |
 | 2D constraint solver for the sketch editor (F-108) | planegcs from FreeCAD | Comes from FreeCAD under LGPL; no solver is written in-house, and GPL code is never linked (NF-25) |
 | Reference layout for the F1 car (F-413) | Rear-motor pan car with a direct-drive rear axle | Fewest drivetrain parts for a first build; common in RC Formula cars |
