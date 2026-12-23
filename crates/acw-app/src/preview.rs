@@ -20,6 +20,7 @@ use acw_tools::mass::Weight;
 use serde::Serialize;
 use serde_json::{Map, Value};
 
+use crate::assembly::{ElementChange, PlaceChange, Stood};
 use crate::target::TargetChange;
 use crate::workbench::{FeatureView, PartMesh, features_of};
 
@@ -32,6 +33,12 @@ pub struct PreviewView {
     /// What the change does to the project's target and the parts' own
     /// (F-800).
     pub targets: Vec<TargetChange>,
+    /// Each element of the skeleton the change adds, removes, alters or
+    /// moves, by name (F-117).
+    pub skeleton: Vec<ElementChange>,
+    /// Each place the change adds, removes, alters or moves, by name
+    /// (F-119).
+    pub places: Vec<PlaceChange>,
     /// Each part the change adds, removes or alters, in the staged model's
     /// order, then the parts it removes.
     pub parts: Vec<PartChange>,
@@ -215,19 +222,25 @@ pub struct FieldChange {
     pub after: Option<Value>,
 }
 
-/// The preview of the change from `committed` to `staged`. `ghost` holds
-/// the staged meshes of each part whose rebuild the change alters, which
-/// includes a part whose graph is the same but uses a changed parameter.
-/// `before` and `after` hold what the rebuilds measured, by part, each
-/// weighed for its own model's targets; a part whose mass alone changes is
-/// listed too.
-pub fn view(
-    committed: &ProjectState,
-    staged: &ProjectState,
-    ghost: Vec<PartMesh>,
-    before: &BTreeMap<String, Measured>,
-    after: &BTreeMap<String, Measured>,
-) -> PreviewView {
+/// One side of a waiting change: the model, and what is known of it.
+#[derive(Clone, Copy)]
+pub struct Side<'a> {
+    pub model: &'a ProjectState,
+    /// What the rebuilds measured, by part, each weighed for this model's
+    /// targets.
+    pub measured: &'a BTreeMap<String, Measured>,
+    /// Where the parts stand.
+    pub stood: &'a [Stood],
+}
+
+/// The preview of the change from `was` to `now`. `ghost` holds the staged
+/// meshes of each part whose rebuild the change alters, which includes a
+/// part whose graph is the same but uses a changed parameter. A part whose
+/// mass alone changes is listed too.
+pub fn view(was: Side<'_>, now: Side<'_>, ghost: Vec<PartMesh>) -> PreviewView {
+    let (committed, staged) = (was.model, now.model);
+    let (before, after) = (was.measured, now.measured);
+    let places = crate::assembly::place_changes(committed, staged, was.stood, now.stood);
     let change = committed.diff(staged);
     let rebuilt: BTreeSet<&str> = ghost.iter().map(|m| m.part.as_str()).collect();
     let mut parts = Vec::new();
@@ -265,6 +278,8 @@ pub fn view(
     PreviewView {
         parameters: parameter_changes(committed, staged),
         targets: crate::target::changes(committed, staged),
+        skeleton: crate::assembly::element_changes(committed, staged),
+        places,
         parts,
         meshes: ghost,
     }
@@ -426,7 +441,11 @@ fn moved<'a>(
 /// Each field of `before` and `after` that differs, in `after`'s order,
 /// then the fields only `before` has. A group's fields, such as a
 /// pattern's `linear.count`, are compared one by one.
-fn compare(before: &Map<String, Value>, after: &Map<String, Value>, out: &mut Vec<FieldChange>) {
+pub(crate) fn compare(
+    before: &Map<String, Value>,
+    after: &Map<String, Value>,
+    out: &mut Vec<FieldChange>,
+) {
     let keys = after
         .keys()
         .chain(before.keys().filter(|k| !after.contains_key(*k)));
@@ -493,6 +512,22 @@ mod tests {
             bodies: Vec::new(),
             error: None,
         }
+    }
+
+    /// The preview of a change that places no part.
+    fn view(
+        committed: &ProjectState,
+        staged: &ProjectState,
+        ghost: Vec<PartMesh>,
+        before: &BTreeMap<String, Measured>,
+        after: &BTreeMap<String, Measured>,
+    ) -> PreviewView {
+        let side = |model, measured| Side {
+            model,
+            measured,
+            stood: &[],
+        };
+        super::view(side(committed, before), side(staged, after), ghost)
     }
 
     fn measured(z: f64, volume: f64) -> Measured {

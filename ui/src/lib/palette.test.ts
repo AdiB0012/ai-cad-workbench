@@ -46,7 +46,7 @@ describe('command palette', () => {
     expect(entries.find((e) => e.id === 'mode.print')).toEqual({
       id: 'mode.print',
       title: 'Switch to Print prep mode',
-      shortcut: 'Ctrl+2',
+      shortcut: 'Ctrl+3',
       enabled: true,
     });
     expect(entries.find((e) => e.id === 'checks.showHistory')?.title).toBe('Show history');

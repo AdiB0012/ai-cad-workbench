@@ -3,7 +3,7 @@
 // compares the two models; this only words and formats what it sent.
 // Lengths show to 0.01 mm (NF-21); units come from the message files
 // (NF-19).
-import type { FieldChange, InputValue, Measured, PreviewView, TargetChange, Valued, Weight } from './core';
+import type { ElementChange, FieldChange, InputValue, Measured, PlaceChange, PreviewView, TargetChange, Valued, Vec3, Weight } from './core';
 import { grams } from './mass';
 import type { MessageKey } from './i18n/index.svelte';
 import { madeForLine } from './target';
@@ -112,9 +112,43 @@ function targetRow({ part, before, after }: TargetChange, t: Translate): Preview
   return { label, before: null, after: now, note: t(note) };
 }
 
+/** A point of the project, in mm. */
+function pointText([x, y, z]: Vec3, t: Translate): string {
+  // Not "-0.00": a turn leaves such a zero.
+  const n = (value: number) => (Math.abs(value) < 0.005 ? 0 : value).toFixed(2);
+  return t('preview.point', { x: n(x), y: n(y), z: n(z) });
+}
+
+/** What an element or a place that comes, goes or moves shows: where it was and where it is then. */
+function positionRow(label: string, change: ElementChange['change'], was: Vec3 | null, now: Vec3 | null, t: Translate): PreviewRow {
+  const note = change === 'added' ? t('preview.new') : change === 'removed' ? t('preview.removed') : null;
+  const before = change === 'added' || !was ? null : pointText(was, t);
+  const after = change === 'removed' || !now ? null : pointText(now, t);
+  return { label, before, after, note: note ?? (before === null && after === null ? t('preview.changed') : null) };
+}
+
+/** An element of the skeleton: where it goes, or the values written otherwise when it stays there (F-117). */
+function elementRows(e: ElementChange, t: Translate): PreviewRow[] {
+  const label = t('preview.skeleton', { name: e.name });
+  const row = positionRow(label, e.change, e.before?.point ?? null, e.after?.point ?? null, t);
+  return e.change !== 'changed' || row.before !== row.after || e.fields.length === 0
+    ? [row]
+    : e.fields.map((field) => fieldRow(label, field, t));
+}
+
+/** A place: where the part's origin goes, that the part turns there, or what is written otherwise (F-111, F-119). */
+function placeRows(p: PlaceChange, t: Translate): PreviewRow[] {
+  const label = t('preview.place', { name: p.place });
+  const row = positionRow(label, p.change, p.before?.move_mm ?? null, p.after?.move_mm ?? null, t);
+  if (p.change !== 'changed' || row.before !== row.after) return [row];
+  if (p.moves) return [{ label, before: null, after: null, note: t('preview.turned') }];
+  return p.fields.length === 0 ? [row] : p.fields.map((field) => fieldRow(label, field, t));
+}
+
 /**
  * The rows of the preview: the named parameters first, then what the
- * project and its parts are made for, then each part with
+ * project and its parts are made for, then the elements of the skeleton and
+ * the places that change or move, then each part with
  * its size along each axis, its volume and its estimated mass where they
  * change, its own fields and its features. A new part shows its whole size.
  */
@@ -132,6 +166,8 @@ export function previewRows(preview: PreviewView, t: Translate): PreviewRow[] {
     rows.push({ label: p.name, before, after, note });
   }
   rows.push(...preview.targets.map((change) => targetRow(change, t)));
+  rows.push(...preview.skeleton.flatMap((change) => elementRows(change, t)));
+  rows.push(...preview.places.flatMap((change) => placeRows(change, t)));
   for (const part of preview.parts) {
     if (part.change !== 'changed') {
       rows.push({

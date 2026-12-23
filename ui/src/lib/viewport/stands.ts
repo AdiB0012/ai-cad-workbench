@@ -1,0 +1,112 @@
+// What the scene draws where (docs/architecture.md, "Viewport"). In Design
+// mode each part stands as it was modeled. In Assemble mode it stands at
+// each of its places, so one part may show several times; a part in no
+// place shows as modeled until it gets one, and a place the core could not
+// work out shows nothing (F-111). The core works the poses out: the window
+// only draws there.
+import type { Mode } from '../modes';
+import type { PartMesh, PlaceChange, PlaceView, Pose } from '../core';
+import type { LoadedBody } from './loader';
+import type { SceneBody } from './scene';
+
+/** One body of a part at one place, as the scene draws it. */
+export interface Stand {
+  /**
+   * Names the body in the scene. As modeled it is the mesh's handle, so two
+   * parts of one shape share a body there; at a place it is a body of its own.
+   */
+  key: string;
+  handle: string;
+  part: string;
+  /** The place, or `null` for a part that shows as modeled. */
+  place: string | null;
+  pose: Pose | null;
+  /** The names of each face, as the meshes slice has them. */
+  faces: string[][];
+}
+
+/** Every body of `meshes` as the mode `mode` shows it. */
+export function standsOf(mode: Mode['id'], meshes: PartMesh[], places: PlaceView[]): Stand[] {
+  if (mode !== 'assemble') return meshes.flatMap((mesh) => at(mesh, null, null));
+  return meshes.flatMap((mesh) => {
+    const own = places.filter((p) => p.part === mesh.part);
+    if (own.length === 0) return at(mesh, null, null);
+    return own.flatMap(({ place, pose }) => (pose ? at(mesh, place, pose) : []));
+  });
+}
+
+function at({ part, bodies }: PartMesh, place: string | null, pose: Pose | null): Stand[] {
+  return bodies.map(({ handle, faces }) => ({
+    key: place === null ? handle : `${place}|${handle}`,
+    handle,
+    part,
+    place,
+    pose,
+    faces,
+  }));
+}
+
+/** What a waiting change shows over the model (F-205). */
+export interface Ghost {
+  /** The parts' meshes the ghost draws: the staged ones, and the model's for a part that only moves. */
+  meshes: PartMesh[];
+  stands: Stand[];
+}
+
+/**
+ * The ghost of a waiting change. As modeled, it shows the parts the change
+ * alters. In Assemble mode it shows each altered part at its staged places,
+ * and each part the change places or moves at its new place.
+ */
+export function ghostOf(mode: Mode['id'], staged: PartMesh[], meshes: PartMesh[], places: PlaceView[], changes: PlaceChange[]): Ghost {
+  if (mode !== 'assemble') return { meshes: staged, stands: standsOf(mode, staged, []) };
+  const altered = new Set(staged.map((m) => m.part));
+  const changed = new Map(changes.map((c) => [c.place, c]));
+  // The staged places: those the change leaves alone, and those it adds or alters.
+  const then = [
+    ...places.filter((p) => !changed.has(p.place)).map(({ place, part, pose }) => ({ place, part, pose })),
+    ...changes.filter((c) => c.change !== 'removed').map(({ place, part, after }) => ({ place, part, pose: after })),
+  ];
+  const stands: Stand[] = [];
+  const drawn = new Set<string>();
+  for (const { place, part, pose } of then) {
+    const change = changed.get(place);
+    if (!pose || !(altered.has(part) || change?.moves || change?.change === 'added')) continue;
+    const mesh = staged.find((m) => m.part === part) ?? meshes.find((m) => m.part === part);
+    if (!mesh) continue;
+    drawn.add(part);
+    stands.push(...at(mesh, place, pose));
+  }
+  for (const mesh of staged) {
+    if (!then.some((p) => p.part === mesh.part)) stands.push(...at(mesh, null, null));
+    drawn.add(mesh.part);
+  }
+  return { meshes: [...staged, ...meshes.filter((m) => drawn.has(m.part) && !altered.has(m.part))], stands };
+}
+
+/**
+ * The bodies of the saved model a waiting change takes the place of: they
+ * show see-through (F-205). `parts` are the parts it adds, alters or removes.
+ */
+export function replacedBy(stands: Stand[], parts: ReadonlySet<string>, changes: PlaceChange[]): string[] {
+  const left = new Set(changes.filter((c) => c.moves || c.change === 'removed').map((c) => c.place));
+  // A part that gets its first place leaves the spot it showed at.
+  const placed = new Set(changes.filter((c) => c.change === 'added').map((c) => c.part));
+  return stands
+    .filter(({ part, place }) => parts.has(part) || (place === null ? placed.has(part) : left.has(place)))
+    .map((s) => s.key);
+}
+
+/** The bodies to draw: each stand with its loaded mesh. One whose mesh did not load is left out. */
+export function sceneBodies(stands: Stand[], loaded: LoadedBody[]): SceneBody[] {
+  return stands.flatMap(({ key, part, handle, pose }) => {
+    const body = loaded.find((b) => b.part === part && b.handle === handle);
+    return body ? [{ key, pose, mesh: body.mesh, waiting: body.waiting, standard: body.standard }] : [];
+  });
+}
+
+/** The bodies only hidden parts have: parts of one shape share a body as modeled, which shows while one of them does (F-109). */
+export function hiddenKeys(stands: Stand[], hidden: ReadonlySet<string>): string[] {
+  const shown = new Set(stands.filter((s) => !hidden.has(s.part)).map((s) => s.key));
+  return stands.map((s) => s.key).filter((key) => !shown.has(key));
+}

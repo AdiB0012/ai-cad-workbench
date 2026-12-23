@@ -18,6 +18,8 @@ export interface EdgeRef {
 /** One picked face or edge: its part and the reference that names it, or `null` when none can. */
 export interface Picked<Ref = FaceRef | EdgeRef> {
   part: string;
+  /** The place it was picked at, in Assemble mode: one part at two places is two things to measure between. */
+  place?: string | null;
   ref: Ref | null;
 }
 
@@ -90,7 +92,7 @@ export async function measure(
   if (!first) {
     return [];
   }
-  if (second && second.part !== first.part) {
+  if (second && (second.part !== first.part || second.place !== first.place)) {
     return [{ key: 'viewport.measureOnePart', params: {} }];
   }
   const refs = picks.map((p) => p.ref);

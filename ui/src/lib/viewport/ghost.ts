@@ -16,6 +16,7 @@ import {
   Vector3,
 } from 'three';
 import { edgeSegments } from './mesh';
+import { stand } from './pose';
 import type { SceneBody } from './scene';
 
 /** How see-through the ghost is. */
@@ -56,7 +57,7 @@ export class GhostLayer {
   /** What the scene draws: one group per body. */
   readonly group = new Group();
   private readonly bodies = new Map<string, Body>();
-  /** The handles of the bodies whose part the user hid (F-109). */
+  /** The keys of the bodies whose part the user hid (F-109). */
   private hidden = new Set<string>();
   private readonly faces = faces(OPACITY);
   private readonly waitingFaces = faces(WAITING_OPACITY);
@@ -69,21 +70,21 @@ export class GhostLayer {
 
   /**
    * Draws `bodies`, and nothing else; an empty list takes the ghost away.
-   * A handle drawn before keeps its geometry. A body whose part waits for
-   * a rebuild draws fainter.
+   * A body drawn before keeps its geometry. One whose part waits for a
+   * rebuild draws fainter.
    */
   set(bodies: SceneBody[]): void {
-    const listed = new Set(bodies.map((b) => b.handle));
-    for (const [handle, body] of this.bodies) {
-      if (!listed.has(handle)) {
+    const listed = new Set(bodies.map((b) => b.key));
+    for (const [key, body] of this.bodies) {
+      if (!listed.has(key)) {
         this.group.remove(body.group);
         body.mesh.geometry.dispose();
         body.edges.geometry.dispose();
-        this.bodies.delete(handle);
+        this.bodies.delete(key);
       }
     }
-    for (const { handle, mesh: parsed, waiting } of bodies) {
-      let body = this.bodies.get(handle);
+    for (const { key, pose, mesh: parsed, waiting } of bodies) {
+      let body = this.bodies.get(key);
       if (!body) {
         const geometry = new BufferGeometry();
         geometry.setAttribute('position', new BufferAttribute(parsed.positions, 3));
@@ -99,28 +100,29 @@ export class GhostLayer {
         mesh.renderOrder = 1;
         edges.renderOrder = 2;
         const group = new Group();
-        group.name = `ghost:${handle}`;
+        group.name = `ghost:${key}`;
         group.add(mesh, edges);
         body = { group, mesh, edges, waiting };
-        this.bodies.set(handle, body);
+        this.bodies.set(key, body);
         this.group.add(group);
       }
+      stand(body.group, pose);
       body.waiting = waiting;
       body.mesh.material = waiting ? this.waitingFaces : this.faces;
       body.edges.material = waiting ? this.waitingEdges : this.edges;
-      body.group.visible = !this.hidden.has(handle);
+      body.group.visible = !this.hidden.has(key);
     }
     this.dashes();
   }
 
   /**
-   * Hides the bodies `handles` names, and shows every other one (F-109). A
+   * Hides the bodies `keys` names, and shows every other one (F-109). A
    * hidden body stays loaded, so it shows again at once.
    */
-  setHidden(handles: Iterable<string>): void {
-    this.hidden = new Set(handles);
-    for (const [handle, { group }] of this.bodies) {
-      group.visible = !this.hidden.has(handle);
+  setHidden(keys: Iterable<string>): void {
+    this.hidden = new Set(keys);
+    for (const [key, { group }] of this.bodies) {
+      group.visible = !this.hidden.has(key);
     }
     this.dashes();
   }

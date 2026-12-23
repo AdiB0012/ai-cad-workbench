@@ -1,0 +1,208 @@
+<script lang="ts">
+  // The card around a form of Assemble mode (F-111, F-117): the fields, what
+  // the change would do, and Apply. Before Apply it asks the core for the
+  // answer the change would get, so the parts it moves are listed first
+  // (F-119); nothing is committed. Apply sends the same call as one undo
+  // step (F-107).
+  import type { Snippet } from 'svelte';
+  import { getContext, onMount, untrack } from 'svelte';
+  import type { Actions } from '../lib/actions';
+  import type { EditResult } from '../lib/core';
+  import type { CoreState } from '../lib/core-state.svelte';
+  import { Coalescer } from '../lib/edit/coalesce';
+  import { t } from '../lib/i18n/index.svelte';
+  import type { View } from '../lib/view.svelte';
+  import ActionButton from './ActionButton.svelte';
+  import EditResultLine from './EditResultLine.svelte';
+  import Notice from './Notice.svelte';
+  import Working from './Working.svelte';
+
+  let {
+    title,
+    tool,
+    input,
+    was = null,
+    label,
+    remove = null,
+    children,
+  }: {
+    title: string;
+    tool: string;
+    /** The call the fields make, or `null` while one they need is empty. */
+    input: object | null;
+    /** The call that makes what is there now, or `null` for something new. */
+    was?: object | null;
+    /** What the history calls the change. */
+    label: string;
+    /** The call that takes out what the form is about, and its name in the history. */
+    remove?: { input: object; label: string; text: 'layout.remove' | 'layout.takeOut' } | null;
+    children: Snippet;
+  } = $props();
+
+  // The next card may come before this one is gone, so each has its own actions.
+  const uid = $props.id();
+  const actions = getContext<Actions>('actions');
+  const core = getContext<CoreState>('core');
+  const view = getContext<View>('view');
+  let card = $state<HTMLElement>();
+  let sending = $state(false);
+  /** The last try did not reach the tool; `core.failure` says why. */
+  let failed = $state(false);
+  /** The newest answer of the core, and the call it is about. */
+  let answer = $state.raw<{ call: string; result: EditResult } | null>(null);
+
+  /** The change the fields make, or `null` while they make none. */
+  const call = $derived(input && JSON.stringify(input) !== JSON.stringify(was) ? JSON.stringify(input) : null);
+  const live = new Coalescer<string>(async (asked) => {
+    const result = await core.preview(tool, JSON.parse(asked));
+    if (result && asked === call) answer = { call: asked, result };
+  });
+  $effect(() => {
+    // What the change would do follows the fields, and the model below them.
+    void core.project?.revision;
+    const asked = call;
+    untrack(() => {
+      failed = false;
+      if (asked) live.push(asked);
+      else live.drop();
+    });
+  });
+
+  function close(): void {
+    view.layoutForm = null;
+  }
+
+  async function send(what: object, name: string): Promise<void> {
+    if (sending) return;
+    sending = true;
+    const form = view.layoutForm;
+    const result = await core.edit(tool, $state.snapshot(what), name);
+    sending = false;
+    if (result?.ok) {
+      if (view.layoutForm === form) close();
+    } else {
+      failed = result === null;
+      if (result) answer = { call: JSON.stringify(what), result };
+    }
+  }
+
+  $effect.pre(() => {
+    const removes = [
+      actions.register({
+        id: `layout.apply.${uid}`,
+        label: () => 'layout.apply',
+        palette: false,
+        enabled: () => call !== null && !sending,
+        run: () => void (input && send(input, label)),
+      }),
+      actions.register({ id: `layout.cancel.${uid}`, label: () => 'form.cancel', palette: false, enabled: () => !sending, run: close }),
+      actions.register({
+        id: `layout.remove.${uid}`,
+        label: () => remove?.text ?? 'layout.remove',
+        title: () => remove?.text ?? 'layout.remove',
+        palette: false,
+        enabled: () => remove !== null && !sending,
+        run: () => void (remove && send(remove.input, remove.label)),
+      }),
+    ];
+    return () => removes.forEach((unregister) => unregister());
+  });
+
+  onMount(() => card?.querySelector<HTMLElement>('input, select')?.focus());
+
+  function onkeydown(event: KeyboardEvent): void {
+    if (event.isComposing) return;
+    const field = event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement;
+    if (event.key === 'Enter' && event.target instanceof HTMLInputElement) actions.run(`layout.apply.${uid}`);
+    else if (event.key === 'Escape' && field && !sending) close();
+    else return;
+    event.preventDefault();
+  }
+</script>
+
+<!-- Enter in a field applies the form and Escape leaves it, as its buttons do. -->
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+<div class="card form" role="group" aria-label={title} bind:this={card} {onkeydown}>
+  <h4>{title}</h4>
+  {@render children()}
+  {#if answer && (answer.call === call || !answer.result.ok)}
+    <EditResultLine result={answer.result} layout />
+  {/if}
+  {#if failed && core.failure}<Notice failure={core.failure} dismiss={false} />{/if}
+  <div class="choices">
+    <Working busy={sending} />
+    {#if remove}<span class="remove"><ActionButton id={`layout.remove.${uid}`} variant="text" /></span>{/if}
+    <ActionButton id={`layout.cancel.${uid}`} variant="text" tone="secondary" />
+    <ActionButton id={`layout.apply.${uid}`} variant="text" tone="primary" />
+  </div>
+</div>
+
+<style>
+  .form {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin: 2px 0 8px;
+    padding: 10px 12px;
+  }
+  h4 {
+    margin: 0;
+    font-size: 13px;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+  .form :global(.field:not(.triple)) {
+    display: grid;
+    grid-template-columns: 76px minmax(0, 1fr);
+    align-items: center;
+    gap: 2px 8px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+  .form :global(.field > :first-child) {
+    color: var(--muted);
+    overflow-wrap: anywhere;
+  }
+  .form :global(.values) {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+  }
+  .form :global(input[type='text']),
+  .form :global(select) {
+    width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+    font: inherit;
+    padding: 3px 7px;
+    border: 1px solid var(--input-border);
+    border-radius: 6px;
+    background: var(--card);
+    color: var(--text);
+  }
+  .form :global(input[type='checkbox']) {
+    justify-self: start;
+    margin: 0;
+  }
+  .form :global(.hint) {
+    grid-column: 2;
+    margin: 0;
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .choices {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 6px;
+  }
+  .choices :global(.btn) {
+    padding: 4px 10px;
+  }
+  .remove {
+    margin-right: auto;
+    color: var(--bad);
+  }
+</style>

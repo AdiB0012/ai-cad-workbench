@@ -111,6 +111,8 @@ test('the first start leads from the printer to a motor mount for the slicer and
   await button(page, 'Local model').click();
   await page.evaluate(() => window.__acwMockCore?.serveModels(['qwen3:8b', 'llama3.3']));
   await button(page, 'Find models').click();
+  // The first model found fills the field, so type only after that.
+  await expect(guide(page).getByRole('combobox', { name: 'Model' })).toHaveValue('llama3.3');
   await guide(page).getByRole('combobox', { name: 'Model' }).fill('qwen3:8b');
   await button(page, 'Connect').click();
   await expect(guide(page)).toContainText('In use: qwen3:8b (Local)');

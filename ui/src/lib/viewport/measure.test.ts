@@ -2,12 +2,13 @@ import { describe, expect, it } from 'vitest';
 import type { EditResult } from '../core/types';
 import { measure, refFor, type Picked } from './measure';
 
-const ok = (measure: Record<string, unknown>): EditResult => ({ ok: true, measure, warnings: [], affected: [], error: null });
+const ok = (measure: Record<string, unknown>): EditResult => ({ ok: true, measure, warnings: [], affected: [], moves: [], error: null });
 const refused = (code: string, message: string): EditResult => ({
   ok: false,
   measure: {},
   warnings: [],
   affected: [],
+  moves: [],
   error: { code, message, fixes: [] },
 });
 

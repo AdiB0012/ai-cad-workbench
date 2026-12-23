@@ -252,6 +252,10 @@ export interface Slices {
   project: ProjectInfo | null;
   parts: PartView[];
   parameters: ParameterView[];
+  /** The project's named planes, axes and points, by name (F-117). */
+  skeleton: ElementView[];
+  /** The places the parts stand at, by name (F-111). A part in no place is not in it. */
+  places: PlaceView[];
   history: History;
   recovery: RecoveryView | null;
   /** Each part in the model's order, as the viewport shows it. */
@@ -665,6 +669,10 @@ export interface PreviewView {
   parts: PartChange[];
   /** The ghost: each part the change adds or alters, as the staged model builds it. */
   meshes: PartMesh[];
+  /** Each element of the skeleton the change adds, removes, alters or moves. */
+  skeleton: ElementChange[];
+  /** Each place the change adds, removes, alters or moves. */
+  places: PlaceChange[];
 }
 
 /** One connection the core asked for: sent, or refused by the guard. */
@@ -677,6 +685,73 @@ export interface ConnectionView {
   allowed: boolean;
   /** Whether local-only mode was on. */
   local_only: boolean;
+}
+
+export type Vec3 = [number, number, number];
+
+/** A plane, an axis or a point as numbers, in the project's millimetres (F-117). */
+export interface Frame {
+  kind: 'plane' | 'axis' | 'point';
+  point: Vec3;
+  /** The way a plane faces or an axis runs, of length 1. A point has none. */
+  direction?: Vec3;
+}
+
+/** Where a part stands: its point `p` is at `rotation * p + move_mm` in the project (F-111). */
+export interface Pose {
+  /** The rows of the rotation matrix. */
+  rotation: [Vec3, Vec3, Vec3];
+  move_mm: Vec3;
+}
+
+/** One element of the project's skeleton (F-117). */
+export interface ElementView {
+  name: string;
+  kind: Frame['kind'];
+  /** Its values as `set_skeleton@1` takes them, without the name. */
+  input: Record<string, InputValue>;
+  /** Where it is, or `null` with `error` when its values do not evaluate. */
+  frame: Frame | null;
+  error: string | null;
+  intent: IntentView | null;
+}
+
+/** One place a part stands at (F-111). */
+export interface PlaceView {
+  place: string;
+  part: string;
+  /** The placement as `place_part@1` takes it, without the place's name. */
+  input: Record<string, InputValue>;
+  /** Where the part stands: where it stood before, while the place waits. */
+  pose: Pose | null;
+  /** A face holds the part, and the part's rebuild is still to come. */
+  waits: boolean;
+  /** Why the part stands nowhere: a tool's error code, or `rebuild_stopped`. */
+  error: Failure | null;
+  intent: IntentView | null;
+}
+
+/** An element a waiting change adds, removes, alters or moves (F-205). */
+export interface ElementChange {
+  name: string;
+  change: 'added' | 'changed' | 'removed';
+  /** Each value written otherwise. Empty when only a parameter moves the element. */
+  fields: FieldChange[];
+  before: Frame | null;
+  after: Frame | null;
+}
+
+/** A place a waiting change adds, removes, alters or moves (F-119, F-205). */
+export interface PlaceChange {
+  place: string;
+  part: string;
+  change: 'added' | 'changed' | 'removed';
+  /** Each value written otherwise. Empty when the skeleton or the part moves the place. */
+  fields: FieldChange[];
+  /** The part stands elsewhere than before. */
+  moves: boolean;
+  before: Pose | null;
+  after: Pose | null;
 }
 
 /** What a part or the project is made for (F-800, D-12): the values `targets.lock` pins. */
@@ -1470,6 +1545,8 @@ export interface EditResult {
   measure: Record<string, unknown>;
   warnings: ToolWarning[];
   affected: string[];
+  /** The places whose part the change moves without changing it (F-119). */
+  moves: { place: string; part: string }[];
   error: ToolError | null;
 }
 
