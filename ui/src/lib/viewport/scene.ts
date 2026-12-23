@@ -27,6 +27,7 @@ import {
   WebGLRenderer,
 } from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { touching, type Contact } from './facing';
 import { GhostLayer } from './ghost';
 import { edgeSegments, segmentEdges, type ParsedMesh } from './mesh';
 import { directionOf, viewOf, type StandardView } from './views';
@@ -443,6 +444,12 @@ export class ViewportScene {
       return { handle, face: faceOf(parsed.faceStart, hit.faceIndex) };
     }
     return null;
+  }
+
+  /** Where one of the faces `from` lies against another body, also a hidden one, or `null` (F-507). */
+  touching(from: FaceAt[]): Contact | null {
+    const bodies = [...this.bodies].filter(([, drawn]) => !drawn.standard);
+    return touching(from, bodies.map(([handle, { parsed }]) => ({ handle, mesh: parsed })));
   }
 
   /**

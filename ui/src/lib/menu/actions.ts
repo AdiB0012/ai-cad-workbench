@@ -8,7 +8,8 @@ import type { CoreState } from '../core-state.svelte';
 import { isMessageKey, t } from '../i18n/index.svelte';
 import type { View } from '../view.svelte';
 import type { EditMenu } from './edit-menu.svelte';
-import { formsFor, takesReferences, targetOf } from './forms';
+import { offersJoints, startOf } from '../joints/pieces';
+import { formsFor, rankOf, takesReferences, targetOf } from './forms';
 
 /** What the entries act on. */
 export interface MenuContext {
@@ -74,7 +75,8 @@ export function selectionEntries({ actions, core, view, menu }: MenuContext): En
     return [];
   }
   const target = targetOf(selection, core.meshes);
-  const entries: Entry[] = formsFor(core.tools, target).map((form) => ({
+  const forms = formsFor(core.tools, target);
+  const entries: Entry[] = forms.map((form) => ({
     group: 'tools',
     action: {
       id: `selection.${form.tool.name}`,
@@ -87,6 +89,19 @@ export function selectionEntries({ actions, core, view, menu }: MenuContext): En
       },
     },
   }));
+  // A joint works on two pieces, so it has a picker of its own (F-507).
+  const joint = offersJoints(core.tools) ? startOf(selection, core.meshes) : null;
+  if (joint) {
+    entries.splice(forms.filter((form) => rankOf(form.tool.name) < rankOf('add_joint')).length, 0, {
+      group: 'tools',
+      action: {
+        id: 'selection.add_joint',
+        label: () => 'menu.joint',
+        title: () => 'menu.jointTitle',
+        run: () => menu.join(view, joint),
+      },
+    });
+  }
   const offered = (name: string) => core.tools.find((tool) => tool.name === name);
   if (target && takesReferences(offered('measure'), target)) {
     entries.push({

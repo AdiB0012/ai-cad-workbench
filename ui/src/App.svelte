@@ -9,6 +9,7 @@
   import FirstRun from './components/FirstRun.svelte';
   import FixCard from './components/FixCard.svelte';
   import Header from './components/Header.svelte';
+  import JointPicker from './components/JointPicker.svelte';
   import Notice from './components/Notice.svelte';
   import ProjectTree from './components/ProjectTree.svelte';
   import RecoveryDialog from './components/RecoveryDialog.svelte';
@@ -187,6 +188,8 @@
     <SettingsDialog />
   {:else if view.dialog === 'tool' && menu.form}
     <ToolForm form={menu.form} />
+  {:else if view.dialog === 'joint' && menu.joint?.a && menu.joint.b}
+    <JointPicker a={menu.joint.a} b={menu.joint.b} />
   {:else if view.dialog === 'confirm' && menu.question}
     <ConfirmDialog question={menu.question} />
   {/if}

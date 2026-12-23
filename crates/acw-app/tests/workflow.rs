@@ -562,6 +562,91 @@ fn one_click_opens_a_checked_part_in_the_slicer() {
     run.stop();
 }
 
+/// The joint picker's calls (F-507; ui/src/components/JointPicker.svelte):
+/// the two halves of a part cut for the printer, the kinds of joint for the
+/// cut with one recommended, and one change that builds both sides and is
+/// one undo step. That the halves go together is for `joint_halves.rs`.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn two_halves_are_joined_with_the_recommended_joint_in_one_step() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let run = window::start(dir.path(), None);
+    for (part, x) in [("front", 0.0), ("rear", 60.0)] {
+        run.edit("create_part", json!({ "part": part }));
+        run.edit(
+            "add_sketch",
+            json!({ "part": part, "id": "outline", "intent": "Its outline", "on": { "plane": "XY" },
+                "entities": [
+                    line("e_front", [x, 0.0], [x + 60.0, 0.0]),
+                    line("e_right", [x + 60.0, 0.0], [x + 60.0, 80.0]),
+                    line("e_back", [x + 60.0, 80.0], [x, 80.0]),
+                    line("e_left", [x, 80.0], [x, 0.0]),
+                ] }),
+        );
+        run.edit(
+            "add_extrude",
+            json!({ "part": part, "id": "body", "intent": "One half of the floor",
+                "profile": "outline", "distance_mm": 5, "operation": "new" }),
+        );
+    }
+    let ids = |part: &str| -> Vec<Value> {
+        let features = run.part(part)["features"].clone();
+        let features = features.as_array().unwrap().iter();
+        features.map(|f| f["id"].clone()).collect()
+    };
+    let steps = run.undo().as_array().unwrap().len();
+
+    let a = json!({ "part": "front", "face": "body.side[e_right]" });
+    let b = json!({ "part": "rear", "face": "body.side[e_left]" });
+    let ask = |input: Value| {
+        let call = json!({ "tool": "suggest_joints", "input": input });
+        let answer = run.invoke("read_call", call).unwrap();
+        assert_eq!(answer["ok"], true, "{answer}");
+        let recommended: Vec<Value> = answer["measure"]["joints"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|joint| joint["recommended"] == true)
+            .map(|joint| joint["kind"].clone())
+            .collect();
+        assert_eq!(recommended.len(), 1, "{answer}");
+        recommended[0].clone()
+    };
+    let kind = ask(json!({ "a": a, "b": b }));
+    assert_eq!(kind, "screw_flange");
+    // With glue allowed another one holds best: the cards show it.
+    let glued = ask(json!({ "a": a, "b": b, "comes_apart": false }));
+    assert_eq!(glued, "scarf");
+
+    let done = run.edit(
+        "add_joint",
+        json!({ "id": "joint_1", "intent": "Connects front and rear", "a": a, "b": b, "kind": kind }),
+    );
+    for side in done["added"].as_array().unwrap() {
+        let part = side["part"].as_str().unwrap();
+        let features = ids(part);
+        for made in side["features"].as_array().unwrap() {
+            assert!(features.contains(made), "{part}: {features:?}");
+        }
+    }
+    assert_eq!(done["added"][0]["part"], "front", "{done}");
+    assert_eq!(done["added"][1]["part"], "rear", "{done}");
+    // Both halves rebuild with their side of the joint.
+    let meshes = run.slices()["meshes"].clone();
+    for part in meshes.as_array().unwrap() {
+        assert_eq!(part["state"], "ready", "{part}");
+    }
+
+    assert_eq!(run.undo().as_array().unwrap().len(), steps + 1);
+    let revision = run.slices()["project"]["revision"].clone();
+    run.invoke("edit_undo", json!({ "based_on": revision }))
+        .unwrap();
+    for part in ["front", "rear"] {
+        assert_eq!(ids(part), ["outline", "body"], "{part}");
+    }
+    run.stop();
+}
+
 // The flow "Print feedback" (spec section 2, R1; UC-09) goes here once
 // ACW-66 builds its middle: a printed part that does not fit, the user's
 // fit report and the app's correction of the fit table or the part

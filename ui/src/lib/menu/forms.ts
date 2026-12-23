@@ -151,11 +151,16 @@ export function formFor(tool: MenuTool, target: Target): ToolForm | null {
 }
 
 /** The order the menu lists its tools in; the others follow by name. */
-const ORDER = ['add_fillet', 'add_chamfer', 'add_hole', 'add_pin', 'add_alignment_pin', 'add_snap_fit', 'add_standard_part', 'add_shell', 'add_mirror', 'add_revolve'];
+const ORDER = ['add_fillet', 'add_chamfer', 'add_hole', 'add_pin', 'add_alignment_pin', 'add_snap_fit', 'add_joint', 'add_standard_part', 'add_shell', 'add_mirror', 'add_revolve'];
+
+/** Where the menu lists `tool`: the lower, the earlier. */
+export function rankOf(tool: string): number {
+  return ORDER.includes(tool) ? ORDER.indexOf(tool) : ORDER.length;
+}
 
 /** The forms the menu offers for `target`, in the menu's order. */
 export function formsFor(tools: MenuTool[], target: Target | null): ToolForm[] {
-  const rank = (form: ToolForm) => (ORDER.includes(form.tool.name) ? ORDER.indexOf(form.tool.name) : ORDER.length);
+  const rank = (form: ToolForm) => rankOf(form.tool.name);
   return tools
     .flatMap((tool) => (target && formFor(tool, target)) || [])
     .sort((a, b) => rank(a) - rank(b) || a.tool.name.localeCompare(b.tool.name));

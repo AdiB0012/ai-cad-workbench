@@ -21,6 +21,7 @@
   import { STANDARD_VIEWS, VIEW_KEYS, type StandardView } from '../lib/viewport/views';
   import type { PartMesh, SelectTarget, Selected } from '../lib/core';
   import { selectionLabel } from '../lib/selection-label';
+  import { apart, type JointPick, type JointStart, type Piece } from '../lib/joints/pieces';
   import { pickedParts } from '../lib/visibility';
   import ActionButton from './ActionButton.svelte';
   import Icon from './Icon.svelte';
@@ -153,9 +154,9 @@
   }
 
 
-  /** The part in view and the faces' names of the body whose mesh is `handle`. */
-  function bodyOf(handle: string): { part: string; faces: string[][] } | null {
-    for (const part of shownMeshes()) {
+  /** The part in view, or in `meshes`, and the faces' names of the body whose mesh is `handle`. */
+  function bodyOf(handle: string, meshes = shownMeshes()): { part: string; faces: string[][] } | null {
+    for (const part of meshes) {
       const body = part.bodies.find((b) => b.handle === handle);
       if (body) {
         return { part: part.part, faces: body.faces };
@@ -174,6 +175,63 @@
     const picked = { part: body.part, ref: refFor(body.faces, at.face) };
     picks = [...(picks.length >= 2 ? [] : picks), { at, picked }];
   }
+
+  /** Whether the viewport waits for a click on a piece of a joint (F-507). */
+  const joining = $derived(menu.joint !== null && menu.joint.b === null);
+  /** The last click was on the first piece again. */
+  let samePiece = $state(false);
+
+  /** `piece` as the selection holds a face, so the scene marks it. */
+  function asSelected({ part, face }: Piece): Selected {
+    return { part, kind: 'face', reference: { face } };
+  }
+
+  /** The piece whose face shows as `at`, or `null` for a face with no name. */
+  function pieceAt(at: FaceAt, meshes?: PartMesh[]): Piece | null {
+    const body = bodyOf(at.handle, meshes);
+    const ref = body && refFor(body.faces, at.face);
+    return body && ref ? { part: body.part, face: ref.face } : null;
+  }
+
+  /** The two faces where a piece touches another one, also a hidden one: the sides of a cut do. */
+  function touching(start: JointStart): JointPick | null {
+    const from =
+      'part' in start
+        ? core.meshes
+            .filter((m) => m.part === start.part)
+            .flatMap((m) => m.bodies.flatMap(({ handle, faces }) => faces.map((_, face) => ({ handle, face }))))
+        : marks([asSelected(start.a)]).faces;
+    const contact = scene?.touching(from);
+    const [a, b] = contact ? [pieceAt(contact.a, core.meshes), pieceAt(contact.b, core.meshes)] : [];
+    return a && b ? { a, b } : null;
+  }
+
+  /** Takes the face under the canvas point `x`, `y` as the joint's next piece. */
+  function joinAt(x: number, y: number): void {
+    const at = scene?.pick(x, y);
+    const piece = at ? pieceAt(at) : null;
+    if (!piece) {
+      return;
+    }
+    const a = menu.joint?.a;
+    samePiece = a ? !apart(a, piece, core.meshes) : false;
+    if (!samePiece) menu.join(view, a ? { a, b: piece } : { a: piece, b: null });
+  }
+
+  // A joint waits for its next piece only while its first one is there,
+  // and not beside a measurement. It ends when another dialog takes the
+  // picker's place.
+  $effect(() => {
+    if (!joining) {
+      samePiece = false;
+      if (menu.joint && view.dialog !== 'joint') menu.joint = null;
+      return;
+    }
+    measuring = false;
+    const a = menu.joint?.a;
+    const there = !a || core.meshes.some((m) => m.part === a.part && m.bodies.some((body) => body.faces.some((names) => names.includes(a.face))));
+    if (!there || core.recovery) menu.joint = null;
+  });
 
   /**
    * After the model or what shows of it changed: each pick finds its face
@@ -351,6 +409,7 @@
     }
     const current = new ViewportScene(canvas, colors());
     scene = current;
+    menu.touching = touching;
     shownView = current.view;
     current.onmove = () => (shownView = current.view);
     // Browser tests click on faces where the scene shows them.
@@ -398,9 +457,20 @@
         shortcut: 'Escape',
         // Only a selection the user can see is cleared; otherwise Escape
         // goes on, so nothing hidden changes.
-        enabled: () => !measuring && core.selectedRefs.length > 0,
+        // The key ends a joint that waits for a click first.
+        enabled: () => joining || (!measuring && core.selectedRefs.length > 0),
         passWhenDisabled: true,
-        run: () => void core.clearSelection(),
+        run: () => {
+          if (joining) menu.joint = null;
+          else void core.clearSelection();
+        },
+      }),
+      actions.register({
+        id: 'joint.cancel',
+        label: () => 'form.cancel',
+        title: () => 'joint.cancel',
+        palette: false,
+        run: () => (menu.joint = null),
       }),
       actions.register({
         id: 'measure.clear',
@@ -420,6 +490,7 @@
         run: () => {
           measuring = !measuring;
           picks = [];
+          menu.joint = null;
         },
       }),
       actions.register({
@@ -445,6 +516,7 @@
       unregister.forEach((remove) => remove());
       current.dispose();
       scene = null;
+      menu.touching = null;
       loader.clear();
       ghostLoader.clear();
     };
@@ -502,10 +574,12 @@
     scene?.setReplaced(core.meshes.filter((m) => parts.has(m.part)).flatMap((m) => m.bodies.map((b) => b.handle)));
   });
 
-  // The selection shows over its bodies; while measuring, the picks do.
+  // The selection shows over its bodies; while measuring, the picks do, and
+  // while a joint is made, the faces of its two pieces.
   $effect(() => {
     void drawn;
-    const { faces, edges } = measuring ? { faces: [], edges: [] } : marks(core.selectedRefs);
+    const selection = menu.joint ? [menu.joint.a, menu.joint.b].flatMap((piece) => (piece ? [asSelected(piece)] : [])) : core.selectedRefs;
+    const { faces, edges } = measuring ? { faces: [], edges: [] } : marks(selection);
     scene?.setSelected(faces, edges);
     marked = scene?.marked ?? 0;
   });
@@ -593,7 +667,7 @@
     data-picked={highlighted}
     data-marked={marked}
     data-ghost={ghosted}
-    class:measuring
+    class:measuring={measuring || joining}
     onpointerdown={(event) => {
       // A click of the primary button picks and one of the right button opens
       // the menu; a drag of either turns or moves the view.
@@ -606,9 +680,11 @@
         return;
       }
       if (event.button === 2) {
-        if (!measuring) void menuAt(event);
+        if (!measuring && !joining) void menuAt(event);
       } else if (event.button !== 0) {
         return;
+      } else if (joining) {
+        joinAt(event.offsetX, event.offsetY);
       } else if (measuring) {
         pickAt(event.offsetX, event.offsetY);
       } else {
@@ -685,7 +761,12 @@
         {/if}
       </section>
     {/if}
-    {#if !measuring && core.selectedRefs.length > 0}
+    {#if joining && menu.joint}
+      <div class="joining">
+        <p role="status">{#if !menu.joint.a}{t('joint.pickFirst')}{:else if samePiece}{t('joint.samePiece')}{:else}{t('joint.pickOther', { part: menu.joint.a.part })}{/if}</p>
+        <ActionButton id="joint.cancel" variant="text" tone="secondary" />
+      </div>
+    {:else if !measuring && core.selectedRefs.length > 0}
       <section class="selection" aria-label={t('selection.panel')}>
         <ul>
           {#each core.selectedRefs as selected, i (i)}
@@ -911,6 +992,30 @@
     color: var(--accent);
     pointer-events: none;
     box-shadow: var(--elev-2);
+  }
+  /* What the next click does, where the eye is: over the model, below the view menu. */
+  .joining {
+    position: absolute;
+    top: 52px;
+    left: 50%;
+    transform: translateX(-50%);
+    width: max-content;
+    max-width: min(460px, calc(100% - 24px));
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 8px 8px 8px 12px;
+    background: var(--panel);
+    border: 1px solid var(--accent);
+    border-radius: 8px;
+    box-shadow: var(--elev-2);
+  }
+  .joining p {
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+  .joining :global(.btn) {
+    flex: none;
   }
   .dash {
     width: 16px;
