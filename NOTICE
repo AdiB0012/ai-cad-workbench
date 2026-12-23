@@ -19,9 +19,10 @@ cadquery_ocp_novtk.libs and, in the AppImage, also in usr/lib:
   (licenses/LGPL-2.1.txt, licenses/Open-CASCADE-exception.txt). The app makes
   use of the facilities this software provides.
   Source: https://github.com/Open-Cascade-SAS/OCCT
-- FreeImage (3.17.0 on Linux). This software uses the FreeImage open source image library. See
-  http://freeimage.sourceforge.net for details. FreeImage is used under the
-  FreeImage Public License, version 1.0 (licenses/FreeImage-1.0.txt).
+- FreeImage (3.17.0 on Linux). This software uses the FreeImage open source
+  image library. See http://freeimage.sourceforge.net for details. FreeImage is
+  used under the FreeImage Public License, version 1.0
+  (licenses/FreeImage-1.0.txt).
   Source: https://freeimage.sourceforge.io/download.html
 - LibRaw (0.19.5 on Linux, 0.22.2 on Windows): LGPL 2.1
   (licenses/LGPL-2.1.txt).
