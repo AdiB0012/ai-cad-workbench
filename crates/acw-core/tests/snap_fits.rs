@@ -7,7 +7,7 @@
 // Test helpers sit outside #[test] functions, where clippy allows unwrap.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use acw_core::fits::FitSize;
+use acw_core::fits::{FitSize, moved_sizes};
 use acw_core::rebuild::{Build, part_build, part_request};
 use acw_core::{ChangeSet, Error, Intent, ProjectState};
 use acw_rules::fit::{FitTable, default_table};
@@ -273,4 +273,54 @@ fn a_pattern_copies_a_snap_fit() {
     let state = state(g, Some(target("pla", &table("pla"))));
     let values = state.params().evaluate();
     assert!(part_request(&state, "plate", &values).is_ok());
+}
+
+/// F-805: a hook takes nothing from the fit table, yet another material
+/// moves its arm, so the list of moved sizes names it, in the order of the
+/// features. A size that stays and a part that keeps its target are left
+/// out.
+#[test]
+fn another_material_moves_the_arm_and_the_holes_of_a_part() {
+    let mut both = graph(snap(json!({})));
+    both["features"].as_array_mut().unwrap().push(json!({
+        "type": "hole", "id": "insert", "intent": "i-3", "on": { "face": "plate.end" },
+        "kind": "heat_insert", "size": "M3",
+        "at": [{ "id": "a", "at": ["0 mm", "-10 mm"] }]
+    }));
+    let mut fixed = both.clone();
+    fixed["part"] = json!("fixed");
+    fixed["target"] = json!("own");
+    let mut before = state(both, Some(target("pla", &table("pla"))));
+    let own = ChangeSet::default()
+        .set_target("own", target("pla", &table("pla")))
+        .set_part("fixed", fixed);
+    before.apply(&own).unwrap();
+
+    // A softer shrink on the new table moves the hole as well.
+    let mut petg = table("petg");
+    petg.hole_shrink_mm = 0.1;
+    let mut after = before.clone();
+    after
+        .apply(&ChangeSet::default().set_target(TARGET, target("petg", &petg)))
+        .unwrap();
+    let moved: Vec<_> = moved_sizes(&before, &after)
+        .into_iter()
+        .map(|m| {
+            let sizes: Vec<_> = m
+                .sizes
+                .iter()
+                .map(|s| (s.size, s.was_mm, s.now_mm))
+                .collect();
+            (m.part, m.feature, sizes)
+        })
+        .collect();
+    let plate = |feature: &str, sizes| ("plate".to_string(), feature.to_string(), sizes);
+    assert_eq!(
+        moved,
+        [
+            plate("clip", vec![("thickness_mm", 1.704, 1.724)]),
+            plate("insert", vec![("diameter_mm", 4.404, 4.217)]),
+        ]
+    );
+    assert!(moved_sizes(&before, &before).is_empty());
 }

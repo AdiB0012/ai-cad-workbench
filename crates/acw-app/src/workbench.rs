@@ -32,6 +32,7 @@ use crate::privacy::PrivacyView;
 use crate::selection::{Selected, Target};
 use crate::settings::{AppSettings, LimitSettings, ProviderKind};
 use crate::target::{MadeFor, TargetChoices};
+use crate::target_change::{TargetChangeView, TargetChanges};
 use crate::turn::{Halt, TurnControl};
 use acw_agent::{
     AgentError, Answered, Cause, Confirm, Conversation, Depth, Finished, Host, Limits, Outcome,
@@ -98,6 +99,9 @@ pub struct Slices {
     /// Each part's print checks against its target, in the model's order
     /// (F-504, F-802).
     pub checks: Vec<crate::checks::PartChecksView>,
+    /// What the last change of target did, until the user closes the list
+    /// (F-805).
+    pub target_change: Option<TargetChangeView>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -433,7 +437,8 @@ fn viewed(part: String, shown: Shown, was: Option<Viewed>) -> Viewed {
         Shown::Request { key, outcome: None } => match was {
             // The same request as before: what was shown stands. A crash,
             // which the gate does not keep, is not tried again until the
-            // part changes, and the meshes of a result the gate let go of
+            // part or its target changes, and the meshes of a result the
+            // gate let go of
             // are still in the cache.
             Some(was)
                 if was.key.as_deref() == Some(key.as_str())
@@ -611,6 +616,9 @@ pub struct Workbench {
     remade: BTreeSet<String>,
     /// Each part's print checks, in the model's order (F-504).
     checks: Vec<crate::checks::PartChecksView>,
+    /// What the last change of target did to the open project's parts
+    /// (F-805).
+    target_changes: TargetChanges,
     /// What the user selected (F-110). It belongs to the open project.
     selection: Vec<Selected>,
     /// The assistant's conversation. It belongs to the open project.
@@ -740,6 +748,7 @@ impl Workbench {
             failed: None,
             remade: BTreeSet::new(),
             checks: Vec::new(),
+            target_changes: TargetChanges::default(),
             selection: Vec::new(),
             chat: Conversation::starting_at(1),
             provider: None,
@@ -1506,6 +1515,7 @@ impl Workbench {
         self.view.clear();
         self.remade.clear();
         self.checks.clear();
+        self.target_changes = TargetChanges::default();
         self.selection.clear();
         self.failed = None;
         self.new_conversation();
@@ -1599,6 +1609,7 @@ impl Workbench {
         self.view.clear();
         self.remade.clear();
         self.checks.clear();
+        self.target_changes = TargetChanges::default();
         self.selection.clear();
         self.failed = None;
         self.new_conversation();
@@ -1807,6 +1818,12 @@ impl Workbench {
         self.fix_back(at)?;
         self.failed = None;
         Ok(())
+    }
+
+    /// The user has read what the last change of target did (F-805). There
+    /// is always a way to close the list, also when there is none.
+    pub fn target_change_dismiss(&mut self) {
+        self.target_changes.dismiss();
     }
 
     /// Whether the staged workspace holds a change that waits for the user:
@@ -2441,6 +2458,8 @@ impl Workbench {
                         state,
                     ),
                     checks: self.checks.clone(),
+                    // `publish` adds it: it reads the slices above.
+                    target_change: None,
                 }
             }
         }
@@ -2458,8 +2477,8 @@ impl Workbench {
     /// reads it (F-900). A part the viewport has not taken up yet is still
     /// building. Only a failure of the part's own makes it fail: after a
     /// worker crash or time-out its rebuild stopped without a result, which
-    /// runs again once the part changes (F-906), and a rebuild whose mesh
-    /// files went missing still built its bodies.
+    /// runs again once the part or its target changes (F-906, F-805), and
+    /// a rebuild whose mesh files went missing still built its bodies.
     fn geometry_of(&self, part: &str) -> life::Geometry {
         let Some(viewed) = self.view.iter().find(|v| v.mesh.part == part) else {
             return life::Geometry::Building;
@@ -2509,6 +2528,7 @@ impl Workbench {
             .failed
             .take()
             .filter(|failed| Some(failed.revision()) == revision);
+        self.check_targets_again();
         self.update_view(None);
         self.update_checks(None);
         // A selection lasts while the model has its names (F-106).
@@ -2517,7 +2537,9 @@ impl Workbench {
             .into_iter()
             .filter_map(|selected| crate::selection::refreshed(selected, &meshes))
             .collect();
-        let now = self.slices();
+        let mut now = self.slices();
+        self.target_changes.follow(&now);
+        now.target_change = self.target_changes.list().cloned();
         let patch = diff(&self.shown, &now)?;
         let base = self.revision;
         self.revision += 1;
@@ -2527,6 +2549,30 @@ impl Workbench {
             revision: self.revision,
             set: patch,
         })
+    }
+}
+
+impl Workbench {
+    /// A part made for something else than the window shows is checked again
+    /// (F-805). A new target gives its checks other limits and its fits
+    /// other sizes, so what the gate kept for the old ones does not count
+    /// for it. What the worker's trouble stopped, a rebuild or a check,
+    /// would otherwise wait until the part changes: it runs again too.
+    fn check_targets_again(&mut self) {
+        let Phase::Open(open) = &mut self.phase else {
+            return;
+        };
+        let transactions = open.path.transactions();
+        let changed =
+            self.target_changes
+                .notice(transactions.revision(), transactions.state(), &self.shown);
+        for part in &changed {
+            open.path.retry_checks(part);
+        }
+        self.view.retain(|v| {
+            let stopped = v.mesh.state == MeshState::Failed && !v.broken;
+            !(stopped && changed.contains(&v.mesh.part))
+        });
     }
 }
 
@@ -3040,6 +3086,8 @@ mod tests {
         check_fails: Arc<std::sync::Mutex<Option<ToolError>>>,
         /// The plate prints without an overhang, so its check passes.
         flat: Arc<std::sync::Mutex<bool>>,
+        /// The plate's thinnest wall, in mm, where it is not 20.
+        wall_mm: Arc<std::sync::Mutex<Option<f64>>>,
     }
 
     impl Meshes {
@@ -3091,25 +3139,33 @@ mod tests {
         }
 
         /// The plate's floor hangs over the plate's edge: a ledge. Its
-        /// walls are 20 mm thick.
+        /// walls are 20 mm thick, or as `wall_mm` says. As the worker does,
+        /// it measures what the request asks for and names the faces of a
+        /// wall below the request's own limit.
         fn check(&mut self, request: &Value) -> Result<Value, ToolError> {
             *self.checks.lock().unwrap() += 1;
             if let Some(err) = self.check_fails.lock().unwrap().clone() {
                 return Err(err);
             }
-            assert_eq!(
-                request["checks"]["overhang"],
-                serde_json::json!({ "max_deg": 45.0 })
-            );
-            let walls = serde_json::json!({ "thinnest_mm": 20.0, "faces": [], "unnamed": 0 });
-            if *self.flat.lock().unwrap() {
-                return Ok(serde_json::json!({ "part": request["part"],
-                    "overhang": { "angle_deg": 0.0, "faces": [], "unnamed": 0 },
-                    "min_wall": walls, "smallest_feature": walls }));
+            // A check whose result still counts is not asked for again.
+            if let Some(overhang) = request["checks"].get("overhang") {
+                assert_eq!(*overhang, serde_json::json!({ "max_deg": 45.0 }));
             }
+            let thinnest = self.wall_mm.lock().unwrap().unwrap_or(20.0);
+            let walls = |check: &str| {
+                let limit = request["checks"][check]["min_mm"].as_f64();
+                let thin = limit.is_some_and(|limit| thinnest < limit);
+                let faces: &[&str] = if thin { &["body.side[c]"] } else { &[] };
+                serde_json::json!({ "thinnest_mm": thinnest, "faces": faces, "unnamed": 0 })
+            };
+            let (angle, faces): (_, &[&str]) = if *self.flat.lock().unwrap() {
+                (0.0, &[])
+            } else {
+                (90.0, &["body.start"])
+            };
             Ok(serde_json::json!({ "part": request["part"],
-                "overhang": { "angle_deg": 90.0, "faces": ["body.start"], "unnamed": 0 },
-                "min_wall": walls, "smallest_feature": walls }))
+                "overhang": { "angle_deg": angle, "faces": faces, "unnamed": 0 },
+                "min_wall": walls("min_wall"), "smallest_feature": walls("smallest_feature") }))
         }
     }
 
@@ -5505,6 +5561,370 @@ mod tests {
         assert_eq!(fit_flag(&wb).unwrap().ready, ready);
     }
 
+    /// The plate with two heat inserts and a snap-fit hook, made for PLA on
+    /// a P1S with a 0.4 mm nozzle, rebuilt and checked by `geometry`.
+    fn clipped(dir: &TempDir, geometry: Meshes) -> Workbench {
+        let mut wb = inserts(dir);
+        let folder = PathBuf::from(&project(&wb.snapshot().slices).folder);
+        wb.close().unwrap();
+        let file = folder.join("parts/plate.feat.json");
+        let mut part: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+        part["features"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({
+                "type": "snap_fit", "id": "clip", "intent": "i-1", "on": { "face": "body.end" },
+                "at": [{ "id": "a", "at": ["0 mm", "10 mm"] }], "end": "hook",
+                "toward": "90 deg", "length": "15 mm", "width": "6 mm", "undercut": "1.2 mm",
+                "use": "once", "fit": "loose"
+            }));
+        fs::write(&file, serde_json::to_string_pretty(&part).unwrap()).unwrap();
+        wb.set_geometry(Arc::new(move |root: &Path| {
+            Box::new(Meshes {
+                root: Some(root.to_path_buf()),
+                ..geometry.clone()
+            })
+        }));
+        wb.open(&folder, AT).unwrap();
+        run_checks(&mut wb);
+        wb
+    }
+
+    /// Runs the rebuilds and the checks to their end, as the view builder
+    /// does, with a patch after each.
+    fn run_checks(wb: &mut Workbench) {
+        wb.publish();
+        while wb.build_view() || wb.build_checks() {
+            wb.publish();
+        }
+    }
+
+    fn change_of(wb: &Workbench) -> Option<TargetChangeView> {
+        wb.snapshot().slices.target_change
+    }
+
+    /// The one part the last change of target touched.
+    fn changed_part(wb: &Workbench) -> crate::target_change::PartChange {
+        let change = change_of(wb).unwrap();
+        assert_eq!(change.groups.len(), 1, "{change:?}");
+        assert_eq!(change.groups[0].parts.len(), 1, "{change:?}");
+        change.groups[0].parts[0].clone()
+    }
+
+    /// Each size a change moved: its feature, its name and both values.
+    fn moved(change: &crate::target_change::PartChange) -> Vec<(&str, &str, f64, f64)> {
+        change
+            .sizes
+            .iter()
+            .map(|s| (s.feature.as_str(), s.size.as_str(), s.was_mm, s.now_mm))
+            .collect()
+    }
+
+    /// The choices of one side of a change.
+    fn view(made: &Option<MadeFor>) -> crate::target::TargetView {
+        made.as_ref().unwrap().target.clone().unwrap()
+    }
+
+    fn undo(wb: &mut Workbench) {
+        wb.undo(shown_revision(wb), AT).unwrap();
+        wb.publish();
+    }
+
+    /// F-805: another nozzle checks the parts again against its own limits,
+    /// and the list says which status changed and why. It then stands as it
+    /// is until the user closes it or the target changes again.
+    #[test]
+    fn a_new_target_checks_the_parts_again_and_lists_what_changed() {
+        use crate::target_change::ChangeKind;
+        use acw_checks::{Check, Status as Outcome};
+        use acw_core::lifecycle::Status;
+        let dir = TempDir::new().unwrap();
+        let geometry = Meshes::default();
+        *geometry.flat.lock().unwrap() = true;
+        // Two perimeters are 0.84 mm at a 0.4 mm nozzle, and 1.24 at 0.6.
+        *geometry.wall_mm.lock().unwrap() = Some(1.0);
+        let mut wb = clipped(&dir, geometry.clone());
+        assert_eq!(lifecycle_of(&wb, "plate").status, Status::Checked);
+        // Opening a project is no change of target.
+        assert_eq!(change_of(&wb), None);
+        let checks = geometry.checks();
+
+        retarget(&mut wb, serde_json::json!({ "nozzle_mm": 0.6 }));
+        let patch = wb.publish().unwrap();
+        assert!(keys(&patch).contains(&"target_change"));
+        let change = change_of(&wb).unwrap();
+        assert_eq!(change.revision, shown_revision(&wb));
+        let group = &change.groups[0];
+        assert_eq!(group.kind, ChangeKind::Target);
+        assert_eq!(
+            (view(&group.was).nozzle_mm, view(&group.now).nozzle_mm),
+            (0.4, 0.6)
+        );
+        // Until its checks end, a part shows where it was.
+        let waiting = changed_part(&wb);
+        assert_eq!(waiting.part, "plate");
+        assert_eq!(waiting.before.as_ref().unwrap().status, Status::Checked);
+        assert_eq!(waiting.after, None);
+        assert!(!waiting.status_changed);
+        // The nozzle moves no size.
+        assert!(moved(&waiting).is_empty());
+
+        run_checks(&mut wb);
+        assert_eq!(geometry.checks(), checks + 1);
+        let done = changed_part(&wb);
+        let after = done.after.as_ref().unwrap();
+        assert_eq!((after.status, after.warnings), (Status::Modeled, 1));
+        assert!(done.status_changed);
+        assert_eq!(done.checks.len(), 1, "{:?}", done.checks);
+        let wall = &done.checks[0];
+        assert_eq!(
+            (wall.check, wall.was),
+            (Check::MinWall, Some(Outcome::Pass))
+        );
+        let now = wall.now.as_ref().unwrap();
+        assert_eq!((now.status, now.limit_mm), (Outcome::Warn, Some(1.24)));
+
+        // An edit is no part of it, whatever it does to the part.
+        *geometry.wall_mm.lock().unwrap() = Some(3.0);
+        let edited = wb
+            .edit(
+                "set_parameter",
+                &serde_json::json!({ "name": "gap", "value": "1 mm" }),
+                "Gap",
+                false,
+                shown_revision(&wb),
+                AT,
+            )
+            .unwrap();
+        assert!(edited.ok, "{edited:?}");
+        run_checks(&mut wb);
+        assert_eq!(changed_part(&wb), done);
+        undo(&mut wb);
+        assert_eq!(changed_part(&wb), done);
+
+        // Undo of the change is a change of target back. The old limits'
+        // results still count, so it lists the way back at once.
+        undo(&mut wb);
+        let back = changed_part(&wb);
+        assert_eq!(back.before.as_ref().unwrap().warnings, 1);
+        assert_eq!(back.after.as_ref().unwrap().status, Status::Checked);
+        assert!(back.status_changed);
+        assert_eq!(back.checks[0].was, Some(Outcome::Warn));
+
+        wb.target_change_dismiss();
+        let patch = wb.publish().unwrap();
+        assert_eq!(keys(&patch), ["target_change"]);
+        assert_eq!(change_of(&wb), None);
+        // Closing it twice, or with no project, does nothing.
+        wb.target_change_dismiss();
+        assert!(wb.publish().is_none());
+    }
+
+    /// F-805, F-503: another material moves the arm of a hook, and a
+    /// calibration the holes. Each says what kind of change it was.
+    #[test]
+    fn the_list_names_each_size_a_target_moves() {
+        use crate::target_change::ChangeKind;
+        use acw_rules::fit::StepFit::{Loose, NoFit, Press, Sliding};
+        let dir = TempDir::new().unwrap();
+        let geometry = Meshes::default();
+        *geometry.flat.lock().unwrap() = true;
+        let mut wb = clipped(&dir, geometry.clone());
+        let rebuilds = geometry.rebuilds();
+
+        retarget(&mut wb, serde_json::json!({ "material": "petg" }));
+        run_checks(&mut wb);
+        // The arm is another one, so the part rebuilt.
+        assert!(geometry.rebuilds() > rebuilds);
+        assert_eq!(
+            moved(&changed_part(&wb)),
+            [("clip", "thickness_mm", 1.704, 1.724)]
+        );
+        // Nothing else came out otherwise.
+        let done = changed_part(&wb);
+        assert!(done.after.is_some() && !done.status_changed);
+        assert!(done.checks.is_empty(), "{:?}", done.checks);
+        assert_eq!(done.error, None);
+        undo(&mut wb);
+        run_checks(&mut wb);
+
+        let report = acw_rules::fit::CouponReport {
+            peg: vec![NoFit, NoFit, Press, Press, Sliding, Sliding, Loose, Loose],
+            steel: vec![NoFit, NoFit, NoFit, Press, Sliding, Sliding, Loose, Loose],
+        };
+        wb.calibrate("bambu-lab-p1s", "pla", &report).unwrap();
+        wb.publish();
+        let before = change_of(&wb).unwrap();
+        let used = wb
+            .edit(
+                "apply_calibration",
+                &serde_json::json!({}),
+                "Use calibrated fits",
+                true,
+                shown_revision(&wb),
+                AT,
+            )
+            .unwrap();
+        assert!(used.ok, "{used:?}");
+        run_checks(&mut wb);
+        let change = change_of(&wb).unwrap();
+        assert_ne!(change.revision, before.revision);
+        assert_eq!(change.groups[0].kind, ChangeKind::FitTable);
+        let done = changed_part(&wb);
+        let [(feature, size, was_mm, now_mm)] = moved(&done)[..] else {
+            panic!("{:?}", done.sizes);
+        };
+        assert_eq!((feature, size, was_mm), ("inserts", "diameter_mm", 4.404));
+        assert_ne!(now_mm, was_mm);
+    }
+
+    /// Values of the same choices the library holds otherwise are a change
+    /// of target too (AD-13).
+    #[test]
+    fn a_refreshed_target_lists_its_parts_as_well() {
+        use crate::target_change::ChangeKind;
+        let dir = TempDir::new().unwrap();
+        let mut wb = clipped(&dir, Meshes::default());
+        let mut values = acw_rules::builtin_material("pla")
+            .unwrap()
+            .unwrap()
+            .values();
+        values.density_g_per_cm3 = 1.31;
+        wb.material_save("pla", values).unwrap();
+        run_checks(&mut wb);
+        // The project keeps what it pinned until the user says so.
+        assert_eq!(change_of(&wb), None);
+        retarget(&mut wb, serde_json::json!({ "refresh": true }));
+        run_checks(&mut wb);
+        let change = change_of(&wb).unwrap();
+        assert_eq!(change.groups[0].kind, ChangeKind::Values);
+        assert_eq!(change.groups[0].was, change.groups[0].now);
+        let done = changed_part(&wb);
+        assert!(!done.status_changed && moved(&done).is_empty());
+    }
+
+    /// A second change while the first one's checks run joins it: nobody
+    /// saw what the part was in between. One that leads back leaves nothing
+    /// to list.
+    #[test]
+    fn a_change_while_checks_run_keeps_what_the_parts_were() {
+        use acw_core::lifecycle::Status;
+        let dir = TempDir::new().unwrap();
+        let geometry = Meshes::default();
+        *geometry.flat.lock().unwrap() = true;
+        *geometry.wall_mm.lock().unwrap() = Some(1.0);
+        let mut wb = clipped(&dir, geometry);
+        retarget(&mut wb, serde_json::json!({ "material": "petg" }));
+        wb.publish();
+        let first = change_of(&wb).unwrap();
+        assert_eq!(changed_part(&wb).after, None);
+
+        retarget(&mut wb, serde_json::json!({ "nozzle_mm": 0.6 }));
+        wb.publish();
+        let second = change_of(&wb).unwrap();
+        assert_ne!(second.revision, first.revision);
+        assert_eq!(second.groups[0].was, first.groups[0].was);
+        let now = view(&second.groups[0].now);
+        assert_eq!((now.nozzle_mm, now.material.id.as_str()), (0.6, "petg"));
+        let joined = changed_part(&wb);
+        assert_eq!(joined.before.as_ref().unwrap().status, Status::Checked);
+        assert_eq!(moved(&joined).len(), 1);
+
+        undo(&mut wb);
+        assert_eq!(change_of(&wb).unwrap().groups, first.groups);
+        undo(&mut wb);
+        assert_eq!(change_of(&wb), None);
+        assert_eq!(lifecycle_of(&wb, "plate").status, Status::Checked);
+    }
+
+    /// What the worker's trouble stopped waits until the part changes. A
+    /// new target asks for a new look, so it runs again too (F-805).
+    #[test]
+    fn a_new_target_runs_again_what_the_worker_stopped() {
+        let crash = || ToolError::new(acw_tools::ErrorCode::WorkerCrashed, "the worker stopped");
+        let dir = TempDir::new().unwrap();
+        let geometry = Meshes::default();
+        *geometry.flat.lock().unwrap() = true;
+        *geometry.check_fails.lock().unwrap() = Some(crash());
+        let mut wb = clipped(&dir, geometry.clone());
+        assert_eq!(checks_of(&wb).error.unwrap().code, "worker_failed");
+        *geometry.check_fails.lock().unwrap() = None;
+        assert!(!wb.checks_waiting());
+        // The limits stay the same: another plate changes none of them.
+        retarget(&mut wb, serde_json::json!({ "plate": "engineering" }));
+        wb.publish();
+        assert!(wb.checks_waiting());
+        run_checks(&mut wb);
+        assert_eq!(checks_of(&wb).error, None);
+        assert_eq!(checks_of(&wb).worst, Some(acw_checks::Status::Pass));
+        let done = changed_part(&wb);
+        assert_eq!(done.error, None);
+        assert!(done.status_changed);
+
+        // A stopped rebuild as well, once the user's edit met the crash.
+        let dir = TempDir::new().unwrap();
+        *geometry.fail.lock().unwrap() = Some(crash());
+        let mut wb = clipped(&dir, geometry.clone());
+        assert_eq!(mesh_of(&wb).state, MeshState::Failed);
+        assert_eq!(checks_of(&wb).error.unwrap().code, "rebuild_stopped");
+        *geometry.fail.lock().unwrap() = None;
+        assert!(!wb.view_waiting());
+        retarget(&mut wb, serde_json::json!({ "plate": "engineering" }));
+        wb.publish();
+        assert_eq!(mesh_of(&wb).state, MeshState::Building);
+        run_checks(&mut wb);
+        assert_eq!(mesh_of(&wb).state, MeshState::Ready);
+        assert!(changed_part(&wb).status_changed);
+
+        // Still down: the list says so and waits for nothing more.
+        *geometry.check_fails.lock().unwrap() = Some(crash());
+        retarget(&mut wb, serde_json::json!({ "nozzle_mm": 0.6 }));
+        run_checks(&mut wb);
+        let done = changed_part(&wb);
+        assert!(done.after.is_some());
+        assert_eq!(done.error.unwrap().code, "worker_failed");
+        assert!(!wb.checks_waiting());
+    }
+
+    /// The list is about parts the project has: one that goes while its
+    /// checks run leaves it, and the list goes with the last one and with
+    /// the project.
+    #[test]
+    fn a_deleted_part_and_a_closed_project_leave_the_list() {
+        let dir = TempDir::new().unwrap();
+        let mut wb = clipped(&dir, Meshes::default());
+        retarget(&mut wb, serde_json::json!({ "nozzle_mm": 0.6 }));
+        wb.publish();
+        assert!(change_of(&wb).is_some());
+        let gone = wb
+            .edit(
+                "delete_part",
+                &serde_json::json!({ "part": "plate" }),
+                "Delete plate",
+                true,
+                shown_revision(&wb),
+                AT,
+            )
+            .unwrap();
+        assert!(gone.ok, "{gone:?}");
+        wb.publish();
+        assert_eq!(change_of(&wb), None);
+        undo(&mut wb);
+        // It is back with the target it left with: no change of target.
+        assert_eq!(change_of(&wb), None);
+
+        retarget(&mut wb, serde_json::json!({ "nozzle_mm": 0.8 }));
+        wb.publish();
+        assert!(change_of(&wb).is_some());
+        let folder = PathBuf::from(&project(&wb.snapshot().slices).folder);
+        wb.close().unwrap();
+        wb.publish();
+        assert_eq!(change_of(&wb), None);
+        wb.open(&folder, AT).unwrap();
+        wb.publish();
+        assert_eq!(change_of(&wb), None);
+    }
+
     /// F-903, AD-14: the user's record shows on its part, turns outdated
     /// when the part changes, and is in the project after it reopens.
     #[test]
@@ -5596,8 +6016,12 @@ mod tests {
             .unwrap();
         assert!(set.ok, "{:?}", set.error);
         let patch = wb.publish().unwrap();
-        // The part's checks name the target they measure against (F-504).
-        assert_eq!(keys(&patch), ["checks", "history", "parts", "project"]);
+        // The part's checks name the target they measure against (F-504),
+        // and the change is listed (F-805).
+        assert_eq!(
+            keys(&patch),
+            ["checks", "history", "parts", "project", "target_change"]
+        );
         let shown = wb.snapshot().slices;
         assert_eq!(
             materials(&shown),

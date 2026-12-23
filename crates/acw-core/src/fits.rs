@@ -23,7 +23,7 @@ use acw_rules::Material;
 use acw_rules::fit::FitTable;
 use acw_rules::hole::{FitValue, HoleSize};
 use acw_rules::joint::{DovetailSize, PinSize};
-use acw_rules::snap::CatchSize;
+use acw_rules::snap::{CatchSize, HookSize};
 use serde::Deserialize as _;
 use serde_json::Value;
 
@@ -125,6 +125,16 @@ pub struct FitUse {
     pub size: FitSize,
 }
 
+/// A snap fit's hook, whose arm is as thick as the target's material lets it
+/// bend (F-503). It takes nothing from the fit table, so it is no
+/// [`FitUse`], but another material moves its size (F-805).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ArmUse {
+    /// The feature's id.
+    pub feature: String,
+    pub size: HookSize,
+}
+
 /// The numbers a feature took from a fit table (F-503).
 #[derive(Debug, Clone, PartialEq)]
 pub enum FitSize {
@@ -204,8 +214,8 @@ pub fn uses(state: &ProjectState) -> Vec<(String, Vec<FitUse>)> {
 }
 
 /// A feature whose fit-table numbers a change alters: what moving to a
-/// calibrated table lists (F-501), and what a new target (F-805) or a
-/// corrected table (F-904) changes.
+/// calibrated table lists (F-501), and what a corrected table (F-904)
+/// changes. A new target can move more: see [`moved_sizes`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct FitChange {
     pub part: String,
@@ -228,21 +238,99 @@ impl FitChange {
     /// them. A number only one side has, as when a feature's kind changed
     /// too, counts as changed from or to nothing, which is left out here.
     pub fn sizes(&self) -> Vec<SizeChange> {
-        let was = self.was.size.numbers();
-        self.now
-            .size
-            .numbers()
-            .into_iter()
-            .filter_map(|(size, now_mm)| {
-                let (_, was_mm) = was.iter().find(|(name, _)| *name == size)?;
-                (*was_mm != now_mm).then_some(SizeChange {
-                    size,
-                    was_mm: *was_mm,
-                    now_mm,
-                })
-            })
-            .collect()
+        differing(&self.was.size.numbers(), &self.now.size.numbers())
     }
+}
+
+/// The numbers both lists hold whose values differ, in the order of `now`.
+fn differing(was: &[(&'static str, f64)], now: &[(&'static str, f64)]) -> Vec<SizeChange> {
+    now.iter()
+        .filter_map(|&(size, now_mm)| {
+            let &(_, was_mm) = was.iter().find(|(name, _)| *name == size)?;
+            (was_mm != now_mm).then_some(SizeChange {
+                size,
+                was_mm,
+                now_mm,
+            })
+        })
+        .collect()
+}
+
+/// The sizes of one feature that a change of its part's target moved.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MovedSizes {
+    pub part: String,
+    pub feature: String,
+    /// The numbers that differ, never empty.
+    pub sizes: Vec<SizeChange>,
+}
+
+/// What turning `before` into `after` does to the numbers a part's target
+/// decides (F-805): those features take from fit tables, as [`changes`]
+/// lists them, and the thickness of each snap-fit hook's arm, which follows
+/// the target's material. The arm's root fillet is always half of that
+/// thickness, so it is not listed on its own. Only features both states
+/// have are compared, in the order of `after`'s parts and features. Only
+/// the core's rules run, no worker.
+pub fn moved_sizes(before: &ProjectState, after: &ProjectState) -> Vec<MovedSizes> {
+    let was = sized(before);
+    sized(after)
+        .into_iter()
+        .flat_map(|(part, now)| {
+            let old = was
+                .iter()
+                .find(|(id, _)| *id == part)
+                .map(|(_, features)| features.as_slice())
+                .unwrap_or_default();
+            now.into_iter()
+                .filter_map(|(feature, now)| {
+                    let (_, was) = old.iter().find(|(id, _)| *id == feature)?;
+                    let sizes = differing(was, &now);
+                    (!sizes.is_empty()).then(|| MovedSizes {
+                        part: part.clone(),
+                        feature,
+                        sizes,
+                    })
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+/// A feature's id and the numbers its part's target decides.
+type Sized = (String, Vec<(&'static str, f64)>);
+
+/// Each part's features whose numbers its target decides, in the model's
+/// order and the order of each part's features. A part whose graph the core
+/// refuses is left out.
+fn sized(state: &ProjectState) -> Vec<(String, Vec<Sized>)> {
+    let values = state.params().evaluate();
+    state
+        .part_ids()
+        .filter_map(|id| {
+            let built = crate::rebuild::part_build(state, id, &values).ok()??;
+            let mut features: Vec<Sized> = built
+                .fits
+                .iter()
+                .map(|f| (f.feature.clone(), f.size.numbers()))
+                .chain(built.arms.iter().map(|arm| {
+                    let thickness = vec![("thickness_mm", arm.size.thickness_mm)];
+                    (arm.feature.clone(), thickness)
+                }))
+                .collect();
+            // Holes and arms, back in the order of the features.
+            let order: Vec<&str> = built
+                .request
+                .get("features")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|f| f.get("id").and_then(Value::as_str))
+                .collect();
+            features.sort_by_key(|(id, _)| order.iter().position(|o| o == id));
+            (!features.is_empty()).then(|| (id.to_string(), features))
+        })
+        .collect()
 }
 
 /// What turning `before` into `after` does to the numbers features take

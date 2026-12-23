@@ -316,6 +316,12 @@ impl CommandPath {
             .part_checks(self.transactions.state(), part, wanted, run)
     }
 
+    /// Lets the checks of `part` in the committed model run again where the
+    /// worker's trouble stopped them: see [`Gate::retry_checks`].
+    pub fn retry_checks(&mut self, part: &str) {
+        self.gate.retry_checks(self.transactions.state(), part);
+    }
+
     /// Lets go of the rebuild kept under `key` (see [`Gate::forget`]).
     pub fn forget_rebuild(&mut self, key: &str) {
         self.gate.forget(key);

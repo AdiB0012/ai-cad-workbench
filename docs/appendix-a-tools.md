@@ -1,10 +1,10 @@
 # Appendix A – Tool catalogue
 
-Dec 22, 2026
+Dec 23, 2026
 
 ## Document information
 
-**Version.** 0.22, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.23, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** F-201 and F-202, and the R1 requirements the tools serve. Appendix B is the feature graph the tools write. The R0 spike adds two lessons: what an untyped MCP server taught (ACW-13), and how names and references hold (ACW-17, ACW-18).
 
@@ -16,6 +16,15 @@ Dec 22, 2026
 - `spike/appendix-a/check_tools.py` checks every definition against the contract, the tool rules and Appendix B.
 
 From R1, each tool is defined once in Rust, and its schema, documentation and MCP descriptor are generated (NF-24). The generated schemas must accept the examples in this appendix.
+
+### Changes in version 0.23
+
+Version 0.23 lets `set_target` list the sizes a new target moves (ACW-62, F-805).
+
+| Area | Change |
+| --- | --- |
+| 2.9 Manufacturing targets | The result lists each hole, joint and snap-fit arm whose size the new target moves, before and after. |
+| 3. Catalogue | `set_target@1` gives `sizes`, in the shape `apply_calibration` has. |
 
 ### Changes in version 0.22
 
@@ -335,7 +344,7 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 - **A new target takes the library's values.** A printer or a material the library lacks comes from the project's own targets, as after a project moved to another machine.
 - **A target that breaks a rule** can be set again. The call keeps the choices its entry still shows. When none can be read, the call names the printer and the material.
 - **Two parts with the same choices share a target.** Its name comes from the choices. A target nothing is made for any more leaves `targets.lock` in the same change, also when `delete_part` takes the last part made for it.
-- **The result** gives the "made for" line before and after, where the fit table comes from, and the parts whose target or whose values changed. A part the change rebuilds differently rebuilds in the gate, as after any edit. A default fit table carries the `FIT_UNCALIBRATED` warning (F-501).
+- **The result** gives the "made for" line before and after, where the fit table comes from, and the parts whose target or whose values changed. `sizes` lists each size that moves with it, by part, feature and its name in the rebuild, before and after (F-805): the numbers features take from the fit table, as `apply_calibration` lists them (2.19), and the thickness of a snap-fit hook's arm, which follows the material (2.18). A part the change rebuilds differently rebuilds in the gate, as after any edit. A default fit table carries the `FIT_UNCALIBRATED` warning (F-501).
 - **`get_model_summary`** gives the project's line, and a line for each part with a target of its own. `NO_TARGET` warns of a project without a default, and `TARGET_UNREADABLE` of a target that is missing from `targets.lock` or breaks a rule.
 - `set_target` is `confirm`: a model's call waits for the user's click (F-209).
 
@@ -528,7 +537,7 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 | `ask_questions@1` | yes | read | safe | Clarify phase: at most 3 focused questions, each with a proposed default. The turn ends and waits for the user (F-203). | F-203 |
 | `submit_plan@1` | yes | read | safe | Plan phase: the plan card with parts, key dimensions, components and the assertions that prove success, as data the core evaluates in Verify (F-204, AD-18). Assertions may name parts, features and faces the plan's steps will make: they resolve in Verify, after the build. The turn waits for the user's approval. | F-204 |
 | `create_part@1` | yes | propose | safe | Add an empty part file. Its own manufacturing target, if it needs one, comes from set_target. | F-100 |
-| `set_target@1` | yes | propose | confirm | Change the project's or a part's manufacturing target: printer, nozzle, plate and material. The fit table follows from the printer and the material. Lists the parts it changes. | F-800, F-805 |
+| `set_target@1` | yes | propose | confirm | Change the project's or a part's manufacturing target: printer, nozzle, plate and material. The fit table follows from the printer and the material. Lists the parts it changes and the hole and fit sizes that move. | F-800, F-805 |
 | `apply_calibration@1` | yes | propose | confirm | Move the project to the user's calibration: each target takes the library's calibrated fit table for its printer and material. Lists the parts and the numbers it changes. | F-501, AD-13 |
 | `record_print@1` | yes | propose | never_ai | The user marks a part version as printed, with target, material and result. | F-903, F-900 |
 | `report_fit@1` |  | propose | never_ai | The user reports for each hole, seat or joint: fits, too tight or too loose. | F-904 |

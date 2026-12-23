@@ -26,7 +26,7 @@
 use std::collections::BTreeSet;
 use std::sync::{Arc, PoisonError, RwLock};
 
-use acw_core::{ChangeSet, ProjectState};
+use acw_core::{ChangeSet, ProjectState, fits};
 use acw_print::{Catalog, Error, Selection, SelectionChange, Target};
 use serde_json::{Value, json};
 
@@ -36,6 +36,7 @@ use crate::error::ToolError;
 use crate::policy::Context;
 use crate::registry::Executor;
 use crate::tools::Call;
+use crate::tools::apply_calibration::SizeMeasure;
 use crate::tools::set_target::{SetTargetInput, TargetMeasure};
 
 /// The catalog the app shares with the tools: it writes a new one whenever
@@ -251,6 +252,7 @@ fn pin(
         was: current.and_then(|(_, target)| Some(target.ok()?.made_for())),
         fit_source: target.fit_table.fit_source(),
         parts: parts.clone(),
+        sizes: SizeMeasure::of(&fits::moved_sizes(model, &after)),
     });
     if !target.fit_table.is_calibrated() {
         let mut warning = Warning::new("FIT_UNCALIBRATED")

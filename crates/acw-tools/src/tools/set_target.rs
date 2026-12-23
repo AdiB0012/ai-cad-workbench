@@ -8,6 +8,7 @@ use serde_json::json;
 use crate::registry::{Example, Problem, Tool, Validate};
 use crate::spec::{Effect, Group, Risk, Runs, ToolSpec};
 use crate::tools::add_extrude::FEATURE_ERRORS;
+use crate::tools::apply_calibration::SizeMeasure;
 use crate::types::*;
 
 /// What a nozzle is made of. Abrasive filaments need hardened steel or
@@ -132,6 +133,10 @@ pub struct TargetMeasure {
     pub fit_source: String,
     /// The parts whose target, or its values, the call changed.
     pub parts: Vec<String>,
+    /// Each size the new target moved: the holes and joints that take a
+    /// fit, and the arms of snap-fit hooks, as thick as the material allows
+    /// (F-805).
+    pub sizes: Vec<SizeMeasure>,
 }
 
 pub struct SetTarget;
@@ -145,7 +150,7 @@ impl Tool for SetTarget {
         risk: Risk::Confirm,
         executor: &[Runs::Core],
         fit_critical: false,
-        summary: "Change the project's or a part's manufacturing target: printer, nozzle, plate and material. The fit table follows from the printer and the material. Lists the parts it changes.",
+        summary: "Change the project's or a part's manufacturing target: printer, nozzle, plate and material. The fit table follows from the printer and the material. Lists the parts it changes and the hole and fit sizes that move.",
         requirements: &["F-800", "F-805"],
         // A part whose holes take their size from the fit table rebuilds
         // for a new target (F-503), so it can fail as any edit can.
@@ -162,7 +167,11 @@ impl Tool for SetTarget {
                 "made_for": "Bambu Lab P1S · 0.4 mm nozzle · PETG · Bambu Textured PEI Plate",
                 "was": "Bambu Lab P1S · 0.4 mm nozzle · PLA · Bambu Textured PEI Plate",
                 "fit_source": "default:bambu-lab-p1s/petg",
-                "parts": ["motor_mount"]
+                "parts": ["motor_mount"],
+                "sizes": [{
+                    "part": "motor_mount", "feature": "clip", "size": "thickness_mm",
+                    "was_mm": 1.704, "now_mm": 1.724
+                }]
             }),
             warnings: vec![json!({ "code": "FIT_UNCALIBRATED", "part": "motor_mount" })],
         }

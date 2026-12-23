@@ -463,3 +463,28 @@ fn the_oldest_kept_result_goes_first() {
     kept.put("more".into(), pass(), KEPT + 1);
     assert!(kept.get("k2").is_some());
 }
+
+/// F-805: a new target tries again what the worker's trouble stopped, for
+/// the one part version, and keeps every result.
+#[test]
+fn only_the_failures_picked_of_one_version_are_let_go() {
+    let limits = limits();
+    let mut kept: Kept = Kept::default();
+    let crashed = || Err("crashed".to_string());
+    let overhang = Kept::key("v1", Check::Overhang, &limits);
+    let wall = Kept::key("v1", Check::MinWall, &limits);
+    let small = Kept::key("v1", Check::SmallestFeature, &limits);
+    // Another part whose version starts with the same digits.
+    let other = Kept::key("v10", Check::Overhang, &limits);
+    kept.put(overhang.clone(), crashed(), 0);
+    kept.put(wall.clone(), Err("no walls".into()), 0);
+    let pass = CheckResult::new(Check::SmallestFeature, Status::Pass);
+    kept.put(small.clone(), Ok(pass.clone()), 0);
+    kept.put(other.clone(), crashed(), 0);
+
+    kept.forget_failures("v1", |failure| failure == "crashed");
+    assert_eq!(kept.get(&overhang), None);
+    assert_eq!(kept.get(&wall), Some(Err("no walls".into())));
+    assert_eq!(kept.get(&small), Some(Ok(pass)));
+    assert_eq!(kept.get(&other), Some(crashed()));
+}

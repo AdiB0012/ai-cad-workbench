@@ -208,7 +208,7 @@ fn the_fix_commands_answer_without_a_failure() {
         assert_eq!(err["code"], code, "{command}: {err}");
     }
     // There is always a way back, also with nothing to leave.
-    for command in ["fix_back", "fix_dismiss"] {
+    for command in ["fix_back", "fix_dismiss", "target_change_dismiss"] {
         assert!(invoke(&window, command).is_ok(), "{command}");
     }
     assert!(rx.try_recv().is_err());

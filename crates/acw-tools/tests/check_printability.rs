@@ -565,6 +565,35 @@ fn a_crash_is_reported_until_a_call_runs_the_check_again() {
 }
 
 /// The plate's build_volume result as `check_printability@1` gives it.
+/// F-805: a new target asks for a new look, so a check that crashed waits
+/// again, while a check that failed for the part itself stands.
+#[test]
+fn a_retry_lets_only_what_the_worker_stopped_run_again() {
+    let worker = Worker::new();
+    let mut path = made_for_pla(&worker);
+    let waiting = |path: &mut CommandPath| {
+        let checks = path.part_checks("plate", &Check::ALL, false).unwrap();
+        checks.waiting
+    };
+    let of_the_worker = [Check::Overhang, Check::MinWall, Check::SmallestFeature];
+
+    worker.answers(Err(ToolError::new(ErrorCode::WorkerCrashed, "gone")));
+    path.part_checks("plate", &Check::ALL, true).unwrap();
+    assert!(waiting(&mut path).is_empty());
+    path.retry_checks("plate");
+    assert_eq!(waiting(&mut path), of_the_worker);
+
+    // The kernel cannot check this part: asking again gives the same.
+    worker.answers(Err(ToolError::new(ErrorCode::KernelFailed, "no walls")));
+    path.part_checks("plate", &Check::ALL, true).unwrap();
+    path.retry_checks("plate");
+    assert!(waiting(&mut path).is_empty());
+
+    // Nothing to let go of, and no such part: neither is an error.
+    path.retry_checks("plate");
+    path.retry_checks("lid");
+}
+
 fn volume_of(path: &mut CommandPath) -> Value {
     let envelope = check(
         path,

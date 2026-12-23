@@ -224,7 +224,7 @@
     },
     "SizeMeasure": {
       "additionalProperties": false,
-      "description": "One number of a hole by kind, or of a joint's female end, that the new\ntable changed.",
+      "description": "One number a new fit table or a new target moved: of a hole by kind, a\njoint's female end, or a snap-fit hook's arm.",
       "properties": {
         "feature": {
           "type": "string"
@@ -5964,6 +5964,15 @@
           "parts": [
             "motor_mount"
           ],
+          "sizes": [
+            {
+              "feature": "clip",
+              "now_mm": 1.724,
+              "part": "motor_mount",
+              "size": "thickness_mm",
+              "was_mm": 1.704
+            }
+          ],
           "target": "bambu_lab_p1s_0_4_stainless_steel_textured_pei_petg",
           "was": "Bambu Lab P1S · 0.4 mm nozzle · PLA · Bambu Textured PEI Plate"
         },
@@ -6047,6 +6056,13 @@
             },
             "type": "array"
           },
+          "sizes": {
+            "description": "Each size the new target moved: the holes and joints that take a\nfit, and the arms of snap-fit hooks, as thick as the material allows\n(F-805).",
+            "items": {
+              "$ref": "#/$defs/SizeMeasure"
+            },
+            "type": "array"
+          },
           "target": {
             "description": "The target's name in targets.lock.",
             "type": "string"
@@ -6060,7 +6076,8 @@
           "target",
           "made_for",
           "fit_source",
-          "parts"
+          "parts",
+          "sizes"
         ],
         "type": "object"
       },
@@ -6070,7 +6087,7 @@
         "F-805"
       ],
       "risk": "confirm",
-      "summary": "Change the project's or a part's manufacturing target: printer, nozzle, plate and material. The fit table follows from the printer and the material. Lists the parts it changes.",
+      "summary": "Change the project's or a part's manufacturing target: printer, nozzle, plate and material. The fit table follows from the printer and the material. Lists the parts it changes and the hole and fit sizes that move.",
       "version": 1
     },
     {
