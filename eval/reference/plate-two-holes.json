@@ -1,0 +1,199 @@
+{
+  "replies": [
+    {
+      "text": "The request is complete, so here is the plan.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "A 60 x 40 x 6 mm plate with two 5 mm through holes, 40 mm apart",
+            "steps": [
+              "Create the part plate",
+              "A 60 x 40 mm plate, 6 mm thick",
+              "Two plain 5 mm through holes at 20 mm left and right of the middle"
+            ],
+            "assertions": [
+              {
+                "id": "long",
+                "kind": "size",
+                "part": "plate",
+                "axis": "X",
+                "min_mm": 59.95,
+                "max_mm": 60.05
+              },
+              {
+                "id": "wide",
+                "kind": "size",
+                "part": "plate",
+                "axis": "Y",
+                "min_mm": 39.95,
+                "max_mm": 40.05
+              },
+              {
+                "id": "high",
+                "kind": "size",
+                "part": "plate",
+                "axis": "Z",
+                "min_mm": 5.95,
+                "max_mm": 6.05
+              },
+              {
+                "id": "holes",
+                "kind": "hole",
+                "part": "plate",
+                "feature": "holes",
+                "hole_kind": "plain",
+                "min_mm": 4.95,
+                "max_mm": 5.05
+              },
+              {"id": "checks", "kind": "checks_pass", "part": "plate"}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "The plate, then its holes.",
+      "calls": [
+        {"tool": "create_part", "input": {"part": "plate"}},
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "plate",
+            "id": "outline",
+            "intent": "The outline of the plate the holes go through",
+            "on": {"plane": "XY"},
+            "entities": [
+              {"id": "front", "line": {"from_mm": [-30, -20], "to_mm": [30, -20]}},
+              {"id": "right", "line": {"from_mm": [30, -20], "to_mm": [30, 20]}},
+              {"id": "back", "line": {"from_mm": [30, 20], "to_mm": [-30, 20]}},
+              {"id": "left", "line": {"from_mm": [-30, 20], "to_mm": [-30, -20]}}
+            ]
+          }
+        },
+        {
+          "tool": "add_extrude",
+          "input": {
+            "part": "plate",
+            "id": "plate",
+            "intent": "The plate the holes go through",
+            "profile": "outline",
+            "distance_mm": 6,
+            "operation": "new"
+          }
+        },
+        {
+          "tool": "add_hole",
+          "input": {
+            "part": "plate",
+            "id": "holes",
+            "intent": "The two through holes",
+            "on": {"face": "plate.end"},
+            "kind": "plain",
+            "at": [{"id": "left", "at_mm": [-20, 0]}, {"id": "right", "at_mm": [20, 0]}],
+            "diameter_mm": 5,
+            "depth_mm": "through"
+          }
+        }
+      ]
+    },
+    {"text": "The plate is built with both holes."},
+    {
+      "text": "The plate gets thicker, and the pocket goes between the holes.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "The plate 8 mm thick, with a 20 x 10 x 3 mm pocket in the middle of its top",
+            "steps": [
+              "Set the plate's thickness to 8 mm",
+              "Cut a 20 x 10 mm pocket, 3 mm deep, into the middle of the top"
+            ],
+            "assertions": [
+              {
+                "id": "long",
+                "kind": "size",
+                "part": "plate",
+                "axis": "X",
+                "min_mm": 59.95,
+                "max_mm": 60.05
+              },
+              {
+                "id": "wide",
+                "kind": "size",
+                "part": "plate",
+                "axis": "Y",
+                "min_mm": 39.95,
+                "max_mm": 40.05
+              },
+              {
+                "id": "high",
+                "kind": "size",
+                "part": "plate",
+                "axis": "Z",
+                "min_mm": 7.95,
+                "max_mm": 8.05
+              },
+              {
+                "id": "holes",
+                "kind": "hole",
+                "part": "plate",
+                "feature": "holes",
+                "hole_kind": "plain",
+                "min_mm": 4.95,
+                "max_mm": 5.05
+              },
+              {
+                "id": "pocket_floor",
+                "kind": "clearance",
+                "part": "plate",
+                "ref": "pocket.end",
+                "to": "plate.start",
+                "min_mm": 4.95,
+                "max_mm": 5.05
+              },
+              {"id": "checks", "kind": "checks_pass", "part": "plate"}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "Thickness first, then the pocket.",
+      "calls": [
+        {
+          "tool": "set_feature",
+          "input": {"part": "plate", "id": "plate", "set": {"distance_mm": 8}}
+        },
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "plate",
+            "id": "pocket_outline",
+            "intent": "The outline of the pocket",
+            "on": {"face": "plate.end"},
+            "entities": [
+              {"id": "front", "line": {"from_mm": [-10, -5], "to_mm": [10, -5]}},
+              {"id": "right", "line": {"from_mm": [10, -5], "to_mm": [10, 5]}},
+              {"id": "back", "line": {"from_mm": [10, 5], "to_mm": [-10, 5]}},
+              {"id": "left", "line": {"from_mm": [-10, 5], "to_mm": [-10, -5]}}
+            ]
+          }
+        },
+        {
+          "tool": "add_extrude",
+          "input": {
+            "part": "plate",
+            "id": "pocket",
+            "intent": "A pocket in the middle of the top",
+            "profile": "pocket_outline",
+            "distance_mm": 3,
+            "operation": "cut",
+            "direction": "reverse"
+          }
+        }
+      ]
+    },
+    {"text": "The plate is 8 mm thick now and has its pocket."}
+  ]
+}

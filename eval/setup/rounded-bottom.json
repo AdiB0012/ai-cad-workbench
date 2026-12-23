@@ -1,0 +1,44 @@
+[
+  {"tool": "create_part", "input": {"part": "block"}},
+  {
+    "tool": "add_sketch",
+    "input": {
+      "part": "block",
+      "id": "outline",
+      "intent": "The outline of the block",
+      "on": {"plane": "XY"},
+      "entities": [
+        {"id": "front", "line": {"from_mm": [-20, -20], "to_mm": [20, -20]}},
+        {"id": "right", "line": {"from_mm": [20, -20], "to_mm": [20, 20]}},
+        {"id": "back", "line": {"from_mm": [20, 20], "to_mm": [-20, 20]}},
+        {"id": "left", "line": {"from_mm": [-20, 20], "to_mm": [-20, -20]}}
+      ]
+    }
+  },
+  {
+    "tool": "add_extrude",
+    "input": {
+      "part": "block",
+      "id": "block",
+      "intent": "The block",
+      "profile": "outline",
+      "distance_mm": 15,
+      "operation": "new"
+    }
+  },
+  {
+    "tool": "add_fillet",
+    "input": {
+      "part": "block",
+      "id": "bottom_edge",
+      "intent": "No sharp edge round the bottom",
+      "radius_mm": 3,
+      "edges": [
+        {"id": "front", "edge": ["block.start", "block.side[front]"]},
+        {"id": "right", "edge": ["block.start", "block.side[right]"]},
+        {"id": "back", "edge": ["block.start", "block.side[back]"]},
+        {"id": "left", "edge": ["block.start", "block.side[left]"]}
+      ]
+    }
+  }
+]

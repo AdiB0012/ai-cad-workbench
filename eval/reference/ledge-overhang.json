@@ -1,0 +1,78 @@
+{
+  "replies": [
+    {
+      "text": "The ledge's underside hangs over at 90 degrees. A sloped support under it prints without help.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "The ledge with a 45 degree support under it",
+            "steps": [
+              "Draw a triangle under the ledge, from its tip down to the block",
+              "Extrude it over the ledge's whole width"
+            ],
+            "assertions": [
+              {
+                "id": "long",
+                "kind": "size",
+                "part": "bracket",
+                "axis": "X",
+                "min_mm": 44.95,
+                "max_mm": 45.05
+              },
+              {
+                "id": "wide",
+                "kind": "size",
+                "part": "bracket",
+                "axis": "Y",
+                "min_mm": 29.95,
+                "max_mm": 30.05
+              },
+              {
+                "id": "high",
+                "kind": "size",
+                "part": "bracket",
+                "axis": "Z",
+                "min_mm": 19.95,
+                "max_mm": 20.05
+              },
+              {"id": "checks", "kind": "checks_pass", "part": "bracket"}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "The support.",
+      "calls": [
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "bracket",
+            "id": "support_outline",
+            "intent": "A slope of a little under 45 degrees from the vertical",
+            "on": {"plane": "XZ"},
+            "entities": [
+              {"id": "slope", "line": {"from_mm": [15, 0.5], "to_mm": [30, 16]}},
+              {"id": "under", "line": {"from_mm": [30, 16], "to_mm": [15, 16]}},
+              {"id": "wall", "line": {"from_mm": [15, 16], "to_mm": [15, 0.5]}}
+            ]
+          }
+        },
+        {
+          "tool": "add_extrude",
+          "input": {
+            "part": "bracket",
+            "id": "support",
+            "intent": "Carries the ledge while it prints",
+            "profile": "support_outline",
+            "distance_mm": 30,
+            "operation": "add",
+            "direction": "symmetric"
+          }
+        }
+      ]
+    },
+    {"text": "The ledge prints without supports."}
+  ]
+}

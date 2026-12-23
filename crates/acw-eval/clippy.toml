@@ -1,0 +1,14 @@
+# Clippy reads this file in place of the workspace's clippy.toml for this
+# crate, so it repeats the workspace's settings.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+
+# NF-13: what the runner writes to its standard streams passes the
+# redaction filter, as the app's does (acw_app::report).
+disallowed-macros = [
+    { path = "std::eprintln", reason = "NF-13: use acw_app::report::line, which redacts" },
+    { path = "std::eprint", reason = "NF-13: use acw_app::report::line, which redacts" },
+    { path = "std::println", reason = "NF-13: use acw_app::report::say, which redacts" },
+    { path = "std::print", reason = "NF-13: use acw_app::report::say, which redacts" },
+    { path = "std::dbg", reason = "NF-13: dbg! prints values as they are" },
+]

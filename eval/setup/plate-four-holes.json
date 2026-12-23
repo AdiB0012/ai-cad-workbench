@@ -1,0 +1,47 @@
+[
+  {"tool": "create_part", "input": {"part": "plate"}},
+  {
+    "tool": "add_sketch",
+    "input": {
+      "part": "plate",
+      "id": "outline",
+      "intent": "The outline of the plate",
+      "on": {"plane": "XY"},
+      "entities": [
+        {"id": "front", "line": {"from_mm": [-30, -20], "to_mm": [30, -20]}},
+        {"id": "right", "line": {"from_mm": [30, -20], "to_mm": [30, 20]}},
+        {"id": "back", "line": {"from_mm": [30, 20], "to_mm": [-30, 20]}},
+        {"id": "left", "line": {"from_mm": [-30, 20], "to_mm": [-30, -20]}}
+      ]
+    }
+  },
+  {
+    "tool": "add_extrude",
+    "input": {
+      "part": "plate",
+      "id": "plate",
+      "intent": "The plate",
+      "profile": "outline",
+      "distance_mm": 4,
+      "operation": "new"
+    }
+  },
+  {
+    "tool": "add_hole",
+    "input": {
+      "part": "plate",
+      "id": "holes",
+      "intent": "Four holes near the corners",
+      "on": {"face": "plate.end"},
+      "kind": "plain",
+      "at": [
+        {"id": "front_left", "at_mm": [-20, -10]},
+        {"id": "front_right", "at_mm": [20, -10]},
+        {"id": "back_right", "at_mm": [20, 10]},
+        {"id": "back_left", "at_mm": [-20, 10]}
+      ],
+      "diameter_mm": 8,
+      "depth_mm": "through"
+    }
+  }
+]

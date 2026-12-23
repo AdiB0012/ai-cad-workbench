@@ -1,0 +1,25 @@
+# A chamfer at 45 degrees prints on the plate where a round does not (F-505).
+id = "rounded-bottom"
+group = "print_fix"
+title = "Rounded bottom edge that sags"
+covers = ["F-504", "F-505"]
+setup = "rounded-bottom"
+
+[[round]]
+say = "The print check warns about the rounded edge around the bottom of this block. Change that edge so that the block prints without supports, but do not leave it sharp."
+
+  [[round.check]]
+  kind = "print_check"
+  check = "overhang"
+  status = "pass"
+
+  [[round.check]]
+  kind = "feature"
+  feature = "chamfer"
+
+  [[round.check]]
+  kind = "box"
+  mm = [40, 40, 15]
+
+  [[round.check]]
+  kind = "checks_pass"

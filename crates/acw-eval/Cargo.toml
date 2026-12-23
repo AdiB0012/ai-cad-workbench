@@ -1,0 +1,39 @@
+[package]
+name = "acw-eval"
+description = "The agent evaluation suite's headless runner: the app's agent and tools on the tasks in eval/, with hidden checks (spec section 10; docs/architecture.md, Evaluation)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "acw-eval"
+path = "src/main.rs"
+
+[dependencies]
+# The app's workbench: the conversation of acw-agent over the command path
+# of acw-tools, as the window drives it, without the window.
+acw-app = { path = "../acw-app" }
+acw-agent = { path = "../acw-agent" }
+acw-core = { path = "../acw-core" }
+# `testing` gives the scripted provider that plays each task's reference
+# solution (the feature names the evaluation runner as its user).
+acw-gateway = { path = "../acw-gateway", features = ["testing"] }
+acw-net = { path = "../acw-net" }
+acw-rules = { path = "../acw-rules" }
+acw-store = { path = "../acw-store" }
+acw-tools = { path = "../acw-tools" }
+acw-workers = { path = "../acw-workers" }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+# Task files are TOML, like the project files.
+toml = "1.2.3"
+# Already in the tree through acw-workers; the runner owns the runtime the
+# worker's client and the model's stream run on.
+tokio = { version = "1.54.2", features = ["rt-multi-thread", "time"] }
+
+[dev-dependencies]
+tempfile = "3.27.0"

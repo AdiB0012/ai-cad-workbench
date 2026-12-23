@@ -1,0 +1,55 @@
+# The rules engine sizes the hook from the material and the catch from the
+# fit table (F-503): the model gives only the layout and the use.
+id = "snap-clip"
+group = "fits"
+title = "Snap hook and its catch, then for repeated use"
+covers = ["F-503"]
+
+[[round]]
+say = "Make two parts that snap together. The first, called lid, is a plate 40 x 30 x 4 mm with one snap hook standing in the middle of its top. The hook's arm is 15 mm long up to the barb and 6 mm wide, the barb reaches 1.2 mm past the arm, and it points along the long side. The second, called keeper, is a block 40 x 20 x 10 mm with the catch for that hook in the middle of its top; the arm runs along the long side there. It snaps in once and stays, with a sliding fit."
+questions = "none"
+
+  [[round.check]]
+  kind = "parts"
+  count = 2
+
+  [[round.check]]
+  kind = "box"
+  part = "keeper"
+  mm = [40, 20, 10]
+
+  [[round.check]]
+  kind = "feature"
+  part = "lid"
+  feature = "snap_fit"
+  with = { end = "hook", use = "once", length = 15, width = 6, undercut = 1.2 }
+
+  [[round.check]]
+  kind = "feature"
+  part = "keeper"
+  feature = "snap_fit"
+  with = { end = "catch", fit = "sliding", width = 6, undercut = 1.2 }
+
+  [[round.check]]
+  kind = "checks_pass"
+  part = "keeper"
+
+[[round]]
+say = "I will open it often after all. Change the hook so that it lasts."
+
+  [[round.check]]
+  kind = "feature"
+  part = "lid"
+  feature = "snap_fit"
+  with = { end = "hook", use = "repeated", width = 6, undercut = 1.2 }
+
+  [[round.check]]
+  kind = "feature"
+  part = "keeper"
+  feature = "snap_fit"
+  with = { end = "catch", width = 6, undercut = 1.2 }
+
+  [[round.check]]
+  kind = "box"
+  part = "keeper"
+  mm = [40, 20, 10]

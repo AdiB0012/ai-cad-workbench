@@ -1,0 +1,163 @@
+{
+  "replies": [
+    {
+      "text": "Here is the plan.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "A hexagonal standoff, 10 mm across flats and 20 mm tall, tapped for M3",
+            "steps": [
+              "Create the part standoff",
+              "A hexagon 10 mm across flats, 20 mm tall",
+              "A tapped M3 hole in the middle of its top"
+            ],
+            "assertions": [
+              {
+                "id": "across_flats",
+                "kind": "size",
+                "part": "standoff",
+                "axis": "Y",
+                "min_mm": 9.95,
+                "max_mm": 10.05
+              },
+              {
+                "id": "across_corners",
+                "kind": "size",
+                "part": "standoff",
+                "axis": "X",
+                "min_mm": 11.497,
+                "max_mm": 11.597
+              },
+              {
+                "id": "high",
+                "kind": "size",
+                "part": "standoff",
+                "axis": "Z",
+                "min_mm": 19.95,
+                "max_mm": 20.05
+              },
+              {
+                "id": "thread",
+                "kind": "hole",
+                "part": "standoff",
+                "feature": "thread",
+                "hole_kind": "tapped",
+                "size": "M3"
+              },
+              {"id": "checks", "kind": "checks_pass", "part": "standoff"}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "The hexagon, then the hole.",
+      "calls": [
+        {"tool": "create_part", "input": {"part": "standoff"}},
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "standoff",
+            "id": "outline",
+            "intent": "A hexagon, 10 mm across its flats",
+            "on": {"plane": "XY"},
+            "entities": [
+              {"id": "flat_1", "line": {"from_mm": [5.7735, 0], "to_mm": [2.8868, 5.0]}},
+              {"id": "flat_2", "line": {"from_mm": [2.8868, 5.0], "to_mm": [-2.8868, 5.0]}},
+              {"id": "flat_3", "line": {"from_mm": [-2.8868, 5.0], "to_mm": [-5.7735, 0]}},
+              {"id": "flat_4", "line": {"from_mm": [-5.7735, 0], "to_mm": [-2.8868, -5.0]}},
+              {"id": "flat_5", "line": {"from_mm": [-2.8868, -5.0], "to_mm": [2.8868, -5.0]}},
+              {"id": "flat_6", "line": {"from_mm": [2.8868, -5.0], "to_mm": [5.7735, 0]}}
+            ]
+          }
+        },
+        {
+          "tool": "add_extrude",
+          "input": {
+            "part": "standoff",
+            "id": "body",
+            "intent": "The standoff",
+            "profile": "outline",
+            "distance_mm": 20,
+            "operation": "new"
+          }
+        },
+        {
+          "tool": "add_hole",
+          "input": {
+            "part": "standoff",
+            "id": "thread",
+            "intent": "The screw cuts its thread here",
+            "on": {"face": "body.end"},
+            "kind": "tapped",
+            "at": [{"id": "middle", "at_mm": [0, 0]}],
+            "size": "M3"
+          }
+        }
+      ]
+    },
+    {"text": "The standoff is built."},
+    {
+      "text": "Two changes.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "The standoff 25 mm tall, tapped for M4",
+            "steps": ["Set the height to 25 mm", "Set the thread to M4"],
+            "assertions": [
+              {
+                "id": "across_flats",
+                "kind": "size",
+                "part": "standoff",
+                "axis": "Y",
+                "min_mm": 9.95,
+                "max_mm": 10.05
+              },
+              {
+                "id": "across_corners",
+                "kind": "size",
+                "part": "standoff",
+                "axis": "X",
+                "min_mm": 11.497,
+                "max_mm": 11.597
+              },
+              {
+                "id": "high",
+                "kind": "size",
+                "part": "standoff",
+                "axis": "Z",
+                "min_mm": 24.95,
+                "max_mm": 25.05
+              },
+              {
+                "id": "thread",
+                "kind": "hole",
+                "part": "standoff",
+                "feature": "thread",
+                "hole_kind": "tapped",
+                "size": "M4"
+              },
+              {"id": "checks", "kind": "checks_pass", "part": "standoff"}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "Both changes.",
+      "calls": [
+        {
+          "tool": "set_feature",
+          "input": {"part": "standoff", "id": "body", "set": {"distance_mm": 25}}
+        },
+        {
+          "tool": "set_feature",
+          "input": {"part": "standoff", "id": "thread", "set": {"size": "M4"}}
+        }
+      ]
+    },
+    {"text": "The standoff is 25 mm tall, for M4."}
+  ]
+}

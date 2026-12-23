@@ -1,0 +1,27 @@
+# The user names neither the feature nor a size: the model finds both with
+# the print checks. The volume allows a rib of about 0.8 to 2 mm.
+id = "tiny-rib"
+group = "print_fix"
+title = "Detail too small for the nozzle"
+covers = ["F-504"]
+setup = "tiny-rib"
+
+[[round]]
+say = "Something on this part is too small for my printer. Find it, and make it just thick enough to pass the print checks. Leave everything else as it is."
+
+  [[round.check]]
+  kind = "print_check"
+  check = "smallest_feature"
+  status = "pass"
+
+  [[round.check]]
+  kind = "box"
+  mm = [50, 30, 9]
+
+  [[round.check]]
+  kind = "volume"
+  mm3 = 6280
+  tol_pct = 2
+
+  [[round.check]]
+  kind = "checks_pass"

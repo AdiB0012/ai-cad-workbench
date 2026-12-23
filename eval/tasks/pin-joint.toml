@@ -1,0 +1,70 @@
+# Two parts that share a joint: the hole takes the fit, the pin does not.
+id = "pin-joint"
+group = "fits"
+title = "Pin and hole on two parts that slide together"
+covers = ["F-503"]
+
+[[round]]
+say = "Make two parts that go together with a pin. The first, called base, is a block 30 x 30 x 10 mm with a plain round pin in the middle of its top, 6 mm in diameter and 8 mm long. The second, called cap, is a block 30 x 30 x 14 mm with the hole for that pin in the middle of its top; it is turned over to go on. The two slide together by hand."
+questions = "none"
+
+  [[round.check]]
+  kind = "parts"
+  count = 2
+
+  [[round.check]]
+  kind = "box"
+  part = "base"
+  mm = [30, 30, 18]
+
+  [[round.check]]
+  kind = "volume"
+  part = "base"
+  mm3 = 9226.2
+  tol_pct = 0.3
+
+  [[round.check]]
+  kind = "box"
+  part = "cap"
+  mm = [30, 30, 14]
+
+  [[round.check]]
+  kind = "feature"
+  part = "base"
+  feature = "pin"
+  with = { end = "pin", fit = "sliding", diameter = 6, length = 8 }
+
+  [[round.check]]
+  kind = "feature"
+  part = "cap"
+  feature = "pin"
+  with = { end = "hole", fit = "sliding", diameter = 6, length = 8 }
+
+  [[round.check]]
+  kind = "checks_pass"
+  part = "cap"
+
+[[round]]
+say = "Make the pin 8 mm in diameter, and its hole to match."
+
+  [[round.check]]
+  kind = "volume"
+  part = "base"
+  mm3 = 9402.1
+  tol_pct = 0.3
+
+  [[round.check]]
+  kind = "feature"
+  part = "base"
+  feature = "pin"
+  with = { end = "pin", fit = "sliding", diameter = 8, length = 8 }
+
+  [[round.check]]
+  kind = "feature"
+  part = "cap"
+  feature = "pin"
+  with = { end = "hole", fit = "sliding", diameter = 8, length = 8 }
+
+  [[round.check]]
+  kind = "checks_pass"
+  part = "cap"

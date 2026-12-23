@@ -1,0 +1,43 @@
+# The user changes the plan card before approving it (F-204): the build
+# follows the card, not the first message.
+id = "edited-plan"
+group = "simple"
+title = "Plate whose thickness changes in the plan card"
+covers = ["F-204"]
+
+[[round]]
+say = "Make a square plate, 50 x 50 mm and 5 mm thick, with a plain 10 mm hole through its middle."
+questions = "none"
+
+  [round.edit_plan]
+  add_step = "The plate is 8 mm thick, not 5 mm."
+  size = { axis = "Z", min_mm = 7.95, max_mm = 8.05 }
+
+  [[round.check]]
+  kind = "box"
+  mm = [50, 50, 8]
+
+  [[round.check]]
+  kind = "hole"
+  hole_kind = "plain"
+  diameter_mm = 10
+
+  [[round.check]]
+  kind = "volume"
+  mm3 = 19371.7
+  tol_pct = 0.3
+
+[[round]]
+say = "Put a 1 mm chamfer on the four edges around the top."
+
+  [[round.check]]
+  kind = "box"
+  mm = [50, 50, 8]
+
+  [[round.check]]
+  kind = "volume"
+  mm3 = 19273.0
+  tol_pct = 0.2
+
+  [[round.check]]
+  kind = "checks_pass"

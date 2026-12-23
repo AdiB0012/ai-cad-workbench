@@ -52,6 +52,15 @@ async fn main() -> ExitCode {
                 return ExitCode::SUCCESS;
             }
             "echo" => rpc::result(&id, params),
+            // Whether the worker has the variable `name`.
+            "has_env" => rpc::result(
+                &id,
+                Value::Bool(
+                    params["name"]
+                        .as_str()
+                        .is_some_and(|n| std::env::var_os(n).is_some()),
+                ),
+            ),
             "sleep" => {
                 tokio::time::sleep(Duration::from_millis(number("ms"))).await;
                 rpc::result(&id, json!({ "slept_ms": number("ms") }))

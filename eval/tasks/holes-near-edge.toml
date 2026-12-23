@@ -1,0 +1,27 @@
+id = "holes-near-edge"
+group = "print_fix"
+title = "Screw holes too close to the edge"
+covers = ["F-504", "F-503"]
+setup = "holes-near-edge"
+
+[[round]]
+say = "The print check warns about thin walls beside the screw holes of this plate. Move the holes in, so that each centre is 5 mm from both edges."
+
+  [[round.check]]
+  kind = "print_check"
+  check = "min_wall"
+  status = "pass"
+
+  [[round.check]]
+  kind = "hole"
+  hole_kind = "clearance"
+  size = "M3"
+  count = 4
+  pitch_mm = 20
+
+  [[round.check]]
+  kind = "box"
+  mm = [50, 30, 4]
+
+  [[round.check]]
+  kind = "checks_pass"
