@@ -15,6 +15,7 @@ test.describe('on a German system', () => {
     await expect(page.getByRole('banner')).toContainText('Kein Projekt geöffnet');
     await expect(page.getByRole('navigation', { name: 'Modus' }).getByRole('button')).toHaveText([
       'Konstruktion',
+      'Baugruppe',
       'Druckvorbereitung',
     ]);
 

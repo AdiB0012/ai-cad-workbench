@@ -1,11 +1,20 @@
 <script lang="ts">
   // What the core answered for an edit or its preview: the refusal, the
-  // warnings, and the measurements that say what changed (Appendix A, 2.2).
+  // warnings, the measurements that say what changed (Appendix A, 2.2), and
+  // the parts it moves (F-119).
   // Text from the core is shown as text, never as HTML (F-810).
   import type { EditResult } from '../lib/core';
+  import { movedParts } from '../lib/assembly';
   import { t } from '../lib/i18n/index.svelte';
 
-  let { result }: { result: EditResult } = $props();
+  let {
+    result,
+    layout = false,
+  }: {
+    result: EditResult;
+    /** Whether the change is one of the layout: it then says so when it moves nothing. */
+    layout?: boolean;
+  } = $props();
 
   const lines = $derived.by(() => {
     const out: { text: string; bad: boolean }[] = [];
@@ -27,7 +36,14 @@
     }
     if (Array.isArray(m.used_by)) {
       const used = m.used_by.map(String);
-      out.push({ text: used.length > 0 ? t('edit.usedBy', { features: used.join(', ') }) : t('edit.unused'), bad: false });
+      // The layout may use it alone: then the line below says what it does.
+      if (used.length > 0) out.push({ text: t('edit.usedBy', { features: used.join(', ') }), bad: false });
+      else if (result.moves.length === 0) out.push({ text: t('edit.unused'), bad: false });
+    }
+    if (result.moves.length > 0) {
+      out.push({ text: t('edit.moves', { parts: movedParts(result.moves) }), bad: false });
+    } else if (layout) {
+      out.push({ text: t('edit.movesNone'), bad: false });
     }
     return out;
   });

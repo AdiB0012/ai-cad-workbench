@@ -55,6 +55,7 @@ describe('shell actions', () => {
       'language.de',
       'language.en',
       'language.toggle',
+      'mode.assemble',
       'mode.design',
       'mode.print',
       'palette.toggle',
@@ -104,7 +105,8 @@ describe('shell actions', () => {
     const actions = new Actions();
     registerShellActions(actions, new View());
     expect(actions.forShortcut('Ctrl+1')?.id).toBe('mode.design');
-    expect(actions.forShortcut('Ctrl+2')?.id).toBe('mode.print');
+    expect(actions.forShortcut('Ctrl+2')?.id).toBe('mode.assemble');
+    expect(actions.forShortcut('Ctrl+3')?.id).toBe('mode.print');
     expect(actions.forShortcut('Ctrl+K')?.id).toBe('palette.toggle');
   });
 

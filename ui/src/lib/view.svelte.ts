@@ -48,6 +48,17 @@ export type Reveal = { part: string; check: CheckName | null } | { part: string;
  */
 export type Dialog = 'palette' | 'settings' | 'recovery' | 'tool' | 'confirm';
 
+/**
+ * What the forms of Assemble mode have open (F-111, F-117): an element of
+ * the skeleton, a place of a part, or a parameter the layout hangs on.
+ * `null` as a name makes a new one. `face` is the face a new place holds
+ * the part by, when the user pointed at one.
+ */
+export type LayoutForm =
+  | { kind: 'element'; name: string | null }
+  | { kind: 'place'; place: string | null; part: string | null; face: string | null }
+  | { kind: 'parameter'; name: string };
+
 /** The sections of the settings dialog (spec section 7, "Settings"). */
 export const SETTINGS_SECTIONS = ['general', 'providers', 'printers', 'materials', 'components', 'privacy'] as const;
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
@@ -62,6 +73,8 @@ export class View {
     checks: 'open',
   });
   dialog = $state<Dialog | null>(null);
+  /** The form Assemble mode has open in the project panel, or `null`. */
+  layoutForm = $state<LayoutForm | null>(null);
   /** The open target picker's part, or the project for `null` (F-800); no picker without one. */
   targetPicker = $state<{ part: string | null } | null>(null);
   settingsSection = $state<SettingsSection>('general');
@@ -126,6 +139,13 @@ export class View {
   /** Forgets the hidden parts that are not among `ids`, the model's parts now. */
   keepHidden(ids: readonly string[]): void {
     this.setHidden([...this.hidden].filter((id) => !ids.includes(id)), false);
+  }
+
+  /** Opens a form of Assemble mode, in that mode and in the open project panel. */
+  openLayout(form: LayoutForm): void {
+    this.mode = 'assemble';
+    this.expand('project');
+    this.layoutForm = form;
   }
 
   /** Asks the viewport to frame the faces `faces` of `part`, and shows the part if it was hidden. */
