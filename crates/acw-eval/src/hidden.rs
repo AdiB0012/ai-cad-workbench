@@ -66,6 +66,12 @@ pub fn name(check: &Check) -> String {
                 .map(|h| sort(h.hole_kind, &h.size, h.diameter_mm));
             format!("spacing {a} to {b} {mm} mm")
         }
+        Check::Slot {
+            width_mm,
+            between_mm,
+            count,
+            ..
+        } => format!("slot {between_mm} x {width_mm} mm x{count}"),
         Check::Feature { feature, count, .. } => format!("feature {feature} x{count}"),
         Check::ChecksPass { .. } => "checks_pass".into(),
         Check::FitsTarget { .. } => "fits_target".into(),
@@ -209,7 +215,8 @@ impl<'a> Measurer<'a> {
             | Check::Feature { part, .. }
             | Check::ChecksPass { part }
             | Check::FitsTarget { part }
-            | Check::PrintCheck { part, .. } => part,
+            | Check::PrintCheck { part, .. }
+            | Check::Slot { part, .. } => part,
         };
         let parts = match self.resolve(which) {
             Ok(parts) => parts,
@@ -344,6 +351,13 @@ impl<'a> Measurer<'a> {
                 let nearest = self.nearest(part, &found[0], &found[1])?;
                 as_far_as(nearest, *mm, format!("{} mm apart", round(nearest)))
             }
+            Check::Slot {
+                width_mm,
+                between_mm,
+                count,
+                pitch_mm,
+                ..
+            } => self.slots(part, *width_mm, *between_mm, *count, *pitch_mm),
             Check::Feature {
                 feature,
                 count,
@@ -706,23 +720,74 @@ impl<'a> Measurer<'a> {
         let mut nearest = f64::INFINITY;
         for one in &a.walls {
             for other in b.walls.iter().filter(|w| *w != one) {
-                let read = self.read(
-                    "measure",
-                    json!({
-                        "part": part, "what": "distance",
-                        "refs": [
-                            { "face": one, "expect": "all" },
-                            { "face": other, "expect": "all" },
-                        ],
-                    }),
-                )?;
-                let gap = read["distance_mm"]
-                    .as_f64()
-                    .ok_or_else(|| format!("measure gave no distance: {read}"))?;
+                let gap = self.gap(part, one, other)?;
                 nearest = nearest.min(gap + (a.diameter_mm + b.diameter_mm) / 2.0);
             }
         }
         Ok(nearest)
+    }
+
+    /// The shortest distance between two faces of the part.
+    fn gap(&mut self, part: &str, one: &str, other: &str) -> Result<f64, String> {
+        let read = self.read(
+            "measure",
+            json!({
+                "part": part, "what": "distance",
+                "refs": [
+                    { "face": one, "expect": "all" },
+                    { "face": other, "expect": "all" },
+                ],
+            }),
+        )?;
+        read["distance_mm"]
+            .as_f64()
+            .ok_or_else(|| format!("measure gave no distance: {read}"))
+    }
+
+    /// Whether the part has the slots a check asks for. A slot is two half
+    /// round walls of its width. They open toward each other, so the gap
+    /// between them is the distance between their centres. Two round holes
+    /// can lie just as far apart, so the task checks the volume too
+    /// ([`Check::Slot`]).
+    fn slots(
+        &mut self,
+        part: &str,
+        width_mm: f64,
+        between_mm: f64,
+        count: usize,
+        pitch_mm: Option<f64>,
+    ) -> Shown {
+        let ends = self.plain_holes(part, width_mm)?;
+        let mut slots = 0;
+        let mut nearest = f64::INFINITY;
+        let mut gaps = Vec::new();
+        for (n, one) in ends.walls.iter().enumerate() {
+            for other in &ends.walls[n + 1..] {
+                let gap = self.gap(part, one, other)?;
+                if (gap - between_mm).abs() <= PITCH_SLACK_MM {
+                    slots += 1;
+                } else {
+                    nearest = nearest.min(gap + width_mm);
+                    gaps.push(format!("{one} to {other} {} mm", round(gap)));
+                }
+            }
+        }
+        let mut shown = format!(
+            "{slots} slot(s) of {between_mm} x {width_mm} mm from {} round end(s)",
+            ends.walls.len()
+        );
+        if slots < count {
+            gaps.extend(ends.others);
+            return Err(format!(
+                "{shown}, and {count} are needed (others: {})",
+                gaps.join("; ")
+            ));
+        }
+        let Some(want) = pitch_mm else {
+            return Ok(shown);
+        };
+        shown.push_str(&format!(", the nearest two {} mm apart", round(nearest)));
+        as_far_as(nearest, want, shown)
     }
 
     /// The diameter the rules engine gives a hole of `kind` and `size` with

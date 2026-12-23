@@ -40,8 +40,8 @@ pub struct Task {
 }
 
 /// The groups of the suite (spec section 10): the three of R1 that AC-01
-/// and AC-02 count, the parts with key sizes to change, and the assemblies
-/// of R2.
+/// and AC-02 count, the parts with key sizes to change, the shapes of a
+/// sketch, and the assemblies of R2.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Group {
@@ -53,16 +53,20 @@ pub enum Group {
     PrintFix,
     /// Parts whose key sizes the user changes with sliders (F-102, F-107).
     Parametric,
+    /// Shapes of a sketch by their sizes: slots and rounded rectangles
+    /// (F-101).
+    Shapes,
     /// Assemblies: parts placed against the skeleton (F-111, F-117).
     Assembly,
 }
 
 impl Group {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Simple,
         Self::Fits,
         Self::PrintFix,
         Self::Parametric,
+        Self::Shapes,
         Self::Assembly,
     ];
 
@@ -78,6 +82,7 @@ impl Group {
             Self::Fits => "fits",
             Self::PrintFix => "print_fix",
             Self::Parametric => "parametric",
+            Self::Shapes => "shapes",
             Self::Assembly => "assembly",
         }
     }
@@ -244,6 +249,22 @@ pub enum Check {
         holes: [HoleSort; 2],
         mm: f64,
     },
+    /// At least `count` straight slots with round ends, `width_mm` wide and
+    /// `between_mm` from the centre of one end to that of the other, however
+    /// they were made. With `pitch_mm`, the nearest ends of two such slots
+    /// lie that far apart, centre to centre. Two round holes of the width
+    /// have the same walls as a slot's ends, so a round with this check
+    /// also checks the part's volume.
+    Slot {
+        #[serde(default)]
+        part: PartName,
+        width_mm: f64,
+        between_mm: f64,
+        #[serde(default = "one")]
+        count: usize,
+        #[serde(default)]
+        pitch_mm: Option<f64>,
+    },
     /// At least `count` features of a type that are not suppressed, each
     /// with the inputs `with` names, as the feature graph holds them
     /// (Appendix B), such as `end = "hole"`. A number is a length in mm.
@@ -376,6 +397,7 @@ impl Check {
             Self::Volume { .. } => "volume",
             Self::Hole { .. } => "hole",
             Self::Spacing { .. } => "spacing",
+            Self::Slot { .. } => "slot",
             Self::Feature { .. } => "feature",
             Self::ChecksPass { .. } => "checks_pass",
             Self::FitsTarget { .. } => "fits_target",
@@ -392,7 +414,12 @@ impl Check {
                 pitch_mm: Some(_),
                 count: 0 | 1,
                 ..
-            } => Some("a pitch needs a count of two holes or more"),
+            }
+            | Self::Slot {
+                pitch_mm: Some(_),
+                count: 0 | 1,
+                ..
+            } => Some("a pitch needs a count of two or more"),
             Self::Hole {
                 hole_kind: HoleKind::Plain,
                 corrected_mm,
@@ -511,7 +538,21 @@ impl Suite {
                 return Err(bad(format!("round {} has no hidden check", n + 1)));
             }
             for check in &round.checks {
-                if let Some(why) = check.wrong() {
+                // Two round holes the slot's length apart have the same walls
+                // and the same gap: the volume tells them apart.
+                let alone = |part: &PartName| {
+                    !round
+                        .checks
+                        .iter()
+                        .any(|c| matches!(c, Check::Volume { part: p, .. } if p == part))
+                };
+                let wrong = match check {
+                    Check::Slot { part, .. } if alone(part) => {
+                        Some("a slot needs a volume check of its part beside it")
+                    }
+                    _ => check.wrong(),
+                };
+                if let Some(why) = wrong {
                     return Err(bad(format!("round {}: {why}", n + 1)));
                 }
             }
@@ -622,6 +663,31 @@ mod tests {
         assert!(unknown("hint = \"use add_hole\"\n").is_err());
         assert!(unknown("[[round.check]]\nkind = \"vibes\"\n").is_err());
         assert!(unknown("[[round.check]]\nkind = \"parts\"\ncount = 1\nextra = 2\n").is_err());
+    }
+
+    #[test]
+    fn a_slot_check_needs_the_volume_beside_it() {
+        let suite = Suite {
+            root: PathBuf::from("no_such_suite"),
+            tasks: Vec::new(),
+        };
+        let validated = |volume: &str| {
+            let task: Task = toml::from_str(&format!(
+                "id = \"t\"\ngroup = \"shapes\"\ntitle = \"t\"\n[[round]]\nsay = \"x\"\n\
+                 [[round.check]]\nkind = \"slot\"\nwidth_mm = 4\nbetween_mm = 8\n{volume}"
+            ))
+            .unwrap();
+            suite
+                .validate(&task, Path::new("t.toml"))
+                .unwrap_err()
+                .to_string()
+        };
+        assert!(validated("").contains("needs a volume check"));
+        let of_another = "[[round.check]]\nkind = \"volume\"\npart = \"lid\"\nmm3 = 9\n";
+        assert!(validated(of_another).contains("needs a volume check"));
+        // With it, the next thing missing is the reference solution.
+        let beside = "[[round.check]]\nkind = \"volume\"\nmm3 = 9\n";
+        assert!(!validated(beside).contains("volume"));
     }
 
     #[test]

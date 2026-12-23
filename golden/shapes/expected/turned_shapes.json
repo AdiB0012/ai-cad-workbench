@@ -1,0 +1,148 @@
+{
+  "bodies": {
+    "main": {
+      "area_centre_mm": [
+        0.00255,
+        -0.004417,
+        3.327777
+      ],
+      "area_inertia_mm4": [
+        362554.319214,
+        752914.194908,
+        1056494.701786,
+        -338061.56897,
+        -38.455695,
+        66.607217
+      ],
+      "area_mm2": 3227.614943,
+      "bbox_mm": {
+        "max": [
+          27.320508,
+          20.0,
+          10.0
+        ],
+        "min": [
+          -27.320508,
+          -20.0,
+          0.0
+        ],
+        "size": [
+          54.641016,
+          40.0,
+          10.0
+        ]
+      },
+      "centre_mm": [
+        -0.000375,
+        0.00065,
+        3.245573
+      ],
+      "edges": 39,
+      "faces": 17,
+      "inertia_mm5": [
+        626731.174303,
+        1403734.607098,
+        1973016.235924,
+        -672904.711629,
+        12.540119,
+        -21.720124
+      ],
+      "names": {
+        "base.end": 1,
+        "base.side[bar.north]": 1,
+        "base.side[bar.north_east]": 1,
+        "base.side[bar.north_west]": 1,
+        "base.side[bar.south]": 1,
+        "base.side[bar.south_east]": 1,
+        "base.side[bar.south_west]": 1,
+        "base.start": 1,
+        "boss.end": 1,
+        "boss.side[hex.s1]": 1,
+        "boss.side[hex.s2]": 1,
+        "boss.side[hex.s3]": 1,
+        "boss.side[hex.s4]": 1,
+        "boss.side[hex.s5]": 1,
+        "boss.side[hex.s6]": 1,
+        "mark.end": 1,
+        "mark.side[pin.s1]": 1,
+        "mark.side[pin.s2]": 1,
+        "mark.side[pin.s3]": 1
+      },
+      "solids": 1,
+      "volume_mm3": 7030.243385
+    }
+  },
+  "features": [
+    {
+      "faces_made": [],
+      "id": "outline"
+    },
+    {
+      "faces_made": [
+        "base.end",
+        "base.side[bar.north]",
+        "base.side[bar.north_east]",
+        "base.side[bar.north_west]",
+        "base.side[bar.south]",
+        "base.side[bar.south_east]",
+        "base.side[bar.south_west]",
+        "base.start"
+      ],
+      "id": "base"
+    },
+    {
+      "faces_made": [],
+      "id": "nut"
+    },
+    {
+      "faces_made": [
+        "boss.end",
+        "boss.side[hex.s1]",
+        "boss.side[hex.s2]",
+        "boss.side[hex.s3]",
+        "boss.side[hex.s4]",
+        "boss.side[hex.s5]",
+        "boss.side[hex.s6]"
+      ],
+      "id": "boss"
+    },
+    {
+      "faces_made": [],
+      "id": "pocket"
+    },
+    {
+      "faces_made": [
+        "mark.end",
+        "mark.side[pin.s1]",
+        "mark.side[pin.s2]",
+        "mark.side[pin.s3]"
+      ],
+      "id": "mark"
+    }
+  ],
+  "part": "turned_shapes",
+  "references": [
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "feature": "nut",
+      "kind": "plane",
+      "reference": "base.end"
+    },
+    {
+      "faces": 1,
+      "facing": [
+        0.5,
+        -0.866025,
+        0.0
+      ],
+      "feature": "pocket",
+      "kind": "plane",
+      "reference": "boss.side[hex.s5]"
+    }
+  ]
+}

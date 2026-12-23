@@ -26,7 +26,7 @@ use serde::Serialize;
 use serde_json::{Map, Value, json};
 
 use crate::core_executor::{THROUGH, author, invalid, rewrite_quantities};
-use crate::edit::{apply_set, decides_fit, position, to_input};
+use crate::edit::{COUNTS, apply_set, decides_fit, position, to_input};
 use crate::envelope::Outcome;
 use crate::error::ToolError;
 use crate::fit_feedback::FIT_CORRECTION;
@@ -438,7 +438,7 @@ fn collect(value: &Value, path: &str, pointer: &str, out: &mut Vec<Number>) {
                     " mm"
                 } else if key.ends_with("_deg") {
                     " deg"
-                } else if key == "count" {
+                } else if COUNTS.contains(&key.as_str()) {
                     ""
                 } else {
                     collect(item, &path, &pointer, out);

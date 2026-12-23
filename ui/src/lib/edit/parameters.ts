@@ -22,6 +22,9 @@ export function usersOf({ features, parameters, elements, places }: Users): stri
 /** The word a name takes for a field, where the field's own would say too little. */
 const WORDS: Record<string, string> = { d: 'diameter', distance: 'height', distance2: 'distance_2' };
 
+/** A place in a sketch that is no corner of its outline: how far two slots or circles lie apart is no length of the part. */
+const BETWEEN = /\.(centre|at)_mm\[/;
+
 /** The last field of a path such as `entities[r].circle.d_mm`, without its unit. */
 function word(field: string): string {
   const last = field.split('.').at(-1) ?? field;
@@ -31,15 +34,15 @@ function word(field: string): string {
 
 /**
  * A name for `size` of `feature` that is not `taken`: the whole span of an
- * outline gives its part a length and a width, points give their feature a
- * spacing, a place along an axis is called after the axis, and any other
+ * outline gives its part a length and a width, points and centres give their
+ * feature a spacing, a place along an axis is called after the axis, and any other
  * number after its field.
  */
 export function suggestName(part: string, feature: Pick<FeatureView, 'id' | 'kind'>, size: Size, taken: readonly string[]): string {
   let name: string;
   if (size.axis === null) {
     name = `${feature.id}_${word(size.field)}`;
-  } else if (feature.kind === 'sketch' && size.centred) {
+  } else if (feature.kind === 'sketch' && size.centred && !BETWEEN.test(size.field)) {
     name = `${part}_${size.axis === 'x' ? 'length' : 'width'}`;
   } else {
     name = `${feature.id}_${size.centred ? 'spacing_' : ''}${size.axis}`;

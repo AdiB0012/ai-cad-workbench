@@ -114,6 +114,28 @@
         }
       ]
     },
+    "sides": {
+      "oneOf": [
+        {
+          "type": "integer",
+          "minimum": 3,
+          "maximum": 100
+        },
+        {
+          "type": "object",
+          "required": [
+            "expr"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "expr": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      ]
+    },
     "point_mm": {
       "type": "array",
       "items": {
@@ -246,7 +268,7 @@
           "properties": {
             "sketch_line": {
               "type": "string",
-              "pattern": "^[a-z][a-z0-9_]*\\.[a-z][a-z0-9_]*$"
+              "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*){1,2}$"
             },
             "reverse": {
               "type": "boolean"
@@ -334,6 +356,92 @@
           "properties": {
             "at_mm": {
               "$ref": "#/$defs/point_mm"
+            }
+          }
+        },
+        "rect": {
+          "type": "object",
+          "required": [
+            "centre_mm",
+            "length_mm",
+            "width_mm"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "centre_mm": {
+              "$ref": "#/$defs/point_mm"
+            },
+            "length_mm": {
+              "$ref": "#/$defs/positive_length_mm"
+            },
+            "width_mm": {
+              "$ref": "#/$defs/positive_length_mm"
+            },
+            "corner_radius_mm": {
+              "$ref": "#/$defs/positive_length_mm"
+            },
+            "angle_deg": {
+              "$ref": "#/$defs/angle_deg"
+            }
+          }
+        },
+        "slot": {
+          "type": "object",
+          "required": [
+            "centre_mm",
+            "between_centres_mm",
+            "width_mm"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "centre_mm": {
+              "$ref": "#/$defs/point_mm"
+            },
+            "between_centres_mm": {
+              "$ref": "#/$defs/positive_length_mm"
+            },
+            "width_mm": {
+              "$ref": "#/$defs/positive_length_mm"
+            },
+            "angle_deg": {
+              "$ref": "#/$defs/angle_deg"
+            }
+          }
+        },
+        "polygon": {
+          "type": "object",
+          "required": [
+            "centre_mm",
+            "sides"
+          ],
+          "oneOf": [
+            {
+              "required": [
+                "across_flats_mm"
+              ]
+            },
+            {
+              "required": [
+                "across_corners_mm"
+              ]
+            }
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "centre_mm": {
+              "$ref": "#/$defs/point_mm"
+            },
+            "sides": {
+              "$ref": "#/$defs/sides"
+            },
+            "across_flats_mm": {
+              "$ref": "#/$defs/positive_length_mm"
+            },
+            "across_corners_mm": {
+              "$ref": "#/$defs/positive_length_mm"
+            },
+            "angle_deg": {
+              "$ref": "#/$defs/angle_deg"
             }
           }
         }
@@ -638,7 +746,7 @@
           "role": {
             "type": "string",
             "pattern": "^[a-z][a-z_]*$",
-            "description": "A role from Appendix B, section 4.3, such as end, side, wall or floor"
+            "description": "A role (Appendix B, 4.3), such as end, side, wall or floor"
           },
           "surface": {
             "enum": [
@@ -2348,7 +2456,7 @@
         "core"
       ],
       "feature_type": "sketch",
-      "summary": "A sketch on a base plane or a planar face, with lines, arcs, circles and points that each carry an id (Appendix B, 4.2).",
+      "summary": "A sketch on a base plane or a planar face. Its entities each carry an id. Draw a rectangle, a slot, a regular polygon or a circle as one entity, and other outlines from lines and arcs (Appendix B, 4.2).",
       "requirements": [
         "F-101",
         "F-106"

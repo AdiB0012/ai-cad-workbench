@@ -39,7 +39,7 @@ function collect(value: InputValue, path: string, out: Found[]): void {
   const group = value as { [key: string]: InputValue };
   for (const [key, item] of Object.entries(group)) {
     const at = path === '' ? key : `${path}.${key}`;
-    const unit = key.endsWith('_mm') ? ' mm' : key.endsWith('_deg') ? ' deg' : key === 'count' ? '' : null;
+    const unit = key.endsWith('_mm') ? ' mm' : key.endsWith('_deg') ? ' deg' : key === 'count' || key === 'sides' ? '' : null;
     if (unit === null) {
       if (item !== undefined) collect(item, at, out);
     } else if (typeof item === 'number' && item !== 0) {

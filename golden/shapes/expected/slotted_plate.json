@@ -1,0 +1,157 @@
+{
+  "bodies": {
+    "main": {
+      "area_centre_mm": [
+        0.0,
+        0.0,
+        2.993525
+      ],
+      "area_inertia_mm4": [
+        1042446.511498,
+        2194187.764774,
+        3144174.447054,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "area_mm2": 6182.914006,
+      "bbox_mm": {
+        "max": [
+          30.0,
+          20.0,
+          6.0
+        ],
+        "min": [
+          -30.0,
+          -20.0,
+          0.0
+        ],
+        "size": [
+          60.0,
+          40.0,
+          6.0
+        ]
+      },
+      "centre_mm": [
+        0.0,
+        0.0,
+        2.999299
+      ],
+      "edges": 52,
+      "faces": 22,
+      "inertia_mm5": [
+        1954567.87745,
+        4192557.168786,
+        6063883.046415,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "names": {
+        "adjust.side[left.east]": 1,
+        "adjust.side[left.north]": 1,
+        "adjust.side[left.south]": 1,
+        "adjust.side[left.west]": 1,
+        "adjust.side[right.east]": 1,
+        "adjust.side[right.north]": 1,
+        "adjust.side[right.south]": 1,
+        "adjust.side[right.west]": 1,
+        "base.end": 1,
+        "base.side[plate.east]": 1,
+        "base.side[plate.north]": 1,
+        "base.side[plate.south]": 1,
+        "base.side[plate.west]": 1,
+        "base.start": 1,
+        "mouth.face": 8,
+        "mouth.face[left]": 4,
+        "mouth.face[right]": 4
+      },
+      "solids": 1,
+      "volume_mm3": 13879.682126
+    }
+  },
+  "features": [
+    {
+      "faces_made": [],
+      "id": "outline"
+    },
+    {
+      "faces_made": [
+        "base.end",
+        "base.side[plate.east]",
+        "base.side[plate.north]",
+        "base.side[plate.south]",
+        "base.side[plate.west]",
+        "base.start"
+      ],
+      "id": "base"
+    },
+    {
+      "faces_made": [],
+      "id": "slots"
+    },
+    {
+      "faces_made": [
+        "adjust.side[left.east]",
+        "adjust.side[left.north]",
+        "adjust.side[left.south]",
+        "adjust.side[left.west]",
+        "adjust.side[right.east]",
+        "adjust.side[right.north]",
+        "adjust.side[right.south]",
+        "adjust.side[right.west]"
+      ],
+      "id": "adjust"
+    },
+    {
+      "faces_made": [
+        "mouth.face",
+        "mouth.face[left]",
+        "mouth.face[right]"
+      ],
+      "id": "mouth"
+    }
+  ],
+  "part": "slotted_plate",
+  "references": [
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "feature": "slots",
+      "kind": "plane",
+      "reference": "base.end"
+    },
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "feature": "mouth",
+      "kind": "plane",
+      "reference": "base.end"
+    },
+    {
+      "faces": 1,
+      "facing": [
+        -1.0,
+        0.0,
+        0.0
+      ],
+      "feature": "mouth",
+      "kind": "plane",
+      "reference": "adjust.side[left.south]"
+    },
+    {
+      "faces": 1,
+      "feature": "mouth",
+      "kind": "cylinder",
+      "reference": "adjust.side[right.east]"
+    }
+  ]
+}

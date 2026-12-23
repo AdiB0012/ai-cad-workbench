@@ -86,9 +86,10 @@ UNIT_SUFFIX = re.compile(r"_(mm|mm2|mm3|deg|g|g_mm2|pct|unit)$|(^|_)score$")
 # Integers are counts. Their names must say so. `version` and `record` are
 # the two that number rather than count: a tool's version, and a print
 # record's id in prints.jsonl. `strength` ranks the joints from 1 to 3
-# (F-507).
+# (F-507). `sides` is how many sides a polygon has (F-101).
 COUNT_NAMES = re.compile(
-    r"^(count|copies|bytes|triangles|closed_loops|open_chains|version|record|strength)$|_count$"
+    r"^(count|copies|bytes|triangles|closed_loops|open_chains|sides|version|record|strength)$"
+    r"|_count$"
 )
 # Fields that would carry a fit-critical size, wherever they sit in the input.
 FIT_FIELD = re.compile(r"(^|_)(d|diameter|depth|bore_d|hole_d)_mm$")
@@ -103,7 +104,8 @@ FIT_CLASSES = ["press", "sliding", "loose"]
 WHOLE_JOINTS = {"add_joint"}
 # Sizes that must be greater than zero.
 SIZE_FIELD = re.compile(
-    r"^(radius|thickness|distance|distance2|spacing|diameter|depth|d|length)_mm$"
+    r"^(radius|thickness|distance|distance2|spacing|diameter|depth|d|length|corner_radius"
+    r"|between_centres|across_flats|across_corners)_mm$"
 )
 REFERENCE_DEFS = {"face_ref", "face_name", "edge_pair", "named_edge_ref"}
 # Tools whose names resolve later, not when they are called: a plan names

@@ -87,6 +87,37 @@ fn an_edit_that_breaks_the_part_is_refused_at_the_feature() {
 
 #[test]
 #[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn a_shape_keeps_its_fillets_when_its_size_changes() {
+    let scratch = tempfile::tempdir().unwrap();
+    let mut path = open("shapes", scratch.path());
+    // A larger corner radius and a longer slot: the fillets beside them
+    // stay, and no reference moves (F-101, F-106).
+    for (name, value) in [("corner_r", "8 mm"), ("slot_l", "14 mm")] {
+        let edit = set(&mut path, name, value);
+        assert!(edit.ok, "{name}: {edit:?}");
+        assert_eq!(edit.warnings, [], "{name}");
+    }
+    assert_eq!(path.transactions().revision(), 3);
+    // A radius that does not fit names the largest that does. So does a
+    // plate that gets too narrow for its corners.
+    for (name, value, part, largest) in [
+        ("corner_r", "13.5 mm", "rounded_plate_wider", "20 mm"),
+        ("plate_w", "28 mm", "rounded_plate_wider", "14 mm"),
+        ("plate_w", "15 mm", "rounded_plate", "7.5 mm"),
+    ] {
+        let err = set(&mut path, name, value).error.unwrap();
+        assert_eq!(err.code, ErrorCode::InvalidInput, "{err}");
+        assert_eq!(err.part.as_deref(), Some(part), "{err}");
+        assert_eq!(err.feature.as_deref(), Some("outline"));
+        assert_eq!(err.field.as_deref(), Some("entities[0].rect.corner_radius"));
+        let says = format!("the largest that fits is {largest}");
+        assert!(err.message.contains(&says), "{err}");
+        assert_eq!(path.transactions().revision(), 3);
+    }
+}
+
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
 fn a_groove_that_splits_the_top_is_reported_as_a_moved_reference() {
     let scratch = tempfile::tempdir().unwrap();
     let mut path = open("split", scratch.path());

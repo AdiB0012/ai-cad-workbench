@@ -1,4 +1,5 @@
-//! `add_sketch@1`: a sketch of lines, arcs, circles and points on a plane or face (F-101; Appendix B, 4.2).
+//! `add_sketch@1`: a sketch of lines, arcs, circles, points and shapes by
+//! their sizes on a plane or face (F-101; Appendix B, 4.2).
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -64,7 +65,7 @@ impl Tool for AddSketch {
         risk: Risk::Safe,
         executor: &[Runs::Core],
         fit_critical: false,
-        summary: "A sketch on a base plane or a planar face, with lines, arcs, circles and points that each carry an id (Appendix B, 4.2).",
+        summary: "A sketch on a base plane or a planar face. Its entities each carry an id. Draw a rectangle, a slot, a regular polygon or a circle as one entity, and other outlines from lines and arcs (Appendix B, 4.2).",
         requirements: &["F-101", "F-106"],
         errors: &[
             ErrorCode::InvalidInput,

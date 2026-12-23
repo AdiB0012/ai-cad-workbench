@@ -462,6 +462,75 @@ fn a_count_becomes_a_parameter() {
     assert_eq!(model.build()["features"][3]["linear"]["count"], 5);
 }
 
+/// The sizes of a sketch's shapes are named like any other (ACW-93). Two equal
+/// slots keep one width and one length, and move apart by one distance.
+#[test]
+fn the_sizes_of_a_sketch_s_shapes_become_parameters() {
+    let slot = |id: &str, x: &str| {
+        json!({ "id": id, "slot": {
+            "centre": [x, "0 mm"], "between_centres": "10 mm", "width": "3.4 mm", "angle": "90 deg" } })
+    };
+    let graph = json!({
+        "schema_version": 1, "part": "plate", "bodies": ["main"], "aliases": {},
+        "features": [
+            { "type": "sketch", "id": "outline", "intent": "i-1", "on": { "plane": "XY" },
+              "entities": [
+                  { "id": "plate", "rect": { "centre": ["0 mm", "0 mm"], "length": "60 mm",
+                    "width": "40 mm", "corner_radius": "5 mm" } },
+                  slot("left", "-18 mm"),
+                  slot("right", "18 mm"),
+                  { "id": "nut", "polygon": { "centre": ["0 mm", "0 mm"], "sides": 6,
+                    "across_flats": "10 mm" } } ] },
+            { "type": "extrude", "id": "body", "intent": "i-1", "profile": "outline",
+              "distance": "5 mm", "operation": "new" },
+        ]
+    });
+    let mut model = Model::new(ChangeSet::default().set_part("plate", graph));
+    let build = model.build();
+    let sizes = sizes(&model.feature("outline"));
+    let found: Vec<(&str, &str, usize)> = sizes
+        .iter()
+        .map(|s| (s.field.as_str(), s.value.as_str(), s.places))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            ("entities[plate].rect.corner_radius_mm", "5 mm", 1),
+            ("entities[plate].rect.length_mm", "60 mm", 1),
+            ("entities[plate].rect.width_mm", "40 mm", 1),
+            ("entities[left].slot.angle_deg", "90 deg", 2),
+            ("entities[left].slot.between_centres_mm", "10 mm", 2),
+            ("entities[left].slot.centre_mm[0]", "36 mm", 2),
+            ("entities[left].slot.width_mm", "3.4 mm", 2),
+            ("entities[nut].polygon.across_flats_mm", "10 mm", 1),
+            ("entities[nut].polygon.sides", "6", 1),
+        ]
+    );
+    for (field, name) in [
+        ("entities[plate].rect.corner_radius_mm", "corner"),
+        ("entities[left].slot.between_centres_mm", "travel"),
+        ("entities[left].slot.centre_mm[0]", "apart"),
+        ("entities[nut].polygon.sides", "flats"),
+    ] {
+        model.done(
+            "make_parameter",
+            json!({ "part": "plate", "id": "outline", "field": field, "name": name }),
+        );
+    }
+    assert_eq!(model.build(), build, "the model stays");
+    let entities = model.feature("outline")["entities"].clone();
+    assert_eq!(entities[1]["slot"]["between_centres"], "travel");
+    assert_eq!(entities[2]["slot"]["between_centres"], "travel");
+    assert_eq!(entities[1]["slot"]["centre"][0], "-apart / 2");
+    assert_eq!(entities[2]["slot"]["centre"][0], "apart / 2");
+    assert_eq!(entities[3]["polygon"]["sides"], "flats");
+    model.done(
+        "set_parameter",
+        json!({ "name": "travel", "value": "14 mm" }),
+    );
+    assert_ne!(model.build(), build);
+}
+
 #[test]
 fn a_parameter_in_use_is_never_lost() {
     let mut model = named();
@@ -595,7 +664,8 @@ fn every_quantity_of_a_tool_is_known() {
         keys(&tool["input"], &mut found);
         for key in found {
             let plain = key.strip_suffix("_mm").or_else(|| key.strip_suffix("_deg"));
-            if let Some(field) = plain.or((key == "count").then_some("count")) {
+            let count = ["count", "sides"].into_iter().find(|c| *c == key);
+            if let Some(field) = plain.or(count) {
                 assert!(QUANTITY_FIELDS.contains(&field), "{name}: {key}");
                 seen += 1;
             }

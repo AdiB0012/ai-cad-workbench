@@ -1001,7 +1001,7 @@ export function mockProjects(): Record<string, MockProject> {
         features: [
           feature('outline', 'sketch', {
             on: { plane: 'XY' },
-            entities: [{ id: 'r', rect: { centre_mm: [0, 0], w_mm: 60, h_mm: 40 } }],
+            entities: [{ id: 'r', rect: { centre_mm: [0, 0], length_mm: 60, width_mm: 40 } }],
           }, 'Footprint of the motor mount', 'user'),
           feature(
             'base',
@@ -1095,7 +1095,7 @@ export function mockProjects(): Record<string, MockProject> {
         features: [
           feature('outline', 'sketch', {
             on: { plane: 'XY' },
-            entities: [{ id: 'r', rect: { centre_mm: [0, 0], w_mm: 60, h_mm: 40 } }],
+            entities: [{ id: 'r', rect: { centre_mm: [0, 0], length_mm: 60, width_mm: 40 } }],
           }, 'Footprint of the plate', 'user'),
           feature('plate', 'extrude', { profile: 'outline', distance_mm: 8, operation: 'new' }, 'Plate that carries the axle'),
           feature('wheel_bearing', 'standard_part', {
@@ -1116,7 +1116,7 @@ export function mockProjects(): Record<string, MockProject> {
   const plate = (id: string, why: string) => [
     feature('outline', 'sketch', {
       on: { plane: 'XY' },
-      entities: [{ id: 'r', rect: { centre_mm: [0, 0], w_mm: 60, h_mm: 40 } }],
+      entities: [{ id: 'r', rect: { centre_mm: [0, 0], length_mm: 60, width_mm: 40 } }],
     }, `Footprint of the ${id}`, 'user'),
     feature('plate', 'extrude', { profile: 'outline', distance_mm: 8, operation: 'new' }, why),
   ];
@@ -1203,7 +1203,7 @@ export function mockProjects(): Record<string, MockProject> {
   // Four parts of a car, each sketched where it goes, so the nose cone
   // hides the wheels in it (F-109). The two wheels are of one shape and
   // stand in one place, so they share a mesh.
-  const sketched = (id: string, centre_mm: [number, number], [w_mm, h_mm, depth]: [number, number, number], why: string): PartView => ({
+  const sketched = (id: string, centre_mm: [number, number], [length_mm, width_mm, depth]: [number, number, number], why: string): PartView => ({
     id,
     made_for,
     lifecycle: MOCK_MODELED,
@@ -1212,7 +1212,7 @@ export function mockProjects(): Record<string, MockProject> {
     prints: [],
     fits_off: [],
     features: [
-      feature('outline', 'sketch', { on: { plane: 'XY' }, entities: [{ id: 'r', rect: { centre_mm, w_mm, h_mm } }] }, `Outline of the ${id}`, 'user'),
+      feature('outline', 'sketch', { on: { plane: 'XY' }, entities: [{ id: 'r', rect: { centre_mm, length_mm, width_mm } }] }, `Outline of the ${id}`, 'user'),
       feature('body', 'extrude', { profile: 'outline', distance_mm: depth, operation: 'new' }, why),
       ...(id.startsWith('wheel')
         ? [feature('hub', 'hole', { face: 'body.end', kind: 'bearing_seat', size: '608', at: [{ id: 'c', at_mm: [0, 0] }] }, 'The wheel runs on a 608 bearing')]
@@ -1279,9 +1279,9 @@ export function mockProjects(): Record<string, MockProject> {
     asSketched: true,
     parts: [
       plain('wheel', { id: 'c', circle: { centre_mm: [0, 0], d_mm: 90 } }, 40, 'One wheel for all four corners'),
-      plain('chassis', { id: 'r', rect: { centre_mm: [0, 0], w_mm: 360, h_mm: 110 } }, 6, 'Plate that carries the battery and the motor'),
-      plain('nose', { id: 'r', rect: { centre_mm: [80, 0], w_mm: 160, h_mm: 60 } }, 40, 'Nose that carries the front wing'),
-      plain('rear_wing', { id: 'r', rect: { centre_mm: [0, 0], w_mm: 60, h_mm: 220 } }, 20, 'Wing that presses the rear wheels down'),
+      plain('chassis', { id: 'r', rect: { centre_mm: [0, 0], length_mm: 360, width_mm: 110 } }, 6, 'Plate that carries the battery and the motor'),
+      plain('nose', { id: 'r', rect: { centre_mm: [80, 0], length_mm: 160, width_mm: 60 } }, 40, 'Nose that carries the front wing'),
+      plain('rear_wing', { id: 'r', rect: { centre_mm: [0, 0], length_mm: 60, width_mm: 220 } }, 20, 'Wing that presses the rear wheels down'),
     ],
     parameters: [
       { name: 'axle_h', expression: '45 mm', value: '45.00 mm', error: null, used_by: NO_USERS },
@@ -1382,7 +1382,7 @@ export function mockProjects(): Record<string, MockProject> {
           features: [
             feature('cover_outline', 'sketch', {
               on: { plane: 'XY' },
-              entities: [{ id: 'r', rect: { centre_mm: [0, 0], w_mm: 50, h_mm: 30 } }],
+              entities: [{ id: 'r', rect: { centre_mm: [0, 0], length_mm: 50, width_mm: 30 } }],
             }, 'Outline of the gear cover, still to be extruded', 'user'),
           ],
         },
@@ -1412,7 +1412,7 @@ export function mockProjects(): Record<string, MockProject> {
           features: [
             feature('clip_outline', 'sketch', {
               on: { plane: 'XY' },
-              entities: [{ id: 'r', rect: { centre_mm: [0, 0], w_mm: 12, h_mm: 6 } }],
+              entities: [{ id: 'r', rect: { centre_mm: [0, 0], length_mm: 12, width_mm: 6 } }],
             }, 'Outline of the cable clip', 'user'),
             feature(
               'clip_body',

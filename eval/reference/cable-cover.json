@@ -1,0 +1,222 @@
+{
+  "replies": [
+    {
+      "text": "The request is complete, so here is the plan.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "An 80 x 50 x 3 mm cover with 6 mm round corners, an opening for cables and a rounded top edge",
+            "steps": [
+              "Create the part cover",
+              "An 80 x 50 mm plate with corners of 6 mm, 3 mm thick",
+              "An opening 20 mm long and 8 mm wide with round ends in the middle, so 12 mm between the centres of its ends",
+              "Round the top edge with 1 mm all the way round"
+            ],
+            "assertions": [
+              {
+                "id": "long",
+                "kind": "size",
+                "part": "cover",
+                "axis": "X",
+                "min_mm": 79.95,
+                "max_mm": 80.05
+              },
+              {
+                "id": "wide",
+                "kind": "size",
+                "part": "cover",
+                "axis": "Y",
+                "min_mm": 49.95,
+                "max_mm": 50.05
+              },
+              {
+                "id": "high",
+                "kind": "size",
+                "part": "cover",
+                "axis": "Z",
+                "min_mm": 2.95,
+                "max_mm": 3.05
+              },
+              {
+                "id": "opening_width",
+                "kind": "clearance",
+                "part": "cover",
+                "ref": "window.side[opening.south]",
+                "to": "window.side[opening.north]",
+                "min_mm": 7.95,
+                "max_mm": 8.05
+              },
+              {"id": "checks", "kind": "checks_pass", "part": "cover"}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "The cover, its opening, then the rounded edge.",
+      "calls": [
+        {"tool": "create_part", "input": {"part": "cover"}},
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "cover",
+            "id": "outline",
+            "intent": "The rounded outline of the cover",
+            "on": {"plane": "XY"},
+            "entities": [
+              {
+                "id": "plate",
+                "rect": {
+                  "centre_mm": [0, 0],
+                  "length_mm": 80,
+                  "width_mm": 50,
+                  "corner_radius_mm": 6
+                }
+              }
+            ]
+          }
+        },
+        {
+          "tool": "add_extrude",
+          "input": {
+            "part": "cover",
+            "id": "base",
+            "intent": "The cover plate",
+            "profile": "outline",
+            "distance_mm": 3,
+            "operation": "new"
+          }
+        },
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "cover",
+            "id": "opening_outline",
+            "intent": "The outline of the cable opening",
+            "on": {"face": "base.end"},
+            "entities": [
+              {
+                "id": "opening",
+                "slot": {"centre_mm": [0, 0], "between_centres_mm": 12, "width_mm": 8}
+              }
+            ]
+          }
+        },
+        {
+          "tool": "add_extrude",
+          "input": {
+            "part": "cover",
+            "id": "window",
+            "intent": "The opening the cables go through",
+            "profile": "opening_outline",
+            "distance_mm": 3,
+            "operation": "cut",
+            "direction": "reverse"
+          }
+        },
+        {
+          "tool": "add_fillet",
+          "input": {
+            "part": "cover",
+            "id": "rim",
+            "intent": "No sharp edge around the top",
+            "edges": [{"id": "top", "edge": ["base.end", "base.side[plate.south]"]}],
+            "radius_mm": 1
+          }
+        }
+      ]
+    },
+    {"text": "The cover is built with its opening and its rounded edge."},
+    {
+      "text": "The corners and the opening change, the rounded edge stays.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "The cover with 10 mm round corners and an opening 30 mm long",
+            "steps": [
+              "Make the corners 10 mm",
+              "Make the opening 30 mm long, so 22 mm between the centres of its ends"
+            ],
+            "assertions": [
+              {
+                "id": "long",
+                "kind": "size",
+                "part": "cover",
+                "axis": "X",
+                "min_mm": 79.95,
+                "max_mm": 80.05
+              },
+              {
+                "id": "wide",
+                "kind": "size",
+                "part": "cover",
+                "axis": "Y",
+                "min_mm": 49.95,
+                "max_mm": 50.05
+              },
+              {
+                "id": "high",
+                "kind": "size",
+                "part": "cover",
+                "axis": "Z",
+                "min_mm": 2.95,
+                "max_mm": 3.05
+              },
+              {
+                "id": "opening_width",
+                "kind": "clearance",
+                "part": "cover",
+                "ref": "window.side[opening.south]",
+                "to": "window.side[opening.north]",
+                "min_mm": 7.95,
+                "max_mm": 8.05
+              },
+              {"id": "checks", "kind": "checks_pass", "part": "cover"}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "The corners, then the opening.",
+      "calls": [
+        {
+          "tool": "edit_sketch",
+          "input": {
+            "part": "cover",
+            "id": "outline",
+            "upsert": [
+              {
+                "id": "plate",
+                "rect": {
+                  "centre_mm": [0, 0],
+                  "length_mm": 80,
+                  "width_mm": 50,
+                  "corner_radius_mm": 10
+                }
+              }
+            ]
+          }
+        },
+        {
+          "tool": "edit_sketch",
+          "input": {
+            "part": "cover",
+            "id": "opening_outline",
+            "upsert": [
+              {
+                "id": "opening",
+                "slot": {"centre_mm": [0, 0], "between_centres_mm": 22, "width_mm": 8}
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "The corners are 10 mm and the opening is 30 mm long. The rounded edge goes along the new corners."
+    }
+  ]
+}

@@ -7,7 +7,7 @@ use std::sync::LazyLock;
 
 use acw_gateway::ToolDef;
 use acw_tools::{Context, Phase, Registry, catalogue};
-use serde_json::json;
+use serde_json::{Value, json};
 
 /// The tool lists of this build, made once from the registry.
 struct Toolbox {
@@ -27,9 +27,9 @@ static TOOLBOX: LazyLock<Toolbox> = LazyLock::new(|| {
                 // Providers take names without the version; a call by name
                 // runs the tool's latest version, the one offered here.
                 name: spec.name.to_string(),
-                description: spec.summary.to_string(),
+                description: without_references(spec.summary),
                 input_schema: catalogue::inlined_input(&catalogue, &spec.id())
-                    .unwrap_or_else(|| json!({ "type": "object" })),
+                    .map_or_else(|| json!({ "type": "object" }), shortened),
             })
             .collect()
     };
@@ -39,6 +39,69 @@ static TOOLBOX: LazyLock<Toolbox> = LazyLock::new(|| {
         act: offered(Phase::Act),
     }
 });
+
+/// A tool's input schema as the model reads it, shorter than the catalogue's
+/// (F-307), without a loss:
+///
+/// - Every `{"expr": "..."}` keeps its name and type only. A length, an angle
+///   or a count takes one, so a sketch's entities repeat it some twenty
+///   times. The registry still checks that the text is not empty and that no
+///   other field stands beside it.
+/// - A description leaves out the documents it points to
+///   ([`without_references`]).
+fn shortened(mut schema: Value) -> Value {
+    fn shorten(value: &mut Value) {
+        match value {
+            Value::Object(map) => {
+                let expression = map
+                    .get("properties")
+                    .and_then(Value::as_object)
+                    .is_some_and(|fields| fields.len() == 1 && fields.contains_key("expr"));
+                if expression {
+                    map.remove("additionalProperties");
+                    map.insert("properties".into(), json!({ "expr": { "type": "string" } }));
+                    return;
+                }
+                if let Some(Value::String(text)) = map.get_mut("description") {
+                    *text = without_references(text);
+                }
+                map.values_mut().for_each(shorten);
+            }
+            Value::Array(items) => items.iter_mut().for_each(shorten),
+            _ => {}
+        }
+    }
+    shorten(&mut schema);
+    schema
+}
+
+/// `text` without the places in the app's documents it names in brackets,
+/// such as `(Appendix B, 5.1)` or `(F-106)`: the model cannot open them.
+fn without_references(text: &str) -> String {
+    let reference = |inside: &str| {
+        inside.starts_with("Appendix ")
+            || ["F-", "NF-", "AD-"].iter().any(|id| {
+                inside
+                    .strip_prefix(id)
+                    .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
+            })
+    };
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some((before, after)) = rest.split_once('(') {
+        let Some((inside, after)) = after.split_once(')') else {
+            break;
+        };
+        if reference(inside) {
+            out.push_str(before.trim_end());
+        } else {
+            out.push_str(&rest[..rest.len() - after.len()]);
+        }
+        rest = after;
+    }
+    out.push_str(rest);
+    out
+}
 
 /// The tools a request in `phase` offers, in name order, so the list is the
 /// same for every request of the phase (architecture, "Context builder").
@@ -143,6 +206,47 @@ mod tests {
                 "{}",
                 tool.name
             );
+        }
+    }
+
+    /// ACW-93: a sketch's shapes repeat a length many times.
+    #[test]
+    fn an_expression_is_short_and_still_says_what_it_takes() {
+        let tools = offered(Phase::Act);
+        let sketch = tools.iter().find(|t| t.name == "add_sketch").unwrap();
+        let rect = &sketch.input_schema["properties"]["entities"]["items"]["properties"]["rect"];
+        assert_eq!(
+            rect["properties"]["width_mm"]["oneOf"],
+            json!([
+                { "type": "number", "exclusiveMinimum": 0 },
+                {
+                    "type": "object",
+                    "properties": { "expr": { "type": "string" } },
+                    "required": ["expr"]
+                }
+            ])
+        );
+        assert_eq!(rect["additionalProperties"], json!(false));
+        for tool in &tools {
+            let text = tool.input_schema.to_string();
+            assert!(!text.contains(r#""expr":{"minLength""#), "{}", tool.name);
+        }
+    }
+
+    #[test]
+    fn the_model_reads_no_place_in_the_app_s_documents() {
+        assert_eq!(
+            without_references(
+                "Named as its feature names it (Appendix B, 5.1), or an alias (F-106)."
+            ),
+            "Named as its feature names it, or an alias."
+        );
+        let kept = "A pin (or its hole) of 3 mm (as drawn), and an open (bracket";
+        assert_eq!(without_references(kept), kept);
+        for tool in offered(Phase::Act) {
+            let text = format!("{} {}", tool.description, tool.input_schema);
+            assert!(!text.contains("(Appendix"), "{}: {text}", tool.name);
+            assert!(!text.contains("(F-"), "{}: {text}", tool.name);
         }
     }
 }

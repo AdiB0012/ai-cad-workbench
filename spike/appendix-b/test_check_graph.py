@@ -494,3 +494,72 @@ def test_an_edge_can_be_an_axis_and_any_axis_can_be_reversed() -> None:
         "reverse": True,
     }
     assert check(g).errors == []
+
+
+# The rail's outline as one shape instead of four lines (section 4.2).
+RAIL_SHAPES: dict[str, dict[str, Any]] = {
+    "rect": {"centre": ["45 mm", "-34 mm"], "length": "50 mm", "width": "8 mm"},
+    "slot": {"centre": ["45 mm", "-34 mm"], "between_centres": "42 mm", "width": "8 mm"},
+    "polygon": {"centre": ["45 mm", "-34 mm"], "sides": 6, "across_flats": "8 mm"},
+}
+
+
+def shaped_rail(shape: str, side: str, **patch: Any) -> dict[str, Any]:
+    """The sample with a rail drawn as one shape, its top edge rounded along
+    ``side``."""
+    g = copy.deepcopy(SAMPLE)
+    drawn = {k: v for k, v in (RAIL_SHAPES[shape] | patch).items() if v is not None}
+    feature(g, "rail_sketch")["entities"] = [{"id": "r", shape: drawn}]
+    face = f"rail.side[{side}]"
+    feature(g, "rail_round")["edges"] = [{"id": "rail", "edge": ["rail.end", face]}]
+    return g
+
+
+@pytest.mark.parametrize(
+    ("shape", "patch", "side", "ok"),
+    [
+        ("rect", {}, "r.south", True),
+        ("rect", {"corner_radius": "2 mm", "angle": "5 deg"}, "r.north_west", True),
+        ("rect", {}, "r.north_west", False),
+        ("rect", {}, "r", False),
+        ("slot", {}, "r.east", True),
+        ("slot", {}, "r.south_east", False),
+        ("polygon", {}, "r.s6", True),
+        ("polygon", {}, "r.s7", False),
+        ("polygon", {"sides": "bolts"}, "r.s7", True),
+        ("polygon", {"across_flats": None, "across_corners": "9 mm"}, "r.s1", True),
+    ],
+)
+def test_a_shape_names_its_sides(shape: str, patch: dict[str, Any], side: str, ok: bool) -> None:
+    errors = check(shaped_rail(shape, side, **patch)).errors
+    assert any(f"no entity {side!r}" in e for e in errors) != ok, errors
+    assert (errors == []) == ok, errors
+
+
+@pytest.mark.parametrize(
+    ("shape", "patch"),
+    [
+        ("rect", {"width": None}),
+        ("slot", {"length": "9 mm"}),
+        ("polygon", {"across_corners": "9 mm"}),
+        ("polygon", {"across_flats": None}),
+        ("polygon", {"sides": 2}),
+    ],
+)
+def test_the_schema_refuses_a_shape_without_its_sizes(shape: str, patch: dict[str, Any]) -> None:
+    assert check(shaped_rail(shape, "r.south", **patch)).errors
+
+
+@pytest.mark.parametrize(
+    ("shape", "side", "ok"),
+    [
+        ("rect", "east", True),
+        ("slot", "north", True),
+        ("slot", "east", False),
+        ("polygon", "s1", True),
+    ],
+)
+def test_a_straight_side_can_be_an_axis(shape: str, side: str, ok: bool) -> None:
+    g = shaped_rail(shape, "r.s1" if shape == "polygon" else "r.south")
+    feature(g, "vents")["linear"]["direction"] = {"sketch_line": f"rail_sketch.r.{side}"}
+    assert (check(g).errors == []) == ok, check(g).errors

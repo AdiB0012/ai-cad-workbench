@@ -320,8 +320,12 @@ pub(crate) fn plain_name(key: &str) -> &str {
 
 /// Graph fields that hold a length, a point or a list of points, which the
 /// add tools name with `_mm`.
-const LENGTHS: [&str; 17] = [
+const LENGTHS: [&str; 21] = [
+    "across_corners",
+    "across_flats",
+    "between_centres",
     "centre",
+    "corner_radius",
     "d",
     "depth",
     "diameter",
@@ -339,6 +343,9 @@ const LENGTHS: [&str; 17] = [
     "wall",
     "width",
 ];
+
+/// Fields that hold a count, which has no unit in either form.
+pub(crate) const COUNTS: [&str; 2] = ["count", "sides"];
 
 /// A feature of the graph as its add tool's input: units into the names,
 /// quantities into numbers or expressions. Fields the add tool does not
@@ -370,7 +377,7 @@ fn input_field(key: &str, value: &Value) -> (String, Value) {
     if matches!(key, "angle" | "toward") {
         return (format!("{key}_deg"), input_quantity(value, "deg"));
     }
-    if key == "count" {
+    if COUNTS.contains(&key) {
         return (key.to_string(), input_quantity(value, ""));
     }
     let value = match value {
@@ -434,7 +441,7 @@ pub fn to_graph(key: &str, value: &Value) -> Value {
     if key.ends_with("_deg") {
         return graph_quantity(value, "deg");
     }
-    if key == "count" {
+    if COUNTS.contains(&key) {
         return match value {
             Value::Object(map) => map.get("expr").cloned().unwrap_or(Value::Null),
             other => other.clone(),
@@ -534,6 +541,33 @@ mod tests {
                 { "id": "p", "point": { "at": ["3 mm", "4 mm"] } }
             ])
         );
+        let shapes = json!([
+            { "id": "r", "rect": { "centre": ["0 mm", "0 mm"], "length": "plate_l",
+                                   "width": "40 mm", "corner_radius": "5 mm",
+                                   "angle": "30 deg" } },
+            { "id": "s", "slot": { "centre": ["0 mm", "0 mm"], "between_centres": "8 mm",
+                                   "width": "3.4 mm" } },
+            { "id": "p", "polygon": { "centre": ["0 mm", "0 mm"], "sides": "n",
+                                      "across_flats": "5.5 mm" } },
+            { "id": "q", "polygon": { "centre": ["0 mm", "0 mm"], "sides": 3,
+                                      "across_corners": "9 mm" } }
+        ]);
+        let input = to_input(&json!({ "entities": shapes }));
+        assert_eq!(
+            input["entities"],
+            json!([
+                { "id": "r", "rect": { "centre_mm": [0.0, 0.0], "length_mm": { "expr": "plate_l" },
+                                       "width_mm": 40.0, "corner_radius_mm": 5.0,
+                                       "angle_deg": 30.0 } },
+                { "id": "s", "slot": { "centre_mm": [0.0, 0.0], "between_centres_mm": 8.0,
+                                       "width_mm": 3.4 } },
+                { "id": "p", "polygon": { "centre_mm": [0.0, 0.0], "sides": { "expr": "n" },
+                                          "across_flats_mm": 5.5 } },
+                { "id": "q", "polygon": { "centre_mm": [0.0, 0.0], "sides": 3,
+                                          "across_corners_mm": 9.0 } }
+            ])
+        );
+        assert_eq!(to_graph("entities", &input["entities"]), shapes);
         let hole = json!({ "type": "hole", "id": "h", "intent": "i", "kind": "plain",
             "on": { "face": "top" }, "at": [{ "id": "a", "at": ["5 mm", "6 mm"] }],
             "diameter": "3 mm", "depth": "through" });

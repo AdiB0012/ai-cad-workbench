@@ -1,0 +1,90 @@
+{
+  "bodies": {
+    "main": {
+      "area_centre_mm": [
+        0.0,
+        0.0,
+        2.0
+      ],
+      "area_inertia_mm4": [
+        59530.770567,
+        59530.770567,
+        110854.686384,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "area_mm2": 1239.98383,
+      "bbox_mm": {
+        "max": [
+          12.0,
+          12.0,
+          4.0
+        ],
+        "min": [
+          -12.0,
+          -12.0,
+          0.0
+        ],
+        "size": [
+          24.0,
+          24.0,
+          4.0
+        ]
+      },
+      "centre_mm": [
+        0.0,
+        0.0,
+        2.0
+      ],
+      "edges": 11,
+      "faces": 7,
+      "inertia_mm5": [
+        60368.726111,
+        60368.726111,
+        116047.743403,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "names": {
+        "groove.side[line.east]": 1,
+        "groove.side[line.north]": 1,
+        "groove.side[line.west]": 1,
+        "knob.side[disc.east]": 2,
+        "knob.side[disc.north]": 1,
+        "knob.side[disc.south]": 1
+      },
+      "solids": 1,
+      "volume_mm3": 1706.644727
+    }
+  },
+  "features": [
+    {
+      "faces_made": [],
+      "id": "section"
+    },
+    {
+      "faces_made": [
+        "knob.side[disc.east]",
+        "knob.side[disc.north]",
+        "knob.side[disc.south]"
+      ],
+      "id": "knob"
+    },
+    {
+      "faces_made": [],
+      "id": "grip"
+    },
+    {
+      "faces_made": [
+        "groove.side[line.east]",
+        "groove.side[line.north]",
+        "groove.side[line.west]"
+      ],
+      "id": "groove"
+    }
+  ],
+  "part": "knob",
+  "references": []
+}

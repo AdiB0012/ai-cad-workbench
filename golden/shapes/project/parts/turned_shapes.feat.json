@@ -1,0 +1,102 @@
+{
+  "aliases": {},
+  "bodies": [
+    "main"
+  ],
+  "features": [
+    {
+      "entities": [
+        {
+          "id": "bar",
+          "rect": {
+            "angle": "30 deg",
+            "centre": [
+              "0 mm",
+              "0 mm"
+            ],
+            "corner_radius": "10 mm",
+            "length": "plate_l",
+            "width": "20 mm"
+          }
+        }
+      ],
+      "id": "outline",
+      "intent": "t19",
+      "on": {
+        "plane": "XY"
+      },
+      "type": "sketch"
+    },
+    {
+      "distance": "plate_t",
+      "id": "base",
+      "intent": "t20",
+      "operation": "new",
+      "profile": "outline",
+      "type": "extrude"
+    },
+    {
+      "entities": [
+        {
+          "id": "hex",
+          "polygon": {
+            "across_flats": "10 mm",
+            "angle": "30 deg",
+            "centre": [
+              "0 mm",
+              "0 mm"
+            ],
+            "sides": "flats"
+          }
+        }
+      ],
+      "id": "nut",
+      "intent": "t21",
+      "on": {
+        "face": "base.end"
+      },
+      "type": "sketch"
+    },
+    {
+      "distance": "4 mm",
+      "id": "boss",
+      "intent": "t22",
+      "operation": "add",
+      "profile": "nut",
+      "type": "extrude"
+    },
+    {
+      "entities": [
+        {
+          "id": "pin",
+          "polygon": {
+            "across_corners": "2.4 mm",
+            "angle": "90 deg",
+            "centre": [
+              "0 mm",
+              "plate_t + 2 mm"
+            ],
+            "sides": 3
+          }
+        }
+      ],
+      "id": "pocket",
+      "intent": "t23",
+      "on": {
+        "face": "boss.side[hex.s5]"
+      },
+      "type": "sketch"
+    },
+    {
+      "direction": "reverse",
+      "distance": "0.6 mm",
+      "id": "mark",
+      "intent": "t24",
+      "operation": "cut",
+      "profile": "pocket",
+      "type": "extrude"
+    }
+  ],
+  "part": "turned_shapes",
+  "schema_version": 1
+}

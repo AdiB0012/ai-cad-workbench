@@ -179,7 +179,7 @@ function profileArea(part: PartView, profile: InputValue | undefined, parameters
   const entities = part.features.find((f) => f.id === profile)?.inputs.entities;
   const first = (Array.isArray(entities) ? entities[0] : undefined) as Record<string, Record<string, InputValue>> | undefined;
   const of = (value: InputValue | undefined) => resolve(value, parameters) ?? 0;
-  return first?.circle ? Math.PI * (of(first.circle.d_mm) / 2) ** 2 : of(first?.rect?.w_mm) * of(first?.rect?.h_mm);
+  return first?.circle ? Math.PI * (of(first.circle.d_mm) / 2) ** 2 : of(first?.rect?.length_mm) * of(first?.rect?.width_mm);
 }
 
 /** The largest radius the mocked kernel rounds an edge with: half the short side of the motor mount's plate. */
