@@ -12,6 +12,7 @@
               "A hexagon 10 mm across flats, 20 mm tall",
               "A tapped M3 hole in the middle of its top"
             ],
+            "tools": ["create_part", "add_sketch", "add_extrude", "add_hole"],
             "assertions": [
               {
                 "id": "across_flats",
@@ -106,6 +107,7 @@
           "input": {
             "summary": "The standoff 25 mm tall, tapped for M4",
             "steps": ["Set the height to 25 mm", "Set the thread to M4"],
+            "tools": ["set_feature"],
             "assertions": [
               {
                 "id": "across_flats",

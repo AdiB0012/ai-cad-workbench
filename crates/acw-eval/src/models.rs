@@ -4,7 +4,7 @@
 
 use std::sync::{Arc, Mutex, PoisonError};
 
-use acw_gateway::{Chat, ChatRequest, Detect, Part, Provider, Reply, Sink, Usage};
+use acw_gateway::{Chat, ChatRequest, Detect, GatewayError, Part, Provider, Reply, Sink, Usage};
 use acw_net::keychain::KeyStore;
 use acw_net::{NetError, Secret};
 
@@ -233,6 +233,16 @@ impl<P: Provider> Provider for Estimating<P> {
         let reply = self.inner.chat(request, sink);
         Box::pin(async move {
             let mut reply = reply.await?;
+            // No real model can call what its request does not offer.
+            if let Some(call) = reply
+                .calls()
+                .find(|call| request.tools.iter().all(|tool| tool.name != call.name))
+            {
+                return Err(GatewayError::Protocol(format!(
+                    "the reply calls {}, which its request does not offer: the plan has to name it",
+                    call.name
+                )));
+            }
             reply.usage = Usage {
                 input_tokens,
                 cache_read_tokens,

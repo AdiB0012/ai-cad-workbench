@@ -20,6 +20,7 @@
               "Four M3 clearance holes for the motor",
               "Four M3 clearance holes in the corners, edge_distance in from the edges"
             ],
+            "tools": ["create_part", "set_parameter", "add_sketch", "add_extrude", "add_hole"],
             "assertions": [
               {
                 "id": "long",
@@ -225,6 +226,7 @@
             "summary": "The mount 5 mm thick",
             "parameters": [{"name": "thickness", "value": "5 mm"}],
             "steps": ["Set thickness to 5 mm"],
+            "tools": ["set_parameter"],
             "assertions": [
               {
                 "id": "long",

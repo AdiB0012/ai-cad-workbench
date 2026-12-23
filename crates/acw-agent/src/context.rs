@@ -93,17 +93,15 @@ pub fn parts_tokens(parts: &[Part]) -> u64 {
 /// The tokens the instructions and the offered tools take: the part of a
 /// request that stays the same for every request of a phase.
 pub fn fixed_tokens(system: &str, tools: &[ToolDef]) -> u64 {
-    REQUEST_TOKENS
-        + text_tokens(system)
-        + tools
-            .iter()
-            .map(|tool| {
-                TOOL_TOKENS
-                    + text_tokens(&tool.name)
-                    + text_tokens(&tool.description)
-                    + text_tokens(&tool.input_schema.to_string())
-            })
-            .sum::<u64>()
+    REQUEST_TOKENS + text_tokens(system) + tools.iter().map(tool_tokens).sum::<u64>()
+}
+
+/// The tokens one offered tool takes.
+pub fn tool_tokens(tool: &ToolDef) -> u64 {
+    TOOL_TOKENS
+        + text_tokens(&tool.name)
+        + text_tokens(&tool.description)
+        + text_tokens(&tool.input_schema.to_string())
 }
 
 /// The tokens a whole request takes, but its reply.

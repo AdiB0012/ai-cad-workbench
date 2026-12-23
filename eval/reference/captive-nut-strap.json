@@ -13,6 +13,7 @@
               "A captive M4 nut 10 mm from the left end",
               "An M4 clearance hole 10 mm from the right end"
             ],
+            "tools": ["create_part", "add_sketch", "add_extrude", "add_hole"],
             "assertions": [
               {
                 "id": "long",
@@ -126,6 +127,7 @@
           "input": {
             "summary": "The strap 80 mm long, its holes 10 mm from the ends",
             "steps": ["Set the outline to 80 x 16 mm", "Move both holes to 10 mm from the new ends"],
+            "tools": ["edit_sketch", "set_feature"],
             "assertions": [
               {
                 "id": "long",

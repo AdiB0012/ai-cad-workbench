@@ -380,6 +380,19 @@ fn the_schema_and_the_rust_checks_agree() {
             json!({"detail": "everything"}),
             false,
         ),
+        (
+            "submit_plan@1",
+            json!({"steps": ["Floor"], "tools": ["add_loft", "add_magic"],
+                   "assertions": [{"id": "a", "kind": "fits_target", "part": "c"}]}),
+            false,
+        ),
+        // No model starts a print, so no plan can ask for it (F-810).
+        (
+            "submit_plan@1",
+            json!({"steps": ["Print it"], "tools": ["start_print"],
+                   "assertions": [{"id": "a", "kind": "fits_target", "part": "c"}]}),
+            false,
+        ),
     ];
     for (id, input, valid) in cases {
         let schema = validator(&input_document(&generated, id).unwrap());
@@ -876,6 +889,12 @@ fn rules_only_rust_can_check() {
                    "steps": ["Floor"], "assertions": [{"id": "a", "kind": "fits_target", "part": "c"}]}),
             "parameters[0].value",
         ),
+        ("get_model_summary@1", json!({"feature": "floor"}), "part"),
+        (
+            "get_model_summary@1",
+            json!({"part": "c", "feature": "floor", "detail": "outline"}),
+            "detail",
+        ),
         ("set_feature@1", json!({"part": "c", "id": "floor"}), ""),
         (
             "set_feature@1",
@@ -1108,4 +1127,39 @@ fn the_ui_mock_offers_the_core_s_menu_tools() {
         "{} is out of date: run ACW_UPDATE_SCHEMAS=1 cargo test -p acw-tools",
         path.display()
     );
+}
+
+/// F-307: the plan phase offers no tool that builds, so the plan's schema
+/// names them all, whichever the app gets later. A plan that lists a tool
+/// that reads is no mistake: every build has those.
+#[test]
+fn a_plan_can_name_every_tool_a_build_may_call() {
+    use acw_tools::Phase;
+    use acw_tools::spec::Effect;
+    use serde_json::json;
+    let registry = Registry::new();
+    let generated = catalogue::generate(&registry);
+    let schema = catalogue::inlined_input(&generated, "submit_plan@1").unwrap();
+    let named = schema["properties"]["tools"]["items"]["enum"]
+        .as_array()
+        .unwrap();
+    for spec in registry.offered(&Context::agent(Phase::Act)) {
+        assert_eq!(
+            named.contains(&json!(spec.name)),
+            spec.effect != Effect::Read,
+            "{}",
+            spec.name
+        );
+        let plan = json!({ "steps": ["Floor"], "tools": [spec.name],
+            "assertions": [{ "id": "a", "kind": "fits_target", "part": "c" }] });
+        let read = registry.check(&Context::agent(Phase::Plan), "submit_plan", &plan);
+        assert!(read.is_ok(), "{}", spec.name);
+    }
+    let plan = json!({ "steps": ["Floor"], "tools": ["add_extrude", "add_magic"],
+        "assertions": [{ "id": "a", "kind": "fits_target", "part": "c" }] });
+    let refused = registry
+        .check(&Context::agent(Phase::Plan), "submit_plan", &plan)
+        .unwrap_err();
+    assert_eq!(refused.field.as_deref(), Some("tools[1]"));
+    assert!(refused.message.contains("add_loft"), "{}", refused.message);
 }

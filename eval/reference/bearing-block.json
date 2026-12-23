@@ -13,6 +13,7 @@
               "A seat for a 608 bearing in the middle of the top",
               "Four M4 clearance holes, 5.5 mm from the edges"
             ],
+            "tools": ["create_part", "add_sketch", "add_extrude", "add_hole"],
             "assertions": [
               {
                 "id": "long",
@@ -131,6 +132,7 @@
           "input": {
             "summary": "The block with a 625 seat",
             "steps": ["Set the seat to a 625 bearing"],
+            "tools": ["set_feature"],
             "assertions": [
               {
                 "id": "long",

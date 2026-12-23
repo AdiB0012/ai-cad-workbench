@@ -568,7 +568,7 @@ fn read_entry(saved: SavedEntry, ids: &Ids) -> Result<Entry, Unreadable> {
                     name: call.name,
                     input: call.input,
                 };
-                calls.push(call.clone());
+                calls.push(crate::toolbox::unwrapped(call.clone()));
                 Part::ToolCall(call)
             }
         });

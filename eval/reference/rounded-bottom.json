@@ -8,6 +8,7 @@
           "input": {
             "summary": "A 2 mm chamfer round the bottom in place of the round",
             "steps": ["Delete the round", "Chamfer the four bottom edges by 2 mm"],
+            "tools": ["delete_feature", "add_chamfer"],
             "assertions": [
               {
                 "id": "long",

@@ -13,6 +13,7 @@
               "The wheel in four places on the axles",
               "The chassis on its underside and the nose against its plane"
             ],
+            "tools": ["set_parameter", "set_skeleton", "place_part"],
             "assertions": [
               {
                 "id": "chassis_long",
@@ -164,6 +165,7 @@
           "input": {
             "summary": "A wheelbase of 320 mm",
             "steps": ["Set the wheelbase to 320 mm: the axles follow, and the wheels with them"],
+            "tools": ["set_parameter"],
             "assertions": [
               {
                 "id": "chassis_long",

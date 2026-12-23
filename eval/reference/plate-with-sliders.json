@@ -18,6 +18,7 @@
               "A plate of length x width, thickness high",
               "Four M3 clearance holes, edge_distance in from the edges"
             ],
+            "tools": ["create_part", "set_parameter", "add_sketch", "add_extrude", "add_hole"],
             "assertions": [
               {
                 "id": "long",
@@ -175,6 +176,7 @@
             "summary": "The plate 80 mm long, its holes 6 mm from the edges",
             "parameters": [{"name": "length", "value": "80 mm"}, {"name": "edge_distance", "value": "6 mm"}],
             "steps": ["Set length to 80 mm", "Set edge_distance to 6 mm"],
+            "tools": ["set_parameter"],
             "assertions": [
               {
                 "id": "long",

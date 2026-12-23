@@ -24,6 +24,7 @@
           "input": {
             "summary": "A 50 mm cube with a 30 mm hole from top to bottom",
             "steps": ["Create the part cube", "A 50 mm cube", "A plain 30 mm hole through its middle"],
+            "tools": ["create_part", "add_sketch", "add_extrude", "add_hole"],
             "assertions": [
               {
                 "id": "long",
@@ -118,6 +119,7 @@
           "input": {
             "summary": "The cube with its four upright edges rounded at 5 mm",
             "steps": ["Round the four upright edges with 5 mm"],
+            "tools": ["add_fillet"],
             "assertions": [
               {
                 "id": "long",

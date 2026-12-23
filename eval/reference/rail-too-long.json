@@ -8,6 +8,7 @@
           "input": {
             "summary": "The rail 240 mm long, its holes 10 mm from the ends",
             "steps": ["Move the holes to 10 mm from the new ends", "Set the outline to 240 x 30 mm"],
+            "tools": ["set_feature", "edit_sketch"],
             "assertions": [
               {
                 "id": "long",
