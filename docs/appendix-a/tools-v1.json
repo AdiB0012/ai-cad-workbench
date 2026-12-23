@@ -2420,6 +2420,19 @@
               "type": "string"
             },
             "description": "Names the feature made (Appendix B, 5.1)"
+          },
+          "stray_mm": {
+            "type": "number",
+            "description": "Of a smooth loft, as add_loft reports it"
+          },
+          "stray_between": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/id"
+            },
+            "minItems": 2,
+            "maxItems": 2,
+            "description": "The two profiles it happens between"
           }
         }
       },
@@ -3792,6 +3805,19 @@
               "type": "string"
             },
             "description": "Names the feature made (Appendix B, 5.1)"
+          },
+          "stray_mm": {
+            "type": "number",
+            "description": "How far the smooth sides stray from straight ones, where they swing out most. When a calm bend needs less, the call warns with LOFT_SWINGS."
+          },
+          "stray_between": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/id"
+            },
+            "minItems": 2,
+            "maxItems": 2,
+            "description": "The two profiles it happens between"
           }
         }
       },

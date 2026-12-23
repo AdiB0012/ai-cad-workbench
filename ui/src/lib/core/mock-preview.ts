@@ -1,9 +1,10 @@
 // The preview slice as the mocked core makes it (F-205), after
 // crates/acw-app/src/preview.rs: the staged model compared with the
 // committed one. The mock keeps no part fields and has no tool that sets
-// an alias or moves a feature, so its preview has no such rows;
-// src/lib/preview.test.ts covers their wording. Its skeleton and places come
-// from ./mock-assembly, its plates from ./mock-plate.
+// an alias or moves a feature, and its lofts never swing out, so its
+// preview has no such rows; src/lib/preview.test.ts covers their wording.
+// Its skeleton and places come from ./mock-assembly, its plates from
+// ./mock-plate.
 import { mockWeight } from './mock-mass';
 import type { MockBox } from './mock-mesh';
 import { evaluated, volume } from './mock-model';
@@ -73,6 +74,7 @@ export function mockPreview(
     parameters: parameterChanges(committed.parameters, staged.parameters),
     targets: mockTargetChanges(committed, staged),
     parts,
+    swings: [],
     meshes,
   };
 }

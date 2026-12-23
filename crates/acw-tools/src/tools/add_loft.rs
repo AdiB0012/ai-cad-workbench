@@ -43,6 +43,29 @@ impl Validate for AddLoftInput {
     }
 }
 
+/// What `add_loft@1` measures: what every feature tool does and, for smooth
+/// sides through three or more profiles, how far they stray from straight
+/// ones.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(inline)]
+pub struct LoftMeasure {
+    /// Volume of the part's body after the change
+    pub volume_mm3: f64,
+    pub volume_change_mm3: f64,
+    pub bbox_mm: BBox,
+    /// Names the feature made (Appendix B, 5.1)
+    pub faces_made: Vec<String>,
+    /// How far the smooth sides stray from straight ones, where they swing
+    /// out most. When a calm bend needs less, the call warns with
+    /// LOFT_SWINGS.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stray_mm: Option<f64>,
+    /// The two profiles it happens between
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stray_between: Option<[Id; 2]>,
+}
+
 pub struct AddLoft;
 
 impl Tool for AddLoft {
@@ -59,7 +82,7 @@ impl Tool for AddLoft {
         errors: &FEATURE_ERRORS,
     };
     type Input = AddLoftInput;
-    type Measure = FeatureMeasure;
+    type Measure = LoftMeasure;
 
     fn example() -> Example {
         Example {

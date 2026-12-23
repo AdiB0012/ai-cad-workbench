@@ -1,7 +1,7 @@
 {
   "bodies": {
     "main": {
-      "area_mm2": 5413.814207,
+      "area_mm2": 5413.773986,
       "bbox_mm": {
         "max": [
           20.0,
@@ -30,7 +30,7 @@
         "intake.start": 1
       },
       "solids": 1,
-      "volume_mm3": 21984.172159
+      "volume_mm3": 21987.830683
     }
   },
   "features": [
@@ -55,7 +55,16 @@
         "intake.side[d]",
         "intake.start"
       ],
-      "id": "intake"
+      "id": "intake",
+      "swing": {
+        "between": [
+          "waist",
+          "outlet"
+        ],
+        "mm": 0.011,
+        "stray_mm": 0.956,
+        "thickness_mm": 20.869565
+      }
     }
   ],
   "part": "intake",

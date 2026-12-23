@@ -3032,7 +3032,7 @@
       },
       "measure": {
         "additionalProperties": false,
-        "description": "What every feature tool reports (Appendix A, 2.2).",
+        "description": "What `add_loft@1` measures: what every feature tool does and, for smooth\nsides through three or more profiles, how far they stray from straight\nones.",
         "properties": {
           "bbox_mm": {
             "$ref": "#/$defs/bbox_mm"
@@ -3043,6 +3043,20 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "stray_between": {
+            "description": "The two profiles it happens between",
+            "items": {
+              "$ref": "#/$defs/id"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "stray_mm": {
+            "description": "How far the smooth sides stray from straight ones, where they swing\nout most. When a calm bend needs less, the call warns with\nLOFT_SWINGS.",
+            "format": "double",
+            "type": "number"
           },
           "volume_change_mm3": {
             "format": "double",
@@ -7602,7 +7616,7 @@
       },
       "measure": {
         "additionalProperties": false,
-        "description": "What a tool reports that also works in a part of standard parts alone\n(F-401). Such a part has no body, so only the names are there.",
+        "description": "What `set_feature@1` measures: what every edit does and, for a smooth\nloft, how far it strays, as `add_loft@1` says it.",
         "properties": {
           "bbox_mm": {
             "$ref": "#/$defs/bbox_mm"
@@ -7613,6 +7627,18 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "stray_between": {
+            "items": {
+              "$ref": "#/$defs/id"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "stray_mm": {
+            "format": "double",
+            "type": "number"
           },
           "volume_change_mm3": {
             "format": "double",

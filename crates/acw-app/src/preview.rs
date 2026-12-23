@@ -16,6 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use acw_core::{Evaluation, ProjectState};
 use acw_print::Target;
 use acw_rules::mass::BodyGeometry;
+use acw_tools::geometry::swing::{self, Swing};
 use acw_tools::mass::Weight;
 use serde::Serialize;
 use serde_json::{Map, Value, json};
@@ -43,6 +44,9 @@ pub struct PreviewView {
     /// Each part the change adds, removes or alters, in the staged model's
     /// order, then the parts it removes.
     pub parts: Vec<PartChange>,
+    /// Each loft the change makes swing out too far between two of its
+    /// profiles (F-101), by part in the staged model's order.
+    pub swings: Vec<LoftSwing>,
     /// The ghost: each part the change adds or alters, as the staged model
     /// builds it, in the staged model's order (F-109).
     pub meshes: Vec<PartMesh>,
@@ -78,6 +82,17 @@ pub struct Valued {
     /// The value with its unit, as the app shows it (NF-21), when the
     /// expression evaluates.
     pub value: Option<String>,
+}
+
+/// A loft whose surface swings out between two of its profiles.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct LoftSwing {
+    pub part: String,
+    pub feature: String,
+    /// How far the surface strays from straight sides there.
+    pub stray_mm: f64,
+    /// The ids of the two profiles.
+    pub between: [String; 2],
 }
 
 /// A part the change adds, removes or alters.
@@ -116,6 +131,10 @@ pub struct Measured {
     /// does not get it.
     #[serde(skip)]
     pub bodies: Vec<BodyGeometry>,
+    /// How far each smooth loft swings out. The window gets those that do
+    /// so too far, as [`PreviewView::swings`].
+    #[serde(skip)]
+    pub swings: Vec<Swing>,
 }
 
 impl Measured {
@@ -155,6 +174,7 @@ impl Measured {
             volume_mm3: volume,
             weight: None,
             bodies: acw_tools::mass::bodies_of(result).unwrap_or_default(),
+            swings: swing::swings(result),
         })
     }
 
@@ -248,6 +268,7 @@ pub fn view(was: Side<'_>, now: Side<'_>, ghost: Vec<PartMesh>) -> PreviewView {
     let change = committed.diff(staged);
     let rebuilt: BTreeSet<&str> = ghost.iter().map(|m| m.part.as_str()).collect();
     let mut parts = Vec::new();
+    let mut swings = Vec::new();
     let removed = committed.part_ids().filter(|id| staged.part(id).is_none());
     for id in staged.part_ids().chain(removed) {
         let (was, now) = (committed.part(id), staged.part(id));
@@ -270,6 +291,17 @@ pub fn view(was: Side<'_>, now: Side<'_>, ghost: Vec<PartMesh>) -> PreviewView {
                 feature_changes(features_of(was, committed), features_of(now, staged)),
             ),
         };
+        let lofts = |side: &'_ BTreeMap<String, Measured>| {
+            side.get(id).map(|m| m.swings.clone()).unwrap_or_default()
+        };
+        swings.extend(
+            swing::news(&lofts(before), &lofts(after)).map(|swing| LoftSwing {
+                part: id.to_string(),
+                feature: swing.feature.clone(),
+                stray_mm: swing.stray_mm,
+                between: swing.between.clone(),
+            }),
+        );
         parts.push(PartChange {
             part: id.to_string(),
             change: kind,
@@ -285,6 +317,7 @@ pub fn view(was: Side<'_>, now: Side<'_>, ghost: Vec<PartMesh>) -> PreviewView {
         skeleton: crate::assembly::element_changes(committed, staged),
         places,
         parts,
+        swings,
         meshes: ghost,
         plates: Vec::new(),
     }
@@ -549,6 +582,7 @@ mod tests {
             volume_mm3: volume,
             weight: None,
             bodies: Vec::new(),
+            swings: Vec::new(),
         }
     }
 
@@ -882,6 +916,36 @@ mod tests {
         assert_eq!(material(&plate.after).as_deref(), Some("PETG"));
         let same = view(&both, &both, Vec::new(), &before, &before);
         assert!(same.parts.is_empty());
+    }
+
+    /// F-101: a loft the change makes swing out too far is named with its
+    /// two profiles; a calm one, and one the change leaves as it was, are
+    /// not.
+    #[test]
+    fn a_loft_that_swings_out_is_named() {
+        let committed = state(ChangeSet::default().set_part("plate", plate("4 mm", None)));
+        let staged = state(ChangeSet::default().set_part("plate", plate("7 mm", None)));
+        let lofted = |z: f64, lofts: &[(&str, f64)]| {
+            let features: Vec<Value> = lofts
+                .iter()
+                .map(|(id, mm)| {
+                    json!({ "id": id, "swing":
+                        { "mm": mm, "stray_mm": 2.0 * mm, "thickness_mm": 20.0, "between": ["low", "high"] } })
+                })
+                .collect();
+            let measured = Measured::of(&json!({ "features": features, "bodies": { "main": {
+                "volume_mm3": 1.0, "bbox_mm": { "min": [0.0, 0.0, 0.0], "max": [1.0, 1.0, z] }
+            } } }));
+            BTreeMap::from([("plate".to_string(), measured.unwrap())])
+        };
+        let before = lofted(4.0, &[("neck", 1.5), ("spout", 0.2)]);
+        let after = lofted(7.0, &[("neck", 1.5), ("spout", 1.7), ("foot", 0.9)]);
+        let shown = view(&committed, &staged, Vec::new(), &before, &after);
+        assert_eq!(
+            serde_json::to_value(&shown.swings).unwrap(),
+            json!([{ "part": "plate", "feature": "spout", "stray_mm": 3.4,
+                "between": ["low", "high"] }])
+        );
     }
 
     /// A rebuild's bodies are measured together: the box around them all
