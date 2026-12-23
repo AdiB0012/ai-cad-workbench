@@ -123,7 +123,7 @@
           <li data-feature={row.feature} data-fit={row.fit ?? 'open'} class:picked={picked === row.feature} aria-current={picked === row.feature}>
             <p class="what">
               <ActionButton id={`fit.show.${print.id}.${row.feature}`} variant="text" />
-              <span class="kind">{fitKind(row.kind)}{row.size ? ` ${row.size}` : ''} · {t(dimension(row.kind))} {mm(row.drawn_mm)} mm</span>
+              <span class="kind">{fitKind(row.kind)}{row.size ? ` ${row.size}` : ''} · <span class="size">{t(dimension(row.kind))} {mm(row.drawn_mm)} mm</span></span>
             </p>
             <div class="answers" role="radiogroup" aria-label={t('fitReport.how', { feature: row.feature })}>
               {#each VERDICTS as fit (fit)}
@@ -224,6 +224,9 @@
   .measured {
     color: var(--muted);
   }
+  .size {
+    white-space: nowrap;
+  }
   .answers {
     display: flex;
     margin-top: 4px;
@@ -232,6 +235,8 @@
     overflow: hidden;
   }
   .answers label {
+    /* Holds the hidden radio, so its focus does not scroll the window to where it would lie. */
+    position: relative;
     flex: 1;
     padding: 3px 4px;
     text-align: center;
@@ -268,11 +273,12 @@
   .measured {
     display: flex;
     align-items: center;
-    flex-wrap: wrap;
     gap: 4px;
     margin-top: 4px;
   }
   .measured input {
+    flex: 1;
+    min-width: 0;
     font: inherit;
     padding: 2px 6px;
     border: 1px solid var(--input-border);

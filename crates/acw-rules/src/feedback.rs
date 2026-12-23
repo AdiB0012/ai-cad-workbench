@@ -310,7 +310,7 @@ pub fn correct_table(table: &FitTable, reports: &[Reported]) -> Result<TableCorr
             .iter()
             .filter(|r| r.basis.value == value && r.basis.from_table && !r.own)
             .collect();
-        let wrong: Vec<&Reported> = on.iter().copied().filter(|r| off(&r)).collect();
+        let wrong: Vec<&Reported> = on.iter().copied().filter(|r| off(r)).collect();
         let Some(first) = wrong.first() else {
             continue;
         };

@@ -51,6 +51,8 @@ test('a hole reported too tight is corrected in the part, and the reprint confir
   // One click is one report, and one undo step.
   await say(page, 'inserts', 'Too tight');
   await expect(answer(page, 'inserts', 'Too tight')).toBeChecked();
+  // The answer takes the focus, and the window stays where it is.
+  expect(await page.evaluate(() => [window.scrollY, document.scrollingElement?.scrollTop])).toEqual([0, 0]);
   // The measured size is optional; a word is no size, and is not sent.
   const measured = row(page, 'inserts').getByRole('textbox', { name: 'Measured size of inserts in mm' });
   await measured.fill('tight');
@@ -137,6 +139,12 @@ test('a click on a hole in the view finds its row, and the next step leads to th
   await row(page, 'seat').getByRole('button', { name: 'seat' }).click();
   await expect(row(page, 'seat')).toHaveAttribute('aria-current', 'true');
   await expect(row(page, 'inserts')).toHaveAttribute('aria-current', 'false');
+  // The view frames the seat, so a click in its middle hits it.
+  await panel(page).getByRole('button', { name: 'mount', exact: true }).click();
+  await expect(row(page, 'seat')).toHaveAttribute('aria-current', 'false');
+  await page.getByRole('main').locator('canvas').click();
+  await expect(page.getByRole('region', { name: 'Selection' })).toContainText('mount: seat[c].wall');
+  await expect(row(page, 'seat')).toHaveAttribute('aria-current', 'true');
 
   await page.keyboard.press('Control+K');
   const palette = page.getByRole('dialog', { name: 'Command palette' });
