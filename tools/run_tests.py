@@ -81,6 +81,7 @@ UI_FLOWS = "ui-flows"
 #   manual  something only a person can give; they run by hand (memory.md).
 IGNORED = {
     "rebuild": "kernel",
+    "rebuild_time": "kernel",
     "coupon": "kernel",
     "recovery": "kernel",
     "workflow": "kernel",
@@ -156,7 +157,7 @@ LAYERS: tuple[Layer, ...] = (
         "golden",
         "Golden projects rebuild to the recorded solids, in the worker and through the core",
         COMMIT,
-        rust=("golden", "rebuild", "coupon"),
+        rust=("golden", "rebuild", "rebuild_time", "coupon"),
         python=("test_golden.py", "test_references.py", "test_rebuild_time.py"),
     ),
     Layer(
