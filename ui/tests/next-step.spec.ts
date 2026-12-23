@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { open } from './app';
 
 // The next step of the part in view and what blocks it, in the bottom
@@ -21,6 +21,9 @@ async function openProject(page: Page, name: string) {
   await expect(page.getByRole('banner')).toContainText(name);
   return opened;
 }
+
+/** How many flashes play on `row` now: one right after a jump to it, none when it is only drawn again. */
+const flashes = (row: Locator) => row.evaluate((element) => element.getAnimations().length);
 
 const select = (page: Page, part: string) => project(page).getByRole('button', { name: part, exact: true }).click();
 
@@ -50,7 +53,7 @@ test('a finding blocks the checks, and a click shows its row and selects its fac
   await blocker(page, 'Overhang 90°').click();
   const row = checksOf(page, 'motor_mount').locator('li[data-check="overhang"]');
   await expect(row).toBeFocused();
-  await expect(row).toHaveClass(/revealed/);
+  expect(await flashes(row)).toBe(1);
   await expect(page.getByRole('tab', { name: 'Checks' })).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByRole('region', { name: 'Selection' }).getByRole('listitem')).toHaveText([
     'motor_mount: base.side[front]',
@@ -89,7 +92,7 @@ test('checks without a result are one blocker that shows the part\'s checks', as
   await bottom(page).getByRole('button', { name: 'Minimize checks and history' }).click();
   await blocker(page, '3 checks without a result').click();
   await expect(checksOf(page, 'motor_mount')).toBeFocused();
-  await expect(checksOf(page, 'motor_mount').locator('.head')).toHaveClass(/revealed/);
+  expect(await flashes(checksOf(page, 'motor_mount').locator('.head'))).toBe(1);
   // A part with no body is to be modeled; nothing blocks that.
   await select(page, 'cover');
   await expect(next(page)).toHaveText('Next step: model the part');
@@ -116,7 +119,13 @@ test('from the slicer file to the fit: a failed print and an open fit link to th
   await blocker(page, 'the failed print').click();
   const failed = prints(page).locator('li[data-result="failed"]');
   await expect(failed).toBeFocused();
-  await expect(failed).toHaveClass(/revealed/);
+  expect(await flashes(failed)).toBe(1);
+  // Drawn again without a click, the record does not flash again.
+  await select(page, 'spur_gear');
+  await expect(failed).toHaveCount(0);
+  await select(page, 'motor_mount');
+  await expect(failed).toBeVisible();
+  expect(await flashes(failed)).toBe(0);
 
   // Printed: the fit is what comes next, at the newest print (F-904).
   await prints(page).getByRole('button', { name: 'Mark as printed…' }).click();
@@ -151,6 +160,25 @@ test('a part that does not rebuild links to its fixes, and one without a target 
   await expect(next(page)).toHaveText('Next step: pass the print checks, blocked by no usable target');
   await blocker(page, 'no usable target').click();
   await expect(page.getByRole('dialog', { name: 'What spur_gear is made for' })).toBeVisible();
+});
+
+test('a rebuild that stopped is named as stopped, and links to the reason in the checks', async ({ page }) => {
+  await openProject(page, 'gearbox');
+  await select(page, 'motor_mount');
+  await page.evaluate(() => window.__acwMockCore?.crashOn('motor_mount', 'the geometry worker crashed'));
+  // Nothing runs until the part changes, so the bar does not ask to wait.
+  await expect(next(page)).toHaveText('Next step: pass the print checks, blocked by the stopped rebuild');
+  await blocker(page, 'the stopped rebuild').click();
+  await expect(checksOf(page, 'motor_mount')).toBeFocused();
+  await expect(checksOf(page, 'motor_mount')).toContainText(
+    'Not checked: its rebuild stopped (the geometry worker crashed). It runs again once the part changes.',
+  );
+
+  // A change to the part rebuilds it again.
+  const base = project(page).getByRole('list', { name: 'Parameters' }).getByRole('textbox', { name: 'Expression of base_t' });
+  await base.fill('5 mm');
+  await base.press('Enter');
+  await expect(next(page)).toHaveText('Next step: export it for the slicer');
 });
 
 test("words the next step in the window's language (NF-19)", async ({ page }) => {

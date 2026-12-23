@@ -83,6 +83,8 @@ export type Blocker =
   | { kind: 'does_not_rebuild' }
   /** The rebuild of this version has not come back; the checks wait for it. */
   | { kind: 'building' }
+  /** The rebuild stopped without a result, and runs again only once the part changes; the part's checks say why. */
+  | { kind: 'rebuild_stopped' }
   /** No target the checks can use (F-800). */
   | { kind: 'no_target' }
   /** A check found something on this version (AD-17). */
@@ -289,7 +291,7 @@ export interface PartChecks {
   worst: PrintCheckStatus | null;
   /**
    * Why a check has no result: `no_target`, `target_unusable`, `not_built`,
-   * `check_failed` or `worker_failed`, with the core's own wording.
+   * `rebuild_stopped`, `check_failed` or `worker_failed`, with the core's own wording.
    */
   error: Failure | null;
 }

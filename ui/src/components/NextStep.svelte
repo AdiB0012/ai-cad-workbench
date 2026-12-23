@@ -4,9 +4,10 @@
   // Overhang 62°" (F-906). The core derives the step and its blockers with
   // the lifecycle (AD-14). Each blocker links to its cause: a finding to
   // its row in the issues panel and its faces, the checks without a result
-  // to the part's checks, a part that does not rebuild to its fixes, a
-  // missing target to the picker, and a print to its record. A running
-  // rebuild links nowhere: the user waits it out.
+  // to the part's checks, as does a rebuild that stopped, since they say why;
+  // a part that does not rebuild to its fixes, a missing target to the
+  // picker, and a print to its record. A running rebuild links nowhere: the
+  // user waits it out.
   import { getContext } from 'svelte';
   import type { Actions } from '../lib/actions';
   import { showFaces } from '../lib/checks';
@@ -35,6 +36,8 @@
         return `next.finding.${part}.${entry.check}`;
       case 'checks':
         return `next.checks.${part}`;
+      case 'stopped':
+        return `next.stopped.${part}`;
       case 'print':
         return `next.print.${part}.${entry.print}`;
       case 'building':
@@ -86,6 +89,7 @@
           });
         }
         case 'checks':
+        case 'stopped':
           return actions.register({
             id: action,
             label: () => 'next.checksTitle',

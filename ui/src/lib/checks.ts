@@ -24,6 +24,7 @@ const ERRORS: Record<string, MessageKey> = {
   no_target: 'checks.error.noTarget',
   target_unusable: 'checks.error.targetUnusable',
   not_built: 'checks.error.notBuilt',
+  rebuild_stopped: 'checks.error.rebuildStopped',
   check_failed: 'checks.error.checkFailed',
   worker_failed: 'checks.error.workerFailed',
 };

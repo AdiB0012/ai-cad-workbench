@@ -49,7 +49,7 @@ import type {
   Verdict,
 } from './types';
 import { mockMeasure, mockSelect, mockSide, partMeshes, refreshSelected, type MockBox } from './mock-mesh';
-import { MOCK_MODELED, mockLifecycle, mockPartVersion, mockPrint, noLifecycleFacts, openingPrints, prepare } from './mock-lifecycle';
+import { MOCK_MODELED, mockLifecycle, mockPartVersion, mockPrint, mockVersion, noLifecycleFacts, openingPrints, prepare } from './mock-lifecycle';
 import MENU_TOOLS from './mock-tools.json';
 import { brokenInput, evaluated, namesIn, valueOf, volume } from './mock-model';
 import { mockCalibrate, mockFits } from './mock-fits';
@@ -515,6 +515,11 @@ export interface MockCore extends Core {
    * `null` goes back to a box that passes them (F-504).
    */
   checkAs(part: string, results: CheckResult[] | null, notChecked?: NotChecked[]): void;
+  /**
+   * The geometry worker crashes on the rebuild of `part` as it is now, for
+   * `error`. As in the core, it is tried again only once the part changes.
+   */
+  crashOn(part: string, error: string): void;
 }
 
 /** A call of a scripted reply: a failed one may say where it failed and which fixes the model was offered (F-214). */
@@ -1101,6 +1106,8 @@ export function createMockCore(
   let calibrationLibrary: string | null = null;
   /** What a test made each part's checks find (F-504). */
   const found = new Map<string, Found>();
+  /** The part versions a test made the geometry worker crash on, and why. */
+  const crashes = new Map<string, { version: string; error: string }>();
   /** The calibration of `report`, as the rules engine gives it, or the refusal. */
   function calibrate(printer: string, material: string, report: CouponReport): FitTableView | Failure {
     return mockCalibrate(printers.view().printers, printer, material, report);
@@ -1496,9 +1503,15 @@ export function createMockCore(
     state.parts = withOutdated(state.parts, state.parameters);
     // The core rebuilds what the viewport shows after each change. Here
     // the meshes are ready at once: no part waits as `building`.
-    state.meshes = partMeshes(state.parts, state.parameters, meshFiles, boxes);
+    // A part whose rebuild crashed the worker is not tried again until it changes.
+    const stopped = new Set(
+      state.parts.filter((p) => crashes.get(p.id)?.version === mockVersion(p, state.parameters)).map((p) => p.id),
+    );
+    state.meshes = partMeshes(state.parts, state.parameters, meshFiles, boxes).map((mesh) =>
+      stopped.has(mesh.part) ? { part: mesh.part, state: 'failed', bodies: [], error: crashes.get(mesh.part)!.error } : mesh,
+    );
     // F-504: the core checks each part after its rebuild; here at once.
-    state.checks = mockChecks(state.meshes, state.parts, boxes, usableOf, found);
+    state.checks = mockChecks(state.meshes, state.parts, boxes, usableOf, found, stopped);
     // F-600, F-900: each part's mass, from the rebuild the viewport shows,
     // and its lifecycle, derived again for every patch, never kept.
     const library = materials.view();
@@ -1594,6 +1607,7 @@ export function createMockCore(
     lifecycleFacts = noLifecycleFacts();
     // A project's check results are its own, as the core keeps them by version.
     found.clear();
+    crashes.clear();
     for (const [part, results] of Object.entries(project.checks ?? {})) {
       found.set(part, { results: structuredClone(results), not_checked: [] });
     }
@@ -2426,6 +2440,11 @@ export function createMockCore(
       } else {
         found.set(part, structuredClone({ results, not_checked: notChecked }));
       }
+      publish();
+    },
+    crashOn(id, error) {
+      const part = state.parts.find((p) => p.id === id);
+      if (part) crashes.set(id, { version: mockVersion(part, state.parameters), error });
       publish();
     },
     saveCouponAs(answer) {

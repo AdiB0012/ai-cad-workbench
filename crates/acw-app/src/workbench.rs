@@ -2618,15 +2618,19 @@ impl Workbench {
     /// Bring the checks slice up to the model, from what the gate kept.
     /// Only the part `run` names is checked now (F-504).
     fn update_checks(&mut self, run: Option<&str>) {
-        let failed: BTreeMap<String, String> = self
+        // A rebuild the worker stopped says nothing about the part (F-906).
+        let failed: BTreeMap<String, Failure> = self
             .view
             .iter()
             .filter(|v| v.mesh.state == MeshState::Failed)
             .map(|v| {
-                (
-                    v.mesh.part.clone(),
-                    v.mesh.error.clone().unwrap_or_default(),
-                )
+                let code = if v.broken {
+                    "not_built"
+                } else {
+                    "rebuild_stopped"
+                };
+                let why = v.mesh.error.clone().unwrap_or_default();
+                (v.mesh.part.clone(), Failure::new(code, why))
             })
             .collect();
         self.checks = match &mut self.phase {
@@ -3403,8 +3407,8 @@ mod tests {
         let dir = TempDir::new().unwrap();
         let geometry = Meshes::default();
         *geometry.fail.lock().unwrap() = Some(ToolError::new(
-            acw_tools::ErrorCode::WorkerCrashed,
-            "the worker stopped",
+            acw_tools::ErrorCode::KernelFailed,
+            "the fillet does not fit",
         ));
         let mut wb = meshed(&dir, geometry.clone());
         assert!(wb.build_view());
@@ -3753,6 +3757,12 @@ mod tests {
             assert!(wb.build_view());
             wb.publish();
             assert_eq!(mesh_of(&wb).state, MeshState::Failed);
+            // The blocker links to the part's checks, which say why.
+            assert_eq!(
+                checks_of(&wb).error,
+                Some(Failure::new("rebuild_stopped", "the worker stopped")),
+                "{code:?}"
+            );
             let life = lifecycle_of(&wb, "plate");
             assert_eq!(life.status, Status::Modeled, "{code:?}");
             assert!(!life.failed, "{code:?}");
@@ -3784,6 +3794,7 @@ mod tests {
         let life = lifecycle_of(&wb, "plate");
         assert_eq!(life.status, Status::Modeled);
         assert!(!life.failed);
+        assert_eq!(checks_of(&wb).error.unwrap().code, "rebuild_stopped");
     }
 
     #[test]

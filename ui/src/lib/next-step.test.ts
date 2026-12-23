@@ -42,6 +42,7 @@ describe('the next step of the part in view (F-906)', () => {
       ]),
     ).toEqual([{ kind: 'finding', check: 'overhang' }]);
     expect(blockerEntries([{ kind: 'does_not_rebuild' }, { kind: 'no_target' }])).toEqual([{ kind: 'fixes' }, { kind: 'target' }]);
+    expect(blockerEntries([{ kind: 'rebuild_stopped' }])).toEqual([{ kind: 'stopped' }]);
     expect(
       blockerEntries([
         { kind: 'print_failed', print: 3 },
@@ -61,6 +62,7 @@ describe('the next step of the part in view (F-906)', () => {
     expect(entryText({ kind: 'checks', count: 3, first: 'overhang' }, [], t)).toBe('3 checks without a result');
     expect(entryText({ kind: 'fixes' }, [], t)).toBe('the failed rebuild');
     expect(entryText({ kind: 'building' }, [], t)).toBe('the rebuild, still running');
+    expect(entryText({ kind: 'stopped' }, [], t)).toBe('the stopped rebuild');
     expect(entryText({ kind: 'target' }, [], t)).toBe('no usable target');
     expect(entryText({ kind: 'print', print: 1, failed: true }, [], t)).toBe('the failed print');
     expect(entryText({ kind: 'print', print: 1, failed: false }, [], t)).toBe('the fit, not confirmed yet');

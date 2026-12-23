@@ -191,17 +191,3 @@ canvas:focus-visible {
   border-radius: 10px;
   box-shadow: var(--elev-1);
 }
-
-/* A cause a click on a blocker jumped to flashes for a moment (F-906). Two
-   names of one animation, so a second click plays it again. */
-@keyframes reveal-0 {
-  from {
-    background: var(--accent-soft);
-  }
-}
-
-@keyframes reveal-1 {
-  from {
-    background: var(--accent-soft);
-  }
-}

@@ -20,8 +20,9 @@ const STEPS: Record<Exclude<LifecycleStatus, 'planned'>, MessageKey> = {
 /**
  * One entry after "blocked by", by where its cause is: the fixes of a part
  * that does not rebuild, the target picker, a check's row in the issues
- * panel, the part's checks without a result, or a print record. A running
- * rebuild has no place to go: the user waits it out.
+ * panel, the part's checks for a rebuild that stopped or for the checks
+ * without a result, or a print record. A running rebuild has no place to
+ * go: the user waits it out.
  */
 export type BlockerEntry =
   | { kind: 'fixes' }
@@ -29,7 +30,8 @@ export type BlockerEntry =
   | { kind: 'finding'; check: CheckName }
   | { kind: 'checks'; count: number; first: CheckName }
   | { kind: 'print'; print: number; failed: boolean }
-  | { kind: 'building' };
+  | { kind: 'building' }
+  | { kind: 'stopped' };
 
 /**
  * The blockers as the bar lists them, in the core's order: each finding on
@@ -46,6 +48,9 @@ export function blockerEntries(blockers: readonly Blocker[]): BlockerEntry[] {
         break;
       case 'building':
         entries.push({ kind: 'building' });
+        break;
+      case 'rebuild_stopped':
+        entries.push({ kind: 'stopped' });
         break;
       case 'no_target':
         entries.push({ kind: 'target' });
@@ -88,6 +93,8 @@ export function entryText(entry: BlockerEntry, results: readonly CheckResult[], 
       return t('next.blocker.fixes');
     case 'building':
       return t('next.blocker.building');
+    case 'stopped':
+      return t('next.blocker.stopped');
     case 'target':
       return t('next.blocker.target');
     case 'finding': {

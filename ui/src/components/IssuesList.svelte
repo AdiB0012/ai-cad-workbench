@@ -15,9 +15,10 @@
     showFaces,
     statusName,
   } from '../lib/checks';
-  import type { CheckName, CheckResult, PartChecks } from '../lib/core';
+  import type { CheckResult, PartChecks } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
   import { t } from '../lib/i18n/index.svelte';
+  import { jumpTo } from '../lib/reveal';
   import { madeForLine } from '../lib/target';
   import type { View } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
@@ -35,33 +36,21 @@
     part.worst === 'warn' || part.worst === 'fail' || part.not_checked.length === 0 ? (part.worst ?? 'none') : 'none';
   const shows = (result: CheckResult) => result.status !== 'pass' && (result.faces?.length ?? 0) > 0;
 
-  /**
-   * The part's checks, or one check's row, that a click on a blocker asked
-   * to see (F-906), and how many times: each new request flashes it again.
-   */
-  let revealed = $state<{ part: string; check: CheckName | null; times: number } | null>(null);
   let root = $state<HTMLElement>();
 
+  // The part's checks, or one check's row, that a click on a blocker asked
+  // to see (F-906).
   $effect(() => {
     const want = view.reveal;
     if (want === null || 'print' in want || !root) return;
-    untrack(() => {
-      view.reveal = null;
-      revealed = { part: want.part, check: want.check, times: (revealed?.times ?? 0) + 1 };
-    });
+    untrack(() => (view.reveal = null));
     void tick().then(() => {
       const section = [...(root?.querySelectorAll<HTMLElement>('section.part') ?? [])].find((s) => s.dataset.part === want.part);
       const row = want.check ? [...(section?.querySelectorAll<HTMLElement>('li') ?? [])].find((li) => li.dataset.check === want.check) : undefined;
-      const shown = row ?? section;
-      shown?.scrollIntoView({ block: 'nearest' });
-      shown?.focus({ preventScroll: true });
+      if (row) jumpTo(row);
+      else if (section) jumpTo(section, section.querySelector<HTMLElement>('.head') ?? section);
     });
   });
-
-  /** Whether `part`'s checks, or its row of `check`, flash as revealed. */
-  const flashes = (part: string, check: CheckName | null) => revealed?.part === part && revealed.check === check;
-  /** Two names of one animation, so a second request plays it again. */
-  const flash = () => `reveal-${(revealed?.times ?? 0) % 2}`;
 
   // Each Show button is an action, so the palette lists it (NF-20). It is
   // registered before the list draws the button, which looks it up.
@@ -88,7 +77,7 @@
   {:else}
     {#each core.checks as part (part.part)}
       <section class="part" aria-label={part.part} data-part={part.part} data-state={part.state} tabindex="-1">
-        <div class={['head', flashes(part.part, null) && 'revealed']} style:animation-name={flashes(part.part, null) ? flash() : undefined}>
+        <div class="head">
           <span class={['badge', partBadge(part)]} aria-hidden="true"></span>
           <span class="name">{part.part}</span>
           {#if part.made_for}
@@ -100,13 +89,7 @@
         {#if part.results.length > 0 || part.not_checked.length > 0}
           <ul>
             {#each part.results as result (result.check)}
-              <li
-                data-check={result.check}
-                data-status={result.status}
-                tabindex="-1"
-                class:revealed={flashes(part.part, result.check)}
-                style:animation-name={flashes(part.part, result.check) ? flash() : undefined}
-              >
+              <li data-check={result.check} data-status={result.status} tabindex="-1">
                 <span class={['badge', result.status]} aria-hidden="true"></span>
                 <span class="label">{resultLabel(result)}</span>
                 <span class="detail">{resultDetail(result)}</span>
@@ -115,13 +98,7 @@
               </li>
             {/each}
             {#each part.not_checked as skipped (skipped.check)}
-              <li
-                data-check={skipped.check}
-                data-status="not_checked"
-                tabindex="-1"
-                class:revealed={flashes(part.part, skipped.check)}
-                style:animation-name={flashes(part.part, skipped.check) ? flash() : undefined}
-              >
+              <li data-check={skipped.check} data-status="not_checked" tabindex="-1">
                 <span class="badge none" aria-hidden="true"></span>
                 <span class="label">{checkName(skipped.check)}</span>
                 <span class="detail">{notCheckedDetail(skipped.reason)}</span>
@@ -151,12 +128,6 @@
   li:focus-visible {
     outline: 2px solid var(--accent);
     outline-offset: -2px;
-  }
-  /* A cause a blocker jumped to flashes for a moment (F-906). */
-  .revealed {
-    border-radius: 6px;
-    animation-duration: 1.6s;
-    animation-timing-function: ease-out;
   }
   .head {
     display: flex;

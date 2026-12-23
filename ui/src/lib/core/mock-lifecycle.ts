@@ -4,6 +4,7 @@
 // the model as it is. The prints are the part's own records (F-903), and the
 // slicer 3MFs are kept by version, as their file names keep them.
 import { mockHandle } from './mock-mesh';
+import { brokenInput } from './mock-model';
 import type {
   Blocker,
   CheckName,
@@ -119,7 +120,9 @@ export function mockLifecycle(
   const required = REQUIRED_CHECKS.filter((c) => !checks?.not_checked.some((n) => n.check === c));
   const checked = warnings === 0 && required.every((c) => results.some((r) => r.check === c));
   const prepared = facts.prepared.get(part.id)?.has(version) ?? false;
-  const failed = mesh?.state === 'failed';
+  // A worker that crashed says nothing about the part: its rebuild stopped.
+  const failed = brokenInput(part, parameters) !== null;
+  const stopped = mesh?.state === 'failed' && !failed;
   // Standard parts are references, no body of the part (F-401).
   const bodiless = mesh?.state === 'ready' && !mesh.bodies.some((b) => !b.standard_part);
   const status = printed
@@ -134,6 +137,7 @@ export function mockLifecycle(
   const next = mockNextStep(status, {
     failed,
     building: mesh?.state === 'building',
+    stopped,
     targeted: part.made_for?.target != null,
     checks: checks?.results ?? [],
     required,
@@ -148,6 +152,7 @@ function mockNextStep(
   facts: {
     failed: boolean;
     building: boolean;
+    stopped: boolean;
     targeted: boolean;
     checks: PartChecks['results'];
     required: CheckName[];
@@ -164,11 +169,12 @@ function mockNextStep(
       return { step: 'modeled', blockers };
     case 'modeled':
       if (facts.building) blockers.push({ kind: 'building' });
+      if (facts.stopped) blockers.push({ kind: 'rebuild_stopped' });
       if (!facts.targeted) blockers.push({ kind: 'no_target' });
       for (const result of facts.checks) {
         if (result.status !== 'pass') blockers.push({ kind: 'finding', check: result.check, outcome: result.status });
       }
-      if (!facts.building && facts.targeted) {
+      if (!facts.building && !facts.stopped && facts.targeted) {
         for (const check of facts.required) {
           if (!facts.checks.some((r) => r.check === check)) blockers.push({ kind: 'unchecked', check });
         }

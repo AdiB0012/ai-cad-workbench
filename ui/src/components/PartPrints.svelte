@@ -14,6 +14,7 @@
   import type { CoreState } from '../lib/core-state.svelte';
   import { t } from '../lib/i18n/index.svelte';
   import { writtenAt } from '../lib/intent';
+  import { jumpTo } from '../lib/reveal';
   import { targetLine } from '../lib/target';
   import type { View } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
@@ -40,14 +41,10 @@
 
   const open = $derived(formFor !== null && formFor === shown?.id);
 
-  /**
-   * The record a click on a blocker asked to see, such as the print whose
-   * fit is not confirmed yet (F-906), and how many times: each new request
-   * flashes it again.
-   */
-  let revealed = $state<{ print: number; times: number } | null>(null);
   let list = $state<HTMLElement>();
 
+  // The record a click on a blocker asked to see, such as the print whose
+  // fit is not confirmed yet (F-906).
   $effect(() => {
     const want = view.reveal;
     if (want === null || !('print' in want)) return;
@@ -55,11 +52,9 @@
       view.reveal = null;
       // The request is for the part in view: the blocker was its.
       if (want.part !== shown?.id) return;
-      revealed = { print: want.print, times: (revealed?.times ?? 0) + 1 };
       void tick().then(() => {
         const row = [...(list?.querySelectorAll<HTMLElement>('li') ?? [])].find((li) => li.dataset.print === String(want.print));
-        row?.scrollIntoView({ block: 'nearest' });
-        row?.focus({ preventScroll: true });
+        if (row) jumpTo(row);
       });
     });
   });
@@ -168,8 +163,6 @@
               data-result={print.result}
               class:outdated={print.outdated}
               tabindex="-1"
-              class:revealed={revealed?.print === print.id}
-              style:animation-name={revealed?.print === print.id ? `reveal-${revealed.times % 2}` : undefined}
             >
               <p class="head">
                 <span class="dot" aria-hidden="true"></span>
@@ -277,12 +270,6 @@
   li:focus-visible {
     outline: 2px solid var(--accent);
     outline-offset: 2px;
-  }
-  /* A record a blocker jumped to flashes for a moment (F-906). */
-  .revealed {
-    border-radius: 6px;
-    animation-duration: 1.6s;
-    animation-timing-function: ease-out;
   }
   .form {
     display: flex;
