@@ -65,7 +65,36 @@ export interface Lifecycle {
   failed: boolean;
   /** An earlier version was printed and this one was not (F-903). */
   outdated: boolean;
+  /** The step after the status, and what blocks it (F-906). */
+  next: NextStep;
 }
+
+/** A part's next step in the lifecycle, and what blocks it; the core derives both (F-906). */
+export interface NextStep {
+  /** The status the part reaches next; `null` once its fit is confirmed. */
+  step: LifecycleStatus | null;
+  /** What keeps the part from the step now, each by its cause. None: the step waits only for the user to take it. */
+  blockers: Blocker[];
+}
+
+/** What keeps a part from its next step, by the cause the window jumps to (F-906). */
+export type Blocker =
+  /** The part does not rebuild; its fixes are the way on (F-214). */
+  | { kind: 'does_not_rebuild' }
+  /** The rebuild of this version has not come back; the checks wait for it. */
+  | { kind: 'building' }
+  /** The rebuild stopped without a result, and runs again only once the part changes; the part's checks say why. */
+  | { kind: 'rebuild_stopped' }
+  /** No target the checks can use (F-800). */
+  | { kind: 'no_target' }
+  /** A check found something on this version (AD-17). */
+  | { kind: 'finding'; check: CheckName; outcome: 'warn' | 'fail' }
+  /** A check has no result for this version yet: it waits, or could not measure. */
+  | { kind: 'unchecked'; check: CheckName }
+  /** The newest print of this version failed, and none came out (F-903). */
+  | { kind: 'print_failed'; print: number }
+  /** This version's print came out; its fit is not confirmed yet (F-904). */
+  | { kind: 'fit_unconfirmed'; print: number };
 
 export interface PartView {
   id: string;
@@ -262,7 +291,7 @@ export interface PartChecks {
   worst: PrintCheckStatus | null;
   /**
    * Why a check has no result: `no_target`, `target_unusable`, `not_built`,
-   * `check_failed` or `worker_failed`, with the core's own wording.
+   * `rebuild_stopped`, `check_failed` or `worker_failed`, with the core's own wording.
    */
   error: Failure | null;
 }
