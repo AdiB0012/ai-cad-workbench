@@ -61,7 +61,7 @@ pub enum Group {
 }
 
 impl Group {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Simple,
         Self::Fits,
         Self::PrintFix,
