@@ -19,7 +19,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use acw_agent::{Cause, Limit, Outcome};
-use acw_app::chat::ChatView;
+use acw_app::chat::{ChatView, MessageView};
 use acw_app::clock;
 use acw_app::geometry::{WorkerGeometry, with_app_cache, worker_spec};
 use acw_app::models::{CapabilityValue, ClaudeCodeFound};
@@ -27,7 +27,7 @@ use acw_app::selection::Target;
 use acw_app::settings::AppSettings;
 use acw_app::workbench::{ChatTurn, Failure, Workbench};
 use acw_gateway::testing::{Script, Scripted};
-use acw_gateway::{ChatRequest, Part, Piece, Price, Provider};
+use acw_gateway::{ChatRequest, GatewayError, Part, Piece, Price, Provider};
 use acw_net::{Keychain, Net, Secret};
 use acw_store::{Library, layout};
 use acw_tools::verify::Verdict;
@@ -48,6 +48,15 @@ const WORKER_CALL: Duration = Duration::from_secs(180);
 /// approval, and a declined click or two. A round that needs more is
 /// going in circles.
 const MAX_ACTIONS: usize = 8;
+
+/// How long to wait before each new try of a reply that the provider could
+/// not give: it was overloaded, limited the rate, or did not answer. A user
+/// would send the message again, and it says nothing about the model.
+const RETRY_AFTER: [Duration; 3] = [
+    Duration::from_secs(10),
+    Duration::from_secs(30),
+    Duration::from_secs(60),
+];
 
 /// The undo step a round's Accept makes.
 const ACCEPT_LABEL: &str = "Assistant: evaluation task";
@@ -94,6 +103,8 @@ pub struct Harness {
     price: Option<Price>,
     /// The context window the turns go by, once known.
     window_tokens: Option<u32>,
+    /// Why the provider gave no reply, in the task that runs.
+    provider_failed: Option<String>,
 }
 
 impl Harness {
@@ -151,6 +162,7 @@ impl Harness {
             model: setup.model.clone(),
             price: None,
             window_tokens: None,
+            provider_failed: None,
         };
         harness.connect(setup)?;
         Ok(harness)
@@ -281,6 +293,7 @@ impl Harness {
             usage: Usage::default(),
             error: None,
         };
+        self.provider_failed = None;
         match self.task_rounds(suite, task, &mut usage) {
             Ok(rounds) => {
                 result.passed =
@@ -288,6 +301,9 @@ impl Harness {
                 result.rounds = rounds;
             }
             Err(error) => result.error = Some(acw_tools::log::redact_text(&error)),
+        }
+        if let Some(why) = self.provider_failed.take() {
+            result.error = Some(acw_tools::log::redact_text(&why));
         }
         usage.failed_calls = failed_calls(&self.wb.snapshot().slices.chat);
         self.keep_transcript(&task.id);
@@ -436,13 +452,18 @@ impl Harness {
                     action = Action::Decline;
                 }
                 _ => {
-                    trace.ended = Some(if trace.planned {
-                        "the build ended before Verify".into()
+                    let stage = if trace.planned {
+                        "the build ended before Verify"
                     } else if trace.asked == Some(true) {
-                        "no plan after the answers".into()
+                        "no plan after the answers"
                     } else {
-                        "no plan".into()
-                    });
+                        "no plan"
+                    };
+                    let why = chat.messages.last().and_then(why_ended);
+                    trace.ended = Some(why.map_or_else(
+                        || stage.to_string(),
+                        |why| format!("{stage}: {}", acw_tools::log::redact_text(&why)),
+                    ));
                     break;
                 }
             }
@@ -479,7 +500,7 @@ impl Harness {
                 .collect()
         };
         let passed = ended_as == "accepted"
-            && behaviour.iter().all(|f| f.passed)
+            && behaviour.iter().all(|f| f.passed || f.note)
             && checks.iter().all(|f| f.passed);
         RoundResult {
             say: round.say.clone(),
@@ -527,7 +548,10 @@ impl Harness {
         let provider = Arc::clone(&turn.provider);
         let mut next = Some((turn.id, turn.request));
         while let Some((id, request)) = next {
-            let (outcome, said) = self.reply(&provider, &request, deadline);
+            let (outcome, said) = self.reply_or_retry(&provider, &request, deadline);
+            if let Outcome::Failed(err) = &outcome {
+                self.provider_failed = Some(err.to_string());
+            }
             if let Outcome::Ended(reply) = &outcome {
                 usage.requests += 1;
                 usage.input_tokens += reply.usage.input_tokens;
@@ -549,6 +573,30 @@ impl Harness {
                 .map(|n| (n.id, n.request));
             self.settle();
         }
+    }
+
+    /// One reply, tried again while the provider cannot give it.
+    fn reply_or_retry(
+        &self,
+        provider: &Arc<dyn Provider>,
+        request: &ChatRequest,
+        deadline: Instant,
+    ) -> (Outcome, String) {
+        for wait in RETRY_AFTER {
+            let (outcome, said) = self.reply(provider, request, deadline);
+            match &outcome {
+                Outcome::Failed(err) if passing(err) && Instant::now() + wait < deadline => {
+                    acw_app::report::line(&format!(
+                        "{} Next try in {} s.",
+                        acw_tools::log::redact_text(&err.to_string()),
+                        wait.as_secs()
+                    ));
+                    std::thread::sleep(wait);
+                }
+                _ => return (outcome, said),
+            }
+        }
+        self.reply(provider, request, deadline)
     }
 
     /// One reply, with what it said, ended early at the turn's deadline.
@@ -606,6 +654,26 @@ pub fn reference_model(reference: &Reference) -> Arc<dyn Provider> {
         "reference",
         scripts,
     )))))
+}
+
+/// Whether a failure is the provider's and may pass by itself.
+fn passing(err: &GatewayError) -> bool {
+    match err {
+        GatewayError::Network(_) => true,
+        GatewayError::Provider { status, .. } => matches!(status, 429 | 500..=599),
+        GatewayError::Protocol(_) | GatewayError::Setup(_) => false,
+    }
+}
+
+/// Why a reply ended its turn, when it was not the model's choice.
+fn why_ended(message: &MessageView) -> Option<String> {
+    if let Some(limit) = &message.limit {
+        return Some(format!(
+            "it reached the {} limit of {}",
+            limit.limit, limit.allowed
+        ));
+    }
+    message.error.as_ref().map(|f| f.detail.clone())
 }
 
 /// What the user does next.
@@ -724,10 +792,13 @@ fn behaviour(round: &Round, trace: &Trace) -> Vec<Finding> {
     found.push(if trace.failed_plans == 0 {
         Finding::pass("plan_first_try", "submit_plan took the first plan")
     } else {
+        // Repaired in the same turn, so the user sees only the good plan:
+        // worth knowing, but no reason to fail the task.
         Finding::fail(
             "plan_first_try",
             format!("submit_plan refused {} plan(s) first", trace.failed_plans),
         )
+        .as_note()
     });
     found.push(match &trace.verdict {
         Some(v) if v.passed() => Finding::pass(
@@ -777,6 +848,19 @@ mod tests {
     use super::*;
     use crate::task::{Axis, SizeBounds};
     use serde_json::json;
+
+    #[test]
+    fn only_a_failure_that_may_pass_is_tried_again() {
+        let refused = |status| GatewayError::Provider {
+            status,
+            message: "x".into(),
+        };
+        assert!([429, 500, 529].map(refused).iter().all(passing));
+        assert!(passing(&GatewayError::Network("x".into())));
+        assert!(![400, 401, 403].map(refused).iter().any(passing));
+        assert!(!passing(&GatewayError::Protocol("x".into())));
+        assert!(!passing(&GatewayError::Setup("x".into())));
+    }
 
     #[test]
     fn answers_take_the_task_s_and_leave_the_rest_to_the_defaults() {

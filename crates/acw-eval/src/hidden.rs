@@ -442,13 +442,7 @@ impl Measurer {
     }
 
     /// Whether the holes are enough, and as far apart as they must be.
-    fn enough(
-        &mut self,
-        part: &str,
-        holes: &Holes,
-        count: usize,
-        pitch_mm: Option<f64>,
-    ) -> Shown {
+    fn enough(&mut self, part: &str, holes: &Holes, count: usize, pitch_mm: Option<f64>) -> Shown {
         let made = holes.walls.len();
         let mut shown = format!("{made} hole(s) of {} mm", round(holes.diameter_mm));
         if !holes.others.is_empty() {

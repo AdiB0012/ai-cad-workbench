@@ -24,6 +24,9 @@ pub struct Finding {
     pub passed: bool,
     /// What was measured, or why it failed.
     pub detail: String,
+    /// Told, but never a reason to fail the round.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub note: bool,
 }
 
 impl Finding {
@@ -32,6 +35,7 @@ impl Finding {
             name: name.into(),
             passed: true,
             detail: detail.into(),
+            note: false,
         }
     }
 
@@ -40,7 +44,14 @@ impl Finding {
             name: name.into(),
             passed: false,
             detail: detail.into(),
+            note: false,
         }
+    }
+
+    /// The finding as a note: told, but it fails nothing.
+    pub fn as_note(mut self) -> Self {
+        self.note = true;
+        self
     }
 }
 
@@ -102,8 +113,8 @@ pub struct TaskResult {
     pub passed: bool,
     pub rounds: Vec<RoundResult>,
     pub usage: Usage,
-    /// Why the task could not run at all, such as a setup step the app
-    /// refused: the suite's fault, not the model's.
+    /// Why the task says nothing about the model: a setup step the app
+    /// refused, or a provider that gave no reply. It counts as failed.
     pub error: Option<String>,
 }
 
@@ -127,6 +138,10 @@ pub struct RunResult {
     pub window_tokens: Option<u32>,
     /// The git commit the run was built from, when known.
     pub commit: Option<String>,
+    /// Why the run ended before its last task, if it did. Its numbers then
+    /// say nothing about the suite.
+    #[serde(default)]
+    pub stopped: Option<String>,
     pub tasks: Vec<TaskResult>,
     pub total: Tally,
     pub groups: BTreeMap<String, Tally>,
@@ -172,6 +187,7 @@ impl RunResult {
             started,
             window_tokens,
             commit,
+            stopped: None,
             tasks,
             total,
             groups,
@@ -222,7 +238,8 @@ fn usd(cost: Option<f64>) -> String {
 pub struct Comparison {
     /// The earlier run's start.
     pub before: String,
-    /// The change in pass rate, in points of 1.
+    /// The change in pass rate, in points of 1, over the tasks both runs
+    /// have.
     pub pass_rate: f64,
     /// Tasks that passed before and fail now.
     pub worse: Vec<String>,
@@ -230,6 +247,7 @@ pub struct Comparison {
     pub better: Vec<String>,
     /// Tasks of this run that the earlier one did not have.
     pub new: Vec<String>,
+    /// The tokens of the tasks both runs have.
     pub tokens_before: u64,
     pub tokens_now: u64,
 }
@@ -241,28 +259,38 @@ impl Comparison {
         if before.schema != SCHEMA {
             return None;
         }
-        let passed =
-            |run: &RunResult, id: &str| run.tasks.iter().find(|t| t.id == id).map(|t| t.passed);
         let mut worse = Vec::new();
         let mut better = Vec::new();
         let mut new = Vec::new();
+        let (mut tokens_before, mut tokens_now) = (0, 0);
+        let mut both = 0;
         for task in &now.tasks {
-            match passed(before, &task.id) {
-                Some(true) if !task.passed => worse.push(task.id.clone()),
-                Some(false) if task.passed => better.push(task.id.clone()),
-                None => new.push(task.id.clone()),
+            let Some(earlier) = before.tasks.iter().find(|t| t.id == task.id) else {
+                new.push(task.id.clone());
+                continue;
+            };
+            both += 1;
+            tokens_before += earlier.usage.input_tokens + earlier.usage.output_tokens;
+            tokens_now += task.usage.input_tokens + task.usage.output_tokens;
+            match (earlier.passed, task.passed) {
+                (true, false) => worse.push(task.id.clone()),
+                (false, true) => better.push(task.id.clone()),
                 _ => {}
             }
         }
-        let tokens = |run: &RunResult| run.usage.input_tokens + run.usage.output_tokens;
+        let pass_rate = if both == 0 {
+            0.0
+        } else {
+            (better.len() as f64 - worse.len() as f64) / f64::from(both)
+        };
         Some(Self {
             before: before.started.clone(),
-            pass_rate: now.pass_rate() - before.pass_rate(),
+            pass_rate,
             worse,
             better,
             new,
-            tokens_before: tokens(before),
-            tokens_now: tokens(now),
+            tokens_before,
+            tokens_now,
         })
     }
 
@@ -306,6 +334,14 @@ pub fn summary(run: &RunResult, comparison: Option<&Comparison>, min_pass: Optio
             })
             .unwrap_or_default()
     );
+    if let Some(why) = &run.stopped {
+        let _ = writeln!(out);
+        let _ = writeln!(
+            out,
+            "**The run ended early, so the pass rate says nothing about the suite: {why}**"
+        );
+        let _ = writeln!(out);
+    }
     let groups: Vec<String> = run
         .groups
         .iter()
@@ -378,19 +414,38 @@ pub fn summary(run: &RunResult, comparison: Option<&Comparison>, min_pass: Optio
             let _ = writeln!(out);
             let _ = writeln!(out, "**{}** ({})", t.id, t.title);
             if let Some(error) = &t.error {
-                let _ = writeln!(out, "- The task did not run: {error}");
+                let _ = writeln!(out, "- Not the model's work: {error}");
             }
             for (n, round) in t.rounds.iter().enumerate() {
                 for f in round.behaviour.iter().chain(&round.checks) {
-                    if !f.passed {
+                    if !f.passed && !f.note {
                         let _ = writeln!(out, "- Round {}: {}: {}", n + 1, f.name, f.detail);
                     }
                 }
                 if round.ended != "accepted" {
-                    let _ = writeln!(out, "- Round {}: ended {}", n + 1, round.ended);
+                    let _ = writeln!(out, "- Round {}: ended with {}", n + 1, round.ended);
                 }
             }
         }
+    }
+    let notes: Vec<String> = run
+        .tasks
+        .iter()
+        .flat_map(|t| t.rounds.iter().enumerate().map(move |(n, r)| (t, n, r)))
+        .flat_map(|(t, n, r)| {
+            let noted = r
+                .behaviour
+                .iter()
+                .chain(&r.checks)
+                .filter(|f| f.note && !f.passed);
+            noted.map(move |f| format!("- {}, round {}: {}: {}", t.id, n + 1, f.name, f.detail))
+        })
+        .collect();
+    if !notes.is_empty() {
+        let _ = writeln!(out);
+        let _ = writeln!(out, "## Notes that fail nothing");
+        let _ = writeln!(out);
+        let _ = writeln!(out, "{}", notes.join("\n"));
     }
     out
 }
@@ -468,14 +523,20 @@ mod tests {
             task("a", Group::Simple, false, 100),
             task("b", Group::Simple, true, 100),
             task("c", Group::Fits, true, 100),
-            task("d", Group::Fits, true, 100),
+            task("d", Group::Fits, true, 900),
         ]);
         let c = Comparison::of(&before, &now).unwrap();
         assert_eq!(c.worse, ["a"]);
         assert_eq!(c.better, ["b"]);
         assert_eq!(c.new, ["d"]);
         assert!(c.regressed());
-        assert!((c.pass_rate - (0.75 - 2.0 / 3.0)).abs() < 1e-12);
+        // Over the three tasks both runs have: one worse, one better. The
+        // new task neither lifts the rate nor adds its tokens.
+        assert!(c.pass_rate.abs() < 1e-12);
+        assert_eq!((c.tokens_before, c.tokens_now), (300, 300));
+        let only_b = run(vec![task("b", Group::Simple, true, 100)]);
+        let better = Comparison::of(&before, &only_b).unwrap();
+        assert!((better.pass_rate - 1.0).abs() < 1e-12);
         let mut old = before.clone();
         old.schema = SCHEMA + 1;
         assert!(Comparison::of(&old, &now).is_none());
@@ -486,6 +547,31 @@ mod tests {
         );
         assert!(text.contains("Passed before, fail now: a"), "{text}");
         assert!(text.contains("**a** (a)"), "{text}");
+    }
+
+    #[test]
+    fn a_note_is_told_and_fails_nothing() {
+        let mut t = task("a", Group::Fits, true, 1);
+        t.rounds = vec![RoundResult {
+            say: "x".into(),
+            ended: "accepted".into(),
+            behaviour: vec![Finding::fail("plan_first_try", "refused 1 plan(s)").as_note()],
+            checks: vec![Finding::pass("box", "ok")],
+            passed: true,
+        }];
+        let text = summary(&run(vec![t]), None, None);
+        assert!(
+            text.contains("- a, round 1: plan_first_try: refused 1 plan(s)"),
+            "{text}"
+        );
+        assert!(!text.contains("Why tasks failed"), "{text}");
+    }
+
+    #[test]
+    fn a_run_that_stopped_says_that_its_rate_means_nothing() {
+        let mut r = run(vec![task("a", Group::Fits, true, 1)]);
+        r.stopped = Some("no credit".into());
+        assert!(summary(&r, None, None).contains("ended early"));
     }
 
     #[test]

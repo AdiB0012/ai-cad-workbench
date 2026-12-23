@@ -9,7 +9,8 @@
 //! ```
 //!
 //! Exit codes: 0 when the run worked and met `--min-pass`, 1 when it
-//! missed it, 2 when it could not run (a missing key, worker or task file).
+//! missed it, 2 when it could not run to its end (a missing key, worker or
+//! task file, a provider that does not answer, or `--max-usd` reached).
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -19,7 +20,7 @@ use acw_app::report::{line, say};
 use acw_eval::Error;
 use acw_eval::harness::{Harness, Setup, Window};
 use acw_eval::models::{ANTHROPIC_KEY_VAR, ModelSpec, OPENAI_KEY_VAR};
-use acw_eval::report::{Comparison, RunResult, summary};
+use acw_eval::report::{Comparison, RunResult, TaskResult, summary};
 use acw_eval::task::Suite;
 
 const USAGE: &str = "\
@@ -40,6 +41,7 @@ Options:
   --window W        the context window the turns go by: detected (default),
                     unknown (no sizing), or a number of tokens
   --min-pass R      fail the run below this pass rate, from 0 to 1
+  --max-usd N       start no further task once the run has cost this much
   --compare FILE    compare with this results file (default: the model's last run)
   --runs N          estimate: nightly runs a month (default 30)
 
@@ -56,6 +58,7 @@ struct Args {
     python: Option<PathBuf>,
     window: Option<String>,
     min_pass: Option<f64>,
+    max_usd: Option<f64>,
     compare: Option<PathBuf>,
     runs: Option<u32>,
 }
@@ -87,6 +90,17 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Args, Error> {
                         Error::Usage(format!("--min-pass {text}: give a rate from 0 to 1"))
                     })?;
                 parsed.min_pass = Some(rate);
+            }
+            "--max-usd" => {
+                let text = value()?;
+                let usd: f64 = text
+                    .parse()
+                    .ok()
+                    .filter(|u: &f64| u.is_finite() && *u > 0.0)
+                    .ok_or_else(|| {
+                        Error::Usage(format!("--max-usd {text}: give an amount above 0"))
+                    })?;
+                parsed.max_usd = Some(usd);
             }
             "--runs" => {
                 let text = value()?;
@@ -177,6 +191,31 @@ fn var(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|v| !v.trim().is_empty())
 }
 
+/// Two tasks in a row without a reply from the provider: a used-up credit,
+/// a wrong key or an outage. The others would end the same way.
+const FAILED_IN_A_ROW: usize = 2;
+
+/// Why the run should end after `results`: its cost, or a provider that
+/// does not answer.
+fn stop(results: &[TaskResult], max_usd: Option<f64>) -> Option<String> {
+    let last: Vec<&str> = results
+        .iter()
+        .rev()
+        .map_while(|t| t.error.as_deref())
+        .collect();
+    if last.len() >= FAILED_IN_A_ROW {
+        return Some(format!(
+            "{} tasks in a row did not run: {}",
+            last.len(),
+            last[0]
+        ));
+    }
+    let spent: f64 = results.iter().filter_map(|t| t.usage.cost_usd).sum();
+    max_usd
+        .filter(|max| spent >= *max)
+        .map(|max| format!("it cost ${spent:.2}, and --max-usd is ${max:.2}"))
+}
+
 /// Runs the suite on `model` and writes its results in a folder of its
 /// own under `out`.
 fn run_suite(args: &Args, model: ModelSpec) -> Result<(RunResult, PathBuf), Error> {
@@ -199,6 +238,7 @@ fn run_suite(args: &Args, model: ModelSpec) -> Result<(RunResult, PathBuf), Erro
     };
     let mut harness = Harness::start(&setup)?;
     let mut results = Vec::new();
+    let mut stopped = None;
     for (n, task) in tasks.iter().enumerate() {
         say(&format!("[{}/{}] {} ...", n + 1, tasks.len(), task.id));
         let result = harness.run_task(&suite, task);
@@ -214,16 +254,23 @@ fn run_suite(args: &Args, model: ModelSpec) -> Result<(RunResult, PathBuf), Erro
             result.usage.seconds
         ));
         results.push(result);
+        if results.len() < tasks.len()
+            && let Some(why) = stop(&results, args.max_usd)
+        {
+            stopped = Some(why);
+            break;
+        }
     }
     let window_tokens = harness.window_tokens();
     harness.shutdown();
-    let run = RunResult::new(
+    let mut run = RunResult::new(
         model.label(),
         started,
         window_tokens,
         var("GITHUB_SHA"),
         results,
     );
+    run.stopped = stopped;
     run.write(&folder.join("results.json"))?;
     Ok((run, out.join(model.slug())))
 }
@@ -248,9 +295,15 @@ fn run(args: &Args) -> Result<u8, Error> {
     let stamp = run.started.replace(':', "-");
     let summary_path = folder.join(&stamp).join("summary.md");
     std::fs::write(&summary_path, &text).map_err(|e| Error::io(&summary_path, &e))?;
-    run.write(&latest)?;
+    // The next run compares with this one, so only a whole run counts.
+    if args.tasks.is_empty() && run.stopped.is_none() {
+        run.write(&latest)?;
+    }
     say(&text);
     say(&format!("Results: {}", folder.join(&stamp).display()));
+    if run.stopped.is_some() {
+        return Ok(2);
+    }
     let missed = args.min_pass.is_some_and(|m| run.pass_rate() + 1e-9 < m);
     Ok(u8::from(missed))
 }
@@ -281,6 +334,33 @@ mod tests {
         parse(text.split_whitespace().map(str::to_string))
     }
 
+    fn result(cost_usd: Option<f64>, error: Option<&str>) -> TaskResult {
+        TaskResult {
+            id: "t".into(),
+            group: acw_eval::task::Group::Simple,
+            title: "t".into(),
+            passed: error.is_none(),
+            rounds: vec![],
+            usage: acw_eval::report::Usage {
+                cost_usd,
+                ..Default::default()
+            },
+            error: error.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn a_run_ends_at_its_cost_or_when_the_provider_is_gone() {
+        let paid = [result(Some(0.6), None), result(Some(0.5), None)];
+        assert_eq!(stop(&paid, None), None);
+        assert_eq!(stop(&paid, Some(2.0)), None);
+        assert!(stop(&paid, Some(1.0)).unwrap().contains("$1.10"));
+        let once = [result(None, None), result(None, Some("no credit"))];
+        assert_eq!(stop(&once, None), None);
+        let twice = [once[1].clone(), once[1].clone()];
+        assert!(stop(&twice, None).unwrap().contains("no credit"));
+    }
+
     #[test]
     fn the_command_line_reads_its_options() {
         let a = args("run --model anthropic:claude-sonnet-5-5 --task a --task b --min-pass 0.7 --window 32768")
@@ -299,6 +379,7 @@ mod tests {
             "",
             "run --min-pass 1.5",
             "run --min-pass",
+            "run --max-usd 0",
             "run --colour",
             "run --runs many",
         ] {

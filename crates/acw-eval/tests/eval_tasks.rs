@@ -1,0 +1,304 @@
+//! The evaluation tasks measure what they say (spec section 10, ACW-74):
+//! a right answer passes every hidden check on the real geometry worker,
+//! and an answer with a planted mistake fails the check that names it. The
+//! model is scripted, so the run costs nothing and is the same every time.
+//! A tool or a rule that breaks a task shows here, before a real model's
+//! run pays for it.
+//!
+//! The tests need the worker's Python in `ACW_PYTHON` (an absolute path).
+//! `python tools/run_tests.py workflow` finds or stages one and runs them.
+
+// Test helpers sit outside #[test] functions, where clippy.toml allows unwrap.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use std::path::{Path, PathBuf};
+
+use acw_eval::harness::{Harness, Setup, Window};
+use acw_eval::models::ModelSpec;
+use acw_eval::report::TaskResult;
+use acw_eval::task::{Call, Group, Reference, ReferenceReply, Suite};
+use serde_json::{Value, json};
+use tempfile::TempDir;
+
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../eval")
+}
+
+fn harness(out: &Path) -> Harness {
+    let python = std::env::var_os("ACW_PYTHON").expect("set ACW_PYTHON to the worker's Python");
+    Harness::start(&Setup {
+        python: python.into(),
+        out: out.to_path_buf(),
+        model: ModelSpec::Reference,
+        window: Window::Unknown,
+        anthropic_key: None,
+        openai_key: None,
+    })
+    .unwrap()
+}
+
+/// Everything about the task that did not pass, notes included.
+fn missed(result: &TaskResult) -> Vec<String> {
+    let mut missed: Vec<String> = result.error.iter().cloned().collect();
+    for (n, round) in result.rounds.iter().enumerate() {
+        for f in round.behaviour.iter().chain(&round.checks) {
+            if !f.passed {
+                missed.push(format!("round {}: {}: {}", n + 1, f.name, f.detail));
+            }
+        }
+    }
+    if result.usage.failed_calls > 0 {
+        missed.push(format!("{} call(s) failed", result.usage.failed_calls));
+    }
+    if !result.passed && missed.is_empty() {
+        missed.push("a round is missing".into());
+    }
+    missed
+}
+
+fn right_answers_pass(group: Group) {
+    let suite = Suite::load(&root()).unwrap();
+    let dir = TempDir::new().unwrap();
+    let mut harness = harness(dir.path());
+    let mut failed = Vec::new();
+    for task in suite.tasks.iter().filter(|t| t.group == group) {
+        let missed = missed(&harness.run_task(&suite, task));
+        if !missed.is_empty() {
+            failed.push((task.id.clone(), missed));
+        }
+    }
+    harness.shutdown();
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn the_right_answers_to_the_simple_parts_pass() {
+    right_answers_pass(Group::Simple);
+}
+
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn the_right_answers_to_the_parts_with_fits_pass() {
+    right_answers_pass(Group::Fits);
+}
+
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn the_right_answers_to_the_print_fixes_pass() {
+    right_answers_pass(Group::PrintFix);
+}
+
+/// A copy of the suite whose reference solutions a test may change.
+struct Planted {
+    dir: TempDir,
+    suite: Suite,
+}
+
+impl Planted {
+    fn new() -> Self {
+        let dir = TempDir::new().unwrap();
+        for folder in ["tasks", "reference", "setup"] {
+            let to = dir.path().join(folder);
+            std::fs::create_dir(&to).unwrap();
+            for entry in std::fs::read_dir(root().join(folder)).unwrap() {
+                let from = entry.unwrap().path();
+                std::fs::copy(&from, to.join(from.file_name().unwrap())).unwrap();
+            }
+        }
+        let suite = Suite::load(dir.path()).unwrap();
+        Self { dir, suite }
+    }
+
+    /// Runs the first round of `task` with `change` made to its reference
+    /// solution.
+    fn run(
+        &self,
+        harness: &mut Harness,
+        task: &str,
+        change: impl FnOnce(&mut Reference),
+    ) -> TaskResult {
+        let file = format!("{task}.json");
+        let text = std::fs::read_to_string(root().join("reference").join(&file)).unwrap();
+        let mut answer: Reference = serde_json::from_str(&text).unwrap();
+        change(&mut answer);
+        std::fs::write(
+            self.dir.path().join("reference").join(&file),
+            serde_json::to_string(&answer).unwrap(),
+        )
+        .unwrap();
+        let mut task = self.suite.select(&[task.to_string()]).unwrap()[0].clone();
+        task.rounds.truncate(1);
+        harness.run_task(&self.suite, &task)
+    }
+}
+
+/// The input of the first call of `tool` whose id is `id`, or of any id.
+fn input<'a>(answer: &'a mut Reference, tool: &str, id: Option<&str>) -> &'a mut Value {
+    answer
+        .replies
+        .iter_mut()
+        .flat_map(|r| &mut r.calls)
+        .find(|c| c.tool == tool && id.is_none_or(|id| c.input["id"] == id))
+        .map(|c| &mut c.input)
+        .unwrap()
+}
+
+/// The names of the first round's findings that failed. The round itself
+/// must have ended well: the model said it was done.
+fn failed(result: &TaskResult) -> Vec<&str> {
+    assert_eq!(result.error, None, "{}", result.id);
+    assert!(!result.passed, "{} passed", result.id);
+    let round = &result.rounds[0];
+    assert_eq!(round.ended, "accepted", "{}: {round:#?}", result.id);
+    round
+        .behaviour
+        .iter()
+        .chain(&round.checks)
+        .filter(|f| !f.passed)
+        .map(|f| f.name.as_str())
+        .collect()
+}
+
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn a_wrong_answer_fails_the_check_that_names_the_mistake() {
+    let planted = Planted::new();
+    let dir = TempDir::new().unwrap();
+    let mut h = harness(dir.path());
+
+    // Holes of another size, with a plan that agrees with them: the model's
+    // own Verify passes, so only the hidden checks can tell.
+    let result = planted.run(&mut h, "plate-two-holes", |a| {
+        input(a, "add_hole", None)["diameter_mm"] = json!(4);
+        let hole = &mut input(a, "submit_plan", None)["assertions"][3];
+        assert_eq!(hole["kind"], "hole");
+        hole["min_mm"] = json!(3.95);
+        hole["max_mm"] = json!(4.05);
+    });
+    assert_eq!(
+        failed(&result),
+        ["hole plain 5 mm x2", "volume 14164.4 mm³"]
+    );
+
+    // Holes of the right size at the wrong place.
+    let result = planted.run(&mut h, "plate-two-holes", |a| {
+        input(a, "add_hole", None)["at"][0]["at_mm"] = json!([-15, 0]);
+    });
+    assert_eq!(failed(&result), ["hole plain 5 mm x2"]);
+
+    // The model picks a screw hole's diameter itself (F-503).
+    let result = planted.run(&mut h, "motor-mount", |a| {
+        let screws = input(a, "add_hole", Some("screws"));
+        screws.as_object_mut().unwrap().remove("size");
+        screws["kind"] = json!("plain");
+        screws["diameter_mm"] = json!(3.2);
+        let assertion = &mut input(a, "submit_plan", None)["assertions"][4];
+        assert_eq!(assertion["id"], "screws");
+        *assertion = json!({ "id": "screws", "kind": "hole", "part": "mount",
+            "feature": "screws", "hole_kind": "plain", "min_mm": 3.15, "max_mm": 3.25 });
+    });
+    assert_eq!(failed(&result), ["hole clearance M3 x4"]);
+
+    // No question where every size is missing (F-203).
+    let result = planted.run(&mut h, "missing-dimensions", |a| {
+        a.replies.remove(0);
+    });
+    assert_eq!(failed(&result), ["questions"]);
+
+    // A slab on the selected face closes the holes under it. The box and
+    // the holes that are left look right.
+    let result = planted.run(&mut h, "thicker-face", |a| {
+        let line = |id: &str, from: [i32; 2], to: [i32; 2]| json!({ "id": id, "line": { "from_mm": from, "to_mm": to } });
+        let call = |tool: &str, input: Value| Call {
+            tool: tool.into(),
+            input,
+        };
+        a.replies[1].calls = vec![
+            call(
+                "add_sketch",
+                json!({ "part": "plate", "id": "slab_outline", "intent": "The slab",
+                    "on": { "face": "plate.end" },
+                    "entities": [
+                        line("a", [-30, -20], [30, -20]), line("b", [30, -20], [30, 20]),
+                        line("c", [30, 20], [-30, 20]), line("d", [-30, 20], [-30, -20]),
+                    ] }),
+            ),
+            call(
+                "add_extrude",
+                json!({ "part": "plate", "id": "slab", "intent": "2 mm more",
+                    "profile": "slab_outline", "distance_mm": 2, "operation": "add" }),
+            ),
+        ];
+    });
+    assert_eq!(failed(&result), ["volume 13193.6 mm³"]);
+
+    // The user's edit of the plan card is ignored (F-204).
+    let result = planted.run(&mut h, "edited-plan", |a| {
+        input(a, "add_extrude", None)["distance_mm"] = json!(5);
+    });
+    assert_eq!(
+        failed(&result),
+        ["verify", "box 50 x 50 x 8 mm", "volume 19371.7 mm³"]
+    );
+
+    // The pin's hole takes a fit nobody asked for.
+    let result = planted.run(&mut h, "pin-joint", |a| {
+        let hole = a
+            .replies
+            .iter_mut()
+            .flat_map(|r| &mut r.calls)
+            .find(|c| c.tool == "add_pin" && c.input["end"] == "hole")
+            .unwrap();
+        hole.input["fit"] = json!("press");
+    });
+    assert_eq!(failed(&result), ["feature pin x1"]);
+    h.shutdown();
+}
+
+/// Each print fix starts from a part with the fault it names: a model that
+/// changes nothing and says it is done fails the task's print check.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn a_print_fix_that_fixes_nothing_fails() {
+    let planted = Planted::new();
+    let dir = TempDir::new().unwrap();
+    let mut h = harness(dir.path());
+    for task in &planted.suite.tasks {
+        if task.group != Group::PrintFix {
+            continue;
+        }
+        let setup = planted.suite.setup(task.setup.as_ref().unwrap()).unwrap();
+        let part = setup[0].input["part"].clone();
+        let result = planted.run(&mut h, &task.id, |a| {
+            let plan = json!({
+                "summary": "Leave the part as it is",
+                "steps": ["Change nothing"],
+                "assertions": [{ "id": "there", "kind": "size", "part": part, "axis": "Z",
+                    "min_mm": 1, "max_mm": 100 }],
+            });
+            a.replies = vec![
+                ReferenceReply {
+                    text: "Here is the plan.".into(),
+                    calls: vec![Call {
+                        tool: "submit_plan".into(),
+                        input: plan,
+                    }],
+                },
+                ReferenceReply {
+                    text: "It prints now.".into(),
+                    calls: vec![],
+                },
+            ];
+        });
+        let missed = failed(&result);
+        assert!(
+            missed
+                .iter()
+                .any(|name| name.starts_with("print_check") || *name == "fits_target"),
+            "{}: {missed:?}",
+            task.id
+        );
+    }
+    h.shutdown();
+}
