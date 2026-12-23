@@ -1122,14 +1122,16 @@ def _through_depth(body: Body) -> float:
 
 def _past_body(body: Body, frame: Frame, sense: float) -> float:
     """How far a cut from `frame` runs along its normal, or against it, until
-    it is past the whole body. A body on the other side leaves the margin."""
+    it is past the whole body, and longer by the body's diagonal, as a hole
+    is: a pattern or a mirror copies the cut, and a copy that runs another
+    way is past the body too."""
     box = Bnd_Box()
     BRepBndLib.Add_s(body.shape, box)
     low, high = box.CornerMin(), box.CornerMax()
     corner = [(low.X(), high.X()), (low.Y(), high.Y()), (low.Z(), high.Z())]
     reach = sum(max(sense * n * (end - o) for end in ends)
                 for n, o, ends in zip(frame.normal, frame.origin, corner, strict=True))
-    return max(reach, 0.0) + THROUGH_MARGIN_MM
+    return max(reach, 0.0) + math.sqrt(box.SquareExtent()) + THROUGH_MARGIN_MM
 
 
 def do_hole(replay: Replay, f: dict[str, Any]) -> None:

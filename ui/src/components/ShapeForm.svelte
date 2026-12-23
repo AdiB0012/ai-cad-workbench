@@ -60,7 +60,8 @@
   const live = new Coalescer<string>(async (asked) => {
     const draft = await core.previewAll(JSON.parse(asked) as EditCall[]);
     if (gone || menu.sending || asked !== key) return;
-    menu.draft = draft?.preview ?? null;
+    // A sketch alone changes nothing the view draws.
+    menu.draft = (values?.then !== 'sketch' && draft?.preview) || null;
     answer = draft && { key: asked, result: draft.result };
   });
   $effect(() => {
@@ -79,8 +80,9 @@
     });
   });
 
-  // A flat face picked in the view is where the shape goes, and its part the one to work on.
-  const selection = $derived(JSON.stringify(core.selectedRefs));
+  // A flat face picked in the view is where the shape goes, and its part the
+  // one to work on. "Add a shape…" for what is selected already says so again.
+  const selection = $derived(JSON.stringify([menu.opened, core.selectedRefs]));
   let seen = untrack(() => selection);
   $effect.pre(() => {
     const now = selection;
@@ -315,11 +317,11 @@
               oninput={(event) => set({ distance_mm: event.currentTarget.value })}
             />
             <span class="unit">mm</span>
-            <label class="tick">
-              <input type="checkbox" checked={values.through} onchange={(event) => set({ through: event.currentTarget.checked })} />
-              {t('shape.through')}
-            </label>
           </div>
+          <label class="tick">
+            <input type="checkbox" checked={values.through} onchange={(event) => set({ through: event.currentTarget.checked })} />
+            {t('shape.through')}
+          </label>
         </div>
       {:else if values.then === 'extrude'}
         {@render size('distance', 'shape.height', values.distance_mm, (text) => set({ distance_mm: text }), 'mm')}
@@ -456,11 +458,14 @@
     padding: 3px 6px;
     white-space: nowrap;
   }
-  .tick {
+  .field > .tick {
+    grid-column: 2;
+    justify-self: start;
     display: flex;
     align-items: center;
     gap: 5px;
-    white-space: nowrap;
+    padding: 2px 0;
+    color: var(--text);
   }
   .tick input {
     margin: 0;

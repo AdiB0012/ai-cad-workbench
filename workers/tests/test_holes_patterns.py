@@ -617,3 +617,18 @@ def test_a_pattern_of_one_instance_makes_no_copies() -> None:
                                linear("row", ["h"], 1, 10.0)))
     assert main(result)["volume_mm3"] == pytest.approx(PLATE_MM3 - drilled(1, 6))
     assert result["features"][-1] == {"id": "row", "faces_made": []}
+
+
+def test_the_copies_of_a_cut_through_run_through_too() -> None:
+    # Appendix B, 4.3: the slit runs through the plate's width of 20 mm, and
+    # its copy, a quarter turn on, through the length of 40 mm.
+    slit = {"id": "slit", "type": "extrude", "body": "main", "profile": "slit_sketch",
+            "through": True, "direction": "symmetric", "operation": "cut"}
+    result = rebuild_part(part(
+        *plate(),
+        sketch("slit_sketch", rect("s", -1, 4, 1, 8), plane="XZ"),
+        slit,
+        polar("both", ["slit"], 2, 90.0),
+    ))
+    # Two slits, 2 mm wide and 2 mm deep, that share their crossing.
+    assert main(result)["volume_mm3"] == pytest.approx(40 * 20 * 6 - 2 * 2 * (40 + 20 - 2))

@@ -855,9 +855,9 @@
     {#if asking && asking.fits.length > 0 && core.selectedRefs.every((s) => s.reference === null)}
       <p class="hint">{t('prep.hint', { version: asking.version })}</p>
     {/if}
-    <!-- The legend says whose change it is; a fix's card names its preview itself (F-214). -->
+    <!-- The legend says whose change it is; a fix's card names its own preview itself (F-214). -->
     {#snippet legend()}
-      {#if ghosted > 0 && core.fixes === null}
+      {#if ghosted > 0 && (core.fixes === null || core.pendingChange === null)}
         <p class="legend"><span class="dash" aria-hidden="true"></span>{t(core.pendingChange ? 'viewport.legendPreview' : 'viewport.legendDraft')}</p>
       {/if}
     {/snippet}

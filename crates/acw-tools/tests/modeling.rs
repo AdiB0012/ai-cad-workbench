@@ -1574,6 +1574,18 @@ fn create_part_adds_an_empty_part_in_the_act_phase() {
         &mut log,
     );
     assert_eq!(refusal(&twice).field.as_deref(), Some("part"));
+    // D-02: its file could not be written on Windows, which would stop every save.
+    for name in [
+        "con",
+        "a_name_longer_than_a_file_of_a_part_may_have_and_longer_than_that",
+    ] {
+        let answer = path.call(
+            &agent,
+            request("create_part", &json!({ "part": name })),
+            &mut log,
+        );
+        assert_eq!(refusal(&answer).field.as_deref(), Some("part"), "{name}");
+    }
     // The new part takes features in the same turn.
     let mut outline = square("outline", "The lid's outline");
     outline["part"] = json!("lid");

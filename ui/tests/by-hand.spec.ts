@@ -262,6 +262,37 @@ test('a click on another face takes the shape there, and a base plane needs no f
   ]);
 });
 
+test('a shape asked for again starts on what is selected', async ({ page }) => {
+  await openGearbox(page);
+  await clickAt(page, [55, 0, 4]);
+  await button(page, 'Sketch').click();
+  await expect(shape(page).getByLabel('Part')).toHaveValue('motor_mount');
+  await fill(page, { Length: '5' });
+  await shape(page).getByLabel('Part').selectOption('spur_gear');
+  await shape(page).getByLabel('On', { exact: true }).selectOption('YZ');
+  // The face is still selected: only the menu can say that it is meant.
+  await clickAt(page, [55, 0, 4], { button: 'right' });
+  await page.getByRole('menu').getByRole('menuitem', { name: 'Add a shape…' }).click();
+  await expect(shape(page).getByLabel('Part')).toHaveValue('motor_mount');
+  await expect(shape(page).getByLabel('On', { exact: true })).toHaveValue('face');
+  await expect(shape(page).getByLabel('Length')).toHaveValue('5');
+});
+
+test('the preview keeps its legend while the fixes of an earlier edit show (F-214)', async ({ page }) => {
+  await openGearbox(page);
+  await panel(page).getByRole('option', { name: /corners/ }).click();
+  const radius = panel(page).getByRole('textbox', { name: 'radius_mm of motor_mount.corners' });
+  await radius.fill('30');
+  await radius.press('Enter');
+  await expect(page.getByRole('region', { name: 'Guided recovery' })).toBeVisible();
+  await button(page, 'Sketch').click();
+  await shape(page).getByLabel('Part').selectOption('motor_mount');
+  await shape(page).getByLabel('On', { exact: true }).selectOption('XY');
+  await fill(page, { Length: '5', Width: '4', Height: '9' });
+  await expect(canvas(page)).toHaveAttribute('data-ghost', '1');
+  await expect(legend(page)).toBeVisible();
+});
+
 test('a sketch alone is one call, for a revolve or a loft later', async ({ page }) => {
   await openGearbox(page);
   await clickAt(page, [55, 0, 4]);
@@ -270,7 +301,13 @@ test('a sketch alone is one call, for a revolve or a loft later', async ({ page 
   await fill(page, { Sides: '6' });
   await shape(page).getByLabel('Measured across').selectOption('across_corners_mm');
   await fill(page, { 'Across corners': '6' });
+  await shape(page).getByLabel('Height').fill('3');
+  await expect(canvas(page)).toHaveAttribute('data-ghost', '1');
+  // The view draws no sketches, so nothing would show in the ghost.
   await shape(page).getByRole('radio', { name: 'Sketch only' }).check();
+  await expect(canvas(page)).toHaveAttribute('data-ghost', '0');
+  await expect(shape(page).getByRole('status').last()).toContainText('change 0.0 mm³');
+  await expect(canvas(page)).toHaveAttribute('data-ghost', '0');
   await add(page).click();
   await expect(feature(page, 'motor_mount.sketch_1')).toHaveAttribute('aria-selected', 'true');
   const made = await steps(page);

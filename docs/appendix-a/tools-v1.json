@@ -2801,6 +2801,9 @@
         "allOf": [
           {
             "if": {
+              "required": [
+                "distance_mm"
+              ],
               "properties": {
                 "distance_mm": {
                   "const": "through"

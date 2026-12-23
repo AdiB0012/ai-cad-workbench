@@ -391,6 +391,17 @@ impl ProjectState {
                 });
             }
             let before = self.parts.get(id).cloned();
+            // Every save would stop at a new part whose file cannot be
+            // written (NF-08).
+            if before.is_none()
+                && graph.is_some()
+                && let Some(reason) = crate::names::part_id_problem(id)
+            {
+                return Err(Error::BadPart {
+                    id: id.clone(),
+                    reason,
+                });
+            }
             if before.as_ref() != graph.as_ref() {
                 inverse.parts.insert(id.clone(), before);
             }
@@ -802,6 +813,13 @@ mod tests {
         for bad in [json!(null), json!(3), json!("graph"), json!([])] {
             let err = state
                 .apply(&ChangeSet::default().set_part("p", bad))
+                .unwrap_err();
+            assert!(matches!(err, Error::BadPart { .. }), "{err:?}");
+        }
+        // Nor can a new part take a name its file cannot have.
+        for id in ["nul", "Lid", &"a".repeat(65)] {
+            let err = state
+                .apply(&ChangeSet::default().set_part(id, json!({})))
                 .unwrap_err();
             assert!(matches!(err, Error::BadPart { .. }), "{err:?}");
         }

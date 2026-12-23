@@ -832,6 +832,9 @@
         },
         {
           "if": {
+            "required": [
+              "distance"
+            ],
             "properties": {
               "distance": {
                 "const": "through"

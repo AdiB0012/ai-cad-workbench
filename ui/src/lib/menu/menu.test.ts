@@ -137,6 +137,10 @@ describe('schema', () => {
     expect(insert.refused).toEqual(['diameter_mm', 'depth_mm']);
     expect(rulesOf(hole, { kind: 'clearance' }).refused).toEqual(['diameter_mm']);
     expect(rulesOf(hole, { kind: 'clearance' }).words).toEqual({});
+    // A length that is not there yet is not a cut through the body.
+    const extrude = tool('add_extrude').input;
+    expect(rulesOf(extrude, {}).words).toEqual({});
+    expect(rulesOf(extrude, { distance_mm: 'through' }).words).toEqual({ operation: ['cut'] });
     const standard = tool('add_standard_part').input;
     expect(rulesOf(standard, { kind: 'nut' })).toMatchObject({ refused: ['length_mm'], words: { style: ['hex', 'thin'] } });
   });

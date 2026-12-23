@@ -456,6 +456,7 @@ test('an open form follows the model and the part it works on (F-107, F-214)', a
   await feature(page, 'motor_mount.rib').click();
   await button(page, 'Extrude').click();
   const extrude = form(page, 'Extrude');
+  await expect(extrude.getByLabel('Operation').getByRole('option')).toHaveText(['Choose…', 'Add to the body', 'Cut from the body', 'Keep the overlap']);
   await extrude.getByLabel('Distance').fill('2');
   await extrude.getByLabel('Operation').selectOption('add');
   await expect(extrude.getByLabel('Sketch')).toHaveValue('rib');

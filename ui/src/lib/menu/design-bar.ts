@@ -70,6 +70,7 @@ export function openTool({ actions, view, menu }: { actions: Actions; view: View
   if (actions.has('viewport.select')) actions.run('viewport.select');
   menu.joint = null;
   menu.bar = id;
+  menu.opened += 1;
 }
 
 /**

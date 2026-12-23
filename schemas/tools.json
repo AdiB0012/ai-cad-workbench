@@ -2024,7 +2024,10 @@
                 "distance_mm": {
                   "const": "through"
                 }
-              }
+              },
+              "required": [
+                "distance_mm"
+              ]
             },
             "then": {
               "properties": {

@@ -46,6 +46,8 @@ export class EditMenu {
   flat: ((piece: Piece) => boolean) | null = null;
   /** The button of the Design tool bar whose form is open beside the view. */
   bar = $state<DesignTool | null>(null);
+  /** How many times a form of the bar was asked for: an open one that is asked for again starts at what is selected. */
+  opened = $state(0);
   /**
    * What the shape form would make, as the core answered it: the viewport
    * draws its ghost like that of a change that waits (F-205). Nothing waits

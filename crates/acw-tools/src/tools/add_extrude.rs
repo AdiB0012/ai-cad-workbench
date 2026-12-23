@@ -48,7 +48,10 @@ fn through_rule(schema: &mut Schema) {
     schema.insert(
         "allOf".into(),
         json!([{
-            "if": { "properties": { "distance_mm": { "const": "through" } } },
+            "if": {
+                "required": ["distance_mm"],
+                "properties": { "distance_mm": { "const": "through" } }
+            },
             "then": { "properties": { "operation": { "const": "cut" } } }
         }]),
     );
