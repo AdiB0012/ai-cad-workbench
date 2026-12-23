@@ -1,0 +1,153 @@
+{
+  "features": [
+    {
+      "body": "main",
+      "entities": [
+        {
+          "id": "e0",
+          "line": {
+            "from_mm": [
+              0.0,
+              0.0
+            ],
+            "to_mm": [
+              24.0,
+              0.0
+            ]
+          }
+        },
+        {
+          "id": "e1",
+          "line": {
+            "from_mm": [
+              24.0,
+              0.0
+            ],
+            "to_mm": [
+              24.0,
+              20.0
+            ]
+          }
+        },
+        {
+          "id": "e2",
+          "line": {
+            "from_mm": [
+              24.0,
+              20.0
+            ],
+            "to_mm": [
+              0.0,
+              20.0
+            ]
+          }
+        },
+        {
+          "id": "e3",
+          "line": {
+            "from_mm": [
+              0.0,
+              20.0
+            ],
+            "to_mm": [
+              0.0,
+              0.0
+            ]
+          }
+        }
+      ],
+      "hash": "3cf18926e74e8d4cd7fe929e9f34dc94810879708568ac998abd52271f0ee02d",
+      "id": "section",
+      "on": {
+        "offset_mm": 0.0,
+        "plane": "XZ"
+      },
+      "type": "sketch"
+    },
+    {
+      "body": "main",
+      "direction": "normal",
+      "distance_mm": 24.0,
+      "hash": "b947028ad40dc77509b7d42677ae8c54c1395b7f705f9c9e5a252c121818622b",
+      "id": "block",
+      "operation": "new",
+      "profile": "section",
+      "type": "extrude"
+    },
+    {
+      "body": "main",
+      "entities": [
+        {
+          "id": "h0",
+          "line": {
+            "from_mm": [
+              6.0,
+              4.0
+            ],
+            "to_mm": [
+              16.1,
+              4.0
+            ]
+          }
+        },
+        {
+          "id": "h1",
+          "line": {
+            "from_mm": [
+              16.1,
+              4.0
+            ],
+            "to_mm": [
+              16.1,
+              14.0
+            ]
+          }
+        },
+        {
+          "id": "h2",
+          "line": {
+            "from_mm": [
+              16.1,
+              14.0
+            ],
+            "to_mm": [
+              6.0,
+              14.0
+            ]
+          }
+        },
+        {
+          "id": "h3",
+          "line": {
+            "from_mm": [
+              6.0,
+              14.0
+            ],
+            "to_mm": [
+              6.0,
+              4.0
+            ]
+          }
+        }
+      ],
+      "hash": "ebe2820f44286c9170b14313549f4cb113be566e31bb0dbc27a4975b4b791b4b",
+      "id": "hollow_sketch",
+      "on": {
+        "offset_mm": 4.0,
+        "plane": "XZ"
+      },
+      "type": "sketch"
+    },
+    {
+      "body": "main",
+      "direction": "normal",
+      "distance_mm": 16.0,
+      "hash": "582f9b9be4666383d1fa10e13559d6da90926c9d7b15b02f2c56d8e8844e60e0",
+      "id": "hollow",
+      "operation": "cut",
+      "profile": "hollow_sketch",
+      "type": "extrude"
+    }
+  ],
+  "part": "hollow_over"
+}

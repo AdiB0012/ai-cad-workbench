@@ -1,0 +1,257 @@
+{
+  "features": [
+    {
+      "body": "main",
+      "entities": [
+        {
+          "id": "f0",
+          "line": {
+            "from_mm": [
+              -22.0,
+              -30.0
+            ],
+            "to_mm": [
+              22.0,
+              -30.0
+            ]
+          }
+        },
+        {
+          "id": "f1",
+          "line": {
+            "from_mm": [
+              22.0,
+              -30.0
+            ],
+            "to_mm": [
+              22.0,
+              0.0
+            ]
+          }
+        },
+        {
+          "id": "f2",
+          "line": {
+            "from_mm": [
+              22.0,
+              0.0
+            ],
+            "to_mm": [
+              -22.0,
+              0.0
+            ]
+          }
+        },
+        {
+          "id": "f3",
+          "line": {
+            "from_mm": [
+              -22.0,
+              0.0
+            ],
+            "to_mm": [
+              -22.0,
+              -30.0
+            ]
+          }
+        }
+      ],
+      "hash": "ab616bc0ba57d3ff328c8e9bdac8d115151f84b26333051b9fb68362fb08f34d",
+      "id": "foot_sketch",
+      "on": {
+        "offset_mm": 0.0,
+        "plane": "XY"
+      },
+      "type": "sketch"
+    },
+    {
+      "body": "main",
+      "direction": "normal",
+      "distance_mm": 5.0,
+      "hash": "0a2b142cdea58c1218b27b0a1175e9f919e43bac2743fd46ddcaab87562f12b7",
+      "id": "foot",
+      "operation": "new",
+      "profile": "foot_sketch",
+      "type": "extrude"
+    },
+    {
+      "body": "main",
+      "entities": [
+        {
+          "id": "u0",
+          "line": {
+            "from_mm": [
+              -22.0,
+              0.0
+            ],
+            "to_mm": [
+              22.0,
+              0.0
+            ]
+          }
+        },
+        {
+          "id": "u1",
+          "line": {
+            "from_mm": [
+              22.0,
+              0.0
+            ],
+            "to_mm": [
+              22.0,
+              44.0
+            ]
+          }
+        },
+        {
+          "id": "u2",
+          "line": {
+            "from_mm": [
+              22.0,
+              44.0
+            ],
+            "to_mm": [
+              -22.0,
+              44.0
+            ]
+          }
+        },
+        {
+          "id": "u3",
+          "line": {
+            "from_mm": [
+              -22.0,
+              44.0
+            ],
+            "to_mm": [
+              -22.0,
+              0.0
+            ]
+          }
+        }
+      ],
+      "hash": "349770d258e13b344db5ff89ec41c772bbfafc052eba72edd7a00841cd99fa7d",
+      "id": "upright_sketch",
+      "on": {
+        "offset_mm": 0.0,
+        "plane": "XZ"
+      },
+      "type": "sketch"
+    },
+    {
+      "body": "main",
+      "direction": "normal",
+      "distance_mm": 5.0,
+      "hash": "32f5b6a23db4e1c2b5e85644b5984e1946b0d1b880e24f9855483f002d9cf7c8",
+      "id": "upright",
+      "operation": "add",
+      "profile": "upright_sketch",
+      "type": "extrude"
+    },
+    {
+      "body": "main",
+      "entities": [
+        {
+          "circle": {
+            "centre_mm": [
+              0.0,
+              24.0
+            ],
+            "d_mm": 13.0
+          },
+          "id": "rim"
+        }
+      ],
+      "hash": "6a5ba8fe34b2e23bd4249feec719dc60db1bfe473842679bc7a8d2e486ef0d79",
+      "id": "bore_sketch",
+      "on": {
+        "offset_mm": 0.0,
+        "plane": "XZ"
+      },
+      "type": "sketch"
+    },
+    {
+      "body": "main",
+      "direction": "normal",
+      "distance_mm": 5.0,
+      "hash": "8d08cd948a7408405219e5436d6d6c55f99fcaf1547b6bf1b8032749e2911a13",
+      "id": "bore",
+      "operation": "cut",
+      "profile": "bore_sketch",
+      "type": "extrude"
+    },
+    {
+      "body": "main",
+      "diameter_mm": 3.4,
+      "hash": "ec94f1ae15a657a2c8d0f32a3d893e2f38cccd17cdd5ef1ea7dbb8606063e320",
+      "id": "motor_screws",
+      "kind": "plain",
+      "on": {
+        "expect": "one",
+        "face": "upright.end"
+      },
+      "points": [
+        {
+          "at_mm": [
+            -9.5,
+            24.0
+          ],
+          "id": "left"
+        },
+        {
+          "at_mm": [
+            9.5,
+            24.0
+          ],
+          "id": "right"
+        },
+        {
+          "at_mm": [
+            0.0,
+            11.5
+          ],
+          "id": "low"
+        },
+        {
+          "at_mm": [
+            0.0,
+            36.5
+          ],
+          "id": "high"
+        }
+      ],
+      "through": true,
+      "type": "hole"
+    },
+    {
+      "body": "main",
+      "diameter_mm": 3.4,
+      "hash": "ac08b968b4ce7c2d0e0f2b1bbaf76feddac13c4313afb236d497d7452417e5f0",
+      "id": "foot_screws",
+      "kind": "plain",
+      "on": {
+        "expect": "one",
+        "face": "foot.end"
+      },
+      "points": [
+        {
+          "at_mm": [
+            -14.0,
+            -20.0
+          ],
+          "id": "left"
+        },
+        {
+          "at_mm": [
+            14.0,
+            -20.0
+          ],
+          "id": "right"
+        }
+      ],
+      "through": true,
+      "type": "hole"
+    }
+  ],
+  "part": "motor_bracket"
+}

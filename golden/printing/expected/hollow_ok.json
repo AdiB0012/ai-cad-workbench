@@ -1,0 +1,102 @@
+{
+  "bodies": {
+    "main": {
+      "area_centre_mm": [
+        11.785276,
+        -12.0,
+        9.785276
+      ],
+      "area_inertia_mm4": [
+        458262.298569,
+        444801.93047,
+        518678.298569,
+        0.0,
+        -659.631902,
+        0.0
+      ],
+      "area_mm2": 3912.0,
+      "bbox_mm": {
+        "max": [
+          24.0,
+          0.0,
+          20.0
+        ],
+        "min": [
+          0.0,
+          -24.0,
+          0.0
+        ],
+        "size": [
+          24.0,
+          24.0,
+          20.0
+        ]
+      },
+      "centre_mm": [
+        12.16129,
+        -12.0,
+        10.16129
+      ],
+      "edges": 24,
+      "faces": 12,
+      "inertia_mm5": [
+        887635.268817,
+        906577.204301,
+        1056595.268817,
+        0.0,
+        1858.064516,
+        0.0
+      ],
+      "names": {
+        "block.end": 1,
+        "block.side[e0]": 1,
+        "block.side[e1]": 1,
+        "block.side[e2]": 1,
+        "block.side[e3]": 1,
+        "block.start": 1,
+        "hollow.end": 1,
+        "hollow.side[h0]": 1,
+        "hollow.side[h1]": 1,
+        "hollow.side[h2]": 1,
+        "hollow.side[h3]": 1,
+        "hollow.start": 1
+      },
+      "solids": 1,
+      "volume_mm3": 9920.0
+    }
+  },
+  "features": [
+    {
+      "faces_made": [],
+      "id": "section"
+    },
+    {
+      "faces_made": [
+        "block.end",
+        "block.side[e0]",
+        "block.side[e1]",
+        "block.side[e2]",
+        "block.side[e3]",
+        "block.start"
+      ],
+      "id": "block"
+    },
+    {
+      "faces_made": [],
+      "id": "hollow_sketch"
+    },
+    {
+      "faces_made": [
+        "hollow.end",
+        "hollow.side[h0]",
+        "hollow.side[h1]",
+        "hollow.side[h2]",
+        "hollow.side[h3]",
+        "hollow.start"
+      ],
+      "id": "hollow"
+    }
+  ],
+  "part": "hollow_ok",
+  "references": []
+}

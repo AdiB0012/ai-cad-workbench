@@ -1,0 +1,220 @@
+{
+  "aliases": {},
+  "bodies": [
+    "main"
+  ],
+  "features": [
+    {
+      "entities": [
+        {
+          "id": "e0",
+          "line": {
+            "from": [
+              "0 mm",
+              "0 mm"
+            ],
+            "to": [
+              "30 mm",
+              "0 mm"
+            ]
+          }
+        },
+        {
+          "id": "e1",
+          "line": {
+            "from": [
+              "30 mm",
+              "0 mm"
+            ],
+            "to": [
+              "30 mm",
+              "24 mm"
+            ]
+          }
+        },
+        {
+          "id": "e2",
+          "line": {
+            "from": [
+              "30 mm",
+              "24 mm"
+            ],
+            "to": [
+              "0 mm",
+              "24 mm"
+            ]
+          }
+        },
+        {
+          "id": "e3",
+          "line": {
+            "from": [
+              "0 mm",
+              "24 mm"
+            ],
+            "to": [
+              "0 mm",
+              "0 mm"
+            ]
+          }
+        }
+      ],
+      "id": "section",
+      "intent": "p18",
+      "on": {
+        "plane": "XZ"
+      },
+      "type": "sketch"
+    },
+    {
+      "distance": "16 mm",
+      "id": "frame",
+      "intent": "p18",
+      "operation": "new",
+      "profile": "section",
+      "type": "extrude"
+    },
+    {
+      "entities": [
+        {
+          "id": "t0",
+          "line": {
+            "from": [
+              "6 mm",
+              "0 mm"
+            ],
+            "to": [
+              "24 mm",
+              "0 mm"
+            ]
+          }
+        },
+        {
+          "id": "t1",
+          "line": {
+            "from": [
+              "24 mm",
+              "0 mm"
+            ],
+            "to": [
+              "24 mm",
+              "16 mm"
+            ]
+          }
+        },
+        {
+          "id": "t2",
+          "line": {
+            "from": [
+              "24 mm",
+              "16 mm"
+            ],
+            "to": [
+              "6 mm",
+              "16 mm"
+            ]
+          }
+        },
+        {
+          "id": "t3",
+          "line": {
+            "from": [
+              "6 mm",
+              "16 mm"
+            ],
+            "to": [
+              "6 mm",
+              "0 mm"
+            ]
+          }
+        }
+      ],
+      "id": "opening_sketch",
+      "intent": "p18",
+      "on": {
+        "plane": "XZ"
+      },
+      "type": "sketch"
+    },
+    {
+      "distance": "16 mm",
+      "id": "opening",
+      "intent": "p18",
+      "operation": "cut",
+      "profile": "opening_sketch",
+      "type": "extrude"
+    },
+    {
+      "entities": [
+        {
+          "id": "k0",
+          "line": {
+            "from": [
+              "12 mm",
+              "0.1 mm"
+            ],
+            "to": [
+              "18 mm",
+              "0.1 mm"
+            ]
+          }
+        },
+        {
+          "id": "k1",
+          "line": {
+            "from": [
+              "18 mm",
+              "0.1 mm"
+            ],
+            "to": [
+              "18 mm",
+              "20 mm"
+            ]
+          }
+        },
+        {
+          "id": "k2",
+          "line": {
+            "from": [
+              "18 mm",
+              "20 mm"
+            ],
+            "to": [
+              "12 mm",
+              "20 mm"
+            ]
+          }
+        },
+        {
+          "id": "k3",
+          "line": {
+            "from": [
+              "12 mm",
+              "20 mm"
+            ],
+            "to": [
+              "12 mm",
+              "0.1 mm"
+            ]
+          }
+        }
+      ],
+      "id": "tooth_sketch",
+      "intent": "p19",
+      "on": {
+        "plane": "XZ"
+      },
+      "type": "sketch"
+    },
+    {
+      "distance": "16 mm",
+      "id": "tooth",
+      "intent": "p19",
+      "operation": "add",
+      "profile": "tooth_sketch",
+      "type": "extrude"
+    }
+  ],
+  "part": "island_over",
+  "schema_version": 1
+}
