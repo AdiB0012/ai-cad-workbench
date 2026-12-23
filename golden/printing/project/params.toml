@@ -1,0 +1,9 @@
+schema_version = 1
+
+[parameters]
+axis_h = "24 mm"
+bore_d = "13 mm"
+bracket_w = "44 mm"
+foot_d = "30 mm"
+plate_t = "5 mm"
+screw_d = "3.4 mm"

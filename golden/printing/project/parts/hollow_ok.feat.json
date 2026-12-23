@@ -1,0 +1,151 @@
+{
+  "aliases": {},
+  "bodies": [
+    "main"
+  ],
+  "features": [
+    {
+      "entities": [
+        {
+          "id": "e0",
+          "line": {
+            "from": [
+              "0 mm",
+              "0 mm"
+            ],
+            "to": [
+              "24 mm",
+              "0 mm"
+            ]
+          }
+        },
+        {
+          "id": "e1",
+          "line": {
+            "from": [
+              "24 mm",
+              "0 mm"
+            ],
+            "to": [
+              "24 mm",
+              "20 mm"
+            ]
+          }
+        },
+        {
+          "id": "e2",
+          "line": {
+            "from": [
+              "24 mm",
+              "20 mm"
+            ],
+            "to": [
+              "0 mm",
+              "20 mm"
+            ]
+          }
+        },
+        {
+          "id": "e3",
+          "line": {
+            "from": [
+              "0 mm",
+              "20 mm"
+            ],
+            "to": [
+              "0 mm",
+              "0 mm"
+            ]
+          }
+        }
+      ],
+      "id": "section",
+      "intent": "p20",
+      "on": {
+        "plane": "XZ"
+      },
+      "type": "sketch"
+    },
+    {
+      "distance": "24 mm",
+      "id": "block",
+      "intent": "p20",
+      "operation": "new",
+      "profile": "section",
+      "type": "extrude"
+    },
+    {
+      "entities": [
+        {
+          "id": "h0",
+          "line": {
+            "from": [
+              "6 mm",
+              "4 mm"
+            ],
+            "to": [
+              "16 mm",
+              "4 mm"
+            ]
+          }
+        },
+        {
+          "id": "h1",
+          "line": {
+            "from": [
+              "16 mm",
+              "4 mm"
+            ],
+            "to": [
+              "16 mm",
+              "14 mm"
+            ]
+          }
+        },
+        {
+          "id": "h2",
+          "line": {
+            "from": [
+              "16 mm",
+              "14 mm"
+            ],
+            "to": [
+              "6 mm",
+              "14 mm"
+            ]
+          }
+        },
+        {
+          "id": "h3",
+          "line": {
+            "from": [
+              "6 mm",
+              "14 mm"
+            ],
+            "to": [
+              "6 mm",
+              "4 mm"
+            ]
+          }
+        }
+      ],
+      "id": "hollow_sketch",
+      "intent": "p21",
+      "on": {
+        "offset": "4 mm",
+        "plane": "XZ"
+      },
+      "type": "sketch"
+    },
+    {
+      "distance": "16 mm",
+      "id": "hollow",
+      "intent": "p21",
+      "operation": "cut",
+      "profile": "hollow_sketch",
+      "type": "extrude"
+    }
+  ],
+  "part": "hollow_ok",
+  "schema_version": 1
+}

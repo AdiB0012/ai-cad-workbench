@@ -1,0 +1,150 @@
+{
+  "aliases": {},
+  "bodies": [
+    "main"
+  ],
+  "features": [
+    {
+      "entities": [
+        {
+          "id": "e0",
+          "line": {
+            "from": [
+              "0 mm",
+              "0 mm"
+            ],
+            "to": [
+              "24 mm",
+              "0 mm"
+            ]
+          }
+        },
+        {
+          "id": "e1",
+          "line": {
+            "from": [
+              "24 mm",
+              "0 mm"
+            ],
+            "to": [
+              "24 mm",
+              "20 mm"
+            ]
+          }
+        },
+        {
+          "id": "e2",
+          "line": {
+            "from": [
+              "24 mm",
+              "20 mm"
+            ],
+            "to": [
+              "0 mm",
+              "20 mm"
+            ]
+          }
+        },
+        {
+          "id": "e3",
+          "line": {
+            "from": [
+              "0 mm",
+              "20 mm"
+            ],
+            "to": [
+              "0 mm",
+              "0 mm"
+            ]
+          }
+        }
+      ],
+      "id": "section",
+      "intent": "p12",
+      "on": {
+        "plane": "XZ"
+      },
+      "type": "sketch"
+    },
+    {
+      "distance": "16 mm",
+      "id": "block",
+      "intent": "p12",
+      "operation": "new",
+      "profile": "section",
+      "type": "extrude"
+    },
+    {
+      "entities": [
+        {
+          "id": "t0",
+          "line": {
+            "from": [
+              "6 mm",
+              "0 mm"
+            ],
+            "to": [
+              "16.1 mm",
+              "0 mm"
+            ]
+          }
+        },
+        {
+          "id": "t1",
+          "line": {
+            "from": [
+              "16.1 mm",
+              "0 mm"
+            ],
+            "to": [
+              "16.1 mm",
+              "12 mm"
+            ]
+          }
+        },
+        {
+          "id": "t2",
+          "line": {
+            "from": [
+              "16.1 mm",
+              "12 mm"
+            ],
+            "to": [
+              "6 mm",
+              "12 mm"
+            ]
+          }
+        },
+        {
+          "id": "t3",
+          "line": {
+            "from": [
+              "6 mm",
+              "12 mm"
+            ],
+            "to": [
+              "6 mm",
+              "0 mm"
+            ]
+          }
+        }
+      ],
+      "id": "tunnel_sketch",
+      "intent": "p13",
+      "on": {
+        "plane": "XZ"
+      },
+      "type": "sketch"
+    },
+    {
+      "distance": "16 mm",
+      "id": "tunnel",
+      "intent": "p13",
+      "operation": "cut",
+      "profile": "tunnel_sketch",
+      "type": "extrude"
+    }
+  ],
+  "part": "bridge_over",
+  "schema_version": 1
+}

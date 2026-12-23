@@ -16,10 +16,14 @@ from acw_geometry.server import INVALID_PARAMS, REBUILD_FAILED, Kernel, printabi
 from test_blends import FRONT, chamfer, edge, fillet, shell
 from test_rebuild import extrude, part, plate, rect, sketch
 
+# What the checks of what hangs over take, as the core sends it for a
+# 0.4 mm nozzle.
+HANG = {"max_deg": 45.0, "max_ledge_mm": 0.8, "min_gap_mm": 0.08}
+
 
 def checked(features: list[dict[str, Any]], max_deg: float = 45.0) -> dict[str, Any]:
     params = part(*features)
-    params["checks"] = {"overhang": {"max_deg": max_deg}}
+    params["checks"] = {"overhang": {**HANG, "max_deg": max_deg}}
     assert check_request(params["checks"]) is None
     answer = check(params)
     assert answer["part"] == "test"
@@ -103,7 +107,7 @@ def test_the_answer_is_the_same_each_time() -> None:
 
 def test_a_part_with_no_body_cannot_be_checked() -> None:
     params = part(sketch("s", rect("e", 0, 0, 10, 10)))
-    params["checks"] = {"overhang": {"max_deg": 45.0}}
+    params["checks"] = {"overhang": HANG}
     with pytest.raises(QueryError) as stopped:
         check(params)
     assert stopped.value.code == "INVALID_INPUT"
@@ -229,12 +233,16 @@ def test_the_wall_answer_is_the_same_each_time() -> None:
     (None, "at least one check"),
     ({}, "at least one check"),
     ({"bridges": {"max_mm": 5}}, "not 'bridges'"),
-    ({"overhang": {}}, "takes max_deg"),
-    ({"overhang": {"max_deg": 45, "min_deg": 0}}, "takes max_deg"),
-    ({"overhang": {"max_deg": "45"}}, "finite number"),
-    ({"overhang": {"max_deg": True}}, "finite number"),
-    ({"overhang": {"max_deg": -1}}, "finite number"),
-    ({"overhang": {"max_deg": math.nan}}, "finite number"),
+    ({"overhang": {}}, "takes max_deg, max_ledge_mm, min_gap_mm"),
+    ({"overhang": {**HANG, "min_deg": 0}}, "takes max_deg"),
+    ({"overhang": {**HANG, "max_deg": "45"}}, "finite number"),
+    ({"overhang": {**HANG, "max_deg": True}}, "finite number"),
+    ({"overhang": {**HANG, "max_deg": -1}}, "finite number"),
+    ({"overhang": {**HANG, "max_deg": math.nan}}, "finite number"),
+    ({"horizontal_hole": HANG}, "takes max_deg, max_ledge_mm, min_gap_mm, max_d_mm"),
+    ({"bridge": {**HANG, "max_span_mm": math.inf}}, "finite number"),
+    ({"sharp_corner": {"load": "+Z", "max_turn_deg": 45}}, "one of X, Y, Z"),
+    ({"sharp_corner": {"load": ["Z"], "max_turn_deg": 45}}, "one of X, Y, Z"),
 ])
 def test_checks_the_worker_does_not_take_are_refused(spec: Any, why: str) -> None:
     reason = check_request(spec)
@@ -257,7 +265,7 @@ def _ask(params: Any) -> dict[str, Any]:
 
 
 def test_the_server_answers_a_check_and_names_why_one_stops() -> None:
-    params = {**part(*ledge()), "checks": {"overhang": {"max_deg": 45.0}}}
+    params = {**part(*ledge()), "checks": {"overhang": HANG}}
     assert _ask(params)["result"]["overhang"]["faces"] == ["slab.start"]
     assert _ask({**params, "checks": {"overhang": {}}})["error"]["code"] == INVALID_PARAMS
     assert _ask({"part": "p", "checks": params["checks"]})["error"]["code"] == INVALID_PARAMS
@@ -272,7 +280,7 @@ def test_a_kernel_that_did_not_load_is_the_worker_s_failure_not_the_check_s() ->
     kernel = Kernel()
     kernel._status = ("failed", "ImportError: no OCP")
     kernel._ready.set()
-    params = {**part(*ledge()), "checks": {"overhang": {"max_deg": 45.0}}}
+    params = {**part(*ledge()), "checks": {"overhang": HANG}}
     error = printability(1, params, kernel)["error"]
     assert error["code"] == REBUILD_FAILED
     assert error["data"]["code"] == "WORKER_CRASHED"
@@ -289,6 +297,6 @@ def test_a_worker_out_of_memory_is_its_own_failure(monkeypatch: pytest.MonkeyPat
     kernel = Kernel()
     kernel._status = ("ready", None)
     kernel._ready.set()
-    params = {**part(*ledge()), "checks": {"overhang": {"max_deg": 45.0}}}
+    params = {**part(*ledge()), "checks": {"overhang": HANG}}
     error = printability(1, params, kernel)["error"]
     assert error["data"]["code"] == "WORKER_CRASHED"

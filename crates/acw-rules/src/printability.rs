@@ -5,9 +5,9 @@
 //! The rules ship as `data/printability.toml`, compiled into the app.
 //! Every group of values cites its sources, as materials and printer
 //! profiles do. The minimum wall is the material's own (F-502); these
-//! rules say which faces are walls, how thin a detail may be against the
-//! nozzle, and how the ways to lay a part down are scored
-//! ([`crate::orientation`]).
+//! rules say what hangs over too far, which faces are walls, how thin a
+//! detail may be against the nozzle, which corners are sharp, and how the
+//! ways to lay a part down are scored ([`crate::orientation`]).
 
 use std::collections::BTreeMap;
 
@@ -30,8 +30,12 @@ const LABEL: &str = "printability.toml";
 pub struct Printability {
     pub schema_version: u32,
     pub overhang: Overhang,
+    pub horizontal_hole: HorizontalHole,
+    pub bridge: Bridge,
+    pub island: Island,
     pub walls: Walls,
     pub smallest_feature: SmallestFeature,
+    pub sharp_corner: SharpCorner,
     pub orientation: OrientationRules,
     #[serde(default)]
     pub sources: BTreeMap<String, Source>,
@@ -65,6 +69,46 @@ pub struct Overhang {
     pub cite: Vec<String>,
 }
 
+/// How wide a round hole may be that prints on its side.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HorizontalHole {
+    /// The widest diameter that needs no support, in mm.
+    pub max_d_mm: f64,
+    pub cite: Vec<String>,
+}
+
+/// How far a level roof may reach from one side that holds it to the other.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Bridge {
+    /// The longest span that needs no support, in mm.
+    pub max_span_mm: f64,
+    /// How wide a strip beside a bridge may hang free at one end, in
+    /// diameters of the target's nozzle.
+    pub ledge_nozzles: f64,
+    pub cite: Vec<String>,
+}
+
+/// When a place of a part starts in mid-air.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Island {
+    /// The widest gap under it that closes as it prints, in thinnest layers
+    /// of the target's nozzle.
+    pub gap_layers: f64,
+    pub cite: Vec<String>,
+}
+
+/// Which inside corners are sharp.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SharpCorner {
+    /// How far the surface may turn at an edge, in degrees.
+    pub max_turn_deg: f64,
+    pub cite: Vec<String>,
+}
+
 impl Printability {
     /// Read and check the rules in `text`; `label` names the file in errors.
     pub fn parse(label: &str, text: &str) -> Result<Self, Error> {
@@ -95,6 +139,31 @@ impl Printability {
                 "overhang.max_deg must lie above 0 and below 90 degrees, not {max}"
             )));
         }
+        // Each limit within what a print could ever do: a slip by a factor
+        // of ten is refused.
+        for (name, value, most) in [
+            (
+                "horizontal_hole.max_d_mm",
+                self.horizontal_hole.max_d_mm,
+                50.0,
+            ),
+            ("bridge.max_span_mm", self.bridge.max_span_mm, 100.0),
+            ("bridge.ledge_nozzles", self.bridge.ledge_nozzles, 5.0),
+            ("island.gap_layers", self.island.gap_layers, 5.0),
+        ] {
+            if !(value.is_finite() && value > 0.0 && value <= most) {
+                return Err(invalid(format!(
+                    "{name} must lie above 0 and up to {most}, not {value}"
+                )));
+            }
+        }
+        let turn = self.sharp_corner.max_turn_deg;
+        // 0 would find an edge between any two faces, 90 no square corner.
+        if !(turn.is_finite() && turn > 0.0 && turn < 90.0) {
+            return Err(invalid(format!(
+                "sharp_corner.max_turn_deg must lie above 0 and below 90 degrees, not {turn}"
+            )));
+        }
         let lean = self.walls.max_lean_deg;
         // 0 would measure only plumb faces, 90 floors and roofs too.
         if !(lean.is_finite() && lean > 0.0 && lean < 90.0) {
@@ -115,6 +184,16 @@ impl Printability {
             &self.sources,
             &[
                 ("overhang".to_string(), self.overhang.cite.as_slice()),
+                (
+                    "horizontal_hole".to_string(),
+                    self.horizontal_hole.cite.as_slice(),
+                ),
+                ("bridge".to_string(), self.bridge.cite.as_slice()),
+                ("island".to_string(), self.island.cite.as_slice()),
+                (
+                    "sharp_corner".to_string(),
+                    self.sharp_corner.cite.as_slice(),
+                ),
                 ("walls".to_string(), self.walls.cite.as_slice()),
                 (
                     "smallest_feature".to_string(),
@@ -151,6 +230,51 @@ mod tests {
                 .url
                 .starts_with("https://")
         );
+    }
+
+    /// Every limit of what hangs over comes from a published source.
+    #[test]
+    fn holes_bridges_islands_and_corners_go_by_published_limits() {
+        let rules = builtin().unwrap();
+        assert_eq!(rules.horizontal_hole.max_d_mm, 6.35);
+        assert_eq!(rules.bridge.max_span_mm, 10.0);
+        assert_eq!(rules.bridge.ledge_nozzles, 2.0);
+        assert_eq!(rules.island.gap_layers, 1.0);
+        assert_eq!(rules.sharp_corner.max_turn_deg, 45.0);
+        for cited in [
+            &rules.horizontal_hole.cite,
+            &rules.bridge.cite,
+            &rules.island.cite,
+            &rules.sharp_corner.cite,
+        ] {
+            assert!(!cited.is_empty());
+            assert!(
+                cited
+                    .iter()
+                    .all(|key| rules.sources[key].url.starts_with("https://"))
+            );
+        }
+    }
+
+    #[test]
+    fn a_limit_no_print_could_have_is_refused() {
+        for (was, name, bad) in [
+            ("max_d_mm = 6.35", "horizontal_hole.max_d_mm", "0.0"),
+            ("max_d_mm = 6.35", "horizontal_hole.max_d_mm", "63.5"),
+            ("max_span_mm = 10.0", "bridge.max_span_mm", "-10.0"),
+            ("max_span_mm = 10.0", "bridge.max_span_mm", "nan"),
+            ("ledge_nozzles = 2.0", "bridge.ledge_nozzles", "20.0"),
+            ("gap_layers = 1.0", "island.gap_layers", "inf"),
+            ("max_turn_deg = 45.0", "sharp_corner.max_turn_deg", "90.0"),
+        ] {
+            let key = was.split(' ').next().unwrap();
+            let err = with(was, &format!("{key} = {bad}")).unwrap_err();
+            assert!(
+                err.to_string()
+                    .contains(&format!("{name} must lie above 0")),
+                "{name} {bad}: {err}"
+            );
+        }
     }
 
     #[test]

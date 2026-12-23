@@ -1,0 +1,227 @@
+{
+  "features": [
+    {
+      "body": "main",
+      "entities": [
+        {
+          "id": "e0",
+          "line": {
+            "from_mm": [
+              0.0,
+              0.0
+            ],
+            "to_mm": [
+              30.0,
+              0.0
+            ]
+          }
+        },
+        {
+          "id": "e1",
+          "line": {
+            "from_mm": [
+              30.0,
+              0.0
+            ],
+            "to_mm": [
+              30.0,
+              24.0
+            ]
+          }
+        },
+        {
+          "id": "e2",
+          "line": {
+            "from_mm": [
+              30.0,
+              24.0
+            ],
+            "to_mm": [
+              0.0,
+              24.0
+            ]
+          }
+        },
+        {
+          "id": "e3",
+          "line": {
+            "from_mm": [
+              0.0,
+              24.0
+            ],
+            "to_mm": [
+              0.0,
+              0.0
+            ]
+          }
+        }
+      ],
+      "hash": "e5209ab1811c8ac9a9dc35f8c1bc0d0bf04027c2b17c7d7b0350aefebb2f6316",
+      "id": "section",
+      "on": {
+        "offset_mm": 0.0,
+        "plane": "XZ"
+      },
+      "type": "sketch"
+    },
+    {
+      "body": "main",
+      "direction": "normal",
+      "distance_mm": 16.0,
+      "hash": "8989c30a3b63c927bb3c0712f519d84e291eabfa58552541424f09309099126a",
+      "id": "frame",
+      "operation": "new",
+      "profile": "section",
+      "type": "extrude"
+    },
+    {
+      "body": "main",
+      "entities": [
+        {
+          "id": "t0",
+          "line": {
+            "from_mm": [
+              6.0,
+              0.0
+            ],
+            "to_mm": [
+              24.0,
+              0.0
+            ]
+          }
+        },
+        {
+          "id": "t1",
+          "line": {
+            "from_mm": [
+              24.0,
+              0.0
+            ],
+            "to_mm": [
+              24.0,
+              16.0
+            ]
+          }
+        },
+        {
+          "id": "t2",
+          "line": {
+            "from_mm": [
+              24.0,
+              16.0
+            ],
+            "to_mm": [
+              6.0,
+              16.0
+            ]
+          }
+        },
+        {
+          "id": "t3",
+          "line": {
+            "from_mm": [
+              6.0,
+              16.0
+            ],
+            "to_mm": [
+              6.0,
+              0.0
+            ]
+          }
+        }
+      ],
+      "hash": "05ae53a64e0b1b224a163b45f3b25754abd776dfc2d090709e3eee37af65281a",
+      "id": "opening_sketch",
+      "on": {
+        "offset_mm": 0.0,
+        "plane": "XZ"
+      },
+      "type": "sketch"
+    },
+    {
+      "body": "main",
+      "direction": "normal",
+      "distance_mm": 16.0,
+      "hash": "46364c8852d9ed33d4092d12842c2409ee378527e38dcb92bc56811c3f69358e",
+      "id": "opening",
+      "operation": "cut",
+      "profile": "opening_sketch",
+      "type": "extrude"
+    },
+    {
+      "body": "main",
+      "entities": [
+        {
+          "id": "k0",
+          "line": {
+            "from_mm": [
+              12.0,
+              0.0
+            ],
+            "to_mm": [
+              18.0,
+              0.0
+            ]
+          }
+        },
+        {
+          "id": "k1",
+          "line": {
+            "from_mm": [
+              18.0,
+              0.0
+            ],
+            "to_mm": [
+              18.0,
+              20.0
+            ]
+          }
+        },
+        {
+          "id": "k2",
+          "line": {
+            "from_mm": [
+              18.0,
+              20.0
+            ],
+            "to_mm": [
+              12.0,
+              20.0
+            ]
+          }
+        },
+        {
+          "id": "k3",
+          "line": {
+            "from_mm": [
+              12.0,
+              20.0
+            ],
+            "to_mm": [
+              12.0,
+              0.0
+            ]
+          }
+        }
+      ],
+      "hash": "165b2637f7c7bfb4562f4ec391207c199f830b3dea9bcb53f55994c94729d045",
+      "id": "tooth_sketch",
+      "on": {
+        "offset_mm": 0.0,
+        "plane": "XZ"
+      },
+      "type": "sketch"
+    },
+    {
+      "body": "main",
+      "direction": "normal",
+      "distance_mm": 16.0,
+      "hash": "abfc0f9e0f9294194f6e5a68d3c2ca30a239dd7dbc081d84adac04fe00fa35cb",
+      "id": "tooth",
+      "operation": "add",
+      "profile": "tooth_sketch",
+      "type": "extrude"
+    }
+  ],
+  "part": "island_ok"
+}

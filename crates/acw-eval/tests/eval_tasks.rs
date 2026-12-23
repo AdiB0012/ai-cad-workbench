@@ -287,17 +287,14 @@ fn a_wrong_answer_fails_the_check_that_names_the_mistake() {
     assert_eq!(failed(&result), ["questions"]);
 
     // A slab on the selected face closes the holes under it. The box and
-    // the holes that are left look right.
+    // the holes that are left look right, and the slab bridges the 8 mm
+    // across each, so Verify holds: only the volume shows it.
     let result = planted.run(&mut h, "thicker-face", |a| {
         let line = |id: &str, from: [i32; 2], to: [i32; 2]| json!({ "id": id, "line": { "from_mm": from, "to_mm": to } });
         let call = |tool: &str, with: Value| Call {
             tool: tool.into(),
             input: with,
         };
-        // A plan that only names the size, or Verify would find the bridge
-        // over the closed holes.
-        let plan = input(a, "submit_plan", None);
-        plan["assertions"].as_array_mut().unwrap().truncate(3);
         a.replies[1].calls = vec![
             call(
                 "add_sketch",
@@ -315,7 +312,7 @@ fn a_wrong_answer_fails_the_check_that_names_the_mistake() {
             ),
         ];
     });
-    assert_eq!(failed(&result), ["volume 13193.6 mm³", "checks_pass"]);
+    assert_eq!(failed(&result), ["volume 13193.6 mm³"]);
 
     // The user's edit of the plan card is ignored (F-204), and the model
     // says so through all three rounds of Verify.

@@ -3,14 +3,15 @@
 //!
 //! The worker measures the ways to lay a part down and the rules engine
 //! scores them (AD-04). What the worker measured holds for the part
-//! whatever it is made for and however it lies now, so it is kept by the
-//! part's version: laying the part down, or giving it another target, only
-//! scores again.
+//! however it lies now, and for every target with the same limits on what
+//! prints without support, so it is kept by the part's version and those
+//! limits: laying the part down, or giving it another material, only scores
+//! again.
 
+use acw_checks::Limits;
 use acw_checks::orientation::{Lost, Way, Ways, lost, read, request as ways_request, scored};
 use acw_core::ProjectState;
 use acw_core::rebuild::{as_modeled, request_key, version};
-use acw_rules::printability::Printability;
 use serde_json::{Value, json};
 
 use super::Gate;
@@ -61,7 +62,9 @@ impl Gate {
         let request = self.wanted(state, part)?;
         let (target_name, target) = Self::target_of(state, part)?;
         let rules = rules(part)?;
-        let key = key(&request, rules, None);
+        let load = laid_down::of(state, part).and_then(|o| o.load);
+        let limits = Limits::of(&target, load, rules);
+        let key = key(&request, &limits, None);
         let mut out = PartOrientations {
             target: target_name,
             version: version(&request),
@@ -91,7 +94,7 @@ impl Gate {
         }
         .map_err(|err| not_built(part, err))?;
         out.lost = lost(&rebuilt);
-        let mut ways = match self.ways(part, &request, key, rules, None, run) {
+        let mut ways = match self.ways(part, &request, key, &limits, None, run) {
             Ok(Some(ways)) => ways,
             Ok(None) => return Ok(out),
             Err(err) => {
@@ -106,8 +109,8 @@ impl Gate {
             .and_then(Value::as_str)
             .filter(|_| out.lost.is_none() && !ways.hold(&rebuilt));
         if let Some(face) = on {
-            let key = self::key(&request, rules, Some(face));
-            match self.ways(part, &request, key, rules, Some(face), run) {
+            let key = self::key(&request, &limits, Some(face));
+            match self.ways(part, &request, key, &limits, Some(face), run) {
                 Ok(Some(more)) => ways = ways.with(more),
                 Ok(None) => return Ok(out),
                 Err(err) => {
@@ -116,7 +119,6 @@ impl Gate {
                 }
             }
         }
-        let load = laid_down::of(state, part).and_then(|o| o.load);
         out.ways = Some(scored(&ways, &rebuilt, &target, load, rules));
         Ok(out)
     }
@@ -129,7 +131,7 @@ impl Gate {
         part: &str,
         request: &Value,
         key: String,
-        rules: &Printability,
+        limits: &Limits,
         face: Option<&str>,
         run: bool,
     ) -> Result<Option<Ways>, ToolError> {
@@ -142,7 +144,7 @@ impl Gate {
         }
         let mut call = as_modeled(request);
         if let Some(fields) = call.as_object_mut() {
-            fields.insert("measure".into(), ways_request(rules, face));
+            fields.insert("measure".into(), ways_request(limits, face));
         }
         let outcome = self
             .geometry
@@ -245,8 +247,8 @@ impl Gate {
 
 /// What the ways of the part of `request` are kept under, or the one way
 /// that lays it on `face`.
-fn key(request: &Value, rules: &Printability, face: Option<&str>) -> String {
-    format!("{} {}", version(request), ways_request(rules, face))
+fn key(request: &Value, limits: &Limits, face: Option<&str>) -> String {
+    format!("{} {}", version(request), ways_request(limits, face))
 }
 
 /// Why `part` is neither checked nor written: it cannot lie as it was laid.

@@ -18,8 +18,10 @@ reaches past it. When an edit takes the face away, or lets the part reach
 past it, the rebuild still counts: its `orientation` holds `lost`, which
 says why. Nothing falls back to another face (F-106).
 
-`query` with `{"what": "orientations", "max_deg": …}` measures the ways to
-lay the part down, for the core to score. They are the six directions of
+`query` with `{"what": "orientations", …}` measures the ways to lay the part
+down, for the core to score. It takes the limits of the print checks that
+say what prints without support (`checks.py`): `max_deg`, `max_ledge_mm`,
+`min_gap_mm`, `max_d_mm` and `max_span_mm`. They are the six directions of
 the model's axes and every named flat face that can carry the part, at most
 `MAX_FACES` of them, the largest contact first. With a `face`, they are the
 one way that lays the part on it, for a part laid on a face that is not
@@ -34,14 +36,16 @@ among those. Each holds:
   the rectangle with the same area and the same resistance to tipping, its
   least second moment. A strip is as narrow as it looks, and feet that stand
   apart are as wide as they stand;
-- `overhang_deg`, the steepest overhang, as the `overhang` check gives it;
-- `support_mm3`, the volume between each surface steeper than `max_deg` and
-  what lies under it, the plate or the part itself. It is summed over a
-  grid of columns, `COLUMNS` for the part's outline;
+- `overhang_deg`, the steepest overhang, leaving out what prints by itself:
+  the top of a small hole that lies on its side, and a short bridge;
+- `support_mm3`, the volume between each surface that needs support and what
+  lies under it, the plate or the part itself. It is summed over a grid of
+  columns, `COLUMNS` for the part's outline;
 - `rough_share`, the share of the surface that layers leave rough: each
   part of it counts by how far it leans from the vertical, since a step's
   height grows with the cosine to the build direction. A level surface has
-  no steps and counts nothing, and one on supports counts whole.
+  no steps and counts nothing, and one steeper than `max_deg` counts whole,
+  bridged or on supports.
 
 The numbers come from the display mesh's fixed tolerances and are rounded,
 so the same part gives the same answer (NF-09).
@@ -56,26 +60,20 @@ from typing import Any
 
 import numpy as np
 from OCP.Bnd import Bnd_Box
-from OCP.BRep import BRep_Tool
 from OCP.BRepAdaptor import BRepAdaptor_Surface
 from OCP.BRepBndLib import BRepBndLib
 from OCP.BRepGProp import BRepGProp
-from OCP.BRepLib import BRepLib_ToolTriangulatedShape
-from OCP.BRepMesh import BRepMesh_IncrementalMesh
-from OCP.BRepTools import BRepTools
 from OCP.GeomAbs import GeomAbs_Plane
 from OCP.gp import gp_Trsf
 from OCP.GProp import GProp_GProps
-from OCP.TopAbs import TopAbs_REVERSED
 from OCP.TopLoc import TopLoc_Location
 from OCP.TopoDS import TopoDS, TopoDS_Face
 
-from acw_geometry.mesh import ANGULAR_RAD, deflection
-from acw_geometry.naming import Names, faces_of
+from acw_geometry.naming import Names
 from acw_geometry.rebuild import SAME_FACING_RAD, Body, Replay, _angle
+from acw_geometry.roofs import Hang, needing_support, roofs_of
 from acw_geometry.sketch import outward_normal
-
-Vec = tuple[float, float, float]
+from acw_geometry.skin import Skin, Vec, skin_of
 
 # The directions of the model's axes, by the names a request gives them.
 AXES: dict[str, Vec] = {
@@ -270,16 +268,16 @@ class _Flat:
 
 @dataclass(frozen=True)
 class _Surface:
-    """The part's surface as numbers: the corners, the outward normal and
-    the area of each triangle, whether a flat face holds it and which, and
-    the exact normals of the curved faces at their mesh's points."""
+    """The part's surface as numbers: its skin, the corners, the outward
+    normal and the area of each triangle, and whether a flat face holds it
+    and which."""
 
+    skin: Skin
     corners: np.ndarray
     normals: np.ndarray
     areas: np.ndarray
     flat_of: np.ndarray
     flats: list[_Flat]
-    curved_normals: np.ndarray
     # The names that a curved face carries: the part cannot lie on one.
     curved_names: set[str]
 
@@ -294,75 +292,28 @@ class _Surface:
 
     @staticmethod
     def of(bodies: list[Body]) -> _Surface:
-        corners: list[np.ndarray] = []
-        normals: list[np.ndarray] = []
-        flat_of: list[np.ndarray] = []
+        skin = skin_of(bodies)
         flats: list[_Flat] = []
-        curved: list[np.ndarray] = []
         curved_names: set[str] = set()
-        for body in bodies:
-            shape = body.shape
-            # A triangulation the shape carries would make the points depend
-            # on what was meshed before (NF-09).
-            BRepTools.Clean_s(shape)
-            BRepMesh_IncrementalMesh(shape, deflection(shape), False, ANGULAR_RAD, False)
-            for face in faces_of(shape):
-                held = _face_mesh(face)
-                if held is None:
-                    continue
-                points, out = held
-                across = np.cross(points[:, 1] - points[:, 0], points[:, 2] - points[:, 0])
-                surface = BRepAdaptor_Surface(face)
-                if surface.GetType() == GeomAbs_Plane:
-                    normal = _snapped(outward_normal(face, surface.Plane()))
-                    flat_of.append(np.full(len(points), len(flats)))
-                    flats.append(_Flat(normal, _dot(_origin(surface), normal), *_spread(face),
-                                       body.names.names_of(face)))
-                    normals.append(np.tile(np.array(normal), (len(points), 1)))
-                else:
-                    flat_of.append(np.full(len(points), -1))
-                    curved.append(out)
-                    curved_names.update(body.names.names_of(face))
-                    length = np.sqrt((across * across).sum(axis=1))
-                    length[length == 0.0] = 1.0
-                    normals.append(across / length[:, None])
-                corners.append(points)
-        stacked = np.concatenate(corners) if corners else np.zeros((0, 3, 3))
-        across = np.cross(stacked[:, 1] - stacked[:, 0], stacked[:, 2] - stacked[:, 0])
-        return _Surface(
-            stacked,
-            np.concatenate(normals) if normals else np.zeros((0, 3)),
-            np.sqrt((across * across).sum(axis=1)) / 2.0,
-            np.concatenate(flat_of) if flat_of else np.zeros(0, dtype=int),
-            flats,
-            np.concatenate(curved) if curved else np.zeros((0, 3)),
-            curved_names,
-        )
-
-
-def _face_mesh(face: TopoDS_Face) -> tuple[np.ndarray, np.ndarray] | None:
-    """The corners of the triangles of `face`, wound to face outward, and
-    the outward normals of its surface at the mesh's points."""
-    location = TopLoc_Location()
-    mesh = BRep_Tool.Triangulation_s(face, location)
-    if mesh is None or mesh.NbTriangles() == 0:
-        return None
-    BRepLib_ToolTriangulatedShape.ComputeNormals_s(face, mesh)
-    moved = location.Transformation()
-    reverse = face.Orientation() == TopAbs_REVERSED
-    sign = -1.0 if reverse else 1.0
-    points = []
-    out = []
-    for i in range(1, mesh.NbNodes() + 1):
-        p = mesh.Node(i).Transformed(moved)
-        points.append((p.X(), p.Y(), p.Z()))
-        n = mesh.Normal(i).Transformed(moved)
-        out.append((sign * n.X(), sign * n.Y(), sign * n.Z()))
-    corners = np.array([mesh.Triangle(t).Get() for t in range(1, mesh.NbTriangles() + 1)]) - 1
-    # A mirroring location turns the winding round, as a reversed face does.
-    if reverse != moved.IsNegative():
-        corners = corners[:, ::-1]
-    return np.array(points)[corners], np.array(out)
+        # Which of `flats` each face of the skin is, or -1.
+        number = np.full(len(skin.faces), -1, dtype=np.int64)
+        for i, held in enumerate(skin.faces):
+            names = bodies[held.body].names.names_of(held.face)
+            if not held.flat:
+                curved_names.update(names)
+                continue
+            surface = BRepAdaptor_Surface(held.face)
+            normal = _snapped(outward_normal(held.face, surface.Plane()))
+            number[i] = len(flats)
+            flats.append(_Flat(normal, _dot(_origin(surface), normal), *_spread(held.face), names))
+        corners = skin.points[skin.corners]
+        across = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+        length = np.sqrt((across * across).sum(axis=1))
+        flat_of = number[skin.face_of]
+        # A flat face gives its triangles its own normal, a curved one theirs.
+        normals = np.where((flat_of >= 0)[:, None], skin.normals[skin.corners[:, 0]],
+                           across / np.where(length == 0.0, 1.0, length)[:, None])
+        return _Surface(skin, corners, normals, length / 2.0, flat_of, flats, curved_names)
 
 
 def _spread(face: TopoDS_Face) -> tuple[float, Vec, tuple[float, float, float, float, float, float]]:
@@ -380,20 +331,42 @@ def _spread(face: TopoDS_Face) -> tuple[float, Vec, tuple[float, float, float, f
         -inertia.Value(1, 2), -inertia.Value(1, 3), -inertia.Value(2, 3))
 
 
+@dataclass(frozen=True)
+class Unsupported:
+    """The limits of what prints without support, as the checks take them."""
+
+    hang: Hang
+    max_d_mm: float
+    max_span_mm: float
+
+    @staticmethod
+    def of(spec: dict[str, Any]) -> Unsupported:
+        """The limits of an `orientations` query."""
+        deg, ledge, gap, d, span = (float(spec[key]) for key in LIMITS)
+        return Unsupported(Hang(deg, ledge, gap), d, span)
+
+
+# The limits an `orientations` query takes.
+LIMITS = ("max_deg", "max_ledge_mm", "min_gap_mm", "max_d_mm", "max_span_mm")
+
+
 def orientations_request(spec: dict[str, Any]) -> str | None:
     """Why an `orientations` query is not one, or None."""
-    if set(spec) - {"face"} != {"what", "max_deg"}:
-        return "orientations takes max_deg, and may take a face"
+    if set(spec) - {"face"} != {"what", *LIMITS}:
+        return f"orientations takes {', '.join(LIMITS)}, and may take a face"
     if "face" in spec and not isinstance(spec["face"], str):
         return "face is the name of a face"
-    limit = spec["max_deg"]
-    if isinstance(limit, bool) or not isinstance(limit, (int, float)) \
-            or not math.isfinite(limit) or not 0 < limit < 90:
+    for key in LIMITS:
+        limit = spec[key]
+        if isinstance(limit, bool) or not isinstance(limit, (int, float)) \
+                or not math.isfinite(limit) or limit < 0:
+            return f"{key} is a finite number of at least 0"
+    if not 0 < spec["max_deg"] < 90:
         return "max_deg is a number above 0 and below 90"
     return None
 
 
-def orientations(state: Replay, max_deg: float, face: str | None = None) -> dict[str, Any]:
+def orientations(state: Replay, limits: Unsupported, face: str | None = None) -> dict[str, Any]:
     """The ways to lay the part down, each measured, with the part's volume
     and its box as modeled. With `face`, only the way that lays the part on
     it. Raises `Lost` when it cannot lie there."""
@@ -408,14 +381,14 @@ def orientations(state: Replay, max_deg: float, face: str | None = None) -> dict
         around = [b - a for a, b in zip(corner, far, strict=True)]
         axis = next((name for name, way in AXES.items() if way == up), None)
         found.append(_measured(surface, up, axis, _seat(surface, up, corner[2]), around,
-                               corner[2], max_deg))
+                               corner[2], limits))
     for axis, up in AXES.items() if face is None else ():
         # The box of a part turned by quarters is its box as modeled, turned.
         lowest = min(_dot(low, up), _dot(high, up))
         rows = _rotation(up)
         around = [abs(_dot(row, size)) for row in rows]
         found.append(_measured(surface, up, axis, _seat(surface, up, lowest), around,
-                               lowest, max_deg))
+                               lowest, limits))
     for up, seat in _face_ways(surface) if face is None else ():
         corner, far = _box([turned(body, up) for body in bodies])
         # The mesh said that nothing reaches past the face; the exact box
@@ -423,7 +396,7 @@ def orientations(state: Replay, max_deg: float, face: str | None = None) -> dict
         if seat.height - corner[2] > REACH_MM:
             continue
         around = [b - a for a, b in zip(corner, far, strict=True)]
-        found.append(_measured(surface, up, None, seat, around, corner[2], max_deg))
+        found.append(_measured(surface, up, None, seat, around, corner[2], limits))
     volume = 0.0
     for body in bodies:
         props = GProp_GProps()
@@ -535,7 +508,7 @@ def _along(points: np.ndarray, way: Sequence[float]) -> np.ndarray:
 
 
 def _measured(surface: _Surface, up: Vec, axis: str | None, seat: _Seat, size: Sequence[float],
-              lowest: float, max_deg: float) -> dict[str, Any]:
+              lowest: float, limits: Unsupported) -> dict[str, Any]:
     """One way to lay the part down, with its measurements."""
     # Which flat faces lie on the plate, as the `overhang` check says it.
     on_plate = np.array(
@@ -543,7 +516,17 @@ def _measured(surface: _Surface, up: Vec, axis: str | None, seat: _Seat, size: S
          for flat in surface.flats] + [False])
     down = -_along(surface.normals, up)
     carried = on_plate[surface.flat_of]
-    steep = (down > math.sin(math.radians(max_deg + ANGLE_SLACK_DEG))) & ~carried
+    steep = (down > math.sin(math.radians(limits.hang.max_deg + ANGLE_SLACK_DEG))) & ~carried
+    # A small hole or a short bridge hangs over too, but prints by itself.
+    roofs = roofs_of(surface.skin.turned(_rotation(up)), lowest, limits.hang)
+    needing = needing_support(roofs, limits.max_d_mm, limits.max_span_mm)
+    propped = np.zeros(len(steep), dtype=bool)
+    for roof in needing:
+        own = roof.triangles
+        # An island whose faces all lean less needs support where it starts
+        # all the same.
+        gentle = roof.kind == "island" and not steep[own].any()
+        propped[own] |= down[own] > STRAIGHT if gentle else steep[own]
     # A step is as high as its layer times this, so it says how rough a
     # surface that leans comes out; a level one has no steps.
     lean = np.abs(down)
@@ -554,8 +537,8 @@ def _measured(surface: _Surface, up: Vec, axis: str | None, seat: _Seat, size: S
         "size_mm": [_rounded(side) for side in size],
         "contact_mm2": _rounded(seat.area),
         "foot_mm": _rounded(seat.foot),
-        "overhang_deg": _rounded(_steepest(surface, up, on_plate)),
-        "support_mm3": _rounded(_support(surface, up, down, steep, lowest)),
+        "overhang_deg": _rounded(max([roofs.steepest_deg, *(roof.angle_deg for roof in needing)])),
+        "support_mm3": _rounded(_support(surface, up, down, propped, lowest)),
         "rough_share": _rounded(float((surface.areas * rough).sum()) / total) if total else 0.0,
     }
     if axis is not None:
@@ -563,16 +546,6 @@ def _measured(surface: _Surface, up: Vec, axis: str | None, seat: _Seat, size: S
     if seat.face is not None:
         entry["face"] = seat.face
     return entry
-
-
-def _steepest(surface: _Surface, up: Vec, on_plate: np.ndarray) -> float:
-    """The steepest overhang with `up` up, in degrees: from the exact normals
-    of the flat faces and of the curved ones at their mesh's points."""
-    lowest = min((_dot(flat.normal, up) for flat, carried in
-                  zip(surface.flats, on_plate, strict=False) if not carried), default=1.0)
-    if len(surface.curved_normals):
-        lowest = min(lowest, float(_along(surface.curved_normals, up).min()))
-    return math.degrees(math.asin(min(1.0, max(0.0, -lowest))))
 
 
 def _support(surface: _Surface, up: Vec, down: np.ndarray, steep: np.ndarray,

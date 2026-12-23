@@ -162,6 +162,7 @@
   .badge.fail {
     background: var(--bad);
   }
+  .badge.note,
   .badge.none {
     border: 1.5px solid var(--muted);
   }

@@ -4,7 +4,7 @@ Dec 23, 2026
 
 ## Document information
 
-**Version.** 0.31, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.32, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** F-201 and F-202, and the R1 requirements the tools serve. Appendix B is the feature graph the tools write. The R0 spike adds two lessons: what an untyped MCP server taught (ACW-13), and how names and references hold (ACW-17, ACW-18).
 
@@ -16,6 +16,16 @@ Dec 23, 2026
 - `spike/appendix-a/check_tools.py` checks every definition against the contract, the tool rules and Appendix B.
 
 From R1, each tool is defined once in Rust, and its schema, documentation and MCP descriptor are generated (NF-24). The generated schemas must accept the examples in this appendix.
+
+### Changes in version 0.32
+
+Version 0.32 adds five print checks and the status `note` (ACW-100, F-504).
+
+| Area | Change |
+| --- | --- |
+| 2.12 Print checks | New: `horizontal_hole`, `bridge`, `island`, `trapped_volume` and `sharp_corner`. An overhang is what is none of the first three. A sharp corner is a note, which holds nothing. |
+| 2.24 Laying a part on the plate | A way takes no support for a small hole on its side or a short bridge. |
+| 3. Catalogue | A result of `check_printability` may hold `count`, and its status may be `note`. |
 
 ### Changes in version 0.31
 
@@ -407,7 +417,7 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
   - A `hole` takes `min_mm` and `max_mm` only with `hole_kind` `plain`. The rules engine sizes every other hole (AD-04), so a diameter for it in a plan would be the model's guess. A `plain` hole takes no `size`. Either is `INVALID_INPUT` at that field.
   - `clearance` takes `ref`, `to` and `min_mm`, and may take `max_mm`. The shortest distance between the two faces lies within them. Faces are named as Appendix B, 5.1 names them, or by an alias.
   - `checks_pass` and `fits_target` take nothing more.
-  - `checks_pass` holds when every print check of the part passes against its target, as `check_printability` checks it (2.12). A warning fails it, with what each check found and on which faces, since a part counts as checked only when its print checks pass. It is not checked for a part without a target, or with a target that cannot be read, for a check the target cannot measure, or when the worker crashed or ran out of time. After a step it reads only results the core has kept; one still to run waits for Verify.
+  - `checks_pass` holds when every print check of the part passes against its target, as `check_printability` checks it (2.12). A warning fails it, with what each check found and on which faces, since a part counts as checked only when its print checks pass. A note does not, and the result says it. It is not checked for a part without a target, or with a target that cannot be read, for a check the target cannot measure, or when the worker crashed or ran out of time. After a step it reads only results the core has kept; one still to run waits for Verify.
   - `fits_target` holds when the part's bounding box, as the part lies on the plate (2.24) or turned a quarter turn there, fits the usable volume of the printer its target pins, with a place on the plate clear of every exclusion zone (F-802; architecture, "Checks and targets"). A part that fits only once turned passes with a note that says so. A part that is too big fails, with the excess along each axis of the printer, as the part lies. It is not checked for a part without a target, or with a target that breaks a rule, since a target is the user's choice (2.9). Nor is it for a box that fits the limits but reaches into an exclusion zone wherever it is placed: the box cannot say whether the part's outline clears the zone. The check reads the box of the kept rebuild, so it needs no kernel and runs after each step too.
 - **Key sizes.** `parameters` names the sizes the user can change later, each with its value, at most 12: the ones the user gave or will want to change (F-102, F-107). A size the rules engine decides is never one (AD-04). A name given twice, a name no parameter may have, or a value that is no expression is `INVALID_INPUT`. The plan card lists them.
 - **A key size is a slider that works.** Verify checks each one after the assertions, as `parameters.<name>`. The parameter exists with the planned value. A feature that is not suppressed, the skeleton or a place uses it, directly or through another parameter. And the parts that use it still rebuild, and the places that use it still stand, when it is 5 % larger, or else 5 % smaller; a count goes up or down by one. A size that stands at the end of its range therefore passes. Verify only tries the other value: it changes nothing.
@@ -455,11 +465,18 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 
 ### 2.12 Print checks
 
-`check_printability` checks a part against the target it is made for (F-504, F-802). The limits come from the target and the rules engine, never from the model (AD-04). A finding is a warning or a failure; it never stops a change (AD-17).
+`check_printability` checks a part against the target it is made for (F-504, F-802). The limits come from the target and the rules engine, never from the model (AD-04). A finding is a warning or a failure; it never stops a change (AD-17). A note is no finding: the part prints as it is, but could be stronger.
 
-- **Which checks.** Without `checks`, every check. This version runs all four that `checks` takes: `overhang`, `min_wall`, `smallest_feature` and `build_volume`.
-- **The answer.** `target` names the target, and `version` the version of the part that was checked, its geometry hash (AD-14). `results` holds one result for each check, in the order of the check list: `overhang`, `min_wall`, `smallest_feature`, `build_volume`. A result says `pass`, `warn` or `fail`, with what was measured and its limit.
-- **Overhang.** The part is checked as it lies on the plate, standing on it at its lowest point. `angle_deg` is its steepest overhang from the vertical, and `limit_deg` the steepest that prints without support. A face past the limit is a warning, and `faces` lists those faces by name, sorted; a face no feature named is not listed. A face exactly at the limit passes.
+- **Which checks.** Without `checks`, every check that concerns the part. This version runs all nine that `checks` takes: `overhang`, `horizontal_hole`, `bridge`, `island`, `trapped_volume`, `min_wall`, `smallest_feature`, `sharp_corner` and `build_volume`. `sharp_corner` concerns a part once its main load is named, with `load` of `set_orientation` (2.24).
+- **The answer.** `target` names the target, and `version` the version of the part that was checked, its geometry hash (AD-14). `results` holds one result for each check, in the order of the check list above. A result says `pass`, `note`, `warn` or `fail`, with what was measured and its limit, and `faces` lists by name, sorted, the faces a finding is about.
+- **What hangs over.** The part is checked as it lies on the plate, standing on it at its lowest point. Each connected piece of surface that hangs over past the limit is a roof, and only one of these checks judges it:
+  - `island`: it starts in mid-air, with nothing of the part under it. `count` says how many there are. One is a failure, since its first layer has nothing to lie on.
+  - `horizontal_hole`: it is the top of a round hole that lies on its side. An arch too flat to come down like one on both hands is a bridge. `value_mm` is the widest such hole, by its diameter, and `limit_mm` the widest that prints without support. A wider one is a warning.
+  - `bridge`: it is held on both sides, so its lines are drawn across. `value_mm` is the longest span, in the direction where that is shortest, as a slicer picks it, and `limit_mm` the longest that prints without support. A longer one is a warning.
+  - `overhang`: it is none of these. `angle_deg` is the steepest overhang from the vertical, and `limit_deg` the steepest that prints without support. A steeper one is a warning.
+- A hole, a bridge or an overhang exactly at its limit passes. `value_mm` is left out when the part has no such hole or bridge. A face no feature named is not listed.
+- **Trapped support.** `trapped_volume` counts the closed hollows of the part whose roof needs support by the checks above, which nothing can take out again. That is a warning. A hollow whose roof prints by itself passes.
+- **Sharp corners.** `sharp_corner` counts the pairs of faces that meet at a sharp inside corner across the part's main load. That is a note: a fillet or a chamfer there makes the part stronger. The corners of holes, pins and joints are left out, since rounding them would change how they fit. Asked for by name on a part without a named load, it is `not_checked`.
 - **Walls.** `min_wall` and `smallest_feature` measure how thick the part is across faces that stand within 45 degrees of the vertical as the part lies, level, as a nozzle draws a layer. They measure at points at most 0.5 mm apart, along each face's edges too; a large part spreads its points to stay within 20,000. A corner blunter than 45 degrees is not a thin wall, since the part of it under a limit is shorter than the limit; a sharper corner or a gentle taper is. `value_mm` is the thinnest wall found, left out when nothing was measured, such as on a part with no wall, and `limit_mm` the limit. `faces` lists by name, sorted, the faces on both sides of a wall under the limit. A wall exactly at the limit passes.
   - `min_wall` is the material's minimum wall in perimeters times the line width of the target's print settings, such as 2 × 0.42 = 0.84 mm for PLA on a P1S with a 0.4 mm nozzle. A thinner wall is a warning: it prints, but weak.
   - `smallest_feature` is one nozzle diameter. A thinner detail is a failure: the nozzle cannot draw it.
@@ -627,7 +644,7 @@ After a print, the user says how each hole, seat and joint of the part fits, and
 `score_orientations` finds the ways to lay a part on the plate and scores them. `set_orientation` keeps the one the user picks (F-506). The numbers come from the kernel, the part's target and the rules engine, never from the model (AD-04).
 
 - **The ways.** The part with each of its six axis directions up, and lying on each flat face that carries a name and that nothing of the part reaches past, the largest first, 24 of them at most. A way is told by its `face`, or by `up` when no named face lies on the plate. `up: "+Z"` is the part as modeled.
-- **The score** runs from 0 to 100, and so do its four points: `support_score`, `strength_score`, `surface_score` and `bed_score`. 100 is the best: a `support_score` of 100 needs no support. The architecture, "Rules engine", gives the rules and their sources. The strength follows the part's material and its main load: the axis `set_orientation` named as `load`, or the part's own shape, where the longer a side, the more load along it.
+- **The score** runs from 0 to 100, and so do its four points: `support_score`, `strength_score`, `surface_score` and `bed_score`. 100 is the best: a `support_score` of 100 needs no support. A small hole on its side and a short bridge need none, as the print checks say it (2.12). The architecture, "Rules engine", gives the rules and their sources. The strength follows the part's material and its main load: the axis `set_orientation` named as `load`, or the part's own shape, where the longer a side, the more load along it.
 - **The order.** First the ways that fit the printer and have something flat on the plate, then those with nothing flat on it, then those that do not fit. Within each, the higher score comes first; between equals the part as modeled, then the lower one, then the first by name. The same part gives the same scores in the same order (NF-09).
 - **The answer** holds the best four, the part as modeled and the way it lies now. `chosen` marks the last one.
 - **Laying it down.** `set_orientation` takes `face`, a name or an alias, or `up`, and the part's graph keeps it (Appendix B, section 2). It is one undo step like any edit. The model is not turned, and the part's version stays (AD-14): a print of it stays current. `load` alone names the main load and leaves the part as it lies.
@@ -709,7 +726,7 @@ A parameter is a size with a name, and the window shows each one with a slider. 
 | Tool | Full | Effect | Risk | Does | Requirements |
 | --- | --- | --- | --- | --- | --- |
 | `add_hole@1` | yes | propose | safe | Holes by kind (F-503). The AI names the kind and size; the rules engine takes the diameter from the part's fit table in targets.lock, and for inserts, tapped holes, captive nuts and bearing seats the depth too (AD-04, AD-13). Only a plain hole takes a diameter. | F-503, F-501, F-101 |
-| `check_printability@1` | yes | read | safe | Print checks of a part against its target, as it lies on the plate: overhangs, thin walls, small details and the fit in the printer (F-504, F-802). | F-504, F-802, F-801, F-506 |
+| `check_printability@1` | yes | read | safe | Print checks of a part against its target, as it lies on the plate (F-504, F-802). | F-504, F-802, F-801, F-506 |
 | `score_orientations@1` | yes | read | safe | The best ways to lay a part on the plate, with their scores (F-506). set_orientation takes a way by its face, or by its up when it has none. | F-506 |
 | `set_orientation@1` | yes | propose | safe | Lay a part on the plate for printing: on a flat face, or with a direction of the model up (F-506). It turns the finished part, not the model: the print checks, the fit in the printer and export_slicer_3mf use it. score_orientations says which way is best. | F-506 |
 | `add_pin@1` | yes | propose | safe | Pin joints by size and fit class (F-503). Each end is a call on its own part, with the same diameter, length and fit: end pin builds the pins as given; end hole cuts the holes they go into, which the rules engine makes wider and deeper by the fit from the part's fit table in targets.lock (AD-04, AD-13). | F-503, F-501, F-101 |

@@ -1,5 +1,5 @@
 // The issues panel's words for the core's checks slice (F-504, F-802). The
-// core checks and decides pass, warn or fail; this file only words a
+// core checks and decides pass, note, warn or fail; this file only words a
 // result and finds the faces a finding names in the meshes slice and in the
 // viewport. Face names come from the model and show as text (F-810).
 import type { BodyMesh, CheckName, CheckResult, PrintCheckStatus, Failure, PartMesh, SelectTarget } from './core';
@@ -11,13 +11,19 @@ import type { Stand } from './viewport/stands';
 
 const NAMES: Record<CheckName, MessageKey> = {
   overhang: 'checks.name.overhang',
+  horizontal_hole: 'checks.name.horizontalHole',
+  bridge: 'checks.name.bridge',
+  island: 'checks.name.island',
+  trapped_volume: 'checks.name.trappedVolume',
   min_wall: 'checks.name.minWall',
   smallest_feature: 'checks.name.smallestFeature',
+  sharp_corner: 'checks.name.sharpCorner',
   build_volume: 'checks.name.buildVolume',
 };
 
 const STATUS: Record<PrintCheckStatus, MessageKey> = {
   pass: 'checks.status.pass',
+  note: 'checks.status.note',
   warn: 'checks.status.warn',
   fail: 'checks.status.fail',
 };
@@ -48,6 +54,17 @@ export function checkName(check: CheckName): string {
 
 export function statusName(status: PrintCheckStatus): string {
   return t(STATUS[status]);
+}
+
+/** How many faces a finding names before it only counts the rest: a part can have dozens of sharp corners. */
+const NAMED = 6;
+
+/** The faces of a finding, by name, such as "lip.start, lip.end and 3 more". Show selects them all. */
+function named(faces: readonly string[]): string {
+  const more = faces.length - NAMED;
+  // One left over takes no more room by its name.
+  if (more <= 1) return faces.join(', ');
+  return t('checks.detail.facesMore', { faces: faces.slice(0, NAMED).join(', '), count: more });
 }
 
 /** A box's size along X, Y and Z, such as "268 × 80 × 255.5": to 0.01 mm, without trailing zeros. */
@@ -94,11 +111,80 @@ function volumeDetail(result: CheckResult): string {
   return t(result.turned ? 'checks.detail.volumeTurned' : 'checks.detail.volumePass', { size, usable });
 }
 
+type Counted = 'island' | 'trapped_volume' | 'sharp_corner';
+
+/** The words of a check that counts what it found. */
+const COUNTED: Record<Counted, Record<'label' | 'labels' | 'none' | 'one' | 'many' | 'unnamed', MessageKey>> = {
+  island: {
+    label: 'checks.label.island',
+    labels: 'checks.label.islands',
+    none: 'checks.detail.islandNone',
+    one: 'checks.detail.islandFace',
+    many: 'checks.detail.islandFaces',
+    unnamed: 'checks.detail.islandUnnamed',
+  },
+  trapped_volume: {
+    label: 'checks.label.trapped',
+    labels: 'checks.label.trappeds',
+    none: 'checks.detail.trappedNone',
+    one: 'checks.detail.trappedFace',
+    many: 'checks.detail.trappedFaces',
+    unnamed: 'checks.detail.trappedUnnamed',
+  },
+  sharp_corner: {
+    label: 'checks.label.corner',
+    labels: 'checks.label.corners',
+    none: 'checks.detail.cornerNone',
+    one: 'checks.detail.cornerFace',
+    many: 'checks.detail.cornerFaces',
+    unnamed: 'checks.detail.cornerUnnamed',
+  },
+};
+
+/** The words of a check of a length that prints without support up to a limit. */
+const SPANS: Record<'horizontal_hole' | 'bridge', Record<'pass' | 'none' | 'one' | 'many' | 'unnamed', MessageKey>> = {
+  horizontal_hole: {
+    pass: 'checks.detail.holePass',
+    none: 'checks.detail.holeNone',
+    one: 'checks.detail.holeFace',
+    many: 'checks.detail.holeFaces',
+    unnamed: 'checks.detail.holeUnnamed',
+  },
+  bridge: {
+    pass: 'checks.detail.bridgePass',
+    none: 'checks.detail.bridgeNone',
+    one: 'checks.detail.bridgeFace',
+    many: 'checks.detail.bridgeFaces',
+    unnamed: 'checks.detail.bridgeUnnamed',
+  },
+};
+
+/**
+ * Whether a check passed because the part has nothing of the kind, such as
+ * no bridge. The panel lists these together in one line, so a part's own
+ * findings stay in sight.
+ */
+export function foundNothing(result: CheckResult): boolean {
+  if (result.status !== 'pass') return false;
+  if (result.check in SPANS) return result.value_mm === undefined;
+  return result.check in COUNTED && !result.count;
+}
+
 /** The result's short label, such as "Overhang 62°" or "Wall 0.60 mm" for one past its limit. */
 export function resultLabel(result: CheckResult): string {
   if (result.status !== 'pass') {
     if (result.check === 'overhang' && result.angle_deg !== undefined) {
       return t('checks.label.overhangAt', { deg: num(result.angle_deg) });
+    }
+    if (result.check === 'horizontal_hole' && result.value_mm !== undefined) {
+      return t('checks.label.holeAt', { mm: mm(result.value_mm) });
+    }
+    if (result.check === 'bridge' && result.value_mm !== undefined) {
+      return t('checks.label.bridgeAt', { mm: mm(result.value_mm) });
+    }
+    if (result.check in COUNTED && result.count !== undefined) {
+      const { label, labels } = COUNTED[result.check as Counted];
+      return result.count === 1 ? t(label) : t(labels, { count: result.count });
     }
     if (result.check === 'min_wall' && result.value_mm !== undefined) {
       return t('checks.label.wallAt', { mm: mm(result.value_mm) });
@@ -111,6 +197,26 @@ export function resultLabel(result: CheckResult): string {
     return t('checks.label.tooBig');
   }
   return checkName(result.check);
+}
+
+/** What a hole or a bridge measures against its limit, and the faces past it. */
+function spanDetail(result: CheckResult & { check: keyof typeof SPANS }, limit: number): string {
+  const keys = SPANS[result.check];
+  if (result.value_mm === undefined) return t(keys.none);
+  const words = { value: mm(result.value_mm), limit: mm(limit) };
+  if (result.status === 'pass') return t(keys.pass, words);
+  const faces = result.faces ?? [];
+  if (faces.length === 0) return t(keys.unnamed, words);
+  return t(faces.length === 1 ? keys.one : keys.many, { ...words, faces: named(faces) });
+}
+
+/** What a check that counts found, and on which faces. */
+function countDetail(check: Counted, result: CheckResult): string {
+  const keys = COUNTED[check];
+  if (!result.count) return t(keys.none);
+  const faces = result.faces ?? [];
+  if (faces.length === 0) return t(keys.unnamed);
+  return t(faces.length === 1 ? keys.one : keys.many, { faces: named(faces) });
 }
 
 const WALLS: Record<'min_wall' | 'smallest_feature', Record<'pass' | 'none' | 'one' | 'many' | 'unnamed', MessageKey>> = {
@@ -139,7 +245,7 @@ function wallDetail(result: CheckResult & { check: 'min_wall' | 'smallest_featur
   if (result.status === 'pass') return t(keys.pass, words);
   const faces = result.faces ?? [];
   if (faces.length === 0) return t(keys.unnamed, words);
-  return t(faces.length === 1 ? keys.one : keys.many, { ...words, faces: faces.join(', ') });
+  return t(faces.length === 1 ? keys.one : keys.many, { ...words, faces: named(faces) });
 }
 
 /** Why a check did not run, in the UI's language, with the core's reason. */
@@ -159,7 +265,13 @@ export function resultDetail(result: CheckResult): string {
     const faces = result.faces ?? [];
     if (faces.length === 0) return t('checks.detail.overhangUnnamed', { limit });
     const key = faces.length === 1 ? 'checks.detail.overhangFace' : 'checks.detail.overhangFaces';
-    return t(key, { faces: faces.join(', '), limit });
+    return t(key, { faces: named(faces), limit });
+  }
+  if ((result.check === 'horizontal_hole' || result.check === 'bridge') && result.limit_mm !== undefined) {
+    return spanDetail({ ...result, check: result.check }, result.limit_mm);
+  }
+  if (result.check === 'island' || result.check === 'trapped_volume' || result.check === 'sharp_corner') {
+    return countDetail(result.check, result);
   }
   if ((result.check === 'min_wall' || result.check === 'smallest_feature') && result.limit_mm !== undefined) {
     return wallDetail({ ...result, check: result.check }, result.limit_mm);

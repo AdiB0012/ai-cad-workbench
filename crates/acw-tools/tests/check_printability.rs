@@ -16,7 +16,7 @@ use acw_tools::{
     CommandPath, Confirmation, Context, Envelope, ErrorCode, Geometry, LibraryExecutor, MemoryLog,
     Registry, Request, SharedCatalog, Sinks, ToolError,
 };
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 const AT: &str = "2026-12-22T10:00:00Z";
 const PLA: &str = "bambu_lab_p1s_0_4_stainless_steel_textured_pei_pla";
@@ -59,9 +59,36 @@ fn ledge(angle: f64) -> Value {
     json!({
         "part": "plate",
         "overhang": { "angle_deg": angle, "faces": faces, "unnamed": 0 },
+        "horizontal_hole": { "widest_mm": null, "faces": [], "unnamed": 0 },
+        "bridge": { "longest_mm": null, "faces": [], "unnamed": 0 },
+        "island": { "count": 0, "faces": [], "unnamed": 0 },
+        "trapped_volume": { "count": 0, "faces": [], "unnamed": 0 },
         "min_wall": { "thinnest_mm": 4.0, "faces": [], "unnamed": 0 },
         "smallest_feature": { "thinnest_mm": 4.0, "faces": [], "unnamed": 0 }
     })
+}
+
+/// What the worker measures of a part whose main load nobody named.
+const OF_THE_WORKER: [Check; 7] = [
+    Check::Overhang,
+    Check::HorizontalHole,
+    Check::Bridge,
+    Check::Island,
+    Check::TrappedVolume,
+    Check::MinWall,
+    Check::SmallestFeature,
+];
+
+/// Those and the core's own.
+fn every() -> Vec<Check> {
+    [&OF_THE_WORKER[..], &[Check::BuildVolume]].concat()
+}
+
+/// The result of `check` in `measure`.
+fn result_of(measure: &Map<String, Value>, check: Check) -> Value {
+    let results = measure["results"].as_array().unwrap();
+    let found = results.iter().find(|r| r["check"] == check.name());
+    found.unwrap().clone()
 }
 
 impl Geometry for Worker {
@@ -226,14 +253,21 @@ fn an_overhang_past_the_limit_warns_and_names_its_face() {
         })
     );
     // The walls pass: 4 mm against PLA's two lines, and against the nozzle.
-    assert_eq!(results[1]["check"], "min_wall");
-    assert_eq!(results[1]["status"], "pass");
-    assert_eq!(results[1]["value_mm"], 4.0);
-    assert_eq!(results[2]["check"], "smallest_feature");
-    assert_eq!(results[2]["limit_mm"], 0.4);
+    let wall = result_of(&envelope.measure, Check::MinWall);
+    assert_eq!(
+        (&wall["status"], &wall["value_mm"]),
+        (&json!("pass"), &json!(4.0))
+    );
+    let detail = result_of(&envelope.measure, Check::SmallestFeature);
+    assert_eq!(detail["limit_mm"], 0.4);
+    // No hole on its side and no bridge: nothing to measure, and it passes.
+    assert_eq!(
+        result_of(&envelope.measure, Check::Bridge),
+        json!({ "check": "bridge", "status": "pass", "limit_mm": 10.0, "faces": [] })
+    );
     // The fit in the usable volume reads the kept rebuild's box (F-802).
     assert_eq!(
-        results[3],
+        result_of(&envelope.measure, Check::BuildVolume),
         json!({
             "check": "build_volume",
             "status": "pass",
@@ -241,7 +275,13 @@ fn an_overhang_past_the_limit_warns_and_names_its_face() {
             "usable_mm": [256.0, 256.0, 250.0]
         })
     );
-    assert_eq!(results.len(), 4);
+    // In the order of the check list. Nobody named the plate's main load, so
+    // its corners are not among them.
+    let checks: Vec<&str> = results
+        .iter()
+        .map(|r| r["check"].as_str().unwrap())
+        .collect();
+    assert_eq!(checks, every().iter().map(|c| c.name()).collect::<Vec<_>>());
     assert!(envelope.measure.get("not_checked").is_none());
     assert_eq!(envelope.affected, ["plate"]);
 
@@ -251,7 +291,13 @@ fn an_overhang_past_the_limit_warns_and_names_its_face() {
     assert_eq!(asked.len(), 1);
     assert_eq!(asked[0]["part"], "plate");
     let checks = asked[0]["checks"].as_object().unwrap();
-    assert_eq!(checks["overhang"], json!({ "max_deg": 45.0 }));
+    assert_eq!(
+        checks["overhang"],
+        json!({ "max_deg": 45.0, "max_ledge_mm": 0.8, "min_gap_mm": 0.08 })
+    );
+    assert_eq!(checks["horizontal_hole"]["max_d_mm"], 6.35);
+    assert_eq!(checks["bridge"]["max_span_mm"], 10.0);
+    assert!(checks.get("sharp_corner").is_none());
     assert_eq!(
         checks["smallest_feature"],
         json!({ "min_mm": 0.4, "max_lean_deg": 45.0 })
@@ -404,7 +450,8 @@ fn a_minimum_wall_the_target_cannot_measure_is_named_with_why() {
         .iter()
         .map(|r| r["check"].as_str().unwrap())
         .collect();
-    assert_eq!(checks, ["overhang", "smallest_feature", "build_volume"]);
+    let but_the_wall = every().into_iter().filter(|c| *c != Check::MinWall);
+    assert_eq!(checks, but_the_wall.map(Check::name).collect::<Vec<_>>());
     let not_checked = &envelope.measure["not_checked"];
     assert_eq!(not_checked[0]["check"], "min_wall");
     let reason = not_checked[0]["reason"].as_str().unwrap();
@@ -483,15 +530,7 @@ fn a_rebuild_the_worker_failed_is_reported_until_a_call_runs_it_again() {
     let worker = Worker::new();
     let mut path = plate_of(&worker, "98 mm");
     let waiting = path.part_checks("plate", &Check::ALL, false).unwrap();
-    assert_eq!(
-        waiting.waiting,
-        [
-            Check::Overhang,
-            Check::MinWall,
-            Check::SmallestFeature,
-            Check::BuildVolume
-        ]
-    );
+    assert_eq!(waiting.waiting, every());
 
     // A kernel that did not load is the worker's failure, not the part's.
     let err = path.part_checks("plate", &Check::ALL, true).unwrap_err();
@@ -516,22 +555,14 @@ fn checks_that_are_not_kept_wait_unless_they_are_run() {
     let waiting = path.part_checks("plate", &Check::ALL, false).unwrap();
     assert_eq!(waiting.checks.target, PLA);
     assert!(waiting.checks.results.is_empty());
-    assert_eq!(
-        waiting.waiting,
-        [
-            Check::Overhang,
-            Check::MinWall,
-            Check::SmallestFeature,
-            Check::BuildVolume
-        ]
-    );
+    assert_eq!(waiting.waiting, every());
     assert!(worker.asked().is_empty());
 
     let run = path.part_checks("plate", &Check::ALL, true).unwrap();
     assert!(run.waiting.is_empty());
-    assert_eq!(run.checks.results.len(), 4);
+    let ran: Vec<Check> = run.checks.results.iter().map(|r| r.check).collect();
+    assert_eq!(ran, every());
     assert_eq!(run.checks.results[0].status, Status::Warn);
-    assert_eq!(run.checks.results[3].check, Check::BuildVolume);
     assert_eq!(run.checks.version, waiting.checks.version);
 
     let kept = path.part_checks("plate", &Check::ALL, false).unwrap();
@@ -573,13 +604,11 @@ fn a_retry_lets_only_what_the_worker_stopped_run_again() {
         let checks = path.part_checks("plate", &Check::ALL, false).unwrap();
         checks.waiting
     };
-    let of_the_worker = [Check::Overhang, Check::MinWall, Check::SmallestFeature];
-
     worker.answers(Err(ToolError::new(ErrorCode::WorkerCrashed, "gone")));
     path.part_checks("plate", &Check::ALL, true).unwrap();
     assert!(waiting(&mut path).is_empty());
     path.retry_checks("plate");
-    assert_eq!(waiting(&mut path), of_the_worker);
+    assert_eq!(waiting(&mut path), OF_THE_WORKER);
 
     // The kernel cannot check this part: asking again gives the same.
     worker.answers(Err(ToolError::new(ErrorCode::KernelFailed, "no walls")));
@@ -630,10 +659,7 @@ fn a_part_that_grows_past_the_plate_is_flagged_at_once_with_the_excess_per_axis(
     assert_eq!(result.check, Check::BuildVolume);
     assert_eq!(result.status, Status::Fail);
     assert_eq!(result.excess_mm, Some(vec![12.0, 12.0, 0.0]));
-    assert_eq!(
-        live.waiting,
-        [Check::Overhang, Check::MinWall, Check::SmallestFeature]
-    );
+    assert_eq!(live.waiting, OF_THE_WORKER);
     assert!(worker.asked().is_empty(), "the worker measures no box");
 
     assert_eq!(
@@ -702,11 +728,113 @@ fn a_rebuild_without_a_box_keeps_only_the_core_check_from_running() {
     assert!(err.message.contains("no bbox_mm"), "{}", err.message);
     // The worker's checks still run.
     let checks: Vec<Check> = checked.checks.results.iter().map(|r| r.check).collect();
-    assert_eq!(
-        checks,
-        [Check::Overhang, Check::MinWall, Check::SmallestFeature]
-    );
+    assert_eq!(checks, OF_THE_WORKER);
     assert_eq!(worker.asked().len(), 1);
     let envelope = check(&mut path, &plate());
     assert_eq!(error_of(&envelope).0, ErrorCode::CheckFailed);
+}
+
+/// The worker's answer with the finding `measured` of `check`.
+fn finding(check: Check, measured: Value) -> Value {
+    let mut answer = ledge(0.0);
+    answer[check.name()] = measured;
+    answer
+}
+
+/// F-504: each new finding with its status, its measure and its faces.
+#[test]
+fn holes_bridges_islands_and_hollows_say_what_they_found() {
+    for (check, measured, wanted) in [
+        (
+            Check::HorizontalHole,
+            json!({ "widest_mm": 13.0, "faces": ["bore.side[h]"], "unnamed": 0 }),
+            json!({ "status": "warn", "value_mm": 13.0, "limit_mm": 6.35 }),
+        ),
+        (
+            Check::Bridge,
+            json!({ "longest_mm": 24.0, "faces": ["slot.side[top]"], "unnamed": 0 }),
+            json!({ "status": "warn", "value_mm": 24.0, "limit_mm": 10.0 }),
+        ),
+        (
+            Check::Island,
+            json!({ "count": 1, "faces": ["boss.start"], "unnamed": 0 }),
+            json!({ "status": "fail", "count": 1 }),
+        ),
+        (
+            Check::TrappedVolume,
+            json!({ "count": 2, "faces": ["void.end"], "unnamed": 0 }),
+            json!({ "status": "warn", "count": 2 }),
+        ),
+    ] {
+        let worker = Worker::new();
+        worker.answers(Ok(finding(check, measured.clone())));
+        let mut path = made_for_pla(&worker);
+        let envelope = check_all(&mut path);
+        let mut wanted = wanted;
+        wanted["check"] = json!(check.name());
+        wanted["faces"] = measured["faces"].clone();
+        assert_eq!(result_of(&envelope, check), wanted);
+        // It is the only finding.
+        let results = envelope["results"].as_array().unwrap();
+        assert_eq!(results.iter().filter(|r| r["status"] != "pass").count(), 1);
+    }
+}
+
+fn check_all(path: &mut CommandPath) -> Map<String, Value> {
+    let envelope = check(path, &plate());
+    assert!(envelope.ok, "{envelope:?}");
+    envelope.measure
+}
+
+/// F-504, F-506: sharp corners are looked for once the user names the main
+/// load, along the axis it runs, and a finding is only a note.
+#[test]
+fn a_named_load_has_the_corners_across_it_checked() {
+    let worker = Worker::new();
+    let mut path = made_for_pla(&worker);
+    // Asked for by name without a load, the check says what it lacks.
+    let named = json!({ "part": "plate", "checks": ["sharp_corner"] });
+    let envelope = check(&mut path, &named);
+    assert!(envelope.ok, "{envelope:?}");
+    assert_eq!(envelope.measure["results"], json!([]));
+    let lacks = &envelope.measure["not_checked"][0];
+    assert_eq!(lacks["check"], "sharp_corner");
+    assert!(
+        lacks["reason"]
+            .as_str()
+            .unwrap()
+            .contains("set_orientation load")
+    );
+    assert!(worker.asked().is_empty());
+
+    let corners = json!({ "count": 2, "faces": ["base.end", "post.side[a]"], "unnamed": 0 });
+    worker.answers(Ok(finding(Check::SharpCorner, corners)));
+    let load = |path: &mut CommandPath, axis: &str| {
+        let laid = hand(
+            path,
+            "set_orientation",
+            &json!({ "part": "plate", "load": axis }),
+        );
+        assert!(laid.ok, "{laid:?}");
+    };
+    load(&mut path, "Z");
+    let measure = check_all(&mut path);
+    assert_eq!(
+        result_of(&measure, Check::SharpCorner),
+        json!({ "check": "sharp_corner", "status": "note", "count": 2,
+                "faces": ["base.end", "post.side[a]"] })
+    );
+    let asked = worker.asked();
+    assert_eq!(
+        asked[0]["checks"]["sharp_corner"],
+        json!({ "load": "Z", "max_turn_deg": 45.0 })
+    );
+
+    // Another load asks for the corners again, and for nothing else.
+    load(&mut path, "X");
+    check_all(&mut path);
+    let asked = worker.asked();
+    assert_eq!(asked.len(), 2);
+    assert_eq!(asked[1]["checks"].as_object().unwrap().len(), 1);
+    assert_eq!(asked[1]["checks"]["sharp_corner"]["load"], "X");
 }

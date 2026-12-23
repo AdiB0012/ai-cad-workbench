@@ -370,13 +370,18 @@ fn checks_pass(id: &str, part: &str, state: &ProjectState, gate: &mut Gate, dept
             _ => return Check::failed(id, None, err.message.clone()),
         },
     };
-    let findings: Vec<String> = checked
-        .checks
-        .results
-        .iter()
-        .filter(|r| r.status != PrintStatus::Pass)
-        .map(finding)
-        .collect();
+    let of = |held: bool| -> Vec<String> {
+        let results = checked.checks.results.iter();
+        results
+            .filter(|r| match r.status {
+                PrintStatus::Pass => false,
+                PrintStatus::Note => !held,
+                PrintStatus::Warn | PrintStatus::Fail => held,
+            })
+            .map(finding)
+            .collect()
+    };
+    let findings = of(true);
     if !findings.is_empty() {
         return Check::failed(id, None, findings.join("; "));
     }
@@ -404,7 +409,10 @@ fn checks_pass(id: &str, part: &str, state: &ProjectState, gate: &mut Gate, dept
             .collect();
         return unchecked(why.join("; "));
     }
-    Check::passed(id, None)
+    // A note holds nothing: the part passes, and says what it noted.
+    let notes = of(false);
+    let said = (!notes.is_empty()).then(|| notes.join("; "));
+    Check::new(id, Status::Passed, None, said)
 }
 
 /// A finding as the model reads it: the check, how it came out, what was
@@ -412,6 +420,7 @@ fn checks_pass(id: &str, part: &str, state: &ProjectState, gate: &mut Gate, dept
 fn finding(r: &CheckResult) -> String {
     let came = match r.status {
         PrintStatus::Fail => "fails",
+        PrintStatus::Note => "notes",
         _ => "warns",
     };
     let mut text = format!("{} {came}", r.check);
@@ -420,7 +429,11 @@ fn finding(r: &CheckResult) -> String {
             ": {angle:.1} degrees from the vertical, past {limit:.1}"
         ));
     } else if let (Some(value), Some(limit)) = (r.value_mm, r.limit_mm) {
-        text.push_str(&format!(": {value:.2} mm, under {limit:.2} mm"));
+        // A wall is too thin, a hole or a bridge too wide.
+        let past = if value < limit { "under" } else { "over" };
+        text.push_str(&format!(": {value:.2} mm, {past} {limit:.2} mm"));
+    } else if let Some(count) = r.count {
+        text.push_str(&format!(": {count}"));
     }
     if let Some(faces) = r.faces.as_ref().filter(|f| !f.is_empty()) {
         text.push_str(&format!(", on {}", faces.join(", ")));
