@@ -15,6 +15,48 @@ schema_version = 1
 max_deg = 45.0
 cite = ["prusa-modeling"]
 
+# The widest round hole that prints on its side without support, by its
+# diameter in mm. Its top hangs over, but the sides lead into it, so a
+# small one sags too little to matter. GoEngineer printed holes of many
+# sizes on a Stratasys F370 in ASA with 0.25 mm layers: up to a quarter of
+# an inch, 6.35 mm, there is little to no sagging and support is not
+# needed; from there to half an inch the top sags visibly.
+[horizontal_hole]
+max_d_mm = 6.35
+cite = ["goengineer-holes"]
+
+# The longest bridge that prints without support, in mm: a level roof held
+# at both ends, whose lines are drawn across in the air. UltiMaker and Hydra
+# Research both give 10 mm, and Bambu Studio's own default for the longest
+# bridge that takes no support is 10 mm too. None of them gives a length
+# for each material, so all materials share it.
+#
+# A line or two beside the bridge may hang free at one end, as at the
+# curved mouth of a slot: Hydra Research lets a level ledge jut out by two
+# line widths, taken here as two nozzle diameters.
+[bridge]
+max_span_mm = 10.0
+ledge_nozzles = 2.0
+cite = ["ultimaker-bridging", "hydra-research", "bambu-studio-bridge"]
+
+# When a place of the part starts in mid-air: when the gap under it stays
+# open, so that its first layer has nothing below. A gap thinner than the
+# thinnest layer of the target's nozzle never shows in the slices. Each
+# layer has to be laid on top of another one, says Prusa's guide.
+[island]
+gap_layers = 1.0
+cite = ["prusa-modeling"]
+
+# A sharp inside corner: one where the surface turns by more than this, in
+# degrees, with nothing rounding it. A load crowds together there. Protolabs
+# asks for an inside radius of at least half the wall's thickness, and
+# eFunda shows the stress rising steeply below that. A 45 degree chamfer
+# turns by 45 degrees twice, so it passes: that is this app's own choice,
+# since a chamfer is what prints on the underside of an arm.
+[sharp_corner]
+max_turn_deg = 45.0
+cite = ["protolabs-corners", "efunda-radius"]
+
 # What counts as a wall for the minimum wall and the smallest feature: a
 # face that leans at most this far from the vertical. Each layer lays a
 # wall's perimeters side by side, so its thickness is the width of the
@@ -70,6 +112,36 @@ checked = "2026-12-22"
 title = "Modeling with 3D printing in mind, section Thin walls and minimum feature size (Prusa Knowledge Base)"
 url = "https://help.prusa3d.com/article/modeling-with-3d-printing-in-mind_164135"
 checked = "2026-12-22"
+
+[sources.goengineer-holes]
+title = "Stratasys FDM: printing holes that lie on their side, by size (GoEngineer)"
+url = "https://www.goengineer.com/en-us/blog/stratasys-fdm-holes"
+checked = "2026-12-23"
+
+[sources.ultimaker-bridging]
+title = "Design for FFF 3D printing, on bridging: no support within a 10 mm gap (UltiMaker)"
+url = "https://ultimaker.com/learn/design-for-fff-3d-printing-maximize-your-success/"
+checked = "2026-12-23"
+
+[sources.hydra-research]
+title = "Design rules for 3D printing, on bridges and unsupported ledges (Hydra Research)"
+url = "https://www.hydraresearch3d.com/design-rules"
+checked = "2026-12-23"
+
+[sources.bambu-studio-bridge]
+title = "Bambu Studio, PrintConfig.cpp: the default of max_bridge_length, the longest bridge that needs no support"
+url = "https://github.com/bambulab/BambuStudio/blob/e80c5de18619d4a242c687fe2684c53fe4501ed9/src/libslic3r/PrintConfig.cpp#L2814"
+checked = "2026-12-23"
+
+[sources.protolabs-corners]
+title = "Cutting corners on injection-molded parts, on inside radii (Protolabs)"
+url = "https://www.protolabs.com/resources/design-tips/cutting-corners-on-injection-molded-parts/"
+checked = "2026-12-23"
+
+[sources.efunda-radius]
+title = "Plastic design, radius: the stress factor against radius over wall thickness (eFunda)"
+url = "https://www.efunda.com/designstandards/plastic_design/radius.cfm"
+checked = "2026-12-23"
 
 [sources.livesu-2017]
 title = "From 3D Models to 3D Prints: an Overview of the Processing Pipeline, on support volume, cusp height and anisotropy (Livesu et al., Eurographics 2017)"

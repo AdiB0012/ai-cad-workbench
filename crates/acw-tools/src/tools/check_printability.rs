@@ -1,4 +1,5 @@
-//! `check_printability@1`: overhangs, minimum wall, smallest feature and build volume against the part's target (F-504, F-802).
+//! `check_printability@1`: what hangs over, minimum wall, smallest feature,
+//! sharp corners and build volume against the part's target (F-504, F-802).
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -84,7 +85,7 @@ impl Tool for CheckPrintability {
         risk: Risk::Safe,
         executor: &[Runs::Worker, Runs::Rules],
         fit_critical: false,
-        summary: "Print checks of a part against its target, as it lies on the plate: overhangs, thin walls, small details and the fit in the printer (F-504, F-802).",
+        summary: "Print checks of a part against its target, as it lies on the plate (F-504, F-802).",
         requirements: &["F-504", "F-802", "F-801", "F-506"],
         errors: &[
             ErrorCode::InvalidInput,
@@ -113,6 +114,21 @@ impl Tool for CheckPrintability {
                         "faces": [
                             "bridge.start"
                         ]
+                    },
+                    {
+                        "check": "horizontal_hole",
+                        "status": "warn",
+                        "value_mm": 13.0,
+                        "limit_mm": 6.35,
+                        "faces": [
+                            "bore.side[c]"
+                        ]
+                    },
+                    {
+                        "check": "island",
+                        "status": "pass",
+                        "count": 0,
+                        "faces": []
                     },
                     {
                         "check": "min_wall",

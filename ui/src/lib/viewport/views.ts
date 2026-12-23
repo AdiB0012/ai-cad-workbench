@@ -52,6 +52,25 @@ export function turnedTo(direction: Vector3): Quaternion {
 
 const TURNED = STANDARD_VIEWS.map((view) => [view, turnedTo(directionOf(view))] as const);
 
+/** How far the camera turns past level with a face it has to turn to: the sine of 30 degrees. */
+const TURN_TO = 0.5;
+
+/**
+ * From where to look at triangles that face along `normals`, each as long
+ * as its triangle is large. That is `direction`, from where the camera
+ * looks now, when it shows one of them. An underside shows from nowhere
+ * above: then the camera goes to the other side of the surface, as far
+ * from its plane as before.
+ */
+export function showing(direction: Vector3, normals: Vector3[]): Vector3 {
+  if (normals.some((normal) => normal.dot(direction) > 0)) {
+    return direction;
+  }
+  const facing = normals.reduce((sum, normal) => sum.add(normal), new Vector3()).normalize();
+  const ahead = facing.dot(direction);
+  return direction.clone().addScaledVector(facing, Math.max(-ahead, TURN_TO) - ahead).normalize();
+}
+
 /** How far a turn may be off a view and still count as it: far less than one pixel of a drag turns. */
 const SAME = 1e-9;
 

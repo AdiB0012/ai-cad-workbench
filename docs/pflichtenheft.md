@@ -9,7 +9,7 @@ The AI CAD Workbench is a desktop app where an AI agent builds parametric CAD mo
 | Item | Value |
 | --- | --- |
 | Product | AI CAD Workbench (working title) |
-| Document | Pflichtenheft, version 0.18, draft |
+| Document | Pflichtenheft, version 0.19, draft |
 | Architecture and specification | Drafted by Claude as senior architect and developer |
 | Basis | No separate Lastenheft exists. This document covers both the owner's wishes and the technical answer to them. |
 
@@ -18,6 +18,14 @@ The AI CAD Workbench is a desktop app where an AI agent builds parametric CAD mo
 **Priority.** Must, Should or Could. Anything the product will not do is listed under non-goals in section 1.
 
 **Releases.** R0 spike, R1 MVP (one part that prints and fits), R2 build-around, R3 optimize, R4 later. Section 9 has the plan and the effort.
+
+### Changes in version 0.19
+
+Version 0.19 moves the other print checks of F-504 from R2 to R1 (ACW-100): horizontal holes, bridges, floating islands, trapped volumes and sharp inside corners. The owner asked on 2026-12-23 for what the app is missing to be built now. Which requirements that pulls forward is an agent's reading of it, and the owner can put these back.
+
+| Area | Change |
+| --- | --- |
+| Manufacturing intelligence | F-504 is R1 as a whole. It also says which checks warn, which one fails and that a sharp corner is a note. |
 
 ### Changes in version 0.18
 
@@ -437,7 +445,7 @@ Until the printer is calibrated, these numbers come from the default fit table (
 | F-501 | Fit tables and calibration: every built-in printer profile ships a default fit table per material, marked as uncalibrated. The calibration wizard prints one fit-test coupon with holes, pegs and slots in steps. The user reports which ones fit, and the app stores press, sliding and loose clearances and the hole shrink per printer and material. Calibration can run at any time. Parts built on default fits are flagged and update on one click. | Must | R1 |
 | F-502 | Material database: PLA, PETG, ASA, ABS, PA and PA-CF, TPU, with density, strength, heat limit, shrinkage and minimum wall. User-editable. | Must | R1 |
 | F-503 | Manufacturing features: holes by kind (clearance, heat insert, tapped in plastic, captive nut, bearing seat), pins, snap fits, dovetails, alignment pins. Sizes come from the target's fit table, default or calibrated (F-501). | Must | R1 |
-| F-504 | Printability analysis: overhang map, minimum wall, smallest feature versus nozzle, bridge length, floating islands, trapped volumes, horizontal holes, sharp inside corners. R1 covers overhangs, minimum wall and smallest feature; the other checks follow in R2. | Must | R1 |
+| F-504 | Printability analysis: overhang map, minimum wall, smallest feature versus nozzle, bridge length, floating islands, trapped volumes, horizontal holes, sharp inside corners. A hole on its side and a bridge that print without support are no finding, whatever their angle. A floating island and a detail under the nozzle are failures, and a sharp inside corner across the main load is a note, which holds no status; the others warn. | Must | R1 |
 | F-505 | Fix suggestions: chamfer instead of an overhanging fillet, teardrop holes, sacrificial bridges, thicker walls. Applied only after approval. | Should | R2 |
 | F-506 | Orientation scoring per part: support volume, layer direction against the main load, surface quality, bed contact. The user picks one of the best ways, or a face to lie on the plate, and the checks and the slicer handoff use it. | Should | R1 |
 | F-507 | Smart joints for split parts, placed away from loads and visible faces. The user picks the kind from pictures: screw flange, alignment pins, glue tabs, lap, scarf, fingers, puzzle, bow-tie key, dovetail, sliding joint with a catch, V guide, or tongue and groove. For the cut at hand the app says which kinds fit, how strong each is against the others, whether it comes apart, and whether it needs glue or screws, and it recommends one. The split itself follows the target printer (F-803, F-804). Each joint is an interface (F-118). | Must | R2 |

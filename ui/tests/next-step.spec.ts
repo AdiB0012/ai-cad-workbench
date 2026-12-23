@@ -34,6 +34,10 @@ test('a finding blocks the checks, and a click shows its row and selects its fac
   await page.evaluate(() =>
     window.__acwMockCore?.checkAs('motor_mount', [
       { check: 'overhang', status: 'warn', angle_deg: 90, limit_deg: 45, faces: ['base.side[front]'] },
+      { check: 'horizontal_hole', status: 'pass', limit_mm: 6.35, faces: [] },
+      { check: 'bridge', status: 'pass', limit_mm: 10, faces: [] },
+      { check: 'island', status: 'pass', count: 0, faces: [] },
+      { check: 'trapped_volume', status: 'pass', count: 0, faces: [] },
       { check: 'min_wall', status: 'pass', value_mm: 4, limit_mm: 0.84, faces: [] },
       { check: 'smallest_feature', status: 'pass', value_mm: 4, limit_mm: 0.4, faces: [] },
       { check: 'build_volume', status: 'pass', size_mm: [60, 40, 3], usable_mm: [256, 256, 256], excess_mm: [0, 0, 0] },
@@ -89,10 +93,10 @@ test('checks without a result are one blocker that shows the part\'s checks', as
   // The workshop's motor mount has one finding, and its other checks no result yet.
   await select(page, 'motor_mount');
   await expect(next(page)).toHaveText(
-    'Next step: pass the print checks, blocked by Overhang 90°, 3 checks without a result',
+    'Next step: pass the print checks, blocked by Overhang 90°, 7 checks without a result',
   );
   await bottom(page).getByRole('button', { name: 'Minimize checks and history' }).click();
-  await blocker(page, '3 checks without a result').click();
+  await blocker(page, '7 checks without a result').click();
   await expect(checksOf(page, 'motor_mount')).toBeFocused();
   expect(await flashes(checksOf(page, 'motor_mount').locator('.head'))).toBe(1);
   // A part with no body is to be modeled; nothing blocks that.

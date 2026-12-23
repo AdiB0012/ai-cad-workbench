@@ -153,23 +153,24 @@ pub fn of(
 /// this version runs. A check that waits, or failed to measure, has no
 /// result, and the part stays Modeled. A check the target cannot measure,
 /// such as the minimum wall of a printer without print settings, does not
-/// hold the part: else a part made for it could never be Checked.
+/// hold the part: else a part made for it could never be Checked. Nor does
+/// one that only gives notes.
 fn required(checks: Option<&PartChecksView>) -> Vec<&'static str> {
     let unmeasurable = |check: &acw_checks::Check| {
         checks.is_some_and(|view| view.not_checked.iter().any(|n| n.check == *check))
     };
     acw_checks::Check::ALL
         .into_iter()
-        .filter(|check| check.runs() && !unmeasurable(check))
+        .filter(|check| check.runs() && !check.only_notes() && !unmeasurable(check))
         .map(acw_checks::Check::name)
         .collect()
 }
 
 /// A check's status as the lifecycle counts it: a warning and a failure
-/// are both findings (AD-17).
+/// are both findings (AD-17), and a note is none.
 fn outcome(status: acw_checks::Status) -> Outcome {
     match status {
-        acw_checks::Status::Pass => Outcome::Pass,
+        acw_checks::Status::Pass | acw_checks::Status::Note => Outcome::Pass,
         acw_checks::Status::Warn => Outcome::Warn,
         acw_checks::Status::Fail => Outcome::Fail,
     }
@@ -231,8 +232,19 @@ mod tests {
         use crate::checks::{ChecksState, PartChecksView};
         use acw_checks::{Check, NotChecked};
 
-        let all = ["overhang", "min_wall", "smallest_feature", "build_volume"];
+        let all = [
+            "overhang",
+            "horizontal_hole",
+            "bridge",
+            "island",
+            "trapped_volume",
+            "min_wall",
+            "smallest_feature",
+            "build_volume",
+        ];
+        // A sharp corner is only a note, so nothing waits for it.
         assert_eq!(required(None), all);
+        assert_eq!(outcome(acw_checks::Status::Note), Outcome::Pass);
         let view = PartChecksView {
             part: "plate".into(),
             state: ChecksState::Checked,
@@ -249,7 +261,9 @@ mod tests {
         };
         assert_eq!(
             required(Some(&view)),
-            ["overhang", "smallest_feature", "build_volume"]
+            all.into_iter()
+                .filter(|name| *name != "min_wall")
+                .collect::<Vec<_>>()
         );
     }
 

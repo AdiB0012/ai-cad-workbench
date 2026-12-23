@@ -1,0 +1,85 @@
+{
+  "bodies": {
+    "main": {
+      "area_centre_mm": [
+        8.69054,
+        -8.0,
+        13.586248
+      ],
+      "area_inertia_mm4": [
+        227253.707483,
+        251075.966494,
+        179396.623597,
+        0.0,
+        -38317.206281,
+        0.0
+      ],
+      "area_mm2": 2134.27417,
+      "bbox_mm": {
+        "max": [
+          22.0,
+          0.0,
+          24.0
+        ],
+        "min": [
+          0.0,
+          -16.0,
+          0.0
+        ],
+        "size": [
+          22.0,
+          16.0,
+          24.0
+        ]
+      },
+      "centre_mm": [
+        8.398589,
+        -8.0,
+        13.675485
+      ],
+      "edges": 18,
+      "faces": 8,
+      "inertia_mm5": [
+        419949.751911,
+        468332.886537,
+        306431.134627,
+        0.0,
+        -83160.964139,
+        0.0
+      ],
+      "names": {
+        "arm.end": 1,
+        "arm.side[e0]": 1,
+        "arm.side[e1]": 1,
+        "arm.side[e2]": 1,
+        "arm.side[e3]": 1,
+        "arm.side[e4]": 1,
+        "arm.side[e5]": 1,
+        "arm.start": 1
+      },
+      "solids": 1,
+      "volume_mm3": 6048.0
+    }
+  },
+  "features": [
+    {
+      "faces_made": [],
+      "id": "section"
+    },
+    {
+      "faces_made": [
+        "arm.end",
+        "arm.side[e0]",
+        "arm.side[e1]",
+        "arm.side[e2]",
+        "arm.side[e3]",
+        "arm.side[e4]",
+        "arm.side[e5]",
+        "arm.start"
+      ],
+      "id": "arm"
+    }
+  ],
+  "part": "overhang_ok",
+  "references": []
+}

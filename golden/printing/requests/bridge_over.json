@@ -1,0 +1,153 @@
+{
+  "features": [
+    {
+      "body": "main",
+      "entities": [
+        {
+          "id": "e0",
+          "line": {
+            "from_mm": [
+              0.0,
+              0.0
+            ],
+            "to_mm": [
+              24.0,
+              0.0
+            ]
+          }
+        },
+        {
+          "id": "e1",
+          "line": {
+            "from_mm": [
+              24.0,
+              0.0
+            ],
+            "to_mm": [
+              24.0,
+              20.0
+            ]
+          }
+        },
+        {
+          "id": "e2",
+          "line": {
+            "from_mm": [
+              24.0,
+              20.0
+            ],
+            "to_mm": [
+              0.0,
+              20.0
+            ]
+          }
+        },
+        {
+          "id": "e3",
+          "line": {
+            "from_mm": [
+              0.0,
+              20.0
+            ],
+            "to_mm": [
+              0.0,
+              0.0
+            ]
+          }
+        }
+      ],
+      "hash": "3cf18926e74e8d4cd7fe929e9f34dc94810879708568ac998abd52271f0ee02d",
+      "id": "section",
+      "on": {
+        "offset_mm": 0.0,
+        "plane": "XZ"
+      },
+      "type": "sketch"
+    },
+    {
+      "body": "main",
+      "direction": "normal",
+      "distance_mm": 16.0,
+      "hash": "e7cc104b26376cea9545bae33f371fe511ccdd04d8947fac56f451cf4a826130",
+      "id": "block",
+      "operation": "new",
+      "profile": "section",
+      "type": "extrude"
+    },
+    {
+      "body": "main",
+      "entities": [
+        {
+          "id": "t0",
+          "line": {
+            "from_mm": [
+              6.0,
+              0.0
+            ],
+            "to_mm": [
+              16.1,
+              0.0
+            ]
+          }
+        },
+        {
+          "id": "t1",
+          "line": {
+            "from_mm": [
+              16.1,
+              0.0
+            ],
+            "to_mm": [
+              16.1,
+              12.0
+            ]
+          }
+        },
+        {
+          "id": "t2",
+          "line": {
+            "from_mm": [
+              16.1,
+              12.0
+            ],
+            "to_mm": [
+              6.0,
+              12.0
+            ]
+          }
+        },
+        {
+          "id": "t3",
+          "line": {
+            "from_mm": [
+              6.0,
+              12.0
+            ],
+            "to_mm": [
+              6.0,
+              0.0
+            ]
+          }
+        }
+      ],
+      "hash": "586873a8a07dd97031b9d04c23deb2e6ec3d37a363a53b6b0712c84a2e041fa6",
+      "id": "tunnel_sketch",
+      "on": {
+        "offset_mm": 0.0,
+        "plane": "XZ"
+      },
+      "type": "sketch"
+    },
+    {
+      "body": "main",
+      "direction": "normal",
+      "distance_mm": 16.0,
+      "hash": "f8213830948e6eb89906eea502707cf953137b8a993cc5e7a9d145a58008e6a0",
+      "id": "tunnel",
+      "operation": "cut",
+      "profile": "tunnel_sketch",
+      "type": "extrude"
+    }
+  ],
+  "part": "bridge_over"
+}

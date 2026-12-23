@@ -6813,7 +6813,7 @@
         "worker",
         "rules"
       ],
-      "summary": "Print checks of a part against its target, as it lies on the plate: overhangs, thin walls, small details and the fit in the printer (F-504, F-802).",
+      "summary": "Print checks of a part against its target, as it lies on the plate (F-504, F-802).",
       "requirements": [
         "F-504",
         "F-802",
@@ -6835,8 +6835,13 @@
             "items": {
               "enum": [
                 "overhang",
+                "horizontal_hole",
+                "bridge",
+                "island",
+                "trapped_volume",
                 "min_wall",
                 "smallest_feature",
+                "sharp_corner",
                 "build_volume"
               ]
             }
@@ -6881,14 +6886,20 @@
                 "check": {
                   "enum": [
                     "overhang",
+                    "horizontal_hole",
+                    "bridge",
+                    "island",
+                    "trapped_volume",
                     "min_wall",
                     "smallest_feature",
+                    "sharp_corner",
                     "build_volume"
                   ]
                 },
                 "status": {
                   "enum": [
                     "pass",
+                    "note",
                     "warn",
                     "fail"
                   ]
@@ -6898,6 +6909,10 @@
                 },
                 "limit_mm": {
                   "type": "number"
+                },
+                "count": {
+                  "type": "integer",
+                  "description": "How many there are: of island the places that start in mid-air, of trapped_volume the hollows, of sharp_corner the pairs of faces that meet at one"
                 },
                 "angle_deg": {
                   "type": "number",
@@ -6963,8 +6978,13 @@
                 "check": {
                   "enum": [
                     "overhang",
+                    "horizontal_hole",
+                    "bridge",
+                    "island",
+                    "trapped_volume",
                     "min_wall",
                     "smallest_feature",
+                    "sharp_corner",
                     "build_volume"
                   ]
                 },
@@ -6998,6 +7018,21 @@
               "faces": [
                 "bridge.start"
               ]
+            },
+            {
+              "check": "horizontal_hole",
+              "status": "warn",
+              "value_mm": 13.0,
+              "limit_mm": 6.35,
+              "faces": [
+                "bore.side[c]"
+              ]
+            },
+            {
+              "check": "island",
+              "status": "pass",
+              "count": 0,
+              "faces": []
             },
             {
               "check": "min_wall",
@@ -7300,7 +7335,7 @@
               "Z",
               "auto"
             ],
-            "description": "The axis of the model the part is mainly loaded along, for the scores of score_orientations. auto, as at the start: the longer a side of the part, the more load along it."
+            "description": "The axis of the model the part is mainly loaded along, for the scores of score_orientations and the check of sharp corners. auto, as at the start: the longer a side of the part, the more load along it, and no corner check."
           }
         }
       },

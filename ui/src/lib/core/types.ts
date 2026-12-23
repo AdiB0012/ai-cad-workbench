@@ -363,10 +363,19 @@ export interface FirstRunView {
 }
 
 /** A print check, as `check_printability@1` names it (F-504, F-802). */
-export type CheckName = 'overhang' | 'min_wall' | 'smallest_feature' | 'build_volume';
+export type CheckName =
+  | 'overhang'
+  | 'horizontal_hole'
+  | 'bridge'
+  | 'island'
+  | 'trapped_volume'
+  | 'min_wall'
+  | 'smallest_feature'
+  | 'sharp_corner'
+  | 'build_volume';
 
-/** How a print check came out: the issues panel's green, yellow and red. */
-export type PrintCheckStatus = 'pass' | 'warn' | 'fail';
+/** How a print check came out: the issues panel's green, yellow and red. A note is no finding and holds nothing. */
+export type PrintCheckStatus = 'pass' | 'note' | 'warn' | 'fail';
 
 /** One check's result, with what was measured and the limit it was measured against. */
 export interface CheckResult {
@@ -374,6 +383,8 @@ export interface CheckResult {
   status: PrintCheckStatus;
   value_mm?: number;
   limit_mm?: number;
+  /** How many there are: islands, closed hollows that need support, or sharp corners. */
+  count?: number;
   /** The overhang check's steepest overhang, from the vertical. */
   angle_deg?: number;
   /** The overhang check's limit, from the vertical. */
