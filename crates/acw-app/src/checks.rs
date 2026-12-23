@@ -48,7 +48,8 @@ pub struct PartChecksView {
     /// The worst of the results' statuses.
     pub worst: Option<Status>,
     /// Why a check has no result. `code` is one of `no_target`,
-    /// `target_unusable`, `not_built`, `check_failed` and `worker_failed`.
+    /// `target_unusable`, `not_built`, `rebuild_stopped`, `check_failed` and
+    /// `worker_failed`.
     pub error: Option<Failure>,
     /// A note, not a check: the part's fit-table numbers come from a
     /// default table or an older calibration (F-501). It holds no status.
@@ -57,14 +58,14 @@ pub struct PartChecksView {
 
 /// The checks of each part of the committed model, in the model's order.
 /// Only the part `run` names is checked now; the others show what the gate
-/// kept, and wait for the rest. A part whose meshes `failed` names, with
+/// kept, and wait for the rest. A part whose rebuild `failed` names, with
 /// why, is not checked: like the viewport, the checks do not rebuild a
 /// part that crashed the worker until it changes. Each part's flag on
 /// default fits comes with it, read against the calibrations of `catalog`
 /// (F-501).
 pub fn view(
     path: &mut CommandPath,
-    failed: &BTreeMap<String, String>,
+    failed: &BTreeMap<String, Failure>,
     run: Option<&str>,
     catalog: &Catalog,
 ) -> Vec<PartChecksView> {
@@ -86,9 +87,7 @@ pub fn view(
                 Some(MadeFor {
                     error: Some(why), ..
                 }) => Err(Failure::new("target_unusable", why.clone())),
-                Some(_) if failed.contains_key(&part) => {
-                    Err(Failure::new("not_built", failed[&part].clone()))
-                }
+                Some(_) if failed.contains_key(&part) => Err(failed[&part].clone()),
                 Some(_) => path
                     .part_checks(&part, &Check::ALL, run == Some(part.as_str()))
                     .map_err(|err| failure(&err)),

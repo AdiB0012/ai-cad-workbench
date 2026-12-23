@@ -8,6 +8,7 @@
   import HistoryList from './HistoryList.svelte';
   import Icon from './Icon.svelte';
   import IssuesList from './IssuesList.svelte';
+  import NextStep from './NextStep.svelte';
   import ResizeGrip from './ResizeGrip.svelte';
 
   let { state, tab }: { state: PanelState; tab: BottomTab } = $props();
@@ -26,6 +27,8 @@
         <ActionButton id="checks.showHistory" variant="text" role="tab" />
       </div>
       <span class="fill"></span>
+      <!-- The next step of the part in view, also while the panel is minimized (F-906). -->
+      <NextStep />
       {#if state === 'open'}
         <ActionButton id="panel.checks.minimize"><Icon name="chevronDown" /></ActionButton>
       {:else}

@@ -6,7 +6,7 @@
 // worked out as `acw_print::Usable::fit` does it. A test can make a part's
 // checks find something else.
 import type { MockBox } from './mock-mesh';
-import type { CheckResult, FitFlag, NotChecked, PartChecks, PartMesh, PartView, PrinterProfile, PrintCheckStatus } from './types';
+import type { CheckResult, NotChecked, PartChecks, PartMesh, PartView, PrinterProfile, PrintCheckStatus } from './types';
 
 /** The overhang limit from the rules engine's data (crates/acw-rules/data/printability.toml). */
 export const OVERHANG_MAX_DEG = 45;
@@ -93,8 +93,9 @@ export function mockVolume(usable: Usable, size: number[]): CheckResult {
 /**
  * Each part's checks, from its meshes, its box and what `parts` says it is
  * made for. `usableOf` gives a printer's usable volume by id. `found`
- * holds what a test made a part's checks find, by part. `fitsOf` gives a
- * part's flag on default fits (F-501).
+ * holds what a test made a part's checks find, by part, and `stopped` the
+ * parts whose rebuild the worker stopped. A part's flag on default fits
+ * is no check: `mockFitFlag` gives it (F-501).
  */
 export function mockChecks(
   meshes: PartMesh[],
@@ -102,74 +103,55 @@ export function mockChecks(
   boxes: Map<string, MockBox>,
   usableOf: (printer: string) => Usable | undefined,
   found: Map<string, Found>,
-  fitsOf: (part: PartView) => FitFlag | null = () => null,
-): PartChecks[] {
-  return meshes.map((mesh) => withFits(mesh, parts, fitsOf, checksOf(mesh, parts, boxes, usableOf, found)));
-}
-
-/** The part's flag on default fits beside its checks (F-501): a note, which holds no status. */
-function withFits(
-  mesh: PartMesh,
-  parts: PartView[],
-  fitsOf: (part: PartView) => FitFlag | null,
-  checks: Omit<PartChecks, 'fits'>,
-): PartChecks {
-  const part = parts.find((p) => p.id === mesh.part);
-  return { ...checks, fits: part ? fitsOf(part) : null };
-}
-
-function checksOf(
-  mesh: PartMesh,
-  parts: PartView[],
-  boxes: Map<string, MockBox>,
-  usableOf: (printer: string) => Usable | undefined,
-  found: Map<string, Found>,
-): Omit<PartChecks, 'fits'> {
-  const made_for = parts.find((p) => p.id === mesh.part)?.made_for ?? null;
-  if (!made_for) {
-    return {
-      part: mesh.part,
-      state: 'unchecked',
-      made_for,
-      results: [],
-      not_checked: [],
-      worst: null,
-      error: { code: 'no_target', detail: `${mesh.part} is made for no printer yet` },
-    };
-  }
-  if (mesh.state === 'failed') {
-    return {
-      part: mesh.part,
-      state: 'unchecked',
-      made_for,
-      results: [],
-      not_checked: [],
-      worst: null,
-      error: { code: 'not_built', detail: mesh.error ?? '' },
-    };
-  }
-  // Standard parts are references, no body of the part (F-401): checks leave them out.
-  if (!mesh.bodies.some((b) => !b.standard_part)) {
-    return {
-      part: mesh.part,
-      state: 'checked',
-      made_for,
-      results: [],
-      not_checked: [],
-      worst: null,
-      error: { code: 'check_failed', detail: 'the part has no body to check' },
-    };
-  }
-  const flat: CheckResult[] = [
-    { check: 'overhang', status: 'pass', angle_deg: 0, limit_deg: OVERHANG_MAX_DEG, faces: [] },
-    { check: 'min_wall', status: 'pass', value_mm: WALL_MM, limit_mm: MIN_WALL_MM, faces: [] },
-    { check: 'smallest_feature', status: 'pass', value_mm: WALL_MM, limit_mm: SMALLEST_FEATURE_MM, faces: [] },
-  ];
-  const box = boxes.get(mesh.part);
-  const usable = made_for.target && usableOf(made_for.target.printer.id);
-  if (box && usable) {
-    flat.push(mockVolume(usable, box.max.map((high, i) => high - (box.min[i] ?? 0))));
-  }
-  const { results, not_checked } = structuredClone(found.get(mesh.part) ?? { results: flat, not_checked: [] });
-  return { part: mesh.part, state: 'checked', made_for, results, not_checked, worst: worstOf(results), error: null };
+  stopped: ReadonlySet<string> = new Set(),
+): Omit<PartChecks, 'fits'>[] {
+  return meshes.map((mesh) => {
+    const made_for = parts.find((p) => p.id === mesh.part)?.made_for ?? null;
+    if (!made_for) {
+      return {
+        part: mesh.part,
+        state: 'unchecked',
+        made_for,
+        results: [],
+        not_checked: [],
+        worst: null,
+        error: { code: 'no_target', detail: `${mesh.part} is made for no printer yet` },
+      };
+    }
+    if (mesh.state === 'failed') {
+      return {
+        part: mesh.part,
+        state: 'unchecked',
+        made_for,
+        results: [],
+        not_checked: [],
+        worst: null,
+        error: { code: stopped.has(mesh.part) ? 'rebuild_stopped' : 'not_built', detail: mesh.error ?? '' },
+      };
+    }
+    // Standard parts are references, no body of the part (F-401): checks leave them out.
+    if (!mesh.bodies.some((b) => !b.standard_part)) {
+      return {
+        part: mesh.part,
+        state: 'checked',
+        made_for,
+        results: [],
+        not_checked: [],
+        worst: null,
+        error: { code: 'check_failed', detail: 'the part has no body to check' },
+      };
+    }
+    const flat: CheckResult[] = [
+      { check: 'overhang', status: 'pass', angle_deg: 0, limit_deg: OVERHANG_MAX_DEG, faces: [] },
+      { check: 'min_wall', status: 'pass', value_mm: WALL_MM, limit_mm: MIN_WALL_MM, faces: [] },
+      { check: 'smallest_feature', status: 'pass', value_mm: WALL_MM, limit_mm: SMALLEST_FEATURE_MM, faces: [] },
+    ];
+    const box = boxes.get(mesh.part);
+    const usable = made_for.target && usableOf(made_for.target.printer.id);
+    if (box && usable) {
+      flat.push(mockVolume(usable, box.max.map((high, i) => high - (box.min[i] ?? 0))));
+    }
+    const { results, not_checked } = structuredClone(found.get(mesh.part) ?? { results: flat, not_checked: [] });
+    return { part: mesh.part, state: 'checked', made_for, results, not_checked, worst: worstOf(results), error: null };
+  });
 }

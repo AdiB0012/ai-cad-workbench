@@ -428,6 +428,16 @@ export class CoreState {
     return this.core.mesh(handle);
   }
 
+  /**
+   * The part in view: the one selected last, else the picked feature's, or
+   * `null`. The viewport's "made for" line, the prints and the next step
+   * are this part's (F-800, F-903, F-906).
+   */
+  get partInView(): PartView | null {
+    const id = this.selectedRefs.at(-1)?.part ?? this.selection?.part;
+    return this.parts.find((p) => p.id === id) ?? null;
+  }
+
   /** The picked feature as the core shows it now, with its part's features, or `null`. */
   get selection(): { part: string; feature: FeatureView; index: number; features: FeatureView[] } | null {
     const picked = this.selected;

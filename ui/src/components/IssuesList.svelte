@@ -8,7 +8,7 @@
   // click that moves what is made for that printer and material to the
   // user's calibration (F-501).
   // The core checks; the panel only shows its checks slice.
-  import { getContext, tick } from 'svelte';
+  import { getContext, tick, untrack } from 'svelte';
   import type { Actions } from '../lib/actions';
   import {
     checkName,
@@ -16,13 +16,14 @@
     notCheckedDetail,
     resultDetail,
     resultLabel,
-    selectionOf,
+    showFaces,
     statusName,
   } from '../lib/checks';
   import type { CalibrationMeasure, CheckResult, FitFlag, PartChecks } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
   import { appliedLines, fitsDetail, fitsLabel, fitsStep } from '../lib/fits';
   import { t } from '../lib/i18n/index.svelte';
+  import { jumpTo } from '../lib/reveal';
   import { madeForLine } from '../lib/target';
   import type { View } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
@@ -41,13 +42,21 @@
     part.worst === 'warn' || part.worst === 'fail' || part.not_checked.length === 0 ? (part.worst ?? 'none') : 'none';
   const shows = (result: CheckResult) => result.status !== 'pass' && (result.faces?.length ?? 0) > 0;
 
-  /** Selects the finding's faces and frames them in the viewport. */
-  async function show(part: string, names: string[]): Promise<void> {
-    view.frame(part, names);
-    for (const { target, add } of selectionOf(core.meshes, part, names)) {
-      if (!(await core.selectTarget(target, add))) return;
-    }
-  }
+  let root = $state<HTMLElement>();
+
+  // The part's checks, or one check's row, that a click on a blocker asked
+  // to see (F-906).
+  $effect(() => {
+    const want = view.reveal;
+    if (want === null || 'print' in want || !root) return;
+    untrack(() => (view.reveal = null));
+    void tick().then(() => {
+      const section = [...(root?.querySelectorAll<HTMLElement>('section.part') ?? [])].find((s) => s.dataset.part === want.part);
+      const row = want.check ? [...(section?.querySelectorAll<HTMLElement>('li') ?? [])].find((li) => li.dataset.check === want.check) : undefined;
+      if (row) jumpTo(row);
+      else if (section) jumpTo(section, section.querySelector<HTMLElement>('.head') ?? section);
+    });
+  });
 
   /** The core's answer to the last move to a calibration, until the model changes. */
   const calibration = $derived(core.answer?.tool === 'apply_calibration' ? core.answer.result : null);
@@ -118,7 +127,7 @@
           label: () => 'checks.showFaces',
           title: () => 'checks.showFacesTitle',
           params: () => ({ part: part.part, check: checkName(result.check) }),
-          run: () => void show(part.part, faces),
+          run: () => void showFaces(core, view, part.part, faces),
         });
       }),
     );
@@ -126,71 +135,73 @@
   });
 </script>
 
-{#if core.checks.length === 0}
-  <p class="empty">{t('checks.empty')}</p>
-{:else}
-  <!-- Always there, so a screen reader announces the answer when it comes. -->
-  <div class={{ applied: calibration?.ok }} role="status" tabindex="-1" data-testid="calibration-applied" bind:this={answer}>
-    {#if calibration?.ok}
-      <ul>
-        {#each appliedLines(calibration.measure as unknown as CalibrationMeasure, known) as line, i (i)}
-          <li>{line}</li>
-        {/each}
-      </ul>
-    {/if}
-  </div>
-  {#if calibration && !calibration.ok}
-    <div class="applied"><EditResultLine result={calibration} /></div>
-  {/if}
-  {#each core.checks as part (part.part)}
-    <section class="part" aria-label={part.part} data-part={part.part} data-state={part.state}>
-      <div class="head">
-        <span class={['badge', partBadge(part)]} aria-hidden="true"></span>
-        <span class="name">{part.part}</span>
-        {#if part.made_for}
-          <span class="against">{t('checks.against', { target: madeForLine(part.made_for, t) })}</span>
-        {/if}
-        {#if part.state === 'checking'}<span class="note" role="status">{t('checks.checking')}</span>{/if}
-      </div>
-      {#if part.error}<p class="error">{checksError(part.error)}</p>{/if}
-      {#if part.results.length > 0 || part.not_checked.length > 0 || part.fits}
+<div class="issues" bind:this={root}>
+  {#if core.checks.length === 0}
+    <p class="empty">{t('checks.empty')}</p>
+  {:else}
+    <!-- Always there, so a screen reader announces the answer when it comes. -->
+    <div class={{ applied: calibration?.ok }} role="status" tabindex="-1" data-testid="calibration-applied" bind:this={answer}>
+      {#if calibration?.ok}
         <ul>
-          {#each part.results as result (result.check)}
-            <li data-check={result.check} data-status={result.status}>
-              <span class={['badge', result.status]} aria-hidden="true"></span>
-              <span class="label">{resultLabel(result)}</span>
-              <span class="detail">{resultDetail(result)}</span>
-              {#if shows(result)}<ActionButton id={showId(part.part, result)} variant="text" />{/if}
-              <span class="status">{statusName(result.status)}</span>
-            </li>
+          {#each appliedLines(calibration.measure as unknown as CalibrationMeasure, known) as line, i (i)}
+            <li>{line}</li>
           {/each}
-          {#each part.not_checked as skipped (skipped.check)}
-            <li data-check={skipped.check} data-status="not_checked">
-              <span class="badge none" aria-hidden="true"></span>
-              <span class="label">{checkName(skipped.check)}</span>
-              <span class="detail">{notCheckedDetail(skipped.reason)}</span>
-              <span class="status">{t('checks.status.notChecked')}</span>
-            </li>
-          {/each}
-          {#if part.fits}
-            {@const step = fitsStep(part.fits, part.made_for)}
-            <li data-check="fits" data-status="note">
-              <span class="badge none" aria-hidden="true"></span>
-              <span class="label">{fitsLabel(part.fits)}</span>
-              <span class="detail">{fitsDetail(part.fits, core.parts.find((p) => p.id === part.part), part.made_for)}</span>
-              {#if step === 'apply'}
-                <ActionButton id={applyId(part.fits)} variant="text" />
-              {:else if step === 'coupon'}
-                <ActionButton id="fits.coupon" variant="text" />
-              {/if}
-              <span class="status">{t('fits.status')}</span>
-            </li>
-          {/if}
         </ul>
       {/if}
-    </section>
-  {/each}
-{/if}
+    </div>
+    {#if calibration && !calibration.ok}
+      <div class="applied"><EditResultLine result={calibration} /></div>
+    {/if}
+    {#each core.checks as part (part.part)}
+      <section class="part" aria-label={part.part} data-part={part.part} data-state={part.state} tabindex="-1">
+        <div class="head">
+          <span class={['badge', partBadge(part)]} aria-hidden="true"></span>
+          <span class="name">{part.part}</span>
+          {#if part.made_for}
+            <span class="against">{t('checks.against', { target: madeForLine(part.made_for, t) })}</span>
+          {/if}
+          {#if part.state === 'checking'}<span class="note" role="status">{t('checks.checking')}</span>{/if}
+        </div>
+        {#if part.error}<p class="error">{checksError(part.error)}</p>{/if}
+        {#if part.results.length > 0 || part.not_checked.length > 0 || part.fits}
+          <ul>
+            {#each part.results as result (result.check)}
+              <li data-check={result.check} data-status={result.status} tabindex="-1">
+                <span class={['badge', result.status]} aria-hidden="true"></span>
+                <span class="label">{resultLabel(result)}</span>
+                <span class="detail">{resultDetail(result)}</span>
+                {#if shows(result)}<ActionButton id={showId(part.part, result)} variant="text" />{/if}
+                <span class="status">{statusName(result.status)}</span>
+              </li>
+            {/each}
+            {#each part.not_checked as skipped (skipped.check)}
+              <li data-check={skipped.check} data-status="not_checked" tabindex="-1">
+                <span class="badge none" aria-hidden="true"></span>
+                <span class="label">{checkName(skipped.check)}</span>
+                <span class="detail">{notCheckedDetail(skipped.reason)}</span>
+                <span class="status">{t('checks.status.notChecked')}</span>
+              </li>
+            {/each}
+            {#if part.fits}
+              {@const step = fitsStep(part.fits, part.made_for)}
+              <li data-check="fits" data-status="note" tabindex="-1">
+                <span class="badge none" aria-hidden="true"></span>
+                <span class="label">{fitsLabel(part.fits)}</span>
+                <span class="detail">{fitsDetail(part.fits, core.parts.find((p) => p.id === part.part), part.made_for)}</span>
+                {#if step === 'apply'}
+                  <ActionButton id={applyId(part.fits)} variant="text" />
+                {:else if step === 'coupon'}
+                  <ActionButton id="fits.coupon" variant="text" />
+                {/if}
+                <span class="status">{t('fits.status')}</span>
+              </li>
+            {/if}
+          </ul>
+        {/if}
+      </section>
+    {/each}
+  {/if}
+</div>
 
 <style>
   .empty {
@@ -215,6 +226,15 @@
   }
   .part + .part {
     border-top: 1px solid var(--divider);
+  }
+  .part:focus,
+  li:focus {
+    outline: none;
+  }
+  .part:focus-visible,
+  li:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
   }
   .head {
     display: flex;
