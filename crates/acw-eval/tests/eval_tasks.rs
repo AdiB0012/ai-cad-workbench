@@ -25,12 +25,16 @@ fn root() -> PathBuf {
 }
 
 fn harness(out: &Path) -> Harness {
+    harness_with(out, Window::Unknown)
+}
+
+fn harness_with(out: &Path, window: Window) -> Harness {
     let python = std::env::var_os("ACW_PYTHON").expect("set ACW_PYTHON to the worker's Python");
     Harness::start(&Setup {
         python: python.into(),
         out: out.to_path_buf(),
         model: ModelSpec::Reference,
-        window: Window::Unknown,
+        window,
         anthropic_key: None,
         openai_key: None,
     })
@@ -56,10 +60,14 @@ fn missed(result: &TaskResult) -> Vec<String> {
     missed
 }
 
+/// The right answers pass in the window of a local model (F-307), with the
+/// tools their plans name: a tool whose texts are too long shows here. The
+/// planted mistakes below run without a limit.
 fn right_answers_pass(group: Group) {
     let suite = Suite::load(&root()).unwrap();
     let dir = TempDir::new().unwrap();
-    let mut harness = harness(dir.path());
+    let mut harness = harness_with(dir.path(), Window::Tokens(32_768));
+    assert_eq!(harness.window_tokens(), Some(32_768));
     let mut failed = Vec::new();
     for task in suite.tasks.iter().filter(|t| t.group == group) {
         let missed = missed(&harness.run_task(&suite, task));

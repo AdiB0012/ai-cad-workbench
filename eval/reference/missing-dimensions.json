@@ -30,6 +30,7 @@
               "A 60 x 20 mm plate, 4 mm thick",
               "Two M4 clearance holes, 8 mm from the ends"
             ],
+            "tools": ["create_part", "add_sketch", "add_extrude", "add_hole"],
             "assertions": [
               {
                 "id": "long",
@@ -123,6 +124,7 @@
           "input": {
             "summary": "The plate at 70 x 20 x 4 mm, its M4 holes 8 mm from the ends",
             "steps": ["Move the outline's ends to 70 mm", "Move the holes to 8 mm from the new ends"],
+            "tools": ["edit_sketch", "set_feature"],
             "assertions": [
               {
                 "id": "long",

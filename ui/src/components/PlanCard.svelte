@@ -58,6 +58,8 @@
       ...(summary ? { summary } : {}),
       ...(plain.parameters?.length ? { parameters: plain.parameters } : {}),
       steps: plain.steps.map((step) => step.trim()),
+      // The card does not show them; the build has them at hand (F-307).
+      ...(plain.tools ? { tools: plain.tools } : {}),
       assertions: plain.assertions.map((a) => {
         const kept: PlanAssertion = { ...a };
         for (const key of ['min_mm', 'max_mm'] as const) {

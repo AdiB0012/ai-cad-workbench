@@ -164,3 +164,39 @@ fn every_reference_and_setup_belongs_to_a_task() {
     setups.dedup();
     assert_eq!(stems("setup"), setups);
 }
+
+/// F-307: a build in a small window has the tools its plan names. A
+/// reference shows a model at work, so its plans name what their builds call.
+#[test]
+fn each_plan_of_a_reference_names_the_tools_its_build_calls() {
+    let suite = suite();
+    let registry = acw_tools::Registry::new();
+    for task in &suite.tasks {
+        let mut planned: Option<Vec<String>> = None;
+        for call in suite
+            .reference(&task.id)
+            .unwrap()
+            .replies
+            .iter()
+            .flat_map(|r| &r.calls)
+        {
+            if call.tool == "submit_plan" {
+                let tools = call.input["tools"].as_array().unwrap_or_else(|| {
+                    panic!("{}: a plan names no tools", task.id);
+                });
+                planned = Some(tools.iter().map(|t| t.as_str().unwrap().into()).collect());
+            } else if registry.find(&call.tool).unwrap().spec.effect
+                != acw_tools::spec::Effect::Read
+            {
+                assert!(
+                    planned
+                        .as_ref()
+                        .is_some_and(|tools| tools.contains(&call.tool)),
+                    "{}: the plan does not name {}",
+                    task.id,
+                    call.tool
+                );
+            }
+        }
+    }
+}

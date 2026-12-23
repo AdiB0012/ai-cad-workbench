@@ -12,6 +12,7 @@
               "A 40 x 30 mm block, 15 mm high",
               "Four holes for M3 heat inserts, 6 mm from the edges"
             ],
+            "tools": ["create_part", "add_sketch", "add_extrude", "add_hole"],
             "assertions": [
               {
                 "id": "long",
@@ -109,6 +110,7 @@
           "input": {
             "summary": "The block with M4 inserts",
             "steps": ["Set the inserts to M4"],
+            "tools": ["set_feature"],
             "assertions": [
               {
                 "id": "long",

@@ -518,9 +518,14 @@
             "enum": [
               "outline",
               "features",
+              "inputs",
               "names"
             ],
-            "description": "outline: parts and status; features: trees and parameters; names: also every face name"
+            "description": "outline: parts and status; features: trees and parameters; inputs: also what each feature was made with, as set_feature takes it; names: also every face name"
+          },
+          "feature": {
+            "$ref": "#/$defs/id",
+            "description": "Only the inputs of this feature of `part`"
           }
         }
       },
@@ -538,7 +543,7 @@
             "items": {
               "type": "object"
             },
-            "description": "Each part. `made_for` is there for a part with a target of its own, `orientation` for one that was laid on the plate (F-506)."
+            "description": "Each part. `made_for` is there for a part with a target of its own, `orientation` for one that was laid on the plate (F-506). `inputs` holds each feature's type and inputs by its id, at that detail."
           },
           "made_for": {
             "type": "string",
@@ -1118,6 +1123,14 @@
               "minLength": 3
             }
           },
+          "tools": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "description": "The name of a tool of the act phase that changes the model or hands a part on."
+            },
+            "description": "Every tool the steps need. The build has these at hand (F-307)."
+          },
           "assertions": {
             "type": "array",
             "minItems": 1,
@@ -1226,6 +1239,11 @@
             "Outline 240 x 120 mm and a floor 3 mm thick",
             "Two rails 8 mm high, 40 mm apart",
             "Four M3 heat inserts in the rails"
+          ],
+          "tools": [
+            "add_sketch",
+            "add_extrude",
+            "add_hole"
           ],
           "assertions": [
             {

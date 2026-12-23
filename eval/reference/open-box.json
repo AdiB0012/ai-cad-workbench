@@ -12,6 +12,7 @@
               "A solid block of 80 x 50 x 30 mm",
               "Hollow it out from the top with 2 mm walls and floor"
             ],
+            "tools": ["create_part", "add_sketch", "add_extrude", "add_shell"],
             "assertions": [
               {
                 "id": "long",
@@ -94,6 +95,7 @@
           "input": {
             "summary": "The box with 3 mm walls and floor, same outside",
             "steps": ["Set the shell's thickness to 3 mm"],
+            "tools": ["set_feature"],
             "assertions": [
               {
                 "id": "long",

@@ -7,7 +7,7 @@
 use acw_agent::saved::{CHAT_SCHEMA_VERSION, Origin, head};
 use acw_agent::{
     Answered, Cause, Check, Confirm, Conversation, Depth, Finished, Host, Outcome, PlanInput,
-    PlanState, Ran, State, Status, Verdict, Waiting,
+    PlanState, Ran, State, Status, USE_TOOL, Verdict, Waiting,
 };
 use acw_gateway::{Abilities, Usage};
 use acw_gateway::{ChatRequest, GatewayError, Opaque, Part, Price, Reply, Role, Stop, ToolCall};
@@ -224,6 +224,58 @@ fn a_finished_conversation_comes_back_whole() {
     assert_eq!(back.phase(), s.chat.phase());
     // Reading it back changed nothing, so there is nothing to write.
     assert!(!back.is_unsaved());
+}
+
+/// A build in a small window reaches further tools with `use_tool` (F-307).
+/// The file holds the call as the model made it, and reads it back as the
+/// tool that ran.
+#[test]
+fn a_call_through_use_tool_comes_back_as_the_tool_that_ran() {
+    let mut s = Saving::new();
+    let reply = s.send("Make a plate.");
+    s.finish(reply, "", &[("submit_plan", plan())]);
+    let (act, _) = s.chat.approve(reply, None, vec![]).unwrap();
+    s.save();
+    let create = json!({ "tool": "create_part", "input": { "id": "plate" } });
+    let calls = [
+        (USE_TOOL, json!({ "tool": "add_loft" })),
+        (USE_TOOL, create),
+    ];
+    let next = s.finish(act, "", &calls).unwrap();
+    s.finish(next, "Built.", &[]);
+    s.chat.accept().unwrap();
+    s.save();
+
+    let named = |chat: &Conversation| -> Vec<String> {
+        let calls = chat.entries().iter().flat_map(|e| &e.calls);
+        calls.map(|c| c.call.name.clone()).collect()
+    };
+    assert_eq!(named(&s.chat), ["submit_plan", USE_TOOL, "create_part"]);
+    let back = s.reopened();
+    assert_eq!(named(&back), named(&s.chat));
+    assert_eq!(next_request(&back).messages, next_request(&s.chat).messages);
+}
+
+/// ACW-192: the change set of a call holds every part it touched, in full.
+/// It is in the action log and not in the conversation.
+#[test]
+fn a_result_keeps_no_change_set() {
+    let s = built();
+    assert!(!s.file.contains("\"change\""), "{}", s.file);
+    assert!(!said(&next_request(&s.reopened())).contains("change\\\""));
+    // A file of an earlier version may hold some: the model does not get
+    // them either.
+    let older = s.file.replace(
+        "\"measure\":{\"diameter_mm\":4.4}",
+        "\"change\":{\"parts\":\"everything\"},\"measure\":{\"diameter_mm\":4.4}",
+    );
+    assert_ne!(older, s.file);
+    let back = Conversation::restore(&older, 100).unwrap();
+    let said = said(&next_request(&back));
+    assert!(
+        said.contains("diameter_mm") && !said.contains("everything"),
+        "{said}"
+    );
 }
 
 #[test]

@@ -12,6 +12,7 @@
               "A 60 x 40 mm plate, 6 mm thick",
               "Two plain 5 mm through holes at 20 mm left and right of the middle"
             ],
+            "tools": ["create_part", "add_sketch", "add_extrude", "add_hole"],
             "assertions": [
               {
                 "id": "long",
@@ -109,6 +110,7 @@
               "Set the plate's thickness to 8 mm",
               "Cut a 20 x 10 mm pocket, 3 mm deep, into the middle of the top"
             ],
+            "tools": ["set_feature", "add_sketch", "add_extrude"],
             "assertions": [
               {
                 "id": "long",

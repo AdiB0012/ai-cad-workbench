@@ -6276,11 +6276,20 @@
                 "type": "string"
               },
               {
+                "const": "inputs",
+                "description": "Also what each feature was made with, as set_feature takes it.",
+                "type": "string"
+              },
+              {
                 "const": "names",
                 "description": "Also every face name.",
                 "type": "string"
               }
             ]
+          },
+          "feature": {
+            "$ref": "#/$defs/id",
+            "description": "Only the inputs of this feature of `part`."
           },
           "part": {
             "$ref": "#/$defs/id",
@@ -6301,7 +6310,7 @@
             "type": "object"
           },
           "parts": {
-            "description": "Each part. `made_for` is there for a part with a target of its own,\n`orientation` for one that was laid on the plate (F-506).",
+            "description": "Each part. `made_for` is there for a part with a target of its own,\n`orientation` for one that was laid on the plate (F-506). `inputs`\nholds each feature's type and inputs by its id, at that detail.",
             "items": {
               "additionalProperties": true,
               "type": "object"
@@ -8406,7 +8415,12 @@
             "Two rails 8 mm high, 40 mm apart",
             "Four M3 heat inserts in the rails"
           ],
-          "summary": "A chassis floor with servo rails"
+          "summary": "A chassis floor with servo rails",
+          "tools": [
+            "add_sketch",
+            "add_extrude",
+            "add_hole"
+          ]
         },
         "measure": {
           "plan": "plan-0003"
@@ -8541,6 +8555,52 @@
           "summary": {
             "maxLength": 500,
             "type": "string"
+          },
+          "tools": {
+            "description": "Every tool the steps need. The build has these at hand.",
+            "items": {
+              "enum": [
+                "add_alignment_pin",
+                "add_boolean",
+                "add_chamfer",
+                "add_dovetail",
+                "add_extrude",
+                "add_fillet",
+                "add_hole",
+                "add_joint",
+                "add_loft",
+                "add_mirror",
+                "add_pattern",
+                "add_pin",
+                "add_revolve",
+                "add_shell",
+                "add_sketch",
+                "add_snap_fit",
+                "add_standard_part",
+                "add_sweep",
+                "apply_calibration",
+                "create_part",
+                "delete_feature",
+                "delete_parameter",
+                "delete_part",
+                "edit_sketch",
+                "export",
+                "export_slicer_3mf",
+                "make_parameter",
+                "open_in_slicer",
+                "place_part",
+                "propose_fit_correction",
+                "rename_parameter",
+                "set_alias",
+                "set_feature",
+                "set_orientation",
+                "set_parameter",
+                "set_skeleton",
+                "set_target"
+              ],
+              "type": "string"
+            },
+            "type": "array"
           }
         },
         "required": [

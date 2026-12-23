@@ -14,7 +14,7 @@
 
 use acw_agent::{
     Answered, Cause, Confirm, Conversation, Depth, Finished, Host, Outcome, PlanInput, SYSTEM,
-    Verdict, Waiting,
+    USE_TOOL, Verdict, Waiting,
 };
 use acw_gateway::{ChatRequest, Part, Reply, Stop, ToolCall, Usage};
 use acw_tools::spec::{Effect, Risk};
@@ -83,6 +83,9 @@ impl App {
 
 impl Host for App {
     fn run(&mut self, ctx: &Context, call: &ToolCall, _: bool) -> Option<Answered> {
+        if let Err(error) = self.registry.check(ctx, &call.name, &call.input) {
+            return Some(Answered::plain(json!({ "ok": false, "error": error })));
+        }
         self.ran.push((call.name.clone(), *ctx));
         let quotes = self.imported && call.name == "get_model_summary";
         let printer = if self.imported {
@@ -206,6 +209,75 @@ fn an_imported_name_read_while_planning_holds_the_build_to_a_click() {
         app.ran.iter().all(|(name, _)| name != "export"),
         "the export did not run without the user's click"
     );
+}
+
+/// F-307: a build in a small window reaches a tool outside its list with
+/// `use_tool`. The gate, the click and the action log see the tool itself.
+#[test]
+fn a_tool_reached_through_use_tool_waits_for_the_same_click() {
+    let using = |tool: &str, input: Value| (USE_TOOL, json!({ "tool": tool, "input": input }));
+    let export = json!({ "part": "plate", "format": "step" });
+    let mut chat = Conversation::starting_at(1);
+    let mut app = App::new(true);
+    let (turn, _) = built(&mut chat, &mut app);
+    chat.finish(
+        turn,
+        String::new(),
+        replied(&[using("export", export.clone())]),
+        &mut app,
+    );
+    let waiting = chat.confirming().unwrap();
+    assert_eq!(waiting.call.name, "export");
+    assert_eq!(waiting.call.input, export);
+    assert_eq!(waiting.why, Confirm::AfterOutsideText);
+    assert!(app.ran.iter().all(|(name, _)| name != "export"));
+    // After the click it runs as the tool it is.
+    let next = chat.confirm(true, &mut app).unwrap();
+    assert_eq!(app.ran.last().unwrap().0, "export");
+    // The model sees its own call again, with the result under its id.
+    let Finished::Next { request, .. } = next else {
+        panic!("the turn goes on");
+    };
+    let last = &request.messages[request.messages.len() - 2];
+    assert!(matches!(&last.parts[0], Part::ToolCall(call) if call.name == USE_TOOL));
+}
+
+/// F-810: `use_tool` opens no door. The gate refuses what no model may call,
+/// and what belongs to another phase, as it does for a call by name.
+#[test]
+fn use_tool_reaches_nothing_the_gate_refuses() {
+    let registry = Registry::new();
+    let closed: Vec<(&str, Value)> = registry
+        .entries()
+        .filter(|entry| !policy::offered(entry.spec, &Context::agent(Phase::Act)))
+        .map(|entry| (entry.spec.name, entry.example().input))
+        .collect();
+    for name in ["ask_questions", "submit_plan", "record_print"] {
+        assert!(closed.iter().any(|(closed, _)| *closed == name), "{name}");
+    }
+    for (name, input) in closed {
+        let mut chat = Conversation::starting_at(1);
+        let mut app = App::new(false);
+        let (turn, _) = built(&mut chat, &mut app);
+        let ran = app.ran.len();
+        let call = (USE_TOOL, json!({ "tool": name, "input": input }));
+        let next = chat.finish(turn, String::new(), replied(&[call]), &mut app);
+        // The build goes on, and nothing waits for a click that would run it.
+        let Finished::Next { request, .. } = next else {
+            panic!("{name}: the turn goes on");
+        };
+        assert_eq!(app.ran.len(), ran, "{name} ran");
+        let last = request.messages.last().unwrap();
+        let Some(Part::ToolResult(result)) = last.parts.first() else {
+            panic!("{name}: a result");
+        };
+        assert!(result.is_error, "{name}: {}", result.content);
+        assert!(
+            result.content.contains("DENIED"),
+            "{name}: {}",
+            result.content
+        );
+    }
 }
 
 #[test]
