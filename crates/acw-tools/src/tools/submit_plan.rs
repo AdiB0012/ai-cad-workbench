@@ -58,10 +58,11 @@ pub struct Assertion {
     /// min_mm and max_mm, for its diameter: the app's rules size every
     /// other hole. clearance: the shortest distance from the face
     /// `ref` to the face `to` is at least min_mm, and at most max_mm where
-    /// given. fits_target: the part fits its printer, as it prints or
-    /// turned a quarter turn. checks_pass: every print check of the part
-    /// passes. A warning fails it, so leave it out for a part whose
-    /// overhang is meant, such as a snap hook's barb.
+    /// given, but none to the floor of a hole whose depth the app decides.
+    /// fits_target: the part fits its printer, as it prints or turned a
+    /// quarter turn. checks_pass: every print check of the part passes. A
+    /// warning fails it, so leave it out for a part whose overhang is
+    /// meant, such as a snap hook's barb.
     pub kind: AssertionKind,
     /// The part it is about.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -85,9 +86,10 @@ pub struct Assertion {
     /// rect or slot `e` has `base.side[e.south]`, east, north and west, its
     /// length running east, and `e.south_east` at a round corner; a polygon
     /// has `e.s1`, `e.s2` and so on. A pocket is an extrude too: its floor is
-    /// its `.end`, or its `.start` when it is symmetric. A hole at point `a`
-    /// names `holes[a].wall`, and its floor `holes[a].floor`, or
-    /// `holes[a].seat` for a bearing seat.
+    /// its `.end`, or its `.start` when it is symmetric. A hole feature
+    /// `bolt` names `bolt[a].wall` at its point `a`, and its floor
+    /// `bolt[a].floor`, `bolt[a].seat` for a bearing seat, or `bolt[a].nut`
+    /// for a captive nut's pocket; a through hole has none.
     #[serde(rename = "ref", default, skip_serializing_if = "Option::is_none")]
     pub reference: Option<FaceName>,
     /// clearance: the face the distance is measured to, named as `ref` is.
@@ -208,6 +210,32 @@ impl Assertion {
     }
 }
 
+/// A hole of `kind`, as a sentence says it.
+fn hole_of(kind: HoleKind) -> &'static str {
+    match kind {
+        HoleKind::Plain => "a plain hole",
+        HoleKind::Clearance => "a clearance hole",
+        HoleKind::HeatInsert => "a heat insert's hole",
+        HoleKind::Tapped => "a tapped hole",
+        HoleKind::CaptiveNut => "a captive nut's pocket",
+        HoleKind::BearingSeat => "a bearing seat",
+    }
+}
+
+/// Whether `face` lies as deep as the hole feature `hole` goes: the floor
+/// of its hole, a nut's pocket or a bearing's seat, also in a copy that a
+/// pattern or a mirror made (Appendix B, 5.1). An alias does not say which
+/// feature it is of, so Verify alone sees that one.
+fn at_depth_of(face: &FaceName, hole: &Id) -> bool {
+    let Some((path, role)) = face.as_str().rsplit_once('.') else {
+        return false;
+    };
+    matches!(role, "floor" | "nut" | "seat")
+        && path
+            .split('/')
+            .any(|step| step.split(['[', '.']).next() == Some(hole.as_str()))
+}
+
 /// The most sizes one plan names. Verify moves each of them once or twice,
 /// and more sliders than this help no one.
 pub const MAX_PARAMETERS: usize = 12;
@@ -310,6 +338,46 @@ impl SubmitPlanInput {
         }
     }
 
+    /// The core rule (AD-04) for a hole's depth. Where the plan itself says
+    /// that a hole is of a kind whose depth the rules engine decides, a
+    /// largest distance to its floor is the model's guess at that depth, and
+    /// Verify would hold a right part against it. A smallest one alone may be
+    /// the user's own wish: the material to leave under the hole.
+    fn check_depths(&self) -> Result<(), Problem> {
+        let sized = |a: &Assertion| {
+            let kind = a.hole_kind.filter(|kind| kind.depth_from_table())?;
+            Some((a.part.clone()?, a.feature.clone()?, kind))
+        };
+        let holes: Vec<(Id, Id, HoleKind)> = self.assertions.iter().filter_map(sized).collect();
+        for (i, a) in self.assertions.iter().enumerate() {
+            if a.kind != AssertionKind::Clearance || a.max_mm.is_none() {
+                continue;
+            }
+            let at_floor = |hole: &Id| {
+                [&a.reference, &a.to]
+                    .into_iter()
+                    .flatten()
+                    .any(|face| at_depth_of(face, hole))
+            };
+            let guessed = holes
+                .iter()
+                .find(|(part, hole, _)| a.part.as_ref() == Some(part) && at_floor(hole));
+            if let Some((_, hole, kind)) = guessed {
+                return Err(Problem::new(
+                    format!("assertions[{i}].max_mm"),
+                    format!(
+                        "{} is {}, and the app's rules decide how deep it goes: leave this check \
+                         out. Only where the user asked for material under it, give min_mm \
+                         alone, from its floor to the face below",
+                        hole.as_str(),
+                        hole_of(*kind)
+                    ),
+                ));
+            }
+        }
+        Ok(())
+    }
+
     fn check_parameters(&self) -> Result<(), Problem> {
         let mut seen = std::collections::BTreeSet::new();
         for (i, p) in self.key_sizes().enumerate() {
@@ -359,7 +427,7 @@ impl Validate for SubmitPlanInput {
                 Problem::new(field, message)
             })?;
         }
-        Ok(())
+        self.check_depths()
     }
 }
 

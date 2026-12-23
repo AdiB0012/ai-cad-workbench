@@ -11,9 +11,10 @@
               "Create the part lid: 40 x 30 x 4 mm",
               "The hook in the middle of its top, its barb along the long side",
               "Create the part keeper: 40 x 20 x 10 mm",
-              "The catch in the middle of its top"
+              "A 1 mm chamfer on the edge at the hook's foot",
+              "The catch in its top, with the barb's underside 15 mm from the end at the lid"
             ],
-            "tools": ["create_part", "add_sketch", "add_extrude", "add_snap_fit"],
+            "tools": ["create_part", "add_sketch", "add_extrude", "add_chamfer", "add_snap_fit"],
             "assertions": [
               {
                 "id": "lid_long",
@@ -142,13 +143,23 @@
           }
         },
         {
+          "tool": "add_chamfer",
+          "input": {
+            "part": "keeper",
+            "id": "foot",
+            "intent": "Clears the rounding at the hook's foot",
+            "edges": [{"id": "at_lid", "edge": ["block.end", "block.side[left]"]}],
+            "distance_mm": 1
+          }
+        },
+        {
           "tool": "add_snap_fit",
           "input": {
             "part": "keeper",
             "id": "clip",
             "intent": "The snap that joins lid and keeper",
             "on": {"face": "block.end"},
-            "at": [{"id": "middle", "at_mm": [0, 0]}],
+            "at": [{"id": "barb", "at_mm": [-3.961, 0]}],
             "end": "catch",
             "toward_deg": 0,
             "length_mm": 15,
