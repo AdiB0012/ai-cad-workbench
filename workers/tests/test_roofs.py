@@ -11,6 +11,7 @@ import pytest
 from acw_geometry.checks import check, check_request
 from test_blends import FRONT, chamfer, edge, fillet
 from test_checks import HANG, ledge, outline
+from test_profiles import Z_AXIS, arc, line, revolve
 from test_rebuild import extrude, part, plate, rect, sketch
 
 HOLE, SPAN = {**HANG, "max_d_mm": 6.35}, {**HANG, "max_span_mm": 10.0}
@@ -99,6 +100,86 @@ def test_a_hole_with_a_rounded_mouth_or_one_across_it_is_still_a_hole() -> None:
                             sketch("v", [circle("v", 20, -10, 5)]), extrude("down", "v", 40.0, operation="cut")))
     assert found(crossed) == {}
     assert crossed["horizontal_hole"]["widest_mm"] == pytest.approx(5.0)
+
+
+def tunnel(rise: float) -> list[dict[str, Any]]:
+    """The block with a tunnel through it, 8 mm wide, whose arched roof rises
+    by `rise`."""
+    return block(*bore("tunnel", [line("l", [16, 0], [16, 10]), arc("roof", [16, 10], [20, 10 + rise], [24, 10]),
+                                  line("r", [24, 10], [24, 0]), line("f", [24, 0], [16, 0])]))
+
+
+def test_an_arch_counts_as_a_hole_only_where_it_comes_down_on_both_hands() -> None:
+    # Half a circle does, as the top of a hole of its diameter.
+    assert checked(tunnel(4.0))["horizontal_hole"]["widest_mm"] == pytest.approx(8.0)
+    # Such a flat arch is part of a circle 40 mm across, but a bridge of 8.
+    flat = checked(tunnel(0.4))
+    assert flat["horizontal_hole"]["widest_mm"] is None
+    assert flat["bridge"]["longest_mm"] == pytest.approx(8.0)
+    assert found(flat) == {}
+    # Two arcs that lean on each other are no circle either.
+    top = 10 + 10 * math.sin(math.pi / 3)
+    pointed = checked(block(*bore("tunnel", [
+        line("l", [15, 0], [15, 10]), arc("a", [15, 10], [25 - 10 * math.cos(math.pi / 6), 15], [20, top]),
+        arc("b", [20, top], [15 + 10 * math.cos(math.pi / 6), 15], [25, 10]),
+        line("r", [25, 10], [25, 0]), line("f", [25, 0], [15, 0])])))
+    assert pointed["horizontal_hole"]["widest_mm"] is None
+    assert pointed["bridge"]["longest_mm"] == pytest.approx(10 * math.sqrt(2) - 10, abs=1e-3)
+
+
+def test_a_hole_drawn_as_two_arcs_is_one_hole() -> None:
+    halves = [arc("a", [20, 10], [15, 15], [20, 20]), arc("b", [20, 20], [25, 15], [20, 10])]
+    answer = checked(block(*bore("bore", halves)))
+    assert answer["horizontal_hole"]["widest_mm"] == pytest.approx(10.0)
+    assert found(answer) == {"horizontal_hole": ["bore.side[a]"]}
+
+
+def test_a_groove_round_an_upright_shaft_is_an_overhang() -> None:
+    profile = [line("a", [0, 0], [20, 0]), line("b", [20, 0], [20, 10]), arc("g", [20, 10], [15, 15], [20, 20]),
+               line("c", [20, 20], [20, 30]), line("d", [20, 30], [0, 30]), line("e", [0, 30], [0, 0])]
+    answer = checked([sketch("s", profile, plane="XZ"), revolve("shaft", "s", Z_AXIS)])
+    assert answer["horizontal_hole"]["widest_mm"] is None
+    assert found(answer) == {"overhang": ["shaft.side[g]"]}
+
+
+def test_the_round_bottom_of_a_hole_changes_nothing() -> None:
+    blind = [*block(), sketch("h", [circle("h", 20, 15, 8)], plane="XZ"),
+             extrude("bore", "h", 12.0, operation="cut"),
+             fillet("round", [edge("e", ["bore.end", "bore.side[h]"])], 2.0)]
+    assert checked(blind)["horizontal_hole"]["widest_mm"] == pytest.approx(8.0)
+
+
+@pytest.mark.parametrize(("d_mm", "faces"), [(6.0, []), (10.0, ["dome.side[b]"])])
+def test_a_round_ceiling_counts_as_a_hole(d_mm: float, faces: list[str]) -> None:
+    r = d_mm / 2
+    profile = [line("a", [0, 0], [r, 0]), arc("b", [r, 0], [r * math.sqrt(0.5), r * math.sqrt(0.5)], [0, r]),
+               line("c", [0, r], [0, 0])]
+    answer = checked([sketch("s", rect("e", -10, -10, 10, 10)), extrude("block", "s", 20.0),
+                      sketch("d", profile, plane="XZ"), revolve("dome", "d", Z_AXIS, operation="cut")])
+    assert answer["horizontal_hole"]["widest_mm"] == pytest.approx(d_mm)
+    assert found(answer) == ({"horizontal_hole": faces} if faces else {})
+
+
+def pointed(tip_mm: float) -> list[dict[str, Any]]:
+    """The block with an upright hole 10 mm across from below, whose end is a
+    cone `tip_mm` high."""
+    profile = [line("a", [0, -1], [5, -1]), line("b", [5, -1], [5, 10]), line("c", [5, 10], [0, 10 + tip_mm]),
+               line("d", [0, 10 + tip_mm], [0, -1])]
+    return [sketch("s", rect("e", -20, -20, 20, 20)), extrude("block", "s", 20.0), sketch("t", profile, plane="XZ"),
+            revolve("drill", "t", Z_AXIS, operation="cut")]
+
+
+def test_the_tip_of_a_cone_leans_as_the_cone_does() -> None:
+    # A 45 degree cone prints by itself, its tip too.
+    answer = checked(pointed(5.0))
+    assert found(answer) == {}
+    assert answer["overhang"]["angle_deg"] == pytest.approx(45.0)
+    assert answer["bridge"]["longest_mm"] is None
+    # A flatter one is one roof, held all round.
+    answer = checked(pointed(3.0))
+    assert found(answer) == {}
+    assert answer["overhang"]["angle_deg"] == 0.0
+    assert answer["bridge"]["longest_mm"] == pytest.approx(10.0, abs=0.05)
 
 
 def test_the_foot_of_an_arm_rounded_into_its_post_is_no_hole() -> None:
@@ -209,6 +290,24 @@ def test_a_closed_hollow_counts_when_its_roof_needs_support() -> None:
 CORNER = {"sharp_corner": {"load": "Z", "max_turn_deg": 45.0}}
 
 
+def hook() -> list[dict[str, Any]]:
+    """A post 5 mm thick with a hook whose underside leans 45 degrees."""
+    return [sketch("s", outline("h", [(0, 0), (5, 0), (5, 12), (8, 9), (8, 20), (0, 20)]), plane="XZ"),
+            extrude("hook", "s", 20.0)]
+
+
+def test_a_tip_that_hangs_is_an_island_though_its_faces_lean_little() -> None:
+    answer = checked(hook())
+    assert found(answer) == {"island": ["hook.side[h2]"]}
+    assert answer["overhang"]["angle_deg"] == pytest.approx(45.0)
+    # In a closed hollow, nothing takes its support out again.
+    profile = [line("a", [0, 5], [5, 5]), line("b", [5, 5], [5, 25]), line("c", [5, 25], [2, 28]),
+               line("d", [2, 28], [0, 20]), line("e", [0, 20], [0, 5])]
+    hollow = [sketch("s", rect("e", -10, -10, 10, 10)), extrude("block", "s", 40.0),
+              sketch("t", profile, plane="XZ"), revolve("hollow", "t", Z_AXIS, operation="cut")]
+    assert found(checked(hollow)) == {"island": ["hollow.side[d]"], "trapped_volume": ["hollow.side[d]"]}
+
+
 def cornered(features: list[dict[str, Any]], load: str = "Z") -> dict[str, Any]:
     params = {**part(*features), "checks": {"sharp_corner": {"load": load, "max_turn_deg": 45.0}}}
     assert check_request(params["checks"]) is None
@@ -246,6 +345,18 @@ def test_the_load_goes_by_the_model_however_the_part_lies() -> None:
     params = {**part(*post()), "checks": CORNER}
     lying = {**params, "orientation": {"face": "plate.side[e_front]"}}
     assert check(lying) == check(params)
+
+
+def test_a_round_wall_has_sharp_corners_too() -> None:
+    # The wall curves out over the floor, a quarter of a circle.
+    half = 10 * math.sqrt(0.5)
+    profile = [line("a", [0, 0], [40, 0]), line("b", [40, 0], [40, 5]), line("floor", [40, 5], [10, 5]),
+               arc("wall", [10, 5], [20 - half, 5 + half], [20, 15]), line("c", [20, 15], [20, 20]),
+               line("d", [20, 20], [0, 20]), line("e", [0, 20], [0, 0])]
+    features = [sketch("s", profile, plane="XZ"), extrude("body", "s", 20.0)]
+    corner = {"count": 1, "faces": ["body.side[floor]", "body.side[wall]"], "unnamed": 0}
+    assert cornered(features) == cornered(features, load="X") == corner
+    assert cornered(features, load="Y")["count"] == 0
 
 
 def test_the_corners_of_holes_and_fits_stay_as_they_are() -> None:

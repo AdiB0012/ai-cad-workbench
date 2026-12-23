@@ -10,8 +10,9 @@ A load that runs along an edge does not turn there, so only the edges that
 lie across the main load count, those more than `ALONG_DEG` from its axis.
 
 Two kinds of corner are left out, since rounding them would spoil what they
-are for: the bottom of a round hole, and any corner of a feature whose size
-is a fit, such as a captive nut's pocket or a dovetail.
+are for: the bottom of a round hole, where the edge runs round its wall, and
+any corner of a feature whose size is a fit, such as a captive nut's pocket
+or a dovetail.
 """
 
 from __future__ import annotations
@@ -39,8 +40,7 @@ def sharp_corners(skin: Skin, load: tuple[float, float, float], max_turn_deg: fl
     t, k = np.nonzero(skin.across > side)
     other = skin.across[t, k]
     t2, k2 = other // 3, other % 3
-    left_out = np.array([face.hollow_d_mm > 0.0 or i in kept for i, face in enumerate(skin.faces)],
-                        dtype=bool)
+    left_out = np.array([i in kept for i in range(len(skin.faces))], dtype=bool)
     f, g = skin.face_of[t], skin.face_of[t2]
     apart = (f != g) & ~left_out[f] & ~left_out[g]
     t, k, t2, k2, f, g = t[apart], k[apart], t2[apart], k2[apart], f[apart], g[apart]
@@ -56,9 +56,17 @@ def sharp_corners(skin: Skin, load: tuple[float, float, float], max_turn_deg: fl
     edge = skin.points[b] - skin.points[a]
     length = np.sqrt((edge * edge).sum(axis=1))
     along = np.abs((edge * np.array(load)).sum(axis=1))
-    sharp = ((turn > max_turn_deg + ANGLE_SLACK_DEG) & (ahead > TINY_MM) & (length > TINY_MM)
+    bottom = _round_wall(skin, f, a, edge) | _round_wall(skin, g, c, edge)
+    sharp = ((turn > max_turn_deg + ANGLE_SLACK_DEG) & (ahead > TINY_MM) & (length > TINY_MM) & ~bottom
              & (along < length * math.cos(math.radians(ALONG_DEG + ANGLE_SLACK_DEG))))
     return sorted({(int(min(p, q)), int(max(p, q))) for p, q in zip(f[sharp], g[sharp], strict=True)})
+
+
+def _round_wall(skin: Skin, faces: np.ndarray, at: np.ndarray, edge: np.ndarray) -> np.ndarray:
+    """Whether each `edge`, which starts at the point `at`, runs round the
+    hole whose wall is its face of `faces`, so square to the hole."""
+    hollow = np.array([face.hollow_d_mm > 0.0 for face in skin.faces], dtype=bool)
+    return np.asarray(hollow[faces] & (np.abs((edge * skin.along[at]).sum(axis=1)) <= TINY_MM))
 
 
 def _turn_deg(a: np.ndarray, b: np.ndarray) -> np.ndarray:

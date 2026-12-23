@@ -19,6 +19,7 @@ from acw_geometry.rebuild import rebuild_part, replay
 from acw_geometry.server import INVALID_PARAMS, REBUILD_FAILED, Kernel, export, printability, rebuild
 from test_checks import HANG, ledge, outline, widening
 from test_rebuild import extrude, part, plate, rect, sketch
+from test_roofs import hook
 
 # What a query for the ways to lay a part down asks.
 WAYS = {"what": "orientations", **HANG, "max_d_mm": 6.35, "max_span_mm": 10.0}
@@ -352,3 +353,12 @@ def test_the_server_says_why_a_part_cannot_be_exported_as_it_lies(tmp_path: Path
     {**WAYS, "refs": []}, {**WAYS, "face": 3}, {"what": "orientations", "face": "a.b"}])
 def test_a_query_for_ways_takes_only_its_limits(spec: dict[str, Any]) -> None:
     assert orientations_request(spec) is not None
+
+
+def test_a_hook_takes_support_where_it_starts() -> None:
+    # Its underside leans 45 degrees, but its tip starts in mid-air (F-504).
+    answer = ways(hook())
+    # Under the 3 mm the hook sticks out, up to 9 to 12 mm, 20 mm deep.
+    assert way(answer, "+Z")["support_mm3"] == pytest.approx(3 * 20 * 10.5, rel=0.01)
+    assert way(answer, "+Z")["overhang_deg"] == pytest.approx(45.0)
+    assert way(answer, "-Z")["support_mm3"] == 0.0

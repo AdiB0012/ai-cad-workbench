@@ -43,6 +43,8 @@ Vec = tuple[float, float, float]
 # A flat face's normal this close to an axis, in each part, is the axis, so
 # rounding in the kernel does not tilt a ceiling by a hair.
 AXIS_SLACK = 1e-9
+# A point of a round face this close to its axis, in mm, is its tip.
+TIP_MM = 1e-6
 
 
 @dataclass(frozen=True)
@@ -56,6 +58,9 @@ class SkinFace:
     # The diameter of a round face that curves around empty space, such as a
     # hole's wall; a cone's is its largest. 0 for any other face.
     hollow_d_mm: float
+    # The round surface such a face lies on: faces that a cut left of one
+    # surface share its number. -1 for any other face.
+    round: int
     # Which closed hollow of the part it bounds, or -1 for the outside.
     hollow: int
 
@@ -68,6 +73,9 @@ class Skin:
     # exact surface at each.
     points: np.ndarray
     normals: np.ndarray
+    # Which way a hole runs at each point of its round wall: along its axis,
+    # or round the ring of a torus. 0 on a sphere and on any other face.
+    along: np.ndarray
     # Points that are one on the part carry the same number here.
     weld: np.ndarray
     # The three points of each triangle, counter-clockwise from outside, and
@@ -86,7 +94,8 @@ class Skin:
     def turned(self, rows: Sequence[Vec]) -> Skin:
         """The skin turned by the matrix with these `rows`."""
         turn = np.array(rows)
-        return replace(self, points=_turn(self.points, turn), normals=_turn(self.normals, turn))
+        return replace(self, points=_turn(self.points, turn), normals=_turn(self.normals, turn),
+                       along=_turn(self.along, turn))
 
 
 def _turn(vectors: np.ndarray, rows: np.ndarray) -> np.ndarray:
@@ -100,6 +109,8 @@ def skin_of(bodies: list[Body]) -> Skin:
     """The skin of `bodies`."""
     points: list[Vec] = []
     normals: list[Vec] = []
+    along: list[Vec] = []
+    rounds: dict[tuple[float, ...], int] = {}
     corners: list[np.ndarray] = []
     face_of: list[np.ndarray] = []
     faces: list[SkinFace] = []
@@ -125,11 +136,18 @@ def skin_of(bodies: list[Body]) -> Skin:
             surface = BRepAdaptor_Surface(face)
             around = 0.0
             if found is not None:
-                corners.append(found + base)
+                found = _pointed(surface, found + base, points, normals, base, joined)
+                corners.append(found)
                 face_of.append(np.full(len(found), number))
                 around = _hollow_d(surface, points, normals, base)
                 edges.join(face, base, joined)
-            faces.append(SkinFace(place, face, surface.GetType() == GeomAbs_Plane, around, hollow))
+            alike = -1
+            if around > 0.0:
+                alike = rounds.setdefault((place, *_round_key(surface)), len(rounds))
+                along += [_runs(surface, p) for p in points[base:]]
+            else:
+                along += [(0.0, 0.0, 0.0)] * (len(points) - base)
+            faces.append(SkinFace(place, face, surface.GetType() == GeomAbs_Plane, around, alike, hollow))
         hollows += len(inside)
     triangles = np.concatenate(corners) if corners else np.zeros((0, 3), dtype=np.int64)
     pairs = np.array(joined, dtype=np.int64).reshape(-1, 2)
@@ -137,6 +155,7 @@ def skin_of(bodies: list[Body]) -> Skin:
     return Skin(
         points=np.array(points).reshape(-1, 3),
         normals=np.array(normals).reshape(-1, 3),
+        along=np.array(along).reshape(-1, 3),
         weld=weld,
         corners=triangles,
         face_of=np.concatenate(face_of) if face_of else np.zeros(0, dtype=np.int64),
@@ -178,6 +197,42 @@ def _face(face: TopoDS_Face, points: list[Vec], normals: list[Vec]) -> np.ndarra
     return corners[:, ::-1] if reverse != moved.IsNegative() else corners
 
 
+def _pointed(surface: BRepAdaptor_Surface, triangles: np.ndarray, points: list[Vec], normals: list[Vec],
+             base: int, joined: list[tuple[int, int]]) -> np.ndarray:
+    """The `triangles` of a face whose points start at `base`, with a point
+    of its own for each triangle at a sharp tip.
+
+    A cone has no one normal at its tip, and the kernel puts a mean of
+    several there, which leans more than the cone does anywhere. The cone's
+    normal stays the same all the way down a line from the tip, so each
+    triangle takes that of its next corner."""
+    kind = surface.GetType()
+    if kind == GeomAbs_Cone:
+        axis = surface.Cone().Axis()
+    elif kind == GeomAbs_Torus:
+        axis = surface.Torus().Axis()
+    else:
+        return triangles
+    tips = {base + i for i, p in enumerate(points[base:])
+            if gp_Pnt(*p).Distance(_on_axis(axis, gp_Pnt(*p))) <= TIP_MM}
+    if not tips:
+        return triangles
+    kept = []
+    for corners in triangles.tolist():
+        at = [k for k, corner in enumerate(corners) if corner in tips]
+        # Two corners at the tip leave no triangle.
+        if len(at) > 1:
+            continue
+        for k in at:
+            tip = corners[k]
+            joined.append((tip, len(points)))
+            corners[k] = len(points)
+            points.append(points[tip])
+            normals.append(normals[corners[(k + 1) % 3]])
+        kept.append(corners)
+    return np.array(kept, dtype=np.int64).reshape(-1, 3)
+
+
 def _snapped(direction: Vec) -> Vec:
     for axis in ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)):
         for way in (axis, (-axis[0], -axis[1], -axis[2])):
@@ -209,6 +264,60 @@ def _hollow_d(surface: BRepAdaptor_Surface, points: list[Vec], normals: list[Vec
     if kind == GeomAbs_Torus:
         return float(2.0 * surface.Torus().MinorRadius())
     return around
+
+
+def _round_key(surface: BRepAdaptor_Surface) -> tuple[float, ...]:
+    """Numbers that say which round surface this is, the same for every face
+    that lies on it."""
+    kind = surface.GetType()
+    if kind == GeomAbs_Sphere:
+        ball = surface.Sphere()
+        at, way, sizes = ball.Location(), (0.0, 0.0, 0.0), (ball.Radius(),)
+    elif kind == GeomAbs_Cylinder:
+        tube = surface.Cylinder()
+        at, way = _on_axis(tube.Axis(), gp_Pnt()), _one_way(tube.Axis())
+        sizes = (tube.Radius(),)
+    elif kind == GeomAbs_Cone:
+        cone = surface.Cone()
+        at, way, sizes = cone.Apex(), _one_way(cone.Axis()), (abs(cone.SemiAngle()),)
+    else:
+        ring = surface.Torus()
+        at, way = ring.Location(), _one_way(ring.Axis())
+        sizes = (ring.MajorRadius(), ring.MinorRadius())
+    places = (at.X(), at.Y(), at.Z(), *sizes)
+    return (float(kind.value), *(round(place, 4) + 0.0 for place in places),
+            *(round(part, 6) + 0.0 for part in way))
+
+
+def _runs(surface: BRepAdaptor_Surface, p: Vec) -> Vec:
+    """Which way the hole with the round wall `surface` runs at `p`."""
+    kind = surface.GetType()
+    if kind == GeomAbs_Sphere:
+        return (0.0, 0.0, 0.0)
+    if kind == GeomAbs_Cylinder:
+        return _one_way(surface.Cylinder().Axis())
+    if kind == GeomAbs_Cone:
+        return _one_way(surface.Cone().Axis())
+    # Round the ring: square to its axis and to the way out from it.
+    axis = surface.Torus().Axis()
+    foot = _on_axis(axis, gp_Pnt(*p))
+    way = _one_way(axis)
+    out = (p[0] - foot.X(), p[1] - foot.Y(), p[2] - foot.Z())
+    round_ = (way[1] * out[2] - way[2] * out[1], way[2] * out[0] - way[0] * out[2],
+              way[0] * out[1] - way[1] * out[0])
+    length = (round_[0] ** 2 + round_[1] ** 2 + round_[2] ** 2) ** 0.5
+    if length <= AXIS_SLACK:
+        return (0.0, 0.0, 0.0)
+    return (round_[0] / length, round_[1] / length, round_[2] / length)
+
+
+def _one_way(axis: gp_Ax1) -> Vec:
+    """The direction of `axis`, turned so that two faces of one hole agree on
+    it: its first part that is not 0 is positive."""
+    way = axis.Direction()
+    parts = (way.X(), way.Y(), way.Z())
+    first = next((part for part in parts if abs(part) > AXIS_SLACK), 1.0)
+    return parts if first > 0.0 else (-parts[0], -parts[1], -parts[2])
 
 
 def _middle(surface: BRepAdaptor_Surface, p: gp_Pnt) -> gp_Pnt:

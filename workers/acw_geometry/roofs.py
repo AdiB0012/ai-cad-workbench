@@ -7,8 +7,9 @@ each what it is:
 
 - an **island** starts in mid-air: nothing of the part is under it or
   beside it when its first layer is drawn;
-- a **hole** is the top of a round hole that lies on its side. It counts by
-  its diameter;
+- a **hole** is the top of a round hole that lies on its side: its wall
+  comes down on either hand to where it prints by itself. It counts by its
+  diameter. An arch too flat for that is judged as a bridge;
 - a **bridge** is held on both sides, so its lines can be drawn across from
   one side to the other. It counts by its span, the longest line in the
   direction that needs the shortest ones, as a slicer picks it;
@@ -51,10 +52,12 @@ STRAIGHT_DOWN = 1e-9
 LEVEL_MM = 1e-5
 # Lengths below this, in mm, are rounding.
 TINY_MM = 1e-6
-# The top of a hole has a side on either hand; the arc of a cove ends at its
-# top. A side counts from this lean of its normal, a sixth of the way to
-# level, well past the mesh's rounding.
-BOTH_SIDES = 0.15
+# A hole lies on its side where it runs nearer to level than to upright: the
+# level part of its direction is longer than this.
+ON_ITS_SIDE = math.sqrt(0.5)
+# A round pocket is as good as a hole when its wall comes down through half
+# a turn, as at the round end of one. Its mesh may miss that by this much.
+HALF_TURN_DEG = 181.0
 # A bridge tries the directions of its own edges, the longest first, at most
 # this many, and every `TURN_DEG` degrees.
 EDGE_WAYS = 24
@@ -75,7 +78,7 @@ class Hang:
 @dataclass(frozen=True)
 class Roof:
     """One connected piece of surface that hangs over too steeply to print
-    by itself."""
+    by itself, or that starts in mid-air."""
 
     kind: Kind
     # A hole's diameter, a bridge's span; 0 for the others.
@@ -93,8 +96,8 @@ class Roofs:
     """Every roof of a part."""
 
     roofs: list[Roof]
-    # The steepest overhang of the surface that is no island, no hole's top
-    # and no bridge, in degrees from the vertical.
+    # The steepest overhang of the surface that is no steep island, no hole's
+    # top and no bridge, in degrees from the vertical.
     steepest_deg: float
 
 
@@ -119,9 +122,25 @@ def roofs_of(skin: Skin, lowest: float, hang: Hang) -> Roofs:
             if roof.kind != "overhang":
                 judged[skin.face_of[roof.triangles]] = True
     over = [roof.angle_deg for roof in found if roof.kind == "overhang"]
+    found += _gentle(skin, angle, steep, starts)
     rest = np.where(steep, 0.0, angle)[~judged[skin.face_of]]
     steepest = max([*over, float(rest.max()) if rest.size else 0.0])
     return Roofs(found, steepest + 0.0)
+
+
+def _gentle(skin: Skin, angle: np.ndarray, steep: np.ndarray, starts: list[_Start]) -> list[Roof]:
+    """The islands among `starts` with no steep surface around them, such as
+    the tip of a hook. Their faces would print by themselves if anything
+    held their first layer."""
+    found = []
+    first = np.unique(skin.weld[skin.corners][steep])
+    for start in starts:
+        if bool(np.isin(start.nodes, first).any()):
+            continue
+        triangles = np.flatnonzero(np.isin(skin.face_of, start.faces) & (angle > 0.0).any(axis=1))
+        if len(triangles):
+            found.append(Roof("island", 0.0, float(angle[triangles].max()), start.faces, triangles))
+    return found
 
 
 def islands_of(skin: Skin, lowest: float, min_gap_mm: float) -> list[tuple[int, ...]]:
@@ -280,6 +299,8 @@ class _Pieces:
     skin: Skin
     angle: np.ndarray
     steep: np.ndarray
+    # Which round surfaces of the skin are the walls of holes on their side.
+    lying: np.ndarray
     # The triangles with a steep part, and the roof each belongs to.
     hanging: np.ndarray
     roof: np.ndarray
@@ -343,7 +364,7 @@ class _Pieces:
             lines.append(np.concatenate([ends[0][:, :2], ends[1][:, :2]], axis=1))
             held.append(below)
             which.append(roof[cut])
-        return _Pieces(skin, angle, steep, hanging, roof, np.concatenate(lines),
+        return _Pieces(skin, angle, steep, _lying(skin, limit), hanging, roof, np.concatenate(lines),
                        np.concatenate(held), np.concatenate(which))
 
     def roofs(self, hang: Hang, first: np.ndarray) -> Iterator[Roof]:
@@ -365,32 +386,54 @@ class _Pieces:
             size = 0.0
             if bool(first[skin.weld[skin.corners[triangles]]][steep].any()):
                 kind = "island"
-            elif (around := self._hole(triangles, steep, faces)) is not None:
+            elif (around := self._hole(faces)) is not None:
                 kind, size = "hole", max(skin.faces[f].hollow_d_mm for f in around)
                 faces = around
             elif (span := span_of(self.lines[of], self.held[of], hang.max_ledge_mm)) is not None:
                 kind, size = "bridge", span
             yield Roof(kind, size, angle, tuple(int(f) for f in faces), triangles)
 
-    def _hole(self, triangles: np.ndarray, steep: np.ndarray, faces: np.ndarray) -> np.ndarray | None:
-        """The round faces of a roof that is the top of a hole, or None: its
-        surface has no flat part and curves down on either hand."""
-        skin = self.skin
-        if any(skin.faces[f].flat for f in faces):
+    def _hole(self, faces: np.ndarray) -> np.ndarray | None:
+        """The round ones of the `faces` of a roof that is the top of a hole,
+        or None: it has no flat part, and its widest round surface is the
+        wall of a hole on its side. A narrower one, such as the rounded
+        bottom of the hole, changes nothing."""
+        held = [self.skin.faces[f] for f in faces]
+        if any(face.flat for face in held):
             return None
-        around = np.array([f for f in faces if skin.faces[f].hollow_d_mm > 0.0], dtype=np.int64)
-        if not len(around):
+        widest = max(face.hollow_d_mm for face in held)
+        if widest <= 0.0 or not any(self.lying[face.round] for face in held
+                                    if face.hollow_d_mm >= widest - TINY_MM):
             return None
-        round_ = np.isin(skin.face_of[triangles], around)
-        level = skin.normals[skin.corners[triangles][round_][steep[round_]]][:, :2]
-        if not len(level):
-            return None
-        most = level[np.argmax(level[:, 0] ** 2 + level[:, 1] ** 2)]
-        length = math.hypot(float(most[0]), float(most[1]))
-        if length < BOTH_SIDES:
-            return None
-        lean = (level[:, 0] * most[0] + level[:, 1] * most[1]) / length
-        return around if float(lean.min()) <= -BOTH_SIDES else None
+        return np.array([f for f, face in zip(faces, held, strict=True) if face.hollow_d_mm > 0.0],
+                        dtype=np.int64)
+
+
+def _lying(skin: Skin, limit: float) -> np.ndarray:
+    """Which round surfaces of `skin` are the walls of holes that lie on
+    their side: seen along the way the hole runs, the wall comes down on
+    either hand to where it is no steeper than `limit`. A flat arch ends
+    before that, a cove curves to one hand only, and an upright hole runs
+    the wrong way."""
+    number = np.array([face.round for face in skin.faces], dtype=np.int64)
+    count = int(number.max(initial=-1)) + 1
+    at = np.full(len(skin.points), -1)
+    at[skin.corners] = number[skin.face_of][:, None]
+    x, y = skin.along[:, 0], skin.along[:, 1]
+    # How far each normal leans to the left of the way the hole runs.
+    lean = skin.normals[:, 1] * x - skin.normals[:, 0] * y
+    prints = (at >= 0) & (-skin.normals[:, 2] <= math.sin(math.radians(limit)))
+    level = prints & (np.hypot(x, y) > ON_ITS_SIDE)
+    either = [np.bincount(at[level & (hand * lean > TINY_MM)], minlength=count) > 0 for hand in (1, -1)]
+    lying = np.asarray(either[0] & either[1])
+    # A round pocket runs no way of its own.
+    balls = prints & ~skin.along.any(axis=1)
+    for ball in np.unique(at[balls]):
+        normals = skin.normals[balls & (at == ball)]
+        turn = np.sort(np.degrees(np.arctan2(normals[:, 1], normals[:, 0])))
+        gaps = np.diff(np.r_[turn, turn[0] + 360.0])
+        lying[ball] = float(gaps.max()) <= HALF_TURN_DEG
+    return lying
 
 
 def _stretch(angle: np.ndarray, steep: np.ndarray, limit: float) -> tuple[np.ndarray, np.ndarray]:

@@ -522,7 +522,11 @@ def _measured(surface: _Surface, up: Vec, axis: str | None, seat: _Seat, size: S
     needing = needing_support(roofs, limits.max_d_mm, limits.max_span_mm)
     propped = np.zeros(len(steep), dtype=bool)
     for roof in needing:
-        propped[roof.triangles] = True
+        own = roof.triangles
+        # An island whose faces all lean less needs support where it starts
+        # all the same.
+        gentle = roof.kind == "island" and not steep[own].any()
+        propped[own] |= down[own] > STRAIGHT if gentle else steep[own]
     # A step is as high as its layer times this, so it says how rough a
     # surface that leans comes out; a level one has no steps.
     lean = np.abs(down)
@@ -534,7 +538,7 @@ def _measured(surface: _Surface, up: Vec, axis: str | None, seat: _Seat, size: S
         "contact_mm2": _rounded(seat.area),
         "foot_mm": _rounded(seat.foot),
         "overhang_deg": _rounded(max([roofs.steepest_deg, *(roof.angle_deg for roof in needing)])),
-        "support_mm3": _rounded(_support(surface, up, down, steep & propped, lowest)),
+        "support_mm3": _rounded(_support(surface, up, down, propped, lowest)),
         "rough_share": _rounded(float((surface.areas * rough).sum()) / total) if total else 0.0,
     }
     if axis is not None:
