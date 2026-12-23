@@ -15,6 +15,7 @@ pub use acw_rules::hole::FitValue;
 pub use acw_rules::joint::{DovetailEnd, PinEnd};
 pub use acw_rules::orientation::{Axis, Up};
 pub use acw_rules::snap::{SnapEnd, SnapUse};
+pub use acw_rules::split::{End as SplitEnd, Shape as SplitShape};
 
 /// The schema version this module reads and writes.
 pub const SCHEMA_VERSION: u32 = 1;
@@ -122,6 +123,7 @@ pub enum Feature {
     AlignmentPin(AlignmentPin),
     Dovetail(Dovetail),
     SnapFit(SnapFit),
+    SplitJoint(SplitJoint),
 }
 
 impl Feature {
@@ -145,6 +147,7 @@ impl Feature {
             Self::AlignmentPin(_) => "alignment_pin",
             Self::Dovetail(_) => "dovetail",
             Self::SnapFit(_) => "snap_fit",
+            Self::SplitJoint(_) => "split_joint",
         }
     }
 
@@ -178,6 +181,7 @@ impl Feature {
             Self::AlignmentPin(f) => common!(f),
             Self::Dovetail(f) => common!(f),
             Self::SnapFit(f) => common!(f),
+            Self::SplitJoint(f) => common!(f),
         }
     }
 }
@@ -772,6 +776,48 @@ feature_type!(
         pub use_: SnapUse,
         pub fit: FitClass,
         /// Only on the end the fit table sizes.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub fit_correction: Option<FitCorrection>,
+    }
+);
+
+/// One place of a joint for split parts, with its id and the way it points
+/// in the face's frame, from its x axis.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct JointPoint {
+    pub id: String,
+    pub at: Point,
+    pub toward: Quantity,
+}
+
+feature_type!(
+    /// One end of a joint between the pieces of a split part (F-507): the
+    /// profiles that stand out of the cut, or the sockets they go into. Both
+    /// ends take the same shape, layout and fit class. The rules engine
+    /// draws the profile and sizes a socket from the part's fit table
+    /// (AD-04).
+    SplitJoint {
+        pub shape: SplitShape,
+        pub end: SplitEnd,
+        pub on: FaceRef,
+        pub at: Vec<JointPoint>,
+        /// The run, square to the way each point points.
+        pub length: Quantity,
+        /// The way each point points: how wide the profile is there. The
+        /// rules engine says which shapes take it, `depth` and `wall`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub width: Option<Quantity>,
+        /// Along the face's normal.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub depth: Option<Quantity>,
+        /// How far each point lies behind the wall a tab or a lug stands on.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub wall: Option<Quantity>,
+        /// Every shape but a lug, which takes nothing from the fit table.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub fit: Option<FitClass>,
+        /// Only on a socket.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub fit_correction: Option<FitCorrection>,
     }

@@ -478,7 +478,8 @@
             "pin",
             "alignment_pin",
             "dovetail",
-            "snap_fit"
+            "snap_fit",
+            "split_joint"
           ]
         }
       },
@@ -685,6 +686,18 @@
           },
           "then": {
             "$ref": "#/$defs/snap_fit"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "split_joint"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/split_joint"
           }
         }
       ]
@@ -1628,6 +1641,197 @@
             "once",
             "repeated"
           ]
+        },
+        "fit": {
+          "enum": [
+            "press",
+            "sliding",
+            "loose"
+          ]
+        },
+        "fit_correction": {
+          "$ref": "#/$defs/fit_correction"
+        }
+      },
+      "unevaluatedProperties": false
+    },
+    "split_joint": {
+      "description": "One end of a joint between the pieces of a split part (F-507): a profile that stands out of a planar face, or the socket it goes into. The profile lies in the plane of a point's `toward` and the face's normal, and runs `length` square to both. The core draws it, and grows a socket from the fit table (AD-04).",
+      "allOf": [
+        {
+          "$ref": "#/$defs/common"
+        },
+        {
+          "if": {
+            "properties": {
+              "shape": {
+                "enum": [
+                  "tongue",
+                  "finger",
+                  "lap"
+                ]
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "width",
+              "depth"
+            ],
+            "properties": {
+              "wall": false
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "shape": {
+                "enum": [
+                  "v",
+                  "scarf",
+                  "puzzle"
+                ]
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "width"
+            ],
+            "properties": {
+              "depth": false,
+              "wall": false
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "shape": {
+                "enum": [
+                  "catch"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "width": false,
+              "depth": false,
+              "wall": false
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "shape": {
+                "enum": [
+                  "tab",
+                  "lug"
+                ]
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "width",
+              "depth",
+              "wall"
+            ],
+            "properties": {
+              "end": {
+                "const": "plug"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "shape": {
+                "const": "lug"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "fit": false
+            }
+          },
+          "else": {
+            "required": [
+              "fit"
+            ]
+          }
+        }
+      ],
+      "required": [
+        "on",
+        "at",
+        "shape",
+        "end",
+        "length"
+      ],
+      "properties": {
+        "on": {
+          "$ref": "#/$defs/face_ref"
+        },
+        "at": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "at",
+              "toward"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/id"
+              },
+              "at": {
+                "$ref": "#/$defs/point"
+              },
+              "toward": {
+                "$ref": "#/$defs/quantity"
+              }
+            }
+          },
+          "minItems": 1
+        },
+        "shape": {
+          "enum": [
+            "tongue",
+            "v",
+            "lap",
+            "scarf",
+            "finger",
+            "puzzle",
+            "catch",
+            "tab",
+            "lug"
+          ]
+        },
+        "end": {
+          "enum": [
+            "plug",
+            "socket"
+          ]
+        },
+        "length": {
+          "$ref": "#/$defs/quantity"
+        },
+        "width": {
+          "$ref": "#/$defs/quantity"
+        },
+        "depth": {
+          "$ref": "#/$defs/quantity"
+        },
+        "wall": {
+          "$ref": "#/$defs/quantity"
         },
         "fit": {
           "enum": [

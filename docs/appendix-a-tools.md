@@ -4,7 +4,7 @@ Dec 23, 2026
 
 ## Document information
 
-**Version.** 0.28, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.29, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** F-201 and F-202, and the R1 requirements the tools serve. Appendix B is the feature graph the tools write. The R0 spike adds two lessons: what an untyped MCP server taught (ACW-13), and how names and references hold (ACW-17, ACW-18).
 
@@ -17,16 +17,25 @@ Dec 23, 2026
 
 From R1, each tool is defined once in Rust, and its schema, documentation and MCP descriptor are generated (NF-24). The generated schemas must accept the examples in this appendix.
 
-### Changes in version 0.28
+### Changes in version 0.29
 
-Version 0.28 lays a part on the plate (ACW-88, F-506).
+Version 0.29 lays a part on the plate (ACW-88, F-506).
 
 | Area | Change |
 | --- | --- |
 | 2.2 Results | A name that ends in `score` runs from 0 to 100. |
-| 2.23 Laying a part on the plate | New: what a way to lie is and how it scores, how a part is laid down, what `best` means, and what happens when the face is gone. |
+| 2.24 Laying a part on the plate | New: what a way to lie is and how it scores, how a part is laid down, what `best` means, and what happens when the face is gone. |
 | 2.10, 2.12, 2.14 | The checks and the file for the slicer take the part as it lies. `best` works, also for `export`. |
-| 3. Catalogue | `score_orientations` and `set_orientation` are new and full: 43 full definitions. |
+| 3. Catalogue | `score_orientations` and `set_orientation` are new and full: 45 full definitions. |
+
+### Changes in version 0.28
+
+Version 0.28 adds the joints between two pieces, `suggest_joints` and `add_joint` (ACW-112, F-507).
+
+| Area | Change |
+| --- | --- |
+| 2.23 Joints between two pieces | New: the twelve kinds, how the app says which fit a cut, what one call builds on both pieces, and what it refuses. |
+| 3. Catalogue | Both tools are full: 43 full definitions. |
 
 ### Changes in version 0.27
 
@@ -379,7 +388,7 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
   - `clearance` takes `ref`, `to` and `min_mm`, and may take `max_mm`. The shortest distance between the two faces lies within them. Faces are named as Appendix B, 5.1 names them, or by an alias.
   - `checks_pass` and `fits_target` take nothing more.
   - `checks_pass` holds when every print check of the part passes against its target, as `check_printability` checks it (2.12). A warning fails it, with what each check found and on which faces, since a part counts as checked only when its print checks pass. It is not checked for a part without a target, or with a target that cannot be read, for a check the target cannot measure, or when the worker crashed or ran out of time. After a step it reads only results the core has kept; one still to run waits for Verify.
-  - `fits_target` holds when the part's bounding box, as the part lies on the plate (2.23) or turned a quarter turn there, fits the usable volume of the printer its target pins, with a place on the plate clear of every exclusion zone (F-802; architecture, "Checks and targets"). A part that fits only once turned passes with a note that says so. A part that is too big fails, with the excess along each axis of the printer, as the part lies. It is not checked for a part without a target, or with a target that breaks a rule, since a target is the user's choice (2.9). Nor is it for a box that fits the limits but reaches into an exclusion zone wherever it is placed: the box cannot say whether the part's outline clears the zone. The check reads the box of the kept rebuild, so it needs no kernel and runs after each step too.
+  - `fits_target` holds when the part's bounding box, as the part lies on the plate (2.24) or turned a quarter turn there, fits the usable volume of the printer its target pins, with a place on the plate clear of every exclusion zone (F-802; architecture, "Checks and targets"). A part that fits only once turned passes with a note that says so. A part that is too big fails, with the excess along each axis of the printer, as the part lies. It is not checked for a part without a target, or with a target that breaks a rule, since a target is the user's choice (2.9). Nor is it for a box that fits the limits but reaches into an exclusion zone wherever it is placed: the box cannot say whether the part's outline clears the zone. The check reads the box of the kept rebuild, so it needs no kernel and runs after each step too.
 - **After each step** of Act, the core checks the assertions about the parts the call changed, from the rebuild the gate kept, and adds the result to the call's result. Sizes, the fit in the target's usable volume, and whether a hole is built and of what kind and size, are checked then. Diameters and distances need the kernel, so they wait for Verify, and so does a hole feature that a later step makes. A failed check after a step may belong to a step still to come: Verify decides.
 - **Verify** runs when a reply of Act makes no call. It measures every assertion on the staged workspace, with the kernel. A bound holds within 1e-6 mm. The model gets the verdict and cannot overrule it. A failed check sends the model back to fix the build, up to 3 rounds in all. Then the change waits for the user's decision (F-205).
 - **Done** means every check passed. A check that could not be measured, or that this version does not check, keeps the work from counting as done.
@@ -407,7 +416,7 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 - **Name.** The file is `<part>-<version>.<format>`. `<version>` is the first 8 digits of the part's version, its geometry hash (AD-14), in the name and in the answer.
 - **No overwriting** (F-209). An export never replaces a file that differs. If such a file has the name, the export takes the next free one, `<part>-<version>-2.<format>`, and `file` says so. Exporting the same version again gives the same bytes and the same file.
 - **What is exported.** A call by hand exports the committed model. A call inside a turn exports the turn's workspace, and its file stays when the user rejects the change.
-- **Orientation.** The part goes out as modeled, also when it was laid on the plate: another CAD tool wants the model. `best` turns it as 2.23 says, and the file's name then says so: `<part>-<version>-laid<4 digits>.<format>`. The digits stand for the way the part lies.
+- **Orientation.** The part goes out as modeled, also when it was laid on the plate: another CAD tool wants the model. `best` turns it as 2.24 says, and the file's name then says so: `<part>-<version>-laid<4 digits>.<format>`. The digits stand for the way the part lies.
 - **Measurements.** `volume_mm3` is the exact volume of the bodies. `triangles` is there for STL and 3MF only: a STEP file holds exact surfaces.
 - **Errors.** A part that does not rebuild is `INVALID_INPUT` and names the feature. A file that cannot be made or written is `CHECK_FAILED`. A failure of the worker itself is `WORKER_CRASHED`.
 
@@ -434,7 +443,7 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
   - `smallest_feature` is one nozzle diameter. A thinner detail is a failure: the nozzle cannot draw it.
 - **Build volume.** The box around the part's bodies, as the part lies or turned a quarter turn about the vertical, against the usable volume of the target's printer (architecture, "Checks and targets"). `size_mm` is the box and `usable_mm` the usable volume, along X and Y of the plate and Z up. A box past a limit fails, and `excess_mm` gives the excess along each axis as the part lies, 0 where it fits. A box that fits but finds no place on the plate clear of the exclusion zones warns, and `zones` names them: the part fits only if its outline clears them. `turned` is true when the box fits only turned. The check reads the kept rebuild, so it needs no worker.
 - **Not checked.** A check the target cannot measure gives no result. `not_checked` names it with the reason, such as a printer imported from a slicer, which holds no line width. It is left out when every check ran.
-- **Orientation.** Without `orientation`, the part is checked as it lies: as `set_orientation` laid it down, or as modeled. `as_modeled` checks it as modeled whatever was chosen, and `best` as 2.23 says (F-506). A part that cannot lie on its face is `INVALID_INPUT` at `orientation`.
+- **Orientation.** Without `orientation`, the part is checked as it lies: as `set_orientation` laid it down, or as modeled. `as_modeled` checks it as modeled whatever was chosen, and `best` as 2.24 says (F-506). A part that cannot lie on its face is `INVALID_INPUT` at `orientation`.
 - **Errors.** A part that does not exist, is made for no printer, has a target that cannot be read, has no body, or does not rebuild is `INVALID_INPUT`. A check that could not measure the part is `CHECK_FAILED`. A worker that crashed, whose kernel did not load or that ran out of time is `WORKER_CRASHED` or `LIMIT_EXCEEDED`, and the next call tries again.
 
 ### 2.13 Holes by kind
@@ -520,7 +529,7 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 
 After a print, the user says how each hole, seat and joint of the part fits, and the app corrects what does not (F-904, AC-17). `report_fit` keeps the user's word; `propose_fit_correction` turns it into a correction. No call takes or picks a number: every one comes from the rules engine (AD-04).
 
-- **What can be reported.** Every hole, bearing seat, and end of a joint that takes the other in: a pin's or an alignment pin's hole, a dovetail's slot, a snap fit's catch. The answer is `fits`, `too_tight` or `too_loose`, with `measured_mm` if the user knows the size: a diameter, a nut pocket's width across flats, a slot's width at its face, or a catch's width across the arm. A pattern's or a mirror's copies are reported with the feature they copy.
+- **What can be reported.** Every hole, bearing seat, and end of a joint that takes the other in: a pin's or an alignment pin's hole, a dovetail's slot, a snap fit's catch, the socket of a split joint. The answer is `fits`, `too_tight` or `too_loose`, with `measured_mm` if the user knows the size: a diameter, a nut pocket's width across flats, a slot's or a socket's width at its face, or a catch's width across the arm. The socket of a lap or a scarf has one wall only, so its report takes no size. A pattern's or a mirror's copies are reported with the feature they copy.
 - **On which print.** `report_fit` takes a print's `record`, one that came out, on the printer and in the material the part is made for now: another pair has other fits, so any other print is `INVALID_INPUT` at `record`. A print of the part's version now answers for all its features. An older one answers for a feature as long as the part draws it at the size that was printed, so a report still counts for the holes a later change left alone. A feature drawn at another size now is `INVALID_INPUT`: report on a print of the part as it is. For a feature that several prints show, a report on a print of the version now speaks first, then the newest.
 - **Each call adds.** It changes the answer of the features it names and keeps the others. It is one undo step.
 - **Fit confirmed** (F-900). The print is of the part as it is now, every hole by kind and every joint is reported, and everything reported fits. A plain hole can be reported and need not be, since the design gives its size, but one that does not fit holds the part back. A part with nothing to report by feature is confirmed with an empty `fits`: the part fits as a whole. That is refused while something reported does not fit.
@@ -538,7 +547,7 @@ After a print, the user says how each hole, seat and joint of the part fits, and
 
 `open_in_slicer` writes a part's file for the slicer and starts the user's slicer with it (F-509).
 
-- **The file** is the one `export_slicer_3mf` writes, by the same rules (2.14), so the part shows as Print-ready by it once its checks pass. A version that has its file already keeps that one. Three things give it a fresh file beside the old one, which is never replaced: a new target, another way to lie on the plate (2.23), and a file the user saved over in the slicer. The slicer then opens the fresh one.
+- **The file** is the one `export_slicer_3mf` writes, by the same rules (2.14), so the part shows as Print-ready by it once its checks pass. A version that has its file already keeps that one. Three things give it a fresh file beside the old one, which is never replaced: a new target, another way to lie on the plate (2.24), and a file the user saved over in the slicer. The slicer then opens the fresh one.
 - **The slicer** is the one the user picked in Settings: Bambu Studio, OrcaSlicer, PrusaSlicer or a program they pointed at. Until they pick one, it is the first of the three that is installed, in that order. No call names a slicer or a program.
 - **A program of its own.** The slicer gets the file's path as one argument, and no shell reads it. The app never links or ships a slicer (NF-25). The slicer shows the part on its plate; the user picks the rest there, slices it and prints it. Nothing prints by this call (F-810).
 - **Whose click.** The tool is `confirm`: it leaves the project and starts a program. For the user's own call, the button that says "Open in Bambu Studio" is the click. A model's call shows the Allow card first, every time. The card names the part and the slicer, and says that a program starts.
@@ -561,7 +570,37 @@ After a print, the user says how each hole, seat and joint of the part fits, and
 - **Before it is applied.** A preview of the call gives the same `moves`, so the window lists the parts a change moves before the user applies it (F-119).
 - Their intent records are `skeleton.<name>` and `place.<place>` (F-207).
 
-### 2.23 Laying a part on the plate
+### 2.23 Joints between two pieces
+
+`suggest_joints` and `add_joint` connect two pieces where they meet, such as the halves of a part split to fit the printer (F-507). A piece is a part, or one body of a part, and the call names it by its flat face that meets the other piece: a face lies on one body, so the call names no body.
+
+- **Twelve kinds.** Their strength ranks them against each other, from 1 to 3; it is no load.
+
+  | Kind | What it is | Strength | Comes apart | Needs |
+  | --- | --- | --- | --- | --- |
+  | `screw_flange` | Lugs beside the wall with screws and heat inserts, lined up by alignment pins | 3 | yes | screws, heat inserts |
+  | `pins` | Alignment pins in the cut | 2 | no | glue |
+  | `glue_tabs` | Strips behind the seam, for thin bodywork | 2 | no | glue |
+  | `lap` | Half the thickness of each piece over the other | 3 | no | glue |
+  | `scarf` | A flat slant over the other piece: the least visible seam | 3 | no | glue |
+  | `finger` | Straight fingers through a plate | 2 | no | glue |
+  | `puzzle` | Rounded heads through a plate, which lift out sideways | 1 | yes | glue, for strength |
+  | `bow_tie` | A printed key in a slot on both sides of the seam | 1 | yes | a key to print; glue, for strength |
+  | `dovetail` | Tails that slide in across the plate | 2 | yes | nothing |
+  | `slide_catch` | A dovetail with a stop and a ridge that clicks in | 2 | yes | nothing |
+  | `v_guide` | A V along the seam, which lines the pieces up and holds nothing | 1 | yes | nothing |
+  | `tongue_groove` | A tongue in a groove; prints badly, so `avoid` is true | 1 | yes | glue, for strength |
+
+- **`suggest_joints`** looks at the cut and lists every kind with whether it fits. `why_not` says why one does not: the cut is `too_thin` or `too_thick`, with the least or the most thickness it takes; it is `not_a_strip`, one straight strip of even thickness; there is `no_room` along the seam; the pieces have `no_depth` behind the cut; or a screwdriver has `no_access` to the screws. One kind is `recommended`, the first that fits in an order the cut's form and `comes_apart` give (architecture, "Rules engine"). It looks at the cut with the sliding fit and the M3 screws that `add_joint` takes when its call names none, so `add_joint` can still refuse a looser fit or a larger screw.
+- **`add_joint`** builds the kind on both pieces in one change, so the two halves always match and one undo takes the whole joint back. It makes ordinary features, whose ids start with the joint's: `split_joint`, `alignment_pin`, `dovetail` and `hole` (Appendix B, 4.3). `set_feature` changes one of them like any other, and `delete_feature` removes it. A bow-tie key is a part of its own, `<id>_key`, drawn beside the two pieces and made for the target of piece `a`.
+- **No call gives a size.** The rules engine sizes the joint for the cut's thickness, and the app places it along the seam where both pieces have the material for it (AD-04). `count` asks for another number of places, `screw` for another screw in a flange, and `flip` for the other side of the plate. Both pieces need a target: every clearance is the fit class's, from the fit table of the part whose feature takes it. The room is checked with the larger of the two.
+- **Where the pieces lie.** When the two faces lie on each other as drawn, the joint stands where they meet, and `in_place` is true. Otherwise the pieces were drawn apart: the joint lays the middles of the two faces on each other. Nothing moves either piece.
+- **What it gives.** `added` lists the features by part, `buy` the screws and heat inserts, `print` the parts of its own, and `adds_mm` how much longer piece `a` got, which counts against the printer's volume (F-802). `adds_b_mm` says the same of piece `b`, where it is not zero. `fit_sources` names the fit tables. A default one gives one `FIT_UNCALIBRATED` for each part, as a hole by kind does (2.13).
+- **Refused** with `INVALID_INPUT` at `kind` when the kind does not fit the cut, with the reason; at `a.part` or `b.part` when the part does not exist or has no usable target; at `a.face` or `b.face` when the face is not flat; and at `b.face` when both faces lie on the same body.
+- **Which piece is which.** `a` carries the pins, the tails and the tongues, `b` takes them. A screw flange whose screws only a driver behind `b` reaches has its alignment pins on `b`, beside the screws' heads. A plug makes its piece longer and is best printed on the piece with more room on the plate.
+- The sizes, the order and the strengths are agent choices from published practice (ACW-112). The owner can change them, and the first test prints may.
+
+### 2.24 Laying a part on the plate
 
 `score_orientations` finds the ways to lay a part on the plate and scores them. `set_orientation` keeps the one the user picks (F-506). The numbers come from the kernel, the part's target and the rules engine, never from the model (AD-04).
 
@@ -576,7 +615,7 @@ After a print, the user says how each hole, seat and joint of the part fits, and
 
 ## 3. Catalogue
 
-"Full" marks the 43 tools defined in full in `tools-v1.json`. They were chosen as the ones an R1 session calls most: reading the model, the clarify and plan steps, every F-101 feature, removing and naming, a new part, its target and removing it, the skeleton and the parts' places on it, holes, pins, dovetails and snap fits, checks, how a part lies on the plate, standard parts, export, the file for the slicer and opening it there. `record_print` joins them because the window calls it, and `apply_calibration` because the window's one click after a calibration calls it. The others have one-line entries and get full definitions in a later version.
+"Full" marks the 45 tools defined in full in `tools-v1.json`. They were chosen as the ones an R1 session calls most: reading the model, the clarify and plan steps, every F-101 feature, removing and naming, a new part, its target and removing it, the skeleton and the parts' places on it, holes, pins, dovetails and snap fits, joints between two pieces, checks, how a part lies on the plate, standard parts, export, the file for the slicer and opening it there. `record_print` joins them because the window calls it, and `apply_calibration` because the window's one click after a calibration calls it. The others have one-line entries and get full definitions in a later version.
 
 ### 3.1 Query
 
@@ -620,11 +659,13 @@ After a print, the user says how each hole, seat and joint of the part fits, and
 | Tool | Full | Effect | Risk | Does | Requirements |
 | --- | --- | --- | --- | --- | --- |
 | `add_hole@1` | yes | propose | safe | Holes by kind (F-503). The AI names the kind and size; the rules engine takes the diameter from the part's fit table in targets.lock, and for inserts, tapped holes, captive nuts and bearing seats the depth too (AD-04, AD-13). Only a plain hole takes a diameter. | F-503, F-501, F-101 |
-| `check_printability@1` | yes | read | safe | R1 print checks against the part's target, as the part lies on the plate: overhangs, minimum wall and smallest feature against the nozzle (F-504), and the fit in the usable build volume (F-802). | F-504, F-802, F-801, F-506 |
-| `score_orientations@1` | yes | read | safe | The best ways to lay a part on the plate, scored on support, strength along the layers, surface and hold on the plate (F-506). Lay it down with set_orientation: the way's face when it has one, else its up. | F-506 |
+| `check_printability@1` | yes | read | safe | Print checks of a part against its target, as it lies on the plate: overhangs, thin walls, small details and the fit in the printer (F-504, F-802). | F-504, F-802, F-801, F-506 |
+| `score_orientations@1` | yes | read | safe | The best ways to lay a part on the plate, with their scores (F-506). set_orientation takes a way by its face, or by its up when it has none. | F-506 |
 | `set_orientation@1` | yes | propose | safe | Lay a part on the plate for printing: on a flat face, or with a direction of the model up (F-506). It turns the finished part, not the model: the print checks, the fit in the printer and export_slicer_3mf use it. score_orientations says which way is best. | F-506 |
 | `add_pin@1` | yes | propose | safe | Pin joints by size and fit class (F-503). Each end is a call on its own part, with the same diameter, length and fit: end pin builds the pins as given; end hole cuts the holes they go into, which the rules engine makes wider and deeper by the fit from the part's fit table in targets.lock (AD-04, AD-13). | F-503, F-501, F-101 |
 | `add_snap_fit@1` | yes | propose | safe | Cantilever snap fits by size, use and fit class (F-503). Each end is a call on its own part, with the same length, width, undercut and fit: end hook builds arms with a barb, whose thickness the rules engine sizes from the part's material so the arm bends within its strain limit; end catch cuts the pockets the barbs drop into, which the rules engine makes wider, longer and deeper by the fit from the part's fit table in targets.lock (AD-04, AD-13). | F-503, F-501, F-101 |
+| `suggest_joints@1` | yes | read | safe | The joints that fit where two pieces meet, such as the halves of a split part (F-507): how strong each kind is, whether it comes apart, glue or screws, and why a kind does not fit. One is recommended; add_joint builds it. | F-507, F-503 |
+| `add_joint@1` | yes | propose | safe | Joins two pieces where they meet, such as the halves of a split part (F-507): one call builds both sides. The app places the joint along the cut and sizes it, with the clearance from each part's fit table (AD-04, AD-13). Ask suggest_joints first which kinds fit. | F-507, F-503, F-501 |
 | `add_dovetail@1` | yes | propose | safe | A dovetail joint by size and fit class (F-503). Each end is a call on its own part, with the same run, depth, width and fit: end tail builds a rail standing on the face, widening along 60 degree flanks; end slot cuts the slot it slides into, which the rules engine makes wider, deeper and longer by the fit from the part's fit table in targets.lock (AD-04, AD-13). | F-503, F-501, F-101 |
 | `add_alignment_pin@1` | yes | propose | safe | Alignment pin and socket pair by size and fit class (F-503). Each end is a call on its own part, with the same diameter, length and fit: end pin builds the pins, end hole the sockets. The diameter is a dowel pin size (ISO 8734); the rules engine adds its chamfer at the pin's tip and the socket's mouth, and makes the socket wider and deeper by the fit from the part's fit table in targets.lock (AD-04, AD-13). | F-503, F-501, F-101 |
 | `get_fit@1` |  | read | safe | What a hole kind and size, or a fit class, resolves to in the part's targets.lock, with its source. | F-501, F-503 |
@@ -664,3 +705,4 @@ After a print, the user says how each hole, seat and joint of the part fits, and
 3. **Clarify and plan as tools.** This draft makes `ask_questions` and `submit_plan` tool calls, so every model reports them the same way, and Verify reads the plan's assertions as data. The assertion kinds follow the architecture's open question: size, hole, clearance, passed checks, fit in the build volume. The R1 evaluation tasks will show which are missing.
 4. **Export file names.** A name with the version hash never overwrites another version (F-209), but it is not easy to read. A readable name would need a confirmation before it overwrites.
 5. **Standard parts in R1** (F-401). They are references inside a part (section 2.11; Appendix B, 4.3), so a hole or a seat can be checked in R1. An agent chose this for ACW-50, and the owner has not confirmed it. The other choice is to let them wait for assemblies in R2. Assemblies can still place them as parts of their own.
+6. **Joints between two pieces** (F-507). The kinds, their sizes, their strengths and the order they are recommended in are agent choices from published practice (ACW-112, section 2.23). The owner can change them.

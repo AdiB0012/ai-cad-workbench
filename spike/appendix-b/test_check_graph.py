@@ -187,6 +187,14 @@ JOINTS = {
     "catch": {"type": "snap_fit", "at": [{"id": "a", "at": ["40 mm", "-34 mm"]}],
               "end": "catch", "toward": "0 deg", "length": "8 mm", "width": "5 mm",
               "undercut": "0.8 mm", "use": "once", "fit": "loose"},
+    "groove": {"type": "split_joint", "at": [{"id": "a", "at": ["40 mm", "-34 mm"],
+                                             "toward": "90 deg"}],
+               "shape": "tongue", "end": "socket", "length": "20 mm", "width": "2 mm",
+               "depth": "2 mm", "fit": "sliding"},
+    "lug": {"type": "split_joint", "at": [{"id": "a", "at": ["40 mm", "-34 mm"],
+                                          "toward": "90 deg"}],
+            "shape": "lug", "end": "plug", "length": "20 mm", "width": "12 mm",
+            "depth": "4.5 mm", "wall": "1 mm"},
 }
 
 
@@ -214,10 +222,18 @@ JOINTS = {
         ("catch", "j[a].floor", True),
         ("catch", "j[a].side[left]", True),
         ("catch", "j[a].under", False),
+        ("groove", "j[a].floor", True),
+        ("groove", "j[a].side[back]", True),
+        ("groove", "j[a].top", False),
+        ("groove", "j[b].floor", False),
+        ("lug", "j[a].side[front]", True),
+        ("lug", "j[a].bottom", True),
+        ("lug", "j[a].side[back]", False),
     ],
 )
 def test_each_joint_makes_its_own_faces(joint: str, role: str, made: bool) -> None:
-    # F-503: pins, alignment pins, dovetails and snap fits (section 4.3).
+    # F-503, F-507: pins, alignment pins, dovetails, snap fits and split
+    # joints (section 4.3).
     g = copy.deepcopy(SAMPLE)
     at = g["features"].index(feature(g, "insert_chamfer"))
     g["features"].insert(at, {"id": "j", "intent": "i-0015", "on": {"face": "rail.end"},
@@ -235,6 +251,8 @@ def test_each_joint_makes_its_own_faces(joint: str, role: str, made: bool) -> No
         ("catch", "loose", True),
         ("hook", "loose", False),
         ("pin", "sliding", False),
+        ("groove", "sliding", True),
+        ("lug", "sliding", False),
     ],
 )
 def test_a_fit_correction_stands_where_the_fit_is(joint: str, value: str, ok: bool) -> None:
@@ -255,6 +273,32 @@ def test_a_fit_correction_stands_where_the_fit_is(joint: str, value: str, ok: bo
     # A number without its unit is no quantity.
     inserts["fit_correction"] = {**correction, "value": "hole_shrink", "per_side": 0.25}
     assert any(e.startswith("schema:") for e in check(g).errors)
+
+
+@pytest.mark.parametrize(
+    ("joint", "patch", "ok"),
+    [
+        ("groove", {}, True),
+        ("groove", {"wall": "1 mm"}, False),
+        ("groove", {"width": None}, False),
+        ("groove", {"fit": None}, False),
+        ("groove", {"shape": "v", "depth": None}, True),
+        ("groove", {"shape": "v"}, False),
+        ("groove", {"shape": "catch", "width": None, "depth": None}, True),
+        ("lug", {}, True),
+        ("lug", {"fit": "sliding"}, False),
+        ("lug", {"end": "socket"}, False),
+        ("lug", {"shape": "tab", "fit": "sliding"}, True),
+        ("lug", {"shape": "tab"}, False),
+    ],
+)
+def test_each_shape_takes_its_own_numbers(joint: str, patch: dict[str, Any], ok: bool) -> None:
+    # F-507: section 4.3, "Joints of a split part". None takes a field away.
+    g = copy.deepcopy(SAMPLE)
+    at = g["features"].index(feature(g, "insert_chamfer"))
+    made = {"id": "j", "intent": "i-0015", "on": {"face": "rail.end"}, **JOINTS[joint], **patch}
+    g["features"].insert(at, {key: value for key, value in made.items() if value is not None})
+    assert (check(g).errors == []) == ok, check(g).errors
 
 
 @pytest.mark.parametrize("case", list(RULE_CASES))

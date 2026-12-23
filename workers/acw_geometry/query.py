@@ -39,6 +39,16 @@ reference can name it.
 `orientations` measures the ways to lay the part on the plate for
 `score_orientations@1` (F-506); see `orient.py`.
 
+Two more look at a planar face for a joint between two pieces (F-507), in
+the face's own frame (Appendix B, 4.2). `outline` gives the face's borders
+as closed lines of points, the frame, and the body it lies in with its box.
+`inside` takes `points_mm`, each two lengths along the frame and one out of
+the face, and says for each whether it lies in the body's material; a point
+on the surface does not. It may take `onward_mm` too, and `onward` then says
+for each of those points whether the body has material anywhere on the line
+from it straight away from the face, into the piece. The core asks for them
+itself; no tool's input names them.
+
 Standard parts are references beside the part's bodies (F-401). A reference
 may name their faces, so a clearance to a screw or a bearing is a distance,
 and `faces` lists them with `"standard_part": true`. A measurement of the
@@ -57,22 +67,25 @@ from OCP.BRepAdaptor import BRepAdaptor_Curve, BRepAdaptor_Surface
 from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeVertex
 from OCP.BRepBndLib import BRepBndLib
 from OCP.BRepClass import BRepClass_FaceClassifier
+from OCP.BRepClass3d import BRepClass3d_SolidClassifier
 from OCP.BRepExtrema import BRepExtrema_DistShapeShape
 from OCP.BRepGProp import BRepGProp
+from OCP.BRepTools import BRepTools_WireExplorer
+from OCP.GCPnts import GCPnts_TangentialDeflection
 from OCP.GeomAbs import GeomAbs_Circle, GeomAbs_Cylinder, GeomAbs_Line, GeomAbs_Plane, GeomAbs_Sphere
 from OCP.gp import gp_Dir, gp_Lin, gp_Pnt, gp_Vec
 from OCP.GProp import GProp_GProps
 from OCP.IntCurvesFace import IntCurvesFace_ShapeIntersector
-from OCP.TopAbs import TopAbs_IN
+from OCP.TopAbs import TopAbs_IN, TopAbs_REVERSED, TopAbs_WIRE
 from OCP.TopLoc import TopLoc_Location
-from OCP.TopoDS import TopoDS_Compound, TopoDS_Edge, TopoDS_Face, TopoDS_Shape
+from OCP.TopoDS import TopoDS, TopoDS_Compound, TopoDS_Edge, TopoDS_Face, TopoDS_Shape
 
 from acw_geometry.errors import RebuildError
-from acw_geometry.naming import faces_of
+from acw_geometry.naming import faces_of, subshapes
 from acw_geometry.orient import Lost, orientations, orientations_request
-from acw_geometry.rebuild import Replay, replay, shared_edges
+from acw_geometry.rebuild import Replay, planar_frame, replay, shared_edges
 from acw_geometry.rebuild import _resolved as _report
-from acw_geometry.sketch import outward_normal
+from acw_geometry.sketch import Frame, outward_normal
 
 # What `measure@1` can measure (Appendix A, `tools-v1.json`).
 QUANTITIES = ("bbox", "distance", "angle", "radius", "area", "thickness")
@@ -80,6 +93,15 @@ QUANTITIES = ("bbox", "distance", "angle", "radius", "area", "thickness")
 FACES = "faces"
 # The ways to lay the part down, for `score_orientations@1` (F-506).
 ORIENTATIONS = "orientations"
+
+# What a joint between two pieces needs to know of a face.
+OUTLINE, INSIDE = "outline", "inside"
+# The most points one `inside` takes, of each kind.
+MAX_POINTS = 100_000
+# How far a face's border may lie from the lines `outline` gives for it, in
+# mm, and how far each line may turn, in radians.
+OUTLINE_MM = 0.02
+OUTLINE_TURN = 0.2
 
 # How many references each measurement takes.
 REFS = {"distance": (2,), "angle": (2,), "radius": (1,), "bbox": (0, 1), "area": (0, 1),
@@ -130,6 +152,8 @@ def check(spec: Any) -> str | None:
         return _check_faces(spec)
     if isinstance(spec, dict) and spec.get("what") == ORIENTATIONS:
         return orientations_request(spec)
+    if isinstance(spec, dict) and spec.get("what") in (OUTLINE, INSIDE):
+        return _check_face(spec)
     if not isinstance(spec, dict) or spec.get("what") not in QUANTITIES:
         return f"measure takes {{\"what\": one of {', '.join((*QUANTITIES, FACES, ORIENTATIONS))}}}"
     refs = spec.get("refs") or []
@@ -158,6 +182,28 @@ def _check_faces(spec: dict[str, Any]) -> str | None:
     return None
 
 
+def _check_face(spec: dict[str, Any]) -> str | None:
+    """Why an `outline` or an `inside` query is not one, or None."""
+    inside = spec["what"] == INSIDE
+    points = ("points_mm", "onward_mm") if inside else ()
+    if set(spec) - {"what", "refs", *points}:
+        return f"{spec['what']} takes {', '.join(('refs', *points))} only"
+    refs = spec.get("refs")
+    if not (isinstance(refs, list) and len(refs) == 1 and isinstance(refs[0], dict)
+            and isinstance(refs[0].get("face"), str)):
+        return f"{spec['what']} takes one face"
+    for field in points:
+        given = spec.get(field, [] if field == "onward_mm" else None)
+        if not isinstance(given, list) or len(given) > MAX_POINTS:
+            return f"{field} is a list of at most {MAX_POINTS} points"
+        for point in given:
+            if not (isinstance(point, list) and len(point) == 3
+                    and all(isinstance(c, (int, float)) and not isinstance(c, bool)
+                            and math.isfinite(c) for c in point)):
+                return "a point is three finite numbers in mm"
+    return None
+
+
 def query(params: dict[str, Any]) -> dict[str, Any]:
     """Replay the part of `params` and measure what its `measure` asks."""
     spec = params["measure"]
@@ -173,6 +219,14 @@ def query(params: dict[str, Any]) -> dict[str, Any]:
         except Lost as lost:
             raise QueryError(lost.code, lost.detail, lost.reference) from lost
     refs = [_resolve(state, ref) for ref in spec.get("refs") or []]
+    if what in (OUTLINE, INSIDE):
+        frame = _face_frame(refs[0])
+        if what == OUTLINE:
+            return {"outline": {"body": _body_id(state, refs[0]), **_outline(refs[0], frame)}}
+        answer = {"inside": _in_material(refs[0], frame, spec["points_mm"])}
+        if "onward_mm" in spec:
+            answer["onward"] = _onward(refs[0], frame, spec["onward_mm"])
+        return answer
     whole = [body.shape for _, body in sorted(state.bodies.items())]
     if not whole and not refs:
         raise QueryError("INVALID_INPUT", "the part has no body to measure")
@@ -212,6 +266,83 @@ def _faces(state: Replay, near: list[float] | None) -> list[dict[str, Any]]:
             entry["distance_mm"] = min(_point_distance(point, face, name) for face in faces)
         listed.append(entry)
     return listed
+
+
+def _face_frame(ref: Ref) -> Frame:
+    """The frame of the planar face, or the faces on one plane, of `ref`."""
+    try:
+        return planar_frame(ref.faces, "measure", ref.label)
+    except RebuildError as err:
+        raise QueryError(err.code, "a joint needs a flat face", err.reference) from err
+
+
+def _body_id(state: Replay, ref: Ref) -> str:
+    """The id of the body that the faces of `ref` lie in: a name lives in
+    one body at a time."""
+    for name, body in state.bodies.items():
+        if body.shape.IsSame(ref.bodies[0]):
+            return name
+    raise QueryError("INVALID_INPUT", "a joint goes on a body, not on a standard part", ref.label)
+
+
+def _outline(ref: Ref, frame: Frame) -> dict[str, Any]:
+    """The borders of a planar face in its frame, each a closed line of
+    points without its first one repeated, and the box of its body."""
+    loops = []
+    for face in ref.faces:
+        for wire in subshapes(face, TopAbs_WIRE):
+            loop: list[list[float]] = []
+            explorer = BRepTools_WireExplorer(TopoDS.Wire(wire), face)
+            while explorer.More():
+                curve = BRepAdaptor_Curve(explorer.Current())
+                line = GCPnts_TangentialDeflection(curve, OUTLINE_TURN, OUTLINE_MM)
+                places = [_in_frame(frame, line.Value(i + 1)) for i in range(line.NbPoints())]
+                if explorer.Current().Orientation() == TopAbs_REVERSED:
+                    places.reverse()
+                loop.extend(places[:-1])
+                explorer.Next()
+            loops.append(loop)
+    return {
+        "origin_mm": list(frame.origin), "x": list(frame.x), "y": list(frame.y),
+        "normal": list(frame.normal), "loops_mm": loops, "area_mm2": _area(ref.faces, None),
+        "bbox_mm": _bbox(ref.bodies),
+    }
+
+
+def _in_frame(frame: Frame, point: gp_Pnt) -> list[float]:
+    """Where `point` lies along the frame's axes."""
+    away = (point.X() - frame.origin[0], point.Y() - frame.origin[1],
+            point.Z() - frame.origin[2])
+    return [sum(a * b for a, b in zip(away, axis, strict=True)) for axis in (frame.x, frame.y)]
+
+
+def _at(frame: Frame, point: list[float]) -> gp_Pnt:
+    """The place of a point given along the frame's axes and out of it."""
+    u, v, out = point
+    flat, n = frame.point([u, v]), frame.normal
+    return gp_Pnt(flat.X() + out * n[0], flat.Y() + out * n[1], flat.Z() + out * n[2])
+
+
+def _in_material(ref: Ref, frame: Frame, points: list[list[float]]) -> list[bool]:
+    """Whether each point lies inside the body `ref` is a face of."""
+    classifier = BRepClass3d_SolidClassifier(ref.bodies[0])
+    inside = []
+    for point in points:
+        classifier.Perform(_at(frame, point), SELF_HIT_MM)
+        inside.append(classifier.State() == TopAbs_IN)
+    return inside
+
+
+def _onward(ref: Ref, frame: Frame, points: list[list[float]]) -> list[bool]:
+    """Whether the body `ref` is a face of has material on the line from
+    each point against the face's normal, however far."""
+    hits = _intersector(ref.bodies[0])
+    inward = gp_Dir(*(-c for c in frame.normal))
+    onward = []
+    for point in points:
+        hits.Perform(gp_Lin(_at(frame, point), inward), 0.0, math.inf)
+        onward.append(hits.NbPnt() > 0)
+    return onward
 
 
 def _point_distance(point: TopoDS_Shape, face: TopoDS_Face, name: str) -> float:

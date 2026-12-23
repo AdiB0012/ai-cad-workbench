@@ -60,8 +60,7 @@ pub fn laid_tag(lies: &str) -> String {
 pub struct ExportInput {
     pub part: Id,
     pub format: Format,
-    /// Default: as_modeled. best: as set_orientation laid the part down, or
-    /// while it is not, the way score_orientations puts first (F-506).
+    /// Default: as_modeled.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub orientation: Option<crate::tools::check_printability::Orientation>,
 }

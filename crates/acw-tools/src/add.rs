@@ -48,10 +48,10 @@ fn invalid(field: impl Into<String>, message: impl Into<String>) -> ToolError {
 
 /// A feature the core is about to add: the change set and the part it
 /// changes.
-struct Added {
+pub(crate) struct Added {
     part: String,
     id: String,
-    change: ChangeSet,
+    pub(crate) change: ChangeSet,
 }
 
 /// Add the feature `input` describes, of type `kind`, at the end of its
@@ -70,7 +70,7 @@ pub fn feature<I: Serialize>(
 }
 
 /// `FIT_UNCALIBRATED` for a pattern or a mirror whose copies include a
-/// hole by kind, a pin's hole or a dovetail's slot sized from a default fit
+/// hole by kind, or a joint's hole, slot or socket sized from a default fit
 /// table (F-501): the copies are cut with the same numbers.
 fn copies_on_default_fits<I: Serialize>(
     model: &ProjectState,
@@ -89,8 +89,9 @@ fn copies_on_default_fits<I: Serialize>(
 
 /// `FIT_UNCALIBRATED` at feature `at` of `part` when, after `change`, one
 /// of the features `holes` takes its numbers from a default fit table
-/// (F-501): a hole by kind, a pin's hole or a dovetail's slot. None when every one is calibrated, or the part's request
-/// cannot be made: the gate then says why.
+/// (F-501): a hole by kind, or a joint's hole, slot or socket. None when
+/// every one is calibrated, or the part's request cannot be made: the gate
+/// then says why.
 pub(crate) fn fit_warning(
     model: &ProjectState,
     part: &str,
@@ -600,7 +601,7 @@ fn feature_record(model: &ProjectState, part: &str, id: &str) -> String {
 /// The change that adds the feature `input` describes at the end of its
 /// part, with its intent record. A sketch, and a feature that makes a new
 /// body, declare their body in the part's `bodies`.
-fn added<I: Serialize>(
+pub(crate) fn added<I: Serialize>(
     kind: &str,
     input: &I,
     ctx: &Context,

@@ -16,6 +16,7 @@ const KINDS: Record<string, [MessageKey, MessageKey]> = {
   pin_hole: ['fits.kind.pinHoles', 'fits.kind.pinHole'],
   dovetail_slot: ['fits.kind.dovetailSlots', 'fits.kind.dovetailSlot'],
   snap_catch: ['fits.kind.snapCatches', 'fits.kind.snapCatch'],
+  split_joint: ['fits.kind.splitJoints', 'fits.kind.splitJoint'],
 };
 
 /** The kind of a flagged feature, a key of `KINDS`, or `null` for one the tab has no word for. */
@@ -25,6 +26,7 @@ function kindOf(feature: FeatureView): string | null {
   if (kind === 'pin' || kind === 'alignment_pin') return 'pin_hole';
   if (kind === 'dovetail') return 'dovetail_slot';
   if (kind === 'snap_fit') return 'snap_catch';
+  if (kind === 'split_joint') return kind;
   return null;
 }
 
@@ -124,6 +126,7 @@ const SIZES: Record<string, MessageKey> = {
   wide_mm: 'fits.size.wide',
   width_mm: 'fits.size.width',
   extend_mm: 'fits.size.extend',
+  gap_mm: 'fits.size.gap',
   thickness_mm: 'fits.size.thickness',
 };
 
@@ -166,7 +169,7 @@ export function fitKind(kind: string): string {
 export function dimension(kind: string): MessageKey {
   if (kind === 'captive_nut') return 'fits.size.nutFlats';
   if (kind === 'dovetail') return 'fits.size.neck';
-  if (kind === 'snap_fit') return 'fits.size.width';
+  if (kind === 'snap_fit' || kind === 'split_joint') return 'fits.size.width';
   return 'fits.size.diameter';
 }
 

@@ -38,20 +38,22 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
-/// A printability check, as `check_printability@1` names it.
+// The schema lists the names alone, as Appendix A does: `check_printability`'s
+// summary says what is checked, and every word of a schema costs the model's
+// window (F-307).
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
 )]
 #[serde(rename_all = "snake_case")]
 #[schemars(inline)]
 pub enum Check {
-    /// Faces that overhang more steeply than prints without support.
+    // Faces that overhang more steeply than prints without support.
     Overhang,
-    /// Walls thinner than the material's minimum wall on the nozzle.
+    // Walls thinner than the material's minimum wall on the nozzle.
     MinWall,
-    /// Details smaller than the nozzle can draw.
+    // Details smaller than the nozzle can draw.
     SmallestFeature,
-    /// The part's fit in the target's usable volume (F-802).
+    // The part's fit in the target's usable volume (F-802).
     BuildVolume,
 }
 

@@ -380,10 +380,14 @@ fn answers_keep_the_request_they_answer() {
     let window = 8_704;
     let mut chat = with_window(Some(window));
     let mut host = Answering { size: 10 };
-    let request = format!(
-        "Make a motor mount. {}",
-        "It holds a 540 motor. ".repeat(90)
-    );
+    // A request of most of the room the instructions and the tools leave:
+    // more than the half of it that other earlier turns may take.
+    let (_, first) = with_window(Some(window)).send("Hi", vec![]).unwrap();
+    let fixed = context::fixed_tokens(&first.system, &first.tools);
+    let room = context::Window::new(window, first.max_tokens).input() - fixed;
+    let sentence = "It holds a 540 motor. ";
+    let count = room * 3 / 5 / context::text_tokens(sentence);
+    let request = format!("Make a motor mount. {}", sentence.repeat(count as usize));
     let (id, _) = chat.send(&request, vec![]).unwrap();
     let questions = json!({ "questions": [{ "question": "How thick?", "default": "3 mm" }] });
     assert!(
@@ -407,7 +411,8 @@ fn answers_keep_the_request_they_answer() {
 /// A result shorter than its note stays as it is (ACW-48 review).
 #[test]
 fn small_results_are_never_cut_into_longer_notes() {
-    let window = 8_192;
+    // Room for a turn of these words beside the tools, not for all twelve.
+    let window = 10_000;
     let mut chat = with_window(Some(window));
     let words = "words ".repeat(150);
     for n in 0..12 {

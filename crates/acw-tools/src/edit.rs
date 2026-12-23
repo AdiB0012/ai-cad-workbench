@@ -22,6 +22,7 @@
 //! it uses, is refused (F-104; Appendix B, section 6).
 
 use acw_core::{ChangeSet, Intent, ProjectState};
+use serde::Serialize;
 use serde_json::{Map, Value};
 
 use crate::core_executor::author;
@@ -29,8 +30,9 @@ use crate::envelope::{FeatureAt, Outcome};
 use crate::error::ToolError;
 use crate::fit_feedback::FIT_CORRECTION;
 use crate::policy::Context;
-use crate::registry::{Tool, read_input};
+use crate::registry::{Tool, read_fields, read_input};
 use crate::tools::set_feature::SetFeatureInput;
+use crate::tools::split_joint::SplitJointInput;
 use crate::tools::{
     AddExtrude, AddHole, add_alignment_pin, add_boolean, add_chamfer, add_dovetail, add_fillet,
     add_loft, add_mirror, add_pattern, add_pin, add_revolve, add_shell, add_sketch, add_snap_fit,
@@ -155,7 +157,7 @@ pub(crate) fn edit_record(model: &ProjectState, part: &str, id: &str) -> String 
 /// The fields that say what a hole, a seat or a joint fits: a correction
 /// from a print (F-904) holds only while they stay. A joint's layout, such
 /// as a slot's depth, may change under it.
-const FIT_DECIDED_BY: [&str; 5] = ["kind", "size", "diameter", "end", "fit"];
+const FIT_DECIDED_BY: [&str; 6] = ["kind", "shape", "size", "diameter", "end", "fit"];
 
 /// The feature after `set`: merged into the feature's inputs, read with the
 /// add tool, and written back field by field.
@@ -235,9 +237,10 @@ fn apply_set(part: &str, feature: &Value, set: &Map<String, Value>) -> Result<Va
     Ok(Value::Object(out))
 }
 
-/// The feature types whose inputs `set` can change: every type with an add
-/// tool, which is every type of Appendix B, 4.3.
-pub const SETTABLE: [&str; 17] = [
+/// The feature types whose inputs `set` can change: every type of Appendix
+/// B, 4.3. Each has an add tool, but a split part's joint, whose two ends
+/// `add_joint` writes.
+pub const SETTABLE: [&str; 18] = [
     "sketch",
     "extrude",
     "revolve",
@@ -255,16 +258,19 @@ pub const SETTABLE: [&str; 17] = [
     "alignment_pin",
     "dovetail",
     "snap_fit",
+    "split_joint",
 ];
 
 /// Read `input` with the add tool of a feature of type `kind`, and give it
 /// back as the add tool writes it. A type without an add tool cannot be
 /// changed by `set`; it can still be suppressed and moved.
 fn read_as(kind: &str, input: &Value) -> Result<Value, ToolError> {
-    fn read<T: Tool>(input: &Value) -> Result<Value, ToolError> {
-        let typed = read_input::<T>(input)?;
-        serde_json::to_value(&typed)
+    fn written<I: Serialize>(typed: &I) -> Result<Value, ToolError> {
+        serde_json::to_value(typed)
             .map_err(|e| ToolError::denied(format!("the edited input could not be written: {e}")))
+    }
+    fn read<T: Tool>(input: &Value) -> Result<Value, ToolError> {
+        written(&read_input::<T>(input)?)
     }
     match kind {
         "sketch" => read::<add_sketch::AddSketch>(input),
@@ -284,6 +290,7 @@ fn read_as(kind: &str, input: &Value) -> Result<Value, ToolError> {
         "alignment_pin" => read::<add_alignment_pin::AddAlignmentPin>(input),
         "dovetail" => read::<add_dovetail::AddDovetail>(input),
         "snap_fit" => read::<add_snap_fit::AddSnapFit>(input),
+        "split_joint" => written(&read_fields::<SplitJointInput>(input, &[])?),
         other => Err(invalid(
             "set",
             format!(
@@ -303,7 +310,7 @@ pub(crate) fn plain_name(key: &str) -> &str {
 
 /// Graph fields that hold a length, a point or a list of points, which the
 /// add tools name with `_mm`.
-const LENGTHS: [&str; 16] = [
+const LENGTHS: [&str; 17] = [
     "centre",
     "d",
     "depth",
@@ -319,6 +326,7 @@ const LENGTHS: [&str; 16] = [
     "through",
     "to",
     "undercut",
+    "wall",
     "width",
 ];
 
@@ -453,7 +461,7 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn every_settable_kind_has_an_add_tool() {
+    fn every_settable_kind_can_be_read() {
         let no_tool = |kind: &str| {
             read_as(kind, &json!({}))
                 .err()

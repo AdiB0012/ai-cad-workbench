@@ -30,8 +30,7 @@ pub struct GetModelSummaryInput {
     /// Only this part; every part when left out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub part: Option<Id>,
-    /// outline: parts and status; features: trees and parameters; names:
-    /// also every face name
+    // Each of its values says what it gives.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<Detail>,
 }

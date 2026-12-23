@@ -25,6 +25,7 @@ pub mod envelope;
 pub mod error;
 pub mod fit_feedback;
 pub mod geometry;
+pub mod joints;
 pub mod log;
 pub mod mass;
 pub mod orientation;

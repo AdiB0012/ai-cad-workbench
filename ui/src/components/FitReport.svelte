@@ -144,7 +144,7 @@
                 </label>
               {/each}
             </div>
-            {#if row.fit !== null && row.fit !== 'fits'}
+            {#if row.measurable && row.fit !== null && row.fit !== 'fits'}
               <label class="measured">
                 {t('fitReport.measured')} <span class="optional">{t('form.optional')}</span>
                 <input

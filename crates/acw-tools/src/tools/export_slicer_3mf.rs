@@ -26,9 +26,7 @@ pub const SUFFIX: &str = "print";
 #[serde(deny_unknown_fields)]
 pub struct ExportSlicer3mfInput {
     pub part: Id,
-    /// Left out, the part goes out as it lies on the plate: as
-    /// set_orientation laid it down, or as modeled. best: as laid down, or
-    /// while it is not, the way score_orientations puts first (F-506).
+    /// Default: as set_orientation laid the part down, or as modeled.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub orientation: Option<Orientation>,
 }

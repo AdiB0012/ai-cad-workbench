@@ -60,6 +60,8 @@ ERRORS = {
     "WORKER_CRASHED",
     "DENIED",
 }
+# Every feature type that a tool of its own adds. A split joint has none:
+# add_joint writes both of its ends (section 2.23, F-507).
 FEATURE_TYPES = [
     "sketch",
     "extrude",
@@ -83,9 +85,10 @@ FEATURE_TYPES = [
 UNIT_SUFFIX = re.compile(r"_(mm|mm2|mm3|deg|g|g_mm2|pct|unit)$|(^|_)score$")
 # Integers are counts. Their names must say so. `version` and `record` are
 # the two that number rather than count: a tool's version, and a print
-# record's id in prints.jsonl.
+# record's id in prints.jsonl. `strength` ranks the joints from 1 to 3
+# (F-507).
 COUNT_NAMES = re.compile(
-    r"^(count|copies|bytes|triangles|closed_loops|open_chains|version|record)$|_count$"
+    r"^(count|copies|bytes|triangles|closed_loops|open_chains|version|record|strength)$|_count$"
 )
 # Fields that would carry a fit-critical size, wherever they sit in the input.
 FIT_FIELD = re.compile(r"(^|_)(d|diameter|depth|bore_d|hole_d)_mm$")
@@ -96,6 +99,8 @@ JOINT_FIELD = re.compile(
     r"(^|_)(hole_d|slot|socket|clearance|gap|fit|thickness)(_[a-z]+)?_mm$"
 )
 FIT_CLASSES = ["press", "sliding", "loose"]
+# The tools that build a whole joint, both ends in one call (F-507).
+WHOLE_JOINTS = {"add_joint"}
 # Sizes that must be greater than zero.
 SIZE_FIELD = re.compile(
     r"^(radius|thickness|distance|distance2|spacing|diameter|depth|d|length)_mm$"
@@ -110,7 +115,7 @@ LATER_REFERENCES = {"submit_plan"}
 NO_SIZES = {"set_orientation"}
 TABLE_KINDS = ["heat_insert", "tapped", "captive_nut", "bearing_seat"]
 REQ_ID = re.compile(r"^(F|NF|D|UC|AC)-\d+$|^AD-\d+$")
-FULL_COUNT = 43
+FULL_COUNT = 45
 
 
 def load() -> dict[str, Any]:
@@ -397,6 +402,8 @@ def raw_sizes(t: dict[str, Any], defs: dict[str, Any]) -> list[str]:
     key can make it fail for the wrong reason."""
     n = t["name"]
     properties = t["input"].get("properties", {})
+    if n in WHOLE_JOINTS:
+        return whole_joint(t, defs)
     if "kind" not in properties and "fit" in properties:
         return joint_sizes(t, defs)
     if properties and not takes_numbers(t["input"], defs):
@@ -429,6 +436,21 @@ def takes_numbers(schema: dict[str, Any], defs: dict[str, Any]) -> bool:
     reached = [schema, *(defs[name] for name in reachable(schema, defs))]
     text = json.dumps(reached)
     return any(word in text for word in ('"number"', '"integer"', '"expr"'))
+
+
+def whole_joint(t: dict[str, Any], defs: dict[str, Any]) -> list[str]:
+    """A tool for a whole joint (F-507) names faces and a kind. The rules
+    engine sizes the joint for the cut, so no field gives a length. Both ends
+    take the one fit class of the call, so it may be left out."""
+    n = t["name"]
+    problems = [
+        f"{n}: takes a raw {'/'.join(path)}; the rules engine sizes the joint for the cut"
+        for path in sorted(set(field_paths(t["input"], defs)))
+        if UNIT_SUFFIX.search(path[-1])
+    ]
+    if resolve(t["input"]["properties"]["fit"], defs).get("enum") != FIT_CLASSES:
+        problems.append(f"{n}: a joint's fit is one of {', '.join(FIT_CLASSES)}")
+    return problems
 
 
 def joint_sizes(t: dict[str, Any], defs: dict[str, Any]) -> list[str]:

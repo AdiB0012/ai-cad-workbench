@@ -35,6 +35,7 @@ use crate::fit::{
 use crate::hole::{FitValue, HoleKind, HoleSize};
 use crate::joint::{DovetailSize, PinSize};
 use crate::snap::CatchSize;
+use crate::split::{Shape, SplitSize};
 
 /// The change of a fit value a report makes without a measured size, in mm
 /// per side: one step of the fit-test coupon ([`COUPON`]).
@@ -89,6 +90,9 @@ pub struct FitBasis {
     /// diameter, a nut pocket's width across flats, a slot's width at its
     /// face, or the width of a snap fit's catch.
     pub drawn_mm: f64,
+    /// `drawn_mm` runs from wall to wall of a space. A step has one wall
+    /// only, so its measured size does not say what the space lost.
+    pub two_walls: bool,
 }
 
 impl FitBasis {
@@ -111,6 +115,7 @@ impl FitBasis {
                     per_side_mm: shrink,
                     loss_mm: shrink,
                     drawn_mm,
+                    two_walls: true,
                 }
             }
         }
@@ -131,6 +136,15 @@ impl FitBasis {
         Self::clearance(size.fit.into(), size.width_mm, table)
     }
 
+    /// What the socket of a split part's joint rests on, measured across
+    /// its mouth. A lap's and a scarf's are open to one side.
+    pub fn split(size: &SplitSize, table: &FitTable) -> Self {
+        Self {
+            two_walls: !matches!(size.shape, Shape::Lap | Shape::Scarf),
+            ..Self::clearance(size.fit.into(), size.width_mm, table)
+        }
+    }
+
     /// What a plain hole designed `diameter_mm` wide rests on, with
     /// `per_side_mm` of its own correction: it should print at the
     /// diameter the design gives.
@@ -142,6 +156,7 @@ impl FitBasis {
             per_side_mm,
             loss_mm: per_side_mm,
             drawn_mm: step(diameter_mm + 2.0 * per_side_mm),
+            two_walls: true,
         }
     }
 
@@ -154,6 +169,7 @@ impl FitBasis {
             per_side_mm: value.mm(table),
             loss_mm: table.hole_shrink_mm,
             drawn_mm,
+            two_walls: true,
         }
     }
 
@@ -205,6 +221,13 @@ impl FitBasis {
 
     /// How much the hole lost per side, from the size the user measured.
     pub fn lost_mm(&self, measured_mm: f64) -> Result<f64, Error> {
+        if !self.two_walls {
+            return Err(Error::Feedback {
+                message: "a lap's or a scarf's socket has one wall only, so its size does not \
+                          say how it fits; report it without a measured size"
+                    .into(),
+            });
+        }
         let lost = (self.drawn_mm - measured_mm) / 2.0;
         if !measured_mm.is_finite() || lost.abs() > MAX_HOLE_SHRINK_MM + 1e-9 {
             return Err(Error::Feedback {

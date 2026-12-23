@@ -61,7 +61,7 @@ impl Tool for ScoreOrientations {
         risk: Risk::Safe,
         executor: &[Runs::Worker, Runs::Rules],
         fit_critical: false,
-        summary: "The best ways to lay a part on the plate, scored on support, strength along the layers, surface and hold on the plate (F-506). Lay it down with set_orientation: the way's face when it has one, else its up.",
+        summary: "The best ways to lay a part on the plate, with their scores (F-506). set_orientation takes a way by its face, or by its up when it has none.",
         requirements: &["F-506"],
         errors: &[
             ErrorCode::InvalidInput,

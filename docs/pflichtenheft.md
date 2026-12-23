@@ -9,7 +9,7 @@ The AI CAD Workbench is a desktop app where an AI agent builds parametric CAD mo
 | Item | Value |
 | --- | --- |
 | Product | AI CAD Workbench (working title) |
-| Document | Pflichtenheft, version 0.16, draft |
+| Document | Pflichtenheft, version 0.17, draft |
 | Architecture and specification | Drafted by Claude as senior architect and developer |
 | Basis | No separate Lastenheft exists. This document covers both the owner's wishes and the technical answer to them. |
 
@@ -19,13 +19,21 @@ The AI CAD Workbench is a desktop app where an AI agent builds parametric CAD mo
 
 **Releases.** R0 spike, R1 MVP (one part that prints and fits), R2 build-around, R3 optimize, R4 later. Section 9 has the plan and the effort.
 
-### Changes in version 0.16
+### Changes in version 0.17
 
-Version 0.16 moves F-506, how a part lies on the plate, from R2 to R1 (ACW-88). The owner asked on 2026-12-23 for what the app is missing to be built now. Which requirements that pulls forward is an agent's reading of it, and the owner can put F-506 back.
+Version 0.17 moves F-506, how a part lies on the plate, from R2 to R1 (ACW-88). The owner asked on 2026-12-23 for what the app is missing to be built now. Which requirements that pulls forward is an agent's reading of it, and the owner can put F-506 back.
 
 | Area | Change |
 | --- | --- |
 | Manufacturing intelligence | F-506 is R1. It also says that the user picks the way a part lies, by a score or by a face, and that the checks and the file for the slicer use it. |
+
+### Changes in version 0.16
+
+Version 0.16 lets the user pick how the pieces of a split part are joined (ACW-112, at the owner's request of 2026-12-23).
+
+| Area | Change |
+| --- | --- |
+| Manufacturing intelligence | F-507: twelve kinds of joint in place of four, picked from pictures. The app says which fit the cut, how strong each is, whether it comes apart and what it needs, and recommends one. |
 
 ### Changes in version 0.15
 
@@ -424,7 +432,7 @@ Until the printer is calibrated, these numbers come from the default fit table (
 | F-504 | Printability analysis: overhang map, minimum wall, smallest feature versus nozzle, bridge length, floating islands, trapped volumes, horizontal holes, sharp inside corners. R1 covers overhangs, minimum wall and smallest feature; the other checks follow in R2. | Must | R1 |
 | F-505 | Fix suggestions: chamfer instead of an overhanging fillet, teardrop holes, sacrificial bridges, thicker walls. Applied only after approval. | Should | R2 |
 | F-506 | Orientation scoring per part: support volume, layer direction against the main load, surface quality, bed contact. The user picks one of the best ways, or a face to lie on the plate, and the checks and the slicer handoff use it. | Should | R1 |
-| F-507 | Smart joints for split parts: dovetails, pins, screw flanges or glue laps, placed away from loads and visible faces. The split itself follows the target printer (F-803, F-804). Each joint is an interface (F-118). | Must | R2 |
+| F-507 | Smart joints for split parts, placed away from loads and visible faces. The user picks the kind from pictures: screw flange, alignment pins, glue tabs, lap, scarf, fingers, puzzle, bow-tie key, dovetail, sliding joint with a catch, V guide, or tongue and groove. For the cut at hand the app says which kinds fit, how strong each is against the others, whether it comes apart, and whether it needs glue or screws, and it recommends one. The split itself follows the target printer (F-803, F-804). Each joint is an interface (F-118). | Must | R2 |
 | F-508 | Multi-material: a material per part, such as TPU tyres and a PETG chassis, written into the 3MF. | Should | R2 |
 | F-509 | Slicer handoff: a standard 3MF with the part placed and oriented on its target's plate that opens in OrcaSlicer, PrusaSlicer and Bambu Studio. It records the target's printer and material and the suggested settings, and the app shows them. The user picks the printer, filament and print settings in the slicer, since slicers apply those only from their own project files (owner decision, ACW-58). | Must | R1 |
 | F-510 | Slicer metrics through the command line: print time, filament grams, support volume, cost. | Should | R2 |

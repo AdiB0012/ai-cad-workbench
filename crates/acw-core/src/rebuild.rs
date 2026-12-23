@@ -30,8 +30,8 @@ use crate::graph::{
     Count, Direction, Dovetail, DovetailEnd, Entity, Expect, Extrude, FaceRef, Feature, Fillet,
     FitClass, FitCorrection, Hole, HoleAt, HoleKind, HolePoint, Loft, MAIN_BODY, Mirror,
     NamedEdgeRef, Operation, PartGraph, Pattern, Pin, PinEnd, PlaneRef, Point, Revolve,
-    SCHEMA_VERSION, Shell, ShellDirection, Sketch, SnapEnd, SnapFit, StandardAt, StandardPart,
-    Sweep, Up,
+    SCHEMA_VERSION, Shell, ShellDirection, Sketch, SnapEnd, SnapFit, SplitEnd, SplitJoint,
+    SplitShape, StandardAt, StandardPart, Sweep, Up,
 };
 use crate::names::{FaceName, Key, Role, Tail, is_identifier};
 use crate::params::Evaluation;
@@ -43,6 +43,7 @@ use acw_rules::fit::FitTable;
 use acw_rules::hole;
 use acw_rules::joint::{self, PinKind};
 use acw_rules::snap;
+use acw_rules::split;
 
 /// A revolve's default angle, and the most it may turn.
 const FULL_TURN_DEG: f64 = 360.0;
@@ -132,6 +133,7 @@ pub fn build(graph: &PartGraph, values: &Evaluation, fits: &Fits) -> Result<Buil
             Feature::AlignmentPin(f) => r.pin(&PinView::alignment(f))?,
             Feature::Dovetail(f) => r.dovetail(f)?,
             Feature::SnapFit(f) => r.snap_fit(f)?,
+            Feature::SplitJoint(f) => r.split_joint(f)?,
         };
         let hash = hash(&resolved);
         if let Value::Object(map) = &mut resolved {
@@ -248,7 +250,7 @@ pub fn part_build(
         Fits::of_part(state, id)
     } else {
         Fits::Missing(format!(
-            "part {id:?} has no hole by kind, pin hole, dovetail slot or snap fit"
+            "part {id:?} has no hole by kind, pin hole, dovetail slot, snap fit or split joint"
         ))
     };
     let built = build(&graph, values, &fits)?;
@@ -273,8 +275,9 @@ pub fn part_build(
 }
 
 /// Whether `feature` takes its numbers from the fit table: a hole by kind,
-/// a pin's hole, a dovetail's slot or a snap fit's catch, or from the
-/// target's material, which the table comes with: a snap fit's hook. A
+/// a pin's hole, a dovetail's slot, a snap fit's catch or the end of a split
+/// part's joint that keeps the fit's clearance, or from the target's
+/// material, which the table comes with: a snap fit's hook. A
 /// plain hole with a correction reads it too, for the printer and the
 /// material the correction holds for.
 fn takes_fits(feature: &Feature) -> bool {
@@ -287,6 +290,7 @@ fn takes_fits(feature: &Feature) -> bool {
         Feature::Dovetail(d) => d.end == DovetailEnd::Slot && !d.suppressed,
         // A hook takes the material's strength, which comes with the table.
         Feature::SnapFit(s) => !s.suppressed,
+        Feature::SplitJoint(j) => j.shape.takes_fit(j.end) && !j.suppressed,
         _ => false,
     }
 }
@@ -576,6 +580,13 @@ fn dovetail_end(end: DovetailEnd) -> &'static str {
     match end {
         DovetailEnd::Tail => "tail",
         DovetailEnd::Slot => "slot",
+    }
+}
+
+fn split_end(end: SplitEnd) -> &'static str {
+    match end {
+        SplitEnd::Plug => "plug",
+        SplitEnd::Socket => "socket",
     }
 }
 
@@ -877,6 +888,7 @@ impl<'g> Resolver<'g> {
             Feature::AlignmentPin(f) => return self.pin_faces(&PinView::alignment(f), name),
             Feature::Dovetail(f) => return Self::dovetail_faces(f, name),
             Feature::SnapFit(f) => return self.snap_faces(f, name),
+            Feature::SplitJoint(f) => return Self::split_faces(f, name),
         };
         let role = match (&name.key, &name.tail) {
             (None, Tail::Role(role)) => role,
@@ -1262,6 +1274,32 @@ impl<'g> Resolver<'g> {
             _ => false,
         };
         if made { Ok(()) } else { Err(roles.into()) }
+    }
+
+    /// The names of a split part's joint, each with its point's id as key:
+    /// the roles the rules engine gives its shape and end (Appendix B, 4.3).
+    fn split_faces(f: &SplitJoint, name: &FaceName) -> Result<(), String> {
+        let roles = split::roles(f.shape, f.end);
+        let made = |role: &Role| match role {
+            Role::Side(side) => roles.contains(&format!("side[{side}]").as_str()),
+            Role::Face | Role::FaceOf(_) | Role::Inner(_) => false,
+            role => roles.contains(&role.word()),
+        };
+        match (&name.key, &name.tail) {
+            (Some(Key::Id(point)), Tail::Role(role)) if made(role) => {
+                if f.at.iter().any(|p| p.id == *point) {
+                    Ok(())
+                } else {
+                    Err(format!("it has no point {point:?}"))
+                }
+            }
+            _ => Err(format!(
+                "the {} of a {} makes [<point id>] with .{}",
+                split_end(f.end),
+                f.shape.name(),
+                roles.join(", .")
+            )),
+        }
     }
 
     /// The ids of a sketch's point entities, when there is such a sketch.
@@ -2188,8 +2226,109 @@ impl<'g> Resolver<'g> {
         Ok(out)
     }
 
+    /// One end of a joint between the pieces of a split part (F-507). The
+    /// rules engine draws the profile's outline and grows a socket by the
+    /// fit's clearance (AD-04, AD-13); the worker gets the outline and
+    /// sweeps it at each point.
+    fn split_joint(&mut self, f: &'g SplitJoint) -> Result<Value, Error> {
+        let id = f.id.as_str();
+        let shape = f.shape.name();
+        let on = self.face(id, "on.face", &f.on)?;
+        let body = self.worked_on(id, f.body.as_deref())?;
+        self.lies_on(id, "on.face", &on["face"], body)?;
+        if f.at.is_empty() {
+            return Err(self.error(id, "at", "a split joint needs one or more points"));
+        }
+        let mut seen = BTreeSet::new();
+        let mut points = Vec::new();
+        for (i, point) in f.at.iter().enumerate() {
+            let field = format!("at[{i}]");
+            self.point_id(id, &field, &point.id, &mut seen)?;
+            let at = self.point(id, &format!("{field}.at"), &point.at)?;
+            let toward = self
+                .quantity(
+                    id,
+                    &format!("{field}.toward"),
+                    &point.toward,
+                    Dimension::ANGLE,
+                )?
+                .rem_euclid(FULL_TURN_DEG);
+            points.push(json!({ "id": point.id, "at_mm": at, "toward_deg": toward }));
+        }
+        let length = self.positive(id, "length", &f.length)?;
+        let given = |field: &str, source: &Option<String>| match source {
+            Some(source) => self.positive(id, field, source).map(Some),
+            None => Ok(None),
+        };
+        let layout = split::Layout {
+            width_mm: given("width", &f.width)?,
+            depth_mm: given("depth", &f.depth)?,
+            wall_mm: given("wall", &f.wall)?,
+        };
+        let fit = match (f.fit, f.shape) {
+            (Some(_), SplitShape::Lug) => {
+                return Err(self.error(id, "fit", "a lug takes nothing from the fit table"));
+            }
+            // A lug's outline uses no fit, whichever stands here.
+            (None, SplitShape::Lug) => FitClass::Sliding,
+            (Some(fit), _) => fit,
+            (None, _) => {
+                return Err(self.error(id, "fit", format!("a {shape} needs a fit class")));
+            }
+        };
+        if f.end == SplitEnd::Plug {
+            self.no_correction(id, "a split joint's plug", f.fit_correction.as_ref())?;
+        }
+        let table = if f.shape.takes_fit(f.end) {
+            let (target, table) = self.table(id, "fit", &format!("the {shape}"))?;
+            let (sized_by, own) = self.joint_table(id, fit, f.fit_correction.as_ref(), table)?;
+            Some((target, table, sized_by, own))
+        } else {
+            None
+        };
+        let sized_by = table.as_ref().map(|(_, _, t, _)| t);
+        let sized = split::split(f.shape, f.end, layout, fit, sized_by)
+            .map_err(|e| self.error(id, "shape", e.to_string()))?;
+        let mut out = json!({
+            "id": id, "type": "split_joint", "body": body, "on": on, "end": split_end(f.end),
+            "points": points, "length_mm": length, "extend_mm": sized.extend_mm,
+            "outline": sized.outline,
+        });
+        if sized.trim {
+            out["trim"] = json!(true);
+        }
+        if let Some((target, table, sized_by, own)) = table {
+            // Only a socket takes the other piece in, so only its fit can be
+            // reported on (F-904).
+            if f.end == SplitEnd::Socket {
+                self.joint_point(id, "split_joint", FitBasis::split(&sized, &sized_by), own);
+            }
+            self.took(id, target, table, own, FitSize::Split(sized));
+        }
+        self.faces_on.insert(id, body);
+        Ok(out)
+    }
+
+    /// Checks that a point's id is one, and the feature's own (rule 1).
+    fn point_id(
+        &self,
+        id: &str,
+        field: &str,
+        point: &'g str,
+        seen: &mut BTreeSet<&'g str>,
+    ) -> Result<(), Error> {
+        let field = format!("{field}.id");
+        if !is_identifier(point) {
+            return Err(self.error(id, &field, "a point id matches [a-z][a-z0-9_]*"));
+        }
+        if !seen.insert(point) {
+            return Err(self.error(id, &field, format!("another point has id {point:?}")));
+        }
+        Ok(())
+    }
+
     /// The points a feature lists, each with an id of its own (rule 1).
-    fn listed_points(&self, id: &str, what: &str, points: &[HolePoint]) -> Result<Value, Error> {
+    fn listed_points(&self, id: &str, what: &str, points: &'g [HolePoint]) -> Result<Value, Error> {
         if points.is_empty() {
             return Err(self.error(id, "at", format!("{what} needs one or more points")));
         }
@@ -2197,20 +2336,7 @@ impl<'g> Resolver<'g> {
         let mut out = Vec::new();
         for (i, point) in points.iter().enumerate() {
             let field = format!("at[{i}]");
-            if !is_identifier(&point.id) {
-                return Err(self.error(
-                    id,
-                    &format!("{field}.id"),
-                    "a point id matches [a-z][a-z0-9_]*",
-                ));
-            }
-            if !ids.insert(point.id.as_str()) {
-                return Err(self.error(
-                    id,
-                    &format!("{field}.id"),
-                    format!("another point has id {:?}", point.id),
-                ));
-            }
+            self.point_id(id, &field, &point.id, &mut ids)?;
             let at = self.point(id, &format!("{field}.at"), &point.at)?;
             out.push(json!({ "id": point.id, "at_mm": at }));
         }
@@ -2340,7 +2466,7 @@ impl<'g> Resolver<'g> {
                 Feature::Sweep(x) => Some(x.operation),
                 Feature::Hole(_) | Feature::Pattern(_) | Feature::Mirror(_) => None,
                 Feature::Pin(_) | Feature::AlignmentPin(_) | Feature::Dovetail(_) => None,
-                Feature::SnapFit(_) => None,
+                Feature::SnapFit(_) | Feature::SplitJoint(_) => None,
                 Feature::StandardPart(_) => None,
                 other => {
                     return Err(self.error(
@@ -2348,8 +2474,8 @@ impl<'g> Resolver<'g> {
                         &field,
                         format!(
                             "{target:?} is {}; {what} copies extrudes, revolves, lofts, sweeps, \
-                             holes, standard parts, pins, dovetails, snap fits, patterns and \
-                             mirrors",
+                             holes, standard parts, pins, dovetails, snap fits, split joints, \
+                             patterns and mirrors",
                             kind(other)
                         ),
                     ));

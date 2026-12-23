@@ -4,7 +4,7 @@ Dec 23, 2026
 
 ## Document information
 
-**Version.** 0.12, draft for review. It completes Pflichtenheft version 0.3, section 5, and architecture version 0.2, "Geometry worker, feature graph and stable references". A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.13, draft for review. It completes Pflichtenheft version 0.3, section 5, and architecture version 0.2, "Geometry worker, feature graph and stable references". A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** The R0 reference tests ACW-17 (inside one part) and ACW-18 (between two parts), in `spike/references/`. Their README has the measurements behind the rules in section 5.
 
@@ -16,9 +16,9 @@ Dec 23, 2026
 
 From R1, the schema in `schemas/` is generated from the Rust definition, and it must accept the same files (NF-24).
 
-### Changes in version 0.12
+### Changes in version 0.13
 
-Version 0.12 lets a part say how it lies on the plate when it prints (ACW-88, F-506).
+Version 0.13 lets a part say how it lies on the plate when it prints (ACW-88, F-506).
 
 | Area | Change |
 | --- | --- |
@@ -26,6 +26,17 @@ Version 0.12 lets a part say how it lies on the plate when it prints (ACW-88, F-
 | 2 | New optional key `orientation`: the face that lies on the plate or the direction that points up, and the main load. |
 | 6 | Rule 10: what an `orientation` may hold, and that a face that is gone does not break it. |
 | 7 | The schema version stays 1, as for `fit_correction`. |
+
+### Changes in version 0.12
+
+Version 0.12 adds the feature type `split_joint` (ACW-112, F-507).
+
+| Area | Change |
+| --- | --- |
+| 4.3 | New type `split_joint`: one end of a joint between the pieces of a split part, in nine shapes. The core draws the profile and grows a socket from the fit table. The names of its faces. Patterns and mirrors copy it, and a socket takes a `fit_correction`. |
+| 5.1 | A split joint uses the roles `side[...]`, `top`, `bottom`, `outer`, `floor`, `chamfer`, `start` and `end` that other types brought. Its key is a point's id. |
+| 6 | Rules 1, 2 and 9 cover a split joint. |
+| 7 | The schema version stays 1, as for `pin`. |
 
 ### Changes in version 0.11
 
@@ -234,6 +245,7 @@ Every feature type of F-101 is here. "Output names" are the faces a feature name
 | `alignment_pin` | as for a `pin`; `diameter` is a dowel pin size (ISO 8734) | as for a `pin`, and `f[<id>].chamfer` (at the pin's tip, or at the hole's mouth) |
 | `dovetail` | `on` (a face); `from` and `to` (points in the face's frame); `end` (`tail` or `slot`); `depth`; optional `width` at the face, by default 4 times the depth; `fit` | `f.side[left]` and `f.side[right]` (the flanks on each hand, walking from `from` to `to`); `f.top` (a tail's) or `f.floor` (a slot's); `f.start` and `f.end` (a slot's only where it stops inside the part) |
 | `snap_fit` | `on` (a face); `at` as for a `pin`; `end` (`hook` or `catch`); `toward` (an angle in the face's frame); `length`; `width`; `undercut`; `use` (`once` or `repeated`); `fit` | a hook's `f[<id>].side[front]` (the barb's side), `.side[back]`, `.side[left]` and `.side[right]` (on each hand, looking the way the barb points with the face's normal up), `.top`, `.chamfer` (the lead), `.under` (the barb's underside), `.face[front]` and `.face[back]` (the root's fillets); a catch's `f[<id>].side[front]` and `.side[back]` (its ends toward the arm's tip and toward its root), `.side[left]` and `.side[right]` (on each hand, looking along `toward` with the face's normal up), and `.floor` where it stops inside the part |
+| `split_joint` | `on` (a face); `at`: a list of points, each with an `id`, its place `at` and `toward` (an angle in the face's frame); `shape`; `end` (`plug` or `socket`); `length`; `width`, `depth` and `wall` as the shape takes them; `fit`, on every shape but a `lug` | `f[<id>].<role>`, with the roles in "Joints of a split part" below |
 
 `operation` on a profile feature is `new`, `add`, `cut` or `intersect`:
 
@@ -248,7 +260,7 @@ A fillet or chamfer blends each named edge together with the edges tangent to it
 
 A shell with no opened face would give no hollow, so `open` names one face at least. A shell's names stay on the outside of the part. Inward, the faces the shell leaves alone keep their names, and the face offset from a face named `n` is `f.inner[n]`. Outward, `n` moves to the face offset from it, and the original face, now inside, becomes `f.inner[n]`. The kernel cannot open a face that meets a kept face smoothly, as a rim rounded before the shell does. The rebuild then stops with `KERNEL_FAILED` and names both faces. Round such a rim after the shell.
 
-A pattern or a mirror copies what each listed feature added to or cut from its body, as that feature made it. It adds or cuts the copies in order: copy 1 of every listed feature, then copy 2, and so on. It copies extrudes, revolves, lofts, sweeps, holes, pins, alignment pins, dovetails, snap fits, patterns and mirrors on its own body, and standard parts, whose copies stand beside the bodies too. A pattern or a mirror of standard parts alone needs no body. A listed feature that intersects is refused. One that made the body with `new` is copied as an `add`. A listed pattern or mirror gives its copies, not the features it copied: to mirror a hole together with its pattern, list both.
+A pattern or a mirror copies what each listed feature added to or cut from its body, as that feature made it. It adds or cuts the copies in order: copy 1 of every listed feature, then copy 2, and so on. It copies extrudes, revolves, lofts, sweeps, holes, pins, alignment pins, dovetails, snap fits, split joints, patterns and mirrors on its own body, and standard parts, whose copies stand beside the bodies too. A pattern or a mirror of standard parts alone needs no body. A listed feature that intersects is refused. One that made the body with `new` is copied as an `add`. A listed pattern or mirror gives its copies, not the features it copied: to mirror a hole together with its pattern, list both.
 
 A `linear` pattern moves copy `i` along its direction by `i` times `spacing`. A `polar` pattern turns copy `i` about its axis by `i` steps. With `angle` at 360 deg, the step is 360 deg / `count`, so the instances spread evenly round the turn. Below 360 deg, the step is `angle` / (`count` − 1), so the first and the last instance lie `angle` apart. A `count` of 1 makes no copies.
 
@@ -290,6 +302,26 @@ Each part stands on the plane `on` names, seen from the side its normal points t
 - **A hook** is an arm standing on the face at each point, `width` wide across and centred on the point. Its barb points `toward`, an angle from the face frame's first axis, and reaches `undercut` past the arm. The barb's underside is square and stands `length` from the face; a lead at 30 degrees runs on from it to the arm's tip. The core makes the arm as thick as it may be while bending it by `undercut` keeps the strain at its root within the strain limit of the part's material, and `use: repeated` takes 60 % of that limit. An arm thicker than it is long, or thinner than a micrometre, is refused. The root has a fillet of half the thickness on both sides. A material without a strain limit, such as TPU, has no hook.
 - **A catch** is a pocket cut into the face the arm slides along, centred on each point. Its `toward` is the way the arm runs along that face, from its root to its tip. The pocket is the barb's lead long along `toward`, the arm's width across, and the undercut deep, each grown by the fit table's clearance for `fit` on each side and at its floor. The barb's square underside holds against the pocket's `side[back]`, its end toward the arm's root. A catch in a wall thinner than its depth is a window, with no `floor`. `length` and `use` do not change a catch.
 
+**Joints of a split part** follow F-507: the profiles that connect two printed pieces where they meet on a plane. Each end is a feature of its own on its own piece. The `plug` stands out of the face of one piece, and the `socket` is cut into the face of the other. Both carry the same `shape`, layout and `fit`. At each point the profile lies in the plane of `toward` and the face's normal, and runs `length` square to both, with its middle at the point.
+
+| `shape` | What it is | Takes | A plug's roles | A socket's roles |
+| --- | --- | --- | --- | --- |
+| `tongue` | A rail with straight sides | `width`, `depth` | `side[front]`, `side[back]`, `top`, `start`, `end` | the same, with `floor` for `top` |
+| `finger` | As a tongue, through the whole plate | `width`, `depth` | as a tongue's, and `outer` | as a tongue's |
+| `v` | A rail with flanks at 45 degrees and a blunt tip | `width` | as a finger's | as a tongue's |
+| `puzzle` | A rounded head on a narrower neck, through the plate. `width` is the neck | `width` | as a finger's | as a tongue's, and `chamfer` at its mouth |
+| `lap` | The half of the plate toward `toward`, laid over the other piece. `width` is the whole thickness, `depth` the overlap | `width`, `depth` | `side[back]`, `top`, `outer`, `start`, `end` | `side[back]`, `floor`, `start`, `end` |
+| `scarf` | A slant through the plate at 15 degrees with blunt tips | `width` | as a lap's | as a lap's |
+| `catch` | A small ridge that clicks into its groove | nothing | as a tongue's | as a tongue's |
+| `tab` | A strip behind the seam that reaches `depth` over both pieces, for glue | `width`, `depth`, `wall` | `side[front]`, `side[back]`, `top`, `bottom`, `start`, `end` | none |
+| `lug` | A block beside the wall for a screw, `width` out of the wall and `depth` thick | `width`, `depth`, `wall` | `side[front]`, `top`, `bottom`, `start`, `end` | none |
+
+- **Sizes.** The rules engine draws a plug to the layout. It grows a socket by the fit table's clearance for `fit` on its sides, at its floor and at the ends of its run (AD-04, AD-13), so a part with a socket needs a target. A tab needs one too, since it keeps the clearance from the other piece's wall, and so does a catch's ridge, which stands above the play the clearance leaves. A lug takes no `fit`. The rules are in the architecture, "Rules engine".
+- **`wall`** is how far a tab's or a lug's point lies behind the surface of the wall it stands on. The point must lie on the face, so the block grows out of the wall.
+- **Names.** `front` is the side `toward` points to. `start` and `end` are the ends of the run: `end` lies on the left hand, looking along `toward` with the face's normal up. A plug that runs through the plate is cut to the outline of its face, so it never stands out of the part's surface, and the faces it is cut to are `outer`. An end that runs out of the part has no `start`, `end` or `floor` there.
+- Every point must lie inside the face. A cut through a hollow part leaves several faces under one name; `"expect": "all"` takes them together. The same holds for a face that an earlier feature of the joint has cut in two.
+- A joint is no thing of its own in the graph. `add_joint` writes its features on both parts (Appendix A, 2.23), and some joints are built from other types: `alignment_pin`, `dovetail` and `hole`.
+
 **Fit corrections.** Once a part is printed, the user reports how its holes, seats and joints fit (F-904). A `hole`, or the end of a joint that takes the other in, can then hold a `fit_correction`: a fit value of its own, in place of the fit table's. For example, `"fit_correction": { "printer": "bambu-lab-p1s", "material": "pla", "value": "hole_shrink", "per_side": "0.252 mm" }`.
 
 - **`value`** is the one value its fit rests on: `hole_shrink` for a hole that holds a metal part and for a plain hole, `loose` for a clearance hole, and the fit class for a joint. A captive nut's fit is its pocket's; its screw hole keeps the table's clearance.
@@ -326,7 +358,8 @@ role     = "start" | "end" | "side[" identifier "]" | "face" | "face[" identifie
          | "top" | "bottom" | "outer" | "bore" | "flats" | "chamfer"
          | "head" | "under" | "shank" | "socket"
 key      = index | identifier      (an index for a pattern copy, an id for a hole,
-                                    a pin, a snap fit or a standard part)
+                                    a pin, a snap fit, a split joint or a standard
+                                    part)
 feature  = identifier              index = digit, { digit }
 ```
 
@@ -394,15 +427,15 @@ The core compares the report with the part's last good rebuild. A reference that
 
 The JSON Schema checks the structure. The core then checks:
 
-1. **Unique ids.** Feature ids, body ids and aliases are unique. Ids are also unique within each sketch's entities, each hole's, standard part's, pin's, alignment pin's or snap fit's points and each fillet's or chamfer's edge references.
-2. **References.** Every reference names a feature that comes earlier, and a name that feature's type makes (section 4.3). The key in a `side[...]`, `face[...]`, hole, standard part, pin, alignment pin or snap fit name is an id the feature has. A pattern copy's index lies below the pattern's count.
+1. **Unique ids.** Feature ids, body ids and aliases are unique. Ids are also unique within each sketch's entities, each hole's, standard part's, pin's, alignment pin's, snap fit's or split joint's points and each fillet's or chamfer's edge references.
+2. **References.** Every reference names a feature that comes earlier, and a name that feature's type makes (section 4.3). The key in a `side[...]`, `face[...]`, hole, standard part, pin, alignment pin, snap fit or split joint name is an id the feature has. A pattern copy's index lies below the pattern's count.
 3. **Targets.** `profile`, `profiles`, `path`, `features`, `tool`, and the `at.sketch` or `at.hole` of a hole, a standard part, a pin, an alignment pin or a snap fit name earlier sketches, features or bodies of the right kind. A sketch that `at` names has point entities. A hole that it names is not suppressed.
 4. **Bodies.** `new` makes a body that does not exist yet. Every other feature works on a body that an earlier feature made and no `boolean` has used up. A sketch on a face works on the body that carries the face; on a standard part's face it names a body itself, as on a base plane. A `boolean` tool is such a body, other than the feature's own, and the `boolean` uses it up. A `standard_part` works on no body, so it may come before the first one, and no rule counts it as one. An R1 part ends with exactly one body.
 5. **Aliases.** Every alias points at a face name that some feature makes.
 6. **Intent.** Every `intent` id exists in `intent.jsonl`.
 7. **Cross-part references.** A feature with one is `INVALID_INPUT` (section 5.3).
 8. **Standard parts.** The size exists in the tables, in its style and length. A standard part's faces may be measured, take an alias, and give the plane of a sketch, a mirror or another standard part. Everything else works on a body: a hole's face, a fillet's or chamfer's edges, a shell's open faces and an axis along an edge refuse them.
-9. **Fit corrections.** A `fit_correction` stands on a `hole`, a pin's or an alignment pin's hole, a dovetail's slot or a snap fit's catch, never on the end that is built as given. Its `value` is the one the feature's fit rests on, and its `per_side` lies within the fit table's limits: 0 to 1 mm for a clearance, 0 to 0.5 mm for the hole shrink, and up to 0.5 mm either way for a plain hole. A plain hole with one needs a target, as a hole by kind does.
+9. **Fit corrections.** A `fit_correction` stands on a `hole`, a pin's or an alignment pin's hole, a dovetail's slot, a snap fit's catch or a split joint's socket, never on the end that is built as given. Its `value` is the one the feature's fit rests on, and its `per_side` lies within the fit table's limits: 0 to 1 mm for a clearance, 0 to 0.5 mm for the hole shrink, and up to 0.5 mm either way for a plain hole. A plain hole with one needs a target, as a hole by kind does.
 10. **Orientation.** An `orientation` holds a `face` or an `up`, never both, and a `face` is a face name. The face need not exist any more: when an edit takes it away, or lets the part reach past it, the rebuild goes through and says that the part cannot lie that way (AD-17). No other face takes its place (F-106).
 
 A failed check is `INVALID_INPUT` and names the feature and the field.
@@ -410,7 +443,7 @@ A failed check is `INVALID_INPUT` and names the feature and the field.
 ## 7. Versions and migration
 
 - `schema_version` names this schema's version. A change to a feature type, a name or a reference form is a new schema version.
-- A new feature type that is only added, as `standard_part`, `pin`, `alignment_pin`, `dovetail` and `snap_fit` were, changes none of the files written before it. It kept version 1, because no release reads version 1 yet. After the first release, an app that does not know the type could not read the file, so a new type is then a new version too. The same holds for an optional field that is only added, such as `fit_correction` or a part's `orientation`.
+- A new feature type that is only added, as `standard_part`, `pin`, `alignment_pin`, `dovetail`, `snap_fit` and `split_joint` were, changes none of the files written before it. It kept version 1, because no release reads version 1 yet. After the first release, an app that does not know the type could not read the file, so a new type is then a new version too. The same holds for an optional field that is only added, such as `fit_correction` or a part's `orientation`.
 - On open, the core backs the project up and migrates the file through every version in order (NF-22).
 - The project's other files, such as `skeleton.json` and `assembly.json`, carry versions of their own (architecture, "Files").
 - A feature type's meaning never changes under one schema version. Tools may get new versions (`add_hole@2`) that write the same feature types.
