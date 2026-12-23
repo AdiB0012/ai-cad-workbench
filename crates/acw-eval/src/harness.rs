@@ -438,10 +438,13 @@ impl Harness {
         self.wb.snapshot().slices.project.map_or(0, |p| p.revision)
     }
 
-    /// Builds the view and the print checks of what changed, as the app
-    /// does after each command.
+    /// Writes the conversation's step, then builds the view and the print
+    /// checks of what changed, as the app does after each command.
     fn settle(&mut self) {
         self.wb.publish();
+        if self.wb.save_conversation() {
+            self.wb.publish();
+        }
         while self.wb.build_view() || self.wb.build_checks() {
             self.wb.publish();
         }
@@ -477,6 +480,7 @@ impl Harness {
                 }
             };
             if let Some(turn) = turn {
+                self.wb.save_conversation();
                 self.drive(turn, usage);
             }
             self.settle();
