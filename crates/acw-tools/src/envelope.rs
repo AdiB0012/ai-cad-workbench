@@ -69,6 +69,15 @@ pub struct FeatureAt {
     pub faces_only: bool,
 }
 
+/// A place whose part stands elsewhere, or otherwise turned, after a
+/// change that keeps what the part is (F-119). The rebuild gate finds them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Moved {
+    /// The placement's id, such as `wheel_fl`.
+    pub place: String,
+    pub part: String,
+}
+
 /// What an executor returns when a call works.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Outcome {
@@ -84,6 +93,10 @@ pub struct Outcome {
     /// Set when the measurements come from the rebuild: the command path
     /// fills them in once the change has passed the rebuild gate.
     pub measure_from: Option<FeatureAt>,
+    /// Set to a placement's id when the measurements say where its part
+    /// stands: that needs the part's rebuild, so the command path fills them
+    /// in as it does for `measure_from`.
+    pub measure_place: Option<String>,
     /// The result quotes text from outside: from an imported file, such as
     /// a printer profile read from a slicer. Once a turn has such a result,
     /// its `io` calls wait for the user's click (NF-12).
@@ -110,8 +123,8 @@ impl Outcome {
     }
 }
 
-/// The envelope: `ok`, `change`, `measure`, `warnings`, `affected`, and
-/// `error` when `ok` is false.
+/// The envelope: `ok`, `change`, `measure`, `warnings`, `affected`, `moves`
+/// when the change moves parts, and `error` when `ok` is false.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Envelope {
     pub ok: bool,
@@ -121,12 +134,20 @@ pub struct Envelope {
     /// Sorted, each part once, so the same call gives the same bytes
     /// (NF-09).
     pub affected: Vec<String>,
+    /// The places the change moves, by id. Their parts stay what they are:
+    /// none is rebuilt for it, and none gets a new version (F-119, AD-14).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub moves: Vec<Moved>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<ToolError>,
     /// The feature whose measurements the rebuild gives; not part of the
     /// result a caller sees.
     #[serde(skip)]
     pub measure_from: Option<FeatureAt>,
+    /// The placement whose measurements the part's rebuild gives; not part
+    /// of the result a caller sees.
+    #[serde(skip)]
+    pub measure_place: Option<String>,
     /// The result, or its error, quotes text from outside (NF-12). The
     /// command path holds the turn to the gate's rule for outside text from
     /// here on; the caller never sees the flag.
@@ -147,8 +168,10 @@ impl From<Result<Outcome, ToolError>> for Envelope {
                     measure: outcome.measure,
                     warnings: outcome.warnings,
                     affected,
+                    moves: Vec::new(),
                     error: None,
                     measure_from: outcome.measure_from,
+                    measure_place: outcome.measure_place,
                     quotes_outside_text: outcome.quotes_outside_text,
                 }
             }
@@ -160,7 +183,9 @@ impl From<Result<Outcome, ToolError>> for Envelope {
                 affected: error.part.iter().cloned().collect(),
                 quotes_outside_text: error.quotes_outside_text,
                 error: Some(error),
+                moves: Vec::new(),
                 measure_from: None,
+                measure_place: None,
             },
         }
     }

@@ -317,7 +317,7 @@ fn run(args: &Args) -> Result<u8, Error> {
     if run.stopped.is_some() {
         return Ok(2);
     }
-    let missed = args.min_pass.is_some_and(|m| run.pass_rate() + 1e-9 < m);
+    let missed = args.min_pass.is_some_and(|m| !run.meets(m));
     Ok(u8::from(missed))
 }
 

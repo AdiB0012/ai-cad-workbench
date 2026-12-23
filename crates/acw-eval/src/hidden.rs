@@ -10,6 +10,7 @@
 //! by kind must have comes from the rules engine and the part's fit table
 //! in `targets.lock` (F-503, AD-13), never from the task file.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -20,7 +21,7 @@ use acw_store::session::load_state;
 use acw_store::{Project, layout};
 use acw_tools::tools::submit_plan::SubmitPlanInput;
 use acw_tools::verify::{Depth, Status};
-use acw_tools::{CommandPath, CoreExecutor, Registry};
+use acw_tools::{CommandPath, CoreExecutor, Placed, Registry};
 use acw_workers::Supervisor;
 use serde_json::{Value, json};
 
@@ -69,6 +70,13 @@ pub fn name(check: &Check) -> String {
         Check::ChecksPass { .. } => "checks_pass".into(),
         Check::FitsTarget { .. } => "fits_target".into(),
         Check::PrintCheck { check, status, .. } => format!("print_check {check} {status}"),
+        Check::Placed { mm, middles_mm, .. } => format!(
+            "placed {} x {} x {} mm x{}",
+            mm[0],
+            mm[1],
+            mm[2],
+            middles_mm.len()
+        ),
     }
 }
 
@@ -156,8 +164,19 @@ impl Measurer {
                 )
             };
         }
+        if let Check::Placed {
+            mm,
+            middles_mm,
+            tol_mm,
+        } = check
+        {
+            return match self.placed(*mm, middles_mm, *tol_mm) {
+                Ok(detail) => Finding::pass(title, detail),
+                Err(why) => Finding::fail(title, why),
+            };
+        }
         let which = match check {
-            Check::Parts { .. } => &None,
+            Check::Parts { .. } | Check::Placed { .. } => &None,
             Check::Box { part, .. }
             | Check::Size { part, .. }
             | Check::Volume { part, .. }
@@ -209,7 +228,7 @@ impl Measurer {
 
     fn on_part(&mut self, check: &Check, part: &str) -> Shown {
         match check {
-            Check::Parts { .. } => Ok(String::new()),
+            Check::Parts { .. } | Check::Placed { .. } => Ok(String::new()),
             Check::Box { mm, tol_mm, .. } => self.boxed(part, *mm, *tol_mm),
             Check::Size {
                 axis,
@@ -353,6 +372,65 @@ impl Measurer {
             Ok(shown)
         } else {
             Err(format!("the box is {shown}"))
+        }
+    }
+
+    /// Whether the placed parts of one size stand at `want` and nowhere
+    /// else.
+    fn placed(&mut self, mm: [f64; 3], want: &[[f64; 3]], tol_mm: f64) -> Shown {
+        let mut boxes = BTreeMap::new();
+        for part in self.parts() {
+            // The rebuild is kept, so the part's places wait for nothing.
+            self.path.shown(Some(&part));
+            let read = self.read("measure", json!({ "part": part, "what": "bbox" }))?;
+            let corner = |end: &str| -> Option<[f64; 3]> {
+                serde_json::from_value(read["bbox_mm"][end].clone()).ok()
+            };
+            let (Some(min), Some(max)) = (corner("min"), corner("max")) else {
+                return Err(format!("measure gave no box for {part}: {read}"));
+            };
+            boxes.insert(part, (min, max));
+        }
+        let mut open = want.to_vec();
+        let (mut all, mut stray) = (Vec::new(), Vec::new());
+        for (place, placed) in self.path.places() {
+            let pose = match placed {
+                Placed::At(pose) => pose,
+                Placed::Waits => return Err(format!("{place} was not worked out")),
+                Placed::Nowhere(err) => return Err(format!("{place}: {}", err.message)),
+            };
+            let Some((min, max)) = self
+                .state
+                .placement(&place)
+                .and_then(|p| boxes.get(&p.part))
+            else {
+                return Err(format!("{place} places no part"));
+            };
+            let (min, max) = pose.box_of(*min, *max);
+            let size: [f64; 3] = std::array::from_fn(|i| max[i] - min[i]);
+            let middle: [f64; 3] = std::array::from_fn(|i| (min[i] + max[i]) / 2.0);
+            let close =
+                |a: [f64; 3], b: [f64; 3]| a.iter().zip(b).all(|(a, b)| (a - b).abs() <= tol_mm);
+            let shown = format!("{place} {} at {}", triple(size), triple(middle));
+            all.push(shown.clone());
+            if !close(size, mm) {
+                continue;
+            }
+            match open.iter().position(|p| close(*p, middle)) {
+                Some(at) => drop(open.remove(at)),
+                None => stray.push(shown),
+            }
+        }
+        if open.is_empty() && stray.is_empty() {
+            Ok(all.join("; "))
+        } else {
+            let missing: Vec<_> = open.iter().map(|p| triple(*p)).collect();
+            Err(format!(
+                "nothing at [{}], and not asked for: [{}]; the places are: {}",
+                missing.join("; "),
+                stray.join("; "),
+                all.join("; ")
+            ))
         }
     }
 
@@ -555,6 +633,11 @@ fn is_wall_of(face: &str, hole: &str) -> bool {
     let own = face.rsplit('/').next().unwrap_or(face);
     own.strip_prefix(hole)
         .is_some_and(|rest| rest.starts_with('[') && rest.ends_with("].wall"))
+}
+
+/// A size or a point as the report shows it.
+fn triple(mm: [f64; 3]) -> String {
+    format!("({}, {}, {})", round(mm[0]), round(mm[1]), round(mm[2]))
 }
 
 /// A length as the report shows it: to a thousandth.

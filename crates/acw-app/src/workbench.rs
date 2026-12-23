@@ -1738,9 +1738,11 @@ impl Workbench {
                 let geometry = (self.geometry)(opened.session.project().root());
                 let catalog = Arc::clone(&self.catalog);
                 let programs = self.programs.clone();
-                Phase::Open(Box::new(Open::new(opened, at, geometry, catalog, programs)))
+                Phase::Open(Box::new(Open::new(
+                    *opened, at, geometry, catalog, programs,
+                )))
             }
-            Opening::Recover(recovery) => Phase::Recovering(Box::new(recovery)),
+            Opening::Recover(recovery) => Phase::Recovering(recovery),
         };
         self.show_last_conversation();
         // F-305: what this project has cost so far.
@@ -1801,7 +1803,7 @@ impl Workbench {
         };
         match result {
             Ok(opened) => {
-                self.set_opening(Opening::Ready(opened), at);
+                self.set_opening(Opening::Ready(Box::new(opened)), at);
                 Ok(())
             }
             Err(err) => {

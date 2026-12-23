@@ -1,0 +1,285 @@
+//! The project's skeleton: named planes, axes and points the parts are
+//! placed against (F-117; architecture, "Skeleton and placed parts").
+//!
+//! An element's values are expressions of the project's parameters, so the
+//! front axle of a car can stand at `wheelbase / 2`. Elements never refer
+//! to each other: what two of them share is a parameter. That keeps the
+//! skeleton free of loops, and a change of a parameter reaches every
+//! element that uses it.
+//!
+//! A plane keeps the frame Appendix B, section 4.2 gives its base plane:
+//! `XY` faces +Z, `XZ` faces −Y and `YZ` faces +X, and `offset` moves it
+//! along that way. An axis runs the positive way of X, Y or Z.
+//!
+//! [`Element`] is an element as `skeleton.json` holds it, and [`Frame`] is
+//! what it comes to: a point and a direction, in millimetres.
+
+use serde::{Deserialize, Serialize};
+
+use crate::error::Error;
+use crate::graph::{BaseAxis, BasePlane, Quantity};
+use crate::params::Evaluation;
+use crate::units::Dimension;
+
+/// The schema version of `skeleton.json` this module reads and writes.
+pub const SCHEMA_VERSION: u32 = 1;
+
+/// A point of the project: three lengths.
+pub type Point3 = [Quantity; 3];
+
+/// One element of the skeleton, with its values as written.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Element {
+    /// A plane level with a base plane.
+    Plane {
+        plane: BasePlane,
+        /// How far it is moved along the way it faces.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        offset: Option<Quantity>,
+    },
+    /// An axis along X, Y or Z.
+    Axis {
+        axis: BaseAxis,
+        /// A point on it.
+        through: Point3,
+    },
+    Point {
+        at: Point3,
+    },
+}
+
+/// What a [`Frame`] is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FrameKind {
+    Plane,
+    Axis,
+    Point,
+}
+
+/// A plane, an axis or a point as numbers: of the project, in millimetres,
+/// for an element, and of a part for the place it is held at.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Frame {
+    pub kind: FrameKind,
+    pub point: [f64; 3],
+    /// The way a plane faces or an axis runs, a unit vector. A point has
+    /// none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub direction: Option<[f64; 3]>,
+}
+
+/// The unit vector of a base axis.
+pub(crate) fn along(axis: BaseAxis) -> [f64; 3] {
+    match axis {
+        BaseAxis::X => [1.0, 0.0, 0.0],
+        BaseAxis::Y => [0.0, 1.0, 0.0],
+        BaseAxis::Z => [0.0, 0.0, 1.0],
+    }
+}
+
+/// The way a base plane faces (Appendix B, 4.2).
+fn facing(plane: BasePlane) -> [f64; 3] {
+    match plane {
+        BasePlane::Xy => [0.0, 0.0, 1.0],
+        BasePlane::Xz => [0.0, -1.0, 0.0],
+        BasePlane::Yz => [1.0, 0.0, 0.0],
+    }
+}
+
+impl Element {
+    /// The element's word in messages: `plane`, `axis` or `point`.
+    pub fn kind(&self) -> FrameKind {
+        match self {
+            Self::Plane { .. } => FrameKind::Plane,
+            Self::Axis { .. } => FrameKind::Axis,
+            Self::Point { .. } => FrameKind::Point,
+        }
+    }
+
+    /// Every expression of the element, with the field it stands in.
+    pub fn quantities(&self) -> Vec<(String, &str)> {
+        match self {
+            Self::Plane { offset, .. } => offset
+                .iter()
+                .map(|offset| ("offset".to_string(), offset.as_str()))
+                .collect(),
+            Self::Axis { through, .. } => point_fields("through", through),
+            Self::Point { at } => point_fields("at", at),
+        }
+    }
+
+    /// The element as numbers. `name` is what the error calls it.
+    pub fn resolve(&self, name: &str, values: &Evaluation) -> Result<Frame, Error> {
+        let length = |(field, source): (String, &str)| {
+            values
+                .resolve(source, Dimension::LENGTH)
+                .map_err(|err| Error::Skeleton {
+                    name: name.to_string(),
+                    field,
+                    message: err.to_string(),
+                })
+        };
+        let point = |field: &str, at: &Point3| -> Result<[f64; 3], Error> {
+            let mut out = [0.0; 3];
+            for (slot, quantity) in out.iter_mut().zip(point_fields(field, at)) {
+                *slot = length(quantity)?;
+            }
+            Ok(out)
+        };
+        Ok(match self {
+            Self::Plane { plane, offset } => {
+                let away = match offset {
+                    Some(offset) => length(("offset".to_string(), offset))?,
+                    None => 0.0,
+                };
+                let facing = facing(*plane);
+                Frame {
+                    kind: FrameKind::Plane,
+                    // Adding zero turns a negative zero into a plain one.
+                    point: facing.map(|c| c * away + 0.0),
+                    direction: Some(facing),
+                }
+            }
+            Self::Axis { axis, through } => Frame {
+                kind: FrameKind::Axis,
+                point: point("through", through)?,
+                direction: Some(along(*axis)),
+            },
+            Self::Point { at } => Frame {
+                kind: FrameKind::Point,
+                point: point("at", at)?,
+                direction: None,
+            },
+        })
+    }
+}
+
+/// The coordinates of a point, each with its field, such as `through[1]`.
+pub(crate) fn point_fields<'q>(field: &str, point: &'q Point3) -> Vec<(String, &'q str)> {
+    point
+        .iter()
+        .enumerate()
+        .map(|(i, quantity)| (format!("{field}[{i}]"), quantity.as_str()))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::params::ParameterSet;
+    use serde_json::{Value, json};
+
+    fn values() -> Evaluation {
+        let mut params = ParameterSet::default();
+        params.set("wheelbase", "430 mm").unwrap();
+        params.set("axle_h", "30 mm").unwrap();
+        params.set("lean", "3 deg").unwrap();
+        params.set("broken", "nothing * 2").unwrap();
+        params.evaluate()
+    }
+
+    fn element(value: Value) -> Element {
+        serde_json::from_value(value).unwrap()
+    }
+
+    #[test]
+    fn each_kind_resolves_to_a_point_and_a_direction() {
+        for (written, point, direction) in [
+            (
+                json!({"kind": "plane", "plane": "XY"}),
+                [0.0, 0.0, 0.0],
+                Some([0.0, 0.0, 1.0]),
+            ),
+            (
+                json!({"kind": "plane", "plane": "XZ", "offset": "10 mm"}),
+                [0.0, -10.0, 0.0],
+                Some([0.0, -1.0, 0.0]),
+            ),
+            (
+                json!({"kind": "plane", "plane": "YZ", "offset": "wheelbase / 2"}),
+                [215.0, 0.0, 0.0],
+                Some([1.0, 0.0, 0.0]),
+            ),
+            (
+                json!({"kind": "axis", "axis": "Y", "through": ["-wheelbase / 2", "0 mm", "axle_h"]}),
+                [-215.0, 0.0, 30.0],
+                Some([0.0, 1.0, 0.0]),
+            ),
+            (
+                json!({"kind": "point", "at": ["1 mm", "2 mm", "axle_h"]}),
+                [1.0, 2.0, 30.0],
+                None,
+            ),
+        ] {
+            let element = element(written.clone());
+            let frame = element.resolve("e", &values()).unwrap();
+            assert_eq!(frame.point, point, "{written}");
+            assert_eq!(frame.direction, direction, "{written}");
+            assert_eq!(frame.kind, element.kind(), "{written}");
+            // The file gets back what was written.
+            assert_eq!(serde_json::to_value(&element).unwrap(), written);
+        }
+    }
+
+    #[test]
+    fn a_plane_that_is_not_moved_has_no_negative_zeros() {
+        let plane = element(json!({"kind": "plane", "plane": "XZ"}));
+        let frame = plane.resolve("e", &values()).unwrap();
+        assert!(frame.point.iter().all(|c| c.is_sign_positive()));
+    }
+
+    #[test]
+    fn an_error_names_the_element_and_the_field() {
+        for (written, field, says) in [
+            (
+                json!({"kind": "plane", "plane": "XY", "offset": "track"}),
+                "offset",
+                "no parameter named \"track\"",
+            ),
+            (
+                json!({"kind": "axis", "axis": "X", "through": ["0 mm", "lean", "0 mm"]}),
+                "through[1]",
+                "needs",
+            ),
+            (
+                json!({"kind": "point", "at": ["0 mm", "0 mm", "broken"]}),
+                "at[2]",
+                "which has an error",
+            ),
+            (
+                json!({"kind": "point", "at": ["0 mm", "0 mm", "12"]}),
+                "at[2]",
+                "needs",
+            ),
+        ] {
+            let err = element(written).resolve("deck", &values()).unwrap_err();
+            let Error::Skeleton {
+                name,
+                field: at,
+                message,
+            } = &err
+            else {
+                panic!("{err:?}");
+            };
+            assert_eq!((name.as_str(), at.as_str()), ("deck", field));
+            assert!(message.contains(says), "{message}");
+        }
+    }
+
+    #[test]
+    fn a_file_with_a_field_this_app_does_not_know_is_refused() {
+        for written in [
+            json!({"kind": "plane", "plane": "XY", "tilt": "3 deg"}),
+            json!({"kind": "axis", "axis": "Y"}),
+            json!({"kind": "curve"}),
+            json!({"plane": "XY"}),
+        ] {
+            assert!(
+                serde_json::from_value::<Element>(written.clone()).is_err(),
+                "{written}"
+            );
+        }
+    }
+}

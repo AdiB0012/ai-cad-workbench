@@ -48,6 +48,15 @@ def rounded(value: Any) -> Any:
     return value
 
 
+def without_frames(result: dict[str, Any]) -> dict[str, Any]:
+    """The result without the planes and axes of its named faces: they follow
+    from the solid and the names, and `test_placing.py` checks them."""
+    for group in ("bodies", "standard_parts"):
+        for solid in result.get(group, {}).values():
+            solid.pop("frames")
+    return result
+
+
 def expected_path(request: Path) -> Path:
     return request.parent.parent / "expected" / request.name
 
@@ -92,7 +101,7 @@ def assert_same_shapes(got: dict[str, Any], want: dict[str, Any], where: str) ->
                          ids=[f"{p.parent.parent.name}/{p.stem}" for p in REQUESTS])
 def test_a_golden_part_rebuilds_to_its_recorded_solid(request_path: Path) -> None:
     params = json.loads(request_path.read_text(encoding="utf-8"))
-    result = rounded(rebuild_part(params))
+    result = without_frames(rounded(rebuild_part(params)))
     path = expected_path(request_path)
     if UPDATE:
         path.parent.mkdir(exist_ok=True)
