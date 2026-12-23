@@ -119,9 +119,9 @@ impl Limits {
         cost_usd: 2.0,
     };
 
-    /// The limits of the build of `plan`: the user's own, and the tool
-    /// calls and tokens the plan needs where those are more. The user sees
-    /// them on the plan's card before approving it. The limits on time and
+    /// The limits of the build of `plan`, as the model proposed it: the
+    /// user's own, and the tool calls and tokens the plan needs where those
+    /// are more. The user sees them on the plan's card before approving it. The limits on time and
     /// cost never move.
     pub fn for_plan(self, plan: &PlanInput) -> Self {
         let needed = plan.calls_needed();
@@ -941,7 +941,7 @@ pub struct Conversation {
     turn_limits: Limits,
     /// The idle calls after which that turn stops ([`Spent::idle_calls`]).
     turn_idle: u32,
-    /// The changes that turn made: each call with its input.
+    /// The changes that turn made ([`change_key`]).
     turn_changes: BTreeSet<String>,
     turn_price: Option<Price>,
     turn_budget: Option<Budget>,
@@ -1509,13 +1509,19 @@ impl Conversation {
         self.phase = phase;
         self.turn_limits = self.limits;
         self.turn_idle = self.limits.tool_calls;
-        if let Some(plan) = self.building_plan() {
-            self.turn_limits = self.limits.for_plan(&plan);
+        if self.phase == Phase::Act
+            && let Some(card) = self.building()
+        {
+            // The plan as it was proposed: its card said what the build may
+            // use, and an edit before the approval changes none of it.
+            let plan = &card.proposed;
+            let needed = plan.calls_needed();
+            self.turn_limits = self.limits.for_plan(plan);
             // A raised limit is for the plan's own calls. So the calls that
             // get the build no further stop it where they did before, or
             // once they have used the plan's room: by then the rest of the
             // plan no longer fits its limit either.
-            self.turn_idle = self.turn_idle.max(room(plan.calls_needed()));
+            self.turn_idle = self.turn_idle.max(room(needed));
         }
         self.turn_changes.clear();
         self.turn_price = self.price;
@@ -1800,7 +1806,7 @@ impl Conversation {
             self.spent.tool_calls += 1;
             // A change the turn made before is no step ahead: a build that
             // sets a size to and fro goes in circles.
-            let ahead = changed && self.turn_changes.insert(format!("{name} {}", call.input));
+            let ahead = changed && self.turn_changes.insert(change_key(name, &call.input));
             if !ahead {
                 self.spent.idle_calls += 1;
             }
@@ -2578,6 +2584,16 @@ const ASK_QUESTIONS: &str = "ask_questions";
 
 /// The tool that submits the plan card (F-204).
 const SUBMIT_PLAN: &str = "submit_plan";
+
+/// What a call does to the model: the tool and its input, without the reason
+/// for it. The model words that anew each time, also for the same change.
+fn change_key(name: &str, input: &Value) -> String {
+    let mut input = input.clone();
+    if let Some(fields) = input.as_object_mut() {
+        fields.remove("intent");
+    }
+    format!("{name} {input}")
+}
 
 /// The tool a call names, without a version.
 fn tool_name(name: &str) -> &str {
@@ -4370,9 +4386,14 @@ mod tests {
         }
     }
 
-    /// A conversation whose plan, `plan_json`, waits for approval; answers
-    /// it with the id of the reply that proposed it.
+    /// A conversation whose plan, `plan_json`, waits for approval, with the
+    /// id of the reply that proposed it.
     fn planned() -> (Conversation, u64) {
+        planned_as(plan_json())
+    }
+
+    /// [`planned`], with the plan `json`.
+    fn planned_as(json: Value) -> (Conversation, u64) {
         let mut chat = Conversation::starting_at(1);
         let (turn, _) = chat.send("A plate with two holes.", vec![]).unwrap();
         let mut ran = Vec::new();
@@ -4380,7 +4401,7 @@ mod tests {
             chat.finish(
                 turn,
                 "Here is the plan.".into(),
-                replied("Here is the plan.", &[("submit_plan", plan_json())]),
+                replied("Here is the plan.", &[("submit_plan", json)]),
                 &mut answering(&mut ran),
             ),
             Finished::Idle
@@ -4396,10 +4417,14 @@ mod tests {
     /// The plan of [`planned`] with `steps` steps, whose build takes about
     /// `calls` tool calls.
     fn large(steps: usize, calls: Option<u32>) -> PlanInput {
+        serde_json::from_value(large_json(steps, calls)).unwrap()
+    }
+
+    fn large_json(steps: usize, calls: Option<u32>) -> Value {
         let mut json = plan_json();
         json["steps"] = (1..=steps).map(|n| format!("Step {n}")).collect();
         json["call_count"] = calls.map_or(Value::Null, Value::from);
-        serde_json::from_value(json).unwrap()
+        json
     }
 
     /// F-209, ACW-193: a plan that needs more tool calls or tokens than the
@@ -4430,12 +4455,29 @@ mod tests {
         assert_eq!(own.for_plan(&large(1_500, None)), most);
     }
 
+    /// F-209, ACW-193: the build may use what the plan's card said, also
+    /// when the user edits the plan before approving it.
+    #[test]
+    fn an_edited_plan_keeps_the_limits_its_card_showed() {
+        let own = Limits::DEFAULT;
+        for (proposed, edited) in [
+            (large_json(20, None), large(40, None)),
+            (large_json(40, None), large(20, None)),
+            (large_json(7, Some(83)), large(7, None)),
+        ] {
+            let shown = own.for_plan(&serde_json::from_value(proposed.clone()).unwrap());
+            assert_ne!(own.for_plan(&edited), shown);
+            let (mut chat, plan) = planned_as(proposed);
+            chat.approve(plan, Some(edited), vec![]).unwrap();
+            assert_eq!(chat.turn_limits, shown);
+        }
+    }
+
     /// What a build of a plan of 83 calls did when its turn stopped, with
     /// one call a reply from `call`, which gets the number of the call.
     fn built_until_it_stops(call: impl Fn(u32) -> (&'static str, Value)) -> Conversation {
-        let (mut chat, plan) = planned();
-        let edited = large(7, Some(83));
-        let (mut turn, _) = chat.approve(plan, Some(edited), vec![]).unwrap();
+        let (mut chat, plan) = planned_as(large_json(7, Some(83)));
+        let (mut turn, _) = chat.approve(plan, None, vec![]).unwrap();
         let mut host = Builder::new(Vec::new());
         for n in 0.. {
             let outcome = replied("", &[call(n)]);
@@ -4456,7 +4498,9 @@ mod tests {
     fn a_raised_limit_does_not_feed_a_build_that_goes_in_circles() {
         let sizes = |n: u32| {
             let value = if n.is_multiple_of(2) { "5 mm" } else { "6 mm" };
-            ("set_parameter", json!({ "name": "wall", "value": value }))
+            // Another reason each time does not make it another change.
+            let input = json!({ "name": "wall", "value": value, "intent": format!("Try {n}") });
+            ("set_parameter", input)
         };
         let mut chat = built_until_it_stops(sizes);
         // The first two calls change something; the 50 after them do not.
