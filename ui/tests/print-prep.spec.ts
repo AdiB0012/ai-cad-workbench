@@ -362,6 +362,24 @@ test('the project tree is folded below the list, and every button is in the pale
   expect(errors).toEqual([]);
 });
 
+test('a long conversation never lets a jump scroll the whole window', async ({ page }) => {
+  const { errors } = await openPrep(page, 'hinges');
+  for (let i = 0; i < 6; i += 1) {
+    await page.evaluate((n) => window.__acwMockCore?.scriptReply({ pieces: [`Answer ${n}.\n${'One more line.\n'.repeat(12)}`] }), i);
+    await message(page).fill(`Question ${i}`);
+    await page.keyboard.press('Enter');
+    await expect(right(page)).toContainText(`Answer ${i}.`);
+    await expect(right(page).getByRole('button', { name: 'Send' })).toBeVisible();
+  }
+  // The conversation scrolls in its own list: nothing in it makes the page longer.
+  expect(await page.evaluate(() => document.body.scrollHeight - document.body.clientHeight)).toBe(0);
+  await tool(page, 'Orient').click();
+  await expect(bottom(page).getByRole('table', { name: 'Ways to lay mount on the plate' })).toBeVisible();
+  expect(await page.evaluate(() => document.body.scrollTop + window.scrollY)).toBe(0);
+  await expect(mode(page, 'Print prep')).toBeInViewport();
+  expect(errors).toEqual([]);
+});
+
 test('fits a small window, and speaks German (NF-19)', async ({ page }) => {
   await page.setViewportSize({ width: 1024, height: 700 });
   const { errors } = await openPrep(page, 'hinges');

@@ -581,6 +581,8 @@
     flex-direction: column;
   }
   .messages {
+    /* Its hidden words for screen readers scroll with it: they must not make the page longer, or a jump elsewhere scrolls the window. */
+    position: relative;
     flex: 1;
     min-height: 0;
     overflow: auto;
