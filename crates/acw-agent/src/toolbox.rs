@@ -2,34 +2,52 @@
 //! phases"): the tool list enforces the phases. Clarify and Plan offer only
 //! `read` tools, and Plan none to ask the user again; Act adds the rest; no
 //! model sees a `never_ai` tool.
+//!
+//! The lists are the largest part of a request that never changes, so they
+//! decide how small a model's window can be (F-307). Each tool goes in a
+//! short form ([`shortened`]). A build in a small window gets the tools its
+//! plan names, and reaches the rest through [`USE_TOOL`] ([`for_plan`]).
 
 use std::sync::LazyLock;
 
-use acw_gateway::ToolDef;
-use acw_tools::{Context, Phase, Registry, catalogue};
-use serde_json::{Value, json};
+use acw_gateway::{ToolCall, ToolDef};
+use acw_tools::spec::Effect;
+use acw_tools::{Context, Phase, Registry, ToolError, catalogue};
+use serde_json::{Map, Value, json};
+
+use crate::{context, tool_name};
 
 /// The tool lists of this build, made once from the registry.
 struct Toolbox {
     clarify: Vec<ToolDef>,
     plan: Vec<ToolDef>,
     act: Vec<ToolDef>,
+    /// The tools of `act` that only read.
+    reading: Vec<String>,
 }
 
 static TOOLBOX: LazyLock<Toolbox> = LazyLock::new(|| {
     let registry = Registry::new();
-    let catalogue = catalogue::generate(&registry);
+    let mut catalogue = catalogue::generate(&registry);
+    say_once(&mut catalogue);
     let offered = |phase: Phase| -> Vec<ToolDef> {
         registry
             .offered(&Context::agent(phase))
             .into_iter()
-            .map(|spec| ToolDef {
-                // Providers take names without the version; a call by name
-                // runs the tool's latest version, the one offered here.
-                name: spec.name.to_string(),
-                description: without_references(spec.summary),
-                input_schema: catalogue::inlined_input(&catalogue, &spec.id())
-                    .map_or_else(|| json!({ "type": "object" }), shortened),
+            .map(|spec| {
+                let mut input_schema = catalogue::inlined_input(&catalogue, &spec.id())
+                    .map_or_else(|| json!({ "type": "object" }), shortened);
+                if spec.name == EDIT_SKETCH {
+                    entities_as_added(&mut input_schema);
+                }
+                ToolDef {
+                    // Providers take names without the version; a call by
+                    // name runs the tool's latest version, the one offered
+                    // here.
+                    name: spec.name.to_string(),
+                    description: without_references(spec.summary),
+                    input_schema,
+                }
             })
             .collect()
     };
@@ -37,42 +55,194 @@ static TOOLBOX: LazyLock<Toolbox> = LazyLock::new(|| {
         clarify: offered(Phase::Clarify),
         plan: offered(Phase::Plan),
         act: offered(Phase::Act),
+        reading: registry
+            .offered(&Context::agent(Phase::Act))
+            .into_iter()
+            .filter(|spec| spec.effect == Effect::Read)
+            .map(|spec| spec.name.to_string())
+            .collect(),
     }
 });
 
-/// A tool's input schema as the model reads it, shorter than the catalogue's
-/// (F-307), without a loss:
-///
-/// - Every `{"expr": "..."}` keeps its name and type only. A length, an angle
-///   or a count takes one, so a sketch's entities repeat it some twenty
-///   times. The registry still checks that the text is not empty and that no
-///   other field stands beside it.
-/// - A description leaves out the documents it points to
-///   ([`without_references`]).
-fn shortened(mut schema: Value) -> Value {
-    fn shorten(value: &mut Value) {
-        match value {
-            Value::Object(map) => {
-                let expression = map
-                    .get("properties")
-                    .and_then(Value::as_object)
-                    .is_some_and(|fields| fields.len() == 1 && fields.contains_key("expr"));
-                if expression {
-                    map.remove("additionalProperties");
-                    map.insert("properties".into(), json!({ "expr": { "type": "string" } }));
-                    return;
-                }
-                if let Some(Value::String(text)) = map.get_mut("description") {
-                    *text = without_references(text);
-                }
-                map.values_mut().for_each(shorten);
+/// The tools every build has besides those that read: they repair what is
+/// there, and start a part.
+const ALWAYS: [&str; 7] = [
+    "set_feature",
+    EDIT_SKETCH,
+    "set_parameter",
+    "delete_feature",
+    "create_part",
+    "add_sketch",
+    "add_extrude",
+];
+
+/// What a build gets besides [`ALWAYS`] when its plan names no tools, as an
+/// older plan or a small model's may.
+const USUAL: [&str; 3] = ["add_hole", "add_fillet", "add_chamfer"];
+
+const EDIT_SKETCH: &str = "edit_sketch";
+
+/// The tool that reaches the tools a build's list leaves out. It is the
+/// assistant's own: the registry does not know it, and [`unwrapped`] puts
+/// the call it stands for in its place before anything runs.
+pub const USE_TOOL: &str = "use_tool";
+
+/// The definitions the instructions explain once for every tool
+/// ([`crate::SYSTEM`]): an id, a face's name, an intent, and a number that
+/// may be an expression.
+const SAID_ONCE: [&str; 9] = [
+    "id",
+    "face_name",
+    "intent",
+    "length_mm",
+    "positive_length_mm",
+    "angle_deg",
+    "positive_angle_deg",
+    "count",
+    "sides",
+];
+
+/// Takes out of the shared definitions what the instructions say once for
+/// all of them (F-307): what an id, a face's name and an intent look like,
+/// and that a number may be an expression. The limits of a number stay.
+fn say_once(catalogue: &mut Value) {
+    let Some(defs) = catalogue["$defs"].as_object_mut() else {
+        return;
+    };
+    for name in SAID_ONCE {
+        if let Some(def) = defs.get_mut(name).and_then(Value::as_object_mut) {
+            for keyword in ["description", "pattern", "minLength", "maxLength"] {
+                def.remove(keyword);
             }
-            Value::Array(items) => items.iter_mut().for_each(shorten),
-            _ => {}
         }
     }
-    shorten(&mut schema);
-    schema
+    for name in ["face_ref", "named_edge_ref"] {
+        if let Some(Value::Object(expect)) = defs
+            .get_mut(name)
+            .and_then(|def| def.pointer_mut("/properties/expect"))
+        {
+            expect.remove("description");
+            if let Some(options) = expect.get_mut("oneOf").and_then(Value::as_array_mut) {
+                for option in options.iter_mut().filter_map(Value::as_object_mut) {
+                    option.remove("description");
+                }
+            }
+        }
+    }
+}
+
+/// `edit_sketch` takes an entity as `add_sketch` does, and every list with
+/// one holds the other, so its shapes are not listed twice.
+fn entities_as_added(schema: &mut Value) {
+    if let Some(items) = schema.pointer_mut("/properties/upsert/items") {
+        *items = json!({ "type": "object", "description": "An entity, as add_sketch takes it." });
+    }
+}
+
+/// A tool's input schema as the model reads it, shorter than the catalogue's
+/// (F-307). The registry checks every call against the whole schema, and its
+/// refusal names the field and what it takes.
+///
+/// - A number that may be an expression is one type with the number's
+///   limits, `["number", "object"]`: the instructions say what the object
+///   looks like. A sketch's entities take one some twenty times.
+/// - A choice between named values is an `enum`, with what each one means in
+///   the description.
+/// - What a model does not need to know to fill in a field is left out: that
+///   no other field is allowed, a number's storage format, that a text is not
+///   empty.
+/// - A description is one line, without the documents it points to
+///   ([`without_references`]).
+fn shortened(schema: Value) -> Value {
+    let Value::Object(map) = schema else {
+        return schema;
+    };
+    let mut out = Map::new();
+    for (key, value) in map {
+        let value = match (key.as_str(), value) {
+            // The input's fields by name: a field may be called `format`.
+            ("properties", Value::Object(fields)) => Value::Object(
+                fields
+                    .into_iter()
+                    .map(|(name, field)| (name, shortened(field)))
+                    .collect(),
+            ),
+            ("additionalProperties", Value::Bool(false)) | ("format" | "minLength", _) => continue,
+            ("description", Value::String(text)) => {
+                let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+                Value::String(without_references(&line))
+            }
+            // A field that may be left out allows null there; the registry
+            // takes it left out, never null.
+            ("enum", Value::Array(mut values)) => {
+                values.retain(|v| !v.is_null());
+                Value::Array(values)
+            }
+            ("required" | "const", kept) => kept,
+            (_, Value::Array(items)) => Value::Array(items.into_iter().map(shortened).collect()),
+            (_, value) => shortened(value),
+        };
+        out.insert(key, value);
+    }
+    if let Some(Value::Array(options)) = out.remove("oneOf") {
+        if let Some(number) = number_or_expression(&options) {
+            for (key, value) in number {
+                out.entry(key).or_insert(value);
+            }
+        } else if let Some((names, meanings)) = named_values(&options) {
+            let said = out.get("description").and_then(Value::as_str).unwrap_or("");
+            let text = [said, meanings.as_str()].join(" ").trim().to_string();
+            if !text.is_empty() {
+                out.insert("description".into(), Value::String(text));
+            }
+            out.insert("enum".into(), names);
+            out.insert("type".into(), json!("string"));
+        } else {
+            out.insert("oneOf".into(), Value::Array(options));
+        }
+    }
+    Value::Object(out)
+}
+
+/// The keywords of a choice between a number and `{"expr": "..."}`, as one
+/// type of either; `None` for any other choice.
+fn number_or_expression(options: &[Value]) -> Option<Map<String, Value>> {
+    let expression = |option: &Value| {
+        option["properties"]
+            .as_object()
+            .is_some_and(|fields| fields.len() == 1 && fields.contains_key("expr"))
+    };
+    let [number, other] = options else {
+        return None;
+    };
+    if !expression(other) {
+        return None;
+    }
+    let mut number = number.as_object()?.clone();
+    let kind = number.get("type")?.clone();
+    number.insert("type".into(), json!([kind, "object"]));
+    Some(number)
+}
+
+/// The values of a choice between constants, and what each one means in one
+/// line; `None` for any other choice.
+fn named_values(options: &[Value]) -> Option<(Value, String)> {
+    let mut names = Vec::new();
+    let mut meanings = Vec::new();
+    for option in options {
+        let values: Vec<Value> = match (option.get("const"), option.get("enum")) {
+            (Some(value), _) => vec![value.clone()],
+            (None, Some(Value::Array(values))) => values.clone(),
+            _ => return None,
+        };
+        if let Some(text) = option["description"].as_str() {
+            for value in &values {
+                meanings.push(format!("{}: {text}", value.as_str()?));
+            }
+        }
+        names.extend(values);
+    }
+    Some((Value::Array(names), meanings.join(" ")))
 }
 
 /// `text` without the places in the app's documents it names in brackets,
@@ -103,8 +273,8 @@ fn without_references(text: &str) -> String {
     out
 }
 
-/// The tools a request in `phase` offers, in name order, so the list is the
-/// same for every request of the phase (architecture, "Context builder").
+/// Every tool `phase` has, in name order, so the list is the same for every
+/// request of the phase (architecture, "Context builder").
 pub fn offered(phase: Phase) -> Vec<ToolDef> {
     let toolbox = &*TOOLBOX;
     match phase {
@@ -112,6 +282,127 @@ pub fn offered(phase: Phase) -> Vec<ToolDef> {
         Phase::Plan => toolbox.plan.clone(),
         Phase::Act => toolbox.act.clone(),
     }
+}
+
+/// The tools a build gets when all of them would fill too much of its
+/// model's window (F-307): those that read, those of [`ALWAYS`], then the
+/// ones the plan names, in its order, as long as the list stays within
+/// `room` tokens, and [`USE_TOOL`] for the rest. The short list has its
+/// tools in name order, too.
+pub fn for_plan(planned: &[&str], room: u64) -> Vec<ToolDef> {
+    let toolbox = &*TOOLBOX;
+    let planned = if planned.is_empty() {
+        &USUAL[..]
+    } else {
+        planned
+    };
+    let mut list: Vec<ToolDef> = toolbox
+        .act
+        .iter()
+        .filter(|t| toolbox.reading.contains(&t.name) || ALWAYS.contains(&t.name.as_str()))
+        .cloned()
+        .collect();
+    // The list of names in `use_tool` only gets shorter from here on.
+    let mut taken =
+        list.iter().map(context::tool_tokens).sum::<u64>() + context::tool_tokens(&use_tool(&list));
+    for name in planned {
+        let Some(tool) = toolbox.act.iter().find(|t| t.name == *name) else {
+            continue;
+        };
+        let tokens = context::tool_tokens(tool);
+        if list.iter().all(|t| t.name != tool.name) && taken + tokens <= room {
+            taken += tokens;
+            list.push(tool.clone());
+        }
+    }
+    if list.len() < toolbox.act.len() {
+        list.push(use_tool(&list));
+    }
+    list.sort_by(|a, b| a.name.cmp(&b.name));
+    list
+}
+
+/// [`USE_TOOL`] for the tools of Act that `list` leaves out.
+fn use_tool(list: &[ToolDef]) -> ToolDef {
+    let rest: Vec<&str> = TOOLBOX
+        .act
+        .iter()
+        .map(|t| t.name.as_str())
+        .filter(|name| list.iter().all(|t| t.name != *name))
+        .collect();
+    ToolDef {
+        name: USE_TOOL.into(),
+        description: "Reaches a tool that is not in this list. With `tool` alone it answers what \
+                      that tool does and the input it takes. Call it again with `input` to run \
+                      the tool."
+            .into(),
+        input_schema: json!({
+            "type": "object",
+            "properties": {
+                "tool": { "type": "string", "enum": rest },
+                "input": { "type": "object", "description": "The input that tool takes." }
+            },
+            "required": ["tool"]
+        }),
+    }
+}
+
+/// The tool of Act a call names, with or without its version.
+fn act_tool(name: &str) -> Option<&'static ToolDef> {
+    TOOLBOX.act.iter().find(|t| t.name == tool_name(name))
+}
+
+/// The call a [`USE_TOOL`] call stands for, under the same id: the gate, the
+/// user's click, the action log and the window then see the tool itself.
+/// Every other call stays as it is, and so does one that asks what a tool
+/// takes ([`described`]).
+pub fn unwrapped(call: ToolCall) -> ToolCall {
+    if call.name != USE_TOOL {
+        return call;
+    }
+    let Some(tool) = call.input["tool"].as_str() else {
+        return call;
+    };
+    // Some models write an object in an object as text.
+    let input = match &call.input["input"] {
+        Value::String(text) => serde_json::from_str(text).unwrap_or(Value::Null),
+        input => input.clone(),
+    };
+    let asks = match input.as_object() {
+        None => true,
+        // An empty input asks, too, unless the tool can run on it.
+        Some(fields) => {
+            fields.is_empty()
+                && act_tool(tool).is_some_and(|t| t.input_schema.get("required").is_some())
+        }
+    };
+    if asks {
+        return call;
+    }
+    ToolCall {
+        id: call.id,
+        name: tool.to_string(),
+        input,
+    }
+}
+
+/// The envelope of a [`USE_TOOL`] call that asks what a tool does and takes:
+/// its description and its input's schema, as the tool list would have them.
+/// Only tools a build may call are described.
+pub fn described(call: &ToolCall) -> Value {
+    let name = call.input["tool"].as_str().unwrap_or_default();
+    let Some(tool) = act_tool(name) else {
+        let error = ToolError::invalid("tool", format!("there is no tool {name:?} to use"));
+        return json!({ "ok": false, "error": error });
+    };
+    json!({
+        "ok": true,
+        "measure": {
+            "tool": tool.name,
+            "description": tool.description,
+            "input_schema": tool.input_schema,
+        }
+    })
 }
 
 #[cfg(test)]
@@ -209,28 +500,204 @@ mod tests {
         }
     }
 
-    /// ACW-93: a sketch's shapes repeat a length many times.
+    fn tool(phase: Phase, name: &str) -> ToolDef {
+        let mut tools = offered(phase).into_iter();
+        tools.find(|t| t.name == name).unwrap()
+    }
+
+    /// F-307: what the instructions say once is in no tool.
     #[test]
-    fn an_expression_is_short_and_still_says_what_it_takes() {
-        let tools = offered(Phase::Act);
-        let sketch = tools.iter().find(|t| t.name == "add_sketch").unwrap();
-        let rect = &sketch.input_schema["properties"]["entities"]["items"]["properties"]["rect"];
+    fn what_repeats_in_every_tool_is_said_once_in_the_instructions() {
+        let sketch = tool(Phase::Act, "add_sketch").input_schema;
+        assert_eq!(sketch["properties"]["id"], json!({ "type": "string" }));
+        assert_eq!(sketch["properties"]["intent"], json!({ "type": "string" }));
+        let entity = &sketch["properties"]["entities"]["items"]["properties"];
+        let rect = &entity["rect"]["properties"];
         assert_eq!(
-            rect["properties"]["width_mm"]["oneOf"],
-            json!([
-                { "type": "number", "exclusiveMinimum": 0 },
-                {
-                    "type": "object",
-                    "properties": { "expr": { "type": "string" } },
-                    "required": ["expr"]
-                }
-            ])
+            rect["width_mm"],
+            json!({ "type": ["number", "object"], "exclusiveMinimum": 0 })
         );
-        assert_eq!(rect["additionalProperties"], json!(false));
-        for tool in &tools {
+        // A field's own words and limits stay.
+        assert_eq!(
+            rect["length_mm"]["description"],
+            "Along the sketch's first axis, turned by angle_deg."
+        );
+        assert_eq!(
+            entity["polygon"]["properties"]["sides"],
+            json!({ "type": ["integer", "object"], "minimum": 3, "maximum": 100 })
+        );
+        assert_eq!(
+            entity["polygon"]["oneOf"],
+            json!([{ "required": ["across_flats_mm"] }, { "required": ["across_corners_mm"] }])
+        );
+        for tool in offered(Phase::Act) {
             let text = tool.input_schema.to_string();
-            assert!(!text.contains(r#""expr":{"minLength""#), "{}", tool.name);
+            for said in [
+                "\"expr\"",
+                "Why it exists",
+                "face name or alias",
+                "[a-z0-9_]*$",
+            ] {
+                assert!(!text.contains(said), "{} says {said:?}: {text}", tool.name);
+            }
         }
+        // The instructions say it all.
+        for said in [
+            "an id has lowercase letters, digits and _, and starts with a letter",
+            "A face goes by its name or an alias",
+            "expect: \"all\" lets one name stand for several faces",
+            "An intent says in one sentence why the thing is there",
+            "the object is an expression with units: {\"expr\": \"plate_length / 2 - 5 mm\"}",
+        ] {
+            assert!(crate::SYSTEM.contains(said), "{said}");
+        }
+    }
+
+    #[test]
+    fn a_shorter_schema_keeps_its_choices_and_its_rules() {
+        // Named values become an enum that says what each one means.
+        let detail =
+            &tool(Phase::Clarify, "get_model_summary").input_schema["properties"]["detail"];
+        assert_eq!(detail["enum"][0], "outline");
+        let said = detail["description"].as_str().unwrap();
+        assert!(said.contains("outline: Parts and status."), "{said}");
+        // A rule between fields stays, and so does a limit on a list.
+        let hole = tool(Phase::Act, "add_hole").input_schema;
+        assert!(hole["allOf"].is_array(), "{hole}");
+        assert_eq!(
+            hole["properties"]["depth_mm"]["oneOf"][0]["const"],
+            "through"
+        );
+        assert_eq!(hole["properties"]["at"]["oneOf"][0]["minItems"], 1);
+        // A field may have a keyword's name.
+        let export = tool(Phase::Act, "export").input_schema;
+        assert!(export["properties"]["format"].is_object(), "{export}");
+        for tool in offered(Phase::Act) {
+            let text = tool.input_schema.to_string();
+            for dropped in [
+                "\\n",
+                ",null",
+                "\"additionalProperties\":false",
+                "\"double\"",
+            ] {
+                assert!(
+                    !text.contains(dropped),
+                    "{} has {dropped}: {text}",
+                    tool.name
+                );
+            }
+        }
+        // `edit_sketch` points to the tool that lists the shapes.
+        let edit = tool(Phase::Act, "edit_sketch").input_schema;
+        assert_eq!(
+            edit["properties"]["upsert"]["items"]["description"],
+            "An entity, as add_sketch takes it."
+        );
+    }
+
+    fn listed(tools: &[ToolDef]) -> Vec<&str> {
+        tools.iter().map(|t| t.name.as_str()).collect()
+    }
+
+    #[test]
+    fn a_build_in_a_small_window_has_the_tools_of_its_plan_and_a_way_to_the_rest() {
+        let list = for_plan(
+            &["add_loft", "add_shell", "no_such_tool", "add_loft"],
+            20_000,
+        );
+        let names = listed(&list);
+        // What reads, what repairs, what every part starts with, and the
+        // plan's own.
+        for name in ALWAYS
+            .into_iter()
+            .chain(["measure", "add_loft", "add_shell"])
+        {
+            assert_eq!(names.iter().filter(|n| **n == name).count(), 1, "{names:?}");
+        }
+        assert!(!names.contains(&"add_hole"), "{names:?}");
+        assert!(names.is_sorted(), "{names:?}");
+        // The rest is one call away.
+        let rest = list.iter().find(|t| t.name == USE_TOOL).unwrap();
+        let rest: Vec<&str> = rest.input_schema["properties"]["tool"]["enum"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|name| name.as_str().unwrap())
+            .collect();
+        for tool in offered(Phase::Act) {
+            let name = tool.name.as_str();
+            assert!(names.contains(&name) != rest.contains(&name), "{name}");
+        }
+        assert!(!rest.contains(&"start_print"), "{rest:?}");
+
+        // A plan that names none, as an older one, still gets the usual ones.
+        let usual = for_plan(&[], 20_000);
+        for name in USUAL {
+            assert!(listed(&usual).contains(&name), "{name}");
+        }
+        // Little room: the first tools of the plan that fit, and no more.
+        let all: Vec<&str> = TOOLBOX.act.iter().map(|t| t.name.as_str()).collect();
+        for room in [5_000, 8_000, 12_000] {
+            let list = for_plan(&all, room);
+            let taken: u64 = list.iter().map(context::tool_tokens).sum();
+            assert!(taken <= room, "{taken} tokens for a room of {room}");
+            assert!(listed(&list).contains(&USE_TOOL));
+        }
+        // With room for all of them there is nothing left to reach.
+        assert_eq!(for_plan(&all, 100_000), offered(Phase::Act));
+    }
+
+    fn using(input: Value) -> ToolCall {
+        ToolCall {
+            id: "call-1".into(),
+            name: USE_TOOL.into(),
+            input,
+        }
+    }
+
+    #[test]
+    fn use_tool_stands_for_the_tool_it_names() {
+        let input = json!({ "part": "plate", "id": "body", "intent": "Hollow it out" });
+        let call = using(json!({ "tool": "add_shell", "input": input }));
+        let expected = ToolCall {
+            id: "call-1".into(),
+            name: "add_shell".into(),
+            input: input.clone(),
+        };
+        assert_eq!(unwrapped(call), expected);
+        // Some models write the input as text.
+        let call = using(json!({ "tool": "add_shell", "input": input.to_string() }));
+        assert_eq!(unwrapped(call), expected);
+        // Any other call is what it is.
+        assert_eq!(unwrapped(expected.clone()), expected);
+        // It reaches one level, so it never stands for itself.
+        let nested = using(json!({ "tool": USE_TOOL, "input": { "tool": "add_shell" } }));
+        assert_eq!(unwrapped(nested).name, USE_TOOL);
+    }
+
+    #[test]
+    fn use_tool_without_an_input_says_what_the_tool_takes() {
+        for input in [
+            json!({ "tool": "add_shell" }),
+            json!({ "tool": "add_shell", "input": {} }),
+            json!({ "tool": "add_shell", "input": null }),
+            json!({ "tool": "add_shell", "input": "no JSON" }),
+        ] {
+            let call = using(input);
+            assert_eq!(unwrapped(call.clone()), call);
+            let said = described(&call);
+            let shell = tool(Phase::Act, "add_shell");
+            assert_eq!(said["ok"], true);
+            assert_eq!(said["measure"]["description"], shell.description.as_str());
+            assert_eq!(said["measure"]["input_schema"], shell.input_schema);
+        }
+        // Nothing a build may not call is described (F-810).
+        for name in ["start_print", "ask_questions", "no_such_tool", ""] {
+            let said = described(&using(json!({ "tool": name })));
+            assert_eq!(said["ok"], false, "{name}");
+            assert_eq!(said["error"]["code"], "INVALID_INPUT");
+        }
+        assert_eq!(described(&using(json!("add_shell")))["ok"], false);
     }
 
     #[test]

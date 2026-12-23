@@ -11,6 +11,7 @@
               "Draw a triangle under the ledge, from its tip down to the block",
               "Extrude it over the ledge's whole width"
             ],
+            "tools": ["add_sketch", "add_extrude"],
             "assertions": [
               {
                 "id": "long",
@@ -85,6 +86,7 @@
               "Remove the support under the ledge and its outline",
               "Lay the part on the side that needs no supports"
             ],
+            "tools": ["delete_feature", "set_orientation"],
             "assertions": [
               {
                 "id": "long",

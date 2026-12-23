@@ -8,6 +8,7 @@
           "input": {
             "summary": "The holes 5 mm from both edges",
             "steps": ["Move the four holes to 5 mm from both edges"],
+            "tools": ["set_feature"],
             "assertions": [
               {
                 "id": "long",
@@ -76,6 +77,7 @@
           "input": {
             "summary": "Wider screw holes in this plate, from the report on its print",
             "steps": ["Correct the screw holes from the report on the print"],
+            "tools": ["propose_fit_correction"],
             "assertions": [
               {
                 "id": "long",

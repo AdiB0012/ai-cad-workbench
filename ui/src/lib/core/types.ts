@@ -1345,6 +1345,8 @@ export interface PlanInput {
   /** The key sizes: parameters the user can change later with a slider (F-102). */
   parameters?: PlanParameter[];
   steps: string[];
+  /** The tools the steps need, for a build in a small context window (F-307). */
+  tools?: string[];
   assertions: PlanAssertion[];
 }
 

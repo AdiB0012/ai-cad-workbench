@@ -13,6 +13,7 @@
               "Create the part keeper: 40 x 20 x 10 mm",
               "The catch in the middle of its top"
             ],
+            "tools": ["create_part", "add_sketch", "add_extrude", "add_snap_fit"],
             "assertions": [
               {
                 "id": "lid_long",
@@ -168,6 +169,7 @@
           "input": {
             "summary": "The hook sized for repeated use, its catch to match",
             "steps": ["Set the hook to repeated use", "Set the catch to match"],
+            "tools": ["set_feature"],
             "assertions": [
               {
                 "id": "lid_long",

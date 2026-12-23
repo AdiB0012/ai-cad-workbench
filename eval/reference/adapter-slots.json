@@ -12,6 +12,7 @@
               "A 60 x 40 mm plate with corners of 5 mm, 4 mm thick",
               "Two slots 3.4 mm wide, 8 mm between the centres of their ends, 18 mm left and right of the middle"
             ],
+            "tools": ["create_part", "add_sketch", "add_extrude"],
             "assertions": [
               {
                 "id": "long",
@@ -151,6 +152,7 @@
               "Make both slots 12 mm between the centres of their ends",
               "Make the corners 8 mm"
             ],
+            "tools": ["edit_sketch"],
             "assertions": [
               {
                 "id": "long",

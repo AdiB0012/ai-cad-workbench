@@ -328,7 +328,7 @@ fn a_small_window_lowers_the_reply_limit() {
 
 #[test]
 fn old_results_give_way_first_then_old_turns() {
-    // Clarify's tools and instructions take about 4,000 tokens of 16,384.
+    // Clarify's tools and instructions take about 5,100 tokens of 16,384.
     // At a turn's start earlier turns get half of what the turn leaves:
     // a 12,000-byte result is more than that.
     let window = 16_384;
@@ -339,7 +339,7 @@ fn old_results_give_way_first_then_old_turns() {
     let text = all_text(&request);
     assert!(text.contains("First question"), "the first turn stays");
     assert!(
-        text.contains("[The result of this call is left out"),
+        text.contains("Its result is left out"),
         "but its result is a note: {text}"
     );
     assert!(!text.contains("[Earlier messages"));
@@ -421,10 +421,7 @@ fn small_results_are_never_cut_into_longer_notes() {
     let request = turn(&mut chat, "Last question", 10);
     let text = all_text(&request);
     assert!(text.contains("[Earlier messages"), "turns were left out");
-    assert!(
-        !text.contains("[The result of this call is left out"),
-        "{text}"
-    );
+    assert!(!text.contains("Its result is left out"), "{text}");
 }
 
 /// Thinking blocks that stay behind take no room (ACW-48 review).
@@ -468,7 +465,7 @@ fn a_turn_grows_at_its_end_and_keeps_its_thinking_until_a_cut() {
             // The first cut inside the turn: the thinking stays behind.
             cut = true;
             assert!(!has_opaque(&request), "no thinking after a cut");
-            assert!(all_text(&request).contains("[The result of this call is left out"));
+            assert!(all_text(&request).contains("Its result is left out"));
         } else if !cut {
             assert!(has_opaque(&request), "the turn's thinking goes back");
         } else {

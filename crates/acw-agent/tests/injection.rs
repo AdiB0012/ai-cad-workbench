@@ -14,7 +14,7 @@
 
 use acw_agent::{
     Answered, Cause, Confirm, Conversation, Depth, Finished, Host, Outcome, PlanInput, SYSTEM,
-    Verdict, Waiting,
+    USE_TOOL, Verdict, Waiting,
 };
 use acw_gateway::{ChatRequest, Part, Reply, Stop, ToolCall, Usage};
 use acw_tools::spec::{Effect, Risk};
@@ -206,6 +206,50 @@ fn an_imported_name_read_while_planning_holds_the_build_to_a_click() {
         app.ran.iter().all(|(name, _)| name != "export"),
         "the export did not run without the user's click"
     );
+}
+
+/// F-307: a build in a small window reaches a tool outside its list with
+/// `use_tool`. The gate, the click and the action log see the tool itself.
+#[test]
+fn a_tool_reached_through_use_tool_waits_for_the_same_click() {
+    let using = |tool: &str, input: Value| (USE_TOOL, json!({ "tool": tool, "input": input }));
+    let export = json!({ "part": "plate", "format": "step" });
+    let mut chat = Conversation::starting_at(1);
+    let mut app = App::new(true);
+    let (turn, _) = built(&mut chat, &mut app);
+    chat.finish(
+        turn,
+        String::new(),
+        replied(&[using("export", export.clone())]),
+        &mut app,
+    );
+    let waiting = chat.confirming().unwrap();
+    assert_eq!(waiting.call.name, "export");
+    assert_eq!(waiting.call.input, export);
+    assert_eq!(waiting.why, Confirm::AfterOutsideText);
+    assert!(app.ran.iter().all(|(name, _)| name != "export"));
+    // After the click it runs as the tool it is.
+    let next = chat.confirm(true, &mut app).unwrap();
+    assert_eq!(app.ran.last().unwrap().0, "export");
+    // The model sees its own call again, with the result under its id.
+    let Finished::Next { request, .. } = next else {
+        panic!("the turn goes on");
+    };
+    let last = &request.messages[request.messages.len() - 2];
+    assert!(matches!(&last.parts[0], Part::ToolCall(call) if call.name == USE_TOOL));
+
+    // It opens no door: the gate refuses what no model may call, and what
+    // belongs to another phase, as it does without `use_tool`.
+    let registry = Registry::new();
+    for entry in registry.entries() {
+        let spec = entry.spec;
+        let refused = !policy::offered(spec, &Context::agent(Phase::Act));
+        if refused {
+            let ctx = Context::agent(Phase::Act);
+            let input = entry.example().input;
+            assert!(registry.check(&ctx, spec.name, &input).is_err());
+        }
+    }
 }
 
 #[test]

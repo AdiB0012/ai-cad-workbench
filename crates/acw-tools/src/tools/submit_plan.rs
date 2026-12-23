@@ -1,12 +1,16 @@
 //! `submit_plan@1`: the plan card, with the key
 //! sizes and the assertions the core checks in Verify (F-204, F-102, AD-18).
 
-use schemars::JsonSchema;
+use std::borrow::Cow;
+use std::sync::LazyLock;
+
+use schemars::{JsonSchema, Schema, SchemaGenerator};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::error::ErrorCode;
-use crate::registry::{Example, Problem, Tool, Validate};
+use crate::policy::{Context, Phase};
+use crate::registry::{Example, Problem, Registry, Tool, Validate};
 use crate::spec::{Effect, Group, Risk, Runs, ToolSpec};
 use crate::tools::add_hole::{HoleKind, Size};
 use crate::tools::set_parameter::Expression;
@@ -218,6 +222,47 @@ pub struct PlanParameter {
     pub value: Expression,
 }
 
+/// The tools the act phase offers, in name order.
+static ACT_TOOLS: LazyLock<Vec<&'static ToolSpec>> =
+    LazyLock::new(|| Registry::new().offered(&Context::agent(Phase::Act)));
+
+/// The names of the tools that change the model or hand a part on.
+fn build_tools() -> Vec<&'static str> {
+    ACT_TOOLS
+        .iter()
+        .filter(|spec| spec.effect != Effect::Read)
+        .map(|spec| spec.name)
+        .collect()
+}
+
+/// The name of a tool a plan's steps need. The schema lists every tool that
+/// builds, since the plan phase offers none of them. A tool that reads is no
+/// mistake: every build has it. A plan read back from a kept conversation may
+/// name one this app no longer has, so only a new plan is checked.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct BuildTool(String);
+
+impl BuildTool {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl JsonSchema for BuildTool {
+    fn inline_schema() -> bool {
+        true
+    }
+
+    fn schema_name() -> Cow<'static, str> {
+        "build_tool".into()
+    }
+
+    fn json_schema(_: &mut SchemaGenerator) -> Schema {
+        schemars::json_schema!({ "type": "string", "enum": build_tools() })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SubmitPlanInput {
@@ -228,6 +273,9 @@ pub struct SubmitPlanInput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parameters: Option<List<PlanParameter, 0, MAX_PARAMETERS>>,
     pub steps: List<Text<3, ANY>, 1, ANY>,
+    /// Every tool the steps need. The build has these at hand.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tools: Option<List<BuildTool, 0, ANY>>,
     pub assertions: List<Assertion, 1, ANY>,
 }
 
@@ -235,6 +283,31 @@ impl SubmitPlanInput {
     /// The key sizes the plan names.
     pub fn key_sizes(&self) -> impl Iterator<Item = &PlanParameter> {
         self.parameters.iter().flat_map(|list| list.iter())
+    }
+
+    /// The tools the plan's steps need, by name.
+    pub fn needs(&self) -> impl Iterator<Item = &str> {
+        self.tools
+            .iter()
+            .flat_map(|list| list.iter())
+            .map(BuildTool::as_str)
+    }
+
+    fn check_tools(&self) -> Result<(), Problem> {
+        match self
+            .needs()
+            .enumerate()
+            .find(|(_, name)| ACT_TOOLS.iter().all(|spec| spec.name != *name))
+        {
+            None => Ok(()),
+            Some((i, name)) => Err(Problem::new(
+                format!("tools[{i}]"),
+                format!(
+                    "there is no tool {name:?} to build with; there are {}",
+                    build_tools().join(", ")
+                ),
+            )),
+        }
     }
 
     fn check_parameters(&self) -> Result<(), Problem> {
@@ -259,6 +332,7 @@ impl SubmitPlanInput {
 impl Validate for SubmitPlanInput {
     fn validate(&self) -> Result<(), Problem> {
         self.check_parameters()?;
+        self.check_tools()?;
         let mut seen = std::collections::BTreeSet::new();
         for (i, a) in self.assertions.iter().enumerate() {
             if !seen.insert(a.id.as_str()) {
@@ -327,6 +401,7 @@ impl Tool for SubmitPlan {
                     "Two rails 8 mm high, 40 mm apart",
                     "Four M3 heat inserts in the rails"
                 ],
+                "tools": ["add_sketch", "add_extrude", "add_hole"],
                 "assertions": [
                     {
                         "id": "length",

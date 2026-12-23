@@ -4,7 +4,7 @@ Dec 23, 2026
 
 ## Document information
 
-**Version.** 0.31, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.32, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** F-201 and F-202, and the R1 requirements the tools serve. Appendix B is the feature graph the tools write. The R0 spike adds two lessons: what an untyped MCP server taught (ACW-13), and how names and references hold (ACW-17, ACW-18).
 
@@ -16,6 +16,17 @@ Dec 23, 2026
 - `spike/appendix-a/check_tools.py` checks every definition against the contract, the tool rules and Appendix B.
 
 From R1, each tool is defined once in Rust, and its schema, documentation and MCP descriptor are generated (NF-24). The generated schemas must accept the examples in this appendix.
+
+### Changes in version 0.32
+
+Version 0.32 fits a build into the window of a small local model (ACW-114, ACW-192, F-307).
+
+| Area | Change |
+| --- | --- |
+| 2.2 Results | The model gets a result without its `change` and its empty fields. |
+| 2.3 Phases and risk | A build in a small window gets the tools its plan names, and reaches the others with `use_tool`. |
+| 2.8 Plans and Verify | `submit_plan` takes `tools`, the ones its steps need. The check after a step says what changed. |
+| 2.27 Reading what a feature was made with | New: the detail `inputs` of `get_model_summary`, and its `feature`. |
 
 ### Changes in version 0.31
 
@@ -336,6 +347,7 @@ This appendix adds the rules in section 2 and fills the catalogue in section 3.
 ### 2.2 Results
 
 - **The envelope** is the architecture's: `ok`, `change`, `measure`, `warnings`, `affected`, `moves`.
+- **What the model gets.** The envelope without its `change` and its empty fields. A change set holds the whole graph of every part it touches, so a build of many steps would send the part again with each of them (F-307). The staged workspace and the action log keep it. The measurements say what the call made, and `get_model_summary` reads the rest (2.27).
 - **`moves`** lists each place whose part stands elsewhere after the change, with the part (F-119). A part that only moves is not in `affected`: it is not rebuilt and keeps its version (2.22).
 - **Measurements.** Each definition fixes its `measure` fields, with their units in their names, so Verify can compare them with the plan's assertions (AD-18). A name that ends in `score` is a number from 0 to 100, 100 the best.
 - **Feature tools** report the part's volume and its change, the bounding box, and `faces_made`: the names the feature made. The agent refers to faces by those names in later calls.
@@ -347,6 +359,7 @@ This appendix adds the rules in section 2 and fills the catalogue in section 3.
 ### 2.3 Phases and risk
 
 - **By phase.** Clarify offers only `read` tools, `ask_questions` and `submit_plan` among them. Plan offers the same tools but `ask_questions`: the user has answered, so a request gets one round of questions (F-203). Act adds the `propose` and `io` tools, and offers neither `ask_questions` nor `submit_plan`: the user approved the plan, so Act builds it (F-204; architecture, "Agent phases").
+- **In a small window.** A build whose model has too little room for every tool of Act gets the ones that read, `set_feature`, `edit_sketch`, `set_parameter`, `delete_feature`, `create_part`, `add_sketch`, `add_extrude` and those its plan names (F-307; architecture, "Context builder"). It has `use_tool` for the others. `use_tool` is the assistant's own and not in this catalogue: with a tool's name it answers what that tool does and takes, and with an input too it is that tool's call, held to the same gate, click and log.
 - **`confirm`** tools wait for the user's click.
 - **`never_ai`** tools are in no model's list. `record_print` and `report_fit` are the user's own statements about a print (F-900, F-904). `start_print` (R2) stays out of reach (F-810).
 - **After outside text.** Once a turn has read text from outside, every `io` tool and every settings change needs a click. The tool gate enforces this, not the catalogue (NF-12).
@@ -409,9 +422,10 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
   - `checks_pass` and `fits_target` take nothing more.
   - `checks_pass` holds when every print check of the part passes against its target, as `check_printability` checks it (2.12). A warning fails it, with what each check found and on which faces, since a part counts as checked only when its print checks pass. It is not checked for a part without a target, or with a target that cannot be read, for a check the target cannot measure, or when the worker crashed or ran out of time. After a step it reads only results the core has kept; one still to run waits for Verify.
   - `fits_target` holds when the part's bounding box, as the part lies on the plate (2.24) or turned a quarter turn there, fits the usable volume of the printer its target pins, with a place on the plate clear of every exclusion zone (F-802; architecture, "Checks and targets"). A part that fits only once turned passes with a note that says so. A part that is too big fails, with the excess along each axis of the printer, as the part lies. It is not checked for a part without a target, or with a target that breaks a rule, since a target is the user's choice (2.9). Nor is it for a box that fits the limits but reaches into an exclusion zone wherever it is placed: the box cannot say whether the part's outline clears the zone. The check reads the box of the kept rebuild, so it needs no kernel and runs after each step too.
+- **The tools it needs.** `tools` names every tool of Act the steps use, since the plan phase offers none of them. A build in a small window has these at hand (2.3). A name that is no tool of Act is `INVALID_INPUT` at that entry. A tool that only reads may be named and changes nothing, since every build has those. A plan without `tools` is taken as it is.
 - **Key sizes.** `parameters` names the sizes the user can change later, each with its value, at most 12: the ones the user gave or will want to change (F-102, F-107). A size the rules engine decides is never one (AD-04). A name given twice, a name no parameter may have, or a value that is no expression is `INVALID_INPUT`. The plan card lists them.
 - **A key size is a slider that works.** Verify checks each one after the assertions, as `parameters.<name>`. The parameter exists with the planned value. A feature that is not suppressed, the skeleton or a place uses it, directly or through another parameter. And the parts that use it still rebuild, and the places that use it still stand, when it is 5 % larger, or else 5 % smaller; a count goes up or down by one. A size that stands at the end of its range therefore passes. Verify only tries the other value: it changes nothing.
-- **After each step** of Act, the core checks the assertions about the parts the call changed, from the rebuild the gate kept, and adds the result to the call's result. Sizes, the fit in the target's usable volume, and whether a hole is built and of what kind and size, are checked then. Diameters and distances need the kernel, so they wait for Verify, and so does a hole feature that a later step makes. A failed check after a step may belong to a step still to come: Verify decides.
+- **After each step** of Act, the core checks the assertions about the parts the call changed, from the rebuild the gate kept, and adds the result to the call's result. Sizes, the fit in the target's usable volume, and whether a hole is built and of what kind and size, are checked then. Diameters and distances need the kernel, so they wait for Verify, and so does a hole feature that a later step makes. A failed check after a step may belong to a step still to come: Verify decides. The model reads how each assertion stands the first time and then only what the step changed, with the ids of those that failed before and still do.
 - **Verify** runs when a reply of Act makes no call. It measures every assertion on the staged workspace, with the kernel. A bound holds within 1e-6 mm. The model gets the verdict and cannot overrule it. A failed check sends the model back to fix the build, up to 3 rounds in all. Then the change waits for the user's decision (F-205).
 - **Done** means every check passed. A check that could not be measured, or that this version does not check, keeps the work from counting as done.
 
@@ -659,6 +673,14 @@ A parameter is a size with a name, and the window shows each one with a slider. 
 - **A polygon** takes exactly one of `across_flats_mm` and `across_corners_mm`.
 - **Named sizes.** `make_parameter` takes a shape's sizes as well (2.25), such as `entities[left].slot.between_centres_mm` or `entities[nut].polygon.sides`. Two equal slots of one sketch follow one parameter.
 - **Measurements** are those of the lines and arcs the shape draws: one closed loop and its area.
+
+### 2.27 Reading what a feature was made with
+
+A call's result says what the call made. What the part holds is read when it is needed, with `get_model_summary` (F-307).
+
+- **`detail` `inputs`** adds `inputs` to each part: every feature by its id, with its type and its inputs in the form `set_feature` takes them (2.1), and `suppressed` where it is set.
+- **`feature`** limits that to one feature. It needs `part`, and a part without that feature is `INVALID_INPUT`. A call that names a feature reads its inputs, so it leaves `detail` out.
+- **The summary a turn starts with** stays at `features`: ids and parameters, without inputs.
 
 ## 3. Catalogue
 

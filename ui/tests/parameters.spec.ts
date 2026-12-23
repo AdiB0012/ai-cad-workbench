@@ -172,6 +172,7 @@ test('the plan card names the sizes to change later, and the user can take one o
       { name: 'edge', value: '5 mm' },
     ],
     steps: ['Sketch the plate', 'Extrude it'],
+    tools: ['add_sketch', 'add_extrude'],
     assertions: [{ id: 'long', kind: 'size', part: 'motor_mount', axis: 'X', min_mm: 59.9, max_mm: 60.1 }],
   };
   await page.evaluate(
@@ -205,8 +206,10 @@ test('the plan card names the sizes to change later, and the user can take one o
   await card.getByRole('button', { name: 'Edit' }).click();
   await card.getByRole('button', { name: 'Take out width' }).click();
   await card.getByRole('button', { name: 'Approve and build' }).click();
-  const [approved] = (await sent(page, 'chat_approve')) as [{ edited: { parameters: unknown } }];
+  const [approved] = (await sent(page, 'chat_approve')) as [{ edited: { parameters: unknown; tools: unknown } }];
   expect(approved.edited.parameters).toEqual([plan.parameters[0], plan.parameters[2]]);
+  // The build keeps the tools the assistant named (F-307).
+  expect(approved.edited.tools).toEqual(plan.tools);
 
   await expect(card).toContainText('The app checked the build 3 times.');
   // Each size has the app's mark, and the plan's own check keeps its place.

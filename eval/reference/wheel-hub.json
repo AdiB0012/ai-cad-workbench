@@ -14,6 +14,7 @@
               "A 6 mm hole through the axis",
               "One 5 mm hole on the 36 mm circle, then five of them round the axis"
             ],
+            "tools": ["create_part", "add_sketch", "add_extrude", "add_hole", "add_pattern"],
             "assertions": [
               {
                 "id": "long",
@@ -161,6 +162,7 @@
           "input": {
             "summary": "The hub with six holes on the 36 mm circle",
             "steps": ["Set the ring's count to 6"],
+            "tools": ["set_feature"],
             "assertions": [
               {
                 "id": "long",

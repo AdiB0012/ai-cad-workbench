@@ -8,6 +8,7 @@
           "input": {
             "summary": "The plate 6 mm thick instead of 4 mm",
             "steps": ["Set the plate's thickness to 6 mm"],
+            "tools": ["set_feature"],
             "assertions": [
               {
                 "id": "long",

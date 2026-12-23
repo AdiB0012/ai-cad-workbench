@@ -203,7 +203,7 @@ impl Harness {
             }
         };
         let (provider, model, base_url) = match &setup.model {
-            ModelSpec::Reference => return Ok(()),
+            ModelSpec::Reference => return self.size_reference(setup.window),
             ModelSpec::Anthropic { model } => {
                 save(acw_gateway::anthropic::PROVIDER, &setup.anthropic_key, true)?;
                 self.price = acw_gateway::price::claude(model);
@@ -284,6 +284,30 @@ impl Harness {
                 why.unwrap_or_default()
             )));
         }
+        self.window_tokens = self.wb.abilities().context_tokens;
+        Ok(())
+    }
+
+    /// Gives the reference model a window, set by hand as in Settings, so a
+    /// free run shows that the suite's builds fit it (F-307). The scripted
+    /// model stands in for a server on this computer, which nothing asks.
+    /// Without a number of tokens its window stays unknown.
+    fn size_reference(&mut self, window: Window) -> Result<(), Error> {
+        let Window::Tokens(tokens) = window else {
+            return Ok(());
+        };
+        let provider = acw_gateway::openai::PROVIDER;
+        let nowhere = "http://127.0.0.1:9/v1";
+        self.wb
+            .set_model(provider, "reference", Some(nowhere))
+            .and_then(|()| {
+                self.wb.set_capability(
+                    provider,
+                    "context_tokens",
+                    Some(CapabilityValue::Tokens(tokens)),
+                )
+            })
+            .map_err(|f| Error::Setup(f.detail))?;
         self.window_tokens = self.wb.abilities().context_tokens;
         Ok(())
     }
