@@ -27,6 +27,7 @@ pub mod models;
 pub mod navigation;
 pub mod orientation;
 pub mod outside;
+pub mod plate;
 pub mod preview;
 pub mod printers;
 pub mod prints;

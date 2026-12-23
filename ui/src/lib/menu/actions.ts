@@ -40,7 +40,7 @@ export function registerFeatureEntries({ actions, core, view }: MenuContext): ()
       title: () => 'feature.edit.title',
       enabled: () => picked() !== null,
       run: () => {
-        view.expand('project');
+        view.showTree();
         // Once the panel shows, and the menu or palette has given its focus back.
         void tick().then(() => actions.has('properties.focus') && actions.run('properties.focus'));
       },
@@ -146,7 +146,7 @@ export function selectionEntries({ actions, core, view, menu }: MenuContext): En
       label: () => 'menu.ask',
       title: () => 'menu.askTitle',
       run: () => {
-        view.expand('assistant');
+        view.showAssistant();
         void tick().then(() => actions.has('chat.focus') && actions.run('chat.focus'));
       },
     },
@@ -190,8 +190,12 @@ export function fieldName(field: string): string {
   return key === undefined ? last : t(key);
 }
 
-/** A word a choice offers, such as `heat_insert`, as the form shows it. */
-export function optionName(word: string): string {
-  const key: string = `option.${word}`;
-  return isMessageKey(key) ? t(key) : word;
+/**
+ * A word a choice offers, such as `heat_insert`, as the form shows it. A word
+ * that means something else in `field` has a name of its own there: X is a
+ * direction for an axis, and the main load runs along it.
+ */
+export function optionName(word: string, field = ''): string {
+  const key = [`option.${field}.${word}`, `option.${word}`].find(isMessageKey);
+  return key === undefined ? word : t(key);
 }

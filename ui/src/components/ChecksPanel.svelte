@@ -9,6 +9,7 @@
   import Icon from './Icon.svelte';
   import IssuesList from './IssuesList.svelte';
   import NextStep from './NextStep.svelte';
+  import PrintRecords from './PrintRecords.svelte';
   import ResizeGrip from './ResizeGrip.svelte';
 
   let { state, tab }: { state: PanelState; tab: BottomTab } = $props();
@@ -22,13 +23,17 @@
   <section class="checks" aria-label={t('panel.checks')}>
     {#if state === 'open'}<ResizeGrip panel="checks" edge="top" label="panel.checks.resize" />{/if}
     <div class="bar">
-      <div class="tabs" role="tablist" aria-label={t('panel.checks.tabs')}>
-        <ActionButton id="checks.showChecks" variant="text" role="tab" />
-        <ActionButton id="checks.showHistory" variant="text" role="tab" />
+      <!-- For want of room the next step goes below the tabs, and the button stays at the edge. -->
+      <div class="row">
+        <div class="tabs" role="tablist" aria-label={t('panel.checks.tabs')}>
+          {#if view.mode === 'print'}<ActionButton id="checks.showPrints" variant="text" role="tab" />{/if}
+          <ActionButton id="checks.showChecks" variant="text" role="tab" />
+          <ActionButton id="checks.showHistory" variant="text" role="tab" />
+        </div>
+        <span class="fill"></span>
+        <!-- The next step of the part in view, also while the panel is minimized (F-906). -->
+        <NextStep />
       </div>
-      <span class="fill"></span>
-      <!-- The next step of the part in view, also while the panel is minimized (F-906). -->
-      <NextStep />
       {#if state === 'open'}
         <ActionButton id="panel.checks.minimize"><Icon name="chevronDown" /></ActionButton>
       {:else}
@@ -39,6 +44,8 @@
       <div class="list" role="tabpanel" style:height={`${height}px`}>
         {#if tab === 'checks'}
           <IssuesList />
+        {:else if tab === 'prints'}
+          <PrintRecords />
         {:else}
           <HistoryList />
         {/if}
@@ -55,11 +62,18 @@
   }
   .bar {
     display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    padding: 5px 6px 5px 8px;
+    background: var(--card-head);
+  }
+  .row {
+    flex: 1;
+    min-width: 0;
+    display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: 6px 12px;
-    padding: 5px 6px 5px 8px;
-    background: var(--card-head);
   }
   /* A sunken track with the chosen tab raised out of it, as the modes are. */
   .tabs {

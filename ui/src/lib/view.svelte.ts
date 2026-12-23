@@ -1,7 +1,7 @@
 // View state: which mode, panels and theme the window shows. It holds no
 // model data (AD-01): the model's state comes only from the core.
 import { SvelteSet } from 'svelte/reactivity';
-import type { CheckName } from './core';
+import type { CheckName, EditResult } from './core';
 import type { ModeId } from './modes';
 
 /** A side or bottom panel: open, minimized to a rail, or hidden. */
@@ -32,14 +32,19 @@ export function panelRoom(panel: PanelId, width: number, height: number): number
 export const RESIZE_STEP = 16;
 export const THEMES = ['light', 'dark'] as const;
 export type Theme = (typeof THEMES)[number];
-export type BottomTab = 'checks' | 'history';
+/** The bottom panel's tabs. The print records are Print prep's (F-903). */
+export type BottomTab = 'checks' | 'history' | 'prints';
+/** The tabs of the panel on the right in Print prep; the other modes have the assistant alone (F-904). */
+export type SideTab = 'assistant' | 'fit';
 /**
  * What the window brings into view: the cause of a blocker (F-906), which
- * is a part's checks in the issues panel, one check's row with `check`, or
- * one of its print records in the project panel; or the list of what the
- * last change of target did, above the checks (F-805).
+ * is a part's checks in the issues panel, one row of them with `check`, or
+ * one of its print records; or the list of what the last change of target
+ * did, above the checks (F-805).
  */
-export type Reveal = { part: string; check: CheckName | null } | { part: string; print: number } | 'targetChange';
+export type Reveal = { part: string; check: ChecksRow | null } | { part: string; print: number } | 'targetChange';
+/** A row of a part's checks: a check, how the part lies on the plate (F-506), or its fit table (F-501). */
+export type ChecksRow = CheckName | 'orientation' | 'fits';
 /**
  * A modal dialog over the window. One at a time. A recovery waiting for the
  * user's answer comes before every other dialog (F-115). `tool` is the form
@@ -60,6 +65,20 @@ export type LayoutForm =
   | { kind: 'place'; place: string | null; part: string | null; face: string | null }
   | { kind: 'parameter'; name: string };
 
+/** The open form that records a print (F-903). It outlasts a change of tab or mode, so a note half written stays. */
+export interface PrintForm {
+  part: string;
+  /** The project it is in. */
+  folder: string;
+  result: 'ok' | 'failed';
+  note: string;
+  sending: boolean;
+  /** The core's refusal of the last Record. */
+  answer: EditResult | null;
+  /** Just opened: its first field takes the focus once it shows. */
+  opened: boolean;
+}
+
 /** The sections of the settings dialog (spec section 7, "Settings"). */
 export const SETTINGS_SECTIONS = ['general', 'providers', 'printers', 'materials', 'components', 'privacy'] as const;
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
@@ -68,6 +87,8 @@ export class View {
   mode = $state<ModeId>('design');
   theme = $state<Theme>('light');
   bottomTab = $state<BottomTab>('checks');
+  /** The tab Print prep shows on the right. */
+  sideTab = $state<SideTab>('assistant');
   panels = $state<Record<PanelId, PanelState>>({
     project: 'open',
     assistant: 'open',
@@ -76,6 +97,12 @@ export class View {
   dialog = $state<Dialog | null>(null);
   /** The form Assemble mode has open in the project panel, or `null`. */
   layoutForm = $state<LayoutForm | null>(null);
+  /** The form that records a print, or `null` (F-903). */
+  recording = $state<PrintForm | null>(null);
+  /** The part last in view, which stays on Print prep's plate when the selection is cleared. */
+  plated = $state<string | null>(null);
+  /** Whether Print prep shows the project tree below its list. The other modes always show it. */
+  treeOpen = $state(false);
   /** The open target picker's part, or the project for `null` (F-800); no picker without one. */
   targetPicker = $state<{ part: string | null } | null>(null);
   settingsSection = $state<SettingsSection>('general');
@@ -118,6 +145,16 @@ export class View {
     this.theme = theme;
   }
 
+  /** The bottom panel's tab that shows: the print records have one in Print prep alone. */
+  get shownTab(): BottomTab {
+    return this.bottomTab === 'prints' && this.mode !== 'print' ? 'checks' : this.bottomTab;
+  }
+
+  /** Whether the panel on the right shows the fit report in the assistant's place. */
+  get showsFit(): boolean {
+    return this.mode === 'print' && this.sideTab === 'fit';
+  }
+
   /** Hides `parts` in the viewport, or shows them again (F-109). */
   setHidden(parts: Iterable<string>, hidden: boolean): void {
     for (const part of parts) {
@@ -157,19 +194,41 @@ export class View {
 
   /**
    * Brings a cause into view: a part's checks, or one check of it, on the
-   * open Checks tab, or a print record in the open project panel (F-906).
+   * open Checks tab, or one of its print records (F-906).
    * What a new target changed is on the Checks tab too (F-805). A hidden
    * part shows again in the viewport (F-109).
    */
   show(reveal: Reveal): void {
     if (typeof reveal !== 'string') this.setHidden([reveal.part], false);
     if (typeof reveal !== 'string' && 'print' in reveal) {
-      this.expand('project');
+      this.showPrints();
     } else {
       this.bottomTab = 'checks';
       this.expand('checks');
     }
     this.reveal = typeof reveal === 'string' ? reveal : { ...reveal };
+  }
+
+  /** Opens the panel with the prints of the part in view: the fit report in Print prep, the project panel elsewhere. */
+  showPrints(): void {
+    if (this.mode === 'print') {
+      this.sideTab = 'fit';
+      this.expand('assistant');
+    } else {
+      this.expand('project');
+    }
+  }
+
+  /** Opens the project panel with the project tree, which Print prep folds away. */
+  showTree(): void {
+    this.treeOpen = true;
+    this.expand('project');
+  }
+
+  /** Opens the assistant panel with the conversation, also where the fit report stood in its place. */
+  showAssistant(): void {
+    this.sideTab = 'assistant';
+    this.expand('assistant');
   }
 
   /** The header button: shows a hidden or minimized panel, hides an open one. */
@@ -195,7 +254,7 @@ export class View {
 
   /** Writes `text` into the message box of the open assistant panel. Nothing is sent. */
   writeRequest(text: string): void {
-    this.expand('assistant');
+    this.showAssistant();
     this.request = text;
   }
 

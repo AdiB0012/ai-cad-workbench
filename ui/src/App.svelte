@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, setContext, untrack } from 'svelte';
+  import ActionButton from './components/ActionButton.svelte';
   import AssemblePanel from './components/AssemblePanel.svelte';
   import AssistantPanel from './components/AssistantPanel.svelte';
   import ChatMenu from './components/ChatMenu.svelte';
@@ -12,6 +13,9 @@
   import Header from './components/Header.svelte';
   import JointPicker from './components/JointPicker.svelte';
   import Notice from './components/Notice.svelte';
+  import PartPrints from './components/PartPrints.svelte';
+  import PrinterCard from './components/PrinterCard.svelte';
+  import PrintPanel from './components/PrintPanel.svelte';
   import ProjectTree from './components/ProjectTree.svelte';
   import RecoveryDialog from './components/RecoveryDialog.svelte';
   import SettingsDialog from './components/SettingsDialog.svelte';
@@ -25,11 +29,13 @@
   import { core, type AppInfo } from './lib/core';
   import { CoreState } from './lib/core-state.svelte';
   import { registerFirstRunActions } from './lib/first-run';
-  import { locale, setLocale, systemLocale } from './lib/i18n/index.svelte';
+  import { locale, setLocale, systemLocale, t } from './lib/i18n/index.svelte';
   import { isTextField, runShortcut } from './lib/keyboard';
   import { registerLayoutActions, registerLayoutRows } from './lib/layout-actions';
   import { registerDesignActions } from './lib/menu/design-bar';
   import { EditMenu } from './lib/menu/edit-menu.svelte';
+  import { registerPrintActions, registerPrintRows } from './lib/print-actions';
+  import { partShown } from './lib/print-prep';
   import { registerExportActions, registerProjectActions } from './lib/project-actions';
   import { registerShellActions } from './lib/shell-actions';
   import { partsPointedAt, registerPartVisibility, registerVisibilityActions } from './lib/visibility';
@@ -46,6 +52,7 @@
   registerVisibilityActions(actions, coreState, view);
   registerDesignActions(actions, coreState, view, menu);
   registerLayoutActions(actions, coreState, view);
+  registerPrintActions(actions, coreState, view);
   setContext('view', view);
   setContext('actions', actions);
   setContext('core', coreState);
@@ -66,6 +73,25 @@
 
   // And the rows of Assemble mode (F-111, F-117).
   $effect.pre(() => registerLayoutRows(actions, coreState, view));
+
+  // And those of Print prep's lists, with "Mark as printed…" (F-903).
+  $effect.pre(() => registerPrintRows(actions, coreState, view));
+
+  // The part last in view stays on Print prep's plate.
+  $effect.pre(() => {
+    const shown = partShown(coreState, view)?.id;
+    if (shown !== undefined) view.plated = shown;
+  });
+
+  // The prints of a part show in one panel: beside the assistant in Print
+  // prep, in the project tree elsewhere. Their buttons are actions, each
+  // registered once, so on a change of mode they leave the one panel before
+  // they show in the other.
+  const printing = $derived(view.mode === 'print');
+  let printsIn = $state<'tree' | 'side'>('tree');
+  $effect(() => {
+    printsIn = printing ? 'side' : 'tree';
+  });
 
   // A form of Assemble mode closes with what it is about, such as after an
   // undo, and with the mode.
@@ -93,6 +119,8 @@
       view.hidden.clear();
       menu.bar = null;
       view.layoutForm = null;
+      view.plated = null;
+      view.recording = null;
       menu.joint = null;
       if (view.dialog === 'joint') view.closeDialog();
     });
@@ -131,6 +159,23 @@
     if (onlyPlaces) untrack(() => (view.mode = 'assemble'));
   });
 
+  // Print prep shows one part, so a change that alters or takes away another
+  // one shows in Design, where the user sees all of it (F-205). That is
+  // decided once, when the change arrives: the user may put another part on
+  // the plate while it waits.
+  const altered = $derived(
+    [
+      ...(coreState.pendingChange?.meshes ?? []).map((m) => m.part),
+      ...(coreState.pendingChange?.parts ?? []).filter((p) => p.change === 'removed').map((p) => p.part),
+    ].join(' '),
+  );
+  $effect.pre(() => {
+    const parts = altered === '' ? [] : altered.split(' ');
+    untrack(() => {
+      if (view.mode === 'print' && parts.some((part) => part !== view.plated)) view.mode = 'design';
+    });
+  });
+
   let info = $state<AppInfo | null>(null);
 
   onMount(() => {
@@ -163,14 +208,18 @@
 
   // When an AI turn shows a preview, the assistant panel comes to the front
   // (spec section 7, F-205), with the Accept and Reject the preview needs. A
-  // fix's preview has its own card over the model (F-214).
-  let previewing = false;
+  // fix's preview has its own card over the model (F-214). Whatever else the
+  // assistant waits for, such as an answer, takes the fit report's place in
+  // Print prep. A user who is writing there keeps the report: the
+  // assistant's tab says that it waits.
+  const waitsFor = $derived(coreState.chat.waiting === 'review' && coreState.pendingChange === null ? null : coreState.chat.waiting);
   $effect(() => {
-    const now = coreState.pendingChange !== null && coreState.chat.waiting === 'review';
-    if (now && !previewing) {
-      view.expand('assistant');
-    }
-    previewing = now;
+    const now = waitsFor;
+    untrack(() => {
+      if (now === null || (view.showsFit && isTextField(document.activeElement))) return;
+      if (now === 'review') view.showAssistant();
+      else view.sideTab = 'assistant';
+    });
   });
 
   // The page behind the app follows the theme too (scroll bars, overscroll).
@@ -186,6 +235,13 @@
 
 <svelte:window {onkeydown} />
 
+{#snippet sideTabs()}
+  <div class="tabs" role="tablist" aria-label={t('prep.tabs')}>
+    <ActionButton id="prep.showFit" variant="text" role="tab" />
+    <ActionButton id="prep.showAssistant" variant="text" role="tab" />
+  </div>
+{/snippet}
+
 <div class="app" data-theme={view.theme}>
   <Header />
   <div class="body">
@@ -198,12 +254,16 @@
       icon="cube"
     >
       {#if view.mode === 'assemble'}<AssemblePanel />{/if}
-      <ProjectTree />
+      <div class:prep={printing}>
+        {#if printing}<PrintPanel />{/if}
+        <ProjectTree prints={!printing && printsIn === 'tree'} />
+        {#if printing}<div class="card"><PrinterCard /></div>{/if}
+      </div>
     </SidePanel>
     <main class="centre">
       {#if coreState.firstRun.open && !coreState.recovery}<FirstRun />{/if}
       <Viewport theme={view.theme} />
-      <ChecksPanel state={view.panels.checks} tab={view.bottomTab} />
+      <ChecksPanel state={view.panels.checks} tab={view.shownTab} />
       <!-- Over the model, between the side panels, so it never covers the
            assistant's message box or the project tree. -->
       {#if coreState.failure && view.dialog !== 'recovery'}
@@ -221,9 +281,12 @@
       minimizedLabel="panel.assistant.minimized"
       icon="chat"
       flush
+      tabs={printing && coreState.project ? sideTabs : undefined}
     >
-      {#snippet extra()}{#if coreState.project}<SessionCost /><ChatMenu />{/if}{/snippet}
-      <AssistantPanel />
+      {#snippet extra()}{#if coreState.project && !view.showsFit}<SessionCost /><ChatMenu />{/if}{/snippet}
+      <!-- The conversation stays while the fit report stands in its place, with what the user typed. -->
+      <div class="chat" hidden={view.showsFit}><AssistantPanel /></div>
+      {#if view.showsFit && printsIn === 'side'}<div class="fit" role="tabpanel"><PartPrints /></div>{/if}
     </SidePanel>
   </div>
   <StatusBar {info} />
@@ -256,6 +319,55 @@
     flex: 1;
     display: flex;
     min-height: 0;
+  }
+  /* The printer's card stands at the panel's foot, also while the lists scroll. */
+  .prep {
+    min-height: 100%;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .card {
+    position: sticky;
+    bottom: -4px;
+    margin-top: auto;
+    background: var(--well);
+  }
+  .chat {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .chat[hidden] {
+    display: none;
+  }
+  .fit {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    padding: 12px 14px;
+  }
+  /* As the bottom panel's tabs. */
+  .tabs {
+    display: flex;
+    flex: none;
+    gap: 2px;
+    margin-left: -8px;
+    padding: 2px;
+    background: var(--sunken);
+    border-radius: 8px;
+  }
+  .tabs :global(.tb) {
+    padding: 4px 10px;
+    white-space: nowrap;
+    font-weight: 500;
+    color: var(--muted);
+  }
+  .tabs :global(.tb[aria-selected='true']) {
+    background: var(--raised);
+    box-shadow: var(--elev-1);
+    color: var(--text);
   }
   .centre {
     flex: 1 1 560px;

@@ -58,14 +58,14 @@ export function registerShellActions(actions: Actions, view: View): void {
     label: () => 'checks.tab',
     title: () => 'checks.show',
     run: () => (view.bottomTab = 'checks'),
-    pressed: () => view.bottomTab === 'checks',
+    pressed: () => view.shownTab === 'checks',
   });
   actions.register({
     id: 'checks.showHistory',
     label: () => 'history.tab',
     title: () => 'history.show',
     run: () => (view.bottomTab = 'history'),
-    pressed: () => view.bottomTab === 'history',
+    pressed: () => view.shownTab === 'history',
   });
   // The language button in the status bar switches between the two
   // languages. The palette lists each language by its own name instead of

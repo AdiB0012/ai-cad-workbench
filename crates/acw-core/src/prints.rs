@@ -10,6 +10,12 @@
 //! its part's version is the one it names (AD-14). Undoing back to the
 //! printed geometry makes the print current again.
 //!
+//! What a record does keep is the edit that took its part away from it
+//! ([`PrintRecord::outdated_by`]), for the reprint list (F-905). Nothing
+//! else could say it later: the undo history starts again with each session.
+//! The commit that makes the edit writes it ([`causes`]), in the same
+//! change, so undo takes both back.
+//!
 //! Once the user has tried the part, the record also holds how its holes,
 //! seats and joints fit (F-904). A record whose report confirms every fit
 //! makes the part Fit confirmed ([`fit_confirmed`]).
@@ -38,7 +44,9 @@ use serde_json::Value;
 
 use crate::fits::FitPoint;
 use crate::names::is_identifier;
-use crate::state::ProjectState;
+use crate::params::Evaluation;
+use crate::rebuild::part_version;
+use crate::state::{ChangeSet, ProjectState};
 
 /// How many hex digits a part's version has: a SHA-256 (AD-14).
 pub const VERSION_LEN: usize = 64;
@@ -145,6 +153,13 @@ pub struct PrintRecord {
     /// How the print fits, once the user has reported it (F-904).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fit: Option<FitReport>,
+    /// The label of the edit that took the part away from the version the
+    /// record names, as the undo history shows it (F-905). It says why, not
+    /// whether: that is [`PrintRecord::is_outdated`]. `None` while the part
+    /// has that version, and when no edit did it, such as an update of the
+    /// app, or the record is older than this field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outdated_by: Option<String>,
 }
 
 impl PrintRecord {
@@ -257,6 +272,63 @@ pub fn printed<'a>(
         .last()
 }
 
+/// What the edit `label` from `before` to `after` adds to the print records
+/// (F-905): a record whose part had its version before the edit, and has
+/// another one or none after it, keeps the label. Later edits leave the
+/// first one's label alone. A record whose part is back at its version
+/// keeps none. Empty when the edit does neither.
+pub fn causes(before: &ProjectState, after: &ProjectState, label: &str) -> ChangeSet {
+    let mut change = ChangeSet::default();
+    let mut was = Versions::of(before);
+    let mut now = Versions::of(after);
+    for (id, record) in after.prints() {
+        let outdated_by = if !record.is_outdated(now.version(&record.part)) {
+            None
+        } else if record.outdated_by.is_none() && !record.is_outdated(was.version(&record.part)) {
+            Some(label.to_string())
+        } else {
+            continue;
+        };
+        if outdated_by != record.outdated_by {
+            let record = PrintRecord {
+                outdated_by,
+                ..record.clone()
+            };
+            change = change.add_print(id, record);
+        }
+    }
+    change
+}
+
+/// The versions of a state's parts, each worked out once, when it is first
+/// asked for.
+struct Versions<'a> {
+    state: &'a ProjectState,
+    values: Option<Evaluation>,
+    known: BTreeMap<String, Option<String>>,
+}
+
+impl<'a> Versions<'a> {
+    fn of(state: &'a ProjectState) -> Self {
+        Self {
+            state,
+            values: None,
+            known: BTreeMap::new(),
+        }
+    }
+
+    /// The version of `part`, or `None` when it is gone or does not resolve.
+    fn version(&mut self, part: &str) -> Option<&str> {
+        if !self.known.contains_key(part) {
+            let state = self.state;
+            let values = self.values.get_or_insert_with(|| state.params().evaluate());
+            let version = part_version(state, part, values).ok().flatten();
+            self.known.insert(part.to_string(), version);
+        }
+        self.known.get(part)?.as_deref()
+    }
+}
+
 /// What the user's prints say of one hole, seat or joint of a part.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Told<'a> {
@@ -332,6 +404,7 @@ mod tests {
             at: "2026-12-22T10:00:00Z".into(),
             drawn_mm: BTreeMap::new(),
             fit: None,
+            outdated_by: None,
         }
     }
 

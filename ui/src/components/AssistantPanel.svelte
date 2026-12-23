@@ -213,8 +213,11 @@
         id: 'chat.focus',
         label: () => 'chat.focus',
         enabled: () => open && chat.model !== null,
-        // After the palette that ran it has closed and given its focus back.
-        run: () => void tick().then(() => box?.focus()),
+        run: () => {
+          view.sideTab = 'assistant';
+          // After the palette that ran it has closed and given its focus back.
+          void tick().then(() => box?.focus());
+        },
       }),
     ];
     return () => removes.forEach((remove) => remove());
@@ -578,6 +581,8 @@
     flex-direction: column;
   }
   .messages {
+    /* Its hidden words for screen readers scroll with it: they must not make the page longer, or a jump elsewhere scrolls the window. */
+    position: relative;
     flex: 1;
     min-height: 0;
     overflow: auto;

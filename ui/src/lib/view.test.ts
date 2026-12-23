@@ -57,6 +57,38 @@ describe('view state', () => {
     expect(view.shown('project', 600)).toBe(500);
   });
 
+  it('shows the prints of a part beside the assistant in Print prep, and in the project panel elsewhere (F-903)', () => {
+    const view = new View();
+    view.togglePanel('project');
+    view.show({ part: 'mount', print: 1 });
+    expect(view.panels.project).toBe('open');
+    expect(view.showsFit).toBe(false);
+
+    view.mode = 'print';
+    view.minimize('assistant');
+    view.show({ part: 'mount', print: 1 });
+    expect(view.showsFit).toBe(true);
+    expect(view.panels.assistant).toBe('open');
+    // A request the window writes for the user goes to the conversation, so that shows.
+    view.writeRequest('Make it thicker');
+    expect(view.showsFit).toBe(false);
+    view.sideTab = 'fit';
+    // The other modes have the assistant alone there.
+    view.mode = 'design';
+    expect(view.showsFit).toBe(false);
+  });
+
+  it('has a tab for the print records in Print prep alone (F-903)', () => {
+    const view = new View();
+    view.mode = 'print';
+    view.bottomTab = 'prints';
+    expect(view.shownTab).toBe('prints');
+    view.mode = 'assemble';
+    expect(view.shownTab).toBe('checks');
+    view.mode = 'print';
+    expect(view.shownTab).toBe('prints');
+  });
+
   it('switches theme', () => {
     const view = new View('dark');
     view.setTheme('light');

@@ -647,15 +647,18 @@ fn build_volume(target: &Target, rebuilt: &Value) -> Result<CheckResult, Error> 
     })
 }
 
-/// The size of the box around the bodies of a rebuild result along X, Y
-/// and Z, or `None` for a rebuild with no body. Standard parts are no
-/// bodies of the part (F-401): the rebuild lists them apart.
-pub(crate) fn part_box(rebuilt: &Value) -> Result<Option<[f64; 3]>, Error> {
+/// A box, by its lowest and its highest corner.
+type Corners = ([f64; 3], [f64; 3]);
+
+/// The box around the bodies of a rebuild result, or `None` for a rebuild
+/// with no body. Standard parts are no bodies of the part (F-401): the
+/// rebuild lists them apart.
+pub(crate) fn part_corners(rebuilt: &Value) -> Result<Option<Corners>, Error> {
     let bodies = rebuilt
         .get("bodies")
         .and_then(Value::as_object)
         .ok_or_else(|| Error::Rebuilt("lists no bodies".into()))?;
-    let mut corners: Option<([f64; 3], [f64; 3])> = None;
+    let mut corners: Option<Corners> = None;
     for (name, body) in bodies {
         let corner = |key: &str| {
             body.get("bbox_mm")
@@ -672,7 +675,12 @@ pub(crate) fn part_box(rebuilt: &Value) -> Result<Option<[f64; 3]>, Error> {
             ),
         });
     }
-    let Some((min, max)) = corners else {
+    Ok(corners)
+}
+
+/// The size of that box along X, Y and Z.
+pub(crate) fn part_box(rebuilt: &Value) -> Result<Option<[f64; 3]>, Error> {
+    let Some((min, max)) = part_corners(rebuilt)? else {
         return Ok(None);
     };
     let size: [f64; 3] = std::array::from_fn(|i| max[i] - min[i]);

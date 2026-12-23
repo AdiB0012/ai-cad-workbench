@@ -242,7 +242,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
       await feature(page, 'motor_mount.outline').click();
       await expect(revolve.getByLabel('Sketch')).toHaveValue('outline');
       await revolve.getByLabel('Operation').selectOption('add');
-      await revolve.getByRole('combobox', { name: 'Axis' }).selectOption('Y');
+      await revolve.getByRole('combobox', { name: 'Axis' }).selectOption('Y: front to back');
       await revolve.getByLabel('Other way round').check();
       await revolve.getByLabel('Angle').fill('90');
       await add(page, 'Revolve').click();

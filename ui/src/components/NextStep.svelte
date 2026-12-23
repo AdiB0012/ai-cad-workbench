@@ -18,6 +18,7 @@
   import type { CoreState } from '../lib/core-state.svelte';
   import { t } from '../lib/i18n/index.svelte';
   import { blockerEntries, entryText, stepText, type BlockerEntry } from '../lib/next-step';
+  import { partShown } from '../lib/print-prep';
   import { openInSlicerText } from '../lib/project-actions';
   import type { View } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
@@ -26,7 +27,7 @@
   const core = getContext<CoreState>('core');
   const view = getContext<View>('view');
 
-  const part = $derived(core.partInView);
+  const part = $derived(partShown(core, view));
   const entries = $derived(part ? blockerEntries(part.lifecycle.next.blockers) : []);
   const results = $derived(core.checks.find((c) => c.part === part?.id)?.results ?? []);
 

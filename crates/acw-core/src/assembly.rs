@@ -340,6 +340,18 @@ impl Pose {
         move_mm: [0.0; 3],
     };
 
+    /// The part turned the shortest way so that the unit vector `up` of the
+    /// part points up, with its origin kept in place: how a part lies that
+    /// prints otherwise than modeled (F-506). The geometry worker turns the
+    /// part the same way for the checks and the slicer file, half a turn
+    /// about X for one that stands on its head.
+    pub fn upright(up: [f64; 3]) -> Self {
+        Self {
+            rotation: shortest_turn(up, [0.0, 0.0, 1.0]).map(|row| row.map(|c| c + 0.0)),
+            move_mm: [0.0; 3],
+        }
+    }
+
     /// Where a point of the part is in the project.
     pub fn apply(&self, point: [f64; 3]) -> [f64; 3] {
         let turned = times(&self.rotation, point);
@@ -545,6 +557,47 @@ mod tests {
 
     fn close(a: [f64; 3], b: [f64; 3]) {
         assert!(near(a, b, 1e-9), "{a:?} is not {b:?}");
+    }
+
+    /// F-506: the rows are what the worker's `orient._rotation` gives for
+    /// the same directions, so the window shows a part as it is checked and
+    /// exported.
+    #[test]
+    fn a_part_is_stood_upright_as_the_geometry_worker_turns_it() {
+        for (up, rows) in [
+            (
+                [1.0, 0.0, 0.0],
+                [[0.0, 0.0, -1.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]],
+            ),
+            (
+                [-1.0, 0.0, 0.0],
+                [[0.0, 0.0, 1.0], [0.0, 1.0, 0.0], [-1.0, 0.0, 0.0]],
+            ),
+            (
+                [0.0, 1.0, 0.0],
+                [[1.0, 0.0, 0.0], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0]],
+            ),
+            (
+                [0.0, -1.0, 0.0],
+                [[1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, -1.0, 0.0]],
+            ),
+            ([0.0, 0.0, 1.0], Pose::AS_MODELED.rotation),
+            (
+                [0.0, 0.0, -1.0],
+                [[1.0, 0.0, 0.0], [0.0, -1.0, 0.0], [0.0, 0.0, -1.0]],
+            ),
+            (
+                [0.48, -0.6, -0.64],
+                [[0.36, 0.8, -0.48], [0.8, 0.0, 0.6], [0.48, -0.6, -0.64]],
+            ),
+        ] {
+            let upright = Pose::upright(up);
+            let expected = Pose {
+                rotation: rows,
+                move_mm: [0.0; 3],
+            };
+            assert!(!upright.differs(&expected), "{up:?}: {upright:?}");
+        }
     }
 
     #[test]

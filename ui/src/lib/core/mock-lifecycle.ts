@@ -104,6 +104,7 @@ export function mockPrint(part: PartView, made: MadeFor, parameters: ParameterVi
     target: made.name,
     printed_with: structuredClone(made.target),
     outdated: false,
+    outdated_by: null,
     // The mocked core fills these for each patch (mock-feedback.ts).
     asks: false,
     other_target: false,

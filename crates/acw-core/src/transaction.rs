@@ -20,6 +20,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::error::Error;
+use crate::prints;
 use crate::state::{ChangeSet, ProjectState};
 
 /// Where a change came from. Hand edits, AI turns, scripts, MCP clients and
@@ -284,7 +285,9 @@ impl Transactions {
         self.commit(source, label, net, journal).map(Some)
     }
 
-    /// Journal, apply, push the undo step, clear redo.
+    /// Journal, apply, push the undo step, clear redo. A print record whose
+    /// part the change takes away from the printed version keeps the label,
+    /// as part of the same step (F-905).
     fn commit(
         &mut self,
         source: Source,
@@ -293,7 +296,16 @@ impl Transactions {
         journal: &mut dyn Journal,
     ) -> Result<u64, Error> {
         let mut after = self.state.clone();
-        let inverse = after.apply(&change)?;
+        let mut inverse = after.apply(&change)?;
+        let causes = prints::causes(&self.state, &after, label);
+        let change = if causes.is_empty() {
+            change
+        } else {
+            let change = change.then(&causes);
+            after = self.state.clone();
+            inverse = after.apply(&change)?;
+            change
+        };
         let revision = self.revision + 1;
         journal
             .append(&JournalEntry {

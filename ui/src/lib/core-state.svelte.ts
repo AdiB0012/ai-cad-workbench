@@ -36,6 +36,7 @@ import type {
   PartView,
   Patch,
   Piece,
+  OnPlate,
   PlaceView,
   PlanInput,
   PreviewView,
@@ -84,6 +85,8 @@ export class CoreState {
   skeleton = $state<ElementView[]>([]);
   /** Where the parts stand in the project (F-111): the core's places slice. */
   places = $state<PlaceView[]>([]);
+  /** How each part lies on the plate it is made for (F-506, F-801): the core's plates slice. */
+  plates = $state<OnPlate[]>([]);
   history = $state<History>({ undo: [], redo: [] });
   recovery = $state<RecoveryView | null>(null);
   /** What the viewport draws: each part's meshes, or why it has none (F-109). */
@@ -331,6 +334,7 @@ export class CoreState {
     if (set.parameters !== undefined) this.parameters = set.parameters;
     if (set.skeleton !== undefined) this.skeleton = set.skeleton;
     if (set.places !== undefined) this.places = set.places;
+    if (set.plates !== undefined) this.plates = set.plates;
     if (set.history !== undefined) this.history = set.history;
     if (set.recovery !== undefined) this.recovery = set.recovery;
     if (set.meshes !== undefined) this.meshes = set.meshes;

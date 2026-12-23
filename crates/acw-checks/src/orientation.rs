@@ -23,7 +23,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::{Error, Limits, part_box, point};
+use crate::{Error, Limits, part_box, part_corners, point};
 
 /// Two directions closer than this, in each part, are the same way up.
 const SAME_WAY: f64 = 1e-6;
@@ -74,6 +74,43 @@ pub fn print_size(rebuilt: &Value) -> Result<[f64; 3], Error> {
         .and_then(point)
         .filter(|size| size.iter().all(|side| *side >= 0.0))
         .ok_or_else(|| Error::Rebuilt("gives the part as it lies no bbox_mm size".into()))
+}
+
+/// A part as it prints: which way it is turned, and the box around it then.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Lying {
+    /// The direction of the model that points up, a unit vector.
+    pub up: [f64; 3],
+    /// The corners of the box around the turned part, before it is moved
+    /// onto a plate.
+    pub min_mm: [f64; 3],
+    pub max_mm: [f64; 3],
+}
+
+impl Lying {
+    /// How the part of the rebuild result `rebuilt` lies as it prints.
+    pub fn of(rebuilt: &Value) -> Result<Self, Error> {
+        let up = up(rebuilt)?;
+        let (min_mm, max_mm) = match rebuilt.get("orientation") {
+            None => part_corners(rebuilt)?.ok_or(Error::NoBody)?,
+            Some(orientation) => {
+                part_corners(rebuilt)?.ok_or(Error::NoBody)?;
+                let corner = |key: &str| {
+                    let corner = orientation.get("bbox_mm").and_then(|b| b.get(key));
+                    corner.and_then(point).ok_or_else(|| {
+                        Error::Rebuilt(format!("gives the part as it lies no bbox_mm {key}"))
+                    })
+                };
+                (corner("min")?, corner("max")?)
+            }
+        };
+        Ok(Self { up, min_mm, max_mm })
+    }
+
+    /// The box's size along X, Y and Z.
+    pub fn size_mm(&self) -> [f64; 3] {
+        std::array::from_fn(|i| self.max_mm[i] - self.min_mm[i])
+    }
 }
 
 /// The direction of the model that points up as the part prints.
@@ -463,7 +500,7 @@ mod tests {
         boxless["orientation"] = json!({ "up": [0.0, 1.0, 0.0] });
         assert!(matches!(print_size(&boxless), Err(Error::Rebuilt(_))));
 
-        let mut gone = standing;
+        let mut gone = standing.clone();
         gone["orientation"] = json!({ "lost": {
             "code": "REF_NOT_FOUND", "reference": "wing.end",
             "message": "its faces were removed by feature 'cut'" } });
@@ -472,6 +509,17 @@ mod tests {
             err.to_string(),
             "the part cannot lie on wing.end: its faces were removed by feature 'cut'"
         );
+
+        // The same, with the way it is turned and where its box is.
+        let modeled = Lying::of(&body([60.0, 180.0, 10.0])).unwrap();
+        assert_eq!(modeled.up, [0.0, 0.0, 1.0]);
+        assert_eq!(modeled.size_mm(), [60.0, 180.0, 10.0]);
+        let lying = Lying::of(&standing).unwrap();
+        assert_eq!(lying.up, [0.0, 1.0, 0.0]);
+        assert_eq!(lying.size_mm(), [60.0, 10.0, 180.0]);
+        assert_eq!(Lying::of(&json!({ "bodies": {} })), Err(Error::NoBody));
+        assert!(matches!(Lying::of(&boxless), Err(Error::Rebuilt(_))));
+        assert!(matches!(Lying::of(&gone), Err(Error::Lost(_))));
         assert_eq!(lost(&gone).unwrap().face, "wing.end");
     }
 

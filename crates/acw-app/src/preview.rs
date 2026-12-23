@@ -21,6 +21,7 @@ use serde::Serialize;
 use serde_json::{Map, Value, json};
 
 use crate::assembly::{ElementChange, PlaceChange, Stood};
+use crate::plate::OnPlate;
 use crate::target::TargetChange;
 use crate::workbench::{FeatureView, PartMesh, features_of};
 
@@ -45,6 +46,9 @@ pub struct PreviewView {
     /// The ghost: each part the change adds or alters, as the staged model
     /// builds it, in the staged model's order (F-109).
     pub meshes: Vec<PartMesh>,
+    /// How each part of the ghost would lie on its plate (F-506). The
+    /// workbench adds them: they come from the ghost's rebuilds.
+    pub plates: Vec<OnPlate>,
 }
 
 /// What the change does to an item.
@@ -282,6 +286,7 @@ pub fn view(was: Side<'_>, now: Side<'_>, ghost: Vec<PartMesh>) -> PreviewView {
         places,
         parts,
         meshes: ghost,
+        plates: Vec::new(),
     }
 }
 

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import MENU_TOOLS from '../core/mock-tools.json';
 import type { FeatureView, MenuTool, PartMesh, PartView, Selected } from '../core/types';
 import { MOCK_MODELED as MODELED } from '../core/mock-lifecycle';
+import { optionName } from './actions';
 import { DESIGN_BUTTONS, DESIGN_TOOLS, type Way } from './design-bar';
 import {
   barForm,
@@ -595,5 +596,15 @@ describe("the tool bar's forms", () => {
     }
     // A sketch's shapes are more than a form can ask for.
     expect(barForm(tool('add_sketch'), targetIn(part, [], MESHES))).toBeNull();
+  });
+});
+
+describe('the words of a choice', () => {
+  it('names a word for the field it stands in, else for every field', () => {
+    expect(optionName('X', 'axis')).toBe('X: left to right');
+    expect(optionName('X', 'load')).toBe('Along X');
+    expect(optionName('auto', 'load')).toBe('Along its long side');
+    expect(optionName('heat_insert', 'kind')).toBe(optionName('heat_insert'));
+    expect(optionName('no_such_word', 'axis')).toBe('no_such_word');
   });
 });

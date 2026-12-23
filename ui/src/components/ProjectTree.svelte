@@ -11,7 +11,8 @@
   // a part (F-120). The eye beside each part hides it in the viewport and
   // shows it again, and the button below the eye shows only that part
   // (F-109). Below the properties, the prints of the part in view
-  // (F-903).
+  // (F-903). Print prep has them beside the assistant and folds the tree
+  // away below its own list; folded, its actions stay in the palette.
   import { getContext, tick } from 'svelte';
   import type { Actions } from '../lib/actions';
   import type { CoreState } from '../lib/core-state.svelte';
@@ -32,6 +33,13 @@
   const actions = getContext<Actions>('actions');
   const menu = getContext<EditMenu>('menu');
   const view = getContext<View>('view');
+
+  let { prints }: {
+    /** Whether the prints of the part in view show here. */
+    prints: boolean;
+  } = $props();
+
+  const folds = $derived(view.mode === 'print');
 
   // Each part can be selected whole (F-110): an action, so the palette
   // lists it and a key reaches it (NF-20). It is registered before the
@@ -127,7 +135,16 @@
 </script>
 
 {#if core.project}
-  <div class="tree" bind:this={tree}>
+  {#if folds}
+    <h3 class="fold">
+      <button type="button" aria-expanded={view.treeOpen} aria-controls="project-tree" onclick={() => (view.treeOpen = !view.treeOpen)}>
+        <Icon name={view.treeOpen ? 'chevronDown' : 'chevronRight'} size={12} />
+        <span class="title">{t('prep.tree')}</span>
+        <span>{core.parts.length === 1 ? t('prep.treePart') : t('prep.treeParts', { count: core.parts.length })}</span>
+      </button>
+    </h3>
+  {/if}
+  <div id="project-tree" class="tree" hidden={folds && !view.treeOpen} bind:this={tree}>
     <section aria-labelledby="project-parts">
       <h3 id="project-parts">{t('project.parts')}</h3>
       {#if core.parts.length === 0}
@@ -193,7 +210,7 @@
       {/if}
     </section>
     <FeatureProperties />
-    <PartPrints />
+    {#if prints}<PartPrints />{/if}
     <ParameterList />
   </div>
 {:else}
@@ -210,11 +227,32 @@
     flex-direction: column;
     gap: 14px;
   }
+  .tree[hidden] {
+    display: none;
+  }
   h3 {
     margin: 0 0 6px;
     font-size: 12px;
     font-weight: 600;
     color: var(--muted);
+  }
+  .fold button {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    width: 100%;
+    padding: 2px 0;
+    border: 0;
+    background: none;
+    font: inherit;
+    color: inherit;
+    text-align: left;
+  }
+  .fold .title {
+    flex: 1;
+  }
+  .fold .title + span {
+    font-weight: 400;
   }
   ul {
     list-style: none;
