@@ -259,7 +259,9 @@ impl Bench {
     /// Starts the egress guard with local-only mode as the settings in
     /// `folder` hold it, and sends the window the connection log as it
     /// grows (F-304, NF-17). Without the guard nothing can go online.
-    pub fn start_net<R: Runtime>(&self, app: &AppHandle<R>, folder: Option<PathBuf>) {
+    /// Answers whether this is the app's first start: the folder holds no
+    /// settings file yet.
+    pub fn start_net<R: Runtime>(&self, app: &AppHandle<R>, folder: Option<PathBuf>) -> bool {
         let loaded = match &folder {
             Some(folder) => crate::settings::load(folder),
             // Without a folder the mode cannot be kept, so it starts on, as
@@ -270,6 +272,7 @@ impl Bench {
                     ..crate::settings::AppSettings::default()
                 },
                 unreadable: Some("the system gives the app no settings folder".into()),
+                first_start: false,
             },
         };
         let local_only = loaded.settings.local_only;
@@ -300,6 +303,21 @@ impl Bench {
             .unwrap_or_else(PoisonError::into_inner);
         bench.set_net(net, folder, settings, loaded.unreadable);
         // As with the model: the window's first snapshot holds the mode.
+        if bench.publish().is_some() {
+            *self.shown.lock().unwrap_or_else(PoisonError::into_inner) = bench.snapshot();
+        }
+        loaded.first_start
+    }
+
+    /// Opens the first-run guide of an app that starts for the first time,
+    /// and starts to measure the time to the first printable part (NF-18,
+    /// AC-16). As with the mode, the window's first snapshot holds it.
+    pub fn start_first_run(&self) {
+        let mut bench = self
+            .workbench
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        bench.start_first_run(clock::seconds());
         if bench.publish().is_some() {
             *self.shown.lock().unwrap_or_else(PoisonError::into_inner) = bench.snapshot();
         }
@@ -1771,6 +1789,16 @@ pub async fn printers_set_default<R: Runtime>(
     id: String,
 ) -> Result<Applied, Failure> {
     in_background(app, bench, move |wb, _| wb.set_default_printer(&id)).await
+}
+
+/// Opens or closes the first-run guide (spec section 7, "First run").
+#[tauri::command(rename_all = "snake_case")]
+pub async fn first_run_set<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    open: bool,
+) -> Result<Applied, Failure> {
+    in_background(app, bench, move |wb, _| wb.show_first_run(open)).await
 }
 
 /// Runs `op` on the keychain for `provider` on a blocking thread, then

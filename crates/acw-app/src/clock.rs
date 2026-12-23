@@ -6,10 +6,14 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// The current time as RFC 3339 in UTC, to the second:
 /// `2026-12-18T08:20:00Z`.
 pub fn now() -> String {
-    let seconds = SystemTime::now()
+    rfc3339(seconds())
+}
+
+/// The current time in seconds since 1970-01-01.
+pub fn seconds() -> u64 {
+    SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
-    rfc3339(seconds)
+        .map_or(0, |d| d.as_secs())
 }
 
 /// Seconds since 1970-01-01 as RFC 3339 in UTC.

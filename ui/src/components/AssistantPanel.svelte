@@ -24,6 +24,7 @@
   import { failureMessage, locale, t } from '../lib/i18n/index.svelte';
   import { costWarnings } from '../lib/costs';
   import { selectionLabel } from '../lib/selection-label';
+  import type { View } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
   import Icon from './Icon.svelte';
   import ModelMenu from './ModelMenu.svelte';
@@ -31,6 +32,7 @@
 
   const core = getContext<CoreState>('core');
   const actions = getContext<Actions>('actions');
+  const view = getContext<View>('view');
 
   let text = $state('');
   let sending = $state(false);
@@ -228,6 +230,18 @@
       }),
     );
     return () => removes.forEach((remove) => remove());
+  });
+
+  // The first-run guide's request goes into the box for the user to read
+  // and send. What the user typed there stays, with the request below it.
+  $effect(() => {
+    const request = view.request;
+    if (request === null) return;
+    untrack(() => {
+      view.request = null;
+      if (!text.includes(request)) text = text.trim() === '' ? request : `${text.trimEnd()}\n\n${request}`;
+      void tick().then(() => box?.focus());
+    });
   });
 
   function onkeydown(event: KeyboardEvent): void {
@@ -877,7 +891,13 @@
   .box > .row {
     padding: 0 8px 0 10px;
   }
+  /* The box grows with a long message, such as the first-run guide's
+     request, so the user can read it whole before sending it. A webview
+     that cannot size a field by its content keeps the three rows. */
   textarea {
+    field-sizing: content;
+    min-height: calc(3lh + 8px);
+    max-height: min(300px, 40vh);
     resize: none;
     font: inherit;
     color: inherit;

@@ -8,15 +8,17 @@
   // engine gives for it (AD-04). The window computes no fit: it shows the
   // core's numbers and sends the report back. The report is the user's
   // input, like a typed field, until it is saved.
-  import { getContext } from 'svelte';
+  import { getContext, tick, untrack } from 'svelte';
   import type { Actions } from '../lib/actions';
   import type { CouponReport, Failure, FitTableView, SavedCoupon, StepFit } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
   import { failureMessage, locale, t, type MessageKey } from '../lib/i18n/index.svelte';
+  import type { View } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
 
   const core = getContext<CoreState>('core');
   const actions = getContext<Actions>('actions');
+  const view = getContext<View>('view');
 
   const FITS: StepFit[] = ['no_fit', 'press', 'sliding', 'loose'];
   const ROWS: { key: keyof CouponReport; label: MessageKey }[] = [
@@ -84,6 +86,22 @@
     pickedPrinter = printer;
     wizard = true;
   }
+
+  // The first-run guide opens the wizard for the first part's printer and
+  // material, where the user enters how the coupon's holes fit.
+  let wizardCard = $state<HTMLElement>();
+  $effect.pre(() => {
+    const asked = view.calibrate;
+    if (asked === null) return;
+    untrack(() => {
+      view.calibrate = null;
+      pickedPrinter = asked.printer;
+      pickedMaterial = asked.material;
+      if (table === null) return;
+      start();
+      void tick().then(() => wizardCard?.scrollIntoView({ block: 'start' }));
+    });
+  });
 
   // A report is about one printer: without it, the wizard closes.
   $effect.pre(() => {
@@ -285,7 +303,7 @@
   {/if}
 
   {#if wizard}
-    <section class="card wizard" aria-label={t('calibration.wizard')}>
+    <section class="card wizard" bind:this={wizardCard} aria-label={t('calibration.wizard')}>
       <h4>{t('calibration.step1')}</h4>
       <p class="note">{t('calibration.step1About', { printer: printerName, material: materialName })}</p>
       <div class="actions">

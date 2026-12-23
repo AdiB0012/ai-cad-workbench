@@ -237,6 +237,18 @@ export interface Slices {
   targets: TargetChoices;
   /** Each part's print checks against its target, in the model's order (F-504, F-802). */
   checks: PartChecks[];
+  /** The first-run guide (spec section 7, "First run"). */
+  first_run: FirstRunView;
+}
+
+/** What the core keeps of the first-run guide; its steps show the other slices. */
+export interface FirstRunView {
+  /** Whether the guide is open: from the app's first start until the user closes it, and when they open it again. */
+  open: boolean;
+  /** Whether the user picked the printer new projects start with (F-500). */
+  printer_picked: boolean;
+  /** Seconds from the first start to the first Print-ready part (NF-18, AC-16); `null` until then. */
+  printable_s: number | null;
 }
 
 /** A print check, as `check_printability@1` names it (F-504, F-802). */
@@ -1417,6 +1429,8 @@ export interface Commands {
   printers_remove: { args: { id: string }; result: Applied };
   /** Picks the printer new projects start with (F-500, F-800). */
   printers_set_default: { args: { id: string }; result: Applied };
+  /** Opens or closes the first-run guide (spec section 7, "First run"). */
+  first_run_set: { args: { open: boolean }; result: Applied };
 }
 
 /** The commands that change what the window shows; each answers with {@link Applied}. */
@@ -1460,7 +1474,8 @@ export type ChangeCommand =
   | 'materials_remove'
   | 'printers_import'
   | 'printers_remove'
-  | 'printers_set_default';
+  | 'printers_set_default'
+  | 'first_run_set';
 
 export type CommandName = keyof Commands;
 

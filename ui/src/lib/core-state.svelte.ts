@@ -15,6 +15,7 @@ import type {
   ExportKind,
   Failure,
   FeatureView,
+  FirstRunView,
   FitTableView,
   FitsView,
   FixesView,
@@ -140,6 +141,8 @@ export class CoreState {
   }
   /** Each printer and material's fit table, and the calibration coupon (F-501): the core's fits slice. */
   fits = $state<FitsView>({ printers: [], materials: [], tables: [], coupon: { steps_mm: [], peg_mm: 0 }, error: null, library_error: null });
+  /** The first-run guide (spec section 7, "First run"): the core's first_run slice. */
+  firstRun = $state<FirstRunView>({ open: false, printer_picked: false, printable_s: null });
   /** What the open project and its parts can be made for (F-800): the core's targets slice. */
   targets = $state<TargetChoices>({ printers: [], materials: [] });
   /**
@@ -326,6 +329,7 @@ export class CoreState {
     if (set.costs !== undefined) this.costs = set.costs;
     if (set.targets !== undefined) this.targets = set.targets;
     if (set.checks !== undefined) this.checks = set.checks;
+    if (set.first_run !== undefined) this.firstRun = set.first_run;
     this.revision = revision;
     const still = [];
     for (const waiter of this.waiting) {
@@ -734,6 +738,11 @@ export class CoreState {
   /** Makes `id` the printer new projects start with (F-500, F-800). */
   setDefaultPrinter(id: string): Promise<boolean> {
     return this.run('printers_set_default', { id });
+  }
+
+  /** Opens or closes the first-run guide (spec section 7, "First run"). */
+  showFirstRun(open: boolean): Promise<boolean> {
+    return this.run('first_run_set', { open });
   }
 
   /**
