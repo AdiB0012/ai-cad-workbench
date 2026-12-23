@@ -396,7 +396,7 @@ fn claude_code_builds_a_part_on_a_stand_in_for_the_api() {
         "steps": ["Create the part plate", "A 60 x 40 mm plate, 3 mm thick", "A 5 mm hole"],
         "assertions": [
             { "id": "thick", "kind": "size", "part": "plate", "axis": "Z", "min_mm": 2.95, "max_mm": 3.05 },
-            { "id": "hole", "kind": "hole", "part": "plate", "feature": "hole", "min_mm": 4.9, "max_mm": 5.1 },
+            { "id": "hole", "kind": "hole", "part": "plate", "feature": "hole", "hole_kind": "plain", "min_mm": 4.9, "max_mm": 5.1 },
         ]
     });
     let outline = json!({ "part": "plate", "id": "outline", "intent": "The outline", "on": { "plane": "XY" },

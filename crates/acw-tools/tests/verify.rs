@@ -98,9 +98,14 @@ impl Geometry for Kernel {
                     faces.push(format!("{id}.start"));
                     faces.push(format!("{id}.end"));
                 }
-                "hole" => {
+                "hole" | "pin" => {
+                    let face = if feature["end"] == "pin" {
+                        "outer"
+                    } else {
+                        "wall"
+                    };
                     for point in feature["points"].as_array().unwrap() {
-                        faces.push(format!("{id}[{}].wall", point["id"].as_str().unwrap()));
+                        faces.push(format!("{id}[{}].{face}", point["id"].as_str().unwrap()));
                     }
                 }
                 _ => {}
@@ -491,12 +496,12 @@ fn a_check_that_fails_says_what_was_measured_and_wanted() {
         "assertions": [
             { "id": "thick", "kind": "size", "part": "plate", "axis": "Z", "min_mm": 3.95, "max_mm": 4.05 },
             { "id": "wide", "kind": "size", "part": "plate", "axis": "X", "max_mm": 10 },
-            { "id": "holes", "kind": "hole", "part": "plate", "feature": "holes", "max_mm": 3.1 },
+            { "id": "holes", "kind": "hole", "part": "plate", "feature": "holes", "hole_kind": "plain", "max_mm": 3.1 },
             { "id": "inserts", "kind": "hole", "part": "plate", "feature": "holes", "hole_kind": "heat_insert" },
             { "id": "sized", "kind": "hole", "part": "plate", "feature": "holes", "size": "M3" },
-            { "id": "c", "kind": "hole", "part": "plate", "feature": "holes", "point": "c", "max_mm": 4 },
-            { "id": "not_hole", "kind": "hole", "part": "plate", "feature": "base", "max_mm": 4 },
-            { "id": "missing", "kind": "hole", "part": "plate", "feature": "vents", "max_mm": 4 },
+            { "id": "c", "kind": "hole", "part": "plate", "feature": "holes", "point": "c" },
+            { "id": "not_hole", "kind": "hole", "part": "plate", "feature": "base" },
+            { "id": "missing", "kind": "hole", "part": "plate", "feature": "vents" },
             { "id": "gap", "kind": "clearance", "part": "plate", "ref": "base.end", "to": "base.start",
               "min_mm": 6 },
             { "id": "guess", "kind": "clearance", "part": "plate", "ref": "holes.wall", "to": "base.start",
@@ -557,7 +562,7 @@ fn a_check_that_fails_says_what_was_measured_and_wanted() {
         (
             Status::Failed,
             "feature \"base\" is of type extrude and makes no holes: a hole is an add_hole \
-             feature, or an extrude that cuts circles"
+             feature, an extrude that cuts circles, or the hole end of a pin"
                 .into()
         )
     );
@@ -675,6 +680,54 @@ fn a_hole_feature_is_checked_by_its_points_kind_and_size() {
     assert_eq!(
         verdict.checks[2].detail.as_deref(),
         Some("feature \"inserts\" made no hole at point \"c\"")
+    );
+}
+
+/// ACW-86: the hole end of a pin is a hole like another, so a plan can ask
+/// for it; the pin itself is none.
+#[test]
+fn the_hole_of_a_pin_is_a_hole_and_the_pin_is_not() {
+    let kernel = Kernel::default();
+    let mut path = made_for_a_p1s(&kernel);
+    let mut log = MemoryLog::default();
+    let agent = Context::agent(Phase::Act);
+    path.begin(&agent, 1, AT, &mut log).unwrap();
+    build_steps(&mut path, 6.0, 3.0, 3);
+    for (id, end, at) in [("socket", "hole", [3, 3]), ("peg", "pin", [7, 7])] {
+        let pin = json!({ "part": "plate", "id": id, "intent": "The joint", "on": { "face": "base.end" },
+            "at": [{ "id": "a", "at_mm": at }], "end": end, "diameter_mm": 3, "length_mm": 4,
+            "fit": "sliding" });
+        let done = path.call(&agent, request("add_pin", &pin), &mut log);
+        assert!(done.ok, "{done:?}");
+    }
+
+    let plan = json!({ "steps": ["The joint"], "assertions": [
+        { "id": "socket", "kind": "hole", "part": "plate", "feature": "socket" },
+        { "id": "at_a", "kind": "hole", "part": "plate", "feature": "socket", "point": "a" },
+        { "id": "at_b", "kind": "hole", "part": "plate", "feature": "socket", "point": "b" },
+        { "id": "screw", "kind": "hole", "part": "plate", "feature": "socket", "hole_kind": "clearance" },
+        { "id": "peg", "kind": "hole", "part": "plate", "feature": "peg" },
+    ] });
+    let plan_phase = Context::agent(Phase::Plan);
+    assert!(
+        Registry::new()
+            .check(&plan_phase, "submit_plan", &plan)
+            .is_ok()
+    );
+    let verdict = path.verify(&typed(&plan), Depth::Full, None);
+    assert_eq!(
+        statuses(&verdict),
+        [
+            ("socket", Status::Passed),
+            ("at_a", Status::Passed),
+            ("at_b", Status::Failed),
+            ("screw", Status::Failed),
+            ("peg", Status::Failed),
+        ]
+    );
+    assert_eq!(
+        verdict.checks[3].detail.as_deref(),
+        Some("feature \"socket\" makes pin holes, and the plan says clearance")
     );
 }
 

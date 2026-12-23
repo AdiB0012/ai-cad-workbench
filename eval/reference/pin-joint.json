@@ -62,6 +62,7 @@
                 "min_mm": 13.95,
                 "max_mm": 14.05
               },
+              {"id": "socket", "kind": "hole", "part": "cap", "feature": "joint"},
               {"id": "fits", "kind": "fits_target", "part": "base"},
               {"id": "checks", "kind": "checks_pass", "part": "cap"}
             ]
@@ -219,6 +220,7 @@
                 "min_mm": 13.95,
                 "max_mm": 14.05
               },
+              {"id": "socket", "kind": "hole", "part": "cap", "feature": "joint"},
               {"id": "fits", "kind": "fits_target", "part": "base"},
               {"id": "checks", "kind": "checks_pass", "part": "cap"}
             ]

@@ -4,7 +4,16 @@ Dec 23, 2026
 
 ## Document information
 
-**Version.** 0.79, draft. It implements Pflichtenheft version 0.14. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.80, draft. It implements Pflichtenheft version 0.14. A change to this document bumps the version and adds a row to the change table.
+
+### Changes in version 0.80
+
+Version 0.80 keeps guessed fit numbers out of the assistant's plans, after the first evaluation run on a real model (ACW-86, F-203, F-204, AD-04; Appendix A version 0.25).
+
+| Area | Change |
+| --- | --- |
+| Agent phases | The instructions tell the model, before it asks or plans, which features exist for fits and that the rules engine decides their numbers. A plan that gives the diameter of such a hole is refused. |
+| Tests | An evaluation run by hand on GitHub writes the conversations of the failed tasks to its log. |
 
 ### Changes in version 0.79
 
@@ -1350,6 +1359,8 @@ The sequence diagram under “The life of an AI turn” shows these phases in on
 
 The tool list enforces the phases. Clarify and Plan offer the model only `read` tools, so nothing can change before the plan is approved; `propose` tools appear in Act (F-203, F-204). Plan does not offer `ask_questions`: the user has answered, so a request gets one round of questions (F-203). Act offers neither `ask_questions` nor `submit_plan`: the user approved the plan, so Act builds it (F-204).
 
+Clarify and Plan do not show the model the tools that build. So the instructions name the features there are for holes and joints, and say that the rules engine decides their clearances, diameters and thicknesses (AD-04): the model asks the user for none of these numbers, and a plan that gives a diameter for such a hole is refused (Appendix A, 2.8). Without that, a model holds a right part against a number it guessed, and Verify fails it.
+
 ### Conversation
 
 The assistant panel's conversation lives in `acw-agent`, and the core owns it (F-200, AD-01).
@@ -1825,7 +1836,7 @@ Each layer runs with one command, `python tools/run_tests.py <layer>`; `--list` 
 - **Each push to main, and a manual run of CI on a branch:** the installers too, built, installed and started.
 - **A release** (a tag `v*`, `.github/workflows/release.yml`): a gate first fails on a pending layer, or on a tag that is not the app's version, before any build. Then every layer on Windows and Linux, the kernel and UI suites included, the installers, and the model suites in a job of their own that alone gets the key. Only when all pass is a draft GitHub release made with the installers.
 - **Weekly:** the live check (`.github/workflows/live-models.yml`).
-- **By hand:** the evaluation suite on a Claude model (`.github/workflows/eval.yml`). It has no schedule.
+- **By hand:** the evaluation suite on a Claude model (`.github/workflows/eval.yml`). It has no schedule. Its log holds the conversations of the failed tasks.
 
 ## Evolution by release
 

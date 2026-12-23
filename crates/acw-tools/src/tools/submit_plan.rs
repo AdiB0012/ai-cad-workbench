@@ -46,13 +46,16 @@ pub struct Assertion {
     pub id: Id,
     /// size: the part's extent along `axis`, within min_mm and max_mm.
     /// hole: every hole of `feature`, or its hole at `point`, is built,
-    /// of `hole_kind` and `size` where given, with its diameter within
-    /// min_mm and max_mm. clearance: the shortest distance from the face
+    /// of `hole_kind` and `size` where given. Only a plain hole takes
+    /// min_mm and max_mm, for its diameter: the app's rules size every
+    /// other hole. clearance: the shortest distance from the face
     /// `ref` to the face `to` is at least min_mm, and at most max_mm where
     /// given. fits_target: the part's bounding box, as modeled or turned a
     /// quarter turn about Z, fits the usable volume of its target's
     /// printer. checks_pass: every print check of the part passes against
-    /// its target.
+    /// its target. A warning fails it, so leave it out for a part whose
+    /// overhang is meant, such as the barb of a snap hook that stands on
+    /// the part.
     pub kind: AssertionKind,
     /// The part it is about, which may be one a step of the plan creates.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -61,7 +64,8 @@ pub struct Assertion {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub axis: Option<BaseAxis>,
     /// hole: the feature that makes the holes, by the id its call gives
-    /// it: an add_hole feature, or an add_extrude that cuts circles.
+    /// it: an add_hole feature, an add_extrude that cuts circles, or an
+    /// add_pin or add_alignment_pin feature with `end` hole.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub feature: Option<Id>,
     /// hole: one hole of the feature, by the id of its add_hole point or of
@@ -69,8 +73,11 @@ pub struct Assertion {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub point: Option<Id>,
     /// clearance: the face the distance is measured from, named as its
-    /// feature names it, such as `base.end` or `holes[a].wall` (Appendix B,
-    /// 5.1), or an alias.
+    /// feature names it (Appendix B, 5.1), or an alias. An extrude `base`
+    /// names `base.start` on its sketch's plane, `base.end` at its far end
+    /// and `base.side[e]` for each sketch entity `e`; a pocket is an extrude
+    /// too, so its floor is its `.end`. A hole at point `a` names
+    /// `holes[a].wall`, and `holes[a].floor` if it is blind.
     #[serde(rename = "ref", default, skip_serializing_if = "Option::is_none")]
     pub reference: Option<FaceName>,
     /// clearance: the face the distance is measured to, named as `ref` is.
@@ -80,7 +87,8 @@ pub struct Assertion {
     pub min_mm: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_mm: Option<f64>,
-    /// hole: the kind of hole, as add_hole takes it.
+    /// hole: the kind of hole, as add_hole takes it. The hole of a pin has
+    /// none, and no size.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hole_kind: Option<HoleKind>,
     /// hole: the screw or bearing size, as add_hole takes it.
@@ -134,10 +142,22 @@ impl Assertion {
                             .into(),
                     ));
                 }
-                if self.hole_kind.is_none() && self.size.is_none() && !bound {
+                // The core rule (AD-04): the rules engine sizes these holes, so
+                // a diameter in the plan would be the model's guess, and Verify
+                // would hold a right part against it.
+                let plain = self.hole_kind == Some(HoleKind::Plain) && self.size.is_none();
+                if bound && !plain {
+                    let field = if self.min_mm.is_some() {
+                        "min_mm"
+                    } else {
+                        "max_mm"
+                    };
                     return Err((
-                        "",
-                        "a hole assertion needs hole_kind, size, min_mm or max_mm".into(),
+                        field,
+                        "only a plain hole takes min_mm and max_mm, and it says hole_kind plain: \
+                         the app's rules decide the diameter of every other hole, so leave \
+                         it out"
+                            .into(),
                     ));
                 }
                 &["feature", "point", "min_mm", "max_mm", "hole_kind", "size"]
