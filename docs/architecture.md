@@ -4,7 +4,17 @@ Dec 23, 2026
 
 ## Document information
 
-**Version.** 0.80, draft. It implements Pflichtenheft version 0.14. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.81, draft. It implements Pflichtenheft version 0.14. A change to this document bumps the version and adds a row to the change table.
+
+### Changes in version 0.81
+
+Version 0.81 wins back time in two paths with a budget, and measures the rebuild through the core on its own (ACW-87, NF-02, NF-05).
+
+| Area | Change |
+| --- | --- |
+| Rebuild pipeline | The kernel checks a body after each feature that changed it, no longer after one that did not, such as a sketch. |
+| Layout, modes and languages | A message's text shows in blocks, so a reply that streams in lays out only its last block again. |
+| Performance budgets, Tests | The time of `golden/fifty` through the core has a test target of its own, so no other rebuild runs beside it. |
 
 ### Changes in version 0.80
 
@@ -1050,7 +1060,7 @@ Each part is a JSON feature graph that the Python worker replays through build12
 1. The core sends `rebuild_part` with the feature list, the resolved values and the hash of each feature’s inputs.
 2. The worker finds the first feature whose input hash differs from its cache and replays from there.
 3. Each feature’s resulting solid is cached under the hash of its inputs plus its parent’s hash.
-4. After each feature, the naming step names the new faces and edges and maps existing names forward.
+4. After each feature, the naming step names the new faces and edges and maps existing names forward. The kernel then checks each body the feature changed: it is valid, has a solid and has a volume. If not, the rebuild stops at that feature with `KERNEL_FAILED`.
 5. The reference check confirms that every name used further down resolves to as many entities as it expects. If not, the rebuild stops at that feature with `REF_NOT_FOUND` or `REF_AMBIGUOUS`. The worker notes what each reference resolved to, for the report in the result.
 6. The worker tessellates changed parts, writes the meshes to the content-addressed cache and returns handles, measurements and the name map.
 7. The core accepts or rejects the change on the rebuild result alone. The checks for the part’s manufacturing target then run off that path and never block it.
@@ -1695,7 +1705,7 @@ One Svelte store per slice, each fed only by events: project tree with lifecycle
 - **Capabilities** (F-302). Each card in Settings, AI providers ends with a table of what its model can do. A yes-or-no value has a list: Auto, which shows what detection found or the app assumes, Yes and No. A token count has a field; empty is Auto. A value the adapter decides shows as text. Each row says where its value comes from, and the table says whom detection asked; Detect again asks anew. A value the core refuses shows under the table with the reason. A card detects its model once when it shows it. While the model in use reads no images, the paperclip is off and says why, and a note above the message box says the conversation's images are not sent to it. While it calls no tools, a note says it can talk about the model but not change it. While a reply streams, "Thinking…" shows when its model reasons.
 - **Printers** (F-500, F-801). Settings, Printers and calibration lists the printers first: each with its size, nozzles and layer heights, where it comes from, and which one new projects start with. "Import from a slicer…" opens a panel under it that calls `printers_scan` and lists the presets per slicer, the user's own first. A preset can be imported; one that was imported already says so, or offers an update when the slicer's values differ from the kept ones, which the window finds by comparing the two profiles without their ids. A preset that makes no printer shows why, and files that did not read are listed by name. Removing an imported printer asks first, as its calibrations go with it (F-209). Below are the fit tables, which start at the printer for new projects. An imported printer without a calibration names the built-in one whose defaults it shows. The wizard closes when its printer is removed.
 - **Materials** (F-502). Settings, Materials lists the materials on the left; the user's own and the edited ones carry a badge. The one picked shows in a form: name, the filament it is based on, density, strength along and across the layers with how the test bars were treated, the heat limit with its ISO 75 load, the shrinkage and the minimum wall in perimeters. The heat limit and the shrinkage each have a box that says whether they are known. Under each group a line names its sources as text, with title, address and the day they were checked, or says the user entered it; the window loads nothing from the address (F-810). A comma counts as the decimal point. Save sends the values; Add a copy adds a copy of the material shown and shows it. Restore, on an edited material, and Delete, on an added one, ask in the form first. Each button is a registered action (NF-20).
-- The AI panel's message box sends with Enter and starts a new line with Shift+Enter. The current selection shows above the box and goes with the message; clearing the selection sends the message without it. While a reply streams, Stop takes the place of Send. A click on Stop shows "Stopping…" at once, and the button takes no second click until the core has answered (NF-05). The conversation follows a growing reply at most once a frame, unless the user scrolled up: a fast model sends many pieces in one frame (NF-05).
+- The AI panel's message box sends with Enter and starts a new line with Shift+Enter. The current selection shows above the box and goes with the message; clearing the selection sends the message without it. While a reply streams, Stop takes the place of Send. A click on Stop shows "Stopping…" at once, and the button takes no second click until the core has answered (NF-05). The conversation follows a growing reply at most once a frame, unless the user scrolled up: a fast model sends many pieces in one frame (NF-05). A message's text shows in blocks, each cut at a line break after 400 characters or more. A growing reply changes only its last block, and the browser lays only that one out again, however long the reply is. The blocks stay when the reply ends or stops (NF-05).
 - A failed command shows over the top of the viewport, so it never covers a side panel.
 - The project tree, the AI panel and the bottom panel are resized by dragging their edge toward the viewport, or by focusing that edge and using the arrow keys (Shift for bigger steps, Home and End for the limits). A double-click on the edge puts that panel back to its first size, and the palette's "Reset panel sizes" puts every panel back. Each panel keeps between fixed limits, and a side panel never takes more than a third of the window's width, the bottom panel's list never more than two fifths of its height, so the viewport keeps its space. The sizes are view state in the window: they do not reach the core and start fresh with the app.
 - After a build, the app's own check ("The app checked the build: N of M hold") shows in a box of its own below the assistant's reply, green when every check holds, so it never reads as part of the reply (AD-18).
@@ -1753,7 +1763,7 @@ Four gates guard the core: one for tool calls, one for imported text, one for sc
 | --- | --- | --- |
 | UI response while work runs | < 100 ms | All heavy work off the UI thread; async IPC (NF-05) |
 | Tool-call overhead | < 50 ms | Warm worker, small JSON, meshes passed by handle (NF-04) |
-| Rebuild, part with up to 50 features | < 2 s | Replay from the first dirty feature with cached solids (NF-02). An edit to the first feature replays all 50, so R0 measures that worst case. `golden/fifty` is that case: CI measures it in the worker on every run, and through the core on Linux |
+| Rebuild, part with up to 50 features | < 2 s | Replay from the first dirty feature with cached solids (NF-02). An edit to the first feature replays all 50, so R0 measures that worst case. `golden/fifty` is that case: CI measures it in the worker on every run, and through the core on Linux, each time with no other rebuild beside it (`crates/acw-app/tests/rebuild_time.rs`) |
 | Rebuild, 150-part assembly after one change | < 10 s | Only affected parts, spread across a worker pool (NF-03, R2) |
 | Viewport, 1 million triangles | ≥ 60 fps | Level of detail, culling, instancing (NF-01) |
 | Warm start until usable | < 5 s | Lazy worker start, cached meshes (NF-06) |
