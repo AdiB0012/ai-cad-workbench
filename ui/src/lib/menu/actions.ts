@@ -90,7 +90,7 @@ export function selectionEntries({ actions, core, view, menu }: MenuContext): En
     },
   }));
   // A joint works on two pieces, so it has a picker of its own (F-507).
-  const joint = offersJoints(core.tools) ? startOf(selection, core.meshes) : null;
+  const joint = offersJoints(core.tools) ? startOf(selection, core.meshes, (piece) => menu.flat?.(piece) ?? true) : null;
   if (joint) {
     entries.splice(forms.filter((form) => rankOf(form.tool.name) < rankOf('add_joint')).length, 0, {
       group: 'tools',

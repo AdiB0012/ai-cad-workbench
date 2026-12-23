@@ -39,8 +39,9 @@
   let apart = $state<Apart>(null);
   /** The kind the user picked; without one, the recommended one shows. */
   let chosen = $state<JointKind | null>(null);
-  /** The core's last answer about this cut, and whether a newer one is on its way. */
+  /** The core's last answer about this cut, what it was asked, and whether a newer one is on its way. */
   let answer = $state.raw<EditResult | null>(null);
+  let answered = $state<Apart>(null);
   let asking = $state(true);
   /** Counts the questions, so only the newest answer shows. */
   let asked = 0;
@@ -65,7 +66,7 @@
   let built = $state.raw<EditResult | null>(null);
 
   const cut = $derived(answer?.ok ? (answer.measure as unknown as SuggestedJoints) : null);
-  const joints = $derived(listed(cut?.joints ?? [], apart));
+  const joints = $derived(listed(cut?.joints ?? [], answered));
   const picked = $derived(pickedOf(joints, chosen));
   const input = $derived(picked ? inputFor(picked.kind, a, b, typed) : null);
   const added = $derived(built ? (built.measure as unknown as AddedJoint) : null);
@@ -74,11 +75,13 @@
   function ask(): void {
     const ticket = (asked += 1);
     asking = true;
-    const about = { a, b, ...(apart === null ? {} : { comes_apart: apart }) };
+    const wanted = apart;
+    const about = { a, b, ...(wanted === null ? {} : { comes_apart: wanted }) };
     void core.read('suggest_joints', about).then((result) => {
       if (ticket !== asked) return;
       const first = answer === null;
       answer = result;
+      answered = wanted;
       asking = false;
       // The keys start at the kinds, and Enter at none of the buttons above them.
       if (first) void tick().then(() => grid?.querySelector<HTMLElement>('input:checked')?.focus({ focusVisible: false } as FocusOptions));

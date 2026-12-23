@@ -731,6 +731,8 @@ export interface MockCore extends Core {
   dropPatches(count: number): void;
   /** Makes the open project's autosave fail with `failure`, or work again with `null`. */
   failSaves(failure: Failure | null): void;
+  /** Makes every read tool, such as `suggest_joints`, fail with `failure`, or work again with `null`. */
+  failReads(failure: Failure | null): void;
   /** Makes the slicer's 3MF of every part come with `DOES_NOT_FIT` and `reason`, or fit again with `null` (F-802). */
   misfit(reason: string | null): void;
   /** Connects the model the assistant talks to, or none with `null` (F-300). */
@@ -1476,6 +1478,8 @@ export function createMockCore(
   const calls: MockCall[] = [];
   const handlers = new Set<(patch: Patch) => void>();
   const delays = new Map<CommandName, number>();
+  /** Why read tools fail now, or `null`. */
+  let readFailure: Failure | null = null;
   let startMs: number | null = null;
   let picked: string | null = null;
   let dropping = 0;
@@ -2877,6 +2881,9 @@ export function createMockCore(
       if (!state.project) {
         return fail('no_project', 'no project is open');
       }
+      if (readFailure) {
+        return Promise.reject(readFailure);
+      }
       if (tool === 'suggest_joints') {
         return Promise.resolve(suggestJoints(input as Record<string, unknown>, modelNow()));
       }
@@ -3114,6 +3121,9 @@ export function createMockCore(
     },
     misfit(reason) {
       misfitReason = reason;
+    },
+    failReads(failure) {
+      readFailure = failure;
     },
     failSaves(failure) {
       if (state.project) {

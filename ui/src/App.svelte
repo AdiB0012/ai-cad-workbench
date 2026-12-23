@@ -59,12 +59,17 @@
     return () => removes.forEach((remove) => remove());
   });
 
-  // Another project starts with every part in view. A part that is gone is
-  // no longer hidden, so one that an undo brings back shows.
+  // Another project starts with every part in view and no joint half made. A
+  // part that is gone is no longer hidden, so one that an undo brings back
+  // shows.
   const folder = $derived(coreState.project?.folder ?? null);
   $effect.pre(() => {
     void folder;
-    untrack(() => view.hidden.clear());
+    untrack(() => {
+      view.hidden.clear();
+      menu.joint = null;
+      if (view.dialog === 'joint') view.closeDialog();
+    });
   });
   $effect.pre(() => {
     const ids = coreState.parts.map((part) => part.id);

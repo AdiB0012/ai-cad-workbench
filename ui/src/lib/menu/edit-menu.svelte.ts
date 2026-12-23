@@ -4,7 +4,7 @@
 // back as a patch.
 import type { CoreState } from '../core-state.svelte';
 import type { MessageKey } from '../i18n/index.svelte';
-import type { JointPick, JointStart } from '../joints/pieces';
+import type { JointPick, JointStart, Piece } from '../joints/pieces';
 import type { View } from '../view.svelte';
 import { measure, type Line, type Picked } from '../viewport/measure';
 import type { Target, ToolForm } from './forms';
@@ -40,6 +40,8 @@ export class EditMenu {
   joint = $state.raw<JointPick | null>(null);
   /** Finds the two faces where a face or a part touches another piece; the viewport sets it, as it has the meshes. */
   touching: ((start: JointStart) => JointPick | null) | null = null;
+  /** Whether a piece's face is flat; the viewport sets it too. */
+  flat: ((piece: Piece) => boolean) | null = null;
   /** What "Measure" measured on the selection, until the selection or the model changes. */
   measured = $state.raw<Line[]>([]);
   /** Counts what was asked, so only the newest answer shows. */

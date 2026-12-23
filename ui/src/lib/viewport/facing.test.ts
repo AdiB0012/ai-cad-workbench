@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { boxMesh } from '../core/mock-mesh';
-import { touching } from './facing';
+import { flat, touching } from './facing';
 import { parseMesh, type ParsedMesh } from './mesh';
 import type { FaceAt } from './scene';
 
@@ -61,11 +61,30 @@ describe('the face against another one (F-507)', () => {
     expect(facing(right, [front, box('rear', [60.01, 0, 0], [120, 80, 5])])).toEqual(left);
   });
 
+  it('is none where only the boxes around two faces overlap', () => {
+    // The cut of an L: the triangles of the front's face leave out a corner, where the other body lies.
+    const cut = box('front', [0, 0, 0], [60, 80, 5]);
+    const first = cut.mesh.faceStart[right.face]!;
+    const corners = [0, 1, 2].map((k) => [1, 2].map((axis) => cut.mesh.positions[3 * cut.mesh.triangles[3 * first + k]! + axis]!));
+    // The far corner of the face's first triangle is the one its second triangle does not have.
+    cut.mesh.triangles.copyWithin(3 * (first + 1), 3 * first, 3 * (first + 1));
+    const [y, z] = [0, 1].map((axis) => corners.reduce((sum, corner) => sum + corner[axis]!, 0) / 3) as [number, number];
+    const on = box('other', [60, y - 2, z - 0.2], [90, y + 2, z + 0.2]);
+    const off = box('other', [60, 80 - y - 2, 5 - z - 0.2], [90, 80 - y + 2, 5 - z + 0.2]);
+    expect(facing(right, [cut, on])?.handle).toBe('other');
+    expect(facing(right, [cut, off])).toBeNull();
+    // The larger box does not win over the larger contact.
+    const beside = box('beside', [60, 0, 0], [90, 80, 5]);
+    expect(facing(right, [cut, off, beside])?.handle).toBe('beside');
+  });
+
   it('is none for a round face', () => {
     // One corner of the face leans away, as on a curved one.
     const bent = box('front', [0, 0, 0], [60, 80, 5]);
     const corner = bent.mesh.triangles[3 * bent.mesh.faceStart[right.face]! + 1]!;
+    expect(flat(bent.mesh, right.face)).toBe(true);
     bent.mesh.normals.set([0.8, 0.6, 0], 3 * corner);
+    expect(flat(bent.mesh, right.face)).toBe(false);
     expect(facing(right, [bent, rear])).toBeNull();
     expect(facing(left, [bent, rear])).toBeNull();
   });

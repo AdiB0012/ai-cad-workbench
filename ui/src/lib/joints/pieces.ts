@@ -35,6 +35,16 @@ export function apart(a: Piece, b: Piece, meshes: PartMesh[]): boolean {
   return one !== null && other !== null && one !== other;
 }
 
+/**
+ * Why a clicked face is none for the joint being made, or `null` when it is
+ * one: `unfit` for one that is not flat or belongs to a standard part, and
+ * `same` for one on the first piece.
+ */
+export function wrongFace(piece: Piece, a: Piece | null, meshes: PartMesh[], flat: boolean): 'unfit' | 'same' | null {
+  if (!flat || bodyWith(piece, meshes) === null) return 'unfit';
+  return a && !apart(a, piece, meshes) ? 'same' : null;
+}
+
 /** Whether the core offers the tools the picker needs. */
 export function offersJoints(tools: MenuTool[]): boolean {
   return ['suggest_joints', 'add_joint'].every((name) => tools.some((tool) => tool.name === name));
@@ -43,9 +53,10 @@ export function offersJoints(tools: MenuTool[]): boolean {
 /**
  * What the selection starts a joint from, for the menu's entry: two faces
  * on two pieces, or one face or one whole part while the model has another
- * piece to pick. `null` when no joint can start from it.
+ * piece to pick. `null` when no joint can start from it, as from a face
+ * that `flat` says is round.
  */
-export function startOf(selection: Selected[], meshes: PartMesh[]): JointStart | null {
+export function startOf(selection: Selected[], meshes: PartMesh[], flat: (piece: Piece) => boolean = () => true): JointStart | null {
   const [only] = selection;
   if (only?.kind === 'part' && selection.length === 1) {
     const pieces = changeable(meshes);
@@ -53,7 +64,7 @@ export function startOf(selection: Selected[], meshes: PartMesh[]): JointStart |
   }
   const faces = selection.flatMap(({ part, reference }) => (reference && 'face' in reference ? [{ part, face: reference.face }] : []));
   const [a, b] = faces;
-  if (!a || faces.length !== selection.length || faces.length > 2) {
+  if (!a || faces.length !== selection.length || faces.length > 2 || !faces.every(flat)) {
     return null;
   }
   if (b) {

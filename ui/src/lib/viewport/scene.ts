@@ -27,7 +27,7 @@ import {
   WebGLRenderer,
 } from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { touching, type Contact } from './facing';
+import { flat, touching, type Contact } from './facing';
 import { GhostLayer } from './ghost';
 import { edgeSegments, segmentEdges, type ParsedMesh } from './mesh';
 import { directionOf, viewOf, type StandardView } from './views';
@@ -444,6 +444,14 @@ export class ViewportScene {
       return { handle, face: faceOf(parsed.faceStart, hit.faceIndex) };
     }
     return null;
+  }
+
+  /** Whether every one of `faces` is flat; one the scene has no mesh of counts as flat, since the core decides. */
+  flat(faces: FaceAt[]): boolean {
+    return faces.every(({ handle, face }) => {
+      const drawn = this.bodies.get(handle);
+      return !drawn || flat(drawn.parsed, face);
+    });
   }
 
   /** Where one of the faces `from` lies against another body, also a hidden one, or `null` (F-507). */

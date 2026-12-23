@@ -108,7 +108,17 @@ test('what the user needs changes the list and the recommendation, and the piece
   await openOnTheCut(page);
   const apart = picker(page).getByRole('radiogroup', { name: 'Must the pieces come apart again?' });
 
+  await apart.getByRole('radio', { name: 'No, glue is fine' }).check();
+  await expect(kinds(page).getByRole('radio', { name: /Scarf joint/ })).toBeChecked();
+  // The last answer stands until the core has given the next one.
+  await page.evaluate(() => window.__acwMockCore?.slow('read_call', 400));
   await apart.getByRole('radio', { name: 'Yes' }).check();
+  await expect(kinds(page)).toHaveAttribute('aria-busy', 'true');
+  await expect(picker(page)).not.toContainText('No joint fits this cut');
+  await expect(picker(page).getByRole('region', { name: 'Scarf joint' })).toBeVisible();
+  await expect(picker(page).getByRole('button', { name: 'Add the joint' })).toBeDisabled();
+  await expect(kinds(page).getByRole('radio', { name: /Screw flange/ })).toBeChecked();
+  await page.evaluate(() => window.__acwMockCore?.slow('read_call', 0));
   // A joint that holds only with glue is no choice then.
   await expect(kinds(page).getByRole('radio')).toHaveCount(7);
   await expect(kinds(page).getByRole('radio', { name: /Lap joint/ })).toHaveCount(0);
@@ -222,6 +232,69 @@ test('without a face against it, the viewport asks for the other piece', async (
   await page.getByRole('main').getByRole('button', { name: 'Cancel' }).click();
   await expect(hint).toHaveCount(0);
   expect(errors).toEqual([]);
+});
+
+test('a joint that waits for a click ends with a measurement and with its project', async ({ page }) => {
+  await open(page);
+  await openProject(page, 'gearbox', 2);
+  const hint = page.getByText('Click the flat face of one piece, where the joint goes.');
+  const wait = async () => {
+    await panel(page).getByRole('button', { name: 'motor_mount', exact: true }).click({ button: 'right' });
+    await entry(page, 'Connect with a joint…').click();
+    await expect(hint).toBeVisible();
+  };
+
+  // The picks of a measurement go when a joint starts, and the joint when a measurement does.
+  await page.keyboard.press('m');
+  await clickAt(page, [30, 0, 4]);
+  await expect(canvas(page)).toHaveAttribute('data-picked', '1');
+  await wait();
+  await expect(canvas(page)).toHaveAttribute('data-picked', '0');
+  await page.keyboard.press('m');
+  await expect(hint).toHaveCount(0);
+  await page.keyboard.press('m');
+
+  await wait();
+  await page.evaluate(() => window.__acwMockCore?.pickFolder('/projects/floor'));
+  await page.keyboard.press('Control+o');
+  await expect(panel(page)).toContainText('floor_front');
+  await expect(hint).toHaveCount(0);
+});
+
+test('a hidden part is joined at its selected face', async ({ page }) => {
+  await open(page);
+  await openProject(page, 'floor', 2);
+  await page.getByRole('button', { name: 'Hide floor_rear' }).click();
+  await page.keyboard.press('3');
+  await clickAt(page, [60, 40, 2.5]);
+  await expect(page.getByRole('region', { name: 'Selection' }).getByRole('listitem')).toHaveText(['floor_front: body.side[right]']);
+  await page.getByRole('button', { name: 'Hide floor_front' }).click();
+  await expect(canvas(page)).toHaveAttribute('data-bodies', '0');
+  await page.keyboard.press('Control+k');
+  await page.getByRole('combobox').fill('two pieces');
+  await page.keyboard.press('Enter');
+  await expect(picker(page)).toContainText('floor_rear: body.side[left]');
+});
+
+test('the picker says why the core has no answer, and asks again', async ({ page }) => {
+  await open(page);
+  await openProject(page, 'no-target', 2);
+  await clickAt(page, [30, 0, 4]);
+  await clickAt(page, [90, 0, 8], { modifiers: ['Shift'] });
+  await clickAt(page, [30, 0, 4], { button: 'right' });
+  await page.evaluate(() => window.__acwMockCore?.failReads({ code: 'io', detail: 'the worker stopped' }));
+  await entry(page, 'Connect with a joint…').click();
+  await expect(picker(page).getByRole('alert')).toHaveText('The app could not look at the cut. Try again.');
+  await expect(picker(page).getByRole('button', { name: 'Add the joint' })).toBeDisabled();
+
+  // The next answer is a refusal, in the core's own words.
+  await page.evaluate(() => window.__acwMockCore?.failReads(null));
+  await picker(page).getByRole('button', { name: 'Try again' }).click();
+  await expect(picker(page).getByRole('status')).toContainText('the part has no target');
+  await expect(picker(page).getByRole('alert')).toHaveCount(0);
+  await expect(kinds(page)).toHaveCount(0);
+  await picker(page).getByRole('button', { name: 'Cancel' }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
 });
 
 test('the picker speaks German', async ({ page }) => {

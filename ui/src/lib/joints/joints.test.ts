@@ -5,7 +5,7 @@ import type { AddedJoint, JointKind, JointOption, MenuTool, PartMesh, PartView, 
 import { setLocale } from '../i18n/index.svelte';
 import { afterwards, asks, freeJointId, holds, inputFor, listed, mm, MOST_PLACES, needs, pickedOf, whyNot, type Typed } from './choice';
 import { jointPicture, PICTURED } from './pictures';
-import { apart, offersJoints, startOf } from './pieces';
+import { apart, offersJoints, startOf, wrongFace } from './pieces';
 
 // The tools as the core lists them: `mock-tools.json` is written from the
 // registry by a test in crates/acw-tools/tests/catalogue.rs.
@@ -75,6 +75,21 @@ describe('the pieces of a joint (F-507)', () => {
     const split = [mesh('floor', { main: [A.face], second: [B.face] })];
     expect(apart({ part: 'floor', face: A.face }, { part: 'floor', face: B.face }, split)).toBe(true);
     expect(apart({ part: 'floor', face: A.face }, { part: 'floor', face: A.face }, split)).toBe(false);
+  });
+
+  it('takes no round face and none of a standard part, and says which click was on the first piece', () => {
+    const round = (piece: { face: string }) => piece.face !== 'bore.wall';
+    const bored = [mesh('front', { main: [A.face, 'bore.wall'], screw: ['screw[a].head'] }, ['screw']), HALVES[1]!];
+    expect(startOf([face('front', 'bore.wall')], bored, round)).toBeNull();
+    expect(startOf([face(B.part, B.face), face('front', 'bore.wall')], bored, round)).toBeNull();
+    expect(startOf([face(A.part, A.face)], bored, round)).toEqual({ a: A, b: null });
+    expect(wrongFace(A, null, bored, true)).toBeNull();
+    expect(wrongFace(B, A, bored, true)).toBeNull();
+    expect(wrongFace({ part: 'front', face: 'bore.wall' }, null, bored, false)).toBe('unfit');
+    // A screw is none, as the first piece and as the second one.
+    expect(wrongFace({ part: 'front', face: 'screw[a].head' }, null, bored, true)).toBe('unfit');
+    expect(wrongFace({ part: 'front', face: 'screw[a].head' }, B, bored, true)).toBe('unfit');
+    expect(wrongFace(A, A, bored, true)).toBe('same');
   });
 
   it('needs both tools of the core', () => {

@@ -21,7 +21,7 @@
   import { STANDARD_VIEWS, VIEW_KEYS, type StandardView } from '../lib/viewport/views';
   import type { PartMesh, SelectTarget, Selected } from '../lib/core';
   import { selectionLabel } from '../lib/selection-label';
-  import { apart, type JointPick, type JointStart, type Piece } from '../lib/joints/pieces';
+  import { wrongFace, type JointPick, type JointStart, type Piece } from '../lib/joints/pieces';
   import { pickedParts } from '../lib/visibility';
   import ActionButton from './ActionButton.svelte';
   import Icon from './Icon.svelte';
@@ -131,11 +131,10 @@
     }
   }
 
-  /** The faces and edges of the parts in view that the selection names. */
-  function marks(selection: Selected[]): { faces: FaceAt[]; edges: EdgesBetween[] } {
+  /** The faces and edges of the parts in view, or in `meshes`, that the selection names. */
+  function marks(selection: Selected[], meshes = shownMeshes()): { faces: FaceAt[]; edges: EdgesBetween[] } {
     const faces: FaceAt[] = [];
     const edges: EdgesBetween[] = [];
-    const meshes = shownMeshes();
     for (const selected of selection) {
       const part = meshes.find((m) => m.part === selected.part);
       for (const body of part?.bodies ?? []) {
@@ -152,7 +151,6 @@
     }
     return { faces, edges };
   }
-
 
   /** The part in view, or in `meshes`, and the faces' names of the body whose mesh is `handle`. */
   function bodyOf(handle: string, meshes = shownMeshes()): { part: string; faces: string[][] } | null {
@@ -178,8 +176,8 @@
 
   /** Whether the viewport waits for a click on a piece of a joint (F-507). */
   const joining = $derived(menu.joint !== null && menu.joint.b === null);
-  /** The last click was on the first piece again. */
-  let samePiece = $state(false);
+  /** Why the last click took no face for the joint. */
+  let refusedFace = $state<ReturnType<typeof wrongFace>>(null);
 
   /** `piece` as the selection holds a face, so the scene marks it. */
   function asSelected({ part, face }: Piece): Selected {
@@ -193,15 +191,10 @@
     return body && ref ? { part: body.part, face: ref.face } : null;
   }
 
-  /** The two faces where a piece touches another one, also a hidden one: the sides of a cut do. */
+  /** The two faces where a piece touches another one, also with either hidden: the sides of a cut do. */
   function touching(start: JointStart): JointPick | null {
-    const from =
-      'part' in start
-        ? core.meshes
-            .filter((m) => m.part === start.part)
-            .flatMap((m) => m.bodies.flatMap(({ handle, faces }) => faces.map((_, face) => ({ handle, face }))))
-        : marks([asSelected(start.a)]).faces;
-    const contact = scene?.touching(from);
+    const from: Selected = 'part' in start ? { part: start.part, kind: 'part', reference: null } : asSelected(start.a);
+    const contact = scene?.touching(marks([from], core.meshes).faces);
     const [a, b] = contact ? [pieceAt(contact.a, core.meshes), pieceAt(contact.b, core.meshes)] : [];
     return a && b ? { a, b } : null;
   }
@@ -213,9 +206,13 @@
     if (!piece) {
       return;
     }
-    const a = menu.joint?.a;
-    samePiece = a ? !apart(a, piece, core.meshes) : false;
-    if (!samePiece) menu.join(view, a ? { a, b: piece } : { a: piece, b: null });
+    const a = menu.joint?.a ?? null;
+    refusedFace = wrongFace(piece, a, core.meshes, isFlat(piece));
+    if (!refusedFace) menu.join(view, a ? { a, b: piece } : { a: piece, b: null });
+  }
+
+  function isFlat(piece: Piece): boolean {
+    return scene?.flat(marks([asSelected(piece)], core.meshes).faces) ?? true;
   }
 
   // A joint waits for its next piece only while its first one is there,
@@ -223,11 +220,12 @@
   // picker's place.
   $effect(() => {
     if (!joining) {
-      samePiece = false;
+      refusedFace = null;
       if (menu.joint && view.dialog !== 'joint') menu.joint = null;
       return;
     }
     measuring = false;
+    picks = [];
     const a = menu.joint?.a;
     const there = !a || core.meshes.some((m) => m.part === a.part && m.bodies.some((body) => body.faces.some((names) => names.includes(a.face))));
     if (!there || core.recovery) menu.joint = null;
@@ -410,6 +408,7 @@
     const current = new ViewportScene(canvas, colors());
     scene = current;
     menu.touching = touching;
+    menu.flat = isFlat;
     shownView = current.view;
     current.onmove = () => (shownView = current.view);
     // Browser tests click on faces where the scene shows them.
@@ -517,6 +516,7 @@
       current.dispose();
       scene = null;
       menu.touching = null;
+      menu.flat = null;
       loader.clear();
       ghostLoader.clear();
     };
@@ -763,7 +763,7 @@
     {/if}
     {#if joining && menu.joint}
       <div class="joining">
-        <p role="status">{#if !menu.joint.a}{t('joint.pickFirst')}{:else if samePiece}{t('joint.samePiece')}{:else}{t('joint.pickOther', { part: menu.joint.a.part })}{/if}</p>
+        <p role="status">{#if refusedFace}{t(`joint.refused.${refusedFace}`)}{:else if !menu.joint.a}{t('joint.pickFirst')}{:else}{t('joint.pickOther', { part: menu.joint.a.part })}{/if}</p>
         <ActionButton id="joint.cancel" variant="text" tone="secondary" />
       </div>
     {:else if !measuring && core.selectedRefs.length > 0}
