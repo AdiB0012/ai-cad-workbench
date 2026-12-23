@@ -14,6 +14,9 @@ async function opened() {
   return {
     part: async (id: string) => (await slices()).parts.find((p) => p.id === id)!,
     fits: async () => (await slices()).fits,
+    async edit(tool: string, input: unknown): Promise<EditResult> {
+      return (await core.invoke('edit_call', { tool, input, label: tool, confirmed: true, based_on: await based_on() })).result;
+    },
     async report(...fits: Pick<FitRow, 'feature' | 'fit'>[] | { feature: string; fit: string; measured_mm: number }[]): Promise<EditResult> {
       return (await core.invoke('edit_call', { tool: 'report_fit', input: { record: 1, fits }, label: 'Report', based_on: await based_on() })).result;
     },
@@ -50,6 +53,22 @@ describe('fit feedback on the mocked core (F-904)', () => {
     expect((await core.report({ feature: 'seat', fit: 'too_tight', measured_mm: 2.2 })).error).toMatchObject({ field: 'fits[0].measured_mm' });
     expect((await core.report()).error).toMatchObject({ field: 'fits' });
     expect((await core.proposal()).error).toMatchObject({ code: 'INVALID_INPUT', field: 'part' });
+  });
+
+  it('asks about the print of the version now, and only on its own printer and material', async () => {
+    const core = await opened();
+    const asked = async () => (await core.part('mount')).prints.filter((p) => p.asks).map((p) => p.id);
+    const vent = (diameter_mm: number) => core.edit('set_feature', { part: 'mount', id: 'vent', set: { diameter_mm } });
+    expect(await asked()).toEqual([1]);
+    expect((await vent(6)).ok).toBe(true);
+    await core.edit('record_print', { part: 'mount', result: 'ok' });
+    expect(await asked()).toEqual([3]);
+    // Back to the version of the first print: it shows the vent as drawn.
+    await vent(5);
+    expect(await asked()).toEqual([1]);
+    expect((await core.edit('set_target', { material: 'petg' })).ok).toBe(true);
+    expect(await asked()).toEqual([]);
+    expect((await core.report({ feature: 'vent', fit: 'fits' })).error).toMatchObject({ field: 'record' });
   });
 
   it('says why a plain hole stays out of the table', async () => {

@@ -128,7 +128,11 @@ export interface PrintView {
   printed_with: TargetView | null;
   /** The part has changed since: its version now is another one (AD-14). */
   outdated: boolean;
-  /** The holes, seats and joints the print shows as the part is drawn now, for the user to report on (F-904). Empty for a failed print. */
+  /** The print the user is asked to report on (F-904): one of the part's version now before a newer one of another. At most one print of a part. */
+  asks: boolean;
+  /** Made on another printer or in another material than the part is made for now, so its fits are not the part's. */
+  other_target: boolean;
+  /** The holes, seats and joints the print shows as the part is drawn now (F-904). Empty for a failed print. */
   fits: FitRow[];
   /** What the user reported on features that have changed since. */
   past: PastFit[];

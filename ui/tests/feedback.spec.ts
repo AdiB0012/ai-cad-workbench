@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { open } from './app';
 
 // Fit feedback (F-904, UI interaction 7, AC-17): each hole, seat and joint
-// of the newest print gets Fits, Too tight or Too loose, and what does not
+// of a part's print gets Fits, Too tight or Too loose, and what does not
 // fit brings a correction of the part or of the fit table. The mocked core
 // follows the rules of crates/acw-rules/src/feedback.rs; the tools and the
 // whole flow have tests of their own (crates/acw-tools/tests/fit_feedback.rs,
@@ -116,6 +116,8 @@ test('two holes too tight correct the fit table, which names the parts to print 
   for (const part of ['mount', 'lid']) {
     await panel(page).getByRole('button', { name: part, exact: true }).click();
     await expect(prints(page).locator('li[data-print]').first()).toContainText('Outdated');
+    // What to print again stays with the part that was corrected.
+    await expect(corrected(page)).toHaveCount(part === 'mount' ? 1 : 0);
   }
 
   // The library keeps the table: Settings says where it comes from, and an
@@ -155,6 +157,26 @@ test('a click on a hole in the view finds its row, and the next step leads to th
   await undo(page).click();
   await expect(report(page, 'mount')).not.toContainText('Fit confirmed');
   await expect(status(page, 'mount')).toHaveAttribute('data-status', 'printed');
+  expect(errors).toEqual([]);
+});
+
+test('a print in another material cannot be reported on, and says so', async ({ page }) => {
+  const { errors } = await openHinges(page);
+  await expect(report(page, 'mount')).toBeVisible();
+  await page.evaluate(async () => {
+    const core = window.__acwMockCore;
+    const { project } = (await core!.invoke('project_snapshot')).slices;
+    const call = { tool: 'set_target', input: { material: 'petg' }, label: 'PETG', confirmed: true };
+    await core!.invoke('edit_call', { ...call, based_on: project!.revision });
+  });
+  const print = prints(page).locator('li[data-print="1"]');
+  await expect(print).toContainText('Made on another printer or in another material than mount is made for now.');
+  // The holes are drawn the same in both, so the print is not outdated.
+  await expect(print).not.toContainText('Outdated');
+  await expect(report(page, 'mount')).toHaveCount(0);
+  await expect(status(page, 'mount')).toHaveAttribute('data-status', 'printed');
+  await undo(page).click();
+  await expect(report(page, 'mount')).toBeVisible();
   expect(errors).toEqual([]);
 });
 

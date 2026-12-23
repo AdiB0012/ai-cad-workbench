@@ -8,7 +8,7 @@
   // tool, and the right-click menu offers none a model may not (AC-23), so
   // the form lives here. The part in view is the one the viewport's line
   // names: the last thing selected, else the picked feature's part. The
-  // newest print that came out asks how each hole, seat and joint fits
+  // print the core names asks how each hole, seat and joint fits
   // (FitReport), and where one does not, the app proposes the correction
   // (FitCorrection, F-904).
   import { getContext, tick, untrack } from 'svelte';
@@ -34,12 +34,12 @@
   const view = getContext<View>('view');
 
   const shown = $derived(core.partInView);
-  /** The print the user reports on: the newest one that came out. */
-  const newest = $derived(shown?.prints.find((p) => p.result === 'ok')?.id ?? null);
+  /** The part has a print of its version now that the user can report on. */
+  const asked = $derived(shown?.prints.some((p) => p.asks && !p.outdated) ?? false);
 
-  /** What was said of a print, for a line below it: all of an older print, and of the newest what has changed since. */
+  /** What was said of a print, for a line below it: of the one the user reports on what has changed since, of any other all. */
   function said(print: PrintView): string[] {
-    const rows = print.id === newest ? [] : print.fits.flatMap(({ fit, ...row }) => (fit ? [{ ...row, fit }] : []));
+    const rows = print.asks ? [] : print.fits.flatMap(({ fit, ...row }) => (fit ? [{ ...row, fit }] : []));
     return [...rows, ...print.past].map(saidLine);
   }
 
@@ -189,7 +189,12 @@
               <p class="what">{t('prints.version', { version: print.version })} · {made(print)}</p>
               {#if print.note}<p class="note">{print.note}</p>{/if}
               {#each said(print) as line, i (i)}<p class="what">{line}</p>{/each}
-              {#if print.id === newest}<FitReport part={shown.id} {print} />{/if}
+              {#if print.asks}
+                <FitReport part={shown.id} {print} />
+              {:else if print.result === 'ok' && print.other_target && !print.outdated && !asked}
+                <!-- The part is printed, but the next step cannot be done on this print (F-906). -->
+                <p class="what">{t('fitReport.otherTarget', { part: shown.id })}</p>
+              {/if}
             </li>
           {/each}
         </ul>

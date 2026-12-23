@@ -89,6 +89,8 @@ export function mockPrint(part: PartView, made: MadeFor, parameters: ParameterVi
     printed_with: structuredClone(made.target),
     outdated: false,
     // The mocked core fills these for each patch (mock-feedback.ts).
+    asks: false,
+    other_target: false,
     fits: [],
     past: [],
     whole: false,
@@ -209,7 +211,9 @@ function mockNextStep(
       return { step: 'printed', blockers };
     }
     case 'printed': {
-      const print = newest('ok');
+      // One on the part's own printer and material before any other: it can be reported on.
+      const own = facts.prints.filter((p) => p.result === 'ok' && !p.other_target).map((p) => p.id);
+      const print = own.length > 0 ? Math.max(...own) : newest('ok');
       if (print !== null) blockers.push({ kind: 'fit_unconfirmed', print });
       return { step: 'fit_confirmed', blockers };
     }

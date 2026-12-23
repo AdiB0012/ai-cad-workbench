@@ -29,6 +29,10 @@
 
   /** The holes by kind and the joints not reported yet: what "Everything fits" speaks for. */
   const open = $derived(print.fits.filter((row) => row.sized && row.fit === null));
+  /** Whether one click can report the rest: the open fits, or the whole part while nothing was said against it. */
+  const canAll = $derived(
+    print.whole ? !print.confirmed && !print.fits.some((row) => row.fit !== null && row.fit !== 'fits') : open.length > 0,
+  );
   /** The feature whose face is selected in the view, when this print shows it. */
   const picked = $derived.by(() => {
     const last = core.selectedRefs.at(-1);
@@ -93,7 +97,7 @@
         label: () => (whole ? 'fitReport.whole' : 'fitReport.all'),
         title: () => (whole ? 'fitReport.wholeTitle' : 'fitReport.allTitle'),
         params: () => ({ part }),
-        enabled: () => !sending && (print.whole ? !print.confirmed : open.length > 0),
+        enabled: () => !sending && canAll,
         run: () => void report(open.map((row) => ({ feature: row.feature, fit: 'fits' })), t('fitReport.labelAll', { part })),
       }),
       ...features.map((feature) =>
@@ -161,7 +165,7 @@
       </ul>
     {/if}
     {#if refused?.feature === null}<EditResultLine result={refused.result} />{/if}
-    {#if open.length > 0 || (print.whole && !print.confirmed)}
+    {#if canAll}
       <div class="buttons"><ActionButton id={`fit.all.${print.id}`} variant="text" tone="secondary" /></div>
     {/if}
   </div>

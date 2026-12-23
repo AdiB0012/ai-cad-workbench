@@ -265,6 +265,34 @@ impl TableCorrection {
     pub fn is_recommended(&self) -> bool {
         self.corrects.len() > 1 && self.leaves.is_empty()
     }
+
+    fn leave(&mut self, wrong: &[&Reported], why: String) {
+        let left = wrong.iter().map(|r| (r.feature.clone(), why.clone()));
+        self.leaves.extend(left);
+    }
+}
+
+/// The table's values, in its order.
+const ORDER: [FitValue; 4] = [
+    FitValue::Press,
+    FitValue::Sliding,
+    FitValue::Loose,
+    FitValue::HoleShrink,
+];
+
+/// A value of the table the reports move, and the features it is moved for.
+struct Move<'a> {
+    value: FitValue,
+    next: f64,
+    wrong: Vec<&'a Reported>,
+}
+
+impl Move<'_> {
+    fn applied(&self, table: &FitTable) -> FitTable {
+        let mut moved = table.clone();
+        *slot(&mut moved, self.value) = self.next;
+        moved
+    }
 }
 
 /// The table corrected from what `reports` say of one print, or why it
@@ -276,9 +304,9 @@ impl TableCorrection {
 /// what the measured features lost beyond what the table assumes, their
 /// mean, when that is more. A step of the hole shrink is one of the
 /// coupon's 6 mm hole; the others follow its curve
-/// ([`FitTable::hole_shrink_at_mm`]). A corrected default table is [`Calibration::Corrected`]: one
-/// print measures one of its values, not the whole table. A corrected
-/// calibration stays calibrated.
+/// ([`FitTable::hole_shrink_at_mm`]). A corrected default table is
+/// [`Calibration::Corrected`]: one print measures one of its values, not
+/// the whole table. A corrected calibration stays calibrated.
 pub fn correct_table(table: &FitTable, reports: &[Reported]) -> Result<TableCorrection, Error> {
     let mut out = TableCorrection {
         table: table.clone(),
@@ -300,12 +328,8 @@ pub fn correct_table(table: &FitTable, reports: &[Reported]) -> Result<TableCorr
             ));
         }
     }
-    for value in [
-        FitValue::Press,
-        FitValue::Sliding,
-        FitValue::Loose,
-        FitValue::HoleShrink,
-    ] {
+    let mut moves: Vec<Move<'_>> = Vec::new();
+    for value in ORDER {
         let on: Vec<&Reported> = reports
             .iter()
             .filter(|r| r.basis.value == value && r.basis.from_table && !r.own)
@@ -314,18 +338,14 @@ pub fn correct_table(table: &FitTable, reports: &[Reported]) -> Result<TableCorr
         let Some(first) = wrong.first() else {
             continue;
         };
-        let leave = |out: &mut TableCorrection, why: String| {
-            let left = wrong.iter().map(|r| (r.feature.clone(), why.clone()));
-            out.leaves.extend(left);
-        };
         if let Some(other) = on.iter().find(|r| r.verdict != first.verdict) {
             let how = match other.verdict {
                 Verdict::Fits => "fits",
                 Verdict::TooTight => "is too tight",
                 Verdict::TooLoose => "is too loose",
             };
-            leave(
-                &mut out,
+            out.leave(
+                &wrong,
                 format!(
                     "{} takes the same value from the table and {how}",
                     other.feature
@@ -346,33 +366,45 @@ pub fn correct_table(table: &FitTable, reports: &[Reported]) -> Result<TableCorr
         }
         let mean = measured.iter().sum::<f64>() / measured.len().max(1) as f64;
         let (least, most) = first.basis.limits();
-        let now = value.mm(&out.table);
+        let now = value.mm(table);
         let next = step((now + way * mean.max(FIT_STEP_MM)).clamp(least, most));
         if (next - now).abs() < 1.0 / STEPS_PER_MM {
             let end = if way > 0.0 { "most" } else { "least" };
-            leave(
-                &mut out,
+            out.leave(
+                &wrong,
                 format!("the table has {now} mm per side already, the {end} a fit may have"),
             );
             continue;
         }
-        let mut tried = out.table.clone();
-        *slot(&mut tried, value) = next;
-        if let Err(err) = tried.validate() {
-            let why = match err {
-                Error::FitTable { message, .. } => message,
-                other => other.to_string(),
-            };
-            leave(
-                &mut out,
-                format!("the table cannot follow: {why}; print the fit-test coupon instead"),
-            );
-            continue;
-        }
-        out.table = tried;
-        out.values.push(value);
-        out.corrects.extend(wrong.iter().map(|r| r.feature.clone()));
+        moves.push(Move { value, next, wrong });
     }
+    // The clearances keep their order, so one may have to wait until its
+    // neighbour has moved out of its way: press can follow only once
+    // sliding has.
+    while !moves.is_empty() {
+        let fits = |m: &Move<'_>| m.applied(&out.table).validate().is_ok();
+        let Some(ready) = moves.iter().position(fits) else {
+            break;
+        };
+        let made = moves.remove(ready);
+        out.table = made.applied(&out.table);
+        out.values.push(made.value);
+        let corrected = made.wrong.iter().map(|r| r.feature.clone());
+        out.corrects.extend(corrected);
+    }
+    for stuck in moves {
+        let why = match stuck.applied(&out.table).validate() {
+            Err(Error::FitTable { message, .. }) => message,
+            Err(other) => other.to_string(),
+            Ok(()) => continue,
+        };
+        out.leave(
+            &stuck.wrong,
+            format!("the table cannot follow: {why}; print the fit-test coupon instead"),
+        );
+    }
+    out.values
+        .sort_by_key(|value| ORDER.iter().position(|v| v == value));
     if out.values.is_empty() {
         let why: Vec<String> = out
             .leaves

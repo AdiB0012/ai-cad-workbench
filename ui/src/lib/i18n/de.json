@@ -1085,6 +1085,7 @@
   "fitReport.allTitle": "Melden, dass jedes noch offene Loch, jeder Sitz und jede Verbindung von {part} passt",
   "fitReport.whole": "Das Teil passt",
   "fitReport.wholeTitle": "Melden, dass {part} passt",
+  "fitReport.otherTarget": "Auf einem anderen Drucker oder in einem anderen Material gedruckt, als für {part} jetzt gewählt ist. Drucken Sie es noch einmal, um zu melden, wie es passt.",
   "fitReport.label": "{feature} in {part} melden: {fit}",
   "fitReport.labelAll": "Melden, dass {part} passt",
   "fitReport.said.fits": "passt",

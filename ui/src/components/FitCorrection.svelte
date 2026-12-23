@@ -52,12 +52,13 @@
   const target = $derived(part.made_for?.target ?? null);
   const kindOf = (feature: string) => part.prints.flatMap((p) => p.fits).find((row) => row.feature === feature)?.kind ?? 'plain';
 
-  /** The parts the last correction changed, for the user to print again, while the core's answer to it holds. */
+  /** The parts the last correction made here changed, for the user to print again, while the core's answer to it holds. */
   const again = $derived.by(() => {
     const answer = core.answer;
     if (!answer?.result.ok) return null;
-    const asked = (answer.input as { part?: string }).part;
-    if (answer.tool === 'propose_fit_correction' && asked === part.id) return { parts: [part.id], sizes: [] };
+    // Another part shows its own prints, and may have a correction to make.
+    if ((answer.input as { part?: string }).part !== part.id) return null;
+    if (answer.tool === 'propose_fit_correction') return { parts: [part.id], sizes: [] };
     if (answer.tool !== 'fit_table_correct') return null;
     const { parts, sizes } = answer.result.measure as unknown as CalibrationMeasure;
     return { parts, sizes };

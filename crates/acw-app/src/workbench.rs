@@ -1720,7 +1720,8 @@ impl Workbench {
     ///
     /// A correction that cannot be made, or a part that does not rebuild
     /// with it, is an answer, as for [`Workbench::edit`], and the library
-    /// then holds what it held before.
+    /// then holds what it held before. A table there that does not read
+    /// may be a calibration, so it is never replaced.
     pub fn correct_fit_table(
         &mut self,
         part: &str,
@@ -1754,6 +1755,14 @@ impl Workbench {
         };
         let table = change.correction.table;
         let pair = (table.printer.clone(), table.material.clone());
+        if let Some(Err(why)) = self.calibrated.get(&pair) {
+            let message = format!(
+                "the library's fit table for this printer and material cannot be read, and the \
+                 correction would replace it ({why}): calibrate the pair again in Settings > \
+                 Printers and calibration"
+            );
+            return Ok(refused(ToolError::invalid("part", message).in_part(part)));
+        }
         let library = self.materials.shared_library().map_err(no_calibrations)?;
         let row = library
             .calibrations()?
@@ -5703,6 +5712,63 @@ mod tests {
             default_target(&wb).fit_table.fit_source(),
             "corrected:bambu-lab-p1s/pla"
         );
+    }
+
+    /// F-501: what is drawn the same in PLA and in PETG still fits
+    /// otherwise, so a print in the one says nothing of the part once it is
+    /// made for the other.
+    #[test]
+    fn a_print_in_another_material_confirms_nothing() {
+        use acw_core::lifecycle::Status;
+        let dir = TempDir::new().unwrap();
+        let mut wb = too_tight(&dir, Meshes::default());
+        let fine = serde_json::json!({ "record": 1, "fits": [
+            { "feature": "inserts", "fit": "fits" }] });
+        assert!(clicked(&mut wb, "report_fit", &fine).ok);
+        let shown = wb.snapshot().slices.parts[0].clone();
+        assert_eq!(shown.lifecycle.status, Status::FitConfirmed);
+        assert!(shown.prints[0].asks && !shown.prints[0].other_target);
+
+        let petg = serde_json::json!({ "material": "petg" });
+        assert!(clicked(&mut wb, "set_target", &petg).ok);
+        let shown = wb.snapshot().slices.parts[0].clone();
+        let print = &shown.prints[0];
+        assert!(!print.outdated, "the holes are drawn as before");
+        assert!(print.other_target && !print.asks && !print.confirmed);
+        assert_eq!(shown.lifecycle.status, Status::Printed);
+        let refused = clicked(&mut wb, "report_fit", &fine);
+        let message = refused.error.unwrap().message.clone();
+        assert!(message.contains("print it again"), "{message}");
+
+        let pla = serde_json::json!({ "material": "pla" });
+        assert!(clicked(&mut wb, "set_target", &pla).ok);
+        let shown = wb.snapshot().slices.parts[0].clone();
+        assert_eq!(shown.lifecycle.status, Status::FitConfirmed);
+    }
+
+    /// A table the app cannot read may be a calibration: a correction never
+    /// takes its place.
+    #[test]
+    fn a_correction_keeps_a_library_table_that_does_not_read() {
+        let dir = TempDir::new().unwrap();
+        let mut wb = too_tight(&dir, Meshes::default());
+        let row = acw_store::CalibrationRow {
+            printer: "bambu-lab-p1s".into(),
+            material: "pla".into(),
+            toml: "from another version".into(),
+        };
+        let library = wb.materials.shared_library().unwrap();
+        library.save_calibration(&row).unwrap();
+        wb.calibrated = crate::calibration::load(library).unwrap();
+        wb.restock();
+        let refused = wb
+            .correct_fit_table("plate", "Correct", shown_revision(&wb), AT)
+            .unwrap();
+        let message = refused.error.unwrap().message.clone();
+        assert!(message.contains("cannot be read"), "{message}");
+        let library = wb.materials.shared_library().unwrap();
+        assert_eq!(library.calibrations().unwrap(), [row]);
+        assert!(!default_target(&wb).fit_table.is_calibrated());
     }
 
     fn default_source() -> &'static str {

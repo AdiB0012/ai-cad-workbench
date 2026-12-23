@@ -66,7 +66,8 @@ export function tableOf(made: MadeFor | null, pins: Pins, defaultOf: DefaultOf):
 export function withFits(part: PartView, points: MockPoint[], feedback: MockFeedback): PartView {
   const prints = part.prints.map((print): PrintView => {
     const kept = feedback.prints[print.id];
-    const shown = print.result === 'ok' && kept ? points.filter((p) => kept.drawn[p.feature] === p.drawn_mm) : [];
+    const other_target = !onTarget(part, print);
+    const shown = print.result === 'ok' && kept ? points.filter((p) => !print.outdated || kept.drawn[p.feature] === p.drawn_mm) : [];
     const said = kept?.said ?? null;
     const fits = shown.map((p): FitRow => {
       const word = said?.[p.feature];
@@ -84,19 +85,27 @@ export function withFits(part: PartView, points: MockPoint[], feedback: MockFeed
       .filter(([feature]) => !shown.some((p) => p.feature === feature))
       .map(([feature, word]): PastFit => ({ feature, ...word }));
     const now = print.result === 'ok' && !print.outdated;
-    const confirmed = now && said !== null && fits.every((f) => (f.fit === null ? !f.sized : f.fit === 'fits'));
-    return { ...print, fits, past, whole: now && !points.some((p) => p.sized), confirmed };
+    const confirmed = now && !other_target && said !== null && fits.every((f) => (f.fit === null ? !f.sized : f.fit === 'fits'));
+    return { ...print, asks: false, other_target, fits, past, whole: now && !points.some((p) => p.sized), confirmed };
   });
+  // Newest first, so the first of each kind is the newest.
+  const shows = prints.filter((p) => !p.other_target && (p.whole || p.fits.length > 0));
+  const asked = shows.find((p) => !p.outdated) ?? shows[0];
+  if (asked) asked.asks = true;
   return { ...part, prints, fits_off: told({ ...part, prints }).filter((t) => t.row.fit !== 'fits').map((t) => t.row.feature) };
 }
 
-/** What the newest print that shows each feature says of it, on the part's own printer and material. */
-function told(part: PartView): { record: number; row: FitRow }[] {
+/** Whether the print was made on the printer and in the material the part is made for now. */
+function onTarget(part: PartView, { printed_with: on }: PrintView): boolean {
   const target = part.made_for?.target;
+  return target != null && on?.printer.id === target.printer.id && on.material.id === target.material.id;
+}
+
+/** What the prints on the part's own printer and material say of each feature: one of its version now first, then the newest. */
+function told(part: PartView): { record: number; row: FitRow }[] {
   const seen = new Map<string, { record: number; row: FitRow }>();
-  for (const print of part.prints) {
-    const on = print.printed_with;
-    if (!target || on?.printer.id !== target.printer.id || on.material.id !== target.material.id) continue;
+  const own = part.prints.filter((p) => !p.other_target);
+  for (const print of [...own.filter((p) => !p.outdated), ...own.filter((p) => p.outdated)]) {
     for (const row of print.fits) {
       if (row.fit !== null && !seen.has(row.feature)) seen.set(row.feature, { record: print.id, row });
     }
@@ -115,9 +124,16 @@ export function mockReport(
   const print = part?.prints.find((r) => r.id === record);
   const kept = feedback.prints[record];
   if (!part || !print || !kept) return { field: 'record', why: `prints.jsonl holds no print ${record}` };
+  if (print.other_target) {
+    return { field: 'record', why: `print ${record} was made on another printer or in another material than part "${part.id}" is made for now` };
+  }
   const fits = args.fits as { feature: string; fit: FitVerdict; measured_mm?: number }[];
   if (fits.length === 0 && !print.whole) {
     return { field: 'fits', why: `part "${part.id}" has holes, seats or joints to report on` };
+  }
+  const off = print.fits.find((row) => row.fit !== null && row.fit !== 'fits');
+  if (fits.length === 0 && off) {
+    return { field: 'fits', why: `${off.feature} does not fit, so part "${part.id}" does not fit as a whole` };
   }
   const said = { ...kept.said };
   for (const [i, { feature, fit, measured_mm }] of fits.entries()) {

@@ -12,9 +12,10 @@ use std::path::Path;
 use acw_core::ProjectState;
 use acw_core::lifecycle::{self, Check, Facts, Geometry, Lifecycle, Outcome, Print};
 use acw_core::params::Evaluation;
-use acw_core::prints::{self, PrintResult};
+use acw_core::prints::PrintResult;
 use acw_core::rebuild;
 use acw_store::layout;
+use acw_tools::fit_feedback;
 
 use crate::checks::PartChecksView;
 
@@ -113,7 +114,8 @@ pub fn of(
             id,
             version: &record.version,
             ok: record.result == PrintResult::Ok,
-            fit_confirmed: prints::fit_confirmed(record, &points),
+            on_target: fit_feedback::on_target(state, record),
+            fit_confirmed: fit_feedback::fit_confirmed(state, record, &points),
         })
         .collect();
     let prepared = prepared(part, files);

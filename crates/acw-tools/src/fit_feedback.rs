@@ -16,7 +16,7 @@
 //! call takes none, so no model can pick one (AD-04).
 
 use acw_core::fits::FitPoint;
-use acw_core::prints::{self, FitReport, Told};
+use acw_core::prints::{self, FitReport, PrintRecord, Told};
 use acw_core::rebuild::{Build, part_build};
 use acw_core::{ChangeSet, Intent, ProjectState};
 use acw_print::{Catalog, Target};
@@ -39,6 +39,23 @@ use crate::tools::propose_fit_correction::{
 };
 use crate::tools::report_fit::{FeatureFit, FitReportMeasure, ReportFitInput};
 use crate::types::Id;
+
+/// Whether `record` was made on the printer and in the material its part
+/// is made for now. Another pair has other fits (F-501), so the print then
+/// says nothing of the part's: a default table of PETG may draw a hole at
+/// the very size of PLA's.
+pub fn on_target(model: &ProjectState, record: &PrintRecord) -> bool {
+    match made_for(model, &record.part) {
+        Some((_, Ok(target))) => record.is_made_with(&target.printer.id, target.material.fit_key()),
+        _ => false,
+    }
+}
+
+/// Whether `record`, a print of its part's version now with the fits
+/// `points`, makes the part Fit confirmed (F-900).
+pub fn fit_confirmed(model: &ProjectState, record: &PrintRecord, points: &[FitPoint]) -> bool {
+    prints::fit_confirmed(record, points) && on_target(model, record)
+}
 
 /// The rebuild request of `part` as `model` has it now, with its holes,
 /// seats and joints.
@@ -69,6 +86,12 @@ pub fn report_fit(input: &ReportFitInput, model: &ProjectState) -> Result<Outcom
             "print {id} of {part:?} failed, so there is nothing to try a fit on"
         )));
     }
+    if !on_target(model, record) {
+        return Err(refuse(format!(
+            "print {id} was made on another printer or in another material than part {part:?} is \
+             made for now, so it does not show how the part fits: print it again"
+        )));
+    }
     let build = built(model, part).map_err(|mut err| {
         err.field = Some("record".into());
         err
@@ -77,7 +100,7 @@ pub fn report_fit(input: &ReportFitInput, model: &ProjectState) -> Result<Outcom
     let shown: Vec<FitPoint> = build
         .points
         .iter()
-        .filter(|point| record.shows(point))
+        .filter(|point| record.shows(point, &now))
         .cloned()
         .collect();
 
@@ -99,6 +122,21 @@ pub fn report_fit(input: &ReportFitInput, model: &ProjectState) -> Result<Outcom
                 ),
             ));
         }
+        let off = before.and_then(|fit| fit.features.iter().find(|f| f.fit != Verdict::Fits));
+        if let Some(off) = off {
+            let how = match off.fit {
+                Verdict::TooLoose => "too loose",
+                _ => "too tight",
+            };
+            return Err(ToolError::invalid(
+                "fits",
+                format!(
+                    "{} was reported {how}, so part {part:?} does not fit as a whole: correct \
+                     it, or report that it fits",
+                    off.feature
+                ),
+            ));
+        }
     }
     let mut report = FitReport {
         features: before.map(|fit| fit.features.clone()).unwrap_or_default(),
@@ -111,7 +149,7 @@ pub fn report_fit(input: &ReportFitInput, model: &ProjectState) -> Result<Outcom
         let Some(point) = shown.iter().find(|p| p.feature == feature) else {
             return Err(ToolError::invalid(
                 at("feature"),
-                not_shown(&build.points, part, feature, id),
+                not_shown(&build.points, record, feature, id),
             )
             .in_part(part)
             .at_feature(feature));
@@ -169,7 +207,7 @@ pub fn report_fit(input: &ReportFitInput, model: &ProjectState) -> Result<Outcom
     };
     reported.fit = Some(report);
     measure.confirmed =
-        !record.is_outdated(Some(&now)) && prints::fit_confirmed(&reported, &build.points);
+        !record.is_outdated(Some(&now)) && fit_confirmed(model, &reported, &build.points);
     let mut outcome = Outcome::measured(&measure);
     let change = ChangeSet::default().add_print(id, reported);
     outcome.change = serde_json::to_value(&change).ok();
@@ -178,8 +216,13 @@ pub fn report_fit(input: &ReportFitInput, model: &ProjectState) -> Result<Outcom
 }
 
 /// Why the user cannot report on `feature` of print `id`.
-fn not_shown(points: &[FitPoint], part: &str, feature: &str, id: u64) -> String {
+fn not_shown(points: &[FitPoint], record: &PrintRecord, feature: &str, id: u64) -> String {
+    let part = &record.part;
     match points.iter().find(|p| p.feature == feature) {
+        Some(_) if !record.drawn_mm.contains_key(feature) => format!(
+            "print {id} is of another version of the part and holds no size for {feature}: \
+             report on a print of the part as it is now"
+        ),
         Some(point) => format!(
             "{feature} is drawn {} mm wide now, and not when print {id} was made: report on a \
              print of the part as it is now",
@@ -253,6 +296,7 @@ pub fn correction(
     let told = prints::told(
         model,
         part,
+        &acw_core::rebuild::version(&build.request),
         &build.points,
         &target.printer.id,
         target.material.fit_key(),

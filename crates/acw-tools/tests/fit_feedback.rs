@@ -287,6 +287,16 @@ fn a_part_without_sized_fits_is_confirmed_as_a_whole() {
         report(&mut path, tray, json!([])).measure["confirmed"],
         true
     );
+    // A plain hole that does not fit speaks against the whole part.
+    let tight = json!([{ "feature": "vent", "fit": "too_tight" }]);
+    assert_eq!(report(&mut path, tray, tight).measure["confirmed"], false);
+    let whole = json!({ "record": tray, "fits": [] });
+    let (field, message) = refused(&mut path, "report_fit", whole);
+    assert_eq!(field, "fits");
+    assert!(
+        message.starts_with("vent was reported too tight"),
+        "{message}"
+    );
 
     let mount = printed(&mut path, "mount");
     let (field, message) = refused(
@@ -545,6 +555,10 @@ fn a_print_in_another_material_corrects_nothing() {
     let tight = json!([{ "feature": "vent", "fit": "too_tight" }]);
     report(&mut path, print, tight);
     ok(&mut path, "set_target", json!({ "material": "petg" }));
+    let more = json!({ "record": print, "fits": [{ "feature": "vent", "fit": "fits" }] });
+    let (field, message) = refused(&mut path, "report_fit", more);
+    assert_eq!(field, "record");
+    assert!(message.contains("in another material"), "{message}");
     let ask = json!({ "part": "mount" });
     let (_, message) = refused(&mut path, "propose_fit_correction", ask.clone());
     assert!(message.contains("on its printer and material"), "{message}");

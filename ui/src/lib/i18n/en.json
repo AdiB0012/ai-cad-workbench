@@ -1085,6 +1085,7 @@
   "fitReport.allTitle": "Report that every hole, seat and joint of {part} not reported yet fits",
   "fitReport.whole": "The part fits",
   "fitReport.wholeTitle": "Report that {part} fits",
+  "fitReport.otherTarget": "Made on another printer or in another material than {part} is made for now. Print it again to report how it fits.",
   "fitReport.label": "Report {feature} in {part}: {fit}",
   "fitReport.labelAll": "Report that {part} fits",
   "fitReport.said.fits": "fits",

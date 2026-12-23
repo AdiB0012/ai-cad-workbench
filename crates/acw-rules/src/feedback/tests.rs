@@ -363,6 +363,23 @@ fn a_table_keeps_its_clearances_in_order() {
     assert_eq!(next.table.loose_mm, 0.45);
 }
 
+/// Press can reach the old sliding value only once sliding has moved on.
+#[test]
+fn clearances_that_move_together_make_room_for_each_other() {
+    let by_a_tenth = |feature: &str, basis: FitBasis| Reported {
+        // The hole lost 0.186 as the table says, and 0.10 more.
+        measured_mm: Some(basis.drawn_mm - 2.0 * (0.186 + 0.1)),
+        ..report(feature, basis, TooTight)
+    };
+    let grip = by_a_tenth("grip", on_pin(Press, &pla()));
+    let slide = by_a_tenth("slide", on_pin(Sliding, &pla()));
+    let next = correct_table(&pla(), &[grip, slide]).unwrap();
+    assert_eq!((next.table.press_mm, next.table.sliding_mm), (0.2, 0.3));
+    assert_eq!(next.values, [FitValue::Press, FitValue::Sliding]);
+    assert_eq!(next.corrects, ["grip", "slide"]);
+    assert!(next.leaves.is_empty() && next.is_recommended());
+}
+
 #[test]
 fn a_slip_in_a_measure_names_its_feature() {
     let t = pla();

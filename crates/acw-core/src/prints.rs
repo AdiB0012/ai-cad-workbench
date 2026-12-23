@@ -18,6 +18,8 @@
 //! record keeps the size each hole, seat and joint was printed at, and
 //! speaks for each one that is still drawn at that size
 //! ([`PrintRecord::shows`]), also once the record as a whole is outdated.
+//! A record of the part's version shows them all, also one written before
+//! records kept the sizes: the version is the hash of the geometry (AD-14).
 //! A hole that was corrected since is drawn at another size, so the same
 //! report never corrects it twice.
 //!
@@ -27,6 +29,7 @@
 //!
 //! [`ChangeSet`]: crate::ChangeSet
 
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub use acw_rules::feedback::Verdict;
@@ -152,14 +155,16 @@ impl PrintRecord {
         current != Some(self.version.as_str())
     }
 
-    /// Whether the print shows how `point` fits as the part is drawn now:
-    /// it came out, and it has the feature at the same size.
-    pub fn shows(&self, point: &FitPoint) -> bool {
+    /// Whether the print shows how `point` fits as the part is drawn now,
+    /// in version `current`: it came out, and it is a print of that version
+    /// or has the feature at the same size.
+    pub fn shows(&self, point: &FitPoint, current: &str) -> bool {
         self.result == PrintResult::Ok
-            && self
-                .drawn_mm
-                .get(&point.feature)
-                .is_some_and(|mm| (mm - point.basis.drawn_mm).abs() < SAME_SIZE_MM)
+            && (self.version == current
+                || self
+                    .drawn_mm
+                    .get(&point.feature)
+                    .is_some_and(|mm| (mm - point.basis.drawn_mm).abs() < SAME_SIZE_MM))
     }
 
     /// Whether the print was made on the printer `printer`, in a material
@@ -263,26 +268,31 @@ pub struct Told<'a> {
 }
 
 /// What the prints of `part` on `printer` in `material` say of its holes,
-/// seats and joints as they are drawn now, `points`: what a correction is
-/// worked out from (F-904). The newest print that shows a feature and was
-/// reported on it counts. In the order of `points`.
+/// seats and joints as they are drawn now, `points` of its version
+/// `current`: what a correction is worked out from (F-904). A print of that
+/// very version counts first, then the newest that shows the feature and
+/// was reported on it. In the order of `points`.
 pub fn told<'a>(
     state: &'a ProjectState,
     part: &str,
+    current: &str,
     points: &'a [FitPoint],
     printer: &str,
     material: &str,
 ) -> Vec<Told<'a>> {
-    let records: Vec<(u64, &PrintRecord, &FitReport)> = state
+    let mut records: Vec<(u64, &PrintRecord, &FitReport)> = state
         .prints_of(part)
         .filter(|(_, record)| record.is_made_with(printer, material))
         .filter_map(|(id, record)| Some((id, record, record.fit.as_ref()?)))
         .collect();
+    records.sort_by_key(|(id, record, _)| Reverse((record.version == current, *id)));
     points
         .iter()
         .filter_map(|point| {
-            records.iter().rev().find_map(|(id, record, fit)| {
-                let fit = fit.of(&point.feature).filter(|_| record.shows(point))?;
+            records.iter().find_map(|(id, record, fit)| {
+                let fit = fit
+                    .of(&point.feature)
+                    .filter(|_| record.shows(point, current))?;
                 Some(Told {
                     record: *id,
                     fit,
@@ -520,7 +530,8 @@ mod tests {
 
     /// F-904: the newest report on a hole as it is drawn now counts, also
     /// from a print of an earlier version, and only from the same printer
-    /// and material.
+    /// and material. A print of the part's own version counts before a
+    /// newer one of another.
     #[test]
     fn the_newest_print_that_shows_a_hole_speaks_for_it() {
         let mut state = ProjectState::new();
@@ -531,20 +542,38 @@ mod tests {
             .add_print(4, record("lid", 'b', PrintResult::Ok));
         state.apply(&change).unwrap();
         let mut points = [point("inserts", true), point("seat", true)];
-        let say = |points: &[FitPoint], printer: &str, material: &str| {
-            let told = told(&state, "lid", points, printer, material);
+        let say_at = |version: char, points: &[FitPoint], printer: &str, material: &str| {
+            let version = version.to_string().repeat(VERSION_LEN);
+            let told = told(&state, "lid", &version, points, printer, material);
             told.iter()
                 .map(|t| (t.record, t.point.feature.clone(), t.fit.fit))
                 .collect::<Vec<_>>()
+        };
+        let say = |points: &[FitPoint], printer: &str, material: &str| {
+            say_at('c', points, printer, material)
         };
         let tight = (2, "inserts".to_string(), Verdict::TooTight);
         assert_eq!(say(&points, "p1s", "pla"), [tight]);
         let loose = (3, "inserts".to_string(), Verdict::TooLoose);
         assert_eq!(say(&points, "mini", "pla"), [loose]);
         assert_eq!(say(&points, "p1s", "petg"), []);
+        let fits = (1, "inserts".to_string(), Verdict::Fits);
+        assert_eq!(say_at('a', &points, "p1s", "pla"), [fits]);
         // Once the hole is drawn at another size, no print shows it.
         points[0].basis.drawn_mm = 5.1;
         assert_eq!(say(&points, "p1s", "pla"), []);
+    }
+
+    /// A record written before records kept the drawn sizes shows every
+    /// fit of its own version, and none of another.
+    #[test]
+    fn a_print_without_sizes_shows_its_own_version() {
+        let old = record("lid", 'a', PrintResult::Ok);
+        let inserts = point("inserts", true);
+        assert!(old.shows(&inserts, &"a".repeat(VERSION_LEN)));
+        assert!(!old.shows(&inserts, &"b".repeat(VERSION_LEN)));
+        let failed = record("lid", 'a', PrintResult::Failed);
+        assert!(!failed.shows(&inserts, &"a".repeat(VERSION_LEN)));
     }
 
     #[test]

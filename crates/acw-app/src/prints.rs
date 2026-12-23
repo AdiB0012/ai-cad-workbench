@@ -11,6 +11,7 @@ use acw_core::prints::{self, PrintRecord, PrintResult, Verdict};
 use acw_core::rebuild::{self, part_build};
 use acw_core::{Evaluation, ProjectState};
 use acw_print::Target;
+use acw_tools::fit_feedback;
 use acw_tools::tools::export::VERSION_DIGITS;
 use serde::Serialize;
 
@@ -34,9 +35,16 @@ pub struct PrintView {
     /// The part has changed since: its version now is another one, or it
     /// has none, because its features do not resolve.
     pub outdated: bool,
+    /// The print the user is asked to report on (F-904): one of the part's
+    /// version now before any other, then the newest that still shows a
+    /// hole, a seat or a joint. At most one print of a part.
+    pub asks: bool,
+    /// It was made on another printer or in another material than the part
+    /// is made for now. Its fits are not the part's, so the user cannot
+    /// report on it.
+    pub other_target: bool,
     /// The holes, seats and joints the print shows as the part is drawn
-    /// now, in the part's order, for the user to report on (F-904). Empty
-    /// for a failed print.
+    /// now, in the part's order (F-904). Empty for a failed print.
     pub fits: Vec<FitRow>,
     /// What the user reported on features that have changed since.
     pub past: Vec<PastFit>,
@@ -93,17 +101,20 @@ pub fn of_part(model: &ProjectState, part: &str, values: &Evaluation) -> PartPri
         return PartPrints::default();
     }
     let build = part_build(model, part, values).ok().flatten();
-    let current = build.as_ref().map(|b| rebuild::version(&b.request));
+    let version = build.as_ref().map(|b| rebuild::version(&b.request));
+    let current = version.as_deref();
     let points = build.map(|b| b.points).unwrap_or_default();
     let mut views: Vec<PrintView> = records
         .map(|(id, record)| PrintView {
-            fits: rows(record, &points),
-            past: past(record, &points),
+            asks: false,
+            other_target: !fit_feedback::on_target(model, record),
+            fits: rows(record, current, &points),
+            past: past(record, current, &points),
             whole: record.result == PrintResult::Ok
-                && !record.is_outdated(current.as_deref())
+                && !record.is_outdated(current)
                 && !points.iter().any(|p| p.basis.from_table),
-            confirmed: !record.is_outdated(current.as_deref())
-                && prints::fit_confirmed(record, &points),
+            confirmed: !record.is_outdated(current)
+                && fit_feedback::fit_confirmed(model, record, &points),
             id,
             version: record.version.chars().take(VERSION_DIGITS).collect(),
             at: record.at.clone(),
@@ -113,21 +124,34 @@ pub fn of_part(model: &ProjectState, part: &str, values: &Evaluation) -> PartPri
             printed_with: Target::read(&record.target, &record.pinned)
                 .ok()
                 .map(|target| TargetView::of(&target)),
-            outdated: record.is_outdated(current.as_deref()),
+            outdated: record.is_outdated(current),
         })
         .collect();
+    let asked = views
+        .iter_mut()
+        .filter(|v| !v.other_target && (v.whole || !v.fits.is_empty()))
+        .max_by_key(|v| (!v.outdated, v.id));
+    if let Some(view) = asked {
+        view.asks = true;
+    }
     views.reverse();
     PartPrints {
         prints: views,
-        off: off(model, part, &points),
+        off: off(model, part, current, &points),
     }
 }
 
+/// Whether `record` shows `point` of the part's version `current`. A part
+/// that does not resolve has no version and no points.
+fn shows(record: &PrintRecord, current: Option<&str>, point: &FitPoint) -> bool {
+    current.is_some_and(|version| record.shows(point, version))
+}
+
 /// The holes, seats and joints among `points` that `record` shows.
-fn rows(record: &PrintRecord, points: &[FitPoint]) -> Vec<FitRow> {
+fn rows(record: &PrintRecord, current: Option<&str>, points: &[FitPoint]) -> Vec<FitRow> {
     points
         .iter()
-        .filter(|point| record.shows(point))
+        .filter(|point| shows(record, current, point))
         .map(|point| {
             let said = record.fit.as_ref().and_then(|fit| fit.of(&point.feature));
             FitRow {
@@ -144,11 +168,11 @@ fn rows(record: &PrintRecord, points: &[FitPoint]) -> Vec<FitRow> {
 }
 
 /// What `record` says of features it no longer shows.
-fn past(record: &PrintRecord, points: &[FitPoint]) -> Vec<PastFit> {
+fn past(record: &PrintRecord, current: Option<&str>, points: &[FitPoint]) -> Vec<PastFit> {
     let shown = |feature: &str| {
         points
             .iter()
-            .any(|p| p.feature == feature && record.shows(p))
+            .any(|p| p.feature == feature && shows(record, current, p))
     };
     record
         .fit
@@ -165,12 +189,18 @@ fn past(record: &PrintRecord, points: &[FitPoint]) -> Vec<PastFit> {
 
 /// The features `propose_fit_correction` would correct: those that do not
 /// fit, by the prints on the part's own printer and material.
-fn off(model: &ProjectState, part: &str, points: &[FitPoint]) -> Vec<String> {
-    let Some((_, Ok(target))) = acw_tools::target::made_for(model, part) else {
+fn off(
+    model: &ProjectState,
+    part: &str,
+    current: Option<&str>,
+    points: &[FitPoint],
+) -> Vec<String> {
+    let made_for = acw_tools::target::made_for(model, part);
+    let (Some(current), Some((_, Ok(target)))) = (current, made_for) else {
         return Vec::new();
     };
     let material = target.material.fit_key();
-    prints::told(model, part, points, &target.printer.id, material)
+    prints::told(model, part, current, points, &target.printer.id, material)
         .into_iter()
         .filter(|told| told.fit.fit != Verdict::Fits)
         .map(|told| told.point.feature.clone())
@@ -278,6 +308,38 @@ mod tests {
                 .prints
                 .is_empty()
         );
+    }
+
+    /// F-904: after an undo back to the version of an older print, that
+    /// print is the one that shows how the part fits.
+    #[test]
+    fn a_print_of_the_version_now_asks_before_a_newer_one() {
+        let mut state = plate("4 mm");
+        let values = state.params().evaluate();
+        let now = part_version(&state, "plate", &values).unwrap().unwrap();
+        let old = "0".repeat(64);
+        let mut petg = pinned();
+        petg["fit_table"]["material"] = json!("petg");
+        state
+            .apply(
+                &ChangeSet::default()
+                    .set_target(PLA, pinned())
+                    .set_default_target(Some(PLA))
+                    .add_print(1, record(&now, PrintResult::Ok, pinned()))
+                    .add_print(2, record(&old, PrintResult::Ok, pinned()))
+                    .add_print(3, record(&now, PrintResult::Ok, petg))
+                    .add_print(4, record(&now, PrintResult::Failed, pinned())),
+            )
+            .unwrap();
+        let views = of_part(&state, "plate", &state.params().evaluate()).prints;
+        let asks: Vec<u64> = views.iter().filter(|v| v.asks).map(|v| v.id).collect();
+        assert_eq!(asks, [1]);
+        let other: Vec<u64> = views
+            .iter()
+            .filter(|v| v.other_target)
+            .map(|v| v.id)
+            .collect();
+        assert_eq!(other, [3]);
     }
 
     #[test]
