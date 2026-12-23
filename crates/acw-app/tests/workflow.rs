@@ -264,27 +264,20 @@ fn a_single_part_goes_from_words_to_a_print_and_a_fit_report() {
         .unwrap_or_else(|| panic!("no table for {printer} and {material}: {tables}"))
         .clone();
     assert_eq!(table["calibrated"], true, "{table}");
+
     // The part built on the default fits moves to the calibrated table in
     // one step (F-501). Its screw holes change, so it is rebuilt and
     // checked again for the new target, and the window lists what came of
     // it (F-805): the holes' new diameter, and the print now outdated.
-    let edit = |command: &str, args: Value| {
-        let mut args = args;
-        args["based_on"] = run.slices()["project"]["revision"].clone();
-        run.invoke(command, args).unwrap()
-    };
-    let moved = edit(
-        "edit_call",
-        json!({ "tool": "apply_calibration", "input": {}, "label": "Use calibrated fits",
-                "confirmed": true }),
-    );
-    assert_eq!(moved["result"]["ok"], true, "{moved}");
+    let click = json!({ "tool": "apply_calibration", "input": {}, "label": "Use calibrated fits",
+        "confirmed": true });
+    run.change("edit_call", click);
     let change = settled_change(&run);
     assert_eq!(change["groups"].as_array().unwrap().len(), 1, "{change}");
     assert_eq!(change["groups"][0]["kind"], "fit_table", "{change}");
     let mount = &change["groups"][0]["parts"][0];
     assert_eq!(mount["part"], "mount", "{change}");
-    assert_eq!(mount["before"]["status"], "printed", "{change}");
+    assert_eq!(mount["before"]["status"], "fit_confirmed", "{change}");
     assert_eq!(mount["after"]["status"], "checked", "{change}");
     assert_eq!(mount["after"]["outdated"], true, "{change}");
     assert_eq!(mount["status_changed"], true, "{change}");
@@ -295,11 +288,13 @@ fn a_single_part_goes_from_words_to_a_print_and_a_fit_report() {
     assert_eq!(size["feature"], "screws", "{change}");
     assert_eq!(size["size"], "diameter_mm", "{change}");
     assert_ne!(size["was_mm"], size["now_mm"], "{change}");
-    // One undo takes the step back, and the print counts again.
-    edit("edit_undo", json!({}));
+    // One undo takes the step back, and the print and its report count again.
+    let revision = run.slices()["project"]["revision"].clone();
+    run.invoke("edit_undo", json!({ "based_on": revision }))
+        .unwrap();
     let back = settled_change(&run);
     assert_eq!(
-        back["groups"][0]["parts"][0]["after"]["status"], "printed",
+        back["groups"][0]["parts"][0]["after"]["status"], "fit_confirmed",
         "{back}"
     );
 
