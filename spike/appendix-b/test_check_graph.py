@@ -563,3 +563,28 @@ def test_a_straight_side_can_be_an_axis(shape: str, side: str, ok: bool) -> None
     g = shaped_rail(shape, "r.s1" if shape == "polygon" else "r.south")
     feature(g, "vents")["linear"]["direction"] = {"sketch_line": f"rail_sketch.r.{side}"}
     assert (check(g).errors == []) == ok, check(g).errors
+
+
+@pytest.mark.parametrize(
+    ("patch", "face", "ok"),
+    [
+        ({"operation": "cut"}, "slot.side[s.south]", True),
+        ({"operation": "cut"}, "slot.start", True),
+        ({"operation": "cut"}, "slot.end", False),
+        ({"operation": "cut", "direction": "symmetric"}, "slot.start", False),
+        # Only a cut runs through the body.
+        ({"operation": "add"}, "slot.side[s.south]", False),
+    ],
+)
+def test_a_cut_through_the_body_has_no_floor(patch: dict[str, str], face: str, ok: bool) -> None:
+    g = copy.deepcopy(SAMPLE)
+    intent = feature(g, "rail_sketch")["intent"]
+    rect = {"centre": ["0 mm", "0 mm"], "length": "9 mm", "width": "4 mm"}
+    g["features"] += [
+        {"id": "slot_sketch", "type": "sketch", "intent": intent, "on": {"plane": "XY"},
+         "entities": [{"id": "s", "rect": rect}]},
+        {"id": "slot", "type": "extrude", "intent": intent, "profile": "slot_sketch",
+         "distance": "through", **patch},
+    ]
+    g["aliases"]["checked"] = face
+    assert (check(g).errors == []) == ok, check(g).errors

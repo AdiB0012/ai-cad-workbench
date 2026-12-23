@@ -85,6 +85,7 @@ test('a fillet, a chamfer and an insert hole made from the menu are tool calls i
   // A hole by kind asks for its size, never for a diameter (AD-04).
   await menuAt(page, TOP);
   await expect(entries(page)).toHaveText([
+    'Add a shape…',
     'Hole…',
     'Pin…',
     'Alignment pin…',
@@ -471,7 +472,7 @@ test('the keyboard opens a feature\'s and a part\'s menu', async ({ page }) => {
   await expect(feature(page, 'motor_mount.base')).toBeFocused();
   const part = panel(page).getByRole('button', { name: 'motor_mount', exact: true });
   await part.press('ContextMenu');
-  await expect(entries(page)).toHaveText(['Connect with a joint…', 'Place…', 'Ask the AI', ...VIEW_ENTRIES, 'Delete part…']);
+  await expect(entries(page)).toHaveText(['Add a shape…', 'Connect with a joint…', 'Place…', 'Ask the AI', ...VIEW_ENTRIES, 'Delete part…']);
   await expect(part).toHaveAttribute('aria-pressed', 'true');
 });
 
@@ -490,7 +491,7 @@ test('deleting a part asks first, and only the click sends it as confirmed (F-20
 
   // A face of a part that is selected whole opens the part's menu.
   await menuAt(page, [90, 0, 8]);
-  await expect(entries(page)).toHaveText(['Connect with a joint…', 'Place…', 'Ask the AI', ...VIEW_ENTRIES, 'Delete part…']);
+  await expect(entries(page)).toHaveText(['Add a shape…', 'Connect with a joint…', 'Place…', 'Ask the AI', ...VIEW_ENTRIES, 'Delete part…']);
   await entries(page).filter({ hasText: 'Delete part…' }).click();
   await question.getByRole('button', { name: 'Delete' }).click();
   await expect(question).toHaveCount(0);

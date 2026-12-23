@@ -8767,6 +8767,96 @@ mod tests {
         assert_eq!(err.code, "stale");
     }
 
+    /// F-107: a shape and its extrusion are one hand edit: the window is
+    /// shown what it would make, then makes it as one undo step.
+    #[test]
+    fn an_edit_of_several_calls_is_previewed_and_made_as_one_step() {
+        let dir = TempDir::new().unwrap();
+        let mut wb = plate(&dir);
+        wb.set_geometry(Arc::new(|root: &Path| {
+            Box::new(Meshes {
+                root: Some(root.to_path_buf()),
+                ..Meshes::default()
+            })
+        }));
+        settle(&mut wb);
+        let based_on = shown_revision(&wb);
+        let calls = |profile: &str| {
+            let entity = serde_json::json!({ "id": "outline",
+                "circle": { "centre_mm": [0, 0], "d_mm": 6 } });
+            [
+                EditCall {
+                    tool: "add_sketch".into(),
+                    input: serde_json::json!({ "part": "plate", "id": "boss_sketch",
+                        "intent": "A post", "on": { "face": "body.end" }, "entities": [entity] }),
+                },
+                EditCall {
+                    tool: "add_extrude".into(),
+                    input: serde_json::json!({ "part": "plate", "id": "boss", "intent": "A post",
+                        "profile": profile, "distance_mm": 6, "operation": "add" }),
+                },
+            ]
+        };
+
+        let draft = wb.preview_all(&calls("boss_sketch"), based_on, AT).unwrap();
+        assert!(draft.result.ok, "{:?}", draft.result.error);
+        let preview = draft.preview.unwrap();
+        assert_eq!(preview.meshes.len(), 1);
+        assert_eq!(preview.parts.len(), 1);
+        // Nothing waits, so nothing reaches the window by itself.
+        assert_eq!(wb.publish(), None);
+        assert_eq!(shown_revision(&wb), based_on);
+
+        // The first refused call refuses the edit, and nothing of it stays.
+        let draft = wb.preview_all(&calls("nothing"), based_on, AT).unwrap();
+        assert!(!draft.result.ok);
+        assert_eq!(draft.preview, None);
+        let refused = wb
+            .edit_all(&calls("nothing"), "Boss", based_on, AT)
+            .unwrap();
+        assert!(!refused.ok);
+        let history = wb.snapshot().slices.history.undo;
+        assert_eq!(wb.publish(), None);
+
+        let made = wb
+            .edit_all(&calls("boss_sketch"), "Boss", based_on, AT)
+            .unwrap();
+        assert!(made.ok, "{:?}", made.error);
+        wb.publish();
+        let slices = wb.snapshot().slices;
+        assert_eq!(slices.history.undo.len(), history.len() + 1);
+        assert_eq!(slices.history.undo[0], "Boss");
+        assert_eq!(slices.parts[0].features.len(), 4);
+    }
+
+    #[test]
+    fn an_edit_of_several_calls_takes_only_hand_edits() {
+        let dir = TempDir::new().unwrap();
+        let mut wb = plate(&dir);
+        let based_on = shown_revision(&wb);
+        let call = |tool: &str, input: Value| EditCall {
+            tool: tool.into(),
+            input,
+        };
+        let first = call(
+            "set_parameter",
+            serde_json::json!({ "name": "base_t", "value": "5 mm" }),
+        );
+        for tool in ["get_model_summary", "start_print"] {
+            let calls = [first.clone(), call(tool, serde_json::json!({}))];
+            let err = wb.edit_all(&calls, "x", based_on, AT).unwrap_err();
+            assert_eq!(err.code, "not_an_edit", "{tool}");
+            let err = wb.preview_all(&calls, based_on, AT).unwrap_err();
+            assert_eq!(err.code, "not_an_edit", "{tool}");
+        }
+        let calls = [first];
+        let err = wb.edit_all(&calls, "x", based_on + 1, AT).unwrap_err();
+        assert_eq!(err.code, "stale");
+        let err = wb.preview_all(&calls, based_on + 1, AT).unwrap_err();
+        assert_eq!(err.code, "stale");
+        assert_eq!(parameter(&wb, "base_t"), "4 mm");
+    }
+
     /// F-702: the window's export command runs export tools and nothing
     /// else, and leaves the model and its history alone.
     #[test]

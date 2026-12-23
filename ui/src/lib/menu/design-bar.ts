@@ -1,8 +1,9 @@
 // The Design tool bar above the model (spec section 7, "Modes"; F-101,
 // F-902; docs/architecture.md, "Design tool bar"): its eight buttons as
 // registered actions, so the palette lists them too (NF-20), and the tools
-// each one offers. A button opens a form beside the view, which sends the
-// same `edit_call` as the right-click menu and the AI (AC-23).
+// each one offers. A button opens a form beside the view, which makes the
+// same calls as the right-click menu and the AI (AC-23). "New part" is here
+// too: the project tree asks for its name.
 import type { Actions } from '../actions';
 import type { CoreState } from '../core-state.svelte';
 import type { MessageKey } from '../i18n/index.svelte';
@@ -18,8 +19,11 @@ export interface Way {
 
 /** The buttons, in the order of the mockup, with what each makes. */
 export const DESIGN_TOOLS = {
-  // Its form is ACW-104's, which draws the shapes a schema cannot ask for.
-  sketch: [],
+  // Its form is ShapeForm, as no schema can ask for a sketch's shapes.
+  sketch: [
+    { tool: 'add_sketch', group: null, label: 'shape.title' },
+    { tool: 'add_extrude', group: null, label: 'shape.title' },
+  ],
   extrude: [{ tool: 'add_extrude', group: null, label: 'tool.add_extrude' }],
   revolve: [{ tool: 'add_revolve', group: null, label: 'tool.add_revolve' }],
   loft: [{ tool: 'add_loft', group: null, label: 'tool.add_loft' }],
@@ -50,22 +54,32 @@ export function lockedBy(core: CoreState): MessageKey | null {
   return core.chat.turn === null ? null : 'design.busy';
 }
 
-/** Why the button `id` cannot be used now, or `null` when it can. */
-export function whyNot(core: CoreState, id: DesignTool): MessageKey | null {
-  if (DESIGN_TOOLS[id].length === 0) return 'design.sketchLater';
+/** Why no button can be used now, or `null` when they can. */
+export function whyNot(core: CoreState): MessageKey | null {
   if (core.parts.length === 0) return 'design.noPart';
   return lockedBy(core);
 }
 
 /**
- * Registers the buttons. A button opens its form, and closes it again. The
- * bar is Design's, so an action the palette runs in another mode goes there
- * first.
+ * Opens the form of the button `id`. The bar is Design's, so another mode
+ * gives way to it. A click in the view picks for the form, so it no longer
+ * measures or looks for the pieces of a joint.
+ */
+export function openTool({ actions, view, menu }: { actions: Actions; view: View; menu: EditMenu }, id: DesignTool): void {
+  view.mode = 'design';
+  if (actions.has('viewport.select')) actions.run('viewport.select');
+  menu.joint = null;
+  menu.bar = id;
+}
+
+/**
+ * Registers the buttons, and "New part". A button opens its form, and
+ * closes it again.
  */
 export function registerDesignActions(actions: Actions, core: CoreState, view: View, menu: EditMenu): void {
   for (const id of DESIGN_BUTTONS) {
     const tools: readonly Way[] = DESIGN_TOOLS[id];
-    const why = (): MessageKey | null => whyNot(core, id) ?? (menu.sending ? 'design.sending' : null);
+    const why = (): MessageKey | null => whyNot(core) ?? (menu.sending ? 'design.sending' : null);
     actions.register({
       id: `design.${id}`,
       label: () => `design.${id}`,
@@ -77,14 +91,24 @@ export function registerDesignActions(actions: Actions, core: CoreState, view: V
         tools.every(({ tool }) => core.tools.some((offered) => offered.name === tool)),
       why,
       pressed: () => menu.bar === id,
-      run: () => {
-        view.mode = 'design';
-        // A click in the view picks for the form, so it no longer measures
-        // or looks for the pieces of a joint.
-        if (actions.has('viewport.select')) actions.run('viewport.select');
-        menu.joint = null;
-        menu.bar = menu.bar === id ? null : id;
-      },
+      run: () => (menu.bar === id ? (menu.bar = null) : openTool({ actions, view, menu }, id)),
     });
   }
+  actions.register({
+    id: 'part.new',
+    label: () => 'part.new',
+    title: () => 'part.newTitle',
+    enabled: () =>
+      core.project !== null &&
+      core.recovery === null &&
+      lockedBy(core) === null &&
+      !menu.sending &&
+      core.tools.some((offered) => offered.name === 'create_part'),
+    why: () => lockedBy(core) ?? (menu.sending ? 'design.sending' : null),
+    pressed: () => menu.naming,
+    run: () => {
+      menu.naming = !menu.naming;
+      if (menu.naming) view.showTree();
+    },
+  });
 }

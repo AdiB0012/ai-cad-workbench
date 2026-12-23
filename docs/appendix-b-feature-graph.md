@@ -4,7 +4,7 @@ Dec 23, 2026
 
 ## Document information
 
-**Version.** 0.16, draft for review. It completes Pflichtenheft version 0.3, section 5, and architecture version 0.2, "Geometry worker, feature graph and stable references". A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.17, draft for review. It completes Pflichtenheft version 0.3, section 5, and architecture version 0.2, "Geometry worker, feature graph and stable references". A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** The R0 reference tests ACW-17 (inside one part) and ACW-18 (between two parts), in `spike/references/`. Their README has the measurements behind the rules in section 5.
 
@@ -15,6 +15,14 @@ Dec 23, 2026
 - `spike/appendix-b/check_graph.py` checks a part file against the schema and the rules in section 6.
 
 From R1, the schema in `schemas/` is generated from the Rust definition, and it must accept the same files (NF-24).
+
+### Changes in version 0.17
+
+Version 0.17 lets a cut run through the whole body (ACW-104, F-101).
+
+| Area | Change |
+| --- | --- |
+| 4.3 | The `distance` of an `extrude` with `cut` may be `through`. Such a cut makes no `end`, and a `symmetric` one no `start` either. The schema version stays at 1, since no release reads version 1 yet. |
 
 ### Changes in version 0.16
 
@@ -285,7 +293,7 @@ Every feature type of F-101 is here. "Output names" are the faces a feature name
 | Type | Inputs | Output names |
 | --- | --- | --- |
 | `sketch` | `on` (plane or face), `entities`: lines, arcs, circles, points and shapes, each with an id (section 4.2). `constraints` is reserved for F-108 (R2) and is empty in R1 | none; its entities name the faces made from them |
-| `extrude` | `profile` (a sketch id), `distance` (the total length), `direction` (`normal`, `reverse`, `symmetric`), `operation` | `f.start`, `f.end`, `f.side[<curve>]` |
+| `extrude` | `profile` (a sketch id), `distance` (the total length, or `through` for a cut), `direction` (`normal`, `reverse`, `symmetric`), `operation` | `f.start`, `f.end`, `f.side[<curve>]` |
 | `revolve` | `profile`, `axis`, `angle` (default 360 deg), `operation` | `f.side[<curve>]`; `f.start` and `f.end` when the angle is below 360 deg |
 | `loft` | `profiles` (two or more sketch ids), `ruled`, `operation` | `f.side[<curve of the first profile>]`, `f.start`, `f.end` |
 | `sweep` | `profile`, `path` (a sketch of lines and arcs that stay open, so no circle and no shape), `operation` | `f.side[<curve>]`, `f.start`, `f.end` |
@@ -310,7 +318,7 @@ Every feature type of F-101 is here. "Output names" are the faces a feature name
 
 A pocket is an `extrude` with `cut`. A helper body, such as a cutter, is made with `new` and used up by a `boolean`.
 
-A profile feature names its caps `start` and `end`. For the `normal` and `reverse` directions, `start` lies on the sketch plane. A `symmetric` extrude has no cap there: its `start` is the cap on the reverse side, and its `end` the cap on the normal side. `distance` is always the total length. The names stay right when an extrude points down. Aliases such as `top` give the names people use.
+A profile feature names its caps `start` and `end`. For the `normal` and `reverse` directions, `start` lies on the sketch plane. A `symmetric` extrude has no cap there: its `start` is the cap on the reverse side, and its `end` the cap on the normal side. `distance` is always the total length. A cut whose `distance` is `through` runs past the whole body, so it makes no `end`; a `symmetric` one runs past it both ways and makes no `start` either. The names stay right when an extrude points down. Aliases such as `top` give the names people use.
 
 A loft runs through its profiles in their order. With `ruled`, and through two profiles, its sides are straight from each profile to the next. Otherwise they are one smooth surface that runs through every profile and bends without a jump across it. A profile shapes the loft near it: with profiles spaced evenly, what moving one does falls to about a quarter with each profile further on. A sharp turn still swings out beside it, so draw one as two lofts, or with profiles closer together. A smooth loft does not turn back on itself: the profiles before and after one lie on opposite sides of its plane.
 

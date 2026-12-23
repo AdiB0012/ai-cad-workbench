@@ -142,7 +142,7 @@ export type FieldKind =
   | { kind: 'sketch' }
   /** Features of the part, by their ids. */
   | { kind: 'features' }
-  /** One position in the frame of the selected face, as X and Y. */
+  /** Positions in the frame of the selected face, each as X and Y. */
   | { kind: 'position' }
   /** Two or more sketches of the part, by their ids, in the order the user picks them. */
   | { kind: 'sketches' }

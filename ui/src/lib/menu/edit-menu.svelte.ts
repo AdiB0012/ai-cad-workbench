@@ -2,6 +2,7 @@
 // form, the question or the joint picker it opened, and what "Measure" measured. It belongs to
 // the window (AD-01): a change goes to the core as one `edit_call`, and comes
 // back as a patch. The Design tool bar's open form is here too (F-902).
+import type { PreviewView } from '../core/types';
 import type { CoreState } from '../core-state.svelte';
 import type { MessageKey } from '../i18n/index.svelte';
 import type { JointPick, JointStart, Piece } from '../joints/pieces';
@@ -45,6 +46,14 @@ export class EditMenu {
   flat: ((piece: Piece) => boolean) | null = null;
   /** The button of the Design tool bar whose form is open beside the view. */
   bar = $state<DesignTool | null>(null);
+  /**
+   * What the shape form would make, as the core answered it: the viewport
+   * draws its ghost like that of a change that waits (F-205). Nothing waits
+   * in the core, so it goes with the form.
+   */
+  draft = $state.raw<PreviewView | null>(null);
+  /** Whether the project tree asks for the name of a new part. */
+  naming = $state(false);
   /**
    * Whether the core works on what a form sent. No other form opens until
    * it has answered, so the answer always finds the form it is for.
