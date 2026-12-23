@@ -34,6 +34,7 @@ use crate::preview::{Measured, PreviewView, Side};
 use crate::printers::{DEFAULT_PRINTER, Printers, PrintersView};
 use crate::prints::PrintView;
 use crate::privacy::PrivacyView;
+use crate::recent::{HasProject, Look, Recent, RecentView};
 use crate::selection::{Selected, Target};
 use crate::settings::{AppSettings, LimitSettings, ProviderKind};
 use crate::target::{MadeFor, TargetChoices};
@@ -124,6 +125,8 @@ pub struct Slices {
     pub first_run: crate::first_run::FirstRunView,
     /// The slicer that opens the user's parts, and what else could (F-509).
     pub slicer: SlicerView,
+    /// The projects opened last, for the start page and the project menu.
+    pub recent: RecentView,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -786,6 +789,9 @@ pub struct Workbench {
     /// The slicer and the file manager, shared with the open project's
     /// tools (F-509).
     programs: Programs,
+    /// The projects opened last; the materials' library keeps them.
+    recent: Recent,
+    switches: u64,
 }
 
 /// How many servers' answers the models slice keeps.
@@ -887,6 +893,8 @@ impl Workbench {
             costs: crate::costs::Costs::default(),
             catalog: SharedCatalog::default(),
             programs: Programs::default(),
+            recent: Recent::default(),
+            switches: 0,
         };
         bench.restock();
         bench
@@ -981,6 +989,8 @@ impl Workbench {
         // NF-12: and which conversation files this app wrote.
         self.chats
             .ask_whose(self.materials.shared_library(), &mut self.chat);
+        // ACW-96: and the projects opened last.
+        self.recent.load(self.materials.shared_library());
         self.fits.library_error = library_error;
         self.show_fits();
         self.restock();
@@ -1709,6 +1719,19 @@ impl Workbench {
         Err(agent_failure(busy))
     }
 
+    /// Whether nothing holds the staged workspace: no turn, no change and no
+    /// call of the assistant, and no fix under preview (F-214).
+    fn nothing_waits(&self) -> Result<(), Failure> {
+        self.conversation_is_free()?;
+        if self.failed.as_ref().and_then(Failed::previewing).is_some() {
+            return Err(Failure::new(
+                "fix_waiting",
+                "apply the previewed fix, or go back to the last good state first",
+            ));
+        }
+        Ok(())
+    }
+
     /// Writes what the conversation's file lacks before the user leaves it.
     /// What still cannot be written would be lost, so that takes the
     /// user's word (`drop_unsaved`).
@@ -1811,6 +1834,7 @@ impl Workbench {
     }
 
     fn set_opening(&mut self, opening: Opening, at: &str) {
+        self.switches += 1;
         self.save_error = None;
         // A new session's parts start from nothing, even when they match
         // what the last one showed.
@@ -1821,7 +1845,16 @@ impl Workbench {
         self.target_changes = TargetChanges::default();
         self.selection.clear();
         self.failed = None;
+        // The images attached to the next message stay, as its text does.
+        let mut next = Conversation::starting_at(self.chat.next_id());
+        next.take_draft(&mut self.chat);
         self.leave_conversations();
+        let project = match &opening {
+            Opening::Ready(opened) => opened.session.project(),
+            Opening::Recover(recovery) => recovery.project(),
+        };
+        self.recent
+            .opened(self.materials.shared_library(), project, at);
         self.phase = match opening {
             Opening::Ready(opened) => {
                 let geometry = (self.geometry)(opened.session.project().root());
@@ -1834,8 +1867,107 @@ impl Workbench {
             Opening::Recover(recovery) => Phase::Recovering(recovery),
         };
         self.show_last_conversation();
+        self.chat.take_draft(&mut next);
         // F-305: what this project has cost so far.
         self.refresh_costs(at);
+    }
+
+    /// Whether the project `folder` of the list can be opened now, and the
+    /// look that finds out whether it is there. One click in a list must not
+    /// throw away what the assistant does or what waits for the user, so it
+    /// is refused meanwhile.
+    pub fn recent_ready(&self, folder: &str) -> Result<Look, Failure> {
+        let look = self.recent.look(folder)?;
+        if !self.is_shown(folder) {
+            self.no_recovery_waiting()?;
+            self.nothing_waits()?;
+        }
+        Ok(look)
+    }
+
+    /// Opens the project `folder` of the list. Look first whether it is
+    /// there: a drive that does not answer would hold up every command.
+    pub fn recent_open(&mut self, folder: &str, at: &str) -> Result<(), Failure> {
+        self.recent_ready(folder)?;
+        self.recent.set_missing(folder, false);
+        self.open(Path::new(folder), at)
+    }
+
+    /// How often another project came into the window, or none. A click on a
+    /// recent project counts only while this stays: after it, the user went
+    /// somewhere else.
+    pub fn switches(&self) -> u64 {
+        self.switches
+    }
+
+    /// Opens the project in `to`, where the user found the one the list has
+    /// in `folder`. The list then holds it once, in its new place.
+    pub fn recent_moved(&mut self, folder: &str, to: &Path, at: &str) -> Result<(), Failure> {
+        self.recent_ready(folder)?;
+        self.recent.hold();
+        let opened = self.open(to, at);
+        if opened.is_ok() {
+            self.recent
+                .moved(self.materials.shared_library(), folder, to);
+        }
+        self.recent.let_go();
+        opened
+    }
+
+    /// Takes a project off the list of the projects opened last. Its folder
+    /// stays.
+    pub fn recent_remove(&mut self, folder: &str) -> Result<(), Failure> {
+        self.recent.remove(self.materials.shared_library(), folder)
+    }
+
+    /// A look at the folder of each project opened last.
+    pub fn recent_looks(&self) -> Vec<Look> {
+        self.recent.looks()
+    }
+
+    /// Whether [`Workbench::recent_found`] would change anything. The open
+    /// project is never missing.
+    pub fn recent_differs(&self, look: &Look, there: bool) -> bool {
+        self.recent.differs(look, there) && (there || !self.is_shown(&look.folder))
+    }
+
+    /// Takes in whether `look` found the project.
+    pub fn recent_found(&mut self, look: &Look, there: bool) {
+        if self.recent_differs(look, there) {
+            self.recent.set_missing(&look.folder, !there);
+        }
+    }
+
+    /// The picture of a project on the list, as a PNG.
+    pub fn recent_picture(&self, folder: &str) -> Result<Option<Vec<u8>>, Failure> {
+        self.recent.picture(self.materials.shared_library(), folder)
+    }
+
+    /// Keeps `png`, the window's picture of the open project's model, for
+    /// the list. One that comes after its project closed is of no use.
+    pub fn project_picture(&mut self, folder: &str, png: &[u8]) -> Result<(), Failure> {
+        if !self.is_shown(folder) {
+            return Ok(());
+        }
+        self.recent
+            .set_picture(self.materials.shared_library(), folder, png)
+    }
+
+    /// How the app finds out whether a folder holds a project, such as a
+    /// test's stand-in for a drive that does not answer.
+    pub fn set_has_project(&mut self, has_project: HasProject) {
+        self.recent.set_has_project(has_project);
+    }
+
+    /// Whether the open project, or the one that waits for recovery, is the
+    /// one the window knows by `folder`. Unlike [`Workbench::is_current`] it
+    /// does not ask the disk.
+    fn is_shown(&self, folder: &str) -> bool {
+        match &self.phase {
+            Phase::Open(open) => open.root() == Path::new(folder),
+            Phase::Recovering(recovery) => recovery.project().root() == Path::new(folder),
+            Phase::Closed => false,
+        }
     }
 
     /// A recovery waits for the user's answer before anything else
@@ -1911,6 +2043,7 @@ impl Workbench {
     /// the next open: its edits stay in the journal.
     pub fn close(&mut self) -> Result<(), Failure> {
         self.save_open()?;
+        self.switches += 1;
         self.phase = Phase::Closed;
         self.save_error = None;
         self.view.clear();
@@ -2479,15 +2612,9 @@ impl Workbench {
             .clone()
             .ok_or_else(|| Failure::new("no_model", "no model is connected"))?;
         // The build's change holds the workspace until the user decides
-        // (F-204, F-205), and so does a call that waits for a click (F-209).
-        self.conversation_is_free()?;
-        // So does a fix under preview (F-214).
-        if self.failed.as_ref().and_then(Failed::previewing).is_some() {
-            return Err(Failure::new(
-                "fix_waiting",
-                "apply the previewed fix, or go back to the last good state first",
-            ));
-        }
+        // (F-204, F-205), and so do a call that waits for a click (F-209)
+        // and a fix under preview (F-214).
+        self.nothing_waits()?;
         // F-305: a month whose budget is used up starts no turn that costs
         // money. A turn that runs stops at the budget as at a limit.
         self.refresh_costs(at);
@@ -2816,6 +2943,7 @@ impl Workbench {
             .view(&self.settings.models, self.project_folder().as_deref());
         slices.first_run = crate::first_run::view(&self.settings);
         slices.slicer = self.programs.view();
+        slices.recent = self.recent.view();
         slices
     }
 
@@ -2916,6 +3044,7 @@ impl Workbench {
                     target_change: None,
                     first_run: crate::first_run::FirstRunView::default(),
                     slicer: SlicerView::default(),
+                    recent: RecentView::default(),
                 }
             }
         }
@@ -8691,6 +8820,140 @@ mod tests {
         assert_eq!(wb.fix_accept("Again", AT).unwrap_err().code, "no_fix");
     }
 
+    fn recent(wb: &mut Workbench) -> Vec<(String, bool)> {
+        wb.publish();
+        let items = wb.snapshot().slices.recent.items;
+        items.into_iter().map(|i| (i.name, i.missing)).collect()
+    }
+
+    /// ACW-96: every way to open a project puts it first, one that waits
+    /// for its recovery included.
+    #[test]
+    fn an_opened_project_comes_first_in_the_recent_ones() {
+        let dir = TempDir::new().unwrap();
+        let (mut wb, gearbox) = edited(&dir);
+        let wing = dir.path().join("wing");
+        wb.create(&wing, LATER).unwrap();
+        let listed = |names: [&str; 2]| names.map(|n| (n.to_string(), false));
+        assert_eq!(recent(&mut wb), listed(["wing", "gearbox"]));
+        wb.open(&gearbox, LATER).unwrap();
+        assert_eq!(recent(&mut wb), listed(["gearbox", "wing"]));
+        assert!(wb.set_parameter("base_t", "6 mm", AT));
+        wb.open(&wing, LATER).unwrap();
+        // One that does not open is not listed, and changes nothing.
+        assert!(wb.open(dir.path(), LATER).is_err());
+        wb.close().unwrap();
+        assert_eq!(recent(&mut wb), listed(["wing", "gearbox"]));
+
+        // The app crashes with an edit that is not saved.
+        wb.open(&gearbox, LATER).unwrap();
+        assert!(wb.set_parameter("base_t", "7 mm", AT));
+        drop(wb);
+        let mut wb = Workbench::new();
+        wb.open(&gearbox, LATER).unwrap();
+        assert!(
+            wb.recent_ready("elsewhere")
+                .is_err_and(|f| f.code == "no_recent")
+        );
+        assert_eq!(recent(&mut wb), [("gearbox".to_string(), false)]);
+        assert!(wb.snapshot().slices.recovery.is_some());
+    }
+
+    /// One click must not throw away what the assistant does, or what waits
+    /// for the user. The open project's own entry changes nothing.
+    #[test]
+    fn a_recent_project_does_not_open_over_what_waits() {
+        let refused = |wb: &mut Workbench, other: &str| {
+            let before = recent(wb);
+            let refused = wb.recent_open(other, AT).unwrap_err().code;
+            assert_eq!(
+                wb.recent_moved(other, Path::new(other), AT)
+                    .unwrap_err()
+                    .code,
+                refused
+            );
+            assert_eq!(recent(wb), before);
+            let open = project(&wb.snapshot().slices).folder.clone();
+            wb.recent_open(&open, AT).unwrap();
+            assert!(wb.recent_ready(&open).is_ok());
+            refused
+        };
+        let with_other = |wb: &mut Workbench, dir: &TempDir| {
+            let open = PathBuf::from(&project(&wb.snapshot().slices).folder);
+            let other = dir.path().join("other");
+            wb.create(&other, AT).unwrap();
+            wb.open(&open, AT).unwrap();
+            settle(wb);
+            other.to_str().unwrap().to_string()
+        };
+
+        let dir = TempDir::new().unwrap();
+        let mut wb = talking(&dir);
+        let other = with_other(&mut wb, &dir);
+        let turn = wb.chat_send("How thick is it?", AT).unwrap();
+        assert_eq!(refused(&mut wb, &other), "turn_running");
+        wb.chat_finish(turn.id, "4 mm.".into(), replied("4 mm.", &[]), AT);
+        wb.recent_open(&other, AT).unwrap();
+        wb.publish();
+        assert_eq!(project(&wb.snapshot().slices).name, "other");
+
+        let dir = TempDir::new().unwrap();
+        let mut wb = rounded(&dir, "2 mm");
+        let other = with_other(&mut wb, &dir);
+        assert!(!wb.set_parameter("rim_r", "8 mm", AT));
+        settle(&mut wb);
+        wb.fix_preview(1, AT).unwrap();
+        assert_eq!(refused(&mut wb, &other), "fix_waiting");
+        wb.fix_back(AT).unwrap();
+        wb.recent_open(&other, AT).unwrap();
+    }
+
+    /// A look that began before the project opened, on a drive that woke up
+    /// since, says nothing about it: not while it is open, nor after.
+    #[test]
+    fn an_old_look_does_not_call_a_project_missing() {
+        let dir = TempDir::new().unwrap();
+        let (mut wb, gearbox) = edited(&dir);
+        let folder = gearbox.to_str().unwrap();
+        let old = wb.recent_ready(folder).unwrap();
+        wb.recent_found(&old, false);
+        assert!(!wb.recent_differs(&old, false));
+        assert_eq!(recent(&mut wb), [("gearbox".to_string(), false)]);
+        wb.close().unwrap();
+        assert!(wb.recent_differs(&old, false));
+        wb.recent_found(&old, false);
+        assert_eq!(recent(&mut wb), [("gearbox".to_string(), true)]);
+
+        wb.recent_open(folder, AT).unwrap();
+        wb.close().unwrap();
+        wb.recent_found(&old, false);
+        assert_eq!(recent(&mut wb), [("gearbox".to_string(), false)]);
+        let [new] = &wb.recent_looks()[..] else {
+            panic!("one project is on the list");
+        };
+        wb.recent_found(new, false);
+        assert_eq!(recent(&mut wb), [("gearbox".to_string(), true)]);
+        wb.recent_remove(folder).unwrap();
+        assert!(!wb.recent_differs(new, true));
+    }
+
+    /// The message box keeps its text when another project opens, so the
+    /// images that go with it stay too.
+    #[test]
+    fn another_project_keeps_the_images_of_the_next_message() {
+        let dir = TempDir::new().unwrap();
+        let (mut wb, gearbox) = edited(&dir);
+        let wing = dir.path().join("wing");
+        wb.create(&wing, LATER).unwrap();
+        wb.chat_attach("sketch.png", b"\x89PNG\r\n\x1a\n-sketch".to_vec())
+            .unwrap();
+        wb.recent_open(gearbox.to_str().unwrap(), LATER).unwrap();
+        wb.publish();
+        let draft = wb.snapshot().slices.chat.draft;
+        assert_eq!(draft.len(), 1);
+        assert_eq!(draft[0].name, "sketch.png");
+    }
+
     #[test]
     fn keeping_the_last_good_state_ends_the_recovery() {
         let dir = TempDir::new().unwrap();
@@ -9006,9 +9269,9 @@ mod tests {
 
         let patch = wb.publish().unwrap();
         assert_eq!((patch.base, patch.revision), (0, 1));
-        // An empty project changes only the project slice, and what it can
-        // be made for (F-800).
-        assert_eq!(keys(&patch), ["project", "targets"]);
+        // An empty project changes only the project slice, what it can be
+        // made for (F-800), and the list of recent projects.
+        assert_eq!(keys(&patch), ["project", "recent", "targets"]);
         let shown = wb.snapshot();
         assert_eq!(shown.revision, 1);
         let info = project(&shown.slices);
@@ -9143,6 +9406,14 @@ mod tests {
         assert_eq!(slices.parameters.len(), 1);
     }
 
+    /// What the window shows without a project: the recent ones alone.
+    fn nothing_open(wb: &Workbench) -> Slices {
+        Slices {
+            recent: wb.recent.view(),
+            ..Slices::default()
+        }
+    }
+
     #[test]
     fn closing_saves_and_releases_the_project() {
         let dir = TempDir::new().unwrap();
@@ -9150,7 +9421,7 @@ mod tests {
         wb.close().unwrap();
         let patch = wb.publish().unwrap();
         assert_eq!(patch.set["project"], Value::Null);
-        assert_eq!(wb.snapshot().slices, Slices::default());
+        assert_eq!(wb.snapshot().slices, nothing_open(&wb));
 
         let mut other = Workbench::new();
         other.open(&folder, AT).unwrap();
@@ -9180,7 +9451,7 @@ mod tests {
         let dir = TempDir::new().unwrap();
         let (mut wb, folder) = crashed(&dir);
         let patch = wb.publish().unwrap();
-        assert_eq!(keys(&patch), ["recovery"]);
+        assert_eq!(keys(&patch), ["recent", "recovery"]);
         let recovery = wb.snapshot().slices.recovery.unwrap();
         assert_eq!(recovery.name, "gearbox");
         assert_eq!(recovery.edits, ["Hand edit"]);
@@ -9257,7 +9528,7 @@ mod tests {
 
         // Closing leaves the edits for the next open.
         wb.close().unwrap();
-        assert_eq!(wb.slices(), Slices::default());
+        assert_eq!(wb.slices(), nothing_open(&wb));
         wb.open(&folder, AT).unwrap();
         assert!(wb.slices().recovery.is_some());
     }

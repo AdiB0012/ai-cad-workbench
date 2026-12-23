@@ -21,6 +21,11 @@ The face numbers index the `faces` list of the rebuild result, which holds
 each face's names (Appendix B, 5.1), so the viewport can turn a picked
 triangle into a named reference (F-110). An edge on the seam of a single
 face lies between that face and itself.
+
+Each edge says whether its two faces meet smoothly there, so the viewport
+can draw the border of a rounding lighter than a sharp edge (F-109). The
+angle comes from the kernel's surfaces: a mesh has a crease at every edge
+of a round face.
 """
 
 from __future__ import annotations
@@ -37,10 +42,13 @@ from pathlib import Path
 import numpy as np
 from OCP.Bnd import Bnd_Box
 from OCP.BRep import BRep_Tool
+from OCP.BRepAdaptor import BRepAdaptor_Curve2d
 from OCP.BRepBndLib import BRepBndLib
+from OCP.BRepGProp import BRepGProp_Face
 from OCP.BRepLib import BRepLib_ToolTriangulatedShape
 from OCP.BRepMesh import BRepMesh_IncrementalMesh
 from OCP.BRepTools import BRepTools
+from OCP.gp import gp, gp_Pnt, gp_Vec
 from OCP.TopAbs import TopAbs_EDGE, TopAbs_REVERSED
 from OCP.TopExp import TopExp_Explorer
 from OCP.TopLoc import TopLoc_Location
@@ -49,7 +57,7 @@ from OCP.TopoDS import TopoDS, TopoDS_Edge, TopoDS_Face, TopoDS_Shape
 from acw_geometry.naming import faces_of
 
 MAGIC = b"ACWM"
-VERSION = 1
+VERSION = 2
 HEADER = struct.Struct("<4s7I")
 
 # Fixed tolerances (NF-09). The chord may stray from the surface by this
@@ -57,6 +65,15 @@ HEADER = struct.Struct("<4s7I")
 LINEAR_SHARE = 0.001
 LINEAR_FLOOR_MM = 0.01
 ANGULAR_RAD = math.radians(20.0)
+
+# Two faces meet smoothly where the surface turns by at most this along their
+# whole edge. It is what Rhino takes unless told otherwise, 1 degree
+# (RhinoCommon, `BrepEdge.IsSmoothManifoldEdge`). Much less would call a smooth
+# loft creased: where its profiles change fast, two of its strips can stray
+# from each other by most of a degree.
+CREASE_RAD = math.radians(1.0)
+# How many points along an edge the crease is measured at.
+CREASE_POINTS = 48
 
 # A temporary file older than this was left by a worker that was killed
 # while it wrote: a write takes milliseconds.
@@ -118,6 +135,38 @@ def _edges_between(faces: list[TopoDS_Face]) -> list[tuple[TopoDS_Edge, int, int
             for item in found]
 
 
+def _smooth(edge: TopoDS_Edge, first: TopoDS_Face, second: TopoDS_Face) -> bool:
+    """Whether the two faces meet at `edge` without a crease along its whole
+    length: at each point their outward normals are at most `CREASE_RAD`
+    apart. A seam has the same face on both sides.
+
+    The kernel's own `BRepLib.ContinuityOfFaces` does not serve: it calls
+    every border of a rounded foot of an oval loft creased, though the
+    normals there agree to 1e-4 degrees.
+    """
+    # The second face meets the edge the other way round, which also gives
+    # the other side of a seam.
+    turned = TopoDS.Edge(edge.Reversed())
+    sides = [(BRepAdaptor_Curve2d(edge, first), BRepGProp_Face(first), gp_Vec()),
+             (BRepAdaptor_Curve2d(turned, second), BRepGProp_Face(second), gp_Vec())]
+    start, end = sides[0][0].FirstParameter(), sides[0][0].LastParameter()
+    point = gp_Pnt()
+    measured = False
+    for i in range(CREASE_POINTS):
+        # Never the ends themselves: a surface may have no normal at its tip.
+        t = start + (end - start) * (i + 0.5) / CREASE_POINTS
+        for curve, surface, normal in sides:
+            uv = curve.Value(t)
+            surface.Normal(uv.X(), uv.Y(), point, normal)
+        one, other = sides[0][2], sides[1][2]
+        if min(one.Magnitude(), other.Magnitude()) <= gp.Resolution_s():
+            continue
+        if one.Angle(other) > CREASE_RAD:
+            return False
+        measured = True
+    return measured
+
+
 def tessellate(shape: TopoDS_Shape) -> Mesh:
     """The display mesh of `shape`."""
     BRepTools.Clean_s(shape)
@@ -157,6 +206,7 @@ def tessellate(shape: TopoDS_Shape) -> Mesh:
         face_start.append(len(triangles) // 3)
 
     edge_faces: list[int] = []
+    edge_smooth: list[int] = []
     edge_start = [0]
     points: list[float] = []
     for edge, first, second in _edges_between(faces):
@@ -171,6 +221,7 @@ def tessellate(shape: TopoDS_Shape) -> Mesh:
                 point = triangulation.Node(nodes.Value(i)).Transformed(transform)
                 points += (point.X(), point.Y(), point.Z())
         edge_faces += (first, second)
+        edge_smooth.append(int(_smooth(edge, faces[first], faces[second])))
         edge_start.append(len(points) // 3)
 
     count = len(triangles) // 3
@@ -183,6 +234,7 @@ def tessellate(shape: TopoDS_Shape) -> Mesh:
         np.asarray(triangles, dtype="<u4").tobytes(),
         np.asarray(face_start, dtype="<u4").tobytes(),
         np.asarray(edge_faces, dtype="<u4").tobytes(),
+        np.asarray(edge_smooth, dtype="<u4").tobytes(),
         np.asarray(edge_start, dtype="<u4").tobytes(),
         np.asarray(points, dtype="<f4").tobytes(),
     ])

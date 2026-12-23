@@ -32,6 +32,9 @@ acw-rules = { path = "../acw-rules" }
 acw-store = { path = "../acw-store" }
 acw-tools = { path = "../acw-tools" }
 acw-workers = { path = "../acw-workers" }
+# Pictures of the recent projects cross the IPC as text; already in the tree
+# through acw-gateway.
+base64 = "0.23.1"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 tauri = { version = "2.13.1", features = [] }

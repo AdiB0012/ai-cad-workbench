@@ -29,7 +29,8 @@ import {
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import type { Pose } from '../core';
 import { GhostLayer } from './ghost';
-import { edgeSegments, segmentEdges, type ParsedMesh } from './mesh';
+import { edgeLines, LIGHTER_SHARE, type ParsedMesh, type SmoothLines } from './mesh';
+import { PICTURE_HEIGHT, PICTURE_WIDTH, pictureScene } from './picture';
 import { PlateLayer, type PlateDrawing } from './plate';
 import { stand } from './pose';
 import { SkeletonLayer, type SkeletonMark } from './skeleton';
@@ -106,15 +107,22 @@ export interface SceneBody {
   standard: boolean;
 }
 
+/** Some of a body's edges as the scene draws them: the sharp ones, or the smooth ones. */
+interface DrawnEdges {
+  lines: LineSegments;
+  /** The edge each segment of `lines` belongs to. */
+  segmentEdge: Uint32Array;
+}
+
 /** What the scene keeps of one body: its faces, its edges and the inside a cut shows. */
 interface Drawn {
   group: Group;
   mesh: Mesh;
-  edges: LineSegments;
+  sharp: DrawnEdges;
+  /** The borders between smoothly joined faces, which the view may draw lighter or not at all (F-109). */
+  smooth: DrawnEdges;
   cut: Mesh;
   parsed: ParsedMesh;
-  /** The edge each segment of `edges` belongs to. */
-  segmentEdge: Uint32Array;
   /** Its part waits for a rebuild. */
   waiting: boolean;
   /** It shows standard parts. */
@@ -126,6 +134,14 @@ const WAITING_OPACITY = 0.4;
 
 /** How see-through every body is in the transparent view. */
 const TRANSPARENT_OPACITY = 0.3;
+
+/**
+ * When lighter lines and the marks of picked edges are drawn among what is
+ * see-through: before every face, as the sharp edges are, so a face in front
+ * dims all of them alike. The marks come second, to lie over the lines.
+ */
+const LIGHTER_ORDER = -2;
+const MARK_ORDER = -1;
 
 /** "Fit view" leaves this share of the view around the model. */
 const FIT_MARGIN = 1.15;
@@ -189,6 +205,10 @@ export class ViewportScene {
   private readonly waitingStandardFaces = this.standardMaterial();
   private readonly edges = new LineBasicMaterial();
   private readonly waitingEdges = this.edges.clone();
+  /** The lines between smoothly joined faces while they are lighter than sharp edges. */
+  private readonly lighterEdges = this.edges.clone();
+  private readonly waitingLighterEdges = this.edges.clone();
+  private smoothLines: SmoothLines = 'lighter';
   /**
    * The inside faces a cut shows. Drawing a body's back faces in their own
    * colour closes the cut to the eye; the core computes no cap.
@@ -214,7 +234,8 @@ export class ViewportScene {
     transparent: true,
     opacity: 0.55,
   });
-  private readonly selectedEdges = new LineBasicMaterial();
+  /** Solid, but drawn with the see-through lines: a lighter line lies under the mark, not over it. */
+  private readonly selectedEdges = new LineBasicMaterial({ transparent: true });
   private selectionMarks: (Mesh | LineSegments)[] = [];
   private readonly raycaster = new Raycaster();
   /**
@@ -297,7 +318,8 @@ export class ViewportScene {
         });
         this.scene.remove(drawn.group);
         drawn.mesh.geometry.dispose();
-        drawn.edges.geometry.dispose();
+        drawn.sharp.lines.geometry.dispose();
+        drawn.smooth.lines.geometry.dispose();
         this.bodies.delete(key);
       }
     }
@@ -340,7 +362,13 @@ export class ViewportScene {
     } else {
       drawn.mesh.material = dim ? this.waitingFaces : this.faces;
     }
-    drawn.edges.material = dim ? this.waitingEdges : this.edges;
+    drawn.sharp.lines.material = dim ? this.waitingEdges : this.edges;
+    if (this.smoothLines === 'lighter') {
+      drawn.smooth.lines.material = dim ? this.waitingLighterEdges : this.lighterEdges;
+    } else {
+      drawn.smooth.lines.material = drawn.sharp.lines.material;
+    }
+    drawn.smooth.lines.visible = this.smoothLines !== 'hidden';
     drawn.cut.material = dim ? this.waitingCut : this.cut;
     drawn.cut.visible = this.showsCut();
     drawn.group.visible = !this.hidden.has(key);
@@ -451,6 +479,16 @@ export class ViewportScene {
     }
   }
 
+  /** Draws the lines between smoothly joined faces like sharp edges, lighter, or not at all (F-109). */
+  setSmoothLines(how: SmoothLines): void {
+    this.smoothLines = how;
+    this.ghost.setSmoothLines(how);
+    for (const [key, drawn] of this.bodies) {
+      this.dress(key, drawn);
+    }
+    this.requestRender();
+  }
+
   /** The box around the bodies in view and the ghost, in mm. */
   private box(): Box3 {
     const box = new Box3();
@@ -501,7 +539,8 @@ export class ViewportScene {
    * The edge or face under the point `x`, `y` of the canvas, in CSS
    * pixels, or `null`. An edge within a few pixels on the screen wins over
    * the face it bounds, at any depth, unless a face lies in front of it.
-   * What the section view hides cannot be picked, nor can a hidden body.
+   * What the section view hides cannot be picked, nor can a hidden body or
+   * a line between smooth faces that the view does not draw.
    */
   pickEdgeOrFace(x: number, y: number): FaceAt | EdgeAt | null {
     const face = this.pick(x, y);
@@ -518,9 +557,11 @@ export class ViewportScene {
       return [((p.x + 1) / 2) * width, ((1 - p.y) / 2) * height, p.z];
     };
     let best: { body: string; edge: number; distance: number } | null = null;
-    for (const [body, drawn] of this.shown()) {
-      const points = drawn.edges.geometry.getAttribute('position');
-      const { matrixWorld } = drawn.group;
+    const edges = this.shown().flatMap(([body, { group, sharp, smooth }]) =>
+      [sharp, smooth].filter(({ lines }) => lines.visible).map((drawn) => ({ body, matrixWorld: group.matrixWorld, ...drawn })),
+    );
+    for (const { body, matrixWorld, lines, segmentEdge } of edges) {
+      const points = lines.geometry.getAttribute('position');
       for (let segment = 0; 2 * segment + 1 < points.count; segment += 1) {
         a.fromBufferAttribute(points, 2 * segment).applyMatrix4(matrixWorld);
         b.fromBufferAttribute(points, 2 * segment + 1).applyMatrix4(matrixWorld);
@@ -542,7 +583,7 @@ export class ViewportScene {
         if ((this.section && point[this.section.axis] > this.section.at) || this.covered(point, height)) {
           continue;
         }
-        const edge = drawn.segmentEdge[segment];
+        const edge = segmentEdge[segment];
         if (edge !== undefined) {
           best = { body, edge, distance };
         }
@@ -620,6 +661,7 @@ export class ViewportScene {
       const geometry = new BufferGeometry();
       geometry.setAttribute('position', new BufferAttribute(Float32Array.from(points), 3));
       const mark = new LineSegments(geometry, this.selectedEdges);
+      mark.renderOrder = MARK_ORDER;
       drawn.group.add(mark);
       this.selectionMarks.push(mark);
     }
@@ -689,6 +731,8 @@ export class ViewportScene {
       [this.standardFaces, faceLook(this.transparent, false)],
       [this.waitingStandardFaces, faceLook(this.transparent, true)],
       [this.waitingEdges, faceLook(false, true)],
+      [this.lighterEdges, lighterLook(false)],
+      [this.waitingLighterEdges, lighterLook(true)],
       [this.waitingCut, faceLook(false, true)],
     ];
     for (const [material, look] of looks) {
@@ -701,6 +745,8 @@ export class ViewportScene {
       this.waitingStandardFaces,
       this.edges,
       this.waitingEdges,
+      this.lighterEdges,
+      this.waitingLighterEdges,
       this.cut,
       this.waitingCut,
       this.pickedFaces,
@@ -723,15 +769,20 @@ export class ViewportScene {
     geometry.setAttribute('normal', new BufferAttribute(parsed.normals, 3));
     geometry.setIndex(new BufferAttribute(parsed.triangles, 1));
     geometry.computeBoundingSphere();
-    const lines = new BufferGeometry();
-    lines.setAttribute('position', new BufferAttribute(edgeSegments(parsed), 3));
+    const edges = (smooth: boolean): DrawnEdges => {
+      const { points, edges: segmentEdge } = edgeLines(parsed, smooth);
+      const lines = new BufferGeometry();
+      lines.setAttribute('position', new BufferAttribute(points, 3));
+      return { lines: new LineSegments(lines, this.edges), segmentEdge };
+    };
+    const [sharp, smooth] = [edges(false), edges(true)];
+    smooth.lines.renderOrder = LIGHTER_ORDER;
     const group = new Group();
     const mesh = new Mesh(geometry, this.faces);
-    const edges = new LineSegments(lines, this.edges);
     const cut = new Mesh(geometry, this.cut);
     cut.visible = this.showsCut();
-    group.add(mesh, cut, edges);
-    return { group, mesh, edges, cut, parsed, segmentEdge: segmentEdges(parsed), waiting: false, standard: false };
+    group.add(mesh, cut, sharp.lines, smooth.lines);
+    return { group, mesh, sharp, smooth, cut, parsed, waiting: false, standard: false };
   }
 
   /**
@@ -777,7 +828,7 @@ export class ViewportScene {
     for (const material of [this.standardFaces, this.waitingStandardFaces]) {
       material.color.set(colors.standardPart);
     }
-    for (const material of [this.edges, this.waitingEdges]) {
+    for (const material of [this.edges, this.waitingEdges, this.lighterEdges, this.waitingLighterEdges]) {
       material.color.set(colors.modelEdge);
     }
     this.cut.color.set(colors.modelCut);
@@ -921,6 +972,33 @@ export class ViewportScene {
     this.requestRender();
   }
 
+  /**
+   * A small picture of `bodies` alone, whatever the view shows of them
+   * (ACW-96), or `null` without any. It is drawn on the view's own canvas,
+   * which a second WebGL context would cost more than, and the view is drawn
+   * again before the browser shows a frame, so nothing of it is seen.
+   */
+  picture(bodies: SceneBody[]): HTMLCanvasElement | null {
+    const copy = document.createElement('canvas');
+    copy.width = PICTURE_WIDTH;
+    copy.height = PICTURE_HEIGHT;
+    const flat = copy.getContext('2d');
+    if (bodies.length === 0 || !flat) {
+      return null;
+    }
+    const size = this.renderer.getSize(new Vector2());
+    const { scene, camera, dispose } = pictureScene(bodies, this.colors);
+    this.renderer.setPixelRatio(1);
+    this.renderer.setSize(PICTURE_WIDTH, PICTURE_HEIGHT, false);
+    this.renderer.render(scene, camera);
+    flat.drawImage(this.renderer.domElement, 0, 0);
+    dispose();
+    this.renderer.setPixelRatio(window.devicePixelRatio);
+    this.renderer.setSize(size.x, size.y, false);
+    this.renderer.render(this.scene, this.camera);
+    return copy;
+  }
+
   private requestRender(): void {
     if (this.frame !== 0) {
       return;
@@ -954,6 +1032,8 @@ export class ViewportScene {
       this.waitingStandardFaces,
       this.edges,
       this.waitingEdges,
+      this.lighterEdges,
+      this.waitingLighterEdges,
       this.cut,
       this.waitingCut,
       this.pickedFaces,
@@ -1007,4 +1087,9 @@ export function faceLook(transparent: boolean, waiting: boolean): {
 } {
   const opacity = (transparent ? TRANSPARENT_OPACITY : 1) * (waiting ? WAITING_OPACITY : 1);
   return { transparent: opacity < 1, opacity, depthWrite: opacity === 1 };
+}
+
+/** How a line between smoothly joined faces is drawn while it is lighter than a sharp edge. */
+export function lighterLook(waiting: boolean): ReturnType<typeof faceLook> {
+  return { transparent: true, opacity: faceLook(false, waiting).opacity * LIGHTER_SHARE, depthWrite: false };
 }

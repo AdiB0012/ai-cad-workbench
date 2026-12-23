@@ -9,7 +9,8 @@ import { open } from './app';
 // shape in one place, and beside a side pod.
 
 const project = (page: Page) => page.getByRole('complementary', { name: 'Project', exact: true });
-const canvas = (page: Page) => page.getByRole('main').locator('canvas');
+// Hidden too: without a project, the start page covers the view.
+const canvas = (page: Page) => page.getByRole('main', { includeHidden: true }).locator('canvas');
 const selection = (page: Page) => page.getByRole('region', { name: 'Selection' });
 const hiddenParts = (page: Page) => page.getByRole('status', { name: 'View status' });
 const viewMenu = (page: Page) => page.getByRole('button', { name: /^View: / });
@@ -273,9 +274,11 @@ for (const theme of ['light', 'dark'] as const) {
 test('the view menu lists the views with their keys, and marks the one that shows', async ({ page }) => {
   await openCar(page);
   await viewMenu(page).click();
-  const menu = page.getByRole('menu', { name: 'Look from a standard view' });
+  const menu = page.getByRole('menu', { name: 'Standard views and lines' });
   const items = menu.getByRole('menuitemradio');
-  await expect(items).toHaveText(['Iso 0', 'Front 1', 'Back 4', 'Left 6', 'Right 3', 'Top 2', 'Bottom 5']);
+  const lines = menu.getByRole('group', { name: 'Lines between smooth faces' }).getByRole('menuitemradio');
+  await expect(lines).toHaveText(['Like sharp edges', 'Lighter', 'Hidden']);
+  await expect(items).toHaveText(['Iso 0', 'Front 1', 'Back 4', 'Left 6', 'Right 3', 'Top 2', 'Bottom 5', 'Like sharp edges', 'Lighter', 'Hidden']);
   await expect(items.nth(0)).toHaveAttribute('aria-checked', 'true');
   await expect(items.nth(0)).toBeFocused();
   await page.keyboard.press('ArrowDown');
@@ -473,7 +476,7 @@ test('another project starts with every part in view, and one part alone has not
   await page.keyboard.press('Enter');
   await expect(canvas(page)).toHaveAttribute('data-bodies', '0');
   await page.evaluate(() => window.__acwMockCore?.pickFolder('/projects/car'));
-  await project(page).getByRole('button', { name: 'Open project…' }).click();
+  await page.getByRole('main', { name: 'Your projects' }).getByRole('button', { name: 'Open project…' }).click();
   await shows(page, PARTS);
 });
 

@@ -1,9 +1,11 @@
 """Display meshes: the file layout, faces with their names, outward triangles
-and normals, edges between faces, and the same bytes on every rebuild (NF-09)."""
+and normals, edges between faces and which of them are smooth (F-109), and the
+same bytes on every rebuild (NF-09)."""
 
 from __future__ import annotations
 
 import hashlib
+import math
 import os
 import struct
 import sys
@@ -20,11 +22,18 @@ from acw_geometry.mesh import (
     FILE_MODE, LINEAR_FLOOR_MM, LINEAR_SHARE, STALE_PART_S, deflection, sweep, tessellate, write,
 )
 from acw_geometry.rebuild import rebuild_part, replay
+from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeEdge, BRepBuilderAPI_Sewing
+from OCP.BRepFill import BRepFill
 from OCP.BRepMesh import BRepMesh_IncrementalMesh
 from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt, gp_Trsf
 from OCP.TopLoc import TopLoc_Location
+from OCP.TopoDS import TopoDS_Shape
 
-from test_rebuild import extrude, rect, sketch
+from test_blends import edge, fillet
+from test_loft import through
+from test_profiles import arc, line
+from test_rebuild import extrude, part, rect, sketch
+from test_shapes import request
 from test_server import ready_kernel
 
 HEADER = struct.Struct("<4s7I")
@@ -33,13 +42,13 @@ HEADER = struct.Struct("<4s7I")
 def read(data: bytes) -> dict[str, Any]:
     """The sections of a mesh file, as the architecture lays them out."""
     magic, version, v, t, f, e, p, zero = HEADER.unpack_from(data)
-    assert (magic, version, zero) == (b"ACWM", 1, 0)
+    assert (magic, version, zero) == (b"ACWM", 2, 0)
     at = HEADER.size
     out: dict[str, Any] = {}
     for name, dtype, count, width in [
         ("positions", "<f4", v, 3), ("normals", "<f4", v, 3), ("triangles", "<u4", t, 3),
         ("face_start", "<u4", f + 1, 1), ("edge_faces", "<u4", e, 2),
-        ("edge_start", "<u4", e + 1, 1), ("edge_points", "<f4", p, 3),
+        ("edge_smooth", "<u4", e, 1), ("edge_start", "<u4", e + 1, 1), ("edge_points", "<f4", p, 3),
     ]:
         size = count * width
         array = np.frombuffer(data, dtype=dtype, count=size, offset=at)
@@ -126,6 +135,107 @@ def test_a_hole_s_wall_faces_into_the_hole_and_its_seam_lies_on_it(tmp_path: Pat
     assert [wall, wall] in mesh["edge_faces"].tolist()
     # The result lists the same edges by their faces, for naming an edge.
     assert body["mesh"]["edges"] == mesh["edge_faces"].tolist()
+
+
+# ---- Smooth edges --------------------------------------------------------
+
+
+def smooth(params: dict[str, Any]) -> dict[tuple[str, str], bool]:
+    """Whether each two faces of the part meet smoothly, by their first names."""
+    body = replay(params)[0].bodies["main"]
+    made = tessellate(body.shape)
+    names = [body.names.names_of(face)[0] for face in made.faces]
+    out: dict[tuple[str, str], bool] = {}
+    for (a, b), flag in zip(made.edges, read(made.data)["edge_smooth"], strict=True):
+        one, other = sorted((names[a], names[b]))
+        # Two faces that meet at several edges meet alike at each of them.
+        assert out.setdefault((one, other), bool(flag)) == bool(flag)
+    return out
+
+
+def test_the_borders_of_a_rounding_are_smooth_and_a_sharp_edge_is_not() -> None:
+    found = smooth(request("rounded_plate"))
+    sides = {f"base.side[plate.{s}]" for s in
+             ("south", "south_east", "east", "north_east", "north", "north_west", "west", "south_west")}
+    # The round corners run into the straight sides, and the rounded rim into
+    # the sides, the top and itself.
+    assert found["base.side[plate.south]", "base.side[plate.south_east]"]
+    assert found["base.end", "rim.face"] and found["rim.face", "rim.face"]
+    assert all(found[side, "rim.face"] for side in sides)
+    # The bottom has no rounding, and neither has the hole in the east side.
+    assert not any(found[side, "base.start"] for side in sides)
+    assert not found["base.side[plate.east]", "stop[a].wall"] and not found["stop[a].floor", "stop[a].wall"]
+
+
+def bent(turn_deg: float) -> dict[str, Any]:
+    """A plate whose front runs straight for 10 mm and then turns by `turn_deg`."""
+    y = 10.0 * math.tan(math.radians(turn_deg))
+    corners = [(0.0, 0.0), (10.0, 0.0), (20.0, y), (20.0, 10.0), (0.0, 10.0)]
+    sides = [line(f"e{i}", list(a), list(b))
+             for i, (a, b) in enumerate(zip(corners, corners[1:] + corners[:1], strict=True))]
+    return part(sketch("s", sides), extrude("p", "s", 5.0))
+
+
+@pytest.mark.parametrize(("turn_deg", "is_smooth"), [(0.9, True), (1.1, False), (3.0, False)])
+def test_a_crease_of_more_than_a_degree_is_a_sharp_edge(turn_deg: float, is_smooth: bool) -> None:
+    assert smooth(bent(turn_deg))["p.side[e0]", "p.side[e1]"] is is_smooth
+
+
+def between(shape: TopoDS_Shape) -> list[bool]:
+    """Whether each edge between two faces of `shape` is smooth."""
+    mesh = read(tessellate(shape).data)
+    return [bool(flag) for (a, b), flag in zip(mesh["edge_faces"], mesh["edge_smooth"], strict=True) if a != b]
+
+
+@pytest.mark.parametrize(("rise_mm", "is_smooth"), [(0.05, True), (0.25, False)])
+def test_a_crease_counts_where_it_is_largest(rise_mm: float, is_smooth: bool) -> None:
+    def straight(a: tuple[float, float, float], b: tuple[float, float, float]) -> Any:
+        return BRepBuilderAPI_MakeEdge(gp_Pnt(*a), gp_Pnt(*b)).Edge()
+
+    # Two strips 5 mm wide: the first is flat, and the second leaves it flat
+    # at x = 0 and twists up to `rise_mm` at x = 10, so by up to 0.6 or 2.9 degrees.
+    middle = straight((0, 0, 0), (10, 0, 0))
+    sewing = BRepBuilderAPI_Sewing(1e-6)
+    sewing.Add(BRepFill.Face_s(straight((0, -5, 0), (10, -5, 0)), middle))
+    sewing.Add(BRepFill.Face_s(middle, straight((0, 5, 0), (10, 5, rise_mm))))
+    sewing.Perform()
+    assert between(sewing.SewedShape()) == [is_smooth]
+
+
+def test_two_faces_that_fold_back_on_each_other_are_not_smooth() -> None:
+    # The arc leaves the base along it, so the wedge between them starts with
+    # no angle at all: a knife edge, not a smooth join.
+    r = 5.0
+    lean = r * math.sqrt(0.5)
+    wedge = [arc("arc", [0.0, 0.0], [lean, r - lean], [r, r]),
+             line("back", [r, r], [r, 0.0]), line("base", [r, 0.0], [0.0, 0.0])]
+    found = smooth(part(sketch("s", wedge), extrude("w", "s", 3.0)))
+    assert found["w.side[arc]", "w.side[base]"] is False
+
+
+def test_the_seam_of_a_round_face_is_smooth() -> None:
+    found = smooth(plate(None, hole=True))
+    assert found["bore.side[c]", "bore.side[c]"] is True
+    assert not found["bore.side[c]", "plate.end"]
+
+
+def oval(length: float, width: float) -> list[dict[str, Any]]:
+    """Two straight sides, and a half circle at either end."""
+    e, r = (length - width) / 2.0, width / 2.0
+    return [line("front", [-e, -r], [e, -r]), arc("right", [e, -r], [e + r, 0.0], [e, r]),
+            line("back", [e, r], [-e, r]), arc("left", [-e, r], [-e - r, 0.0], [-e, -r])]
+
+
+def test_the_rounded_foot_of_a_loft_is_smooth() -> None:
+    # The kernel's own check of an edge calls every border of this foot creased.
+    vase = through([oval(60.0, 30.0), oval(50.0, 28.0), oval(64.0, 40.0)])
+    found = smooth(part(*vase, fillet("foot", [edge("e", ["l.start", "l.side[front]"])], 3.0)))
+    assert found["foot.face", "l.start"] and found["foot.face", "foot.face"]
+    for side in ("front", "right", "back", "left"):
+        assert found["foot.face", f"l.side[{side}]"]
+        assert not found["l.end", f"l.side[{side}]"]
+    # The strips between the ovals' corners run into each other too.
+    assert found["l.side[front]", "l.side[right]"]
 
 
 def test_the_same_part_gives_the_same_file(tmp_path: Path) -> None:

@@ -34,6 +34,7 @@ const EMPTY: Slices = {
   target_change: null,
   first_run: { open: false, printer_picked: false, printable_s: null },
   slicer: { looked: false, found: [], chosen: null, in_use: null },
+  recent: { items: [], error: null },
 };
 
 function project(name: string, revision = 0): Slices['project'] {
