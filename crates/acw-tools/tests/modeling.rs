@@ -667,6 +667,77 @@ fn edit_sketch_changes_entities_by_id() {
     );
 }
 
+/// F-101: a rectangle, a slot and a polygon are one entity each, by their
+/// sizes. The core draws them, measures them and names their sides.
+#[test]
+fn a_shape_is_one_entity_by_its_sizes() {
+    use std::f64::consts::PI;
+    let mut path = project(Box::new(Kernel::default()));
+    let rect = |radius: Value| {
+        json!({ "id": "r", "rect": { "centre_mm": [0, 0], "length_mm": 60,
+                "width_mm": { "expr": "rail_h * 5" }, "corner_radius_mm": radius } })
+    };
+    let sketch = json!({
+        "part": "plate", "id": "outline", "intent": "A rounded plate with a slot and a nut's seat",
+        "on": { "plane": "XY" },
+        "entities": [
+            rect(json!({ "expr": "t" })),
+            { "id": "a", "slot": { "centre_mm": [15, 0], "between_centres_mm": 8, "width_mm": 3.4,
+                                   "angle_deg": 90 } },
+            { "id": "p", "polygon": { "centre_mm": [-15, 0], "sides": 6, "across_flats_mm": 5.5 } }
+        ]
+    });
+    let added = hand(&mut path, "add_sketch", sketch);
+    assert!(added.ok, "{added:?}");
+    assert_eq!(added.measure["closed_loops"], json!(3));
+    assert_eq!(added.measure["open_chains"], json!(0));
+    let slot = 8.0 * 3.4 + PI * 1.7 * 1.7;
+    let hexagon = 6.0 * 2.75 * 2.75 * (PI / 6.0).tan();
+    let area = 60.0 * 40.0 - (4.0 - PI) * 16.0 - slot - hexagon;
+    let measured = added.measure["area_mm2"].as_f64().unwrap();
+    assert!((measured - area).abs() < 1e-6, "{measured} is not {area}");
+    // The graph holds the sizes, never the lines and arcs.
+    assert_eq!(
+        features(&path, "plate")[0]["entities"][0],
+        json!({ "id": "r", "rect": { "centre": ["0 mm", "0 mm"], "length": "60 mm",
+                "width": "rail_h * 5", "corner_radius": "t" } })
+    );
+
+    let plate = extrude("plate", "outline", json!(4), "new");
+    let made = hand(&mut path, "add_extrude", plate);
+    let names = made.measure["faces_made"].as_array().unwrap();
+    for face in [
+        "plate.side[r.south_east]",
+        "plate.side[a.west]",
+        "plate.side[p.s6]",
+    ] {
+        assert!(names.contains(&json!(face)), "{face} is not in {names:?}");
+    }
+    // A size that follows a parameter counts as its use (F-102).
+    let set = json!({ "name": "t", "value": "6 mm" });
+    let set = hand(&mut path, "set_parameter", set);
+    assert!(set.ok, "{set:?}");
+    assert_eq!(set.measure["used_by"], json!(["plate/outline"]));
+
+    // Another radius makes no new names, and one too large says which fits.
+    let edit =
+        |radius: f64| json!({ "part": "plate", "id": "outline", "upsert": [rect(json!(radius))] });
+    let edited = hand(&mut path, "edit_sketch", edit(12.0));
+    assert!(edited.ok, "{edited:?}");
+    assert_eq!(edited.measure["faces_made"], json!([]));
+    let refused = hand(&mut path, "edit_sketch", edit(20.5)).error.unwrap();
+    assert_eq!(refused.code, ErrorCode::InvalidInput);
+    assert_eq!(refused.feature.as_deref(), Some("outline"));
+    assert_eq!(
+        refused.field.as_deref(),
+        Some("entities[0].rect.corner_radius")
+    );
+    assert!(
+        refused.message.contains("the largest that fits is 20 mm"),
+        "{refused}"
+    );
+}
+
 #[test]
 fn edit_sketch_refuses_what_it_cannot_do() {
     let mut path = sketched_plate();

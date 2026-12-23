@@ -26,23 +26,34 @@
 //!   no place on the plate clear of its exclusion zones: the box cannot
 //!   say whether the part's outline clears them. Each keeps a plan from
 //!   being shown as done.
+//! - **A key size is a slider that works.** The plan names the sizes the
+//!   user can change later (F-102, F-107). Once the build is done, each one
+//!   is a parameter with the planned value, something uses it, and the
+//!   parts still rebuild when it moves a little one way or the other. Its
+//!   check comes after the assertions, as `parameters.<name>`; an
+//!   assertion's id holds no period, so the two cannot meet.
 //! - **After each step, only what is kept.** [`Depth::Quick`] reads the
 //!   rebuilds the gate kept and asks the kernel nothing, so it is cheap
 //!   enough to run after every call of a turn. What needs the kernel, and
 //!   a hole feature a later step makes, wait for [`Depth::Full`], when the
 //!   build is done.
 
+use std::collections::BTreeSet;
+
 use acw_checks::{Check as PrintCheck, CheckResult, Status as PrintStatus};
-use acw_core::ProjectState;
+use acw_core::{ChangeSet, ProjectState};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use acw_print::VolumeVerdict;
 
-use crate::error::ErrorCode;
+use crate::core_executor::{features_using, layout_using};
+use crate::error::{ErrorCode, ToolError};
 use crate::geometry::{Gate, all_names, part_size};
+use crate::parameter::unit_of;
 use crate::target::{imported_printer, made_for};
-use crate::tools::submit_plan::{Assertion, AssertionKind, SubmitPlanInput};
+use crate::tools::ParameterUnit;
+use crate::tools::submit_plan::{Assertion, AssertionKind, PlanParameter, SubmitPlanInput};
 use crate::types::BaseAxis;
 
 /// Two lengths closer than this, in mm, are equal: the kernel's numbers
@@ -80,7 +91,7 @@ pub enum Status {
 /// One assertion as Verify found it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Check {
-    /// The assertion's id in the plan.
+    /// The assertion's id in the plan, or `parameters.<name>` for a key size.
     pub id: String,
     pub status: Status,
     /// The length code measured, in mm: the extent for `size`, the
@@ -110,7 +121,8 @@ impl Check {
     }
 }
 
-/// The plan's assertions as Verify found them, in the plan's order.
+/// The plan's assertions as Verify found them, in the plan's order, then
+/// its key sizes.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Verdict {
     pub checks: Vec<Check>,
@@ -142,7 +154,7 @@ pub fn verify(
     depth: Depth,
     parts: Option<&[String]>,
 ) -> Verdict {
-    let checks = plan
+    let mut checks: Vec<Check> = plan
         .assertions
         .iter()
         .filter(|a| {
@@ -154,7 +166,142 @@ pub fn verify(
         })
         .map(|a| check(a, state, gate, depth))
         .collect();
+    if depth == Depth::Full && parts.is_none() {
+        checks.extend(plan.key_sizes().map(|p| key_size(p, state, gate)));
+    }
     Verdict { checks }
+}
+
+/// How far Verify moves a key size, up first and then down: a twentieth of
+/// it, or one for a count.
+const NUDGE: f64 = 0.05;
+
+/// Whether the parameter `p` names is a size the user can change: it exists
+/// with the planned value, something uses it, and the parts that use it
+/// rebuild when it moves one way or the other.
+fn key_size(p: &PlanParameter, state: &ProjectState, gate: &mut Gate) -> Check {
+    let name = p.name.as_str();
+    let id = format!("parameters.{name}");
+    let values = state.params().evaluate();
+    let Some(value) = values.value(name) else {
+        let detail = match values.errors.get(name) {
+            Some(err) => err.to_string(),
+            None => format!("there is no parameter {name}: create it with set_parameter"),
+        };
+        return Check::failed(&id, None, detail);
+    };
+    let unit = unit_of(value);
+    let measured = (unit == Some(ParameterUnit::Mm)).then_some(value.value);
+    let planned =
+        acw_core::expr::parse(p.value.as_str()).and_then(|e| e.eval(&|other| values.value(other)));
+    match planned {
+        Ok(planned)
+            if planned.dimension == value.dimension
+                && (planned.value - value.value).abs() <= SLACK_MM => {}
+        Ok(_) => {
+            return Check::failed(&id, measured, format!("the plan says {}", p.value.as_str()));
+        }
+        Err(err) => return Check::failed(&id, measured, err.to_string()),
+    }
+    let changed = state.params().dependents(name);
+    let (features, left_out): (Vec<String>, Vec<String>) = features_using(state, &changed)
+        .into_iter()
+        .partition(|at| !suppressed(state, at));
+    let (elements, places) = layout_using(state, &changed);
+    let stands = !elements.is_empty() || !places.is_empty();
+    if features.is_empty() && !stands {
+        let who = if left_out.is_empty() {
+            format!("nothing uses {name}")
+        } else {
+            format!("only the suppressed {} uses {name}", left_out.join(", "))
+        };
+        return Check::failed(
+            &id,
+            measured,
+            format!("{who}, so changing it moves nothing: write the sizes of the features with it"),
+        );
+    }
+    let parts: BTreeSet<&str> = features
+        .iter()
+        .filter_map(|f| f.split_once('/').map(|(part, _)| part))
+        .collect();
+    let step = match unit {
+        Some(ParameterUnit::None) if value.value.fract() == 0.0 => 1.0,
+        _ if value.value == 0.0 => 1.0,
+        _ => value.value.abs() * NUDGE,
+    };
+    let suffix = match unit {
+        Some(ParameterUnit::Mm) => " mm",
+        Some(ParameterUnit::Deg) => " deg",
+        _ => "",
+    };
+    let mut refused = None;
+    for moved in [value.value + step, value.value - step] {
+        let source = format!("{moved}{suffix}");
+        let mut tried = state.clone();
+        let outcome = tried
+            .apply(&ChangeSet::default().set_parameter(name, &source))
+            .map_err(|err| ToolError::invalid("value", err.to_string()))
+            .and_then(|_| {
+                parts
+                    .iter()
+                    .try_for_each(|part| gate.rebuilds(&tried, part))
+            })
+            .and_then(|()| {
+                // F-119: where the parts stand moves with it too.
+                if stands {
+                    gate.check_places(state, &tried)?;
+                }
+                Ok(())
+            });
+        match outcome {
+            Ok(()) => return Check::passed(&id, measured),
+            Err(err)
+                if matches!(
+                    err.code,
+                    ErrorCode::WorkerCrashed | ErrorCode::LimitExceeded
+                ) =>
+            {
+                return Check::new(
+                    &id,
+                    Status::Unchecked,
+                    measured,
+                    Some(format!(
+                        "it could not be tried at {source}: {}",
+                        err.message
+                    )),
+                );
+            }
+            Err(err) => refused = refused.or(Some((source, err))),
+        }
+    }
+    let why = refused.map_or_else(String::new, |(source, err)| {
+        let at = err
+            .feature
+            .as_ref()
+            .map_or_else(String::new, |f| format!(" at {f}"));
+        format!(": {source} fails{at}, {}", err.message)
+    });
+    Check::failed(
+        &id,
+        measured,
+        format!(
+            "the model breaks when {name} moves a little{why}; write the sizes beside it so that they follow"
+        ),
+    )
+}
+
+/// Whether the feature at `part/feature` is left out of its part's build.
+fn suppressed(state: &ProjectState, at: &str) -> bool {
+    let Some((part, id)) = at.split_once('/') else {
+        return false;
+    };
+    let features = state.part(part).and_then(|graph| graph.get("features"));
+    features
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .any(|f| f["id"] == id && f["suppressed"] == true)
 }
 
 fn check(a: &Assertion, state: &ProjectState, gate: &mut Gate, depth: Depth) -> Check {

@@ -1,0 +1,47 @@
+# A rounded rectangle under a rounded edge, and a slot given by its whole
+# length. The edge has to follow the new corners.
+id = "cable-cover"
+group = "shapes"
+title = "Cover with a cable opening and a rounded edge, then rounder corners"
+covers = ["F-101", "F-106"]
+
+[[round]]
+say = "Make a cover plate, 80 x 50 mm and 3 mm thick, with its corners rounded to 6 mm. In its middle goes an opening for cables, a slot with round ends, 20 mm long overall and 8 mm wide, along the long side. Round the plate's top edge with 1 mm all the way round, but not the opening's edge."
+questions = "none"
+
+  [[round.check]]
+  kind = "box"
+  mm = [80, 50, 3]
+
+  [[round.check]]
+  kind = "slot"
+  width_mm = 8
+  between_mm = 12
+
+  [[round.check]]
+  kind = "volume"
+  mm3 = 11415.2
+  tol_pct = 0.1
+
+  [[round.check]]
+  kind = "checks_pass"
+
+[[round]]
+say = "Make the corners 10 mm and the opening 30 mm long overall. The rounded edge stays."
+
+  [[round.check]]
+  kind = "box"
+  mm = [80, 50, 3]
+
+  [[round.check]]
+  kind = "slot"
+  width_mm = 8
+  between_mm = 22
+
+  [[round.check]]
+  kind = "volume"
+  mm3 = 11011.9
+  tol_pct = 0.1
+
+  [[round.check]]
+  kind = "checks_pass"

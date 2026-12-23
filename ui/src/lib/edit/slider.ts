@@ -28,16 +28,23 @@ export interface Range {
   step: number;
 }
 
-/** The step from 1, 2 or 5 times a power of ten that cuts `span` into about 40 steps. */
-function niceStep(span: number): number {
-  const rough = span / 40;
-  const power = 10 ** Math.floor(Math.log10(rough));
-  const factor = [1, 2, 5, 10].find((f) => f * power >= rough) ?? 10;
-  return factor * power;
+/** How many steps a slider has, about: enough for one millimetre in a 60 mm size. */
+const STEPS = 120;
+
+/** Steps of 1, 2 or 5 times a power of ten, the coarsest first: from the one that cuts `span` into about {@link STEPS} to a tenth of it. */
+function niceSteps(span: number): number[] {
+  const rough = span / STEPS;
+  const power = Math.floor(Math.log10(rough));
+  // Dividing by a whole power of ten gives the decimal itself, such as 0.2.
+  const nice = [power + 1, power, power - 1].flatMap((p) => [5, 2, 1].map((f) => (p < 0 ? f / 10 ** -p : f * 10 ** p)));
+  const first = nice.filter((step) => step >= rough * (1 - 1e-9)).length - 1;
+  return nice.slice(first, first + 4);
 }
 
 /**
  * The slider's range around `value`: zero to twice the value, on a round
+ * step that has the value itself on it, so the slider stands where the
+ * parameter does. A value with more decimals than that takes the coarsest
  * step. A whole number without a unit, such as a count, moves in whole
  * steps.
  */
@@ -46,8 +53,12 @@ export function sliderRange(value: number, unit: string): Range {
   if (value === 0) {
     return { min: -10, max: 10, step: whole ? 1 : 0.5 };
   }
-  const step = whole ? Math.max(1, niceStep(Math.abs(2 * value))) : niceStep(Math.abs(2 * value));
-  const far = Math.ceil(Math.abs(2 * value) / step) * step;
+  const size = Math.abs(value);
+  const on = (step: number) => Math.abs(size / step - Math.round(size / step)) < 1e-6;
+  const steps = niceSteps(2 * size).map((step) => (whole ? Math.max(1, step) : step));
+  const step = steps.find(on) ?? steps[0]!;
+  // Without the last digits of a product such as 82 * 0.1.
+  const far = Number((Math.ceil((2 * size) / step - 1e-6) * step).toPrecision(12));
   return value > 0 ? { min: 0, max: far, step } : { min: -far, max: 0, step };
 }
 

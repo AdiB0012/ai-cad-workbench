@@ -111,14 +111,14 @@ test('what the user needs changes the list and the recommendation, and the piece
   await apart.getByRole('radio', { name: 'No, glue is fine' }).check();
   await expect(kinds(page).getByRole('radio', { name: /Scarf joint/ })).toBeChecked();
   // The last answer stands until the core has given the next one.
-  await page.evaluate(() => window.__acwMockCore?.slow('read_call', 400));
+  const answer = await page.evaluateHandle(() => window.__acwMockCore!.hold('read_call'));
   await apart.getByRole('radio', { name: 'Yes' }).check();
   await expect(kinds(page)).toHaveAttribute('aria-busy', 'true');
   await expect(picker(page)).not.toContainText('No joint fits this cut');
   await expect(picker(page).getByRole('region', { name: 'Scarf joint' })).toBeVisible();
   await expect(picker(page).getByRole('button', { name: 'Add the joint' })).toBeDisabled();
+  await answer.evaluate((release) => release());
   await expect(kinds(page).getByRole('radio', { name: /Screw flange/ })).toBeChecked();
-  await page.evaluate(() => window.__acwMockCore?.slow('read_call', 0));
   // A joint that holds only with glue is no choice then.
   await expect(kinds(page).getByRole('radio')).toHaveCount(7);
   await expect(kinds(page).getByRole('radio', { name: /Lap joint/ })).toHaveCount(0);

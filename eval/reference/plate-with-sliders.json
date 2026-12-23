@@ -1,0 +1,226 @@
+{
+  "replies": [
+    {
+      "text": "The request is complete, so here is the plan.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "A 60 x 40 x 5 mm plate with an M3 clearance hole in each corner",
+            "parameters": [
+              {"name": "length", "value": "60 mm"},
+              {"name": "width", "value": "40 mm"},
+              {"name": "thickness", "value": "5 mm"},
+              {"name": "edge_distance", "value": "5 mm"}
+            ],
+            "steps": [
+              "Create the part plate and name its key sizes",
+              "A plate of length x width, thickness high",
+              "Four M3 clearance holes, edge_distance in from the edges"
+            ],
+            "assertions": [
+              {
+                "id": "long",
+                "kind": "size",
+                "part": "plate",
+                "axis": "X",
+                "min_mm": 59.95,
+                "max_mm": 60.05
+              },
+              {
+                "id": "wide",
+                "kind": "size",
+                "part": "plate",
+                "axis": "Y",
+                "min_mm": 39.95,
+                "max_mm": 40.05
+              },
+              {
+                "id": "high",
+                "kind": "size",
+                "part": "plate",
+                "axis": "Z",
+                "min_mm": 4.95,
+                "max_mm": 5.05
+              },
+              {
+                "id": "screws",
+                "kind": "hole",
+                "part": "plate",
+                "feature": "screws",
+                "hole_kind": "clearance",
+                "size": "M3"
+              },
+              {"id": "checks", "kind": "checks_pass", "part": "plate"}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "The sizes first, then the plate and its holes.",
+      "calls": [
+        {"tool": "create_part", "input": {"part": "plate"}},
+        {
+          "tool": "set_parameter",
+          "input": {"name": "length", "value": "60 mm", "intent": "How long the plate is"}
+        },
+        {
+          "tool": "set_parameter",
+          "input": {"name": "width", "value": "40 mm", "intent": "How wide the plate is"}
+        },
+        {
+          "tool": "set_parameter",
+          "input": {"name": "thickness", "value": "5 mm", "intent": "How thick the plate is"}
+        },
+        {
+          "tool": "set_parameter",
+          "input": {
+            "name": "edge_distance",
+            "value": "5 mm",
+            "intent": "From the edges to the middle of each hole"
+          }
+        },
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "plate",
+            "id": "outline",
+            "intent": "The outline of the plate",
+            "on": {"plane": "XY"},
+            "entities": [
+              {
+                "id": "front",
+                "line": {
+                  "from_mm": [{"expr": "-length / 2"}, {"expr": "-width / 2"}],
+                  "to_mm": [{"expr": "length / 2"}, {"expr": "-width / 2"}]
+                }
+              },
+              {
+                "id": "right",
+                "line": {
+                  "from_mm": [{"expr": "length / 2"}, {"expr": "-width / 2"}],
+                  "to_mm": [{"expr": "length / 2"}, {"expr": "width / 2"}]
+                }
+              },
+              {
+                "id": "back",
+                "line": {
+                  "from_mm": [{"expr": "length / 2"}, {"expr": "width / 2"}],
+                  "to_mm": [{"expr": "-length / 2"}, {"expr": "width / 2"}]
+                }
+              },
+              {
+                "id": "left",
+                "line": {
+                  "from_mm": [{"expr": "-length / 2"}, {"expr": "width / 2"}],
+                  "to_mm": [{"expr": "-length / 2"}, {"expr": "-width / 2"}]
+                }
+              }
+            ]
+          }
+        },
+        {
+          "tool": "add_extrude",
+          "input": {
+            "part": "plate",
+            "id": "plate",
+            "intent": "The plate the screws hold",
+            "profile": "outline",
+            "distance_mm": {"expr": "thickness"},
+            "operation": "new"
+          }
+        },
+        {
+          "tool": "add_hole",
+          "input": {
+            "part": "plate",
+            "id": "screws",
+            "intent": "The M3 screws pass through",
+            "on": {"face": "plate.end"},
+            "kind": "clearance",
+            "size": "M3",
+            "at": [
+              {
+                "id": "front_left",
+                "at_mm": [{"expr": "edge_distance - length / 2"}, {"expr": "edge_distance - width / 2"}]
+              },
+              {
+                "id": "front_right",
+                "at_mm": [{"expr": "length / 2 - edge_distance"}, {"expr": "edge_distance - width / 2"}]
+              },
+              {
+                "id": "back_right",
+                "at_mm": [{"expr": "length / 2 - edge_distance"}, {"expr": "width / 2 - edge_distance"}]
+              },
+              {
+                "id": "back_left",
+                "at_mm": [{"expr": "edge_distance - length / 2"}, {"expr": "width / 2 - edge_distance"}]
+              }
+            ],
+            "depth_mm": "through"
+          }
+        }
+      ]
+    },
+    {
+      "text": "The plate is built. Its length, width, thickness and the holes' distance from the edges have sliders."
+    },
+    {
+      "text": "Two of its sizes change.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "The plate 80 mm long, its holes 6 mm from the edges",
+            "parameters": [{"name": "length", "value": "80 mm"}, {"name": "edge_distance", "value": "6 mm"}],
+            "steps": ["Set length to 80 mm", "Set edge_distance to 6 mm"],
+            "assertions": [
+              {
+                "id": "long",
+                "kind": "size",
+                "part": "plate",
+                "axis": "X",
+                "min_mm": 79.95,
+                "max_mm": 80.05
+              },
+              {
+                "id": "wide",
+                "kind": "size",
+                "part": "plate",
+                "axis": "Y",
+                "min_mm": 39.95,
+                "max_mm": 40.05
+              },
+              {
+                "id": "high",
+                "kind": "size",
+                "part": "plate",
+                "axis": "Z",
+                "min_mm": 4.95,
+                "max_mm": 5.05
+              },
+              {
+                "id": "screws",
+                "kind": "hole",
+                "part": "plate",
+                "feature": "screws",
+                "hole_kind": "clearance",
+                "size": "M3"
+              },
+              {"id": "checks", "kind": "checks_pass", "part": "plate"}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "Both changes.",
+      "calls": [
+        {"tool": "set_parameter", "input": {"name": "length", "value": "80 mm"}},
+        {"tool": "set_parameter", "input": {"name": "edge_distance", "value": "6 mm"}}
+      ]
+    },
+    {"text": "The plate is 80 mm long, and its holes are 6 mm from the edges."}
+  ]
+}

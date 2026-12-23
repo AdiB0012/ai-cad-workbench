@@ -16,7 +16,7 @@ use std::sync::Arc;
 
 use acw_core::fits::Fits;
 use acw_core::units::Dimension;
-use acw_core::{ProjectState, Transactions};
+use acw_core::{ChangeSet, ProjectState, Transactions};
 use acw_store::session::load_state;
 use acw_store::{Project, layout};
 use acw_tools::tools::submit_plan::SubmitPlanInput;
@@ -66,6 +66,12 @@ pub fn name(check: &Check) -> String {
                 .map(|h| sort(h.hole_kind, &h.size, h.diameter_mm));
             format!("spacing {a} to {b} {mm} mm")
         }
+        Check::Slot {
+            width_mm,
+            between_mm,
+            count,
+            ..
+        } => format!("slot {between_mm} x {width_mm} mm x{count}"),
         Check::Feature { feature, count, .. } => format!("feature {feature} x{count}"),
         Check::ChecksPass { .. } => "checks_pass".into(),
         Check::FitsTarget { .. } => "fits_target".into(),
@@ -77,6 +83,9 @@ pub fn name(check: &Check) -> String {
             mm[2],
             middles_mm.len()
         ),
+        Check::Parameter {
+            value_mm, to_mm, ..
+        } => format!("parameter {value_mm} to {to_mm} mm"),
     }
 }
 
@@ -106,21 +115,23 @@ pub fn measure(
                 .collect();
         }
     };
-    let geometry = WorkerGeometry::new(Arc::clone(supervisor), runtime.clone())
-        .with_meshes(&layout::mesh_dir(root));
-    let mut measurer = Measurer {
-        path: CommandPath::new(
+    let path_of = |state: &ProjectState| {
+        let geometry = WorkerGeometry::new(Arc::clone(supervisor), runtime.clone())
+            .with_meshes(&layout::mesh_dir(root));
+        CommandPath::new(
             Registry::new(),
             Box::new(CoreExecutor),
             Box::new(geometry),
             Transactions::new(state.clone(), 1),
-        ),
-        state,
+        )
     };
+    let mut measurer = Measurer::new(&path_of, state);
     checks.iter().map(|c| measurer.check(c)).collect()
 }
 
-struct Measurer {
+struct Measurer<'a> {
+    /// Makes a command path of its own for a model.
+    path_of: &'a dyn Fn(&ProjectState) -> CommandPath,
     path: CommandPath,
     state: ProjectState,
 }
@@ -147,9 +158,28 @@ impl Holes {
     }
 }
 
-impl Measurer {
+impl<'a> Measurer<'a> {
+    fn new(path_of: &'a dyn Fn(&ProjectState) -> CommandPath, state: ProjectState) -> Self {
+        Self {
+            path_of,
+            path: path_of(&state),
+            state,
+        }
+    }
+
     fn check(&mut self, check: &Check) -> Finding {
         let title = name(check);
+        if let Check::Parameter {
+            value_mm,
+            to_mm,
+            then,
+        } = check
+        {
+            return match self.slider(*value_mm, *to_mm, then) {
+                Ok(detail) => Finding::pass(title, detail),
+                Err(why) => Finding::fail(title, why),
+            };
+        }
         if let Check::Parts { count } = check {
             let parts = self.parts();
             return if parts.len() == *count {
@@ -176,7 +206,7 @@ impl Measurer {
             };
         }
         let which = match check {
-            Check::Parts { .. } | Check::Placed { .. } => &None,
+            Check::Parts { .. } | Check::Placed { .. } | Check::Parameter { .. } => &None,
             Check::Box { part, .. }
             | Check::Size { part, .. }
             | Check::Volume { part, .. }
@@ -185,7 +215,8 @@ impl Measurer {
             | Check::Feature { part, .. }
             | Check::ChecksPass { part }
             | Check::FitsTarget { part }
-            | Check::PrintCheck { part, .. } => part,
+            | Check::PrintCheck { part, .. }
+            | Check::Slot { part, .. } => part,
         };
         let parts = match self.resolve(which) {
             Ok(parts) => parts,
@@ -199,6 +230,56 @@ impl Measurer {
             }
         }
         Finding::fail(title, failures.join("; "))
+    }
+
+    /// Writes `to_mm` into each parameter that holds `value_mm`, one after
+    /// the other, each on a copy of the saved model, until one changes what
+    /// `then` measures. Only a parameter without another one in it has a
+    /// slider.
+    fn slider(&mut self, value_mm: f64, to_mm: f64, then: &[Check]) -> Shown {
+        let params = self.state.params();
+        let values = params.evaluate();
+        let sliders: Vec<String> = params
+            .names()
+            .filter(|name| params.uses(name).is_empty())
+            .filter(|name| {
+                values
+                    .resolve(name, Dimension::LENGTH)
+                    .is_ok_and(|mm| (mm - value_mm).abs() <= LENGTH_SLACK_MM)
+            })
+            .map(str::to_string)
+            .collect();
+        if sliders.is_empty() {
+            let all: Vec<String> = params
+                .names()
+                .map(|name| format!("{name} = {}", params.source(name).unwrap_or_default()))
+                .collect();
+            return Err(format!(
+                "no parameter holds {value_mm} mm; the parameters are [{}]",
+                all.join(", ")
+            ));
+        }
+        let mut failures = Vec::new();
+        for name in sliders {
+            let mut after = self.state.clone();
+            let change = ChangeSet::default().set_parameter(&name, &format!("{to_mm} mm"));
+            if let Err(err) = after.apply(&change) {
+                failures.push(format!("{name}: {err}"));
+                continue;
+            }
+            let mut moved = Measurer::new(self.path_of, after);
+            let missed: Vec<String> = then
+                .iter()
+                .map(|check| moved.check(check))
+                .filter(|found| !found.passed)
+                .map(|found| format!("{}: {}", found.name, found.detail))
+                .collect();
+            if missed.is_empty() {
+                return Ok(format!("{name} changes them"));
+            }
+            failures.push(format!("{name} at {to_mm} mm: {}", missed.join("; ")));
+        }
+        Err(failures.join("; "))
     }
 
     fn parts(&self) -> Vec<String> {
@@ -228,7 +309,9 @@ impl Measurer {
 
     fn on_part(&mut self, check: &Check, part: &str) -> Shown {
         match check {
-            Check::Parts { .. } | Check::Placed { .. } => Ok(String::new()),
+            Check::Parts { .. } | Check::Placed { .. } | Check::Parameter { .. } => {
+                Ok(String::new())
+            }
             Check::Box { mm, tol_mm, .. } => self.boxed(part, *mm, *tol_mm),
             Check::Size {
                 axis,
@@ -247,10 +330,14 @@ impl Measurer {
                 corrected_mm,
                 count,
                 pitch_mm,
+                corner_mm,
                 ..
             } => {
                 let size = size.as_deref();
-                let holes = self.holes(part, *hole_kind, size, *diameter_mm, *corrected_mm)?;
+                let mut holes = self.holes(part, *hole_kind, size, *diameter_mm, *corrected_mm)?;
+                if let Some(corner_mm) = corner_mm {
+                    self.keep_in_corners(part, &mut holes, *corner_mm)?;
+                }
                 self.enough(part, &holes, *count, *pitch_mm)
             }
             Check::Spacing { holes, mm, .. } => {
@@ -264,6 +351,13 @@ impl Measurer {
                 let nearest = self.nearest(part, &found[0], &found[1])?;
                 as_far_as(nearest, *mm, format!("{} mm apart", round(nearest)))
             }
+            Check::Slot {
+                width_mm,
+                between_mm,
+                count,
+                pitch_mm,
+                ..
+            } => self.slots(part, *width_mm, *between_mm, *count, *pitch_mm),
             Check::Feature {
                 feature,
                 count,
@@ -382,13 +476,9 @@ impl Measurer {
         for part in self.parts() {
             // The rebuild is kept, so the part's places wait for nothing.
             self.path.shown(Some(&part));
-            let read = self.read("measure", json!({ "part": part, "what": "bbox" }))?;
-            let corner = |end: &str| -> Option<[f64; 3]> {
-                serde_json::from_value(read["bbox_mm"][end].clone()).ok()
-            };
-            let (Some(min), Some(max)) = (corner("min"), corner("max")) else {
-                return Err(format!("measure gave no box for {part}: {read}"));
-            };
+            let [min, max] = self
+                .box_of(&part, None)
+                .map_err(|e| format!("{part}: {e}"))?;
             boxes.insert(part, (min, max));
         }
         let mut open = want.to_vec();
@@ -573,6 +663,56 @@ impl Measurer {
         as_far_as(nearest, want, shown)
     }
 
+    /// The box of a part, or of one of its faces: its low and its high corner.
+    fn box_of(&mut self, part: &str, face: Option<&str>) -> Result<[[f64; 3]; 2], String> {
+        let mut input = json!({ "part": part, "what": "bbox" });
+        if let Some(face) = face {
+            input["refs"] = json!([{ "face": face, "expect": "all" }]);
+        }
+        let read = self.read("measure", input)?;
+        let corner = |end: &str| serde_json::from_value(read["bbox_mm"][end].clone()).ok();
+        match (corner("min"), corner("max")) {
+            (Some(min), Some(max)) => Ok([min, max]),
+            _ => Err(format!("measure gave no box: {read}")),
+        }
+    }
+
+    /// Leaves only the holes in the corners of the part's box: their centres
+    /// lie `corner_mm` in from two of its sides.
+    fn keep_in_corners(
+        &mut self,
+        part: &str,
+        holes: &mut Holes,
+        corner_mm: f64,
+    ) -> Result<(), String> {
+        let [low, high] = self.box_of(part, None)?;
+        for wall in std::mem::take(&mut holes.walls) {
+            let [min, max] = self.box_of(part, Some(&wall))?;
+            // Across the hole, its wall is as wide as the hole.
+            let off_round = |i: &usize| (max[*i] - min[*i] - holes.diameter_mm).abs();
+            let along = (0..3).max_by(|a, b| off_round(a).total_cmp(&off_round(b)));
+            let from_sides: Vec<f64> = (0..3)
+                .filter(|i| Some(*i) != along)
+                .map(|i| {
+                    let middle = (min[i] + max[i]) / 2.0;
+                    (middle - low[i]).min(high[i] - middle)
+                })
+                .collect();
+            let there = |mm: &f64| (mm - corner_mm).abs() <= PITCH_SLACK_MM;
+            if from_sides.iter().all(there) {
+                holes.walls.push(wall);
+            } else {
+                let both: Vec<String> =
+                    from_sides.iter().map(|mm| round(*mm).to_string()).collect();
+                holes.others.push(format!(
+                    "{wall} is {} mm in from the sides, not {corner_mm}",
+                    both.join(" and ")
+                ));
+            }
+        }
+        Ok(())
+    }
+
     /// How far the nearest two holes of `a` and `b` lie apart, centre to
     /// centre: the gap between their parallel walls and a radius on each
     /// side.
@@ -580,23 +720,74 @@ impl Measurer {
         let mut nearest = f64::INFINITY;
         for one in &a.walls {
             for other in b.walls.iter().filter(|w| *w != one) {
-                let read = self.read(
-                    "measure",
-                    json!({
-                        "part": part, "what": "distance",
-                        "refs": [
-                            { "face": one, "expect": "all" },
-                            { "face": other, "expect": "all" },
-                        ],
-                    }),
-                )?;
-                let gap = read["distance_mm"]
-                    .as_f64()
-                    .ok_or_else(|| format!("measure gave no distance: {read}"))?;
+                let gap = self.gap(part, one, other)?;
                 nearest = nearest.min(gap + (a.diameter_mm + b.diameter_mm) / 2.0);
             }
         }
         Ok(nearest)
+    }
+
+    /// The shortest distance between two faces of the part.
+    fn gap(&mut self, part: &str, one: &str, other: &str) -> Result<f64, String> {
+        let read = self.read(
+            "measure",
+            json!({
+                "part": part, "what": "distance",
+                "refs": [
+                    { "face": one, "expect": "all" },
+                    { "face": other, "expect": "all" },
+                ],
+            }),
+        )?;
+        read["distance_mm"]
+            .as_f64()
+            .ok_or_else(|| format!("measure gave no distance: {read}"))
+    }
+
+    /// Whether the part has the slots a check asks for. A slot is two half
+    /// round walls of its width. They open toward each other, so the gap
+    /// between them is the distance between their centres. Two round holes
+    /// can lie just as far apart, so the task checks the volume too
+    /// ([`Check::Slot`]).
+    fn slots(
+        &mut self,
+        part: &str,
+        width_mm: f64,
+        between_mm: f64,
+        count: usize,
+        pitch_mm: Option<f64>,
+    ) -> Shown {
+        let ends = self.plain_holes(part, width_mm)?;
+        let mut slots = 0;
+        let mut nearest = f64::INFINITY;
+        let mut gaps = Vec::new();
+        for (n, one) in ends.walls.iter().enumerate() {
+            for other in &ends.walls[n + 1..] {
+                let gap = self.gap(part, one, other)?;
+                if (gap - between_mm).abs() <= PITCH_SLACK_MM {
+                    slots += 1;
+                } else {
+                    nearest = nearest.min(gap + width_mm);
+                    gaps.push(format!("{one} to {other} {} mm", round(gap)));
+                }
+            }
+        }
+        let mut shown = format!(
+            "{slots} slot(s) of {between_mm} x {width_mm} mm from {} round end(s)",
+            ends.walls.len()
+        );
+        if slots < count {
+            gaps.extend(ends.others);
+            return Err(format!(
+                "{shown}, and {count} are needed (others: {})",
+                gaps.join("; ")
+            ));
+        }
+        let Some(want) = pitch_mm else {
+            return Ok(shown);
+        };
+        shown.push_str(&format!(", the nearest two {} mm apart", round(nearest)));
+        as_far_as(nearest, want, shown)
     }
 
     /// The diameter the rules engine gives a hole of `kind` and `size` with

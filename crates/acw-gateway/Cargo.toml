@@ -4,6 +4,7 @@ description = "Model gateway: one streaming chat trait for every provider, and t
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license-file.workspace = true
 publish.workspace = true
 
 [lints]

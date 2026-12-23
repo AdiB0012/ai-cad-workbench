@@ -1,0 +1,290 @@
+{
+  "replies": [
+    {
+      "text": "Here is the plan.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "A 50 x 40 x 4 mm motor mount with a 7 mm hole for the shaft and eight M3 clearance holes",
+            "parameters": [
+              {"name": "length", "value": "50 mm"},
+              {"name": "width", "value": "40 mm"},
+              {"name": "thickness", "value": "4 mm"},
+              {"name": "edge_distance", "value": "5 mm"}
+            ],
+            "steps": [
+              "Create the part mount and name its key sizes",
+              "A plate of length x width, thickness high",
+              "A plain 7 mm hole in the middle",
+              "Four M3 clearance holes for the motor",
+              "Four M3 clearance holes in the corners, edge_distance in from the edges"
+            ],
+            "assertions": [
+              {
+                "id": "long",
+                "kind": "size",
+                "part": "mount",
+                "axis": "X",
+                "min_mm": 49.95,
+                "max_mm": 50.05
+              },
+              {
+                "id": "wide",
+                "kind": "size",
+                "part": "mount",
+                "axis": "Y",
+                "min_mm": 39.95,
+                "max_mm": 40.05
+              },
+              {
+                "id": "high",
+                "kind": "size",
+                "part": "mount",
+                "axis": "Z",
+                "min_mm": 3.95,
+                "max_mm": 4.05
+              },
+              {
+                "id": "shaft",
+                "kind": "hole",
+                "part": "mount",
+                "feature": "shaft",
+                "hole_kind": "plain",
+                "min_mm": 6.95,
+                "max_mm": 7.05
+              },
+              {
+                "id": "motor_screws",
+                "kind": "hole",
+                "part": "mount",
+                "feature": "motor_screws",
+                "hole_kind": "clearance",
+                "size": "M3"
+              },
+              {
+                "id": "mount_screws",
+                "kind": "hole",
+                "part": "mount",
+                "feature": "mount_screws",
+                "hole_kind": "clearance",
+                "size": "M3"
+              },
+              {"id": "checks", "kind": "checks_pass", "part": "mount"}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "The sizes first, then the plate and its holes.",
+      "calls": [
+        {"tool": "create_part", "input": {"part": "mount"}},
+        {
+          "tool": "set_parameter",
+          "input": {"name": "length", "value": "50 mm", "intent": "How long the mount is"}
+        },
+        {
+          "tool": "set_parameter",
+          "input": {"name": "width", "value": "40 mm", "intent": "How wide the mount is"}
+        },
+        {
+          "tool": "set_parameter",
+          "input": {"name": "thickness", "value": "4 mm", "intent": "How thick the mount is"}
+        },
+        {
+          "tool": "set_parameter",
+          "input": {
+            "name": "edge_distance",
+            "value": "5 mm",
+            "intent": "From the edges to the middle of each corner hole"
+          }
+        },
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "mount",
+            "id": "outline",
+            "intent": "The outline of the plate the motor sits on",
+            "on": {"plane": "XY"},
+            "entities": [
+              {
+                "id": "front",
+                "line": {
+                  "from_mm": [{"expr": "-length / 2"}, {"expr": "-width / 2"}],
+                  "to_mm": [{"expr": "length / 2"}, {"expr": "-width / 2"}]
+                }
+              },
+              {
+                "id": "right",
+                "line": {
+                  "from_mm": [{"expr": "length / 2"}, {"expr": "-width / 2"}],
+                  "to_mm": [{"expr": "length / 2"}, {"expr": "width / 2"}]
+                }
+              },
+              {
+                "id": "back",
+                "line": {
+                  "from_mm": [{"expr": "length / 2"}, {"expr": "width / 2"}],
+                  "to_mm": [{"expr": "-length / 2"}, {"expr": "width / 2"}]
+                }
+              },
+              {
+                "id": "left",
+                "line": {
+                  "from_mm": [{"expr": "-length / 2"}, {"expr": "width / 2"}],
+                  "to_mm": [{"expr": "-length / 2"}, {"expr": "-width / 2"}]
+                }
+              }
+            ]
+          }
+        },
+        {
+          "tool": "add_extrude",
+          "input": {
+            "part": "mount",
+            "id": "plate",
+            "intent": "The plate the motor sits on",
+            "profile": "outline",
+            "distance_mm": {"expr": "thickness"},
+            "operation": "new"
+          }
+        },
+        {
+          "tool": "add_hole",
+          "input": {
+            "part": "mount",
+            "id": "shaft",
+            "intent": "The motor's shaft passes through",
+            "on": {"face": "plate.end"},
+            "kind": "plain",
+            "at": [{"id": "shaft", "at_mm": [0, 0]}],
+            "diameter_mm": 7,
+            "depth_mm": "through"
+          }
+        },
+        {
+          "tool": "add_hole",
+          "input": {
+            "part": "mount",
+            "id": "motor_screws",
+            "intent": "The motor's screws pass through",
+            "on": {"face": "plate.end"},
+            "kind": "clearance",
+            "size": "M3",
+            "at": [
+              {"id": "left", "at_mm": [-8, 0]},
+              {"id": "right", "at_mm": [8, 0]},
+              {"id": "front", "at_mm": [0, -9.5]},
+              {"id": "back", "at_mm": [0, 9.5]}
+            ],
+            "depth_mm": "through"
+          }
+        },
+        {
+          "tool": "add_hole",
+          "input": {
+            "part": "mount",
+            "id": "mount_screws",
+            "intent": "The screws that hold the mount down pass through",
+            "on": {"face": "plate.end"},
+            "kind": "clearance",
+            "size": "M3",
+            "at": [
+              {
+                "id": "front_left",
+                "at_mm": [{"expr": "edge_distance - length / 2"}, {"expr": "edge_distance - width / 2"}]
+              },
+              {
+                "id": "front_right",
+                "at_mm": [{"expr": "length / 2 - edge_distance"}, {"expr": "edge_distance - width / 2"}]
+              },
+              {
+                "id": "back_right",
+                "at_mm": [{"expr": "length / 2 - edge_distance"}, {"expr": "width / 2 - edge_distance"}]
+              },
+              {
+                "id": "back_left",
+                "at_mm": [{"expr": "edge_distance - length / 2"}, {"expr": "width / 2 - edge_distance"}]
+              }
+            ],
+            "depth_mm": "through"
+          }
+        }
+      ]
+    },
+    {
+      "text": "The mount is built. Its length, width and thickness have sliders, and so has the distance of the corner holes from the edges."
+    },
+    {
+      "text": "One size changes.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "The mount 5 mm thick",
+            "parameters": [{"name": "thickness", "value": "5 mm"}],
+            "steps": ["Set thickness to 5 mm"],
+            "assertions": [
+              {
+                "id": "long",
+                "kind": "size",
+                "part": "mount",
+                "axis": "X",
+                "min_mm": 49.95,
+                "max_mm": 50.05
+              },
+              {
+                "id": "wide",
+                "kind": "size",
+                "part": "mount",
+                "axis": "Y",
+                "min_mm": 39.95,
+                "max_mm": 40.05
+              },
+              {
+                "id": "high",
+                "kind": "size",
+                "part": "mount",
+                "axis": "Z",
+                "min_mm": 4.95,
+                "max_mm": 5.05
+              },
+              {
+                "id": "shaft",
+                "kind": "hole",
+                "part": "mount",
+                "feature": "shaft",
+                "hole_kind": "plain",
+                "min_mm": 6.95,
+                "max_mm": 7.05
+              },
+              {
+                "id": "motor_screws",
+                "kind": "hole",
+                "part": "mount",
+                "feature": "motor_screws",
+                "hole_kind": "clearance",
+                "size": "M3"
+              },
+              {
+                "id": "mount_screws",
+                "kind": "hole",
+                "part": "mount",
+                "feature": "mount_screws",
+                "hole_kind": "clearance",
+                "size": "M3"
+              },
+              {"id": "checks", "kind": "checks_pass", "part": "mount"}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "One change.",
+      "calls": [{"tool": "set_parameter", "input": {"name": "thickness", "value": "5 mm"}}]
+    },
+    {"text": "The mount is 5 mm thick."}
+  ]
+}

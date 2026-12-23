@@ -34,9 +34,9 @@ test('a slider drag previews the values and commits once on release', async ({ p
   const { errors } = await openGearbox(page);
   const base = panel(page).getByRole('group', { name: 'base_t' });
   const slider = base.getByRole('slider', { name: 'Value of base_t' });
-  // 0 to 8 mm on a 0.2 mm step.
+  // 0 to 8 mm on a 0.1 mm step.
   await expect(slider).toHaveAttribute('max', '8');
-  await expect(slider).toHaveAttribute('step', '0.2');
+  await expect(slider).toHaveAttribute('step', '0.1');
 
   // The mouse reaches only what the panel shows: scroll the slider to it.
   await slider.scrollIntoViewIfNeeded();
@@ -105,10 +105,10 @@ test('the keyboard moves a slider one step and commits it', async ({ page }) => 
   const slider = panel(page).getByRole('slider', { name: 'Value of base_t' });
   await slider.focus();
   await page.keyboard.press('ArrowRight');
-  await expect(page.getByRole('textbox', { name: 'Expression of base_t' })).toHaveValue('4.2 mm');
-  expect(await sent(page, 'edit_call')).toEqual([expect.objectContaining({ input: { name: 'base_t', value: '4.2 mm' } })]);
+  await expect(page.getByRole('textbox', { name: 'Expression of base_t' })).toHaveValue('4.1 mm');
+  expect(await sent(page, 'edit_call')).toEqual([expect.objectContaining({ input: { name: 'base_t', value: '4.1 mm' } })]);
   // The range follows the new value.
-  await expect(slider).toHaveAttribute('max', '8.5');
+  await expect(slider).toHaveAttribute('max', '8.2');
 });
 
 test('an expression sets a parameter, and a refusal says why', async ({ page }) => {
@@ -296,13 +296,13 @@ test('a held arrow key keeps its drag going while the step before it commits', a
   await page.keyboard.press('ArrowRight');
   await page.keyboard.press('ArrowRight');
   // The first step has committed; the second is still on its way and shows.
-  await expect(steps.first()).toHaveText('Set base_t = 4.2 mm');
-  await expect(base.getByText('Preview: 4.4 mm')).toBeVisible();
-  await expect(base.getByRole('textbox', { name: 'Expression of base_t' })).toHaveValue('4.4 mm');
+  await expect(steps.first()).toHaveText('Set base_t = 4.1 mm');
+  await expect(base.getByText('Preview: 4.2 mm')).toBeVisible();
+  await expect(base.getByRole('textbox', { name: 'Expression of base_t' })).toHaveValue('4.2 mm');
   await expect(base.getByText(/^Preview:/)).toHaveCount(0);
   expect((await sent(page, 'edit_call')).map((c) => (c as { input: { value: string } }).input.value)).toEqual([
+    '4.1 mm',
     '4.2 mm',
-    '4.4 mm',
   ]);
 });
 

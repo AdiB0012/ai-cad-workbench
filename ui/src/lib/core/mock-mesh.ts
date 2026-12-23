@@ -136,8 +136,8 @@ function footprint(entities: InputValue | undefined, parameters: ParameterView[]
     const d = resolve(shape.d_mm, parameters);
     return d === null ? null : { size: [d, d], centre };
   }
-  const w = resolve(shape.w_mm, parameters);
-  const h = resolve(shape.h_mm, parameters);
+  const w = resolve(shape.length_mm, parameters);
+  const h = resolve(shape.width_mm, parameters);
   return w === null || h === null ? null : { size: [w, h], centre };
 }
 
@@ -201,9 +201,9 @@ export function partMeshes(
     const rounding = part.features
       .filter((f) => f.kind === 'fillet' && !f.suppressed)
       .map((f) => resolve(f.inputs.radius_mm, parameters));
-    const bodies = [box('main', min, max, boxFaceNames(extrude.id), false, rounding, holeMarks(part, extrude.id, min, max))];
+    const bodies = [box('main', min, max, boxFaceNames(extrude.id), false, rounding, holeMarks(part, extrude.id, min, max, parameters))];
     for (const placed of part.features.filter((f) => f.kind === 'standard_part' && !f.suppressed)) {
-      const at = firstPoint(placed.inputs.at);
+      const at = firstPoint(placed.inputs.at, parameters);
       if (at) {
         const [across, high] = STANDARD_PART_MM;
         const low: Vec3 = [min[0] + w / 2 + at.x - across / 2, min[1] + h / 2 + at.y - across / 2, depth];
@@ -225,13 +225,14 @@ interface HoleMark {
 }
 
 /** The marks of the holes by kind on top of the box that `extrude` makes from `min` to `max`. */
-function holeMarks(part: PartView, extrude: string, min: Vec3, max: Vec3): HoleMark[] {
+function holeMarks(part: PartView, extrude: string, min: Vec3, max: Vec3, parameters: ParameterView[]): HoleMark[] {
   const [across, high] = MARK_MM;
   return part.features
     .filter((f) => f.kind === 'hole' && (f.inputs.kind ?? 'plain') !== 'plain' && !f.suppressed && f.inputs.face === `${extrude}.end` && Array.isArray(f.inputs.at))
     .flatMap((hole) =>
-      (hole.inputs.at as { id?: string; at_mm?: number[] }[]).flatMap(({ id, at_mm }): HoleMark[] => {
-        const [x, y] = [(min[0] + max[0]) / 2 + (at_mm?.[0] ?? 0), (min[1] + max[1]) / 2 + (at_mm?.[1] ?? 0)];
+      (hole.inputs.at as { id?: string; at_mm?: InputValue[] }[]).flatMap(({ id, at_mm }): HoleMark[] => {
+        const [dx, dy] = [resolve(at_mm?.[0], parameters) ?? 0, resolve(at_mm?.[1], parameters) ?? 0];
+        const [x, y] = [(min[0] + max[0]) / 2 + dx, (min[1] + max[1]) / 2 + dy];
         const low: Vec3 = [x - across / 2, y - across / 2, max[2]];
         return id === undefined ? [] : [{ name: `${hole.id}[${id}].wall`, low, high: [low[0] + across, low[1] + across, max[2] + high] }];
       }),
@@ -239,10 +240,10 @@ function holeMarks(part: PartView, extrude: string, min: Vec3, max: Vec3): HoleM
 }
 
 /** The first point a feature's `at` lists, on its face's own axes, in mm. */
-function firstPoint(at: InputValue | undefined): { id: string; x: number; y: number } | null {
-  const first = Array.isArray(at) ? (at[0] as { id?: string; at_mm?: number[] } | undefined) : undefined;
-  const [x, y] = first?.at_mm ?? [];
-  return first?.id !== undefined && x !== undefined && y !== undefined ? { id: first.id, x, y } : null;
+function firstPoint(at: InputValue | undefined, parameters: ParameterView[]): { id: string; x: number; y: number } | null {
+  const first = Array.isArray(at) ? (at[0] as { id?: string; at_mm?: InputValue[] } | undefined) : undefined;
+  const [x, y] = [resolve(first?.at_mm?.[0], parameters), resolve(first?.at_mm?.[1], parameters)];
+  return first?.id !== undefined && x !== null && y !== null ? { id: first.id, x, y } : null;
 }
 
 /** A part as the mocked core builds it: one box, made by `feature`. */

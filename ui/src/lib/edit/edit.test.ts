@@ -15,20 +15,34 @@ describe('slider', () => {
   });
 
   it('spans zero to twice the value on a round step', () => {
-    expect(sliderRange(4, 'mm')).toEqual({ min: 0, max: 8, step: 0.2 });
-    expect(sliderRange(6, 'mm')).toEqual({ min: 0, max: 12, step: 0.5 });
-    expect(sliderRange(90, 'deg')).toEqual({ min: 0, max: 180, step: 5 });
-    expect(sliderRange(-3, 'mm')).toEqual({ min: -6, max: 0, step: 0.2 });
+    expect(sliderRange(4, 'mm')).toEqual({ min: 0, max: 8, step: 0.1 });
+    expect(sliderRange(6, 'mm')).toEqual({ min: 0, max: 12, step: 0.1 });
+    expect(sliderRange(90, 'deg')).toEqual({ min: 0, max: 180, step: 2 });
+    expect(sliderRange(-3, 'mm')).toEqual({ min: -6, max: 0, step: 0.05 });
     expect(sliderRange(0, 'mm')).toEqual({ min: -10, max: 10, step: 0.5 });
     // A count moves in whole steps; a plain fraction does not.
     expect(sliderRange(3, '')).toEqual({ min: 0, max: 6, step: 1 });
     expect(sliderRange(0, '')).toEqual({ min: -10, max: 10, step: 1 });
-    expect(sliderRange(120, '')).toEqual({ min: 0, max: 240, step: 10 });
-    expect(sliderRange(0.5, '')).toEqual({ min: 0, max: 1, step: 0.05 });
-    expect(sliderRange(3, 'mm')).toEqual({ min: 0, max: 6, step: 0.2 });
+    expect(sliderRange(120, '')).toEqual({ min: 0, max: 240, step: 2 });
+    expect(sliderRange(0.5, '')).toEqual({ min: 0, max: 1, step: 0.01 });
+    expect(sliderRange(3, 'mm')).toEqual({ min: 0, max: 6, step: 0.05 });
     const odd = sliderRange(3.3, 'mm');
     expect(odd.max).toBeGreaterThanOrEqual(6.6);
     expect(odd.min).toBe(0);
+  });
+
+  it('has the value itself on a step, unless that takes too fine a one', () => {
+    expect(sliderRange(60, 'mm')).toEqual({ min: 0, max: 120, step: 1 });
+    expect(sliderRange(48, 'mm')).toEqual({ min: 0, max: 96, step: 1 });
+    expect(sliderRange(75, 'mm')).toEqual({ min: 0, max: 150, step: 1 });
+    expect(sliderRange(62.5, 'mm')).toEqual({ min: 0, max: 125, step: 0.5 });
+    expect(sliderRange(4.44, 'mm').step).toBe(0.02);
+    expect(sliderRange(37.137, 'mm')).toEqual({ min: 0, max: 75, step: 1 });
+    for (const value of [0.4, 1.6, 3.2, 5, 7, 16, 19, 28, 100, 125, 180, 256, 1000]) {
+      const { min, max, step } = sliderRange(value, 'mm');
+      expect(Math.abs(value / step - Math.round(value / step)), String(value)).toBeLessThan(1e-6);
+      expect((max - min) / step, String(value)).toBeLessThanOrEqual(1200);
+    }
   });
 
   it('writes a position with as many decimals as the step', () => {

@@ -1,0 +1,9 @@
+schema_version = 1
+
+[parameters]
+corner_r = "5 mm"
+flats = "6"
+plate_l = "60 mm"
+plate_t = "6 mm"
+plate_w = "40 mm"
+slot_l = "10 mm"

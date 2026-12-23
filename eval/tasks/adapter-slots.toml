@@ -1,0 +1,50 @@
+# Two adjustment slots in a plate with round corners.
+id = "adapter-slots"
+group = "shapes"
+title = "Adapter plate with two adjustment slots, then longer ones"
+covers = ["F-101", "F-106"]
+
+[[round]]
+say = "Make a flat adapter plate, 60 x 40 mm and 4 mm thick, with its corners rounded to 5 mm. It gets two straight slots with round ends, 3.4 mm wide, right through the plate. They run along the short side, 18 mm left and right of the middle, and a screw must be able to move 8 mm in each."
+questions = "none"
+
+  [[round.check]]
+  kind = "box"
+  mm = [60, 40, 4]
+
+  [[round.check]]
+  kind = "slot"
+  width_mm = 3.4
+  between_mm = 8
+  count = 2
+  pitch_mm = 36
+
+  [[round.check]]
+  kind = "volume"
+  mm3 = 9223.9
+  tol_pct = 0.1
+
+  [[round.check]]
+  kind = "checks_pass"
+
+[[round]]
+say = "The screws need to move 12 mm, so make both slots longer. And round the corners with 8 mm."
+
+  [[round.check]]
+  kind = "box"
+  mm = [60, 40, 4]
+
+  [[round.check]]
+  kind = "slot"
+  width_mm = 3.4
+  between_mm = 12
+  count = 2
+  pitch_mm = 36
+
+  [[round.check]]
+  kind = "volume"
+  mm3 = 8981.2
+  tol_pct = 0.1
+
+  [[round.check]]
+  kind = "checks_pass"

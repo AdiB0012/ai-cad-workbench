@@ -4,7 +4,7 @@
 // the model as it is. The prints are the part's own records (F-903), and the
 // slicer 3MFs are kept by version, as their file names keep them.
 import { mockHandle } from './mock-mesh';
-import { brokenInput } from './mock-model';
+import { brokenInput, resolve as numberOf } from './mock-model';
 import type {
   Blocker,
   CheckName,
@@ -73,7 +73,8 @@ export function mockVersion(part: PartView, parameters: ParameterView[], sizes: 
     if (Array.isArray(value)) return value.map(resolve);
     if (typeof value !== 'object' || value === null) return value;
     if ('expr' in value && typeof value.expr === 'string') {
-      return parameters.find((p) => p.name === value.expr)?.value ?? null;
+      // The number itself: one that a parameter holds now makes the same shape.
+      return numberOf(value, parameters);
     }
     return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, resolve(v as InputValue)]));
   };

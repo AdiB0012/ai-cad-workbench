@@ -1,0 +1,77 @@
+{
+  "aliases": {
+    "top": "base.end"
+  },
+  "bodies": [
+    "main"
+  ],
+  "features": [
+    {
+      "entities": [
+        {
+          "id": "plate",
+          "rect": {
+            "centre": [
+              "0 mm",
+              "0 mm"
+            ],
+            "corner_radius": "corner_r",
+            "length": "plate_l",
+            "width": "plate_w"
+          }
+        }
+      ],
+      "id": "outline",
+      "intent": "t1",
+      "on": {
+        "plane": "XY"
+      },
+      "type": "sketch"
+    },
+    {
+      "distance": "plate_t",
+      "id": "base",
+      "intent": "t2",
+      "operation": "new",
+      "profile": "outline",
+      "type": "extrude"
+    },
+    {
+      "at": [
+        {
+          "at": [
+            "0 mm",
+            "plate_t / 2"
+          ],
+          "id": "a"
+        }
+      ],
+      "depth": "5 mm",
+      "diameter": "3 mm",
+      "id": "stop",
+      "intent": "t3",
+      "kind": "plain",
+      "on": {
+        "face": "base.side[plate.east]"
+      },
+      "type": "hole"
+    },
+    {
+      "edges": [
+        {
+          "edge": [
+            "base.end",
+            "base.side[plate.south]"
+          ],
+          "id": "top"
+        }
+      ],
+      "id": "rim",
+      "intent": "t4",
+      "radius": "1 mm",
+      "type": "fillet"
+    }
+  ],
+  "part": "rounded_plate",
+  "schema_version": 1
+}
