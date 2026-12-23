@@ -4,7 +4,15 @@ Dec 23, 2026
 
 ## Document information
 
-**Version.** 0.84, draft. It implements Pflichtenheft version 0.15. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.85, draft. It implements Pflichtenheft version 0.15. A change to this document bumps the version and adds a row to the change table.
+
+### Changes in version 0.85
+
+Version 0.85 lets the window hear of a step before the conversation's file is written, so a stop never waits for the disk (ACW-90, D-11, NF-05, NF-08).
+
+| Area | Change |
+| --- | --- |
+| Conversations in files | When a line is written, and what a crash in that moment loses. |
 
 ### Changes in version 0.84
 
@@ -1446,7 +1454,7 @@ The turn loop:
 
 Each conversation of a project is one JSON Lines file in `logs/agent/chats/`, named after the time it started (D-11). `acw-store` keeps the files, `acw-agent` says what a line holds, and `acw-app` writes a line after each step.
 
-- **A line is a step.** It carries `schema_version`, the time in UTC, the messages and plan cards that changed since the line before, whole, and where the conversation stands: its phase, what it waits for, the model of the last turn and what it has cost. A later line replaces what an earlier one said of the same message. A line is written when a message is added, when a reply ends and its tool calls have run, and when the user decides about a build. It is synced to the disk, as the journal's are, so a crash loses at most the reply under way (NF-08). A last line that an append did not finish is cut off before the next one.
+- **A line is a step.** It carries `schema_version`, the time in UTC, the messages and plan cards that changed since the line before, whole, and where the conversation stands: its phase, what it waits for, the model of the last turn and what it has cost. A later line replaces what an earlier one said of the same message. A line is written when a message is added, when a reply ends and its tool calls have run, and when the user decides about a build. The window hears of the step first, and the line follows at once in the same command, with a patch of its own for the list: a slow disk holds up nothing the user sees, such as a stop (NF-05). The line is synced to the disk, as the journal's are, so a crash loses at most the reply under way, or the step it hits before its line is written (NF-08). A last line that an append did not finish is cut off before the next one.
 - **What stays out.** Every line passes the action log's redaction filter (NF-13). The pixels of attached images are not kept: the history shows an image's name, and the model gets a note that there was one. A provider's opaque pieces stay out, since they go back only within the turn that made them.
 - **Reading back.** What was under way when the project closed is over. A reply that streamed says that the project was closed before it ended, a call that had not run gets that as its result, and a build that was not accepted is marked as not kept, since its workspace is gone. A call that waited for the user's click does not wait any more. Questions and a plan do: the user can still answer or approve them.
 - **Going on.** A conversation goes on in its own file. The model gets it through the same context builder as before the restart, after a switch of the model too (F-307, UC-08).

@@ -1591,10 +1591,20 @@ impl Workbench {
         }
     }
 
-    /// Writes the conversation's last step to its file (D-11, NF-08).
+    /// The conversation has a step for its file (D-11, NF-08).
+    /// [`Workbench::save_conversation`] writes it.
     fn keep_conversation(&mut self, at: &str) {
+        self.chats.due(at);
+    }
+
+    /// Writes the step the last command left for the conversation's file,
+    /// and says whether there was one: the list of conversations then needs
+    /// a [`Workbench::publish`] of its own. Every command calls it, once the
+    /// window has what the command changed: a slow disk must not hold up a
+    /// stop (NF-05).
+    pub fn save_conversation(&mut self) -> bool {
         self.chats
-            .save(&mut self.chat, self.materials.shared_library(), at);
+            .save_due(&mut self.chat, self.materials.shared_library())
     }
 
     /// Whether a new turn can start, and whether the user can go to another
@@ -5555,11 +5565,14 @@ mod tests {
         wb.set_provider(Some(Arc::new(Scripted::new("scripted", []))));
     }
 
-    /// The user says `text`, and the model answers `reply`.
+    /// The user says `text`, and the model answers `reply`. Each step goes
+    /// into the conversation's file afterwards, as the app does it.
     fn talk(wb: &mut Workbench, text: &str, reply: &str) {
         let turn = wb.chat_send(text, AT).unwrap();
+        assert!(wb.save_conversation());
         let none = wb.chat_finish(turn.id, reply.into(), replied(reply, &[]), AT);
         assert!(none.is_none());
+        assert!(wb.save_conversation());
     }
 
     /// The conversation's texts as the window shows them.
@@ -5577,6 +5590,7 @@ mod tests {
         let turn = wb.chat_send(text, AT).unwrap();
         let sent = format!("{:?}", turn.request.messages);
         wb.chat_finish(turn.id, "Ok.".into(), replied("Ok.", &[]), AT);
+        wb.save_conversation();
         sent
     }
 
@@ -5621,13 +5635,14 @@ mod tests {
     }
 
     /// NF-08: a crash in the middle of a reply loses that reply alone. The
-    /// message is written before the model is asked.
+    /// message is written as soon as the window shows it.
     #[test]
     fn a_crash_in_the_middle_of_a_reply_loses_only_the_reply() {
         let dir = TempDir::new().unwrap();
         let mut wb = talking(&dir);
         talk(&mut wb, "What is in it?", "A plate.");
         wb.chat_send("How thick is it?", AT).unwrap();
+        wb.save_conversation();
         // The process is gone: nothing closes the project.
         drop(wb);
         // The crash also tore a line that was being written.
@@ -5648,6 +5663,33 @@ mod tests {
         talk(&mut wb, "Again: how thick?", "4 mm.");
         drop(wb);
         assert_eq!(texts(&restarted(&dir)).last().unwrap(), "4 mm.");
+    }
+
+    /// NF-05: a step waits to be written until the window has it, so no
+    /// command waits for the disk before it shows. A conversation the user
+    /// leaves meanwhile is written first.
+    #[test]
+    fn a_step_is_written_after_the_command_that_made_it() {
+        let dir = TempDir::new().unwrap();
+        let mut wb = talking(&dir);
+        let folder = dir.path().join("plate");
+        let turn = wb.chat_send("How thick is it?", AT).unwrap();
+        assert!(chat_files(&folder).is_empty());
+        assert!(wb.save_conversation());
+        assert!(!wb.save_conversation(), "one step is written once");
+        let file = chat_files(&folder).remove(0);
+        let asked = fs::read_to_string(&file).unwrap();
+
+        wb.chat_finish(turn.id, "4 mm.".into(), replied("4 mm.", &[]), AT);
+        assert_eq!(fs::read_to_string(&file).unwrap(), asked);
+        wb.chat_new(false).unwrap();
+        assert!(fs::read_to_string(&file).unwrap().contains("4 mm."));
+        assert!(!wb.save_conversation());
+
+        // So does the app that closes.
+        wb.chat_send("And how wide?", LATER).unwrap();
+        wb.close_for_good().unwrap();
+        assert_eq!(chat_files(&folder).len(), 2);
     }
 
     /// ACW-90: "New conversation" sends none of the old turns to the model
@@ -5677,6 +5719,7 @@ mod tests {
             assert_eq!(refused.err().map(|f| f.code), Some("turn_running"));
         }
         wb.chat_finish(turn.id, "Blue.".into(), replied("Blue.", &[]), LATER);
+        wb.save_conversation();
         let listed: Vec<String> = chats(&wb).items.into_iter().map(|i| i.first).collect();
         assert_eq!(listed, ["Second: a blue one.", "First: a red plate."]);
 
@@ -5734,6 +5777,7 @@ mod tests {
         let export = serde_json::json!({ "part": "plate", "format": "step" });
         let outcome = calling("Exporting.", &[("export", export)]);
         wb.chat_finish(turn.id, String::new(), outcome, AT);
+        wb.save_conversation();
     }
 
     /// ACW-90, NF-12: the marks on outside text survive the restart, so a
@@ -5787,6 +5831,7 @@ mod tests {
         export_in_a_build(&mut wb);
         assert_eq!(wb.chat.waiting(), Some(Waiting::Confirmation));
         wb.chat_stop_idle(Cause::User, AT);
+        wb.save_conversation();
         // It stays so once this app has written to it.
         drop(wb);
         let mut wb = restarted(&dir);
@@ -6061,9 +6106,10 @@ mod tests {
         rebuilding.recv_timeout(Duration::from_secs(5)).unwrap();
         let asked = Instant::now();
         assert!(control.stop(Cause::User));
-        let (wb, next) = running.join().unwrap();
+        let (mut wb, next) = running.join().unwrap();
         let took = asked.elapsed();
         assert!(took < Duration::from_millis(100), "the stop took {took:?}");
+        assert!(wb.save_conversation(), "the stop waited for the disk");
         assert!(next.is_none(), "no reply follows a stop");
         assert_eq!(model.turns_ended(), 2, "the model stops as well");
         assert!(!halt.held(), "the next call may start the worker again");
