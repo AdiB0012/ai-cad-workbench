@@ -577,6 +577,11 @@ fn a_stopped_reply_keeps_what_it_said_and_its_call_is_dropped() {
     assert_eq!(stopped["messages"][1]["text"], "Let me think");
     assert_eq!(model.live(), 0, "the provider's call was dropped (F-309)");
 
+    // The first stop is also written to the conversation's file, and the list
+    // of conversations gets a patch of its own when the clock's second has
+    // turned since the message (D-11).
+    while s.patches.try_recv().is_ok() {}
+
     // Stopping again changes nothing.
     s.invoke("chat_stop", json!({})).unwrap();
     assert!(s.patches.try_recv().is_err());
@@ -809,9 +814,9 @@ fn an_approved_plan_is_built_measured_and_accepted_as_one_step() {
         json!({ "label": "Assistant: A motor mount" }),
     )
     .unwrap();
-    let accepted = s.next_patch();
-    assert_eq!(accepted["set"]["chat"]["plans"][0]["state"], "accepted");
-    assert!(accepted["set"]["chat"]["waiting"].is_null());
+    let accepted = s.next_chat();
+    assert_eq!(accepted["plans"][0]["state"], "accepted");
+    assert!(accepted["waiting"].is_null());
     let snapshot = s.invoke("project_snapshot", json!({})).unwrap();
     assert_eq!(snapshot["slices"]["parameters"][0]["name"], "base_t");
     assert_eq!(
@@ -844,8 +849,8 @@ fn a_rejected_build_keeps_nothing() {
     assert_eq!(s.next_chat()["waiting"], "review");
 
     s.invoke("chat_reject", json!({})).unwrap();
-    let rejected = s.next_patch();
-    assert_eq!(rejected["set"]["chat"]["plans"][0]["state"], "rejected");
+    let rejected = s.next_chat();
+    assert_eq!(rejected["plans"][0]["state"], "rejected");
     let snapshot = s.invoke("project_snapshot", json!({})).unwrap();
     assert_eq!(snapshot["slices"]["parameters"], json!([]));
     assert_eq!(snapshot["slices"]["history"]["undo"], json!([]));

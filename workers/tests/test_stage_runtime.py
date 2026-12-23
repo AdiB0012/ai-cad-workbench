@@ -126,5 +126,8 @@ def test_runtime_toml_pins_every_target() -> None:
         # A prune pattern never reaches the worker's own packages or threading.
         for pattern in target["prune"]:
             assert "site-packages" not in pattern and not pattern.lower().endswith("thread*")
+    # Berkeley DB, under the Sleepycat License, does not ship (NF-25, AD-24).
+    # The Windows archive has no such module.
+    assert "lib/python3.12/lib-dynload/_dbm.*" in targets["x86_64-unknown-linux-gnu"]["prune"]
     for review in settings["licences"]["reviewed"]:
         assert set(review) == {"name", "version", "licence", "note"}, review

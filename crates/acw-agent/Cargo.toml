@@ -4,6 +4,7 @@ description = "The assistant: its conversation, the turn loop with the agent pha
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license-file.workspace = true
 publish.workspace = true
 
 [lints]

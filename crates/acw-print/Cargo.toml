@@ -4,6 +4,7 @@ description = "Manufacturing targets and printer profiles; the built-in Bambu La
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license-file.workspace = true
 publish.workspace = true
 
 [lints]

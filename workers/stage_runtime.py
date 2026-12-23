@@ -7,8 +7,8 @@ Steps:
 1. Download the standalone CPython archive named in `runtime.toml`, or take
    it from the download cache. Refuse it unless its SHA-256 matches.
 2. Unpack it to `DIR/python` and remove what the worker never loads: Tk,
-   IDLE and turtle (the `prune` list of the target). Tk would also pull
-   its Tcl libraries into the Linux AppImage.
+   IDLE and turtle, and Berkeley DB on Linux (the `prune` list of the
+   target). Tk would also pull its Tcl libraries into the Linux AppImage.
 3. Install the packages from `uv.lock` into it: hashes required, wheels only,
    no dependencies beyond the lock file (NF-14).
 4. Copy the worker packages in and compile everything to bytecode. The
@@ -17,7 +17,9 @@ Steps:
 5. Check the licence of every installed package. GPL and AGPL code is never
    linked into the app (NF-25), so it fails the run, and so does a package
    whose metadata names no licence. A package checked by hand is listed in
-   `[[licences.reviewed]]` in `runtime.toml`, for one version.
+   `[[licences.reviewed]]` in `runtime.toml`, for one version. The metadata
+   does not name the native libraries inside a wheel: check those by hand
+   when a wheel is added or updated.
 6. Start the geometry worker's self-test with the staged Python.
 7. Write `DIR/runtime.json`: versions, size and file count, for the
    installer job's record.
