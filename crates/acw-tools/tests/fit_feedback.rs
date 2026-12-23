@@ -533,7 +533,7 @@ fn a_corrected_table_moves_the_project_through_the_library() {
     assert!(outdated(&path, print));
     // The library's table is the project's now.
     let (_, message) = refused(&mut path, "apply_calibration", json!({}));
-    assert!(message.contains("newer calibration"), "{message}");
+    assert!(message.contains("holds no calibration"), "{message}");
 }
 
 /// A correction holds for the printer and the material of the print alone.

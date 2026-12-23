@@ -4,12 +4,22 @@
 // crates/acw-rules/src/feedback.rs and crates/acw-tools/src/fit_feedback.rs;
 // the mock follows them closely enough to test the window: a report moves a
 // value by one coupon step, or by what a measured hole lost if that is more.
-import { calibrationOf, fitSource, insertHole, sameTable, shrinkAt, takesFits, type DefaultOf, type Library, type Pins } from './mock-calibration';
+import {
+  calibrationOf,
+  fitSource,
+  mockPoints,
+  sameTable,
+  shrinkAt,
+  sizeChanges,
+  um,
+  type DefaultOf,
+  type Library,
+  type MockPoint,
+  type Pins,
+} from './mock-calibration';
 import type {
-  CalibrationSize,
   CorrectionMeasure,
   FeatureCorrection,
-  FeatureView,
   FitRow,
   FitTableCorrection,
   FitTableView,
@@ -41,68 +51,6 @@ export const noFeedback = (): MockFeedback => ({ prints: {}, corrections: {} });
 
 /** The coupon's step in mm per side, by which a report without a measure moves a value. */
 const STEP_MM = 0.05;
-
-const um = (mm: number) => Math.round(mm * 1000) / 1000;
-
-/** What a feature's fit rests on: its size without a fit value, and the value. */
-interface Basis {
-  kind: string;
-  size: string | null;
-  sized: boolean;
-  /** The size before any fit value. */
-  bare: number;
-  value: 'press' | 'sliding' | 'loose' | 'hole_shrink';
-}
-
-const number = (value: unknown, otherwise: number): number => (typeof value === 'number' ? value : otherwise);
-
-function basisOf(feature: FeatureView): Basis | null {
-  const { kind, inputs } = feature;
-  if (kind === 'hole' && !feature.suppressed && (inputs.kind ?? 'plain') === 'plain') {
-    return { kind: 'plain', size: null, sized: false, bare: number(inputs.diameter_mm, 0), value: 'hole_shrink' };
-  }
-  if (!takesFits(feature)) return null;
-  const fit = inputs.fit === 'press' || inputs.fit === 'loose' ? inputs.fit : 'sliding';
-  if (kind !== 'hole') {
-    return { kind, size: null, sized: true, bare: number(inputs.diameter_mm ?? inputs.width_mm, 4), value: fit };
-  }
-  const size = String(inputs.size);
-  const thread = Number(size.replace(/^M/, '').split('x')[0]);
-  const bare: Record<string, number> = {
-    heat_insert: insertHole(size) ?? 0,
-    bearing_seat: 21.9,
-    tapped: um(thread * 0.835),
-    captive_nut: um(thread * 1.835),
-    clearance: thread,
-  };
-  const name = String(inputs.kind);
-  return { kind: name, size, sized: true, bare: bare[name] ?? 0, value: name === 'clearance' ? 'loose' : 'hole_shrink' };
-}
-
-function valueOn(table: FitTableView, basis: Basis): number {
-  if (!basis.sized) return 0;
-  if (basis.value === 'hole_shrink') return um(shrinkAt(table, basis.bare));
-  return table[`${basis.value}_mm`];
-}
-
-/** One hole, seat or joint of a part as it is drawn now. */
-export interface MockPoint extends Basis {
-  feature: string;
-  per_side: number;
-  drawn_mm: number;
-  own: boolean;
-}
-
-/** The part's holes, seats and joints on `table`, with the corrections of their own. */
-export function mockPoints(part: PartView, table: FitTableView | undefined, corrections: Record<string, number>): MockPoint[] {
-  return part.features.flatMap((feature) => {
-    const basis = basisOf(feature);
-    if (!basis || (basis.sized && !table)) return [];
-    const own = corrections[`${part.id}/${feature.id}`];
-    const per_side = own ?? (table ? valueOn(table, basis) : 0);
-    return [{ ...basis, feature: feature.id, per_side, drawn_mm: um(basis.bare + 2 * per_side), own: own !== undefined }];
-  });
-}
 
 /** Each fit's drawn size, by feature: what a print keeps, and what the part's version holds beside the features. */
 export function drawnSizes(points: MockPoint[]): Record<string, number> {
@@ -183,10 +131,18 @@ export function mockReport(
   return { part, print, feedback: { ...feedback, prints: { ...feedback.prints, [record]: { ...kept, said } } } };
 }
 
-/** How far a report moves a value in mm per side: one step, or all of a measured hole's further loss if that is more. */
-function moved(row: FitRow, loss: number): number {
-  const lost = row.measured_mm === null ? 0 : (row.drawn_mm - row.measured_mm) / 2 - loss;
-  return row.fit === 'too_tight' ? Math.max(STEP_MM, lost) : -Math.max(STEP_MM, -lost);
+/** A report on one feature, with what its fit rests on. */
+interface Reported {
+  row: FitRow;
+  point: MockPoint;
+}
+
+/** What a measured hole lost per side beyond what its value assumes, in the way the report says; 0 without a measure, or when it speaks against the report. */
+function lostMore(row: FitRow, point: MockPoint, base: FitTableView): number {
+  if (row.measured_mm === null) return 0;
+  const assumed = point.value === 'hole_shrink' ? point.per_side : base.hole_shrink_mm;
+  const more = (row.drawn_mm - row.measured_mm) / 2 - assumed;
+  return Math.max(0, row.fit === 'too_tight' ? more : -more);
 }
 
 /** What the correction works on: the project's parts, their pinned tables and the library. */
@@ -217,18 +173,16 @@ export function mockCorrection(id: string, context: FeedbackContext): MockCorrec
   const base = tableOf(part?.made_for ?? null, pins, defaultOf);
   if (!part || !target || !base) return { why: 'the part is made for no printer and material yet; set a target first (F-800)' };
   const points = mockPoints(part, base, feedback.corrections);
-  const off = told(part).filter((t) => t.row.fit !== 'fits');
+  const reports = told(part);
+  const off = reports.filter((t) => t.row.fit !== 'fits');
   if (off.length === 0) {
     return { why: 'no print of the part on its printer and material was reported too tight or too loose at a hole, a seat or a joint as it is drawn now' };
   }
   const corrections = { ...feedback.corrections };
-  const moves: { point: MockPoint; by: number }[] = [];
   const this_part = off.map(({ record, row }): FeatureCorrection => {
     const point = points.find((p) => p.feature === row.feature) as MockPoint;
-    const loss = point.value === 'hole_shrink' ? point.per_side : base.hole_shrink_mm;
-    const by = moved(row, loss);
-    const now = um(Math.max(0, point.per_side + by));
-    moves.push({ point, by });
+    const way = row.fit === 'too_tight' ? 1 : -1;
+    const now = um(Math.max(0, point.per_side + way * Math.max(STEP_MM, lostMore(row, point, base))));
     corrections[`${id}/${row.feature}`] = now;
     return {
       feature: row.feature,
@@ -236,13 +190,14 @@ export function mockCorrection(id: string, context: FeedbackContext): MockCorrec
       ...(row.measured_mm === null ? {} : { measured_mm: row.measured_mm }),
       record,
       value: point.value,
-      was_per_side_mm: point.per_side,
+      was_per_side_mm: um(point.per_side),
       now_per_side_mm: now,
       was_mm: point.drawn_mm,
       now_mm: um(point.bare + 2 * now),
     };
   });
-  const table = tableChange(part, target, base, moves, context);
+  const said = reports.map(({ row }): Reported => ({ row, point: points.find((p) => p.feature === row.feature) as MockPoint }));
+  const table = tableChange(target, base, said, context);
   const fit_table = 'why' in table ? null : table.measure;
   return {
     measure: {
@@ -259,66 +214,67 @@ export function mockCorrection(id: string, context: FeedbackContext): MockCorrec
 
 /** The same correction in the fit table, for every target in use that pins the same one. */
 function tableChange(
-  part: PartView,
   target: TargetView,
   base: FitTableView,
-  moves: { point: MockPoint; by: number }[],
+  reports: Reported[],
   { parts, pins, feedback, library, defaultOf }: FeedbackContext,
 ): { table: FitTableView; measure: FitTableCorrection } | { why: string } {
   const kept = calibrationOf(target, library);
   if (kept && !sameTable(kept, base)) {
     return { why: 'the library holds another fit table for this printer and material: move the project to it first, then print again' };
   }
-  const takes = moves.filter(({ point }) => point.sized && !point.own);
-  if (takes.length === 0) return { why: 'the holes that do not fit take no number from the fit table' };
-  const table: FitTableView = { ...base, calibrated: base.calibrated, corrected: !base.calibrated };
+  const table: FitTableView = { ...base, corrected: !base.calibrated };
   const values: FitTableCorrection['values'] = [];
+  const corrects: string[] = [];
+  const leaves: FitTableCorrection['leaves'] = [];
+  const off = reports.filter(({ row }) => row.fit !== 'fits');
+  for (const { point } of off) {
+    if (!point.sized) leaves.push({ feature: point.feature, why: 'it is a plain hole, whose diameter comes from the design' });
+    else if (point.own) leaves.push({ feature: point.feature, why: 'it has a correction of its own from an earlier print' });
+  }
   for (const value of ['press', 'sliding', 'loose', 'hole_shrink'] as const) {
-    const of = takes.filter(({ point }) => point.value === value);
-    if (of.length === 0) continue;
-    // The shrink holds at the coupon's 6 mm, so a move at another size is scaled to it.
-    const by = of.map((m) => (value === 'hole_shrink' ? m.by / (shrinkAt({ hole_shrink_mm: 1 }, m.point.bare) || 1) : m.by));
-    const mean = by.reduce((a, b) => a + b, 0) / by.length;
-    const step = Math.sign(mean) * Math.max(STEP_MM, Math.abs(mean) > STEP_MM * 1.2 ? Math.abs(mean) : 0);
-    const now = um(Math.max(0, base[`${value}_mm`] + step));
-    values.push({ value, was_mm: base[`${value}_mm`], now_mm: now });
-    table[`${value}_mm`] = now;
+    const on = reports.filter(({ point }) => point.value === value && point.sized && !point.own);
+    const wrong = on.filter(({ row }) => row.fit !== 'fits');
+    const first = wrong[0];
+    if (!first) continue;
+    // Many features take the value, so it moves only when those reported agree.
+    const other = on.find(({ row }) => row.fit !== first.row.fit);
+    if (other) {
+      const how = other.row.fit === 'fits' ? 'fits' : `is ${other.row.fit === 'too_tight' ? 'too tight' : 'too loose'}`;
+      const why = `${other.point.feature} takes the same value from the table and ${how}`;
+      leaves.push(...wrong.map(({ point }) => ({ feature: point.feature, why })));
+      continue;
+    }
+    // The table keeps the shrink of the coupon's 6 mm hole, so a loss at another size is scaled to it.
+    const lost = wrong.flatMap(({ row, point }) => {
+      const more = lostMore(row, point, base);
+      return more === 0 ? [] : [value === 'hole_shrink' ? more / shrinkAt({ hole_shrink_mm: 1 }, point.bare) : more];
+    });
+    const mean = lost.reduce((a, b) => a + b, 0) / Math.max(1, lost.length);
+    const was_mm = base[`${value}_mm`];
+    const now_mm = um(Math.max(0, was_mm + (first.row.fit === 'too_tight' ? 1 : -1) * Math.max(STEP_MM, mean)));
+    values.push({ value, was_mm, now_mm });
+    table[`${value}_mm`] = now_mm;
+    corrects.push(...wrong.map(({ point }) => point.feature));
+  }
+  if (values.length === 0) {
+    return { why: `the fit table stays as it is. ${leaves.map(({ feature, why }) => `${feature}: ${why}`).join('; ')}` };
   }
   const same = (p: PartView) => {
     const pinned = tableOf(p.made_for, pins, defaultOf);
     return p.made_for?.target?.printer.id === target.printer.id && pinned !== undefined && sameTable(pinned, base);
   };
-  const sizes: CalibrationSize[] = parts.filter(same).flatMap((p) => {
-    const after = mockPoints(p, table, feedback.corrections);
-    return mockPoints(p, base, feedback.corrections).flatMap((was) => {
-      const now = after.find((a) => a.feature === was.feature)?.drawn_mm ?? was.drawn_mm;
-      if (now === was.drawn_mm) return [];
-      return [{ part: p.id, feature: was.feature, size: SIZE[was.kind] ?? 'diameter_mm', was_mm: was.drawn_mm, now_mm: now }];
-    });
-  });
-  const corrects = takes.map(({ point }) => point.feature);
+  const sizes = parts.filter(same).flatMap((p) => sizeChanges(p, base, table, feedback.corrections));
   return {
     table,
     measure: {
       fit_source: fitSource(target, table, library),
       values,
       corrects,
-      leaves: moves
-        .filter(({ point }) => !corrects.includes(point.feature))
-        .map(({ point }) => ({
-          feature: point.feature,
-          why: point.sized ? 'it has a correction of its own already' : 'a plain hole takes no number from the fit table',
-        })),
+      leaves,
       targets: [...new Set(parts.filter(same).map((p) => (p.made_for as MadeFor).name))].sort(),
       parts: [...new Set(sizes.map((s) => s.part))],
       sizes,
     },
   };
 }
-
-/** The size a fit's drawn number is, as `apply_calibration` names it. */
-const SIZE: Record<string, CalibrationSize['size']> = {
-  captive_nut: 'nut_flats_mm',
-  dovetail: 'neck_mm',
-  snap_fit: 'width_mm',
-};

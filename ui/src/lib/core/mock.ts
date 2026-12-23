@@ -62,17 +62,25 @@ import { MockPrinters } from './mock-printers';
 import { mockPreview } from './mock-preview';
 import { mockDefaultTarget, mockSetTarget, mockTargets } from './mock-targets';
 import { mockChecks, type Found } from './mock-checks';
-import { fitKey, mockApplyCalibration, mockFitFlag, pinnedNew, type DefaultOf, type Library, type Pins } from './mock-calibration';
+import {
+  fitKey,
+  mockApplyCalibration,
+  mockFitFlag,
+  mockPoints,
+  pinnedNew,
+  type DefaultOf,
+  type Library,
+  type MockPoint,
+  type Pins,
+} from './mock-calibration';
 import {
   drawnSizes,
   mockCorrection,
-  mockPoints,
   mockReport,
   noFeedback,
   tableOf,
   withFits,
   type MockFeedback,
-  type MockPoint,
 } from './mock-feedback';
 import {
   CAPABILITY_NAMES,

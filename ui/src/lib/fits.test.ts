@@ -3,7 +3,18 @@ import type { FeatureView, FitFlag, FitTableView, MadeFor, MaterialValues, PartV
 import { mockApplyCalibration, mockFitFlag, pinnedNew, takesFits, type Library } from './core/mock-calibration';
 import { MOCK_MODELED } from './core/mock-lifecycle';
 import { mockSetTarget } from './core/mock-targets';
-import { appliedLines, fitsDetail, fitsLabel, fitsStep, sizeLine } from './fits';
+import {
+  appliedLines,
+  dimension,
+  featureLine,
+  featureOfFace,
+  fitKind,
+  fitsDetail,
+  fitsLabel,
+  fitsStep,
+  saidLine,
+  sizeLine,
+} from './fits';
 import { setLocale } from './i18n/index.svelte';
 
 const PETG: MadeFor = {
@@ -225,5 +236,70 @@ describe('the flag on default fits (F-501)', () => {
     setLocale('de');
     expect(appliedLines({ targets, parts: [], sizes: [] }, [PETG])[0]).toContain('0,4-mm-Düse');
     expect(sizeLine(size)).toBe('inserts in lid: Ø 4,404 → 4,20 mm');
+  });
+});
+
+describe('fit feedback in words (F-904)', () => {
+  afterEach(() => setLocale('en'));
+
+  it('says that a table was corrected from prints, and that the coupon measures the rest', () => {
+    const flag: FitFlag = {
+      features: ['inserts'],
+      fit_source: 'corrected:bambu-lab-p1s/petg',
+      material: 'PETG',
+      calibrated: false,
+      ready: [],
+      ready_corrected: false,
+    };
+    expect(fitsLabel(flag)).toBe('Corrected fits');
+    expect(fitsDetail(flag, LID, PETG)).toBe(
+      'Heat-insert holes use the PETG fit table that your prints corrected. Print the fit coupon to measure its other values too.',
+    );
+    // An undo took the project back to the default; the library still has the table.
+    const back = { ...flag, fit_source: 'default:bambu-lab-p1s/petg', ready: [PETG.name], ready_corrected: true };
+    expect(fitsLabel(back)).toBe('Default fits');
+    expect(fitsDetail(back, LID, PETG)).toMatch(/The table that your prints corrected is ready to use\.$/);
+    const targets = [{ target: PETG.name, made_for: '', was: back.fit_source, fit_source: flag.fit_source }];
+    expect(appliedLines({ targets, parts: [], sizes: [] }, [PETG])[0]).not.toContain('calibration');
+  });
+
+  it('names a fit and the size to measure by its kind', () => {
+    expect(['heat_insert', 'plain', 'pin', 'alignment_pin', 'dovetail', 'snap_fit'].map(fitKind)).toEqual([
+      'heat-insert hole',
+      'plain hole',
+      'pin hole',
+      'pin hole',
+      'dovetail slot',
+      'snap-fit catch',
+    ]);
+    expect(['captive_nut', 'dovetail', 'snap_fit', 'bearing_seat'].map(dimension)).toEqual([
+      'fits.size.nutFlats',
+      'fits.size.neck',
+      'fits.size.width',
+      'fits.size.diameter',
+    ]);
+  });
+
+  it('finds the feature a face belongs to', () => {
+    // A hole's wall, a pattern's copy, and a face an edit split.
+    expect(['inserts[c1].wall', 'ring[2]/seat[c].floor', 'base.side[front]'].map(featureOfFace)).toEqual(['inserts', 'ring', 'base']);
+  });
+
+  it('words a report and a correction', () => {
+    expect(saidLine({ feature: 'inserts', fit: 'too_tight', measured_mm: null })).toBe('inserts: too tight');
+    expect(saidLine({ feature: 'inserts', fit: 'too_loose', measured_mm: 4.5 })).toBe('inserts: too loose, measured 4.50 mm');
+    const change = {
+      feature: 'nuts',
+      fit: 'too_tight' as const,
+      record: 1,
+      value: 'hole_shrink',
+      was_per_side_mm: 0.19,
+      now_per_side_mm: 0.24,
+      was_mm: 5.88,
+      now_mm: 5.98,
+    };
+    expect(featureLine(change, 'captive_nut')).toBe('nuts: nut across flats 5.88 → 5.98 mm');
+    setLocale('de');
+    expect(saidLine({ feature: 'inserts', fit: 'too_tight', measured_mm: 3.9 })).toBe('inserts: zu eng, gemessen 3,90 mm');
   });
 });

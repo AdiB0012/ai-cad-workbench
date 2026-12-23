@@ -5676,7 +5676,7 @@ mod tests {
         assert_eq!(pinned.fit_source(), "corrected:bambu-lab-p1s/pla");
         let flag = fit_flag(&wb).unwrap();
         assert_eq!(flag.fit_source, "corrected:bambu-lab-p1s/pla");
-        assert_eq!((flag.calibrated, flag.newer), (false, None));
+        assert!(!flag.calibrated && flag.ready.is_empty() && !flag.ready_corrected);
         let shown = wb.snapshot().slices;
         assert_eq!(shown.history.undo[0], "Correct the fit table");
         assert!(shown.parts[0].prints[0].outdated);
@@ -5691,10 +5691,9 @@ mod tests {
         wb.publish();
         assert_eq!(default_target(&wb).fit_table.fit_source(), default_source());
         assert!(pla_table(&wb).corrected);
-        assert_eq!(
-            fit_flag(&wb).unwrap().newer.as_deref(),
-            Some("corrected:bambu-lab-p1s/pla")
-        );
+        let flag = fit_flag(&wb).unwrap();
+        assert!(flag.ready_corrected, "{flag:?}");
+        assert_eq!(flag.ready.len(), 1);
         assert_eq!(wb.snapshot().slices.parts[0].fits_off, ["inserts"]);
 
         // A new project starts on it.
@@ -5729,7 +5728,8 @@ mod tests {
         wb.publish();
         assert_eq!(pla_table(&wb), before);
         assert!(!default_target(&wb).fit_table.is_calibrated());
-        assert_eq!(fit_flag(&wb).unwrap().newer, None);
+        let flag = fit_flag(&wb).unwrap();
+        assert!(flag.ready.is_empty() && !flag.ready_corrected, "{flag:?}");
         *geometry.fail.lock().unwrap() = None;
 
         // A click on what an older window showed changes nothing.

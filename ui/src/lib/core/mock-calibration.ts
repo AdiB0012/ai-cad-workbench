@@ -2,9 +2,8 @@
 // the mocked core (F-501). The core derives the flag from the model and
 // the library on each publish (crates/acw-app/src/fit_flag.rs) and sizes
 // every hole by kind and every joint's female end with the rules engine
-// (crates/acw-tools/src/calibration.rs). The mock sizes heat-insert holes
-// alone, the hole the mockup draws; another feature is flagged and moves,
-// but lists no number.
+// (crates/acw-tools/src/calibration.rs). The mock knows the sizes of the
+// heat inserts and one bearing, and comes close for the other kinds.
 import type {
   CalibrationMeasure,
   CalibrationSize,
@@ -145,12 +144,90 @@ const compensation = (d: number) => Math.min(Math.max(0.23415 - 0.008 * d, 0.088
 export const shrinkAt = (table: { hole_shrink_mm: number }, d: number) => (table.hole_shrink_mm * compensation(d)) / compensation(PEG_MM);
 
 /** The hole a heat insert of `size` asks for, before any shrink. */
-export const insertHole = (size: string): number | null => INSERT_HOLE_MM[size.split('x')[0] ?? ''] ?? null;
+const insertHole = (size: string): number | null => INSERT_HOLE_MM[size.split('x')[0] ?? ''] ?? null;
 
-/** A heat-insert hole's diameter on `table`, kept to the micrometre as the rules engine keeps it. */
-function insertDiameter(size: string, table: { hole_shrink_mm: number }): number | null {
-  const hole = insertHole(size);
-  return hole === null ? null : Math.round((hole + 2 * shrinkAt(table, hole)) * 1000) / 1000;
+/** A size kept to the micrometre, as the rules engine keeps it. */
+export const um = (mm: number) => Math.round(mm * 1000) / 1000;
+
+/** What a feature's fit rests on: its size without a fit value, and the value. */
+interface Basis {
+  kind: string;
+  size: string | null;
+  sized: boolean;
+  /** The size before any fit value. */
+  bare: number;
+  value: 'press' | 'sliding' | 'loose' | 'hole_shrink';
+}
+
+const number = (value: unknown, otherwise: number): number => (typeof value === 'number' ? value : otherwise);
+
+function basisOf(feature: FeatureView): Basis | null {
+  const { kind, inputs } = feature;
+  if (kind === 'hole' && !feature.suppressed && (inputs.kind ?? 'plain') === 'plain') {
+    return { kind: 'plain', size: null, sized: false, bare: number(inputs.diameter_mm, 0), value: 'hole_shrink' };
+  }
+  if (!takesFits(feature)) return null;
+  const fit = inputs.fit === 'press' || inputs.fit === 'loose' ? inputs.fit : 'sliding';
+  if (kind !== 'hole') {
+    return { kind, size: null, sized: true, bare: number(inputs.diameter_mm ?? inputs.width_mm, 4), value: fit };
+  }
+  const size = String(inputs.size);
+  const thread = Number(size.replace(/^M/, '').split('x')[0]);
+  const bare: Record<string, number> = {
+    heat_insert: insertHole(size) ?? 0,
+    bearing_seat: 21.9,
+    tapped: um(thread * 0.835),
+    captive_nut: um(thread * 1.835),
+    clearance: thread,
+  };
+  const name = String(inputs.kind);
+  return { kind: name, size, sized: true, bare: bare[name] ?? 0, value: name === 'clearance' ? 'loose' : 'hole_shrink' };
+}
+
+function valueOn(table: FitTableView, basis: Basis): number {
+  if (!basis.sized) return 0;
+  if (basis.value === 'hole_shrink') return shrinkAt(table, basis.bare);
+  return table[`${basis.value}_mm`];
+}
+
+/** One hole, seat or joint of a part as it is drawn now. */
+export interface MockPoint extends Basis {
+  feature: string;
+  per_side: number;
+  drawn_mm: number;
+  own: boolean;
+}
+
+/** The part's holes, seats and joints on `table`, with the corrections of their own. */
+export function mockPoints(part: PartView, table: FitTableView | undefined, corrections: Record<string, number>): MockPoint[] {
+  return part.features.flatMap((feature) => {
+    const basis = basisOf(feature);
+    if (!basis || (basis.sized && !table)) return [];
+    const own = corrections[`${part.id}/${feature.id}`];
+    const per_side = own ?? (table ? valueOn(table, basis) : 0);
+    return [{ ...basis, feature: feature.id, per_side, drawn_mm: um(basis.bare + 2 * per_side), own: own !== undefined }];
+  });
+}
+
+/** The size a fit's drawn number is, as `apply_calibration` names it. */
+const SIZE: Record<string, CalibrationSize['size']> = {
+  captive_nut: 'nut_flats_mm',
+  dovetail: 'neck_mm',
+  snap_fit: 'width_mm',
+};
+
+/** The sizes of `part` that differ from table `was` to table `now`; a fit with a correction of its own keeps its size. */
+export function sizeChanges(
+  part: PartView,
+  was: FitTableView | undefined,
+  now: FitTableView,
+  corrections: Record<string, number>,
+): CalibrationSize[] {
+  const after = mockPoints(part, now, corrections);
+  return mockPoints(part, was, corrections).flatMap(({ feature, kind, drawn_mm: was_mm }) => {
+    const now_mm = after.find((point) => point.feature === feature)?.drawn_mm ?? was_mm;
+    return now_mm === was_mm ? [] : [{ part: part.id, feature, size: SIZE[kind] ?? 'diameter_mm', was_mm, now_mm }];
+  });
 }
 
 /** Why a call that names no target moves none, in the core's words. */
@@ -218,15 +295,7 @@ export function mockApplyCalibration(
     const target = part.made_for?.target;
     if (!move || !target) continue;
     const was = pins[part.made_for?.name ?? ''] ?? defaultOf(target);
-    for (const feature of part.features.filter(takesFits)) {
-      if (`${part.id}/${feature.id}` in corrections) continue;
-      const size = feature.inputs.size;
-      if (feature.kind !== 'hole' || feature.inputs.kind !== 'heat_insert' || typeof size !== 'string' || !was) continue;
-      const [was_mm, now_mm] = [insertDiameter(size, was), insertDiameter(size, move.table)];
-      if (was_mm !== null && now_mm !== null && was_mm !== now_mm) {
-        sizes.push({ part: part.id, feature: feature.id, size: 'diameter_mm', was_mm, now_mm });
-      }
-    }
+    sizes.push(...sizeChanges(part, was, move.table, corrections));
   }
   const nextPins = { ...pins };
   for (const [name, { table }] of moves) nextPins[name] = table;

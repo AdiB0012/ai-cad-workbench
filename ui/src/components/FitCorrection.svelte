@@ -4,7 +4,7 @@
   // it would change. The core works both out from the user's report, with
   // the rules engine (AD-04); a click makes one of them, as one undo step.
   // After it, the card says which parts to print again.
-  import { getContext } from 'svelte';
+  import { getContext, untrack } from 'svelte';
   import type { Actions } from '../lib/actions';
   import type { CalibrationMeasure, CorrectionMeasure, EditResult, PartView } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
@@ -26,16 +26,20 @@
   // or a waiting change asks again, and drops an answer still on its way.
   const about = $derived(
     part.fits_off.length > 0 && core.pendingChange === null
-      ? `${core.project?.folder} ${core.project?.revision} ${part.id} ${part.fits_off.join()}`
+      ? JSON.stringify([core.project?.folder, core.project?.revision, part.id, part.fits_off])
       : null,
   );
   $effect(() => {
-    proposal = null;
-    refused = null;
     if (about === null) return;
     let dropped = false;
-    void core.preview('propose_fit_correction', { part: about.split(' ').at(-2) }).then((answer) => {
-      if (!dropped) proposal = answer;
+    // Sending a command reads the state it changes, so asking stays out of
+    // what this effect follows.
+    untrack(() => {
+      proposal = null;
+      refused = null;
+      void core.preview('propose_fit_correction', { part: part.id }).then((answer) => {
+        if (!dropped) proposal = answer;
+      });
     });
     return () => {
       dropped = true;

@@ -82,12 +82,14 @@
     return [...new Set(bodies.flatMap((b) => b.faces.flat()))].filter((face) => featureOfFace(face) === feature);
   }
 
+  // The print's own ids: when a new print takes over the form, it registers
+  // before the old one is gone.
   $effect.pre(() => {
     const features = print.fits.map((row) => row.feature);
-    const whole = print.whole;
+    const { id, whole } = print;
     const removes = [
       actions.register({
-        id: 'fit.all',
+        id: `fit.all.${id}`,
         label: () => (whole ? 'fitReport.whole' : 'fitReport.all'),
         title: () => (whole ? 'fitReport.wholeTitle' : 'fitReport.allTitle'),
         params: () => ({ part }),
@@ -96,7 +98,7 @@
       }),
       ...features.map((feature) =>
         actions.register({
-          id: `fit.show.${feature}`,
+          id: `fit.show.${id}.${feature}`,
           label: () => 'fitReport.name',
           title: () => 'fitReport.show',
           params: () => ({ feature, part }),
@@ -120,7 +122,7 @@
         {#each print.fits as row (row.feature)}
           <li data-feature={row.feature} data-fit={row.fit ?? 'open'} class:picked={picked === row.feature} aria-current={picked === row.feature}>
             <p class="what">
-              <ActionButton id={`fit.show.${row.feature}`} variant="text" />
+              <ActionButton id={`fit.show.${print.id}.${row.feature}`} variant="text" />
               <span class="kind">{fitKind(row.kind)}{row.size ? ` ${row.size}` : ''} · {t(dimension(row.kind))} {mm(row.drawn_mm)} mm</span>
             </p>
             <div class="answers" role="radiogroup" aria-label={t('fitReport.how', { feature: row.feature })}>
@@ -160,7 +162,7 @@
     {/if}
     {#if refused?.feature === null}<EditResultLine result={refused.result} />{/if}
     {#if open.length > 0 || (print.whole && !print.confirmed)}
-      <div class="buttons"><ActionButton id="fit.all" variant="text" tone="secondary" /></div>
+      <div class="buttons"><ActionButton id={`fit.all.${print.id}`} variant="text" tone="secondary" /></div>
     {/if}
   </div>
 {/if}
