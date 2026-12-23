@@ -6,7 +6,8 @@ import { open } from './app';
 // the mesh:// scheme does.
 
 const panel = (page: Page) => page.getByRole('complementary', { name: 'Project', exact: true });
-const canvas = (page: Page) => page.getByRole('main').locator('canvas');
+// Hidden too: without a project, the start page covers the view.
+const canvas = (page: Page) => page.getByRole('main', { includeHidden: true }).locator('canvas');
 const header = (page: Page) => page.getByRole('banner');
 
 async function openGearbox(page: Page) {
@@ -160,7 +161,7 @@ test('the section view cuts the model along an axis, and transparency shows what
   await page.keyboard.press('Enter');
   await expect(canvas(page)).toHaveAttribute('data-bodies', '0');
   await expect(canvas(page)).not.toHaveAttribute('data-section', /./);
-  await expect(section).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Section view', includeHidden: true })).toBeDisabled();
   expect(errors).toEqual([]);
 });
 
