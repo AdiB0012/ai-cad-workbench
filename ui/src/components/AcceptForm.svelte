@@ -32,7 +32,7 @@
 <!-- Escape closes the form from any field inside it. -->
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <div class="form" role="group" aria-label={t('checks.acceptForm', { part: form.part })} {onkeydown}>
-  <label for={`${id}-reason`}>{t('checks.acceptReason')} <span class="optional">{t('form.optional')}</span></label>
+  <label for={`${id}-reason`}>{t('checks.acceptReason')} ({t('form.optional')})</label>
   <div class="line">
     <input id={`${id}-reason`} type="text" maxlength={REASON_MAX} placeholder={t(reasonExample(form.check))} bind:value={form.reason} />
     <ActionButton id="checks.accept.cancel" variant="text" tone="secondary" />
@@ -48,9 +48,6 @@
     flex-direction: column;
     gap: 4px;
     max-width: 640px;
-  }
-  .optional {
-    font-size: 11px;
   }
   .line {
     display: flex;

@@ -235,7 +235,7 @@ test('a warning can be accepted with a reason, and the part goes on to the slice
   const row = part(page, 'motor_mount').locator('li[data-check="overhang"]');
   await row.getByRole('button', { name: 'Accept…' }).click();
   const form = row.getByRole('group', { name: 'Accept a warning of motor_mount' });
-  const reason = form.getByRole('textbox', { name: 'Why it is fine' });
+  const reason = form.getByRole('textbox', { name: 'Why it is fine (optional)' });
   await expect(reason).toBeFocused();
   await expect(reason).toHaveAttribute('placeholder', 'Such as: print it with supports');
   // Escape closes it, and nothing is accepted.
@@ -306,7 +306,7 @@ test('an accepted warning can be taken back, from the palette too, and a failure
   };
   // The palette opens the form too (NF-20). A reason is optional.
   await palette('Accept the warning of the Overhangs check, so motor_mount can go on to print');
-  await expect(row.getByRole('textbox', { name: 'Why it is fine' })).toBeFocused();
+  await expect(row.getByRole('textbox', { name: 'Why it is fine (optional)' })).toBeFocused();
   await row.getByRole('button', { name: 'Accept', exact: true }).click();
   await expect(row).toContainText('You accepted this. Turn supports on in the slicer.');
   await palette('Let the warning of the Overhangs check hold motor_mount back again');
