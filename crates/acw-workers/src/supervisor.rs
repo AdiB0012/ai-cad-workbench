@@ -277,7 +277,13 @@ impl Slot {
             return;
         }
         if let Some(on_failure) = self.on_failure.get() {
-            on_failure(err, &self.said().await);
+            // One that did not start said nothing: the end of the log is
+            // from the worker before it.
+            let said = match err {
+                WorkerError::Start { .. } => String::new(),
+                _ => self.said().await,
+            };
+            on_failure(err, &said);
         }
     }
 

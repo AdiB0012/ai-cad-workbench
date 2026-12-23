@@ -126,6 +126,22 @@ test('a crash of the geometry worker offers the report where it shows', async ({
   await expect(dialog(page)).toBeVisible();
 });
 
+test('Escape closes the report alone and keeps the open form of a tool behind it', async ({ page }) => {
+  await openGearbox(page);
+  await page.getByRole('toolbar', { name: 'Design tools' }).getByRole('button', { name: 'Fillet' }).click();
+  const form = page.getByRole('dialog', { name: 'Fillet', exact: true });
+  await expect(form).toBeVisible();
+  await page.keyboard.press('Control+k');
+  await page.getByRole('dialog', { name: 'Command palette' }).getByRole('combobox').fill('problem report');
+  await page.keyboard.press('Enter');
+  await expect(text(page)).toContainText('problem report of');
+  await page.keyboard.press('Escape');
+  await expect(dialog(page)).toHaveCount(0);
+  await expect(form).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(form).toHaveCount(0);
+});
+
 test('a reply that failed offers the report', async ({ page }) => {
   await openGearbox(page);
   await page.evaluate(() =>

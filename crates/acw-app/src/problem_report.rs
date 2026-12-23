@@ -19,13 +19,14 @@
 //! a command that hangs and a keychain that does not answer cost it a few
 //! seconds at most, and it says what is missing for that.
 
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::io::{Cursor, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
-use acw_workers::Supervisor;
+use acw_workers::{Supervisor, WorkerStatus};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tauri::{AppHandle, Manager as _, Runtime};
@@ -185,7 +186,12 @@ impl Reports {
                 system: system(),
                 webview: tauri::webview_version().unwrap_or_else(|_| "unknown".into()),
                 window,
-                worker: worker.as_deref().map(worker_state),
+                worker: worker.as_deref().map(|supervisor| {
+                    worker_state(
+                        supervisor.status(WORKER),
+                        supervisor.health(WORKER).as_ref(),
+                    )
+                }),
                 notes,
                 slices: &slices,
             };
@@ -328,17 +334,33 @@ impl Found {
     /// The files with what is private taken out, their names too. One that
     /// went in the meantime is no reason to refuse the report.
     fn read(&self, scrub: &Scrub) -> Vec<ReportFile> {
+        let mut names = BTreeSet::new();
         self.files
             .iter()
             .filter_map(|(name, path)| {
                 let bytes = std::fs::read(path).ok()?;
                 Some(ReportFile {
-                    name: scrub.text(name),
+                    name: free_name(&mut names, scrub.text(name)),
                     text: scrub.text(&String::from_utf8_lossy(&bytes)),
                 })
             })
             .collect()
     }
+}
+
+/// `name`, or with a number when `taken` has it: two names can be the same
+/// without what is private, and a zip file takes each name once. Windows
+/// knows no difference between small and capital letters.
+fn free_name(taken: &mut BTreeSet<String>, name: String) -> String {
+    let (start, ending) = match name.rfind('.') {
+        Some(at) if !name[at..].contains('/') => name.split_at(at),
+        _ => (name.as_str(), ""),
+    };
+    let numbered = (2..).map(|n| format!("{start} ({n}){ending}"));
+    std::iter::once(name.clone())
+        .chain(numbered)
+        .find(|name| taken.insert(name.to_lowercase()))
+        .unwrap_or(name)
 }
 
 /// Finds the project's own text files below `root`, in order. Links are
@@ -415,22 +437,28 @@ fn system() -> String {
         )
 }
 
-/// The geometry worker's state in lines, as the supervisor knows it.
-fn worker_state(supervisor: &Supervisor) -> Vec<String> {
+/// The geometry worker's state in lines, with its last answer to `health`.
+fn worker_state(status: Option<WorkerStatus>, health: Option<&Value>) -> Vec<String> {
     let mut lines = Vec::new();
-    if let Some(status) = supervisor.status(WORKER) {
-        lines.push(match status.pid {
-            Some(pid) if status.running => format!("running, process {pid}"),
-            _ if status.starts == 0 => "not started yet: it starts with the first part".to_owned(),
-            _ => "not running".to_owned(),
-        });
-        lines.push(format!(
-            "starts: {}, failures in a row: {}",
-            status.starts, status.failures_in_row
-        ));
-    }
-    if let Some(Value::Object(health)) = supervisor.health(WORKER) {
-        for (key, value) in &health {
+    let status = status.unwrap_or_default();
+    let running = status.pid.filter(|_| status.running);
+    lines.push(match running {
+        Some(pid) => format!("running, process {pid}"),
+        None if status.starts > 0 => "not running".to_owned(),
+        None if status.failures_in_row > 0 => "it does not start".to_owned(),
+        None => "not started yet: it starts with the first part".to_owned(),
+    });
+    lines.push(format!(
+        "starts: {}, failures in a row: {}",
+        status.starts, status.failures_in_row
+    ));
+    if let Some(Value::Object(health)) = health {
+        // Its versions still help, but the answer is not of the worker now.
+        let pid = health.get("pid").and_then(Value::as_u64);
+        if running.map(u64::from) != pid {
+            lines.push("a worker that ended since had said:".to_owned());
+        }
+        for (key, value) in health {
             match value {
                 Value::String(text) => lines.push(format!("{key}: {text}")),
                 other => lines.push(format!("{key}: {other}")),
@@ -692,6 +720,67 @@ mod tests {
         assert!(text.contains("model: a server elsewhere, qwen3-vl:8b\n"));
         assert!(text.contains("recent projects is not kept: the disk is full\n"));
         assert!(!text.contains("dana") && !text.contains("wing"));
+    }
+
+    #[test]
+    fn the_worker_s_state_is_of_the_worker_now() {
+        let status = |running, pid, starts, failures_in_row| {
+            Some(WorkerStatus {
+                running,
+                pid,
+                starts,
+                failures_in_row,
+            })
+        };
+        let health = serde_json::json!({"kernel": "ready", "pid": 7});
+        let first = |status, health| worker_state(status, health)[0].clone();
+        assert_eq!(
+            first(None, None),
+            "not started yet: it starts with the first part"
+        );
+        assert_eq!(first(status(false, None, 0, 3), None), "it does not start");
+        assert_eq!(
+            worker_state(status(true, Some(7), 1, 0), Some(&health)),
+            [
+                "running, process 7",
+                "starts: 1, failures in a row: 0",
+                "kernel: ready",
+                "pid: 7"
+            ]
+        );
+        let ended = "a worker that ended since had said:";
+        for (now, says) in [
+            (status(false, None, 1, 1), "not running"),
+            (status(true, Some(8), 2, 0), "running, process 8"),
+        ] {
+            let lines = worker_state(now, Some(&health));
+            assert_eq!((lines[0].as_str(), lines[2].as_str()), (says, ended));
+        }
+    }
+
+    /// Without what is private two names can be the same.
+    #[test]
+    fn files_whose_names_become_one_are_saved_beside_each_other() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["10", "11", "12"] {
+            write(dir.path(), &format!("notes/192.168.1.{name}.txt"), name);
+        }
+        let project = project_files(dir.path()).read(&Scrub::default());
+        let names: Vec<&str> = project.iter().map(|file| file.name.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "notes/[address].txt",
+                "notes/[address] (2).txt",
+                "notes/[address] (3).txt"
+            ]
+        );
+        let held = Held {
+            files: Vec::new(),
+            project,
+            at: "2026-12-23T10:00:00Z".into(),
+        };
+        assert!(zipped(&held, true).is_ok());
     }
 
     #[test]

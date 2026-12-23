@@ -438,6 +438,34 @@ async fn a_failure_a_retry_hides_is_told_with_the_workers_last_words() {
     sup.shutdown().await;
 }
 
+/// The log then still ends with what the worker before it wrote.
+#[tokio::test]
+async fn a_worker_that_does_not_start_is_told_without_the_words_of_another() {
+    let program = std::path::Path::new(env!("CARGO_BIN_EXE_acw-test-worker"));
+    let link = program.with_file_name(format!("acw-gone-{}.exe", std::process::id()));
+    let _ = std::fs::remove_file(&link);
+    std::fs::hard_link(program, &link).unwrap();
+    let dir = std::env::temp_dir().join(format!("acw-workers-gone-{}", std::process::id()));
+    let mut gone = spec("geometry");
+    gone.program = link.clone();
+    gone.log_file = Some(dir.join("geometry.log"));
+    let sup = one(gone);
+    let told = told(&sup);
+    sup.call("geometry", "log", json!({"text": "the last words"}))
+        .await
+        .unwrap();
+    sup.call("geometry", "crash", json!({"code": 4}))
+        .await
+        .unwrap_err();
+    std::fs::remove_file(&link).unwrap();
+    let err = sup.call("geometry", "health", json!({})).await.unwrap_err();
+    assert!(matches!(err, WorkerError::Start { .. }), "{err:?}");
+    let said: Vec<String> = told.lock().unwrap().iter().map(|t| t.1.clone()).collect();
+    assert_eq!(said, ["the last words\n", ""]);
+    let _ = std::fs::remove_dir_all(&dir);
+    sup.shutdown().await;
+}
+
 #[tokio::test]
 async fn a_worker_the_heartbeat_replaces_is_told_and_a_cancelled_call_is_not() {
     let mut beating = spec("geometry");

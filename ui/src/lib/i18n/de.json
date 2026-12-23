@@ -1814,7 +1814,7 @@
   "failure.no_report": "Den Bericht gibt es nicht mehr. Erstellen Sie ihn neu.",
   "failure.report_not_saved": "Der Bericht konnte nicht in eine Datei gepackt werden.",
   "problem.open": "Problembericht speichern …",
-  "problem.openTitle": "In einer Datei speichern, was schiefging, für alle, die den Fehler beheben. Es wird nichts gesendet",
+  "problem.openTitle": "Problembericht speichern: eine Datei mit dem, was schiefging, für alle, die den Fehler beheben. Es wird nichts gesendet",
   "problem.title": "Problembericht speichern",
   "problem.about": "Eine Datei mit allem, was ein Entwickler braucht, um einen Fehler zu finden. Die App sendet nichts: Sie entscheiden, wer die Datei bekommt.",
   "problem.read": "Lesen Sie ihn zuerst. API-Schlüssel, Benutzernamen in Pfaden und Druckercodes sind entfernt, ebenso was Sie und der Assistent geschrieben haben. Der Bericht ist auf Englisch.",

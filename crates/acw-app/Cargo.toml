@@ -32,15 +32,15 @@ acw-rules = { path = "../acw-rules" }
 acw-store = { path = "../acw-store" }
 acw-tools = { path = "../acw-tools" }
 acw-workers = { path = "../acw-workers" }
+# Pictures of the recent projects cross the IPC as text; already in the tree
+# through acw-gateway.
+base64 = "0.23.1"
 # Already in the tree through Tauri, which finds the log folder with it: the
 # app's log starts before Tauri does.
 dirs = "7.0.0"
 # Already in the tree through Tauri: takes names, paths and keys out of the
 # app's own logs and of a problem report (NF-13).
 regex = "1.13.2"
-# Pictures of the recent projects cross the IPC as text; already in the tree
-# through acw-gateway.
-base64 = "0.23.1"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 tauri = { version = "2.13.1", features = [] }

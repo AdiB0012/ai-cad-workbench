@@ -2303,8 +2303,8 @@ A problem report is one zip file that the user saves and passes on themselves (N
 
 The report is in English, for whoever fixes the bug. Its filter (`scrub.rs` in `acw-app`) works on every text, those of the project too. It goes by the shape of things and takes out too much rather than too little (NF-13):
 
-- Keys, tokens and passwords, by their shape and by the name before them, such as a printer's access code. The keys in the keychain are also looked for word for word. If the keychain does not answer, the dialog says so.
-- The folders of a path, down to the app's own source file and line, and the user's name beside a path. On Windows the name is part of nearly every path.
+- Keys, tokens and passwords, by their shape and by the name before them, in English or German, such as a printer's access code. The keys in the keychain are also looked for word for word. If the keychain does not answer, the dialog says so.
+- The folders of a path, down to the app's own source file and line, and the user's name beside a path. On Windows the name is part of nearly every path. Where the name of a folder ends in a sentence cannot always be told, and then the rest of the sentence goes with it.
 - E-mail addresses, the addresses of computers in a network, and what follows the `?` of a web address.
 - In the logs, what somebody wrote: the reasons, notes, questions and plans of a call, any other sentence in its input, and what an error message quotes. The conversation is in no log.
 

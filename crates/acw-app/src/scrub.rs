@@ -15,7 +15,7 @@ use std::path::Path;
 use std::sync::LazyLock;
 
 use acw_tools::log::{REDACTED, redact_text};
-use regex::{Captures, Regex};
+use regex::{Captures, Match, Regex};
 
 /// Stands for the folders of a path that was taken out.
 const PATH: &str = "[path]";
@@ -46,39 +46,52 @@ pattern!(
     PRIVATE_KEY,
     r"(?s)-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----.*?(?:-----END [A-Z ]*-----|$)"
 );
-// A header whose whole line is a secret.
+// A header whose whole line is a secret. Its quotes may be escaped, as in
+// JSON inside a string: the backslash stays with the quote.
 pattern!(
     HEADER,
-    r#"(?i)\b((?:proxy-)?authorization|(?:set-)?cookie)(["']?\s*[:=]\s*)["']?[^"'\r\n]+"#
+    r#"(?i)\b((?:proxy-)?authorization|(?:set-)?cookie)((?:\\*["'])?\s*[:=]\s*(?:\\*["'])?)[^"'\r\n]*[^"'\r\n\\]"#
 );
 pattern!(LOGIN_IN_URL, r#"(://)[^/\s@"']+@"#);
 pattern!(QUERY_IN_URL, r#"([?&][\w.-]+=)[^&\s"'<>]+"#);
-// A word that names a secret, up to four words more, and the secret. What
-// stands between them decides how sure this is.
+// A word that names a secret, in English or German, up to four words more,
+// and the secret. What stands between them decides how sure this is.
 pattern!(
     NAMED_SECRET,
-    r#"(?i)\b((?:access|printer(?:'s)?|lan|pairing)[ _-]?(?:access[ _-]?)?code|api[ _-]?key|password|passwd|passphrase|(?:client[ _-]?)?secret|(?:(?:access|auth|bearer|refresh|session|id)[ _-]?)?token|private[ _-]?key|serial(?:[ _-]?(?:number|no))?)\b(["'`]?(?:\s+(?:[a-z']{1,12}|\w{1,4})\b){0,4}["'`]?\s*[:=]?\s*["'`]?)([^\s"'`,;(){}\[\]<>]+)"#
+    r#"(?i)\b((?:access|printer(?:'s)?|lan|pairing|zugangs|zugriffs|drucker|kopplungs)[ _-]?(?:access[ _-]?)?code|api[ _-]?(?:key|schl(?:ü|ue)ssel)|password|passwd|passphrase|passwort|kennwort|(?:client[ _-]?)?secret|(?:(?:access|auth|bearer|refresh|session|id)[ _-]?)?token|private[ _-]?key|serial(?:[ _-]?(?:number|no))?|seriennummer)\b((?:\\*["'`])?(?:\s+(?:[\p{L}']{1,12}|\w{1,4})\b){0,4}(?:\\*["'`])?\s*[:=]?\s*(?:\\*["'`])?)([^\s"'`,;(){}\[\]<>]*[^\s"'`,;(){}\[\]<>\\])"#
 );
 
-// The folders of an absolute path. A folder's name may hold spaces, but
-// does not start or end with one; the last name ends at a space.
-const FOLDERS: &str = r#"(?:[^\\/:*?"'`<>|\s](?:[^\\/:*?"'`<>|\r\n]*[^\\/:*?"'`<>|\s])?[\\/]+)*[^\\/:*?"'`<>|\s,;()]*"#;
-// How an absolute path starts: a drive, also behind `\\?\`, a computer in
-// the network, the root, or `~` for the user's own folder.
-const START: &str = r#"(?:(?:[\\/]{2,4}[?.][\\/]{1,2}|/)?[A-Za-z]:[\\/]+|\\{2,4}|/|~[\\/]+)"#;
-
+// How an absolute path starts: a drive or a computer in the network, both
+// also behind `\\?\`, the root, or `~` for the user's own folder. What stands
+// before it is no part of a word, of another path or of an expression.
 pattern!(
-    QUOTED_PATH,
-    &format!(r#"(["'`])({START}[^"'`\\/\r\n][^"'`\r\n]*)(["'`])"#)
+    PATH_START,
+    r#"(^|file://|[\s"'`(=\[,;:|<>{])([\\/]{2,8}[?.][\\/]{1,4}(?:UNC[\\/]+|[A-Za-z]:[\\/]+)?|/?[A-Za-z]:[\\/]+|\\{2,8}|/{1,2}|~[\\/]+)"#
 );
+// What follows it. A folder's name may hold spaces and apostrophes, but does
+// not start or end with a space. The last name ends at a space here; see
+// `rest_of_name`.
 pattern!(
-    BARE_PATH,
-    &format!(r#"(^|file://|[\s"'`(=\[,;:|])({START}{FOLDERS})"#)
+    FOLDERS,
+    r#"^(?:[^\\/:*?"`<>|\s](?:[^\\/:*?"`<>|\r\n]*[^\\/:*?"`<>|\s])?[\\/]+)*[^\\/:*?"`<>|\s,;()]*"#
+);
+// What follows a `/` that divides: a number, a bracket, or a parameter's
+// name with nothing below it.
+pattern!(
+    DIVISOR,
+    r"^(?:\(|(?:\d[\d.]*|\.\d+|[a-z][a-z0-9_]*)(?:/[\d.]+)*(?:[^\w/\\]|$))"
+);
+/// More bytes than the start of a path has.
+const START_LIMIT: usize = 24;
+// How an error message goes on after a folder.
+pattern!(
+    AFTER_FOLDER,
+    r"\s(?:is (?:not?|open|already|locked|busy)|has schema|holds no|(?:could|did|does|do) not|cannot|failed|exists|\(os error)\b"
 );
 // What is left of a home folder, such as in a web address.
 pattern!(
     HOME_FOLDER,
-    r#"(?i)([\\/](?:home|users|media|documents and settings)[\\/]+)([^\\/\s"'`:<>|]+)"#
+    r#"(?i)([\\/](?:home|users|media|documents and settings)[\\/]+)(?:([^\\/\s"`:<>|][^\\/"`:<>|\r\n]{0,60})([\\/])|([^\\/\s"'`:<>|]+))"#
 );
 
 pattern!(EMAIL, r"[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[A-Za-z]{2,}\b");
@@ -210,15 +223,16 @@ impl Scrub {
             Some(home) => home.replace_all(&text, "${1}~"),
             None => text,
         };
-        let text = QUOTED_PATH.replace_all(&text, |found: &Captures<'_>| {
-            format!("{}{}{}", &found[1], shortened(&found[2]), &found[3])
-        });
-        let text = BARE_PATH.replace_all(&text, |found: &Captures<'_>| {
-            format!("{}{}", &found[1], shortened(&found[2]))
-        });
-        let text = HOME_FOLDER.replace_all(&text, |found: &Captures<'_>| match &found[2] {
-            "Public" | "Shared" => found[0].to_owned(),
-            _ => format!("{}{USER}", &found[1]),
+        let text = without_paths(&text);
+        let text = HOME_FOLDER.replace_all(&text, |found: &Captures<'_>| {
+            let name = found.get(2).or(found.get(4)).map_or("", |m| m.as_str());
+            match name {
+                "Public" | "Shared" => found[0].to_owned(),
+                _ => {
+                    let end = found.get(3).map_or("", |m| m.as_str());
+                    format!("{}{USER}{end}", &found[1])
+                }
+            }
         });
         let text = match &self.user {
             Some(user) => user.replace_all(&text, format!("${{1}}{USER}${{2}}")),
@@ -274,7 +288,13 @@ fn quoted(inner: &str) -> &str {
         && inner.is_ascii()
         && !inner.contains(char::is_whitespace)
         && !inner.contains('\\');
-    let path = BARE_PATH.find(inner).is_some_and(|m| m.start() == 0) && !inner.contains('\n');
+    let path = !inner.contains('\n')
+        && PATH_START.captures(inner).is_some_and(|found| {
+            let (before, start) = (found.get(1), found.get(2));
+            before
+                .zip(start)
+                .is_some_and(|(before, start)| start.start() == 0 && is_path(inner, before, start))
+        });
     if word || path { inner } else { TEXT }
 }
 
@@ -318,35 +338,197 @@ fn named_secret(found: &Captures<'_>) -> String {
     }
 }
 
-/// An absolute path without the folders that may name a user: the file's
-/// name when its ending is a known one, and the folders of a program.
-fn shortened(path: &str) -> String {
+/// `text` with each absolute path cut down to what names nobody.
+fn without_paths(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let (mut done, mut at) = (0, 0);
+    while let Some(found) = PATH_START.captures_at(text, at) {
+        let (Some(before), Some(start)) = (found.get(1), found.get(2)) else {
+            break;
+        };
+        if !is_path(text, before, start) {
+            at = start.end();
+            continue;
+        }
+        let end = path_end(text, before, start);
+        out.push_str(&text[done..start.start()]);
+        out.push_str(&match end {
+            End::Sure(end) => shortened(&text[start.start()..end]),
+            End::Guessed(_) => PATH.to_owned(),
+        });
+        done = end.at();
+        at = done;
+    }
+    out.push_str(&text[done..]);
+    out
+}
+
+/// Where a path ends in a text.
+#[derive(Clone, Copy)]
+enum End {
+    /// At a quote, a sign no name holds, or after a file's name.
+    Sure(usize),
+    /// Somewhere before this: a name with spaces runs on into the sentence.
+    Guessed(usize),
+}
+
+impl End {
+    fn at(self) -> usize {
+        match self {
+            Self::Sure(at) | Self::Guessed(at) => at,
+        }
+    }
+}
+
+/// Whether a path begins with `start`, and not a division or the `//` of a
+/// web address.
+fn is_path(text: &str, before: Match<'_>, start: Match<'_>) -> bool {
+    let after = &text[start.end()..];
+    let named = after
+        .chars()
+        .next()
+        .is_some_and(|c| !c.is_whitespace() && !"\\/:*?\"'`<>|,;)".contains(c));
+    named
+        && match start.as_str() {
+            "/" => !DIVISOR.is_match(after),
+            "//" if before.as_str() == ":" => {
+                text[..before.start()].ends_with("file") && !after.starts_with(PATH)
+            }
+            _ => true,
+        }
+}
+
+/// Where the path ends that begins with `start`.
+fn path_end(text: &str, before: Match<'_>, start: Match<'_>) -> End {
+    let after = &text[start.end()..];
+    let end = start.end() + FOLDERS.find(after).map_or(0, |found| found.end());
+    let path = &text[start.start()..end];
+    if is_system(path) {
+        return End::Sure(end);
+    }
+    if let Some(end) = closing_quote(text, before, start.end()) {
+        return End::Sure(end);
+    }
+    let last = path.rsplit(['\\', '/']).next().unwrap_or_default();
+    match rest_of_name(&text[end..]) {
+        more if more > 0 && !is_file(last) => End::Guessed(end + more),
+        _ => End::Sure(end),
+    }
+}
+
+/// Where the quote closes that opens right before a path. An apostrophe can
+/// be part of a folder's name: it closes nothing when a letter follows it,
+/// or more of the path up to the next one.
+fn closing_quote(text: &str, before: Match<'_>, from: usize) -> Option<usize> {
+    let quote = before
+        .as_str()
+        .chars()
+        .next()
+        .filter(|c| "\"'`".contains(*c))?;
+    let line = text[from..].lines().next()?;
+    let mut ends = line.match_indices(quote).map(|(at, _)| at).peekable();
+    while let Some(at) = ends.next() {
+        let next = &line[at + 1..];
+        let inside = quote == '\''
+            && (next.starts_with(char::is_alphanumeric)
+                || ends
+                    .peek()
+                    .is_some_and(|end| line[at + 1..*end].contains(['\\', '/'])));
+        if !inside {
+            // In JSON inside a string both quotes have a backslash.
+            let escapes = |text: &str| text.len() - text.trim_end_matches('\\').len();
+            let own = escapes(&text[..before.start()]).min(escapes(&line[..at]));
+            return Some(from + at - own);
+        }
+    }
+    None
+}
+
+/// How much of `rest` may still belong to the name of a folder, which can
+/// hold spaces: everything up to a sign no name holds, another path, or the
+/// way an error message goes on. That takes a few words too many rather than
+/// leaving half a name.
+fn rest_of_name(rest: &str) -> usize {
+    let line = rest.lines().next().unwrap_or_default();
+    let mut end = line
+        .find([':', '*', '?', '"', '`', '<', '>', '|'])
+        .unwrap_or(line.len());
+    // Another path may begin before that sign, or with it, as in `D:`.
+    let near = &line[..line.floor_char_boundary(end + START_LIMIT)];
+    let mut at = 0;
+    while let Some(found) = PATH_START.captures_at(near, at) {
+        let (Some(before), Some(start)) = (found.get(1), found.get(2)) else {
+            break;
+        };
+        if start.start() <= end && is_path(line, before, start) {
+            // The word between two paths, such as "to", belongs to neither.
+            let words = line[..start.start()].trim_end();
+            let word = words.rfind(' ').unwrap_or(0);
+            let joins = [
+                "to", "and", "in", "into", "from", "or", "as", "at", "on", "with",
+            ];
+            let joined = joins.contains(&words[word..].trim_start());
+            end = if joined { word } else { words.len() };
+            break;
+        }
+        at = start.end();
+    }
+    let mut name = &line[..end];
+    if let Some(found) = AFTER_FOLDER.find(name) {
+        name = &name[..found.start()];
+    }
+    // A file's name ends it too.
+    let mut seen = 0;
+    for word in name.split_inclusive(' ') {
+        seen += word.len();
+        if is_file(word.trim_end_matches([' ', ',', ';', ')', '.'])) {
+            name = &name[..seen];
+            break;
+        }
+    }
+    name.trim_end().len()
+}
+
+/// Whether `path` is one of the system's own.
+fn is_system(path: &str) -> bool {
     let plain = path.replace('\\', "/").to_lowercase();
     let mut from_root = plain.trim_start_matches("//?/").to_owned();
     while from_root.contains("//") {
         from_root = from_root.replace("//", "/");
     }
-    if from_root == "/" || from_root == "~" || SYSTEM.iter().any(|s| from_root.starts_with(s)) {
+    from_root == "~" || SYSTEM.iter().any(|s| from_root.starts_with(s))
+}
+
+/// Whether one of the endings of the file `name` is in `endings`. A place in
+/// it may follow: "blends.py:41" and "libocct.so.7.8" are files too.
+fn ends_in(name: &str, endings: &[&str]) -> bool {
+    let name = name.split(':').next().unwrap_or(name);
+    name.split('.')
+        .skip(1)
+        .any(|ending| endings.contains(&ending.to_lowercase().as_str()))
+}
+
+fn is_file(name: &str) -> bool {
+    ends_in(name, &FILE_ENDINGS)
+}
+
+/// An absolute path without the folders that may name a user: the file's
+/// name when its ending is a known one, and the folders of a program.
+fn shortened(path: &str) -> String {
+    if is_system(path) {
         return path.to_owned();
     }
     let parts: Vec<&str> = path.split(['\\', '/']).filter(|p| !p.is_empty()).collect();
     let Some((last, folders)) = parts.split_last() else {
         return path.to_owned();
     };
-    // "blends.py:41" and "libocct.so.7.8" are files too.
-    let name = last.split(':').next().unwrap_or(last);
-    let is_a = |endings: &[&str]| {
-        name.split('.')
-            .skip(1)
-            .any(|ending| endings.contains(&ending.to_lowercase().as_str()))
-    };
-    if !is_a(&FILE_ENDINGS) {
+    if !is_file(last) {
         return PATH.to_owned();
     }
     let program = folders
         .iter()
         .rposition(|f| CODE_FOLDERS.contains(&f.to_lowercase().as_str()))
-        .filter(|_| is_a(&CODE_ENDINGS));
+        .filter(|_| ends_in(last, &CODE_ENDINGS));
     let kept = match program {
         Some(at) => folders[at..].join("/") + "/",
         None => String::new(),
@@ -435,11 +617,23 @@ mod tests {
                 ),
                 (
                     r#"{"Cookie":"a=1; b=2","ok":true}"#,
-                    r#"{"Cookie":[redacted]","ok":true}"#,
+                    r#"{"Cookie":"[redacted]","ok":true}"#,
                 ),
                 (
                     "GET https://max:geheim@example.com/a?key=abc&x=1 failed",
                     "GET https://[redacted]@example.com/a?key=[redacted]&x=[redacted] failed",
+                ),
+                // As the printer and the slicer call it in German.
+                ("Zugangscode: 48151623", "Zugangscode: [redacted]"),
+                (
+                    "Der Zugriffscode für den Drucker ist 48151623.",
+                    "Der Zugriffscode für den Drucker ist [redacted]",
+                ),
+                ("Kennwort=geheim", "Kennwort=[redacted]"),
+                // JSON inside a string, whose quotes stay whole.
+                (
+                    r#""{\"access_code\": \"48151623\", \"cookie\": \"a=1\"}""#,
+                    r#""{\"access_code\": \"[redacted]\", \"cookie\": \"[redacted]\"}""#,
                 ),
                 // Words that only name a secret stay.
                 (
@@ -536,6 +730,102 @@ mod tests {
         );
     }
 
+    /// The app's own messages go on after a folder, and the folder's name
+    /// may hold spaces.
+    #[test]
+    fn a_folder_goes_whole_and_the_message_after_it_stays() {
+        check(
+            &windows(),
+            &[
+                (
+                    r"D:\Users\Dana Müller is not a project: it has no project.toml",
+                    "[path] is not a project: it has no project.toml",
+                ),
+                (
+                    r"D:\Teile\Geschenk für Anna is not empty, so a new project would mix",
+                    "[path] is not empty, so a new project would mix",
+                ),
+                (
+                    r"D:\Müller, Anna\Teile (neu) is open in another window of the app; close it",
+                    "[path] is open in another window of the app; close it",
+                ),
+                (r"E:\Anna Maria holds no project", "[path] holds no project"),
+                (r"E:\Anna Maria (os error 5)", "[path] (os error 5)"),
+                (
+                    r"moved D:\Anna Maria to E:\Eva Lang\alt and \\nas\Tom Berg",
+                    "moved [path] to [path] and [path]",
+                ),
+                // Without a sign of where the name ends, too much goes.
+                (r"opened D:\Anna Maria after 3 s", "opened [path]"),
+                (
+                    r"D:\Teile\Geschenk für Anna.stl with 3 faces",
+                    "[path] with 3 faces",
+                ),
+            ],
+        );
+    }
+
+    #[test]
+    fn a_path_in_the_network_or_with_an_apostrophe_goes_too() {
+        check(
+            &windows(),
+            &[
+                (r"\\?\UNC\server\share\Anna\a.stl", "[path]/a.stl"),
+                (r"\\?\UNC\server\share\Anna Maria: denied", "[path]: denied"),
+                (r#""\\\\?\\UNC\\nas\\Anna""#, r#""[path]""#),
+                ("//server/share/Anna/a.stl", "[path]/a.stl"),
+                ("file://server/share/Anna/a.stl", "file:[path]/a.stl"),
+                (
+                    r"cannot open D:\Tom's parts\secretclient\a.stl",
+                    "cannot open [path]/a.stl",
+                ),
+                (
+                    r"cannot open 'D:\Jens' Teile\Anna's\a.stl' or 'D:\b c'.",
+                    "cannot open '[path]/a.stl' or '[path]'.",
+                ),
+                (
+                    r"D:\Jens' Teile is not a project",
+                    "[path] is not a project",
+                ),
+                (
+                    r#"{"note": "in \"D:\Anna\Teile\" now"}"#,
+                    r#"{"note": "in \"[path]\" now"}"#,
+                ),
+                (
+                    "<C:/Users/Eva Lang/a b>, {/home/eva lang/x}",
+                    "<[path]>, {[path]",
+                ),
+                (
+                    "see http://example.com/Users/Eva Lang/x",
+                    "see http://example.com/Users/[user]/x",
+                ),
+            ],
+        );
+        // A path of the system does not hide one behind it.
+        check(
+            &linux(),
+            &[(
+                r#"error "/usr/bin/open failed for /media/eva/x y""#,
+                r#"error "/usr/bin/open failed for [path]""#,
+            )],
+        );
+    }
+
+    /// A project comes along to be opened: its sizes stay as they are.
+    #[test]
+    fn a_division_is_no_path() {
+        for text in [
+            "width /2",
+            "(length - 2 mm) /4",
+            "width /2 - depth/3",
+            "a /wall_t + b /(c + 1) /2.5",
+            r#"{"value": "wheelbase /n/2", "x": "240 mm /s"}"#,
+            "<b>bold</b> </p>",
+        ] {
+            assert_eq!(linux().text(text), text);
+        }
+    }
+
     /// The report is there to find the place in the code.
     #[test]
     fn the_place_in_the_code_stays() {
@@ -626,6 +916,7 @@ mod tests {
             ),
             (r#"cut off: "and then it"#, r#"cut off: "[text]"#),
             ("the part's name isn't set", "the part's name isn't set"),
+            (r#"it said "/ and then I""#, r#"it said "[text]""#),
             (
                 r#"cannot open "/home/dana/My parts/a.json""#,
                 r#"cannot open "/home/dana/My parts/a.json""#,

@@ -1814,7 +1814,7 @@
   "failure.no_report": "The report is no longer there. Make it again.",
   "failure.report_not_saved": "The report could not be put into a file.",
   "problem.open": "Save a problem report…",
-  "problem.openTitle": "Save what went wrong in one file, for whoever fixes the bug. Nothing is sent",
+  "problem.openTitle": "Save a problem report: one file with what went wrong, for whoever fixes the bug. Nothing is sent",
   "problem.title": "Save a problem report",
   "problem.about": "One file with what a developer needs to find a bug. The app sends nothing: you decide who gets the file.",
   "problem.read": "Read it first. API keys, user names in paths and printer codes are taken out, and so is what you and the assistant wrote.",

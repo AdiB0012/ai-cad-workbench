@@ -164,19 +164,22 @@ impl Problems {
         let text = kept.scrub.text(text);
         let text = cut(text.trim_end(), ENTRY_LIMIT);
         let now = clock::now();
+        // One writer at a time, or a full log could be put aside twice.
         // Without the lock an entry is written all the same: this may be
         // the panic of a thread that holds it.
         let mut entry = String::new();
-        if let Some(mut last) = soon(&kept.last) {
+        let mut last = soon(&kept.last);
+        if let Some(last) = &mut last {
             if last.0 == text {
                 last.1 += 1;
                 return;
             }
             entry.push_str(&again(&now, last.1));
-            *last = (text.clone(), 0);
+            **last = (text.clone(), 0);
         }
         entry.push_str(&format!("{now} {}\n", text.replace('\n', "\n    ")));
         let _ = kept.errors.append(&entry);
+        drop(last);
     }
 
     /// Keeps a crash of the app, or of one of its threads: what it said,
@@ -595,6 +598,28 @@ mod tests {
         let fourth = problems(&dir);
         fourth.start_run();
         assert_eq!(fourth.last_run(), None);
+    }
+
+    /// Two at once could each put it aside, and the second would put the new
+    /// file over the older one.
+    #[test]
+    fn writers_at_once_put_a_full_log_aside_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let problems = Problems::new(dir.path(), Scrub::default());
+        // Together more than one file holds, and less than two.
+        std::thread::scope(|scope| {
+            for writer in 0..8 {
+                let problems = &problems;
+                scope.spawn(move || {
+                    for n in 0..45 {
+                        problems.error(&format!("{writer}/{n} {}", "x".repeat(1000)));
+                    }
+                });
+            }
+        });
+        let read = |name: &str| std::fs::read_to_string(dir.path().join(name)).unwrap();
+        let kept = read("errors.old.log") + &read("errors.log");
+        assert_eq!(kept.lines().count(), 8 * 45);
     }
 
     /// A panic in a thread that holds a lock of the log still gets its

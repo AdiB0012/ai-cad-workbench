@@ -178,6 +178,36 @@ fn no_file_in_the_repository_holds_a_credential() {
 
 /// The scan finds what it looks for, and leaves words that only start
 /// like a credential.
+/// The reference projects and the tasks' projects hold nothing private, so
+/// in a report they are as they are here: whoever gets one opens the model
+/// the user had (NF-16).
+#[test]
+fn a_project_with_nothing_private_goes_into_a_report_unchanged() {
+    let (root, files) = repository_files();
+    let scrub = Scrub::default();
+    let mut read = 0;
+    let mut changed = Vec::new();
+    for file in files {
+        let ours = ["golden", "eval"].map(|folder| file.starts_with(root.join(folder)));
+        let project = file
+            .extension()
+            .is_some_and(|e| ["json", "jsonl", "toml", "py"].iter().any(|p| e == *p));
+        if !project || !ours.contains(&true) {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(&file) else {
+            continue;
+        };
+        read += 1;
+        let clean = scrub.text(&text);
+        for (was, is) in text.lines().zip(clean.lines()).filter(|(a, b)| a != b) {
+            changed.push(format!("{}: {was} -> {is}", file.display()));
+        }
+    }
+    assert!(changed.is_empty(), "{changed:#?}");
+    assert!(read > 100, "only {read} files");
+}
+
 #[test]
 fn the_scan_knows_a_credential_s_shape() {
     // Built from pieces, so this file holds no credential-shaped word.
@@ -561,6 +591,8 @@ fn a_problem_report_holds_no_key_no_name_no_code_and_nothing_said() {
     for text in [
         format!("cannot read {folder}/parts/plate.feat.json"),
         format!(r"cannot read C:\Users\{USER}\F1 for Eva\motor.step: denied"),
+        format!(r"D:\{USER}\Gift for Eva is not a project: it has no project.toml"),
+        format!(r"cannot read \\?\UNC\nas\Eva's parts\{USER}\motor.step"),
         format!("the key {PLAIN_KEY} was refused, and {SHAPED_KEY} too"),
         format!("access code {ACCESS_CODE} was refused"),
         format!("byte 5 is not a char boundary; it is inside \"{said}\""),
@@ -591,7 +623,10 @@ fn a_problem_report_holds_no_key_no_name_no_code_and_nothing_said() {
     .unwrap();
     std::fs::write(
         project.join("notes.md"),
-        format!("Printer access code: {ACCESS_CODE}\nKey {SHAPED_KEY}\nFrom {folder}\n"),
+        format!(
+            "Printer access code: {ACCESS_CODE}\nZugangscode: {ACCESS_CODE}\n\
+             {{\\\"access_code\\\": \\\"{ACCESS_CODE}\\\"}}\nKey {SHAPED_KEY}\nFrom {folder}\n"
+        ),
     )
     .unwrap();
 
@@ -636,6 +671,7 @@ fn a_problem_report_holds_no_key_no_name_no_code_and_nothing_said() {
     let text = |name: &str| &files.iter().find(|(n, _)| n == name).unwrap().1;
     for (name, kept) in [
         ("errors.txt", "window: cannot read [path]/plate.feat.json"),
+        ("errors.txt", "window: [path] is not a project: it has no "),
         ("errors.txt", "window: access code [redacted] was refused"),
         ("errors.txt", "the model's reply failed: "),
         (
