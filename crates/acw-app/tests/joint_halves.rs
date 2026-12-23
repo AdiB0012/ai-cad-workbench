@@ -1,0 +1,387 @@
+//! Joints between two pieces, planned and built through the core on the
+//! real geometry worker (F-507): `suggest_joints` and `add_joint` on cuts
+//! of several forms, and whether the two halves then go together.
+//!
+//! The tests need the geometry worker's Python in `ACW_PYTHON`, as those of
+//! `rebuild.rs` do.
+
+// Tests may unwrap (.claude/rules/rust.md).
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+mod common;
+
+use std::io::Write as _;
+use std::process::{Command, Stdio};
+
+use acw_core::rebuild::part_build;
+use acw_core::transaction::NoJournal;
+use acw_tools::{CommandPath, Confirmation, Context, Envelope, MemoryLog, Phase, Request, Sinks};
+use common::open;
+use serde_json::{Map, Value, json};
+
+const AT: &str = "2026-12-23T10:00:00Z";
+
+/// A project with one turn of the agent open, so each joint can be taken
+/// back again.
+struct Bench {
+    path: CommandPath,
+    agent: Context,
+    log: MemoryLog,
+    _scratch: tempfile::TempDir,
+}
+
+impl Bench {
+    /// The golden bracket's project, made for PLA on a P1S, whose default
+    /// fit table gives the clearances (sliding 0.2 mm).
+    fn new() -> Self {
+        let scratch = tempfile::tempdir().unwrap();
+        let mut path = open("bracket", scratch.path());
+        let target = json!({ "printer": "bambu-lab-p1s", "material": "pla" });
+        let checked = path
+            .registry()
+            .check(&Context::user(), "set_target", &target)
+            .unwrap();
+        let confirmation = Confirmation::user_clicked(&checked);
+        let targeted = path.hand(
+            Request {
+                tool: "set_target",
+                input: &target,
+                confirmation: Some(&confirmation),
+                at: AT,
+            },
+            "Target",
+            path.transactions().revision(),
+            &mut Sinks {
+                journal: &mut NoJournal,
+                log: &mut MemoryLog::default(),
+            },
+        );
+        assert!(targeted.ok, "{targeted:?}");
+        let agent = Context::agent(Phase::Act);
+        let mut log = MemoryLog::default();
+        path.begin(&agent, path.transactions().revision(), AT, &mut log)
+            .unwrap();
+        Self {
+            path,
+            agent,
+            log,
+            _scratch: scratch,
+        }
+    }
+
+    fn run(&mut self, tool: &str, input: &Value) -> Envelope {
+        self.path.call(
+            &self.agent,
+            Request {
+                tool,
+                input,
+                confirmation: None,
+                at: AT,
+            },
+            &mut self.log,
+        )
+    }
+
+    fn call(&mut self, tool: &str, input: Value) -> Map<String, Value> {
+        let envelope = self.run(tool, &input);
+        assert!(envelope.ok, "{tool} {input}: {:?}", envelope.error);
+        envelope.measure
+    }
+
+    /// The `rebuild_part` request of `part` as the turn leaves it, for one
+    /// of its bodies.
+    fn half(&self, part: &str, body: &str) -> Value {
+        let state = self.path.transactions().view();
+        let built = part_build(state, part, &state.params().evaluate());
+        json!({ "request": built.unwrap().unwrap().request, "body": body })
+    }
+
+    /// Two parts, `<name>_a` and `<name>_b`, with the section `lines` and
+    /// 60 mm long each. They meet on the plane x = 0; with `apart`, both
+    /// are drawn on the same side of it.
+    fn pieces(&mut self, name: &str, lines: &[Vec<[f64; 2]>], apart: bool) {
+        for (piece, reverse) in [("a", true), ("b", apart)] {
+            let part = format!("{name}_{piece}");
+            let direction = if reverse { "reverse" } else { "normal" };
+            self.call("create_part", json!({ "part": part }));
+            let entities: Vec<Value> = lines
+                .iter()
+                .enumerate()
+                .flat_map(|(l, line)| {
+                    line.iter()
+                        .zip(line.iter().cycle().skip(1))
+                        .enumerate()
+                        .map(move |(i, (p, q))| {
+                            json!({ "id": format!("l{l}_{i}"), "line": { "from_mm": p, "to_mm": q } })
+                        })
+                })
+                .collect();
+            self.call(
+                "add_sketch",
+                json!({ "part": part, "id": "section", "intent": "The section at the cut",
+                    "on": { "plane": "YZ" }, "entities": entities }),
+            );
+            self.call(
+                "add_extrude",
+                json!({ "part": part, "id": "base", "intent": "One half", "profile": "section",
+                    "distance_mm": 60, "direction": direction, "operation": "new" }),
+            );
+        }
+    }
+}
+
+fn rect(x0: f64, y0: f64, x1: f64, y1: f64) -> Vec<[f64; 2]> {
+    vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1]]
+}
+
+/// A wing's section, 90 mm long and 9 mm thick.
+fn wing() -> Vec<[f64; 2]> {
+    let half = |up: f64| {
+        (0..12).map(move |i| {
+            let t = f64::from(i) / 12.0;
+            let x = if up > 0.0 { t } else { 1.0 - t };
+            [90.0 * x, up * 4.5 * (4.0 * x * (1.0 - x)).powf(0.6)]
+        })
+    };
+    half(1.0).chain(half(-1.0)).collect()
+}
+
+/// A cut, the joints that fit it with how many places each gets, and the
+/// one recommended when the call does not say whether it comes apart.
+struct Form {
+    name: &'static str,
+    section: Vec<Vec<[f64; 2]>>,
+    fits: &'static [(&'static str, u64)],
+    best: &'static str,
+}
+
+fn forms() -> Vec<Form> {
+    vec![
+        Form {
+            name: "plate",
+            section: vec![rect(-45.0, 0.0, 45.0, 6.0)],
+            fits: &[
+                ("screw_flange", 2),
+                ("pins", 2),
+                ("glue_tabs", 2),
+                ("lap", 1),
+                ("scarf", 1),
+                ("finger", 7),
+                ("puzzle", 2),
+                ("bow_tie", 2),
+                ("dovetail", 2),
+                ("tongue_groove", 1),
+            ],
+            best: "screw_flange",
+        },
+        Form {
+            name: "sheet",
+            section: vec![rect(-45.0, 0.0, 45.0, 2.0)],
+            fits: &[
+                ("screw_flange", 2),
+                ("glue_tabs", 2),
+                ("finger", 7),
+                ("puzzle", 2),
+            ],
+            best: "screw_flange",
+        },
+        Form {
+            name: "block",
+            section: vec![rect(-40.0, 0.0, 40.0, 40.0)],
+            fits: &[
+                ("screw_flange", 2),
+                ("pins", 2),
+                ("glue_tabs", 2),
+                ("bow_tie", 2),
+                ("dovetail", 2),
+                ("slide_catch", 1),
+                ("v_guide", 1),
+                ("tongue_groove", 1),
+            ],
+            best: "screw_flange",
+        },
+        // A closed shell, such as a side pod.
+        Form {
+            name: "box",
+            section: vec![rect(-45.0, 0.0, 45.0, 60.0), rect(-42.6, 2.4, 42.6, 57.6)],
+            fits: &[("screw_flange", 5), ("glue_tabs", 5)],
+            best: "screw_flange",
+        },
+        // An open one, such as a chassis tub.
+        Form {
+            name: "tub",
+            section: vec![vec![
+                [-45.0, 0.0],
+                [45.0, 0.0],
+                [45.0, 40.0],
+                [42.0, 40.0],
+                [42.0, 3.0],
+                [-42.0, 3.0],
+                [-42.0, 40.0],
+                [-45.0, 40.0],
+            ]],
+            fits: &[("screw_flange", 3), ("glue_tabs", 3)],
+            best: "screw_flange",
+        },
+        Form {
+            name: "wing",
+            section: vec![wing()],
+            fits: &[
+                ("screw_flange", 2),
+                ("pins", 2),
+                ("glue_tabs", 2),
+                ("finger", 4),
+                ("puzzle", 2),
+            ],
+            best: "pins",
+        },
+    ]
+}
+
+/// Whether the halves of each pair go together: no material of one inside
+/// the other, and each piece still one solid.
+fn go_together(pairs: &[(String, Value)]) {
+    let python = std::env::var_os("ACW_PYTHON").expect("set ACW_PYTHON to the worker's Python");
+    let mut child = Command::new(python)
+        .args(["-I", "-c", include_str!("common/joint_halves.py")])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let asked: Vec<&Value> = pairs.iter().map(|(_, pair)| pair).collect();
+    let mut stdin = child.stdin.take().unwrap();
+    stdin
+        .write_all(json!(asked).to_string().as_bytes())
+        .unwrap();
+    drop(stdin);
+    let done = child.wait_with_output().unwrap();
+    assert!(done.status.success(), "the halves could not be compared");
+    let answers: Vec<Value> = serde_json::from_slice(&done.stdout).unwrap();
+    assert_eq!(answers.len(), pairs.len());
+    for ((name, _), answer) in pairs.iter().zip(answers) {
+        let overlap = answer["overlap_mm3"].as_f64().unwrap();
+        assert!(
+            overlap < 1e-3,
+            "{name}: {overlap} mm3 of the halves overlap"
+        );
+        assert_eq!(answer["solids"], json!([1, 1]), "{name}");
+    }
+}
+
+fn joint(kind: &str, a: &Value, b: &Value) -> Value {
+    json!({ "id": "j", "intent": "Joins the halves", "a": a, "b": b, "kind": kind })
+}
+
+/// Every joint `suggest_joints` offers on a cut can be built there, and its
+/// halves go together.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn every_joint_offered_on_a_cut_is_built_and_its_halves_go_together() {
+    let mut bench = Bench::new();
+    let mut pairs = Vec::new();
+    for form in forms() {
+        let name = form.name;
+        bench.pieces(name, &form.section, false);
+        let parts = ["a", "b"].map(|piece| format!("{name}_{piece}"));
+        let [a, b] = parts
+            .each_ref()
+            .map(|part| json!({ "part": part, "face": "base.start" }));
+        let found = bench.call("suggest_joints", json!({ "a": a, "b": b }));
+        assert_eq!(found["in_place"], json!(true), "{name}");
+        let joints = found["joints"].as_array().unwrap();
+        let of = |key: &str| -> Vec<&Value> {
+            joints.iter().filter(|j| j[key] == json!(true)).collect()
+        };
+        let fits: Vec<(&str, u64)> = of("fits")
+            .into_iter()
+            .map(|j| (j["kind"].as_str().unwrap(), j["count"].as_u64().unwrap()))
+            .collect();
+        assert_eq!(fits, form.fits, "{name}");
+        let best: Vec<&str> = of("recommended")
+            .into_iter()
+            .map(|j| j["kind"].as_str().unwrap())
+            .collect();
+        assert_eq!(best, [form.best], "{name}");
+        for (kind, count) in fits {
+            let made = bench.call("add_joint", joint(kind, &a, &b));
+            assert_eq!(made["count"], json!(count), "{name}: {kind}");
+            let [a, b] = parts.each_ref().map(|part| bench.half(part, "main"));
+            pairs.push((format!("{name}: {kind}"), json!({ "a": a, "b": b })));
+            bench
+                .path
+                .step_back(&bench.agent, AT, &mut bench.log)
+                .unwrap();
+        }
+    }
+    go_together(&pairs);
+}
+
+/// Two parts drawn each for itself are joined with the middles of their
+/// faces on each other, half a turn apart.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn pieces_drawn_apart_are_joined_middle_on_middle() {
+    let mut bench = Bench::new();
+    let mut pairs = Vec::new();
+    bench.pieces("floor", &[rect(-30.0, 0.0, 60.0, 6.0)], true);
+    let [a, b] = ["floor_a", "floor_b"].map(|part| json!({ "part": part, "face": "base.start" }));
+    // One of each way a joint lies on the cut.
+    for kind in [
+        "screw_flange",
+        "pins",
+        "scarf",
+        "finger",
+        "dovetail",
+        "bow_tie",
+    ] {
+        let made = bench.call("add_joint", joint(kind, &a, &b));
+        assert_eq!(made["in_place"], json!(false), "{kind}");
+        let mut b = bench.half("floor_b", "main");
+        // Both faces look along +X, so half a turn about their middle's Y
+        // axis lays the second one on the first.
+        b["turn"] = json!({ "at_mm": [0.0, 0.0, 3.0], "axis": [0.0, 1.0, 0.0] });
+        let a = bench.half("floor_a", "main");
+        pairs.push((format!("apart: {kind}"), json!({ "a": a, "b": b })));
+        bench
+            .path
+            .step_back(&bench.agent, AT, &mut bench.log)
+            .unwrap();
+    }
+    go_together(&pairs);
+}
+
+/// The pieces can be two bodies of one part, as a split may leave them.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn two_bodies_of_one_part_are_joined() {
+    let mut bench = Bench::new();
+    bench.call("create_part", json!({ "part": "beam" }));
+    let corners = rect(-20.0, 0.0, 20.0, 12.0);
+    let entities: Vec<Value> = (0..4)
+        .map(|i| {
+            json!({ "id": format!("l{i}"),
+                    "line": { "from_mm": corners[i], "to_mm": corners[(i + 1) % 4] } })
+        })
+        .collect();
+    bench.call(
+        "add_sketch",
+        json!({ "part": "beam", "id": "section", "intent": "The beam's section",
+                "on": { "plane": "YZ" }, "entities": entities }),
+    );
+    for (id, direction) in [("left", "reverse"), ("right", "normal")] {
+        bench.call(
+            "add_extrude",
+            json!({ "part": "beam", "id": id, "intent": "One half", "profile": "section",
+                    "distance_mm": 50, "direction": direction, "operation": "new", "body": id }),
+        );
+    }
+    let [a, b] = ["left", "right"]
+        .map(|id| json!({ "part": "beam", "body": id, "face": format!("{id}.start") }));
+    let made = bench.call("add_joint", joint("lap", &a, &b));
+    assert_eq!(
+        made["added"],
+        json!([{ "part": "beam", "features": ["j_plug", "j_socket"] }])
+    );
+    let [a, b] = ["left", "right"].map(|id| bench.half("beam", id));
+    go_together(&[("beam: lap".into(), json!({ "a": a, "b": b }))]);
+}

@@ -158,7 +158,7 @@ export function formsFor(tools: MenuTool[], target: Target | null): ToolForm[] {
 export type Values = Record<string, string | boolean | string[]>;
 
 /** The feature types a mirror copies from its body (Appendix B, 4.3). It also copies a standard part, which has no body. */
-const COPIED = ['extrude', 'revolve', 'loft', 'sweep', 'hole', 'pin', 'alignment_pin', 'dovetail', 'snap_fit', 'pattern', 'mirror'];
+const COPIED = ['extrude', 'revolve', 'loft', 'sweep', 'hole', 'pin', 'alignment_pin', 'dovetail', 'snap_fit', 'split_joint', 'pattern', 'mirror'];
 
 /**
  * The features of `part` that a field naming one offers, by id: the

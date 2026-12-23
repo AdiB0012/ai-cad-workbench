@@ -194,7 +194,7 @@
       "properties": {
         "feature": {
           "$ref": "#/$defs/id",
-          "description": "The hole, the seat, or the end of a joint that takes the other in:\na pin's hole, a dovetail's slot, a snap fit's catch. The copies of a\npattern or a mirror are reported with the feature they copy."
+          "description": "The hole, the seat, or the end of a joint that takes the other in:\na pin's hole, a dovetail's slot, a snap fit's catch, a split joint's\nsocket. The copies of a pattern or a mirror are reported with the\nfeature they copy."
         },
         "fit": {
           "description": "How a hole, a seat or a joint fits.",
@@ -217,7 +217,7 @@
           ]
         },
         "measured_mm": {
-          "description": "The size measured on the print, if known: a hole's or a seat's\ndiameter, a nut pocket's width across flats, a slot's width at its\nface, or a catch's width across the arm.",
+          "description": "The size measured on the print, if known: a hole's or a seat's\ndiameter, a nut pocket's width across flats, a slot's or a socket's\nwidth at its face, or a catch's width across the arm.",
           "exclusiveMinimum": 0,
           "format": "double",
           "type": "number"

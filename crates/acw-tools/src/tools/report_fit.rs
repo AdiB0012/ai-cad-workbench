@@ -49,13 +49,14 @@ impl From<acw_core::prints::Verdict> for Fit {
 #[serde(deny_unknown_fields)]
 pub struct FeatureFit {
     /// The hole, the seat, or the end of a joint that takes the other in:
-    /// a pin's hole, a dovetail's slot, a snap fit's catch. The copies of a
-    /// pattern or a mirror are reported with the feature they copy.
+    /// a pin's hole, a dovetail's slot, a snap fit's catch, a split joint's
+    /// socket. The copies of a pattern or a mirror are reported with the
+    /// feature they copy.
     pub feature: Id,
     pub fit: Fit,
     /// The size measured on the print, if known: a hole's or a seat's
-    /// diameter, a nut pocket's width across flats, a slot's width at its
-    /// face, or a catch's width across the arm.
+    /// diameter, a nut pocket's width across flats, a slot's or a socket's
+    /// width at its face, or a catch's width across the arm.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(extend("exclusiveMinimum" = 0))]
     pub measured_mm: Option<f64>,

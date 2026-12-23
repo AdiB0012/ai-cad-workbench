@@ -113,7 +113,7 @@ CASES: dict[str, tuple[Callable[[dict[str, Any]], None], str]] = {
     "a name defined twice": (_duplicate_name, "defined twice"),
     "a feature type without a tool": (_missing_feature_tool, "no add_boolean"),
     "a read tool that asks for confirmation": (_confirming_read, "needs no confirmation"),
-    "one full definition too many": (_one_too_many, "40 full definitions"),
+    "one full definition too many": (_one_too_many, "42 full definitions"),
 }
 
 
@@ -236,6 +236,17 @@ def test_a_joint_takes_a_fit_class_and_no_clearance(name: str) -> None:
     d = copy.deepcopy(DOC)
     tool(d, name)["input"]["required"].remove("fit")
     assert any(f"{name}: a joint needs fit" in p for p in check(d))
+
+
+@pytest.mark.parametrize("name", ["suggest_joints", "add_joint"])
+def test_a_whole_joint_takes_no_size(name: str) -> None:
+    # F-507: the rules engine sizes both ends for the cut they meet on.
+    d = copy.deepcopy(DOC)
+    tool(d, name)["input"]["properties"]["a"]["properties"]["depth_mm"] = {"type": "number"}
+    assert any(f"{name}: takes a raw a/depth_mm" in p for p in check(d))
+    d = copy.deepcopy(DOC)
+    tool(d, name)["input"]["properties"]["fit"] = {"enum": ["tight"]}
+    assert any(f"{name}: a joint's fit is one of" in p for p in check(d))
 
 
 def test_a_snap_fit_takes_no_thickness() -> None:

@@ -48,6 +48,8 @@ export function takesFits(feature: FeatureView): boolean {
       return inputs.end === 'slot';
     case 'snap_fit':
       return inputs.end === 'catch';
+    case 'split_joint':
+      return inputs.end === 'socket' || inputs.shape === 'tab' || inputs.shape === 'catch';
     default:
       return false;
   }
