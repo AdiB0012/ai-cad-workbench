@@ -28,6 +28,7 @@ dependencies = [
  "acw-workers",
  "dirs",
  "regex",
+ "base64 0.23.1",
  "rusqlite",
  "serde",
  "serde_json",

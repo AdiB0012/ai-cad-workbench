@@ -165,6 +165,38 @@ test('after a crash the app says so and offers the report, and a saved one close
   expect(errors).toEqual([]);
 });
 
+test('the note after a crash is on the start page too, and an error there offers the report', async ({ page }) => {
+  const { errors } = await open(page);
+  await page.evaluate(() => {
+    const opened = { opened_at: '2026-12-22T10:46:30Z', picture: null, missing: false };
+    window.__acwMockCore?.recent([
+      { folder: '/projects/gearbox', name: 'gearbox', ...opened },
+      { folder: '/projects/car', name: 'car', ...opened },
+    ], ['/projects/car']);
+    window.__acwMockCore?.startAfter({ started: '2026-12-23T10:00:00Z', crashed: true });
+  });
+  const start = page.getByRole('main', { name: 'Your projects' });
+  await expect(start.getByRole('region', { name: "The app's last run" })).toContainText('The app crashed last time.');
+  await expect(lastRun(page)).toHaveCount(1);
+  await lastRun(page).getByRole('button', { name: REPORT }).click();
+  await expect(text(page)).toContainText('problem report of');
+  await button(page, 'Cancel').click();
+
+  await start.getByRole('button', { name: 'car: folder not found. Try again' }).click();
+  await expect(start.getByRole('alert')).toBeVisible();
+  await start.locator('.failure', { has: page.getByRole('alert') }).getByRole('button', { name: REPORT }).click();
+  await expect(dialog(page)).toBeVisible();
+  await button(page, 'Cancel').click();
+
+  // The note goes along to the open project, and its button still works.
+  await start.getByRole('button', { name: 'Open gearbox' }).click();
+  await expect(page.getByRole('banner')).toContainText('gearbox');
+  await expect(lastRun(page)).toHaveCount(1);
+  await lastRun(page).getByRole('button', { name: 'Close this note' }).click();
+  await expect(lastRun(page)).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
 test('the dialog says what it waits for, what it could not look for, and why it did not save', async ({ page }) => {
   await open(page);
   await page.evaluate(() => {

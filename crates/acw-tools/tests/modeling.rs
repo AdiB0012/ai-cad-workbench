@@ -26,7 +26,9 @@ const AT: &str = "2026-12-19T10:00:00Z";
 /// sketch makes `<id>.start`, `<id>.end` and `<id>.side[<entity>]` for
 /// each entity; its volume is 100 mm² times its distance for a new body,
 /// and 10 mm² times it for anything else, added or cut. Every other
-/// feature makes `<id>.face` and changes nothing. Its `query` answers the
+/// feature makes `<id>.face` and changes nothing. A smooth loft through
+/// three or more profiles swings out 0.2 mm, and 1.6 mm with one named
+/// `kink`, for a thickness of 20 mm. Its `query` answers the
 /// `faces` list below, or a measurement, and keeps what it was asked.
 #[derive(Clone, Default)]
 struct Kernel {
@@ -73,7 +75,20 @@ impl Geometry for Kernel {
                 }
                 _ => names.push(format!("{id}.face")),
             }
-            made.push(json!({ "id": id, "faces_made": names }));
+            let mut entry = json!({ "id": id, "faces_made": names });
+            if let Some(profiles) = feature["profiles"].as_array()
+                && profiles.len() > 2
+                && feature["ruled"] == json!(false)
+            {
+                let mm = if profiles.contains(&json!("kink")) {
+                    1.6
+                } else {
+                    0.2
+                };
+                entry["swing"] = json!({ "mm": mm, "thickness_mm": 20.0,
+                    "between": [profiles[1], profiles[2]] });
+            }
+            made.push(entry);
         }
         let bodies = match volume {
             Some(v) => json!({ "main": { "volume_mm3": v, "bbox_mm": {
@@ -1290,6 +1305,78 @@ fn plate_with_cutter() -> CommandPath {
     let made = hand(&mut path, "add_extrude", cutter);
     assert!(made.ok, "{made:?}");
     path
+}
+
+/// ACW-188: a loft says how far it swings out between its profiles, and a
+/// change that makes it do so too far comes with a warning.
+#[test]
+fn a_loft_that_swings_out_says_so_and_a_calm_one_does_not() {
+    let mut path = project(Box::new(Kernel::default()));
+    let block = |path: &mut CommandPath, id: &str, sketch: &str, operation: &str| {
+        hand(
+            path,
+            "add_extrude",
+            json!({ "part": "plate", "id": id, "intent": "A block", "profile": sketch,
+                    "distance_mm": 4, "operation": operation }),
+        )
+    };
+    for (i, id) in ["low", "kink", "mid", "top"].into_iter().enumerate() {
+        let mut sketch = square(id, "A profile");
+        sketch["on"] = json!({ "plane": "XY", "offset_mm": 10 * i });
+        assert!(hand(&mut path, "add_sketch", sketch).ok);
+    }
+    assert!(block(&mut path, "block", "low", "new").ok);
+    let smooth = |id: &str, profiles: Value| {
+        json!({ "part": "plate", "id": id, "intent": "The spout", "profiles": profiles,
+                "operation": "add" })
+    };
+    let named = |envelope: &Envelope| -> Vec<(String, Option<String>)> {
+        assert!(envelope.ok, "{envelope:?}");
+        let warnings = envelope.warnings.iter();
+        warnings
+            .map(|w| (w.code.clone(), w.feature.clone()))
+            .collect()
+    };
+    let swings = |id: &str| vec![("LOFT_SWINGS".to_string(), Some(id.to_string()))];
+    let kinked = json!(["low", "kink", "mid", "top"]);
+    let calm = json!(["low", "mid", "top"]);
+
+    // The preview of a form says it before the user adds the loft.
+    let input = smooth("spout", kinked.clone());
+    let revision = path.transactions().revision();
+    let shown = path.preview(request("add_loft", &input), revision);
+    assert_eq!(named(&shown), swings("spout"));
+    let added = hand(&mut path, "add_loft", input);
+    assert_eq!(named(&added), swings("spout"));
+    assert_eq!(added.measure["stray_mm"], json!(1.6));
+    assert_eq!(added.measure["stray_between"], json!(["kink", "mid"]));
+    let message = added.warnings[0].message.clone().unwrap();
+    assert!(
+        message.contains("between kink and mid") && message.contains("1.60 mm"),
+        "{message}"
+    );
+
+    // An edit elsewhere does not say it again.
+    assert_eq!(named(&block(&mut path, "cap", "top", "add")), []);
+
+    // The profile that turns too sharply goes, and the loft is calm.
+    let set = |path: &mut CommandPath, set: Value| {
+        let input = json!({ "part": "plate", "id": "spout", "set": set });
+        hand(path, "set_feature", input)
+    };
+    let better = set(&mut path, json!({ "profiles": calm }));
+    assert_eq!(named(&better), []);
+    assert_eq!(better.measure["stray_mm"], json!(0.2));
+    assert_eq!(better.measure["stray_between"], json!(["mid", "top"]));
+    assert_eq!(
+        named(&set(&mut path, json!({ "profiles": kinked }))),
+        swings("spout")
+    );
+
+    // Straight sides do not swing.
+    let ruled = set(&mut path, json!({ "ruled": true }));
+    assert_eq!(named(&ruled), []);
+    assert!(!ruled.measure.contains_key("stray_mm"), "{ruled:?}");
 }
 
 #[test]

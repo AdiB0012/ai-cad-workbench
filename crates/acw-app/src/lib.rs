@@ -34,6 +34,7 @@ pub mod prints;
 pub mod privacy;
 pub mod problem_report;
 pub mod problems;
+pub mod recent;
 pub mod report;
 pub mod scrub;
 pub mod selection;
@@ -158,6 +159,12 @@ pub fn builder<R: Runtime>(builder: tauri::Builder<R>, shell: Shell) -> tauri::B
             commands::project_open,
             commands::project_recover,
             commands::project_close,
+            commands::project_picture,
+            commands::recent_look,
+            commands::recent_open,
+            commands::recent_moved,
+            commands::recent_remove,
+            commands::recent_picture,
             commands::edit_undo,
             commands::edit_redo,
             commands::edit_call,
@@ -253,7 +260,8 @@ pub fn builder<R: Runtime>(builder: tauri::Builder<R>, shell: Shell) -> tauri::B
             networker.start_keys(app.handle(), keychain);
             // F-502, F-501, F-500: the user's materials, calibrated fit
             // tables and imported printers live in the library database, in
-            // the app-data folder.
+            // the app-data folder, and so does the list of the projects
+            // opened last.
             networker.start_library(app.handle(), app.path().app_data_dir().ok());
             // F-509: the slicers that can open a part.
             networker.look_for_slicers_in_background(app.handle());

@@ -4,35 +4,39 @@
   import { availableModes } from '../lib/modes';
   import ActionButton from './ActionButton.svelte';
   import type { CoreState } from '../lib/core-state.svelte';
+  import { showsStart } from '../lib/recent';
   import Icon from './Icon.svelte';
+  import ProjectMenu from './ProjectMenu.svelte';
 
   const core = getContext<CoreState>('core');
+  /** The start page has no modes, no panels and nothing to undo. */
+  const starting = $derived(showsStart(core));
 </script>
 
 <header class="header">
   <div class="start">
     <span class="logo" role="img" aria-label={t('app.name')}><Icon name="cube" /></span>
-    {#if core.project}
-      <span class="project open" title={core.project.folder}>{core.project.name}</span>
-      {#if !core.project.saved}
-        <span class="unsaved" role="img" aria-label={t('header.unsaved')} title={t('header.unsaved')}></span>
-      {/if}
-    {:else}
-      <span class="project">{t('header.noProject')}</span>
+    <ProjectMenu />
+    {#if core.project && !core.project.saved}
+      <span class="unsaved" role="img" aria-label={t('header.unsaved')} title={t('header.unsaved')}></span>
     {/if}
   </div>
-  <nav class="modes" aria-label={t('mode.label')}>
-    {#each availableModes() as mode (mode.id)}
-      <ActionButton id={`mode.${mode.id}`} variant="text" />
-    {/each}
-  </nav>
+  {#if !starting}
+    <nav class="modes" aria-label={t('mode.label')}>
+      {#each availableModes() as mode (mode.id)}
+        <ActionButton id={`mode.${mode.id}`} variant="text" />
+      {/each}
+    </nav>
+  {/if}
   <div class="end">
-    <ActionButton id="panel.project.toggle"><Icon name="panelLeft" /></ActionButton>
-    <ActionButton id="panel.checks.toggle"><Icon name="panelBottom" /></ActionButton>
-    <ActionButton id="panel.assistant.toggle"><Icon name="panelRight" /></ActionButton>
-    <span class="sep"></span>
-    <ActionButton id="edit.undo"><Icon name="undo" /></ActionButton>
-    <ActionButton id="edit.redo"><Icon name="redo" /></ActionButton>
+    {#if !starting}
+      <ActionButton id="panel.project.toggle"><Icon name="panelLeft" /></ActionButton>
+      <ActionButton id="panel.checks.toggle"><Icon name="panelBottom" /></ActionButton>
+      <ActionButton id="panel.assistant.toggle"><Icon name="panelRight" /></ActionButton>
+      <span class="sep"></span>
+      <ActionButton id="edit.undo"><Icon name="undo" /></ActionButton>
+      <ActionButton id="edit.redo"><Icon name="redo" /></ActionButton>
+    {/if}
     <ActionButton id="settings.open"><Icon name="settings" /></ActionButton>
   </div>
 </header>
@@ -70,16 +74,6 @@
     align-items: center;
     justify-content: center;
     flex: none;
-  }
-  .project {
-    color: var(--muted);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .project.open {
-    color: var(--text);
-    font-weight: 600;
   }
   .unsaved {
     width: 7px;

@@ -133,6 +133,12 @@ impl Project {
         Ok(project)
     }
 
+    /// Whether `root` holds a project. It only looks for the project's file,
+    /// so one that is there may still fail to open.
+    pub fn is_in(root: &Path) -> bool {
+        root.join(layout::PROJECT).is_file()
+    }
+
     /// Open the project in `root`, migrating older files (NF-22).
     pub fn open(root: &Path) -> Result<Self, Error> {
         Self::open_with(root, TOML_STEPS)
@@ -140,7 +146,7 @@ impl Project {
 
     fn open_with(root: &Path, steps: &[Step]) -> Result<Self, Error> {
         let manifest_path = root.join(layout::PROJECT);
-        if !manifest_path.is_file() {
+        if !Self::is_in(root) {
             return Err(Error::NotAProject {
                 path: root.to_path_buf(),
             });

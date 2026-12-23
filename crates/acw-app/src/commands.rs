@@ -3,7 +3,8 @@
 //! `ui/src/lib/core/types.ts`; `ui/src/lib/core/mock.ts` answers them in
 //! UI tests.
 
-use std::path::PathBuf;
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -15,11 +16,14 @@ use tauri_plugin_dialog::DialogExt;
 
 use acw_agent::{Cause, Limit, MAX_IMAGE_BYTES, Outcome};
 use acw_gateway::Provider;
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64;
 
 use crate::Shell;
 use crate::chat::{AGENT_STREAM, Piece};
 use crate::clock;
 use crate::problem_report::{ReportView, Reports, SavedReport, WindowInfo};
+use crate::recent::Look;
 use crate::selection::Target;
 use crate::settings::{LimitSettings, PriceSettings};
 use crate::startup::SmokeReport;
@@ -105,6 +109,9 @@ pub struct Bench {
     /// a problem report never waits for a command that hangs (NF-16).
     keychain: Arc<Mutex<Option<acw_net::Keychain>>>,
     programs: crate::outside::Programs,
+    /// The folders of the recent projects a thread looks at now, so a drive
+    /// that does not answer keeps one thread and not one for each look.
+    looking: Arc<Mutex<BTreeSet<String>>>,
 }
 
 /// Clears the flag of an ask of Claude Code when the ask ends, even when
@@ -140,6 +147,10 @@ const LAST_REPLY_WAIT: Duration = Duration::from_secs(6);
 /// what the app knows (F-302, NF-05).
 pub const DETECT_WAIT: Duration = Duration::from_secs(2);
 
+/// How long the user waits for the folder of a recent project before the
+/// app calls it missing. A drive that is asleep needs a few seconds.
+pub const FOLDER_WAIT: Duration = Duration::from_secs(5);
+
 /// Who asks for the workbench.
 #[derive(Clone, Copy, PartialEq)]
 enum Turn {
@@ -173,6 +184,7 @@ impl Default for Bench {
             control: Arc::new(Mutex::new(None)),
             keychain: Arc::new(Mutex::new(None)),
             programs,
+            looking: Arc::default(),
         }
     }
 }
@@ -285,7 +297,106 @@ impl Bench {
                 wb.refresh_costs(at);
                 Ok(())
             });
+            bench.look_for_recent(&app);
         });
+    }
+
+    /// Looks whether the folders of the recent projects still hold them, and
+    /// tells the window of each that changed. It waits for none: every
+    /// folder has a thread of its own, since a drive that is not there can
+    /// take long to say so (NF-05, NF-06).
+    pub fn look_for_recent<R: Runtime>(&self, app: &AppHandle<R>) {
+        for look in self.read(Workbench::recent_looks) {
+            let name = look.folder.clone();
+            let new = self
+                .looking
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(name.clone());
+            if !new {
+                continue;
+            }
+            let (bench, app) = (self.clone(), app.clone());
+            let look = move || {
+                let there = look.there();
+                bench.looked(&look.folder);
+                bench.recent_found(&app, &look, there);
+            };
+            if let Err(err) = std::thread::Builder::new()
+                .name("recent project".into())
+                .spawn(look)
+            {
+                self.looked(&name);
+                crate::report!("a recent project was not looked for: no thread: {err}");
+            }
+        }
+    }
+
+    fn looked(&self, folder: &str) {
+        self.looking
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(folder);
+    }
+
+    /// Takes in whether `look` found the project. What the window shows
+    /// already sends it nothing.
+    fn recent_found<R: Runtime>(&self, app: &AppHandle<R>, look: &Look, there: bool) {
+        if self.read(|wb| wb.recent_differs(look, there)) {
+            let _ = self.change(app, |wb, _| {
+                wb.recent_found(look, there);
+                Ok(())
+            });
+        }
+    }
+
+    /// Opens a project of the list. Whether it is there is asked off the
+    /// command queue and for [`FOLDER_WAIT`] at most, so a drive that does
+    /// not answer holds up nothing else (NF-05). If the user opened or
+    /// closed a project meanwhile, that is what counts, and nothing opens.
+    async fn open_recent<R: Runtime>(
+        &self,
+        app: &AppHandle<R>,
+        folder: String,
+    ) -> Result<Applied, Failure> {
+        let bench = self.clone();
+        let (look, switches) = blocking(move || {
+            bench.read(|wb| Ok::<_, Failure>((Arc::new(wb.recent_ready(&folder)?), wb.switches())))
+        })
+        .await??;
+        let (answer, answered) = tokio::sync::oneshot::channel();
+        let looking = Arc::clone(&look);
+        std::thread::Builder::new()
+            .name("recent project".into())
+            .spawn(move || answer.send(looking.there()))
+            .map_err(|err| Failure::new("io", err.to_string()))?;
+        let there = tokio::time::timeout(FOLDER_WAIT, answered).await;
+        let there = matches!(there, Ok(Ok(true)));
+        let (bench, app) = (self.clone(), app.clone());
+        blocking(move || {
+            if !there {
+                bench.recent_found(&app, &look, false);
+            }
+            bench.change(&app, |wb, at| {
+                if wb.switches() != switches {
+                    Ok(())
+                } else if there {
+                    wb.recent_open(&look.folder, at)
+                } else {
+                    Err(crate::recent::missing(&look.folder))
+                }
+            })
+        })
+        .await?
+    }
+
+    /// How the app finds out whether a folder holds a project, such as a
+    /// test's stand-in for a drive that does not answer.
+    pub fn set_has_project(&self, has_project: crate::recent::HasProject) {
+        self.workbench
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .set_has_project(has_project);
     }
 
     /// Starts the egress guard with local-only mode as the settings in
@@ -979,6 +1090,15 @@ impl Bench {
     }
 }
 
+/// Runs what may wait, for the workbench or the disk, off the async runtime.
+async fn blocking<T: Send + 'static>(
+    op: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, Failure> {
+    tauri::async_runtime::spawn_blocking(op)
+        .await
+        .map_err(|err| Failure::new("io", err.to_string()))
+}
+
 /// Runs a change off the async runtime, so the UI's other commands are
 /// answered while it works (NF-05).
 async fn in_background<R: Runtime>(
@@ -1125,6 +1245,81 @@ pub async fn project_close<R: Runtime>(
     bench: State<'_, Bench>,
 ) -> Result<Applied, Failure> {
     in_background(app, bench, |wb, _| wb.close()).await
+}
+
+/// Keeps the window's picture of the open project's model, a PNG in base64,
+/// for the list of recent projects.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn project_picture<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    folder: String,
+    picture: String,
+) -> Result<Applied, Failure> {
+    let png = BASE64
+        .decode(picture)
+        .map_err(|err| Failure::new("bad_picture", err.to_string()))?;
+    crate::recent::check_picture(&png)?;
+    in_background(app, bench, move |wb, _| wb.project_picture(&folder, &png)).await
+}
+
+/// Looks again whether the recent projects are still in their folders. It
+/// answers at once; the window hears of each folder that changed.
+#[tauri::command]
+pub async fn recent_look<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+) -> Result<(), Failure> {
+    let bench = bench.inner().clone();
+    blocking(move || bench.look_for_recent(&app)).await
+}
+
+/// Opens a project of the list with one click; the open one is saved first.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn recent_open<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    folder: String,
+) -> Result<Applied, Failure> {
+    let bench = bench.inner().clone();
+    bench.open_recent(&app, folder).await
+}
+
+/// Opens the project in `to`, where the user found the one the list has in
+/// `folder`.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn recent_moved<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    folder: String,
+    to: String,
+) -> Result<Applied, Failure> {
+    in_background(app, bench, move |wb, at| {
+        wb.recent_moved(&folder, Path::new(&to), at)
+    })
+    .await
+}
+
+/// Takes a project off the list. Its folder stays as it is.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn recent_remove<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    folder: String,
+) -> Result<Applied, Failure> {
+    in_background(app, bench, move |wb, _| wb.recent_remove(&folder)).await
+}
+
+/// The picture of a project on the list, a PNG in base64, or `None` while it
+/// has none.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn recent_picture(
+    bench: State<'_, Bench>,
+    folder: String,
+) -> Result<Option<String>, Failure> {
+    let bench = bench.inner().clone();
+    let png = blocking(move || bench.read(|wb| wb.recent_picture(&folder))).await??;
+    Ok(png.map(|png| BASE64.encode(png)))
 }
 
 /// Takes back the last step (F-205). `based_on` is the model revision the

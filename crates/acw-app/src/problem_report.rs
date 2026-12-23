@@ -547,6 +547,10 @@ impl Facts<'_> {
                 lines.push(format!("{what}: {}: {}", failure.code, failure.detail));
             }
         }
+        // Not which projects are on the list: they are none of this bug's.
+        if let Some(why) = &self.slices.recent.error {
+            lines.push(format!("the list of recent projects is not kept: {why}"));
+        }
         lines
     }
 
@@ -676,9 +680,18 @@ mod tests {
         slices.models.openai_compatible.base_url = "http://dana-pc:11434/v1".into();
         slices.models.openai_compatible.local = false;
         slices.models.openai_compatible.model = "qwen3-vl:8b".into();
+        slices.recent.items.push(crate::recent::RecentItem {
+            folder: "/home/dana/wing".into(),
+            name: "wing".into(),
+            opened_at: "2026-12-22T10:00:00Z".into(),
+            picture: None,
+            missing: false,
+        });
+        slices.recent.error = Some("the disk is full".into());
         let text = facts(&slices);
         assert!(text.contains("model: a server elsewhere, qwen3-vl:8b\n"));
-        assert!(!text.contains("dana"));
+        assert!(text.contains("recent projects is not kept: the disk is full\n"));
+        assert!(!text.contains("dana") && !text.contains("wing"));
     }
 
     #[test]

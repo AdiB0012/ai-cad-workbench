@@ -57,9 +57,12 @@ from OCP.TopoDS import (
 )
 
 from acw_geometry.naming import subshapes
+from acw_geometry.swing import Swing, worst_swing
 
 # The kernel's confusion tolerance (mm).
 TOLERANCE_MM = 1e-7
+# How many points on each curve of a section say how far apart two sections lie.
+SPREAD = 16
 
 
 class LoftError(Exception):
@@ -85,13 +88,15 @@ class DoublesBack(LoftError):
 
 @dataclass
 class Loft:
-    """The solid, its two caps, and the faces each edge of the first section
-    made, in the order the edges were asked for."""
+    """The solid, its two caps, the faces each edge of the first section
+    made, in the order the edges were asked for, and where the surface swings
+    out most between two sections."""
 
     solid: TopoDS_Solid
     start: TopoDS_Face
     end: TopoDS_Face
     sides: list[list[TopoDS_Face]]
+    swing: Swing
 
 
 def spline_rows(at: Sequence[float]) -> list[list[float]]:
@@ -241,12 +246,21 @@ def _points(curve: Geom_BSplineCurve) -> list[gp_Pnt]:
     return [curve.Pole(i) for i in range(1, curve.NbPoles() + 1)]
 
 
+def _spread(curve: Geom_BSplineCurve) -> list[gp_Pnt]:
+    """Points spread evenly over the curve. Its end is the start of the next."""
+    first, last = curve.FirstParameter(), curve.LastParameter()
+    return [curve.Value(first + (last - first) * i / SPREAD) for i in range(SPREAD)]
+
+
 def _parameters(sections: Sequence[Sequence[gp_Pnt]]) -> list[float]:
     """Where each section lies along the loft, from 0 to 1.
 
-    The distances the control points travel from one section to the next, as
-    shares of each point's whole way, averaged over the points (The NURBS
-    Book, equation 10.8). A point that never moves has no say.
+    The distances the points travel from one section to the next, as shares
+    of each point's whole way, averaged over the points (The NURBS Book,
+    equation 10.8). The book takes the control points. A round section has
+    more of them the larger it is, and in other places, so a loft made
+    larger would change its shape. Points on the sections do not (ACW-188).
+    A point that never moves has no say.
     """
     totals = [0.0] * (len(sections) - 1)
     for track in zip(*sections, strict=True):
@@ -420,7 +434,7 @@ def smooth_loft(wires: Sequence[TopoDS_Wire], start: gp_Pln, end: gp_Pln,
                for edges, sense in zip(matched, senses, strict=True)]
 
     strips = _strips(matched)
-    at = _parameters([[p for strip in strips for p in _points(strip[i])]
+    at = _parameters([[p for strip in strips for p in _spread(strip[i])]
                       for i in range(len(wires))])
     rows = spline_rows(at)
     knots, mults = _doubles(at), _ints([4] + [1] * (len(at) - 2) + [4])
@@ -435,13 +449,14 @@ def smooth_loft(wires: Sequence[TopoDS_Wire], start: gp_Pln, end: gp_Pln,
              for net, a, b in zip(nets, low, high, strict=True)]
     firsts = [_edge(strip[0], low[k], low[(k + 1) % count]) for k, strip in enumerate(strips)]
     lasts = [_edge(strip[-1], high[k], high[(k + 1) % count]) for k, strip in enumerate(strips)]
-    faces = []
+    faces, surfaces = [], []
     for k, (strip, net) in enumerate(zip(strips, nets, strict=True)):
         section = strip[0]
         across = range(1, section.NbKnots() + 1)
         surface = Geom_BSplineSurface(
             _net(net), _doubles([section.Knot(i) for i in across]), knots,
             _ints([section.Multiplicity(i) for i in across]), mults, section.Degree(), 3)
+        surfaces.append(surface)
         faces.append(_side(surface, firsts[k], lasts[k], rails[k], rails[(k + 1) % count]))
 
     caps = [_cap(start, firsts, TopAbs_REVERSED), _cap(end, lasts, TopAbs_FORWARD)]
@@ -460,4 +475,4 @@ def smooth_loft(wires: Sequence[TopoDS_Wire], start: gp_Pln, end: gp_Pln,
         pieces = list(compatible.GeneratedShapes(edge)) or [edge]
         sides.append([face for face, one in zip(faces, matched[0], strict=True)
                       if any(piece.IsSame(one) for piece in pieces)])
-    return Loft(solid, caps[0], caps[1], sides)
+    return Loft(solid, caps[0], caps[1], sides, worst_swing(surfaces, at))

@@ -1172,6 +1172,82 @@ fn the_core_measures_a_sketch_as_the_worker_builds_it() {
     );
 }
 
+/// ACW-188: a tube with one profile out of line swings out in the straight
+/// run beside it. The loft says so, with the place and the number, and the
+/// same tube without that profile does not.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn a_loft_with_a_sharp_turn_warns_and_a_calm_one_does_not() {
+    let scratch = tempfile::tempdir().unwrap();
+    let mut path = open_with_block(scratch.path());
+    let mut hand = |tool: &str, input: Value| {
+        let based_on = path.transactions().revision();
+        let envelope = path.hand(
+            Request {
+                tool,
+                input: &input,
+                confirmation: None,
+                at: "2026-12-23T10:00:00Z",
+            },
+            "edit",
+            based_on,
+            &mut Sinks {
+                journal: &mut NoJournal,
+                log: &mut MemoryLog::default(),
+            },
+        );
+        assert!(envelope.ok, "{tool}: {envelope:?}");
+        envelope
+    };
+    hand("create_part", json!({ "part": "tube" }));
+    let ring = |x: f64| json!([{ "id": "c", "circle": { "centre_mm": [x, 0], "d_mm": 20 } }]);
+    for i in 0..7 {
+        let x = if i == 1 { 20.0 } else { 0.0 };
+        hand(
+            "add_sketch",
+            json!({ "part": "tube", "id": format!("s{i}"), "intent": "A section",
+                    "on": { "plane": "XY", "offset_mm": 30 * i }, "entities": ring(x) }),
+        );
+    }
+    let turned = hand(
+        "add_loft",
+        json!({ "part": "tube", "id": "body", "intent": "The tube", "operation": "new",
+                "profiles": ["s0", "s1", "s2", "s3", "s4", "s5", "s6"] }),
+    );
+    let [warning] = turned.warnings.as_slice() else {
+        panic!("{turned:?}")
+    };
+    assert_eq!(warning.code, "LOFT_SWINGS");
+    assert_eq!(warning.part.as_deref(), Some("tube"));
+    assert_eq!(warning.feature.as_deref(), Some("body"));
+    let message = warning.message.as_deref().unwrap();
+    assert!(message.contains("between s2 and s3"), "{message}");
+    assert_eq!(turned.measure["stray_between"], json!(["s2", "s3"]));
+    let mm = turned.measure["stray_mm"].as_f64().unwrap();
+    assert!((1.8..1.9).contains(&mm), "{mm}");
+    assert!(message.contains(&format!("{mm:.2} mm")), "{message}");
+
+    // The section goes into line: the loft that runs through it is calm.
+    let calm = hand(
+        "edit_sketch",
+        json!({ "part": "tube", "id": "s1", "upsert": ring(0.0) }),
+    );
+    assert_eq!(calm.warnings, []);
+    let back = hand(
+        "edit_sketch",
+        json!({ "part": "tube", "id": "s1", "upsert": ring(20.0) }),
+    );
+    assert_eq!(back.warnings.len(), 1, "{back:?}");
+    let without = hand(
+        "set_feature",
+        json!({ "part": "tube", "id": "body",
+                "set": { "profiles": ["s0", "s2", "s3", "s4", "s5", "s6"] } }),
+    );
+    assert_eq!(without.warnings, []);
+    let mm = without.measure["stray_mm"].as_f64().unwrap();
+    assert!(mm < 0.01, "{mm}");
+}
+
 #[test]
 #[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
 fn an_agent_turn_starts_a_part_lofts_sweeps_cuts_names_and_deletes() {

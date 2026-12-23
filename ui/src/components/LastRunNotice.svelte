@@ -2,25 +2,15 @@
   // The run of the app before this one did not end as it should (NF-16): the
   // window says so once and offers the problem report, which holds the crash.
   // Nothing is sent; the note goes when the user closes it or saves a report.
-  import { getContext } from 'svelte';
-  import type { Actions } from '../lib/actions';
   import type { LastRunView } from '../lib/core';
-  import type { CoreState } from '../lib/core-state.svelte';
   import { locale, t } from '../lib/i18n/index.svelte';
   import ActionButton from './ActionButton.svelte';
   import Icon from './Icon.svelte';
 
   let { run }: { run: LastRunView } = $props();
 
-  const actions = getContext<Actions>('actions');
-  const core = getContext<CoreState>('core');
-
   const started = $derived(
     new Date(run.started).toLocaleString(locale(), { dateStyle: 'medium', timeStyle: 'short' }),
-  );
-
-  $effect.pre(() =>
-    actions.register({ id: 'lastRun.dismiss', label: () => 'lastRun.dismiss', run: () => void core.dismissLastRun() }),
   );
 </script>
 
@@ -35,7 +25,7 @@
 </section>
 
 <style>
-  /* A card that floats over the model, as a failure's: a yellow dot, since nothing is wrong now. */
+  /* A card as a failure's, with a yellow dot, since nothing is wrong now. */
   .last {
     display: flex;
     align-items: flex-start;

@@ -35,6 +35,9 @@
 //!   that vanished stops the rebuild with `REF_NOT_FOUND`. When the last
 //!   good state cannot be rebuilt for the comparison (the worker crashed or
 //!   ran out of time), the change says so with `REF_CHECK_SKIPPED`.
+//! - **A loft that swings out between its profiles says so** (F-101). A
+//!   change that makes one do it goes through with a `LOFT_SWINGS` warning
+//!   ([`swing`]).
 //!
 //! Where the parts stand is worked out here too ([`Gate::check_places`]).
 
@@ -57,6 +60,7 @@ use crate::tools::measure::MeasureInput;
 mod checks;
 mod orientation;
 mod places;
+pub mod swing;
 
 pub use checks::PartChecked;
 pub use orientation::PartOrientations;
@@ -223,8 +227,8 @@ impl Gate {
     /// face the part cannot lie on (F-506). The error names the part.
     /// A change that passes comes with a `REF_MOVED` warning for each
     /// reference that moved, by part and in the order the rebuild met them,
-    /// and an `ORIENTATION_LOST` one for each part that can no longer lie on
-    /// its face.
+    /// an `ORIENTATION_LOST` one for each part that can no longer lie on its
+    /// face, and a `LOFT_SWINGS` one for each loft that now swings out too far.
     pub fn check(
         &mut self,
         before: &ProjectState,
@@ -273,6 +277,7 @@ impl Gate {
                         };
                         let laid = old != Some(lies(request));
                         warnings.extend(orientation::lost_now(id, laid, before, &result)?);
+                        warnings.extend(swing::too_far_now(id, before, &result));
                         match &last {
                             Last::Built(last) => warnings.extend(moved(id, last, &result)),
                             // A part that failed before, or that the change
@@ -314,7 +319,7 @@ impl Gate {
     /// rebuild. A part that did not rebuild before the change counts as
     /// empty then, and every name its feature has now is new. The error
     /// says why there are no measurements, such as a part with no body
-    /// left.
+    /// left. A smooth loft also says how far it swings out ([`swing`]).
     pub fn measure(
         &mut self,
         before: &ProjectState,
@@ -359,7 +364,10 @@ impl Gate {
             "faces_made": faces_made,
         });
         match measure {
-            Value::Object(map) => Ok(map),
+            Value::Object(mut map) => {
+                map.extend(swing::measured(&result, &at.feature));
+                Ok(map)
+            }
             _ => Err("the measurements are not an object".to_string()),
         }
     }
