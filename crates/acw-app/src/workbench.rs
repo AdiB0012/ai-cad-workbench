@@ -2529,6 +2529,12 @@ impl Workbench {
         {
             self.record_usage(&live.bill, reply.usage, at);
         }
+        if let Outcome::Failed(err) = &outcome {
+            // The provider may quote the conversation in its answer.
+            let said = crate::scrub::unquoted(&err.to_string());
+            self.problems
+                .error(&format!("the model's reply failed: {said}"));
+        }
         let control = self.live.as_ref().map(|t| Arc::clone(&t.control));
         let Phase::Open(open) = &mut self.phase else {
             // A turn ends with its project.

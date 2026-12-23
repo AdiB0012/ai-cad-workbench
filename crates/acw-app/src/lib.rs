@@ -32,6 +32,7 @@ pub mod preview;
 pub mod printers;
 pub mod prints;
 pub mod privacy;
+pub mod problem_report;
 pub mod problems;
 pub mod report;
 pub mod scrub;
@@ -147,6 +148,7 @@ pub fn builder<R: Runtime>(builder: tauri::Builder<R>, shell: Shell) -> tauri::B
         .manage(bench)
         .manage(calibration::Coupons::default())
         .manage(printers::Slicers::default())
+        .manage(problem_report::Reports::default())
         .invoke_handler(tauri::generate_handler![
             commands::app_info,
             commands::ui_ready,
@@ -209,6 +211,11 @@ pub fn builder<R: Runtime>(builder: tauri::Builder<R>, shell: Shell) -> tauri::B
             commands::slicer_look,
             commands::slicer_use,
             commands::slicer_pick,
+            commands::problem_note,
+            commands::problem_report,
+            commands::problem_report_save,
+            commands::problem_report_show,
+            commands::problem_dismiss,
         ])
         .setup(move |app| {
             if let Some((clock, timeout)) = watchdog {
@@ -254,6 +261,8 @@ pub fn builder<R: Runtime>(builder: tauri::Builder<R>, shell: Shell) -> tauri::B
                 Ok(started) => {
                     rebuilder.set_geometry(started.make);
                     app.state::<calibration::Coupons>().set(started.exporter);
+                    app.state::<problem_report::Reports>()
+                        .set_worker(started.worker);
                 }
                 Err(err) => crate::report!("parts cannot be rebuilt in this session: {err}"),
             }

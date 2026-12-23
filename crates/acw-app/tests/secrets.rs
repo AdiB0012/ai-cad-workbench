@@ -1,7 +1,8 @@
 //! The secret scan of ACW-76, "Done when" (NF-13): no file the repository
 //! holds, or would hold after `git add`, has the shape of a credential, and
 //! one session that saves keys and sends one to a model writes neither to
-//! any file, nor to the window.
+//! any file, nor to the window. A problem report of such a session holds
+//! none either, and no name, no printer's code and nothing said (NF-16).
 //!
 //! The secrets layer runs it: `cargo test --workspace --locked --test secrets`.
 
@@ -15,6 +16,9 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use acw_app::commands::Bench;
+use acw_app::problem_report::{Reports, WindowInfo};
+use acw_app::problems::Problems;
+use acw_app::scrub::Scrub;
 use acw_app::startup::StartClock;
 use acw_app::{Options, Shell};
 use acw_net::Keychain;
@@ -196,8 +200,13 @@ const PLAIN_KEY: &str = "qwertzuiop9876543210mnbvcxylkjhg";
 /// A key with a provider's shape, saved and never sent.
 const SHAPED_KEY: &str = "sk-test-0123456789abcdef";
 
+/// The user of the computer, whose name is in the paths there.
+const USER: &str = "dana-q";
+/// A printer's access code: eight digits, as Bambu Lab's printers have.
+const ACCESS_CODE: &str = "48151623";
+
 struct Run {
-    _app: App<MockRuntime>,
+    app: App<MockRuntime>,
     window: WebviewWindow<MockRuntime>,
     /// Every patch the window was sent, as text.
     patches: Arc<Mutex<Vec<String>>>,
@@ -207,7 +216,11 @@ struct Run {
 /// The app with its settings, library and keys as the app's setup starts
 /// them, on a computer without Claude Code.
 fn app(dir: &Path) -> Run {
-    let shell = Shell::new(Options::default(), StartClock::started_at(Instant::now()));
+    let mut shell = Shell::new(Options::default(), StartClock::started_at(Instant::now()));
+    // The app's own logs, on the computer of a user called dana-q.
+    let scrub = Scrub::of(Some(&dir.join(USER)), Some(USER));
+    shell.problems = Problems::new(&dir.join("logs"), scrub);
+    shell.problems.start_run();
     let app = acw_app::builder(mock_builder(), shell)
         .build(mock_context(noop_assets()))
         .unwrap();
@@ -233,7 +246,7 @@ fn app(dir: &Path) -> Run {
         .build()
         .unwrap();
     let run = Run {
-        _app: app,
+        app,
         window,
         patches,
         chats,
@@ -502,4 +515,149 @@ fn a_session_that_sends_a_key_writes_it_nowhere() {
     for key in [PLAIN_KEY, SHAPED_KEY] {
         assert!(!window.contains(key), "the window was sent a key");
     }
+}
+
+/// The texts of a zip file, by their names.
+fn unzipped(file: &Path) -> Vec<(String, String)> {
+    let mut zip = zip::ZipArchive::new(std::fs::File::open(file).unwrap()).unwrap();
+    (0..zip.len())
+        .map(|n| {
+            let mut entry = zip.by_index(n).unwrap();
+            let mut text = String::new();
+            entry.read_to_string(&mut text).unwrap();
+            (entry.name().unwrap().into_owned(), text)
+        })
+        .collect()
+}
+
+/// ACW-158, "Done when" (NF-13, NF-16): a session with two saved keys, a
+/// project below the user's own folder and a conversation, in which keys, a
+/// printer's code and paths get into errors, a tool call, the worker's log
+/// and the project's files. The report that comes of it, with the project,
+/// holds none of them, and nothing anybody said.
+#[test]
+fn a_problem_report_holds_no_key_no_name_no_code_and_nothing_said() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let run = app(dir.path());
+    for (provider, key) in [("openai_compatible", PLAIN_KEY), ("anthropic", SHAPED_KEY)] {
+        run.invoke("keys_save", json!({ "provider": provider, "key": key }))
+            .unwrap();
+    }
+    let project = dir.path().join(USER).join("F1 for Eva").join("plate");
+    std::fs::create_dir_all(project.parent().unwrap()).unwrap();
+    let folder = project.to_str().unwrap();
+    run.invoke("project_create", json!({ "folder": folder }))
+        .unwrap();
+    let (url, _heads) = quoting_server();
+    run.invoke(
+        "model_set",
+        json!({ "provider": "openai_compatible", "model": "qwen3:8b", "base_url": url }),
+    )
+    .unwrap();
+    // The provider quotes the key in its refusal.
+    let said = "Please make a bracket for my grandmother";
+    assert_eq!(run.ask(said)["state"], "failed");
+    // The window's errors: from the user's folder, with a key, with a code.
+    for text in [
+        format!("cannot read {folder}/parts/plate.feat.json"),
+        format!(r"cannot read C:\Users\{USER}\F1 for Eva\motor.step: denied"),
+        format!("the key {PLAIN_KEY} was refused, and {SHAPED_KEY} too"),
+        format!("access code {ACCESS_CODE} was refused"),
+        format!("byte 5 is not a char boundary; it is inside \"{said}\""),
+    ] {
+        run.invoke("problem_note", json!({ "text": text })).unwrap();
+    }
+    // A tool call with a sentence, and one that fails on a wrong field.
+    let revision = run.slices()["project"]["revision"].clone();
+    for input in [
+        json!({ "name": "base_t", "value": "4 mm" }),
+        json!({ "name": "base_t", "value": said }),
+        json!({ "name": "base_t", "access_code": ACCESS_CODE, "note": said }),
+    ] {
+        let _ = run.invoke(
+            "edit_call",
+            json!({ "tool": "set_parameter", "input": input,
+                    "label": said, "based_on": revision }),
+        );
+    }
+    // What a worker and another program may write.
+    std::fs::write(
+        dir.path().join("logs/geometry.log"),
+        format!(
+            "Traceback (most recent call last):\n  File \"{folder}/acw_geometry/blends.py\", \
+             line 41, in fillet\nOSError: {folder}/mesh.bin, key {PLAIN_KEY}\n"
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        project.join("notes.md"),
+        format!("Printer access code: {ACCESS_CODE}\nKey {SHAPED_KEY}\nFrom {folder}\n"),
+    )
+    .unwrap();
+
+    let reports = run.app.state::<Reports>();
+    let view =
+        tauri::async_runtime::block_on(reports.prepare(run.app.handle(), WindowInfo::default()))
+            .unwrap();
+    assert!(view.keys_checked);
+    let target = dir.path().join("report.zip");
+    reports.save(&target, true).unwrap();
+    let files = unzipped(&target);
+    let names: Vec<&str> = files.iter().map(|(name, _)| name.as_str()).collect();
+    for name in [
+        "problem.txt",
+        "errors.txt",
+        "calls.txt",
+        "geometry.txt",
+        "project/project.toml",
+        "project/notes.md",
+    ] {
+        assert!(names.contains(&name), "{names:?}");
+    }
+    assert!(!names.iter().any(|name| name.contains("logs")), "{names:?}");
+    for (name, text) in &files {
+        for private in [
+            PLAIN_KEY,
+            SHAPED_KEY,
+            USER,
+            ACCESS_CODE,
+            "Eva",
+            "grandmother",
+        ] {
+            assert!(!text.contains(private), "{private} is in {name}: {text}");
+        }
+        assert_eq!(credentials(text), Vec::<String>::new(), "{name}");
+    }
+    // What the window showed is what is in the file.
+    for file in &view.files {
+        assert!(files.contains(&(file.name.clone(), file.text.clone())));
+    }
+    // What helps to find the bug is still there.
+    let text = |name: &str| &files.iter().find(|(n, _)| n == name).unwrap().1;
+    for (name, kept) in [
+        ("errors.txt", "window: cannot read [path]/plate.feat.json"),
+        ("errors.txt", "window: access code [redacted] was refused"),
+        ("errors.txt", "the model's reply failed: "),
+        (
+            "geometry.txt",
+            "acw_geometry/blends.py\", line 41, in fillet",
+        ),
+        ("calls.txt", "\"did\":\"set_parameter@1\""),
+        ("calls.txt", "\"value\":\"4 mm\""),
+        ("problem.txt", "0 parts, 0 features, 1 parameters"),
+    ] {
+        assert!(
+            text(name).contains(kept),
+            "no {kept} in {name}: {}",
+            text(name)
+        );
+    }
+
+    // Without the project, no file of it comes along.
+    reports.save(&target, false).unwrap();
+    assert!(
+        !unzipped(&target)
+            .iter()
+            .any(|(name, _)| name.starts_with("project/"))
+    );
 }

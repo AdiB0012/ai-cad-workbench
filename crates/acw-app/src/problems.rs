@@ -39,6 +39,8 @@ const LOG_LIMIT: u64 = 256 * 1024;
 const WORKER_LOG_LIMIT: u64 = 2 * 1024 * 1024;
 /// The longest entry of a log, such as a crash with its backtrace.
 const ENTRY_LIMIT: usize = 12 * 1024;
+/// The longest error of the window, with its trace.
+const WINDOW_LIMIT: usize = 4 * 1024;
 /// The longest error message an outline keeps.
 const MESSAGE_LIMIT: usize = 600;
 /// The longest word an outline keeps: an id, a name or a number.
@@ -201,6 +203,11 @@ impl Problems {
         }
     }
 
+    /// Keeps an error of the window.
+    pub fn window_said(&self, text: &str) {
+        self.error(&format!("window: {}", unquoted(&cut(text, WINDOW_LIMIT))));
+    }
+
     /// Keeps the outline of a tool call or a step of a transaction.
     pub fn call(&self, event: &Event) {
         let Some(kept) = &self.0 else { return };
@@ -238,9 +245,12 @@ impl Problems {
         self.worker_log().tail(most)
     }
 
-    /// Whether anything is kept at all.
-    pub fn is_kept(&self) -> bool {
-        self.0.is_some()
+    /// What takes private things out of the logs: a report goes through it
+    /// once more, with the saved keys.
+    pub fn scrub(&self) -> Scrub {
+        self.0
+            .as_ref()
+            .map_or_else(Scrub::system, |kept| kept.scrub.clone())
     }
 
     fn worker_log(&self) -> SizedLog {
@@ -312,7 +322,9 @@ const WRITTEN: [&str; 8] = [
 /// The other fields of the tools that take any text: ids, sizes and
 /// expressions. A sentence in one of them is left out all the same.
 #[cfg(test)]
-const PLAIN: [&str; 7] = ["expr", "field", "material", "plate", "printer", "targets", "value"];
+const PLAIN: [&str; 7] = [
+    "expr", "field", "material", "plate", "printer", "targets", "value",
+];
 
 /// What `calls.log` keeps of an event.
 fn outline(event: &Event, scrub: &Scrub) -> Value {
@@ -604,7 +616,6 @@ mod tests {
         problems.crash("lost");
         problems.finish_run();
         assert_eq!(problems.errors(1000), "");
-        assert!(!problems.is_kept());
     }
 
     fn call(tool: &str, input: Value, result: Value) -> Event {

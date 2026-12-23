@@ -234,11 +234,13 @@ fn millis(duration: Duration) -> u64 {
     u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
 }
 
-/// What [`start`] gives the app: what makes each project's geometry, and
-/// the exporter for parts outside a project.
+/// What [`start`] gives the app: what makes each project's geometry, the
+/// exporter for parts outside a project, and the worker's state.
 pub struct Started {
     pub make: MakeGeometry,
     pub exporter: Exporter,
+    /// The worker's supervisor, which knows how it is.
+    pub worker: Arc<Supervisor>,
 }
 
 /// Start the geometry supervisor for the app's session and return what
@@ -276,8 +278,12 @@ pub fn start<R: tauri::Runtime>(
     }
     let (supervisor, make) = session(spec, halt);
     supervisor.on_failure(move |err, said| problems.worker_failed(err, said));
-    let exporter = Exporter::new(supervisor, app_cache.as_deref());
-    Ok(Started { make, exporter })
+    let exporter = Exporter::new(Arc::clone(&supervisor), app_cache.as_deref());
+    Ok(Started {
+        make,
+        exporter,
+        worker: supervisor,
+    })
 }
 
 /// The supervisor of the worker `spec` runs, and what makes each project's

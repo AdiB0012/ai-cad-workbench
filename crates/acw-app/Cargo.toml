@@ -50,6 +50,11 @@ tokio = { version = "1.54.2", features = ["macros", "rt", "sync", "time"] }
 # compression the tree has already.
 zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
+[target.'cfg(windows)'.dependencies]
+# Already in the tree through Tauri: the build of Windows for a problem
+# report.
+windows-version = "0.1.7"
+
 [dev-dependencies]
 acw-gateway = { path = "../acw-gateway", features = ["testing"] }
 acw-net = { path = "../acw-net", features = ["testing"] }
