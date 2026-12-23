@@ -25,7 +25,7 @@ Version 0.35 lets the user accept a warning of a print check (ACW-101, F-900, F-
 | --- | --- |
 | 2.28 Accepting a warning | New: what the user can accept, how long it holds, and how they take it back. |
 | 2.8 Plans and Verify | `checks_pass` holds over a warning the user accepted, and says so. |
-| 2.12 Print checks | The answer lists in `accepted` the checks whose warning the user accepted. A result counts in `unnamed` the faces without a name. |
+| 2.12 Print checks | The answer lists in `accepted` the checks whose warning the user accepted. A result counts in `unnamed_count` the faces without a name. |
 | 2.14 Handing a part to the slicer | `supports` says to turn supports on in the slicer. |
 | 3. Catalogue | `accept_warning` is new and full: 49 full definitions. |
 
@@ -503,7 +503,7 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 `check_printability` checks a part against the target it is made for (F-504, F-802). The limits come from the target and the rules engine, never from the model (AD-04). A finding is a warning or a failure; it never stops a change (AD-17). A note is no finding: the part prints as it is, but could be stronger.
 
 - **Which checks.** Without `checks`, every check that concerns the part. This version runs all nine that `checks` takes: `overhang`, `horizontal_hole`, `bridge`, `island`, `trapped_volume`, `min_wall`, `smallest_feature`, `sharp_corner` and `build_volume`. `sharp_corner` concerns a part once its main load is named, with `load` of `set_orientation` (2.24).
-- **The answer.** `target` names the target, and `version` the version of the part that was checked, its geometry hash (AD-14). `results` holds one result for each check, in the order of the check list above. A result says `pass`, `note`, `warn` or `fail`, with what was measured and its limit, and `faces` lists by name, sorted, the faces a finding is about. `unnamed` counts those that no feature named, and is left out when there are none. `accepted` names the checks whose warning the user accepted, and is left out when there is none (2.28). Their results still say `warn`.
+- **The answer.** `target` names the target, and `version` the version of the part that was checked, its geometry hash (AD-14). `results` holds one result for each check, in the order of the check list above. A result says `pass`, `note`, `warn` or `fail`, with what was measured and its limit, and `faces` lists by name, sorted, the faces a finding is about. `unnamed_count` counts those that no feature named, and is left out when there are none. `accepted` names the checks whose warning the user accepted, and is left out when there is none (2.28). Their results still say `warn`.
 - **What hangs over.** The part is checked as it lies on the plate, standing on it at its lowest point. Each connected piece of surface that hangs over past the limit is a roof, and only one of these checks judges it:
   - `island`: it starts in mid-air, with nothing of the part under it. `count` says how many there are. One is a failure, since its first layer has nothing to lie on.
   - `horizontal_hole`: it is the top of a round hole that lies on its side. An arch too flat to come down like one on both hands is a bridge. `value_mm` is the widest such hole, by its diameter, and `limit_mm` the widest that prints without support. A wider one is a warning.

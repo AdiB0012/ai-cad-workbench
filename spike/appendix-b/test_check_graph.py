@@ -56,7 +56,7 @@ OVERHANG = {
     # A face an edit took away: the entry covers nothing then, no rule refuses it.
     {**OVERHANG, "found": {**OVERHANG["found"], "faces": ["gone.end"]}},
     {"check": "min_wall", "target": "p1s_pla",
-     "found": {"value_mm": 0.6, "limit_mm": 0.84, "faces": [], "unnamed": 2}},
+     "found": {"value_mm": 0.6, "limit_mm": 0.84, "faces": [], "unnamed_count": 2}},
     BESIDE_A_ZONE,
 ])
 def test_a_part_keeps_the_warnings_the_user_accepted(entry: dict[str, Any]) -> None:

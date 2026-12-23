@@ -91,7 +91,7 @@
           "description": "build_volume: true when the box fits only turned a quarter turn\nabout Z, as the slicer may turn it on the plate.",
           "type": "boolean"
         },
-        "unnamed": {
+        "unnamed_count": {
           "description": "How many more faces are past the limit that no feature named. Left\nout when there are none.",
           "format": "uint32",
           "minimum": 0,

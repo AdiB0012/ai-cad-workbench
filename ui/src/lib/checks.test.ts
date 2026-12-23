@@ -129,8 +129,8 @@ describe('the words for a check result (F-504)', () => {
     );
     expect(resultDetail({ ...hole, faces: [] })).toMatch(/^A hole without a name lies on its side and is 13\.00 mm wide\./);
     // Beside the ones with a name, it counts them.
-    expect(resultDetail({ ...hole, unnamed: 1 })).toMatch(/without support\. That also goes for one face without a name\.$/);
-    expect(resultDetail({ ...hole, unnamed: 3 })).toMatch(/That also goes for 3 faces without a name\.$/);
+    expect(resultDetail({ ...hole, unnamed_count: 1 })).toMatch(/without support\. That also goes for one face without a name\.$/);
+    expect(resultDetail({ ...hole, unnamed_count: 3 })).toMatch(/That also goes for 3 faces without a name\.$/);
     const small: CheckResult = { ...hole, status: 'pass', value_mm: 3.4, faces: [] };
     expect(resultLabel(small)).toBe('Horizontal holes');
     expect(resultDetail(small)).toBe('The widest hole on its side is 3.40 mm; up to 6.35 mm prints without support.');
@@ -462,8 +462,8 @@ describe("the mocked core's checks", () => {
     expect(mockCovers(seen, { ...seen, angle_deg: 50, faces: ['a.start'] })).toBe(true);
     expect(mockCovers(seen, { ...seen, angle_deg: 61 })).toBe(false);
     expect(mockCovers(seen, { ...seen, faces: ['a.start', 'c.start'] })).toBe(false);
-    expect(mockCovers(seen, { ...seen, unnamed: 1 })).toBe(false);
-    expect(mockCovers({ ...seen, unnamed: 1 }, seen)).toBe(true);
+    expect(mockCovers(seen, { ...seen, unnamed_count: 1 })).toBe(false);
+    expect(mockCovers({ ...seen, unnamed_count: 1 }, seen)).toBe(true);
     expect(mockCovers(seen, { ...seen, limit_deg: 40 })).toBe(false);
     expect(mockCovers(seen, { ...seen, status: 'fail' })).toBe(false);
     const wall: CheckResult = { check: 'min_wall', status: 'warn', value_mm: 0.6, limit_mm: 0.84, faces: ['rib.side[a]'] };

@@ -286,7 +286,7 @@ export function notCheckedDetail(reason: string): string {
  * back (F-900).
  */
 export function resultDetail(result: CheckResult): string {
-  const { unnamed = 0, faces = [] } = result;
+  const { unnamed_count: unnamed = 0, faces = [] } = result;
   const detail = measuredDetail(result);
   if (result.status === 'pass' || unnamed === 0 || faces.length === 0) return detail;
   return `${detail} ${unnamed === 1 ? t('checks.detail.alsoUnnamed') : t('checks.detail.alsoUnnameds', { count: unnamed })}`;

@@ -152,7 +152,7 @@ fn the_worker_gets_the_limits_of_the_checks_it_measures() {
 
 fn walls(min_wall: f64, smallest: f64) -> Value {
     json!({
-        "overhang": { "angle_deg": 0.0, "faces": [] },
+        "overhang": { "angle_deg": 0.0, "faces": [], "unnamed": 0 },
         "min_wall": { "thinnest_mm": min_wall, "faces": ["rib.side[a]"], "unnamed": 0 },
         "smallest_feature": { "thinnest_mm": smallest, "faces": [], "unnamed": 0 },
     })
@@ -185,8 +185,8 @@ fn a_wall_under_its_perimeters_warns_and_one_under_the_nozzle_fails() {
     .unwrap();
     assert_eq!(at[0].status, Status::Pass);
     assert_eq!(at[1].status, Status::Pass);
-    let none = json!({ "min_wall": { "thinnest_mm": null, "faces": [] },
-                       "smallest_feature": { "thinnest_mm": null, "faces": [] } });
+    let none = json!({ "min_wall": { "thinnest_mm": null, "faces": [], "unnamed": 0 },
+                       "smallest_feature": { "thinnest_mm": null, "faces": [], "unnamed": 0 } });
     let none = read_answer(&limits(), &wanted, &none).unwrap();
     assert_eq!(none[0].status, Status::Pass);
     assert_eq!(none[0].value_mm, None);
@@ -221,7 +221,10 @@ fn a_hole_and_a_bridge_warn_past_their_limits_and_pass_at_them() {
         (Check::HorizontalHole, "widest_mm", 6.35),
         (Check::Bridge, "longest_mm", 10.0),
     ] {
-        let at = |mm: Value| read_one(check, json!({ key: mm, "faces": ["b.side[h]"] })).unwrap();
+        let at = |mm: Value| {
+            let measured = json!({ key: mm, "faces": ["b.side[h]"], "unnamed": 0 });
+            read_one(check, measured).unwrap()
+        };
         let past = at(json!(13.0));
         assert_eq!(past.status, Status::Warn, "{check}");
         assert_eq!((past.value_mm, past.limit_mm), (Some(13.0), Some(limit)));
@@ -247,10 +250,12 @@ fn an_island_fails_a_trapped_hollow_warns_and_a_sharp_corner_is_a_note() {
         (Check::TrappedVolume, Status::Warn),
         (Check::SharpCorner, Status::Note),
     ] {
-        let found = read_one(check, json!({ "count": 2, "faces": ["b", "a"] })).unwrap();
+        let two = json!({ "count": 2, "faces": ["b", "a"], "unnamed": 0 });
+        let found = read_one(check, two).unwrap();
         assert_eq!((found.status, found.count), (status, Some(2)), "{check}");
         assert_eq!(found.faces, Some(vec!["a".to_string(), "b".into()]));
-        let none = read_one(check, json!({ "count": 0, "faces": [] })).unwrap();
+        let nothing = json!({ "count": 0, "faces": [], "unnamed": 0 });
+        let none = read_one(check, nothing).unwrap();
         assert_eq!((none.status, none.count), (Status::Pass, Some(0)));
         for bad in [json!(null), json!(-1), json!(1.5), json!("2")] {
             let err = read_one(check, json!({ "count": bad, "faces": [] })).unwrap_err();
@@ -276,7 +281,13 @@ fn an_overhang_past_the_limit_warns_with_its_faces() {
         result.faces.as_deref(),
         Some(&["a.side".to_string(), "slab.start".into()][..])
     );
+    assert_eq!(result.unnamed_count, Some(1));
     assert_eq!(result.value_mm, None);
+
+    // An answer that does not count them could hide one.
+    let uncounted = json!({ "angle_deg": 90.0, "faces": ["slab.start"] });
+    let err = read_one(Check::Overhang, uncounted).unwrap_err();
+    assert!(matches!(err, Error::Answer(_)), "{err}");
 }
 
 #[test]
@@ -294,7 +305,7 @@ fn an_overhang_at_the_limit_passes() {
         assert_eq!(results.len(), 3, "only the worker's checks");
         assert_eq!(results[0].status, Status::Pass, "{angle}");
     }
-    let answer = json!({ "overhang": { "angle_deg": 45.001, "faces": [] } });
+    let answer = json!({ "overhang": { "angle_deg": 45.001, "faces": [], "unnamed": 0 } });
     let results = read_answer(&limits(), &[Check::Overhang], &answer).unwrap();
     assert_eq!(results[0].status, Status::Warn);
 }

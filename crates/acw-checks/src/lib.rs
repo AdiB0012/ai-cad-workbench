@@ -200,7 +200,7 @@ pub struct CheckResult {
     /// How many more faces are past the limit that no feature named. Left
     /// out when there are none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub unnamed: Option<u32>,
+    pub unnamed_count: Option<u32>,
     /// build_volume, on a fail: how far the part's box reaches past the
     /// usable volume along X, Y and Z, as it lies; 0 along an axis that
     /// fits.
@@ -237,7 +237,7 @@ impl CheckResult {
             angle_deg: None,
             limit_deg: None,
             faces: None,
-            unnamed: None,
+            unnamed_count: None,
             excess_mm: None,
             size_mm: None,
             usable_mm: None,
@@ -544,7 +544,7 @@ fn overhang(limits: &Limits, measured: &Value) -> Result<CheckResult, Error> {
         angle_deg: Some(angle),
         limit_deg: Some(limits.overhang_max_deg),
         faces: Some(names(measured)?),
-        unnamed: unnamed(measured)?,
+        unnamed_count: unnamed(measured)?,
         ..CheckResult::new(Check::Overhang, status)
     })
 }
@@ -575,7 +575,7 @@ fn longest(check: Check, key: &str, limit: f64, measured: &Value) -> Result<Chec
         value_mm: value,
         limit_mm: Some(limit),
         faces: Some(names(measured)?),
-        unnamed: unnamed(measured)?,
+        unnamed_count: unnamed(measured)?,
         ..CheckResult::new(check, status)
     })
 }
@@ -591,7 +591,7 @@ fn counted(check: Check, any: Status, measured: &Value) -> Result<CheckResult, E
     Ok(CheckResult {
         count: Some(count),
         faces: Some(names(measured)?),
-        unnamed: unnamed(measured)?,
+        unnamed_count: unnamed(measured)?,
         ..CheckResult::new(check, if count > 0 { any } else { Status::Pass })
     })
 }
@@ -614,7 +614,7 @@ fn thinnest(
         value_mm: value,
         limit_mm: Some(limit),
         faces: Some(names(measured)?),
-        unnamed: unnamed(measured)?,
+        unnamed_count: unnamed(measured)?,
         ..CheckResult::new(check, status)
     })
 }

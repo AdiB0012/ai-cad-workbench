@@ -55,7 +55,7 @@ fn no_new_place(accepted: &CheckResult, now: &CheckResult) -> bool {
     let among = |seen: &Vec<String>, now: &Vec<String>| now.iter().all(|name| seen.contains(name));
     both(&accepted.faces, &now.faces, among)
         && both(&accepted.zones, &now.zones, among)
-        && now.unnamed.unwrap_or(0) <= accepted.unnamed.unwrap_or(0)
+        && now.unnamed_count.unwrap_or(0) <= accepted.unnamed_count.unwrap_or(0)
 }
 
 fn no_worse(accepted: &CheckResult, now: &CheckResult) -> bool {
@@ -176,7 +176,7 @@ mod tests {
     #[test]
     fn a_new_place_without_a_name_is_not() {
         let and = |names: &[&str], more: u32| CheckResult {
-            unnamed: Some(more).filter(|n| *n > 0),
+            unnamed_count: Some(more).filter(|n| *n > 0),
             ..overhang(60.0, names)
         };
         let seen = and(&["ledge.start"], 1);

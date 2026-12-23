@@ -72,7 +72,7 @@ export function mockCovers(seen: CheckResult, now: CheckResult): boolean {
     now.limit_mm === seen.limit_mm &&
     now.limit_deg === seen.limit_deg &&
     JSON.stringify(now.usable_mm) === JSON.stringify(seen.usable_mm) &&
-    (now.unnamed ?? 0) <= (seen.unnamed ?? 0) &&
+    (now.unnamed_count ?? 0) <= (seen.unnamed_count ?? 0) &&
     (now.faces ?? []).every((face) => seen.faces?.includes(face)) &&
     (now.zones ?? []).every((zone) => seen.zones?.includes(zone)) &&
     past(seen.value_mm, now.value_mm) <= 0.01 &&

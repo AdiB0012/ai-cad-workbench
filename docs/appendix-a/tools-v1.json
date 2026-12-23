@@ -6929,7 +6929,7 @@
                   },
                   "description": "The faces past the limit, by name, sorted"
                 },
-                "unnamed": {
+                "unnamed_count": {
                   "type": "integer",
                   "minimum": 1,
                   "description": "How many more faces are past the limit that no feature named; left out when there are none"
@@ -7559,7 +7559,7 @@
                 },
                 "description": "The faces past the limit, by name, sorted"
               },
-              "unnamed": {
+              "unnamed_count": {
                 "type": "integer",
                 "minimum": 1,
                 "description": "How many more faces are past the limit that no feature named; left out when there are none"

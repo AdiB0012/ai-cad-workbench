@@ -111,7 +111,7 @@
                   "type": "string"
                 }
               },
-              "unnamed": {
+              "unnamed_count": {
                 "type": "integer",
                 "minimum": 1
               },
