@@ -20,7 +20,7 @@ questions = "asked"
   kind = "checks_pass"
 
 [[round]]
-say = "I measured it now. The plate is 70 x 20 mm and 4 mm thick, and the holes are clearance holes for M4 screws, each 8 mm from its end and in the middle of the width. It is a plain plate without rounded corners or other holes."
+say = "I have measured where the plate goes. Change it to 70 x 20 mm and 4 mm thick, with a clearance hole for an M4 screw 8 mm from each end, in the middle of the width. Keep it a plain plate, without rounded corners or other holes."
 
   [[round.check]]
   kind = "box"
