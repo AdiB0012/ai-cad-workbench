@@ -260,6 +260,9 @@ impl CommandPath {
             return Ok(Vec::new());
         }
         let mut warnings = self.gate.check(before, &after)?;
+        if let Some(part) = envelope.lays.take() {
+            self.gate.lies_as_laid(&after, &part)?;
+        }
         // F-119: what the change moves without rebuilding it.
         envelope.moves = self.gate.check_places(before, &after)?;
         if let Some(at) = envelope.measure_from.take() {
@@ -360,6 +363,18 @@ impl CommandPath {
     ) -> Result<crate::geometry::PartChecked, ToolError> {
         self.gate
             .part_checks(self.transactions.state(), part, wanted, run)
+    }
+
+    /// The ways to lay `part` of the committed model on the plate, scored
+    /// for its target (F-506): see [`Gate::part_orientations`]. With `run`,
+    /// a rebuild or a measurement that is not kept is made now.
+    pub fn part_orientations(
+        &mut self,
+        part: &str,
+        run: bool,
+    ) -> Result<crate::geometry::PartOrientations, ToolError> {
+        self.gate
+            .part_orientations(self.transactions.state(), part, run)
     }
 
     /// Lets the checks of `part` in the committed model run again where the
@@ -1252,12 +1267,12 @@ pub(crate) fn runs(call: &Call) -> bool {
 
 /// The executor of every call on the command path: the tools that read the
 /// kernel's shapes, `measure`, `find_faces`, the exports,
-/// `check_printability`, `mass_properties` and the joints between two
-/// pieces, run on the gate's worker (Appendix A: executor `worker`), for
-/// the user's window and for a turn alike; every other tool goes to the
-/// core's executor. `record_print` asks the gate first whether its part
-/// rebuilds with a body, and `open_in_slicer` hands the exported file to
-/// the user's slicer.
+/// `check_printability`, `score_orientations`, `mass_properties` and the
+/// joints between two pieces, run on the gate's worker (Appendix A: executor
+/// `worker`), for the user's window and for a turn alike; every other tool
+/// goes to the core's executor. `record_print` asks the gate first whether
+/// its part rebuilds with a body, and `open_in_slicer` hands the exported
+/// file to the user's slicer.
 struct Routed<'a> {
     core: &'a dyn Executor,
     slicer: &'a dyn SlicerOpener,
@@ -1285,6 +1300,9 @@ impl Executor for Routed<'_> {
             }
             Call::CheckPrintability(input) => {
                 self.gate.borrow_mut().check_printability(model, input)
+            }
+            Call::ScoreOrientations(input) => {
+                self.gate.borrow_mut().score_orientations(model, input)
             }
             Call::MassProperties(input) => self.gate.borrow_mut().mass_properties(model, input),
             // A joint is planned on the cut the worker measures (F-507).

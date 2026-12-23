@@ -396,6 +396,7 @@ pub fn graph(coupon: &Coupon) -> PartGraph {
         part: PART.into(),
         target: None,
         bodies: vec![PLATE.into(), PEGS.into()],
+        orientation: None,
         aliases: Default::default(),
         features,
     }

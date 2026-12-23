@@ -5,6 +5,7 @@
 import { changedSizes, fitSource, mockPoints, type Calibrated, type DefaultOf, type Library, type Pins } from './mock-calibration';
 import { drawnSizes, tableOf, type MockFeedback } from './mock-feedback';
 import { mockVersion } from './mock-lifecycle';
+import { bestChange } from './mock-orientation';
 import type { CheckChange, MadeFor, ParameterView, PartChecks, PartView, RetargetedPart, Standing, TargetChangeView, TargetGroup } from './types';
 
 /** What the window showed of the committed model at a revision. */
@@ -81,6 +82,7 @@ export function mockTargetChange(was: ShownModel, now: ShownModel, defaultOf: De
         versionOn(before, was.model, oldPins, defaultOf) !==
         versionOn({ ...part, made_for: before.made_for }, now.model, oldPins, defaultOf),
       sizes: sizes.filter((s) => s.part === part.id),
+      best: bestChange(old?.orientation, current?.orientation),
     };
     const key = `${values(before.made_for, was.model)} ${values(part.made_for, now.model)}`;
     const group = groups.get(key);

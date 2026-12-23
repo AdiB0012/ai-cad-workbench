@@ -23,6 +23,7 @@ use crate::assembly;
 use crate::delete;
 use crate::envelope::Outcome;
 use crate::error::{ErrorCode, ToolError};
+use crate::orientation;
 use crate::policy::{Actor, Context};
 use crate::registry::Executor;
 use crate::target;
@@ -76,6 +77,8 @@ impl Executor for CoreExecutor {
             Call::SetSkeleton(input) => assembly::set_skeleton(input, ctx, model),
             Call::PlacePart(input) => assembly::place_part(input, ctx, model),
             Call::CreatePart(input) => add::create_part(input, model),
+            // How a part lies on the plate (F-506).
+            Call::SetOrientation(input) => orientation::set_orientation(input, model),
             // Manufacturing targets (F-800), from the built-in data alone.
             Call::SetTarget(input) => {
                 let catalog =
@@ -350,6 +353,10 @@ fn summary(input: &GetModelSummaryInput, model: &ProjectState) -> Result<Outcome
         entry.insert("part".into(), json!(part));
         if let Some(made_for) = model.own_target(part).and_then(&mut line) {
             entry.insert("made_for".into(), json!(made_for));
+        }
+        // How the part lies on the plate, once someone said (F-506).
+        if let Some(orientation) = model.part(part).and_then(|g| g.get("orientation")) {
+            entry.insert("orientation".into(), orientation.clone());
         }
         if detail != Detail::Outline {
             let features: Vec<Value> = model

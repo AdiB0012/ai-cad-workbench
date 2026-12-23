@@ -7,6 +7,7 @@ import { checkName, checksError, resultLabel, statusName } from './checks';
 import { fitOrigin, listed, partSizeLine } from './fits';
 import { t, type MessageKey } from './i18n/index.svelte';
 import { lifecycleLabel } from './lifecycle';
+import { wayText } from './orientation';
 import { madeForLine, nozzleLabel } from './target';
 
 function arrow(was: string, now: string): string {
@@ -54,7 +55,8 @@ const partsOf = (change: TargetChangeView): RetargetedPart[] => change.groups.fl
 
 /** Whether the change did something to the part that the list names, as far as is known. */
 export function isChanged(part: RetargetedPart): boolean {
-  return part.status_changed || part.checks.length > 0 || part.sizes.length > 0 || part.error !== null || part.edited;
+  const { status_changed, checks, sizes, best, error, edited } = part;
+  return status_changed || checks.length > 0 || sizes.length > 0 || best !== null || error !== null || edited;
 }
 
 /** The parts whose checks ended and came out as before. */
@@ -105,6 +107,7 @@ export function partLines(part: RetargetedPart): { text: string; badge?: 'pass' 
     ...part.checks.map((check) => ({ text: checkLine(check), badge: check.now?.status ?? ('none' as const) })),
     ...(part.error ? [{ text: checksError(part.error) }] : []),
     ...part.sizes.map((size) => ({ text: partSizeLine(size) })),
+    ...(part.best ? [{ text: t('change.best', { was: wayText(part.best.was), now: wayText(part.best.now) }) }] : []),
     ...(part.edited ? [{ text: t('change.edited') }] : []),
   ];
 }

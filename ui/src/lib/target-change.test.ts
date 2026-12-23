@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import type { CheckResult, MadeFor, RetargetedPart, Standing, TargetChangeView, TargetGroup } from './core';
+import type { CheckResult, MadeFor, OrientationWay, RetargetedPart, Standing, TargetChangeView, TargetGroup } from './core';
 import { setLocale } from './i18n/index.svelte';
 import { checkLine, groupLine, isChanged, partLines, standingLine, summaryLine, unchangedLine } from './target-change';
 
@@ -28,7 +28,7 @@ const WARNED: Standing = { ...CHECKED, status: 'modeled', warnings: 1 };
 const WALL: CheckResult = { check: 'min_wall', status: 'warn', value_mm: 1, limit_mm: 1.24, faces: ['plate.side[a]'] };
 
 function part(id: string, change: Partial<RetargetedPart> = {}): RetargetedPart {
-  return { part: id, before: CHECKED, after: CHECKED, status_changed: false, checks: [], error: null, edited: false, sizes: [], ...change };
+  return { part: id, before: CHECKED, after: CHECKED, status_changed: false, checks: [], error: null, edited: false, sizes: [], best: null, ...change };
 }
 
 function change(...parts: RetargetedPart[]): TargetChangeView {
@@ -101,6 +101,26 @@ describe('what a new target changed (F-805)', () => {
     const stopped = part('cap', { error: { code: 'worker_failed', detail: 'it crashed' } });
     expect(isChanged(stopped)).toBe(true);
     expect(partLines(stopped)).toEqual([{ text: 'The geometry worker stopped before the checks ended: it crashed.' }]);
+  });
+
+  it('says which way prints best now, when that is another one (F-506)', () => {
+    const way = (face: string): OrientationWay => ({
+      face,
+      score: 80,
+      support_score: 80,
+      strength_score: 80,
+      surface_score: 80,
+      bed_score: 80,
+      overhang_deg: 0,
+      support_mm3: 0,
+      contact_mm2: 100,
+      size_mm: [10, 10, 10],
+      fits: true,
+      chosen: false,
+    });
+    const wing = part('wing', { best: { was: way('wing.end'), now: way('wing.start') } });
+    expect(isChanged(wing)).toBe(true);
+    expect(partLines(wing)).toEqual([{ text: 'Prints best on wing.start now, on wing.end before.' }]);
   });
 
   it('says when the part was edited too', () => {
