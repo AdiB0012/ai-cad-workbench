@@ -79,8 +79,10 @@ export function registerDesignActions(actions: Actions, core: CoreState, view: V
       pressed: () => menu.bar === id,
       run: () => {
         view.mode = 'design';
-        // A click in the view picks for the form, so it no longer measures.
+        // A click in the view picks for the form, so it no longer measures
+        // or looks for the pieces of a joint.
         if (actions.has('viewport.select')) actions.run('viewport.select');
+        menu.joint = null;
         menu.bar = menu.bar === id ? null : id;
       },
     });
