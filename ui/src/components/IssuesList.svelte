@@ -6,7 +6,8 @@
   // A part whose holes take their size from a default fit table, or from
   // another calibration than the one in Settings, shows a note with the one
   // click that moves what is made for that printer and material to the
-  // user's calibration (F-501). What that, or any new target, did to the
+  // user's calibration (F-501). The last row says how the part lies on the
+  // plate and which way prints better (F-506). What a new target did to the
   // parts is listed above them (F-805).
   // The core checks; the panel only shows its checks slice.
   import { getContext, tick, untrack } from 'svelte';
@@ -24,11 +25,13 @@
   import type { CoreState } from '../lib/core-state.svelte';
   import { fitsDetail, fitsLabel, fitsStep } from '../lib/fits';
   import { t } from '../lib/i18n/index.svelte';
+  import { showsOrientation } from '../lib/orientation';
   import { jumpTo } from '../lib/reveal';
   import { madeForLine } from '../lib/target';
   import type { View } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
   import EditResultLine from './EditResultLine.svelte';
+  import PartOrientation from './PartOrientation.svelte';
   import TargetChange from './TargetChange.svelte';
 
   const actions = getContext<Actions>('actions');
@@ -45,6 +48,8 @@
   const shows = (result: CheckResult) => result.status !== 'pass' && (result.faces?.length ?? 0) > 0;
 
   let root = $state<HTMLElement>();
+  /** The parts whose ways to lie on the plate show side by side. */
+  const compared = $state<Record<string, boolean | undefined>>({});
 
   // The part's checks, or one check's row, that a click on a blocker asked
   // to see (F-906).
@@ -155,7 +160,7 @@
           {#if part.state === 'checking'}<span class="note" role="status">{t('checks.checking')}</span>{/if}
         </div>
         {#if part.error}<p class="error">{checksError(part.error)}</p>{/if}
-        {#if part.results.length > 0 || part.not_checked.length > 0 || part.fits}
+        {#if part.results.length > 0 || part.not_checked.length > 0 || part.fits || showsOrientation(part)}
           <ul>
             {#each part.results as result (result.check)}
               <li data-check={result.check} data-status={result.status} tabindex="-1">
@@ -188,6 +193,7 @@
                 <span class="status">{t('fits.status')}</span>
               </li>
             {/if}
+            <PartOrientation checks={part} bind:open={compared[part.part]} />
           </ul>
         {/if}
       </section>
@@ -211,11 +217,11 @@
     border-top: 1px solid var(--divider);
   }
   .part:focus,
-  li:focus {
+  .part :global(li:focus) {
     outline: none;
   }
   .part:focus-visible,
-  li:focus-visible {
+  .part :global(li:focus-visible) {
     outline: 2px solid var(--accent);
     outline-offset: -2px;
   }
@@ -245,8 +251,11 @@
     margin: 0;
     padding: 0 0 4px;
   }
-  /* One row per check, as the mockup draws it: badge, label, detail, Show, status. */
-  .part li {
+  /*
+   * One row per check, as the mockup draws it: badge, label, detail, Show,
+   * status. PartOrientation draws its row the same way.
+   */
+  .part :global(li) {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -254,40 +263,40 @@
     min-height: 34px;
     padding: 2px 8px;
   }
-  .badge {
+  .part :global(.badge) {
     width: 8px;
     height: 8px;
     border-radius: 50%;
     flex: none;
     box-sizing: border-box;
   }
-  .badge.pass {
+  .part :global(.badge.pass) {
     background: var(--ok);
   }
-  .badge.warn {
+  .part :global(.badge.warn) {
     background: var(--warn);
   }
-  .badge.fail {
+  .part :global(.badge.fail) {
     background: var(--bad);
   }
-  .badge.none {
+  .part :global(.badge.none) {
     border: 1.5px solid var(--muted);
   }
-  .label {
+  .part :global(.label) {
     width: 170px;
     font-weight: 500;
   }
-  .detail {
+  .part :global(.detail) {
     flex: 1 1 260px;
     color: var(--muted);
     overflow-wrap: anywhere;
   }
-  .part li :global(.tb) {
+  .part :global(li .tb) {
     padding: 4px 8px;
     color: var(--accent);
     font-weight: 500;
   }
-  .status {
+  .part :global(.status) {
     width: 72px;
     text-align: right;
     font-size: 12px;

@@ -22,7 +22,12 @@ const FIELD: &str = "orientation";
 /// How `part` of `model` was laid down, or `None` while nobody has: it then
 /// prints as modeled. A graph that does not read has none.
 pub fn of(model: &ProjectState, part: &str) -> Option<Orientation> {
-    Orientation::deserialize(model.part(part)?.get(FIELD)?).ok()
+    in_graph(model.part(part)?)
+}
+
+/// The same, from the part's graph.
+pub fn in_graph(graph: &Value) -> Option<Orientation> {
+    Orientation::deserialize(graph.get(FIELD)?).ok()
 }
 
 /// Whether a way to lay `part` down was chosen, as modeled or otherwise.
@@ -31,7 +36,7 @@ pub fn is_chosen(model: &ProjectState, part: &str) -> bool {
 }
 
 /// The face a part lies on, or the direction that points up.
-fn lies(orientation: &Orientation) -> String {
+pub fn lies(orientation: &Orientation) -> String {
     match &orientation.face {
         Some(face) => face.clone(),
         None => orientation.up.unwrap_or(Up::PlusZ).name().to_string(),

@@ -23,7 +23,8 @@ pub struct OrientationView {
     pub up: Option<String>,
     /// The axis the user named as the main load: `X`, `Y` or `Z`.
     pub load: Option<String>,
-    /// Why it cannot lie on `face`, in the core's words.
+    /// Why it cannot lie on `face`, in the core's words, such as `it is not
+    /// flat`.
     pub lost: Option<String>,
     /// The best few ways, the best first, with the part as modeled and the
     /// way it lies now. Empty while they are not scored.
@@ -59,7 +60,7 @@ impl OrientationView {
         let Ok(found) = found else {
             return;
         };
-        self.lost = found.lost.map(|lost| lost.to_string());
+        self.lost = found.lost.map(|lost| lost.why);
         match found.ways {
             None => {
                 let checked = checked.waiting.is_empty() && checked.failed.is_none();

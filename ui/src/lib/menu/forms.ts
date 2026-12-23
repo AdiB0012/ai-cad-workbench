@@ -110,6 +110,10 @@ export function formFor(tool: MenuTool, target: Target): ToolForm | null {
   if (tool.effect !== 'propose' || !('part' in fields) || ('body' in fields && target.body === null)) {
     return null;
   }
+  // A standard part is not printed, so the part cannot lie on it (F-401, F-506).
+  if (tool.name === 'set_orientation' && target.body === null) {
+    return null;
+  }
   // Alternatives between whole sets of fields are more than a short form.
   if ('oneOf' in schema || 'anyOf' in schema) {
     return null;
@@ -144,7 +148,20 @@ export function formFor(tool: MenuTool, target: Target): ToolForm | null {
 }
 
 /** The order the menu lists its tools in; the others follow by name. */
-const ORDER = ['add_fillet', 'add_chamfer', 'add_hole', 'add_pin', 'add_alignment_pin', 'add_snap_fit', 'add_standard_part', 'add_shell', 'add_mirror', 'add_revolve'];
+const ORDER = [
+  'add_fillet',
+  'add_chamfer',
+  'add_hole',
+  'add_pin',
+  'add_alignment_pin',
+  'add_snap_fit',
+  'add_standard_part',
+  'add_shell',
+  'add_mirror',
+  'add_revolve',
+  'set_alias',
+  'set_orientation',
+];
 
 /** The forms the menu offers for `target`, in the menu's order. */
 export function formsFor(tools: MenuTool[], target: Target | null): ToolForm[] {
@@ -240,6 +257,8 @@ export interface ShownField extends AskedField {
 export function shownFields(form: ToolForm, values: Values): ShownField[] {
   const typed = Object.fromEntries(form.asks.map((ask) => [ask.name, given(ask, values[ask.name], [])]));
   const input = Object.fromEntries(Object.entries(typed).filter(([, value]) => value !== undefined));
+  // The selection fills its own field, which can refuse another one too.
+  input[form.field] = form.value;
   const { required, refused, words } = rulesOf(form.tool.input, input);
   const taken = ({ name, kind }: AskedField): FieldKind =>
     kind.kind === 'choice' && words[name] ? { ...kind, options: kind.options.filter((word) => words[name]!.includes(word)) } : kind;

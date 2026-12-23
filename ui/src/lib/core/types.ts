@@ -314,9 +314,9 @@ export interface CheckResult {
   limit_deg?: number;
   /** The faces past the limit, by name, sorted. Shown as text (F-810). */
   faces?: string[];
-  /** build_volume, on a fail: how far the part's box reaches past the usable volume along X, Y and Z, as modeled. */
+  /** build_volume, on a fail: how far the part's box reaches past the usable volume along X, Y and Z, as the part lies on the plate. */
   excess_mm?: number[];
-  /** build_volume: the part's bounding box as modeled, along X, Y and Z. */
+  /** build_volume: the part's bounding box as it lies on the plate, along X, Y and Z. */
   size_mm?: number[];
   /** build_volume: the usable volume of the target's printer along X, Y and Z. */
   usable_mm?: number[];
@@ -348,11 +348,59 @@ export interface PartChecks {
   worst: PrintCheckStatus | null;
   /**
    * Why a check has no result: `no_target`, `target_unusable`, `not_built`,
-   * `rebuild_stopped`, `check_failed` or `worker_failed`, with the core's own wording.
+   * `rebuild_stopped`, `check_failed`, `worker_failed` or `orientation_lost`, with the core's own wording.
    */
   error: Failure | null;
   /** A note, not a check: the part's fit-table numbers come from a default table or an older calibration (F-501). */
   fits: FitFlag | null;
+  /** How the part lies on the plate, and the ways to lay it down (F-506). */
+  orientation: OrientationView;
+}
+
+/** An axis of the model. */
+export type Axis = 'X' | 'Y' | 'Z';
+
+/** How a part lies on the plate, and how it could (F-506). */
+export interface OrientationView {
+  /** The face it was laid on. */
+  face: string | null;
+  /** The direction of the model that points up, for a part that lies on no named face: `+Z` as modeled. */
+  up: string | null;
+  /** The axis the user named as the main load; `null` while the part's shape says it. */
+  load: Axis | null;
+  /** Why it cannot lie on `face`, in the core's words. */
+  lost: string | null;
+  /** The best few ways, the best first, with the part as modeled and the way it lies now. Empty while they are not scored. */
+  ways: OrientationWay[];
+  /** Whether the first of `ways` is worth turning the part for. */
+  better: boolean;
+  /** Whether the ways wait for the worker. */
+  scoring: boolean;
+}
+
+/** One way to lay a part on the plate, with its points out of 100, as `score_orientations@1` gives it. */
+export interface OrientationWay {
+  /** The flat face that lies on the plate. */
+  face?: string;
+  /** The direction of the model that points up, when it is along an axis. */
+  up?: string;
+  /** The weighted sum of the four points below. */
+  score: number;
+  support_score: number;
+  strength_score: number;
+  surface_score: number;
+  bed_score: number;
+  /** The steepest overhang, from the vertical. */
+  overhang_deg: number;
+  support_mm3: number;
+  /** What lies flat on the plate. */
+  contact_mm2: number;
+  /** The part's box as it prints: X and Y on the plate, Z up. */
+  size_mm: [number, number, number];
+  /** Whether it fits the target's usable volume. */
+  fits: boolean;
+  /** Whether the part lies this way now. */
+  chosen: boolean;
 }
 
 /** Why a part's fit-table numbers are flagged (F-501). */
@@ -433,6 +481,8 @@ export interface RetargetedPart {
   /** Its geometry changed too, so its status and checks are not the target's doing alone. */
   edited: boolean;
   sizes: CalibrationSize[];
+  /** The way the part prints best, as the old and the new target score it, when the new one makes it another (F-506). */
+  best: { was: OrientationWay; now: OrientationWay } | null;
 }
 
 /** A part's lifecycle status with its notes, as the project tree words it (F-900). */

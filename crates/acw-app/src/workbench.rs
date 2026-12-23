@@ -3588,10 +3588,7 @@ mod tests {
         // The ways to lay it down are there to pick from.
         let lies = lost.orientation;
         assert_eq!(lies.face.as_deref(), Some("body.end"));
-        assert_eq!(
-            lies.lost.as_deref(),
-            Some("the part cannot lie on body.end: it is gone")
-        );
+        assert_eq!(lies.lost.as_deref(), Some("it is gone"));
         assert!(lies.better && !lies.scoring);
         assert!(!lies.ways.is_empty() && lies.ways.iter().all(|w| !w.chosen));
         // The assistant's summary says it too.
