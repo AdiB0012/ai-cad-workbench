@@ -130,6 +130,16 @@ pub enum FitValue {
 }
 
 impl FitValue {
+    /// The value's name in a file and in a tool's answer.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Press => "press",
+            Self::Sliding => "sliding",
+            Self::Loose => "loose",
+            Self::HoleShrink => "hole_shrink",
+        }
+    }
+
     /// The value's name in a message.
     pub fn words(self) -> &'static str {
         match self {

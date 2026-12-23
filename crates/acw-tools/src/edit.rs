@@ -27,6 +27,7 @@ use serde_json::{Map, Value};
 use crate::core_executor::author;
 use crate::envelope::{FeatureAt, Outcome};
 use crate::error::ToolError;
+use crate::fit_feedback::FIT_CORRECTION;
 use crate::policy::Context;
 use crate::registry::{Tool, read_input};
 use crate::tools::set_feature::SetFeatureInput;
@@ -151,6 +152,11 @@ pub(crate) fn edit_record(model: &ProjectState, part: &str, id: &str) -> String 
     format!("{prefix}{}", n + 1)
 }
 
+/// The fields that say what a hole, a seat or a joint fits: a correction
+/// from a print (F-904) holds only while they stay. A joint's layout, such
+/// as a slot's depth, may change under it.
+const FIT_DECIDED_BY: [&str; 5] = ["kind", "size", "diameter", "end", "fit"];
+
 /// The feature after `set`: merged into the feature's inputs, read with the
 /// add tool, and written back field by field.
 fn apply_set(part: &str, feature: &Value, set: &Map<String, Value>) -> Result<Value, ToolError> {
@@ -216,6 +222,15 @@ fn apply_set(part: &str, feature: &Value, set: &Map<String, Value>) -> Result<Va
         if let Some(value) = read.get(key) {
             out.insert(plain.to_string(), to_graph(key, value));
         }
+    }
+    // F-904: a correction is for the fit the print showed. Another kind,
+    // size, end or fit class is another fit, sized from the table again.
+    let before = feature.as_object();
+    if FIT_DECIDED_BY
+        .iter()
+        .any(|key| before.and_then(|f| f.get(*key)) != out.get(*key))
+    {
+        out.remove(FIT_CORRECTION);
     }
     Ok(Value::Object(out))
 }
@@ -310,14 +325,15 @@ const LENGTHS: [&str; 16] = [
 /// A feature of the graph as its add tool's input: units into the names,
 /// quantities into numbers or expressions. Fields the add tool does not
 /// take are left out: the type, the intent id, `suppressed`, a sketch's
-/// constraints, and `expect` on an axis along an edge.
+/// constraints, a feature's own fit correction, and `expect` on an axis
+/// along an edge.
 pub fn to_input(feature: &Value) -> Value {
     let mut out = Map::new();
     if let Some(map) = feature.as_object() {
         for (key, value) in map {
             if matches!(
                 key.as_str(),
-                "type" | "intent" | "suppressed" | "constraints"
+                "type" | "intent" | "suppressed" | "constraints" | FIT_CORRECTION
             ) {
                 continue;
             }

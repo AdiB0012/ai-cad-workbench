@@ -56,6 +56,18 @@ pub enum Verdict {
     TooLoose,
 }
 
+impl Verdict {
+    /// Which way the fit value has to go, or None when it fits: more room
+    /// for a tight fit, less for a loose one.
+    fn way(self) -> Option<f64> {
+        match self {
+            Self::Fits => None,
+            Self::TooTight => Some(1.0),
+            Self::TooLoose => Some(-1.0),
+        }
+    }
+}
+
 /// What the fit of one feature rests on, as it was drawn.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FitBasis {
@@ -157,18 +169,11 @@ impl FitBasis {
         measured_mm: Option<f64>,
     ) -> Result<Option<f64>, Error> {
         let refuse = |message: String| Err(Error::Feedback { message });
-        let lost = match measured_mm {
-            Some(mm) => Some(self.lost_mm(mm)?),
-            None => None,
+        let measured = self.measured_change(verdict, measured_mm)?;
+        let Some(way) = verdict.way() else {
+            return Ok(None);
         };
-        let way = match verdict {
-            Verdict::Fits => return Ok(None),
-            Verdict::TooTight => 1.0,
-            Verdict::TooLoose => -1.0,
-        };
-        let by = lost
-            .map_or(0.0, |lost| way * (lost - self.loss_mm))
-            .max(FIT_STEP_MM);
+        let by = measured.unwrap_or(0.0).max(FIT_STEP_MM);
         let (least, most) = self.limits();
         let now = self.per_side_mm;
         let next = step((now + way * by).clamp(least, most));
@@ -180,6 +185,22 @@ impl FitBasis {
             });
         }
         Ok(Some(next))
+    }
+
+    /// How much more, or less for a loose fit, the hole lost per side than
+    /// the value assumes, by the size the user measured. None without a
+    /// measured size, and when the size speaks against the report.
+    fn measured_change(
+        &self,
+        verdict: Verdict,
+        measured_mm: Option<f64>,
+    ) -> Result<Option<f64>, Error> {
+        let Some(mm) = measured_mm else {
+            return Ok(None);
+        };
+        let lost = self.lost_mm(mm)?;
+        let by = verdict.way().map(|way| way * (lost - self.loss_mm));
+        Ok(by.filter(|by| *by > 0.0))
     }
 
     /// How much the hole lost per side, from the size the user measured.
@@ -240,7 +261,7 @@ pub struct TableCorrection {
 impl TableCorrection {
     /// Whether the table is the better place for the correction: two or
     /// more features show the same, and none is left out. One feature
-    /// alone may be off for a reason of its own.
+    /// alone may be off for a reason of its own, such as a seam.
     pub fn is_recommended(&self) -> bool {
         self.corrects.len() > 1 && self.leaves.is_empty()
     }
@@ -251,8 +272,11 @@ impl TableCorrection {
 ///
 /// A value of the table is in many features, so it moves only when the
 /// features reported on it agree: one that fits, or that is off the other
-/// way, keeps it where it is. Where several agree, the largest change
-/// counts. A corrected default table is [`Calibration::Corrected`]: one
+/// way, keeps it where it is. It moves by one step of the coupon, or by
+/// what the measured features lost beyond what the table assumes, their
+/// mean, when that is more. A step of the hole shrink is one of the
+/// coupon's 6 mm hole; the others follow its curve
+/// ([`FitTable::hole_shrink_at_mm`]). A corrected default table is [`Calibration::Corrected`]: one
 /// print measures one of its values, not the whole table. A corrected
 /// calibration stays calibrated.
 pub fn correct_table(table: &FitTable, reports: &[Reported]) -> Result<TableCorrection, Error> {
@@ -309,25 +333,29 @@ pub fn correct_table(table: &FitTable, reports: &[Reported]) -> Result<TableCorr
             );
             continue;
         }
-        let mut next: Option<f64> = None;
-        for report in &wrong {
-            let Some(per_side) = report
-                .basis
-                .corrected(report.verdict, report.measured_mm)
-                .map_err(|e| at(&report.feature, e))?
-            else {
-                continue;
-            };
-            let mm = step(in_table(value, report.basis.at_mm, per_side));
-            next = Some(match (next, first.verdict) {
-                (None, _) => mm,
-                (Some(so_far), Verdict::TooLoose) => so_far.min(mm),
-                (Some(so_far), _) => so_far.max(mm),
-            });
-        }
-        let Some(next) = next else {
+        let Some(way) = first.verdict.way() else {
             continue;
         };
+        let mut measured = Vec::new();
+        for report in &wrong {
+            let by = report
+                .basis
+                .measured_change(report.verdict, report.measured_mm)
+                .map_err(|e| at(&report.feature, e))?;
+            measured.extend(by.map(|by| in_table(value, report.basis.at_mm, by)));
+        }
+        let mean = measured.iter().sum::<f64>() / measured.len().max(1) as f64;
+        let (least, most) = first.basis.limits();
+        let now = value.mm(&out.table);
+        let next = step((now + way * mean.max(FIT_STEP_MM)).clamp(least, most));
+        if (next - now).abs() < 1.0 / STEPS_PER_MM {
+            let end = if way > 0.0 { "most" } else { "least" };
+            leave(
+                &mut out,
+                format!("the table has {now} mm per side already, the {end} a fit may have"),
+            );
+            continue;
+        }
         let mut tried = out.table.clone();
         *slot(&mut tried, value) = next;
         if let Err(err) = tried.validate() {

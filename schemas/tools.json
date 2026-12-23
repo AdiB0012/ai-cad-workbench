@@ -117,6 +117,179 @@
       ],
       "type": "object"
     },
+    "FeatureCorrection": {
+      "additionalProperties": false,
+      "description": "The correction of one feature.",
+      "properties": {
+        "feature": {
+          "type": "string"
+        },
+        "fit": {
+          "description": "What the user reported, on which print.",
+          "oneOf": [
+            {
+              "const": "fits",
+              "description": "It fits as the design means it to.",
+              "type": "string"
+            },
+            {
+              "const": "too_tight",
+              "description": "The part that goes in does not, or only with too much force.",
+              "type": "string"
+            },
+            {
+              "const": "too_loose",
+              "description": "The part that goes in has play, or falls out.",
+              "type": "string"
+            }
+          ]
+        },
+        "measured_mm": {
+          "format": "double",
+          "type": "number"
+        },
+        "now_mm": {
+          "format": "double",
+          "type": "number"
+        },
+        "now_per_side_mm": {
+          "format": "double",
+          "type": "number"
+        },
+        "record": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "value": {
+          "description": "The value its fit rests on: press, sliding, loose or hole_shrink.",
+          "type": "string"
+        },
+        "was_mm": {
+          "description": "The size it is drawn at before and after.",
+          "format": "double",
+          "type": "number"
+        },
+        "was_per_side_mm": {
+          "description": "That value for this feature before and after, in mm per side.",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "feature",
+        "fit",
+        "record",
+        "value",
+        "was_per_side_mm",
+        "now_per_side_mm",
+        "was_mm",
+        "now_mm"
+      ],
+      "type": "object"
+    },
+    "FeatureFit": {
+      "additionalProperties": false,
+      "description": "How one feature of the print fits.",
+      "properties": {
+        "feature": {
+          "$ref": "#/$defs/id",
+          "description": "The hole, the seat, or the end of a joint that takes the other in:\na pin's hole, a dovetail's slot, a snap fit's catch. The copies of a\npattern or a mirror are reported with the feature they copy."
+        },
+        "fit": {
+          "description": "How a hole, a seat or a joint fits.",
+          "oneOf": [
+            {
+              "const": "fits",
+              "description": "It fits as the design means it to.",
+              "type": "string"
+            },
+            {
+              "const": "too_tight",
+              "description": "The part that goes in does not, or only with too much force.",
+              "type": "string"
+            },
+            {
+              "const": "too_loose",
+              "description": "The part that goes in has play, or falls out.",
+              "type": "string"
+            }
+          ]
+        },
+        "measured_mm": {
+          "description": "The size measured on the print, if known: a hole's or a seat's\ndiameter, a nut pocket's width across flats, a slot's width at its\nface, or a catch's width across the arm.",
+          "exclusiveMinimum": 0,
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "feature",
+        "fit"
+      ],
+      "type": "object"
+    },
+    "FitTableCorrection": {
+      "additionalProperties": false,
+      "description": "The same correction in the fit table.",
+      "properties": {
+        "corrects": {
+          "description": "The reported features it corrects.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "fit_source": {
+          "description": "Where the corrected table's numbers would come from, such as\ncorrected:bambu-lab-p1s/pla.",
+          "type": "string"
+        },
+        "leaves": {
+          "description": "The ones it does not, and why.",
+          "items": {
+            "$ref": "#/$defs/LeftOut"
+          },
+          "type": "array"
+        },
+        "parts": {
+          "description": "The parts whose numbers it changes, this one included.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "sizes": {
+          "description": "Each number it changes.",
+          "items": {
+            "$ref": "#/$defs/SizeMeasure"
+          },
+          "type": "array"
+        },
+        "targets": {
+          "description": "The targets that would move to it, by their names in targets.lock.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "values": {
+          "items": {
+            "$ref": "#/$defs/ValueCorrection"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "fit_source",
+        "values",
+        "corrects",
+        "leaves",
+        "targets",
+        "parts",
+        "sizes"
+      ],
+      "type": "object"
+    },
     "FoundFace": {
       "description": "A face that matched.",
       "properties": {
@@ -151,6 +324,23 @@
         "name",
         "surface",
         "area_mm2"
+      ],
+      "type": "object"
+    },
+    "LeftOut": {
+      "additionalProperties": false,
+      "description": "A feature that does not fit and a table change does not correct.",
+      "properties": {
+        "feature": {
+          "type": "string"
+        },
+        "why": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "feature",
+        "why"
       ],
       "type": "object"
     },
@@ -295,6 +485,30 @@
         "top_layer_count",
         "bottom_layer_count",
         "sparse_infill_pct"
+      ],
+      "type": "object"
+    },
+    "ValueCorrection": {
+      "additionalProperties": false,
+      "description": "One value of a fit table, in mm per side.",
+      "properties": {
+        "now_mm": {
+          "format": "double",
+          "type": "number"
+        },
+        "value": {
+          "description": "press, sliding, loose or hole_shrink.",
+          "type": "string"
+        },
+        "was_mm": {
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "value",
+        "was_mm",
+        "now_mm"
       ],
       "type": "object"
     },
@@ -5550,6 +5764,155 @@
       "effect": "propose",
       "errors": [
         "INVALID_INPUT",
+        "LIMIT_EXCEEDED",
+        "WORKER_CRASHED",
+        "REF_NOT_FOUND",
+        "REF_AMBIGUOUS",
+        "KERNEL_FAILED"
+      ],
+      "example": {
+        "input": {
+          "part": "motor_mount"
+        },
+        "measure": {
+          "fit_table": {
+            "corrects": [
+              "inserts"
+            ],
+            "fit_source": "corrected:bambu-lab-p1s/pla",
+            "leaves": [],
+            "parts": [
+              "motor_mount",
+              "lid"
+            ],
+            "sizes": [
+              {
+                "feature": "inserts",
+                "now_mm": 4.513,
+                "part": "motor_mount",
+                "size": "diameter_mm",
+                "was_mm": 4.404
+              },
+              {
+                "feature": "nut",
+                "now_mm": 5.982,
+                "part": "lid",
+                "size": "nut_flats_mm",
+                "was_mm": 5.88
+              }
+            ],
+            "targets": [
+              "bambu_lab_p1s_0_4_stainless_steel_textured_pei_pla"
+            ],
+            "values": [
+              {
+                "now_mm": 0.236,
+                "value": "hole_shrink",
+                "was_mm": 0.186
+              }
+            ]
+          },
+          "made_for": "Bambu Lab P1S · 0.4 mm nozzle · PLA · Bambu Textured PEI Plate",
+          "part": "motor_mount",
+          "recommended": "this_part",
+          "this_part": [
+            {
+              "feature": "inserts",
+              "fit": "too_tight",
+              "measured_mm": 3.9,
+              "now_mm": 4.504,
+              "now_per_side_mm": 0.252,
+              "record": 3,
+              "value": "hole_shrink",
+              "was_mm": 4.404,
+              "was_per_side_mm": 0.202
+            }
+          ]
+        }
+      },
+      "executor": [
+        "core",
+        "rules"
+      ],
+      "fit_critical": true,
+      "group": "manufacturing",
+      "id": "propose_fit_correction@1",
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "part": {
+            "$ref": "#/$defs/id",
+            "description": "The printed part whose reports are turned into a correction."
+          }
+        },
+        "required": [
+          "part"
+        ],
+        "type": "object"
+      },
+      "measure": {
+        "additionalProperties": false,
+        "description": "What `propose_fit_correction@1` reports.",
+        "properties": {
+          "fit_table": {
+            "$ref": "#/$defs/FitTableCorrection",
+            "description": "The same correction in the fit table, for every part that uses it.\nThe call only reports it: the user makes it in the window."
+          },
+          "made_for": {
+            "description": "The printer, nozzle, material and plate the correction holds for,\nas a line of text.",
+            "type": "string"
+          },
+          "no_fit_table": {
+            "description": "Why the fit table cannot take it.",
+            "type": "string"
+          },
+          "part": {
+            "type": "string"
+          },
+          "recommended": {
+            "description": "The better place for it: the fit table when two or more features\nshow the same and it corrects them all, otherwise this part.",
+            "oneOf": [
+              {
+                "const": "this_part",
+                "description": "Into this part's own features: the change the call stages.",
+                "type": "string"
+              },
+              {
+                "const": "fit_table",
+                "description": "Into the fit table, for every part that uses it: the user's click\nin the window.",
+                "type": "string"
+              }
+            ]
+          },
+          "this_part": {
+            "description": "The change the call stages: each reported feature that does not\nfit, corrected for this part alone.",
+            "items": {
+              "$ref": "#/$defs/FeatureCorrection"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "part",
+          "made_for",
+          "this_part",
+          "recommended"
+        ],
+        "type": "object"
+      },
+      "name": "propose_fit_correction",
+      "requirements": [
+        "F-904",
+        "F-501"
+      ],
+      "risk": "safe",
+      "summary": "From the user's fit reports on a part's prints, correct this part's holes, seats and joints that do not fit, and report the same correction in the fit table with the parts it affects.",
+      "version": 1
+    },
+    {
+      "effect": "propose",
+      "errors": [
+        "INVALID_INPUT",
         "DENIED"
       ],
       "example": {
@@ -5657,6 +6020,132 @@
       ],
       "risk": "never_ai",
       "summary": "The user marks a part version as printed, with target, material and result.",
+      "version": 1
+    },
+    {
+      "effect": "propose",
+      "errors": [
+        "INVALID_INPUT",
+        "DENIED"
+      ],
+      "example": {
+        "input": {
+          "fits": [
+            {
+              "feature": "inserts",
+              "fit": "too_tight",
+              "measured_mm": 3.9
+            },
+            {
+              "feature": "bearing_seat",
+              "fit": "fits"
+            }
+          ],
+          "record": 3
+        },
+        "measure": {
+          "confirmed": false,
+          "fits": [
+            {
+              "feature": "inserts",
+              "fit": "too_tight",
+              "measured_mm": 3.9
+            },
+            {
+              "feature": "bearing_seat",
+              "fit": "fits"
+            }
+          ],
+          "not_reported": [
+            "screw_holes"
+          ],
+          "part": "motor_mount",
+          "record": 3,
+          "version": "1a2b3c4d"
+        }
+      },
+      "executor": [
+        "core",
+        "rules"
+      ],
+      "fit_critical": false,
+      "group": "project",
+      "id": "report_fit@1",
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "fits": {
+            "description": "Each feature reported now. What was reported on the print before\nstays for the others. An empty list says that a part without holes\nby kind and joints fits as a whole.",
+            "items": {
+              "$ref": "#/$defs/FeatureFit"
+            },
+            "type": "array"
+          },
+          "record": {
+            "description": "The print reported on, by its record's id in prints.jsonl.",
+            "format": "uint64",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "record",
+          "fits"
+        ],
+        "type": "object"
+      },
+      "measure": {
+        "additionalProperties": false,
+        "description": "What `report_fit@1` reports.",
+        "properties": {
+          "confirmed": {
+            "description": "The part is Fit confirmed: the print is of the part as it is now,\nevery one of them is reported, and everything reported fits.",
+            "type": "boolean"
+          },
+          "fits": {
+            "description": "All the user reported on the print so far.",
+            "items": {
+              "$ref": "#/$defs/FeatureFit"
+            },
+            "type": "array"
+          },
+          "not_reported": {
+            "description": "The holes by kind and joints the print shows and the user has not\nreported on yet.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "part": {
+            "type": "string"
+          },
+          "record": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "version": {
+            "description": "The version printed: the first digits of the part's geometry hash.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "record",
+          "part",
+          "version",
+          "fits",
+          "not_reported",
+          "confirmed"
+        ],
+        "type": "object"
+      },
+      "name": "report_fit",
+      "requirements": [
+        "F-904",
+        "F-900"
+      ],
+      "risk": "never_ai",
+      "summary": "The user reports for each hole, seat or joint of a print: fits, too tight or too loose, with the measured size if known.",
       "version": 1
     },
     {

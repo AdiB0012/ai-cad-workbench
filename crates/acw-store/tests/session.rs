@@ -5,11 +5,16 @@
 // reach the helpers below, which are not themselves #[test] functions.
 #![allow(clippy::unwrap_used)]
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use acw_core::{Author, ChangeSet, Intent, PrintRecord, PrintResult, Source, Transactions};
+use acw_core::prints::Verdict;
+use acw_core::{
+    Author, ChangeSet, FeatureFit, FitReport, Intent, PrintRecord, PrintResult, Source,
+    Transactions,
+};
 use acw_store::session::{AUTOSAVE_EVERY, load_state};
 use acw_store::{AutosaveClock, Error, Opened, Opening, Project, Recovery, Session};
 use serde_json::json;
@@ -427,6 +432,15 @@ fn print(part: &str, result: PrintResult) -> PrintRecord {
         result,
         note: (result == PrintResult::Failed).then(|| "Warped corner".into()),
         at: "2026-12-22T15:00:00Z".into(),
+        drawn_mm: BTreeMap::from([("inserts".into(), 4.404)]),
+        fit: (result == PrintResult::Ok).then(|| FitReport {
+            features: vec![FeatureFit {
+                feature: "inserts".into(),
+                fit: Verdict::TooTight,
+                measured_mm: Some(3.9),
+            }],
+            at: "2026-12-23T09:00:00Z".into(),
+        }),
     }
 }
 

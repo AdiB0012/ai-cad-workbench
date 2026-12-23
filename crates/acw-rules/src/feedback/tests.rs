@@ -202,14 +202,18 @@ fn a_corrected_value_sizes_its_feature_exactly() {
 fn a_table_takes_the_value_that_makes_the_feature_fit() {
     let t = pla();
     let insert = on_hole(HoleKind::HeatInsert, "M3", &t);
-    let next = correct_table(&t, &[report("inserts", insert, TooTight)]).unwrap();
-    // 0.252 x 0.18615 / 0.20215 = 0.232 at 6 mm.
-    assert_eq!(next.table.hole_shrink_mm, 0.232);
+    let measured = Reported {
+        measured_mm: Some(3.8),
+        ..report("inserts", insert, TooTight)
+    };
+    let next = correct_table(&t, &[measured]).unwrap();
+    // 0.302 x 0.18615 / 0.20215 = 0.278 at 6 mm.
+    assert_eq!(next.table.hole_shrink_mm, 0.278);
     assert_eq!(next.values, [FitValue::HoleShrink]);
     assert_eq!(next.corrects, ["inserts"]);
     assert!(next.leaves.is_empty());
     let drawn = hole(builtin().unwrap(), HoleKind::HeatInsert, "M3", &next.table).unwrap();
-    assert_eq!(drawn.diameter_mm, 4.504);
+    assert_eq!(drawn.diameter_mm, 4.604);
     // The other values stay.
     assert_eq!(
         (
@@ -244,7 +248,7 @@ fn features_on_one_value_must_agree() {
     let insert = on_hole(HoleKind::HeatInsert, "M3", &t);
     let tapped = on_hole(HoleKind::Tapped, "M3", &t);
     let hinge = on_pin(Sliding, &t);
-    // Two agree: the larger change counts, and the table is the better
+    // Two agree: what was measured counts, and the table is the better
     // place for it.
     let both = [
         report("inserts", insert, TooTight),
@@ -254,7 +258,7 @@ fn features_on_one_value_must_agree() {
         },
     ];
     let next = correct_table(&t, &both).unwrap();
-    // 0.314 x 0.18615 / 0.21415 = 0.273 at 6 mm, more than 0.232.
+    // 0.314 x 0.18615 / 0.21415 = 0.273 at 6 mm, more than one step.
     assert_eq!(next.table.hole_shrink_mm, 0.273);
     assert_eq!(next.corrects, ["inserts", "threads"]);
     assert!(next.is_recommended());
@@ -282,6 +286,47 @@ fn features_on_one_value_must_agree() {
     let left: Vec<&str> = next.leaves.iter().map(|(f, _)| f.as_str()).collect();
     assert_eq!(left, ["inserts", "threads"]);
     assert!(!next.is_recommended());
+}
+
+/// Holes of any size move the table alike: by one step of the coupon, or
+/// by the mean of what they lost.
+#[test]
+fn a_table_moves_by_a_coupon_step_or_by_the_mean_measure() {
+    let t = pla();
+    let insert = on_hole(HoleKind::HeatInsert, "M3", &t);
+    let seat = on_hole(HoleKind::BearingSeat, "608", &t);
+    let tight = [
+        report("inserts", insert, TooTight),
+        report("seat", seat, TooTight),
+    ];
+    assert_eq!(
+        correct_table(&t, &tight).unwrap().table.hole_shrink_mm,
+        0.236
+    );
+    let hinge = on_pin(Sliding, &t);
+    let at = |name: &str, measured_mm: f64| Reported {
+        measured_mm: Some(measured_mm),
+        ..report(name, hinge, TooTight)
+    };
+    // Drawn 4.4 mm: they lost 0.08 and 0.14 mm more than the coupon's hole.
+    let drawn = hinge.drawn_mm - 2.0 * t.hole_shrink_mm;
+    let pins = [at("hinge", drawn - 0.16), at("latch", drawn - 0.28)];
+    let next = correct_table(&t, &pins).unwrap();
+    assert_eq!(next.table.sliding_mm, 0.31);
+}
+
+#[test]
+fn a_table_at_its_limit_stays() {
+    let t = FitTable {
+        loose_mm: 1.0,
+        ..pla()
+    };
+    let screw = report("screw", on_pin(Loose, &t), TooTight);
+    let err = message(correct_table(&t, &[screw]).unwrap_err());
+    assert!(
+        err.ends_with("the table has 1 mm per side already, the most a fit may have"),
+        "{err}"
+    );
 }
 
 #[test]

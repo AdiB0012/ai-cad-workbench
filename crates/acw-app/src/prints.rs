@@ -60,6 +60,8 @@ pub fn of_part(model: &ProjectState, part: &str, values: &Evaluation) -> Vec<Pri
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use acw_core::{Author, ChangeSet, Intent, PrintRecord};
     use acw_print::Catalog;
     use serde_json::json;
@@ -118,6 +120,8 @@ mod tests {
             result,
             note: None,
             at: "2026-12-22T10:00:00Z".into(),
+            drawn_mm: BTreeMap::new(),
+            fit: None,
         }
     }
 

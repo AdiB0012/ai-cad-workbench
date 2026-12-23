@@ -3,13 +3,14 @@
 //!
 //! The record holds the part's version as the model has it now, the
 //! target the part is made for with every value `targets.lock` pins, the
-//! result and the user's note. The command path stamps when it was made.
+//! size each hole, seat and joint is drawn at, the result and the user's
+//! note. The command path stamps when it was made.
 //! It is a change set like any edit, so it is journaled and one undo step.
 //! No model may call it: a print is the user's own statement
 //! (`never_ai`).
 
 use acw_core::prints::{self, PrintRecord};
-use acw_core::rebuild::part_version;
+use acw_core::rebuild::{part_build, version};
 use acw_core::{ChangeSet, ProjectState};
 
 use crate::envelope::Outcome;
@@ -22,8 +23,8 @@ use crate::tools::record_print::{PrintMeasure, RecordPrintInput};
 pub fn record_print(input: &RecordPrintInput, model: &ProjectState) -> Result<Outcome, ToolError> {
     let part = input.part.as_str();
     let invalid = |message: String| ToolError::invalid("part", message).in_part(part);
-    let version = match part_version(model, part, &model.params().evaluate()) {
-        Ok(Some(version)) => version,
+    let build = match part_build(model, part, &model.params().evaluate()) {
+        Ok(Some(build)) => build,
         Ok(None) => {
             return Err(ToolError::invalid(
                 "part",
@@ -38,6 +39,14 @@ pub fn record_print(input: &RecordPrintInput, model: &ProjectState) -> Result<Ou
             )));
         }
     };
+    let version = version(&build.request);
+    // F-904: the sizes the print is made at, for a report on its fits once
+    // the part has changed elsewhere.
+    let drawn_mm = build
+        .points
+        .iter()
+        .map(|point| (point.feature.clone(), point.basis.drawn_mm))
+        .collect();
     // F-903, AD-13: the record keeps the values it was printed with, so it
     // needs a target that can be read.
     let target = match made_for(model, part) {
@@ -77,6 +86,7 @@ pub fn record_print(input: &RecordPrintInput, model: &ProjectState) -> Result<Ou
             note: input.note.as_ref().map(|n| n.as_str().to_string()),
             // The command path stamps the time; a tool has no clock (NF-09).
             at: String::new(),
+            drawn_mm,
             fit: None,
         },
     );

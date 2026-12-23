@@ -14,13 +14,20 @@
 //! seats and joints fit (F-904). A record whose report confirms every fit
 //! makes the part Fit confirmed ([`fit_confirmed`]).
 //!
+//! A print takes hours, and the user goes on designing meanwhile. So a
+//! record keeps the size each hole, seat and joint was printed at, and
+//! speaks for each one that is still drawn at that size
+//! ([`PrintRecord::shows`]), also once the record as a whole is outdated.
+//! A hole that was corrected since is drawn at another size, so the same
+//! report never corrects it twice.
+//!
 //! Records live in [`ProjectState`] and change through [`ChangeSet`]s like
 //! every other item, so recording a print is journaled and one undo step.
 //! The project folder keeps them in `prints.jsonl`.
 //!
 //! [`ChangeSet`]: crate::ChangeSet
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub use acw_rules::feedback::Verdict;
 use serde::{Deserialize, Serialize};
@@ -36,6 +43,11 @@ pub const VERSION_LEN: usize = 64;
 /// The highest record id: the largest whole number the window's
 /// JavaScript holds exactly, 2^53 - 1. Ids run from 1.
 pub const MAX_ID: u64 = (1 << 53) - 1;
+
+/// Two drawn sizes nearer than this are the same: far below the
+/// micrometre sizes are kept to, and above what writing and reading a
+/// number can change.
+const SAME_SIZE_MM: f64 = 1e-6;
 
 /// True for a record id: a whole number from 1 to [`MAX_ID`].
 pub fn is_id(id: u64) -> bool {
@@ -123,6 +135,10 @@ pub struct PrintRecord {
     /// When it was recorded, as RFC 3339. The command path stamps it; no
     /// tool and no rebuild reads it (NF-09).
     pub at: String,
+    /// The size each hole, seat and joint was drawn at when it was
+    /// printed, in mm, by feature id: [`FitPoint`]'s basis (F-904).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub drawn_mm: BTreeMap<String, f64>,
     /// How the print fits, once the user has reported it (F-904).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fit: Option<FitReport>,
@@ -134,6 +150,27 @@ impl PrintRecord {
     /// time, never stored (AD-14).
     pub fn is_outdated(&self, current: Option<&str>) -> bool {
         current != Some(self.version.as_str())
+    }
+
+    /// Whether the print shows how `point` fits as the part is drawn now:
+    /// it came out, and it has the feature at the same size.
+    pub fn shows(&self, point: &FitPoint) -> bool {
+        self.result == PrintResult::Ok
+            && self
+                .drawn_mm
+                .get(&point.feature)
+                .is_some_and(|mm| (mm - point.basis.drawn_mm).abs() < SAME_SIZE_MM)
+    }
+
+    /// Whether the print was made on the printer `printer`, in a material
+    /// that builds with the fit tables of `material` (F-501). A correction
+    /// holds for that pair alone.
+    pub fn is_made_with(&self, printer: &str, material: &str) -> bool {
+        let text = |of: &str, key: &str| {
+            let value = self.pinned.get(of).and_then(|v| v.get(key));
+            value.and_then(Value::as_str)
+        };
+        text("printer", "id") == Some(printer) && text("fit_table", "material") == Some(material)
     }
 
     /// Why the record cannot be kept, if it cannot: the rules a journal
@@ -152,6 +189,13 @@ impl PrintRecord {
         if !self.pinned.is_object() {
             return Some("its pinned target values are not a JSON object");
         }
+        let above_zero = |mm: f64| mm.is_finite() && mm > 0.0;
+        if !self.drawn_mm.keys().all(|id| is_identifier(id)) {
+            return Some("its drawn sizes name a feature by no feature id");
+        }
+        if !self.drawn_mm.values().all(|mm| above_zero(*mm)) {
+            return Some("it holds a drawn size that is not above zero");
+        }
         let Some(fit) = &self.fit else {
             return None;
         };
@@ -166,10 +210,7 @@ impl PrintRecord {
             if !seen.insert(&reported.feature) {
                 return Some("its fit report names a feature twice");
             }
-            if reported
-                .measured_mm
-                .is_some_and(|mm| !mm.is_finite() || mm <= 0.0)
-            {
+            if reported.measured_mm.is_some_and(|mm| !above_zero(mm)) {
                 return Some("its fit report holds a measured size that is not above zero");
             }
         }
@@ -211,18 +252,45 @@ pub fn printed<'a>(
         .last()
 }
 
-/// The newest print of `part` at `version` that came out and whose fit the
-/// user reported: what a correction is worked out from (F-904).
-pub fn reported<'a>(
+/// What the user's prints say of one hole, seat or joint of a part.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Told<'a> {
+    /// The record's id.
+    pub record: u64,
+    pub fit: &'a FeatureFit,
+    /// The feature as the part is drawn now.
+    pub point: &'a FitPoint,
+}
+
+/// What the prints of `part` on `printer` in `material` say of its holes,
+/// seats and joints as they are drawn now, `points`: what a correction is
+/// worked out from (F-904). The newest print that shows a feature and was
+/// reported on it counts. In the order of `points`.
+pub fn told<'a>(
     state: &'a ProjectState,
     part: &str,
-    version: &str,
-) -> Option<(u64, &'a PrintRecord, &'a FitReport)> {
-    state
+    points: &'a [FitPoint],
+    printer: &str,
+    material: &str,
+) -> Vec<Told<'a>> {
+    let records: Vec<(u64, &PrintRecord, &FitReport)> = state
         .prints_of(part)
-        .filter(|(_, record)| record.result == PrintResult::Ok && record.version == version)
-        .filter_map(|(id, record)| record.fit.as_ref().map(|fit| (id, record, fit)))
-        .last()
+        .filter(|(_, record)| record.is_made_with(printer, material))
+        .filter_map(|(id, record)| Some((id, record, record.fit.as_ref()?)))
+        .collect();
+    points
+        .iter()
+        .filter_map(|point| {
+            records.iter().rev().find_map(|(id, record, fit)| {
+                let fit = fit.of(&point.feature).filter(|_| record.shows(point))?;
+                Some(Told {
+                    record: *id,
+                    fit,
+                    point,
+                })
+            })
+        })
+        .collect()
 }
 
 /// Whether `record` confirms the fit of the part whose sized fits are
@@ -252,6 +320,7 @@ mod tests {
             result,
             note: None,
             at: "2026-12-22T10:00:00Z".into(),
+            drawn_mm: BTreeMap::new(),
             fit: None,
         }
     }
@@ -436,21 +505,46 @@ mod tests {
         assert_eq!(missing.missing(&points), ["inserts"]);
     }
 
+    /// A print of PLA on `printer` with a hole `inserts` drawn 5 mm wide,
+    /// reported as `fit`.
+    fn printed_on(printer: &str, version: char, fit: Verdict) -> PrintRecord {
+        let mut print = reporting(&[("inserts", fit)]);
+        print.version = version.to_string().repeat(VERSION_LEN);
+        print.pinned = json!({
+            "printer": { "id": printer }, "material": { "id": "pla-matt" },
+            "fit_table": { "printer": printer, "material": "pla" }
+        });
+        print.drawn_mm.insert("inserts".into(), 5.0);
+        print
+    }
+
+    /// F-904: the newest report on a hole as it is drawn now counts, also
+    /// from a print of an earlier version, and only from the same printer
+    /// and material.
     #[test]
-    fn a_correction_reads_the_newest_report_on_the_version() {
+    fn the_newest_print_that_shows_a_hole_speaks_for_it() {
         let mut state = ProjectState::new();
         let change = ChangeSet::default()
-            .add_print(1, reporting(&[("inserts", Verdict::TooTight)]))
-            .add_print(2, reporting(&[("inserts", Verdict::Fits)]))
-            .add_print(3, record("lid", 'a', PrintResult::Ok))
+            .add_print(1, printed_on("p1s", 'a', Verdict::Fits))
+            .add_print(2, printed_on("p1s", 'b', Verdict::TooTight))
+            .add_print(3, printed_on("mini", 'b', Verdict::TooLoose))
             .add_print(4, record("lid", 'b', PrintResult::Ok));
         state.apply(&change).unwrap();
-        let newest = |c: char| {
-            let version = c.to_string().repeat(VERSION_LEN);
-            reported(&state, "lid", &version).map(|(id, _, _)| id)
+        let mut points = [point("inserts", true), point("seat", true)];
+        let say = |points: &[FitPoint], printer: &str, material: &str| {
+            let told = told(&state, "lid", points, printer, material);
+            told.iter()
+                .map(|t| (t.record, t.point.feature.clone(), t.fit.fit))
+                .collect::<Vec<_>>()
         };
-        assert_eq!(newest('a'), Some(2));
-        assert_eq!(newest('b'), None);
+        let tight = (2, "inserts".to_string(), Verdict::TooTight);
+        assert_eq!(say(&points, "p1s", "pla"), [tight]);
+        let loose = (3, "inserts".to_string(), Verdict::TooLoose);
+        assert_eq!(say(&points, "mini", "pla"), [loose]);
+        assert_eq!(say(&points, "p1s", "petg"), []);
+        // Once the hole is drawn at another size, no print shows it.
+        points[0].basis.drawn_mm = 5.1;
+        assert_eq!(say(&points, "p1s", "pla"), []);
     }
 
     #[test]
@@ -467,9 +561,13 @@ mod tests {
         failed.result = PrintResult::Failed;
         let twice = reporting(&[("seat", Verdict::Fits), ("seat", Verdict::TooTight)]);
         let named = reporting(&[("Seat 1", Verdict::Fits)]);
-        let mut zero = good;
+        let mut zero = good.clone();
         zero.fit.as_mut().unwrap().features[0].measured_mm = Some(0.0);
-        for bad in [failed, twice, named, zero] {
+        let mut unnamed = good.clone();
+        unnamed.drawn_mm.insert("Seat 1".into(), 5.0);
+        let mut flat = good;
+        flat.drawn_mm.insert("seat".into(), 0.0);
+        for bad in [failed, twice, named, zero, unnamed, flat] {
             assert!(bad.problem().is_some(), "{bad:?}");
         }
     }

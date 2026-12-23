@@ -86,6 +86,13 @@ impl Executor for CoreExecutor {
             Call::DeletePart(input) => delete::delete_part(input, ctx, model),
             // The user's word that a part was printed (F-903).
             Call::RecordPrint(input) => crate::print_record::record_print(input, model),
+            // How the print fits, and what follows from it (F-904).
+            Call::ReportFit(input) => crate::fit_feedback::report_fit(input, model),
+            Call::ProposeFitCorrection(input) => {
+                let catalog =
+                    acw_print::Catalog::builtin().map_err(|e| ToolError::denied(e.to_string()))?;
+                crate::fit_feedback::propose_fit_correction(input, ctx, model, &catalog)
+            }
             other => Err(no_executor(other)),
         }
     }
