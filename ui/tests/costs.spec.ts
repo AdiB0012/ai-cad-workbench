@@ -1,14 +1,14 @@
 import { expect, test, type Page } from '@playwright/test';
 import { open } from './app';
 
-// F-305: the session's cost in the assistant panel's head, each provider's
+// F-305: the conversation's cost in the assistant panel's head, each provider's
 // costs, budget and price in Settings, and a budget that warns first and
 // then stops the assistant.
 
 const assistant = (page: Page) => page.getByRole('complementary', { name: 'Assistant', exact: true });
 const messages = (page: Page) => assistant(page).getByRole('list', { name: 'Conversation' }).locator(':scope > li.message');
 const cost = (page: Page) => assistant(page).getByTestId('session-cost');
-const details = (page: Page) => page.getByRole('dialog', { name: 'Session cost' });
+const details = (page: Page) => page.getByRole('dialog', { name: 'Conversation cost' });
 const row = (page: Page, id: string) => details(page).locator(`[data-cost="${id}"]`);
 const settings = (page: Page) => page.getByRole('dialog', { name: 'Settings' });
 const warning = (page: Page) => assistant(page).getByTestId('cost-warning');
@@ -44,15 +44,15 @@ async function card(page: Page, name: string) {
 const calls = (page: Page, command: string) =>
   page.evaluate((name) => window.__acwMockCore?.calls.filter((c) => c.command === name).map((c) => c.args), command);
 
-test('the panel shows what the session costs, and its details', async ({ page }) => {
+test('the panel shows what the conversation costs, and its details', async ({ page }) => {
   const { errors, outside } = await start(page);
-  await expect(cost(page)).toHaveText('$0.00 this session');
+  await expect(cost(page)).toHaveText('$0.00 this conversation');
   await page.evaluate(() => {
     window.__acwMockCore?.addCosts('anthropic', '/projects/gearbox', 100_000, 3);
     window.__acwMockCore?.scriptReply({ pieces: ['4 mm.'], usage: { input_tokens: 60_000, output_tokens: 30_000 } });
   });
   await send(page, 'How thick is the base?');
-  await expect(cost(page)).toHaveText('$0.42 this session');
+  await expect(cost(page)).toHaveText('$0.42 this conversation');
 
   await cost(page).click();
   await expect(cost(page)).toHaveAttribute('aria-expanded', 'true');
@@ -222,9 +222,9 @@ test('costs read in German', async ({ page }) => {
   await settings(page).getByRole('button', { name: 'Deutsch' }).click();
   await page.keyboard.press('Escape');
   const label = page.getByTestId('session-cost');
-  await expect(label).toHaveText(/^0,00\s\$ in dieser Sitzung\s*$/);
+  await expect(label).toHaveText(/^0,00\s\$ in diesem Gespräch\s*$/);
   await label.click();
-  await expect(page.getByRole('dialog', { name: 'Kosten der Sitzung' }).locator('[data-cost="month"]')).toContainText(
+  await expect(page.getByRole('dialog', { name: 'Kosten des Gesprächs' }).locator('[data-cost="month"]')).toContainText(
     'Claude-API, Dezember',
   );
 });

@@ -1322,6 +1322,26 @@ pub async fn chat_approve<R: Runtime>(
     .map_err(|err| Failure::new("io", err.to_string()))?
 }
 
+/// Starts a new conversation; the one before stays in the list (D-11).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn chat_new<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+) -> Result<Applied, Failure> {
+    in_background(app, bench, |wb, _| wb.chat_new()).await
+}
+
+/// Shows the conversation `id` of the project's list again, to go on with
+/// it (D-11).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn chat_open<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    id: String,
+) -> Result<Applied, Failure> {
+    in_background(app, bench, move |wb, _| wb.chat_open(&id)).await
+}
+
 /// Accepts the change the assistant's build left in the staged workspace:
 /// it commits as one undo step named `label`, in the UI's language (F-204,
 /// F-205).

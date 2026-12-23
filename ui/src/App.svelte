@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, setContext } from 'svelte';
   import AssistantPanel from './components/AssistantPanel.svelte';
+  import ChatMenu from './components/ChatMenu.svelte';
   import ChecksPanel from './components/ChecksPanel.svelte';
   import CommandPalette from './components/CommandPalette.svelte';
   import ConfirmDialog from './components/ConfirmDialog.svelte';
@@ -139,7 +140,7 @@
       icon="chat"
       flush
     >
-      {#snippet extra()}{#if coreState.project}<SessionCost />{/if}{/snippet}
+      {#snippet extra()}{#if coreState.project}<SessionCost /><ChatMenu />{/if}{/snippet}
       <AssistantPanel />
     </SidePanel>
   </div>

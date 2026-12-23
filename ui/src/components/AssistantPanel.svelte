@@ -261,6 +261,11 @@
   // NF-05: at most once a frame. Reading the list's height lays the whole
   // conversation out, and a fast model sends many pieces in one frame.
   let follow = 0;
+  // Another conversation shows its end, wherever the last one was scrolled to.
+  $effect.pre(() => {
+    void core.chats.current;
+    following = true;
+  });
   $effect(() => {
     void chat.messages.length;
     void core.streamed?.text;
@@ -279,11 +284,13 @@
 
   /** Whether the conversation or the next message holds an image the model in use cannot read (F-302). */
   const imagesLeftOut = $derived(
-    chat.model !== null && !chat.abilities.images && (chat.draft.length > 0 || chat.messages.some((m) => m.images.length > 0)),
+    chat.model !== null && !chat.abilities.images && (chat.draft.length > 0 || chat.messages.some((m) => m.images.some((image) => image.kept))),
   );
 
   function ending(message: ChatMessage): string | null {
     if (message.state === 'stopped') return t('chat.stopped');
+    // D-11: the project closed in the middle of it.
+    if (message.state === 'interrupted') return t('chat.interrupted');
     // F-302: a thinking model can spend the whole limit before it writes.
     if (message.state === 'cut_off' && message.thought && message.text.trim() === '') {
       return chat.abilities.thinking ? t('chat.cutOffThinking') : `${t('chat.cutOffThinking')} ${t('chat.cutOffThinkingHint')}`;
@@ -327,7 +334,11 @@
         {/if}
         {#if message.images.length > 0}
           <ul class="chips" aria-label={t('chat.images')}>
-            {#each message.images as image (image.id)}<li class="chip"><Icon name="image" size={12} />{image.name}</li>{/each}
+            {#each message.images as image (image.id)}
+              <li class="chip" title={image.kept ? undefined : t('chat.imageGoneTitle')}>
+                <Icon name="image" size={12} />{image.name}{#if !image.kept}<span class="gone">{t('chat.imageGone')}</span>{/if}
+              </li>
+            {/each}
           </ul>
         {/if}
         {#if message.answers.length > 0}
@@ -463,6 +474,14 @@
     {#if confirming}
       <!-- F-209: a tool call waits for the user's click in the card above. -->
       <p class="note waits">{t('chat.confirmLocked')}</p>
+    {/if}
+    <!-- D-11: the conversation goes on when its file cannot be written. -->
+    {#if core.chats.save_error !== null}
+      <p class="note limit" data-testid="chat-not-kept" title={core.chats.save_error}>{t('chats.notKept')}</p>
+    {/if}
+    <!-- NF-12: whoever shared the project may have written this conversation. -->
+    {#if core.chats.foreign}
+      <p class="note limit" data-testid="chat-foreign">{t('chats.foreign')}</p>
     {/if}
     {#if imagesLeftOut}
       <p class="note limit" data-testid="no-images">{t('chat.noImagesNote')}</p>
@@ -822,6 +841,9 @@
   }
   .chips .chip {
     padding-right: 8px;
+  }
+  .gone::before {
+    content: '· ';
   }
   .label {
     overflow: hidden;

@@ -352,11 +352,83 @@ describe('mocked core', () => {
     await core.invoke('model_set', { provider: 'claude_code', model: 'claude-sonnet-5-5', base_url: null });
     await core.invoke('chat_send', { text: 'Go on.' });
     await expect.poll(async () => (await slices()).chat.turn).toBeNull();
-    // Another session of the same project keeps its cost.
+    // A conversation keeps its cost when its project opens again (D-11),
+    // and a new one starts at nothing: the project's cost goes on.
+    const spent = (await slices()).chat.session.tokens;
+    expect(spent).toBeGreaterThanOrEqual(165_000);
     await core.invoke('project_close');
     await core.invoke('project_open', { folder: '/projects/gearbox' });
+    expect((await slices()).chat.session.tokens).toBe(spent);
+    await core.invoke('chat_new');
     expect((await slices()).chat.session.tokens).toBe(0);
     expect((await slices()).costs.project.cost_usd).toBeCloseTo(1.05);
+  });
+
+  it('keeps the conversations of a project, and goes back to an earlier one (D-11)', async () => {
+    const core = createMockCore();
+    const slices = async () => (await core.invoke('project_snapshot')).slices;
+    const ask = async (text: string) => {
+      await core.invoke('chat_send', { text });
+      await expect.poll(async () => (await slices()).chat.turn).toBeNull();
+    };
+    await core.invoke('project_open', { folder: '/projects/gearbox' });
+    await core.invoke('model_set', { provider: 'claude_code', model: 'claude-sonnet-5-5', base_url: null });
+    expect((await slices()).chats).toEqual({ items: [], current: null, save_error: null, foreign: false });
+    // An empty conversation is not listed, and starting a new one changes nothing.
+    await core.invoke('chat_new');
+    expect((await slices()).chats.items).toEqual([]);
+
+    await ask('How thick is the base?');
+    const first = (await slices()).chats.current;
+    await core.invoke('chat_new');
+    expect((await slices()).chat.messages).toEqual([]);
+    expect((await slices()).chats.current).toBeNull();
+    await ask('Why is that hole 4.4 mm?');
+    expect((await slices()).chats.items.map((c) => c.first)).toEqual(['Why is that hole 4.4 mm?', 'How thick is the base?']);
+
+    await core.invoke('chat_open', { id: first! });
+    expect((await slices()).chat.messages[0]?.text).toBe('How thick is the base?');
+    expect((await slices()).chats.current).toBe(first);
+    // Reading one does not move it in the list; going on with it does.
+    expect((await slices()).chats.items[1]?.id).toBe(first);
+    await ask('And the lid?');
+    expect((await slices()).chats.items[0]?.id).toBe(first);
+    expect((await slices()).chat.messages).toHaveLength(4);
+
+    // Another project has its own, and the first shows the last used again.
+    await core.invoke('project_open', { folder: '/projects/hinges' });
+    expect((await slices()).chat.messages).toEqual([]);
+    expect((await slices()).chats.items).toEqual([]);
+    await expect(core.invoke('chat_open', { id: first! })).rejects.toMatchObject({ code: 'no_chat' });
+    await core.invoke('project_open', { folder: '/projects/gearbox' });
+    expect((await slices()).chat.messages).toHaveLength(4);
+
+    // One that cannot be read stays listed, and the project opens with an empty one.
+    core.breakChat(first!, 'line 2 is not a step');
+    await expect(core.invoke('chat_open', { id: first! })).resolves.toBeDefined();
+    await core.invoke('project_close');
+    await core.invoke('project_open', { folder: '/projects/gearbox' });
+    expect((await slices()).chat.messages).toEqual([]);
+    expect((await slices()).chats.items[0]).toMatchObject({ id: first, error: 'line 2 is not a step' });
+    await expect(core.invoke('chat_open', { id: first! })).rejects.toMatchObject({ code: 'chat_unreadable' });
+  });
+
+  it('keeps the conversation while the assistant works or waits for a decision (D-11)', async () => {
+    const core = createMockCore();
+    const slices = async () => (await core.invoke('project_snapshot')).slices;
+    await core.invoke('project_open', { folder: '/projects/gearbox' });
+    await core.invoke('model_set', { provider: 'claude_code', model: 'claude-sonnet-5-5', base_url: null });
+    core.scriptReply({ pieces: ['Thinking'], end: 'hang' });
+    await core.invoke('chat_send', { text: 'Hello' });
+    await expect(core.invoke('chat_new')).rejects.toMatchObject({ code: 'turn_running' });
+    // The project closes in the middle of the reply: at most that reply is lost.
+    await core.invoke('project_close');
+    await core.invoke('project_open', { folder: '/projects/gearbox' });
+    const { chat } = await slices();
+    expect(chat.turn).toBeNull();
+    expect(chat.messages.map((m) => m.state)).toEqual(['done', 'interrupted']);
+    await core.invoke('chat_new');
+    expect((await slices()).chat.messages).toEqual([]);
   });
 
   it('counts a model without a known price in tokens, until the user sets one (F-305)', async () => {

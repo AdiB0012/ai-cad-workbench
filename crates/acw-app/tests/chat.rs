@@ -257,7 +257,9 @@ fn a_reply_calls_a_tool_and_the_turn_goes_on_with_its_result() {
     let logs = s._dir.path().join("gearbox/logs/agent");
     let log: String = std::fs::read_dir(&logs)
         .unwrap()
-        .map(|e| std::fs::read_to_string(e.unwrap().path()).unwrap())
+        .map(|e| e.unwrap().path())
+        .filter(|path| path.is_file())
+        .map(|path| std::fs::read_to_string(path).unwrap())
         .collect();
     assert!(log.contains("\"get_model_summary@1\""), "{log}");
     assert!(log.contains("\"set_parameter@1\""), "{log}");

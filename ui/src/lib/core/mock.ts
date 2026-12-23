@@ -55,6 +55,7 @@ import MENU_TOOLS from './mock-tools.json';
 import { brokenInput, evaluated, namesIn, valueOf, volume } from './mock-model';
 import { mockCalibrate, mockFits } from './mock-fits';
 import { MockCosts, noCost, type MockUsage } from './mock-costs';
+import { MockChats } from './mock-chats';
 import { MockMaterials } from './mock-materials';
 import { mockFixes, uses, type MockFix, type MockRefused } from './mock-fixes';
 import { mockWeight } from './mock-mass';
@@ -650,6 +651,12 @@ export interface MockCore extends Core {
    * Print-ready part will have taken `printable_s` seconds (NF-18).
    */
   firstStart(printable_s: number): void;
+  /** Makes the conversation's file fail to be written, for `why`, or be written again with `null` (D-11). */
+  failChatSaves(why: string | null): void;
+  /** The conversation shown came from a file this app did not write (NF-12). */
+  foreignChat(): void;
+  /** Breaks the file of the conversation `id`, for `why`. */
+  breakChat(id: string, why: string): void;
 }
 
 /** A call of a scripted reply: a failed one may say where it failed and which fixes the model was offered (F-214). */
@@ -1154,6 +1161,7 @@ function emptySlices(): Slices {
     meshes: [],
     selection: [],
     chat: emptyChat(null),
+    chats: { items: [], current: null, save_error: null, foreign: false },
     privacy: { local_only: false, connections: [], dropped: 0, settings_error: null },
     keys: { providers: KEY_PROVIDERS.map((provider) => ({ provider, saved: false })), error: null },
     models: defaultModels(),
@@ -1453,6 +1461,30 @@ export function createMockCore(
   let nextImage: MockImage | null = null;
   /** Ids of messages and images; a new conversation goes on counting. */
   let chatIds = 1;
+  /** The conversations in each project's folder (D-11). */
+  const chats = new MockChats();
+  /** Why the user stays in the conversation, if so: it runs, or something of it waits for them. */
+  function chatBusy(): Failure | null {
+    if (state.recovery) return { code: 'recovery_waiting', detail: 'decide about the recovered edits first' };
+    if (!state.project) return { code: 'no_project', detail: 'no project is open' };
+    if (state.chat.turn !== null) return { code: 'turn_running', detail: 'the assistant is still answering' };
+    if (state.chat.waiting === 'review') return { code: 'review_waiting', detail: "accept or reject the assistant's change first" };
+    if (state.chat.waiting === 'confirmation') return { code: 'confirmation_waiting', detail: 'allow or decline the call that waits first' };
+    return null;
+  }
+  /** Shows the conversation `id`; the images of the next message go along. Answers why not. */
+  function showChat(id: string): Failure | null {
+    const draft = state.chat.draft;
+    const read = chats.open(id);
+    if ('error' in read) {
+      return read.error === null
+        ? { code: 'no_chat', detail: `there is no conversation "${id}"` }
+        : { code: 'chat_unreadable', detail: read.error };
+    }
+    state.chat = { ...read, draft };
+    costs.newSession(read.session);
+    return null;
+  }
   /** The model a build changes, while its workspace is open (F-204): what Accept commits. */
   let staged: Model | null = null;
   /**
@@ -1828,6 +1860,10 @@ export function createMockCore(
       nearing: live ? costs.nearing() : [],
       abilities: abilitiesNow(),
     };
+    if (state.project) {
+      chats.keep(state.chat);
+      state.chats = chats.view();
+    }
     state.privacy = structuredClone(privacy);
     state.keys = structuredClone(keys);
     state.materials = materials.view();
@@ -1915,6 +1951,7 @@ export function createMockCore(
       meshes: [],
       selection: [],
       chat: emptyChat(model, abilitiesNow()),
+      chats: chats.view(),
       privacy: structuredClone(privacy),
       keys: structuredClone(keys),
       models: structuredClone(models),
@@ -1932,6 +1969,10 @@ export function createMockCore(
     for (const part of state.parts) {
       for (const print of part.prints) feedback.prints[print.id] = { drawn: sizesOf(part), said: null };
     }
+    // D-11: the last conversation is there again.
+    chats.enter(at);
+    const last = chats.last();
+    if (last !== null) showChat(last);
   }
 
   function openFolder(at: string): Promise<Applied> {
@@ -1953,6 +1994,7 @@ export function createMockCore(
     folder = at;
     open = structuredClone(project);
     modelRevision = 0;
+    chats.enter(null);
     if (open.recovery) {
       state = { ...emptySlices(), recovery: { name: open.name, folder: at, ...open.recovery } };
     } else {
@@ -2044,6 +2086,7 @@ export function createMockCore(
       dropFixes();
       costs.newSession();
       staged = null;
+      chats.enter(null);
       state = emptySlices();
       return applied();
     },
@@ -2195,6 +2238,19 @@ export function createMockCore(
       streamReply(turn, scripts.shift() ?? { pieces: ['Built.'] });
       return result;
     },
+    chat_new: () => {
+      const busy = chatBusy();
+      if (busy) return Promise.reject(busy);
+      if (state.chat.messages.length === 0) return applied();
+      chats.leave();
+      state.chat = { ...emptyChat(model, abilitiesNow()), draft: state.chat.draft };
+      costs.newSession();
+      return applied();
+    },
+    chat_open: ({ id }) => {
+      const failure = chatBusy() ?? (chats.isCurrent(id) ? null : showChat(id));
+      return failure ? Promise.reject(failure) : applied();
+    },
     chat_accept: ({ label }) => {
       if (!state.project) return fail('no_project', 'no project is open');
       if (state.chat.waiting !== 'review' || !staged) {
@@ -2345,7 +2401,7 @@ export function createMockCore(
         return fail('too_many_images', `a message takes ${MAX_IMAGES} images at most`);
       }
       if (!picked.media_type) return fail('not_an_image', 'the file is not a PNG, JPEG, GIF or WebP image');
-      const image: ChatImage = { id: chatIds++, name: picked.name, media_type: picked.media_type, bytes: picked.bytes };
+      const image: ChatImage = { id: chatIds++, name: picked.name, media_type: picked.media_type, bytes: picked.bytes, kept: true };
       state.chat = { ...state.chat, draft: [...state.chat.draft, image] };
       return applied();
     },
@@ -2778,6 +2834,18 @@ export function createMockCore(
     firstStart(printable_s) {
       firstRun = { open: true, printer_picked: false, printable_s: null };
       firstTook = printable_s;
+      publish();
+    },
+    failChatSaves(why) {
+      chats.saveError = why;
+      publish();
+    },
+    foreignChat() {
+      chats.foreign = true;
+      publish();
+    },
+    breakChat(id, why) {
+      chats.break(id, why);
       publish();
     },
     dropConnections(count) {

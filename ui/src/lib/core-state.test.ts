@@ -16,6 +16,7 @@ const EMPTY: Slices = {
   meshes: [],
   selection: [],
   chat: emptyChat(null),
+  chats: { items: [], current: null, save_error: null, foreign: false },
   privacy: { local_only: false, connections: [], dropped: 0, settings_error: null },
   keys: { providers: [], error: null },
   models: defaultModels(),
