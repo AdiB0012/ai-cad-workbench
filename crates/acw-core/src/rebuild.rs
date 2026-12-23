@@ -60,7 +60,8 @@ const ON_AXIS_MM: f64 = 1e-7;
 /// How far a count may lie from a whole number and still count as one.
 const WHOLE_EPS: f64 = 1e-9;
 
-/// A hole depth that means through the whole part (Appendix B, 4.3).
+/// The depth of a hole, or the distance of a cut, that runs through the
+/// whole part (Appendix B, 4.3).
 const THROUGH: &str = "through";
 
 fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
@@ -561,6 +562,12 @@ fn through(f: &Hole) -> bool {
     }
 }
 
+/// Whether an extrusion cuts through the whole body, on whichever side of
+/// its sketch the direction names (Appendix B, 4.3).
+fn runs_through(f: &Extrude) -> bool {
+    f.operation == Operation::Cut && f.distance.trim() == THROUGH
+}
+
 /// The rules engine's kind for a hole by kind, or None for a plain hole.
 fn rules_kind(kind: HoleKind) -> Option<hole::HoleKind> {
     match kind {
@@ -856,6 +863,13 @@ impl<'g> Resolver<'g> {
                     name.feature
                 ));
             }
+            // A cut through the body ends outside it, and a symmetric one
+            // starts there too.
+            Feature::Extrude(f) if runs_through(f) => (
+                f.profile.as_str(),
+                f.direction != Some(Direction::Symmetric) && name.tail != Tail::Role(Role::End),
+                "a cut through the body makes side[<entity>], and start unless it is symmetric",
+            ),
             Feature::Extrude(f) => (
                 f.profile.as_str(),
                 true,
@@ -1699,7 +1713,16 @@ impl<'g> Resolver<'g> {
     fn extrude(&mut self, f: &'g Extrude) -> Result<Value, Error> {
         let id = f.id.as_str();
         self.sketch_ref(id, "profile", &f.profile)?;
-        let distance = self.positive(id, "distance", &f.distance)?;
+        let (key, distance) = if runs_through(f) {
+            // The worker measures the body the cut runs through.
+            ("through", json!(true))
+        } else if f.distance.trim() == THROUGH {
+            let why = "only a cut runs through the body; give this extrusion a length";
+            return Err(self.error(id, "distance", why));
+        } else {
+            let distance = self.positive(id, "distance", &f.distance)?;
+            ("distance_mm", json!(distance))
+        };
         let body = self.solid(id, f.body.as_deref(), f.operation)?;
         let direction = match f.direction.unwrap_or_default() {
             Direction::Normal => "normal",
@@ -1708,7 +1731,7 @@ impl<'g> Resolver<'g> {
         };
         Ok(json!({
             "id": id, "type": "extrude", "body": body, "profile": f.profile,
-            "distance_mm": distance, "direction": direction,
+            key: distance, "direction": direction,
             "operation": operation(f.operation),
         }))
     }
@@ -3107,6 +3130,44 @@ mod tests {
     }
 
     #[test]
+    fn a_cut_through_the_body_has_no_length_and_no_end() {
+        let slit = |direction: &str| {
+            json!([
+                on_face("plate.end"),
+                { "type": "extrude", "id": "slit", "intent": "i-3", "profile": "s2",
+                  "distance": "through", "direction": direction, "operation": "cut" }
+            ])
+        };
+        let on = |direction: &str, face: &str| {
+            let mut features = plate();
+            for feature in slit(direction).as_array().unwrap() {
+                features.push(feature.clone());
+            }
+            let mut last = on_face(face);
+            last["id"] = json!("s3");
+            features.push(last);
+            request(&graph(Value::Array(features)), &ok())
+        };
+        // The worker measures the body, so the request has the word only.
+        let out = on("reverse", "slit.start").unwrap();
+        assert_eq!(out["features"][3]["through"], json!(true));
+        assert_eq!(out["features"][3].get("distance_mm"), None);
+        for (direction, face) in [
+            ("reverse", "slit.end"),
+            ("symmetric", "slit.end"),
+            ("symmetric", "slit.start"),
+        ] {
+            let (_, field, message) = feature_error(on(direction, face).unwrap_err());
+            assert_eq!(field, "on.face");
+            assert!(
+                message.contains(face) && message.contains("a cut through the body makes"),
+                "{message}"
+            );
+        }
+        assert!(on("symmetric", "plate.start").is_ok());
+    }
+
+    #[test]
     fn inputs_that_cannot_be_rebuilt_name_the_feature_and_field() {
         let cases: Vec<(Value, (&str, &str, &str))> = vec![
             (
@@ -3120,6 +3181,10 @@ mod tests {
             (
                 json!({ "distance": "nope" }),
                 ("plate", "distance", "no parameter named"),
+            ),
+            (
+                json!({ "distance": "through" }),
+                ("plate", "distance", "only a cut runs through the body"),
             ),
             (
                 json!({ "profile": "plate" }),

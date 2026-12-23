@@ -427,6 +427,9 @@ pub fn create_part(input: &CreatePartInput, model: &ProjectState) -> Result<Outc
     if model.part(part).is_some() {
         return Err(invalid("part", format!("there is a part {part:?} already")));
     }
+    if let Some(reason) = acw_core::names::part_id_problem(part) {
+        return Err(invalid("part", format!("{part:?}: {reason}")));
+    }
     let graph = json!({
         "schema_version": acw_core::graph::SCHEMA_VERSION,
         "part": part,

@@ -58,7 +58,8 @@ fn param(name: &str, value: &str) -> Value {
 }
 
 /// A session with every kind of step: hand edits, a refused edit, an AI
-/// turn with a step back, a rejected turn, undo and redo.
+/// turn with a step back, a rejected turn, undo and redo, and two hand
+/// edits of two calls each, one of them refused.
 fn session(path: &mut CommandPath, log: &mut dyn ActionLog) {
     let mut journal = NoJournal;
     let mut sinks = Sinks {
@@ -130,6 +131,24 @@ fn session(path: &mut CommandPath, log: &mut dyn ActionLog) {
 
     path.undo(Actor::User, 130, &at(12), &mut sinks).unwrap();
     path.redo(Actor::User, 131, &at(13), &mut sinks).unwrap();
+
+    for (n, second) in [
+        (14, param("plate_h", "70 mm")),
+        (15, param("no name", "1 mm")),
+    ] {
+        let first = param("base_t", &format!("{} mm", n - 6));
+        let t = at(n);
+        let request = |input| Request {
+            tool: "set_parameter",
+            input,
+            confirmation: None,
+            at: &t,
+        };
+        let based_on = path.transactions().revision();
+        let requests = [request(&first), request(&second)];
+        let answers = path.hand_all(&requests, "Both", based_on, &t, &mut sinks);
+        assert_eq!(answers.iter().all(|answer| answer.ok), n == 14);
+    }
 }
 
 /// F-213: replaying a session's log on the starting state reproduces the
@@ -149,12 +168,12 @@ fn replaying_the_log_reproduces_the_model() {
     );
     assert!(file.last_error.is_none());
     let finished = path.transactions().state().clone();
-    assert_eq!(finished.params().source("base_t"), Some("7 mm"));
-    assert_eq!(finished.params().source("plate_h"), Some("50 mm"));
+    assert_eq!(finished.params().source("base_t"), Some("8 mm"));
+    assert_eq!(finished.params().source("plate_h"), Some("70 mm"));
 
     let events = file.read().unwrap();
     assert_eq!(events, memory.events);
-    assert_eq!(events.len(), 13);
+    assert_eq!(events.len(), 21);
 
     let mut replayed = start();
     let mut again = MemoryLog::default();

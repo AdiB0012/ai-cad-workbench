@@ -2791,7 +2791,14 @@
             "$ref": "#/$defs/id"
           },
           "distance_mm": {
-            "$ref": "#/$defs/positive_length_mm"
+            "oneOf": [
+              {
+                "const": "through"
+              },
+              {
+                "$ref": "#/$defs/positive_length_mm"
+              }
+            ]
           },
           "direction": {
             "enum": [
@@ -2803,7 +2810,28 @@
           "operation": {
             "$ref": "#/$defs/operation"
           }
-        }
+        },
+        "allOf": [
+          {
+            "if": {
+              "required": [
+                "distance_mm"
+              ],
+              "properties": {
+                "distance_mm": {
+                  "const": "through"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "operation": {
+                  "const": "cut"
+                }
+              }
+            }
+          }
+        ]
       },
       "measure": {
         "type": "object",

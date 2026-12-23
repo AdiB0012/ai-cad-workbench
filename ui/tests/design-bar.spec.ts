@@ -4,7 +4,8 @@ import { open } from './app';
 
 // The Design tool bar (F-101, F-902, AC-23; docs/architecture.md, "Design
 // tool bar"): each button's form with and without a selection, in both
-// themes, the call it sends, and when the bar is locked. The mocked core
+// themes, the call it sends, and when the bar is locked. Sketch has a form
+// of its own, in by-hand.spec.ts. The mocked core
 // lists the tools the core itself lists; crates/acw-app/tests/rebuild.rs
 // sends the same calls to the real kernel.
 
@@ -56,9 +57,6 @@ for (const colorScheme of ['light', 'dark'] as const) {
       const { errors, outside } = await openGearbox(page);
       await expect(bar(page).getByRole('button')).toHaveText(BUTTONS);
       for (const name of BUTTONS) await expect(button(page, name).locator('svg')).toBeVisible();
-      // There is no form for a sketch's shapes yet, and the button says so.
-      await expect(button(page, 'Sketch')).toBeDisabled();
-      await expect(button(page, 'Sketch')).toHaveAttribute('title', /^Sketches are not drawn by hand yet\./);
 
       // With two parts and nothing picked, a form asks for the part first,
       // or for the edge or face that says which part it is.
@@ -458,6 +456,7 @@ test('an open form follows the model and the part it works on (F-107, F-214)', a
   await feature(page, 'motor_mount.rib').click();
   await button(page, 'Extrude').click();
   const extrude = form(page, 'Extrude');
+  await expect(extrude.getByLabel('Operation').getByRole('option')).toHaveText(['Choose…', 'Add to the body', 'Cut from the body', 'Keep the overlap']);
   await extrude.getByLabel('Distance').fill('2');
   await extrude.getByLabel('Operation').selectOption('add');
   await expect(extrude.getByLabel('Sketch')).toHaveValue('rib');
@@ -554,7 +553,7 @@ test('the bar is Design\'s alone, and its actions are in the palette (NF-20)', a
   await page.keyboard.press('Control+K');
   const palette = page.getByRole('dialog', { name: 'Command palette' });
   await palette.getByRole('combobox').fill('extrude');
-  await expect(palette.getByRole('option')).toHaveText([/Extrude/]);
+  await expect(palette.getByRole('option')).toHaveText([/^Extrude:/, /^Sketch:/]);
   await page.keyboard.press('Enter');
   await expect(bar(page)).toBeVisible();
   await expect(form(page, 'Extrude')).toBeVisible();

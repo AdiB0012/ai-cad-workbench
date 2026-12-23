@@ -34,7 +34,8 @@ interface Model {
 
 /**
  * What the change from `committed` to `staged` alters. `ghost` is the
- * staged model's meshes; the ghost keeps the parts whose mesh changed.
+ * staged model's meshes; as in the core, the ghost keeps the parts whose
+ * rebuild would change, also when their mesh stays, as with a new sketch.
  * `boxes` and `stagedBoxes` are the boxes the meshes were made from.
  */
 export function mockPreview(
@@ -46,8 +47,13 @@ export function mockPreview(
   materials: MaterialsView,
 ): Omit<PreviewView, 'skeleton' | 'places' | 'plates'> {
   const handles = (mesh: PartMesh | undefined) => JSON.stringify(mesh?.bodies.map((b) => b.handle) ?? null);
+  const partOf = (model: Model, id: string) => model.parts.find((p) => p.id === id);
+  const altered = (id: string) => {
+    const now = partOf(staged, id);
+    return now !== undefined && featureChanges(partOf(committed, id), now).length > 0;
+  };
   const meshes = ghost.filter(
-    (mesh) => handles(mesh) !== handles(committed.meshes.find((m) => m.part === mesh.part)),
+    (mesh) => handles(mesh) !== handles(committed.meshes.find((m) => m.part === mesh.part)) || altered(mesh.part),
   );
   const rebuilt = new Set(meshes.map((m) => m.part));
   const parts: PartChange[] = [];

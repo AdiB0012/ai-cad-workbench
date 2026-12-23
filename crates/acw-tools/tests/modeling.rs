@@ -16,7 +16,7 @@ use acw_tools::edit::to_input;
 use acw_tools::spec::{Effect, Group};
 use acw_tools::{
     Actor, CommandPath, Context, CoreExecutor, Envelope, ErrorCode, Executor, Geometry, MemoryLog,
-    Phase, Registry, Request, Sinks, ToolError, Unchecked,
+    Phase, Registry, Request, Shown, Sinks, ToolError, Unchecked,
 };
 use serde_json::{Value, json};
 
@@ -55,7 +55,11 @@ impl Geometry for Kernel {
                     );
                 }
                 "extrude" => {
-                    let d = feature["distance_mm"].as_f64().unwrap();
+                    // A cut through the body runs its 4 mm.
+                    let d = match feature.get("through") {
+                        Some(_) => 4.0,
+                        None => feature["distance_mm"].as_f64().unwrap(),
+                    };
                     let v = volume.get_or_insert(0.0);
                     match feature["operation"].as_str().unwrap() {
                         "new" => *v += 100.0 * d,
@@ -296,6 +300,181 @@ fn an_agent_turn_builds_a_plate_from_a_sketch() {
         .unwrap();
     assert_eq!(revision, Some(2));
     assert_eq!(features(&path, "plate").len(), 3);
+}
+
+#[test]
+fn a_cut_runs_through_the_body_by_the_word_through() {
+    let mut path = sketched_plate();
+    let cut = |id: &str, distance: Value| extrude(id, "outline", distance, "cut");
+    let made = hand(&mut path, "add_extrude", cut("slit", json!("through")));
+    assert!(made.ok, "{made:?}");
+    assert_eq!(made.measure["volume_change_mm3"], json!(-40.0));
+    let written = features(&path, "plate").pop().unwrap();
+    assert_eq!(written["distance"], "through");
+    // It reads back as the word, and an edit gives it a depth and takes it.
+    assert_eq!(to_input(&written)["distance_mm"], "through");
+    for (distance, kept) in [(json!(2), "2 mm"), (json!("through"), "through")] {
+        let set = json!({ "part": "plate", "id": "slit", "set": { "distance_mm": distance } });
+        let edited = hand(&mut path, "set_feature", set);
+        assert!(edited.ok, "{edited:?}");
+        assert_eq!(features(&path, "plate").pop().unwrap()["distance"], kept);
+    }
+    // A parameter's rename leaves the word alone.
+    let renamed = json!({ "name": "t", "to": "thick" });
+    assert!(hand(&mut path, "rename_parameter", renamed).ok);
+    assert_eq!(
+        features(&path, "plate").pop().unwrap()["distance"],
+        "through"
+    );
+
+    // Only a cut runs through, and no other word is a length.
+    for (input, says) in [
+        (
+            extrude("boss", "outline", json!("through"), "add"),
+            "only a cut runs through",
+        ),
+        (cut("other", json!("all")), "expected \"through\""),
+    ] {
+        let refused = hand(&mut path, "add_extrude", input);
+        let err = refusal(&refused);
+        assert_eq!(err.field.as_deref(), Some("distance_mm"));
+        assert!(err.message.contains(says), "{}", err.message);
+    }
+}
+
+/// ACW-104 (F-107, F-902): the user's shape on a face and its extrusion are
+/// the calls an AI turn makes, and one undo step.
+#[test]
+fn a_shape_and_its_extrusion_by_hand_are_one_undo_step() {
+    let ring = |id: &str, why: &str| {
+        json!({ "part": "plate", "id": id, "intent": why, "on": { "face": "plate.end" },
+                "entities": [{ "id": "c", "circle": { "centre_mm": [5, 5], "d_mm": 3 } }] })
+    };
+    let boss = |id: &str, why: &str, profile: &str| {
+        json!({ "part": "plate", "id": id, "intent": why, "profile": profile,
+                "distance_mm": 6, "operation": "add" })
+    };
+    let calls = [
+        ("add_sketch", ring("boss_sketch", "A post for the cable")),
+        (
+            "add_extrude",
+            boss("boss", "A post for the cable", "boss_sketch"),
+        ),
+    ];
+    let requests: Vec<Request<'_>> = calls.iter().map(|(t, i)| request(t, i)).collect();
+
+    let mut path = sketched_plate();
+    let before = path.transactions().state().clone();
+    let based_on = path.transactions().revision();
+
+    // The preview rebuilds, answers as the edit will, and keeps nothing.
+    let (preview, previewed) = path.preview_all(&requests, based_on);
+    assert!(preview.iter().all(|answer| answer.ok), "{preview:?}");
+    assert_eq!(preview[1].measure["volume_change_mm3"], json!(60.0));
+    let previewed = previewed.unwrap();
+    assert_eq!(path.transactions().state(), &before);
+    assert_eq!(path.transactions().revision(), based_on);
+    assert!(!path.transactions().is_staging());
+    let shown: Vec<bool> = previewed
+        .shown
+        .iter()
+        .map(|(_, shown)| {
+            matches!(
+                shown,
+                Shown::Request {
+                    outcome: Some(Ok(_)),
+                    ..
+                }
+            )
+        })
+        .collect();
+    assert_eq!(shown, [true], "the ghost needs no rebuild of its own");
+
+    let mut log = MemoryLog::default();
+    let mut sinks = Sinks {
+        journal: &mut NoJournal,
+        log: &mut log,
+    };
+    let made = path.hand_all(&requests, "Boss", based_on, AT, &mut sinks);
+    assert_eq!(made.len(), 2);
+    assert_eq!(made[1].measure, preview[1].measure);
+    assert_eq!(path.transactions().state(), &previewed.model);
+    assert_eq!(path.transactions().revision(), based_on + 1);
+    assert_eq!(path.transactions().undo_labels().next(), Some("Boss"));
+    let state = path.transactions().state();
+    let record = state.intent("feature.plate.boss").unwrap();
+    assert_eq!(record.author, Author::User);
+    assert_eq!(record.text, "A post for the cable");
+    let by_hand = features(&path, "plate");
+
+    let mut sinks = Sinks {
+        journal: &mut NoJournal,
+        log: &mut log,
+    };
+    path.undo(Actor::User, based_on + 1, AT, &mut sinks)
+        .unwrap();
+    assert_eq!(path.transactions().state(), &before, "one undo step");
+
+    // The same calls in an AI turn make the same features (AC-23).
+    let agent = Context::agent(Phase::Act);
+    path.begin(&agent, path.transactions().revision(), AT, &mut log)
+        .unwrap();
+    for request in &requests {
+        assert!(path.call(&agent, *request, &mut log).ok);
+    }
+    assert_eq!(features(&path, "plate"), by_hand);
+}
+
+#[test]
+fn an_edit_of_several_calls_is_refused_whole() {
+    let mut path = sketched_plate();
+    let before = path.transactions().state().clone();
+    let based_on = path.transactions().revision();
+    let sketch = json!({ "part": "plate", "id": "s2", "intent": "A post", "on": { "face": "plate.end" },
+        "entities": [{ "id": "c", "circle": { "centre_mm": [5, 5], "d_mm": 3 } }] });
+    let lost = extrude("boss", "nowhere", json!(6), "add");
+    let requests = [
+        request("add_sketch", &sketch),
+        request("add_extrude", &lost),
+    ];
+
+    let (preview, previewed) = path.preview_all(&requests, based_on);
+    assert!(previewed.is_none());
+    let mut log = MemoryLog::default();
+    let mut sinks = Sinks {
+        journal: &mut NoJournal,
+        log: &mut log,
+    };
+    let made = path.hand_all(&requests, "Boss", based_on, AT, &mut sinks);
+    for answers in [&preview, &made] {
+        assert_eq!(
+            answers.iter().map(|a| a.ok).collect::<Vec<_>>(),
+            [true, false]
+        );
+        assert_eq!(refusal(&answers[1]).feature.as_deref(), Some("boss"));
+    }
+    assert_eq!(path.transactions().state(), &before);
+    assert_eq!(path.transactions().revision(), based_on);
+    assert!(!path.transactions().is_staging(), "the next edit may come");
+    // The form still holds the values, so no fixes are looked for.
+    assert!(path.take_search().is_none());
+    assert!(hand(&mut path, "add_sketch", sketch.clone()).ok);
+
+    // It waits while an AI turn is open, like any hand edit.
+    let agent = Context::agent(Phase::Act);
+    let revision = path.transactions().revision();
+    path.begin(&agent, revision, AT, &mut log).unwrap();
+    let staging = |answers: &[Envelope]| {
+        assert_eq!(answers.len(), 1);
+        assert!(!answers[0].ok);
+    };
+    staging(&path.preview_all(&requests, revision).0);
+    let mut sinks = Sinks {
+        journal: &mut NoJournal,
+        log: &mut log,
+    };
+    staging(&path.hand_all(&requests, "Boss", revision, AT, &mut sinks));
+    assert!(path.transactions().is_staging(), "the turn is untouched");
 }
 
 #[test]
@@ -1482,6 +1661,18 @@ fn create_part_adds_an_empty_part_in_the_act_phase() {
         &mut log,
     );
     assert_eq!(refusal(&twice).field.as_deref(), Some("part"));
+    // D-02: its file could not be written on Windows, which would stop every save.
+    for name in [
+        "con",
+        "a_name_longer_than_a_file_of_a_part_may_have_and_longer_than_that",
+    ] {
+        let answer = path.call(
+            &agent,
+            request("create_part", &json!({ "part": name })),
+            &mut log,
+        );
+        assert_eq!(refusal(&answer).field.as_deref(), Some("part"), "{name}");
+    }
     // The new part takes features in the same turn.
     let mut outline = square("outline", "The lid's outline");
     outline["part"] = json!("lid");

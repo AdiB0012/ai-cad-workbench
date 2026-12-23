@@ -163,8 +163,8 @@ fn known(model: &ProjectState, name: &str) -> Result<String, ToolError> {
 /// Whether a new parameter may be called `name`, or why not.
 pub(crate) fn check_new_name(name: &str) -> Result<(), String> {
     acw_core::params::check_name(name).map_err(|e| e.to_string())?;
-    // Appendix B, 4.3: the word a hole's depth takes. A parameter of that
-    // name in a depth would drill the hole through.
+    // Appendix B, 4.3: the word a hole's depth and a cut's distance take. A
+    // parameter of that name in one of them would cut the part through.
     if name == THROUGH {
         return Err(
             "\"through\" is what a hole's depth says when it goes through; take another name"

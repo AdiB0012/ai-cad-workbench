@@ -1,0 +1,19 @@
+{
+  "about": "ACW-104: the plate a user makes by hand, as the window sends it: each step is one undo step, with the calls of its form. ui/tests/by-hand.spec.ts makes it with the forms, and crates/acw-app/tests/workflow.rs builds it.",
+  "steps": [
+    [
+      {"tool": "create_part", "input": {"part": "plate"}}
+    ],
+    [
+      {"tool": "add_sketch", "input": {"part": "plate", "id": "body_1_sketch", "intent": "The plate", "on": {"plane": "XY"}, "entities": [{"id": "outline", "rect": {"centre_mm": [0, 0], "length_mm": 60, "width_mm": 40, "corner_radius_mm": 4}}]}},
+      {"tool": "add_extrude", "input": {"part": "plate", "id": "body_1", "intent": "The plate", "profile": "body_1_sketch", "distance_mm": 5, "operation": "new"}}
+    ],
+    [
+      {"tool": "add_hole", "input": {"part": "plate", "id": "hole_1", "intent": "Screws hold the plate down", "on": {"face": "body_1.end"}, "kind": "clearance", "size": "M3", "at": [{"id": "p1", "at_mm": [25, 15]}, {"id": "p2", "at_mm": [-25, 15]}, {"id": "p3", "at_mm": [-25, -15]}, {"id": "p4", "at_mm": [25, -15]}]}}
+    ],
+    [
+      {"tool": "add_sketch", "input": {"part": "plate", "id": "pocket_1_sketch", "intent": "Room for the label", "on": {"face": "body_1.end"}, "entities": [{"id": "outline", "rect": {"centre_mm": [0, 0], "length_mm": 24, "width_mm": 16, "corner_radius_mm": 2}}]}},
+      {"tool": "add_extrude", "input": {"part": "plate", "id": "pocket_1", "intent": "Room for the label", "profile": "pocket_1_sketch", "distance_mm": 2, "operation": "cut", "direction": "reverse"}}
+    ]
+  ]
+}

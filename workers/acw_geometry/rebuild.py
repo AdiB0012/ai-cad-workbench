@@ -429,14 +429,23 @@ def do_extrude(replay: Replay, f: dict[str, Any]) -> None:
     if f["profile"] not in replay.sketches:
         raise RebuildError("INVALID_INPUT", fid, f"no earlier sketch {f['profile']!r}")
     sketch, sketch_feature = replay.sketches[f["profile"]]
-    distance = f["distance_mm"]
-    if distance <= 0:
-        raise RebuildError("INVALID_INPUT", fid, "distance must be above zero")
     senses = {"normal": 1.0, "reverse": -1.0, "symmetric": 1.0}
     kind = f.get("direction", "normal")
     if kind not in senses:
         raise RebuildError("INVALID_INPUT", fid, f"unknown direction {kind!r}")
     sense = senses[kind]
+    through = f.get("through", False)
+    if through:
+        if f["operation"] != "cut":
+            raise RebuildError("INVALID_INPUT", fid, "only a cut runs through the body")
+        body = replay.body(f.get("body", "main"), fid)
+        distance = _past_body(body, sketch.frame, sense)
+        if kind == "symmetric":
+            distance = 2 * max(distance, _past_body(body, sketch.frame, -sense))
+    else:
+        distance = f["distance_mm"]
+    if distance <= 0:
+        raise RebuildError("INVALID_INPUT", fid, "distance must be above zero")
     if kind == "symmetric":
         # Start half the distance behind the sketch plane. The profile is
         # built on the moved plane, so its edges are the ones swept.
@@ -459,8 +468,12 @@ def do_extrude(replay: Replay, f: dict[str, Any]) -> None:
         if not prism.IsDone():
             raise RebuildError("KERNEL_FAILED", fid, "the extrusion failed in the kernel")
         solids.append(prism.Shape())
-        names.add(f"{fid}.start", [prism.FirstShape()])
-        names.add(f"{fid}.end", [prism.LastShape()])
+        # A cut through the body ends outside it, and a symmetric one starts
+        # there too, so those caps make no face of the part.
+        if not (through and kind == "symmetric"):
+            names.add(f"{fid}.start", [prism.FirstShape()])
+        if not through:
+            names.add(f"{fid}.end", [prism.LastShape()])
         # Only the face's own curves made a side of this prism. Asking for
         # each of them alone keeps a sketch of many loops from asking every
         # prism about every curve.
@@ -1110,6 +1123,20 @@ def _through_depth(body: Body) -> float:
     box = Bnd_Box()
     BRepBndLib.Add_s(body.shape, box)
     return math.sqrt(box.SquareExtent()) + THROUGH_MARGIN_MM
+
+
+def _past_body(body: Body, frame: Frame, sense: float) -> float:
+    """How far a cut from `frame` runs along its normal, or against it, until
+    it is past the whole body, and longer by the body's diagonal, as a hole
+    is: a pattern or a mirror copies the cut, and a copy that runs another
+    way is past the body too."""
+    box = Bnd_Box()
+    BRepBndLib.Add_s(body.shape, box)
+    low, high = box.CornerMin(), box.CornerMax()
+    corner = [(low.X(), high.X()), (low.Y(), high.Y()), (low.Z(), high.Z())]
+    reach = sum(max(sense * n * (end - o) for end in ends)
+                for n, o, ends in zip(frame.normal, frame.origin, corner, strict=True))
+    return max(reach, 0.0) + math.sqrt(box.SquareExtent()) + THROUGH_MARGIN_MM
 
 
 def do_hole(replay: Replay, f: dict[str, Any]) -> None:

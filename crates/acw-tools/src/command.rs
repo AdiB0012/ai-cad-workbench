@@ -7,7 +7,9 @@
 //! the model (architecture, rule 1).
 //!
 //! - A **hand edit** is one call, committed at once as one undo step. The
-//!   user's own click is the approval.
+//!   user's own click is the approval. An edit that takes several calls,
+//!   such as a shape and its extrusion, is one undo step too
+//!   ([`CommandPath::hand_all`]).
 //! - An **AI turn**, a script or an MCP session opens the staged workspace
 //!   with [`CommandPath::begin`], makes its calls against it, and ends with
 //!   [`CommandPath::accept`] (one undo step) or [`CommandPath::reject`].
@@ -82,6 +84,16 @@ struct Turn {
     /// Once a call of the turn has read outside text, the rest of the turn
     /// is held to NF-12, whatever later calls say.
     read_outside_text: bool,
+}
+
+/// The model as the calls of [`CommandPath::preview_all`] would leave it,
+/// for the viewport's ghost (F-205).
+pub struct Previewed {
+    pub model: ProjectState,
+    /// Its parts, see [`Gate::shown`].
+    pub shown: Vec<(String, Shown)>,
+    /// Where they stand, see [`Gate::places`].
+    pub placed: Vec<(String, Placed)>,
 }
 
 /// The registry, the executor and the transactions, joined. It is `Send`,
@@ -259,19 +271,39 @@ impl CommandPath {
         if after.apply(change).is_err() {
             return Ok(Vec::new());
         }
-        let mut warnings = self.gate.check(before, &after)?;
+        Self::gated_on(
+            &self.registry,
+            &mut self.gate,
+            before,
+            &after,
+            tool,
+            envelope,
+        )
+    }
+
+    /// [`CommandPath::gated`] for the step from `before` to `after`, any
+    /// two models.
+    fn gated_on(
+        registry: &Registry,
+        gate: &mut Gate,
+        before: &ProjectState,
+        after: &ProjectState,
+        tool: &str,
+        envelope: &mut Envelope,
+    ) -> Result<Vec<Warning>, ToolError> {
+        let mut warnings = gate.check(before, after)?;
         if let Some(part) = envelope.lays.take() {
-            self.gate.lies_as_laid(&after, &part)?;
+            gate.lies_as_laid(after, &part)?;
         }
         // F-119: what the change moves without rebuilding it.
-        envelope.moves = self.gate.check_places(before, &after)?;
+        envelope.moves = gate.check_places(before, after)?;
         if let Some(at) = envelope.measure_from.take() {
-            match self.gate.measure(before, &after, &at) {
+            match gate.measure(before, after, &at) {
                 Ok(measure) => {
                     // The executor's own measurements, such as a pattern's
                     // copies, stay beside the rebuild's.
                     envelope.measure.extend(measure);
-                    self.registry.conform_measure(tool, envelope);
+                    registry.conform_measure(tool, envelope);
                 }
                 Err(why) => {
                     envelope.measure.clear();
@@ -285,10 +317,10 @@ impl CommandPath {
             }
         }
         if let Some(place) = envelope.measure_place.take() {
-            match self.gate.measure_place(&after, &place) {
+            match gate.measure_place(after, &place) {
                 Ok(measure) => {
                     envelope.measure.extend(measure);
-                    self.registry.conform_measure(tool, envelope);
+                    registry.conform_measure(tool, envelope);
                 }
                 Err(why) => {
                     envelope.measure.clear();
@@ -575,6 +607,121 @@ impl CommandPath {
                 envelope
             }
         }
+    }
+
+    /// A hand edit that takes several calls, such as a sketch and the
+    /// extrusion of it: the calls a model would make, each on what the ones
+    /// before it made, committed together as one undo step (F-107, F-902).
+    /// The log keeps each call, as it does for a turn.
+    ///
+    /// The answers are those of the calls made. The first refusal is the
+    /// last answer, and nothing of the edit is kept. No search for fixes
+    /// follows: the form that sent the calls still holds their values.
+    pub fn hand_all(
+        &mut self,
+        requests: &[Request<'_>],
+        label: &str,
+        based_on: u64,
+        at: &str,
+        sinks: &mut Sinks<'_>,
+    ) -> Vec<Envelope> {
+        self.search = None;
+        let user = Context::user();
+        if let Err(err) = self.open_workspace(&user, Source::Hand, based_on, at, sinks.log) {
+            return vec![Envelope::from(Err(err))];
+        }
+        let mut answers = Vec::new();
+        for request in requests {
+            let answer = self.call(&user, *request, sinks.log);
+            let refused = !answer.ok;
+            answers.push(answer);
+            if refused {
+                break;
+            }
+        }
+        if answers.iter().all(|answer| answer.ok) {
+            match self.accept(&user, label, at, sinks) {
+                Ok(_) => return answers,
+                Err(err) => answers.push(Envelope::from(Err(err))),
+            }
+        }
+        // The workspace opened above is the user's own, so it closes.
+        let _ = self.reject(&user, at, sinks.log);
+        answers
+    }
+
+    /// What [`CommandPath::hand_all`] would do, without doing it, as
+    /// [`CommandPath::preview`] says it for one call, with the model it
+    /// would leave. The parts are rebuilt once, with every call made.
+    pub fn preview_all(
+        &mut self,
+        requests: &[Request<'_>],
+        based_on: u64,
+    ) -> (Vec<Envelope>, Option<Previewed>) {
+        if let Err(err) = self.transactions.can_edit(based_on) {
+            return (vec![Envelope::from(Err(from_core(err)))], None);
+        }
+        let mut model = self.transactions.state().clone();
+        let mut answers: Vec<Envelope> = Vec::new();
+        for (index, request) in requests.iter().enumerate() {
+            let last = index + 1 == requests.len();
+            let answer = self.preview_on(*request, &mut model, last);
+            let refused = !answer.ok;
+            answers.push(answer);
+            if refused {
+                return (answers, None);
+            }
+        }
+        let previewed = Previewed {
+            shown: self.gate.shown(&model, None),
+            placed: self.gate.places(&model),
+            model,
+        };
+        (answers, Some(previewed))
+    }
+
+    /// One call of [`CommandPath::preview_all`] on `model`, which gets its
+    /// change. The `last` one's answer covers all of them: it is gated
+    /// against the committed model.
+    fn preview_on(
+        &mut self,
+        request: Request<'_>,
+        model: &mut ProjectState,
+        last: bool,
+    ) -> Envelope {
+        let ctx = Context::user();
+        let checked = match self.registry.check(&ctx, request.tool, request.input) {
+            Ok(checked) => checked,
+            Err(err) => return Envelope::from(Err(err)),
+        };
+        let id = checked.spec().id();
+        let routed = Routed {
+            core: self.executor.as_ref(),
+            slicer: self.slicer.as_ref(),
+            gate: RefCell::new(&mut self.gate),
+        };
+        let mut envelope = self.registry.dispatch(&checked, &ctx, None, &routed, model);
+        if envelope.error.is_some() {
+            return envelope;
+        }
+        match Self::change_of(&mut envelope, request.at) {
+            Ok(Some(change)) => {
+                if let Err(err) = model.apply(&change) {
+                    return Self::failed(&id, from_core(err));
+                }
+            }
+            Ok(None) => {}
+            Err(err) => return Self::failed(&id, err),
+        }
+        if last {
+            let before = self.transactions.state();
+            let gate = &mut self.gate;
+            match Self::gated_on(&self.registry, gate, before, model, &id, &mut envelope) {
+                Ok(warnings) => envelope.warnings.extend(warnings),
+                Err(err) => return Self::failed(&id, err),
+            }
+        }
+        envelope
     }
 
     /// A hand edit up to its commit: the user's call checked, run against
@@ -1070,8 +1217,10 @@ impl CommandPath {
                         phase: None,
                         read_outside_text: *read_outside_text,
                     };
-                    if *source == Source::Recovery {
-                        self.begin_recovery(*based_on, at, sinks.log)
+                    // The user's workspaces: a fix, and an edit of several
+                    // calls.
+                    if matches!(source, Source::Recovery | Source::Hand) {
+                        self.open_workspace(&Context::user(), *source, *based_on, at, sinks.log)
                     } else {
                         self.begin(&ctx, *based_on, at, sinks.log)
                     }

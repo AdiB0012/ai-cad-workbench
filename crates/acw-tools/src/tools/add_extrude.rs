@@ -1,14 +1,15 @@
 //! `add_extrude@1`: extrude a sketch's closed loops (F-101; Appendix B,
 //! 4.3).
 
-use schemars::JsonSchema;
+use schemars::{JsonSchema, Schema};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::error::ErrorCode;
-use crate::registry::{Example, Tool, Validate};
+use crate::registry::{Example, Problem, Tool, Validate};
 use crate::spec::{Effect, Group, Risk, Runs, ToolSpec};
-use crate::types::{FeatureMeasure, Id, Intent, Operation, PositiveLength};
+use crate::tools::add_hole::Depth;
+use crate::types::{FeatureMeasure, Id, Intent, Operation};
 
 pub struct AddExtrude;
 
@@ -25,6 +26,7 @@ pub enum Direction {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[schemars(transform = through_rule)]
 pub struct AddExtrudeInput {
     pub part: Id,
     pub id: Id,
@@ -33,14 +35,39 @@ pub struct AddExtrudeInput {
     pub body: Option<Id>,
     /// The sketch whose closed loops are extruded.
     pub profile: Id,
-    /// The total length, also for a symmetric extrusion.
-    pub distance_mm: PositiveLength,
+    /// The total length, also for a symmetric extrusion; `through` for a
+    /// cut through the body.
+    pub distance_mm: Depth,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub direction: Option<Direction>,
     pub operation: Operation,
 }
 
-impl Validate for AddExtrudeInput {}
+/// The rule across fields, in the schema as in [`Validate`].
+fn through_rule(schema: &mut Schema) {
+    schema.insert(
+        "allOf".into(),
+        json!([{
+            "if": {
+                "required": ["distance_mm"],
+                "properties": { "distance_mm": { "const": "through" } }
+            },
+            "then": { "properties": { "operation": { "const": "cut" } } }
+        }]),
+    );
+}
+
+impl Validate for AddExtrudeInput {
+    fn validate(&self) -> Result<(), Problem> {
+        if self.distance_mm == Depth::Through && self.operation != Operation::Cut {
+            return Err(Problem::new(
+                "distance_mm",
+                "only a cut runs through the body; give this extrusion a length",
+            ));
+        }
+        Ok(())
+    }
+}
 
 impl Tool for AddExtrude {
     const SPEC: ToolSpec = ToolSpec {
