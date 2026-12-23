@@ -69,7 +69,7 @@ fn catalog() -> SharedCatalog {
 }
 
 /// A project with one part and no target.
-fn project() -> CommandPath {
+fn project(catalog: SharedCatalog) -> CommandPath {
     let mut state = ProjectState::new();
     let graph = json!({ "schema_version": 1, "part": "plate", "bodies": [], "features": [] });
     state
@@ -77,7 +77,7 @@ fn project() -> CommandPath {
         .unwrap();
     CommandPath::new(
         Registry::new(),
-        Box::new(LibraryExecutor::new(catalog())),
+        Box::new(LibraryExecutor::new(catalog)),
         Box::new(Unchecked),
         Transactions::new(state, 0),
     )
@@ -128,7 +128,11 @@ fn export() -> Value {
 
 /// An agent's build turn on a project made for `printer`.
 fn turn(printer: &str) -> (CommandPath, Context) {
-    let mut path = project();
+    turn_with(catalog(), printer)
+}
+
+fn turn_with(catalog: SharedCatalog, printer: &str) -> (CommandPath, Context) {
+    let mut path = project(catalog);
     user_sets(&mut path, printer);
     let agent = Context::agent(Phase::Act);
     let revision = path.transactions().revision();
@@ -221,6 +225,72 @@ fn set_target_on_an_imported_printer_quotes_outside_text_in_its_result_and_error
     );
     assert!(!refused.ok);
     assert!(refused.quotes_outside_text, "{:?}", refused.error);
+}
+
+#[test]
+fn apply_calibration_on_an_imported_printer_quotes_outside_text_in_its_result_and_errors() {
+    let clicked = |path: &mut CommandPath, agent: &Context, input: &Value| {
+        let checked = path
+            .registry()
+            .check(agent, "apply_calibration", input)
+            .unwrap();
+        let click = Confirmation::user_clicked(&checked);
+        path.call(
+            agent,
+            Request {
+                tool: "apply_calibration",
+                input,
+                confirmation: Some(&click),
+                at: AT,
+            },
+            &mut MemoryLog::default(),
+        )
+    };
+
+    // The library holds a calibration of the imported printer, which the
+    // project does not pin yet.
+    let shared = catalog();
+    let (mut path, agent) = turn_with(shared.clone(), IMPORTED_ID);
+    let calibrated = {
+        let library = shared.read().unwrap();
+        let printer = library.printer(IMPORTED_ID).unwrap();
+        let material = library.material("pla").unwrap();
+        let mut table = library.fit_table(printer, material).unwrap().unwrap();
+        table.printer = IMPORTED_ID.into();
+        table.calibration = acw_rules::fit::Calibration::Calibrated;
+        Catalog::new(
+            library.printers().to_vec(),
+            library.materials().to_vec(),
+            vec![table],
+        )
+    };
+    *shared.write().unwrap() = calibrated;
+
+    let moved = clicked(&mut path, &agent, &json!({}));
+    assert!(moved.ok, "{:?}", moved.error);
+    let quoted = moved.measure["targets"][0]["made_for"].as_str().unwrap();
+    assert!(quoted.contains(HOSTILE), "{quoted}");
+    assert!(moved.quotes_outside_text);
+    assert_eq!(
+        path.confirm_needed(&agent, "export", &export()),
+        Some(Confirm::AfterOutsideText)
+    );
+
+    // Named again, it is refused, and the refusal is marked too.
+    let (mut path, agent) = turn(IMPORTED_ID);
+    let name = path.transactions().state().default_target().unwrap();
+    let input = json!({ "targets": [name] });
+    let refused = clicked(&mut path, &agent, &input);
+    assert!(!refused.ok);
+    assert!(refused.quotes_outside_text, "{:?}", refused.error);
+
+    // A built-in printer's name is no outside text.
+    let (mut path, agent) = turn("bambu-lab-p1s");
+    let name = path.transactions().state().default_target().unwrap();
+    let input = json!({ "targets": [name] });
+    let refused = clicked(&mut path, &agent, &input);
+    assert!(!refused.ok);
+    assert!(!refused.quotes_outside_text, "{:?}", refused.error);
 }
 
 #[test]

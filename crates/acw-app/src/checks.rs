@@ -11,9 +11,11 @@
 use std::collections::BTreeMap;
 
 use acw_checks::{Check, CheckResult, NotChecked, Status};
+use acw_print::Catalog;
 use acw_tools::{CommandPath, ErrorCode, ToolError};
 use serde::Serialize;
 
+use crate::fit_flag::FitFlag;
 use crate::target::{MadeFor, of_part};
 use crate::workbench::Failure;
 
@@ -49,19 +51,26 @@ pub struct PartChecksView {
     /// `target_unusable`, `not_built`, `rebuild_stopped`, `check_failed` and
     /// `worker_failed`.
     pub error: Option<Failure>,
+    /// A note, not a check: the part's fit-table numbers come from a
+    /// default table or an older calibration (F-501). It holds no status.
+    pub fits: Option<FitFlag>,
 }
 
 /// The checks of each part of the committed model, in the model's order.
 /// Only the part `run` names is checked now; the others show what the gate
 /// kept, and wait for the rest. A part whose rebuild `failed` names, with
 /// why, is not checked: like the viewport, the checks do not rebuild a
-/// part that crashed the worker until it changes.
+/// part that crashed the worker until it changes. Each part's flag on
+/// default fits comes with it, read against the calibrations of `catalog`
+/// (F-501).
 pub fn view(
     path: &mut CommandPath,
     failed: &BTreeMap<String, Failure>,
     run: Option<&str>,
+    catalog: &Catalog,
 ) -> Vec<PartChecksView> {
     let state = path.transactions().state();
+    let mut flags = crate::fit_flag::flags(state, catalog);
     let parts: Vec<(String, Option<MadeFor>)> = state
         .part_ids()
         .map(|id| (id.to_string(), of_part(state, id)))
@@ -69,6 +78,7 @@ pub fn view(
     parts
         .into_iter()
         .map(|(part, made_for)| {
+            let fits = flags.remove(&part);
             let checks = match &made_for {
                 None => Err(Failure::new(
                     "no_target",
@@ -95,6 +105,7 @@ pub fn view(
                     error: checked.failed.as_ref().map(check_failure),
                     part,
                     made_for,
+                    fits,
                 },
                 Err(error) => PartChecksView {
                     part,
@@ -104,6 +115,7 @@ pub fn view(
                     not_checked: Vec::new(),
                     worst: None,
                     error: Some(error),
+                    fits,
                 },
             }
         })

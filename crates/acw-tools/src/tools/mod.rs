@@ -22,6 +22,7 @@ pub mod add_sketch;
 pub mod add_snap_fit;
 pub mod add_standard_part;
 pub mod add_sweep;
+pub mod apply_calibration;
 pub mod ask_questions;
 pub mod check_printability;
 pub mod create_part;
@@ -121,6 +122,7 @@ catalogue! {
     SubmitPlan => submit_plan::SubmitPlan,
     CreatePart => create_part::CreatePart,
     SetTarget => set_target::SetTarget,
+    ApplyCalibration => apply_calibration::ApplyCalibration,
     DeletePart => delete_part::DeletePart,
     RecordPrint => record_print::RecordPrint,
     // Modeling

@@ -1,0 +1,220 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import type { FeatureView, FitFlag, FitTableView, MadeFor, MaterialValues, PartView } from './core';
+import { mockApplyCalibration, mockFitFlag, pinnedNew, takesFits, type Library } from './core/mock-calibration';
+import { MOCK_MODELED } from './core/mock-lifecycle';
+import { mockSetTarget } from './core/mock-targets';
+import { appliedLines, fitsDetail, fitsLabel, fitsStep, sizeLine } from './fits';
+import { setLocale } from './i18n/index.svelte';
+
+const PETG: MadeFor = {
+  name: 'bambu_lab_p1s_0_4_stainless_steel_textured_pei_petg',
+  own: false,
+  target: {
+    printer: { id: 'bambu-lab-p1s', name: 'Bambu Lab P1S' },
+    nozzle_mm: 0.4,
+    nozzle_material: 'stainless_steel',
+    plate: { id: 'textured_pei', name: 'Bambu Textured PEI Plate' },
+    material: { id: 'petg', name: 'PETG' },
+    calibrated: false,
+  },
+  error: null,
+  kept: null,
+};
+
+function feature(id: string, kind: string, inputs: FeatureView['inputs'], suppressed = false): FeatureView {
+  return { id, kind, suppressed, inputs: { id, ...inputs }, settable: true, intent: null };
+}
+
+const CORNERS = [
+  { id: 'c1', at_mm: [-24, -14] },
+  { id: 'c2', at_mm: [24, -14] },
+];
+
+function part(id: string, features: FeatureView[], made_for: MadeFor | null = PETG): PartView {
+  return { id, made_for, lifecycle: MOCK_MODELED, aliases: {}, features, prints: [], weight: null };
+}
+
+const LID = part('lid', [
+  feature('plate', 'extrude', { profile: 'outline', distance_mm: 8 }),
+  feature('inserts', 'hole', { kind: 'heat_insert', size: 'M3', at: CORNERS }),
+]);
+
+/** The default table of the P1S with PETG, and a calibration of it, as the fits slice holds them. */
+const TABLE: FitTableView = {
+  printer: 'bambu-lab-p1s',
+  material: 'petg',
+  calibrated: false,
+  default_of: null,
+  press_mm: 0.1,
+  sliding_mm: 0.25,
+  loose_mm: 0.4,
+  hole_shrink_mm: 0.186,
+  sources: [],
+  unreadable: null,
+};
+const CALIBRATED: FitTableView = { ...TABLE, calibrated: true, press_mm: 0.05, sliding_mm: 0.15, hole_shrink_mm: 0.1 };
+/** The built-in PETG, and a copy of it the user added, which builds with PETG's tables. */
+const MATERIALS: Library['materials'] = [
+  { id: 'petg', values: { name: 'PETG' } as MaterialValues, fit_material: null },
+  { id: 'user-red', values: { name: 'Red PETG' } as MaterialValues, fit_material: 'petg' },
+];
+const EMPTY: Library = { calibrated: new Map(), materials: MATERIALS };
+const LIBRARY: Library = { calibrated: new Map([['bambu-lab-p1s petg', CALIBRATED]]), materials: MATERIALS };
+const defaultOf = () => TABLE;
+/** A project of these parts, made for PETG. */
+const project = (...parts: PartView[]) => ({ parts, made_for: PETG });
+/** What the clip is made for: the copy of PETG. */
+const RED: MadeFor = {
+  ...PETG,
+  name: PETG.name.replace('petg', 'user_red'),
+  own: true,
+  target: { ...PETG.target!, material: { id: 'user-red', name: 'Red PETG' } },
+};
+
+describe('the flag on default fits (F-501)', () => {
+  afterEach(() => setLocale('en'));
+
+  it('flags the features that take a fit table: holes by kind and the female ends of joints', () => {
+    expect(takesFits(feature('a', 'hole', { kind: 'heat_insert', size: 'M3' }))).toBe(true);
+    expect(takesFits(feature('b', 'hole', { kind: 'clearance', size: 'M3' }))).toBe(true);
+    expect(takesFits(feature('c', 'hole', { kind: 'plain', diameter_mm: 3 }))).toBe(false);
+    expect(takesFits(feature('d', 'hole', { kind: 'heat_insert', size: 'M3' }, true))).toBe(false);
+    expect(takesFits(feature('e', 'pin', { end: 'hole' }))).toBe(true);
+    expect(takesFits(feature('f', 'alignment_pin', { end: 'pin' }))).toBe(false);
+    expect(takesFits(feature('g', 'dovetail', { end: 'slot' }))).toBe(true);
+    expect(takesFits(feature('h', 'dovetail', { end: 'tail' }))).toBe(false);
+    expect(takesFits(feature('i', 'snap_fit', { end: 'catch' }))).toBe(true);
+    expect(takesFits(feature('j', 'snap_fit', { end: 'hook' }))).toBe(false);
+  });
+
+  it('flags a part until it pins the calibration of the library', () => {
+    expect(mockFitFlag(LID, project(LID), EMPTY)).toEqual({
+      features: ['inserts'],
+      fit_source: 'default:bambu-lab-p1s/petg',
+      material: 'PETG',
+      calibrated: false,
+      ready: [],
+    });
+    expect(mockFitFlag(LID, project(LID), LIBRARY)?.ready).toEqual([PETG.name]);
+    // A part with no fit-table number, or with no target, is never flagged.
+    const cover = part('cover', [feature('h', 'hole', { kind: 'plain', diameter_mm: 3.4 })]);
+    expect(mockFitFlag(cover, project(cover), LIBRARY)).toBeNull();
+    const loose = part('loose', LID.features, null);
+    expect(mockFitFlag(loose, project(loose), LIBRARY)).toBeNull();
+
+    const moved = mockApplyCalibration({}, project(LID), LIBRARY, defaultOf);
+    if ('why' in moved) throw new Error(moved.why);
+    const [lid] = moved.model.parts;
+    expect(mockFitFlag(lid!, moved.model, LIBRARY)).toBeNull();
+    // Another calibration flags it again.
+    const other: Library = { ...LIBRARY, calibrated: new Map([['bambu-lab-p1s petg', { ...CALIBRATED, hole_shrink_mm: 0.15 }]]) };
+    expect(mockFitFlag(lid!, moved.model, other)).toMatchObject({ calibrated: true, ready: [PETG.name] });
+  });
+
+  it('finds the calibration of a material the user added by the material it builds with', () => {
+    const clip = part('clip', LID.features, RED);
+    const model = project(LID, clip);
+    // The row names the material to calibrate, not the copy.
+    expect(mockFitFlag(clip, model, EMPTY)).toMatchObject({ fit_source: 'default:bambu-lab-p1s/petg', material: 'PETG', ready: [] });
+    // One calibration covers both, so both parts' buttons move both targets.
+    expect(mockFitFlag(clip, model, LIBRARY)?.ready).toEqual([PETG.name, RED.name]);
+    expect(mockFitFlag(LID, model, LIBRARY)?.ready).toEqual([PETG.name, RED.name]);
+    const moved = mockApplyCalibration({ targets: [RED.name] }, model, LIBRARY, defaultOf);
+    if ('why' in moved) throw new Error(moved.why);
+    expect(moved.measure.parts).toEqual(['clip']);
+    expect(moved.measure.targets[0]).toMatchObject({ was: 'default:bambu-lab-p1s/petg', fit_source: 'calibrated:bambu-lab-p1s/petg' });
+  });
+
+  it('pins the calibration on a target set after it, and keeps what a held target pins', () => {
+    const offered = {
+      printers: [
+        {
+          id: 'bambu-lab-p1s',
+          name: 'Bambu Lab P1S',
+          nozzles: [{ diameter_mm: 0.4, material: 'stainless_steel' as const, included: true }],
+          plates: [{ id: 'textured_pei', name: 'Bambu Textured PEI Plate', included: true }],
+        },
+      ],
+      materials: [PETG.target!.material, RED.target!.material],
+    };
+    const pinNew = (made: MadeFor) => pinnedNew(made, LIBRARY).made;
+    const set = (material: string) => mockSetTarget({ part: 'lid', material }, project(LID), offered, pinNew);
+    expect(set('user-red')).toMatchObject({ made: { name: RED.name, own: true, target: { calibrated: true } } });
+    expect(set('petg')).toMatchObject({ made: { name: PETG.name, own: true, target: { calibrated: false } } });
+  });
+
+  it('moves only the fit table, lists each size it changes, and refuses when there is nothing to move to', () => {
+    const moved = mockApplyCalibration({}, project(LID), LIBRARY, defaultOf);
+    if ('why' in moved) throw new Error(moved.why);
+    expect(moved.measure).toEqual({
+      targets: [
+        {
+          target: PETG.name,
+          made_for: 'Bambu Lab P1S · 0.4 mm nozzle · PETG · Bambu Textured PEI Plate',
+          was: 'default:bambu-lab-p1s/petg',
+          fit_source: 'calibrated:bambu-lab-p1s/petg',
+        },
+      ],
+      parts: ['lid'],
+      sizes: [{ part: 'lid', feature: 'inserts', size: 'diameter_mm', was_mm: 4.404, now_mm: 4.217 }],
+    });
+    expect(moved.affected).toEqual(['lid']);
+    expect(moved.model.made_for?.target).toEqual({ ...PETG.target, calibrated: true });
+
+    expect(mockApplyCalibration({}, project(LID), EMPTY, defaultOf)).toEqual({
+      field: 'targets',
+      why: "the library holds no calibration that the project's targets do not pin already: calibrate their printer and material first (Settings, Printers and calibration)",
+    });
+    expect(mockApplyCalibration({ targets: ['other'] }, project(LID), LIBRARY, defaultOf)).toMatchObject({
+      field: 'targets',
+    });
+  });
+
+  it('words the flag by what the features are, and what the user can do next', () => {
+    const flag: FitFlag = { features: ['inserts'], fit_source: 'default:bambu-lab-p1s/petg', material: 'PETG', calibrated: false, ready: [] };
+    expect(fitsLabel(flag)).toBe('Default fits');
+    expect(fitsDetail(flag, LID, PETG)).toBe(
+      'Heat-insert holes use the uncalibrated PETG fit table. Print the fit coupon to measure your printer.',
+    );
+    const one = part('lid', [feature('seat', 'hole', { kind: 'bearing_seat', size: '608', at: [CORNERS[0]!] })]);
+    const seat = { ...flag, features: ['seat'], ready: [PETG.name] };
+    expect(fitsDetail(seat, one, PETG)).toBe('Bearing seat uses the uncalibrated PETG fit table. Your calibration is ready to use.');
+    // A pattern or a mirror makes more of it.
+    const ring = feature('ring', 'pattern', { features: ['seat'], polar: { count: 4 } });
+    expect(fitsDetail(seat, { ...one, features: [...one.features, ring] }, PETG)).toMatch(/^Bearing seats use /);
+    expect(fitsDetail(seat, { ...one, features: [...one.features, { ...ring, suppressed: true }] }, PETG)).toMatch(/^Bearing seat uses /);
+    const other = { ...flag, calibrated: true, ready: [PETG.name] };
+    expect(fitsLabel(other)).toBe('Different calibration');
+    // A feature the part no longer lists goes by its id.
+    expect(fitsDetail({ ...other, features: ['inserts', 'gone'] }, LID, PETG)).toBe(
+      'Heat-insert holes and “gone” use another PETG calibration than the one in Settings. You can move to the one in Settings.',
+    );
+    // A coupon does not help a target that cannot be used.
+    const broken: MadeFor = { ...PETG, target: null, error: 'the plate is unknown' };
+    expect([fitsStep(flag, PETG), fitsStep(other, PETG), fitsStep(flag, broken)]).toEqual(['coupon', 'apply', 'target']);
+    expect(fitsDetail(flag, LID, broken)).toBe(
+      'Heat-insert holes use the uncalibrated PETG fit table. The target cannot be used: set it again.',
+    );
+    setLocale('de');
+    expect(fitsLabel(flag)).toBe('Standardpassungen');
+    expect(fitsDetail(flag, LID, PETG)).toBe(
+      'Löcher für Einschmelzmuttern nutzen die nicht kalibrierte Passungstabelle für PETG. Drucken Sie den Prüfkörper, um Ihren Drucker zu vermessen.',
+    );
+  });
+
+  it('lists each changed number to the micrometre', () => {
+    const size = { part: 'lid', feature: 'inserts', size: 'diameter_mm', was_mm: 4.404, now_mm: 4.2 };
+    expect(sizeLine(size)).toBe('inserts in lid: Ø 4.404 → 4.20 mm');
+    expect(sizeLine({ ...size, size: 'neck_mm' })).toBe('inserts in lid: neck 4.404 → 4.20 mm');
+    const line = 'Bambu Lab P1S · 0.4 mm nozzle · PETG · Bambu Textured PEI Plate';
+    const targets = [{ target: PETG.name, made_for: line, was: 'default:bambu-lab-p1s/petg', fit_source: 'calibrated:bambu-lab-p1s/petg' }];
+    expect(appliedLines({ targets, parts: ['lid'], sizes: [size] }, [null, PETG])).toEqual([
+      `Your calibration is in use for ${line}. Undo brings the old sizes back.`,
+      'inserts in lid: Ø 4.404 → 4.20 mm',
+    ]);
+    expect(appliedLines({ targets, parts: [], sizes: [] }, [])).toEqual([`Your calibration is in use for ${line}. No size changed.`]);
+    setLocale('de');
+    expect(appliedLines({ targets, parts: [], sizes: [] }, [PETG])[0]).toContain('0,4-mm-Düse');
+    expect(sizeLine(size)).toBe('inserts in lid: Ø 4,404 → 4,20 mm');
+  });
+});

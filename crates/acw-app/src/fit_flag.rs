@@ -1,0 +1,257 @@
+//! The flag on parts built on default fits, and the one click that moves
+//! them to the user's calibration (F-501; architecture, "Checks and
+//! targets").
+//!
+//! A part is flagged when a hole by kind or a joint's female end (a pin's
+//! hole, a dovetail's slot, a snap fit's catch) takes its numbers from a
+//! default fit table, or from another calibration than the library's. A
+//! part with no such feature is never flagged: no number of it comes from
+//! a fit table. The flag says which targets the library holds a calibration
+//! for, and `apply_calibration` moves those in one undoable step.
+//! Everything here is derived from the model and the library on each
+//! publish; nothing is stored.
+
+use std::collections::BTreeMap;
+
+use acw_core::ProjectState;
+use acw_core::fits::Fits;
+use acw_print::Catalog;
+use acw_tools::calibration::movable;
+use serde::Serialize;
+
+/// Why a part's fit-table numbers are flagged.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct FitFlag {
+    /// The features whose numbers came from the fit table, by id, in the
+    /// part's order.
+    pub features: Vec<String>,
+    /// Where they came from, such as `default:bambu-lab-p1s/pla`.
+    pub fit_source: String,
+    /// The material the fit table is for, by name: for a material the user
+    /// added, the built-in one whose tables it builds with, which is the
+    /// one to calibrate.
+    pub material: String,
+    /// The table was measured on the user's printer; the flag then says
+    /// that the library holds another calibration.
+    pub calibrated: bool,
+    /// The targets to name to `apply_calibration`, in the order of
+    /// `targets.lock`: the part's, and each other one that takes the same
+    /// calibration, since the user moves a printer and a material, not a
+    /// part. Empty while the library holds no calibration for the part, or
+    /// its target breaks a rule.
+    pub ready: Vec<String>,
+}
+
+/// The flag of each part that has one, by part.
+pub fn flags(model: &ProjectState, catalog: &Catalog) -> BTreeMap<String, FitFlag> {
+    let movable = movable(model, catalog);
+    let mut flags = BTreeMap::new();
+    for (part, uses) in acw_core::fits::uses(model) {
+        // A part builds with one target, so its features share a table.
+        let (Some(first), Fits::Table { table, .. }) = (uses.first(), Fits::of_part(model, &part))
+        else {
+            continue;
+        };
+        let ready: Vec<String> = match movable.iter().find(|m| m.name == first.target) {
+            Some(own) => movable
+                .iter()
+                .filter(|m| m.table == own.table)
+                .map(|m| m.name.clone())
+                .collect(),
+            None => Vec::new(),
+        };
+        let calibrated = uses.iter().all(|f| f.calibrated);
+        if calibrated && ready.is_empty() {
+            continue;
+        }
+        let flag = FitFlag {
+            features: uses.iter().map(|f| f.feature.clone()).collect(),
+            fit_source: first.fit_source.clone(),
+            material: catalog
+                .material(&table.material)
+                .map_or(table.material, |m| m.name.clone()),
+            calibrated,
+            ready,
+        };
+        flags.insert(part, flag);
+    }
+    flags
+}
+
+#[cfg(test)]
+mod tests {
+    use acw_core::{Author, ChangeSet, Intent};
+    use serde_json::{Value, json};
+
+    use super::*;
+
+    const PLA: &str = "p1s_pla";
+
+    fn catalog(calibrated: Vec<acw_rules::fit::FitTable>) -> Catalog {
+        let builtin = Catalog::builtin().unwrap();
+        Catalog::new(
+            builtin.printers().to_vec(),
+            builtin.materials().to_vec(),
+            calibrated,
+        )
+    }
+
+    fn pinned(catalog: &Catalog) -> Value {
+        let selection = catalog.default_selection("bambu-lab-p1s").unwrap();
+        serde_json::to_value(catalog.resolve(&selection).unwrap()).unwrap()
+    }
+
+    /// The P1S default for PLA, calibrated with a hole shrink of
+    /// `shrink_mm`.
+    fn calibration(shrink_mm: f64) -> acw_rules::fit::FitTable {
+        let mut table = acw_rules::fit::default_table("bambu-lab-p1s", "pla")
+            .unwrap()
+            .unwrap();
+        table.calibration = acw_rules::fit::Calibration::Calibrated;
+        table.hole_shrink_mm = shrink_mm;
+        table
+    }
+
+    /// `plate` with an M3 insert, `lid` with a plain hole, both made for
+    /// PLA on a P1S with `target`.
+    fn model(target: Value) -> ProjectState {
+        let slab = json!([
+            { "type": "sketch", "id": "s", "intent": "i", "on": { "plane": "XY" }, "entities": [
+                { "id": "a", "line": { "from": ["0 mm", "0 mm"], "to": ["40 mm", "0 mm"] } },
+                { "id": "b", "line": { "from": ["40 mm", "0 mm"], "to": ["40 mm", "40 mm"] } },
+                { "id": "c", "line": { "from": ["40 mm", "40 mm"], "to": ["0 mm", "40 mm"] } },
+                { "id": "d", "line": { "from": ["0 mm", "40 mm"], "to": ["0 mm", "0 mm"] } }
+            ] },
+            { "type": "extrude", "id": "slab", "intent": "i", "profile": "s",
+              "distance": "10 mm", "operation": "new" }
+        ]);
+        let part = |id: &str, hole: Value| {
+            let mut features = slab.as_array().unwrap().clone();
+            features.push(hole);
+            json!({ "schema_version": 1, "part": id, "bodies": ["main"], "features": features })
+        };
+        let at = json!([{ "id": "a", "at": ["10 mm", "10 mm"] }]);
+        let change = ChangeSet::default()
+            .add_intent(
+                "i",
+                Intent {
+                    part: None,
+                    feature: None,
+                    text: "why".into(),
+                    author: Author::User,
+                    at: "2026-12-22T00:00:00Z".into(),
+                },
+            )
+            .set_target(PLA, target)
+            .set_default_target(Some(PLA))
+            .set_part(
+                "plate",
+                part(
+                    "plate",
+                    json!({ "type": "hole", "id": "inserts", "intent": "i",
+                            "on": { "face": "slab.end" }, "kind": "heat_insert", "size": "M3",
+                            "at": at }),
+                ),
+            )
+            .set_part(
+                "lid",
+                part(
+                    "lid",
+                    json!({ "type": "hole", "id": "vent", "intent": "i",
+                            "on": { "face": "slab.end" }, "kind": "plain",
+                            "diameter": "3 mm", "at": at }),
+                ),
+            );
+        let mut model = ProjectState::new();
+        model.apply(&change).unwrap();
+        model
+    }
+
+    /// F-501: a part on default fits is flagged; one without a number from
+    /// the table is not; the flag says when a calibration is ready.
+    #[test]
+    fn a_part_on_default_fits_is_flagged_until_it_moves() {
+        let builtin = catalog(Vec::new());
+        let model = model(pinned(&builtin));
+        let shown = flags(&model, &builtin);
+        assert_eq!(
+            shown,
+            BTreeMap::from([(
+                "plate".to_string(),
+                FitFlag {
+                    features: vec!["inserts".into()],
+                    fit_source: "default:bambu-lab-p1s/pla".into(),
+                    material: "PLA".into(),
+                    calibrated: false,
+                    ready: Vec::new(),
+                }
+            )])
+        );
+
+        // Once the library holds a calibration, the flag offers it.
+        let library = catalog(vec![calibration(0.1)]);
+        let ready = flags(&model, &library);
+        assert_eq!(ready["plate"].ready, [PLA]);
+
+        // A project on that calibration has no flag; another one in the
+        // library flags it again.
+        let mut moved = model.clone();
+        let mut target = pinned(&builtin);
+        target["fit_table"] = serde_json::to_value(calibration(0.1)).unwrap();
+        moved
+            .apply(&ChangeSet::default().set_target(PLA, target))
+            .unwrap();
+        assert!(flags(&moved, &library).is_empty());
+        let again = flags(&moved, &catalog(vec![calibration(0.12)]));
+        assert!(again["plate"].calibrated);
+        assert_eq!(again["plate"].fit_source, "calibrated:bambu-lab-p1s/pla");
+        assert_eq!(again["plate"].ready, [PLA]);
+    }
+
+    /// F-501: the flag names every target that takes the same calibration,
+    /// a material the user added included, and no target of another one.
+    #[test]
+    fn a_flag_names_each_target_of_its_calibration_and_the_table_s_material() {
+        let builtin = catalog(Vec::new());
+        let mut red = pinned(&builtin);
+        red["material"]["id"] = json!("user-red-pla");
+        red["material"]["name"] = json!("Red PLA");
+        red["material"]["fit_material"] = json!("pla");
+        let mut petg = pinned(&builtin);
+        let table = acw_rules::fit::default_table("bambu-lab-p1s", "petg").unwrap();
+        petg["material"] = serde_json::to_value(builtin.material("petg").unwrap()).unwrap();
+        petg["fit_table"] = serde_json::to_value(table).unwrap();
+        let mut model = model(pinned(&builtin));
+        let made_for = |id: &str, target: &str| {
+            let mut graph = model.part("plate").unwrap().clone();
+            graph["part"] = json!(id);
+            graph["target"] = json!(target);
+            graph
+        };
+        let change = ChangeSet::default()
+            .set_target("red", red)
+            .set_target("petg", petg)
+            .set_part("clip", made_for("clip", "red"))
+            .set_part("tray", made_for("tray", "petg"));
+        model.apply(&change).unwrap();
+
+        let shown = flags(&model, &catalog(vec![calibration(0.1)]));
+        assert_eq!(shown["plate"].ready, [PLA, "red"]);
+        assert_eq!(shown["clip"].ready, [PLA, "red"]);
+        assert_eq!(shown["clip"].material, "PLA");
+        assert_eq!(shown["tray"].ready, [""; 0]);
+        assert_eq!(shown["tray"].material, "PETG");
+    }
+
+    /// F-501: a target that breaks a rule has nothing to move to, whatever
+    /// the library holds.
+    #[test]
+    fn a_part_whose_target_breaks_a_rule_has_no_calibration_to_move_to() {
+        let mut target = pinned(&catalog(Vec::new()));
+        target["plate"] = json!("no-such-plate");
+        let model = model(target);
+        let shown = flags(&model, &catalog(vec![calibration(0.1)]));
+        assert!(!shown["plate"].calibrated);
+        assert_eq!(shown["plate"].ready, [""; 0]);
+    }
+}

@@ -76,6 +76,13 @@ impl Executor for CoreExecutor {
                     acw_print::Catalog::builtin().map_err(|e| ToolError::denied(e.to_string()))?;
                 target::set_target(input, model, &catalog)
             }
+            // Built-in data holds no calibration, so nothing moves: the
+            // app's library executor has the user's (F-501).
+            Call::ApplyCalibration(input) => {
+                let catalog =
+                    acw_print::Catalog::builtin().map_err(|e| ToolError::denied(e.to_string()))?;
+                crate::calibration::apply_calibration(input, model, &catalog)
+            }
             Call::DeletePart(input) => delete::delete_part(input, ctx, model),
             // The user's word that a part was printed (F-903).
             Call::RecordPrint(input) => crate::print_record::record_print(input, model),
