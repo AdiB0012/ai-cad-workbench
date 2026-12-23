@@ -1,4 +1,4 @@
-//! The print warnings the user accepted (F-900, AD-17; Appendix A, 2.27).
+//! The print warnings the user accepted (F-900, AD-17; Appendix A, 2.28).
 //!
 //! `accept_warning@1` keeps an accepted warning in the part's graph
 //! (Appendix B, section 2): the check, the target and what the check had

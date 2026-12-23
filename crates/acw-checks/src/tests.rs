@@ -508,7 +508,10 @@ fn the_worst_status_decides_a_part_s_badge() {
     let accepted = [Check::MinWall, Check::SmallestFeature];
     let warned = [pass.clone(), warn.clone()];
     assert_eq!(worst(&warned, &accepted), Some(Status::Note));
-    assert_eq!(worst(&[pass.clone()], &accepted), Some(Status::Pass));
+    assert_eq!(
+        worst(std::slice::from_ref(&pass), &accepted),
+        Some(Status::Pass)
+    );
     assert_eq!(worst(&[fail, pass, warn], &accepted), Some(Status::Fail));
 }
 
