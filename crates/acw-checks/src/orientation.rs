@@ -23,7 +23,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::{Error, part_box, part_corners, point};
+use crate::{Error, Limits, part_box, part_corners, point};
 
 /// Two directions closer than this, in each part, are the same way up.
 const SAME_WAY: f64 = 1e-6;
@@ -221,8 +221,8 @@ struct MeasuredWay {
 }
 
 /// The worker's answer: every way it measured, and the part itself. It
-/// holds for the part whatever it is made for and however it lies, so the
-/// gate keeps it by the part's version and [`request`].
+/// holds for the part however it lies now, and for every target with the
+/// same limits, so the gate keeps it by the part's version and [`request`].
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct Ways {
     orientations: Vec<MeasuredWay>,
@@ -251,8 +251,11 @@ fn same_way(a: [f64; 3], b: [f64; 3]) -> bool {
 
 /// The worker's `query` for the ways to lay a part down: the axes and the
 /// largest flat faces, or with `face` the one way that lays the part on it.
-pub fn request(rules: &Printability, face: Option<&str>) -> Value {
-    let mut query = json!({ "what": "orientations", "max_deg": rules.overhang.max_deg });
+/// `limits` say what prints without support, as the checks take them, so a
+/// small hole or a short bridge costs a way nothing.
+pub fn request(limits: &Limits, face: Option<&str>) -> Value {
+    let mut query = Value::Object(limits.unsupported());
+    query["what"] = json!("orientations");
     if let Some(face) = face {
         query["face"] = json!(face);
     }
@@ -535,9 +538,19 @@ mod tests {
         let mut none = wing();
         none["orientations"] = json!([]);
         assert!(read(&none).is_err());
-        assert_eq!(
-            request(rules(), None),
-            json!({ "what": "orientations", "max_deg": 45.0 })
-        );
+    }
+
+    /// The ways take the same limits as the checks, whatever the load: it
+    /// only scores them.
+    #[test]
+    fn the_ways_are_asked_for_with_what_prints_without_support() {
+        let limits = Limits::of(&target(), Some(Axis::X), rules());
+        let mut query = json!({
+            "what": "orientations", "max_deg": 45.0, "max_ledge_mm": 0.8, "min_gap_mm": 0.08,
+            "max_d_mm": 6.35, "max_span_mm": 10.0
+        });
+        assert_eq!(request(&limits, None), query);
+        query["face"] = json!("wing.end");
+        assert_eq!(request(&limits, Some("wing.end")), query);
     }
 }

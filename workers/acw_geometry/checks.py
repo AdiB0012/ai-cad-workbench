@@ -12,15 +12,36 @@ modeled, or turned as the request's `orientation` says (F-506, `orient.py`).
 A part that cannot lie that way is not checked: the check stops with the
 reason.
 
-- `overhang` takes `max_deg`, the steepest overhang that prints without
-  support, measured from the vertical. A face overhangs where its outward
-  normal points down: a wall is 0 degrees, a ceiling 90. A flat face that
-  faces straight down at the part's lowest point lies on the plate and
-  does not overhang. The answer holds `angle_deg`, the steepest overhang
-  of the part (0 when nothing faces down), `faces`, the names of the faces
-  steeper than the limit, and `unnamed`, how many such faces no feature
-  named. A curved face is measured at the points of its mesh, with the
-  display mesh's tolerances.
+- `overhang`, `horizontal_hole`, `bridge` and `trapped_volume` look at the
+  surface that hangs over too steeply to print by itself. `roofs.py` cuts it
+  into pieces and says which is a hole's top, which is held on both sides as
+  a bridge and which starts in mid-air as an island; whatever is left is an
+  overhang. So a finding belongs to one of these checks alone. They share
+  three limits: `max_deg`, the steepest overhang that prints by itself,
+  measured from the vertical, `max_ledge_mm`, how wide a ledge does, and
+  `min_gap_mm`, the smallest gap that a layer leaves open.
+  - `overhang` answers with `angle_deg`, the steepest overhang of the
+    surface it judges (0 when nothing faces down), and the faces past the
+    limit. A face overhangs where its outward normal points down: a wall is
+    0 degrees, a ceiling 90. A flat face that faces straight down at the
+    part's lowest point lies on the plate and does not overhang. A curved
+    face is measured at the points of its mesh, with the display mesh's
+    tolerances.
+  - `horizontal_hole` takes `max_d_mm` and answers with `widest_mm`, the
+    diameter of the widest round hole whose top hangs over (null without
+    one), and the faces of the holes wider than the limit.
+  - `bridge` takes `max_span_mm` and answers with `longest_mm`, the longest
+    span (null without a bridge), and the faces of the bridges longer than
+    the limit.
+  - `trapped_volume` takes `max_d_mm` and `max_span_mm` too. It answers with
+    `count`, how many closed hollows of the part hold a roof that needs
+    support, which nothing can take out again, and the faces of those roofs.
+- `island` takes `min_gap_mm` and answers with `count`, how many places of
+  the part start in mid-air, and the faces around them.
+- `sharp_corner` takes `load`, the axis of the model the part is mainly
+  loaded along, and `max_turn_deg`. It answers with `count`, how many pairs
+  of faces meet at a sharp inside corner across the load, and their names
+  (`corners.py`).
 - `min_wall` and `smallest_feature` take `min_mm`, the thinnest wall that
   passes, and `max_lean_deg`, how far a face may lean from the vertical and
   still be a wall. Each layer lays a wall's perimeters side by side, so a
@@ -37,10 +58,11 @@ reason.
   that leaves through a face turned more than `CORNER_DEG` from facing it
   measures a corner's tip, not a wall, and does not count. The answer
   holds `thinnest_mm`, the thinnest wall measured (null when no ray
-  counts), `faces`, the names of the faces a ray thinner than
-  `min_mm` started from or ended on, and `unnamed`, how many such faces no
-  feature named. Both checks measure the same rays; only their limits
-  differ.
+  counts), and the faces a ray thinner than `min_mm` started from or ended
+  on. Both checks measure the same rays; only their limits differ.
+
+Every answer lists its faces by name in `faces`, and counts in `unnamed`
+those that no feature named.
 
 A face with several names is listed by the one the fewest faces carry, the
 first in name order among equals, as the window names a face the user
@@ -51,6 +73,8 @@ clicks (F-110). Every list is sorted, so the same part gives the same answer
 from __future__ import annotations
 
 import math
+import re
+from collections.abc import Iterable
 from typing import Any
 
 from OCP.Bnd import Bnd_Box
@@ -58,7 +82,6 @@ from OCP.BRep import BRep_Tool
 from OCP.BRepAdaptor import BRepAdaptor_Surface
 from OCP.BRepBndLib import BRepBndLib
 from OCP.BRepClass import BRepClass_FaceClassifier
-from OCP.BRepLib import BRepLib_ToolTriangulatedShape
 from OCP.BRepLProp import BRepLProp_SLProps
 from OCP.BRepMesh import BRepMesh_IncrementalMesh
 from OCP.BRepTools import BRepTools
@@ -69,34 +92,48 @@ from OCP.TopAbs import TopAbs_IN, TopAbs_REVERSED
 from OCP.TopLoc import TopLoc_Location
 from OCP.TopoDS import TopoDS_Face
 
+from acw_geometry.corners import sharp_corners
 from acw_geometry.mesh import ANGULAR_RAD, deflection
 from acw_geometry.naming import faces_of
 from acw_geometry.orient import Lost, laid
 from acw_geometry.query import QueryError
 from acw_geometry.rebuild import Body, replay
-from acw_geometry.sketch import outward_normal
+from acw_geometry.roofs import Hang, Roof, Roofs, islands_of, needing_support, roofs_of
+from acw_geometry.skin import Skin, skin_of
 
 OVERHANG = "overhang"
+HORIZONTAL_HOLE = "horizontal_hole"
+BRIDGE = "bridge"
+ISLAND = "island"
+TRAPPED_VOLUME = "trapped_volume"
+SHARP_CORNER = "sharp_corner"
 MIN_WALL = "min_wall"
 SMALLEST_FEATURE = "smallest_feature"
 WALL_CHECKS = (MIN_WALL, SMALLEST_FEATURE)
+HANGING = {OVERHANG, HORIZONTAL_HOLE, BRIDGE, ISLAND, TRAPPED_VOLUME}
+# The axes of the model a load runs along, by the names the core gives them.
+LOADS = {"X": (1.0, 0.0, 0.0), "Y": (0.0, 1.0, 0.0), "Z": (0.0, 0.0, 1.0)}
+# The limits that say what hangs over, and what holds it.
+HANG = ("max_deg", "max_ledge_mm", "min_gap_mm")
 # The checks this worker build runs, and the limits each takes.
 CHECKS: dict[str, tuple[str, ...]] = {
-    OVERHANG: ("max_deg",),
+    OVERHANG: HANG,
+    HORIZONTAL_HOLE: (*HANG, "max_d_mm"),
+    BRIDGE: (*HANG, "max_span_mm"),
+    ISLAND: ("min_gap_mm",),
+    TRAPPED_VOLUME: (*HANG, "max_d_mm", "max_span_mm"),
+    SHARP_CORNER: ("load", "max_turn_deg"),
     MIN_WALL: ("min_mm", "max_lean_deg"),
     SMALLEST_FEATURE: ("min_mm", "max_lean_deg"),
 }
 
-# A face counts as steeper than the limit only past this many degrees, so a
-# 45 degree chamfer passes a 45 degree limit whatever the last bit of the
-# kernel's arithmetic says.
-ANGLE_SLACK_DEG = 1e-6
-# A flat face this close to the part's lowest point, in mm, lies on the plate.
-ON_PLATE_MM = 1e-6
-# A normal within this of straight down, as its Z part, faces straight down.
-STRAIGHT_DOWN = 1e-9
-# A wall counts as thinner than its limit only by more than this, in mm, so
-# a wall drawn at the limit passes.
+# The features whose size is a fit: their corners stay as they are.
+FITTED = ("hole", "pin", "alignment_pin", "dovetail", "snap_fit", "split_joint")
+# A normal counts as leaning too far for a wall only past this, as its length
+# seen from above.
+LEAN_SLACK = 1e-9
+# A length counts as past its limit only by more than this, in mm, so a
+# wall or a bridge drawn at the limit passes.
 LENGTH_SLACK_MM = 1e-6
 # A ray's meeting with the body counts from this far from where it starts,
 # in mm, past the face it starts on; far below any wall that prints.
@@ -136,6 +173,10 @@ def check_request(spec: Any) -> str | None:
             return f"{name} takes {', '.join(wanted)}"
         for key in wanted:
             value = limits[key]
+            if key == "load":
+                if not isinstance(value, str) or value not in LOADS:
+                    return f"{name}.load is one of {', '.join(LOADS)}"
+                continue
             if isinstance(value, bool) or not isinstance(value, (int, float)) \
                     or not math.isfinite(value) or value < 0:
                 return f"{name}.{key} is a finite number of at least 0"
@@ -153,8 +194,14 @@ def check(params: dict[str, Any]) -> dict[str, Any]:
     except Lost as lost:
         raise QueryError(lost.code, lost.detail, lost.reference) from lost
     answer: dict[str, Any] = {"part": params["part"]}
-    if OVERHANG in spec:
-        answer[OVERHANG] = overhang(bodies, float(spec[OVERHANG]["max_deg"]))
+    if HANGING & set(spec):
+        answer.update(hanging(bodies, {name: spec[name] for name in HANGING & set(spec)}))
+    if SHARP_CORNER in spec:
+        # The load runs along an axis of the model, however the part lies.
+        modeled = [body for _, body in sorted(state.bodies.items())]
+        fitted = {f["id"] for f in params["features"] if f["type"] in FITTED}
+        answer[SHARP_CORNER] = corners(modeled, fitted, spec[SHARP_CORNER]["load"],
+                                       float(spec[SHARP_CORNER]["max_turn_deg"]))
     # The rays of each lean are cast once, for both wall checks.
     rays: dict[float, list[Ray]] = {}
     for name in WALL_CHECKS:
@@ -166,30 +213,85 @@ def check(params: dict[str, Any]) -> dict[str, Any]:
     return answer
 
 
-def overhang(bodies: list[Body], max_deg: float) -> dict[str, Any]:
-    """The steepest overhang of `bodies` and the faces past `max_deg`."""
-    lowest = min(_lowest(body) for body in bodies)
-    steepest = 0.0
-    named: set[str] = set()
-    unnamed = 0
-    for body in bodies:
-        shape = body.shape
-        # A triangulation the shape carries would make the points depend
-        # on what was meshed before (NF-09).
-        BRepTools.Clean_s(shape)
-        BRepMesh_IncrementalMesh(shape, deflection(shape), False, ANGULAR_RAD, False)
-        counts = body.names.counts()
-        for face in faces_of(shape):
-            angle = _steepest(face, lowest)
-            steepest = max(steepest, angle)
-            if angle <= max_deg + ANGLE_SLACK_DEG:
-                continue
-            name = name_of(body, face, counts)
+class _Named:
+    """The faces of a skin by the name a finding gives them."""
+
+    def __init__(self, bodies: list[Body], skin: Skin) -> None:
+        self._bodies = bodies
+        self._skin = skin
+        self._counts = [body.names.counts() for body in bodies]
+
+    def listed(self, faces: Iterable[int]) -> dict[str, Any]:
+        """The names of `faces`, and how many have none."""
+        named: set[str] = set()
+        unnamed = 0
+        for number in sorted(set(faces)):
+            held = self._skin.faces[number]
+            name = name_of(self._bodies[held.body], held.face, self._counts[held.body])
             if name is None:
                 unnamed += 1
             else:
                 named.add(name)
-    return {"angle_deg": steepest, "faces": sorted(named), "unnamed": unnamed}
+        return {"faces": sorted(named), "unnamed": unnamed}
+
+
+def hanging(bodies: list[Body], spec: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    """The answers of the checks in `spec` that look at what hangs over."""
+    skin = skin_of(bodies)
+    lowest = min(_lowest(body) for body in bodies)
+    named = _Named(bodies, skin)
+    # Checks with the same shared limits, as the core sends them, read the
+    # same roofs.
+    cut: dict[Hang, Roofs] = {}
+    answer: dict[str, Any] = {}
+    for name in sorted(spec):
+        limits = spec[name]
+        if name == ISLAND:
+            islands = islands_of(skin, lowest, float(limits["min_gap_mm"]))
+            answer[name] = {"count": len(islands), **named.listed(f for around in islands for f in around)}
+            continue
+        hang = Hang(*(float(limits[key]) for key in HANG))
+        if hang not in cut:
+            cut[hang] = roofs_of(skin, lowest, hang)
+        found = cut[hang]
+        if name == OVERHANG:
+            past = [roof for roof in found.roofs if roof.kind == "overhang"]
+            answer[name] = {"angle_deg": found.steepest_deg}
+        elif name == HORIZONTAL_HOLE:
+            holes = [roof for roof in found.roofs if roof.kind == "hole"]
+            past = [roof for roof in holes if _past(roof, float(limits["max_d_mm"]))]
+            answer[name] = {"widest_mm": max((roof.size_mm for roof in holes), default=None)}
+        elif name == BRIDGE:
+            bridges = [roof for roof in found.roofs if roof.kind == "bridge"]
+            past = [roof for roof in bridges if _past(roof, float(limits["max_span_mm"]))]
+            answer[name] = {"longest_mm": max((roof.size_mm for roof in bridges), default=None)}
+        else:
+            past = [roof for roof in needing_support(found, float(limits["max_d_mm"]),
+                                                     float(limits["max_span_mm"]))
+                    if skin.faces[roof.faces[0]].hollow >= 0]
+            answer[name] = {"count": len({skin.faces[roof.faces[0]].hollow for roof in past})}
+        answer[name].update(named.listed(f for roof in past for f in roof.faces))
+    return answer
+
+
+def _past(roof: Roof, limit: float) -> bool:
+    return roof.size_mm > limit + LENGTH_SLACK_MM
+
+
+def corners(bodies: list[Body], fitted: set[str], load: str, max_turn_deg: float) -> dict[str, Any]:
+    """The sharp inside corners of `bodies` across the axis `load`. The
+    faces that the features `fitted` made keep theirs."""
+    skin = skin_of(bodies)
+    kept = {i for i, held in enumerate(skin.faces)
+            if any(_made_by(name) in fitted for name in bodies[held.body].names.names_of(held.face))}
+    pairs = sharp_corners(skin, LOADS[load], max_turn_deg, kept)
+    return {"count": len(pairs), **_Named(bodies, skin).listed(f for pair in pairs for f in pair)}
+
+
+def _made_by(name: str) -> str:
+    """The feature that first made the face `name`: a copy's name ends in the
+    name of the face it copies (Appendix B, 5.1)."""
+    return re.split(r"[\[.]", name.rsplit("/", 1)[-1], maxsplit=1)[0]
 
 
 # One measured ray: the wall's thickness there, and the faces it started
@@ -414,7 +516,7 @@ def _level_inward(surface: BRepAdaptor_Surface, sign: float, u: float, v: float,
     level = math.hypot(x, y)
     # The outward normal of a wall leans at most `max_lean_deg` from level;
     # the ray runs level, into the material.
-    if level < level_min - STRAIGHT_DOWN:
+    if level < level_min - LEAN_SLACK:
         return None
     return props.Value(), gp_Dir(-x / level, -y / level, 0.0)
 
@@ -465,34 +567,3 @@ def _lowest(body: Body) -> float:
     box = Bnd_Box()
     BRepBndLib.AddOptimal_s(body.shape, box, False, False)
     return box.CornerMin().Z()
-
-
-def _overhang_deg(z: float) -> float:
-    """The overhang of a surface whose outward normal has `z` as its Z part:
-    0 for a wall or a face that looks up, 90 for one that looks straight
-    down."""
-    return math.degrees(math.asin(min(1.0, max(0.0, -z))))
-
-
-def _steepest(face: TopoDS_Face, lowest: float) -> float:
-    """The steepest overhang of `face`, in degrees; 0 for a face on the
-    plate."""
-    surface = BRepAdaptor_Surface(face)
-    if surface.GetType() == GeomAbs_Plane:
-        plane = surface.Plane()
-        z = outward_normal(face, plane)[2]
-        if z <= -1.0 + STRAIGHT_DOWN and abs(plane.Location().Z() - lowest) <= ON_PLATE_MM:
-            return 0.0
-        return _overhang_deg(z)
-    location = TopLoc_Location()
-    triangulation = BRep_Tool.Triangulation_s(face, location)
-    if triangulation is None:
-        return 0.0
-    # The surface's own normals, turned round where the face is reversed in
-    # its solid, point out of the material, as the display mesh's do.
-    BRepLib_ToolTriangulatedShape.ComputeNormals_s(face, triangulation)
-    transform = location.Transformation()
-    sign = -1.0 if face.Orientation() == TopAbs_REVERSED else 1.0
-    lowest_z = min(sign * triangulation.Normal(i).Transformed(transform).Z()
-                   for i in range(1, triangulation.NbNodes() + 1))
-    return _overhang_deg(lowest_z)

@@ -2,7 +2,10 @@
   // The issues panel's checks (F-504, F-802): each part's results against
   // its target, with green, yellow and red badges. A finding that names
   // faces has a Show button, which selects them and frames them in the
-  // viewport. A check that could not run shows an empty badge and why.
+  // viewport. A note, such as a sharp corner, shows one too, but leaves the
+  // part green. The checks that found nothing of their kind, such as no
+  // bridge, share one line. A check that could not run shows an empty badge
+  // and why.
   // A part whose holes take their size from a default fit table, or from
   // another calibration than the one in Settings, shows a note with the one
   // click that moves what is made for that printer and material to the
@@ -15,6 +18,7 @@
   import {
     checkName,
     checksError,
+    foundNothing,
     notCheckedDetail,
     resultDetail,
     resultLabel,
@@ -41,10 +45,13 @@
   const showId = (part: string, result: CheckResult) => `checks.show.${part}.${result.check}`;
   /**
    * The part's badge: a warning or a failure shows whatever else ran; a
-   * check that could not run keeps a pass from showing green.
+   * check that could not run keeps a pass from showing green, and a note
+   * does not.
    */
-  const partBadge = (part: PartChecks) =>
-    part.worst === 'warn' || part.worst === 'fail' || part.not_checked.length === 0 ? (part.worst ?? 'none') : 'none';
+  const partBadge = ({ worst, not_checked }: PartChecks) => {
+    if (worst === 'warn' || worst === 'fail') return worst;
+    return worst !== null && not_checked.length === 0 ? 'pass' : 'none';
+  };
   const shows = (result: CheckResult) => result.status !== 'pass' && (result.faces?.length ?? 0) > 0;
 
   let root = $state<HTMLElement>();
@@ -155,6 +162,7 @@
       <div class="refused"><EditResultLine result={refused} /></div>
     {/if}
     {#each core.checks as part (part.part)}
+      {@const nothing = part.results.filter(foundNothing)}
       <section class="part" aria-label={part.part} data-part={part.part} data-state={part.state} tabindex="-1">
         <div class="head">
           <span class={['badge', partBadge(part)]} aria-hidden="true"></span>
@@ -168,7 +176,7 @@
         {#if part.results.length > 0 || part.not_checked.length > 0 || part.fits || showsOrientation(part)}
           <ul>
             <PartOrientation checks={part} bind:open={compared[part.part]} />
-            {#each part.results as result (result.check)}
+            {#each part.results.filter((result) => !foundNothing(result)) as result (result.check)}
               <li data-check={result.check} data-status={result.status} tabindex="-1">
                 <span class={['badge', result.status]} aria-hidden="true"></span>
                 <span class="label">{resultLabel(result)}</span>
@@ -177,6 +185,14 @@
                 <span class="status">{statusName(result.status)}</span>
               </li>
             {/each}
+            {#if nothing.length > 0}
+              <li data-check="nothing" data-status="pass" tabindex="-1">
+                <span class="badge pass" aria-hidden="true"></span>
+                <span class="label">{t('checks.nothing')}</span>
+                <span class="detail">{t('checks.detail.nothing', { checks: nothing.map((r) => checkName(r.check)).join(', ') })}</span>
+                <span class="status">{statusName('pass')}</span>
+              </li>
+            {/if}
             {#each part.not_checked as skipped (skipped.check)}
               <li data-check={skipped.check} data-status="not_checked" tabindex="-1">
                 <span class="badge none" aria-hidden="true"></span>
@@ -284,6 +300,7 @@
   .part :global(.badge.fail) {
     background: var(--bad);
   }
+  .part :global(.badge.note),
   .part :global(.badge.none) {
     border: 1.5px solid var(--muted);
   }

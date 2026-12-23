@@ -2,8 +2,8 @@
 //! docs/architecture.md, "Checks and targets").
 //!
 //! A check result says how a part came out against its manufacturing
-//! target: pass, warn or fail, with what was measured and the limit it was
-//! measured against. The limits are finished numbers from the target and
+//! target: pass, note, warn or fail, with what was measured and the limit it
+//! was measured against. The limits are finished numbers from the target and
 //! the rules engine (AD-04); the geometry worker only measures. This crate
 //! holds no state and calls no worker: the rebuild gate in `acw-tools` runs
 //! the checks and keeps their results.
@@ -22,7 +22,9 @@
 //!
 //! A check whose limit the target does not give, such as the minimum wall
 //! of a printer whose line width is not known, does not run: the part's
-//! checks name it with the reason, and it never passes on a guess.
+//! checks name it with the reason, and it never passes on a guess. The sharp
+//! corners of a part whose main load nobody named are no question at all, so
+//! that check is left out ([`Limits::concerning`]).
 //!
 //! A finding never blocks a commit; only a failed rebuild does (AD-17).
 
@@ -33,6 +35,7 @@ use std::fmt;
 use std::sync::OnceLock;
 
 use acw_print::{Target, VolumeVerdict};
+use acw_rules::orientation::Axis;
 use acw_rules::printability::{self, Printability};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -47,22 +50,38 @@ use serde_json::{Map, Value, json};
 #[serde(rename_all = "snake_case")]
 #[schemars(inline)]
 pub enum Check {
-    // Faces that overhang more steeply than prints without support.
+    // Faces that overhang more steeply than prints without support, with
+    // nothing on both sides to hold them.
     Overhang,
+    // Round holes on their side, too wide for their top to hold.
+    HorizontalHole,
+    // Level roofs held at both ends, too long to bridge.
+    Bridge,
+    // Places that start in mid-air.
+    Island,
+    // Closed hollows whose roof needs support, which nothing takes out.
+    TrappedVolume,
     // Walls thinner than the material's minimum wall on the nozzle.
     MinWall,
     // Details smaller than the nozzle can draw.
     SmallestFeature,
+    // Sharp inside corners across the part's main load.
+    SharpCorner,
     // The part's fit in the target's usable volume (F-802).
     BuildVolume,
 }
 
 impl Check {
     /// Every check, in the order results list them.
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 9] = [
         Self::Overhang,
+        Self::HorizontalHole,
+        Self::Bridge,
+        Self::Island,
+        Self::TrappedVolume,
         Self::MinWall,
         Self::SmallestFeature,
+        Self::SharpCorner,
         Self::BuildVolume,
     ];
 
@@ -70,8 +89,13 @@ impl Check {
     pub fn name(self) -> &'static str {
         match self {
             Self::Overhang => "overhang",
+            Self::HorizontalHole => "horizontal_hole",
+            Self::Bridge => "bridge",
+            Self::Island => "island",
+            Self::TrappedVolume => "trapped_volume",
             Self::MinWall => "min_wall",
             Self::SmallestFeature => "smallest_feature",
+            Self::SharpCorner => "sharp_corner",
             Self::BuildVolume => "build_volume",
         }
     }
@@ -80,6 +104,12 @@ impl Check {
     /// target and the rebuild result.
     pub fn needs_worker(self) -> bool {
         WORKER.contains(&self)
+    }
+
+    /// Whether a finding of it is only a note, which holds nothing: the
+    /// part prints as it is, but could be stronger.
+    pub fn only_notes(self) -> bool {
+        self == Self::SharpCorner
     }
 
     /// Whether this version runs it.
@@ -98,10 +128,19 @@ impl fmt::Display for Check {
 pub const CORE: &[Check] = &[Check::BuildVolume];
 
 /// The checks the geometry worker measures.
-pub const WORKER: &[Check] = &[Check::Overhang, Check::MinWall, Check::SmallestFeature];
+pub const WORKER: &[Check] = &[
+    Check::Overhang,
+    Check::HorizontalHole,
+    Check::Bridge,
+    Check::Island,
+    Check::TrappedVolume,
+    Check::MinWall,
+    Check::SmallestFeature,
+    Check::SharpCorner,
+];
 
 /// How a check came out. The window shows pass green, warn yellow and fail
-/// red (spec section 7).
+/// red (spec section 7); a note is grey and leaves the part green.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
 )]
@@ -109,6 +148,8 @@ pub const WORKER: &[Check] = &[Check::Overhang, Check::MinWall, Check::SmallestF
 #[schemars(inline)]
 pub enum Status {
     Pass,
+    /// It prints as it is, but could be better: this holds nothing.
+    Note,
     /// It prints, but not as it lies: it needs support, or comes out weak.
     Warn,
     /// It does not print as it lies.
@@ -125,6 +166,11 @@ pub struct CheckResult {
     pub value_mm: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit_mm: Option<f64>,
+    /// How many there are: of island the places that start in mid-air, of
+    /// trapped_volume the hollows, of sharp_corner the pairs of faces that
+    /// meet at one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub count: Option<u32>,
     /// The overhang check's steepest overhang, from the vertical.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub angle_deg: Option<f64>,
@@ -167,6 +213,7 @@ impl CheckResult {
             status,
             value_mm: None,
             limit_mm: None,
+            count: None,
             angle_deg: None,
             limit_deg: None,
             faces: None,
@@ -256,6 +303,24 @@ pub struct Limits {
     /// The steepest overhang that prints without support, from the
     /// vertical.
     pub overhang_max_deg: f64,
+    /// How wide a strip beside a bridge may hang free at one end, in mm,
+    /// from the nozzle.
+    pub max_ledge_mm: f64,
+    /// The widest gap that closes as it prints, in mm: a part starts in
+    /// mid-air only over a wider one. From the thinnest layer of the
+    /// target's nozzle.
+    pub min_gap_mm: f64,
+    /// The widest round hole that prints on its side without support, by
+    /// its diameter in mm.
+    pub hole_max_d_mm: f64,
+    /// The longest bridge that prints without support, in mm.
+    pub bridge_max_span_mm: f64,
+    /// How far a surface may turn at an inside corner before it is sharp,
+    /// in degrees.
+    pub corner_max_turn_deg: f64,
+    /// The axis of the model the part is mainly loaded along, as the user
+    /// named it (F-506).
+    pub load: Option<Axis>,
     /// How far a face may lean from the vertical and still be a wall.
     pub wall_max_lean_deg: f64,
     /// The thinnest wall that prints well, in mm: the material's minimum
@@ -267,8 +332,15 @@ pub struct Limits {
 }
 
 impl Limits {
-    /// The limits for a part made for `target`.
-    pub fn of(target: &Target, rules: &Printability) -> Self {
+    /// The limits for a part made for `target` and mainly loaded along
+    /// `load`, if the user named that.
+    pub fn of(target: &Target, load: Option<Axis>, rules: &Printability) -> Self {
+        let nozzle_mm = target.nozzle.diameter_mm;
+        // The target's own rules hold it to one of its printer's nozzles.
+        let layer_mm = target
+            .printer
+            .nozzle(nozzle_mm, target.nozzle.material)
+            .map_or(0.0, |nozzle| nozzle.min_layer_mm);
         let perimeters = target.material.min_wall.perimeters;
         let min_wall_mm = match target.print_defaults() {
             Some(defaults) => Ok(f64::from(perimeters) * defaults.line_width_mm),
@@ -280,23 +352,62 @@ impl Limits {
                 // NF-12: an imported printer's name came from a slicer's
                 // file, and this reason reaches the model.
                 target.printer.label(),
-                target.nozzle.diameter_mm
+                nozzle_mm
             )),
         };
         Self {
             overhang_max_deg: rules.overhang.max_deg,
+            max_ledge_mm: rules.bridge.ledge_nozzles * nozzle_mm,
+            min_gap_mm: rules.island.gap_layers * layer_mm,
+            hole_max_d_mm: rules.horizontal_hole.max_d_mm,
+            bridge_max_span_mm: rules.bridge.max_span_mm,
+            corner_max_turn_deg: rules.sharp_corner.max_turn_deg,
+            load,
             wall_max_lean_deg: rules.walls.max_lean_deg,
             min_wall_mm,
-            smallest_feature_mm: rules.smallest_feature.nozzles * target.nozzle.diameter_mm,
+            smallest_feature_mm: rules.smallest_feature.nozzles * nozzle_mm,
         }
+    }
+
+    /// The checks among `wanted` that say something about the part at all.
+    /// Corners are weak where a load turns, so a part whose main load nobody
+    /// named has none to note.
+    pub fn concerning(&self, wanted: &[Check]) -> Vec<Check> {
+        let concerns = |check: Check| check != Check::SharpCorner || self.load.is_some();
+        wanted.iter().copied().filter(|&c| concerns(c)).collect()
     }
 
     /// Why `check` cannot run against these limits, or `None`.
     pub fn unknown(&self, check: Check) -> Option<&str> {
         match (check, &self.min_wall_mm) {
             (Check::MinWall, Err(why)) => Some(why),
+            (Check::SharpCorner, _) if self.load.is_none() => {
+                Some("the part's main load is not known: name its axis with set_orientation load")
+            }
             _ => None,
         }
+    }
+
+    /// The limits that say what hangs over and what holds it. The worker
+    /// tells holes, bridges and islands from overhangs by them.
+    fn hang(&self) -> Map<String, Value> {
+        [
+            ("max_deg", self.overhang_max_deg),
+            ("max_ledge_mm", self.max_ledge_mm),
+            ("min_gap_mm", self.min_gap_mm),
+        ]
+        .into_iter()
+        .map(|(key, value)| (key.to_string(), json!(value)))
+        .collect()
+    }
+
+    /// The limits that say what prints without support, in the worker's
+    /// words.
+    pub(crate) fn unsupported(&self) -> Map<String, Value> {
+        let mut limits = self.hang();
+        limits.insert("max_d_mm".into(), json!(self.hole_max_d_mm));
+        limits.insert("max_span_mm".into(), json!(self.bridge_max_span_mm));
+        limits
     }
 
     /// What the worker's `check` takes for `check`: its limits, or `None`
@@ -304,10 +415,22 @@ impl Limits {
     pub fn for_worker(&self, check: Check) -> Option<Value> {
         let wall =
             |min_mm: f64| json!({ "min_mm": min_mm, "max_lean_deg": self.wall_max_lean_deg });
+        let hang = |key: &str, value: f64| {
+            let mut limits = self.hang();
+            limits.insert(key.into(), json!(value));
+            Value::Object(limits)
+        };
         match check {
-            Check::Overhang => Some(json!({ "max_deg": self.overhang_max_deg })),
+            Check::Overhang => Some(Value::Object(self.hang())),
+            Check::HorizontalHole => Some(hang("max_d_mm", self.hole_max_d_mm)),
+            Check::Bridge => Some(hang("max_span_mm", self.bridge_max_span_mm)),
+            Check::Island => Some(json!({ "min_gap_mm": self.min_gap_mm })),
+            Check::TrappedVolume => Some(Value::Object(self.unsupported())),
             Check::MinWall => self.min_wall_mm.as_ref().ok().map(|&mm| wall(mm)),
             Check::SmallestFeature => Some(wall(self.smallest_feature_mm)),
+            Check::SharpCorner => self.load.map(
+                |load| json!({ "load": load.name(), "max_turn_deg": self.corner_max_turn_deg }),
+            ),
             Check::BuildVolume => None,
         }
     }
@@ -327,8 +450,8 @@ pub fn worker_request(limits: &Limits, wanted: &[Check]) -> Option<Value> {
 /// worker lists faces, so a 45 degree chamfer passes a 45 degree limit.
 pub const ANGLE_SLACK_DEG: f64 = 1e-6;
 
-/// A wall is thinner than its limit only by more than this, in mm, as the
-/// worker lists faces, so a wall drawn at the limit passes (NF-21).
+/// A length is past its limit only by more than this, in mm, as the worker
+/// lists faces, so a wall or a bridge drawn at the limit passes (NF-21).
 pub const LENGTH_SLACK_MM: f64 = 1e-6;
 
 /// The results of the worker checks among `wanted`, from the worker's
@@ -346,6 +469,16 @@ pub fn read_answer(
             .ok_or_else(|| Error::Answer(format!("has no {check}")))?;
         results.push(match check {
             Check::Overhang => overhang(limits, measured)?,
+            // The top of a wide hole and a long bridge sag: both print, but
+            // need support to come out true.
+            Check::HorizontalHole => longest(check, "widest_mm", limits.hole_max_d_mm, measured)?,
+            Check::Bridge => longest(check, "longest_mm", limits.bridge_max_span_mm, measured)?,
+            // A layer in mid-air has nothing to lie on: it does not print.
+            Check::Island => counted(check, Status::Fail, measured)?,
+            // It prints, with the support left inside for good or without
+            // any, sagging.
+            Check::TrappedVolume => counted(check, Status::Warn, measured)?,
+            Check::SharpCorner => counted(check, Status::Note, measured)?,
             // A wall a little thinner than its perimeters prints, but weak.
             Check::MinWall => {
                 let Ok(limit) = limits.min_wall_mm else {
@@ -389,6 +522,51 @@ fn overhang(limits: &Limits, measured: &Value) -> Result<CheckResult, Error> {
     })
 }
 
+/// The length an answer gives under `key`; `None` when nothing was there to
+/// measure.
+fn length(check: Check, key: &str, measured: &Value) -> Result<Option<f64>, Error> {
+    let missing = || Error::Answer(format!("gives no {check} {key}"));
+    match measured.get(key).ok_or_else(missing)? {
+        Value::Null => Ok(None),
+        value => value
+            .as_f64()
+            .filter(|mm| mm.is_finite() && *mm >= 0.0)
+            .map(Some)
+            .ok_or_else(missing),
+    }
+}
+
+/// A check of a length that needs support past `limit`: the longest one
+/// there is, given under `key`.
+fn longest(check: Check, key: &str, limit: f64, measured: &Value) -> Result<CheckResult, Error> {
+    let value = length(check, key, measured)?;
+    let status = match value {
+        Some(mm) if mm > limit + LENGTH_SLACK_MM => Status::Warn,
+        _ => Status::Pass,
+    };
+    Ok(CheckResult {
+        value_mm: value,
+        limit_mm: Some(limit),
+        faces: Some(names(measured)?),
+        ..CheckResult::new(check, status)
+    })
+}
+
+/// A check that finds places of a kind the part had better not have: it
+/// comes out as `any` when there are some.
+fn counted(check: Check, any: Status, measured: &Value) -> Result<CheckResult, Error> {
+    let count = measured
+        .get("count")
+        .and_then(Value::as_u64)
+        .and_then(|n| u32::try_from(n).ok())
+        .ok_or_else(|| Error::Answer(format!("gives no {check} count")))?;
+    Ok(CheckResult {
+        count: Some(count),
+        faces: Some(names(measured)?),
+        ..CheckResult::new(check, if count > 0 { any } else { Status::Pass })
+    })
+}
+
 /// A wall check: the thinnest wall against `limit`, `below` when it is
 /// thinner. A part with no face that counts as a wall passes, with nothing
 /// measured.
@@ -398,15 +576,7 @@ fn thinnest(
     below: Status,
     measured: &Value,
 ) -> Result<CheckResult, Error> {
-    let value = match measured.get("thinnest_mm") {
-        None => return Err(Error::Answer(format!("gives no {check} thinnest_mm"))),
-        Some(Value::Null) => None,
-        Some(v) => Some(
-            v.as_f64()
-                .filter(|t| t.is_finite() && *t >= 0.0)
-                .ok_or_else(|| Error::Answer(format!("gives no {check} thinnest_mm")))?,
-        ),
-    };
+    let value = length(check, "thinnest_mm", measured)?;
     let faces = names(measured)?;
     let status = match value {
         Some(t) if t < limit - LENGTH_SLACK_MM => below,
@@ -448,7 +618,7 @@ pub fn core_results(
     for &check in wanted.iter().filter(|c| CORE.contains(c)) {
         results.push(match check {
             Check::BuildVolume => build_volume(target, rebuilt)?,
-            Check::Overhang | Check::MinWall | Check::SmallestFeature => continue,
+            _ => continue,
         });
     }
     Ok(results)

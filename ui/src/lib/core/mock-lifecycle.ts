@@ -17,6 +17,7 @@ import type {
   PartChecks,
   PartMesh,
   PartView,
+  PrintCheckStatus,
   PrintView,
 } from './types';
 
@@ -42,8 +43,22 @@ export const MOCK_MODELED: Lifecycle = {
   next: { step: 'checked', blockers: [] },
 };
 
-/** The checks this version runs, as `acw_checks::CORE` and `WORKER` list them. */
-export const REQUIRED_CHECKS: CheckName[] = ['overhang', 'min_wall', 'smallest_feature', 'build_volume'];
+/** The checks a part must pass, as `acw_checks::CORE` and `WORKER` list them. A sharp corner is only a note, so nothing waits for it. */
+export const REQUIRED_CHECKS: CheckName[] = [
+  'overhang',
+  'horizontal_hole',
+  'bridge',
+  'island',
+  'trapped_volume',
+  'min_wall',
+  'smallest_feature',
+  'build_volume',
+];
+
+/** Whether a check's status is a finding, which holds the part: a note is none. */
+export function isFinding(status: PrintCheckStatus): status is 'warn' | 'fail' {
+  return status === 'warn' || status === 'fail';
+}
 
 /**
  * A stand-in for a part's version (AD-14): its features as a rebuild reads
@@ -139,7 +154,7 @@ export function mockLifecycle(
   // F-904: the user said of such a print that everything fits.
   const confirmed = came.some((p) => p.version === short && p.confirmed);
   const results = checks?.results ?? [];
-  const warnings = results.filter((r) => r.status !== 'pass').length;
+  const warnings = results.filter((r) => isFinding(r.status)).length;
   // A check the target cannot measure does not hold the part.
   const required = REQUIRED_CHECKS.filter((c) => !checks?.not_checked.some((n) => n.check === c));
   const checked = warnings === 0 && required.every((c) => results.some((r) => r.check === c));
@@ -198,7 +213,7 @@ function mockNextStep(
       if (facts.stopped) blockers.push({ kind: 'rebuild_stopped' });
       if (!facts.targeted) blockers.push({ kind: 'no_target' });
       for (const result of facts.checks) {
-        if (result.status !== 'pass') blockers.push({ kind: 'finding', check: result.check, outcome: result.status });
+        if (isFinding(result.status)) blockers.push({ kind: 'finding', check: result.check, outcome: result.status });
       }
       if (!facts.building && !facts.stopped && facts.targeted) {
         for (const check of facts.required) {

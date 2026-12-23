@@ -290,8 +290,8 @@ impl RetargetedPart {
     }
 }
 
-/// The checks whose status differs. A check that passes now and had no
-/// result before is no news, and one without a result now is news only when
+/// The checks whose status differs. A check that passes now, or only notes,
+/// and had no result before is no news, and one without a result now is news only when
 /// the target cannot measure it: `error` speaks for the others.
 fn check_changes(was: Option<&Stand>, now: &Stand) -> Vec<CheckChange> {
     let result = |stand: &Stand, check| stand.results.iter().find(|r| r.check == check).cloned();
@@ -301,7 +301,7 @@ fn check_changes(was: Option<&Stand>, now: &Stand) -> Vec<CheckChange> {
             let before = was.and_then(|s| result(s, check)).map(|r| r.status);
             let after = result(now, check);
             let differs = match (before, after.as_ref().map(|r| r.status)) {
-                (None, Some(status)) => status != Status::Pass,
+                (None, Some(status)) => status > Status::Note,
                 (Some(_), None) => now.not_checked.contains(&check),
                 (before, after) => before != after,
             };

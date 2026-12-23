@@ -2,7 +2,8 @@
 //! targets").
 //!
 //! A part is checked against the target it is made for, with the limits
-//! that target and the rules engine give (AD-04). Core checks read the
+//! that target and the rules engine give (AD-04), and the main load the
+//! user named (F-506). Core checks read the
 //! rebuild the gate kept; worker checks go to the geometry worker's
 //! `check` and are kept by the part's version, how it lies on the plate
 //! (F-506) and their limits, so an unchanged part is never checked twice. A
@@ -35,6 +36,14 @@ pub struct PartChecked {
     pub failed: Option<ToolError>,
 }
 
+/// What a part is measured against: its target, by name, and the finished
+/// numbers.
+struct Against {
+    name: String,
+    target: acw_print::Target,
+    limits: Limits,
+}
+
 /// A check's failure as the gate keeps it. One that lasts is the part's
 /// own and is reported each time; a crash or a time limit is tried again
 /// by the next call that runs checks.
@@ -58,7 +67,8 @@ impl Gate {
     /// The checks among `wanted` of `part` in `state`, against the target
     /// the part is made for. With `run`, a rebuild or a worker check that
     /// is not kept is made now; without, it waits. Only checks this version
-    /// runs are run.
+    /// runs are run, and only those that concern the part: a part whose main
+    /// load nobody named has no `sharp_corner` ([`Limits::concerning`]).
     ///
     /// The error says why the part cannot be checked at all: it does not
     /// exist, its request or its rebuild fails, or it has no target that
@@ -71,7 +81,21 @@ impl Gate {
         run: bool,
     ) -> Result<PartChecked, ToolError> {
         let request = self.wanted(state, part)?;
-        self.checks_of(state, part, &request, wanted, run)
+        let against = Self::limits_of(state, part)?;
+        let wanted = against.limits.concerning(wanted);
+        self.checks_of(part, &request, &against, &wanted, run)
+    }
+
+    /// What `part` of `state` is measured against, or why it cannot be.
+    fn limits_of(state: &ProjectState, part: &str) -> Result<Against, ToolError> {
+        let (name, target) = Self::target_of(state, part)?;
+        let load = crate::orientation::of(state, part).and_then(|o| o.load);
+        let limits = Limits::of(&target, load, rules(part)?);
+        Ok(Against {
+            name,
+            target,
+            limits,
+        })
     }
 
     /// The request of `part` in `state`, or why the part cannot be checked.
@@ -118,14 +142,17 @@ impl Gate {
     /// [`Gate::part_checks`] on the part as `request` lays it on the plate.
     fn checks_of(
         &mut self,
-        state: &ProjectState,
         part: &str,
         request: &Value,
+        against: &Against,
         wanted: &[Check],
         run: bool,
     ) -> Result<PartChecked, ToolError> {
-        let (target_name, target) = Self::target_of(state, part)?;
-        let limits = Limits::of(&target, rules(part)?);
+        let Against {
+            name,
+            target,
+            limits,
+        } = against;
         let version = version(request);
         let lies = lies(request);
         let asked: Vec<Check> = Check::ALL
@@ -147,12 +174,12 @@ impl Gate {
             .into_iter()
             .filter(|&c| limits.unknown(c).is_none())
             .collect();
-        let key = |check: Check| Kept::key(&version, &lies, check, &limits);
+        let key = |check: Check| Kept::key(&version, &lies, check, limits);
         let mut checked = PartChecked {
             checks: PartChecks {
                 part: part.to_string(),
                 version: version.clone(),
-                target: target_name,
+                target: name.clone(),
                 results: Vec::new(),
                 not_checked,
             },
@@ -173,7 +200,7 @@ impl Gate {
             return Ok(checked);
         }
         match rebuilt {
-            Some(Ok(rebuilt)) => match acw_checks::core_results(&target, &rebuilt, &wanted) {
+            Some(Ok(rebuilt)) => match acw_checks::core_results(target, &rebuilt, &wanted) {
                 Ok(results) => checked.checks.results = results,
                 // A part with no body is refused as the worker refuses it
                 // for its checks. The worker would find no more, so it is
@@ -199,7 +226,7 @@ impl Gate {
                         err: err.clone(),
                         lasting: false,
                     };
-                    let room = 3 * self.room;
+                    let room = acw_checks::WORKER.len() * self.room;
                     for &check in &wanted {
                         self.checks.put(key(check), Err(failed.clone()), room);
                     }
@@ -226,7 +253,7 @@ impl Gate {
         }
         if !missing.is_empty() {
             if run {
-                if let Err(err) = self.run_checks(part, request, &version, &limits, &missing) {
+                if let Err(err) = self.run_checks(part, request, &version, limits, &missing) {
                     checked.failed = Some(err);
                 }
                 for &check in &missing {
@@ -276,7 +303,7 @@ impl Gate {
         if let Some(fields) = call.as_object_mut() {
             fields.insert("checks".into(), spec);
         }
-        let room = 3 * self.room;
+        let room = acw_checks::WORKER.len() * self.room;
         let lies = lies(request);
         let answer = self
             .geometry
@@ -314,22 +341,24 @@ impl Gate {
         input: &CheckPrintabilityInput,
     ) -> Result<Envelope, ToolError> {
         let part = input.part.as_str();
-        let wanted: Vec<Check> = match &input.checks {
-            None => Check::ALL.into_iter().filter(|c| c.runs()).collect(),
-            Some(asked) => {
-                if let Some((i, check)) = asked.iter().enumerate().find(|(_, c)| !c.runs()) {
-                    return Err(ToolError::invalid(
-                        format!("checks[{i}]"),
-                        format!("this version does not run the {check} check yet"),
-                    )
-                    .in_part(part));
-                }
-                asked.clone()
-            }
-        };
+        let asked = input.checks.iter().flatten();
+        if let Some((i, check)) = asked.enumerate().find(|(_, c)| !c.runs()) {
+            return Err(ToolError::invalid(
+                format!("checks[{i}]"),
+                format!("this version does not run the {check} check yet"),
+            )
+            .in_part(part));
+        }
         let request = self.wanted(state, part)?;
         let request = self.laid(state, part, request, input.orientation)?;
-        let checked = self.checks_of(state, part, &request, &wanted, true)?;
+        let against = Self::limits_of(state, part)?;
+        // A check asked for by name that does not concern the part says why
+        // it did not run.
+        let wanted = match &input.checks {
+            Some(asked) => asked.clone(),
+            None => against.limits.concerning(&Check::ALL),
+        };
+        let checked = self.checks_of(part, &request, &against, &wanted, true)?;
         if let Some(err) = checked.failed {
             return Err(err);
         }

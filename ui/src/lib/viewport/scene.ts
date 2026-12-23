@@ -33,7 +33,7 @@ import { edgeSegments, segmentEdges, type ParsedMesh } from './mesh';
 import { PlateLayer, type PlateDrawing } from './plate';
 import { stand } from './pose';
 import { SkeletonLayer, type SkeletonMark } from './skeleton';
-import { directionOf, viewOf, type StandardView } from './views';
+import { directionOf, showing, viewOf, type StandardView } from './views';
 
 /** Colours the scene takes from the theme's CSS variables. */
 export interface SceneColors {
@@ -875,12 +875,13 @@ export class ViewportScene {
   /**
    * Looks at the faces `faces` from where the camera looks now, close
    * enough that they fill the view, as a click on a check's finding asks
-   * (F-504). A small face is framed as one of a few millimetres. Says
-   * whether a face was in view to look at.
+   * (F-504). When all of them face away, as an underside does from above,
+   * the camera goes to their side. A small face is framed as one of a few
+   * millimetres. Says whether a face was in view to look at.
    */
   frameFaces(faces: FaceAt[]): boolean {
     const box = new Box3();
-    const point = new Vector3();
+    const normals: Vector3[] = [];
     for (const { body, face } of faces) {
       const drawn = this.hidden.has(body) ? undefined : this.bodies.get(body);
       const from = drawn?.parsed.faceStart[face];
@@ -889,17 +890,20 @@ export class ViewportScene {
         continue;
       }
       const { positions, triangles } = drawn.parsed;
-      for (let i = from * 3; i < to * 3; i += 1) {
-        const v = triangles[i]!;
-        point.set(positions[3 * v]!, positions[3 * v + 1]!, positions[3 * v + 2]!);
-        box.expandByPoint(point.applyMatrix4(drawn.group.matrixWorld));
+      const corner = (i: number): Vector3 =>
+        new Vector3().fromArray(positions, 3 * triangles[i]!).applyMatrix4(drawn.group.matrixWorld);
+      for (let i = from * 3; i < to * 3; i += 3) {
+        const [a, b, c] = [corner(i), corner(i + 1), corner(i + 2)];
+        box.expandByPoint(a).expandByPoint(b).expandByPoint(c);
+        normals.push(b.sub(a).cross(c.sub(a)));
       }
     }
     if (box.isEmpty()) {
       return false;
     }
     const sphere = box.getBoundingSphere(new Sphere());
-    this.place(sphere.center, this.direction(), this.distanceFor(Math.max(sphere.radius, FOCUS_MIN_RADIUS_MM)));
+    const direction = showing(this.direction(), normals);
+    this.place(sphere.center, direction, this.distanceFor(Math.max(sphere.radius, FOCUS_MIN_RADIUS_MM)));
     return true;
   }
 

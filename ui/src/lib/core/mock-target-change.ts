@@ -4,7 +4,7 @@
 // checks end.
 import { changedSizes, fitSource, mockPoints, type Calibrated, type DefaultOf, type Library, type Pins } from './mock-calibration';
 import { drawnSizes, tableOf, type MockFeedback } from './mock-feedback';
-import { mockVersion } from './mock-lifecycle';
+import { isFinding, mockVersion } from './mock-lifecycle';
 import { bestChange } from './mock-orientation';
 import type { CheckChange, MadeFor, ParameterView, PartChecks, PartView, RetargetedPart, Standing, TargetChangeView, TargetGroup } from './types';
 
@@ -38,7 +38,7 @@ function checkChanges(was: PartChecks | undefined, now: PartChecks | undefined):
     const before = was?.results.find((r) => r.check === check)?.status ?? null;
     const after = now?.results.find((r) => r.check === check) ?? null;
     if (!after && !now?.not_checked.some((n) => n.check === check)) return [];
-    if (before === (after?.status ?? null) || (before === null && after?.status === 'pass')) return [];
+    if (before === (after?.status ?? null) || (before === null && !(after && isFinding(after.status)))) return [];
     return [{ check, was: before, now: after }];
   });
 }
