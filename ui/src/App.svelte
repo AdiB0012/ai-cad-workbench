@@ -5,6 +5,7 @@
   import CommandPalette from './components/CommandPalette.svelte';
   import ConfirmDialog from './components/ConfirmDialog.svelte';
   import ContextMenu from './components/ContextMenu.svelte';
+  import FirstRun from './components/FirstRun.svelte';
   import FixCard from './components/FixCard.svelte';
   import Header from './components/Header.svelte';
   import Notice from './components/Notice.svelte';
@@ -20,6 +21,7 @@
   import { Actions } from './lib/actions';
   import { core, type AppInfo } from './lib/core';
   import { CoreState } from './lib/core-state.svelte';
+  import { registerFirstRunActions } from './lib/first-run';
   import { locale, setLocale, systemLocale } from './lib/i18n/index.svelte';
   import { isTextField, runShortcut } from './lib/keyboard';
   import { EditMenu } from './lib/menu/edit-menu.svelte';
@@ -34,6 +36,7 @@
   const menu = new EditMenu();
   registerShellActions(actions, view);
   registerProjectActions(actions, coreState);
+  registerFirstRunActions(actions, coreState, view);
   setContext('view', view);
   setContext('actions', actions);
   setContext('core', coreState);
@@ -115,6 +118,7 @@
       <ProjectTree />
     </SidePanel>
     <main class="centre">
+      {#if coreState.firstRun.open && !coreState.recovery}<FirstRun />{/if}
       <Viewport theme={view.theme} />
       <ChecksPanel state={view.panels.checks} tab={view.bottomTab} />
       <!-- Over the model, between the side panels, so it never covers the

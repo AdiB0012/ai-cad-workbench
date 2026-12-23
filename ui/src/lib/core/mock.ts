@@ -169,6 +169,9 @@ const EDITS = [
   ...ADDS,
 ];
 
+/** What a scripted build may call too: the tools that start a part, which the window has no form for. */
+const STARTS = ['create_part', 'add_sketch', 'add_extrude'];
+
 /** What a hand edit reads beside the model: the picker's choices, and the library's fit tables (F-501, F-800). */
 interface EditContext {
   targets: TargetChoices;
@@ -198,8 +201,10 @@ function proposeEdit(tool: string, input: unknown, model: Model, context: EditCo
       return reportFit(args, model);
     case 'propose_fit_correction':
       return correctPart(args, model, context);
+    case 'create_part':
+      return createPart(args, model);
     default:
-      return ADDS.includes(tool) ? addFeature(tool, args, model) : setFeature(args, model);
+      return ADDS.includes(tool) || STARTS.includes(tool) ? addFeature(tool, args, model) : setFeature(args, model);
   }
 }
 
@@ -267,6 +272,20 @@ function addFeature(tool: string, args: Record<string, unknown>, model: Model): 
     intent: { text: String(intent), author: 'user', at: WRITTEN_AT },
   };
   return withFeatures(tool, part, [...part.features, added], model);
+}
+
+/** `create_part`: a part without features, made for the project's target. */
+function createPart(args: Record<string, unknown>, model: Model): Proposed {
+  const id = String(args.part);
+  if (model.parts.some((p) => p.id === id)) {
+    return refusal('create_part', 'INVALID_INPUT', `there is a part "${id}" already`, { field: 'part' });
+  }
+  const { made_for } = model;
+  const part: PartView = { id, made_for, weight: null, lifecycle: MOCK_MODELED, aliases: {}, features: [], prints: [], fits_off: [] };
+  return {
+    model: { ...model, parts: [...model.parts, part] },
+    result: { ok: true, measure: { part: id }, warnings: [], affected: [id], error: null },
+  };
 }
 
 /** When the mocked core stamps a print record; the core stamps its clock's time. */
@@ -626,6 +645,11 @@ export interface MockCore extends Core {
    * target changes.
    */
   crashOn(part: string, error: string): void;
+  /**
+   * The app's first start: the first-run guide opens, and the first
+   * Print-ready part will have taken `printable_s` seconds (NF-18).
+   */
+  firstStart(printable_s: number): void;
 }
 
 /** A call of a scripted reply: a failed one may say where it failed and which fixes the model was offered (F-214). */
@@ -646,7 +670,8 @@ export interface MockReply {
    * turn goes on with its calls' results, unless an `ask_questions` or a
    * `submit_plan` call is `ok`: then the turn ends, and its questions wait
    * for answers (F-203) or its plan for approval (F-204). In a build, each
-   * `ok` call of `set_parameter`, `set_feature` or `set_target` changes the staged model.
+   * `ok` call of a tool a hand edit takes changes the staged model, and so
+   * does one that starts a part: `create_part`, `add_sketch`, `add_extrude`.
    */
   calls?: ScriptedCall[];
   /**
@@ -1142,6 +1167,9 @@ function emptySlices(): Slices {
     targets: { printers: [], materials: [] },
     checks: [],
     target_change: null,
+    // A browser starts as an app in use does: the guide is closed until a
+    // test or the user opens it (see `firstStart`).
+    first_run: { open: false, printer_picked: false, printable_s: null },
   };
 }
 
@@ -1269,6 +1297,9 @@ export function createMockCore(
   const stagedBoxes = new Map<string, MockBox>();
   const pieceHandlers = new Set<(piece: Piece) => void>();
   let model: string | null = connected;
+  /** The first-run guide belongs to the app, and so does how long the first part takes in a test. */
+  let firstRun: Slices['first_run'] = emptySlices().first_run;
+  let firstTook: number | null = null;
   /** Local-only mode and the log belong to the app, not to a project. */
   let privacy: Slices['privacy'] = { local_only: false, connections: [], dropped: 0, settings_error: null };
   /**
@@ -1601,7 +1632,7 @@ export function createMockCore(
     // F-204: each call of the build changes the staged model.
     if (plan && staged && ended === 'done') {
       for (const call of calls) {
-        if (call.state !== 'ok' || !EDITS.includes(call.tool)) continue;
+        if (call.state !== 'ok' || ![...EDITS, ...STARTS].includes(call.tool)) continue;
         const { model: changed } = proposeEdit(call.tool, call.input, staged, editContext());
         if (changed) staged = changed;
       }
@@ -1803,6 +1834,10 @@ export function createMockCore(
     state.fits = mockFits(state.printers.printers, calibrated, fitsLibraryError());
     state.costs = costs.view(models, state.project?.folder ?? null, costsLibraryError());
     state.selection = state.selection.flatMap((s) => refreshSelected(s, state.meshes) ?? []);
+    // NF-18: as in the core, the first part for the slicer stops the clock once.
+    const printable = state.parts.some((p) => ['print_ready', 'printed', 'fit_confirmed'].includes(p.lifecycle.status));
+    if (firstTook !== null && firstRun.printable_s === null && printable) firstRun = { ...firstRun, printable_s: firstTook };
+    state.first_run = { ...firstRun };
     const set: Partial<Record<SliceName, unknown>> = {};
     for (const key of Object.keys(state) as SliceName[]) {
       if (JSON.stringify(state[key]) !== JSON.stringify(shown[key])) {
@@ -1888,6 +1923,7 @@ export function createMockCore(
       targets: mockTargets(printers.view(), materials.view(), project),
       checks: [],
       target_change: null,
+      first_run: { ...firstRun },
     };
     for (const part of state.parts) {
       for (const print of part.prints) feedback.prints[print.id] = { drawn: sizesOf(part), said: null };
@@ -2372,7 +2408,12 @@ export function createMockCore(
     },
     printers_set_default: ({ id }) => {
       const failure = printers.setDefault(id);
+      if (!failure) firstRun = { ...firstRun, printer_picked: true };
       return failure ? Promise.reject(failure) : applied();
+    },
+    first_run_set: ({ open }) => {
+      firstRun = { ...firstRun, open };
+      return savedSettings();
     },
     model_set: ({ provider, model: name, base_url }) => {
       if (provider !== 'anthropic' && provider !== 'claude_code' && provider !== 'openai_compatible') {
@@ -2729,6 +2770,11 @@ export function createMockCore(
     },
     saveCouponAs(answer) {
       couponAnswer = answer;
+    },
+    firstStart(printable_s) {
+      firstRun = { open: true, printer_picked: false, printable_s: null };
+      firstTook = printable_s;
+      publish();
     },
     dropConnections(count) {
       privacy = { ...privacy, dropped: privacy.dropped + count };
