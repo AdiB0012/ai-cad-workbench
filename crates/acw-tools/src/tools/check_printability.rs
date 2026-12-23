@@ -68,6 +68,10 @@ pub struct Printability {
     pub version: String,
     /// One result for each check that ran, in the order of the check list.
     pub results: Vec<CheckResult>,
+    /// The checks whose warning the user accepted: it holds the part no
+    /// more.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub accepted: Vec<PrintCheck>,
     /// The checks asked for that could not run, because the target lacks
     /// what they measure against, each with the reason.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

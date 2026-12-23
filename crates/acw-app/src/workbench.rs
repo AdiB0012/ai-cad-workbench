@@ -3287,7 +3287,8 @@ fn inside_only(mut summary: Map<String, Value>) -> Value {
 
 /// The summary with the print checks' open findings among its warnings
 /// (F-307, F-504): each result that warns or fails, with its part. A note
-/// waits for nothing, so it is left to `check_printability@1`. With
+/// waits for nothing, and neither does a warning the user accepted (F-900),
+/// so both are left to `check_printability@1`. With
 /// `detail`, a finding keeps its values and the faces it names; without,
 /// only what it is about. Checks that have not run yet are left out, as
 /// in the issues panel. The values are numbers and names from the model.
@@ -3306,7 +3307,7 @@ fn with_findings(
     };
     for part in checks {
         for result in &part.results {
-            if result.status <= acw_checks::Status::Note {
+            if result.status <= acw_checks::Status::Note || part.accepts(result.check) {
                 continue;
             }
             let Ok(Value::Object(found)) = serde_json::to_value(result) else {
@@ -3543,6 +3544,9 @@ mod tests {
         check_fails: Arc<std::sync::Mutex<Option<ToolError>>>,
         /// The plate prints without an overhang, so its check passes.
         flat: Arc<std::sync::Mutex<bool>>,
+        /// How steep its ledge is, in degrees from the vertical, where it is
+        /// not 90.
+        ledge_deg: Arc<std::sync::Mutex<Option<f64>>>,
         /// The plate's thinnest wall, in mm, where it is not 20.
         wall_mm: Arc<std::sync::Mutex<Option<f64>>>,
         /// How many times the ways to lay the plate down were measured, and
@@ -3682,10 +3686,11 @@ mod tests {
             };
             // On its top the ledge points up.
             let turned = request["orientation"]["face"] == "body.end";
+            let ledge = self.ledge_deg.lock().unwrap().unwrap_or(90.0);
             let (angle, faces): (_, &[&str]) = if turned || *self.flat.lock().unwrap() {
                 (0.0, &[])
             } else {
-                (90.0, &["body.start"])
+                (ledge, &["body.start"])
             };
             Ok(serde_json::json!({ "part": request["part"],
                 "overhang": { "angle_deg": angle, "faces": faces, "unnamed": 0 },
@@ -4048,6 +4053,7 @@ mod tests {
             state: ChecksState::Checked,
             made_for: None,
             results: vec![result],
+            accepted: Vec::new(),
             not_checked: Vec::new(),
             worst: Some(acw_checks::Status::Warn),
             error: None,
@@ -4115,6 +4121,7 @@ mod tests {
             state: ChecksState::Checked,
             made_for: None,
             results: vec![result, passed],
+            accepted: Vec::new(),
             not_checked: Vec::new(),
             worst: Some(acw_checks::Status::Fail),
             error: None,
@@ -4302,6 +4309,7 @@ mod tests {
         let modeled = Lifecycle {
             status: Status::Modeled,
             warnings: 0,
+            accepted: 0,
             failed: false,
             outdated: false,
             next: to_check(),
@@ -4361,6 +4369,7 @@ mod tests {
         let modeled = Lifecycle {
             status: Status::Modeled,
             warnings: 0,
+            accepted: 0,
             failed: false,
             outdated: false,
             next: to_check(),
@@ -4431,6 +4440,102 @@ mod tests {
         wb.publish();
         assert!(!wb.checks_waiting());
         assert_eq!(lifecycle_of(&wb, "plate"), ready);
+    }
+
+    /// F-900, AD-17: a part with one accepted overhang is Checked, and
+    /// Print-ready once a file for the slicer holds it. An edit that makes
+    /// the overhang steeper takes it back to Modeled, and undo brings the
+    /// acceptance back. The project keeps it.
+    #[test]
+    fn an_accepted_overhang_lets_a_part_become_print_ready_until_it_gets_worse() {
+        use acw_core::lifecycle::Status;
+
+        let dir = TempDir::new().unwrap();
+        let geometry = Meshes::default();
+        *geometry.ledge_deg.lock().unwrap() = Some(60.0);
+        let mut wb = meshed(&dir, geometry.clone());
+        let folder = PathBuf::from(&project(&wb.snapshot().slices).folder);
+        run_checks(&mut wb);
+        let stands = |wb: &Workbench| {
+            let life = lifecycle_of(wb, "plate");
+            (life.status, life.warnings, life.accepted)
+        };
+        assert_eq!(stands(&wb), (Status::Modeled, 1, 0));
+        assert_eq!(checks_of(&wb).worst, Some(acw_checks::Status::Warn));
+
+        let (asked, version) = (geometry.checks(), version_of(&wb, "plate"));
+        let reason = "Print it with supports";
+        let input = serde_json::json!({ "part": "plate", "check": "overhang", "reason": reason });
+        let based_on = shown_revision(&wb);
+        let answer = wb
+            .edit("accept_warning", &input, "Accept", false, based_on, AT)
+            .unwrap();
+        assert!(answer.ok, "{answer:?}");
+        wb.publish();
+        // At once, with nothing measured again: the version stays (AD-14).
+        assert_eq!(version_of(&wb, "plate"), version);
+        assert!(!wb.checks_waiting() && geometry.checks() == asked);
+        assert_eq!(stands(&wb), (Status::Checked, 0, 1));
+        assert!(lifecycle_of(&wb, "plate").next.blockers.is_empty());
+        // The check still warns; the part's badge no longer does.
+        let checked = checks_of(&wb);
+        assert_eq!(checked.results[0].status, acw_checks::Status::Warn);
+        assert_eq!(checked.worst, Some(acw_checks::Status::Note));
+        assert_eq!(
+            serde_json::to_value(&checked.accepted).unwrap(),
+            serde_json::json!([{ "check": "overhang", "reason": reason, "supports": true }])
+        );
+        // The assistant is not told of it as an open finding.
+        let summary = serde_json::json!({ "warnings": [] });
+        let found = with_findings(summary, &wb.snapshot().slices.checks, true);
+        assert_eq!(found["warnings"], serde_json::json!([]));
+
+        // F-509: the file for the slicer makes it Print-ready.
+        let exports = folder.join(acw_store::layout::EXPORTS);
+        fs::create_dir_all(&exports).unwrap();
+        let file = format!("plate-{}-print.3mf", &version[..8]);
+        fs::write(exports.join(file), b"3mf").unwrap();
+        wb.publish();
+        assert_eq!(stands(&wb), (Status::PrintReady, 0, 1));
+
+        // Steeper is not what the user accepted.
+        *geometry.ledge_deg.lock().unwrap() = Some(75.0);
+        assert!(wb.set_parameter("base_t", "5 mm", AT));
+        run_checks(&mut wb);
+        assert_eq!(stands(&wb), (Status::Modeled, 1, 0));
+        assert!(checks_of(&wb).accepted.is_empty());
+        wb.undo(shown_revision(&wb), AT).unwrap();
+        run_checks(&mut wb);
+        assert_eq!(stands(&wb), (Status::PrintReady, 0, 1));
+
+        // It is in the project's files, and one undo step.
+        wb.close().unwrap();
+        *geometry.ledge_deg.lock().unwrap() = Some(60.0);
+        wb.open(&folder, AT).unwrap();
+        run_checks(&mut wb);
+        assert_eq!(stands(&wb), (Status::PrintReady, 0, 1));
+        let taken = serde_json::json!({ "part": "plate", "check": "overhang", "withdraw": true });
+        assert!(clicked(&mut wb, "accept_warning", &taken).ok);
+        assert_eq!(stands(&wb), (Status::Modeled, 1, 0));
+        wb.undo(shown_revision(&wb), AT).unwrap();
+        wb.publish();
+        assert_eq!(stands(&wb), (Status::PrintReady, 0, 1));
+    }
+
+    /// AD-17: a failure is no warning, so nothing accepts it.
+    #[test]
+    fn a_failure_cannot_be_accepted() {
+        let dir = TempDir::new().unwrap();
+        let geometry = Meshes::default();
+        *geometry.flat.lock().unwrap() = true;
+        *geometry.wall_mm.lock().unwrap() = Some(0.3);
+        let mut wb = meshed(&dir, geometry);
+        run_checks(&mut wb);
+        assert_eq!(checks_of(&wb).worst, Some(acw_checks::Status::Fail));
+        let input = serde_json::json!({ "part": "plate", "check": "smallest_feature" });
+        let answer = clicked(&mut wb, "accept_warning", &input);
+        assert!(!answer.ok);
+        assert!(checks_of(&wb).accepted.is_empty());
     }
 
     /// The core measures the time from the first start to the first part
@@ -4527,6 +4632,7 @@ mod tests {
         let printed = Lifecycle {
             status: Status::Printed,
             warnings: 0,
+            accepted: 0,
             failed: false,
             outdated: false,
             next: next_to(

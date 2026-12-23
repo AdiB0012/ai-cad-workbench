@@ -16,6 +16,7 @@ use acw_core::rebuild::{lies, request_key, version};
 use serde_json::Value;
 
 use super::{Gate, Request};
+use crate::acceptance::{Covered, Warnings};
 use crate::envelope::Outcome as Envelope;
 use crate::error::{ErrorCode, ToolError};
 use crate::target::made_for;
@@ -26,6 +27,10 @@ use crate::tools::check_printability::{CheckPrintabilityInput, Printability};
 pub struct PartChecked {
     /// The results there are, with the version and the target.
     pub checks: PartChecks,
+    /// How the part lies as it was checked ([`acw_core::rebuild::lies`]).
+    pub lies: String,
+    /// The warnings among them the user accepted (F-900).
+    pub accepted: Vec<Covered>,
     /// The checks that have no result yet: their rebuild or their worker
     /// call waits, as the caller asked.
     pub waiting: Vec<Check>,
@@ -42,6 +47,8 @@ struct Against {
     name: String,
     target: acw_print::Target,
     limits: Limits,
+    /// What the user accepted for that target.
+    accepted: Warnings,
 }
 
 /// A check's failure as the gate keeps it. One that lasts is the part's
@@ -91,10 +98,12 @@ impl Gate {
         let (name, target) = Self::target_of(state, part)?;
         let load = crate::orientation::of(state, part).and_then(|o| o.load);
         let limits = Limits::of(&target, load, rules(part)?);
+        let accepted = Warnings::of(state, part, &name);
         Ok(Against {
             name,
             target,
             limits,
+            accepted,
         })
     }
 
@@ -112,7 +121,7 @@ impl Gate {
 
     /// The target `part` of `state` is made for, with its name, or why the
     /// part cannot be checked against it.
-    pub(super) fn target_of(
+    pub(crate) fn target_of(
         state: &ProjectState,
         part: &str,
     ) -> Result<(String, acw_print::Target), ToolError> {
@@ -152,6 +161,7 @@ impl Gate {
             name,
             target,
             limits,
+            accepted,
         } = against;
         let version = version(request);
         let lies = lies(request);
@@ -183,6 +193,8 @@ impl Gate {
                 results: Vec::new(),
                 not_checked,
             },
+            lies: lies.clone(),
+            accepted: Vec::new(),
             waiting: Vec::new(),
             failed: None,
         };
@@ -267,8 +279,29 @@ impl Gate {
         }
         let order = |check: Check| Check::ALL.iter().position(|&c| c == check);
         checked.checks.results.sort_by_key(|r| order(r.check));
+        checked.accepted = accepted.covered(&checked.checks.results, &version, &lies);
         checked.waiting.sort_by_key(|&c| order(c));
         Ok(checked)
+    }
+
+    /// Whether the user accepted a warning of `part` that support in the
+    /// slicer answers, such as an overhang, and the part still gives it as
+    /// `request` lays it down (F-900). Only the checks they accepted are
+    /// asked. One that cannot run says nothing here: the panel says why.
+    pub(super) fn wants_supports(
+        &mut self,
+        state: &ProjectState,
+        part: &str,
+        request: &Value,
+    ) -> bool {
+        let Ok(against) = Self::limits_of(state, part) else {
+            return false;
+        };
+        let asked = against.accepted.supported();
+        !asked.is_empty()
+            && self
+                .checks_of(part, request, &against, &asked, true)
+                .is_ok_and(|checked| !checked.accepted.is_empty())
     }
 
     /// Lets the checks of `part` in `state` run again where only the
@@ -366,6 +399,7 @@ impl Gate {
             target: checked.checks.target,
             version: checked.checks.version,
             results: checked.checks.results,
+            accepted: checked.accepted.into_iter().map(|a| a.check).collect(),
             not_checked: checked.checks.not_checked,
         };
         let mut outcome = Envelope::measured(&measure);

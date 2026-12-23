@@ -4,7 +4,7 @@ Dec 23, 2026
 
 ## Document information
 
-**Version.** 0.35, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.36, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** F-201 and F-202, and the R1 requirements the tools serve. Appendix B is the feature graph the tools write. The R0 spike adds two lessons: what an untyped MCP server taught (ACW-13), and how names and references hold (ACW-17, ACW-18).
 
@@ -17,13 +17,25 @@ Dec 23, 2026
 
 From R1, each tool is defined once in Rust, and its schema, documentation and MCP descriptor are generated (NF-24). The generated schemas must accept the examples in this appendix.
 
-### Changes in version 0.35
+### Changes in version 0.36
 
-Version 0.35 says how far a smooth loft swings out between its profiles (ACW-188, F-101, F-201).
+Version 0.36 says how far a smooth loft swings out between its profiles (ACW-188, F-101, F-201).
 
 | Area | Change |
 | --- | --- |
 | 2.2 Results | `add_loft`, and `set_feature` on a loft, report `stray_mm` and `stray_between`. A change that makes a loft swing out too far warns with `LOFT_SWINGS`. |
+
+### Changes in version 0.35
+
+Version 0.35 lets the user accept a warning of a print check (ACW-101, F-900, F-504, AD-17).
+
+| Area | Change |
+| --- | --- |
+| 2.28 Accepting a warning | New: what the user can accept, how long it holds, and how they take it back. |
+| 2.8 Plans and Verify | `checks_pass` holds over a warning the user accepted, and says so. |
+| 2.12 Print checks | The answer lists in `accepted` the checks whose warning the user accepted. A result counts in `unnamed_count` the faces without a name. |
+| 2.14 Handing a part to the slicer | `supports` says to turn supports on in the slicer. |
+| 3. Catalogue | `accept_warning` is new and full: 49 full definitions. |
 
 ### Changes in version 0.34
 
@@ -448,7 +460,7 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
   - `clearance` takes `ref`, `to` and `min_mm`, and may take `max_mm`. The shortest distance between the two faces lies within them. Faces are named as Appendix B, 5.1 names them, or by an alias.
   - A `clearance` takes no `max_mm` when one of its faces is the floor of a hole that a `hole` assertion of the same plan calls `heat_insert`, `tapped`, `captive_nut` or `bearing_seat`: the hole's `floor`, its `nut` or its `seat`. The rules engine decides how deep these holes go (AD-04), so a largest distance would be the model's guess at that depth. It is `INVALID_INPUT` at `max_mm`. A smallest distance alone stays allowed, since a user may ask for material under a hole. The call reads only the plan: it does not see the kind of a hole the plan has no `hole` assertion for, nor the face an alias points at.
   - `checks_pass` and `fits_target` take nothing more.
-  - `checks_pass` holds when every print check of the part passes against its target, as `check_printability` checks it (2.12). A warning fails it, with what each check found and on which faces, since a part counts as checked only when its print checks pass. A note does not, and the result says it. It is not checked for a part without a target, or with a target that cannot be read, for a check the target cannot measure, or when the worker crashed or ran out of time. After a step it reads only results the core has kept; one still to run waits for Verify.
+  - `checks_pass` holds when every print check of the part passes against its target, as `check_printability` checks it (2.12). A warning fails it, with what each check found and on which faces, since a part counts as checked only when its print checks pass. A warning the user accepted before does not, and neither does a note (2.28); the result says either. It is not checked for a part without a target, or with a target that cannot be read, for a check the target cannot measure, or when the worker crashed or ran out of time. After a step it reads only results the core has kept; one still to run waits for Verify.
   - `fits_target` holds when the part's bounding box, as the part lies on the plate (2.24) or turned a quarter turn there, fits the usable volume of the printer its target pins, with a place on the plate clear of every exclusion zone (F-802; architecture, "Checks and targets"). A part that fits only once turned passes with a note that says so. A part that is too big fails, with the excess along each axis of the printer, as the part lies. It is not checked for a part without a target, or with a target that breaks a rule, since a target is the user's choice (2.9). Nor is it for a box that fits the limits but reaches into an exclusion zone wherever it is placed: the box cannot say whether the part's outline clears the zone. The check reads the box of the kept rebuild, so it needs no kernel and runs after each step too.
 - **The tools it needs.** `tools` names every tool of Act the steps use, since the plan phase offers none of them. A build in a small window has these at hand (2.3). A name that is no tool of Act is `INVALID_INPUT` at that entry. A tool that only reads may be named and changes nothing, since every build has those. A plan without `tools` is taken as it is.
 - **Key sizes.** `parameters` names the sizes the user can change later, each with its value, at most 12: the ones the user gave or will want to change (F-102, F-107). A size the rules engine decides is never one (AD-04). A name given twice, a name no parameter may have, or a value that is no expression is `INVALID_INPUT`. The plan card lists them.
@@ -500,7 +512,7 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 `check_printability` checks a part against the target it is made for (F-504, F-802). The limits come from the target and the rules engine, never from the model (AD-04). A finding is a warning or a failure; it never stops a change (AD-17). A note is no finding: the part prints as it is, but could be stronger.
 
 - **Which checks.** Without `checks`, every check that concerns the part. This version runs all nine that `checks` takes: `overhang`, `horizontal_hole`, `bridge`, `island`, `trapped_volume`, `min_wall`, `smallest_feature`, `sharp_corner` and `build_volume`. `sharp_corner` concerns a part once its main load is named, with `load` of `set_orientation` (2.24).
-- **The answer.** `target` names the target, and `version` the version of the part that was checked, its geometry hash (AD-14). `results` holds one result for each check, in the order of the check list above. A result says `pass`, `note`, `warn` or `fail`, with what was measured and its limit, and `faces` lists by name, sorted, the faces a finding is about.
+- **The answer.** `target` names the target, and `version` the version of the part that was checked, its geometry hash (AD-14). `results` holds one result for each check, in the order of the check list above. A result says `pass`, `note`, `warn` or `fail`, with what was measured and its limit, and `faces` lists by name, sorted, the faces a finding is about. `unnamed_count` counts those that no feature named, and is left out when there are none. `accepted` names the checks whose warning the user accepted, and is left out when there is none (2.28). Their results still say `warn`.
 - **What hangs over.** The part is checked as it lies on the plate, standing on it at its lowest point. Each connected piece of surface that hangs over past the limit is a roof, and only one of these checks judges it:
   - `island`: it starts in mid-air, with nothing of the part under it. `count` says how many there are. One is a failure, since its first layer has nothing to lie on.
   - `horizontal_hole`: it is the top of a round hole that lies on its side. An arch too flat to come down like one on both hands is a bridge. `value_mm` is the widest such hole, by its diameter, and `limit_mm` the widest that prints without support. A wider one is a warning.
@@ -540,6 +552,7 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 - **What the file records.** The file names this app as its maker and the part as its title. It records the target's printer, nozzle, plate and material, the filament the material is based on, the part's whole version, how it lies (`as_modeled`, `face:` and the face on the plate, or `up:` and the direction that points up), and the suggested settings, each as metadata under the app's own namespace.
 - **What the user picks.** Bambu Studio, OrcaSlicer and PrusaSlicer apply a printer, a filament, a plate type and print settings only from project files they wrote themselves. So they open the part where the file puts it, and the user picks the rest in the slicer, if it is not set already. The answer lists it: `made_for` names the printer, nozzle, material and plate, and `settings` the layer height, line width, walls, solid layers and infill.
 - **Settings.** They are the slicer's defaults for the target's printer and nozzle, from the printer profile the target pins (AD-13): layer height, line width, wall loops, top and bottom shell layers and sparse infill. A printer without them, such as an imported one, or a target pinned before profiles carried them, gives none, so `settings` is left out; for the latter, `set_target` with `refresh` takes them from the library.
+- **Supports.** `supports` is true when the user accepted a warning that support in the slicer answers, and the part still gives it as the file lays it down (2.28). The user then turns supports on in the slicer. Otherwise it is left out. The file itself does not record it.
 
 ### 2.15 Pins and dovetails
 
@@ -717,9 +730,27 @@ A call's result says what the call made. What the part holds is read when it is 
 - **`feature`** limits that to one feature. It needs `part`, and a part without that feature is `INVALID_INPUT`. A call that names a feature reads its inputs, so it leaves `detail` out.
 - **The summary a turn starts with** stays at `features`: ids and parameters, without inputs.
 
+### 2.28 Accepting a warning
+
+A warning of a print check holds a part at Modeled (AD-17). Some parts are fine as they are: the user prints the overhang with supports, or knows that a thin wall carries nothing. `accept_warning` is how the user says so, with a reason if they like (F-900).
+
+- **Whose word.** The tool is `never_ai`: a model that accepts a warning would pass its own work (AD-18). The window calls it, from the warning's row in the Checks tab. The right-click menu does not offer it (AC-23).
+- **What can be accepted.** The warning `check` gives now on the part as it lies, for the target it is made for. The core runs the check if it has no result yet, so what is accepted is what the part measures. A failure is `INVALID_INPUT` at `check`: the part does not print as it is. So is a check that passes, gives a note or cannot run.
+- **What is kept.** The part's graph keeps the check, the target, the reason and what the check had found (Appendix B, section 2). It is one undo step. It is no geometry, so the part's version stays (AD-14). There is one entry for each check and target: accepting again takes the old one's place.
+- **How long it holds.** For this finding on this target. The warning is back when one of these is so:
+  - the part is made for another target, or the check's limit changed;
+  - a face or an exclusion zone is named that was not named before, or more faces than before have no name;
+  - for `build_volume`, the part changed at all or lies another way: the check sees only the box, and a square in it reaches the corner that a disc clears;
+  - the value is worse by more than 0.01 mm or 0.1 degrees, or there are more of what the check counts;
+  - the check now fails.
+- **What stays accepted.** A finding that got better or lost a face. An edit that makes it worse does not delete the entry, so an undo of that edit covers it again. A check gives its worst value, not one for each face: a face that gets worse, but not worse than the worst one accepted, stays accepted.
+- **Taking it back.** `withdraw` removes the entry of the check for the target of now. It takes no `reason`. Without an entry it is `INVALID_INPUT` at `check`.
+- **What it changes.** The part can become Checked and Print-ready. `checks_pass` of Verify holds (2.8). An accepted `overhang`, `horizontal_hole` or `bridge` means that the part prints with support, so the export for the slicer says to turn it on (2.14). An accepted `build_volume` does not make `fits_target` hold: the box still cannot say whether the part clears the zone (2.8).
+- **The reason** is the user's own text, up to 300 characters. The window shows it as text. No tool gives it to a model.
+
 ## 3. Catalogue
 
-"Full" marks the 48 tools defined in full in `tools-v1.json`. They were chosen as the ones an R1 session calls most: reading the model, the clarify and plan steps, every F-101 feature, removing and naming, a new part, its target and removing it, the skeleton and the parts' places on it, naming the sizes, holes, pins, dovetails and snap fits, joints between two pieces, checks, how a part lies on the plate, standard parts, export, the file for the slicer and opening it there. `record_print` joins them because the window calls it, and `apply_calibration` because the window's one click after a calibration calls it. The others have one-line entries and get full definitions in a later version.
+"Full" marks the 49 tools defined in full in `tools-v1.json`. They were chosen as the ones an R1 session calls most: reading the model, the clarify and plan steps, every F-101 feature, removing and naming, a new part, its target and removing it, the skeleton and the parts' places on it, naming the sizes, holes, pins, dovetails and snap fits, joints between two pieces, checks, how a part lies on the plate, standard parts, export, the file for the slicer and opening it there. `record_print` and `accept_warning` join them because the window calls them, and `apply_calibration` because the window's one click after a calibration calls it. The others have one-line entries and get full definitions in a later version.
 
 ### 3.1 Query
 
@@ -769,6 +800,7 @@ A call's result says what the call made. What the part holds is read when it is 
 | `check_printability@1` | yes | read | safe | Print checks of a part against its target, as it lies on the plate (F-504, F-802). | F-504, F-802, F-801, F-506 |
 | `score_orientations@1` | yes | read | safe | The best ways to lay a part on the plate, with their scores (F-506). set_orientation takes a way by its face, or by its up when it has none. | F-506 |
 | `set_orientation@1` | yes | propose | safe | Lay a part on the plate for printing: on a flat face, or with a direction of the model up (F-506). It turns the finished part, not the model: the print checks, the fit in the printer and export_slicer_3mf use it. score_orientations says which way is best. | F-506 |
+| `accept_warning@1` | yes | propose | never_ai | The user accepts a warning of a print check, such as an overhang to print with supports, so it no longer holds the part back; or takes that back. It holds for this finding on this target. A failure cannot be accepted. | F-900, F-504 |
 | `add_pin@1` | yes | propose | safe | Pin joints by size and fit class (F-503). Each end is a call on its own part, with the same diameter, length and fit: end pin builds the pins as given; end hole cuts the holes they go into, which the rules engine makes wider and deeper by the fit from the part's fit table in targets.lock (AD-04, AD-13). | F-503, F-501, F-101 |
 | `add_snap_fit@1` | yes | propose | safe | Cantilever snap fits by size, use and fit class (F-503). Each end is a call on its own part, with the same length, width, undercut and fit: end hook builds arms with a barb, whose thickness the rules engine sizes from the part's material so the arm bends within its strain limit; end catch cuts the pockets the barbs drop into, which the rules engine makes wider, longer and deeper by the fit from the part's fit table in targets.lock (AD-04, AD-13). | F-503, F-501, F-101 |
 | `suggest_joints@1` | yes | read | safe | The joints that fit where two pieces meet, such as the halves of a split part (F-507): how strong each kind is, whether it comes apart, glue or screws, and why a kind does not fit. One is recommended; add_joint builds it. | F-507, F-503 |
