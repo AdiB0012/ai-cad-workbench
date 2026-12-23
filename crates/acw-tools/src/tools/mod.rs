@@ -5,6 +5,7 @@
 //! [`Call`], the typed call an executor receives, and the registry's
 //! entries.
 
+pub mod accept_warning;
 pub mod add_alignment_pin;
 pub mod add_boolean;
 pub mod add_chamfer;
@@ -173,6 +174,7 @@ catalogue! {
     CheckPrintability => check_printability::CheckPrintability,
     ScoreOrientations => score_orientations::ScoreOrientations,
     SetOrientation => set_orientation::SetOrientation,
+    AcceptWarning => accept_warning::AcceptWarning,
     // Component
     AddStandardPart => add_standard_part::AddStandardPart,
     // Export

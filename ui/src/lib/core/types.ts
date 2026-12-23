@@ -88,6 +88,8 @@ export interface Lifecycle {
   status: LifecycleStatus;
   /** Findings of this version's checks against the part's target; each holds it at Modeled (AD-17). */
   warnings: number;
+  /** Findings the user accepted; they hold nothing (F-900). */
+  accepted: number;
   /** The part has features but does not rebuild, so it is Planned. */
   failed: boolean;
   /** An earlier version was printed and this one was not (F-903). */
@@ -395,6 +397,8 @@ export interface CheckResult {
   limit_deg?: number;
   /** The faces past the limit, by name, sorted. Shown as text (F-810). */
   faces?: string[];
+  /** How many more faces are past the limit that no feature named; left out for none. */
+  unnamed_count?: number;
   /** build_volume, on a fail: how far the part's box reaches past the usable volume along X, Y and Z, as the part lies on the plate. */
   excess_mm?: number[];
   /** build_volume: the part's bounding box as it lies on the plate, along X, Y and Z. */
@@ -417,6 +421,15 @@ export interface NotChecked {
   reason: string;
 }
 
+/** A warning the user accepted, as the part has it now (F-900). */
+export interface AcceptedWarning {
+  check: CheckName;
+  /** Why, in the user's own words. Shown as text (F-810). */
+  reason: string | null;
+  /** The part prints that way only with support, so the slicer must have it turned on. */
+  supports: boolean;
+}
+
 /** One part's checks (D-10). */
 export interface PartChecks {
   part: string;
@@ -426,6 +439,9 @@ export interface PartChecks {
   results: CheckResult[];
   /** The checks that could not run, each with why. */
   not_checked: NotChecked[];
+  /** The warnings among the results that the user accepted (F-900). */
+  accepted: AcceptedWarning[];
+  /** The worst status, with an accepted warning no worse than a note. */
   worst: PrintCheckStatus | null;
   /**
    * Why a check has no result: `no_target`, `target_unusable`, `not_built`,
@@ -567,7 +583,7 @@ export interface RetargetedPart {
 }
 
 /** A part's lifecycle status with its notes, as the project tree words it (F-900). */
-export type Standing = Pick<Lifecycle, 'status' | 'warnings' | 'failed' | 'outdated'>;
+export type Standing = Pick<Lifecycle, 'status' | 'warnings' | 'accepted' | 'failed' | 'outdated'>;
 
 export interface CheckChange {
   check: CheckName;

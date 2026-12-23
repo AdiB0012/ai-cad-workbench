@@ -4,7 +4,7 @@ Dec 23, 2026
 
 ## Document information
 
-**Version.** 0.16, draft for review. It completes Pflichtenheft version 0.3, section 5, and architecture version 0.2, "Geometry worker, feature graph and stable references". A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.17, draft for review. It completes Pflichtenheft version 0.3, section 5, and architecture version 0.2, "Geometry worker, feature graph and stable references". A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** The R0 reference tests ACW-17 (inside one part) and ACW-18 (between two parts), in `spike/references/`. Their README has the measurements behind the rules in section 5.
 
@@ -15,6 +15,15 @@ Dec 23, 2026
 - `spike/appendix-b/check_graph.py` checks a part file against the schema and the rules in section 6.
 
 From R1, the schema in `schemas/` is generated from the Rust definition, and it must accept the same files (NF-24).
+
+### Changes in version 0.17
+
+Version 0.17 lets a part keep the print warnings the user accepted (ACW-101, F-900).
+
+| Area | Change |
+| --- | --- |
+| 2 | New optional key `accepted`: for each warning the check, the target, the reason, what the check had found and, for a check of the box alone, on which part. |
+| 6 | Rule 12: one entry for each check and target, and none breaks a rebuild. |
 
 ### Changes in version 0.16
 
@@ -190,6 +199,7 @@ It never holds:
 | `part` | The part's id | Yes |
 | `target` | A manufacturing target from `targets.lock` that overrides the project default for this part (F-800) | No |
 | `orientation` | How the part lies on the plate when it prints (F-506). Absent, it prints as modeled, its +Z up | No |
+| `accepted` | The print warnings the user accepted (F-900). Absent, there are none | No |
 | `bodies` | The ids of the part's bodies: `main`, and any helper body such as a cutter. An R1 part ends with one body, so every helper body is used up by a `boolean` | Yes |
 | `aliases` | Short names that point at a face name, for people and the AI, such as `"top": "floor.end"` | No |
 | `features` | The features, in rebuild order | Yes |
@@ -201,6 +211,18 @@ It never holds:
 | `face` | The name of the flat face that lies on the plate, such as `"wing.end"`; never an alias |
 | `up` | Instead of a face, the direction of the model that points up: `+X`, `-X`, `+Y`, `-Y`, `+Z` or `-Z` |
 | `load` | The axis of the model the part is mainly loaded along, `X`, `Y` or `Z`, for the score and for the check of sharp corners (F-504). Absent, the part's shape suggests one for the score, and the corners are not checked |
+
+`accepted` changes nothing in the model either, so it does not count in the part's version. It is a list, and each entry holds:
+
+| Key | Holds |
+| --- | --- |
+| `check` | The check that warned: `overhang`, `horizontal_hole`, `bridge`, `trapped_volume`, `min_wall` or `build_volume`. The other checks never warn |
+| `target` | The id of the target the part was made for |
+| `reason` | Why the user accepted it, in their own words, up to 300 characters. Absent when they gave none |
+| `found` | What the check had found, with the fields of its result: the measured value, its limit, the faces, how many had no name, or the zones |
+| `outline` | With `build_volume` only: which part that was, by its version and how it lay, such as `"9c1f… up:-Z"`. That check sees only the box, so its result does not say when the outline in it changed |
+
+The core compares `found` with what the check gives now (Appendix A, 2.28). An entry that covers nothing any more stays, so an undo finds it again.
 
 The file is pretty-printed with stable key order, so a git diff shows only what changed (F-100).
 
@@ -499,13 +521,14 @@ The JSON Schema checks the structure. The core then checks:
 9. **Fit corrections.** A `fit_correction` stands on a `hole`, a pin's or an alignment pin's hole, a dovetail's slot, a snap fit's catch or a split joint's socket, never on the end that is built as given. Its `value` is the one the feature's fit rests on, and its `per_side` lies within the fit table's limits: 0 to 1 mm for a clearance, 0 to 0.5 mm for the hole shrink, and up to 0.5 mm either way for a plain hole. A plain hole with one needs a target, as a hole by kind does.
 10. **Orientation.** An `orientation` holds a `face` or an `up`, never both, and a `face` is a face name. The face need not exist any more: when an edit takes it away, or lets the part reach past it, the rebuild goes through and says that the part cannot lie that way (AD-17). No other face takes its place (F-106).
 11. **Shapes.** A shape's sizes are above zero, and a polygon has 3 to 100 sides and exactly one width. A `corner_radius` is at most half the rectangle's shorter side. A side that the largest radius takes up has no face, so a reference to it is `REF_NOT_FOUND` in the rebuild.
+12. **Accepted warnings.** `accepted` holds at most one entry for each check and target. An entry whose faces are gone covers nothing. One that does not read, such as one without its `found`, is left out. Neither stops the rebuild.
 
 A failed check is `INVALID_INPUT` and names the feature and the field.
 
 ## 7. Versions and migration
 
 - `schema_version` names this schema's version. A change to a feature type, a name or a reference form is a new schema version.
-- A new feature type that is only added, as `standard_part`, `pin`, `alignment_pin`, `dovetail`, `snap_fit` and `split_joint` were, changes none of the files written before it. It kept version 1, because no release reads version 1 yet. After the first release, an app that does not know the type could not read the file, so a new type is then a new version too. The same holds for an optional field that is only added, such as `fit_correction` or a part's `orientation`, and for a new sketch entity such as `rect`, `slot` and `polygon`.
+- A new feature type that is only added, as `standard_part`, `pin`, `alignment_pin`, `dovetail`, `snap_fit` and `split_joint` were, changes none of the files written before it. It kept version 1, because no release reads version 1 yet. After the first release, an app that does not know the type could not read the file, so a new type is then a new version too. The same holds for an optional field that is only added, such as `fit_correction` or a part's `orientation` and `accepted`, and for a new sketch entity such as `rect`, `slot` and `polygon`.
 - On open, the core backs the project up and migrates the file through every version in order (NF-22).
 - The project's other files, such as `skeleton.json` and `assembly.json`, carry versions of their own (architecture, "Files").
 - A feature type's meaning never changes under one schema version. Tools may get new versions (`add_hole@2`) that write the same feature types.

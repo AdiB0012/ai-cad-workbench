@@ -1,8 +1,8 @@
 <script lang="ts">
   // How a part's last export went (F-702, F-509), below the part's row in
   // the project tree or in Print prep's list: the file's name, or why there
-  // is none. For the slicer, it also says what the user picks there, since
-  // the file carries no slicer project. Where no slicer opened the file, it
+  // is none. For the slicer, it also says what the user picks there and
+  // whether to turn supports on, since the file carries no slicer project. Where no slicer opened the file, it
   // offers to pick the slicer's program and to show the file in its folder.
   // The lines take the whole width of a row that wraps.
   import { getContext } from 'svelte';
@@ -36,6 +36,9 @@
     return made?.target && made.name === exported.measure.target ? madeForLine(made, t) : exported.measure.made_for;
   });
   const settings = $derived(file ? ((exported?.measure.settings as SlicerSettings | undefined) ?? null) : null);
+  // F-900: the user accepted a warning that support answers, such as an
+  // overhang. The file carries no slicer settings, so they turn it on there.
+  const supports = $derived(file !== null && exported?.measure.supports === true);
   // F-802: the core wrote the file, but the part does not fit the plate as
   // modeled. The window words it; the core's reason, in English, is the
   // tooltip (NF-19).
@@ -80,6 +83,9 @@
   {#if settings}
     <p class="said">{settingsLine(settings)}</p>
   {/if}
+  {#if supports}
+    <p class="said needs">{t('checks.supports')}</p>
+  {/if}
   {#if misfit}
     <p class="said warns" title={misfit.message ?? undefined}>{t('export.doesNotFit')}</p>
   {/if}
@@ -90,6 +96,11 @@
 <style>
   .said.warns {
     color: var(--warn);
+  }
+  /* What the user must not miss in the slicer. */
+  .said.needs {
+    color: var(--text);
+    font-weight: 500;
   }
   /* What to do with the file, under the line that names it. */
   .acts {

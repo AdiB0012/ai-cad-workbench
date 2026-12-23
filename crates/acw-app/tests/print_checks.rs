@@ -12,7 +12,7 @@
 mod common;
 
 use acw_core::transaction::NoJournal;
-use acw_tools::{CommandPath, Context, MemoryLog, Request, Sinks};
+use acw_tools::{CommandPath, Context, Envelope, ErrorCode, MemoryLog, Request, Sinks};
 use common::open;
 use serde_json::{Map, Value, json};
 
@@ -22,24 +22,29 @@ const AT: &str = "2026-12-23T10:00:00Z";
 fn printing(scratch: &std::path::Path) -> CommandPath {
     let mut path = open("printing", scratch);
     let target = json!({ "printer": "bambu-lab-p1s", "material": "pla" });
-    let click = path.user_clicked(&Context::user(), "set_target", &target);
+    let made = hand(&mut path, "set_target", &target);
+    assert!(made.ok, "{made:?}");
+    path
+}
+
+/// The user's own change, with their click.
+fn hand(path: &mut CommandPath, tool: &str, input: &Value) -> Envelope {
+    let click = path.user_clicked(&Context::user(), tool, input);
     let based_on = path.transactions().revision();
-    let made = path.hand(
+    path.hand(
         Request {
-            tool: "set_target",
-            input: &target,
+            tool,
+            input,
             confirmation: click.as_ref(),
             at: AT,
         },
-        "Target",
+        "An edit",
         based_on,
         &mut Sinks {
             journal: &mut NoJournal,
             log: &mut MemoryLog::default(),
         },
-    );
-    assert!(made.ok, "{made:?}");
-    path
+    )
 }
 
 /// What `check_printability` answers for `input`.
@@ -190,4 +195,67 @@ fn the_motor_bracket_has_a_finding_for_its_bore_alone() {
     let corners = checked(&mut path, &asked);
     assert_eq!(corners["results"], json!([]));
     assert_eq!(corners["not_checked"][0]["check"], "sharp_corner");
+}
+
+/// What `export_slicer_3mf` answers for the part of `input`.
+fn exported(path: &mut CommandPath, input: &Value) -> Map<String, Value> {
+    let envelope = hand(path, "export_slicer_3mf", input);
+    path.registry()
+        .conforms("export_slicer_3mf", &envelope)
+        .unwrap();
+    assert!(envelope.ok, "{:?}", envelope.error);
+    envelope.measure
+}
+
+/// Moves the outer edge of the overhanging arm to `x` mm, 10 mm above and
+/// `x` less 12 mm out from where it starts.
+fn lean(path: &mut CommandPath, x: f64) {
+    let line = |id: &str, from: [f64; 2], to: [f64; 2]| json!({ "id": id, "line": { "from_mm": from, "to_mm": to } });
+    let input = json!({ "part": "overhang_over", "id": "section", "upsert": [
+        line("e2", [12.0, 10.0], [x, 20.0]),
+        line("e3", [x, 20.0], [x, 24.0]),
+        line("e4", [x, 24.0], [0.0, 24.0]),
+    ] });
+    let edit = hand(path, "edit_sketch", &input);
+    assert!(edit.ok, "{edit:?}");
+}
+
+/// F-900, the acceptance of ACW-101, on real geometry: the user accepts an
+/// overhang, the file for the slicer says to turn supports on, a steeper
+/// overhang brings the warning back, and a failure has nothing to accept.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn an_accepted_overhang_holds_until_it_gets_steeper() {
+    let scratch = tempfile::tempdir().unwrap();
+    let mut path = printing(scratch.path());
+    let part = json!({ "part": "overhang_over" });
+    let export = exported(&mut path, &part);
+    assert!(!export.contains_key("supports"), "{export:?}");
+
+    let overhang =
+        json!({ "part": "overhang_over", "check": "overhang", "reason": "Print it with supports" });
+    let accepted = hand(&mut path, "accept_warning", &overhang);
+    assert!(accepted.ok, "{accepted:?}");
+    let now = checked(&mut path, &part);
+    assert_eq!(now["accepted"], json!(["overhang"]));
+    // What the check found stands: the user accepted it, it did not go.
+    let warned = [finding("overhang", "warn", &["arm.side[e2]"])];
+    assert_eq!(found(&now), warned);
+    // The part is the same part, so it is the same file.
+    let again = exported(&mut path, &part);
+    assert_eq!(again["supports"], json!(true));
+    assert_eq!(again["file"], export["file"]);
+
+    lean(&mut path, 23.0);
+    let steeper = checked(&mut path, &part);
+    assert_eq!(found(&steeper), warned);
+    assert!(!steeper.contains_key("accepted"), "{steeper:?}");
+    lean(&mut path, 22.3);
+    let flatter = checked(&mut path, &part);
+    assert_eq!(found(&flatter), warned);
+    assert_eq!(flatter["accepted"], json!(["overhang"]));
+
+    let island = json!({ "part": "island_over", "check": "island" });
+    let refused = hand(&mut path, "accept_warning", &island);
+    assert_eq!(refused.error.unwrap().code, ErrorCode::InvalidInput);
 }
