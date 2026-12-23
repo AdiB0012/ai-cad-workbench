@@ -785,6 +785,12 @@ fn rules_only_rust_can_check() {
         ),
         (
             "submit_plan@1",
+            json!({"parameters": [{"name": "through", "value": "3 mm"}],
+                   "steps": ["Floor"], "assertions": [{"id": "a", "kind": "fits_target", "part": "c"}]}),
+            "parameters[0].name",
+        ),
+        (
+            "submit_plan@1",
             json!({"parameters": [{"name": "t", "value": "3 mm +"}],
                    "steps": ["Floor"], "assertions": [{"id": "a", "kind": "fits_target", "part": "c"}]}),
             "parameters[0].value",

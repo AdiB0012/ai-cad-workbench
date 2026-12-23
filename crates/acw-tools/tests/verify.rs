@@ -1240,4 +1240,43 @@ fn a_key_size_exists_is_used_and_moves() {
     assert!(path.verify(&plan, Depth::Full, None).passed());
     *kernel.builds.lock().unwrap() = Some([4.0, 4.0]);
     fails(&mut path, ("thickness", "4 mm"), "4.2 mm fails at base");
+    *kernel.builds.lock().unwrap() = None;
+
+    // A feature that is left out moves nothing, whatever it is written with.
+    for (tool, input) in [
+        (
+            "set_feature",
+            json!({ "part": "plate", "id": "holes", "suppressed": true }),
+        ),
+        (
+            "set_feature",
+            json!({ "part": "plate", "id": "holes",
+            "set": { "distance_mm": { "expr": "spare" } } }),
+        ),
+    ] {
+        let done = path.call(&agent, request(tool, &input), &mut MemoryLog::default());
+        assert!(done.ok, "{tool}: {done:?}");
+    }
+    fails(
+        &mut path,
+        ("spare", "2 mm"),
+        "only the suppressed plate/holes uses spare",
+    );
+
+    // Where a part stands is a size as well (F-119).
+    for (tool, input) in [
+        (
+            "set_skeleton",
+            json!({ "name": "deck", "plane": { "plane": "XY", "offset_mm": { "expr": "spare" } } }),
+        ),
+        (
+            "place_part",
+            json!({ "place": "plate_1", "part": "plate", "on": { "skeleton": "deck" } }),
+        ),
+    ] {
+        let done = path.call(&agent, request(tool, &input), &mut MemoryLog::default());
+        assert!(done.ok, "{tool}: {done:?}");
+    }
+    let verdict = path.verify(&with_key_sizes(&[("spare", "2 mm")]), Depth::Full, None);
+    assert!(verdict.passed(), "{verdict:?}");
 }

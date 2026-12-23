@@ -239,8 +239,7 @@ impl SubmitPlanInput {
         for (i, p) in self.key_sizes().enumerate() {
             let name = p.name.as_str();
             let at = |field: &str| format!("parameters[{i}].{field}");
-            acw_core::params::check_name(name)
-                .map_err(|e| Problem::new(at("name"), e.to_string()))?;
+            crate::parameter::check_new_name(name).map_err(|why| Problem::new(at("name"), why))?;
             if !seen.insert(name) {
                 return Err(Problem::new(
                     at("name"),

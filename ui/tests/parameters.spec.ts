@@ -50,7 +50,7 @@ test('a new parameter gets a name of its own and a slider', async ({ page }) => 
   await form.getByRole('textbox', { name: 'Value' }).press('Enter');
   await expect(form).toHaveCount(0);
   const made = parameter(page, 'plate_l');
-  await expect(made.getByRole('textbox', { name: 'Expression of plate_l' })).toBeFocused();
+  await expect(made.getByRole('button', { name: 'Rename plate_l' })).toBeFocused();
   await expect(made.getByRole('slider', { name: 'Value of plate_l' })).toHaveValue('60');
   expect((await sent(page, 'edit_call')).at(-1)).toMatchObject({
     tool: 'set_parameter',
@@ -58,10 +58,11 @@ test('a new parameter gets a name of its own and a slider', async ({ page }) => 
     label: 'Add parameter plate_l = 60 mm',
   });
 
-  // Escape puts the form away.
+  // Escape puts the form away, and the focus back on its button.
   await panel(page).getByRole('button', { name: 'Add a parameter' }).click();
   await page.keyboard.press('Escape');
   await expect(form).toHaveCount(0);
+  await expect(panel(page).getByRole('button', { name: 'Add a parameter' })).toBeFocused();
   expect(errors).toEqual([]);
 });
 
@@ -77,6 +78,8 @@ test('a parameter says what uses it, and only one nothing uses can be deleted', 
   await parameter(page, 'plate_h').hover();
   await parameter(page, 'plate_h').getByRole('button', { name: 'Delete plate_h' }).click();
   await expect(parameter(page, 'plate_h')).toHaveCount(0);
+  // The focus goes on to the row that follows.
+  await expect(panel(page).getByRole('button', { name: 'Rename wall_t' })).toBeFocused();
   // Nothing but the feature holds it now.
   await expect(base.getByText('Used by motor_mount/base', { exact: true })).toBeVisible();
 
@@ -94,6 +97,7 @@ test('a new name follows to everything that uses the parameter', async ({ page }
   // Escape and the same name change nothing.
   await field.press('Escape');
   await expect(field).toHaveCount(0);
+  await expect(parameter(page, 'base_t').getByRole('button', { name: 'Rename base_t' })).toBeFocused();
   await parameter(page, 'base_t').getByRole('button', { name: 'Rename base_t' }).click();
   await field.fill('plate_h');
   await field.press('Enter');
@@ -102,7 +106,7 @@ test('a new name follows to everything that uses the parameter', async ({ page }
   await field.press('Enter');
 
   await expect(parameter(page, 'base_t')).toHaveCount(0);
-  await expect(parameter(page, 'thickness').getByRole('textbox', { name: 'Expression of thickness' })).toBeFocused();
+  await expect(parameter(page, 'thickness').getByRole('button', { name: 'Rename thickness' })).toBeFocused();
   await expect(parameter(page, 'plate_h').getByRole('textbox', { name: 'Expression of plate_h' })).toHaveValue('thickness * 12');
   await pick(page, /^base/);
   await expect(properties(page).getByRole('textbox', { name: 'distance_mm of motor_mount.base' })).toHaveValue('thickness');
@@ -129,11 +133,16 @@ test('a number of a feature becomes a parameter, with the numbers in line with i
   await diameter.press('Enter');
   await expect(props.getByRole('textbox', { name: 'diameter_mm of motor_mount.bolt_holes' })).toHaveValue('bolt_holes_diameter');
   await expect(props.getByRole('button', { name: 'Make a parameter: diameter_mm' })).toHaveCount(0);
+  // The button went with the size, so the focus stays with the feature.
+  await expect(props).toBeFocused();
 
   // The holes' spacing is the whole span between them.
   await sizes.first().getByRole('button', { name: 'Make a parameter: Span along X' }).click();
   await expect(sizes.first()).toContainText('4 numbers in line follow it.');
   const spacing = props.getByRole('textbox', { name: 'Name for Span along X' });
+  await spacing.press('Escape');
+  await expect(sizes.first().getByRole('button', { name: 'Make a parameter: Span along X' })).toBeFocused();
+  await page.keyboard.press('Enter');
   await expect(spacing).toHaveValue('bolt_holes_spacing_x');
   await spacing.fill('base_t');
   await expect(sizes.first().getByRole('status')).toHaveText('There is a parameter base_t already.');

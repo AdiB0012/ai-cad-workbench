@@ -401,6 +401,65 @@ fn a_name_that_is_taken_or_no_name_is_refused() {
         let error = model.refused("rename_parameter", json!({ "name": name, "to": to }));
         assert_eq!(error.field.as_deref(), Some(field), "{name} to {to}");
     }
+    // A depth written with it would drill the hole through.
+    let error = model.refused(
+        "set_parameter",
+        json!({ "name": "through", "value": "5 mm" }),
+    );
+    assert_eq!(error.field.as_deref(), Some("name"), "{}", error.message);
+}
+
+/// F-904: a correction from a print is for one size, so no slider takes it
+/// to another. The feature's other numbers may move under it.
+#[test]
+fn a_corrected_size_stays_a_number() {
+    let mut graph = plate();
+    graph["features"][2] = json!({
+        "type": "hole", "id": "holes", "intent": "i-1", "on": { "face": "body.end" },
+        "kind": "plain", "diameter": "3 mm", "depth": "4 mm",
+        "at": [{ "id": "a", "at": ["-25 mm", "-15 mm"] }],
+        "fit_correction": { "printer": "bambu-lab-p1s", "nozzle": "0.4", "material": "pla",
+                            "value": "hole_shrink", "per_side": "0.15 mm" }
+    });
+    let correction = graph["features"][2]["fit_correction"].clone();
+    let mut model = Model::new(ChangeSet::default().set_part("plate", graph));
+    let fields: Vec<String> = sizes(&model.feature("holes"))
+        .into_iter()
+        .map(|s| s.field)
+        .collect();
+    assert!(!fields.contains(&"diameter_mm".to_string()), "{fields:?}");
+    let make = |field: &str, name: &str| json!({ "part": "plate", "id": "holes", "field": field, "name": name });
+    let error = model.refused("make_parameter", make("diameter_mm", "bore"));
+    assert!(
+        error.message.contains("correction from a print"),
+        "{}",
+        error.message
+    );
+    model.done("make_parameter", make("depth_mm", "deep"));
+    assert_eq!(model.feature("holes")["depth"], "deep");
+    assert_eq!(model.feature("holes")["fit_correction"], correction);
+}
+
+/// How many copies a pattern makes is a size too, without a unit.
+#[test]
+fn a_count_becomes_a_parameter() {
+    let mut graph = plate();
+    graph["features"].as_array_mut().unwrap().push(json!({
+        "type": "pattern", "id": "row", "intent": "i-1", "features": ["holes"],
+        "linear": { "direction": { "axis": "X" }, "count": 3, "spacing": "4 mm" }
+    }));
+    let mut model = Model::new(ChangeSet::default().set_part("plate", graph));
+    let build = model.build();
+    let measure = model.done(
+        "make_parameter",
+        json!({ "part": "plate", "id": "row", "field": "linear.count", "name": "copies" }),
+    );
+    assert_eq!(measure["unit"], "1");
+    assert_eq!(measure["value_resolved"], 3.0);
+    assert_eq!(model.state().params().source("copies"), Some("3"));
+    assert_eq!(model.build(), build, "the model stays");
+    model.done("set_parameter", json!({ "name": "copies", "value": "5" }));
+    assert_eq!(model.build()["features"][3]["linear"]["count"], 5);
 }
 
 #[test]
@@ -427,6 +486,26 @@ fn a_parameter_in_use_is_never_lost() {
     assert_eq!(model.state().params().source("margin"), None);
     model.undo();
     assert_eq!(model.state(), &before);
+}
+
+/// F-207: the reason of a parameter goes with it, so a later one of the name
+/// does not take it over.
+#[test]
+fn a_deleted_parameter_takes_its_reason_along() {
+    let mut model = named();
+    let set = |value: &str| json!({ "name": "wall", "value": value });
+    let mut first = set("2 mm");
+    first["intent"] = json!("Two perimeters more than the least");
+    model.done("set_parameter", first);
+    let before = model.state().clone();
+    assert!(before.intent("parameter.wall").is_some());
+    model.done("delete_parameter", json!({ "name": "wall" }));
+    assert_eq!(model.state().intent("parameter.wall"), None);
+    model.undo();
+    assert_eq!(model.state(), &before);
+    model.done("delete_parameter", json!({ "name": "wall" }));
+    model.done("set_parameter", set("3 mm"));
+    assert_eq!(model.state().intent("parameter.wall"), None);
 }
 
 #[test]

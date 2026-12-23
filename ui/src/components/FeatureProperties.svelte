@@ -90,7 +90,16 @@
     const to = named.name.trim();
     const input = { part: sel.part, id: sel.feature.id, field, name: to };
     const result = await core.edit('make_parameter', input, t('edit.makeParameter', { name: to, feature: name }));
-    if (result?.ok) naming = null;
+    if (!result?.ok) return;
+    naming = null;
+    // The size is a parameter now, so its button went with the form.
+    panel?.focus();
+  }
+
+  /** Puts the form for a name away, and the focus back on the button that opened it. */
+  function endNaming(field: string): void {
+    naming = null;
+    panel?.querySelector<HTMLElement>(`[data-action="feature.makeParameter.${CSS.escape(field)}"]`)?.focus();
   }
 
   async function onfield(event: Event, row: PropertyRow, shown: string): Promise<void> {
@@ -119,7 +128,7 @@
   {#if named?.field === size.field}
     <!-- Escape puts the form away, wherever in it the focus is. -->
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-    <form onsubmit={make} onkeydown={(event) => event.key === 'Escape' && (naming = null)}>
+    <form onsubmit={make} onkeydown={(event) => event.key === 'Escape' && endNaming(size.field)}>
       <input
         type="text"
         spellcheck="false"

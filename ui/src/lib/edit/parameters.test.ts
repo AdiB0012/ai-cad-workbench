@@ -24,6 +24,8 @@ describe('a name for a parameter', () => {
     const y = { axis: 'y', centred: true } as const;
     expect(suggestName('plate', sketch, size('entities[r].line.from_mm[0]', x), [])).toBe('plate_length');
     expect(suggestName('plate', sketch, size('entities[r].line.from_mm[1]', y), [])).toBe('plate_width');
+    // Where something stands is no length of the part.
+    expect(suggestName('plate', sketch, size('entities[c].circle.centre_mm[0]', { axis: 'x' }), [])).toBe('outline_x');
     expect(suggestName('plate', holes, size('at[a].at_mm[0]', x), [])).toBe('holes_spacing_x');
     expect(suggestName('plate', holes, size('at[a].at_mm[1]', { axis: 'y' }), [])).toBe('holes_y');
     expect(suggestName('plate', holes, size('diameter_mm'), [])).toBe('holes_diameter');

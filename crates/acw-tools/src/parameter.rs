@@ -25,8 +25,8 @@ use acw_core::{ChangeSet, Dimension, Intent, ProjectState, Quantity, expr};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 
-use crate::core_executor::{author, invalid, rewrite_quantities};
-use crate::edit::{apply_set, position, to_input};
+use crate::core_executor::{THROUGH, author, invalid, rewrite_quantities};
+use crate::edit::{apply_set, decides_fit, position, to_input};
 use crate::envelope::Outcome;
 use crate::error::ToolError;
 use crate::fit_feedback::FIT_CORRECTION;
@@ -160,17 +160,23 @@ fn known(model: &ProjectState, name: &str) -> Result<String, ToolError> {
         .ok_or_else(|| invalid("name", format!("there is no parameter {name:?}")))
 }
 
-/// Whether `name` is free for a parameter, for the error at `field`.
-fn free(model: &ProjectState, field: &str, name: &str) -> Result<(), ToolError> {
-    acw_core::params::check_name(name).map_err(|e| invalid(field, e.to_string()))?;
+/// Whether a new parameter may be called `name`, or why not.
+pub(crate) fn check_new_name(name: &str) -> Result<(), String> {
+    acw_core::params::check_name(name).map_err(|e| e.to_string())?;
     // Appendix B, 4.3: the word a hole's depth takes. A parameter of that
     // name in a depth would drill the hole through.
-    if name == "through" {
-        return Err(invalid(
-            field,
-            "\"through\" is what a hole's depth says when it goes through; take another name",
-        ));
+    if name == THROUGH {
+        return Err(
+            "\"through\" is what a hole's depth says when it goes through; take another name"
+                .to_string(),
+        );
     }
+    Ok(())
+}
+
+/// Whether `name` is free for a parameter, for the error at `field`.
+fn free(model: &ProjectState, field: &str, name: &str) -> Result<(), ToolError> {
+    check_new_name(name).map_err(|why| invalid(field, why))?;
     match model.params().source(name) {
         Some(source) => Err(invalid(
             field,
@@ -285,7 +291,12 @@ pub fn delete_parameter(
             format!("{name} is in use by {named}{rest}; give them a value of their own first"),
         ));
     }
-    let change = ChangeSet::default().remove_parameter(name);
+    let mut change = ChangeSet::default().remove_parameter(name);
+    // The reason goes with it, or a later parameter of the name takes it over.
+    let record = intent_record(name);
+    if model.intent(&record).is_some() {
+        change.intents.insert(record, None);
+    }
     let mut outcome = Outcome::measured(&DeletedParameter {
         name: name.to_string(),
         value: source,
@@ -363,11 +374,16 @@ struct Line {
 
 /// The lines of `feature`, whose inputs are `input`. The joint between two
 /// pieces has none: the rules engine sizes both of its ends, which have to
-/// match (AD-04, F-507).
+/// match (AD-04, F-507). The size a print's correction was made for is none
+/// either: the correction would follow a slider to a size that no print
+/// showed (F-904).
 fn lines(feature: &Value, input: &Value) -> Vec<Line> {
     let mut numbers = Vec::new();
     if feature["type"] != "split_joint" {
         collect(input, "", "", &mut numbers);
+    }
+    if feature.get(FIT_CORRECTION).is_some() {
+        numbers.retain(|n| !decides_fit(&n.path));
     }
     let mut lines: Vec<Line> = Vec::new();
     for number in numbers {
@@ -511,7 +527,12 @@ pub fn make_parameter(
         let known: Vec<&str> = lines.iter().map(|l| l.numbers[0].path.as_str()).collect();
         return Err(invalid(
             "field",
-            if known.is_empty() {
+            if feature.get(FIT_CORRECTION).is_some() && decides_fit(field) {
+                format!(
+                    "{id} carries a correction from a print, which holds for this {field} only: \
+                     a slider would take it to another size"
+                )
+            } else if known.is_empty() {
                 format!("{id} has no number that could become a parameter")
             } else {
                 format!(
@@ -542,17 +563,11 @@ pub fn make_parameter(
         .into_iter()
         .filter_map(|key| Some((key.to_string(), fields.get(key)?.clone())))
         .collect();
-    let mut edited = apply_set(part, feature, &set).map_err(|mut err| {
+    features[index] = apply_set(part, feature, &set).map_err(|mut err| {
         // Its fields are this tool's `field`.
         err.field = Some("field".into());
         err
     })?;
-    // The size is the same, so a correction from a print still holds
-    // (F-904); set_feature drops it for a diameter that changes.
-    if let Some(kept) = feature.get(FIT_CORRECTION) {
-        edited[FIT_CORRECTION] = kept.clone();
-    }
-    features[index] = edited;
 
     let mut change = ChangeSet::default()
         .set_parameter(name, &line.value)

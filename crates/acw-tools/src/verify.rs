@@ -204,15 +204,21 @@ fn key_size(p: &PlanParameter, state: &ProjectState, gate: &mut Gate) -> Check {
         Err(err) => return Check::failed(&id, measured, err.to_string()),
     }
     let changed = state.params().dependents(name);
-    let features = features_using(state, &changed);
+    let (features, left_out): (Vec<String>, Vec<String>) = features_using(state, &changed)
+        .into_iter()
+        .partition(|at| !suppressed(state, at));
     let (elements, places) = layout_using(state, &changed);
-    if features.is_empty() && elements.is_empty() && places.is_empty() {
+    let stands = !elements.is_empty() || !places.is_empty();
+    if features.is_empty() && !stands {
+        let who = if left_out.is_empty() {
+            format!("nothing uses {name}")
+        } else {
+            format!("only the suppressed {} uses {name}", left_out.join(", "))
+        };
         return Check::failed(
             &id,
             measured,
-            format!(
-                "nothing uses {name}, so changing it moves nothing: write the sizes of the features with it"
-            ),
+            format!("{who}, so changing it moves nothing: write the sizes of the features with it"),
         );
     }
     let parts: BTreeSet<&str> = features
@@ -240,6 +246,13 @@ fn key_size(p: &PlanParameter, state: &ProjectState, gate: &mut Gate) -> Check {
                 parts
                     .iter()
                     .try_for_each(|part| gate.rebuilds(&tried, part))
+            })
+            .and_then(|()| {
+                // F-119: where the parts stand moves with it too.
+                if stands {
+                    gate.check_places(state, &tried)?;
+                }
+                Ok(())
             });
         match outcome {
             Ok(()) => return Check::passed(&id, measured),
@@ -276,6 +289,19 @@ fn key_size(p: &PlanParameter, state: &ProjectState, gate: &mut Gate) -> Check {
             "the model breaks when {name} moves a little{why}; write the sizes beside it so that they follow"
         ),
     )
+}
+
+/// Whether the feature at `part/feature` is left out of its part's build.
+fn suppressed(state: &ProjectState, at: &str) -> bool {
+    let Some((part, id)) = at.split_once('/') else {
+        return false;
+    };
+    let features = state.part(part).and_then(|graph| graph.get("features"));
+    features
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .any(|f| f["id"] == id && f["suppressed"] == true)
 }
 
 fn check(a: &Assertion, state: &ProjectState, gate: &mut Gate, depth: Depth) -> Check {

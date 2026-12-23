@@ -159,6 +159,12 @@ pub(crate) fn edit_record(model: &ProjectState, part: &str, id: &str) -> String 
 /// as a slot's depth, may change under it.
 const FIT_DECIDED_BY: [&str; 6] = ["kind", "shape", "size", "diameter", "end", "fit"];
 
+/// Whether the number at `path` of an add tool's input, such as
+/// `diameter_mm`, is one of them.
+pub(crate) fn decides_fit(path: &str) -> bool {
+    FIT_DECIDED_BY.contains(&plain_name(path))
+}
+
 /// The feature after `set`: merged into the feature's inputs, read with the
 /// add tool, and written back field by field.
 pub(crate) fn apply_set(

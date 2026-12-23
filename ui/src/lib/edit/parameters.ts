@@ -30,15 +30,16 @@ function word(field: string): string {
 }
 
 /**
- * A name for `size` of `feature` that is not `taken`: an outline gives its
- * part a length and a width, points give their feature a spacing or a
- * position, and any other number is called after its field.
+ * A name for `size` of `feature` that is not `taken`: the whole span of an
+ * outline gives its part a length and a width, points give their feature a
+ * spacing, a place along an axis is called after the axis, and any other
+ * number after its field.
  */
 export function suggestName(part: string, feature: Pick<FeatureView, 'id' | 'kind'>, size: Size, taken: readonly string[]): string {
   let name: string;
   if (size.axis === null) {
     name = `${feature.id}_${word(size.field)}`;
-  } else if (feature.kind === 'sketch') {
+  } else if (feature.kind === 'sketch' && size.centred) {
     name = `${part}_${size.axis === 'x' ? 'length' : 'width'}`;
   } else {
     name = `${feature.id}_${size.centred ? 'spacing_' : ''}${size.axis}`;

@@ -20,7 +20,17 @@
   import EditResultLine from './EditResultLine.svelte';
   import Icon from './Icon.svelte';
 
-  let { parameter, onrenamed }: { parameter: ParameterView; onrenamed?: (name: string) => void } = $props();
+  let {
+    parameter,
+    onrenamed,
+    ondeleted,
+  }: {
+    parameter: ParameterView;
+    /** The focus was here as the parameter got the name `name`: its row is another one now. */
+    onrenamed?: (name: string) => void;
+    /** The focus was here as the parameter `name` went. */
+    ondeleted?: (name: string) => void;
+  } = $props();
   const core = getContext<CoreState>('core');
   const actions = getContext<Actions>('actions');
 
@@ -29,6 +39,7 @@
   /** The name being typed, or `null` while the parameter keeps its own. */
   let renaming = $state<string | null>(null);
   let nameField = $state<HTMLInputElement>();
+  let row = $state<HTMLElement>();
   const problem = $derived(renaming === null || renaming.trim() === parameter.name ? null : nameProblem(renaming.trim(), taken));
 
   const number = $derived(parameter.error === null ? literal(parameter.expression) : null);
@@ -93,20 +104,37 @@
     void commit(expression);
   }
 
-  /** Ends the renaming, and sends the new name if there is one. A name that cannot be waits to be mended. */
-  async function rename(): Promise<void> {
+  /**
+   * Ends the renaming, and sends the new name if there is one. A name that
+   * cannot be waits to be mended. The focus stays with the parameter when a
+   * key ended it (`keyed`), and where the user clicked otherwise.
+   */
+  async function rename(keyed: boolean): Promise<void> {
     const to = renaming?.trim();
     if (to === undefined || problem !== null) return;
-    renaming = null;
+    endRenaming(keyed);
     if (to === '' || to === parameter.name) return;
     const { name } = parameter;
     const result = await core.edit('rename_parameter', { name, to }, t('edit.renameParameter', { name, to }));
-    if (result?.ok) onrenamed?.(to);
+    if (result?.ok && keyed) onrenamed?.(to);
+  }
+
+  /** Puts the field for the new name away, and the focus back on the button that opened it. */
+  function endRenaming(keyed: boolean): void {
+    renaming = null;
+    if (keyed) void tick().then(() => row?.querySelector<HTMLElement>('[data-action^="parameter.rename."]')?.focus());
   }
 
   function onnamekey(event: KeyboardEvent): void {
-    if (event.key === 'Enter') void rename();
-    if (event.key === 'Escape') renaming = null;
+    if (event.key === 'Enter') void rename(true);
+    if (event.key === 'Escape') endRenaming(true);
+  }
+
+  /** Deletes the parameter. Its row goes, and the focus with it, if it was there. */
+  async function remove(name: string): Promise<void> {
+    const focused = row?.contains(document.activeElement) ?? false;
+    const result = await core.edit('delete_parameter', { name }, t('edit.deleteParameter', { name }));
+    if (result?.ok && focused) ondeleted?.(name);
   }
 
   // Renaming and deleting are actions, so the palette lists them (NF-20).
@@ -129,14 +157,14 @@
         title: () => (users.length > 0 ? 'parameter.deleteUsed' : 'parameter.deleteTitle'),
         params: () => ({ name, users: users.join(', ') }),
         enabled: () => users.length === 0,
-        run: () => void core.edit('delete_parameter', { name }, t('edit.deleteParameter', { name })),
+        run: () => void remove(name),
       }),
     ];
     return () => removes.forEach((remove) => remove());
   });
 </script>
 
-<div class="parameter" role="group" aria-label={parameter.name}>
+<div class="parameter" role="group" aria-label={parameter.name} bind:this={row}>
   <div class="line">
     {#if renaming !== null}
       <input
@@ -148,7 +176,7 @@
         bind:value={renaming}
         bind:this={nameField}
         onkeydown={onnamekey}
-        onblur={rename}
+        onblur={() => rename(false)}
       />
     {:else}
       <!-- A long name breaks behind an underscore. -->

@@ -19,7 +19,7 @@
   let adding = $state(false);
   let name = $state('');
   let value = $state('');
-  let list = $state<HTMLElement>();
+  let section = $state<HTMLElement>();
   let nameField = $state<HTMLInputElement>();
   const taken = $derived(core.parameters.map((p) => p.name));
   const problem = $derived(name === '' ? null : nameProblem(name, taken));
@@ -30,16 +30,31 @@
     return tool === 'set_parameter' && asked === name && !taken.includes(name) && result && !result.ok ? result : null;
   });
 
+  /** Puts the form away, and the focus back on the button that opened it. */
   function close(): void {
     adding = false;
     name = '';
     value = '';
+    addButton()?.focus();
   }
 
-  /** The parameter's own row, once the core shows it: where the focus goes after its name is new. */
+  const addButton = () => section?.querySelector<HTMLElement>('[data-action="parameter.add"]');
+
+  /**
+   * The parameter's own row, once the core shows it. The focus goes to its
+   * first button: in a text field, Ctrl+Z would not undo the step.
+   */
   async function focus(parameter: string): Promise<void> {
     await tick();
-    list?.querySelector<HTMLElement>(`[data-parameter="${CSS.escape(parameter)}"] .expression`)?.focus();
+    section?.querySelector<HTMLElement>(`[data-parameter="${CSS.escape(parameter)}"] [data-action]`)?.focus();
+  }
+
+  /** The row that follows a deleted one, else the one before it, else the button that adds one. */
+  function focusBeside(gone: string): void {
+    const rest = core.parameters.filter((p) => p.name !== gone);
+    const beside = rest.find((p) => p.name > gone) ?? rest.at(-1);
+    if (beside) void focus(beside.name);
+    else addButton()?.focus();
   }
 
   async function add(event: SubmitEvent): Promise<void> {
@@ -71,7 +86,7 @@
   );
 </script>
 
-<section aria-labelledby="project-parameters">
+<section aria-labelledby="project-parameters" bind:this={section}>
   <header>
     <h3 id="project-parameters">{t('project.parameters')}</h3>
     <ActionButton id="parameter.add"><Icon name="plus" size={14} /></ActionButton>
@@ -99,9 +114,9 @@
   {#if core.parameters.length === 0}
     {#if !adding}<p class="empty">{t('project.noParameters')}</p>{/if}
   {:else}
-    <ul class="parameters" aria-labelledby="project-parameters" bind:this={list}>
+    <ul class="parameters" aria-labelledby="project-parameters">
       {#each core.parameters as parameter (parameter.name)}
-        <li data-parameter={parameter.name}><ParameterEditor {parameter} onrenamed={focus} /></li>
+        <li data-parameter={parameter.name}><ParameterEditor {parameter} onrenamed={focus} ondeleted={focusBeside} /></li>
       {/each}
     </ul>
   {/if}

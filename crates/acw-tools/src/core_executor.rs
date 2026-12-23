@@ -140,6 +140,9 @@ fn set_parameter(
     model: &ProjectState,
 ) -> Result<Outcome, ToolError> {
     let name = input.name.as_str();
+    if model.params().source(name).is_none() {
+        parameter::check_new_name(name).map_err(|why| invalid("name", why))?;
+    }
     let mut change = ChangeSet::default().set_parameter(name, input.value.as_str());
     if let Some(intent) = &input.intent {
         change = change.add_intent(
@@ -241,7 +244,7 @@ pub const QUANTITY_FIELDS: [&str; 22] = [
 ];
 
 /// The word a hole's depth takes in place of a quantity.
-const THROUGH: &str = "through";
+pub(crate) const THROUGH: &str = "through";
 
 /// The features, as `part/feature`, whose quantity fields use any of
 /// `names`, at any depth of the feature.
