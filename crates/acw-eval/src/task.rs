@@ -245,7 +245,9 @@ pub enum Check {
     /// At least `count` straight slots with round ends, `width_mm` wide and
     /// `between_mm` from the centre of one end to that of the other, however
     /// they were made. With `pitch_mm`, the nearest ends of two such slots
-    /// lie that far apart, centre to centre.
+    /// lie that far apart, centre to centre. Two round holes of the width
+    /// have the same walls as a slot's ends, so a round with this check
+    /// also checks the part's volume.
     Slot {
         #[serde(default)]
         part: PartName,
@@ -488,6 +490,16 @@ impl Suite {
                         count: 0 | 1,
                         ..
                     } => Some("a pitch needs a count of two or more"),
+                    // Two round holes the slot's length apart have the same
+                    // walls and the same gap: the volume tells them apart.
+                    Check::Slot { part, .. }
+                        if !round
+                            .checks
+                            .iter()
+                            .any(|c| matches!(c, Check::Volume { part: p, .. } if p == part)) =>
+                    {
+                        Some("a slot needs a volume check of its part beside it")
+                    }
                     Check::Hole {
                         hole_kind: HoleKind::Plain,
                         corrected_mm,
@@ -620,5 +632,30 @@ mod tests {
         assert!(unknown("hint = \"use add_hole\"\n").is_err());
         assert!(unknown("[[round.check]]\nkind = \"vibes\"\n").is_err());
         assert!(unknown("[[round.check]]\nkind = \"parts\"\ncount = 1\nextra = 2\n").is_err());
+    }
+
+    #[test]
+    fn a_slot_check_needs_the_volume_beside_it() {
+        let suite = Suite {
+            root: PathBuf::from("no_such_suite"),
+            tasks: Vec::new(),
+        };
+        let validated = |volume: &str| {
+            let task: Task = toml::from_str(&format!(
+                "id = \"t\"\ngroup = \"shapes\"\ntitle = \"t\"\n[[round]]\nsay = \"x\"\n\
+                 [[round.check]]\nkind = \"slot\"\nwidth_mm = 4\nbetween_mm = 8\n{volume}"
+            ))
+            .unwrap();
+            suite
+                .validate(&task, Path::new("t.toml"))
+                .unwrap_err()
+                .to_string()
+        };
+        assert!(validated("").contains("needs a volume check"));
+        let of_another = "[[round.check]]\nkind = \"volume\"\npart = \"lid\"\nmm3 = 9\n";
+        assert!(validated(of_another).contains("needs a volume check"));
+        // With it, the next thing missing is the reference solution.
+        let beside = "[[round.check]]\nkind = \"volume\"\nmm3 = 9\n";
+        assert!(!validated(beside).contains("volume"));
     }
 }

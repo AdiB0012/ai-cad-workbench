@@ -620,7 +620,9 @@ impl Measurer {
 
     /// Whether the part has the slots a check asks for. A slot is two half
     /// round walls of its width. They open toward each other, so the gap
-    /// between them is the distance between their centres.
+    /// between them is the distance between their centres. Two round holes
+    /// can lie just as far apart, so the task checks the volume too
+    /// ([`Check::Slot`]).
     fn slots(
         &mut self,
         part: &str,

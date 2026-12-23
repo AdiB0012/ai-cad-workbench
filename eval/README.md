@@ -54,7 +54,7 @@ The command ends with 0, with 1 when `--min-pass` is missed, and with 2 when the
 1. Write `tasks/<id>.toml` as a user would speak: no tool names, no hint at a check. Give every size, unless the task is about a missing one.
 2. Change a part that is there, in a second round or on a project from `setup/`, so references have to hold.
 3. Measure the result, not the way: prefer a box, a volume and holes to a feature type, since a part can be built in several ways. Use `feature` only where the type is the point, such as a pin that must take the fit table's clearance.
-4. Never write a diameter that the fit table gives: a `hole` check names the kind and the size, and the runner asks the rules engine. A slot has its own check, `slot`, by its width and the distance between the centres of its ends.
+4. Never write a diameter that the fit table gives: a `hole` check names the kind and the size, and the runner asks the rules engine. A slot has its own check, `slot`, by its width and the distance between the centres of its ends. The round checks the part's volume as well, since two round holes can lie just as far apart.
 5. Write `reference/<id>.json`, a right answer, and run it: `--model reference --task <id>`.
 6. Plant a mistake in `crates/acw-eval/tests/eval_tasks.rs` when the task measures something no other one does.
 

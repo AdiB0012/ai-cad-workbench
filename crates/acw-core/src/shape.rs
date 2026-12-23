@@ -143,8 +143,20 @@ pub fn rect(
         Some(r) if 2.0 * (largest_mm - r) < MIN_MM => largest_mm,
         Some(r) => r,
     };
-    // Where the round corners' centres lie.
-    let (a, b) = (x - r, y - r);
+    // How far a side runs from its middle to its round corner, and how far
+    // the side beside it lies out. Where the first is too short to draw, the
+    // two corners meet: the rectangle gives up that little, or it would not
+    // close.
+    let beside = |half: f64| {
+        let straight = half - r;
+        if radius.is_some() && 2.0 * straight < MIN_MM {
+            (0.0, r)
+        } else {
+            (straight, half)
+        }
+    };
+    // Where the round corners' centres lie, and the sides.
+    let ((a, x), (b, y)) = (beside(x), beside(y));
     let k = FRAC_1_SQRT_2;
     let straight = [
         place.line("south", [-a, -y], [a, -y]),
@@ -161,7 +173,7 @@ pub fn rect(
         place.arc("north_west", [-a, y], ([-a, b], r, [-k, k]), [-x, b]),
         place.arc("south_west", [-x, -b], ([-a, -b], r, [-k, -k]), [-a, -y]),
     ];
-    let left = [a, b, a, b].map(|half| 2.0 * half >= MIN_MM);
+    let left = [a, b, a, b].map(|half| half > 0.0);
     Ok(straight
         .into_iter()
         .zip(left)
@@ -348,6 +360,22 @@ mod tests {
                 Err(RadiusTooLarge { largest_mm: 20.0 })
             );
         }
+    }
+
+    /// Sides that differ by less than the shortest line (PR 125 review): the
+    /// longer pair is too short to draw as well, so its corners meet.
+    #[test]
+    fn a_rectangle_that_is_almost_a_square_closes_at_its_largest_radius() {
+        for more in [1e-7, 1e-6, 5e-5, 9.9e-5] {
+            for (length, width) in [(40.0, 40.0 + more), (40.0 + more, 40.0)] {
+                let sides = rect(Place::new([3.0, 0.0], 30.0), length, width, Some(20.0)).unwrap();
+                assert_eq!(names(&sides), CORNERS, "{more}");
+                closed(&sides);
+            }
+        }
+        let sides = rect(Place::new([0.0, 0.0], 0.0), 40.0, 40.001, Some(20.0)).unwrap();
+        assert_eq!(sides.len(), 6);
+        closed(&sides);
     }
 
     #[test]
