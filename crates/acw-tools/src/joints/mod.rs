@@ -1,0 +1,755 @@
+//! Joints between two printed pieces (F-507): which kinds fit the cut they
+//! meet on (`suggest_joints@1`), and one of them built on both sides
+//! (`add_joint@1`).
+//!
+//! The geometry worker gives the outlines of the two faces and says which
+//! points lie in the material. The rules engine sizes each kind for the cut
+//! (`acw_rules::split::kind`, AD-04). The planner here only finds the
+//! places ([`plan`]) on the cut ([`section`]), so the worker still gets
+//! finished numbers and no language model picks one.
+//!
+//! A joint is no thing of its own in the model: it is the features it puts
+//! into the two parts, so every rule for features holds for it, such as
+//! `set_feature` and the fit correction of a single hole (F-904).
+
+use std::collections::BTreeMap;
+
+use acw_core::fits::Fits;
+use acw_core::graph::FitClass;
+use acw_core::{ChangeSet, ProjectState};
+use acw_rules::fit::FitTable;
+use acw_rules::split::kind::{self, Kind, LugSize};
+use acw_rules::standard;
+use serde_json::{Map, Value, json};
+
+use crate::add::{self, Added};
+use crate::envelope::Outcome;
+use crate::error::{ErrorCode, ToolError};
+use crate::geometry::Gate;
+use crate::policy::Context;
+use crate::tools::Size;
+use crate::tools::add_joint::{
+    AddJointInput, Bought, Hardware, JointFeatures, JointMeasure, Printed,
+};
+use crate::tools::add_pin;
+use crate::tools::suggest_joints::{
+    JointOption, Piece, SuggestJointsInput, Suggested, WhyNot as Reason,
+};
+
+mod plan;
+mod section;
+
+use plan::{Ask, Draft, Joint, Key, Made, What, WhyNot, step};
+use section::{Cut, Outline, P, Strip, degrees};
+
+/// The screw a flange takes when the call names none: the reference car's
+/// own size.
+const SCREW: &str = "M3";
+/// How far beside the two pieces a bow-tie key is drawn.
+const ASIDE_MM: f64 = 10.0;
+
+/// The two pieces as a call names them, measured.
+struct Meeting {
+    a: Outline,
+    b: Outline,
+    cut: Cut,
+    strip: Option<Strip>,
+    gap_mm: f64,
+    lug: LugSize,
+}
+
+impl Meeting {
+    /// Measure the two faces, and look up what the joints between them take
+    /// from the rules engine.
+    fn of(
+        gate: &mut Gate,
+        model: &ProjectState,
+        (a, b): (&Piece, &Piece),
+        fit: Option<add_pin::FitClass>,
+        screw: Option<&Size>,
+    ) -> Result<Self, ToolError> {
+        let fit = fit_class(fit);
+        let gap = |field: &str, piece: &Piece| {
+            fit_table(model, field, piece).map(|table| table.clearance_mm(fit))
+        };
+        let gap_mm = gap("a", a)?.max(gap("b", b)?);
+        let parts = standard::builtin().map_err(|e| ToolError::denied(e.to_string()))?;
+        let lug = kind::lug(screw.map_or(SCREW, Size::as_str), parts)
+            .map_err(|e| ToolError::invalid("screw", e.to_string()))?;
+        let outline_a = outline(gate, model, "a", a)?;
+        let outline_b = outline(gate, model, "b", b)?;
+        let cut = Cut::new(&outline_a, &outline_b);
+        let strip = cut.strip();
+        Ok(Self {
+            a: outline_a,
+            b: outline_b,
+            cut,
+            strip,
+            gap_mm,
+            lug,
+        })
+    }
+
+    fn ask(&self, count: Option<usize>, flip: bool) -> Ask<'_> {
+        Ask {
+            cut: &self.cut,
+            strip: self.strip.as_ref(),
+            gap_mm: self.gap_mm,
+            lug: &self.lug,
+            count,
+            flip,
+            up: [self.a.x[2], self.a.y[2]],
+        }
+    }
+
+    /// Settle each kind's drafts with the worker's answers, all asked at
+    /// once.
+    fn settle(
+        &self,
+        gate: &mut Gate,
+        model: &ProjectState,
+        (a, b): (&Piece, &Piece),
+        drafts: Vec<Result<Vec<Draft>, WhyNot>>,
+    ) -> Result<Vec<Result<Joint, WhyNot>>, ToolError> {
+        let mut points: [Vec<[f64; 3]>; 2] = Default::default();
+        let all = drafts.iter().flatten().flatten();
+        for probe in all.flat_map(Draft::probes) {
+            match probe.piece {
+                plan::Piece::First => points[0].push([probe.at[0], probe.at[1], probe.out]),
+                // The second face looks the other way.
+                plan::Piece::Second => {
+                    let [u, v] = self.cut.to_b.place(probe.at);
+                    points[1].push([u, v, -probe.out]);
+                }
+            }
+        }
+        let [first, second] = points;
+        let mut first = inside(gate, model, "a", a, &first)?.into_iter();
+        let mut second = inside(gate, model, "b", b, &second)?.into_iter();
+        Ok(drafts
+            .into_iter()
+            .map(|drafts| {
+                let mut settled = Err(WhyNot::NoRoom);
+                for draft in drafts? {
+                    let answers: Vec<bool> = draft
+                        .probes()
+                        .map(|probe| match probe.piece {
+                            plan::Piece::First => first.next(),
+                            plan::Piece::Second => second.next(),
+                        })
+                        .map(Option::unwrap_or_default)
+                        .collect();
+                    let next = draft.settle(&answers);
+                    // The first draft that holds is the best one; without
+                    // one, the reason that came furthest.
+                    if settled.is_err() && (next.is_ok() || rank(&next) > rank(&settled)) {
+                        settled = next;
+                    }
+                }
+                settled
+            })
+            .collect())
+    }
+}
+
+/// How far a draft came before it failed.
+fn rank(settled: &Result<Joint, WhyNot>) -> u8 {
+    match settled {
+        Err(WhyNot::NoAccess) => 2,
+        Err(WhyNot::NoDepth) => 1,
+        _ => 0,
+    }
+}
+
+fn fit_class(fit: Option<add_pin::FitClass>) -> FitClass {
+    match fit {
+        Some(add_pin::FitClass::Press) => FitClass::Press,
+        Some(add_pin::FitClass::Loose) => FitClass::Loose,
+        Some(add_pin::FitClass::Sliding) | None => FitClass::Sliding,
+    }
+}
+
+/// The fit table of the part `piece` names, which every joint's clearance
+/// comes from.
+fn fit_table(model: &ProjectState, field: &str, piece: &Piece) -> Result<FitTable, ToolError> {
+    let part = piece.part.as_str();
+    if model.part(part).is_none() {
+        return Err(ToolError::invalid(
+            format!("{field}.part"),
+            format!("there is no part {part:?}"),
+        ));
+    }
+    match Fits::of_part(model, part) {
+        Fits::Table { table, .. } => Ok(table),
+        Fits::Missing(why) => Err(ToolError::invalid(
+            format!("{field}.part"),
+            format!("a joint takes its clearance from the part's fit table: {why}"),
+        )
+        .in_part(part)),
+    }
+}
+
+/// A query on the piece's face. A name that stands for several faces means
+/// all of them, since a cut through a hollow part leaves more than one.
+fn query(
+    gate: &mut Gate,
+    model: &ProjectState,
+    field: &str,
+    piece: &Piece,
+    mut what: Value,
+) -> Result<Value, ToolError> {
+    let part = piece.part.as_str();
+    what["refs"] = json!([{ "face": piece.face, "expect": "all" }]);
+    gate.query(model, part, what).map_err(|err| {
+        let mut err = match err.code {
+            ErrorCode::KernelFailed | ErrorCode::CheckFailed => ToolError::invalid(
+                format!("{field}.face"),
+                format!("the face could not be measured: {}", err.message),
+            ),
+            _ => err,
+        };
+        if err.code == ErrorCode::InvalidInput && err.feature.is_none() {
+            err.field = Some(format!("{field}.face"));
+        }
+        err.in_part(part)
+    })
+}
+
+fn outline(
+    gate: &mut Gate,
+    model: &ProjectState,
+    field: &str,
+    piece: &Piece,
+) -> Result<Outline, ToolError> {
+    let answer = query(gate, model, field, piece, json!({ "what": "outline" }))?;
+    Outline::read(&answer).ok_or_else(|| unreadable("outline"))
+}
+
+/// Whether each point lies in the material of the piece.
+fn inside(
+    gate: &mut Gate,
+    model: &ProjectState,
+    field: &str,
+    piece: &Piece,
+    points: &[[f64; 3]],
+) -> Result<Vec<bool>, ToolError> {
+    if points.is_empty() {
+        return Ok(Vec::new());
+    }
+    let what = json!({ "what": "inside", "points_mm": points });
+    let answer = query(gate, model, field, piece, what)?;
+    answer
+        .get("inside")
+        .and_then(Value::as_array)
+        .and_then(|list| list.iter().map(Value::as_bool).collect::<Option<Vec<_>>>())
+        .filter(|list| list.len() == points.len())
+        .ok_or_else(|| unreadable("inside"))
+}
+
+/// An answer the core cannot read breaks the protocol, which the tool layer
+/// reports as a crashed worker.
+fn unreadable(what: &str) -> ToolError {
+    ToolError::new(
+        ErrorCode::WorkerCrashed,
+        format!("the geometry worker's answer to {what:?} is unreadable"),
+    )
+}
+
+/// `suggest_joints@1`.
+pub fn suggest(
+    gate: &mut Gate,
+    model: &ProjectState,
+    input: &SuggestJointsInput,
+) -> Result<Outcome, ToolError> {
+    let pieces = (&input.a, &input.b);
+    let meeting = Meeting::of(gate, model, pieces, input.fit, input.screw.as_ref())?;
+    let ask = meeting.ask(None, false);
+    let drafts = Kind::ALL
+        .iter()
+        .map(|kind| plan::drafts(*kind, &ask))
+        .collect();
+    let settled = meeting.settle(gate, model, pieces, drafts)?;
+    let fitting: Vec<Kind> = Kind::ALL
+        .into_iter()
+        .zip(&settled)
+        .filter(|(_, joint)| joint.is_ok())
+        .map(|(kind, _)| kind)
+        .collect();
+    let thickness = meeting.cut.thickness(meeting.strip.as_ref());
+    let best = order(meeting.strip.as_ref(), thickness, input.comes_apart)
+        .into_iter()
+        .find(|kind| fitting.contains(kind));
+    let joints = Kind::ALL
+        .into_iter()
+        .zip(settled)
+        .map(|(kind, joint)| option(kind, joint, best == Some(kind)))
+        .collect();
+    let mut outcome = Outcome::measured(&Suggested {
+        thickness_mm: step(thickness),
+        length_mm: step(meeting.cut.seam(meeting.strip.as_ref())),
+        in_place: meeting.cut.in_place,
+        joints,
+    });
+    outcome.affected = vec![input.a.part.to_string(), input.b.part.to_string()];
+    Ok(outcome)
+}
+
+fn option(kind: Kind, joint: Result<Joint, WhyNot>, recommended: bool) -> JointOption {
+    let facts = kind.facts();
+    let mut out = JointOption {
+        kind: kind.into(),
+        fits: joint.is_ok(),
+        recommended,
+        why_not: None,
+        least_mm: None,
+        most_mm: None,
+        strength: facts.strength,
+        comes_apart: facts.comes_apart,
+        glue: facts.glue.into(),
+        screws: facts.screws,
+        avoid: facts.avoid,
+        count: None,
+        adds_mm: None,
+    };
+    match joint {
+        Ok(joint) => {
+            out.count = u32::try_from(joint.count).ok();
+            out.adds_mm = Some(joint.adds_mm);
+        }
+        Err(why) => {
+            out.why_not = Some(match why {
+                WhyNot::TooThin { needs_mm } => {
+                    out.least_mm = Some(needs_mm);
+                    Reason::TooThin
+                }
+                WhyNot::TooThick { most_mm } => {
+                    out.most_mm = Some(most_mm);
+                    Reason::TooThick
+                }
+                WhyNot::NotAStrip => Reason::NotAStrip,
+                WhyNot::NoRoom => Reason::NoRoom,
+                WhyNot::NoDepth => Reason::NoDepth,
+                WhyNot::NoAccess => Reason::NoAccess,
+            });
+        }
+    }
+    out
+}
+
+/// The kinds in the order they are recommended, for a cut of this form.
+///
+/// These are agent choices (ACW-112). A joint that has to come apart is
+/// screwed first, since every printed lock is weaker than its screws. A
+/// glued one is chosen by the cut: thin shells take tabs behind the seam,
+/// plates a slant or a lap, thick blocks pins, and a wing's section pins or
+/// fingers, which keep to its outline.
+fn order(strip: Option<&Strip>, thickness: f64, comes_apart: Option<bool>) -> Vec<Kind> {
+    /// Thinner than this, a wall is a shell.
+    const SHELL_MM: f64 = 3.0;
+    /// Thicker than this, a plate is a block.
+    const BLOCK_MM: f64 = 15.0;
+    let screwed = [
+        Kind::ScrewFlange,
+        Kind::SlideCatch,
+        Kind::Dovetail,
+        Kind::BowTie,
+        Kind::Puzzle,
+    ];
+    let wing = strip.is_some_and(|s| !s.even);
+    let glued: &[Kind] = match strip {
+        Some(_) if wing => &[Kind::Pins, Kind::Finger, Kind::GlueTabs],
+        Some(_) if (SHELL_MM..=BLOCK_MM).contains(&thickness) => &[
+            Kind::Scarf,
+            Kind::Lap,
+            Kind::Pins,
+            Kind::Finger,
+            Kind::GlueTabs,
+        ],
+        Some(_) if thickness < SHELL_MM => &[Kind::GlueTabs, Kind::Finger, Kind::Lap],
+        _ if thickness > BLOCK_MM => &[Kind::Pins, Kind::GlueTabs, Kind::Finger],
+        _ => &[Kind::GlueTabs, Kind::Pins],
+    };
+    match comes_apart {
+        Some(true) => screwed.to_vec(),
+        Some(false) => glued.to_vec(),
+        // Lugs on a wing stand in the air it is made for.
+        None if wing => [glued, &screwed].concat(),
+        None => [&screwed[..1], glued, &screwed[1..]].concat(),
+    }
+}
+
+/// `add_joint@1`.
+pub fn add(
+    gate: &mut Gate,
+    model: &ProjectState,
+    ctx: &Context,
+    input: &AddJointInput,
+) -> Result<Outcome, ToolError> {
+    let pieces = (&input.a, &input.b);
+    let kind = input.kind.rule();
+    let meeting = Meeting::of(gate, model, pieces, input.fit, input.screw.as_ref())?;
+    let count = input.count.map(|n| n as usize);
+    let ask = meeting.ask(count, input.flip.unwrap_or(false));
+    let drafts = vec![plan::drafts(kind, &ask)];
+    let joint = meeting
+        .settle(gate, model, pieces, drafts)?
+        .pop()
+        .unwrap_or(Err(WhyNot::NoRoom))
+        .map_err(|why| ToolError::invalid("kind", refusal(kind, why, count)))?;
+
+    let mut building = Building {
+        input,
+        ctx,
+        after: model.clone(),
+        change: ChangeSet::default(),
+        ids: BTreeMap::new(),
+    };
+    for made in &joint.features {
+        building.feature(&meeting.cut, made)?;
+    }
+    let mut print = Vec::new();
+    if let Some(key) = joint.key {
+        print.push(Printed {
+            part: building.key(&meeting, key)?,
+            count: counted(joint.count),
+        });
+    }
+    building.outcome(model, &meeting.cut, &joint, print)
+}
+
+/// Why `kind` cannot be built, for the call that asked for it.
+fn refusal(kind: Kind, why: WhyNot, count: Option<usize>) -> String {
+    let name = kind.name();
+    let ask = "suggest_joints lists the kinds that fit this cut";
+    match why {
+        WhyNot::TooThin { needs_mm } => {
+            format!("a {name} needs a cut at least {needs_mm} mm thick; {ask}")
+        }
+        WhyNot::TooThick { most_mm } => {
+            format!("a {name} is made for a cut at most {most_mm} mm thick; {ask}")
+        }
+        WhyNot::NotAStrip => format!(
+            "a {name} needs a cut that is one straight strip of even thickness, and this one is \
+             not; {ask}"
+        ),
+        WhyNot::NoRoom => match count {
+            Some(count) => format!(
+                "this cut has no room for a {name} with {count} places; ask for fewer, or leave \
+                 count out"
+            ),
+            None => format!("no place along this cut has room for a {name}; {ask}"),
+        },
+        WhyNot::NoDepth => {
+            format!("the pieces are not deep enough behind this cut for a {name}; {ask}")
+        }
+        WhyNot::NoAccess => format!(
+            "a screwdriver does not reach the screws of a {name} here: each piece has material \
+             behind the lugs; {ask}"
+        ),
+    }
+}
+
+fn counted(count: usize) -> u32 {
+    u32::try_from(count).unwrap_or(u32::MAX)
+}
+
+/// The change an `add_joint` call builds, feature by feature.
+struct Building<'a> {
+    input: &'a AddJointInput,
+    ctx: &'a Context,
+    /// The model with every feature so far.
+    after: ProjectState,
+    change: ChangeSet,
+    /// The features added, by part.
+    ids: BTreeMap<String, Vec<String>>,
+}
+
+impl Building<'_> {
+    /// Adds a feature of type `kind` with an add tool's fields.
+    fn put(
+        &mut self,
+        part: &str,
+        id: &str,
+        kind: &str,
+        mut fields: Map<String, Value>,
+    ) -> Result<(), ToolError> {
+        fields.insert("part".into(), json!(part));
+        fields.insert("id".into(), json!(id));
+        fields.insert("intent".into(), json!(self.input.intent));
+        let Added { change, .. } = add::added(kind, &fields, self.ctx, &self.after)?;
+        self.after
+            .apply(&change)
+            .map_err(crate::core_executor::from_core)?;
+        self.change = std::mem::take(&mut self.change).then(&change);
+        self.ids
+            .entry(part.to_string())
+            .or_default()
+            .push(id.to_string());
+        Ok(())
+    }
+
+    /// Adds a planned feature to its piece, in the frame of that piece's
+    /// own face.
+    fn feature(&mut self, cut: &Cut, made: &Made) -> Result<(), ToolError> {
+        let first = made.piece == plan::Piece::First;
+        let piece = if first { &self.input.a } else { &self.input.b };
+        let place = |p: P| -> Value {
+            let p = if first { p } else { cut.to_b.place(p) };
+            json!(p.map(tidy))
+        };
+        let turn = |way: P| -> Value {
+            let deg = degrees(way);
+            let deg = if first { deg } else { cut.to_b.turn(deg) };
+            // Six decimals keep the end of a long run to the micrometre.
+            json!((deg * 1e6).round() / 1e6 % 360.0)
+        };
+        let points = |places: &[plan::Place]| -> Value {
+            places
+                .iter()
+                .map(|p| json!({ "id": p.id, "at_mm": place(p.at) }))
+                .collect()
+        };
+        let fit = json!(fit_class(self.input.fit));
+        let mut fields = json!({
+            // An earlier feature of the joint may have cut the face in two.
+            "on": { "face": piece.face, "expect": "all" },
+        });
+        if let Some(body) = &piece.body {
+            fields["body"] = json!(body);
+        }
+        let kind = match &made.what {
+            What::Split {
+                shape,
+                end,
+                places,
+                length,
+                width,
+                depth,
+                wall,
+            } => {
+                fields["shape"] = json!(shape);
+                fields["end"] = json!(end);
+                fields["at"] = places
+                    .iter()
+                    .map(|p| {
+                        json!({
+                            "id": p.id, "at_mm": place(p.at), "toward_deg": turn(p.toward)
+                        })
+                    })
+                    .collect();
+                fields["length_mm"] = json!(step(*length));
+                for (key, value) in [("width_mm", width), ("depth_mm", depth), ("wall_mm", wall)] {
+                    if let Some(value) = value {
+                        fields[key] = json!(step(*value));
+                    }
+                }
+                if *shape != acw_core::graph::SplitShape::Lug {
+                    fields["fit"] = fit;
+                }
+                "split_joint"
+            }
+            What::Pins {
+                end,
+                places,
+                diameter,
+                length,
+            } => {
+                fields["at"] = points(places);
+                fields["end"] = json!(end);
+                fields["diameter_mm"] = json!(diameter);
+                fields["length_mm"] = json!(length);
+                fields["fit"] = fit;
+                "alignment_pin"
+            }
+            What::Dovetail {
+                end,
+                from,
+                to,
+                depth,
+                width,
+            } => {
+                fields["from_mm"] = place(*from);
+                fields["to_mm"] = place(*to);
+                fields["end"] = json!(end);
+                fields["depth_mm"] = json!(depth);
+                if let Some(width) = width {
+                    fields["width_mm"] = json!(width);
+                }
+                fields["fit"] = fit;
+                "dovetail"
+            }
+            What::Holes {
+                inserts,
+                places,
+                thread,
+            } => {
+                fields["at"] = points(places);
+                fields["kind"] = json!(if *inserts { "heat_insert" } else { "clearance" });
+                fields["size"] = json!(thread);
+                "hole"
+            }
+        };
+        let id = format!("{}_{}", self.input.id, made.suffix);
+        let part = piece.part.to_string();
+        match fields {
+            Value::Object(fields) => self.put(&part, &id, kind, fields),
+            _ => Err(ToolError::denied("the joint could not be written")),
+        }
+    }
+
+    /// Adds the bow-tie key as a part of its own, drawn beside the two
+    /// pieces and made for the same target as the first, and gives its id.
+    fn key(&mut self, meeting: &Meeting, key: Key) -> Result<String, ToolError> {
+        let part = format!("{}_key", self.input.id);
+        if self.after.part(&part).is_some() {
+            return Err(ToolError::invalid(
+                "id",
+                format!(
+                    "the joint's key would be part {part:?}, and there is one already; pick \
+                     another id"
+                ),
+            ));
+        }
+        let mut graph = json!({
+            "schema_version": acw_core::graph::SCHEMA_VERSION,
+            "part": part,
+            "bodies": [],
+            "features": [],
+        });
+        if let Some(target) = self.after.own_target(self.input.a.part.as_str()) {
+            graph["target"] = json!(target);
+        }
+        let empty = ChangeSet::default().set_part(&part, graph);
+        self.after
+            .apply(&empty)
+            .map_err(crate::core_executor::from_core)?;
+        self.change = std::mem::take(&mut self.change).then(&empty);
+
+        let (a, b) = (meeting.a.bbox, meeting.b.bbox);
+        let reach = key.reach_mm;
+        let (waist, end) = (reach / 2.0, plan::key_width_mm(reach) / 2.0);
+        let x = tidy((a[1][0].max(b[1][0]) + ASIDE_MM + reach).ceil());
+        let y = tidy(((a[0][1] + a[1][1]) / 2.0).round());
+        let corners = [
+            (0.0, -waist),
+            (reach, -end),
+            (reach, end),
+            (0.0, waist),
+            (-reach, end),
+            (-reach, -end),
+        ];
+        let sides = ["flank_a", "end_a", "flank_b", "flank_c", "end_b", "flank_d"];
+        let entities: Value = sides
+            .iter()
+            .enumerate()
+            .map(|(i, side)| {
+                let at = |(dx, dy): (f64, f64)| [step(x + dx), step(y + dy)];
+                json!({
+                    "id": side,
+                    "line": {
+                        "from_mm": at(corners[i]),
+                        "to_mm": at(corners[(i + 1) % corners.len()]),
+                    }
+                })
+            })
+            .collect();
+        let mut sketch = Map::new();
+        sketch.insert("on".into(), json!({ "plane": "XY" }));
+        sketch.insert("entities".into(), entities);
+        self.put(&part, "outline", "sketch", sketch)?;
+        let mut extrude = Map::new();
+        extrude.insert("profile".into(), json!("outline"));
+        extrude.insert("distance_mm".into(), json!(key.thickness_mm));
+        extrude.insert("operation".into(), json!("new"));
+        self.put(&part, "key", "extrude", extrude)?;
+        Ok(part)
+    }
+
+    /// The call's result: the change, what it added to which part, and what
+    /// it takes. A clearance from a default fit table is flagged once for
+    /// each part (F-501).
+    fn outcome(
+        self,
+        model: &ProjectState,
+        cut: &Cut,
+        joint: &Joint,
+        print: Vec<Printed>,
+    ) -> Result<Outcome, ToolError> {
+        let count = counted(joint.count);
+        let mut buy = Vec::new();
+        if let Some(lug) = &joint.lug {
+            let parts = standard::builtin().map_err(|e| ToolError::denied(e.to_string()))?;
+            let insert = parts
+                .insert(&lug.thread)
+                .map_err(|e| ToolError::invalid("screw", e.to_string()))?
+                .0;
+            buy = vec![
+                Bought {
+                    what: Hardware::Screw,
+                    size: format!("{}x{}", lug.thread, lug.screw_length_mm),
+                    count,
+                },
+                Bought {
+                    what: Hardware::HeatInsert,
+                    size: insert.to_string(),
+                    count,
+                },
+            ];
+        }
+        let mut fit_sources = Vec::new();
+        let mut warnings = Vec::new();
+        let values = self.after.params().evaluate();
+        for (part, ids) in &self.ids {
+            // Without a request, the gate refuses the change and says why.
+            let Ok(Some(build)) = acw_core::rebuild::part_build(&self.after, part, &values) else {
+                continue;
+            };
+            for used in build.fits.iter().filter(|f| ids.contains(&f.feature)) {
+                if !fit_sources.contains(&used.fit_source) {
+                    fit_sources.push(used.fit_source.clone());
+                }
+            }
+            let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+            let first = build
+                .fits
+                .iter()
+                .find(|f| !f.calibrated && ids.contains(&f.feature.as_str()));
+            if let Some(first) = first {
+                warnings.extend(add::fit_warning(
+                    model,
+                    part,
+                    &first.feature,
+                    &self.change,
+                    &ids,
+                ));
+            }
+        }
+        let mut outcome = Outcome::measured(&JointMeasure {
+            kind: self.input.kind,
+            count,
+            in_place: cut.in_place,
+            adds_mm: joint.adds_mm,
+            glue: self.input.kind.rule().facts().glue.into(),
+            added: self
+                .ids
+                .iter()
+                .map(|(part, features)| JointFeatures {
+                    part: part.clone(),
+                    features: features.clone(),
+                })
+                .collect(),
+            buy,
+            print,
+            fit_sources,
+        });
+        outcome.warnings = warnings;
+        outcome.change = serde_json::to_value(&self.change).ok();
+        outcome.affected = self.ids.into_keys().collect();
+        Ok(outcome)
+    }
+}
+
+/// `mm` to the micrometre, and no minus zero.
+fn tidy(mm: f64) -> f64 {
+    step(mm) + 0.0
+}

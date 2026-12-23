@@ -1202,9 +1202,9 @@ pub(crate) fn runs(call: &Call) -> bool {
 
 /// The executor of every call on the command path: the tools that read the
 /// kernel's shapes, `measure`, `find_faces`, the exports,
-/// `check_printability` and `mass_properties`, run on the gate's worker
-/// (Appendix A: executor `worker`), for the user's window and for a turn
-/// alike; every other tool goes to the core's executor. `record_print`
+/// `check_printability`, `mass_properties` and the joints between two
+/// pieces, run on the gate's worker (Appendix A: executor `worker`), for
+/// the user's window and for a turn alike; every other tool goes to the core's executor. `record_print`
 /// asks the gate first whether its part rebuilds with a body.
 struct Routed<'a> {
     core: &'a dyn Executor,
@@ -1222,6 +1222,13 @@ impl Executor for Routed<'_> {
                 self.gate.borrow_mut().check_printability(model, input)
             }
             Call::MassProperties(input) => self.gate.borrow_mut().mass_properties(model, input),
+            // A joint is planned on the cut the worker measures (F-507).
+            Call::SuggestJoints(input) => {
+                crate::joints::suggest(&mut self.gate.borrow_mut(), model, input)
+            }
+            Call::AddJoint(input) => {
+                crate::joints::add(&mut self.gate.borrow_mut(), model, ctx, input)
+            }
             // A print is recorded only of a part that rebuilds with a body
             // (F-903); the record itself is the core's.
             Call::RecordPrint(input) => {

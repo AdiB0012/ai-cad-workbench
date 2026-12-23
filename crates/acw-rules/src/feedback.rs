@@ -35,6 +35,7 @@ use crate::fit::{
 use crate::hole::{FitValue, HoleKind, HoleSize};
 use crate::joint::{DovetailSize, PinSize};
 use crate::snap::CatchSize;
+use crate::split::SplitSize;
 
 /// The change of a fit value a report makes without a measured size, in mm
 /// per side: one step of the fit-test coupon ([`COUPON`]).
@@ -128,6 +129,12 @@ impl FitBasis {
 
     /// What a snap fit's catch rests on, measured across its arm.
     pub fn catch(size: &CatchSize, table: &FitTable) -> Self {
+        Self::clearance(size.fit.into(), size.width_mm, table)
+    }
+
+    /// What the socket of a split part's joint rests on, measured across
+    /// its mouth.
+    pub fn split(size: &SplitSize, table: &FitTable) -> Self {
         Self::clearance(size.fit.into(), size.width_mm, table)
     }
 
