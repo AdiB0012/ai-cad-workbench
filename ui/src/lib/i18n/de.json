@@ -37,7 +37,7 @@
   "checks.status.fail": "Fehler",
   "checks.label.overhangAt": "Überhang {deg}°",
   "checks.label.tooBig": "Zu groß für den Drucker",
-  "checks.detail.overhangNone": "Nichts hängt mehr als {limit}° aus der Senkrechten über.",
+  "checks.detail.overhangNone": "Nichts hängt frei mehr als {limit}° aus der Senkrechten über.",
   "checks.detail.overhangPass": "Der steilste Überhang liegt bei {deg}° aus der Senkrechten; bis {limit}° druckt ohne Stützen.",
   "checks.detail.overhangFace": "{faces} hängt mehr als {limit}° aus der Senkrechten über und braucht vielleicht Stützen.",
   "checks.detail.overhangFaces": "{faces} hängen mehr als {limit}° aus der Senkrechten über und brauchen vielleicht Stützen.",

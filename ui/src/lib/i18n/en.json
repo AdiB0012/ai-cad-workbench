@@ -37,7 +37,7 @@
   "checks.status.fail": "Fail",
   "checks.label.overhangAt": "Overhang {deg}°",
   "checks.label.tooBig": "Too big for the printer",
-  "checks.detail.overhangNone": "Nothing hangs over more than {limit}° from vertical.",
+  "checks.detail.overhangNone": "Nothing hangs free more than {limit}° from vertical.",
   "checks.detail.overhangPass": "The steepest overhang is {deg}° from vertical; up to {limit}° prints without support.",
   "checks.detail.overhangFace": "{faces} hangs over more than {limit}° from vertical and may need support.",
   "checks.detail.overhangFaces": "{faces} hang over more than {limit}° from vertical and may need support.",

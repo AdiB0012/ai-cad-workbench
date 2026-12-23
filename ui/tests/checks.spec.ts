@@ -46,7 +46,7 @@ test('each part shows its checks against its target with a green badge', async (
     const row = part(page, id).locator('li[data-check="overhang"]');
     await expect(row).toHaveAttribute('data-status', 'pass');
     await expect(row).toContainText('Overhangs');
-    await expect(row).toContainText('Nothing hangs over more than 45° from vertical.');
+    await expect(row).toContainText('Nothing hangs free more than 45° from vertical.');
     await expect(row).toContainText('Pass');
     // A passing check names no faces, so it has nothing to show.
     await expect(row.getByRole('button')).toHaveCount(0);
@@ -126,7 +126,7 @@ test('holes, bridges and islands name their faces, and what a part has none of s
       { check: 'overhang', status: 'pass', angle_deg: 0, limit_deg: 45, faces: [] },
       { check: 'horizontal_hole', status: 'warn', value_mm: 13, limit_mm: 6.35, faces: ['base.side[front]'] },
       { check: 'bridge', status: 'pass', value_mm: 8, limit_mm: 10, faces: [] },
-      { check: 'island', status: 'fail', count: 1, faces: ['base.end'] },
+      { check: 'island', status: 'fail', count: 1, faces: ['base.start'] },
       { check: 'trapped_volume', status: 'pass', count: 0, faces: [] },
     ]),
   );
@@ -144,7 +144,15 @@ test('holes, bridges and islands name their faces, and what a part has none of s
   await expect(nothing).toContainText('The part has none of these: Trapped support.');
 
   await hole.getByRole('button', { name: 'Show' }).click();
-  await expect(page.getByRole('region', { name: 'Selection' }).getByRole('listitem')).toHaveText(['motor_mount: base.side[front]']);
+  const selected = page.getByRole('region', { name: 'Selection' }).getByRole('listitem');
+  await expect(selected).toHaveText(['motor_mount: base.side[front]']);
+  // An underside shows from nowhere above, so the view goes below it: a click in the middle picks it.
+  await island.getByRole('button', { name: 'Show' }).click();
+  await expect(selected).toHaveText(['motor_mount: base.start']);
+  await page.evaluate(() => window.__acwMockCore?.invoke('selection_clear'));
+  await expect(selected).toHaveCount(0);
+  await canvas(page).click();
+  await expect(selected).toHaveText(['motor_mount: base.start']);
   expect(errors).toEqual([]);
 });
 

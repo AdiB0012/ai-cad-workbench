@@ -68,7 +68,7 @@ describe('the words for a check result (F-504)', () => {
     const pass: CheckResult = { check: 'overhang', status: 'pass', angle_deg: 30, limit_deg: 45, faces: [] };
     expect(resultLabel(pass)).toBe('Overhangs');
     expect(resultDetail(pass)).toBe('The steepest overhang is 30° from vertical; up to 45° prints without support.');
-    expect(resultDetail({ ...pass, angle_deg: 0 })).toBe('Nothing hangs over more than 45° from vertical.');
+    expect(resultDetail({ ...pass, angle_deg: 0 })).toBe('Nothing hangs free more than 45° from vertical.');
   });
 
   it('names a wall thinner than its limit, and the faces on both its sides', () => {
