@@ -330,6 +330,18 @@ impl Pose {
         move_mm: [0.0; 3],
     };
 
+    /// The part turned the shortest way so that the unit vector `up` of the
+    /// part points up, with its origin kept in place: how a part lies that
+    /// prints otherwise than modeled (F-506). The geometry worker turns the
+    /// part the same way for the checks and the slicer file, half a turn
+    /// about X for one that stands on its head.
+    pub fn upright(up: [f64; 3]) -> Self {
+        Self {
+            rotation: shortest_turn(up, [0.0, 0.0, 1.0]).map(|row| row.map(|c| c + 0.0)),
+            move_mm: [0.0; 3],
+        }
+    }
+
     /// Where a point of the part is in the project.
     pub fn apply(&self, point: [f64; 3]) -> [f64; 3] {
         let turned = times(&self.rotation, point);

@@ -35,6 +35,10 @@ pub struct PrintView {
     /// The part has changed since: its version now is another one, or it
     /// has none, because its features do not resolve.
     pub outdated: bool,
+    /// The edit that took the part away from the printed version, by the
+    /// name the undo history gives it, for the reprint list (F-905). `None`
+    /// for a current record, and for one no edit is known of.
+    pub outdated_by: Option<String>,
     /// The print the user is asked to report on (F-904): one of the part's
     /// version now before any other, then the newest that still shows a
     /// hole, a seat or a joint. At most one print of a part.
@@ -128,6 +132,10 @@ pub fn of_part(model: &ProjectState, part: &str, values: &Evaluation) -> PartPri
                 .ok()
                 .map(|target| TargetView::of(&target)),
             outdated: record.is_outdated(current),
+            outdated_by: record
+                .outdated_by
+                .clone()
+                .filter(|edit| !edit.is_empty() && record.is_outdated(current)),
         })
         .collect();
     let asked = views
@@ -276,6 +284,7 @@ mod tests {
             at: "2026-12-22T10:00:00Z".into(),
             drawn_mm: BTreeMap::new(),
             fit: None,
+            outdated_by: None,
         }
     }
 

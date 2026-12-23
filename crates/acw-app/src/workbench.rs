@@ -29,6 +29,7 @@ use crate::keys::{KeyStatus, KeysView};
 use crate::materials::{Materials, MaterialsView};
 use crate::models::ModelsView;
 use crate::outside::{Programs, ProjectSlicer, SlicerChoice, SlicerView};
+use crate::plate::OnPlate;
 use crate::preview::{Measured, PreviewView, Side};
 use crate::printers::{DEFAULT_PRINTER, Printers, PrintersView};
 use crate::prints::PrintView;
@@ -42,6 +43,7 @@ use acw_agent::{
     AgentError, Answered, Cause, Confirm, Conversation, Depth, Finished, Host, Limits, Outcome,
     PlanInput, Summary, Verdict, Waiting,
 };
+use acw_checks::orientation::Lying;
 use acw_core::lifecycle::{self as life, Lifecycle};
 use acw_core::{Author, ProjectState};
 use acw_gateway::{ChatRequest, Price, Provider, ToolCall};
@@ -68,6 +70,9 @@ pub struct Slices {
     pub skeleton: Vec<ElementView>,
     /// Where the parts stand, by the place's name (F-111).
     pub places: Vec<PlaceView>,
+    /// How each part with a target lies on that target's plate, in the
+    /// model's order (F-506, F-801).
+    pub plates: Vec<OnPlate>,
     pub history: History,
     /// Set while a crash's edits wait for the user's choice (F-115).
     pub recovery: Option<RecoveryView>,
@@ -351,6 +356,10 @@ struct Viewed {
     mesh: PartMesh,
     /// What the rebuild it shows measured, once known.
     measured: Option<Measured>,
+    /// How the part of `mesh` lies as it prints (F-506). Like the meshes it
+    /// stays while the part rebuilds. `None` for a part that has no body or
+    /// cannot lie as it was laid.
+    lying: Option<Lying>,
     /// The rebuild it shows made at least one body. Standard parts are not
     /// bodies: they are not made with the part (F-401).
     built: bool,
@@ -417,6 +426,15 @@ fn measured_sides(
     (before, after)
 }
 
+/// How the parts the viewport shows lie on the plates they are made for in
+/// `model` (F-506).
+fn on_plates(model: &ProjectState, shown: &[Viewed]) -> Vec<OnPlate> {
+    let lying = shown
+        .iter()
+        .map(|v| (v.mesh.part.as_str(), v.lying.as_ref()));
+    crate::plate::of_parts(model, lying)
+}
+
 /// What the viewport shows of `part` now, from what the gate has and what
 /// it showed before.
 fn viewed(part: String, shown: Shown, was: Option<Viewed>) -> Viewed {
@@ -425,6 +443,7 @@ fn viewed(part: String, shown: Shown, was: Option<Viewed>) -> Viewed {
             key: None,
             mesh: PartMesh::failed(part, err.message.clone()),
             measured: None,
+            lying: None,
             built: false,
             broken: true,
         },
@@ -435,6 +454,7 @@ fn viewed(part: String, shown: Shown, was: Option<Viewed>) -> Viewed {
             Ok(result) => Viewed {
                 key: Some(key),
                 measured: Measured::of(&result),
+                lying: Lying::of(&result).ok(),
                 built: result
                     .get("bodies")
                     .and_then(Value::as_object)
@@ -450,6 +470,7 @@ fn viewed(part: String, shown: Shown, was: Option<Viewed>) -> Viewed {
                 ),
                 mesh: PartMesh::failed(part, err.message.clone()),
                 measured: None,
+                lying: None,
                 built: false,
             },
         },
@@ -467,6 +488,7 @@ fn viewed(part: String, shown: Shown, was: Option<Viewed>) -> Viewed {
             }
             was => Viewed {
                 key: Some(key),
+                lying: was.as_ref().and_then(|w| w.lying),
                 mesh: PartMesh::building(part, was.map(|w| w.mesh.bodies).unwrap_or_default()),
                 measured: None,
                 built: false,
@@ -2756,6 +2778,7 @@ impl Workbench {
                         .collect(),
                     skeleton: crate::assembly::skeleton(state, &evaluation),
                     places: crate::assembly::places(state, &self.stood),
+                    plates: on_plates(state, &self.view),
                     history: History {
                         undo: transactions.undo_labels().map(str::to_string).collect(),
                         redo: transactions.redo_labels().map(str::to_string).collect(),
@@ -2826,7 +2849,7 @@ impl Workbench {
             transactions.state(),
             transactions.view(),
         );
-        Some(crate::preview::view(
+        let preview = crate::preview::view(
             Side {
                 model: transactions.state(),
                 measured: &before,
@@ -2838,7 +2861,11 @@ impl Workbench {
                 stood: &self.ghost_stood,
             },
             self.ghost.iter().map(|v| v.mesh.clone()).collect(),
-        ))
+        );
+        Some(PreviewView {
+            plates: on_plates(transactions.view(), &self.ghost),
+            ..preview
+        })
     }
 
     /// The patch from what the window holds to the state now, if anything
@@ -5320,6 +5347,7 @@ mod tests {
             key: Some(format!("{part}-key")),
             mesh: PartMesh::failed(part.to_string(), String::new()),
             measured: measured.then(|| Measured::of(&cube).unwrap()),
+            lying: None,
             built: measured,
             broken: false,
         };
@@ -5357,6 +5385,7 @@ mod tests {
             key: key.map(str::to_string),
             mesh: PartMesh::failed(part.to_string(), String::new()),
             measured: None,
+            lying: None,
             built: false,
             broken: true,
         };

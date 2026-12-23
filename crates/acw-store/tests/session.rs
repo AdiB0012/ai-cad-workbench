@@ -442,6 +442,7 @@ fn print(part: &str, result: PrintResult) -> PrintRecord {
             }],
             at: "2026-12-23T09:00:00Z".into(),
         }),
+        outdated_by: (result == PrintResult::Failed).then(|| "Set wall to 3 mm".into()),
     }
 }
 

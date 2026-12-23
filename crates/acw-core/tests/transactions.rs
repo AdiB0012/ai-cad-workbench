@@ -5,9 +5,11 @@
 // reach the helpers below, which are not themselves #[test] functions.
 #![allow(clippy::unwrap_used)]
 
+use acw_core::rebuild::part_version;
 use acw_core::transaction::{Kind, NoJournal};
 use acw_core::{
-    Author, ChangeSet, Error, Intent, Journal, JournalEntry, ProjectState, Source, Transactions,
+    Author, ChangeSet, Error, Intent, Journal, JournalEntry, PrintRecord, PrintResult,
+    ProjectState, Source, Transactions,
 };
 use serde_json::json;
 
@@ -468,4 +470,143 @@ fn undo_and_redo_are_commands_like_any_other() {
             (Kind::Redo, Source::Hand)
         ]
     );
+}
+
+/// A plate whose thickness is the parameter `t`, with a hole and a print of
+/// it, all committed.
+fn printed_plate(log: &mut Log) -> Transactions {
+    let graph = json!({
+        "schema_version": 1, "part": "plate", "bodies": ["main"], "aliases": {},
+        "features": [
+            { "type": "sketch", "id": "outline", "intent": "i-1", "on": { "plane": "XY" },
+              "entities": [{ "id": "c", "circle": { "centre": ["0 mm", "0 mm"], "d": "20 mm" } }] },
+            { "type": "extrude", "id": "body", "intent": "i-1", "profile": "outline",
+              "distance": "t", "operation": "new" },
+        ]
+    });
+    let mut state = ProjectState::new();
+    let change = ChangeSet::default()
+        .set_parameter("t", "4 mm")
+        .set_parameter("unused", "1 mm")
+        .set_part("plate", graph)
+        .add_intent("i-1", intent("A plate", Author::User));
+    state.apply(&change).unwrap();
+    let mut tx = Transactions::new(state, 1);
+    let record = PrintRecord {
+        part: "plate".into(),
+        version: version_of(tx.state()),
+        target: "p1s_pla".into(),
+        pinned: json!({}),
+        result: PrintResult::Ok,
+        note: None,
+        at: "2026-12-23T10:00:00Z".into(),
+        drawn_mm: std::collections::BTreeMap::new(),
+        fit: None,
+        outdated_by: None,
+    };
+    let change = ChangeSet::default().add_print(1, record);
+    tx.edit(Source::Hand, "Mark plate as printed", change, 1, log)
+        .unwrap();
+    tx
+}
+
+fn version_of(state: &ProjectState) -> String {
+    part_version(state, "plate", &state.params().evaluate())
+        .unwrap()
+        .unwrap()
+}
+
+/// F-905: the reprint list names the edit that made a print outdated. Undo
+/// takes the edit and its name back together, and redo brings both.
+#[test]
+fn a_print_keeps_the_edit_that_took_its_part_away() {
+    let mut log = Log::default();
+    let mut tx = printed_plate(&mut log);
+    let printed = tx.state().clone();
+    let cause = |tx: &Transactions| tx.state().print(1).unwrap().outdated_by.clone();
+    assert_eq!(cause(&tx), None);
+
+    // An edit elsewhere leaves the part, and so the print, alone.
+    let change = ChangeSet::default().set_parameter("unused", "2 mm");
+    tx.edit(Source::Hand, "Set unused", change, 2, &mut log)
+        .unwrap();
+    assert_eq!(cause(&tx), None);
+
+    let change = ChangeSet::default().set_parameter("t", "5 mm");
+    tx.edit(Source::Hand, "Set t to 5 mm", change, 3, &mut log)
+        .unwrap();
+    assert_eq!(cause(&tx).as_deref(), Some("Set t to 5 mm"));
+    // The first edit away from the print is the one that counts.
+    let change = ChangeSet::default().set_parameter("t", "6 mm");
+    tx.edit(Source::Hand, "Set t to 6 mm", change, 4, &mut log)
+        .unwrap();
+    assert_eq!(cause(&tx).as_deref(), Some("Set t to 5 mm"));
+
+    let outdated = tx.state().clone();
+    tx.undo(Source::Hand, 5, &mut log).unwrap();
+    assert_eq!(cause(&tx).as_deref(), Some("Set t to 5 mm"));
+    tx.undo(Source::Hand, 6, &mut log).unwrap();
+    assert_eq!(cause(&tx), None);
+    tx.undo(Source::Hand, 7, &mut log).unwrap();
+    assert_eq!(tx.state(), &printed);
+    for revision in 8..11 {
+        tx.redo(Source::Hand, revision, &mut log).unwrap();
+    }
+    assert_eq!(tx.state(), &outdated);
+
+    // The journal alone gives the same state back (NF-08).
+    let mut replayed = printed_plate(&mut Log::default()).state().clone();
+    for entry in &log.entries[1..] {
+        replayed.apply(&entry.change).unwrap();
+    }
+    assert_eq!(&replayed, tx.state());
+
+    // An edit back to the printed size makes the print current again.
+    let change = ChangeSet::default().set_parameter("t", "4 mm");
+    tx.edit(Source::Hand, "Set t to 4 mm", change, 11, &mut log)
+        .unwrap();
+    assert_eq!(cause(&tx), None);
+}
+
+/// A build of the assistant is one step with one name, and what ran before
+/// the app kept causes, or no edit did, has none.
+#[test]
+fn a_build_names_the_cause_and_an_unknown_one_stays_unknown() {
+    let mut log = Log::default();
+    let mut tx = printed_plate(&mut log);
+    tx.begin(Source::AiTurn, 2).unwrap();
+    for t in ["5 mm", "7 mm"] {
+        tx.stage(ChangeSet::default().set_parameter("t", t))
+            .unwrap();
+    }
+    // A preview changes no record: nothing is committed yet.
+    assert_eq!(tx.view().print(1).unwrap().outdated_by, None);
+    tx.accept("Make the plate thicker", &mut log).unwrap();
+    let record = tx.state().print(1).unwrap().clone();
+    assert_eq!(
+        record.outdated_by.as_deref(),
+        Some("Make the plate thicker")
+    );
+
+    // A record of a version the part did not have before the edit.
+    let older = PrintRecord {
+        version: "0".repeat(64),
+        outdated_by: None,
+        ..record
+    };
+    let change = ChangeSet::default().add_print(2, older);
+    tx.edit(Source::Hand, "Add an old print", change, 3, &mut log)
+        .unwrap();
+    let change = ChangeSet::default().set_parameter("t", "8 mm");
+    tx.edit(Source::Hand, "Set t to 8 mm", change, 4, &mut log)
+        .unwrap();
+    assert_eq!(tx.state().print(2).unwrap().outdated_by, None);
+
+    // A part that is deleted has no version either.
+    let mut tx = printed_plate(&mut log);
+    let change = ChangeSet::default().remove_part("plate");
+    tx.edit(Source::Hand, "Delete plate", change, 2, &mut log)
+        .unwrap();
+    let cause = tx.state().print(1).unwrap().outdated_by.as_deref();
+    assert_eq!(cause, Some("Delete plate"));
 }

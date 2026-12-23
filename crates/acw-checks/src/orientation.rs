@@ -23,7 +23,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::{Error, part_box, point};
+use crate::{Error, part_box, part_corners, point};
 
 /// Two directions closer than this, in each part, are the same way up.
 const SAME_WAY: f64 = 1e-6;
@@ -74,6 +74,43 @@ pub fn print_size(rebuilt: &Value) -> Result<[f64; 3], Error> {
         .and_then(point)
         .filter(|size| size.iter().all(|side| *side >= 0.0))
         .ok_or_else(|| Error::Rebuilt("gives the part as it lies no bbox_mm size".into()))
+}
+
+/// A part as it prints: which way it is turned, and the box around it then.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Lying {
+    /// The direction of the model that points up, a unit vector.
+    pub up: [f64; 3],
+    /// The corners of the box around the turned part, before it is moved
+    /// onto a plate.
+    pub min_mm: [f64; 3],
+    pub max_mm: [f64; 3],
+}
+
+impl Lying {
+    /// How the part of the rebuild result `rebuilt` lies as it prints.
+    pub fn of(rebuilt: &Value) -> Result<Self, Error> {
+        let up = up(rebuilt)?;
+        let (min_mm, max_mm) = match rebuilt.get("orientation") {
+            None => part_corners(rebuilt)?.ok_or(Error::NoBody)?,
+            Some(orientation) => {
+                part_corners(rebuilt)?.ok_or(Error::NoBody)?;
+                let corner = |key: &str| {
+                    let corner = orientation.get("bbox_mm").and_then(|b| b.get(key));
+                    corner.and_then(point).ok_or_else(|| {
+                        Error::Rebuilt(format!("gives the part as it lies no bbox_mm {key}"))
+                    })
+                };
+                (corner("min")?, corner("max")?)
+            }
+        };
+        Ok(Self { up, min_mm, max_mm })
+    }
+
+    /// The box's size along X, Y and Z.
+    pub fn size_mm(&self) -> [f64; 3] {
+        std::array::from_fn(|i| self.max_mm[i] - self.min_mm[i])
+    }
 }
 
 /// The direction of the model that points up as the part prints.
