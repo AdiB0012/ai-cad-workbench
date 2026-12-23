@@ -1,0 +1,189 @@
+{
+  "replies": [
+    {
+      "text": "Here is the plan.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "The car on a skeleton of two axles, the chassis underside and the nose's back plane, driven by the wheelbase and the track",
+            "steps": [
+              "Parameters for the wheelbase, the track and the axle height",
+              "A skeleton with both axles, the chassis's underside and the plane behind the nose",
+              "The wheel in four places on the axles",
+              "The chassis on its underside and the nose against its plane"
+            ],
+            "assertions": [
+              {
+                "id": "chassis_long",
+                "kind": "size",
+                "part": "chassis",
+                "axis": "X",
+                "min_mm": 259.95,
+                "max_mm": 260.05
+              },
+              {
+                "id": "nose_long",
+                "kind": "size",
+                "part": "nose",
+                "axis": "Z",
+                "min_mm": 39.95,
+                "max_mm": 40.05
+              },
+              {
+                "id": "wheel_wide",
+                "kind": "size",
+                "part": "wheel",
+                "axis": "Z",
+                "min_mm": 24.95,
+                "max_mm": 25.05
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "The sizes the car hangs on, and its skeleton.",
+      "calls": [
+        {"tool": "set_parameter", "input": {"name": "wheelbase", "value": "300 mm"}},
+        {"tool": "set_parameter", "input": {"name": "track", "value": "160 mm"}},
+        {"tool": "set_parameter", "input": {"name": "axle_height", "value": "30 mm"}},
+        {
+          "tool": "set_skeleton",
+          "input": {
+            "name": "front_axle",
+            "axis": {"axis": "Y", "through_mm": [{"expr": "wheelbase / 2"}, 0, {"expr": "axle_height"}]},
+            "intent": "The front wheels turn about it"
+          }
+        },
+        {
+          "tool": "set_skeleton",
+          "input": {
+            "name": "rear_axle",
+            "axis": {"axis": "Y", "through_mm": [{"expr": "-wheelbase / 2"}, 0, {"expr": "axle_height"}]},
+            "intent": "The rear wheels turn about it"
+          }
+        },
+        {
+          "tool": "set_skeleton",
+          "input": {
+            "name": "chassis_underside",
+            "plane": {"plane": "XY", "offset_mm": 20},
+            "intent": "The chassis lies on it, 20 mm above the ground"
+          }
+        },
+        {
+          "tool": "set_skeleton",
+          "input": {
+            "name": "nose_back",
+            "plane": {"plane": "YZ", "offset_mm": 130},
+            "intent": "The nose stands against it"
+          }
+        }
+      ]
+    },
+    {
+      "text": "The parts in their places.",
+      "calls": [
+        {
+          "tool": "place_part",
+          "input": {
+            "part": "wheel",
+            "place": "wheel_front_left",
+            "on": {"skeleton": "front_axle"},
+            "anchor": {"face": "bore[axle].wall"},
+            "offset_mm": [0, {"expr": "track / 2 - 12.5 mm"}, 0],
+            "intent": "The front left wheel"
+          }
+        },
+        {
+          "tool": "place_part",
+          "input": {
+            "part": "wheel",
+            "place": "wheel_front_right",
+            "on": {"skeleton": "front_axle"},
+            "anchor": {"face": "bore[axle].wall"},
+            "flip": true,
+            "offset_mm": [0, {"expr": "12.5 mm - track / 2"}, 0],
+            "intent": "The front right wheel"
+          }
+        },
+        {
+          "tool": "place_part",
+          "input": {
+            "part": "wheel",
+            "place": "wheel_rear_left",
+            "on": {"skeleton": "rear_axle"},
+            "anchor": {"face": "bore[axle].wall"},
+            "offset_mm": [0, {"expr": "track / 2 - 12.5 mm"}, 0],
+            "intent": "The rear left wheel"
+          }
+        },
+        {
+          "tool": "place_part",
+          "input": {
+            "part": "wheel",
+            "place": "wheel_rear_right",
+            "on": {"skeleton": "rear_axle"},
+            "anchor": {"face": "bore[axle].wall"},
+            "flip": true,
+            "offset_mm": [0, {"expr": "12.5 mm - track / 2"}, 0],
+            "intent": "The rear right wheel"
+          }
+        },
+        {
+          "tool": "place_part",
+          "input": {
+            "part": "chassis",
+            "on": {"skeleton": "chassis_underside"},
+            "anchor": {"face": "floor.start"},
+            "intent": "The chassis under the car"
+          }
+        },
+        {
+          "tool": "place_part",
+          "input": {
+            "part": "nose",
+            "on": {"skeleton": "nose_back"},
+            "anchor": {"face": "shell.start"},
+            "offset_mm": [0, 0, 22],
+            "intent": "The nose at the front, level with the chassis plate"
+          }
+        }
+      ]
+    },
+    {
+      "text": "The car stands on its four wheels. The wheelbase, the track and the axle height are parameters, so a new value moves the wheels."
+    },
+    {
+      "text": "Here is the plan.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "A wheelbase of 320 mm",
+            "steps": ["Set the wheelbase to 320 mm: the axles follow, and the wheels with them"],
+            "assertions": [
+              {
+                "id": "chassis_long",
+                "kind": "size",
+                "part": "chassis",
+                "axis": "X",
+                "min_mm": 259.95,
+                "max_mm": 260.05
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "One parameter changes.",
+      "calls": [{"tool": "set_parameter", "input": {"name": "wheelbase", "value": "320 mm"}}]
+    },
+    {
+      "text": "The wheelbase is 320 mm. The four wheels moved with their axles; the chassis and the nose stand where they stood."
+    }
+  ]
+}

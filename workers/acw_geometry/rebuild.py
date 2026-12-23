@@ -100,6 +100,7 @@ from acw_geometry.naming import (
     subshapes,
     unique,
 )
+from acw_geometry.placing import frames
 from acw_geometry.sketch import (
     Frame,
     Profile,
@@ -1923,14 +1924,18 @@ def rebuild_part(params: dict[str, Any]) -> dict[str, Any]:
 
     Standard parts are no bodies of the part: `standard_parts` describes
     them the same way, under the feature that placed them, when there are
-    any (F-401)."""
+    any (F-401).
+
+    `frames` says beside a body's `names` which plane or axis each named
+    face lies on, by which the core places the part (F-111)."""
     folder = mesh_folder(params["mesh_dir"]) if params.get("mesh_dir") is not None else None
     state, features = replay(params)
 
     def described(solids: dict[str, Body]) -> dict[str, Any]:
         out = {}
         for name, body in sorted(solids.items()):
-            out[name] = {**measure(body.shape), "names": body.names.counts()}
+            out[name] = {**measure(body.shape), "names": body.names.counts(),
+                         "frames": frames(body.names)}
             if folder is not None:
                 out[name].update(_mesh(body, folder))
         return out

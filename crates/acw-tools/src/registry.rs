@@ -382,7 +382,8 @@ impl Registry {
         Envelope::from(result.map(|outcome| self.conform(checked.spec, entry, outcome)))
     }
 
-    /// Hold measurements the rebuild gave (`Outcome::measure_from`) to the
+    /// Hold measurements the rebuild gave (`Outcome::measure_from` and
+    /// `Outcome::measure_place`) to the
     /// tool's measurements, as [`Registry::dispatch`] holds an executor's:
     /// measurements of another shape are dropped with `MEASURE_INVALID`.
     pub(crate) fn conform_measure(&self, tool: &str, envelope: &mut Envelope) {
@@ -413,6 +414,7 @@ impl Registry {
         // Measurements that come from the rebuild are checked once the
         // command path has them (`Registry::conform_measure`).
         if outcome.measure_from.is_none()
+            && outcome.measure_place.is_none()
             && let Some(entry) = entry
             && let Err(problem) = (entry.check_measure)(&outcome.measure)
         {

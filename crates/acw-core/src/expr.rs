@@ -745,10 +745,16 @@ mod tests {
     fn renaming_changes_the_name_and_nothing_else() {
         let to = |source: &str| renamed(source, "wall", "rim_t").unwrap();
         assert_eq!(to("wall"), "rim_t");
-        assert_eq!(to("max( wall,wall*2 ) + 3 mm"), "max( rim_t,rim_t*2 ) + 3 mm");
+        assert_eq!(
+            to("max( wall,wall*2 ) + 3 mm"),
+            "max( rim_t,rim_t*2 ) + 3 mm"
+        );
         // Only whole names, never a function or a unit.
         assert_eq!(to("wall_2 + base_wall"), "wall_2 + base_wall");
-        assert_eq!(renamed("min(1 mm, min_t)", "min", "x").unwrap(), "min(1 mm, min_t)");
+        assert_eq!(
+            renamed("min(1 mm, min_t)", "min", "x").unwrap(),
+            "min(1 mm, min_t)"
+        );
         assert_eq!(to("-wall / 2"), "-rim_t / 2");
         assert!(renamed("wall $", "wall", "rim_t").is_err());
     }

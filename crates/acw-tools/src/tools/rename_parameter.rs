@@ -27,7 +27,14 @@ pub struct RenamedParameter {
     /// The features that use the parameter, as `part/feature`.
     pub used_by: Vec<String>,
     /// The other parameters whose expressions use it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub parameters: Vec<String>,
+    /// The skeleton's elements that use it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub elements: Vec<String>,
+    /// The places whose offset or turn uses it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub places: Vec<String>,
 }
 
 pub struct RenameParameter;
@@ -42,7 +49,7 @@ impl Tool for RenameParameter {
         executor: &[Runs::Core],
         fit_critical: false,
         summary: "Rename a parameter everywhere it is used.",
-        requirements: &["F-102", "F-107"],
+        requirements: &["F-102", "F-107", "F-117"],
         errors: &[ErrorCode::InvalidInput],
     };
     type Input = RenameParameterInput;
@@ -54,8 +61,7 @@ impl Tool for RenameParameter {
             measure: json!({
                 "name": "floor_thickness",
                 "was": "floor_t",
-                "used_by": ["chassis/floor"],
-                "parameters": []
+                "used_by": ["chassis/floor"]
             }),
             warnings: vec![],
         }

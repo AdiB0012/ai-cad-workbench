@@ -7,9 +7,9 @@
 //! number holds that number, and a renamed one keeps its value. So the
 //! parts keep their versions, their checks and their prints (AD-14).
 //!
-//! - **Rename.** Every expression that uses the parameter follows, in the
-//!   other parameters and in the features, suppressed ones too. Its intent
-//!   record follows as well.
+//! - **Rename.** Every expression that uses the parameter follows: in the
+//!   other parameters, in the features, suppressed ones too, in the skeleton
+//!   and in the places of parts (F-117). Its intent record follows as well.
 //! - **Delete.** Refused while anything uses it, naming every user, so a
 //!   parameter in use is never lost.
 //! - **Make.** A number of a feature becomes a parameter. Numbers that lie
@@ -25,7 +25,7 @@ use acw_core::{ChangeSet, Dimension, Intent, ProjectState, Quantity, expr};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 
-use crate::core_executor::{author, features_using, invalid, rewrite_quantities};
+use crate::core_executor::{author, features_using, invalid, layout_using, rewrite_quantities};
 use crate::edit::{apply_set, position, to_input};
 use crate::envelope::Outcome;
 use crate::error::ToolError;
@@ -44,17 +44,53 @@ pub(crate) fn intent_record(name: &str) -> String {
     format!("parameter.{name}")
 }
 
-/// What uses the parameter `name` itself: the other parameters by name,
-/// then the features as `part/feature`.
-pub fn users(model: &ProjectState, name: &str) -> (Vec<String>, Vec<String>) {
+/// What uses a parameter itself, not through another parameter.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct Users {
+    /// The features, as `part/feature`.
+    pub features: Vec<String>,
+    /// The other parameters.
+    pub parameters: Vec<String>,
+    /// The skeleton's elements (F-117).
+    pub elements: Vec<String>,
+    /// The places of parts, by their offset or turn.
+    pub places: Vec<String>,
+}
+
+impl Users {
+    /// Each user in words, the features first.
+    fn named(&self) -> Vec<String> {
+        let of = |what: &'static str, names: &[String]| {
+            names
+                .iter()
+                .map(move |name| format!("{what}{name}"))
+                .collect::<Vec<_>>()
+        };
+        [
+            of("", &self.features),
+            of("the parameter ", &self.parameters),
+            of("the skeleton's ", &self.elements),
+            of("the place ", &self.places),
+        ]
+        .concat()
+    }
+}
+
+/// What uses the parameter `name` itself.
+pub fn users(model: &ProjectState, name: &str) -> Users {
     let params = model.params();
-    let parameters = params
-        .names()
-        .filter(|other| params.uses(other).contains(name))
-        .map(str::to_string)
-        .collect();
-    let features = features_using(model, &BTreeSet::from([name.to_string()]));
-    (parameters, features)
+    let names = BTreeSet::from([name.to_string()]);
+    let (elements, places) = layout_using(model, &names);
+    Users {
+        features: features_using(model, &names),
+        parameters: params
+            .names()
+            .filter(|other| params.uses(other).contains(name))
+            .map(str::to_string)
+            .collect(),
+        elements,
+        places,
+    }
 }
 
 /// The unit of a parameter's value, or `None` for one that is no length,
@@ -112,18 +148,18 @@ pub fn rename_parameter(
     let (name, to) = (input.name.as_str(), input.to.as_str());
     let source = known(model, name)?;
     free(model, "to", to)?;
-    let (parameters, features) = users(model, name);
+    let used = users(model, name);
     let follow =
         |source: &str| expr::renamed(source, name, to).map_err(|e| invalid("to", e.to_string()));
 
     let mut change = ChangeSet::default()
         .remove_parameter(name)
         .set_parameter(to, &source);
-    for other in &parameters {
+    for other in &used.parameters {
         let source = model.params().source(other).unwrap_or_default();
         change = change.set_parameter(other, &follow(source)?);
     }
-    for part in parts_of(&features) {
+    for part in parts_of(&used.features) {
         let Some(mut graph) = model.part(&part).cloned() else {
             continue; // users() read the parts of this model
         };
@@ -143,6 +179,22 @@ pub fn rename_parameter(
         }
         change = change.set_part(&part, graph);
     }
+    for element in &used.elements {
+        if let Some(mut renamed) = model.skeleton_element(element).cloned() {
+            for quantity in renamed.quantities_mut() {
+                *quantity = follow(quantity)?;
+            }
+            change = change.set_element(element, renamed);
+        }
+    }
+    for place in &used.places {
+        if let Some(mut renamed) = model.placement(place).cloned() {
+            for quantity in renamed.quantities_mut() {
+                *quantity = follow(quantity)?;
+            }
+            change = change.set_placement(place, renamed);
+        }
+    }
     if let Some(intent) = model.intent(&intent_record(name)) {
         change.intents.insert(intent_record(name), None);
         change = change.add_intent(&intent_record(to), intent.clone());
@@ -155,10 +207,12 @@ pub fn rename_parameter(
     let mut outcome = Outcome::measured(&RenamedParameter {
         name: to.to_string(),
         was: name.to_string(),
-        used_by: features.clone(),
-        parameters,
+        used_by: used.features.clone(),
+        parameters: used.parameters,
+        elements: used.elements,
+        places: used.places,
     });
-    outcome.affected = parts_of(&features);
+    outcome.affected = parts_of(&used.features);
     outcome.change = serde_json::to_value(&change).ok();
     Ok(outcome)
 }
@@ -169,12 +223,8 @@ pub fn delete_parameter(
 ) -> Result<Outcome, ToolError> {
     let name = input.name.as_str();
     let source = known(model, name)?;
-    let (parameters, features) = users(model, name);
-    if !parameters.is_empty() || !features.is_empty() {
-        let all: Vec<String> = features
-            .into_iter()
-            .chain(parameters.into_iter().map(|p| format!("the parameter {p}")))
-            .collect();
+    let all = users(model, name).named();
+    if !all.is_empty() {
         let more = all.len().saturating_sub(USERS_NAMED);
         let named = all[..all.len() - more].join(", ");
         let rest = if more > 0 {

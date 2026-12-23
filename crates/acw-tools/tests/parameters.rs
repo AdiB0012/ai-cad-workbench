@@ -286,7 +286,10 @@ fn a_number_becomes_a_parameter_and_nothing_moves() {
     let built = model.build();
     assert_ne!(built, before);
     let right = &built["features"][0]["entities"][1]["line"];
-    assert_eq!(right, &json!({ "from_mm": [40.0, -20.0], "to_mm": [40.0, 20.0] }));
+    assert_eq!(
+        right,
+        &json!({ "from_mm": [40.0, -20.0], "to_mm": [40.0, 20.0] })
+    );
 
     // One undo step each (F-105).
     model.undo();
@@ -350,7 +353,7 @@ fn a_renamed_parameter_keeps_its_users() {
     assert_eq!(
         measure,
         json!({ "name": "edge_distance", "was": "edge",
-                "used_by": ["plate/holes"], "parameters": [] })
+                "used_by": ["plate/holes"] })
     );
     assert_eq!(model.state().params().source("edge"), None);
     assert_eq!(
@@ -437,6 +440,53 @@ fn a_suppressed_feature_still_uses_its_parameters() {
     assert_eq!(model.feature("holes")["at"][1]["at"][0], "length / 2 - rim");
     let error = model.refused("delete_parameter", json!({ "name": "rim" }));
     assert!(error.message.contains("plate/holes"), "{}", error.message);
+}
+
+/// F-117: the skeleton and the places of parts use the same parameters.
+#[test]
+fn the_skeleton_and_the_places_of_parts_follow() {
+    let mut model = named();
+    for element in [
+        json!({ "name": "deck", "plane": { "plane": "XY", "offset_mm": { "expr": "edge * 2" } } }),
+        json!({ "name": "mast", "axis": { "axis": "Z", "through_mm": [{ "expr": "edge" }, 0, 0] } }),
+    ] {
+        model.done("set_skeleton", element);
+    }
+    model.done(
+        "place_part",
+        json!({ "place": "plate_1", "part": "plate", "on": { "skeleton": "deck" },
+                "offset_mm": [{ "expr": "length / 2 + edge" }, 0, 0] }),
+    );
+    let before = model.state().clone();
+    let measure = model.done("rename_parameter", json!({ "name": "edge", "to": "rim" }));
+    assert_eq!(measure["elements"], json!(["deck", "mast"]));
+    assert_eq!(measure["places"], json!(["plate_1"]));
+    let texts = |quantities: Vec<(String, &str)>| -> Vec<String> {
+        quantities
+            .into_iter()
+            .map(|(_, text)| text.to_string())
+            .collect()
+    };
+    let state = model.state();
+    assert_eq!(
+        texts(state.skeleton_element("deck").unwrap().quantities()),
+        ["rim * 2"]
+    );
+    assert_eq!(
+        texts(state.skeleton_element("mast").unwrap().quantities())[0],
+        "rim"
+    );
+    assert_eq!(
+        texts(state.placement("plate_1").unwrap().quantities())[0],
+        "length / 2 + rim"
+    );
+
+    let error = model.refused("delete_parameter", json!({ "name": "rim" }));
+    for user in ["plate/holes", "the skeleton's deck", "the place plate_1"] {
+        assert!(error.message.contains(user), "{}", error.message);
+    }
+    model.undo();
+    assert_eq!(model.state(), &before);
 }
 
 /// Every number the tools take is looked at for parameters: one that is

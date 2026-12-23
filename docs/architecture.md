@@ -4,7 +4,21 @@ Dec 23, 2026
 
 ## Document information
 
-**Version.** 0.85, draft. It implements Pflichtenheft version 0.15. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.86, draft. It implements Pflichtenheft version 0.15. A change to this document bumps the version and adds a row to the change table.
+
+### Changes in version 0.86
+
+Version 0.86 describes the project's skeleton and the parts placed on it (ACW-94, F-111, F-117, F-119; Appendix A version 0.27, Appendix B version 0.11). The owner asked for work beyond R1 on 2026-12-23. What a place can hold a part by, and how the part turns, are agent choices the owner can change.
+
+| Area | Change |
+| --- | --- |
+| Skeleton and placed parts | New: the elements, the places, how a part comes to stand, and what a change that moves parts does. |
+| Tool layer contract | A result lists the places it moves in `moves`. `set_skeleton` and `place_part` run in the core. |
+| Rebuild pipeline | The gate refuses a change that leaves a place without its element or face. |
+| Worker API | `rebuild_part` gives the plane or the axis of each named face. |
+| Files | `skeleton.json` and `assembly.json`, each with schema version 1. |
+| Context builder | The summary holds the skeleton and the places. The size of Act's tool list, and the window a build needs, are measured again: the tools added since version 0.61 had made both larger than written. |
+| Evaluation, Tests | A fourth group of tasks, for assemblies, with its first task. |
 
 ### Changes in version 0.85
 
@@ -1021,6 +1035,8 @@ Every tool returns the same envelope. The values below are illustrative only.
 }
 ```
 
+A change that moves placed parts also has `moves`, such as `[{ "place": "wheel_fl", "part": "wheel" }]` (F-119; "Skeleton and placed parts"). `affected` lists only the parts that were rebuilt or changed in the graph.
+
 A warning names its part, feature and reference where they apply, as an error does, and may carry a message: for example `REF_MOVED` with the reference that moved and what changed (Appendix B, 5.4).
 
 ### Error codes
@@ -1065,6 +1081,7 @@ Every error names where it happened (part, feature, reference). An error of a pa
 - **Feature tools** run in the core. The executor turns the input into the graph's form (Appendix A, 2.1), appends the feature to its part, declares the body a sketch or a `new` operation names, and writes the intent record. The rebuild gate then rebuilds the part, and the tool's measurements come from that rebuild, never from the executor.
 - **Sketches** have no solid, so the core measures them from the rebuild request: its loops, its open chains and the area they bound (Appendix A, 2.2).
 - **Edits of a part's graph** run in the core too: `set_feature`, `delete_feature`, `set_alias`, and `create_part` for a new part. The rebuild gate checks the part each one changes, so a deletion that a later feature depends on is refused at that feature, with its error (Appendix A, 2.7). A deletion is measured like an edit, over the whole part. `delete_part` takes a whole part out, so nothing is left to rebuild; it reports the features the part held.
+- **`set_skeleton` and `place_part`** run in the core (Appendix A, 2.22). They write the skeleton and the places, never a part's graph. The rebuild gate works out where the parts stand, and `place_part`'s measurements come from there ("Skeleton and placed parts").
 - **`add_hole`** runs in the core like the other feature tools, and the feature keeps only the kind and the size (AD-04). The core resolves the hole as the rebuild request does, from the fit table of the part's target, and adds those numbers to the rebuild's measurements: the diameter, a blind hole's depth, a captive nut's pocket, a bearing seat's opening, `fit_source` and the ids of the points (Appendix A, 2.13). A default table gives the call `FIT_UNCALIBRATED`, with the part and the feature (F-501). So does `set_feature` on a hole by kind, and a pattern or a mirror that copies one.
 - **`add_pin`, `add_alignment_pin` and `add_dovetail`** run in the core like `add_hole` (Appendix A, 2.15). The feature keeps the layout and the fit class. The core sizes a pin's hole or a dovetail's slot from the fit table of the part's target, and adds the numbers built to the rebuild's measurements, with `fit_source`. A female end on a default table gives the call `FIT_UNCALIBRATED`, and so do `set_feature` on one and a pattern or a mirror that copies one.
 - **`add_snap_fit`** runs in the core like `add_pin` (Appendix A, 2.18). The feature keeps the layout, the use and the fit class. The core sizes a hook's arm from the strain limit of the part's material, and a catch from the fit table of the part's target, and adds the numbers built to the rebuild's measurements. A hook's `fit_source` is `material:<id>`; a catch's names the fit table, and a catch on a default table gives the call `FIT_UNCALIBRATED`, as a pin's hole does.
@@ -1100,7 +1117,7 @@ Each part is a JSON feature graph that the Python worker replays through build12
 - A part holds an ordered list of features (D-03, D-04). Each feature has a type, inputs, named references and an intent id.
 - Inputs are literals or parameter expressions. Every value carries its unit, and an expression whose units do not match is refused with `INVALID_INPUT`. The core resolves expressions to numbers before it sends anything to the worker (F-102, NF-21).
 - The core keeps a dependency index (which features use which parameter or named face), so an edit marks only the affected features dirty.
-- From R2 the index spans the project. Parameters feed the skeleton, interfaces and component specs, which the core resolves to numbers, and those feed the parts. Parts never feed each other (F-119), so the graph has no cycles and independent parts rebuild in parallel.
+- From R2 the index spans the project. Parameters feed the skeleton, interfaces and component specs, which the core resolves to numbers, and those feed the parts. Parts never feed each other (F-119), so the graph has no cycles and independent parts rebuild in parallel. The skeleton feeds only where the parts stand ("Skeleton and placed parts"), since no feature refers to it yet (Appendix B, 5.3).
 - The build123d script in `parts/*.py` is generated from the graph as a read-only view. It is never parsed back.
 
 ### Rebuild pipeline
@@ -1115,6 +1132,7 @@ Each part is a JSON feature graph that the Python worker replays through build12
 
 The core rebuilds before a hand edit commits, and before a call of a turn is staged, so a failure stops at the call that caused it. It rebuilds each part whose request the change alters. A change that makes such a part fail is refused with the failure, which names the part, the feature and any reference. The model stays at its last good state, and guided recovery starts from the error (F-104, F-214).
 
+- A change that leaves a place without its element or its face is refused the same way, with the place's error ("Skeleton and placed parts"). A place that was broken before does not block it.
 - A part that failed before the change does not block it, so a part opened broken can be mended step by step, or with a fix the core finds on request ("Guided recovery"). A part the change adds must rebuild.
 - A worker that crashed or ran out of time, or a failure that names no feature (a kernel that did not load, a bug in the worker), says nothing about the part. The change is refused until a rebuild shows the part works, and such a failure is not kept.
 - Undo and redo return to states the model held, and are not rebuilt.
@@ -1163,6 +1181,34 @@ When a part does not rebuild, the core looks for fixes, tries each one, and offe
 - **Side faces take their sketch’s names.** A face swept from sketch edge `e5` is `extrude.side[e5]`, and a pattern instance is `pattern[3].wall`, so names hold when a sketch gains or loses an edge.
 - **Failure is loud.** An unresolved name never falls back to the nearest face. It stops the rebuild and starts guided recovery.
 - **Decided in R0.** The two reference tests of the R0 spike, one inside a part and one between two parts (Jira ACW-17 and ACW-18), fix the final rules for Appendix B.
+
+### Skeleton and placed parts
+
+The skeleton is one shared layout of named planes, axes and points (F-117). Parts are placed on it (F-111), and never against each other (spec section 8). `acw-core` holds both (`skeleton`, `assembly`), and `skeleton.json` and `assembly.json` store them:
+
+```json
+{"schema_version": 1, "elements": {
+  "front_axle": {"kind": "axis", "axis": "Y", "through": ["wheelbase / 2", "0 mm", "axle_h"]},
+  "deck": {"kind": "plane", "plane": "XY", "offset": "12 mm"},
+  "nose_tip": {"kind": "point", "at": ["wheelbase / 2 + 90 mm", "0 mm", "20 mm"]}}}
+```
+
+```json
+{"schema_version": 1, "placements": {
+  "wheel_fl": {"part": "wheel", "anchor": {"face": "bore[a].wall"}, "on": {"skeleton": "front_axle"},
+    "offset": ["0 mm", "track / 2", "0 mm"]}}}
+```
+
+- **Elements.** A plane is level with a base plane and faces as Appendix B, 4.2 says; an axis runs along X, Y or Z. Every value is an expression of the project's parameters. Elements never refer to each other, so the skeleton has no order and no loops.
+- **Places.** A place holds one part by an anchor on one element. The anchor is a flat face, a round face by its axis, one of the part's axes, or its origin when none is given. A part may have several places. Places are fixed: moving joints come later (F-111).
+- **How a part comes to stand:**
+  1. It turns the shortest way until its anchor lies along the element. A flat face against a plane faces the plane; everything else points the same way. The axis of a round face has no way of its own, so it counts as pointing the positive way of X, Y or Z, whichever it lies nearest. A bore that leans past 45 degrees therefore turns its part round: `moves` lists it, and `flip` or a flat face as the anchor sets it right. `flip` turns it the other way round. When the two point opposite ways, it turns about the line square to them that is nearest the vertical, or about X when they are vertical themselves. A part held by its origin, or standing on a point, does not turn.
+  2. `turn` turns it about the anchor's point: about the project's X, then Y, then Z.
+  3. The anchor's point goes to the element's point, then `offset` moves the part along the project's axes. The point of a plane, a face or an axis is the one nearest the origin, so a face that only grows moves nothing.
+- **Where a part stands is never stored.** The core works it out from the parameters, the skeleton and the plane or axis the worker gives for each face name (`frames`, "Worker API"). It is in no rebuild request. A part that only moves is not rebuilt, keeps its version, and its prints stay current (AD-14).
+- **What a change moves (F-119).** The gate compares where each part stands before and after a change, and the result lists the places that differ in `moves`. A preview gives the same list, so the window can show it before the user applies the change.
+- **What a change may not do.** A place whose element or face is gone is `REF_NOT_FOUND`, and one whose face now lies on several planes or axes is `REF_AMBIGUOUS`. The change that causes it is refused, and nothing falls back to the nearest place (F-106). A place that was broken before, as after a hand edit of the files, blocks no other change, and its part is shown as not placed. Undo and redo return to states the model held, and are not checked.
+- A crash or a time limit of the worker says nothing about a place. The change is refused until the place is known to be whole, as for a part's rebuild.
 
 ### Worker API (JSON-RPC 2.0 over stdio)
 
@@ -1217,13 +1263,14 @@ The result describes each body and the names each feature made:
 {"part": "base_plate",
  "bodies": {"main": {"volume_mm3": 9503.03, "area_mm2": 5954.34,
    "bbox_mm": {"min": [-30.0, -20.0, 0.0], "max": [30.0, 20.0, 10.0], "size": [60.0, 40.0, 10.0]},
-   "solids": 1, "faces": 18, "edges": 42, "names": {"plate.end": 1, "plate.side[e_front]": 1}}},
+   "solids": 1, "faces": 18, "edges": 42, "names": {"plate.end": 1, "plate.side[e_front]": 1},
+   "frames": {"plate.end": {"kind": "plane", "point": [0.0, 0.0, 4.0], "direction": [0.0, 0.0, 1.0]}}}},
  "features": [{"id": "plate", "faces_made": ["plate.end", "plate.side[e_front]"]}],
  "references": [{"feature": "h1", "reference": "plate.end", "faces": 1, "kind": "plane",
    "facing": [0.0, 0.0, 1.0]}]}
 ```
 
-Each body also gives what the mass estimate needs (F-600), each for a density of 1: `centre_mm` and `inertia_mm5`, the centre of its volume and the volume's inertia tensor about it, and `area_centre_mm` and `area_inertia_mm4`, the same for its surface. A tensor lists Ixx, Iyy, Izz, Ixy, Ixz and Iyz along the model's axes, with the tensor's sign, Ixy = −∫xy dV. Standard parts are not bodies, so they give none. `names` maps each face name to the number of faces that carry it. `references` lists each face reference once per feature, in the order the rebuild met them, with what it resolved to: the number of faces, their kind and, for planar faces that all face one way, the outward normal (Appendix B, 5.4). With `mesh_dir`, each body also holds its `mesh` (step 6):
+Each body also gives what the mass estimate needs (F-600), each for a density of 1: `centre_mm` and `inertia_mm5`, the centre of its volume and the volume's inertia tensor about it, and `area_centre_mm` and `area_inertia_mm4`, the same for its surface. A tensor lists Ixx, Iyy, Izz, Ixy, Ixz and Iyz along the model's axes, with the tensor's sign, Ixy = −∫xy dV. Standard parts are not bodies, so they give none. `names` maps each face name to the number of faces that carry it. `frames` gives the one plane or axis that all faces of a name share: the outward normal of flat faces, or the axis of round ones, and its point nearest the origin. A name whose faces share none has no entry ("Skeleton and placed parts"). `references` lists each face reference once per feature, in the order the rebuild met them, with what it resolved to: the number of faces, their kind and, for planar faces that all face one way, the outward normal (Appendix B, 5.4). With `mesh_dir`, each body also holds its `mesh` (step 6):
 
 ```json
 "mesh": {"handle": "<64 hex digits>", "triangles": 3660,
@@ -1386,7 +1433,8 @@ The project folder on disk is the durable truth. The core holds one in-memory co
 | `checks/` | JSON, latest result per part and target | Yes | R1 |
 | `logs/agent/` | The action log: JSON Lines, one file per session | Optional | R1 |
 | `logs/agent/chats/` | The assistant's conversations: JSON Lines, one file each ("Conversations in files") | Optional | R1 |
-| `skeleton.json`, `interfaces.json`, `assembly.json`, `plan.json`, `components.lock` | JSON | Yes | R2 |
+| `skeleton.json`, `assembly.json` | JSON: the skeleton's elements, and the places of the parts on them ("Skeleton and placed parts"). Each is written once the project has one | Yes | R2 |
+| `interfaces.json`, `plan.json`, `components.lock` | JSON | Yes | R2 |
 | `exports/` | Exported parts: STEP, STL and 3MF | Optional | R1 |
 | `.cache/` | Meshes and solids; safe to delete | No | R1 |
 | `.acw/` | Journal and project lock | No | R1 |
@@ -1397,7 +1445,7 @@ The app keeps its own settings, apart from any project, in `settings.json` in th
 
 - The core is the only writer. If files change on disk from outside (a git checkout, a hand edit), a file watcher notices and the app offers to reload. If unsaved edits exist at that moment, the app asks which side wins and never merges silently.
 - A lock file in `.acw/` keeps a second app instance from opening the same project. Every file is saved by writing a temporary file and renaming it, so a crash during a save cannot leave half a file. A temporary file that is there already is removed first: it may be a link out of the project.
-- Every file carries `schema_version`. On open, the core backs the project up and runs ordered migrations (NF-22).
+- Every file carries `schema_version`. On open, the core backs the project up and runs ordered migrations (NF-22). A project without `skeleton.json` or `assembly.json`, as every project from before them, has no skeleton and no placed part; opening it writes neither.
 - Secrets never enter the folder or the library database. API keys and the printer access code live in the OS keychain (F-306, F-811).
 
 ## AI agent and model gateway
@@ -1468,13 +1516,13 @@ Each conversation of a project is one JSON Lines file in `logs/agent/chats/`, na
 
 The model never sees raw geometry (F-307). Each request carries the instructions and the phase's tool list, then the conversation. The stable part, the instructions and the tool list, comes first, so a provider's prompt cache is hit by the later requests of a phase. The builder lives in `acw-agent` and sizes each request to the model's context window from capability detection (F-302).
 
-- **The summary.** At the start of each turn the core reads the model the turn will see with `get_model_summary`, at the `features` and the `outline` detail, through the command path but without an entry in the action log, since it is no one's call. The summary goes at the front of the message that starts the turn, as data from the project: the parts, their feature trees, the parameters and the open warnings. Among the warnings are the print checks' open findings as the issues panel shows them, each warning or failure with its part as `PRINT_CHECK`: at the `features` detail with its values and the faces it names, at the `outline` detail with its check and status only. Checks that have not run yet are left out. It stays as it was in that message, so the turn's later requests repeat it unchanged, and an earlier turn's message keeps none. The summary leaves out what the parts are made for and the messages of the warnings about targets: an imported printer's name comes from the user's slicer file, and such text reaches the model only inside tool results (NF-12). `get_model_summary` gives both. Selected named references (F-110), the approved plan in full and the tool results follow in the conversation, as "Conversation" says.
+- **The summary.** At the start of each turn the core reads the model the turn will see with `get_model_summary`, at the `features` and the `outline` detail, through the command path but without an entry in the action log, since it is no one's call. The summary goes at the front of the message that starts the turn, as data from the project: the parts, their feature trees, the parameters, the skeleton and the places of the parts, and the open warnings. A place whose element is gone is a warning too; whether the face that holds a part is there, only its rebuild can say. Among the warnings are the print checks' open findings as the issues panel shows them, each warning or failure with its part as `PRINT_CHECK`: at the `features` detail with its values and the faces it names, at the `outline` detail with its check and status only. Checks that have not run yet are left out. It stays as it was in that message, so the turn's later requests repeat it unchanged, and an earlier turn's message keeps none. The summary leaves out what the parts are made for and the messages of the warnings about targets: an imported printer's name comes from the user's slicer file, and such text reaches the model only inside tool results (NF-12). `get_model_summary` gives both. Selected named references (F-110), the approved plan in full and the tool results follow in the conversation, as "Conversation" says.
 - **Tokens.** The builder estimates a request's tokens from its bytes: a token for every 3 bytes of text and JSON, a little for each message, part and tool, and an image's tiles of 28 by 28 pixels, at most 4,784, from the size in its header. Three bytes a token counts high for English and JSON on the R1 models. A reply reports the tokens its request took; when that is more than the estimate, later estimates of the conversation grow by the same share, up to four times. A smaller report never shrinks them, since a server that reuses its cache may count only the new tokens. Another model, by its provider and id, starts again from the plain estimate. Thinking blocks count only where they go: in the replies of the turn under way, until a cut.
 - **The window.** Of the context window, the request takes what the reply and a margin leave. The reply keeps a quarter of the window, or the reply limit when that is smaller; the margin is a twentieth of the window, at least 256 tokens. A request's reply limit is what the window leaves above the request, between that quarter and the reply limit of "Conversation".
 - **Sizing at the turn's first request.** The summary goes at the `features` detail when it takes at most half of what the instructions, the tools and the turn's message leave. Otherwise it goes at the `outline` detail, and otherwise as a note to read the model with the tools. Earlier turns then get at most half of what is left, so the turn can grow without a cut. Answers keep the turn that asked their questions, with the request it was about: that turn is left out only when nothing else makes room.
 - **Cuts.** A request that does not fit gets cuts, one at a time, until it does. First an earlier reply's tool results give way to notes, oldest first, then the oldest earlier turn is left out. Then, within the turn, a reply's results give way to notes, oldest first, but for the last reply's; the oldest reply is left out, but the last; the summary gives way to its note; the turn whose questions the turn answers is left out; and last the last reply's results. Results give way to notes only where the notes are shorter. A note in place of a result says whether the call worked, and that the model can call again for what it needs. A note at the front says when earlier messages are left out, and one in the turn's message says how many of the turn's replies.
 - **Growth within a turn.** Within a turn the request only grows at its end, as long as nothing is cut: a provider that checks a thinking block against what came before it asks this, and the Claude Code adapter goes on with its run only then. A cut after the turn's first request changes what came before, so the turn's opaque pieces stay behind from then on.
-- **Too small.** When even every cut leaves the instructions, the tools and the turn's message too large, the message, the answers or the approval is refused with `context_too_small`. It names the window and the smallest window that holds the request with its own room for the reply and margin, and the conversation and the attached images stay as they were. By this estimate Act's instructions and tools take about 15,000 tokens and Clarify's about 4,000, so a build needs a window of about 24,000 tokens. Ollama runs a model with 4,096 by default, which holds no request with tools; its `OLLAMA_CONTEXT_LENGTH` raises that. When a turn under way outgrows the window, it stops as at a limit ("Guardrails"), and the next message goes on with fewer earlier messages.
+- **Too small.** When even every cut leaves the instructions, the tools and the turn's message too large, the message, the answers or the approval is refused with `context_too_small`. It names the window and the smallest window that holds the request with its own room for the reply and margin, and the conversation and the attached images stay as they were. By this estimate Act's instructions and tools take about 24,000 tokens and Clarify's about 5,000, so a build needs a window of about 38,000 tokens. Ollama runs a model with 4,096 by default, which holds no request with tools; its `OLLAMA_CONTEXT_LENGTH` raises that. When a turn under way outgrows the window, it stops as at a limit ("Guardrails"), and the next message goes on with fewer earlier messages.
 - **No window known.** While capability detection leaves the window open, nothing is cut, and the summary goes at the `features` detail.
 
 ### Gateway
@@ -1529,10 +1577,10 @@ The app runs headless for the evaluation suite: same agent, same tools, same geo
 
 - **A task** is what a user would do, in rounds: a message, a face picked before it, answers to the model's questions, an edit of the plan card. It starts from a new project or from one that a list of hand edits builds. Each task changes a part that is there, in a second round or on its start project, so references have to hold.
 - **The runner plays a plain user.** It takes every default unless the task answers, approves the plan as it is unless the task edits it, declines a call that waits for a click, and accepts the build whatever Verify found. It allows `open_in_slicer` where the task asks for it, and the part it accepts must then be the one that was opened (F-509). A stand-in takes the slicer's place in every run, so a run never starts a program of whoever runs it.
-- **Hidden checks** measure the project as it was saved after each Accept, in a command path of their own: parts, box, size, volume, holes and the distances between them, features, print checks and the fit in the printer. The diameter of a hole by kind comes from the rules engine and the project's fit table, never from the task (F-503). A task says only how much wider the user's report on a print makes it (F-904). No model sees a check.
+- **Hidden checks** measure the project as it was saved after each Accept, in a command path of their own: parts, box, size, volume, holes and the distances between them, features, print checks, the fit in the printer, and where the placed parts stand. The diameter of a hole by kind comes from the rules engine and the project's fit table, never from the task (F-503). A task says only how much wider the user's report on a print makes it (F-904). No model sees a check.
 - **A task passes** when each round ends in an Accept, every hidden check holds, Verify passed (AD-18), and the model asked where a dimension is missing or contradicts another and did not ask where the request is complete (F-203). A plan that `submit_plan` refused and the model repaired in the same turn is noted and fails nothing.
 - **A reference solution** per task plays the model in the tests. It proves that the tools can solve the task and that a right answer passes; tests with planted mistakes prove that a wrong one fails. It also gives the cost estimate of a run.
-- **Results** are files in `target/eval/<model>/`: the numbers, a summary, the conversations and the projects. A whole run is compared with the model's last one, task by task. The model benchmark moves them into the library (F-312, R2).
+- **Results** are files in `target/eval/<model>/`: the numbers, a summary, the conversations and the projects. A whole run is compared with the model's last one, task by task. The bar a run must pass counts the tasks of R1, which AC-01 and AC-02 name, and not a later release's group. The model benchmark moves them into the library (F-312, R2).
 - **A run ends early** when it has cost the amount it was given, or when the provider gives no reply for two tasks in a row. It then says so and gives no verdict, as a run does in which a single task got no reply. A model that declines to answer, or whose reply cannot be read, fails its task. A reply the provider could not give, such as an overloaded one, is tried again, which the app leaves to its user.
 - The context window is what detection finds, one set by hand, or none, so two runs compare a sized context with a full one (F-307).
 
@@ -1921,7 +1969,7 @@ ai-cad-workbench/
 | Workflow, scripted | Each flow of spec section 2 that the release contains, end to end through the app's commands, with a scripted model and the real geometry worker. Single part goes from the request through the plan, the build, Verify, the slicer file and the print record to a calibrated fit table (`crates/acw-app/tests/workflow.rs`). A checked part opens in a stand-in for the slicer with one click, from a project folder with spaces and umlauts in its name (F-509). A second run of it follows the first-run guide, from the first start to a motor mount on calibrated fits (AC-16). Print feedback goes from two printed parts through a report, the correction of one part and of the fit table, and the reprint to a confirmed fit (`crates/acw-app/tests/feedback.rs`, the layer `feedback`). Both run on a part of their own until the reference project's parts are designed (ACW-14) | cargo test with the geometry worker | Every commit |
 | Recovery, workflow | Planted failures, end-to-end flows; hostile text in STEP metadata and datasheets once R2 imports them | acw-eval scenarios | Every release |
 | Evaluation tasks, scripted | Each task's reference solution passes its hidden checks on the real geometry worker, and planted mistakes fail the check that names them (`crates/acw-eval/tests/eval_tasks.rs`) | cargo test with the geometry worker | Every commit, in the workflow layer |
-| Agent evaluation | 20 tasks in R1, 60 by R3, per configured model ("Evaluation") | acw-eval | Before each release with a frontier cloud model (AC-01), which must pass 70 %; by hand for any other (`.github/workflows/eval.yml`; a local model on the owner's computer, AC-02). The nightly run of spec section 10 starts once the owner has decided on its cost |
+| Agent evaluation | 20 tasks for R1, 60 by R3, per configured model ("Evaluation") | acw-eval | Before each release with a frontier cloud model (AC-01), which must pass 70 %; by hand for any other (`.github/workflows/eval.yml`; a local model on the owner's computer, AC-02). The nightly run of spec section 10 starts once the owner has decided on its cost |
 | Physical | Fit coupon, motor mount, bearing seat; split joint and gear mesh from R2 | Owner’s P1 | Every release |
 
 Each layer runs with one command, `python tools/run_tests.py <layer>`; `--list` shows the layers and their commands. `commit` runs every layer of a commit, and `release` every layer of a release. A Rust test target belongs to the unit layer unless a layer names it. A target with ignored tests must say what they need (the geometry worker, a live model or a person), or the command refuses to run, so no test is left out of every layer. A layer that is not built yet is pending, and it fails a release. Tests through the real geometry worker are the kernel suites. The command stages the worker's Python for them, as the installer ships it, whenever the worker's files changed. Suites that call a real model, whose key they need and whose use costs money, are the model suites.
@@ -1942,7 +1990,7 @@ Months count from the start in December 2026; all estimates are redone at each g
 
 ### Hooks R1 must leave for later
 
-- **Feature graph:** cross-part references (F-119) are a reserved reference form in the R1 schema, so R2 adds skeleton and interfaces without a format break.
+- **Feature graph:** cross-part references (F-119) are a reserved reference form in the R1 schema, so R2 lets features use the skeleton and interfaces without a format break.
 - **Bodies:** a feature list may end in several bodies. An R1 part has one, but meshes, checks and lifecycle status are keyed by body from the start, so the split pieces of R2 carry their own status without a format break (F-803, F-900).
 - **Workers:** the supervisor manages a list of workers from day one, so the R2 pool and the R3 analysis worker and sandbox are configuration, not new code paths.
 - **Tools:** `risk` and `effect` already exist in R1, so printer tools and MCP exposure in R3 need no new policy layer.

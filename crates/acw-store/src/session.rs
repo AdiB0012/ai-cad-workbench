@@ -220,6 +220,27 @@ pub fn load_state(project: &Project) -> Result<ProjectState, Error> {
         change = change.set_target(&name, target);
     }
     change = change.set_default_target(project.manifest.target.as_deref());
+    // Each of the two files is applied by itself, so an error names it.
+    let layout_of = |file: &str, change: &ChangeSet| {
+        ProjectState::new()
+            .apply(change)
+            .map(drop)
+            .map_err(|e| Error::Invalid {
+                path: project.root().join(file),
+                message: e.to_string(),
+            })
+    };
+    let mut skeleton = ChangeSet::default();
+    for (name, element) in project.read_skeleton()? {
+        skeleton = skeleton.set_element(&name, element);
+    }
+    layout_of(layout::SKELETON, &skeleton)?;
+    let mut assembly = ChangeSet::default();
+    for (id, placement) in project.read_placements()? {
+        assembly = assembly.set_placement(&id, placement);
+    }
+    layout_of(layout::ASSEMBLY, &assembly)?;
+    change = change.then(&skeleton).then(&assembly);
     let intents = project.root().join(layout::INTENT);
     if intents.is_file() {
         for (i, line) in read_text(&intents)?.lines().enumerate() {
@@ -273,6 +294,18 @@ pub fn save_state(project: &mut Project, state: &ProjectState) -> Result<(), Err
         state
             .targets()
             .map(|(name, target)| (name.to_string(), target.clone()))
+            .collect(),
+    )?;
+    project.write_skeleton(
+        state
+            .skeleton()
+            .map(|(name, element)| (name.to_string(), element.clone()))
+            .collect(),
+    )?;
+    project.write_placements(
+        state
+            .placements()
+            .map(|(id, placement)| (id.to_string(), placement.clone()))
             .collect(),
     )?;
     project.save()?;
@@ -364,11 +397,11 @@ pub struct Opened {
 /// What opening a project gives.
 pub enum Opening {
     /// The files hold every edit: a clean exit last time.
-    Ready(Opened),
+    Ready(Box<Opened>),
     /// The last session ended in a crash. The user decides what happens to
     /// the edits the files may not hold before any new edit can be made,
     /// so nothing new can mix with them (F-115).
-    Recover(Recovery),
+    Recover(Box<Recovery>),
 }
 
 /// The edits a crash kept from the files, waiting for the user.
@@ -491,18 +524,18 @@ impl Session {
             _lock: lock,
         };
         if pending.is_empty() && damage.is_none() && !interrupted_save {
-            return Ok(Opening::Ready(Opened {
+            return Ok(Opening::Ready(Box::new(Opened {
                 transactions: Transactions::new(state, session.saved_revision),
                 session,
-            }));
+            })));
         }
-        Ok(Opening::Recover(Recovery {
+        Ok(Opening::Recover(Box::new(Recovery {
             session,
             state,
             pending,
             damage,
             interrupted_save,
-        }))
+        })))
     }
 
     pub fn project(&self) -> &Project {

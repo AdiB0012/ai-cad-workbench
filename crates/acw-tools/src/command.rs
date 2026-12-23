@@ -16,7 +16,9 @@
 //! - **A change that breaks a part is refused** before it is committed or
 //!   staged: the [`Gate`] rebuilds the parts it touches (F-104, AD-17). A
 //!   change that passes carries a `REF_MOVED` warning for each reference
-//!   that moved (F-106).
+//!   that moved (F-106). One that leaves a placed part without what it
+//!   stands on is refused too, and one that passes lists the places it
+//!   moves (F-119).
 //! - **A refused change starts guided recovery** (F-214). A hand edit
 //!   leaves a [`Search`] for its fixes, which the app runs step by step
 //!   ([`CommandPath::take_search`], [`CommandPath::search`]). A call of a
@@ -31,7 +33,7 @@ use serde_json::Value;
 use crate::core_executor::{CoreExecutor, from_core, no_executor};
 use crate::envelope::{Envelope, Outcome, Warning};
 use crate::error::ToolError;
-use crate::geometry::{Gate, Geometry, NoWorker, Shown};
+use crate::geometry::{Gate, Geometry, NoWorker, Placed, Shown};
 use crate::log::{ActionLog, Event, redact, was_redacted};
 use crate::policy::{Actor, Confirm, Context};
 use crate::recovery::{Bench, FixCall, Search};
@@ -139,6 +141,7 @@ impl Bench for Trials<'_> {
         let mut after = state.clone();
         after.apply(&change).map_err(from_core)?;
         self.gate.check(state, &after)?;
+        self.gate.check_places(state, &after)?;
         Ok(after)
     }
 
@@ -257,6 +260,8 @@ impl CommandPath {
             return Ok(Vec::new());
         }
         let mut warnings = self.gate.check(before, &after)?;
+        // F-119: what the change moves without rebuilding it.
+        envelope.moves = self.gate.check_places(before, &after)?;
         if let Some(at) = envelope.measure_from.take() {
             match self.gate.measure(before, &after, &at) {
                 Ok(measure) => {
@@ -273,6 +278,18 @@ impl CommandPath {
                             .at_feature(at.feature)
                             .saying(why),
                     );
+                }
+            }
+        }
+        if let Some(place) = envelope.measure_place.take() {
+            match self.gate.measure_place(&after, &place) {
+                Ok(measure) => {
+                    envelope.measure.extend(measure);
+                    self.registry.conform_measure(tool, envelope);
+                }
+                Err(why) => {
+                    envelope.measure.clear();
+                    warnings.push(Warning::new("MEASURE_MISSING").saying(why));
                 }
             }
         }
@@ -302,6 +319,21 @@ impl CommandPath {
             return None;
         }
         Some(self.gate.shown(self.transactions.view(), build))
+    }
+
+    /// Where the parts of the committed model stand (F-111): see
+    /// [`Gate::places`].
+    pub fn places(&mut self) -> Vec<(String, Placed)> {
+        self.gate.places(self.transactions.state())
+    }
+
+    /// Where the parts of the staged workspace stand, for the ghost
+    /// (F-205). `None` while no workspace is open.
+    pub fn staged_places(&mut self) -> Option<Vec<(String, Placed)>> {
+        if !self.transactions.is_staging() {
+            return None;
+        }
+        Some(self.gate.places(self.transactions.view()))
     }
 
     /// Measures `plan`'s assertions on the model a turn sees: the staged

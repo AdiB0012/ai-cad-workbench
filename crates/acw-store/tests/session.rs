@@ -12,9 +12,10 @@ use std::time::{Duration, Instant};
 
 use acw_core::prints::Verdict;
 use acw_core::{
-    Author, ChangeSet, FeatureFit, FitReport, Intent, PrintRecord, PrintResult, Source,
-    Transactions,
+    Author, ChangeSet, Element, FeatureFit, FitReport, Intent, Placement, PrintRecord, PrintResult,
+    Source, Transactions,
 };
+use acw_store::layout;
 use acw_store::session::{AUTOSAVE_EVERY, load_state};
 use acw_store::{AutosaveClock, Error, Opened, Opening, Project, Recovery, Session};
 use serde_json::json;
@@ -64,14 +65,14 @@ fn edit_without_saving(session: &mut Session, tx: &mut Transactions) {
 
 fn ready(root: &Path) -> Opened {
     match Session::open(root).unwrap() {
-        Opening::Ready(opened) => opened,
+        Opening::Ready(opened) => *opened,
         Opening::Recover(r) => panic!("expected a clean open, got {} pending", r.pending.len()),
     }
 }
 
 fn recover(root: &Path) -> Recovery {
     match Session::open(root).unwrap() {
-        Opening::Recover(recovery) => recovery,
+        Opening::Recover(recovery) => *recovery,
         Opening::Ready(_) => panic!("expected a recovery"),
     }
 }
@@ -501,6 +502,117 @@ fn print_records_are_saved_to_prints_jsonl_and_read_back() {
     assert_eq!(load_state(&project).unwrap(), after);
     assert_eq!(state.prints().count(), 2);
     assert_eq!(after.print(1), state.print(1));
+}
+
+#[test]
+fn the_skeleton_and_the_placements_are_saved_and_read_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = new_project(&dir);
+    let (skeleton, assembly) = (root.join(layout::SKELETON), root.join(layout::ASSEMBLY));
+    let axle: Element = serde_json::from_value(serde_json::json!({
+        "kind": "axis", "axis": "Y", "through": ["wheelbase / 2", "0 mm", "axle_h"]
+    }))
+    .unwrap();
+    let wheel: Placement = serde_json::from_value(serde_json::json!({
+        "part": "wheel", "anchor": {"axis": "Z"}, "on": {"skeleton": "front_axle"},
+        "offset": ["0 mm", "track / 2", "0 mm"]
+    }))
+    .unwrap();
+    {
+        let Opened {
+            mut session,
+            mut transactions,
+        } = ready(&root);
+        // A project without a layout has no files for one (NF-22): this is
+        // what every project from before them looks like.
+        let first = ChangeSet::default().set_parameter("track", "160 mm");
+        let mut edit = |change: ChangeSet, transactions: &mut Transactions| {
+            let revision = transactions.revision();
+            transactions
+                .edit(Source::Hand, "Edit", change, revision, session.journal())
+                .unwrap();
+            session.autosave(transactions).unwrap();
+        };
+        edit(first, &mut transactions);
+        assert!(!skeleton.exists() && !assembly.exists());
+        edit(
+            ChangeSet::default()
+                .set_element("front_axle", axle.clone())
+                .set_placement("wheel_fl", wheel.clone()),
+            &mut transactions,
+        );
+    }
+    assert_eq!(
+        fs::read_to_string(&assembly).unwrap(),
+        "{\n  \"placements\": {\n    \"wheel_fl\": {\n      \"anchor\": {\n        \"axis\": \"Z\"\n      },\n      \"offset\": [\n        \"0 mm\",\n        \"track / 2\",\n        \"0 mm\"\n      ],\n      \"on\": {\n        \"skeleton\": \"front_axle\"\n      },\n      \"part\": \"wheel\"\n    }\n  },\n  \"schema_version\": 1\n}\n"
+    );
+    let Opened {
+        mut session,
+        mut transactions,
+    } = ready(&root);
+    let state = transactions.state();
+    assert_eq!(state.skeleton_element("front_axle"), Some(&axle));
+    assert_eq!(state.placement("wheel_fl"), Some(&wheel));
+    // The last one gone leaves an empty file, not the old one.
+    let revision = transactions.revision();
+    let gone = ChangeSet::default()
+        .remove_element("front_axle")
+        .remove_placement("wheel_fl");
+    transactions
+        .edit(Source::Hand, "Edit", gone, revision, session.journal())
+        .unwrap();
+    session.autosave(&transactions).unwrap();
+    assert_eq!(
+        fs::read_to_string(&skeleton).unwrap(),
+        "{\n  \"elements\": {},\n  \"schema_version\": 1\n}\n"
+    );
+}
+
+#[test]
+fn a_broken_layout_file_names_the_file_and_the_problem() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = new_project(&dir);
+    for (file, text, expected) in [
+        (
+            layout::SKELETON,
+            r#"{"elements": {}}"#,
+            "schema_version is missing",
+        ),
+        (
+            layout::SKELETON,
+            r#"{"schema_version": 2, "elements": {}, "new": 1}"#,
+            "written by a newer app",
+        ),
+        (
+            layout::SKELETON,
+            r#"{"schema_version": 1, "elements": {"deck": {"kind": "plane", "plane": "XY", "tilt": "1 deg"}}}"#,
+            "tilt",
+        ),
+        (
+            layout::SKELETON,
+            r#"{"schema_version": 1, "elements": {"Deck": {"kind": "plane", "plane": "XY"}}}"#,
+            "skeleton element \"Deck\"",
+        ),
+        (
+            layout::ASSEMBLY,
+            r#"{"schema_version": 1, "placements": {"4": {"part": "a", "on": {"skeleton": "b"}}}}"#,
+            "placement \"4\"",
+        ),
+        (
+            layout::ASSEMBLY,
+            r#"{"schema_version": 1, "placements": {"a": {"part": "a"}}}"#,
+            "missing field `on`",
+        ),
+    ] {
+        fs::write(root.join(file), text).unwrap();
+        let err = match Session::open(&root) {
+            Ok(_) => panic!("{text}"),
+            Err(err) => err.to_string(),
+        };
+        assert!(err.contains(file), "{err}");
+        assert!(err.contains(expected), "{text}: {err}");
+        fs::remove_file(root.join(file)).unwrap();
+    }
 }
 
 /// A prints.jsonl that someone edited into a record the core cannot keep is
