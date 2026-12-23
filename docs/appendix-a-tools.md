@@ -4,7 +4,7 @@ Dec 22, 2026
 
 ## Document information
 
-**Version.** 0.21, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.22, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** F-201 and F-202, and the R1 requirements the tools serve. Appendix B is the feature graph the tools write. The R0 spike adds two lessons: what an untyped MCP server taught (ACW-13), and how names and references hold (ACW-17, ACW-18).
 
@@ -17,14 +17,24 @@ Dec 22, 2026
 
 From R1, each tool is defined once in Rust, and its schema, documentation and MCP descriptor are generated (NF-24). The generated schemas must accept the examples in this appendix.
 
-### Changes in version 0.21
+### Changes in version 0.22
 
-Version 0.21 defines `apply_calibration` in full (ACW-82, F-501, AD-13).
+Version 0.22 defines `apply_calibration` in full (ACW-82, F-501, AD-13).
 
 | Area | Change |
 | --- | --- |
-| 2.18 Moving to a calibration | New: which targets move and to which table, that only the fit table changes, what the answer lists, and when the call is refused. |
-| 3. Catalogue | `apply_calibration` is full: 35 full definitions. |
+| 2.19 Moving to a calibration | New: which targets move and to which table, that only the fit table changes, what the answer lists, and when the call is refused. |
+| 3. Catalogue | `apply_calibration` is full: 36 full definitions. |
+
+### Changes in version 0.21
+
+Version 0.21 gives `add_snap_fit` a full definition, now that it runs (ACW-56, F-503, F-501).
+
+| Area | Change |
+| --- | --- |
+| 2.18 Snap fits | New: a hook's thickness from its material's strain limit, a catch's size from the fit table, what each end needs first, what the measurements give, and the faces. |
+| 3. Catalogue | `add_snap_fit` has a full definition: 35 in all. |
+| 4. Open points | Point 2: snap fits are defined too, with the numbers they take. |
 
 ### Changes in version 0.20
 
@@ -423,7 +433,18 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 - **Inertia** is about the centre of mass, along the model's axes, in g·mm²: Ixx, Iyy, Izz, then Ixy, Ixz, Iyz with the tensor's sign, Ixy = −∫xy dm.
 - **Errors.** A part that does not exist, has no body, is made for no target, has a target that cannot be read, or does not rebuild is `INVALID_INPUT`; the message says which, and names `set_target` where a target is missing. A worker that crashed or ran out of time is `WORKER_CRASHED` or `LIMIT_EXCEEDED`, and the next call tries again.
 
-### 2.18 Moving to a calibration
+### 2.18 Snap fits
+
+`add_snap_fit` builds the two ends of a cantilever snap fit (F-503). Each end is a call of its own, usually on another part: the hooks, arms standing out of a face with a barb at the tip, and the catches the barbs spring into, cut into the face the arms slide along. The graph keeps the layout, the use and the fit class, never an arm's thickness or a catch's size (AD-04).
+
+- **Both ends take the same layout and fit.** `length_mm` is how far a barb's square underside stands from the hook's face, `width_mm` the arm's width and `undercut_mm` how far the barb reaches past the arm. `use` is `once` or `repeated`, and `fit` one of the fit table's three classes. `toward_deg` is an angle in the face's frame: the way a hook's barb points, or, for a catch, the way the arm runs along the catch's face, from its root to its tip.
+- **A hook's thickness comes from its material.** The rules engine makes the arm as thick as it may be while bending it by the undercut keeps the strain at its root within the material's limit: Bayer's formula for a beam of constant section. The limit is the material's tensile strength over its Young's modulus, the lower of along and across the layers, so it holds however the part is printed. The strength comes from the material in `targets.lock`, the modulus from the rules engine's snap-fit data. A part that comes apart often takes 60 % of the limit. The root gets a fillet of half the thickness, and the barb a 30 degree lead and a square underside. The rules are in the architecture, "Rules engine".
+- **A hook needs a target** whose material has a strain limit. A part with no usable target refuses it with `INVALID_INPUT` at `end`, and the message names `set_target`. TPU has no limit: it is an elastomer, and the beam formula does not hold for it. An arm that would come out thicker than it is long is refused at `length`: a shorter arm or a larger undercut mends it. So is one thinner than a micrometre: a longer arm or a smaller undercut mends that. An arm that can be built but is too thin to print is left to the print checks, which flag it (2.12).
+- **A catch** is a pocket centred on its point: as wide as the arm and as long as the barb's lead along `toward_deg`, both grown by the fit table's clearance on each side, and as deep as the undercut and the clearance. It needs a target as a pin's hole does, and a default fit table gives it `FIT_UNCALIBRATED`, as a hole by kind gets it (2.13), with `set_feature` on one and a pattern or a mirror that copies one. A catch in a wall thinner than its depth is a window.
+- **The measurements** give the numbers built. A hook gives `thickness_mm`, `root_fillet_mm`, `lead_mm` and `strain_pct`, and its `fit_source` is `material:<id>`. A catch gives `width_mm`, `length_mm` and `depth_mm`, and its `fit_source` names the fit table. Both give `snaps`, the ids of the points.
+- **Faces.** A hook names `<id>[<point>].side[front]` on the barb's side, `.side[back]`, `.side[left]` and `.side[right]` as seen looking the way the barb points, `.top`, `.chamfer` for the lead, `.under` for the barb's underside, and `.face[front]` and `.face[back]` for the root's fillets. A catch names `.side[front]` and `.side[back]`, its ends toward the arm's tip and its root, so the barb's underside holds against `.side[back]`; `.side[left]` and `.side[right]` as seen looking along `toward_deg`; and `.floor` unless it is a window (Appendix B, 4.3).
+
+### 2.19 Moving to a calibration
 
 `apply_calibration` moves the project to the user's calibration (F-501). A target pins its fit table, so a calibration saved in the library changes no project by itself (AD-13). This call is the explicit step, and the window's one click after a calibration.
 
@@ -436,7 +457,7 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 
 ## 3. Catalogue
 
-"Full" marks the 35 tools defined in full in `tools-v1.json`. They were chosen as the ones an R1 session calls most: reading the model, the clarify and plan steps, every F-101 feature, removing and naming, a new part, its target and removing it, holes, pins and dovetails, checks, standard parts, export and the file for the slicer. `record_print` joins them because the window calls it, and `apply_calibration` because the window's one click after a calibration calls it. The others have one-line entries and get full definitions in a later version.
+"Full" marks the 36 tools defined in full in `tools-v1.json`. They were chosen as the ones an R1 session calls most: reading the model, the clarify and plan steps, every F-101 feature, removing and naming, a new part, its target and removing it, holes, pins, dovetails and snap fits, checks, standard parts, export and the file for the slicer. `record_print` joins them because the window calls it, and `apply_calibration` because the window's one click after a calibration calls it. The others have one-line entries and get full definitions in a later version.
 
 ### 3.1 Query
 
@@ -480,7 +501,7 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 | `add_hole@1` | yes | propose | safe | Holes by kind (F-503). The AI names the kind and size; the rules engine takes the diameter from the part's fit table in targets.lock, and for inserts, tapped holes, captive nuts and bearing seats the depth too (AD-04, AD-13). Only a plain hole takes a diameter. | F-503, F-501, F-101 |
 | `check_printability@1` | yes | read | safe | R1 print checks against the part's target: overhangs, minimum wall and smallest feature against the nozzle (F-504), and the fit in the usable build volume (F-802). | F-504, F-802, F-801 |
 | `add_pin@1` | yes | propose | safe | Pin joints by size and fit class (F-503). Each end is a call on its own part, with the same diameter, length and fit: end pin builds the pins as given; end hole cuts the holes they go into, which the rules engine makes wider and deeper by the fit from the part's fit table in targets.lock (AD-04, AD-13). | F-503, F-501, F-101 |
-| `add_snap_fit@1` |  | propose | safe | A cantilever snap fit; strain limits from the material. | F-503 |
+| `add_snap_fit@1` | yes | propose | safe | Cantilever snap fits by size, use and fit class (F-503). Each end is a call on its own part, with the same length, width, undercut and fit: end hook builds arms with a barb, whose thickness the rules engine sizes from the part's material so the arm bends within its strain limit; end catch cuts the pockets the barbs drop into, which the rules engine makes wider, longer and deeper by the fit from the part's fit table in targets.lock (AD-04, AD-13). | F-503, F-501, F-101 |
 | `add_dovetail@1` | yes | propose | safe | A dovetail joint by size and fit class (F-503). Each end is a call on its own part, with the same run, depth, width and fit: end tail builds a rail standing on the face, widening along 60 degree flanks; end slot cuts the slot it slides into, which the rules engine makes wider, deeper and longer by the fit from the part's fit table in targets.lock (AD-04, AD-13). | F-503, F-501, F-101 |
 | `add_alignment_pin@1` | yes | propose | safe | Alignment pin and socket pair by size and fit class (F-503). Each end is a call on its own part, with the same diameter, length and fit: end pin builds the pins, end hole the sockets. The diameter is a dowel pin size (ISO 8734); the rules engine adds its chamfer at the pin's tip and the socket's mouth, and makes the socket wider and deeper by the fit from the part's fit table in targets.lock (AD-04, AD-13). | F-503, F-501, F-101 |
 | `get_fit@1` |  | read | safe | What a hole kind and size, or a fit class, resolves to in the part's targets.lock, with its source. | F-501, F-503 |
@@ -516,7 +537,7 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 ## 4. Open points for the owner
 
 1. **Spike inputs.** ACW-14 and ACW-15 will show which tools are missing and which are used most. A later version revisits the catalogue and its full definitions.
-2. **Pins, snap fits, dovetails and alignment pins** (F-503). They are defined now, from published design rules, together with their feature types in Appendix B (ACW-56). This was an agent decision, not the owner's, made on 2026-12-22 so the work need not wait for the first prints. The ACW-15 prints can still change them, and the owner can reverse the decision. Pins, dovetails and alignment pins have full definitions (2.15); snap fits come next. Their numbers are agent choices from published practice: a female end grows by the fit on every side and at its floor, a dovetail's flanks stand at 60 degrees and its width is 4 times its depth, as the cut tools of PrusaSlicer and Bambu Studio start them, and an alignment pin follows ISO 8734.
+2. **Pins, snap fits, dovetails and alignment pins** (F-503). They are defined now, from published design rules, together with their feature types in Appendix B (ACW-56). This was an agent decision, not the owner's, made on 2026-12-22 so the work need not wait for the first prints. The ACW-15 prints can still change them, and the owner can reverse the decision. All four have full definitions (2.15, 2.18). Their numbers are agent choices from published practice: a female end grows by the fit on every side and at its floor, a dovetail's flanks stand at 60 degrees and its width is 4 times its depth, as the cut tools of PrusaSlicer and Bambu Studio start them, and an alignment pin follows ISO 8734. A snap fit's arm follows Bayer's snap-fit design guide: its strain limit is the material's tensile strength over its modulus, 60 % of it for repeated use, with a 30 degree lead; its root fillet is half its thickness, as Protolabs Network's guide for printed snap fits gives.
 3. **Clarify and plan as tools.** This draft makes `ask_questions` and `submit_plan` tool calls, so every model reports them the same way, and Verify reads the plan's assertions as data. The assertion kinds follow the architecture's open question: size, hole, clearance, passed checks, fit in the build volume. The R1 evaluation tasks will show which are missing.
 4. **Export file names.** A name with the version hash never overwrites another version (F-209), but it is not easy to read. A readable name would need a confirmation before it overwrites.
 5. **Standard parts in R1** (F-401). They are references inside a part (section 2.11; Appendix B, 4.3), so a hole or a seat can be checked in R1. An agent chose this for ACW-50, and the owner has not confirmed it. The other choice is to let them wait for assemblies in R2. Assemblies can still place them as parts of their own.

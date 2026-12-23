@@ -1,7 +1,7 @@
 // The flag on parts built on default fits, and `apply_calibration`, for
 // the mocked core (F-501). The core derives the flag from the model and
 // the library on each publish (crates/acw-app/src/fit_flag.rs) and sizes
-// every hole by kind, pin hole and dovetail slot with the rules engine
+// every hole by kind and every joint's female end with the rules engine
 // (crates/acw-tools/src/calibration.rs). The mock sizes heat-insert holes
 // alone, the hole the mockup draws; another feature is flagged and moves,
 // but lists no number.
@@ -32,6 +32,8 @@ export function takesFits(feature: FeatureView): boolean {
       return inputs.end === 'hole';
     case 'dovetail':
       return inputs.end === 'slot';
+    case 'snap_fit':
+      return inputs.end === 'catch';
     default:
       return false;
   }

@@ -19,6 +19,7 @@ pub mod add_pin;
 pub mod add_revolve;
 pub mod add_shell;
 pub mod add_sketch;
+pub mod add_snap_fit;
 pub mod add_standard_part;
 pub mod add_sweep;
 pub mod apply_calibration;
@@ -146,6 +147,7 @@ catalogue! {
     AddPin => add_pin::AddPin,
     AddDovetail => add_dovetail::AddDovetail,
     AddAlignmentPin => add_alignment_pin::AddAlignmentPin,
+    AddSnapFit => add_snap_fit::AddSnapFit,
     CheckPrintability => check_printability::CheckPrintability,
     // Component
     AddStandardPart => add_standard_part::AddStandardPart,

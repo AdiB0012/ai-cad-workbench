@@ -1,6 +1,6 @@
 {
   "catalogue_version": 1,
-  "description": "Appendix A, version 0.21: full definitions of the 33 most-used R1 tools, and of record_print and apply_calibration, which the window calls. The envelope, effects, risks and error codes follow docs/architecture.md, 'Tool layer contract'.",
+  "description": "Appendix A, version 0.22: full definitions of the 34 most-used R1 tools, and of record_print and apply_calibration, which the window calls. The envelope, effects, risks and error codes follow docs/architecture.md, 'Tool layer contract'.",
   "$defs": {
     "id": {
       "type": "string",
@@ -4585,6 +4585,299 @@
       }
     },
     {
+      "name": "add_snap_fit",
+      "version": 1,
+      "group": "manufacturing",
+      "effect": "propose",
+      "risk": "safe",
+      "executor": [
+        "rules",
+        "worker"
+      ],
+      "feature_type": "snap_fit",
+      "fit_critical": true,
+      "summary": "Cantilever snap fits by size, use and fit class (F-503). Each end is a call on its own part, with the same length, width, undercut and fit: end hook builds arms with a barb, whose thickness the rules engine sizes from the part's material so the arm bends within its strain limit; end catch cuts the pockets the barbs drop into, which the rules engine makes wider, longer and deeper by the fit from the part's fit table in targets.lock (AD-04, AD-13).",
+      "requirements": [
+        "F-503",
+        "F-501",
+        "F-101"
+      ],
+      "input": {
+        "type": "object",
+        "required": [
+          "part",
+          "id",
+          "intent",
+          "on",
+          "at",
+          "end",
+          "toward_deg",
+          "length_mm",
+          "width_mm",
+          "undercut_mm",
+          "use",
+          "fit"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "part": {
+            "$ref": "#/$defs/id"
+          },
+          "id": {
+            "$ref": "#/$defs/id"
+          },
+          "intent": {
+            "$ref": "#/$defs/intent"
+          },
+          "body": {
+            "$ref": "#/$defs/id"
+          },
+          "on": {
+            "$ref": "#/$defs/face_ref",
+            "description": "The planar face the hooks stand on, or, for the catches, the face of the mating part that the arms slide along."
+          },
+          "at": {
+            "oneOf": [
+              {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "id",
+                    "at_mm"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "$ref": "#/$defs/id"
+                    },
+                    "at_mm": {
+                      "$ref": "#/$defs/point_mm"
+                    }
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "sketch"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "sketch": {
+                    "$ref": "#/$defs/id"
+                  }
+                }
+              }
+            ],
+            "description": "Where each hook's arm stands, or where each catch's middle is, in the face's frame."
+          },
+          "end": {
+            "enum": [
+              "hook",
+              "catch"
+            ],
+            "description": "hook: arms standing out of the face, each with a barb at its tip; catch: the pockets the barbs drop into, cut into the face of the mating part"
+          },
+          "toward_deg": {
+            "$ref": "#/$defs/angle_deg",
+            "description": "An angle in the face's frame: 0 along its x axis, 90 along its y axis. A hook: the way its barb points. A catch: the way the arm runs along the catch's face, from its root to its tip; the pocket is as long as the barb's lead that way."
+          },
+          "length_mm": {
+            "$ref": "#/$defs/positive_length_mm",
+            "description": "How far the barb's square underside stands from the face: the length of arm that bends. Both ends take the same, though a catch's size does not depend on it."
+          },
+          "width_mm": {
+            "$ref": "#/$defs/positive_length_mm",
+            "description": "The arm's width across its bending, the same for both ends; 5 mm or more prints well. The rules engine makes the catch wider by the fit."
+          },
+          "undercut_mm": {
+            "$ref": "#/$defs/positive_length_mm",
+            "description": "How far the barb reaches past the arm, the same for both ends: how far the arm bends as it snaps in. The rules engine makes the catch deeper by the fit."
+          },
+          "use": {
+            "enum": [
+              "once",
+              "repeated"
+            ],
+            "description": "once: snapped in and left, sized to the material's strain limit; repeated: opened again and again, sized to 60 % of it"
+          },
+          "fit": {
+            "enum": [
+              "press",
+              "sliding",
+              "loose"
+            ],
+            "description": "How the joint fits: the fit table's clearance its female end takes. press goes in with force and holds; sliding moves by hand with no play; loose drops in and rattles."
+          }
+        }
+      },
+      "measure": {
+        "type": "object",
+        "required": [
+          "volume_mm3",
+          "volume_change_mm3",
+          "bbox_mm",
+          "faces_made",
+          "fit_source"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "volume_mm3": {
+            "type": "number",
+            "description": "Volume of the part's body after the change"
+          },
+          "volume_change_mm3": {
+            "type": "number"
+          },
+          "bbox_mm": {
+            "$ref": "#/$defs/bbox_mm"
+          },
+          "faces_made": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Names the feature made (Appendix B, 5.1)"
+          },
+          "thickness_mm": {
+            "type": "number",
+            "description": "A hook's arm thickness, which the rules engine sizes from the part's material"
+          },
+          "root_fillet_mm": {
+            "type": "number",
+            "description": "A hook's fillet where the arm meets its face, half the thickness"
+          },
+          "lead_mm": {
+            "type": "number",
+            "description": "How far a hook's 30 degree lead runs along the arm past the barb's underside"
+          },
+          "strain_pct": {
+            "type": "number",
+            "description": "The strain at a hook's root as it snaps in, in percent: the material's limit, or 60 % of it for repeated use"
+          },
+          "width_mm": {
+            "type": "number",
+            "description": "A catch's width, wider than the arm by the fit on each side"
+          },
+          "length_mm": {
+            "type": "number",
+            "description": "A catch's length along the barb's way: the lead, longer by the fit on each side"
+          },
+          "depth_mm": {
+            "type": "number",
+            "description": "How deep a catch goes: the undercut, deeper by the fit"
+          },
+          "fit_source": {
+            "type": "string",
+            "description": "Where the numbers came from: the material for the hooks, such as material:pla, or the fit table for the catches, such as default:bambu-lab-p1s/pla"
+          },
+          "snaps": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The ids of the points the hooks or catches are at"
+          }
+        }
+      },
+      "errors": [
+        "INVALID_INPUT",
+        "LIMIT_EXCEEDED",
+        "WORKER_CRASHED",
+        "REF_NOT_FOUND",
+        "REF_AMBIGUOUS",
+        "KERNEL_FAILED"
+      ],
+      "warnings": [
+        "FIT_UNCALIBRATED"
+      ],
+      "example": {
+        "input": {
+          "at": [
+            {
+              "at_mm": [
+                -40,
+                0
+              ],
+              "id": "left"
+            },
+            {
+              "at_mm": [
+                40,
+                0
+              ],
+              "id": "right"
+            }
+          ],
+          "end": "hook",
+          "fit": "loose",
+          "id": "cover_clips",
+          "intent": "Two clips that hold the battery cover shut",
+          "length_mm": 15,
+          "on": {
+            "face": "lid.end"
+          },
+          "part": "battery_cover",
+          "toward_deg": 90,
+          "undercut_mm": 1.2,
+          "use": "repeated",
+          "width_mm": 6
+        },
+        "measure": {
+          "bbox_mm": {
+            "max": [
+              60.0,
+              30.0,
+              19.078
+            ],
+            "min": [
+              -60.0,
+              -30.0,
+              0.0
+            ],
+            "size": [
+              120.0,
+              60.0,
+              19.078
+            ]
+          },
+          "faces_made": [
+            "cover_clips[left].side[front]",
+            "cover_clips[left].side[back]",
+            "cover_clips[left].side[left]",
+            "cover_clips[left].side[right]",
+            "cover_clips[left].top",
+            "cover_clips[left].chamfer",
+            "cover_clips[left].under",
+            "cover_clips[left].face[front]",
+            "cover_clips[left].face[back]",
+            "cover_clips[right].side[front]",
+            "cover_clips[right].side[back]",
+            "cover_clips[right].side[left]",
+            "cover_clips[right].side[right]",
+            "cover_clips[right].top",
+            "cover_clips[right].chamfer",
+            "cover_clips[right].under",
+            "cover_clips[right].face[front]",
+            "cover_clips[right].face[back]"
+          ],
+          "fit_source": "material:pla",
+          "lead_mm": 2.078,
+          "root_fillet_mm": 0.511,
+          "snaps": [
+            "left",
+            "right"
+          ],
+          "strain_pct": 0.814,
+          "thickness_mm": 1.022,
+          "volume_change_mm3": 225.7,
+          "volume_mm3": 14625.7
+        }
+      }
+    },
+    {
       "name": "check_printability",
       "version": 1,
       "group": "manufacturing",
@@ -5389,21 +5682,6 @@
     }
   ],
   "catalogue_only": [
-    {
-      "name": "add_snap_fit",
-      "version": 1,
-      "group": "manufacturing",
-      "effect": "propose",
-      "risk": "safe",
-      "executor": [
-        "rules",
-        "worker"
-      ],
-      "requirements": [
-        "F-503"
-      ],
-      "summary": "A cantilever snap fit; strain limits from the material."
-    },
     {
       "name": "get_fit",
       "version": 1,

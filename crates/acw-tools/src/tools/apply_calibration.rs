@@ -1,5 +1,5 @@
 //! `apply_calibration@1`: move the project to the user's newer fit tables
-//! and list what that changes (F-501, AD-13; Appendix A, 2.18).
+//! and list what that changes (F-501, AD-13; Appendix A, 2.19).
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -70,8 +70,8 @@ pub struct MovedTarget {
     pub fit_source: String,
 }
 
-/// One number of a hole by kind, a pin's hole or a dovetail's slot that the
-/// new table changed.
+/// One number of a hole by kind, or of a joint's female end, that the new
+/// table changed.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SizeMeasure {

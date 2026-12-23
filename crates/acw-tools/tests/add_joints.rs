@@ -1,8 +1,10 @@
-//! ACW-56 (F-503, F-501, AD-04, AD-13): `add_pin`, `add_alignment_pin` and
-//! `add_dovetail` on the command path. Both ends of a joint take the same
-//! layout and fit class. The male end is built as the call gives it; the
-//! core sizes the female end from the part's fit table in `targets.lock`,
-//! returns its numbers as the measurements, and flags a default table.
+//! ACW-56 (F-503, F-501, AD-04, AD-13): `add_pin`, `add_alignment_pin`,
+//! `add_dovetail` and `add_snap_fit` on the command path. Both ends of a
+//! joint take the same layout and fit class. The male end is built as the
+//! call gives it; the core sizes the female end from the part's fit table
+//! in `targets.lock`, returns its numbers as the measurements, and flags a
+//! default table. A snap fit's hook takes its thickness from the part's
+//! material instead.
 
 // Test helpers sit outside #[test] functions, where clippy allows unwrap.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
@@ -23,8 +25,10 @@ const AT: &str = "2026-12-22T10:00:00Z";
 /// A pin adds 1 mm³ at each point and its hole takes 1 mm³ away; they
 /// name `<id>[<point>].outer` and `.top`, or `.wall` and `.floor`, with
 /// `.chamfer` when the request has one. A dovetail adds or takes 10 mm³
-/// and names `<id>.top` or `<id>.floor` and its flanks. A pattern names
-/// `<id>.face` and changes nothing.
+/// and names `<id>.top` or `<id>.floor` and its flanks. A snap fit's hook
+/// adds 5 mm³ at each point and its catch takes 5 mm³ away; they name
+/// `<id>[<point>].side[front]` and `.top`, or `.side[front]` and `.floor`.
+/// A pattern names `<id>.face` and changes nothing.
 struct Kernel;
 
 impl Geometry for Kernel {
@@ -77,6 +81,15 @@ impl Geometry for Kernel {
                     names.push(format!("{id}.{}", if tail { "top" } else { "floor" }));
                     names.push(format!("{id}.side[left]"));
                     names.push(format!("{id}.side[right]"));
+                }
+                "snap_fit" => {
+                    let hook = feature["end"] == "hook";
+                    for p in feature["points"].as_array().unwrap() {
+                        let p = p["id"].as_str().unwrap();
+                        *volume.get_or_insert(0.0) += if hook { 5.0 } else { -5.0 };
+                        names.push(format!("{id}[{p}].side[front]"));
+                        names.push(format!("{id}[{p}].{}", if hook { "top" } else { "floor" }));
+                    }
                 }
                 "pattern" => names.push(format!("{id}.face")),
                 other => panic!("the stand-in builds no {other}"),
@@ -221,6 +234,21 @@ fn dovetail(id: &str, fields: Value) -> Value {
     let mut input = json!({
         "part": "plate", "id": id, "intent": format!("The {id}"), "on": { "face": "plate.end" },
         "from_mm": [0, 20], "to_mm": [60, 20], "end": "slot", "depth_mm": 3, "fit": "sliding"
+    });
+    for (key, value) in fields.as_object().unwrap() {
+        input[key] = value.clone();
+    }
+    input
+}
+
+/// A snap fit call on the plate's top at points `a` and `b`, with `fields`
+/// on top.
+fn snap(id: &str, fields: Value) -> Value {
+    let mut input = json!({
+        "part": "plate", "id": id, "intent": format!("The {id}"), "on": { "face": "plate.end" },
+        "at": [{ "id": "a", "at_mm": [10, 10] }, { "id": "b", "at_mm": [50, 10] }],
+        "end": "catch", "toward_deg": 90, "length_mm": 15, "width_mm": 6, "undercut_mm": 1.2,
+        "use": "once", "fit": "sliding"
     });
     for (key, value) in fields.as_object().unwrap() {
         input[key] = value.clone();
@@ -388,11 +416,111 @@ fn a_dovetail_reports_its_tail_or_slot() {
 }
 
 #[test]
+fn a_snap_fits_hook_takes_its_thickness_from_the_material() {
+    let mut path = plate(true, false);
+    let hook = ok(
+        &mut path,
+        "add_snap_fit",
+        snap("clips", json!({ "end": "hook" })),
+    );
+    // PLA's strain limit, 1.357 %: 0.67 x 0.01357 x 15² / 1.2 mm thick.
+    assert_eq!(hook.measure["thickness_mm"], json!(1.704));
+    assert_eq!(hook.measure["root_fillet_mm"], json!(0.852));
+    assert_eq!(hook.measure["lead_mm"], json!(2.078));
+    assert_eq!(hook.measure["strain_pct"], json!(1.357));
+    assert_eq!(hook.measure["fit_source"], json!("material:pla"));
+    assert_eq!(hook.measure["snaps"], json!(["a", "b"]));
+    assert!(hook.measure.get("depth_mm").is_none());
+    // A hook takes no fit table, so a default one flags nothing.
+    assert!(flags(&hook).is_empty(), "{:?}", hook.warnings);
+    // The graph keeps the layout, the use and the fit class, never a
+    // thickness.
+    assert_eq!(
+        written(&path, "clips"),
+        json!({ "type": "snap_fit", "id": "clips", "intent": "feature.plate.clips",
+                "on": { "face": "plate.end" },
+                "at": [{ "id": "a", "at": ["10 mm", "10 mm"] }, { "id": "b", "at": ["50 mm", "10 mm"] }],
+                "end": "hook", "toward": "90 deg", "length": "15 mm", "width": "6 mm",
+                "undercut": "1.2 mm", "use": "once", "fit": "sliding" })
+    );
+
+    // Repeated use bends it to 60 % of the limit.
+    let again = ok(
+        &mut path,
+        "add_snap_fit",
+        snap("latches", json!({ "end": "hook", "use": "repeated" })),
+    );
+    assert_eq!(again.measure["thickness_mm"], json!(1.022));
+    assert_eq!(again.measure["strain_pct"], json!(0.814));
+}
+
+#[test]
+fn a_snap_fits_catch_takes_the_fit_from_the_pinned_table() {
+    let mut path = plate(true, false);
+    let catch = ok(&mut path, "add_snap_fit", snap("catches", json!({})));
+    // Sliding on P1S PLA, 0.20 mm per side and at the floor.
+    assert_eq!(catch.measure["width_mm"], json!(6.4));
+    assert_eq!(catch.measure["length_mm"], json!(2.478));
+    assert_eq!(catch.measure["depth_mm"], json!(1.4));
+    assert_eq!(
+        catch.measure["fit_source"],
+        json!("default:bambu-lab-p1s/pla")
+    );
+    assert!(catch.measure.get("thickness_mm").is_none());
+    assert_eq!(flags(&catch).len(), 1, "{:?}", catch.warnings);
+    assert_eq!(flags(&catch)[0].feature.as_deref(), Some("catches"));
+
+    let mut path = plate(true, true);
+    let catch = ok(&mut path, "add_snap_fit", snap("catches", json!({})));
+    assert_eq!(catch.measure["width_mm"], json!(6.3));
+    assert_eq!(catch.measure["depth_mm"], json!(1.35));
+    assert!(flags(&catch).is_empty(), "{:?}", catch.warnings);
+}
+
+#[test]
+fn a_hook_without_a_material_or_too_stubby_is_refused() {
+    let mut path = plate(false, false);
+    let err = hand(
+        &mut path,
+        "add_snap_fit",
+        snap("clips", json!({ "end": "hook" })),
+    )
+    .error
+    .unwrap();
+    assert_eq!(err.code, ErrorCode::InvalidInput);
+    assert_eq!(err.field.as_deref(), Some("end"));
+    assert!(err.message.contains("material"), "{}", err.message);
+    assert!(err.message.contains("set_target"), "{}", err.message);
+
+    // A short arm with a deep undercut would be thicker than it is long.
+    let mut path = plate(true, false);
+    let err = hand(
+        &mut path,
+        "add_snap_fit",
+        snap(
+            "stub",
+            json!({ "end": "hook", "length_mm": 2, "undercut_mm": 0.01 }),
+        ),
+    )
+    .error
+    .unwrap();
+    assert_eq!(err.code, ErrorCode::InvalidInput);
+    // The core builds the feature, so the field is the graph's.
+    assert_eq!(err.field.as_deref(), Some("length"));
+    assert!(
+        err.message.contains("thicker than it is long"),
+        "{}",
+        err.message
+    );
+}
+
+#[test]
 fn a_female_end_without_a_target_is_refused_before_the_model_changes() {
     for (tool, input) in [
         ("add_pin", pin("holes", json!({}))),
         ("add_alignment_pin", pin("holes", json!({}))),
         ("add_dovetail", dovetail("holes", json!({}))),
+        ("add_snap_fit", snap("holes", json!({}))),
     ] {
         let mut path = plate(false, false);
         let err = hand(&mut path, tool, input).error.unwrap();
@@ -439,6 +567,19 @@ fn a_call_is_checked_before_the_core() {
             "to_mm",
         ),
         ("add_dovetail", dovetail("d", json!({ "fit": null })), ""),
+        ("add_snap_fit", snap("s", json!({ "end": "barb" })), "end"),
+        ("add_snap_fit", snap("s", json!({ "use": "often" })), "use"),
+        (
+            "add_snap_fit",
+            snap("s", json!({ "undercut_mm": -1 })),
+            "undercut_mm",
+        ),
+        (
+            "add_snap_fit",
+            snap("s", json!({ "toward_deg": "north" })),
+            "toward_deg",
+        ),
+        ("add_snap_fit", snap("s", json!({ "thickness_mm": 2 })), ""),
     ] {
         let err = hand(&mut path, tool, input.clone()).error.unwrap();
         assert_eq!(err.code, ErrorCode::InvalidInput, "{input}");
@@ -461,6 +602,13 @@ fn an_agent_turn_adds_a_joint_and_set_feature_reads_it_back() {
         (
             "add_dovetail",
             dovetail("holes", json!({ "width_mm": { "expr": "4 mm * 2" } })),
+        ),
+        (
+            "add_snap_fit",
+            snap(
+                "holes",
+                json!({ "end": "hook", "toward_deg": -90, "use": "repeated" }),
+            ),
         ),
     ] {
         let mut path = plate(true, false);
@@ -507,4 +655,32 @@ fn an_edit_or_a_copy_of_a_female_end_on_default_fits_is_flagged_too() {
     );
     assert_eq!(flags(&copied).len(), 1, "{:?}", copied.warnings);
     assert_eq!(flags(&copied)[0].feature.as_deref(), Some("rows"));
+}
+
+#[test]
+fn set_feature_turns_and_resizes_a_snap_fit() {
+    let mut path = plate(true, false);
+    ok(
+        &mut path,
+        "add_snap_fit",
+        snap("clips", json!({ "end": "hook" })),
+    );
+    let edited = ok(
+        &mut path,
+        "set_feature",
+        json!({ "part": "plate", "id": "clips",
+                "set": { "toward_deg": 180, "undercut_mm": 0.6, "use": "repeated" } }),
+    );
+    let feature = written(&path, "clips");
+    assert_eq!(feature["toward"], json!("180 deg"));
+    assert_eq!(feature["undercut"], json!("0.6 mm"));
+    assert_eq!(feature["use"], json!("repeated"));
+    // A hook takes no fit table, so the edit flags nothing; a catch does.
+    assert!(flags(&edited).is_empty(), "{:?}", edited.warnings);
+    let catch = ok(
+        &mut path,
+        "set_feature",
+        json!({ "part": "plate", "id": "clips", "set": { "end": "catch" } }),
+    );
+    assert_eq!(flags(&catch).len(), 1, "{:?}", catch.warnings);
 }

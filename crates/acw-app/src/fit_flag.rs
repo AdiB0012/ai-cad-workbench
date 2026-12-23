@@ -2,9 +2,9 @@
 //! them to the user's calibration (F-501; architecture, "Checks and
 //! targets").
 //!
-//! A part is flagged when a hole by kind, a pin's hole or a dovetail's
-//! slot takes its numbers from a default fit table, or from a calibration
-//! older than the library's. A part with no such feature is never flagged:
+//! A part is flagged when a hole by kind or a joint's female end (a pin's
+//! hole, a dovetail's slot, a snap fit's catch) takes its numbers from a
+//! default fit table, or from a calibration older than the library's. A part with no such feature is never flagged:
 //! no number of it comes from a fit table. The flag says whether the
 //! library holds a calibration to move to, which `apply_calibration` does
 //! in one undoable step. Everything here is derived from the model and the

@@ -58,7 +58,7 @@ const defaultOf = () => TABLE;
 describe('the flag on default fits (F-501)', () => {
   afterEach(() => setLocale('en'));
 
-  it('flags the features that take a fit table: holes by kind, pin holes and dovetail slots', () => {
+  it('flags the features that take a fit table: holes by kind and the female ends of joints', () => {
     expect(takesFits(feature('a', 'hole', { kind: 'heat_insert', size: 'M3' }))).toBe(true);
     expect(takesFits(feature('b', 'hole', { kind: 'clearance', size: 'M3' }))).toBe(true);
     expect(takesFits(feature('c', 'hole', { kind: 'plain', diameter_mm: 3 }))).toBe(false);
@@ -67,6 +67,8 @@ describe('the flag on default fits (F-501)', () => {
     expect(takesFits(feature('f', 'alignment_pin', { end: 'pin' }))).toBe(false);
     expect(takesFits(feature('g', 'dovetail', { end: 'slot' }))).toBe(true);
     expect(takesFits(feature('h', 'dovetail', { end: 'tail' }))).toBe(false);
+    expect(takesFits(feature('i', 'snap_fit', { end: 'catch' }))).toBe(true);
+    expect(takesFits(feature('j', 'snap_fit', { end: 'hook' }))).toBe(false);
   });
 
   it('flags a part until it pins the newest calibration', () => {

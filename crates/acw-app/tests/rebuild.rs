@@ -514,6 +514,90 @@ fn an_alignment_pin_and_a_dovetail_slot_are_built_as_their_rules_size_them() {
 
 #[test]
 #[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn a_snap_fits_hook_and_catch_are_built_as_their_rules_size_them() {
+    // F-503: a hook 15 mm to its barb, 6 mm wide, with a 1.2 mm undercut,
+    // stands on the plate's top, its barb pointing along +Y; PLA's strain
+    // limit makes its arm 1.704 mm thick. A catch for the same hook, with
+    // a sliding fit, is cut into the plate clear of the pocket.
+    use acw_tools::{Context, Phase};
+    let scratch = tempfile::tempdir().unwrap();
+    let mut path = bracket_for_pla(scratch.path());
+    let mut log = MemoryLog::default();
+    let agent = Context::agent(Phase::Act);
+    let at = "2026-12-22T10:00:00Z";
+    path.begin(&agent, path.transactions().revision(), at, &mut log)
+        .unwrap();
+    let mut call = |tool: &str, input: Value| {
+        let envelope = path.call(
+            &agent,
+            Request {
+                tool,
+                input: &input,
+                confirmation: None,
+                at,
+            },
+            &mut log,
+        );
+        assert!(envelope.ok, "{tool}: {envelope:?}");
+        envelope.measure
+    };
+    let measured =
+        |measure: &serde_json::Map<String, Value>, what: &str| measure[what].as_f64().unwrap();
+    let snap = |id: &str, end: &str, toward: f64, point: [f64; 2]| {
+        json!({ "part": "base_plate", "id": id, "intent": "Holds the cover shut",
+            "on": { "face": "plate.end" }, "end": end, "toward_deg": toward,
+            "length_mm": 15, "width_mm": 6, "undercut_mm": 1.2, "use": "once",
+            "fit": "sliding", "at": [{ "id": "p1", "at_mm": point }] })
+    };
+
+    let hook = call("add_snap_fit", snap("clip", "hook", 90.0, [-24.0, -14.0]));
+    assert_eq!(hook["thickness_mm"], json!(1.704));
+    assert_eq!(hook["root_fillet_mm"], json!(0.852));
+    assert_eq!(hook["lead_mm"], json!(2.078));
+    assert_eq!(hook["fit_source"], json!("material:pla"));
+    // The arm to its tip, the barb's triangle, and the root's two fillets.
+    let (t, w, l, u, lead, r) = (1.704, 6.0, 15.0, 1.2, 2.078, 0.852);
+    let solid = t * w * (l + lead) + u * lead / 2.0 * w + 2.0 * r * r * (1.0 - PI / 4.0) * w;
+    let added = measured(&hook, "volume_change_mm3");
+    assert!((added - solid).abs() < solid * 1e-4, "{added} vs {solid}");
+    let distance =
+        |call: &mut dyn FnMut(&str, Value) -> serde_json::Map<String, Value>, a: &str, b: &str| {
+            let m = call(
+                "measure",
+                json!({ "part": "base_plate", "what": "distance",
+                "refs": [{ "face": a }, { "face": b }] }),
+            );
+            m["distance_mm"].as_f64().unwrap()
+        };
+    // The barb's underside stands 15 mm above the plate's top, and the
+    // arm is as thick as the rules say.
+    let under = distance(&mut call, "clip[p1].under", "plate.end");
+    assert!((under - l).abs() < 1e-6, "{under}");
+    let thick = distance(&mut call, "clip[p1].side[front]", "clip[p1].side[back]");
+    assert!((thick - t).abs() < 1e-6, "{thick}");
+
+    let catch = call("add_snap_fit", snap("keeper", "catch", 0.0, [22.0, 10.0]));
+    // The barb grown by 0.2 mm on each side, and its undercut by 0.2 mm.
+    assert_eq!(catch["width_mm"], json!(6.4));
+    assert_eq!(catch["length_mm"], json!(2.478));
+    assert_eq!(catch["depth_mm"], json!(1.4));
+    assert_eq!(catch["fit_source"], json!("default:bambu-lab-p1s/pla"));
+    let pocket = 6.4 * 2.478 * 1.4;
+    let removed = -measured(&catch, "volume_change_mm3");
+    assert!(
+        (removed - pocket).abs() < pocket * 1e-4,
+        "{removed} vs {pocket}"
+    );
+    let deep = distance(&mut call, "keeper[p1].floor", "plate.end");
+    assert!((deep - 1.4).abs() < 1e-6, "{deep}");
+    let wide = distance(&mut call, "keeper[p1].side[right]", "keeper[p1].side[left]");
+    assert!((wide - 6.4).abs() < 1e-6, "{wide}");
+    let long = distance(&mut call, "keeper[p1].side[front]", "keeper[p1].side[back]");
+    assert!((long - 2.478).abs() < 1e-6, "{long}");
+}
+
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
 fn the_menu_and_the_ai_make_the_same_insert_hole() {
     // AC-23 for add_hole (ACW-56): an M3 heat insert at a typed position on
     // the plate's top, with the input the menu's form sends. The 6.7 mm deep

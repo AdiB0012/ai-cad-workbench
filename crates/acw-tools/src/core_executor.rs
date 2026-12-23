@@ -60,6 +60,7 @@ impl Executor for CoreExecutor {
             Call::AddPin(input) => add::pin("pin", input, ctx, model),
             Call::AddAlignmentPin(input) => add::pin("alignment_pin", input, ctx, model),
             Call::AddDovetail(input) => add::dovetail(input, ctx, model),
+            Call::AddSnapFit(input) => add::snap_fit(input, ctx, model),
             Call::AddMirror(input) => add::feature("mirror", input, ctx, model),
             Call::AddLoft(input) => add::feature("loft", input, ctx, model),
             Call::AddSweep(input) => add::feature("sweep", input, ctx, model),

@@ -411,7 +411,8 @@
             "standard_part",
             "pin",
             "alignment_pin",
-            "dovetail"
+            "dovetail",
+            "snap_fit"
           ]
         }
       },
@@ -606,6 +607,18 @@
           },
           "then": {
             "$ref": "#/$defs/dovetail"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "snap_fit"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/snap_fit"
           }
         }
       ]
@@ -1442,6 +1455,101 @@
         },
         "width": {
           "$ref": "#/$defs/quantity"
+        },
+        "fit": {
+          "enum": [
+            "press",
+            "sliding",
+            "loose"
+          ]
+        }
+      },
+      "unevaluatedProperties": false
+    },
+    "snap_fit": {
+      "description": "A cantilever snap fit (F-503): arms standing on a planar face, each with a hook at its tip, or the pockets the hooks spring into, cut into the face the arms slide along. The core sizes an arm's thickness from the material's strain limit, and a catch from the fit table (AD-04).",
+      "allOf": [
+        {
+          "$ref": "#/$defs/common"
+        }
+      ],
+      "required": [
+        "on",
+        "at",
+        "end",
+        "toward",
+        "length",
+        "width",
+        "undercut",
+        "use",
+        "fit"
+      ],
+      "properties": {
+        "on": {
+          "$ref": "#/$defs/face_ref"
+        },
+        "at": {
+          "oneOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "id",
+                  "at"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "$ref": "#/$defs/id"
+                  },
+                  "at": {
+                    "$ref": "#/$defs/point"
+                  }
+                }
+              },
+              "minItems": 1
+            },
+            {
+              "type": "object",
+              "required": [
+                "sketch"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "sketch": {
+                  "$ref": "#/$defs/id"
+                }
+              }
+            },
+            {
+              "$ref": "#/$defs/cross_part_ref"
+            }
+          ]
+        },
+        "end": {
+          "enum": [
+            "hook",
+            "catch"
+          ]
+        },
+        "toward": {
+          "$ref": "#/$defs/quantity"
+        },
+        "length": {
+          "$ref": "#/$defs/quantity"
+        },
+        "width": {
+          "$ref": "#/$defs/quantity"
+        },
+        "undercut": {
+          "$ref": "#/$defs/quantity"
+        },
+        "use": {
+          "enum": [
+            "once",
+            "repeated"
+          ]
         },
         "fit": {
           "enum": [

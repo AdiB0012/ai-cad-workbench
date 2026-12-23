@@ -14,6 +14,7 @@ const KINDS: Record<string, [MessageKey, MessageKey]> = {
   clearance: ['fits.kind.clearanceHoles', 'fits.kind.clearanceHole'],
   pin_hole: ['fits.kind.pinHoles', 'fits.kind.pinHole'],
   dovetail_slot: ['fits.kind.dovetailSlots', 'fits.kind.dovetailSlot'],
+  snap_catch: ['fits.kind.snapCatches', 'fits.kind.snapCatch'],
 };
 
 /** The kind of a flagged feature, a key of `KINDS`, or `null` for one the tab has no word for. */
@@ -22,6 +23,7 @@ function kindOf(feature: FeatureView): string | null {
   if (kind === 'hole' && typeof inputs.kind === 'string') return inputs.kind in KINDS ? inputs.kind : null;
   if (kind === 'pin' || kind === 'alignment_pin') return 'pin_hole';
   if (kind === 'dovetail') return 'dovetail_slot';
+  if (kind === 'snap_fit') return 'snap_catch';
   return null;
 }
 
@@ -90,6 +92,7 @@ const SIZES: Record<string, MessageKey> = {
   chamfer_mm: 'fits.size.chamfer',
   neck_mm: 'fits.size.neck',
   wide_mm: 'fits.size.wide',
+  width_mm: 'fits.size.width',
   extend_mm: 'fits.size.extend',
 };
 
