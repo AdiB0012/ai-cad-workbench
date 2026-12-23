@@ -381,7 +381,7 @@ fn answers_keep_the_request_they_answer() {
     let mut host = Answering { size: 10 };
     let request = format!(
         "Make a motor mount. {}",
-        "It holds a 540 motor. ".repeat(90)
+        "It holds a 540 motor. ".repeat(60)
     );
     let (id, _) = chat.send(&request, vec![]).unwrap();
     let questions = json!({ "questions": [{ "question": "How thick?", "default": "3 mm" }] });

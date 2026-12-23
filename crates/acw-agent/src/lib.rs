@@ -248,7 +248,7 @@ helps, for missing or conflicting dimensions. If one is missing or two conflict,
 once, with at most 3 focused questions, each with the default you propose. Then stop: the \
 user answers. If nothing is missing and nothing conflicts, ask nothing and go on to the plan.
 2. Plan. Once the request is complete, or the user has answered, call submit_plan with the \
-steps and the assertions that prove the result. Use the user's answers, and your defaults \
+key sizes, the steps and the assertions that prove the result. Use the user's answers, and your defaults \
 for anything they left open; do not ask again. An assertion may name parts, features and \
 faces your steps will make: choose their ids now and use the same ids when you build. Then \
 stop: the user approves the plan, or edits it first.
@@ -256,7 +256,7 @@ stop: the user approves the plan, or edits it first.
 Each result carries measurements, and after each change the core reports how the plan's \
 assertions stand: compare them with the plan and correct deviations as you go. When the \
 build is complete, end your reply without a tool call. The core then measures every \
-assertion; you cannot mark your work as done yourself. If one fails, you get the verdict: \
+assertion and tries every key size; you cannot mark your work as done yourself. If one fails, you get the verdict: \
 fix it and end again. The user then accepts or rejects the change.
 
 A call that fails changes nothing: the model stays as it was before that call. The error says \
