@@ -292,7 +292,7 @@
             {#if picked(field, options) === '' || !required}<option value="">{t(required ? 'form.choose' : 'form.default')}</option>{/if}
             {#each options as option (option)}
               <option value={option}>
-                {#if kind.kind === 'sketch'}{option}{:else if kind.kind === 'base' && option === PICKED}{t(kind.takes === 'edge' ? 'form.anEdge' : 'form.aFace')}{:else}{optionName(option)}{/if}
+                {#if kind.kind === 'sketch'}{option}{:else if kind.kind === 'base' && option === PICKED}{t(kind.takes === 'edge' ? 'form.anEdge' : 'form.aFace')}{:else}{optionName(option, field)}{/if}
               </option>
             {/each}
           </select>
