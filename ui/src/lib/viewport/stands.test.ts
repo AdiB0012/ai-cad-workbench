@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import type { PartMesh, PlaceChange, PlaceView, Pose } from '../core';
+import type { OnPlate, PartMesh, PlaceChange, PlaceView, Pose } from '../core';
 import type { LoadedBody } from './loader';
-import { ghostOf, hiddenKeys, replacedBy, sceneBodies, standsOf } from './stands';
+import { ghostOf, hiddenKeys, plateGhost, plateStands, replacedBy, sceneBodies, standsOf } from './stands';
 
 const at = (x: number): Pose => ({ rotation: [[1, 0, 0], [0, 1, 0], [0, 0, 1]], move_mm: [x, 0, 0] });
 
@@ -90,5 +90,30 @@ describe('the ghost of a waiting change where the parts stand (F-205)', () => {
     const changes = [change('wheel_l', 'wheel', { fields: [{ field: 'offset_mm', before: null, after: [0, 0, 0] }], before: at(1), after: at(1) })];
     expect(ghostOf('assemble', [], MESHES, PLACES, changes)).toEqual({ meshes: [], stands: [] });
     expect(replacedBy(standsOf('assemble', MESHES, PLACES), new Set(), changes)).toEqual([]);
+  });
+});
+
+describe('one part on its plate, in Print prep (F-506)', () => {
+  const on = (part: string, pose: Pose | null) => ({ part, plate: {}, pose }) as OnPlate;
+
+  it('stands there alone, where the core lays it, without the bought parts in it', () => {
+    const [wheel, ...others] = MESHES;
+    const bearing = { ...wheel!.bodies[0]!, body: 'bearing', standard_part: true, handle: 'b' };
+    const meshes = [{ ...wheel!, bodies: [...wheel!.bodies, bearing] }, ...others];
+    expect(plateStands(meshes, on('wheel', at(3))).map((s) => [s.key, s.pose?.move_mm[0]])).toEqual([['w', 3]]);
+    expect(plateStands(meshes, on('wheel', null))).toEqual([]);
+    expect(plateStands(meshes, on('gone', at(3)))).toEqual([]);
+    expect(plateStands(meshes, null)).toEqual([]);
+  });
+
+  it('shows the ghost of a change to its shape or to how it lies, and of no other part', () => {
+    const now = on('wheel', at(3));
+    const shape = plateGhost([mesh('wheel', 'w2'), mesh('nose', 'n2')], MESHES, now, on('wheel', at(4)));
+    expect(shape.stands.map((s) => [s.key, s.pose?.move_mm[0]])).toEqual([['w2', 4]]);
+    const turned = plateGhost([], MESHES, now, on('wheel', at(5)));
+    expect(turned.stands.map((s) => [s.key, s.pose?.move_mm[0]])).toEqual([['w', 5]]);
+    expect(turned.meshes.map((m) => m.part)).toEqual(['wheel']);
+    expect(plateGhost([mesh('nose', 'n2')], MESHES, now, on('wheel', at(3))).stands).toEqual([]);
+    expect(plateGhost([], MESHES, now, null).stands).toEqual([]);
   });
 });

@@ -1494,6 +1494,7 @@
   "prep.report": "Passung melden",
   "prep.reportTitle": "Melden, wie der Druck von {part} passt",
   "prep.whyNoPart": "Das Projekt hat noch kein Teil.",
+  "prep.whyPickPart": "Wählen Sie zuerst ein Teil.",
   "prep.whyNoOrient": "Das Teil hat noch keine Form, die sich hinlegen lässt.",
   "prep.whyNoReport": "Drucken Sie das Teil und markieren Sie es zuerst als gedruckt.",
   "prep.need.report": "Passung melden",

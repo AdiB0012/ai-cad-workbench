@@ -104,6 +104,8 @@
   );
   /** The print the fit report beside the model asks about: its holes can be clicked here (F-904). */
   const asking = $derived(view.showsFit ? askedPrint(shownPart) : null);
+  /** The print whose report brought the part near last. */
+  let framed: number | null = null;
 
   /** The model's bodies: as modeled, in Assemble mode at the parts' places (F-111), or one part on its plate. */
   const stands = $derived(view.mode === 'print' ? plateStands(core.meshes, onPlate) : standsOf(view.mode, core.meshes, core.places));
@@ -548,7 +550,7 @@
   // on it (F-506).
   $effect(() => {
     const current = scene;
-    const [now, mode, plate] = [stands, view.mode, drawnPlate];
+    const [now, mode, plate, asks] = [stands, view.mode, drawnPlate, asking?.id ?? null];
     if (!current) {
       return;
     }
@@ -558,9 +560,12 @@
         return;
       }
       // A plate shows whole when it comes into view, and the camera stays
-      // when another part lies on it.
+      // when another part lies on it. A fit report brings the part near, so
+      // that its holes can be clicked (F-904).
       const appears = plate !== null && !current.plated;
       const goes = plate === null && current.plated;
+      const reports = asks !== null && asks !== framed;
+      framed = asks;
       current.setPlate(plate);
       current.setBodies(sceneBodies(now, loaded.bodies));
       loadedBodies = loaded.bodies;
@@ -570,8 +575,8 @@
       unloaded = loaded.failed;
       followShown(current);
       // One part and a whole assembly differ in size: the view fits the new mode's.
-      if (appears) current.fitPlate();
-      else if (switched || goes) current.fitView();
+      if (reports || (!appears && (switched || goes))) current.fitView();
+      else if (appears) current.fitPlate();
     });
   });
 
@@ -840,7 +845,8 @@
        and the form of the tool in use. -->
   <div class="top">
     {#if core.project && view.mode === 'design'}<DesignBar />{:else if view.mode === 'assemble'}<AssembleBar />{:else if core.project && view.mode === 'print'}<PrintBar />{/if}
-    {#if asking && asking.fits.length > 0}
+    <!-- Until something of the part is picked: then its name shows here. -->
+    {#if asking && asking.fits.length > 0 && core.selectedRefs.every((s) => s.reference === null)}
       <p class="hint">{t('prep.hint', { version: asking.version })}</p>
     {/if}
     <!-- The legend names the assistant's change; a fix's card names its preview itself (F-214). -->
@@ -1095,6 +1101,12 @@
     border-radius: 8px;
     font-size: 12px;
     box-shadow: var(--elev-2);
+  }
+  /* In a small view the names of what is picked take the room. */
+  @container (max-width: 760px) {
+    .hint {
+      display: none;
+    }
   }
   /* What the next click does, where the eye is: over the model, below the tool bar. */
   .joining {

@@ -10,9 +10,9 @@ import { t, type MessageKey } from './i18n/index.svelte';
 import { askedPrint, canOrient, partShown } from './print-prep';
 import type { View } from './view.svelte';
 
-/** Opens the form that records a print of `part`, and puts the part in view first. */
+/** Opens the form that records a print of `part`, and puts the part in view first: the form shows with it in every mode. */
 async function startRecording(core: CoreState, view: View, part: string): Promise<void> {
-  if (partShown(core, view)?.id !== part) await core.selectTarget({ part: { part } }, false);
+  if (core.partInView?.id !== part) await core.selectTarget({ part: { part } }, false);
   view.recording = {
     part,
     folder: core.project?.folder ?? '',
@@ -46,7 +46,7 @@ export function registerPrintActions(actions: Actions, core: CoreState, view: Vi
   const part = () => partShown(core, view);
   const params = () => ({ part: part()?.id ?? '' });
   const checks = () => core.checks.find((c) => c.part === part()?.id);
-  const noPart = (why: MessageKey | null): MessageKey | null => (part() ? why : 'prep.whyNoPart');
+  const noPart = (why: MessageKey | null): MessageKey | null => (part() ? why : core.parts.length > 0 ? 'prep.whyPickPart' : 'prep.whyNoPart');
 
   // F-506: the ways to lie are on the Checks tab, side by side.
   const cannotOrient = () => noPart(canOrient(checks()) ? null : 'prep.whyNoOrient');

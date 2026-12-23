@@ -1494,6 +1494,7 @@
   "prep.report": "Report fit",
   "prep.reportTitle": "Report how the print of {part} fits",
   "prep.whyNoPart": "The project has no part yet.",
+  "prep.whyPickPart": "Select a part first.",
   "prep.whyNoOrient": "The part has no shape to lay down yet.",
   "prep.whyNoReport": "Print the part and mark it as printed first.",
   "prep.need.report": "Report the fit",
