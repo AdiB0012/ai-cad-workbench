@@ -407,7 +407,8 @@ impl Harness {
             match chat.waiting {
                 Some("answers") => {
                     let count = chat.questions.as_ref().map_or(0, |q| q.items.len());
-                    trace.questions = count;
+                    trace.questions += count;
+                    trace.times_asked += 1;
                     action = Action::Answer(answers(&round.answers, count));
                 }
                 Some("approval") => {
@@ -622,6 +623,8 @@ struct Trace {
     asked: Option<bool>,
     /// How many questions the model asked.
     questions: usize,
+    /// How many turns ended with questions.
+    times_asked: usize,
     planned: bool,
     /// `submit_plan` calls that failed or did not run.
     failed_plans: usize,
@@ -704,6 +707,14 @@ fn behaviour(round: &Round, trace: &Trace) -> Vec<Finding> {
             ),
         )),
         Questions::None => found.push(Finding::pass("questions", "planned without asking")),
+    }
+    // The plan comes once the questions are answered, also when every
+    // answer is the model's own default (F-203).
+    if trace.times_asked > 1 {
+        found.push(Finding::fail(
+            "asked_once",
+            format!("asked {} times before the plan", trace.times_asked),
+        ));
     }
     found.push(if trace.planned {
         Finding::pass("plan", "submitted a plan")

@@ -14,6 +14,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use acw_core::fits::Fits;
+use acw_core::units::Dimension;
 use acw_core::{ProjectState, Transactions};
 use acw_store::session::load_state;
 use acw_store::{Project, layout};
@@ -31,6 +32,13 @@ use crate::task::{Check, HoleKind, PartName};
 /// How far a measured hole's diameter may be from the one it should have:
 /// the kernel's rounding, far below what a print shows (NF-21).
 const HOLE_SLACK_MM: f64 = 0.01;
+
+/// How far apart two holes may be from the pitch a check names.
+const PITCH_SLACK_MM: f64 = 0.05;
+
+/// How far a feature's length may be from the one a check names: rounding
+/// in an expression.
+const LENGTH_SLACK_MM: f64 = 1e-6;
 
 /// A check's name in the report, such as `hole clearance M3`.
 pub fn name(check: &Check) -> String {
@@ -102,6 +110,25 @@ struct Measurer {
 
 /// What one part showed: what was measured, or why it failed.
 type Shown = Result<String, String>;
+
+/// The holes a check found.
+struct Holes {
+    diameter_mm: f64,
+    /// The names of their walls.
+    walls: Vec<String>,
+    /// What came close and why it does not count, for the report.
+    others: Vec<String>,
+}
+
+impl Holes {
+    fn of(diameter_mm: f64) -> Self {
+        Self {
+            diameter_mm,
+            walls: Vec::new(),
+            others: Vec::new(),
+        }
+    }
+}
 
 impl Measurer {
     fn check(&mut self, check: &Check) -> Finding {
@@ -189,8 +216,16 @@ impl Measurer {
                 size,
                 diameter_mm,
                 count,
+                pitch_mm,
                 ..
-            } => self.holes(part, *hole_kind, size.as_deref(), *diameter_mm, *count),
+            } => {
+                let holes = match (hole_kind.rules(), size, diameter_mm) {
+                    (None, _, Some(d)) => self.plain_holes(part, *d),
+                    (Some(rules), Some(size), _) => self.fit_holes(part, *hole_kind, rules, size),
+                    _ => Err("the check names no size or diameter".into()),
+                }?;
+                self.enough(part, &holes, *count, *pitch_mm)
+            }
             Check::Feature {
                 feature,
                 count,
@@ -201,7 +236,7 @@ impl Measurer {
                     .features(part)
                     .into_iter()
                     .filter(|f| f["type"] == feature.as_str() && f["suppressed"] != true)
-                    .filter(|f| with.iter().all(|(k, v)| &f[k] == v))
+                    .filter(|f| with.iter().all(|(k, v)| self.is(&f[k], v)))
                     .count();
                 if found >= *count {
                     Ok(format!("{found} {feature} feature(s)"))
@@ -323,63 +358,128 @@ impl Measurer {
             .unwrap_or_default()
     }
 
-    /// The holes of a kind the part has, each feature's measured by Verify
-    /// against the diameter it must have.
-    fn holes(
+    /// Whether a feature's input is what the check wants. A number is a
+    /// length in mm: the graph holds lengths as expressions, which may use
+    /// a parameter (F-102).
+    fn is(&self, have: &Value, want: &Value) -> bool {
+        match (have.as_str(), want.as_f64()) {
+            (Some(source), Some(want)) => self
+                .state
+                .params()
+                .evaluate()
+                .resolve(source, Dimension::LENGTH)
+                .is_ok_and(|mm| (mm - want).abs() <= LENGTH_SLACK_MM),
+            _ => have == want,
+        }
+    }
+
+    /// The names of the part's cylindrical faces.
+    fn cylinders(&mut self, part: &str) -> Result<Vec<String>, String> {
+        let read = self.read("find_faces", json!({ "part": part, "surface": "cylinder" }))?;
+        Ok(read["faces"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|f| f["name"].as_str().map(str::to_string))
+            .collect())
+    }
+
+    /// The plain holes of `diameter_mm`: the cylindrical faces of that
+    /// diameter, however they were made, so a circle in the first sketch
+    /// counts as a drilled hole does. A rounded outside of the same
+    /// diameter would count too, so a task also checks the volume or picks
+    /// diameters its outside does not have.
+    fn plain_holes(&mut self, part: &str, diameter_mm: f64) -> Result<Holes, String> {
+        let mut holes = Holes::of(diameter_mm);
+        for face in self.cylinders(part)? {
+            let read = self.read(
+                "measure",
+                json!({ "part": part, "what": "radius", "refs": [{ "face": face, "expect": "all" }] }),
+            )?;
+            match read["radius_mm"].as_f64().map(|r| r * 2.0) {
+                Some(d) if (d - diameter_mm).abs() <= HOLE_SLACK_MM => holes.walls.push(face),
+                Some(d) => holes.others.push(format!("{face} is {} mm", round(d))),
+                None => return Err(format!("measure gave no radius of {face}: {read}")),
+            }
+        }
+        Ok(holes)
+    }
+
+    /// The holes of a kind the part has: each `hole` feature's diameter,
+    /// measured by Verify, against the one the fit table gives, and as many
+    /// holes as it has walls, the copies of patterns and mirrors included.
+    fn fit_holes(
         &mut self,
         part: &str,
         kind: HoleKind,
-        size: Option<&str>,
-        diameter_mm: Option<f64>,
-        count: usize,
-    ) -> Shown {
-        let want = match (kind.rules(), size, diameter_mm) {
-            (None, _, Some(d)) => d,
-            (Some(rules), Some(size), _) => self.fit_diameter(part, rules, size)?,
-            _ => return Err("the check names no size or diameter".into()),
-        };
-        let features = self.features(part);
-        let candidates: Vec<&Value> = features
-            .iter()
-            .filter(|f| f["suppressed"] != true)
-            .filter(|f| match kind {
-                HoleKind::Plain => {
-                    (f["type"] == "hole" && f["kind"] == "plain")
-                        || (f["type"] == "extrude" && f["operation"] == "cut")
-                }
-                _ => f["type"] == "hole" && f["kind"] == kind.name(),
-            })
-            .collect();
-        let mut made = 0;
-        let mut notes = Vec::new();
-        for feature in candidates {
-            let id = feature["id"].as_str().unwrap_or_default().to_string();
-            let mut assertion = json!({
-                "id": "hidden", "kind": "hole", "part": part, "feature": id,
-                "min_mm": want - HOLE_SLACK_MM, "max_mm": want + HOLE_SLACK_MM,
-            });
-            if kind != HoleKind::Plain {
-                assertion["hole_kind"] = kind.name().into();
-                assertion["size"] = size.unwrap_or_default().into();
+        rules: acw_rules::hole::HoleKind,
+        size: &str,
+    ) -> Result<Holes, String> {
+        let want = self.fit_diameter(part, rules, size)?;
+        let walls = self.cylinders(part)?;
+        let mut holes = Holes::of(want);
+        for feature in self.features(part) {
+            let of_kind = feature["type"] == "hole" && feature["kind"] == kind.name();
+            let Some(id) = feature["id"].as_str().filter(|_| of_kind) else {
+                continue;
+            };
+            if feature["suppressed"] == true {
+                continue;
             }
-            match self.verify(assertion) {
-                Ok(_) => made += self.copies(&features, feature),
-                Err(why) => notes.push(format!("{id}: {why}")),
+            let measured = self.verify(json!({
+                "id": "hidden", "kind": "hole", "part": part, "feature": id,
+                "hole_kind": kind.name(), "size": size,
+                "min_mm": want - HOLE_SLACK_MM, "max_mm": want + HOLE_SLACK_MM,
+            }));
+            match measured {
+                Ok(_) => holes
+                    .walls
+                    .extend(walls.iter().filter(|w| is_wall_of(w, id)).cloned()),
+                Err(why) => holes.others.push(format!("{id}: {why}")),
             }
         }
-        let shown = format!(
-            "{made} hole(s) of {} mm{}",
-            round(want),
-            if notes.is_empty() {
-                String::new()
-            } else {
-                format!(" (others: {})", notes.join("; "))
+        Ok(holes)
+    }
+
+    /// Whether the holes are enough, and as far apart as they must be.
+    fn enough(
+        &mut self,
+        part: &str,
+        holes: &Holes,
+        count: usize,
+        pitch_mm: Option<f64>,
+    ) -> Shown {
+        let made = holes.walls.len();
+        let mut shown = format!("{made} hole(s) of {} mm", round(holes.diameter_mm));
+        if !holes.others.is_empty() {
+            shown.push_str(&format!(" (others: {})", holes.others.join("; ")));
+        }
+        if made < count {
+            return Err(format!("{shown}, and {count} are needed"));
+        }
+        let Some(want) = pitch_mm else {
+            return Ok(shown);
+        };
+        // The gap between two parallel walls and a radius on each side.
+        let mut nearest = f64::INFINITY;
+        for (i, a) in holes.walls.iter().enumerate() {
+            for b in &holes.walls[i + 1..] {
+                let refs = json!([{ "face": a, "expect": "all" }, { "face": b, "expect": "all" }]);
+                let read = self.read(
+                    "measure",
+                    json!({ "part": part, "what": "distance", "refs": refs }),
+                )?;
+                let gap = read["distance_mm"]
+                    .as_f64()
+                    .ok_or_else(|| format!("measure gave no distance: {read}"))?;
+                nearest = nearest.min(gap + holes.diameter_mm);
             }
-        );
-        if made >= count {
+        }
+        shown.push_str(&format!(", the nearest two {} mm apart", round(nearest)));
+        if (nearest - want).abs() <= PITCH_SLACK_MM {
             Ok(shown)
         } else {
-            Err(format!("{shown}, and {count} are needed"))
+            Err(format!("{shown}, not {want} mm"))
         }
     }
 
@@ -400,57 +500,31 @@ impl Measurer {
             .map(|h| h.diameter_mm)
             .map_err(|e| e.to_string())
     }
+}
 
-    /// How many holes `feature` makes in the part: one per point or
-    /// circle, times the copies of the patterns and mirrors that repeat
-    /// it.
-    fn copies(&self, features: &[Value], feature: &Value) -> usize {
-        let id = feature["id"].as_str().unwrap_or_default();
-        let sketch_entities = |sketch: &str, kind: &str| {
-            features
-                .iter()
-                .find(|f| f["id"] == sketch && f["type"] == "sketch")
-                .and_then(|s| s["entities"].as_array())
-                .map_or(0, |e| e.iter().filter(|e| e.get(kind).is_some()).count())
-        };
-        let own = match feature["type"].as_str() {
-            Some("hole") => match &feature["at"] {
-                Value::Array(points) => points.len(),
-                Value::Object(at) => at
-                    .get("sketch")
-                    .and_then(Value::as_str)
-                    .map_or(0, |s| sketch_entities(s, "point")),
-                _ => 0,
-            },
-            _ => feature["profile"]
-                .as_str()
-                .map_or(0, |s| sketch_entities(s, "circle")),
-        };
-        let mut total = own;
-        for repeat in features.iter().filter(|f| f["suppressed"] != true) {
-            let repeats = repeat["features"]
-                .as_array()
-                .is_some_and(|ids| ids.iter().any(|i| i == id));
-            if !repeats {
-                continue;
-            }
-            match repeat["type"].as_str() {
-                Some("pattern") => {
-                    let times = repeat["linear"]["count"]
-                        .as_u64()
-                        .or_else(|| repeat["polar"]["count"].as_u64())
-                        .unwrap_or(1);
-                    total *= usize::try_from(times).unwrap_or(1);
-                }
-                Some("mirror") => total *= 2,
-                _ => {}
-            }
-        }
-        total
-    }
+/// Whether `face` is the wall of one of `hole`'s holes, or of a copy of
+/// one, such as `row[2]/screws[a].wall` (Appendix B, 5.1).
+fn is_wall_of(face: &str, hole: &str) -> bool {
+    let own = face.rsplit('/').next().unwrap_or(face);
+    own.strip_prefix(hole)
+        .is_some_and(|rest| rest.starts_with('[') && rest.ends_with("].wall"))
 }
 
 /// A length as the report shows it: to a thousandth.
 fn round(mm: f64) -> f64 {
     (mm * 1000.0).round() / 1000.0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_wall_of;
+
+    #[test]
+    fn a_wall_belongs_to_its_hole_and_its_copies() {
+        assert!(is_wall_of("screws[a].wall", "screws"));
+        assert!(is_wall_of("row[2]/screws[a].wall", "screws"));
+        assert!(!is_wall_of("screws2[a].wall", "screws"));
+        assert!(!is_wall_of("screws[a].floor", "screws"));
+        assert!(!is_wall_of("row[2]/screws[a].wall", "row"));
+    }
 }

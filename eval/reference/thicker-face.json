@@ -1,0 +1,62 @@
+{
+  "replies": [
+    {
+      "text": "The selected face is the plate's top.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "The plate 6 mm thick instead of 4 mm",
+            "steps": ["Set the plate's thickness to 6 mm"],
+            "assertions": [
+              {
+                "id": "long",
+                "kind": "size",
+                "part": "plate",
+                "axis": "X",
+                "min_mm": 59.95,
+                "max_mm": 60.05
+              },
+              {
+                "id": "wide",
+                "kind": "size",
+                "part": "plate",
+                "axis": "Y",
+                "min_mm": 39.95,
+                "max_mm": 40.05
+              },
+              {
+                "id": "high",
+                "kind": "size",
+                "part": "plate",
+                "axis": "Z",
+                "min_mm": 5.95,
+                "max_mm": 6.05
+              },
+              {
+                "id": "holes",
+                "kind": "hole",
+                "part": "plate",
+                "feature": "holes",
+                "hole_kind": "plain",
+                "min_mm": 7.95,
+                "max_mm": 8.05
+              },
+              {"id": "checks", "kind": "checks_pass", "part": "plate"}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "One change; the holes go through as before.",
+      "calls": [
+        {
+          "tool": "set_feature",
+          "input": {"part": "plate", "id": "plate", "set": {"distance_mm": 6}}
+        }
+      ]
+    },
+    {"text": "The plate is 2 mm thicker."}
+  ]
+}

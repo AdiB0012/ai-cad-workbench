@@ -1,0 +1,27 @@
+# A support under the ledge at 45 degrees or a little steeper. The volume
+# tells it from a ledge that was cut off or a corner that was filled up.
+id = "ledge-overhang"
+group = "print_fix"
+title = "Ledge that needs supports"
+covers = ["F-504", "F-505"]
+setup = "ledge"
+
+[[round]]
+say = "The print check warns about the overhang under this part's ledge. Fix it so that the part prints as it stands, without supports, and with little extra material. The ledge and the outside size stay."
+
+  [[round.check]]
+  kind = "print_check"
+  check = "overhang"
+  status = "pass"
+
+  [[round.check]]
+  kind = "box"
+  mm = [45, 30, 20]
+
+  [[round.check]]
+  kind = "volume"
+  mm3 = 23300
+  tol_pct = 4
+
+  [[round.check]]
+  kind = "checks_pass"

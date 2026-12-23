@@ -1,0 +1,139 @@
+{
+  "replies": [
+    {
+      "text": "Here is the plan.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "An open box, 80 x 50 x 30 mm outside, with 2 mm walls and floor",
+            "steps": [
+              "Create the part box",
+              "A solid block of 80 x 50 x 30 mm",
+              "Hollow it out from the top with 2 mm walls and floor"
+            ],
+            "assertions": [
+              {
+                "id": "long",
+                "kind": "size",
+                "part": "box",
+                "axis": "X",
+                "min_mm": 79.95,
+                "max_mm": 80.05
+              },
+              {
+                "id": "wide",
+                "kind": "size",
+                "part": "box",
+                "axis": "Y",
+                "min_mm": 49.95,
+                "max_mm": 50.05
+              },
+              {
+                "id": "high",
+                "kind": "size",
+                "part": "box",
+                "axis": "Z",
+                "min_mm": 29.95,
+                "max_mm": 30.05
+              },
+              {"id": "checks", "kind": "checks_pass", "part": "box"}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "The block, then the hollow.",
+      "calls": [
+        {"tool": "create_part", "input": {"part": "box"}},
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "box",
+            "id": "outline",
+            "intent": "The outline of the outside of the box",
+            "on": {"plane": "XY"},
+            "entities": [
+              {"id": "front", "line": {"from_mm": [-40, -25], "to_mm": [40, -25]}},
+              {"id": "right", "line": {"from_mm": [40, -25], "to_mm": [40, 25]}},
+              {"id": "back", "line": {"from_mm": [40, 25], "to_mm": [-40, 25]}},
+              {"id": "left", "line": {"from_mm": [-40, 25], "to_mm": [-40, -25]}}
+            ]
+          }
+        },
+        {
+          "tool": "add_extrude",
+          "input": {
+            "part": "box",
+            "id": "block",
+            "intent": "The outside of the box",
+            "profile": "outline",
+            "distance_mm": 30,
+            "operation": "new"
+          }
+        },
+        {
+          "tool": "add_shell",
+          "input": {
+            "part": "box",
+            "id": "hollow",
+            "intent": "The inside, open at the top",
+            "open": [{"face": "block.end"}],
+            "thickness_mm": 2
+          }
+        }
+      ]
+    },
+    {"text": "The box is built."},
+    {
+      "text": "Only the wall thickness changes.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "The box with 3 mm walls and floor, same outside",
+            "steps": ["Set the shell's thickness to 3 mm"],
+            "assertions": [
+              {
+                "id": "long",
+                "kind": "size",
+                "part": "box",
+                "axis": "X",
+                "min_mm": 79.95,
+                "max_mm": 80.05
+              },
+              {
+                "id": "wide",
+                "kind": "size",
+                "part": "box",
+                "axis": "Y",
+                "min_mm": 49.95,
+                "max_mm": 50.05
+              },
+              {
+                "id": "high",
+                "kind": "size",
+                "part": "box",
+                "axis": "Z",
+                "min_mm": 29.95,
+                "max_mm": 30.05
+              },
+              {"id": "checks", "kind": "checks_pass", "part": "box"}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "One change.",
+      "calls": [
+        {
+          "tool": "set_feature",
+          "input": {"part": "box", "id": "hollow", "set": {"thickness_mm": 3}}
+        }
+      ]
+    },
+    {"text": "The walls and the floor are 3 mm thick."}
+  ]
+}

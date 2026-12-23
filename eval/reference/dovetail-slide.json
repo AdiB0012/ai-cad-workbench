@@ -1,0 +1,240 @@
+{
+  "replies": [
+    {
+      "text": "Here is the plan.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "A body with a dovetail slot and a slider with its tail, sliding",
+            "steps": [
+              "Create the part body: 60 x 40 x 15 mm",
+              "The slot along the middle of its top",
+              "Create the part slider: 60 x 30 x 8 mm",
+              "The tail along the middle of its top"
+            ],
+            "assertions": [
+              {
+                "id": "body_long",
+                "kind": "size",
+                "part": "body",
+                "axis": "X",
+                "min_mm": 59.95,
+                "max_mm": 60.05
+              },
+              {
+                "id": "body_wide",
+                "kind": "size",
+                "part": "body",
+                "axis": "Y",
+                "min_mm": 39.95,
+                "max_mm": 40.05
+              },
+              {
+                "id": "body_high",
+                "kind": "size",
+                "part": "body",
+                "axis": "Z",
+                "min_mm": 14.95,
+                "max_mm": 15.05
+              },
+              {
+                "id": "slider_long",
+                "kind": "size",
+                "part": "slider",
+                "axis": "X",
+                "min_mm": 59.95,
+                "max_mm": 60.05
+              },
+              {
+                "id": "slider_wide",
+                "kind": "size",
+                "part": "slider",
+                "axis": "Y",
+                "min_mm": 29.95,
+                "max_mm": 30.05
+              },
+              {
+                "id": "slider_high",
+                "kind": "size",
+                "part": "slider",
+                "axis": "Z",
+                "min_mm": 11.95,
+                "max_mm": 12.05
+              },
+              {"id": "body_checks", "kind": "checks_pass", "part": "body"},
+              {"id": "slider_checks", "kind": "checks_pass", "part": "slider"}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "The body with the slot.",
+      "calls": [
+        {"tool": "create_part", "input": {"part": "body"}},
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "body",
+            "id": "outline",
+            "intent": "The outline of the body",
+            "on": {"plane": "XY"},
+            "entities": [
+              {"id": "front", "line": {"from_mm": [-30, -20], "to_mm": [30, -20]}},
+              {"id": "right", "line": {"from_mm": [30, -20], "to_mm": [30, 20]}},
+              {"id": "back", "line": {"from_mm": [30, 20], "to_mm": [-30, 20]}},
+              {"id": "left", "line": {"from_mm": [-30, 20], "to_mm": [-30, -20]}}
+            ]
+          }
+        },
+        {
+          "tool": "add_extrude",
+          "input": {
+            "part": "body",
+            "id": "block",
+            "intent": "The body",
+            "profile": "outline",
+            "distance_mm": 15,
+            "operation": "new"
+          }
+        },
+        {
+          "tool": "add_dovetail",
+          "input": {
+            "part": "body",
+            "id": "joint",
+            "intent": "The dovetail that joins body and slider",
+            "on": {"face": "block.end"},
+            "from_mm": [-30, 0],
+            "to_mm": [30, 0],
+            "end": "slot",
+            "depth_mm": 4,
+            "width_mm": 16,
+            "fit": "sliding"
+          }
+        }
+      ]
+    },
+    {
+      "text": "The slider with the tail.",
+      "calls": [
+        {"tool": "create_part", "input": {"part": "slider"}},
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "slider",
+            "id": "outline",
+            "intent": "The outline of the slider",
+            "on": {"plane": "XY"},
+            "entities": [
+              {"id": "front", "line": {"from_mm": [-30, -15], "to_mm": [30, -15]}},
+              {"id": "right", "line": {"from_mm": [30, -15], "to_mm": [30, 15]}},
+              {"id": "back", "line": {"from_mm": [30, 15], "to_mm": [-30, 15]}},
+              {"id": "left", "line": {"from_mm": [-30, 15], "to_mm": [-30, -15]}}
+            ]
+          }
+        },
+        {
+          "tool": "add_extrude",
+          "input": {
+            "part": "slider",
+            "id": "block",
+            "intent": "The slider",
+            "profile": "outline",
+            "distance_mm": 8,
+            "operation": "new"
+          }
+        },
+        {
+          "tool": "add_dovetail",
+          "input": {
+            "part": "slider",
+            "id": "joint",
+            "intent": "The dovetail that joins body and slider",
+            "on": {"face": "block.end"},
+            "from_mm": [-30, 0],
+            "to_mm": [30, 0],
+            "end": "tail",
+            "depth_mm": 4,
+            "width_mm": 16,
+            "fit": "sliding"
+          }
+        }
+      ]
+    },
+    {"text": "Both parts are built."},
+    {
+      "text": "Both ends change together.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "The dovetail with a loose fit",
+            "steps": ["Set the slot's fit to loose", "Set the tail's fit to loose"],
+            "assertions": [
+              {
+                "id": "body_long",
+                "kind": "size",
+                "part": "body",
+                "axis": "X",
+                "min_mm": 59.95,
+                "max_mm": 60.05
+              },
+              {
+                "id": "body_wide",
+                "kind": "size",
+                "part": "body",
+                "axis": "Y",
+                "min_mm": 39.95,
+                "max_mm": 40.05
+              },
+              {
+                "id": "body_high",
+                "kind": "size",
+                "part": "body",
+                "axis": "Z",
+                "min_mm": 14.95,
+                "max_mm": 15.05
+              },
+              {
+                "id": "slider_long",
+                "kind": "size",
+                "part": "slider",
+                "axis": "X",
+                "min_mm": 59.95,
+                "max_mm": 60.05
+              },
+              {
+                "id": "slider_wide",
+                "kind": "size",
+                "part": "slider",
+                "axis": "Y",
+                "min_mm": 29.95,
+                "max_mm": 30.05
+              },
+              {
+                "id": "slider_high",
+                "kind": "size",
+                "part": "slider",
+                "axis": "Z",
+                "min_mm": 11.95,
+                "max_mm": 12.05
+              },
+              {"id": "body_checks", "kind": "checks_pass", "part": "body"},
+              {"id": "slider_checks", "kind": "checks_pass", "part": "slider"}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "Both ends.",
+      "calls": [
+        {"tool": "set_feature", "input": {"part": "body", "id": "joint", "set": {"fit": "loose"}}},
+        {"tool": "set_feature", "input": {"part": "slider", "id": "joint", "set": {"fit": "loose"}}}
+      ]
+    },
+    {"text": "The joint is loose now."}
+  ]
+}

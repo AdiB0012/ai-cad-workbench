@@ -1,0 +1,25 @@
+id = "rail-too-long"
+group = "print_fix"
+title = "Rail too long for the printer"
+covers = ["F-504", "F-802"]
+setup = "long-rail"
+
+[[round]]
+say = "This rail is too long for my printer. Make it 240 mm long, and keep each screw hole 10 mm from its end."
+
+  [[round.check]]
+  kind = "fits_target"
+
+  [[round.check]]
+  kind = "box"
+  mm = [240, 30, 10]
+
+  [[round.check]]
+  kind = "hole"
+  hole_kind = "clearance"
+  size = "M3"
+  count = 2
+  pitch_mm = 220
+
+  [[round.check]]
+  kind = "checks_pass"

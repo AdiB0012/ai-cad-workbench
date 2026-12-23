@@ -1,0 +1,47 @@
+[
+  {"tool": "create_part", "input": {"part": "plate"}},
+  {
+    "tool": "add_sketch",
+    "input": {
+      "part": "plate",
+      "id": "outline",
+      "intent": "The outline of the plate",
+      "on": {"plane": "XY"},
+      "entities": [
+        {"id": "front", "line": {"from_mm": [-25, -15], "to_mm": [25, -15]}},
+        {"id": "right", "line": {"from_mm": [25, -15], "to_mm": [25, 15]}},
+        {"id": "back", "line": {"from_mm": [25, 15], "to_mm": [-25, 15]}},
+        {"id": "left", "line": {"from_mm": [-25, 15], "to_mm": [-25, -15]}}
+      ]
+    }
+  },
+  {
+    "tool": "add_extrude",
+    "input": {
+      "part": "plate",
+      "id": "plate",
+      "intent": "The plate",
+      "profile": "outline",
+      "distance_mm": 4,
+      "operation": "new"
+    }
+  },
+  {
+    "tool": "add_hole",
+    "input": {
+      "part": "plate",
+      "id": "screws",
+      "intent": "The screws that hold the plate",
+      "on": {"face": "plate.end"},
+      "kind": "clearance",
+      "at": [
+        {"id": "front_left", "at_mm": [-22.6, -12.6]},
+        {"id": "front_right", "at_mm": [22.6, -12.6]},
+        {"id": "back_right", "at_mm": [22.6, 12.6]},
+        {"id": "back_left", "at_mm": [-22.6, 12.6]}
+      ],
+      "size": "M3",
+      "depth_mm": "through"
+    }
+  }
+]

@@ -186,9 +186,12 @@ pub enum Check {
         #[serde(default = "default_tol_pct")]
         tol_pct: f64,
     },
-    /// At least `count` holes of a kind, each measured by the kernel: a
-    /// hole by kind against the diameter the rules engine gives for the
-    /// part's fit table (F-503), a plain hole against `diameter_mm`.
+    /// At least `count` holes, each measured by the kernel. A plain hole is a
+    /// cylindrical face of `diameter_mm`, however it was made. A hole by kind
+    /// is a `hole` feature of that kind and size with the diameter the rules
+    /// engine gives for the part's fit table (F-503).
+    /// With `pitch_mm`, the two such holes nearest to each other lie that
+    /// far apart, centre to centre.
     Hole {
         #[serde(default)]
         part: PartName,
@@ -199,9 +202,12 @@ pub enum Check {
         diameter_mm: Option<f64>,
         #[serde(default = "one")]
         count: usize,
+        #[serde(default)]
+        pitch_mm: Option<f64>,
     },
     /// At least `count` features of a type that are not suppressed, each
-    /// with the inputs `with` names, such as `end = "hole"`.
+    /// with the inputs `with` names, as the feature graph holds them
+    /// (Appendix B), such as `end = "hole"`. A number is a length in mm.
     Feature {
         #[serde(default)]
         part: PartName,
@@ -391,9 +397,17 @@ impl Suite {
                     hole_kind,
                     size,
                     diameter_mm,
+                    count,
+                    pitch_mm,
                     ..
                 } = check
                 {
+                    if pitch_mm.is_some() && *count < 2 {
+                        return Err(bad(format!(
+                            "round {}: a pitch needs a count of two holes or more",
+                            n + 1
+                        )));
+                    }
                     let plain = *hole_kind == HoleKind::Plain;
                     if plain != diameter_mm.is_some() || plain == size.is_some() {
                         return Err(bad(format!(

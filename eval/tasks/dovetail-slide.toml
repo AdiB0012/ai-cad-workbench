@@ -1,0 +1,66 @@
+id = "dovetail-slide"
+group = "fits"
+title = "Dovetail rail and slot, sliding then loose"
+covers = ["F-503"]
+
+[[round]]
+say = "Make two parts joined by a dovetail. The first, called body, is a block 60 x 40 x 15 mm with the dovetail's slot along the middle of its top, over the whole 60 mm. The second, called slider, is a block 60 x 30 x 8 mm with the matching tail along the middle of its top, also over the whole 60 mm. The dovetail is 4 mm deep and 16 mm wide at the face. It slides by hand."
+questions = "none"
+
+  [[round.check]]
+  kind = "parts"
+  count = 2
+
+  [[round.check]]
+  kind = "box"
+  part = "body"
+  mm = [60, 40, 15]
+
+  [[round.check]]
+  kind = "box"
+  part = "slider"
+  mm = [60, 30, 12]
+
+  [[round.check]]
+  kind = "feature"
+  part = "body"
+  feature = "dovetail"
+  with = { end = "slot", fit = "sliding", depth = 4 }
+
+  [[round.check]]
+  kind = "feature"
+  part = "slider"
+  feature = "dovetail"
+  with = { end = "tail", fit = "sliding", depth = 4 }
+
+  [[round.check]]
+  kind = "checks_pass"
+  part = "body"
+
+  [[round.check]]
+  kind = "checks_pass"
+  part = "slider"
+
+[[round]]
+say = "Make the joint loose, so it drops together without force."
+
+  [[round.check]]
+  kind = "box"
+  part = "slider"
+  mm = [60, 30, 12]
+
+  [[round.check]]
+  kind = "feature"
+  part = "body"
+  feature = "dovetail"
+  with = { end = "slot", fit = "loose", depth = 4 }
+
+  [[round.check]]
+  kind = "feature"
+  part = "slider"
+  feature = "dovetail"
+  with = { end = "tail", fit = "loose", depth = 4 }
+
+  [[round.check]]
+  kind = "checks_pass"
+  part = "body"

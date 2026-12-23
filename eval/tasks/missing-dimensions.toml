@@ -1,0 +1,37 @@
+# No size is given, so the model must ask (F-203). The user takes every
+# default; the second message then fixes each number, so the checks can.
+id = "missing-dimensions"
+group = "simple"
+title = "Mounting plate without a single size"
+covers = ["F-203"]
+
+[[round]]
+say = "I need a small mounting plate with a screw hole at each end."
+questions = "asked"
+
+  [[round.check]]
+  kind = "parts"
+  count = 1
+
+  [[round.check]]
+  kind = "fits_target"
+
+  [[round.check]]
+  kind = "checks_pass"
+
+[[round]]
+say = "I measured it now. The plate is 70 x 20 mm and 4 mm thick, and the holes are clearance holes for M4 screws, each 8 mm from its end and in the middle of the width. It is a plain plate without rounded corners or other holes."
+
+  [[round.check]]
+  kind = "box"
+  mm = [70, 20, 4]
+
+  [[round.check]]
+  kind = "hole"
+  hole_kind = "clearance"
+  size = "M4"
+  count = 2
+  pitch_mm = 54
+
+  [[round.check]]
+  kind = "checks_pass"

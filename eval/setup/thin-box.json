@@ -1,0 +1,39 @@
+[
+  {"tool": "create_part", "input": {"part": "box"}},
+  {
+    "tool": "add_sketch",
+    "input": {
+      "part": "box",
+      "id": "outline",
+      "intent": "The outline of the outside of the box",
+      "on": {"plane": "XY"},
+      "entities": [
+        {"id": "front", "line": {"from_mm": [-20, -20], "to_mm": [20, -20]}},
+        {"id": "right", "line": {"from_mm": [20, -20], "to_mm": [20, 20]}},
+        {"id": "back", "line": {"from_mm": [20, 20], "to_mm": [-20, 20]}},
+        {"id": "left", "line": {"from_mm": [-20, 20], "to_mm": [-20, -20]}}
+      ]
+    }
+  },
+  {
+    "tool": "add_extrude",
+    "input": {
+      "part": "box",
+      "id": "block",
+      "intent": "The outside of the box",
+      "profile": "outline",
+      "distance_mm": 25,
+      "operation": "new"
+    }
+  },
+  {
+    "tool": "add_shell",
+    "input": {
+      "part": "box",
+      "id": "hollow",
+      "intent": "The inside, open at the top",
+      "open": [{"face": "block.end"}],
+      "thickness_mm": 0.6
+    }
+  }
+]

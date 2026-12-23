@@ -1,0 +1,45 @@
+id = "captive-nut-strap"
+group = "fits"
+title = "Strap with a captive nut and a screw hole, then longer"
+covers = ["F-503"]
+
+[[round]]
+say = "Make a strap, 60 x 16 mm and 8 mm thick. Near one end, a pocket in the top holds a captive M4 nut, with the screw's hole through the strap below it. Near the other end, a clearance hole for an M4 screw. Both centres are 10 mm from their end, in the middle of the width."
+questions = "none"
+
+  [[round.check]]
+  kind = "box"
+  mm = [60, 16, 8]
+
+  [[round.check]]
+  kind = "hole"
+  hole_kind = "captive_nut"
+  size = "M4"
+
+  [[round.check]]
+  kind = "hole"
+  hole_kind = "clearance"
+  size = "M4"
+
+  [[round.check]]
+  kind = "checks_pass"
+
+[[round]]
+say = "Make the strap 80 mm long. Both holes stay 10 mm from their ends."
+
+  [[round.check]]
+  kind = "box"
+  mm = [80, 16, 8]
+
+  [[round.check]]
+  kind = "hole"
+  hole_kind = "captive_nut"
+  size = "M4"
+
+  [[round.check]]
+  kind = "hole"
+  hole_kind = "clearance"
+  size = "M4"
+
+  [[round.check]]
+  kind = "checks_pass"

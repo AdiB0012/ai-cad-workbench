@@ -1,0 +1,39 @@
+id = "insert-block"
+group = "fits"
+title = "Block with four heat inserts, M3 then M4"
+covers = ["F-503"]
+
+[[round]]
+say = "Make a block, 40 x 30 x 15 mm, with four M3 heat-set inserts in its top, one near each corner. Each insert's centre is 6 mm from both edges."
+questions = "none"
+
+  [[round.check]]
+  kind = "box"
+  mm = [40, 30, 15]
+
+  [[round.check]]
+  kind = "hole"
+  hole_kind = "heat_insert"
+  size = "M3"
+  count = 4
+  pitch_mm = 18
+
+  [[round.check]]
+  kind = "checks_pass"
+
+[[round]]
+say = "Use M4 inserts instead, at the same places."
+
+  [[round.check]]
+  kind = "box"
+  mm = [40, 30, 15]
+
+  [[round.check]]
+  kind = "hole"
+  hole_kind = "heat_insert"
+  size = "M4"
+  count = 4
+  pitch_mm = 18
+
+  [[round.check]]
+  kind = "checks_pass"

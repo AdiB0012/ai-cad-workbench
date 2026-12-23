@@ -1,0 +1,53 @@
+{
+  "replies": [
+    {
+      "text": "The walls are 0.6 mm thick.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "The box with 1.6 mm walls and floor, same outside",
+            "steps": ["Set the shell's thickness to 1.6 mm"],
+            "assertions": [
+              {
+                "id": "long",
+                "kind": "size",
+                "part": "box",
+                "axis": "X",
+                "min_mm": 39.95,
+                "max_mm": 40.05
+              },
+              {
+                "id": "wide",
+                "kind": "size",
+                "part": "box",
+                "axis": "Y",
+                "min_mm": 39.95,
+                "max_mm": 40.05
+              },
+              {
+                "id": "high",
+                "kind": "size",
+                "part": "box",
+                "axis": "Z",
+                "min_mm": 24.95,
+                "max_mm": 25.05
+              },
+              {"id": "checks", "kind": "checks_pass", "part": "box"}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "One change.",
+      "calls": [
+        {
+          "tool": "set_feature",
+          "input": {"part": "box", "id": "hollow", "set": {"thickness_mm": 1.6}}
+        }
+      ]
+    },
+    {"text": "The walls and the floor are 1.6 mm thick."}
+  ]
+}
