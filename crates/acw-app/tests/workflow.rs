@@ -275,3 +275,153 @@ fn a_single_part_goes_from_words_to_a_print_and_a_fit_report() {
     );
     run.stop();
 }
+
+/// The first run (spec section 7; NF-18, AC-16): from the first start,
+/// with nothing set up, to a motor mount for the slicer on default fits,
+/// then the coupon's results in one click. The mount is the one the guide
+/// asks for (ui/src/lib/first-run.ts). The 15 minutes of AC-16 are the
+/// user's; this test shows that the steps lead there without a
+/// calibration, and that the core measures the time.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn a_first_start_leads_to_a_motor_mount_for_the_slicer_on_default_fits() {
+    let plan = json!({
+        "summary": "A motor mount: a 4 mm plate with the shaft's hole, the motor's screw holes and four holes to fasten it",
+        "steps": ["Create the part motor_mount", "The plate", "The holes"],
+        "assertions": [
+            { "id": "thick", "kind": "size", "part": "motor_mount", "axis": "Z", "min_mm": 3.95, "max_mm": 4.05 },
+            { "id": "screws", "kind": "hole", "part": "motor_mount", "feature": "motor_screws",
+              "hole_kind": "clearance", "size": "M3" },
+            { "id": "checks", "kind": "checks_pass", "part": "motor_mount" },
+        ]
+    });
+    let part = "motor_mount";
+    let outline = json!({ "part": part, "id": "outline", "intent": "The plate's outline",
+        "on": { "plane": "XY" },
+        "entities": [
+            line("e_front", [-25.0, -20.0], [25.0, -20.0]),
+            line("e_right", [25.0, -20.0], [25.0, 20.0]),
+            line("e_back", [25.0, 20.0], [-25.0, 20.0]),
+            line("e_left", [-25.0, 20.0], [-25.0, -20.0]),
+        ] });
+    let plate = json!({ "part": part, "id": "plate", "intent": "The plate the motor sits on",
+        "profile": "outline", "distance_mm": 4, "operation": "new" });
+    let shaft = json!({ "part": part, "id": "shaft", "intent": "The shaft passes through",
+        "on": { "face": "plate.end" }, "kind": "plain", "diameter_mm": 7, "depth_mm": "through",
+        "at": [{ "id": "middle", "at_mm": [0, 0] }] });
+    let m3 = |id: &str, intent: &str, at: Value| {
+        json!({ "part": part, "id": id, "intent": intent, "on": { "face": "plate.end" },
+            "kind": "clearance", "size": "M3", "depth_mm": "through", "at": at })
+    };
+    let motor = m3(
+        "motor_screws",
+        "The motor's screws, 16 mm and 19 mm apart",
+        json!([
+            { "id": "right", "at_mm": [8, 0] }, { "id": "left", "at_mm": [-8, 0] },
+            { "id": "back", "at_mm": [0, 9.5] }, { "id": "front", "at_mm": [0, -9.5] },
+        ]),
+    );
+    let corners = m3(
+        "corner_screws",
+        "They hold the mount down",
+        json!([
+            { "id": "c1", "at_mm": [20, 15] }, { "id": "c2", "at_mm": [-20, 15] },
+            { "id": "c3", "at_mm": [-20, -15] }, { "id": "c4", "at_mm": [20, -15] },
+        ]),
+    );
+    let model = Arc::new(Scripted::new(
+        "scripted model",
+        [
+            Script::reply(&["Here is the plan."]).calling("submit_plan", plan),
+            Script::reply(&["Building."])
+                .calling("create_part", json!({ "part": part }))
+                .calling("add_sketch", outline)
+                .calling("add_extrude", plate)
+                .calling("add_hole", shaft)
+                .calling("add_hole", motor)
+                .calling("add_hole", corners),
+            Script::reply(&["The mount is built."]),
+        ],
+    ));
+    let dir = tempfile::TempDir::new().unwrap();
+    let run = window::launch(dir.path(), Some(model.clone()));
+    let chats = Chats::listen(&run);
+    let guide = |run: &Run| run.slices()["first_run"].clone();
+    assert_eq!(
+        guide(&run),
+        json!({ "open": true, "printer_picked": false, "printable_s": null })
+    );
+
+    // 1. The printer: its default fits apply to the new project at once.
+    run.invoke("printers_set_default", json!({ "id": "bambu-lab-p1p" }))
+        .unwrap();
+    assert_eq!(guide(&run)["printer_picked"], true);
+    run.create_project();
+    let target = run.slices()["project"]["made_for"]["target"].clone();
+    assert_eq!(target["printer"]["id"], "bambu-lab-p1p");
+    assert_eq!(target["calibrated"], false, "{target}");
+
+    // 2. The model is the scripted one. 3. The first part: request, plan,
+    // build, Accept.
+    let planned = chats.turn(&run, "chat_send", json!({ "text": "Make a motor mount." }));
+    assert_eq!(planned["waiting"], "approval", "{planned}");
+    let reply = planned["plans"][0]["reply"].clone();
+    let built = chats.turn(
+        &run,
+        "chat_approve",
+        json!({ "plan": reply, "edited": null }),
+    );
+    assert_eq!(built["waiting"], "review", "{built}");
+    assert!(
+        verdict(&built).iter().all(|(_, status)| status == "passed"),
+        "{built}"
+    );
+    run.invoke("chat_accept", json!({ "label": "Assistant: motor mount" }))
+        .unwrap();
+    assert_eq!(run.status(part), "checked");
+    assert!(guide(&run)["printable_s"].is_null());
+
+    // The part can be printed, and the core says how long it took.
+    assert!(run.export_slicer(part).is_file());
+    assert_eq!(run.status(part), "print_ready");
+    let took = guide(&run)["printable_s"].as_u64().unwrap();
+    assert!(took < 15 * 60, "{took} s");
+
+    // 4. The coupon's results: the part moves to them in one click (F-501).
+    let report = json!({
+        "peg": ["no_fit", "press", "press", "sliding", "sliding", "loose", "loose", "loose"],
+        "steel": ["no_fit", "no_fit", "sliding", "sliding", "loose", "loose", "loose", "loose"],
+    });
+    run.invoke(
+        "calibration_save",
+        json!({ "printer": "bambu-lab-p1p", "material": target["material"]["id"], "report": report }),
+    )
+    .unwrap();
+    let based_on = run.slices()["project"]["revision"].clone();
+    let moved = run
+        .invoke(
+            "edit_call",
+            json!({ "tool": "apply_calibration", "input": {}, "label": "Use calibrated fits",
+                    "confirmed": true, "based_on": based_on }),
+        )
+        .unwrap();
+    assert_eq!(moved["result"]["ok"], true, "{moved}");
+    let target = run.slices()["project"]["made_for"]["target"].clone();
+    assert_eq!(target["calibrated"], true, "{target}");
+
+    // Closed, the guide stays closed at the next start, with its time.
+    run.invoke("first_run_set", json!({ "open": false }))
+        .unwrap();
+    let kept = std::fs::read_to_string(dir.path().join("config/settings.json")).unwrap();
+    let kept: Value = serde_json::from_str(&kept).unwrap();
+    assert_eq!(kept["first_run"]["open"], false, "{kept}");
+    assert_eq!(kept["first_run"]["printable_s"], took, "{kept}");
+    run.stop();
+}
+
+// The flow "Print feedback" (spec section 2, R1; UC-09) goes here once
+// ACW-66 builds its middle: a printed part that does not fit, the user's
+// fit report and the app's correction of the fit table or the part
+// (F-904, AC-17), and the reprint of what is outdated (F-900). Its test
+// starts from the single part above, printed, and ends with the part
+// rebuilt on the corrected fit and its old print outdated.

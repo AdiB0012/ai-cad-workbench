@@ -81,6 +81,17 @@ export class View {
    * does not show it twice.
    */
   reveal = $state<Reveal | null>(null);
+  /**
+   * A request the first-run guide writes into the assistant's message box,
+   * for the user to read, change and send. The assistant panel takes it and
+   * clears it.
+   */
+  request = $state<string | null>(null);
+  /**
+   * The printer and material whose calibration the first-run guide asks to
+   * start. The calibration section takes it and clears it.
+   */
+  calibrate = $state<{ printer: string; material: string } | null>(null);
 
   constructor(theme: Theme = 'light') {
     this.theme = theme;
@@ -124,6 +135,18 @@ export class View {
       this.settingsSection = section;
     }
     this.dialog = 'settings';
+  }
+
+  /** Writes `text` into the message box of the open assistant panel. Nothing is sent. */
+  writeRequest(text: string): void {
+    this.expand('assistant');
+    this.request = text;
+  }
+
+  /** Opens the calibration of `printer` with `material` in the settings (F-501). */
+  openCalibration(printer: string, material: string): void {
+    this.calibrate = { printer, material };
+    this.openSettings('printers');
   }
 
   /** Opens the command palette, or closes it when it is open. */

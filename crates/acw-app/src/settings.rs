@@ -2,9 +2,9 @@
 //! app's config folder (docs/architecture.md, "Files"). Local-only mode
 //! (F-304), the model the assistant uses (F-300, F-313), what the user
 //! set by hand of what each model can do (F-302), the limits of an AI turn
-//! (F-209), the prices and monthly budgets the user set (F-305) and the
-//! printer new projects start with (F-500) live here. No secret does: keys
-//! stay in the OS keychain (F-306).
+//! (F-209), the prices and monthly budgets the user set (F-305), the
+//! printer new projects start with (F-500) and the first-run guide (NF-18)
+//! live here. No secret does: keys stay in the OS keychain (F-306).
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -12,6 +12,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use crate::first_run::FirstRun;
 use crate::workbench::Failure;
 
 /// The settings file's name in the app's config folder.
@@ -24,9 +25,10 @@ pub const SET_ASIDE: &str = "settings.unreadable.json";
 
 /// The version of the file's layout. Version 1 had no models, version 2
 /// no Claude subscription, version 3 no capabilities set by hand, version
-/// 4 no turn limits, version 5 no prices or budgets and version 6 no
-/// printer; each reads as version 7 with the defaults of what it lacked.
-const SCHEMA_VERSION: u32 = 7;
+/// 4 no turn limits, version 5 no prices or budgets, version 6 no printer
+/// and version 7 no first-run guide; each reads as version 8 with the
+/// defaults of what it lacked.
+const SCHEMA_VERSION: u32 = 8;
 
 /// The app's own settings.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -46,6 +48,10 @@ pub struct AppSettings {
     /// the user picks one, and in files before version 7.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub printer: Option<String>,
+    /// The first-run guide (spec section 7, "First run"). `None` in files
+    /// before version 8 and in an app that never showed it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first_run: Option<FirstRun>,
 }
 
 impl Default for AppSettings {
@@ -56,6 +62,7 @@ impl Default for AppSettings {
             models: ModelSettings::default(),
             limits: LimitSettings::default(),
             printer: None,
+            first_run: None,
         }
     }
 }
@@ -74,6 +81,7 @@ impl AppSettings {
             && (v >= 5 || self.limits == LimitSettings::default())
             && (v >= 6 || models.sets_no_costs())
             && (v >= 7 || self.printer.is_none())
+            && (v >= 8 || self.first_run.is_none())
     }
 }
 
@@ -501,6 +509,8 @@ pub struct Loaded {
     /// Set when the file exists but cannot be read. The app then starts in
     /// local-only mode, so a damaged file never turns the mode off.
     pub unreadable: Option<String>,
+    /// Whether there is no file yet, so the app starts for the first time.
+    pub first_start: bool,
 }
 
 /// Reads the settings in `folder`. No file gives the defaults; a file that
@@ -516,6 +526,7 @@ pub fn load(folder: &Path) -> Loaded {
             return Loaded {
                 settings: AppSettings::default(),
                 unreadable: None,
+                first_start: true,
             };
         }
         Err(err) => return fail_closed(format!("{}: {err}", path.display())),
@@ -535,6 +546,7 @@ pub fn load(folder: &Path) -> Loaded {
                         ..settings
                     },
                     unreadable: None,
+                    first_start: false,
                 },
                 Err(err) => fail_closed(format!("{}: {}", path.display(), err.detail)),
             }
@@ -555,6 +567,7 @@ fn fail_closed(reason: String) -> Loaded {
             ..AppSettings::default()
         },
         unreadable: Some(reason),
+        first_start: false,
     }
 }
 
@@ -638,7 +651,8 @@ mod tests {
             load(&folder),
             Loaded {
                 settings: AppSettings::default(),
-                unreadable: None
+                unreadable: None,
+                first_start: true,
             }
         );
         let on = AppSettings {
@@ -651,7 +665,7 @@ mod tests {
         assert_eq!(
             text,
             r#"{
-  "schema_version": 7,
+  "schema_version": 8,
   "local_only": true,
   "models": {
     "provider": null,
@@ -719,6 +733,43 @@ mod tests {
         assert_eq!(load(dir.path()).settings, picked);
     }
 
+    /// Only a folder without a settings file means a first start (spec
+    /// section 7, "First run"): an older file is an app in use, and one
+    /// that cannot be read is no reason to start over.
+    #[test]
+    fn the_first_run_guide_is_kept_and_a_version_7_file_has_none() {
+        let dir = TempDir::new().unwrap();
+        assert!(load(dir.path()).first_start);
+        fs::write(
+            dir.path().join(FILE),
+            r#"{"schema_version": 7, "local_only": false, "printer": "bambu-lab-p1p"}"#,
+        )
+        .unwrap();
+        let loaded = load(dir.path());
+        assert_eq!(loaded.unreadable, None);
+        assert!(!loaded.first_start);
+        assert_eq!(loaded.settings.first_run, None);
+        let guided = AppSettings {
+            first_run: Some(FirstRun::started(1_797_581_600)),
+            ..loaded.settings
+        };
+        save(dir.path(), &guided).unwrap();
+        let loaded = load(dir.path());
+        assert_eq!(loaded.settings, guided);
+        assert!(!loaded.first_start);
+        for text in [
+            // A version 7 file cannot name what only version 8 knows.
+            r#"{"schema_version": 7, "local_only": false, "first_run": {"open": true}}"#,
+            r#"{"schema_version": 8, "local_only": false, "first_run": {"step": 2}}"#,
+        ] {
+            fs::write(dir.path().join(FILE), text).unwrap();
+            let loaded = load(dir.path());
+            assert!(loaded.unreadable.is_some(), "{text}");
+            assert!(!loaded.first_start);
+            assert_eq!(loaded.settings.first_run, None);
+        }
+    }
+
     #[test]
     fn a_version_1_file_reads_with_the_default_models() {
         let dir = TempDir::new().unwrap();
@@ -734,7 +785,8 @@ mod tests {
                     local_only: true,
                     ..AppSettings::default()
                 },
-                unreadable: None
+                unreadable: None,
+                first_start: false,
             }
         );
         assert_eq!(
@@ -877,7 +929,7 @@ mod tests {
         // A version 3 file cannot name what only a later version knows.
         fs::write(
             dir.path().join(FILE),
-            text.replace("\"schema_version\": 7", "\"schema_version\": 3"),
+            text.replace("\"schema_version\": 8", "\"schema_version\": 3"),
         )
         .unwrap();
         assert!(load(dir.path()).unreadable.is_some());
@@ -1024,7 +1076,7 @@ mod tests {
             "{ not json",
             "{\"schema_version\": 1}",
             "{\"schema_version\": 0, \"local_only\": false}",
-            "{\"schema_version\": 8, \"local_only\": false}",
+            "{\"schema_version\": 9, \"local_only\": false}",
             "{\"schema_version\": 6, \"local_only\": false, \"printer\": \"bambu-lab-p1s\"}",
             "{\"schema_version\": 1, \"local_only\": false, \"extra\": 1}",
             "{\"schema_version\": 2, \"local_only\": false, \"models\": {\"provider\": \"ollama\"}}",

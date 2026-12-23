@@ -22,7 +22,7 @@ use tauri::test::{
 use tauri::webview::InvokeRequest;
 use tauri::{App, Manager, WebviewWindow, WebviewWindowBuilder};
 
-/// The app's window with a project open.
+/// The app's window.
 pub struct Run {
     pub app: App<MockRuntime>,
     window: WebviewWindow<MockRuntime>,
@@ -30,9 +30,16 @@ pub struct Run {
     pub project: PathBuf,
 }
 
-/// The app with `model` as the AI, if any, the real geometry worker and a
-/// library in `dir/data`, and a new project in `dir/project`.
+/// The app as [`launch`] starts it, with a new project in `dir/project`.
 pub fn start(dir: &Path, model: Option<Arc<dyn Provider>>) -> Run {
+    let run = launch(dir, model);
+    run.create_project();
+    run
+}
+
+/// The app with `model` as the AI, if any, the real geometry worker, its
+/// settings in `dir/config` and a library in `dir/data`.
+pub fn launch(dir: &Path, model: Option<Arc<dyn Provider>>) -> Run {
     let python = std::env::var_os("ACW_PYTHON").expect("set ACW_PYTHON to the worker's Python");
     let mut shell = Shell::new(Options::default(), StartClock::started_at(Instant::now()));
     shell.provider = model;
@@ -40,7 +47,12 @@ pub fn start(dir: &Path, model: Option<Arc<dyn Provider>>) -> Run {
         .build(mock_context(noop_assets()))
         .unwrap();
     // The mock runtime runs no setup, so the test starts what the app's
-    // setup starts: the worker, the coupon's exporter and the library.
+    // setup starts: the settings with the first-run guide, the worker, the
+    // coupon's exporter and the library.
+    let bench = app.state::<Bench>();
+    if bench.start_net(app.handle(), Some(dir.join("config"))) {
+        bench.start_first_run();
+    }
     let app_cache = dir.join("app-cache");
     let runtime = tauri::async_runtime::handle().inner().clone();
     let supervisor = {
@@ -74,15 +86,17 @@ pub fn start(dir: &Path, model: Option<Arc<dyn Provider>>) -> Run {
         project,
     };
     run.wait_for_library();
-    run.invoke(
-        "project_create",
-        json!({ "folder": run.project.to_str().unwrap() }),
-    )
-    .unwrap();
     run
 }
 
 impl Run {
+    /// A new project in the test's folder, as "New project" makes it.
+    pub fn create_project(&self) {
+        let folder = self.project.to_str().unwrap();
+        self.invoke("project_create", json!({ "folder": folder }))
+            .unwrap();
+    }
+
     /// Calls `cmd` with `args` as the UI sends them (ui/src/lib/core/types.ts).
     pub fn invoke(&self, cmd: &str, args: Value) -> Result<Value, Value> {
         let request = InvokeRequest {

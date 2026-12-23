@@ -27,6 +27,7 @@ const EMPTY: Slices = {
   materials: { materials: [], editable: false, error: null },
   targets: { printers: [], materials: [] },
   checks: [],
+  first_run: { open: false, printer_picked: false, printable_s: null },
 };
 
 function project(name: string, revision = 0): Slices['project'] {

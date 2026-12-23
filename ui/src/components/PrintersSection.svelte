@@ -14,6 +14,13 @@
   import { nozzleLabel } from '../lib/target';
   import ActionButton from './ActionButton.svelte';
 
+  /**
+   * The first part of this section's action ids: the first-run guide shows
+   * the section too, and may be open behind the settings.
+   */
+  let { scope = 'printers' }: { scope?: string } = $props();
+  const uid = $props.id();
+
   const core = getContext<CoreState>('core');
   const actions = getContext<Actions>('actions');
 
@@ -131,7 +138,7 @@
   $effect.pre(() => {
     const removes = [
       actions.register({
-        id: 'printers.look',
+        id: `${scope}.look`,
         label: () => (importing ? 'printers.lookAgain' : 'printers.import'),
         title: () => (importing ? 'printers.lookAgainTitle' : 'printers.importTitle'),
         palette: false,
@@ -139,7 +146,7 @@
         run: () => void look(),
       }),
       actions.register({
-        id: 'printers.close',
+        id: `${scope}.close`,
         label: () => 'printers.close',
         title: () => 'printers.closeTitle',
         palette: false,
@@ -147,7 +154,7 @@
         run: close,
       }),
       actions.register({
-        id: 'printers.confirm',
+        id: `${scope}.confirm`,
         label: () => 'printers.remove',
         title: () => 'printers.removeTitle',
         params: () => ({ name: nameOf(asking ?? '') }),
@@ -160,7 +167,7 @@
         },
       }),
       actions.register({
-        id: 'printers.cancel',
+        id: `${scope}.cancel`,
         label: () => 'printers.cancel',
         palette: false,
         // A removal under way cannot be taken back.
@@ -176,7 +183,7 @@
   $effect.pre(() => {
     const removes = core.printers.printers.flatMap(({ id, origin }) => [
       actions.register({
-        id: `printers.default.${id}`,
+        id: `${scope}.default.${id}`,
         label: () => 'printers.useDefault',
         title: () => 'printers.useDefaultTitle',
         params: () => ({ name: nameOf(id) }),
@@ -187,7 +194,7 @@
       ...(origin === 'imported'
         ? [
             actions.register({
-              id: `printers.remove.${id}`,
+              id: `${scope}.remove.${id}`,
               label: () => 'printers.removeAsk',
               title: () => 'printers.removeTitle',
               params: () => ({ name: nameOf(id) }),
@@ -212,7 +219,7 @@
             return found ? stateOf(slicer, found) : 'new';
           };
           return actions.register({
-            id: `printers.import.${slicer}.${preset}`,
+            id: `${scope}.import.${slicer}.${preset}`,
             label: () => (now() === 'changed' ? 'printers.update' : 'printers.importOne'),
             title: () => (now() === 'changed' ? 'printers.updateTitle' : 'printers.importOneTitle'),
             params: () => ({ name: preset, slicer: SLICERS[slicer] }),
@@ -246,7 +253,7 @@
           {#if stateOf(slicer, found) === 'same'}
             <span class="badge">{t('printers.imported')}</span>
           {:else}
-            <ActionButton id={`printers.import.${slicer}.${found.preset}`} variant="text" tone="secondary" />
+            <ActionButton id={`${scope}.import.${slicer}.${found.preset}`} variant="text" tone="secondary" />
           {/if}
         {/if}
         {@render refusal(presetRow(slicer, found.preset))}
@@ -255,11 +262,11 @@
   </ul>
 {/snippet}
 
-<section aria-labelledby="printers-title">
+<section aria-labelledby={`${uid}-title`}>
   <div class="head">
-    <h4 id="printers-title">{t('printers.title')}</h4>
+    <h4 id={`${uid}-title`}>{t('printers.title')}</h4>
     {#if !importing}
-      <ActionButton id="printers.look" variant="text" tone="secondary" />
+      <ActionButton id={`${scope}.look`} variant="text" tone="secondary" />
     {/if}
   </div>
   <p class="note">{t('printers.about')}</p>
@@ -272,11 +279,11 @@
     <p class="note">{t('printers.opening')}</p>
   {/if}
   {#if importing}
-    <section class="card import" aria-labelledby="import-title">
+    <section class="card import" aria-labelledby={`${uid}-import`}>
       <div class="head">
-        <h4 id="import-title">{t('printers.importFrom')}</h4>
-        <ActionButton id="printers.look" variant="text" />
-        <ActionButton id="printers.close" variant="text" />
+        <h4 id={`${uid}-import`}>{t('printers.importFrom')}</h4>
+        <ActionButton id={`${scope}.look`} variant="text" />
+        <ActionButton id={`${scope}.close`} variant="text" />
       </div>
       {#if looking}
         <p class="note" role="status">{t('printers.looking')}</p>
@@ -335,16 +342,16 @@
           {/if}
         </div>
         {#if p.profile && p.id !== core.printers.default}
-          <ActionButton id={`printers.default.${p.id}`} variant="text" />
+          <ActionButton id={`${scope}.default.${p.id}`} variant="text" />
         {/if}
         {#if p.origin === 'imported'}
-          <ActionButton id={`printers.remove.${p.id}`} variant="text" />
+          <ActionButton id={`${scope}.remove.${p.id}`} variant="text" />
         {/if}
         {#if asking === p.id}
-          <div class="ask" role="group" aria-labelledby="printer-ask">
-            <p id="printer-ask">{t('printers.ask', { name: nameOf(p.id) })}</p>
-            <ActionButton id="printers.confirm" variant="text" tone="primary" />
-            <ActionButton id="printers.cancel" variant="text" tone="secondary" />
+          <div class="ask" role="group" aria-labelledby={`${uid}-ask`}>
+            <p id={`${uid}-ask`}>{t('printers.ask', { name: nameOf(p.id) })}</p>
+            <ActionButton id={`${scope}.confirm`} variant="text" tone="primary" />
+            <ActionButton id={`${scope}.cancel`} variant="text" tone="secondary" />
           </div>
         {/if}
         {@render refusal(printerRow(p.id))}

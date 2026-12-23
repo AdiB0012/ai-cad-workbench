@@ -325,6 +325,11 @@
               {/each}
             </div>
           </div>
+          <!-- The first-run guide opens again from here (spec section 7, "First run"). -->
+          <div class="choice" role="group" aria-labelledby="settings-guide">
+            <span id="settings-guide">{t('settings.general.guide')}</span>
+            <div class="options"><ActionButton id="firstRun.open" variant="text" tone="secondary" /></div>
+          </div>
         {:else if section === 'providers'}
           <p class="note">{t('model.where')}</p>
           <p class="in-use" data-testid="model-in-use" aria-live="polite">

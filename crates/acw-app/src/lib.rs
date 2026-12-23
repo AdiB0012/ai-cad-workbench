@@ -13,6 +13,7 @@ pub mod commands;
 pub mod costs;
 pub mod coupon;
 mod error;
+pub mod first_run;
 pub mod fit_flag;
 pub mod fixes;
 pub mod geometry;
@@ -184,6 +185,7 @@ pub fn builder<R: Runtime>(builder: tauri::Builder<R>, shell: Shell) -> tauri::B
             commands::printers_import,
             commands::printers_remove,
             commands::printers_set_default,
+            commands::first_run_set,
         ])
         .setup(move |app| {
             if let Some((clock, timeout)) = watchdog {
@@ -192,7 +194,12 @@ pub fn builder<R: Runtime>(builder: tauri::Builder<R>, shell: Shell) -> tauri::B
             }
             autosave_in_background(app.handle().clone(), saver);
             // F-304: every request goes through the guard, from the start.
-            networker.start_net(app.handle(), app.path().app_config_dir().ok());
+            let first_start = networker.start_net(app.handle(), app.path().app_config_dir().ok());
+            // Spec section 7, "First run": the first start opens the guide.
+            // A smoke run has no user to guide.
+            if first_start && !app.state::<Shell>().options.smoke {
+                networker.start_first_run();
+            }
             // F-306: API keys live in the OS keychain. Which providers have
             // one is asked off the main thread: the keychain may wait.
             let keychain = acw_net::Keychain::system();

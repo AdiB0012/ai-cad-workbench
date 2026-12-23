@@ -21,6 +21,7 @@ use acw_rules::Values;
 use acw_store::{Library, Opened, Opening, Project, Recovery, Session};
 
 use crate::chat::{ChatView, to_agent};
+use crate::first_run::FirstRun;
 use crate::fixes::{Failed, FixesView};
 use crate::keys::{KeyStatus, KeysView};
 use crate::materials::{Materials, MaterialsView};
@@ -98,6 +99,9 @@ pub struct Slices {
     /// Each part's print checks against its target, in the model's order
     /// (F-504, F-802).
     pub checks: Vec<crate::checks::PartChecksView>,
+    /// The first-run guide: whether it is open, and what no other slice
+    /// says of its steps (spec section 7, "First run").
+    pub first_run: crate::first_run::FirstRunView,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -923,6 +927,55 @@ impl Workbench {
         self.settings = settings;
         self.settings_error = saved.as_ref().err().map(|f| f.detail.clone());
         saved
+    }
+
+    /// Opens the guide of an app that first started at `now`, in seconds
+    /// since 1970-01-01, and keeps both in the settings file (spec section
+    /// 7, "First run").
+    pub fn start_first_run(&mut self, now: u64) {
+        if let Err(err) = self.keep_first_run(FirstRun::started(now)) {
+            crate::report!("the first start is not kept: {}", err.detail);
+        }
+    }
+
+    /// Opens or closes the first-run guide, and keeps it in the settings
+    /// file. A choice the file cannot keep holds until the app closes.
+    pub fn show_first_run(&mut self, open: bool) -> Result<(), Failure> {
+        self.keep_first_run(FirstRun::shown(self.settings.first_run, open))
+    }
+
+    fn keep_first_run(&mut self, run: FirstRun) -> Result<(), Failure> {
+        let settings = AppSettings {
+            first_run: Some(run),
+            ..self.settings.clone()
+        };
+        let saved = self.save_settings(&settings);
+        self.settings = settings;
+        self.settings_error = saved.as_ref().err().map(|f| f.detail.clone());
+        saved
+    }
+
+    /// Keeps how long the first Print-ready part took from the app's first
+    /// start, the first time one of `parts` is (NF-18, AC-16). Answers
+    /// whether it did.
+    fn first_part_printable(&mut self, parts: &[PartView]) -> bool {
+        let Some(run) = self.settings.first_run else {
+            return false;
+        };
+        let (Some(started), Phase::Open(open)) = (run.measuring(), &self.phase) else {
+            return false;
+        };
+        if !crate::first_run::printable(open.root(), parts, started) {
+            return false;
+        }
+        let took = crate::clock::seconds().saturating_sub(started);
+        if let Err(err) = self.keep_first_run(FirstRun {
+            printable_s: Some(took),
+            ..run
+        }) {
+            crate::report!("the time to the first part is not kept: {}", err.detail);
+        }
+        true
     }
 
     /// Adds up the ledger again: what the month of `at` and the open project
@@ -2430,6 +2483,7 @@ impl Workbench {
         slices.costs = self
             .costs
             .view(&self.settings.models, self.project_folder().as_deref());
+        slices.first_run = crate::first_run::view(&self.settings);
         slices
     }
 
@@ -2520,6 +2574,7 @@ impl Workbench {
                         state,
                     ),
                     checks: self.checks.clone(),
+                    first_run: crate::first_run::FirstRunView::default(),
                 }
             }
         }
@@ -2596,7 +2651,10 @@ impl Workbench {
             .into_iter()
             .filter_map(|selected| crate::selection::refreshed(selected, &meshes))
             .collect();
-        let now = self.slices();
+        let mut now = self.slices();
+        if self.first_part_printable(&now.parts) {
+            now = self.slices();
+        }
         let patch = diff(&self.shown, &now)?;
         let base = self.revision;
         self.revision += 1;
@@ -3740,6 +3798,70 @@ mod tests {
         wb.publish();
         assert!(!wb.checks_waiting());
         assert_eq!(lifecycle_of(&wb, "plate"), ready);
+    }
+
+    /// The core measures the time from the first start to the first part
+    /// that can be printed, once, and keeps it with the settings (NF-18,
+    /// AC-16). A file for the slicer from before the first start, as in an
+    /// old project opened again, does not count.
+    #[test]
+    fn the_first_printable_part_stops_the_first_run_s_clock_once() {
+        let dir = TempDir::new().unwrap();
+        let geometry = Meshes::default();
+        *geometry.flat.lock().unwrap() = true;
+        let mut wb = meshed(&dir, geometry);
+        let folder = PathBuf::from(&project(&wb.snapshot().slices).folder);
+        let settings = dir.path().join("config");
+        wb.set_net(None, Some(settings.clone()), AppSettings::default(), None);
+        let started = crate::clock::seconds() - 500;
+        wb.start_first_run(started);
+        while wb.build_view() {}
+        while wb.build_checks() {}
+        wb.publish();
+        let shown = |wb: &Workbench| wb.snapshot().slices.first_run;
+        assert!(shown(&wb).open);
+        assert_eq!(shown(&wb).printable_s, None, "checked is not printable yet");
+
+        let version = version_of(&wb, "plate");
+        let exports = folder.join(acw_store::layout::EXPORTS);
+        fs::create_dir_all(&exports).unwrap();
+        let file = exports.join(format!("plate-{}-print.3mf", &version[..8]));
+        let written = |at: u64| {
+            fs::write(&file, b"3mf").unwrap();
+            let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(at);
+            fs::File::options()
+                .write(true)
+                .open(&file)
+                .unwrap()
+                .set_modified(at)
+                .unwrap();
+        };
+        written(started - 60);
+        wb.publish();
+        assert_eq!(shown(&wb).printable_s, None, "a file from before");
+
+        written(started + 480);
+        let patch = wb.publish().unwrap();
+        assert_eq!(keys(&patch), ["first_run"]);
+        let took = shown(&wb).printable_s.unwrap();
+        assert!((500..=560).contains(&took), "{took}");
+
+        // Closed, opened again and read back, the guide keeps the time.
+        for open in [false, true] {
+            wb.show_first_run(open).unwrap();
+            wb.publish();
+            assert_eq!(shown(&wb).open, open);
+            assert_eq!(shown(&wb).printable_s, Some(took));
+        }
+        let kept = crate::settings::load(&settings).settings.first_run;
+        assert_eq!(
+            kept,
+            Some(FirstRun {
+                open: true,
+                started: Some(started),
+                printable_s: Some(took),
+            })
+        );
     }
 
     /// The rule of spec section 4.9, end to end: a print of the part's
