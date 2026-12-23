@@ -126,6 +126,16 @@ class Body:
 
     shape: TopoDS_Shape
     names: Names
+    # The shape that passed `_check` last. Every feature that changes a body
+    # gives it a new shape, so a body still at this one needs no new check
+    # (NF-02).
+    checked: TopoDS_Shape | None = None
+
+    def check(self, feature: str) -> None:
+        """Check the body's shape, unless it passed already."""
+        if self.checked is not self.shape:
+            _check(self.shape, feature)
+            self.checked = self.shape
 
 
 @dataclass(frozen=True)
@@ -361,7 +371,6 @@ def combine(replay: Replay, feature: str, body_name: str, operation: str,
     unify.Build()
     merged = unify.Shape()
     body.names.carry(ToolsHistory(unify.History()), merged, feature)
-    body.names.bind(merged)
     body.shape = merged
 
 
@@ -776,7 +785,7 @@ def _blend(replay: Replay, f: dict[str, Any], kind: str) -> None:
         body.names.add(f"{fid}.face[{rid}]", kept)
         body.names.add(f"{fid}.face", kept)
     body.names.bind(result)
-    body.shape = result
+    body.shape = body.checked = result
 
 
 def do_fillet(replay: Replay, f: dict[str, Any]) -> None:
@@ -915,7 +924,7 @@ def do_shell(replay: Replay, f: dict[str, Any]) -> None:
         if kept:
             body.names.add(f"{fid}.inner[{name}]", kept)
     body.names.bind(result)
-    body.shape = result
+    body.shape = body.checked = result
 
 
 def do_boolean(replay: Replay, f: dict[str, Any]) -> None:
@@ -1881,7 +1890,7 @@ def replay(params: dict[str, Any]) -> tuple[Replay, list[dict[str, Any]]]:
             raise RebuildError("KERNEL_FAILED", fid,
                                f"the worker failed: {type(err).__name__}: {err}") from err
         for body in state.bodies.values():
-            _check(body.shape, fid)
+            body.check(fid)
         features.append({"id": fid, "faces_made": _made_by(fid, state)})
     return state, features
 

@@ -20,6 +20,7 @@ from typing import Any
 
 import pytest
 
+from acw_geometry import rebuild
 from acw_geometry.rebuild import rebuild_part
 
 GOLDEN = Path(__file__).resolve().parents[2] / "golden"
@@ -46,6 +47,25 @@ def test_fifty_features_rebuild_within_the_budget(capsys: pytest.CaptureFixture[
         print(f"\nNF-02: 50 features rebuilt in {median:.3f} s "
               f"(median of {RUNS}: {', '.join(f'{t:.3f}' for t in times)}; budget {BUDGET_S} s)")
     assert median < BUDGET_S
+
+
+def test_a_body_is_checked_once_for_each_shape_it_takes(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The kernel's check takes a large share of a rebuild, and a feature
+    that leaves the body alone, such as a sketch, needs none (NF-02)."""
+    request = load(FIFTY)
+    checked: list[tuple[str, Any]] = []
+    check = rebuild._check
+
+    def noted(shape: Any, feature: str) -> None:
+        checked.append((feature, shape))
+        check(shape, feature)
+
+    monkeypatch.setattr(rebuild, "_check", noted)
+    state, _ = rebuild.replay(request)
+    # Once after each feature that changes the body, and after no sketch.
+    assert [feature for feature, _ in checked] == [
+        f["id"] for f in request["features"] if f["type"] != "sketch"]
+    assert checked[-1][1] is state.bodies["main"].shape
 
 
 @pytest.mark.parametrize("path", sorted(GOLDEN.glob("*/requests/*.json")),

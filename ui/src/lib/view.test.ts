@@ -66,4 +66,42 @@ describe('view state', () => {
     view.setTheme('dark');
     expect(view.theme).toBe('dark');
   });
+
+  it('hides parts, shows only some and shows them again (F-109)', () => {
+    const view = new View();
+    const all = ['nose', 'wheel', 'wing'];
+    view.setHidden(['nose'], true);
+    expect([...view.hidden]).toEqual(['nose']);
+    expect(view.showsOnly(['wheel', 'wing'], all)).toBe(true);
+    expect(view.showsOnly(['wheel'], all)).toBe(false);
+    view.showOnly(['nose'], all);
+    expect([...view.hidden].sort()).toEqual(['wheel', 'wing']);
+    expect(view.showsOnly(['nose'], all)).toBe(true);
+    view.setHidden(all, false);
+    expect(view.hidden.size).toBe(0);
+    // Every part in view is not "only these", and neither is a part that has no others.
+    expect(view.showsOnly(all, all)).toBe(false);
+    expect(view.showsOnly([], all)).toBe(false);
+  });
+
+  it('forgets a hidden part that is gone from the model', () => {
+    const view = new View();
+    view.setHidden(['nose', 'wheel'], true);
+    view.keepHidden(['wheel', 'wing']);
+    expect([...view.hidden]).toEqual(['wheel']);
+  });
+
+  it('shows a hidden part again when a finding or a next step points at it', () => {
+    const view = new View();
+    view.setHidden(['nose', 'wheel', 'wing'], true);
+    view.frame('nose', ['body.end']);
+    expect([...view.hidden]).toEqual(['wheel', 'wing']);
+    view.show({ part: 'wheel', check: 'overhang' });
+    expect([...view.hidden]).toEqual(['wing']);
+    // What a new target changed names no single part.
+    view.show('targetChange');
+    expect([...view.hidden]).toEqual(['wing']);
+    view.show({ part: 'wing', print: 1 });
+    expect(view.hidden.size).toBe(0);
+  });
 });

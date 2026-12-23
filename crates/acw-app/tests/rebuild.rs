@@ -1,5 +1,6 @@
 //! A part rebuilds through the core and the real geometry worker (F-104,
-//! NF-02, NF-09).
+//! NF-09). How long it takes is measured on its own, in `rebuild_time.rs`
+//! (NF-02).
 //!
 //! The tests need the geometry worker's Python, named by `ACW_PYTHON`: a
 //! runtime staged with `workers/stage_runtime.py`. CI runs them in the
@@ -23,7 +24,7 @@ mod common;
 use std::f64::consts::PI;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use acw_app::geometry::{WorkerGeometry, worker_spec};
 use acw_app::selection::{Target, resolve};
@@ -39,14 +40,10 @@ use acw_workers::Supervisor;
 use common::{copy_dir, golden, open};
 use serde_json::{Value, json};
 
-/// NF-02: a part with up to 50 features rebuilds in under 2 s.
-const BUDGET: Duration = Duration::from_secs(2);
-
-fn set(path: &mut CommandPath, name: &str, value: &str) -> (Envelope, Duration) {
+fn set(path: &mut CommandPath, name: &str, value: &str) -> Envelope {
     let input = json!({ "name": name, "value": value });
     let based_on = path.transactions().revision();
-    let started = Instant::now();
-    let envelope = path.hand(
+    path.hand(
         Request {
             tool: "set_parameter",
             input: &input,
@@ -59,35 +56,7 @@ fn set(path: &mut CommandPath, name: &str, value: &str) -> (Envelope, Duration) 
             journal: &mut NoJournal,
             log: &mut MemoryLog::default(),
         },
-    );
-    (envelope, started.elapsed())
-}
-
-#[test]
-#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
-fn fifty_features_rebuild_within_the_budget_through_the_core() {
-    let scratch = tempfile::tempdir().unwrap();
-    let mut path = open("fifty", scratch.path());
-    // The first edit starts the worker and waits for its kernel.
-    let (warm, _) = set(&mut path, "deck_t", "4.5 mm");
-    assert!(warm.ok, "{warm:?}");
-    // The plate's thickness feeds the first features, so all 50 replay:
-    // the worst case (architecture, "Performance budgets").
-    let mut times = Vec::new();
-    for value in ["5 mm", "5.5 mm", "6 mm"] {
-        let (edit, took) = set(&mut path, "deck_t", value);
-        assert!(edit.ok, "{edit:?}");
-        times.push(took);
-    }
-    times.sort();
-    let median = times[1];
-    eprintln!(
-        "NF-02 through the core: 50 features rebuilt in {:.3} s (median of {:?}; budget {} s)",
-        median.as_secs_f64(),
-        times,
-        BUDGET.as_secs()
-    );
-    assert!(median < BUDGET);
+    )
 }
 
 #[test]
@@ -96,7 +65,7 @@ fn an_edit_that_breaks_the_part_is_refused_at_the_feature() {
     let scratch = tempfile::tempdir().unwrap();
     let mut path = open("fifty", scratch.path());
     // A corner radius wider than half the deck: the fillet fails.
-    let (refused, _) = set(&mut path, "corner_r", "60 mm");
+    let refused = set(&mut path, "corner_r", "60 mm");
     assert!(!refused.ok);
     let err = refused.error.unwrap();
     assert_eq!(err.code, ErrorCode::KernelFailed, "{err}");
@@ -104,14 +73,14 @@ fn an_edit_that_breaks_the_part_is_refused_at_the_feature() {
     assert_eq!(err.feature.as_deref(), Some("corners"));
     assert_eq!(path.transactions().revision(), 1);
     // The core stops a request it cannot make before the worker sees it.
-    let (refused, _) = set(&mut path, "standoff_h", "0 mm");
+    let refused = set(&mut path, "standoff_h", "0 mm");
     let err = refused.error.unwrap();
     assert_eq!(err.code, ErrorCode::InvalidInput, "{err}");
     assert_eq!(err.part.as_deref(), Some("deck"));
     assert_eq!(err.feature.as_deref(), Some("standoff0"));
     assert_eq!(err.field.as_deref(), Some("distance"));
     // And a good edit still goes through.
-    let (edit, _) = set(&mut path, "corner_r", "8 mm");
+    let edit = set(&mut path, "corner_r", "8 mm");
     assert!(edit.ok, "{edit:?}");
     assert_eq!(path.transactions().revision(), 2);
 }
@@ -140,15 +109,15 @@ fn a_groove_that_splits_the_top_is_reported_as_a_moved_reference() {
     };
     // The groove runs out at the back, so the top is two faces now, and the
     // chamfer of its front edges takes both (F-106; Appendix B, 5.4).
-    let (longer, _) = set(&mut path, "slot_l", "45 mm");
+    let longer = set(&mut path, "slot_l", "45 mm");
     assert_eq!(
         moved(&longer),
         ["edge base.end: it resolved to 1 face before this change and to 2 faces now"]
     );
     // A groove that is only deeper moves no reference.
-    let (deeper, _) = set(&mut path, "slot_depth", "3 mm");
+    let deeper = set(&mut path, "slot_depth", "3 mm");
     assert!(moved(&deeper).is_empty());
-    let (shorter, _) = set(&mut path, "slot_l", "30 mm");
+    let shorter = set(&mut path, "slot_l", "30 mm");
     assert_eq!(
         moved(&shorter),
         ["edge base.end: it resolved to 2 faces before this change and to 1 face now"]
@@ -386,7 +355,7 @@ fn bracket_for_pla(scratch: &Path) -> CommandPath {
         },
     );
     assert!(targeted.ok, "{targeted:?}");
-    let (thicker, _) = set(&mut path, "plate_t", "8 mm");
+    let thicker = set(&mut path, "plate_t", "8 mm");
     assert!(thicker.ok, "{thicker:?}");
     path
 }
@@ -730,7 +699,7 @@ fn a_rebuild_writes_the_part_s_mesh_to_the_project_s_cache() {
         found.sort();
         found
     };
-    let (edit, _) = set(&mut path, "deck_t", "4.5 mm");
+    let edit = set(&mut path, "deck_t", "4.5 mm");
     assert!(edit.ok, "{edit:?}");
     // The first edit after opening also rebuilds the state before it, for
     // the reference check: one mesh for each state of the deck's body.
@@ -745,7 +714,7 @@ fn a_rebuild_writes_the_part_s_mesh_to_the_project_s_cache() {
         assert!(name.bytes().all(|b| b.is_ascii_hexdigit()));
     }
     // Going back to a state the deck held writes nothing new.
-    let (back, _) = set(&mut path, "deck_t", "4 mm");
+    let back = set(&mut path, "deck_t", "4 mm");
     assert!(back.ok, "{back:?}");
     assert_eq!(files(), written);
 }
@@ -817,6 +786,7 @@ fn standard_parts_show_beside_the_bodies() {
         &Target::Face {
             handle: bearing.handle.clone(),
             face: outer,
+            part: None,
         },
         &meshes,
     )

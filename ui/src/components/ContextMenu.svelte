@@ -5,13 +5,15 @@
   // actions, also while the menu is closed, so the palette lists the same
   // ones for the current selection (NF-20).
   import { getContext, tick, untrack } from 'svelte';
-  import type { Actions } from '../lib/actions';
+  import type { Action, Actions } from '../lib/actions';
   import type { CoreState } from '../lib/core-state.svelte';
   import { t } from '../lib/i18n/index.svelte';
   import { FEATURE_ENTRIES, registerFeatureEntries, selectionEntries } from '../lib/menu/actions';
   import type { EditMenu } from '../lib/menu/edit-menu.svelte';
   import { selectionLabel } from '../lib/selection-label';
+  import { shortcutText } from '../lib/shortcuts';
   import type { View } from '../lib/view.svelte';
+  import { PART_VIEW_ENTRIES } from '../lib/visibility';
   import Icon from './Icon.svelte';
 
   const actions = getContext<Actions>('actions');
@@ -32,7 +34,15 @@
     if (menu.open?.about === 'feature') {
       return FEATURE_ENTRIES.map((id) => ({ action: actions.get(id), apart: id === 'feature.delete' }));
     }
-    return entries.map(({ action, group }, i) => ({ action, apart: i > 0 && entries[i - 1]?.group !== group }));
+    // Among several parts, the menu also shows only the selected ones, or
+    // hides them (F-109); deleting stays last.
+    const listed: { action: Action; group: string }[] = [...entries];
+    if (listed.length > 0 && core.parts.length > 1) {
+      const last = listed.findIndex((entry) => entry.group === 'delete');
+      const parts = PART_VIEW_ENTRIES.map((id) => ({ action: actions.get(id), group: 'view' }));
+      listed.splice(last < 0 ? listed.length : last, 0, ...parts);
+    }
+    return listed.map(({ action, group }, i) => ({ action, apart: i > 0 && listed[i - 1]?.group !== group }));
   });
 
   /** What the menu is about, as its first line says. */
@@ -169,6 +179,7 @@
       >
         <span class="label">{t(action.label(), action.params?.())}</span>
         {#if pressed}<Icon name="check" size={14} />{/if}
+        {#if action.shortcut}<kbd aria-hidden="true">{shortcutText(action.shortcut, t)}</kbd>{/if}
       </button>
     {/each}
   </div>
@@ -240,6 +251,11 @@
   .item[disabled] {
     color: var(--muted);
     cursor: default;
+  }
+  kbd {
+    font: inherit;
+    font-size: 12px;
+    color: var(--muted);
   }
   .label {
     flex: 1;
