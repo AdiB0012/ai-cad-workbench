@@ -15,10 +15,12 @@
 
   const core = getContext<CoreState>('core');
   const first = untrack(() => place?.part ?? part ?? unplaced(core.parts, core.places)[0]?.id ?? core.parts[0]?.id ?? '');
-  // The card is made for one place: another one is another card.
+  // The card is made for one place with these values: the panel makes
+  // another card for another one, and when the values change.
   const start = untrack(() => placeFields(place, first, place?.place ?? freePlace(first, core.places), face, core.skeleton[0]?.name ?? ''));
   let fields = $state(untrack(() => ({ ...start, offset: [...start.offset], turn: [...start.turn] })));
   const input = $derived(placeCall(fields));
+  const name = $derived(fields.place.trim());
   /** The user typed a name for the place, so another part does not change it. */
   let named = $state(false);
 
@@ -44,7 +46,8 @@
   tool="place_part"
   {input}
   was={place && placeCall(start)}
-  label={t(place ? 'edit.setPlace' : 'edit.addPlace', { place: fields.place.trim() })}
+  taken={!place && core.places.some((p) => p.place === name) ? name : null}
+  label={t(place ? 'edit.setPlace' : 'edit.addPlace', { place: name })}
   remove={place && {
     input: { part: place.part, place: place.place },
     label: t('edit.removePlace', { place: place.place }),

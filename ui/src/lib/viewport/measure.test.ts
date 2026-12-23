@@ -62,6 +62,9 @@ describe('measure', () => {
     expect(await measure([top, { part: 'gear', ref: { face: 'blank.end' } }], never)).toEqual([
       { key: 'viewport.measureOnePart', params: {} },
     ]);
+    // Two places of one part are not measured against each other either (F-111).
+    const wheel = (place: string) => ({ part: 'wheel', place, ref: { face: 'body.end' } });
+    expect(await measure([wheel('wheel_fl'), wheel('wheel_fr')], never)).toEqual([{ key: 'viewport.measureOnePlace', params: {} }]);
     expect(await measure([{ part: 'plate', ref: null }], never)).toEqual([{ key: 'viewport.measureNoName', params: {} }]);
     expect(await measure([], never)).toEqual([]);
   });

@@ -215,18 +215,23 @@ pub fn place_changes(
         .chain(staged.placements())
         .map(|(place, _)| place)
         .collect();
-    let pose = |stood: &[Stood], place: &str| stood.iter().find(|s| s.place == place)?.pose;
+    let at = |stood: &[Stood], place: &str| stood.iter().find(|s| s.place == place).cloned();
     names
         .into_iter()
         .filter_map(|place| {
             let (a, b) = (committed.placement(place), staged.placement(place));
-            let (before, after) = (pose(was, place), pose(now, place));
+            let (stood, stands) = (at(was, place), at(now, place));
+            let before = stood.as_ref().and_then(|s| s.pose);
+            let after = stands.and_then(|s| s.pose);
             let moves = match (before, after) {
                 (Some(before), Some(after)) => before.differs(&after),
                 _ => false,
             };
+            // It stood nowhere, and the change mends that. One that waits for
+            // its rebuild may stand somewhere still.
+            let mended = before.is_none() && after.is_some() && stood.is_some_and(|s| !s.waits);
             let (change, fields) = match (a, b) {
-                (Some(a), Some(b)) if a == b && !moves => return None,
+                (Some(a), Some(b)) if a == b && !moves && !mended => return None,
                 (Some(a), Some(b)) => {
                     (Change::Changed, differing(&place_input(a), &place_input(b)))
                 }
@@ -318,6 +323,32 @@ mod tests {
         assert_eq!(places.len(), 1);
         assert!(places[0].moves && places[0].fields.is_empty());
         assert!(place_changes(&committed, &staged, &at(215.0), &at(215.0)).is_empty());
+    }
+
+    /// A place that was broken stands again once a change mends its part or
+    /// its element. It is listed, though no part moved. A place that only
+    /// waits is not: where it stood is not known yet.
+    #[test]
+    fn a_mended_place_is_listed() {
+        let model = car();
+        let nowhere = |waits| {
+            let mut stood = at(0.0);
+            stood[0].pose = None;
+            stood[0].waits = waits;
+            stood
+        };
+        let places = place_changes(&model, &model, &nowhere(false), &at(215.0));
+        assert_eq!(places.len(), 1);
+        assert_eq!(
+            (places[0].change, places[0].moves),
+            (Change::Changed, false)
+        );
+        assert_eq!(
+            (places[0].before, places[0].after),
+            (None, at(215.0)[0].pose)
+        );
+        assert!(place_changes(&model, &model, &nowhere(true), &at(215.0)).is_empty());
+        assert!(place_changes(&model, &model, &nowhere(false), &nowhere(false)).is_empty());
     }
 
     /// What was written otherwise is listed field by field, as the tools

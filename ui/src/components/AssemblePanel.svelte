@@ -2,7 +2,9 @@
   // Assemble mode's part of the project panel, above the project tree
   // (F-111, F-117; spec section 7): the skeleton with the parameters it
   // hangs on, and where each part stands. A click on a row opens its form
-  // below it; something new has its form at the top of its section.
+  // below it; something new has its form at the top of its section. What an
+  // undo or a build changes under an open form starts that form again, so
+  // Apply never writes the old values back.
   import { getContext } from 'svelte';
   import { elementKind, layoutParameters, unplaced } from '../lib/assembly';
   import type { CoreState } from '../lib/core-state.svelte';
@@ -62,7 +64,9 @@
                   <span class="name">{parameter.name}</span>
                   <span class="value num" class:bad={parameter.error !== null}>{parameter.value ?? t('project.noValue')}</span>
                 </ActionButton>
-                {#if form?.kind === 'parameter' && form.name === parameter.name}<LayoutParameterForm {parameter} />{/if}
+                {#if form?.kind === 'parameter' && form.name === parameter.name}
+                  {#key parameter.expression}<LayoutParameterForm {parameter} />{/key}
+                {/if}
               </li>
             {/each}
             {#each core.skeleton as element (element.name)}
@@ -72,7 +76,9 @@
                   <span class="value">{elementKind(element, t)}</span>
                 </ActionButton>
                 {#if element.error}<p class="why">{element.error}</p>{/if}
-                {#if form?.kind === 'element' && form.name === element.name}<ElementForm {element} />{/if}
+                {#if form?.kind === 'element' && form.name === element.name}
+                  {#key JSON.stringify(element.input)}<ElementForm {element} />{/key}
+                {/if}
               </li>
             {/each}
           </ul>
@@ -103,7 +109,9 @@
                   </span>
                 </ActionButton>
                 {#if place.error}<p class="why">{place.error.detail}</p>{/if}
-                {#if form?.kind === 'place' && form.place === place.place}<PlaceForm {place} part={place.part} face={null} />{/if}
+                {#if form?.kind === 'place' && form.place === place.place}
+                  {#key JSON.stringify(place.input)}<PlaceForm {place} part={place.part} face={null} />{/key}
+                {/if}
               </li>
             {/each}
             {#each nowhere as part (part.id)}

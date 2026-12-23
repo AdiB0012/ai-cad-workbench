@@ -71,7 +71,8 @@ export function ghostOf(mode: Mode['id'], staged: PartMesh[], meshes: PartMesh[]
   const drawn = new Set<string>();
   for (const { place, part, pose } of then) {
     const change = changed.get(place);
-    if (!pose || !(altered.has(part) || change?.moves || change?.change === 'added')) continue;
+    // Without a place before, it is new, or the change mends it.
+    if (!pose || !(altered.has(part) || change?.moves || change?.before === null)) continue;
     const mesh = staged.find((m) => m.part === part) ?? meshes.find((m) => m.part === part);
     if (!mesh) continue;
     drawn.add(part);

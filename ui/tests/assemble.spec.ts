@@ -228,7 +228,7 @@ test('two places of one part are not measured as one part', async ({ page }) => 
   await clickAt(page, WHEEL_FR);
   await expect(measured).toContainText('Area');
   await clickAt(page, [-215, -140, 45]);
-  await expect(measured).toContainText('Pick two faces of one part');
+  await expect(measured).toContainText('Pick both faces at one place of the part');
   await expect(canvas(page)).toHaveAttribute('data-picked', '2');
 });
 
@@ -294,4 +294,74 @@ test('the palette reaches every form of Assemble mode, and one form gives way to
   await page.keyboard.press('Control+2');
   await expect(form(page, 'front_axle')).toHaveCount(0);
   expect(errors).toEqual([]);
+});
+
+test('an open form follows an undo, so Apply never writes the old value back', async ({ page }) => {
+  await assemble(page);
+  // The wheelbase: a new value, then its form again, then an undo.
+  await row(page, 'wheelbase').click();
+  const wheelbase = form(page, 'wheelbase');
+  await wheelbase.getByLabel('Value', { exact: true }).fill('500 mm');
+  await wheelbase.getByRole('button', { name: 'Apply' }).click();
+  await expect(row(page, 'wheelbase')).toContainText('500.00 mm');
+  await row(page, 'wheelbase').click();
+  await expect(wheelbase.getByLabel('Value', { exact: true })).toHaveValue('500 mm');
+  await undo(page).click();
+  await expect(wheelbase.getByLabel('Value', { exact: true })).toHaveValue('430 mm');
+  await expect(wheelbase.getByRole('button', { name: 'Apply' })).toBeDisabled();
+  await expect(wheelbase).not.toContainText('Moves');
+
+  // A place: the undone offset does not come back with the next change.
+  await row(page, 'nose').click();
+  const nose = form(page, 'nose');
+  const [x, z] = [nose.getByLabel('Offset X'), nose.getByLabel('Offset Z')];
+  const was = await x.inputValue();
+  await x.fill('77');
+  await nose.getByRole('button', { name: 'Apply' }).click();
+  await expect(nose).toHaveCount(0);
+  await row(page, 'nose').click();
+  await expect(x).toHaveValue('77');
+  await undo(page).click();
+  await expect(x).toHaveValue(was);
+  await z.fill('5');
+  await nose.getByRole('button', { name: 'Apply' }).click();
+  await expect(nose).toHaveCount(0);
+  await row(page, 'nose').click();
+  await expect(x).toHaveValue(was);
+  await expect(z).toHaveValue('5');
+});
+
+test('a new element or place takes no name that is taken', async ({ page }) => {
+  await assemble(page);
+  await page.getByRole('toolbar', { name: 'Assemble tools' }).getByRole('button', { name: 'Skeleton' }).click();
+  const element = form(page, 'New in the skeleton');
+  await element.getByLabel('Name').fill('front_axle');
+  await element.getByLabel('Kind').selectOption('point');
+  await expect(element).toContainText('There is already a front_axle.');
+  await expect(element.getByRole('button', { name: 'Apply' })).toBeDisabled();
+  await element.getByLabel('Name').press('Enter');
+  await expect(row(page, 'front_axle')).toContainText('axis Y');
+  await element.getByLabel('Name').fill('front_point');
+  await expect(element).not.toContainText('There is already');
+  await element.getByRole('button', { name: 'Apply' }).click();
+  await expect(row(page, 'front_point')).toContainText('point');
+
+  await page.getByRole('toolbar', { name: 'Assemble tools' }).getByRole('button', { name: 'Place' }).click();
+  const place = form(page, 'New place');
+  await place.getByLabel('Place name').fill('wheel_fl');
+  await expect(place).toContainText('There is already a wheel_fl.');
+  await expect(place.getByRole('button', { name: 'Apply' })).toBeDisabled();
+});
+
+test('a refusal goes once the value is back', async ({ page }) => {
+  await assemble(page);
+  await row(page, 'nose_mount').click();
+  const point = form(page, 'nose_mount');
+  const x = point.getByLabel('At X');
+  const was = await x.inputValue();
+  await x.fill('nope');
+  await expect(point).toContainText('Refused');
+  await x.fill(was);
+  await expect(point).not.toContainText('Refused');
+  await expect(point.getByRole('button', { name: 'Apply' })).toBeDisabled();
 });

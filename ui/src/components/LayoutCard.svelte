@@ -22,6 +22,7 @@
     tool,
     input,
     was = null,
+    taken = null,
     label,
     remove = null,
     children,
@@ -32,6 +33,8 @@
     input: object | null;
     /** The call that makes what is there now, or `null` for something new. */
     was?: object | null;
+    /** The name typed for something new, when something has it: the call would replace that. */
+    taken?: string | null;
     /** What the history calls the change. */
     label: string;
     /** The call that takes out what the form is about, and its name in the history. */
@@ -48,14 +51,18 @@
   let sending = $state(false);
   /** The last try did not reach the tool; `core.failure` says why. */
   let failed = $state(false);
-  /** The newest answer of the core, and the call it is about. */
-  let answer = $state.raw<{ call: string; result: EditResult } | null>(null);
+  /** The newest answer of the core, the call it is about, and whether the call was sent and not only previewed. */
+  let answer = $state.raw<{ call: string; sent: boolean; result: EditResult } | null>(null);
 
   /** The change the fields make, or `null` while they make none. */
-  const call = $derived(input && JSON.stringify(input) !== JSON.stringify(was) ? JSON.stringify(input) : null);
+  const call = $derived(input && !taken && JSON.stringify(input) !== JSON.stringify(was) ? JSON.stringify(input) : null);
+  /** The answer to show: the one for the fields as they are, or else a refusal until there is a newer answer. */
+  const shown = $derived(
+    answer && (answer.call === call || (!answer.result.ok && (answer.sent || call !== null))) ? answer.result : null,
+  );
   const live = new Coalescer<string>(async (asked) => {
     const result = await core.preview(tool, JSON.parse(asked));
-    if (result && asked === call) answer = { call: asked, result };
+    if (result && asked === call) answer = { call: asked, sent: false, result };
   });
   $effect(() => {
     // What the change would do follows the fields, and the model below them.
@@ -63,6 +70,7 @@
     const asked = call;
     untrack(() => {
       failed = false;
+      if (answer?.sent) answer = null;
       if (asked) live.push(asked);
       else live.drop();
     });
@@ -82,7 +90,7 @@
       if (view.layoutForm === form) close();
     } else {
       failed = result === null;
-      if (result) answer = { call: JSON.stringify(what), result };
+      if (result) answer = { call: JSON.stringify(what), sent: true, result };
     }
   }
 
@@ -125,9 +133,8 @@
 <div class="card form" role="group" aria-label={title} bind:this={card} {onkeydown}>
   <h4>{title}</h4>
   {@render children()}
-  {#if answer && (answer.call === call || !answer.result.ok)}
-    <EditResultLine result={answer.result} layout />
-  {/if}
+  {#if taken && !sending}<p class="hint" role="alert">{t('layout.taken', { name: taken })}</p>{/if}
+  {#if shown}<EditResultLine result={shown} layout />{/if}
   {#if failed && core.failure}<Notice failure={core.failure} dismiss={false} />{/if}
   <div class="choices">
     <Working busy={sending} />

@@ -92,8 +92,11 @@ export async function measure(
   if (!first) {
     return [];
   }
-  if (second && (second.part !== first.part || second.place !== first.place)) {
+  if (second && second.part !== first.part) {
     return [{ key: 'viewport.measureOnePart', params: {} }];
+  }
+  if (second && second.place !== first.place) {
+    return [{ key: 'viewport.measureOnePlace', params: {} }];
   }
   const refs = picks.map((p) => p.ref);
   const asks = second ? BETWEEN : first.ref && 'edge' in first.ref ? OF_EDGE : OF_FACE;

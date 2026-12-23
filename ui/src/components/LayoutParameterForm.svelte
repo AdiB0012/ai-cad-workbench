@@ -9,6 +9,7 @@
 
   let { parameter }: { parameter: ParameterView } = $props();
 
+  // Another value of the parameter makes another card.
   let value = $state(untrack(() => parameter.expression));
   const call = (expression: string) => (expression.trim() === '' ? null : { name: parameter.name, value: expression.trim() });
 </script>

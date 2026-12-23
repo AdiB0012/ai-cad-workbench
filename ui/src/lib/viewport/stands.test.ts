@@ -78,6 +78,14 @@ describe('the ghost of a waiting change where the parts stand (F-205)', () => {
     expect(replacedBy(standsOf('assemble', MESHES, PLACES), new Set(['wheel', 'wing']), [])).toEqual(['wheel_l|w', 'wheel_r|w', 'g']);
   });
 
+  it('shows a part at a place the change mends', () => {
+    // The nose stood nowhere: its new mesh shows at the place, and so does
+    // the old one when only the skeleton mends it.
+    const mended = [change('nose', 'nose', { after: at(7) })];
+    expect(ghostOf('assemble', [mesh('nose', 'n2')], MESHES, PLACES, mended).stands.map((s) => [s.key, s.pose?.move_mm[0]])).toEqual([['nose|n2', 7]]);
+    expect(keys(ghostOf('assemble', [], MESHES, PLACES, mended).stands)).toEqual(['nose|n']);
+  });
+
   it('shows nothing for a place that only reads otherwise', () => {
     const changes = [change('wheel_l', 'wheel', { fields: [{ field: 'offset_mm', before: null, after: [0, 0, 0] }], before: at(1), after: at(1) })];
     expect(ghostOf('assemble', [], MESHES, PLACES, changes)).toEqual({ meshes: [], stands: [] });

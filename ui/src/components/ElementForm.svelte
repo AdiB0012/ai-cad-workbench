@@ -1,20 +1,23 @@
 <script lang="ts">
   // The form of one element of the skeleton (F-117): a plane, an axis or a
   // point, with values or expressions. It sends `set_skeleton`.
-  import { untrack } from 'svelte';
+  import { getContext, untrack } from 'svelte';
   import { elementCall, elementFields } from '../lib/assembly';
   import type { ElementView } from '../lib/core';
+  import type { CoreState } from '../lib/core-state.svelte';
   import { t } from '../lib/i18n/index.svelte';
   import LayoutCard from './LayoutCard.svelte';
   import TripleField from './TripleField.svelte';
 
   let { element }: { element: ElementView | null } = $props();
 
-  // The card is made for one element: another one is another card.
+  // The card is made for one element with these values: the panel makes
+  // another card for another one, and when the values change.
   const start = untrack(() => elementFields(element));
   let fields = $state(untrack(() => elementFields(element)));
   const input = $derived(elementCall(fields));
   const name = $derived(fields.name.trim());
+  const core = getContext<CoreState>('core');
 </script>
 
 <LayoutCard
@@ -22,6 +25,7 @@
   tool="set_skeleton"
   {input}
   was={element && elementCall(start)}
+  taken={!element && core.skeleton.some((e) => e.name === name) ? name : null}
   label={t(element ? 'edit.setElement' : 'edit.addElement', { name })}
   remove={element && { input: { name: element.name }, label: t('edit.removeElement', { name }), text: 'layout.remove' }}
 >
