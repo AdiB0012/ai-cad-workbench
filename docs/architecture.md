@@ -4,17 +4,26 @@ Dec 22, 2026
 
 ## Document information
 
-**Version.** 0.71, draft. It implements Pflichtenheft version 0.14. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.72, draft. It implements Pflichtenheft version 0.14. A change to this document bumps the version and adds a row to the change table.
 
-### Changes in version 0.71
+### Changes in version 0.72
 
-Version 0.71 sizes cantilever snap fits (ACW-56, F-503; Appendix A version 0.21, Appendix B version 0.9). Their rules are agent choices from published practice, made before the first prints; the owner can change them.
+Version 0.72 sizes cantilever snap fits (ACW-56, F-503; Appendix A version 0.21, Appendix B version 0.9). Their rules are agent choices from published practice, made before the first prints; the owner can change them.
 
 | Area | Change |
 | --- | --- |
 | Rules engine | The rules for a snap fit's two ends. A hook's arm is as thick as Bayer's beam formula allows within the material's strain limit: its tensile strength over its Young's modulus, the lower of along and across the layers, and 60 % of that for repeated use. The moduli are a new data file, `crates/acw-rules/data/snap_fit.toml`. The root fillet is half the thickness, the lead rises at 30 degrees. A catch is the barb grown by the fit class's clearance. |
 | Executors | `add_snap_fit` runs in the core, like `add_pin`. A hook's `fit_source` names the material. |
 | Worker API | `rebuild_part` takes the `snap_fit` feature. |
+
+### Changes in version 0.71
+
+Version 0.71 runs every test layer with one command, in CI on each commit and before each release (ACW-75, NF-23).
+
+| Area | Change |
+| --- | --- |
+| Repository layout | `tools/run_tests.py` runs each test layer with one command. |
+| Tests | A layer runs with `python tools/run_tests.py <layer>`, and CI's jobs call the same command. The workflow layer drives the Single part flow through the app with a scripted model and the real geometry worker; the Print feedback flow with its round of fit feedback is a pending layer until ACW-66 builds it. The injection set and the secret scan run as test targets of their names. Injection, recovery and workflow tests need no model, so they run on every commit. A release first checks that every layer is built and that its tag is the app's version, then runs every layer on Windows and Linux and the evaluation suite with the model's key, and only then makes its draft. Pull requests leave the installers to main, to a manual run and to releases (working choices on ACW-75 that the owner can change). |
 
 ### Changes in version 0.70
 
@@ -1618,7 +1627,7 @@ Four gates guard the core: one for tool calls, one for imported text, one for sc
 
 ## Code organisation, build and test
 
-One repository holds a Cargo workspace, a Python package for the workers and the Svelte app. Each layer has one test command, and CI runs them all on Windows and Linux.
+One repository holds a Cargo workspace, a Python package for the workers and the Svelte app. Each test layer has one command, `python tools/run_tests.py <layer>`, and CI runs them all on Windows and Linux.
 
 ### Repository layout
 
@@ -1652,6 +1661,7 @@ ai-cad-workbench/
   schemas/                # generated JSON Schemas: tools, feature graph, files
   eval/tasks/             # evaluation tasks with hidden checks
   golden/                 # golden tests: each project folder, its rebuild_part requests and the expected solids
+  tools/                  # run_tests.py: one command for each test layer
   spike/                  # R0 only: spike scripts and the two reference tests; never shipped
   .github/                # pull request template
 ```
@@ -1678,9 +1688,17 @@ ai-cad-workbench/
 | Injection | Outside text holds every later `io` call of the conversation to a click, reaches the model only inside tool results, and offers no `never_ai` tool. From the tool layer through the agent to the app, with a hostile slicer preset (`tests/injection.rs` in `acw-tools`, `acw-agent` and `acw-app`; NF-12) | `cargo test --workspace --locked --test injection -- --include-ignored` | Every commit |
 | Secrets | No file the repository holds, or `git add` would add, has the shape of a credential, besides a listed set of made-up test keys. One session saves two keys and sends one to a stand-in model that quotes it back: no file it wrote, and nothing the window got, holds either (`crates/acw-app/tests/secrets.rs`; NF-13) | `cargo test --workspace --locked --test secrets` | Every commit |
 | Dependencies | Locks with hashes, no reporter or updater, only `acw-net` connects out (`crates/acw-app/tests/dependencies.rs`; NF-14, NF-16, NF-17) | cargo test | Every commit |
+| Workflow, scripted | Each flow of spec section 2 that the release contains, end to end through the app's commands, with a scripted model and the real geometry worker. Single part goes from the request through the plan, the build, Verify, the slicer file and the print record to a calibrated fit table (`crates/acw-app/tests/workflow.rs`). Print feedback, with its round of fit feedback, is the pending layer `feedback` until ACW-66 builds it, so a release waits for it. Both run on a part of their own until the reference project's parts are designed (ACW-14) | cargo test with the geometry worker | Every commit |
 | Recovery, workflow | Planted failures, end-to-end flows; hostile text in STEP metadata and datasheets once R2 imports them | acw-eval scenarios | Every release |
 | Agent evaluation | 20 tasks in R1, 60 by R3, per configured model | acw-eval | Nightly and before each release |
 | Physical | Fit coupon, motor mount, bearing seat; split joint and gear mesh from R2 | Owner’s P1 | Every release |
+
+Each layer runs with one command, `python tools/run_tests.py <layer>`; `--list` shows the layers and their commands. `commit` runs every layer of a commit, and `release` every layer of a release. A Rust test target belongs to the unit layer unless a layer names it. A target with ignored tests must say what they need (the geometry worker, a live model or a person), or the command refuses to run, so no test is left out of every layer. A layer that is not built yet is pending, and it fails a release. Tests through the real geometry worker are the kernel suites. The command stages the worker's Python for them, as the installer ships it, whenever the worker's files changed. Suites that call a real model, whose key they need and whose use costs money, are the model suites.
+
+- **Each pull request and each push to main:** every layer of a commit, the kernel suites on Linux. A change to Markdown files alone runs them too, so the secret scan covers it.
+- **Each push to main, and a manual run of CI on a branch:** the installers too, built, installed and started.
+- **A release** (a tag `v*`, `.github/workflows/release.yml`): a gate first fails on a pending layer, or on a tag that is not the app's version, before any build. Then every layer on Windows and Linux, the kernel and UI suites included, the installers, and the model suites in a job of their own that alone gets the key. Only when all pass is a draft GitHub release made with the installers.
+- **Weekly:** the live check (`.github/workflows/live-models.yml`).
 
 ## Evolution by release
 
