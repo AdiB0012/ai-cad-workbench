@@ -69,7 +69,8 @@ pub enum Geometry {
     Building,
     /// The rebuild of this version stopped without a result: the worker
     /// crashed, ran out of time or could not start. That says nothing about
-    /// the part, but the app tries again only once the part changes.
+    /// the part, but the app tries again only once the part or its target
+    /// changes.
     Stopped,
     /// The part rebuilds to at least one body.
     Built,
@@ -190,7 +191,8 @@ pub enum Blocker {
     /// that have no result wait for it.
     Building,
     /// The rebuild of this version stopped without a result, and the app
-    /// tries again only once the part changes. The part's checks say why.
+    /// tries again only once the part or its target changes. The part's
+    /// checks say why.
     RebuildStopped,
     /// The part has no target the checks can use (F-800).
     NoTarget,
@@ -309,7 +311,8 @@ fn next_step(
                 }
             }));
             // A check without a result waits for the rebuild: while it runs,
-            // and after one that stopped, until the part changes.
+            // and after one that stopped, until the part or its target
+            // changes.
             if facts.geometry == Geometry::Built && facts.target.is_some() {
                 blockers.extend(
                     facts
@@ -955,8 +958,9 @@ mod tests {
             )
         );
 
-        // A rebuild that stopped runs again only once the part changes: it
-        // is named, and the checks without a result wait for it too.
+        // A rebuild that stopped runs again only once the part or its
+        // target changes: it is named, and the checks without a result
+        // wait for it too.
         let stopped = Facts {
             geometry: Geometry::Stopped,
             ..modeled()

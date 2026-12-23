@@ -222,6 +222,64 @@ fn undo_takes_the_whole_change_back() {
     assert_eq!(state(&path), &before);
 }
 
+/// F-805: the envelope lists each hole and joint the new target resizes,
+/// so the user and the model see it before the parts rebuild. A part that
+/// keeps its own target is not in it.
+#[test]
+fn a_new_target_lists_the_sizes_it_moves() {
+    let mut path = car_with_targets(builtin());
+    let clip = |part: &str| {
+        json!({
+            "schema_version": 1, "part": part, "bodies": ["main"],
+            "features": [
+                { "type": "sketch", "id": "s", "intent": "i-1", "on": { "plane": "XY" },
+                  "entities": [{ "id": "c", "circle": { "centre": ["0 mm", "0 mm"], "d": "60 mm" } }] },
+                { "type": "extrude", "id": "base", "intent": "i-1", "profile": "s",
+                  "distance": "10 mm", "operation": "new" },
+                { "type": "snap_fit", "id": "clip", "intent": "i-1", "on": { "face": "base.end" },
+                  "at": [{ "id": "a", "at": ["0 mm", "0 mm"] }], "end": "hook", "toward": "90 deg",
+                  "length": "15 mm", "width": "6 mm", "undercut": "1.2 mm", "use": "once",
+                  "fit": "loose" }
+            ]
+        })
+    };
+    let mut state = state(&path).clone();
+    // The lid keeps PLA as its own target.
+    let mut lid = clip("lid");
+    lid["target"] = json!(state.default_target().unwrap());
+    let intent = acw_core::Intent {
+        part: None,
+        feature: None,
+        text: "A clip".into(),
+        author: acw_core::Author::User,
+        at: AT.into(),
+    };
+    state
+        .apply(
+            &ChangeSet::default()
+                .add_intent("i-1", intent)
+                .set_part("chassis", clip("chassis"))
+                .set_part("lid", lid),
+        )
+        .unwrap();
+    path = CommandPath::new(
+        Registry::new(),
+        Box::new(LibraryExecutor::new(builtin())),
+        Box::new(Unchecked),
+        Transactions::new(state, 0),
+    );
+    let petg = ok(&mut path, json!({ "material": "petg" }));
+    assert_eq!(petg.measure["parts"], json!(["chassis"]));
+    assert_eq!(
+        petg.measure["sizes"],
+        json!([{ "part": "chassis", "feature": "clip", "size": "thickness_mm",
+                 "was_mm": 1.704, "now_mm": 1.724 }])
+    );
+    // Another plate moves no size.
+    let plate = ok(&mut path, json!({ "nozzle_mm": 0.6 }));
+    assert_eq!(plate.measure["sizes"], json!([]));
+}
+
 /// AD-13: the library moves on, the project does not until the user says.
 #[test]
 fn a_target_keeps_its_values_until_it_is_refreshed() {

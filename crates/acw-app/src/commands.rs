@@ -1398,6 +1398,19 @@ pub async fn fix_dismiss<R: Runtime>(
     in_background(app, bench, |wb, at| wb.fix_dismiss(at)).await
 }
 
+/// Closes the list of what the last change of target did (F-805).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn target_change_dismiss<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+) -> Result<Applied, Failure> {
+    in_background(app, bench, |wb, _| {
+        wb.target_change_dismiss();
+        Ok(())
+    })
+    .await
+}
+
 /// Stops the AI turn under way: its reply, what it said so far staying,
 /// and its tool call in the worker (F-209, F-309).
 #[tauri::command(rename_all = "snake_case")]

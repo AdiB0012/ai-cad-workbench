@@ -1,6 +1,7 @@
 //! `apply_calibration@1`: move the project to the user's calibrated fit
 //! tables and list what that changes (F-501, AD-13; Appendix A, 2.19).
 
+use acw_core::fits::MovedSizes;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -70,8 +71,8 @@ pub struct MovedTarget {
     pub fit_source: String,
 }
 
-/// One number of a hole by kind, or of a joint's female end, that the new
-/// table changed.
+/// One number a new fit table or a new target moved: of a hole by kind, a
+/// joint's female end, or a snap-fit hook's arm.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SizeMeasure {
@@ -81,6 +82,24 @@ pub struct SizeMeasure {
     pub size: String,
     pub was_mm: f64,
     pub now_mm: f64,
+}
+
+impl SizeMeasure {
+    /// Each number of `moved`, as a tool's answer and the window list it.
+    pub fn of(moved: &[MovedSizes]) -> Vec<Self> {
+        moved
+            .iter()
+            .flat_map(|feature| {
+                feature.sizes.iter().map(|size| Self {
+                    part: feature.part.clone(),
+                    feature: feature.feature.clone(),
+                    size: size.size.to_string(),
+                    was_mm: size.was_mm,
+                    now_mm: size.now_mm,
+                })
+            })
+            .collect()
+    }
 }
 
 pub struct ApplyCalibration;

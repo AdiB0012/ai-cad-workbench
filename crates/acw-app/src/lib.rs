@@ -32,6 +32,7 @@ pub mod selection;
 pub mod settings;
 pub mod startup;
 pub mod target;
+pub mod target_change;
 pub mod turn;
 pub mod workbench;
 
@@ -160,6 +161,7 @@ pub fn builder<R: Runtime>(builder: tauri::Builder<R>, shell: Shell) -> tauri::B
             commands::fix_back,
             commands::fix_accept,
             commands::fix_dismiss,
+            commands::target_change_dismiss,
             commands::chat_stop,
             commands::chat_confirm,
             commands::limits_set,

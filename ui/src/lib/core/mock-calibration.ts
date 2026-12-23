@@ -230,6 +230,25 @@ export function sizeChanges(
   });
 }
 
+/** The pinned table of a target that pins its default: the fits slice's default for its printer and material. */
+export type DefaultOf = (target: TargetView) => FitTableView | undefined;
+
+/**
+ * Each fit the targets of `now` size otherwise than those of `was`, as
+ * `acw_core::fits::moved_sizes` lists it: both on the features of `now`, so
+ * an edit is not taken for the target's doing.
+ */
+export function changedSizes(was: Calibrated, now: Calibrated, defaultOf: DefaultOf, corrections: Record<string, number>): CalibrationSize[] {
+  const table = (made: MadeFor | null, { pins = {} }: Calibrated) => (made?.target ? (pins[made.name] ?? defaultOf(made.target)) : undefined);
+  return now.parts.flatMap((part) => {
+    const before = was.parts.find((p) => p.id === part.id);
+    const after = table(part.made_for, now);
+    if (!before || !after) return [];
+    const sizes = sizeChanges(part, table(before.made_for, was), after, corrections);
+    return sizes.filter(({ feature }) => before.features.some((f) => f.id === feature));
+  });
+}
+
 /** Why a call that names no target moves none, in the core's words. */
 function nothingMoves(used: MadeFor[]): string {
   const broken = used.filter((m) => !m.target).map((m) => `"${m.name}"`);
@@ -245,9 +264,6 @@ function nothingMoves(used: MadeFor[]): string {
   }
   return why.join('; ');
 }
-
-/** The pinned table of a target that pins its default: the fits slice's default for its printer and material. */
-export type DefaultOf = (target: TargetView) => FitTableView | undefined;
 
 /**
  * Runs `apply_calibration` on `model`: each target it moves takes the
@@ -299,6 +315,7 @@ export function mockApplyCalibration(
   }
   const nextPins = { ...pins };
   for (const [name, { table }] of moves) nextPins[name] = table;
+  const next = { parts, made_for: moved(model.made_for), pins: nextPins };
   const warnings: ToolWarning[] = parts.flatMap((part) => {
     const feature = part.made_for?.target?.calibrated === false ? part.features.find(takesFits) : undefined;
     return feature
@@ -306,7 +323,7 @@ export function mockApplyCalibration(
       : [];
   });
   return {
-    model: { parts, made_for: moved(model.made_for), pins: nextPins },
+    model: next,
     measure: {
       targets: [...moves].map(([target, { made, table, was }]) => {
         const { printer, nozzle_mm, material, plate } = made.target as TargetView;

@@ -1,6 +1,6 @@
 {
   "catalogue_version": 1,
-  "description": "Appendix A, version 0.22: full definitions of the 34 most-used R1 tools, and of record_print and apply_calibration, which the window calls. The envelope, effects, risks and error codes follow docs/architecture.md, 'Tool layer contract'.",
+  "description": "Appendix A, version 0.24: full definitions of the 34 most-used R1 tools, and of record_print and apply_calibration, which the window calls. The envelope, effects, risks and error codes follow docs/architecture.md, 'Tool layer contract'.",
   "$defs": {
     "id": {
       "type": "string",
@@ -1164,7 +1164,7 @@
       "executor": [
         "core"
       ],
-      "summary": "Change the project's or a part's manufacturing target: printer, nozzle, plate and material. The fit table follows from the printer and the material. Lists the parts it changes.",
+      "summary": "Change the project's or a part's manufacturing target: printer, nozzle, plate and material. The fit table follows from the printer and the material. Lists the parts it changes and the hole and fit sizes that move.",
       "requirements": [
         "F-800",
         "F-805"
@@ -1220,7 +1220,8 @@
           "target",
           "made_for",
           "fit_source",
-          "parts"
+          "parts",
+          "sizes"
         ],
         "additionalProperties": false,
         "properties": {
@@ -1246,6 +1247,39 @@
               "type": "string"
             },
             "description": "The parts whose target, or its values, the call changed."
+          },
+          "sizes": {
+            "type": "array",
+            "description": "Each size the new target moved: the holes and joints that take a fit, and the arms of snap-fit hooks, as thick as the material allows (F-805).",
+            "items": {
+              "type": "object",
+              "required": [
+                "part",
+                "feature",
+                "size",
+                "was_mm",
+                "now_mm"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "part": {
+                  "type": "string"
+                },
+                "feature": {
+                  "type": "string"
+                },
+                "size": {
+                  "type": "string",
+                  "description": "The number's name in the rebuild, such as diameter_mm."
+                },
+                "was_mm": {
+                  "type": "number"
+                },
+                "now_mm": {
+                  "type": "number"
+                }
+              }
+            }
           }
         }
       },
@@ -1269,6 +1303,15 @@
           "fit_source": "default:bambu-lab-p1s/petg",
           "parts": [
             "motor_mount"
+          ],
+          "sizes": [
+            {
+              "part": "motor_mount",
+              "feature": "clip",
+              "size": "thickness_mm",
+              "was_mm": 1.704,
+              "now_mm": 1.724
+            }
           ]
         },
         "warnings": [

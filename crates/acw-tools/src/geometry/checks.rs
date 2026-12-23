@@ -28,8 +28,9 @@ pub struct PartChecked {
     /// call waits, as the caller asked.
     pub waiting: Vec<Check>,
     /// Why a check that was asked for has no result, such as a worker that
-    /// crashed. Without `run`, a crash is reported until the part changes,
-    /// so a caller that runs what waits does not run it for ever.
+    /// crashed. Without `run`, a crash is reported until the part changes
+    /// or [`Gate::retry_checks`] lets go of it, so a caller that runs what
+    /// waits does not run it for ever.
     pub failed: Option<ToolError>,
 }
 
@@ -208,6 +209,18 @@ impl Gate {
         checked.checks.results.sort_by_key(|r| order(r.check));
         checked.waiting.sort_by_key(|&c| order(c));
         Ok(checked)
+    }
+
+    /// Lets the checks of `part` in `state` run again where only the
+    /// worker's trouble kept them from it: a crash, a time limit or a
+    /// kernel that did not load, in the check or in the rebuild before it.
+    /// Without this they wait until the part changes. A change of the
+    /// part's target asks for a new look, so it calls this (F-805).
+    pub fn retry_checks(&mut self, state: &ProjectState, part: &str) {
+        if let Request::Made(request) = Self::request(state, part, &state.params().evaluate()) {
+            self.checks
+                .forget_failures(&version(&request), |failed| !failed.lasting);
+        }
     }
 
     /// Ask the worker for `checks` of the part `request` carries, and keep

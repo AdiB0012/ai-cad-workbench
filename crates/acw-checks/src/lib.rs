@@ -571,6 +571,17 @@ impl<E: Clone> Kept<E> {
         }
     }
 
+    /// Lets go of the failures of the part `version` that `drop` picks, of
+    /// any check and limits, so the next ask tries those checks again.
+    /// Results stay: a check is deterministic (NF-09).
+    pub fn forget_failures(&mut self, version: &str, drop: impl Fn(&E) -> bool) {
+        let prefix = format!("{version} ");
+        self.kept.retain(|key, outcome| {
+            !(key.starts_with(&prefix) && matches!(outcome, Err(err) if drop(err)))
+        });
+        self.order.retain(|key| self.kept.contains_key(key));
+    }
+
     fn touch(&mut self, key: &str) {
         self.order.retain(|k| k != key);
         self.order.push_back(key.to_string());

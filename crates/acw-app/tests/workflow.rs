@@ -87,6 +87,26 @@ fn line(id: &str, from: [f64; 2], to: [f64; 2]) -> Value {
     json!({ "id": id, "line": { "from_mm": from, "to_mm": to } })
 }
 
+/// The list of what the last change of target did, once every part on it is
+/// rebuilt and checked, which happens in the background (F-805).
+fn settled_change(run: &Run) -> Value {
+    let started = Instant::now();
+    loop {
+        let change = run.slices()["target_change"].clone();
+        let parts: Vec<&Value> = change["groups"]
+            .as_array()
+            .unwrap_or_else(|| panic!("no change of target: {change}"))
+            .iter()
+            .flat_map(|group| group["parts"].as_array().unwrap())
+            .collect();
+        if parts.iter().all(|part| !part["after"].is_null()) {
+            return change;
+        }
+        assert!(started.elapsed() < Duration::from_secs(60), "{change}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 /// The flow "Single part" (spec section 2, R1; UC-01): a description in
 /// words, then clarify, plan, build, check, print and report the fit. The
 /// part is a motor mount, as the reference project's first spike part.
@@ -244,9 +264,39 @@ fn a_single_part_goes_from_words_to_a_print_and_a_fit_report() {
         .unwrap_or_else(|| panic!("no table for {printer} and {material}: {tables}"))
         .clone();
     assert_eq!(table["calibrated"], true, "{table}");
-    // ACW-82: the parts built on the default fits move to the calibrated
-    //   table in one undoable step (F-501). The mount's screw holes then
-    //   change, so its print shows as outdated (F-903).
+
+    // The part built on the default fits moves to the calibrated table in
+    // one step (F-501). Its screw holes change, so it is rebuilt and
+    // checked again for the new target, and the window lists what came of
+    // it (F-805): the holes' new diameter, and the print now outdated.
+    let click = json!({ "tool": "apply_calibration", "input": {}, "label": "Use calibrated fits",
+        "confirmed": true });
+    run.change("edit_call", click);
+    let change = settled_change(&run);
+    assert_eq!(change["groups"].as_array().unwrap().len(), 1, "{change}");
+    assert_eq!(change["groups"][0]["kind"], "fit_table", "{change}");
+    let mount = &change["groups"][0]["parts"][0];
+    assert_eq!(mount["part"], "mount", "{change}");
+    assert_eq!(mount["before"]["status"], "fit_confirmed", "{change}");
+    assert_eq!(mount["after"]["status"], "checked", "{change}");
+    assert_eq!(mount["after"]["outdated"], true, "{change}");
+    assert_eq!(mount["status_changed"], true, "{change}");
+    // Every check ran on the new holes and passes as before.
+    assert_eq!(mount["checks"], json!([]), "{change}");
+    assert_eq!(mount["error"], Value::Null, "{change}");
+    let size = &mount["sizes"][0];
+    assert_eq!(size["feature"], "screws", "{change}");
+    assert_eq!(size["size"], "diameter_mm", "{change}");
+    assert_ne!(size["was_mm"], size["now_mm"], "{change}");
+    // One undo takes the step back, and the print and its report count again.
+    let revision = run.slices()["project"]["revision"].clone();
+    run.invoke("edit_undo", json!({ "based_on": revision }))
+        .unwrap();
+    let back = settled_change(&run);
+    assert_eq!(
+        back["groups"][0]["parts"][0]["after"]["status"], "fit_confirmed",
+        "{back}"
+    );
 
     // The project opens again with the part as it was accepted.
     run.invoke("project_close", json!({})).unwrap();

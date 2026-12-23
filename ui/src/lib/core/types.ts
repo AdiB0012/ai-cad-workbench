@@ -276,6 +276,8 @@ export interface Slices {
   targets: TargetChoices;
   /** Each part's print checks against its target, in the model's order (F-504, F-802). */
   checks: PartChecks[];
+  /** What the last change of target did, until the user closes the list, or `null` (F-805). */
+  target_change: TargetChangeView | null;
   /** The first-run guide (spec section 7, "First run"). */
   first_run: FirstRunView;
 }
@@ -393,6 +395,51 @@ export interface CalibrationMeasure {
   targets: MovedTarget[];
   parts: string[];
   sizes: CalibrationSize[];
+}
+
+/** What the last change of target did, by what the parts were and are made for (F-805). */
+export interface TargetChangeView {
+  /** The model's revision that made it. */
+  revision: number;
+  groups: TargetGroup[];
+}
+
+export interface TargetGroup {
+  /** Other choices, the same ones on another fit table, or the same ones with other values. */
+  kind: 'target' | 'fit_table' | 'values';
+  was: MadeFor | null;
+  now: MadeFor | null;
+  /** Where the fit tables came from, such as `default:bambu-lab-p1s/pla`, for the kind `fit_table`. */
+  fits: { was: string; now: string } | null;
+  parts: RetargetedPart[];
+}
+
+/** What a change of target did to one part. */
+export interface RetargetedPart {
+  part: string;
+  /** `null` when its checks had not ended before the change. */
+  before: Standing | null;
+  /** `null` while its checks run. */
+  after: Standing | null;
+  status_changed: boolean;
+  /** The checks that came out otherwise than before. */
+  checks: CheckChange[];
+  /** Why a check has no result now, unless that is how it was before. */
+  error: Failure | null;
+  /** Its geometry changed too, so its status and checks are not the target's doing alone. */
+  edited: boolean;
+  sizes: CalibrationSize[];
+}
+
+/** A part's lifecycle status with its notes, as the project tree words it (F-900). */
+export type Standing = Pick<Lifecycle, 'status' | 'warnings' | 'failed' | 'outdated'>;
+
+export interface CheckChange {
+  check: CheckName;
+  /** `null` when it had no result before. */
+  was: PrintCheckStatus | null;
+  /** `null` when the new target lacks what it measures against. */
+  now: CheckResult | null;
 }
 
 /** One hole, seat or joint that `propose_fit_correction` corrects for its part alone (F-904). */
@@ -1466,6 +1513,8 @@ export interface Commands {
   fix_accept: { args: { label: string }; result: Applied };
   /** Keeps the last good state and clears the fixes slice (F-214). */
   fix_dismiss: { args: NoArgs; result: Applied };
+  /** Closes the list of what the last change of target did (F-805). Its checks go on. */
+  target_change_dismiss: { args: NoArgs; result: Applied };
   /** Stops the turn under way, also a tool call it runs or a click it waits for; what it said stays (F-309, F-209). */
   chat_stop: { args: NoArgs; result: Applied };
   /** The user's click on the call that waits: `allow` runs it, otherwise the model hears that the user declined (F-209, NF-12). */
@@ -1542,6 +1591,7 @@ export type ChangeCommand =
   | 'fix_back'
   | 'fix_accept'
   | 'fix_dismiss'
+  | 'target_change_dismiss'
   | 'chat_stop'
   | 'chat_confirm'
   | 'limits_set'

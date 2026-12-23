@@ -173,7 +173,7 @@ test('a rebuild that stopped is named as stopped, and links to the reason in the
   await blocker(page, 'the stopped rebuild').click();
   await expect(checksOf(page, 'motor_mount')).toBeFocused();
   await expect(checksOf(page, 'motor_mount')).toContainText(
-    'Not checked: its rebuild stopped (the geometry worker crashed). It runs again once the part changes.',
+    'Not checked: its rebuild stopped (the geometry worker crashed). It runs again once the part or its target changes.',
   );
 
   // A change to the part rebuilds it again.

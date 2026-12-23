@@ -4,14 +4,15 @@ import { mockApplyCalibration, mockFitFlag, pinnedNew, takesFits, type Library }
 import { MOCK_MODELED } from './core/mock-lifecycle';
 import { mockSetTarget } from './core/mock-targets';
 import {
-  appliedLines,
   dimension,
   featureLine,
   featureOfFace,
   fitKind,
+  fitOrigin,
   fitsDetail,
   fitsLabel,
   fitsStep,
+  partSizeLine,
   saidLine,
   sizeLine,
 } from './fits';
@@ -226,15 +227,11 @@ describe('the flag on default fits (F-501)', () => {
     const size = { part: 'lid', feature: 'inserts', size: 'diameter_mm', was_mm: 4.404, now_mm: 4.2 };
     expect(sizeLine(size)).toBe('inserts in lid: Ø 4.404 → 4.20 mm');
     expect(sizeLine({ ...size, size: 'neck_mm' })).toBe('inserts in lid: neck 4.404 → 4.20 mm');
-    const line = 'Bambu Lab P1S · 0.4 mm nozzle · PETG · Bambu Textured PEI Plate';
-    const targets = [{ target: PETG.name, made_for: line, was: 'default:bambu-lab-p1s/petg', fit_source: 'calibrated:bambu-lab-p1s/petg' }];
-    expect(appliedLines({ targets, parts: ['lid'], sizes: [size] }, [null, PETG])).toEqual([
-      `Your calibration is in use for ${line}. Undo brings the old sizes back.`,
-      'inserts in lid: Ø 4.404 → 4.20 mm',
-    ]);
-    expect(appliedLines({ targets, parts: [], sizes: [] }, [])).toEqual([`Your calibration is in use for ${line}. No size changed.`]);
+    // Below the part's name, the line leaves it out.
+    expect(partSizeLine(size)).toBe('inserts: Ø 4.404 → 4.20 mm');
+    // A snap-fit hook's arm follows the material (F-503).
+    expect(partSizeLine({ ...size, size: 'thickness_mm' })).toBe('inserts: arm thickness 4.404 → 4.20 mm');
     setLocale('de');
-    expect(appliedLines({ targets, parts: [], sizes: [] }, [PETG])[0]).toContain('0,4-mm-Düse');
     expect(sizeLine(size)).toBe('inserts in lid: Ø 4,404 → 4,20 mm');
   });
 });
@@ -259,8 +256,11 @@ describe('fit feedback in words (F-904)', () => {
     const back = { ...flag, fit_source: 'default:bambu-lab-p1s/petg', ready: [PETG.name], ready_corrected: true };
     expect(fitsLabel(back)).toBe('Default fits');
     expect(fitsDetail(back, LID, PETG)).toMatch(/The table that your prints corrected is ready to use\.$/);
-    const targets = [{ target: PETG.name, made_for: '', was: back.fit_source, fit_source: flag.fit_source }];
-    expect(appliedLines({ targets, parts: [], sizes: [] }, [PETG])[0]).not.toContain('calibration');
+    expect([back, flag, { fit_source: 'calibrated:bambu-lab-p1s/petg' }].map((f) => fitOrigin(f.fit_source))).toEqual([
+      'default',
+      'corrected',
+      'calibrated',
+    ]);
   });
 
   it('names a fit and the size to measure by its kind', () => {

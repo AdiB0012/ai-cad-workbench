@@ -24,7 +24,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::error::Error;
-use crate::fits::{FitPoint, FitSize, FitUse, Fits};
+use crate::fits::{ArmUse, FitPoint, FitSize, FitUse, Fits};
 use crate::graph::{
     AlignmentPin, AxisRef, BaseAxis, BasePlane, BasePlaneRef, Boolean, BooleanOperation, Chamfer,
     Count, Direction, Dovetail, DovetailEnd, Entity, Expect, Extrude, FaceRef, Feature, Fillet,
@@ -88,12 +88,15 @@ pub fn request(graph: &PartGraph, values: &Evaluation) -> Result<Value, Error> {
     build(graph, values, &fits).map(|b| b.request)
 }
 
-/// A part's `rebuild_part` request, and the features whose numbers came
-/// from its fit table, in the order of the features.
+/// A part's `rebuild_part` request, and what its target decided: the
+/// features whose numbers came from its fit table, and the snap-fit hooks
+/// whose arms are as thick as its material allows, each in the order of the
+/// features.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Build {
     pub request: Value,
     pub fits: Vec<FitUse>,
+    pub arms: Vec<ArmUse>,
     /// The holes, seats and joints a print of the part can be reported on
     /// (F-904), in the order of the features.
     pub points: Vec<FitPoint>,
@@ -139,6 +142,7 @@ pub fn build(graph: &PartGraph, values: &Evaluation, fits: &Fits) -> Result<Buil
     Ok(Build {
         request: json!({ "part": graph.part, "features": features }),
         fits: r.fit_uses,
+        arms: r.arm_uses,
         points: r.fit_points,
     })
 }
@@ -598,6 +602,8 @@ struct Resolver<'g> {
     fits: &'g Fits,
     /// The features that took numbers from the fit table, in order.
     fit_uses: Vec<FitUse>,
+    /// The snap-fit hooks sized from the target's material, in order.
+    arm_uses: Vec<ArmUse>,
     /// The holes, seats and joints a print can be reported on (F-904).
     fit_points: Vec<FitPoint>,
     /// The features resolved so far that place standard parts and nothing
@@ -623,6 +629,7 @@ impl<'g> Resolver<'g> {
             used: BTreeMap::new(),
             fits,
             fit_uses: Vec::new(),
+            arm_uses: Vec::new(),
             fit_points: Vec::new(),
             standard: BTreeSet::new(),
         };
@@ -1988,6 +1995,7 @@ impl<'g> Resolver<'g> {
             "id": id, "type": "snap_fit", "body": body, "on": on, "end": snap_end(f.end),
             "toward_deg": toward,
         });
+        let mut hook = None;
         let catch = match f.end {
             SnapEnd::Hook => {
                 let what = "a snap fit's hook";
@@ -2019,6 +2027,7 @@ impl<'g> Resolver<'g> {
                 out["thickness_mm"] = json!(sized.thickness_mm);
                 out["root_fillet_mm"] = json!(sized.root_fillet_mm);
                 out["lead_mm"] = json!(sized.lead_mm);
+                hook = Some(sized);
                 None
             }
             SnapEnd::Catch => {
@@ -2049,6 +2058,12 @@ impl<'g> Resolver<'g> {
         if let Some((target, table, sized_by, own, sized)) = catch {
             self.joint_point(id, "snap_fit", FitBasis::catch(&sized, &sized_by), own);
             self.took(id, target, table, own, FitSize::SnapCatch(sized));
+        }
+        if let Some(size) = hook {
+            self.arm_uses.push(ArmUse {
+                feature: id.to_string(),
+                size,
+            });
         }
         self.faces_on.insert(id, body);
         Ok(out)

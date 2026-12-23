@@ -47,6 +47,7 @@ import type {
   Slicer,
   SlicerView,
   Slices,
+  TargetChangeView,
 } from './core';
 
 /** How often a resync asks again while patches keep overtaking it. */
@@ -115,6 +116,8 @@ export class CoreState {
   keys = $state<KeysView>({ providers: [], error: null });
   /** Each part's print checks against its target (F-504, F-802): the core's checks slice. */
   checks = $state<PartChecks[]>([]);
+  /** What the last change of target did, until the user closes the list (F-805): the core's target_change slice. */
+  targetChange = $state<TargetChangeView | null>(null);
   /** The built-in materials, the user's edits and added materials (F-502): the core's materials slice. */
   materials = $state<MaterialsView>({ materials: [], editable: false, error: null });
   /** The built-in and imported printers, and the one new projects start with (F-500): the core's printers slice. */
@@ -329,6 +332,7 @@ export class CoreState {
     if (set.costs !== undefined) this.costs = set.costs;
     if (set.targets !== undefined) this.targets = set.targets;
     if (set.checks !== undefined) this.checks = set.checks;
+    if (set.target_change !== undefined) this.targetChange = set.target_change;
     if (set.first_run !== undefined) this.firstRun = set.first_run;
     this.revision = revision;
     const still = [];
@@ -584,6 +588,11 @@ export class CoreState {
   /** Keeps the last good state and is done with the failure (F-214). */
   dismissFixes(): Promise<boolean> {
     return this.run('fix_dismiss');
+  }
+
+  /** Closes the list of what the last change of target did (F-805). */
+  dismissTargetChange(): Promise<boolean> {
+    return this.run('target_change_dismiss');
   }
 
   /**

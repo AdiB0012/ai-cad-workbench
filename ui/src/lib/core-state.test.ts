@@ -27,6 +27,7 @@ const EMPTY: Slices = {
   materials: { materials: [], editable: false, error: null },
   targets: { printers: [], materials: [] },
   checks: [],
+  target_change: null,
   first_run: { open: false, printer_picked: false, printable_s: null },
 };
 

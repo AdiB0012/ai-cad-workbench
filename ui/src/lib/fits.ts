@@ -1,20 +1,10 @@
-// The Checks tab's words for a part's flag on default fits, and for what
-// `apply_calibration` changed (F-501). The core flags the part and sizes
-// its holes with the rules engine (AD-04); this file only words the flag
-// and the numbers. Feature ids come from the model and show as text (F-810).
-import type {
-  CalibrationMeasure,
-  CalibrationSize,
-  FeatureCorrection,
-  FeatureView,
-  FitFlag,
-  FitVerdict,
-  MadeFor,
-  PartView,
-  PastFit,
-} from './core';
+// The Checks tab's words for a part's flag on default fits (F-501), for a
+// size that another fit table or target moved (F-805), and for fit
+// corrections (F-904). The core flags the part and sizes its holes with the
+// rules engine (AD-04); this file only words the flag and the numbers.
+// Feature ids come from the model and show as text (F-810).
+import type { CalibrationSize, FeatureCorrection, FeatureView, FitFlag, FitVerdict, MadeFor, PartView, PastFit } from './core';
 import { locale, t, type MessageKey } from './i18n/index.svelte';
-import { madeForLine } from './target';
 
 /** What a feature that takes fit-table numbers is, as the tab names it: the plural and the singular. */
 const KINDS: Record<string, [MessageKey, MessageKey]> = {
@@ -134,6 +124,7 @@ const SIZES: Record<string, MessageKey> = {
   wide_mm: 'fits.size.wide',
   width_mm: 'fits.size.width',
   extend_mm: 'fits.size.extend',
+  thickness_mm: 'fits.size.thickness',
 };
 
 /** A size as the rules engine keeps it: to the micrometre, at least to 0.01 mm (NF-21). */
@@ -141,34 +132,25 @@ export function mm(value: number): string {
   return new Intl.NumberFormat(locale(), { minimumFractionDigits: 2, maximumFractionDigits: 3 }).format(value);
 }
 
-/** One changed number, such as "inserts in lid: Ø 4.404 → 4.217 mm". */
-export function sizeLine(size: CalibrationSize): string {
-  const key = SIZES[size.size];
-  return t('fits.changed', {
-    feature: size.feature,
-    part: size.part,
-    size: key ? t(key) : size.size,
-    was: mm(size.was_mm),
-    now: mm(size.now_mm),
-  });
+function sizeWords({ feature, size, was_mm, now_mm }: CalibrationSize) {
+  const key = SIZES[size];
+  return { feature, size: key ? t(key) : size, was: mm(was_mm), now: mm(now_mm) };
 }
 
-/**
- * What the move did, in lines: what is made with the calibration now, then
- * each number it changed. `known` holds what the project and its parts are
- * made for, which names a target in the user's language.
- */
-export function appliedLines(measure: CalibrationMeasure, known: (MadeFor | null)[]): string[] {
-  const sizes = measure.sizes.map(sizeLine);
-  const lines = measure.targets.map(({ target, made_for }) => {
-    const made = known.find((m) => m?.name === target);
-    return made?.target ? madeForLine(made, t) : made_for;
-  });
-  const targets = listed(lines);
-  if (measure.targets.every(({ fit_source }) => fit_source.startsWith(CORRECTED))) {
-    return [t('fits.appliedCorrected', { targets }), ...sizes];
-  }
-  return [t(sizes.length > 0 ? 'fits.applied' : 'fits.appliedSame', { targets }), ...sizes];
+/** One changed number with its part, such as "inserts in lid: Ø 4.404 → 4.217 mm". */
+export function sizeLine(size: CalibrationSize): string {
+  return t('fits.changed', { ...sizeWords(size), part: size.part });
+}
+
+/** The same below the part's name, such as "inserts: Ø 4.404 → 4.217 mm". */
+export function partSizeLine(size: CalibrationSize): string {
+  return t('fitCorrect.changed', sizeWords(size));
+}
+
+/** How a fit table came to be: a default one, one corrected from prints or the user's calibration. */
+export function fitOrigin(source: string): 'default' | 'corrected' | 'calibrated' {
+  if (source.startsWith(CORRECTED)) return 'corrected';
+  return source.startsWith('calibrated:') ? 'calibrated' : 'default';
 }
 
 /** The kind of a joint, a key of `KINDS`, by the feature type a print's row names. */

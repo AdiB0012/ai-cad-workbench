@@ -7,7 +7,7 @@
 // Test helpers sit outside #[test] functions, where clippy allows unwrap.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use acw_core::fits::FitSize;
+use acw_core::fits::{FitSize, moved_sizes};
 use acw_core::rebuild::{Build, part_build, part_request};
 use acw_core::{ChangeSet, Error, Intent, ProjectState};
 use acw_rules::fit::{FitTable, default_table};
@@ -273,4 +273,78 @@ fn a_pattern_copies_a_snap_fit() {
     let state = state(g, Some(target("pla", &table("pla"))));
     let values = state.params().evaluate();
     assert!(part_request(&state, "plate", &values).is_ok());
+}
+
+/// F-805: a hook takes nothing from the fit table, yet another material
+/// moves its arm, so the list of moved sizes names it, in the order of the
+/// features. A size that stays and a part that keeps its target are left
+/// out.
+#[test]
+fn another_material_moves_the_arm_and_the_holes_of_a_part() {
+    let mut both = graph(snap(json!({})));
+    both["features"].as_array_mut().unwrap().push(json!({
+        "type": "hole", "id": "insert", "intent": "i-3", "on": { "face": "plate.end" },
+        "kind": "heat_insert", "size": "M3",
+        "at": [{ "id": "a", "at": ["0 mm", "-10 mm"] }]
+    }));
+    let mut fixed = both.clone();
+    fixed["part"] = json!("fixed");
+    fixed["target"] = json!("own");
+    let mut before = state(both, Some(target("pla", &table("pla"))));
+    let own = ChangeSet::default()
+        .set_target("own", target("pla", &table("pla")))
+        .set_part("fixed", fixed);
+    before.apply(&own).unwrap();
+
+    // A softer shrink on the new table moves the hole as well.
+    let mut petg = table("petg");
+    petg.hole_shrink_mm = 0.1;
+    let mut after = before.clone();
+    after
+        .apply(&ChangeSet::default().set_target(TARGET, target("petg", &petg)))
+        .unwrap();
+    let listed = |after: &ProjectState| -> Vec<_> {
+        moved_sizes(&before, after)
+            .into_iter()
+            .map(|m| {
+                let sizes = m.sizes.iter().map(|s| (s.size, s.was_mm, s.now_mm));
+                (m.part, m.feature, sizes.collect::<Vec<_>>())
+            })
+            .collect()
+    };
+    let plate = |feature: &str, sizes| ("plate".to_string(), feature.to_string(), sizes);
+    let both = [
+        plate("clip", vec![("thickness_mm", 1.704, 1.724)]),
+        plate("insert", vec![("diameter_mm", 4.404, 4.217)]),
+    ];
+    assert_eq!(listed(&after), both);
+    assert!(listed(&before).is_empty());
+
+    // An edit that comes with the new target is not the target's doing: the
+    // insert is an M4 on both sides, and a new one was no size before.
+    let mut edited = after.part("plate").unwrap().clone();
+    let features = edited["features"].as_array_mut().unwrap();
+    let last = features.last_mut().unwrap();
+    last["size"] = json!("M4");
+    let mut another = last.clone();
+    another["id"] = json!("another");
+    another["at"] = json!([{ "id": "a", "at": ["10 mm", "-10 mm"] }]);
+    features.push(another);
+    after
+        .apply(&ChangeSet::default().set_part("plate", edited.clone()))
+        .unwrap();
+    let with_edit = listed(&after);
+    assert_eq!(with_edit.len(), 2, "{with_edit:?}");
+    assert_eq!(with_edit[0], both[0]);
+    let (_, feature, sizes) = &with_edit[1];
+    assert_eq!((feature.as_str(), sizes.len()), ("insert", 1));
+    let (name, was, now) = sizes[0];
+    assert!(name == "diameter_mm" && was > 5.6 && now > 5.6 && was > now);
+
+    // The edit alone moves nothing.
+    let mut only_edited = before.clone();
+    only_edited
+        .apply(&ChangeSet::default().set_part("plate", edited))
+        .unwrap();
+    assert!(listed(&only_edited).is_empty());
 }

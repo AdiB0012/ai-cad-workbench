@@ -173,6 +173,8 @@
     sending = false;
     // A command that failed shows in the notice.
     if (!result) return;
+    // F-805: the Checks tab says what the change did to the parts.
+    if (core.targetChange && core.targetChange.revision === core.project?.revision) view.show('targetChange');
     if (view.targetPicker !== mine) {
       // The user went on while the core worked: the picker that is open now
       // is another one, and a refusal shows in the notice too.
