@@ -88,8 +88,14 @@ for (const colorScheme of ['light', 'dark'] as const) {
         ['Mirror', ['Part', 'base', 'bolt_holes', 'Mirror plane', 'Name', 'Why']],
       ];
       await panel(page).locator('[data-action="selection.part.motor_mount"]').click();
+      const hints: Record<string, string> = {
+        Loft: 'A loft needs two sketches or more.',
+        Pattern: 'Pick the features to copy, here or in the project tree.',
+        Mirror: 'Pick the features to copy, here or in the project tree.',
+      };
       for (const [name, labels] of fields) {
         await button(page, name).click();
+        await expect(form(page, name)).toContainText(hints[name] ?? '');
         await expect(form(page, name).locator('label')).toHaveText(labels, { useInnerText: true });
         await expect(add(page, name)).toBeDisabled();
         await info.attach(`${name}, ${colorScheme}`, { body: await page.screenshot(), contentType: 'image/png' });
@@ -232,6 +238,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
       await button(page, 'Revolve').click();
       const revolve = form(page, 'Revolve');
       await expect(revolve.getByLabel('Sketch')).toHaveValue('');
+      await expect(revolve).toContainText('Pick a sketch, here or in the project tree.');
       await feature(page, 'motor_mount.outline').click();
       await expect(revolve.getByLabel('Sketch')).toHaveValue('outline');
       await revolve.getByLabel('Operation').selectOption('add');

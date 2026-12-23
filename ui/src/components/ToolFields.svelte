@@ -66,6 +66,8 @@
     adds: string | null;
   }
 
+  /** Whether the project tree stays usable beside the form, so a click there fills it. */
+  const beside = $derived(form.field === null);
   const name = $derived(toolName(form.tool.name));
   const part = $derived(core.parts.find((p) => p.id === form.target.part));
   const values = $derived<Values>({ ...startValues(form, part, name), ...typed });
@@ -103,6 +105,7 @@
   function hintFor(field: string, kind: FieldKind): string | null {
     if (kind.kind === 'quantity' && kind.words.length > 0) return t('form.words', { words: kind.words.join(', ') });
     if (kind.kind === 'sketch' && choicesOf('sketch', form, part).length === 0) return t('form.noSketch');
+    if (kind.kind === 'sketch' && beside && text(field) === '') return t('form.pickSketch');
     if (kind.kind === 'base' && text(field) === '') return t(kind.takes === 'edge' ? 'form.orEdge' : 'form.orFace');
     if (field.endsWith('angle_deg')) return t('form.fullTurn');
     if (field === 'direction' && form.tool.name === 'add_extrude' && cutsAway(values, part)) return t('form.cutsAway');
@@ -232,6 +235,8 @@
       </div>
       {#if kind.kind === 'sketches' && options.length > 0}
         <p class="hint">{t(options.length > 1 ? 'form.sketchesHint' : 'form.oneSketch')}</p>
+      {:else if beside && options.length > 0 && ticked.length === 0}
+        <p class="hint">{t('form.pickFeatures')}</p>
       {/if}
     </fieldset>
   {:else if kind.kind === 'pick'}
