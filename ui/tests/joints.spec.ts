@@ -234,7 +234,7 @@ test('without a face against it, the viewport asks for the other piece', async (
   expect(errors).toEqual([]);
 });
 
-test('a joint that waits for a click ends with a measurement and with its project', async ({ page }) => {
+test('a joint that waits for a click ends with a measurement, a form of the tool bar and its project', async ({ page }) => {
   await open(page);
   await openProject(page, 'gearbox', 2);
   const hint = page.getByText('Click the flat face of one piece, where the joint goes.');
@@ -253,6 +253,16 @@ test('a joint that waits for a click ends with a measurement and with its projec
   await page.keyboard.press('m');
   await expect(hint).toHaveCount(0);
   await page.keyboard.press('m');
+
+  // The tool bar's form takes clicks too, so the two never wait for one at the same time.
+  const hole = page.getByRole('toolbar', { name: 'Design tools' }).getByRole('button', { name: 'Hole', exact: true });
+  await hole.click();
+  await expect(hole).toHaveAttribute('aria-pressed', 'true');
+  await wait();
+  await expect(hole).toHaveAttribute('aria-pressed', 'false');
+  await hole.click();
+  await expect(hint).toHaveCount(0);
+  await hole.click();
 
   await wait();
   await page.evaluate(() => window.__acwMockCore?.pickFolder('/projects/floor'));

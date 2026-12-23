@@ -12,10 +12,9 @@
 
 <style>
   .bar {
-    position: absolute;
-    top: 12px;
-    left: 50%;
-    transform: translateX(-50%);
+    flex: none;
+    align-self: center;
+    pointer-events: auto;
     display: flex;
     gap: 2px;
     padding: 3px;

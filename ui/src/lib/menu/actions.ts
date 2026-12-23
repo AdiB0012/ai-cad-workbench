@@ -8,8 +8,9 @@ import type { CoreState } from '../core-state.svelte';
 import { isMessageKey, t } from '../i18n/index.svelte';
 import type { View } from '../view.svelte';
 import type { EditMenu } from './edit-menu.svelte';
-import { offersJoints, startOf } from '../joints/pieces';
 import { formsFor, rankOf, takesReferences, targetOf } from './forms';
+import { offersJoints, startOf } from '../joints/pieces';
+import type { FieldKind } from './schema';
 
 /** What the entries act on. */
 export interface MenuContext {
@@ -83,7 +84,11 @@ export function selectionEntries({ actions, core, view, menu }: MenuContext): En
       label: () => 'menu.tool',
       title: () => 'menu.toolTitle',
       params: () => ({ tool: toolName(form.tool.name) }),
+      enabled: () => !menu.sending,
+      why: () => (menu.sending ? 'design.sending' : null),
       run: () => {
+        // One form at a time: this one has the selection already.
+        menu.bar = null;
         menu.form = form;
         view.dialog = 'tool';
       },
@@ -98,6 +103,8 @@ export function selectionEntries({ actions, core, view, menu }: MenuContext): En
         id: 'selection.add_joint',
         label: () => 'menu.joint',
         title: () => 'menu.jointTitle',
+        enabled: () => !menu.sending,
+        why: () => (menu.sending ? 'design.sending' : null),
         run: () => menu.join(view, joint),
       },
     });
@@ -170,10 +177,17 @@ export function selectionEntries({ actions, core, view, menu }: MenuContext): En
   return entries;
 }
 
-/** The name of a field in a tool's form, or its own name when the app has none for it. */
+/** What to pick in the view for a field that takes a face or an edge. */
+export function pickHint(kind: Extract<FieldKind, { kind: 'pick' | 'base' }>): string {
+  if (kind.kind === 'pick' && kind.many) return t(kind.takes === 'edge' ? 'form.pickEdges' : 'form.pickFaces');
+  return t(kind.takes === 'edge' ? 'form.pickEdge' : 'form.pickFace');
+}
+
+/** The name of a field in a tool's form, or its own name when the app has none for it. One inside a group, such as `linear.count`, goes by its last word unless its path has a name. */
 export function fieldName(field: string): string {
-  const key: string = `field.${field}`;
-  return isMessageKey(key) ? t(key) : field;
+  const last = field.split('.').at(-1)!;
+  const key = [`field.${field}`, `field.${last}`].find(isMessageKey);
+  return key === undefined ? last : t(key);
 }
 
 /** A word a choice offers, such as `heat_insert`, as the form shows it. */

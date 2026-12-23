@@ -185,9 +185,9 @@
   <span class="dots" aria-hidden="true">{#each [1, 2, 3] as n (n)}<i class:on={n <= level}></i>{/each}</span>
 {/snippet}
 
-{#snippet textField(field: 'id' | 'intent' | 'count' | 'screw', placeholder = '')}
+{#snippet textField(field: 'id' | 'intent' | 'count' | 'screw', name: string, placeholder = '')}
   <label class="field">
-    <span>{fieldName(field)}</span>
+    <span>{name}</span>
     <input
       type="text"
       inputmode={field === 'count' ? 'numeric' : 'text'}
@@ -301,8 +301,8 @@
             {#if picked.adds_mm}<p>{t('joint.grows', { part: a.part, mm: mm(picked.adds_mm) })}</p>{/if}
             {#if picked.adds_b_mm}<p>{t('joint.grows', { part: b.part, mm: mm(picked.adds_b_mm) })}</p>{/if}
             <div class="fields">
-              {#if asks(picked.kind, 'count')}{@render textField('count', picked.count ? t('joint.places', { count: picked.count }) : `1–${MOST_PLACES}`)}{/if}
-              {#if asks(picked.kind, 'screw')}{@render textField('screw', 'M3')}{/if}
+              {#if asks(picked.kind, 'count')}{@render textField('count', t('joint.howMany'), picked.count ? t('joint.places', { count: picked.count }) : `1–${MOST_PLACES}`)}{/if}
+              {#if asks(picked.kind, 'screw')}{@render textField('screw', t('joint.screw'), 'M3')}{/if}
               <label class="field">
                 <span>{fieldName('fit')}</span>
                 <select value={typed.fit} onchange={(event) => change({ fit: event.currentTarget.value })}>
@@ -312,12 +312,12 @@
               </label>
               {#if asks(picked.kind, 'flip')}
                 <label class="field" title={t('joint.flipHint')}>
-                  <span>{fieldName('flip')}</span>
+                  <span>{t('joint.flip')}</span>
                   <input type="checkbox" checked={typed.flip} onchange={(event) => change({ flip: event.currentTarget.checked })} />
                 </label>
               {/if}
-              {@render textField('id')}
-              {@render textField('intent')}
+              {@render textField('id', fieldName('id'))}
+              {@render textField('intent', fieldName('intent'))}
             </div>
           </section>
         {/if}

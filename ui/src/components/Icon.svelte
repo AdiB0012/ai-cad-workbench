@@ -34,11 +34,25 @@
     image: ['M3.5 2.5h9a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1z', 'M2.5 11 6 7.5l3 3 1.5-1.5 3 3'],
     printer: ['M4.5 6V2.5h7V6', 'M4.5 11.5h-2V6h11v5.5h-2', 'M4.5 9.5h7v4h-7z'],
     tool: ['M10.5 2.5a3 3 0 0 0-2.8 4L2.8 11.4a1.3 1.3 0 0 0 1.8 1.8l4.9-4.9a3 3 0 0 0 4-2.8l-1.8 1-1.7-.5-.5-1.7z'],
+    sketch: ['M2.5 13.5l.8-3.2 7.4-7.4a1.2 1.2 0 0 1 1.7 0l.7.7a1.2 1.2 0 0 1 0 1.7l-7.4 7.4z', 'M9.3 4.3l2.4 2.4', 'M9 13.5h4.5'],
+    extrude: ['M2.5 9.5 8 7l5.5 2.5L8 12z', 'M2.5 9.5v1.8L8 14l5.5-2.7V9.5', 'M8 5V1.5M5.8 3.5 8 1.5l2.2 2'],
+    revolve: ['M8 1.5v3M8 6.5v3M8 11.5v3', 'M10.8 5.2c1.7.5 2.7 1.4 2.7 2.6 0 1.9-2.5 3.2-5.5 3.2s-5.5-1.3-5.5-3.2c0-1.2 1-2.1 2.7-2.6', 'M3.4 3.6l1.8 1.6-1.6 1.8'],
+    loft: ['M5 2.5h6v3H5z', 'M2 10.5h12v3H2z', 'M5 5.5l-3 5M11 5.5l3 5'],
+    fillet: ['M2.5 13.5V8A5.5 5.5 0 0 1 8 2.5h5.5'],
+    hole: ['M2.5 4.5 8 2l5.5 2.5v7L8 14l-5.5-2.5z'],
+    pattern: ['M2.5 2.5h4v4h-4z', 'M9.5 9.5h4v4h-4z'],
+    mirror: ['M5.5 4v8l-4-1.5v-5z', 'M10.5 4v8l4-1.5v-5z'],
   } as const;
 
   /** Dashed lines, as [path, dash pattern], for the icons that have them. */
   const DASHED: Partial<Record<keyof typeof PATHS, readonly (readonly [string, string])[]>> = {
     section: [['M2.5 8h11', '2 2']],
+    fillet: [['M2.5 5V2.5H5', '1.5 1.5']],
+    pattern: [
+      ['M9.5 2.5h4v4h-4z', '1.5 1.5'],
+      ['M2.5 9.5h4v4h-4z', '1.5 1.5'],
+    ],
+    mirror: [['M8 1.5v13', '2 2']],
     transparency: [['M7.5 6h5A1.5 1.5 0 0 1 14 7.5v5a1.5 1.5 0 0 1-1.5 1.5h-5A1.5 1.5 0 0 1 6 12.5v-5A1.5 1.5 0 0 1 7.5 6z', '2 1.5']],
   };
 
@@ -51,6 +65,7 @@
     search: [[7, 7, 4.5]],
     eye: [[8, 8, 2]],
     only: [[8, 8, 4]],
+    hole: [[8, 8, 2.5]],
   };
 
   export type IconName = keyof typeof PATHS;

@@ -313,7 +313,7 @@ describe('core state', () => {
     expect(state.failure).toBeNull();
     expect(state.history.undo).toEqual(['Set plate_h', 'Set base_t']);
 
-    expect(await state.edit('add_extrude', {}, 'x')).toBeNull();
+    expect(await state.edit('get_model_summary', {}, 'x')).toBeNull();
     expect(state.failure?.code).toBe('not_an_edit');
   });
 
@@ -359,7 +359,7 @@ describe('core state', () => {
     expect(state.parameters.find((p) => p.name === 'base_t')?.expression).toBe('4 mm');
     expect(state.revision).toBe(revision);
 
-    expect(await state.preview('add_extrude', {})).toBeNull();
+    expect(await state.preview('get_model_summary', {})).toBeNull();
     expect(state.failure).toBeNull();
     expect(state.pending).toBe(0);
   });
