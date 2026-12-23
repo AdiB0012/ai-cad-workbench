@@ -121,6 +121,14 @@ export function registerShellActions(actions: Actions, view: View): void {
       pressed: () => view.dialog === 'settings' && view.settingsSection === section,
     });
   }
+  // NF-16: from the palette, from Settings and from every error message.
+  actions.register({
+    id: 'problem.open',
+    label: () => 'problem.open',
+    title: () => 'problem.openTitle',
+    run: () => (view.problem = true),
+    enabled: () => !view.problem,
+  });
   actions.register({
     id: 'settings.close',
     label: () => 'settings.close',

@@ -34,6 +34,7 @@ const EMPTY: Slices = {
   target_change: null,
   first_run: { open: false, printer_picked: false, printable_s: null },
   slicer: { looked: false, found: [], chosen: null, in_use: null },
+  last_run: null,
 };
 
 function project(name: string, revision = 0): Slices['project'] {
@@ -468,5 +469,47 @@ describe('core state', () => {
       expect(await state.saveMaterial(id, before.values!)).toBe(true);
       expect(state.materials.materials.find((m) => m.id === id)).toEqual(before);
     }
+  });
+});
+
+describe('the problem report (NF-16)', () => {
+  const window = { language: 'en', width: 1440, height: 900, scale: 1, graphics: '' };
+
+  it('comes while another command hangs, and leaves the notice of a failure alone', async () => {
+    const core = createMockCore();
+    const state = new CoreState(core);
+    await state.start();
+    await state.run('edit_undo', { based_on: 0 });
+    expect(state.failure?.code).toBe('no_project');
+    const release = core.hold('models_detect');
+    const hangs = state.run('models_detect', { provider: null, again: false });
+    expect(await state.problemReport(window)).toMatchObject({ project: null, keys_checked: true });
+    expect(await state.saveProblemReport('Save', 'Zip file', false)).toEqual({ bytes: 5120 });
+    expect(await state.showProblemReport()).toBeNull();
+    expect(state.failure?.code).toBe('no_project');
+    release();
+    await hangs;
+  });
+
+  it('says why it cannot be saved, and nothing when the user cancels', async () => {
+    const core = createMockCore();
+    const state = new CoreState(core);
+    await state.start();
+    expect(await state.saveProblemReport('Save', 'Zip file', false)).toMatchObject({ code: 'no_report' });
+    expect(await state.showProblemReport()).toMatchObject({ code: 'no_report' });
+    await state.problemReport(window);
+    core.saveReportAs(null);
+    expect(await state.saveProblemReport('Save', 'Zip file', true)).toBeNull();
+    expect(state.failure).toBeNull();
+  });
+
+  it('is offered after a run that did not end as it should, until the user closes the note', async () => {
+    const core = createMockCore();
+    core.startAfter({ started: '2026-12-23T10:00:00Z', crashed: true });
+    const state = new CoreState(core);
+    await state.start();
+    expect(state.lastRun).toEqual({ started: '2026-12-23T10:00:00Z', crashed: true });
+    expect(await state.dismissLastRun()).toBe(true);
+    expect(state.lastRun).toBeNull();
   });
 });

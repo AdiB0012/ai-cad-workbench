@@ -95,6 +95,11 @@ export class View {
     checks: 'open',
   });
   dialog = $state<Dialog | null>(null);
+  /**
+   * Whether the problem report is open (NF-16). It stands over every other
+   * dialog, so an error in one can be reported without closing it.
+   */
+  problem = $state(false);
   /** The form Assemble mode has open in the project panel, or `null`. */
   layoutForm = $state<LayoutForm | null>(null);
   /** The form that records a print, or `null` (F-903). */

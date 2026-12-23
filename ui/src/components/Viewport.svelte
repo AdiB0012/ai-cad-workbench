@@ -844,7 +844,10 @@
       </ul>
     {/if}
   {:else}
-    <p class="no-webgl" role="alert">{t('viewport.noWebgl')}</p>
+    <div class="no-webgl">
+      <p role="alert">{t('viewport.noWebgl')}</p>
+      <ActionButton id="problem.open" variant="text" tone="secondary" />
+    </div>
   {/if}
   <!-- What stands at the top of the view, one below the other: the mode's
        tool bar, the legend, what the next click does for a joint, the cut
@@ -1168,5 +1171,8 @@
     max-width: 360px;
     text-align: center;
     color: var(--muted);
+  }
+  .no-webgl p {
+    margin: 0 0 10px;
   }
 </style>

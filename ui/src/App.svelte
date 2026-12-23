@@ -12,10 +12,12 @@
   import FixCard from './components/FixCard.svelte';
   import Header from './components/Header.svelte';
   import JointPicker from './components/JointPicker.svelte';
+  import LastRunNotice from './components/LastRunNotice.svelte';
   import Notice from './components/Notice.svelte';
   import PartPrints from './components/PartPrints.svelte';
   import PrinterCard from './components/PrinterCard.svelte';
   import PrintPanel from './components/PrintPanel.svelte';
+  import ProblemDialog from './components/ProblemDialog.svelte';
   import ProjectTree from './components/ProjectTree.svelte';
   import RecoveryDialog from './components/RecoveryDialog.svelte';
   import SettingsDialog from './components/SettingsDialog.svelte';
@@ -267,8 +269,11 @@
       <ChecksPanel state={view.panels.checks} tab={view.shownTab} />
       <!-- Over the model, between the side panels, so it never covers the
            assistant's message box or the project tree. -->
-      {#if coreState.failure && view.dialog !== 'recovery'}
-        <div class="notice" class:beside={menu.bar !== null}><Notice failure={coreState.failure} /></div>
+      {#if (coreState.failure || coreState.lastRun) && view.dialog !== 'recovery'}
+        <div class="notice" class:beside={menu.bar !== null}>
+          {#if coreState.failure}<Notice failure={coreState.failure} />{/if}
+          {#if coreState.lastRun}<LastRunNotice run={coreState.lastRun} />{/if}
+        </div>
       {/if}
       {#if coreState.fixes}
         <div class="fixes"><FixCard view={coreState.fixes} /></div>
@@ -306,6 +311,7 @@
   {:else if view.dialog === 'confirm' && menu.question}
     <ConfirmDialog question={menu.question} />
   {/if}
+  {#if view.problem}<ProblemDialog />{/if}
 </div>
 
 <style>
@@ -384,6 +390,9 @@
     left: 50%;
     transform: translateX(-50%);
     width: min(420px, calc(100% - 32px));
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
     z-index: 10;
   }
   /* A form of the tool bar takes the left side. */

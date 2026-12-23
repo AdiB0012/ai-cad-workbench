@@ -1,5 +1,6 @@
 import { isTauri } from '@tauri-apps/api/core';
 import { createMockCore, MOCK_MODEL, type MockCore } from './mock';
+import { withNotes } from '../problem-notes';
 import { tauriCore } from './tauri';
 import type { Core } from './types';
 
@@ -28,5 +29,10 @@ function pickCore(): Core {
   return mock;
 }
 
-/** The core the UI talks to: the app's, or the mocked one in a plain browser. */
-export const core: Core = pickCore();
+const noted = withNotes(pickCore());
+
+/** The core the UI talks to: the app's, or the mocked one in a plain browser. What it refuses goes into the app's error log (NF-16). */
+export const core: Core = noted.core;
+
+/** Keeps an error of the window in the app's error log, for a problem report (NF-16). */
+export const noteProblem = noted.note;

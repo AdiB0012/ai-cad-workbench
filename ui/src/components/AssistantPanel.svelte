@@ -30,6 +30,7 @@
   import Icon from './Icon.svelte';
   import ModelMenu from './ModelMenu.svelte';
   import PlanCard from './PlanCard.svelte';
+  import ReportLink from './ReportLink.svelte';
 
   const core = getContext<CoreState>('core');
   const actions = getContext<Actions>('actions');
@@ -479,6 +480,7 @@
             {failureMessage(message.error.code)}
             <span class="detail">{message.error.detail}</span>
           </p>
+          <ReportLink />
         {/if}
       </li>
     {:else}
