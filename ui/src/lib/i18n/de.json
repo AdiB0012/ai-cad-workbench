@@ -830,6 +830,7 @@
   "model.api.about": "Zahlen nach Nutzung, mit einem Schlüssel aus der Claude Console. Nutzen Sie diesen Weg, wenn auch andere die App nutzen.",
   "model.api.ready": "Nutzt den API-Schlüssel im Schlüsselbund des Systems.",
   "model.api.noKey": "Speichern Sie zuerst einen API-Schlüssel unter Einstellungen, KI-Anbieter.",
+  "model.retained": "Anthropic bewahrt mindestens 30 Tage lang auf, was Sie an {models} senden, und auch die Antworten, es sei denn, Anthropic hat Ihrer Organisation diese Modelle mit Zero Data Retention genehmigt.",
   "model.local.title": "Lokales Modell oder anderer Server",
   "model.local.about": "Ollama, LM Studio oder jeder Server mit der OpenAI-Chat-API. Ein Server auf diesem Computer funktioniert auch im Nur-lokal-Modus.",
   "model.local.key": "Nur wenn der Server einen braucht",
