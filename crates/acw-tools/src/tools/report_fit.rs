@@ -56,7 +56,8 @@ pub struct FeatureFit {
     pub fit: Fit,
     /// The size measured on the print, if known: a hole's or a seat's
     /// diameter, a nut pocket's width across flats, a slot's or a socket's
-    /// width at its face, or a catch's width across the arm.
+    /// width at its face, or a catch's width across the arm. None for the
+    /// socket of a lap or a scarf, which has one wall only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(extend("exclusiveMinimum" = 0))]
     pub measured_mm: Option<f64>,

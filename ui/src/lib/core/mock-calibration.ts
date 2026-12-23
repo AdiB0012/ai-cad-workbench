@@ -156,6 +156,8 @@ interface Basis {
   kind: string;
   size: string | null;
   sized: boolean;
+  /** Its size runs from wall to wall: a lap's and a scarf's socket have one wall. */
+  measurable: boolean;
   /** The size before any fit value. */
   bare: number;
   value: 'press' | 'sliding' | 'loose' | 'hole_shrink';
@@ -166,12 +168,13 @@ const number = (value: unknown, otherwise: number): number => (typeof value === 
 function basisOf(feature: FeatureView): Basis | null {
   const { kind, inputs } = feature;
   if (kind === 'hole' && !feature.suppressed && (inputs.kind ?? 'plain') === 'plain') {
-    return { kind: 'plain', size: null, sized: false, bare: number(inputs.diameter_mm, 0), value: 'hole_shrink' };
+    return { kind: 'plain', size: null, sized: false, measurable: true, bare: number(inputs.diameter_mm, 0), value: 'hole_shrink' };
   }
   if (!takesFits(feature)) return null;
   const fit = inputs.fit === 'press' || inputs.fit === 'loose' ? inputs.fit : 'sliding';
   if (kind !== 'hole') {
-    return { kind, size: null, sized: true, bare: number(inputs.diameter_mm ?? inputs.width_mm, 4), value: fit };
+    const measurable = inputs.shape !== 'lap' && inputs.shape !== 'scarf';
+    return { kind, size: null, sized: true, measurable, bare: number(inputs.diameter_mm ?? inputs.width_mm, 4), value: fit };
   }
   const size = String(inputs.size);
   const thread = Number(size.replace(/^M/, '').split('x')[0]);
@@ -183,7 +186,7 @@ function basisOf(feature: FeatureView): Basis | null {
     clearance: thread,
   };
   const name = String(inputs.kind);
-  return { kind: name, size, sized: true, bare: bare[name] ?? 0, value: name === 'clearance' ? 'loose' : 'hole_shrink' };
+  return { kind: name, size, sized: true, measurable: true, bare: bare[name] ?? 0, value: name === 'clearance' ? 'loose' : 'hole_shrink' };
 }
 
 function valueOn(table: FitTableView, basis: Basis): number {

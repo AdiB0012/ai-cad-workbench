@@ -1,19 +1,19 @@
 //! Joints planned on cuts of straight pieces, whose material the tests know
 //! without the kernel. The kernel's own answers are in
-//! `crates/acw-app/tests/joints.rs`.
+//! `crates/acw-app/tests/joint_halves.rs`.
 
 use super::super::section::{Outline, Section};
 use super::*;
 use acw_rules::standard;
 
 /// Two pieces with the same section, `deep` mm long on each side of the
-/// cut. `wall` closes the first piece off at that distance behind the cut.
+/// cut. `walls` close the pieces off at that distance behind the cut.
 struct Pieces {
     cut: Cut,
     strip: Option<Strip>,
     lug: LugSize,
     deep: [f64; 2],
-    wall: Option<f64>,
+    walls: [Option<f64>; 2],
 }
 
 fn rect(x0: f64, y0: f64, x1: f64, y1: f64) -> Vec<P> {
@@ -33,6 +33,7 @@ impl Pieces {
                     .map(|line| line.iter().map(|[u, v]| [*u, v * side]).collect())
                     .collect(),
             },
+            body: "main".into(),
             bbox: [[0.0; 3]; 2],
         };
         let cut = Cut::new(&face(1.0), &face(-1.0));
@@ -43,7 +44,7 @@ impl Pieces {
             strip,
             lug: kind::lug("M3", standard::builtin().unwrap()).unwrap(),
             deep: [60.0; 2],
-            wall: None,
+            walls: [None; 2],
         }
     }
 
@@ -57,11 +58,14 @@ impl Pieces {
     }
 
     fn solid(&self, probe: &Probe) -> bool {
-        let (section, away, deep) = match probe.piece {
-            Piece::First => (&self.cut.a, -probe.out, self.deep[0]),
-            Piece::Second => (&self.cut.b, probe.out, self.deep[1]),
+        let (section, away, deep, wall) = match probe.piece {
+            Piece::First => (&self.cut.a, -probe.out, self.deep[0], self.walls[0]),
+            Piece::Second => (&self.cut.b, probe.out, self.deep[1], self.walls[1]),
         };
-        let closed = probe.piece == Piece::First && self.wall.is_some_and(|w| away > w);
+        if probe.onward {
+            return away < deep && (section.inside(probe.at) || wall.is_some());
+        }
+        let closed = wall.is_some_and(|w| away > w);
         away > 0.0 && away < deep && (closed || section.inside(probe.at))
     }
 
@@ -190,13 +194,71 @@ fn the_screws_of_a_flange_go_in_from_the_open_side() {
         heads(&tube.joint(Kind::ScrewFlange).unwrap()),
         Some(Piece::First)
     );
-    // A bulkhead 20 mm behind the first piece's cut keeps the screwdriver
-    // out of it, and so the heads go to the second.
-    tube.wall = Some(20.0);
-    assert_eq!(
-        heads(&tube.joint(Kind::ScrewFlange).unwrap()),
-        Some(Piece::Second)
-    );
+    // The pins stand beside the heads, and count for the piece they are on.
+    let joint = tube.joint(Kind::ScrewFlange).unwrap();
+    assert_eq!((joint.adds_mm, joint.adds_b_mm), (4.5, 0.0));
+    // A bulkhead behind the first piece's cut keeps the screwdriver out of
+    // it, however thin and far it is, and so the heads go to the second.
+    for wall in [20.0, 59.6] {
+        tube.walls[0] = Some(wall);
+        let joint = tube.joint(Kind::ScrewFlange).unwrap();
+        assert_eq!(heads(&joint), Some(Piece::Second));
+        assert_eq!((joint.adds_mm, joint.adds_b_mm), (0.0, 4.5));
+    }
+    tube.walls[1] = Some(30.0);
+    assert_eq!(tube.joint(Kind::ScrewFlange), Err(WhyNot::NoAccess));
+}
+
+/// A leg or a rib on a plate makes no thick strip of it: the walls of an L
+/// and a T are as thick as they are.
+#[test]
+fn a_cut_with_a_leg_is_no_strip() {
+    let ell = vec![
+        [0.0, 0.0],
+        [60.0, 0.0],
+        [60.0, 6.0],
+        [6.0, 6.0],
+        [6.0, 60.0],
+        [0.0, 60.0],
+    ];
+    let tee = vec![
+        [0.0, 0.0],
+        [80.0, 0.0],
+        [80.0, 6.0],
+        [43.0, 6.0],
+        [43.0, 40.0],
+        [37.0, 40.0],
+        [37.0, 6.0],
+        [0.0, 6.0],
+    ];
+    for section in [ell, tee] {
+        let pieces = Pieces::new(vec![section]);
+        assert!(pieces.strip.is_none());
+        let thickness = pieces.cut.thickness(None);
+        assert!((thickness - 5.7).abs() < 0.1, "{thickness}");
+        let fitting: Vec<&str> = Kind::ALL
+            .into_iter()
+            .filter(|k| pieces.joint(*k).is_ok())
+            .map(Kind::name)
+            .collect();
+        assert_eq!(fitting, ["screw_flange", "pins", "glue_tabs"]);
+    }
+}
+
+/// A round wall's outline is a chain of short lines, a hair thinner than the
+/// wall: one that just fits still does.
+#[test]
+fn a_round_wall_as_thin_as_a_pin_takes_still_takes_it() {
+    let circle = |r: f64| -> Vec<P> {
+        (0..64)
+            .map(|i| (f64::from(i) * std::f64::consts::TAU / 64.0).sin_cos())
+            .map(|(sin, cos)| [r * cos, r * sin])
+            .collect()
+    };
+    let pipe = Pieces::new(vec![circle(30.0), circle(26.0)]);
+    let thickness = pipe.cut.thickness(None);
+    assert!(thickness < 4.0 && thickness > 3.98, "{thickness}");
+    assert!(pipe.joint(Kind::Pins).is_ok());
 }
 
 #[test]

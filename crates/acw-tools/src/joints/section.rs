@@ -52,7 +52,8 @@ pub struct Outline {
     pub y: [f64; 3],
     pub normal: [f64; 3],
     pub section: Section,
-    /// The box of the body the face belongs to.
+    /// The body the face belongs to, and its box.
+    pub body: String,
     pub bbox: [[f64; 3]; 2],
 }
 
@@ -85,6 +86,7 @@ impl Outline {
             y: vector(outline.get("y")?)?,
             normal: vector(outline.get("normal")?)?,
             section: Section { loops },
+            body: outline.get("body")?.as_str()?.to_string(),
             bbox: [vector(bbox.get("min")?)?, vector(bbox.get("max")?)?],
         })
     }
@@ -403,6 +405,14 @@ impl Cut {
             .collect();
         let first = inner.first()?;
         let thickness = inner.iter().map(|s| s.high - s.low).fold(0.0, f64::max);
+        // A wing swells and thins little by little. A thickness that jumps is
+        // a leg or a rib that stands on the plate, as an L's and a T's do.
+        if inner.windows(2).any(|pair| {
+            (pair[1].low - pair[0].low).abs() > JUMP * thickness
+                || (pair[1].high - pair[0].high).abs() > JUMP * thickness
+        }) {
+            return None;
+        }
         // An end that is thicker than all the rest is a wall that stands
         // on it, as a tub's sides do.
         if stations
@@ -539,6 +549,9 @@ fn span(points: &[P], way: P) -> (f64, f64) {
 const STATIONS: usize = 100;
 /// How much thicker than the rest an end of a strip may be.
 const THICKER: f64 = 1.2;
+/// How far a side of a strip may move from one place to the next, as a part
+/// of its thickness.
+const JUMP: f64 = 0.25;
 
 /// A cut that is one strip of material, such as a plate's edge or a wing's
 /// section.
@@ -636,6 +649,7 @@ mod tests {
             y: [0.0, 0.0, normal],
             normal: [normal, 0.0, 0.0],
             section: Section { loops },
+            body: "main".into(),
             bbox: [[0.0; 3], [1.0; 3]],
         }
     }

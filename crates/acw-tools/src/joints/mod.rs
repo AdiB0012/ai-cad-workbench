@@ -33,7 +33,7 @@ use crate::tools::add_joint::{
 };
 use crate::tools::add_pin;
 use crate::tools::suggest_joints::{
-    JointOption, Piece, SuggestJointsInput, Suggested, WhyNot as Reason,
+    JointOption, MAIN, Piece, SuggestJointsInput, Suggested, WhyNot as Reason,
 };
 
 mod plan;
@@ -78,6 +78,16 @@ impl Meeting {
             .map_err(|e| ToolError::invalid("screw", e.to_string()))?;
         let outline_a = outline(gate, model, "a", a)?;
         let outline_b = outline(gate, model, "b", b)?;
+        if a.part == b.part && outline_a.body == outline_b.body {
+            return Err(ToolError::invalid(
+                "b.face",
+                format!(
+                    "both faces lie on body {:?}: a joint connects two pieces",
+                    outline_a.body
+                ),
+            )
+            .in_part(b.part.as_str()));
+        }
         let cut = Cut::new(&outline_a, &outline_b);
         let strip = cut.strip();
         Ok(Self {
@@ -111,21 +121,23 @@ impl Meeting {
         (a, b): (&Piece, &Piece),
         drafts: Vec<Result<Vec<Draft>, WhyNot>>,
     ) -> Result<Vec<Result<Joint, WhyNot>>, ToolError> {
-        let mut points: [Vec<[f64; 3]>; 2] = Default::default();
+        let mut points: [Points; 2] = Default::default();
         let all = drafts.iter().flatten().flatten();
         for probe in all.flat_map(Draft::probes) {
-            match probe.piece {
-                plan::Piece::First => points[0].push([probe.at[0], probe.at[1], probe.out]),
+            let (asked, [u, v], out) = match probe.piece {
+                plan::Piece::First => (&mut points[0], probe.at, probe.out),
                 // The second face looks the other way.
-                plan::Piece::Second => {
-                    let [u, v] = self.cut.to_b.place(probe.at);
-                    points[1].push([u, v, -probe.out]);
-                }
-            }
+                plan::Piece::Second => (&mut points[1], self.cut.to_b.place(probe.at), -probe.out),
+            };
+            let list = if probe.onward {
+                &mut asked.onward
+            } else {
+                &mut asked.at
+            };
+            list.push([u, v, out]);
         }
-        let [first, second] = points;
-        let mut first = inside(gate, model, "a", a, &first)?.into_iter();
-        let mut second = inside(gate, model, "b", b, &second)?.into_iter();
+        let mut first = points[0].ask(gate, model, "a", a)?;
+        let mut second = points[1].ask(gate, model, "b", b)?;
         Ok(drafts
             .into_iter()
             .map(|drafts| {
@@ -134,8 +146,8 @@ impl Meeting {
                     let answers: Vec<bool> = draft
                         .probes()
                         .map(|probe| match probe.piece {
-                            plan::Piece::First => first.next(),
-                            plan::Piece::Second => second.next(),
+                            plan::Piece::First => first.next(probe.onward),
+                            plan::Piece::Second => second.next(probe.onward),
                         })
                         .map(Option::unwrap_or_default)
                         .collect();
@@ -222,28 +234,78 @@ fn outline(
     piece: &Piece,
 ) -> Result<Outline, ToolError> {
     let answer = query(gate, model, field, piece, json!({ "what": "outline" }))?;
-    Outline::read(&answer).ok_or_else(|| unreadable("outline"))
+    let outline = Outline::read(&answer).ok_or_else(|| unreadable("outline"))?;
+    match &piece.body {
+        // The joint's features go on the body the face lies on.
+        Some(body) if body.as_str() != outline.body => Err(ToolError::invalid(
+            format!("{field}.body"),
+            format!(
+                "face {:?} lies on body {:?}, not on {body:?}",
+                piece.face.as_str(),
+                outline.body
+            ),
+        )
+        .in_part(piece.part.as_str())),
+        _ => Ok(outline),
+    }
 }
 
-/// Whether each point lies in the material of the piece.
-fn inside(
-    gate: &mut Gate,
-    model: &ProjectState,
-    field: &str,
-    piece: &Piece,
-    points: &[[f64; 3]],
-) -> Result<Vec<bool>, ToolError> {
-    if points.is_empty() {
-        return Ok(Vec::new());
+/// What the planner asks the worker about one piece, in the frame of its
+/// own face.
+#[derive(Default)]
+struct Points {
+    /// Whether these lie in the material.
+    at: Vec<[f64; 3]>,
+    /// Whether the lines from these into the piece meet any.
+    onward: Vec<[f64; 3]>,
+}
+
+/// The worker's answers, in the order of the questions.
+struct Answers {
+    at: std::vec::IntoIter<bool>,
+    onward: std::vec::IntoIter<bool>,
+}
+
+impl Answers {
+    fn next(&mut self, onward: bool) -> Option<bool> {
+        if onward {
+            self.onward.next()
+        } else {
+            self.at.next()
+        }
     }
-    let what = json!({ "what": "inside", "points_mm": points });
-    let answer = query(gate, model, field, piece, what)?;
-    answer
-        .get("inside")
-        .and_then(Value::as_array)
-        .and_then(|list| list.iter().map(Value::as_bool).collect::<Option<Vec<_>>>())
-        .filter(|list| list.len() == points.len())
-        .ok_or_else(|| unreadable("inside"))
+}
+
+impl Points {
+    fn ask(
+        &self,
+        gate: &mut Gate,
+        model: &ProjectState,
+        field: &str,
+        piece: &Piece,
+    ) -> Result<Answers, ToolError> {
+        let answer = if self.at.is_empty() && self.onward.is_empty() {
+            json!({ "inside": [], "onward": [] })
+        } else {
+            let what = json!({
+                "what": "inside", "points_mm": self.at, "onward_mm": self.onward
+            });
+            query(gate, model, field, piece, what)?
+        };
+        let list = |key: &str, asked: usize| {
+            answer
+                .get(key)
+                .and_then(Value::as_array)
+                .and_then(|list| list.iter().map(Value::as_bool).collect::<Option<Vec<_>>>())
+                .filter(|list| list.len() == asked)
+                .map(Vec::into_iter)
+                .ok_or_else(|| unreadable(key))
+        };
+        Ok(Answers {
+            at: list("inside", self.at.len())?,
+            onward: list("onward", self.onward.len())?,
+        })
+    }
 }
 
 /// An answer the core cannot read breaks the protocol, which the tool layer
@@ -311,11 +373,13 @@ fn option(kind: Kind, joint: Result<Joint, WhyNot>, recommended: bool) -> JointO
         avoid: facts.avoid,
         count: None,
         adds_mm: None,
+        adds_b_mm: None,
     };
     match joint {
         Ok(joint) => {
             out.count = u32::try_from(joint.count).ok();
             out.adds_mm = Some(joint.adds_mm);
+            out.adds_b_mm = (joint.adds_b_mm > 0.0).then_some(joint.adds_b_mm);
         }
         Err(why) => {
             out.why_not = Some(match why {
@@ -406,7 +470,7 @@ pub fn add(
         ids: BTreeMap::new(),
     };
     for made in &joint.features {
-        building.feature(&meeting.cut, made)?;
+        building.feature(&meeting, made)?;
     }
     let mut print = Vec::new();
     if let Some(key) = joint.key {
@@ -491,9 +555,14 @@ impl Building<'_> {
 
     /// Adds a planned feature to its piece, in the frame of that piece's
     /// own face.
-    fn feature(&mut self, cut: &Cut, made: &Made) -> Result<(), ToolError> {
+    fn feature(&mut self, meeting: &Meeting, made: &Made) -> Result<(), ToolError> {
+        let cut = &meeting.cut;
         let first = made.piece == plan::Piece::First;
-        let piece = if first { &self.input.a } else { &self.input.b };
+        let (piece, body) = if first {
+            (&self.input.a, &meeting.a.body)
+        } else {
+            (&self.input.b, &meeting.b.body)
+        };
         let place = |p: P| -> Value {
             let p = if first { p } else { cut.to_b.place(p) };
             json!(p.map(tidy))
@@ -515,7 +584,7 @@ impl Building<'_> {
             // An earlier feature of the joint may have cut the face in two.
             "on": { "face": piece.face, "expect": "all" },
         });
-        if let Some(body) = &piece.body {
+        if body != MAIN {
             fields["body"] = json!(body);
         }
         let kind = match &made.what {
@@ -730,6 +799,7 @@ impl Building<'_> {
             count,
             in_place: cut.in_place,
             adds_mm: joint.adds_mm,
+            adds_b_mm: (joint.adds_b_mm > 0.0).then_some(joint.adds_b_mm),
             glue: self.input.kind.rule().facts().glue.into(),
             added: self
                 .ids

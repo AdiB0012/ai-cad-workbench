@@ -75,19 +75,23 @@ impl Geometry for Kernel {
                 "origin_mm": [0.0, 0.0, 0.0], "x": [0.0, 1.0, 0.0], "y": [0.0, 0.0, sign],
                 "normal": [sign, 0.0, 0.0],
                 "loops_mm": [[[-HALF, low], [HALF, low], [HALF, high], [-HALF, high]]],
+                "body": "main",
                 "bbox_mm": { "min": [from, -HALF, 0.0], "max": [from + DEEP, HALF, THICK] }
             } }));
         }
-        let inside: Vec<bool> = measure["points_mm"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|p| {
-                let at = |i: usize| p[i].as_f64().unwrap();
-                at(0).abs() < HALF && at(1) > low && at(1) < high && at(2) < 0.0 && at(2) > -DEEP
-            })
-            .collect();
-        Ok(json!({ "inside": inside }))
+        let answers = |field: &str, least: f64| -> Vec<bool> {
+            let points = measure[field].as_array().unwrap().iter();
+            points
+                .map(|p| {
+                    let at = |i: usize| p[i].as_f64().unwrap();
+                    let across = at(0).abs() < HALF && at(1) > low && at(1) < high;
+                    across && at(2) < least && at(2) > -DEEP
+                })
+                .collect()
+        };
+        // A line into the piece meets it from anywhere before its end.
+        Ok(json!({ "inside": answers("points_mm", 0.0),
+                   "onward": answers("onward_mm", f64::INFINITY) }))
     }
 }
 

@@ -217,7 +217,7 @@
           ]
         },
         "measured_mm": {
-          "description": "The size measured on the print, if known: a hole's or a seat's\ndiameter, a nut pocket's width across flats, a slot's or a socket's\nwidth at its face, or a catch's width across the arm.",
+          "description": "The size measured on the print, if known: a hole's or a seat's\ndiameter, a nut pocket's width across flats, a slot's or a socket's\nwidth at its face, or a catch's width across the arm. None for the\nsocket of a lap or a scarf, which has one wall only.",
           "exclusiveMinimum": 0,
           "format": "double",
           "type": "number"
@@ -2564,6 +2564,11 @@
               "type": "object"
             },
             "type": "array"
+          },
+          "adds_b_mm": {
+            "description": "How much longer piece b got, when its lugs carry the pins.",
+            "format": "double",
+            "type": "number"
           },
           "adds_mm": {
             "description": "How much longer piece a got past the cut.",
@@ -7386,6 +7391,11 @@
               "additionalProperties": false,
               "description": "One kind of joint on this cut.",
               "properties": {
+                "adds_b_mm": {
+                  "description": "How much longer piece b gets, when its lugs carry the pins.",
+                  "format": "double",
+                  "type": "number"
+                },
                 "adds_mm": {
                   "description": "How much longer piece a gets past the cut.",
                   "format": "double",

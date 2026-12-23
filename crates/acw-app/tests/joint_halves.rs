@@ -238,8 +238,31 @@ fn forms() -> Vec<Form> {
     ]
 }
 
+/// How far a half may move before it meets the other one: less than the
+/// sliding fit of 0.2 mm lets it, and more, but less than twice the fit,
+/// would. A V's flanks at 45 degrees let it move by 0.28 mm.
+const PLAY_MM: [f64; 2] = [0.15, 0.35];
+
+/// The halves of `kind` on a cut named `name`, as [`go_together`] takes
+/// them.
+fn pair(bench: &Bench, name: &str, kind: &str, a: Value, b: Value) -> (String, Value) {
+    let mut pair = json!({ "a": a, "b": b, "play": PLAY_MM });
+    if kind == "bow_tie" {
+        // The slot in piece a starts at the plate's top, at x = 0: its place
+        // is (y, z) there.
+        let features = pair["a"]["request"]["features"].as_array().unwrap();
+        let slot = features.iter().find(|f| f["id"] == "j_slot_a1").unwrap();
+        let [y, z] = [0, 1].map(|i| slot["from_mm"][i].as_f64().unwrap());
+        let mut key = bench.half("j_key", "main");
+        key["top_mm"] = json!([0.0, y, z]);
+        pair["key"] = key;
+    }
+    (format!("{name}: {kind}"), pair)
+}
+
 /// Whether the halves of each pair go together: no material of one inside
-/// the other, and each piece still one solid.
+/// the other, each piece still one solid, the clearance of the fit between
+/// them, and every pin and screw hole on one axis with its other half.
 fn go_together(pairs: &[(String, Value)]) {
     let python = std::env::var_os("ACW_PYTHON").expect("set ACW_PYTHON to the worker's Python");
     let mut child = Command::new(python)
@@ -265,6 +288,22 @@ fn go_together(pairs: &[(String, Value)]) {
             "{name}: {overlap} mm3 of the halves overlap"
         );
         assert_eq!(answer["solids"], json!([1, 1]), "{name}");
+        let moved: Vec<Vec<f64>> = serde_json::from_value(answer["moved"].clone()).unwrap();
+        let [near, far] = &moved[..] else {
+            panic!("{name}: {moved:?}");
+        };
+        assert!(
+            near.iter().all(|mm3| *mm3 < 1e-3),
+            "{name}: less than the fit's clearance: {near:?}"
+        );
+        assert!(
+            far.iter().any(|mm3| *mm3 > 1e-3),
+            "{name}: more than the fit's clearance: {far:?}"
+        );
+        if name.ends_with("screw_flange") || name.ends_with(" pins") {
+            assert_eq!(answer["axes"][0], answer["axes"][1], "{name}");
+            assert_ne!(answer["axes"][0], json!([]), "{name}");
+        }
     }
 }
 
@@ -306,7 +345,7 @@ fn every_joint_offered_on_a_cut_is_built_and_its_halves_go_together() {
             let made = bench.call("add_joint", joint(kind, &a, &b));
             assert_eq!(made["count"], json!(count), "{name}: {kind}");
             let [a, b] = parts.each_ref().map(|part| bench.half(part, "main"));
-            pairs.push((format!("{name}: {kind}"), json!({ "a": a, "b": b })));
+            pairs.push(pair(&bench, name, kind, a, b));
             bench
                 .path
                 .step_back(&bench.agent, AT, &mut bench.log)
@@ -341,7 +380,7 @@ fn pieces_drawn_apart_are_joined_middle_on_middle() {
         // axis lays the second one on the first.
         b["turn"] = json!({ "at_mm": [0.0, 0.0, 3.0], "axis": [0.0, 1.0, 0.0] });
         let a = bench.half("floor_a", "main");
-        pairs.push((format!("apart: {kind}"), json!({ "a": a, "b": b })));
+        pairs.push(pair(&bench, "apart", kind, a, b));
         bench
             .path
             .step_back(&bench.agent, AT, &mut bench.log)
@@ -350,7 +389,8 @@ fn pieces_drawn_apart_are_joined_middle_on_middle() {
     go_together(&pairs);
 }
 
-/// The pieces can be two bodies of one part, as a split may leave them.
+/// The pieces can be two bodies of one part, as a split may leave them. The
+/// face says which body a piece is, so the call need not.
 #[test]
 #[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
 fn two_bodies_of_one_part_are_joined() {
@@ -377,11 +417,62 @@ fn two_bodies_of_one_part_are_joined() {
     }
     let [a, b] = ["left", "right"]
         .map(|id| json!({ "part": "beam", "body": id, "face": format!("{id}.start") }));
-    let made = bench.call("add_joint", joint("lap", &a, &b));
-    assert_eq!(
-        made["added"],
-        json!([{ "part": "beam", "features": ["j_plug", "j_socket"] }])
-    );
-    let [a, b] = ["left", "right"].map(|id| bench.half("beam", id));
-    go_together(&[("beam: lap".into(), json!({ "a": a, "b": b }))]);
+    let found = bench.call("suggest_joints", json!({ "a": a, "b": b }));
+    let fits: Vec<String> = found["joints"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|joint| joint["fits"] == json!(true))
+        .map(|joint| joint["kind"].as_str().unwrap().to_string())
+        .collect();
+    assert!(fits.len() > 7, "{fits:?}");
+    let mut pairs = Vec::new();
+    for kind in &fits {
+        let mut call = joint(kind, &a, &b);
+        call["a"].as_object_mut().unwrap().remove("body");
+        bench.call("add_joint", call);
+        let [a, b] = ["left", "right"].map(|id| bench.half("beam", id));
+        pairs.push(pair(&bench, "beam", kind, a, b));
+        bench
+            .path
+            .step_back(&bench.agent, AT, &mut bench.log)
+            .unwrap();
+    }
+    go_together(&pairs);
+
+    let wrong = json!({ "part": "beam", "body": "left", "face": "right.start" });
+    let refused = bench.run("add_joint", &joint("lap", &wrong, &b));
+    assert_eq!(refused.error.unwrap().field.as_deref(), Some("a.body"));
+    let twice = json!({ "part": "beam", "face": "left.end" });
+    let refused = bench.run("add_joint", &joint("lap", &a, &twice));
+    assert_eq!(refused.error.unwrap().field.as_deref(), Some("b.face"));
+}
+
+/// A screwdriver cannot get into a closed box, however far and thin its end
+/// wall is: the lugs stand outside, and no screw hole goes through that wall.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn a_wall_behind_the_lugs_keeps_the_screws_out() {
+    let mut bench = Bench::new();
+    bench.pieces("can", &[rect(-30.0, 0.0, 30.0, 40.0)], false);
+    for part in ["can_a", "can_b"] {
+        bench.call(
+            "add_shell",
+            json!({ "part": part, "id": "hollow", "intent": "Hollow, open at the cut",
+                    "thickness_mm": 2.4, "open": [{ "face": "base.start" }] }),
+        );
+    }
+    let [a, b] = ["can_a", "can_b"].map(|part| json!({ "part": part, "face": "base.start" }));
+    bench.call("add_joint", joint("screw_flange", &a, &b));
+    let [a, b] = ["can_a", "can_b"].map(|part| bench.half(part, "main"));
+    let features = a["request"]["features"].as_array().unwrap();
+    let screws = features
+        .iter()
+        .find(|f| f["id"] == "j_screw_holes")
+        .unwrap();
+    for point in screws["points"].as_array().unwrap() {
+        let [y, z] = [0, 1].map(|i| point["at_mm"][i].as_f64().unwrap());
+        assert!(y.abs() > 30.0 || !(0.0..=40.0).contains(&z), "{point}");
+    }
+    go_together(&[pair(&bench, "can", "screw_flange", a, b)]);
 }

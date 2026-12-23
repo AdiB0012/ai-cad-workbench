@@ -124,6 +124,9 @@ pub struct JointMeasure {
     pub in_place: bool,
     /// How much longer piece a got past the cut.
     pub adds_mm: f64,
+    /// How much longer piece b got, when its lugs carry the pins.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub adds_b_mm: Option<f64>,
     pub glue: Glue,
     /// What was added to each part.
     pub added: Vec<JointFeatures>,

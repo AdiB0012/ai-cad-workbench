@@ -217,6 +217,7 @@ def test_the_outline_of_a_face_is_its_borders_in_its_frame() -> None:
     for p, q in zip(loop, [*loop[1:], loop[0]], strict=True):
         assert (abs(p[0] - q[0]) < 1e-9) != (abs(p[1] - q[1]) < 1e-9)
     assert outline["area_mm2"] == pytest.approx(WIDE * THICK)
+    assert outline["body"] == "main"
     assert outline["bbox_mm"]["size"] == pytest.approx([LONG, WIDE, THICK])
 
 
@@ -242,9 +243,27 @@ def test_points_are_told_inside_or_outside_the_material() -> None:
         True, False, True, False, False, True]
 
 
+def test_a_line_onward_meets_the_material_or_none() -> None:
+    # Over the plate, in it, beyond its far end, and beside it: the line runs
+    # from the face into the piece.
+    points = [[0.0, 1.0, 5.0], [0.0, -3.0, 5.0], [0.0, -3.0, -39.0], [0.0, -3.0, -41.0],
+              [31.0, -3.0, 5.0]]
+    answer = ask(right(), "inside", RIGHT, points_mm=[], onward_mm=points)
+    assert answer == {"inside": [], "onward": [False, True, True, False, False]}
+    # However thin and far, a wall in the way is met: a fin 0.4 mm thick,
+    # 35 mm behind the face. Up is against the frame's second axis.
+    fin = right(sketch("t", rect("f", 35.0, -5.0, 35.4, 5.0)),
+                extrude("fin", "t", 12.0, operation="add"))
+    over = [[0.0, -9.0, -1.0], [0.0, -13.0, -1.0], [6.0, -9.0, -1.0], [0.0, -9.0, -36.0]]
+    assert ask(fin, "inside", RIGHT, points_mm=[], onward_mm=over)["onward"] == [
+        True, False, False, False]
+
+
 @pytest.mark.parametrize("spec, says", [
     ({"what": "outline"}, "one face"),
     ({"what": "outline", "refs": [{"face": LEFT}], "points_mm": []}, "refs only"),
+    ({"what": "inside", "refs": [{"face": LEFT}], "points_mm": [], "onward_mm": [[0.0]]},
+     "three finite"),
     ({"what": "inside", "refs": [{"face": LEFT}]}, "at most"),
     ({"what": "inside", "refs": [{"face": LEFT}], "points_mm": [[0.0, 1.0]]}, "three finite"),
     ({"what": "inside", "refs": [{"face": LEFT}], "points_mm": [[0.0, 1.0, math.nan]]},

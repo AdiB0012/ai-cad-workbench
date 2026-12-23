@@ -24,12 +24,13 @@ const BETWEEN_MM: f64 = 4.0;
 const ROOT_MM: f64 = 1.5;
 /// How far a glue tab's wall on the other piece may fall away from it.
 const FALL_MM: f64 = 0.6;
-/// How far above a screw's head the way for the screwdriver is checked.
-/// The screw's hole goes on through whatever lies there, so it is checked as
-/// far as a printed piece is long.
-const DRIVER_MM: [f64; 11] = [
-    1.0, 4.0, 8.0, 15.0, 30.0, 50.0, 80.0, 120.0, 160.0, 200.0, 250.0,
-];
+/// How far above a screw's lug the way for its head and the screwdriver
+/// starts. The screw's hole goes on through whatever lies there, so the whole
+/// way out has to be free.
+const DRIVER_MM: f64 = 0.1;
+/// How much a thickness may miss a kind's limit: an outline is a chain of
+/// short lines, up to 0.02 mm off a round wall on each side.
+const CHAIN_MM: f64 = 0.04;
 /// A seam shorter than this takes one lug or tab.
 const SHORT_MM: f64 = 50.0;
 /// Fingers a seam has at most; longer seams get wider ones.
@@ -75,6 +76,9 @@ pub struct Probe {
     /// How far from the cut, into the second piece; below zero it lies on
     /// the first one's side.
     pub out: f64,
+    /// Not the point alone, but the whole line from it straight away from
+    /// the cut.
+    pub onward: bool,
     solid: bool,
     need: Need,
 }
@@ -216,6 +220,8 @@ pub struct Joint {
     pub count: usize,
     /// How far the first piece stands out past the cut with it.
     pub adds_mm: f64,
+    /// How far the second one does.
+    pub adds_b_mm: f64,
     /// The screw size of a flange.
     pub lug: Option<LugSize>,
     pub key: Option<Key>,
@@ -241,14 +247,13 @@ pub struct Ask<'a> {
 pub fn drafts(kind: Kind, ask: &Ask<'_>) -> Result<Vec<Draft>, WhyNot> {
     let thickness = ask.cut.thickness(ask.strip);
     let (least, most) = kind.thickness_mm();
-    // The outline is a chain of short lines, so a size that just fits may
-    // measure a hair less.
-    if thickness < least - 1e-3 {
+    if thickness < least - CHAIN_MM {
         return Err(WhyNot::TooThin { needs_mm: least });
     }
-    if thickness > most + 1e-3 {
+    if thickness > most + CHAIN_MM {
         return Err(WhyNot::TooThick { most_mm: most });
     }
+    let thickness = thickness.clamp(least, most);
     match kind {
         Kind::Lap | Kind::Scarf | Kind::VGuide | Kind::TongueGroove => {
             seam(kind, thickness, ask).map(|d| vec![d])
@@ -358,6 +363,7 @@ fn stands(at: P, reach: f64, gap: f64) -> [Probe; 2] {
         piece,
         at,
         out,
+        onward: false,
         solid: true,
         need: Need::Depth,
     };
@@ -473,6 +479,7 @@ fn through(
                         piece: Piece::Second,
                         at: strip.at(x, y),
                         out,
+                        onward: false,
                         solid: false,
                         need: Need::Room,
                     });
@@ -821,6 +828,7 @@ fn block(
                 piece,
                 at: along(at, w.out, -wall),
                 out: side * h,
+                onward: false,
                 solid: true,
                 need: Need::Room,
             });
@@ -829,6 +837,7 @@ fn block(
                     piece,
                     at: along(at, w.out, a),
                     out: side * h,
+                    onward: false,
                     solid: false,
                     need: Need::Room,
                 });
@@ -861,6 +870,7 @@ fn tabs(walls: &[Wall], wall: f64, ask: &Ask<'_>) -> Draft {
                             piece: Piece::Second,
                             at: along(at, w.out, a),
                             out: h,
+                            onward: false,
                             solid,
                             need: Need::Room,
                         });
@@ -907,17 +917,22 @@ fn lugs(walls: &[Wall], wall: f64, heads: Piece, ask: &Ask<'_>) -> Draft {
             // A head is about twice as wide as its screw; the middle of the
             // lug's reach is two of its diameters.
             let head = size.screw_at_mm[0] / 2.0;
-            for way in [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [-1.0, 0.0], [0.0, -1.0]] {
-                for above in DRIVER_MM {
-                    probes.push(Probe {
-                        piece: heads,
-                        at: along(screw, way, head),
-                        out: side * (size.clearance_lug_mm + above),
-                        solid: false,
-                        need: Need::Access,
-                    });
-                }
-            }
+            let rim = (0..8).map(|i| {
+                let (sin, cos) = (f64::from(i) * 45.0).to_radians().sin_cos();
+                along(
+                    screw,
+                    [cos, sin],
+                    if i % 2 == 0 { head } else { head / 2.0 },
+                )
+            });
+            probes.extend(std::iter::once(screw).chain(rim).map(|at| Probe {
+                piece: heads,
+                at,
+                out: side * (size.clearance_lug_mm + DRIVER_MM),
+                onward: true,
+                solid: false,
+                need: Need::Access,
+            }));
             Spot {
                 at: along(w.at, w.out, -wall),
                 toward: w.out,
@@ -1073,6 +1088,7 @@ impl Draft {
             features: Vec::new(),
             count: picked.len(),
             adds_mm: 0.0,
+            adds_b_mm: 0.0,
             lug: None,
             key: None,
         };
@@ -1272,11 +1288,12 @@ impl Draft {
                         },
                     );
                 }
-                joint.adds_mm = if *heads == Piece::First {
-                    size.pin_length_mm
-                } else {
-                    0.0
-                };
+                // The pins stand on the lugs the screws go in through: the
+                // other lugs are thick enough for a pin's hole.
+                match heads {
+                    Piece::First => joint.adds_mm = size.pin_length_mm,
+                    Piece::Second => joint.adds_b_mm = size.pin_length_mm,
+                }
                 joint.lug = Some(size.clone());
             }
         }

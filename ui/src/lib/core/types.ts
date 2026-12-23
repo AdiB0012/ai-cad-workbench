@@ -154,6 +154,8 @@ export interface FitRow {
   size: string | null;
   /** The size the user can measure, as it was drawn. */
   drawn_mm: number;
+  /** Whether a measured size says how it fits: a lap's or a scarf's socket has one wall only. */
+  measurable: boolean;
   /** Sized by the rules engine. A plain hole is not, and need not be reported. */
   sized: boolean;
   fit: FitVerdict | null;

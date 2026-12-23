@@ -38,11 +38,13 @@ reference can name it.
 
 Two more look at a planar face for a joint between two pieces (F-507), in
 the face's own frame (Appendix B, 4.2). `outline` gives the face's borders
-as closed lines of points, the frame, and the box of the body it lies in.
+as closed lines of points, the frame, and the body it lies in with its box.
 `inside` takes `points_mm`, each two lengths along the frame and one out of
 the face, and says for each whether it lies in the body's material; a point
-on the surface does not. The core asks for them itself; no tool's input
-names them.
+on the surface does not. It may take `onward_mm` too, and `onward` then says
+for each of those points whether the body has material anywhere on the line
+from it straight away from the face, into the piece. The core asks for them
+itself; no tool's input names them.
 
 Standard parts are references beside the part's bodies (F-401). A reference
 may name their faces, so a clearance to a screw or a bearing is a distance,
@@ -88,7 +90,7 @@ FACES = "faces"
 
 # What a joint between two pieces needs to know of a face.
 OUTLINE, INSIDE = "outline", "inside"
-# The most points one `inside` takes.
+# The most points one `inside` takes, of each kind.
 MAX_POINTS = 100_000
 # How far a face's border may lie from the lines `outline` gives for it, in
 # mm, and how far each line may turn, in radians.
@@ -175,17 +177,18 @@ def _check_faces(spec: dict[str, Any]) -> str | None:
 def _check_face(spec: dict[str, Any]) -> str | None:
     """Why an `outline` or an `inside` query is not one, or None."""
     inside = spec["what"] == INSIDE
-    if set(spec) - ({"what", "refs", "points_mm"} if inside else {"what", "refs"}):
-        return f"{spec['what']} takes refs{' and points_mm' if inside else ''} only"
+    points = ("points_mm", "onward_mm") if inside else ()
+    if set(spec) - {"what", "refs", *points}:
+        return f"{spec['what']} takes {', '.join(('refs', *points))} only"
     refs = spec.get("refs")
     if not (isinstance(refs, list) and len(refs) == 1 and isinstance(refs[0], dict)
             and isinstance(refs[0].get("face"), str)):
         return f"{spec['what']} takes one face"
-    if inside:
-        points = spec.get("points_mm")
-        if not isinstance(points, list) or len(points) > MAX_POINTS:
-            return f"points_mm is a list of at most {MAX_POINTS} points"
-        for point in points:
+    for field in points:
+        given = spec.get(field, [] if field == "onward_mm" else None)
+        if not isinstance(given, list) or len(given) > MAX_POINTS:
+            return f"{field} is a list of at most {MAX_POINTS} points"
+        for point in given:
             if not (isinstance(point, list) and len(point) == 3
                     and all(isinstance(c, (int, float)) and not isinstance(c, bool)
                             and math.isfinite(c) for c in point)):
@@ -204,8 +207,11 @@ def query(params: dict[str, Any]) -> dict[str, Any]:
     if what in (OUTLINE, INSIDE):
         frame = _face_frame(refs[0])
         if what == OUTLINE:
-            return {"outline": _outline(refs[0], frame)}
-        return {"inside": _in_material(refs[0], frame, spec["points_mm"])}
+            return {"outline": {"body": _body_id(state, refs[0]), **_outline(refs[0], frame)}}
+        answer = {"inside": _in_material(refs[0], frame, spec["points_mm"])}
+        if "onward_mm" in spec:
+            answer["onward"] = _onward(refs[0], frame, spec["onward_mm"])
+        return answer
     whole = [body.shape for _, body in sorted(state.bodies.items())]
     if not whole and not refs:
         raise QueryError("INVALID_INPUT", "the part has no body to measure")
@@ -255,6 +261,15 @@ def _face_frame(ref: Ref) -> Frame:
         raise QueryError(err.code, "a joint needs a flat face", err.reference) from err
 
 
+def _body_id(state: Replay, ref: Ref) -> str:
+    """The id of the body that the faces of `ref` lie in: a name lives in
+    one body at a time."""
+    for name, body in state.bodies.items():
+        if body.shape.IsSame(ref.bodies[0]):
+            return name
+    raise QueryError("INVALID_INPUT", "a joint goes on a body, not on a standard part", ref.label)
+
+
 def _outline(ref: Ref, frame: Frame) -> dict[str, Any]:
     """The borders of a planar face in its frame, each a closed line of
     points without its first one repeated, and the box of its body."""
@@ -286,17 +301,33 @@ def _in_frame(frame: Frame, point: gp_Pnt) -> list[float]:
     return [sum(a * b for a, b in zip(away, axis, strict=True)) for axis in (frame.x, frame.y)]
 
 
+def _at(frame: Frame, point: list[float]) -> gp_Pnt:
+    """The place of a point given along the frame's axes and out of it."""
+    u, v, out = point
+    flat, n = frame.point([u, v]), frame.normal
+    return gp_Pnt(flat.X() + out * n[0], flat.Y() + out * n[1], flat.Z() + out * n[2])
+
+
 def _in_material(ref: Ref, frame: Frame, points: list[list[float]]) -> list[bool]:
     """Whether each point lies inside the body `ref` is a face of."""
     classifier = BRepClass3d_SolidClassifier(ref.bodies[0])
     inside = []
-    n = frame.normal
-    for u, v, out in points:
-        flat = frame.point([u, v])
-        classifier.Perform(gp_Pnt(flat.X() + out * n[0], flat.Y() + out * n[1],
-                                  flat.Z() + out * n[2]), SELF_HIT_MM)
+    for point in points:
+        classifier.Perform(_at(frame, point), SELF_HIT_MM)
         inside.append(classifier.State() == TopAbs_IN)
     return inside
+
+
+def _onward(ref: Ref, frame: Frame, points: list[list[float]]) -> list[bool]:
+    """Whether the body `ref` is a face of has material on the line from
+    each point against the face's normal, however far."""
+    hits = _intersector(ref.bodies[0])
+    inward = gp_Dir(*(-c for c in frame.normal))
+    onward = []
+    for point in points:
+        hits.Perform(gp_Lin(_at(frame, point), inward), 0.0, math.inf)
+        onward.append(hits.NbPnt() > 0)
+    return onward
 
 
 def _point_distance(point: TopoDS_Shape, face: TopoDS_Face, name: str) -> float:

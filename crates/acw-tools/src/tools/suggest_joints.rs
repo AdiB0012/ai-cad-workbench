@@ -26,7 +26,7 @@ pub struct Piece {
 }
 
 /// The body a piece without one stands for (Appendix B, 4.1).
-const MAIN: &str = "main";
+pub(crate) const MAIN: &str = "main";
 
 /// Refuses two pieces that are one.
 pub(crate) fn two_pieces(a: &Piece, b: &Piece) -> Result<(), Problem> {
@@ -205,6 +205,9 @@ pub struct JointOption {
     /// How much longer piece a gets past the cut.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub adds_mm: Option<f64>,
+    /// How much longer piece b gets, when its lugs carry the pins.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub adds_b_mm: Option<f64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]

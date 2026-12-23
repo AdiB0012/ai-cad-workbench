@@ -351,7 +351,8 @@ pub fn split(
             // c / cos(60) before its flanks touch.
             let play = c / crate::joint::DOVETAIL_FLANK_DEG.to_radians().cos();
             let height = play + CATCH_INTERFERENCE_MM;
-            let half = height + CATCH_TOP_MM / 2.0 + if socket { c } else { 0.0 };
+            // Its flanks lie at 45 degrees, as a V's do.
+            let half = height + CATCH_TOP_MM / 2.0 + if socket { c * 2f64.sqrt() } else { 0.0 };
             let deep = height + if socket { c } else { 0.0 };
             let outline = vec![
                 line(-half, 0.0, None),

@@ -1685,7 +1685,7 @@
                 "measured_mm": {
                   "type": "number",
                   "exclusiveMinimum": 0,
-                  "description": "The size measured on the print, if known: a hole's or a seat's diameter, a nut pocket's width across flats, a slot's or a socket's width at its face, or a catch's width across the arm."
+                  "description": "The size measured on the print, if known: a hole's or a seat's diameter, a nut pocket's width across flats, a slot's or a socket's width at its face, or a catch's width across the arm. None for the socket of a lap or a scarf, which has one wall only."
                 }
               },
               "description": "How one feature of the print fits."
@@ -1741,7 +1741,7 @@
                 "measured_mm": {
                   "type": "number",
                   "exclusiveMinimum": 0,
-                  "description": "The size measured on the print, if known: a hole's or a seat's diameter, a nut pocket's width across flats, a slot's or a socket's width at its face, or a catch's width across the arm."
+                  "description": "The size measured on the print, if known: a hole's or a seat's diameter, a nut pocket's width across flats, a slot's or a socket's width at its face, or a catch's width across the arm. None for the socket of a lap or a scarf, which has one wall only."
                 }
               },
               "description": "How one feature of the print fits."
@@ -5283,6 +5283,10 @@
                 "adds_mm": {
                   "type": "number",
                   "description": "How much longer piece a gets past the cut"
+                },
+                "adds_b_mm": {
+                  "type": "number",
+                  "description": "How much longer piece b gets, when its lugs carry the pins"
                 }
               }
             },
@@ -5520,6 +5524,10 @@
           "adds_mm": {
             "type": "number",
             "description": "How much longer piece a got past the cut"
+          },
+          "adds_b_mm": {
+            "type": "number",
+            "description": "How much longer piece b got, when its lugs carry the pins"
           },
           "glue": {
             "enum": [

@@ -231,6 +231,10 @@ fn a_catch_stands_above_the_play_of_a_dovetail() {
     assert_eq!(p.uses, [FitValue::Sliding]);
     let s = socket(Shape::Catch, Layout::default());
     assert_eq!(s.depth_mm, 0.7);
+    // The flanks, at 45 degrees, lie 0.2 mm from the groove's.
+    let [a, _] = p.outline[1].at_mm;
+    let [b, _] = s.outline[1].at_mm;
+    assert!(((b - a) / 2f64.sqrt() - 0.2).abs() < 1e-3);
     assert!(
         split(
             Shape::Catch,
