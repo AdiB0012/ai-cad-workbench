@@ -53,8 +53,8 @@ pub enum Group {
     PrintFix,
     /// Parts whose key sizes the user changes with sliders (F-102, F-107).
     Parametric,
-    /// Shapes of a sketch by their sizes: slots and rounded rectangles
-    /// (F-101).
+    /// Shapes: slots and rounded rectangles by their sizes, and a smooth
+    /// loft (F-101).
     Shapes,
     /// Assemblies: parts placed against the skeleton (F-111, F-117).
     Assembly,

@@ -431,6 +431,8 @@
   "preview.size": "{part}: size",
   "preview.sizeAlong": "{part}: size along {axis}",
   "preview.volume": "{part}: volume",
+  "preview.swing": "{feature}: bulges between {a} and {b}",
+  "preview.swingHelp": "another profile between them helps",
   "preview.mass": "{part}: estimated mass, {material}",
   "preview.lies": "{part}: on the plate",
   "preview.load": "{part}: main load",

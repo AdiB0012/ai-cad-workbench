@@ -769,6 +769,16 @@ export interface TargetChange {
   after: MadeFor | null;
 }
 
+/** A loft whose surface swings out too far between two of its profiles (F-101). */
+export interface LoftSwing {
+  part: string;
+  feature: string;
+  /** How far its surface strays from the calm shape there. */
+  stray_mm: number;
+  /** The ids of the two profiles. */
+  between: [string, string];
+}
+
 /** The preview slice: what a waiting change alters, and its ghost (F-205). */
 export interface PreviewView {
   /** Each named parameter whose expression or value changes, by name. */
@@ -777,6 +787,8 @@ export interface PreviewView {
   targets: TargetChange[];
   /** Each part the change adds, removes or alters. */
   parts: PartChange[];
+  /** Each loft the change makes swing out too far. */
+  swings: LoftSwing[];
   /** The ghost: each part the change adds or alters, as the staged model builds it. */
   meshes: PartMesh[];
   /** Each element of the skeleton the change adds, removes, alters or moves. */

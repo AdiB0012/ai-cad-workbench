@@ -7,7 +7,7 @@ import { previewRows } from './preview';
 const t = (key: MessageKey, params: Record<string, string | number> = {}) =>
   Object.keys(params).length === 0 ? key : `${key}(${Object.values(params).join(',')})`;
 
-const EMPTY: PreviewView = { parameters: [], targets: [], parts: [], meshes: [], skeleton: [], places: [], plates: [] };
+const EMPTY: PreviewView = { parameters: [], targets: [], parts: [], swings: [], meshes: [], skeleton: [], places: [], plates: [] };
 
 function weight(mass_g: number, material = 'PETG'): Weight {
   return {
@@ -129,6 +129,15 @@ describe('the preview list (F-205)', () => {
       { label: 'preview.sizeAlong(plate,Z)', before: 'preview.mm(4.00)', after: 'preview.mm(7.00)', note: null },
       { label: 'preview.volume(plate)', before: 'preview.cm3(9.60)', after: 'preview.cm3(16.80)', note: null },
       { label: 'preview.volume(gear)', before: 'preview.cm3(10.00)', after: 'preview.cm3(9.90)', note: null },
+    ]);
+  });
+
+  it('names a loft that swings out first, with its profiles and what helps (F-101)', () => {
+    const swings = [{ part: 'can', feature: 'body', stray_mm: 1.734, between: ['s2', 's3'] as [string, string] }];
+    const parameters = [{ name: 'gap', before: null, after: { expression: '1 mm', value: '1.00 mm' } }];
+    expect(previewRows({ ...EMPTY, swings, parameters }, t)).toEqual([
+      { label: 'preview.swing(can.body,s2,s3)', before: null, after: 'preview.mm(1.73)', note: 'preview.swingHelp', warning: true },
+      { label: 'gap', before: null, after: '1.00 mm', note: 'preview.new' },
     ]);
   });
 

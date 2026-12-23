@@ -431,6 +431,8 @@
   "preview.size": "{part}: Maße",
   "preview.sizeAlong": "{part}: Maß entlang {axis}",
   "preview.volume": "{part}: Volumen",
+  "preview.swing": "{feature}: beult zwischen {a} und {b} aus",
+  "preview.swingHelp": "ein weiteres Profil dazwischen hilft",
   "preview.mass": "{part}: geschätzte Masse, {material}",
   "preview.lies": "{part}: auf der Druckplatte",
   "preview.load": "{part}: Hauptlast",

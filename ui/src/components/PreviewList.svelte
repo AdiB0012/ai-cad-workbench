@@ -21,7 +21,7 @@
     {#if rows.length > 0}
       <dl aria-label={t('preview.list')}>
         {#each rows as row, i (i)}
-          <div class="row">
+          <div class="row" class:warning={row.warning}>
             <dt>{row.label}</dt>
             <dd>
               {#if row.before !== null}<span class="before">{row.before}</span>{/if}
@@ -100,6 +100,10 @@
   .after {
     font-weight: 600;
     color: var(--accent);
+  }
+  .warning dt,
+  .warning .after {
+    color: var(--warn);
   }
   .note {
     margin-left: 6px;

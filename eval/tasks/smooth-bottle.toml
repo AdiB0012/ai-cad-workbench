@@ -1,0 +1,41 @@
+# A smooth loft through profiles that stand unevenly bulges where nobody
+# asked for it (F-101). The box and the volume show the bulge, however the
+# shape was made.
+id = "smooth-bottle"
+group = "shapes"
+title = "Smooth bottle shape with a straight belly, then a longer neck"
+covers = ["F-101", "F-201"]
+
+[[round]]
+say = "Make the solid shape of a bottle, 130 mm high and round everywhere. From the ground to 80 mm up it is 60 mm across. From there it narrows smoothly to a neck of 30 mm at 100 mm up, and the neck goes straight to the top. The belly must stay straight, no wider than 61 mm anywhere."
+questions = "none"
+
+  [[round.check]]
+  kind = "box"
+  mm = [60, 60, 130]
+  tol_mm = 1.1
+
+  # Between a shoulder in one smooth surface and one with straight sides.
+  [[round.check]]
+  kind = "volume"
+  mm3 = 277000
+  tol_pct = 3
+
+  [[round.check]]
+  kind = "checks_pass"
+
+[[round]]
+say = "Good. Make the neck 20 mm longer and leave the rest as it is."
+
+  [[round.check]]
+  kind = "box"
+  mm = [60, 60, 150]
+  tol_mm = 1.1
+
+  [[round.check]]
+  kind = "volume"
+  mm3 = 291000
+  tol_pct = 3
+
+  [[round.check]]
+  kind = "checks_pass"

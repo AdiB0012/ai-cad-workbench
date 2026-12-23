@@ -19,6 +19,8 @@ export interface PreviewRow {
   after: string | null;
   /** A word for what happened, such as "new", "removed" or "moved". */
   note: string | null;
+  /** Set when the row says that something may be wrong. */
+  warning?: true;
 }
 
 type Translate = (key: MessageKey, params?: Record<string, string | number>) => string;
@@ -159,9 +161,17 @@ function placeRows(p: PlaceChange, t: Translate): PreviewRow[] {
  * the places that change or move, then each part with
  * its size along each axis, its volume and its estimated mass where they
  * change, its own fields and its features. A new part shows its whole size.
+ * First of all come the lofts that swing out between two profiles: nothing
+ * else in the list shows it (F-101).
  */
 export function previewRows(preview: PreviewView, t: Translate): PreviewRow[] {
-  const rows: PreviewRow[] = [];
+  const rows: PreviewRow[] = preview.swings.map(({ part, feature, stray_mm, between: [a, b] }) => ({
+    label: t('preview.swing', { feature: `${part}.${feature}`, a, b }),
+    before: null,
+    after: length(stray_mm, t),
+    note: t('preview.swingHelp'),
+    warning: true,
+  }));
   for (const p of preview.parameters) {
     let before = p.before ? valued(p.before) : null;
     let after = p.after ? valued(p.after) : null;
