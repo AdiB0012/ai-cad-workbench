@@ -58,19 +58,28 @@ pub fn name(check: &Check) -> String {
             diameter_mm,
             count,
             ..
-        } => {
-            let what = match (size, diameter_mm) {
-                (Some(size), _) => size.clone(),
-                (None, Some(d)) => format!("{d} mm"),
-                (None, None) => String::new(),
-            };
-            format!("hole {} {what} x{count}", hole_kind.name())
+        } => format!("hole {} x{count}", sort(*hole_kind, size, *diameter_mm)),
+        Check::Spacing { holes, mm, .. } => {
+            let [a, b] = holes
+                .each_ref()
+                .map(|h| sort(h.hole_kind, &h.size, h.diameter_mm));
+            format!("spacing {a} to {b} {mm} mm")
         }
         Check::Feature { feature, count, .. } => format!("feature {feature} x{count}"),
         Check::ChecksPass { .. } => "checks_pass".into(),
         Check::FitsTarget { .. } => "fits_target".into(),
         Check::PrintCheck { check, status, .. } => format!("print_check {check} {status}"),
     }
+}
+
+/// A sort of hole as the report names it, such as `clearance M3`.
+fn sort(kind: HoleKind, size: &Option<String>, diameter_mm: Option<f64>) -> String {
+    let what = match (size, diameter_mm) {
+        (Some(size), _) => size.clone(),
+        (None, Some(d)) => format!("{d} mm"),
+        (None, None) => String::new(),
+    };
+    format!("{} {what}", kind.name())
 }
 
 /// Measures `checks` on the project saved in `root`.
@@ -153,6 +162,7 @@ impl Measurer {
             | Check::Size { part, .. }
             | Check::Volume { part, .. }
             | Check::Hole { part, .. }
+            | Check::Spacing { part, .. }
             | Check::Feature { part, .. }
             | Check::ChecksPass { part }
             | Check::FitsTarget { part }
@@ -219,12 +229,18 @@ impl Measurer {
                 pitch_mm,
                 ..
             } => {
-                let holes = match (hole_kind.rules(), size, diameter_mm) {
-                    (None, _, Some(d)) => self.plain_holes(part, *d),
-                    (Some(rules), Some(size), _) => self.fit_holes(part, *hole_kind, rules, size),
-                    _ => Err("the check names no size or diameter".into()),
-                }?;
+                let holes = self.holes(part, *hole_kind, size.as_deref(), *diameter_mm)?;
                 self.enough(part, &holes, *count, *pitch_mm)
+            }
+            Check::Spacing { holes, mm, .. } => {
+                let mut found = Vec::new();
+                for h in holes {
+                    let sort = self.holes(part, h.hole_kind, h.size.as_deref(), h.diameter_mm)?;
+                    self.enough(part, &sort, 1, None)?;
+                    found.push(sort);
+                }
+                let nearest = self.nearest(part, &found[0], &found[1])?;
+                as_far_as(nearest, *mm, format!("{} mm apart", round(nearest)))
             }
             Check::Feature {
                 feature,
@@ -384,6 +400,21 @@ impl Measurer {
             .collect())
     }
 
+    /// The holes of one sort the part has.
+    fn holes(
+        &mut self,
+        part: &str,
+        kind: HoleKind,
+        size: Option<&str>,
+        diameter_mm: Option<f64>,
+    ) -> Result<Holes, String> {
+        match (kind.rules(), size, diameter_mm) {
+            (None, _, Some(d)) => self.plain_holes(part, d),
+            (Some(rules), Some(size), _) => self.fit_holes(part, kind, rules, size),
+            _ => Err("the check names no size or diameter".into()),
+        }
+    }
+
     /// The plain holes of `diameter_mm`: the cylindrical faces of that
     /// diameter, however they were made, so a circle in the first sketch
     /// counts as a drilled hole does. A rounded outside of the same
@@ -454,27 +485,35 @@ impl Measurer {
         let Some(want) = pitch_mm else {
             return Ok(shown);
         };
-        // The gap between two parallel walls and a radius on each side.
+        let nearest = self.nearest(part, holes, holes)?;
+        shown.push_str(&format!(", the nearest two {} mm apart", round(nearest)));
+        as_far_as(nearest, want, shown)
+    }
+
+    /// How far the nearest two holes of `a` and `b` lie apart, centre to
+    /// centre: the gap between their parallel walls and a radius on each
+    /// side.
+    fn nearest(&mut self, part: &str, a: &Holes, b: &Holes) -> Result<f64, String> {
         let mut nearest = f64::INFINITY;
-        for (i, a) in holes.walls.iter().enumerate() {
-            for b in &holes.walls[i + 1..] {
-                let refs = json!([{ "face": a, "expect": "all" }, { "face": b, "expect": "all" }]);
+        for one in &a.walls {
+            for other in b.walls.iter().filter(|w| *w != one) {
                 let read = self.read(
                     "measure",
-                    json!({ "part": part, "what": "distance", "refs": refs }),
+                    json!({
+                        "part": part, "what": "distance",
+                        "refs": [
+                            { "face": one, "expect": "all" },
+                            { "face": other, "expect": "all" },
+                        ],
+                    }),
                 )?;
                 let gap = read["distance_mm"]
                     .as_f64()
                     .ok_or_else(|| format!("measure gave no distance: {read}"))?;
-                nearest = nearest.min(gap + holes.diameter_mm);
+                nearest = nearest.min(gap + (a.diameter_mm + b.diameter_mm) / 2.0);
             }
         }
-        shown.push_str(&format!(", the nearest two {} mm apart", round(nearest)));
-        if (nearest - want).abs() <= PITCH_SLACK_MM {
-            Ok(shown)
-        } else {
-            Err(format!("{shown}, not {want} mm"))
-        }
+        Ok(nearest)
     }
 
     /// The diameter the rules engine gives a hole of `kind` and `size` with
@@ -493,6 +532,15 @@ impl Measurer {
         acw_rules::hole::hole(parts, kind, size, &table)
             .map(|h| h.diameter_mm)
             .map_err(|e| e.to_string())
+    }
+}
+
+/// Passes with what was shown when two holes lie as far apart as wanted.
+fn as_far_as(have: f64, want: f64, shown: String) -> Shown {
+    if (have - want).abs() <= PITCH_SLACK_MM {
+        Ok(shown)
+    } else {
+        Err(format!("{shown}, not {want} mm"))
     }
 }
 

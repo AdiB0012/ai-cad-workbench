@@ -45,7 +45,9 @@ A run writes to `target/eval/<model>/<start time>/`:
 - `transcripts/`: each conversation, with every tool call. Read these for what no check measures: whether the model claims to be done before Verify, or argues with a failed verdict;
 - `projects/`: each project as the model left it. The app opens them.
 
-`latest.json` beside these folders is the last whole run, which the next one is compared with.
+`latest.json` beside these folders is the last whole run, which the next one is compared with. A release's run on GitHub sees the runs on `main` only, not an earlier release's.
+
+The command ends with 0, with 1 when `--min-pass` is missed, and with 2 when there is no verdict: the run ended early, a task got no reply from the provider, or nothing started.
 
 ## Write a task
 

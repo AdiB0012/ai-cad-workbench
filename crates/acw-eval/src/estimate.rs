@@ -76,7 +76,7 @@ pub fn render(reference: &RunResult, runs_per_month: u32) -> String {
         u.tool_calls,
         u.input_tokens,
         u.output_tokens,
-        largest_request(reference)
+        u.largest_input
     );
     let _ = writeln!(out);
     let _ = writeln!(
@@ -116,17 +116,6 @@ pub fn render(reference: &RunResult, runs_per_month: u32) -> String {
     out
 }
 
-/// The tokens of the largest request, estimated from the run's tasks: the
-/// mean request of the task with the largest one.
-fn largest_request(run: &RunResult) -> u64 {
-    run.tasks
-        .iter()
-        .filter(|t| t.usage.requests > 0)
-        .map(|t| t.usage.input_tokens / t.usage.requests)
-        .max()
-        .unwrap_or(0)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -145,6 +134,7 @@ mod tests {
                 requests: 10,
                 input_tokens: 1_000_000,
                 output_tokens: 100_000,
+                largest_input: 180_000,
                 ..Usage::default()
             },
             error: None,
@@ -176,6 +166,6 @@ mod tests {
             text.contains("| claude-sonnet-5-5 | $4.20 | $8.40 | $252.00 |"),
             "{text}"
         );
-        assert!(text.contains("about 100000 tokens"), "{text}");
+        assert!(text.contains("about 180000 tokens"), "{text}");
     }
 }

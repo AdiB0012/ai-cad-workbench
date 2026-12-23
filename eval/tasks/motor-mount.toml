@@ -17,11 +17,18 @@ questions = "none"
   hole_kind = "plain"
   diameter_mm = 7
 
+  # From a side hole to the one above or below: sqrt(8^2 + 9.5^2).
   [[round.check]]
   kind = "hole"
   hole_kind = "clearance"
   size = "M3"
   count = 4
+  pitch_mm = 12.42
+
+  [[round.check]]
+  kind = "spacing"
+  holes = [{ hole_kind = "plain", diameter_mm = 7 }, { hole_kind = "clearance", size = "M3" }]
+  mm = 8
 
   [[round.check]]
   kind = "checks_pass"
@@ -38,6 +45,12 @@ say = "Make the plate 6 mm thick, and use M2.5 screws instead of M3."
   hole_kind = "clearance"
   size = "M2.5"
   count = 4
+  pitch_mm = 12.42
+
+  [[round.check]]
+  kind = "spacing"
+  holes = [{ hole_kind = "plain", diameter_mm = 7 }, { hole_kind = "clearance", size = "M2.5" }]
+  mm = 8
 
   [[round.check]]
   kind = "hole"

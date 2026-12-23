@@ -21,6 +21,12 @@ questions = "none"
   hole_kind = "clearance"
   size = "M4"
 
+  # 10 mm from each end.
+  [[round.check]]
+  kind = "spacing"
+  holes = [{ hole_kind = "captive_nut", size = "M4" }, { hole_kind = "clearance", size = "M4" }]
+  mm = 40
+
   [[round.check]]
   kind = "checks_pass"
 
@@ -40,6 +46,12 @@ say = "Make the strap 80 mm long. Both holes stay 10 mm from their ends."
   kind = "hole"
   hole_kind = "clearance"
   size = "M4"
+
+  # 10 mm from each end.
+  [[round.check]]
+  kind = "spacing"
+  holes = [{ hole_kind = "captive_nut", size = "M4" }, { hole_kind = "clearance", size = "M4" }]
+  mm = 60
 
   [[round.check]]
   kind = "checks_pass"

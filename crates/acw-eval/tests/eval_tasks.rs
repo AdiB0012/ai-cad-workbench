@@ -198,7 +198,32 @@ fn a_wrong_answer_fails_the_check_that_names_the_mistake() {
         *assertion = json!({ "id": "screws", "kind": "hole", "part": "mount",
             "feature": "screws", "hole_kind": "plain", "min_mm": 3.15, "max_mm": 3.25 });
     });
-    assert_eq!(failed(&result), ["hole clearance M3 x4"]);
+    assert_eq!(
+        failed(&result),
+        [
+            "hole clearance M3 x4",
+            "spacing plain 7 mm to clearance M3 8 mm"
+        ]
+    );
+
+    // Two holes of different kinds, each right, but not where they belong.
+    let result = planted.run(&mut h, "captive-nut-strap", |a| {
+        input(a, "add_hole", Some("screw"))["at"][0]["at_mm"] = json!([10, 0]);
+    });
+    assert_eq!(
+        failed(&result),
+        ["spacing captive_nut M4 to clearance M4 40 mm"]
+    );
+
+    // A dovetail wider than asked, the same on both ends: it still slides.
+    let result = planted.run(&mut h, "dovetail-slide", |a| {
+        for call in a.replies.iter_mut().flat_map(|r| &mut r.calls) {
+            if call.tool == "add_dovetail" {
+                call.input["width_mm"] = json!(17);
+            }
+        }
+    });
+    assert_eq!(failed(&result), ["volume 18794.3 mm³"]);
 
     // No question where every size is missing (F-203).
     let result = planted.run(&mut h, "missing-dimensions", |a| {

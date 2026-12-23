@@ -216,6 +216,18 @@ fn stop(results: &[TaskResult], max_usd: Option<f64>) -> Option<String> {
         .map(|max| format!("it cost ${spent:.2}, and --max-usd is ${max:.2}"))
 }
 
+/// Which tasks of a run that reached its end say nothing about the model,
+/// because the provider gave no reply. Such a run gives no verdict.
+fn not_run(results: &[TaskResult]) -> Option<String> {
+    let of: Vec<_> = results
+        .iter()
+        .filter_map(|t| Some((t.id.as_str(), t.error.as_deref()?)))
+        .collect();
+    let (_, why) = of.first()?;
+    let ids: Vec<_> = of.iter().map(|(id, _)| *id).collect();
+    Some(format!("{} did not run: {why}", ids.join(", ")))
+}
+
 /// Runs the suite on `model` and writes its results in a folder of its
 /// own under `out`.
 fn run_suite(args: &Args, model: ModelSpec) -> Result<(RunResult, PathBuf), Error> {
@@ -261,6 +273,7 @@ fn run_suite(args: &Args, model: ModelSpec) -> Result<(RunResult, PathBuf), Erro
             break;
         }
     }
+    let stopped = stopped.or_else(|| not_run(&results));
     let window_tokens = harness.window_tokens();
     harness.shutdown();
     let mut run = RunResult::new(
@@ -359,6 +372,10 @@ mod tests {
         assert_eq!(stop(&once, None), None);
         let twice = [once[1].clone(), once[1].clone()];
         assert!(stop(&twice, None).unwrap().contains("no credit"));
+        // One such task leaves the run without a verdict, also the last or
+        // the only one.
+        assert_eq!(not_run(&paid), None);
+        assert_eq!(not_run(&once).unwrap(), "t did not run: no credit");
     }
 
     #[test]

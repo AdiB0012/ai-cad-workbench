@@ -562,13 +562,16 @@ impl Harness {
         let mut next = Some((turn.id, turn.request));
         while let Some((id, request)) = next {
             let (outcome, said) = self.reply_or_retry(&provider, &request, deadline);
-            if let Outcome::Failed(err) = &outcome {
+            if let Outcome::Failed(err) = &outcome
+                && !by_the_model(err)
+            {
                 self.provider_failed = Some(err.to_string());
             }
             if let Outcome::Ended(reply) = &outcome {
                 usage.requests += 1;
                 usage.input_tokens += reply.usage.input_tokens;
                 usage.output_tokens += reply.usage.output_tokens;
+                usage.largest_input = usage.largest_input.max(reply.usage.input_tokens);
                 usage.tool_calls += reply
                     .content
                     .iter()
@@ -676,6 +679,16 @@ fn passing(err: &GatewayError) -> bool {
         GatewayError::Provider { status, .. } => matches!(status, 429 | 500..=599),
         GatewayError::Protocol(_) | GatewayError::Setup(_) => false,
     }
+}
+
+/// Whether a failed reply is the model's own doing: it declined to answer,
+/// which the adapters report with the status 200 of the answer, or wrote
+/// something that cannot be read, such as a tool call that is not JSON.
+fn by_the_model(err: &GatewayError) -> bool {
+    matches!(
+        err,
+        GatewayError::Provider { status: 200, .. } | GatewayError::Protocol(_)
+    )
 }
 
 /// Why a reply ended its turn, when it was not the model's choice.
@@ -870,6 +883,11 @@ mod tests {
         };
         assert!([429, 500, 529].map(refused).iter().all(passing));
         assert!(passing(&GatewayError::Network("x".into())));
+        // A refusal is the model's answer, and so is a reply nobody can
+        // read; a used-up credit is not.
+        assert!(by_the_model(&refused(200)));
+        assert!(by_the_model(&GatewayError::Protocol("x".into())));
+        assert!(![402, 429, 529].map(refused).iter().any(by_the_model));
         assert!(![400, 401, 403].map(refused).iter().any(passing));
         assert!(!passing(&GatewayError::Protocol("x".into())));
         assert!(!passing(&GatewayError::Setup("x".into())));

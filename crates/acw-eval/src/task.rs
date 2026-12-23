@@ -205,6 +205,14 @@ pub enum Check {
         #[serde(default)]
         pitch_mm: Option<f64>,
     },
+    /// A hole of the first sort and the nearest one of the second lie `mm`
+    /// apart, centre to centre. Both are found as [`Check::Hole`] finds them.
+    Spacing {
+        #[serde(default)]
+        part: PartName,
+        holes: [HoleSort; 2],
+        mm: f64,
+    },
     /// At least `count` features of a type that are not suppressed, each
     /// with the inputs `with` names, as the feature graph holds them
     /// (Appendix B), such as `end = "hole"`. A number is a length in mm.
@@ -235,6 +243,26 @@ pub enum Check {
         check: String,
         status: String,
     },
+}
+
+/// One sort of hole: a plain one by its diameter, any other by its size.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct HoleSort {
+    pub hole_kind: HoleKind,
+    #[serde(default)]
+    pub size: Option<String>,
+    #[serde(default)]
+    pub diameter_mm: Option<f64>,
+}
+
+impl HoleSort {
+    /// What is wrong with the sort, if anything.
+    fn wrong(&self) -> Option<&'static str> {
+        let plain = self.hole_kind == HoleKind::Plain;
+        (plain != self.diameter_mm.is_some() || plain == self.size.is_some())
+            .then_some("a plain hole check takes diameter_mm, any other kind a size")
+    }
 }
 
 /// The kinds of hole a check can count: `add_hole`'s kinds (Appendix A).
@@ -296,6 +324,7 @@ impl Check {
             Self::Size { .. } => "size",
             Self::Volume { .. } => "volume",
             Self::Hole { .. } => "hole",
+            Self::Spacing { .. } => "spacing",
             Self::Feature { .. } => "feature",
             Self::ChecksPass { .. } => "checks_pass",
             Self::FitsTarget { .. } => "fits_target",
@@ -393,28 +422,28 @@ impl Suite {
                 return Err(bad(format!("round {} has no hidden check", n + 1)));
             }
             for check in &round.checks {
-                if let Check::Hole {
-                    hole_kind,
-                    size,
-                    diameter_mm,
-                    count,
-                    pitch_mm,
-                    ..
-                } = check
-                {
-                    if pitch_mm.is_some() && *count < 2 {
-                        return Err(bad(format!(
-                            "round {}: a pitch needs a count of two holes or more",
-                            n + 1
-                        )));
+                let wrong = match check {
+                    Check::Hole {
+                        pitch_mm: Some(_),
+                        count: 0 | 1,
+                        ..
+                    } => Some("a pitch needs a count of two holes or more"),
+                    Check::Hole {
+                        hole_kind,
+                        size,
+                        diameter_mm,
+                        ..
+                    } => HoleSort {
+                        hole_kind: *hole_kind,
+                        size: size.clone(),
+                        diameter_mm: *diameter_mm,
                     }
-                    let plain = *hole_kind == HoleKind::Plain;
-                    if plain != diameter_mm.is_some() || plain == size.is_some() {
-                        return Err(bad(format!(
-                            "round {}: a plain hole check takes diameter_mm, any other kind a size",
-                            n + 1
-                        )));
-                    }
+                    .wrong(),
+                    Check::Spacing { holes, .. } => holes.iter().find_map(HoleSort::wrong),
+                    _ => None,
+                };
+                if let Some(why) = wrong {
+                    return Err(bad(format!("round {}: {why}", n + 1)));
                 }
             }
         }

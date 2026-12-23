@@ -77,7 +77,8 @@ jobs:
       - name: Build the evaluation runner
         run: cargo build -p acw-eval --release --locked
       # The last run's results, which this one is compared with. The key
-      # never matches, so the newest run with this prefix is restored.
+      # never matches, so the newest run with this prefix is restored. A tag
+      # sees the runs on main only, not those on other tags.
       - uses: actions/cache@v6
         with:
           path: target/eval/*/latest.json

@@ -82,6 +82,10 @@ pub struct Usage {
     /// for the reference solutions.
     pub input_tokens: u64,
     pub output_tokens: u64,
+    /// The input tokens of the largest request, for the context window a
+    /// model needs (F-307).
+    #[serde(default)]
+    pub largest_input: u64,
     /// What the tokens cost, in US dollars; `None` when the model's price
     /// is unknown.
     pub cost_usd: Option<f64>,
@@ -96,6 +100,7 @@ impl Usage {
         self.failed_calls += other.failed_calls;
         self.input_tokens += other.input_tokens;
         self.output_tokens += other.output_tokens;
+        self.largest_input = self.largest_input.max(other.largest_input);
         self.cost_usd = match (self.cost_usd, other.cost_usd) {
             (Some(a), Some(b)) => Some(a + b),
             _ => None,
@@ -138,8 +143,8 @@ pub struct RunResult {
     pub window_tokens: Option<u32>,
     /// The git commit the run was built from, when known.
     pub commit: Option<String>,
-    /// Why the run ended before its last task, if it did. Its numbers then
-    /// say nothing about the suite.
+    /// Why the run is not whole, if it is not: it ended before its last
+    /// task, or a task did not run. Its pass rate is then no verdict.
     #[serde(default)]
     pub stopped: Option<String>,
     pub tasks: Vec<TaskResult>,
@@ -265,6 +270,10 @@ impl Comparison {
         let (mut tokens_before, mut tokens_now) = (0, 0);
         let mut both = 0;
         for task in &now.tasks {
+            // A task that did not run says nothing about the model.
+            if task.error.is_some() {
+                continue;
+            }
             let Some(earlier) = before.tasks.iter().find(|t| t.id == task.id) else {
                 new.push(task.id.clone());
                 continue;
@@ -338,7 +347,7 @@ pub fn summary(run: &RunResult, comparison: Option<&Comparison>, min_pass: Optio
         let _ = writeln!(out);
         let _ = writeln!(
             out,
-            "**The run ended early, so the pass rate says nothing about the suite: {why}**"
+            "**The run is not whole, so its pass rate is no verdict: {why}**"
         );
         let _ = writeln!(out);
     }
@@ -571,7 +580,7 @@ mod tests {
     fn a_run_that_stopped_says_that_its_rate_means_nothing() {
         let mut r = run(vec![task("a", Group::Fits, true, 1)]);
         r.stopped = Some("no credit".into());
-        assert!(summary(&r, None, None).contains("ended early"));
+        assert!(summary(&r, None, None).contains("not whole"));
     }
 
     #[test]
