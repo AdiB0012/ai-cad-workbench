@@ -195,8 +195,11 @@
       <ActionButton id="firstRun.write" variant="text" tone="primary" />
     {:else if stage === 'checking' || stage === 'unchecked' || stage === 'fix'}
       <ActionButton id="firstRun.checks" variant="text" tone="secondary" />
-    {:else if stage === 'save' && part && actions.has(`export.slicer.${part.id}`)}
-      {#key part.id}<ActionButton id={`export.slicer.${part.id}`} variant="text" tone="primary" />{/key}
+    {:else if (stage === 'save' || stage === 'done') && part && actions.has(`slicer.open.${part.id}`)}
+      <!-- F-509: without a slicer the file is written all the same, and the part's row says what to do with it. -->
+      {#key part.id}
+        <ActionButton id={`slicer.open.${part.id}`} variant="text" tone={stage === 'save' ? 'primary' : 'secondary'} />
+      {/key}
     {/if}
     {#if stepDone('part', core)}
       <ActionButton id="firstRun.next" variant="text" tone={stage === 'done' ? 'primary' : 'secondary'} />

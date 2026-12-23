@@ -26,6 +26,7 @@ use crate::fixes::{Failed, FixesView};
 use crate::keys::{KeyStatus, KeysView};
 use crate::materials::{Materials, MaterialsView};
 use crate::models::ModelsView;
+use crate::outside::{Programs, ProjectSlicer, SlicerChoice, SlicerView};
 use crate::preview::{Measured, PreviewView};
 use crate::printers::{DEFAULT_PRINTER, Printers, PrintersView};
 use crate::prints::PrintView;
@@ -47,8 +48,9 @@ use acw_print::Catalog;
 use acw_tools::mass::Weight;
 use acw_tools::spec::{Effect, Group};
 use acw_tools::{
-    ActionLog, Actor, CommandPath, Context, Envelope, ErrorCode, FileActionLog, Geometry,
-    LibraryExecutor, NoWorker, Registry, Request, SharedCatalog, Shown, Sinks, ToolError, Warning,
+    ActionLog, Actor, CommandPath, Confirmation, Context, Envelope, ErrorCode, FileActionLog,
+    Geometry, LibraryExecutor, NoWorker, Registry, Request, SharedCatalog, Shown, Sinks, ToolError,
+    Warning,
 };
 use serde::Serialize;
 use serde_json::{Map, Value, json};
@@ -106,6 +108,8 @@ pub struct Slices {
     /// The first-run guide: whether it is open, and what no other slice
     /// says of its steps (spec section 7, "First run").
     pub first_run: crate::first_run::FirstRunView,
+    /// The slicer that opens the user's parts, and what else could (F-509).
+    pub slicer: SlicerView,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -570,16 +574,20 @@ impl Open {
         at: &str,
         geometry: Box<dyn Geometry + Send>,
         catalog: SharedCatalog,
+        programs: Programs,
     ) -> Self {
         // One action log per session, named after the time it started.
-        let log = FileActionLog::create(opened.session.project().root(), &at.replace(':', "-"));
+        let root = opened.session.project().root();
+        let log = FileActionLog::create(root, &at.replace(':', "-"));
+        let slicer = ProjectSlicer::new(root, programs);
         Self {
             path: CommandPath::new(
                 Registry::new(),
                 Box::new(LibraryExecutor::new(catalog)),
                 geometry,
                 opened.transactions,
-            ),
+            )
+            .with_slicer(Box::new(slicer)),
             session: opened.session,
             log,
         }
@@ -684,6 +692,9 @@ pub struct Workbench {
     /// What `set_target` pins from: the printers, materials and calibrated
     /// fit tables above, shared with the open project's tools (F-800).
     catalog: SharedCatalog,
+    /// The slicer and the file manager, shared with the open project's
+    /// tools (F-509).
+    programs: Programs,
 }
 
 /// How many servers' answers the models slice keeps.
@@ -781,6 +792,7 @@ impl Workbench {
             printers: Printers::new(),
             costs: crate::costs::Costs::default(),
             catalog: SharedCatalog::default(),
+            programs: Programs::default(),
         };
         bench.restock();
         bench
@@ -829,6 +841,7 @@ impl Workbench {
         self.net = net;
         self.settings_folder = folder;
         self.chat.set_limits(settings.limits.into());
+        self.programs.choose(settings.slicer.clone());
         self.settings = settings;
         self.settings_unreadable = unreadable.is_some();
         self.settings_error = unreadable;
@@ -938,6 +951,35 @@ impl Workbench {
         saved
     }
 
+    /// The slicer and the file manager, as the app starts them (F-509).
+    pub fn programs(&self) -> Programs {
+        self.programs.clone()
+    }
+
+    /// Makes `choice` the slicer that opens the user's parts, and keeps it
+    /// in the settings file (F-509). It takes effect even when the file
+    /// cannot be written; the answer then says why it did not keep it.
+    pub fn choose_slicer(&mut self, choice: SlicerChoice) -> Result<(), Failure> {
+        if let SlicerChoice::App(app) = choice
+            && !self.programs.has(app)
+        {
+            return Err(Failure::new(
+                "not_a_slicer",
+                format!("{} was not found on this computer", app.name()),
+            ));
+        }
+        self.programs.choose(Some(choice.clone()));
+        self.programs.look();
+        let settings = AppSettings {
+            slicer: Some(choice),
+            ..self.settings.clone()
+        };
+        let saved = self.save_settings(&settings);
+        self.settings = settings;
+        self.settings_error = saved.as_ref().err().map(|f| f.detail.clone());
+        saved
+    }
+
     /// Opens the guide of an app that first started at `now`, in seconds
     /// since 1970-01-01, and keeps both in the settings file (spec section
     /// 7, "First run").
@@ -999,12 +1041,17 @@ impl Workbench {
             .refresh(self.materials.shared_library(), project.as_deref(), at);
     }
 
-    /// The open project's folder, as the ledger names the project.
-    fn project_folder(&self) -> Option<String> {
+    /// The open project's folder.
+    pub fn project_root(&self) -> Option<PathBuf> {
         match &self.phase {
-            Phase::Open(open) => Some(open.root().display().to_string()),
+            Phase::Open(open) => Some(open.root().to_owned()),
             Phase::Closed | Phase::Recovering(_) => None,
         }
+    }
+
+    /// The open project's folder, as the ledger names the project.
+    fn project_folder(&self) -> Option<String> {
+        self.project_root().map(|root| root.display().to_string())
     }
 
     /// Sets the price of `provider`'s model `model`, or goes back to the
@@ -1576,7 +1623,8 @@ impl Workbench {
             Opening::Ready(opened) => {
                 let geometry = (self.geometry)(opened.session.project().root());
                 let catalog = Arc::clone(&self.catalog);
-                Phase::Open(Box::new(Open::new(opened, at, geometry, catalog)))
+                let programs = self.programs.clone();
+                Phase::Open(Box::new(Open::new(opened, at, geometry, catalog, programs)))
             }
             Opening::Recover(recovery) => Phase::Recovering(Box::new(recovery)),
         };
@@ -1750,12 +1798,7 @@ impl Workbench {
         let Open { session, path, log } = self.open_mut()?;
         an_edit(path, tool)?;
         check_base(path, based_on)?;
-        let user = Context::user();
-        let confirmation = if confirmed && path.confirm_needed(&user, tool, input).is_some() {
-            path.user_clicked(&user, tool, input)
-        } else {
-            None
-        };
+        let confirmation = clicked(path, confirmed, tool, input);
         let request = Request {
             tool,
             input,
@@ -2003,20 +2046,26 @@ impl Workbench {
     /// nothing in the model, so it makes no undo step; the action log keeps
     /// it as the user's call (F-213). `label` names it there, in the UI's
     /// language. A refused call is an answer, as for [`Workbench::edit`].
+    ///
+    /// `confirmed` is the user's click for a `confirm` tool, as for
+    /// [`Workbench::edit`]: `open_in_slicer` starts a program, and the
+    /// button that says so is the click (F-209, F-509).
     pub fn export(
         &mut self,
         tool: &str,
         input: &Value,
         label: &str,
+        confirmed: bool,
         at: &str,
     ) -> Result<EditResult, Failure> {
         let Open { session, path, log } = self.open_mut()?;
         an_export(path, tool)?;
         let based_on = path.transactions().revision();
+        let confirmation = clicked(path, confirmed, tool, input);
         let request = Request {
             tool,
             input,
-            confirmation: None,
+            confirmation: confirmation.as_ref(),
             at,
         };
         let mut sinks = Sinks {
@@ -2501,6 +2550,7 @@ impl Workbench {
             .costs
             .view(&self.settings.models, self.project_folder().as_deref());
         slices.first_run = crate::first_run::view(&self.settings);
+        slices.slicer = self.programs.view();
         slices
     }
 
@@ -2594,6 +2644,7 @@ impl Workbench {
                     // `publish` adds it: it reads the slices above.
                     target_change: None,
                     first_run: crate::first_run::FirstRunView::default(),
+                    slicer: SlicerView::default(),
                 }
             }
         }
@@ -2903,8 +2954,21 @@ fn no_calibrations(why: impl std::fmt::Display) -> Failure {
     )
 }
 
+/// The user's click for a call of the window, when the call waits for one
+/// (F-209): bound to this tool and input, so the action log says
+/// `confirmed` only where a click was asked for.
+fn clicked(path: &CommandPath, confirmed: bool, tool: &str, input: &Value) -> Option<Confirmation> {
+    let user = Context::user();
+    if confirmed && path.confirm_needed(&user, tool, input).is_some() {
+        path.user_clicked(&user, tool, input)
+    } else {
+        None
+    }
+}
+
 /// Refuse a tool that is not an export: the window's export command writes
-/// files to the project and does nothing else outside the model.
+/// files to the project, opens one in the user's slicer, and does nothing
+/// else outside the model.
 fn an_export(path: &CommandPath, tool: &str) -> Result<(), Failure> {
     match path.registry().find(tool) {
         Some(entry) if entry.spec.effect == Effect::Io && entry.spec.group == Group::Export => {
@@ -7379,11 +7443,11 @@ mod tests {
         let based_on = shown_revision(&wb);
         let input = serde_json::json!({ "part": "plate", "format": "step" });
         for tool in ["set_parameter", "measure", "start_print", "nothing"] {
-            let err = wb.export(tool, &input, "x", AT).unwrap_err();
+            let err = wb.export(tool, &input, "x", true, AT).unwrap_err();
             assert_eq!(err.code, "not_an_export", "{tool}");
         }
         // This session has no worker, which the tool's own answer says.
-        let answer = wb.export("export", &input, "Export", AT).unwrap();
+        let answer = wb.export("export", &input, "Export", false, AT).unwrap();
         assert_eq!(
             answer.error.as_ref().map(|e| e.code),
             Some(acw_tools::ErrorCode::WorkerCrashed)

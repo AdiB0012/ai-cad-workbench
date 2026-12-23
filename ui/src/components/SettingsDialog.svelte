@@ -32,6 +32,7 @@
   import Icon from './Icon.svelte';
   import Modal from './Modal.svelte';
   import PrintersSection from './PrintersSection.svelte';
+  import SlicerSection from './SlicerSection.svelte';
 
   const view = getContext<View>('view');
   const core = getContext<CoreState>('core');
@@ -516,6 +517,7 @@
           <p class="note">{t('privacy.outside')}</p>
         {:else if section === 'printers'}
           <PrintersSection />
+          <SlicerSection />
           <CalibrationSection />
         {:else}
           <p class="empty">{t(`settings.${section}.empty`)}</p>

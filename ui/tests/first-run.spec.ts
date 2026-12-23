@@ -140,7 +140,7 @@ test('the first start leads from the printer to a motor mount for the slicer and
   await expect(guide(page)).toContainText('The part is built.');
   await assistant(page).getByRole('button', { name: 'Accept' }).first().click();
   await expect(guide(page)).toContainText('The part passed its checks.');
-  await button(page, 'Export motor_mount for the slicer').click();
+  await button(page, 'Open motor_mount in Bambu Studio').click();
   await expect(guide(page)).toContainText('Your part is ready to print.');
   await expect(guide(page)).toContainText('It took 9 min from the first start.');
   await expect(steps(page).nth(2)).toHaveAccessibleName('First part done');

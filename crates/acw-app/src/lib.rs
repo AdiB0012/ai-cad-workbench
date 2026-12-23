@@ -23,6 +23,7 @@ pub mod materials;
 pub mod mesh;
 pub mod models;
 pub mod navigation;
+pub mod outside;
 pub mod preview;
 pub mod printers;
 pub mod prints;
@@ -148,6 +149,7 @@ pub fn builder<R: Runtime>(builder: tauri::Builder<R>, shell: Shell) -> tauri::B
             commands::fit_table_correct,
             commands::read_call,
             commands::export_call,
+            commands::export_show,
             commands::tools_list,
             commands::selection_set,
             commands::selection_clear,
@@ -188,6 +190,9 @@ pub fn builder<R: Runtime>(builder: tauri::Builder<R>, shell: Shell) -> tauri::B
             commands::printers_remove,
             commands::printers_set_default,
             commands::first_run_set,
+            commands::slicer_look,
+            commands::slicer_use,
+            commands::slicer_pick,
         ])
         .setup(move |app| {
             if let Some((clock, timeout)) = watchdog {
@@ -225,6 +230,8 @@ pub fn builder<R: Runtime>(builder: tauri::Builder<R>, shell: Shell) -> tauri::B
             // tables and imported printers live in the library database, in
             // the app-data folder.
             networker.start_library(app.handle(), app.path().app_data_dir().ok());
+            // F-509: the slicers that can open a part.
+            networker.look_for_slicers_in_background(app.handle());
             // Without the worker, parameters still change; parts do not
             // (F-104).
             match geometry::start(app.handle(), rebuilder.worker_halt()) {

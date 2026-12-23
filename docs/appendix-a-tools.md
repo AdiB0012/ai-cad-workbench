@@ -4,7 +4,7 @@ Dec 23, 2026
 
 ## Document information
 
-**Version.** 0.25, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.26, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** F-201 and F-202, and the R1 requirements the tools serve. Appendix B is the feature graph the tools write. The R0 spike adds two lessons: what an untyped MCP server taught (ACW-13), and how names and references hold (ACW-17, ACW-18).
 
@@ -16,6 +16,15 @@ Dec 23, 2026
 - `spike/appendix-a/check_tools.py` checks every definition against the contract, the tool rules and Appendix B.
 
 From R1, each tool is defined once in Rust, and its schema, documentation and MCP descriptor are generated (NF-24). The generated schemas must accept the examples in this appendix.
+
+### Changes in version 0.26
+
+Version 0.26 defines `open_in_slicer` in full (ACW-92, F-509).
+
+| Area | Change |
+| --- | --- |
+| 2.21 Opening a part in the slicer | New: which file is opened and in which slicer, whose click it waits for, and what the answer says when no slicer opens it. |
+| 3. Catalogue | `open_in_slicer` is full: 39 full definitions. |
 
 ### Changes in version 0.25
 
@@ -501,9 +510,21 @@ After a print, the user says how each hole, seat and joint of the part fits, and
 - **Refused** with `INVALID_INPUT` at `part` when no print of the part on its printer and material was reported too tight or too loose at a feature as it is drawn now, when the part has no usable target, or when a value is at its limit already.
 - The answer quotes the printer's name, so a correction on an imported printer marks the turn as having read outside text (NF-12).
 
+### 2.21 Opening a part in the slicer
+
+`open_in_slicer` writes a part's file for the slicer and starts the user's slicer with it (F-509).
+
+- **The file** is the one `export_slicer_3mf` writes, by the same rules (2.14), so the part shows as Print-ready by it once its checks pass. A version that has its file already keeps that one. Two things give it a fresh file beside the old one, which is never replaced: a new target, and a file the user saved over in the slicer. The slicer then opens the fresh one.
+- **The slicer** is the one the user picked in Settings: Bambu Studio, OrcaSlicer, PrusaSlicer or a program they pointed at. Until they pick one, it is the first of the three that is installed, in that order. No call names a slicer or a program.
+- **A program of its own.** The slicer gets the file's path as one argument, and no shell reads it. The app never links or ships a slicer (NF-25). The slicer shows the part on its plate; the user picks the rest there, slices it and prints it. Nothing prints by this call (F-810).
+- **Whose click.** The tool is `confirm`: it leaves the project and starts a program. For the user's own call, the button that says "Open in Bambu Studio" is the click. A model's call shows the Allow card first, every time.
+- **When no slicer opens it.** The file is written all the same. The answer then leaves out `slicer` and carries the warning `SLICER_NOT_OPENED` with the reason: no slicer was found, or it did not start. The user picks one in Settings, or opens the file by hand.
+- **What `slicer` says.** It names the slicer that was started with the file. Whether it shows the part, the app cannot see. No answer names a path on the user's computer (NF-13).
+- It fails as `export_slicer_3mf` does, and then no slicer starts.
+
 ## 3. Catalogue
 
-"Full" marks the 36 tools defined in full in `tools-v1.json`. They were chosen as the ones an R1 session calls most: reading the model, the clarify and plan steps, every F-101 feature, removing and naming, a new part, its target and removing it, holes, pins, dovetails and snap fits, checks, standard parts, export and the file for the slicer. `record_print` joins them because the window calls it, and `apply_calibration` because the window's one click after a calibration calls it. The others have one-line entries and get full definitions in a later version.
+"Full" marks the 39 tools defined in full in `tools-v1.json`. They were chosen as the ones an R1 session calls most: reading the model, the clarify and plan steps, every F-101 feature, removing and naming, a new part, its target and removing it, holes, pins, dovetails and snap fits, checks, standard parts, export, the file for the slicer and opening it there. `record_print` joins them because the window calls it, and `apply_calibration` because the window's one click after a calibration calls it. The others have one-line entries and get full definitions in a later version.
 
 ### 3.1 Query
 
@@ -565,7 +586,7 @@ After a print, the user says how each hole, seat and joint of the part fits, and
 | --- | --- | --- | --- | --- | --- |
 | `export@1` | yes | io | safe | Write a part as STEP, STL or 3MF to exports/ (F-702). The file name carries the part's version hash, so an export never overwrites another version (AD-14, F-209). | F-702, F-509 |
 | `export_slicer_3mf@1` | yes | io | safe | A 3MF for OrcaSlicer, Bambu Studio or PrusaSlicer in exports/: the part as modeled, on its target's plate clear of the no-go zones, with the target and the suggested settings in the file and the answer (F-509). The user picks them in the slicer. | F-509, F-800 |
-| `open_in_slicer@1` |  | io | confirm | Open the project's 3MF in the installed slicer. | F-509, section 4.8 |
+| `open_in_slicer@1` | yes | io | confirm | Opens a part in the user's slicer, such as Bambu Studio: writes the 3MF of export_slicer_3mf to exports/ and starts the slicer with it (F-509). The user picks the printer, filament and settings there, slices and prints; nothing prints by itself. | F-509, section 4.8, F-800 |
 
 ### 3.7 Project and agent flow
 

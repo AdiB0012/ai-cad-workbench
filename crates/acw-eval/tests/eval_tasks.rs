@@ -222,6 +222,15 @@ fn a_wrong_answer_fails_the_check_that_names_the_mistake() {
         ]
     );
 
+    // The slicer gets the part before its changes, not the one the user
+    // accepts (F-509).
+    let result = planted.run_rounds(&mut h, "motor-mount", 2, |a| {
+        let opens = |r: &ReferenceReply| r.calls.iter().any(|c| c.tool == "open_in_slicer");
+        let at = a.replies.iter().position(opens).unwrap();
+        a.replies.swap(at - 1, at);
+    });
+    assert_eq!(failed(&result), ["slicer"]);
+
     // Two holes of different kinds, each right, but not where they belong.
     let result = planted.run(&mut h, "captive-nut-strap", |a| {
         input(a, "add_hole", Some("screw"))["at"][0]["at_mm"] = json!([10, 0]);
