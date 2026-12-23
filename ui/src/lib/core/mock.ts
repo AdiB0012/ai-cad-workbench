@@ -3206,9 +3206,11 @@ export function createMockCore(
     },
     hold(command) {
       let release = () => {};
-      holds.set(command, new Promise((resolve) => (release = resolve)));
+      const held = new Promise<void>((resolve) => (release = resolve));
+      holds.set(command, held);
       return () => {
-        holds.delete(command);
+        // A later hold of the same command stands.
+        if (holds.get(command) === held) holds.delete(command);
         release();
       };
     },
