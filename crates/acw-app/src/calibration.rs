@@ -98,7 +98,7 @@ pub fn load(library: &Library) -> Result<Calibrated, Failure> {
         .calibrations()?
         .into_iter()
         .map(|row| {
-            let table = FitTable::calibrated_from_toml(&row.printer, &row.material, &row.toml)
+            let table = FitTable::kept_from_toml(&row.printer, &row.material, &row.toml)
                 .map_err(|err| err.to_string());
             ((row.printer, row.material), table)
         })

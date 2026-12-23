@@ -41,6 +41,9 @@ pub enum Error {
     /// A joint's or a snap fit's layout cannot be built: the message says
     /// why.
     Joint { message: String },
+    /// The user's report of how a printed part fits cannot give a
+    /// correction: the message says why (F-904).
+    Feedback { message: String },
     /// A part's mass properties cannot be estimated from these values.
     Mass { message: String },
 }
@@ -71,7 +74,7 @@ impl fmt::Display for Error {
                 "the tables give no shoulder for bearing {bearing}, so it has no seat; \
                  the bearings with a seat are {seated}"
             ),
-            Self::Joint { message } => f.write_str(message),
+            Self::Joint { message } | Self::Feedback { message } => f.write_str(message),
             Self::NoFitTable { what } => {
                 write!(
                     f,

@@ -1,0 +1,407 @@
+//! Fit corrections from a print (F-904): the user says how a hole, a seat
+//! or a joint of a printed part fits, and this module says how much its
+//! fit value must change, and what the fit table would hold then.
+//!
+//! What decides a fit is one value of the fit table, in mm per side: a
+//! clearance between two printed parts, or the hole shrink for a hole that
+//! holds a metal part ([`FitBasis`]). A report moves that value:
+//!
+//! - too tight makes it larger, too loose smaller;
+//! - without a measured size by one step of the fit-test coupon, 0.05 mm
+//!   per side ([`FIT_STEP_MM`]), the smallest change the coupon tells
+//!   apart;
+//! - with a measured size by what the print lost beyond what the value
+//!   assumes, when that goes the way the report says and is more than one
+//!   step. Otherwise the report decides, by one step: how the parts fit
+//!   counts for more than what a caliper reads in a small hole.
+//!
+//! What a hole lost is half the difference between the size drawn and the
+//! size measured. A hole for a metal part must print at that part's size,
+//! so its hole shrink becomes what the hole lost. A clearance was found on
+//! the coupon, whose holes lost the table's hole shrink; a hole that lost
+//! more needs that much more clearance.
+//!
+//! The same value can go into one feature ([`FitTable::with_value`], a
+//! correction of its part alone) or into the table for every part
+//! ([`correct_table`]). The rules engine works both out; no number comes
+//! from a language model (AD-04).
+
+use serde::{Deserialize, Serialize};
+
+use crate::error::Error;
+use crate::fit::{
+    COUPON, Calibration, FitTable, MAX_CLEARANCE_MM, MAX_HOLE_SHRINK_MM, hole_compensation_mm,
+};
+use crate::hole::{FitValue, HoleKind, HoleSize};
+use crate::joint::{DovetailSize, PinSize};
+
+/// The change of a fit value a report makes without a measured size, in mm
+/// per side: one step of the fit-test coupon ([`COUPON`]).
+pub const FIT_STEP_MM: f64 = 0.05;
+
+/// Values are kept to the micrometre, as every size is.
+const STEPS_PER_MM: f64 = 1e3;
+
+fn step(mm: f64) -> f64 {
+    (mm * STEPS_PER_MM).round() / STEPS_PER_MM
+}
+
+/// How a hole, a seat or a joint fits, in the user's words (F-904).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Verdict {
+    Fits,
+    TooTight,
+    TooLoose,
+}
+
+/// What the fit of one feature rests on, as it was drawn.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FitBasis {
+    /// The value of the fit table that decides the fit. For a plain hole
+    /// it is the hole shrink its own correction makes up for.
+    pub value: FitValue,
+    /// Whether the feature takes `value` from the fit table. A plain hole
+    /// does not: the design gives its diameter.
+    pub from_table: bool,
+    /// The size the hole shrink is taken at: the metal part's own size, or
+    /// a plain hole's diameter. A clearance is the same at every size.
+    pub at_mm: f64,
+    /// How much of `value` the feature has, in mm per side at its size.
+    pub per_side_mm: f64,
+    /// How much a hole loses per side when it prints as `per_side_mm`
+    /// assumes.
+    pub loss_mm: f64,
+    /// The size the user can measure, as drawn: a hole's or a seat's
+    /// diameter, a nut pocket's width across flats, or a slot's width at
+    /// its face.
+    pub drawn_mm: f64,
+}
+
+impl FitBasis {
+    /// What a hole by kind rests on, sized from `table`. A captive nut
+    /// rests on its pocket, which holds the nut; the screw's hole has
+    /// room.
+    pub fn hole(size: &HoleSize, table: &FitTable) -> Self {
+        let drawn_mm = size.nut.map_or(size.diameter_mm, |nut| nut.flats_mm);
+        match size.kind {
+            HoleKind::Clearance => Self::clearance(FitValue::Loose, drawn_mm, table),
+            HoleKind::HeatInsert
+            | HoleKind::Tapped
+            | HoleKind::CaptiveNut
+            | HoleKind::BearingSeat => {
+                let shrink = step(table.hole_shrink_at_mm(size.held_mm));
+                Self {
+                    value: FitValue::HoleShrink,
+                    from_table: true,
+                    at_mm: size.held_mm,
+                    per_side_mm: shrink,
+                    loss_mm: shrink,
+                    drawn_mm,
+                }
+            }
+        }
+    }
+
+    /// What a pin's hole rests on.
+    pub fn pin(size: &PinSize, table: &FitTable) -> Self {
+        Self::clearance(size.fit.into(), size.diameter_mm, table)
+    }
+
+    /// What a dovetail's slot rests on.
+    pub fn dovetail(size: &DovetailSize, table: &FitTable) -> Self {
+        Self::clearance(size.fit.into(), size.neck_mm, table)
+    }
+
+    /// What a plain hole designed `diameter_mm` wide rests on, with
+    /// `per_side_mm` of its own correction: it should print at the
+    /// diameter the design gives.
+    pub fn plain(diameter_mm: f64, per_side_mm: f64) -> Self {
+        Self {
+            value: FitValue::HoleShrink,
+            from_table: false,
+            at_mm: diameter_mm,
+            per_side_mm,
+            loss_mm: per_side_mm,
+            drawn_mm: step(diameter_mm + 2.0 * per_side_mm),
+        }
+    }
+
+    /// A fit between two printed parts, by `value` of `table`.
+    pub fn clearance(value: FitValue, drawn_mm: f64, table: &FitTable) -> Self {
+        Self {
+            value,
+            from_table: true,
+            at_mm: COUPON.peg_mm,
+            per_side_mm: value.mm(table),
+            loss_mm: table.hole_shrink_mm,
+            drawn_mm,
+        }
+    }
+
+    /// The value of `value` that makes the feature fit, in mm per side at
+    /// its size, or None when it fits as it is.
+    ///
+    /// A measured size more than [`MAX_HOLE_SHRINK_MM`] per side off the
+    /// drawn one is a slip of the caliper or of the unit, and is refused.
+    /// So is a report the value cannot follow, since it is at its limit.
+    pub fn corrected(
+        &self,
+        verdict: Verdict,
+        measured_mm: Option<f64>,
+    ) -> Result<Option<f64>, Error> {
+        let refuse = |message: String| Err(Error::Feedback { message });
+        let lost = match measured_mm {
+            Some(mm) => Some(self.lost_mm(mm)?),
+            None => None,
+        };
+        let way = match verdict {
+            Verdict::Fits => return Ok(None),
+            Verdict::TooTight => 1.0,
+            Verdict::TooLoose => -1.0,
+        };
+        let by = lost
+            .map_or(0.0, |lost| way * (lost - self.loss_mm))
+            .max(FIT_STEP_MM);
+        let (least, most) = self.limits();
+        let now = self.per_side_mm;
+        let next = step((now + way * by).clamp(least, most));
+        if (next - now).abs() < 1.0 / STEPS_PER_MM {
+            return refuse(if way > 0.0 {
+                format!("it already has {now} mm per side, the most a fit may have")
+            } else {
+                format!("it already has {now} mm per side, the least a fit may have")
+            });
+        }
+        Ok(Some(next))
+    }
+
+    /// How much the hole lost per side, from the size the user measured.
+    pub fn lost_mm(&self, measured_mm: f64) -> Result<f64, Error> {
+        let lost = (self.drawn_mm - measured_mm) / 2.0;
+        if !measured_mm.is_finite() || lost.abs() > MAX_HOLE_SHRINK_MM + 1e-9 {
+            return Err(Error::Feedback {
+                message: format!(
+                    "a measured size of {measured_mm} mm is more than {} mm off the {} mm it was \
+                     drawn with; measure again, in mm",
+                    2.0 * MAX_HOLE_SHRINK_MM,
+                    self.drawn_mm
+                ),
+            });
+        }
+        Ok(lost)
+    }
+
+    /// The least and the most the value may be: the fit table's limits,
+    /// and for a plain hole, whose correction may also be below zero, the
+    /// hole shrink's both ways.
+    fn limits(&self) -> (f64, f64) {
+        match self.value {
+            FitValue::HoleShrink if !self.from_table => (-MAX_HOLE_SHRINK_MM, MAX_HOLE_SHRINK_MM),
+            FitValue::HoleShrink => (0.0, MAX_HOLE_SHRINK_MM),
+            FitValue::Press | FitValue::Sliding | FitValue::Loose => (0.0, MAX_CLEARANCE_MM),
+        }
+    }
+}
+
+/// A report on one feature, with what its fit rests on.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Reported {
+    /// The feature's id.
+    pub feature: String,
+    pub basis: FitBasis,
+    pub verdict: Verdict,
+    /// The size the user measured on the print, in mm.
+    pub measured_mm: Option<f64>,
+    /// The feature has a correction of its own, so the table does not
+    /// decide its fit any more.
+    pub own: bool,
+}
+
+/// A fit table corrected from a print, for every part that uses it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TableCorrection {
+    pub table: FitTable,
+    /// The values that changed, in the table's order.
+    pub values: Vec<FitValue>,
+    /// The reported features the table corrects, in the report's order.
+    pub corrects: Vec<String>,
+    /// The features that do not fit and the table does not correct, each
+    /// with why.
+    pub leaves: Vec<(String, String)>,
+}
+
+impl TableCorrection {
+    /// Whether the table is the better place for the correction: two or
+    /// more features show the same, and none is left out. One feature
+    /// alone may be off for a reason of its own.
+    pub fn is_recommended(&self) -> bool {
+        self.corrects.len() > 1 && self.leaves.is_empty()
+    }
+}
+
+/// The table corrected from what `reports` say of one print, or why it
+/// cannot be.
+///
+/// A value of the table is in many features, so it moves only when the
+/// features reported on it agree: one that fits, or that is off the other
+/// way, keeps it where it is. Where several agree, the largest change
+/// counts. A corrected default table is [`Calibration::Corrected`]: one
+/// print measures one of its values, not the whole table. A corrected
+/// calibration stays calibrated.
+pub fn correct_table(table: &FitTable, reports: &[Reported]) -> Result<TableCorrection, Error> {
+    let mut out = TableCorrection {
+        table: table.clone(),
+        values: Vec::new(),
+        corrects: Vec::new(),
+        leaves: Vec::new(),
+    };
+    let off = |r: &&Reported| r.verdict != Verdict::Fits;
+    for report in reports.iter().filter(off) {
+        if !report.basis.from_table {
+            out.leaves.push((
+                report.feature.clone(),
+                "it is a plain hole, whose diameter comes from the design".into(),
+            ));
+        } else if report.own {
+            out.leaves.push((
+                report.feature.clone(),
+                "it has a correction of its own from an earlier print".into(),
+            ));
+        }
+    }
+    for value in [
+        FitValue::Press,
+        FitValue::Sliding,
+        FitValue::Loose,
+        FitValue::HoleShrink,
+    ] {
+        let on: Vec<&Reported> = reports
+            .iter()
+            .filter(|r| r.basis.value == value && r.basis.from_table && !r.own)
+            .collect();
+        let wrong: Vec<&Reported> = on.iter().copied().filter(|r| off(&r)).collect();
+        let Some(first) = wrong.first() else {
+            continue;
+        };
+        let leave = |out: &mut TableCorrection, why: String| {
+            let left = wrong.iter().map(|r| (r.feature.clone(), why.clone()));
+            out.leaves.extend(left);
+        };
+        if let Some(other) = on.iter().find(|r| r.verdict != first.verdict) {
+            let how = match other.verdict {
+                Verdict::Fits => "fits",
+                Verdict::TooTight => "is too tight",
+                Verdict::TooLoose => "is too loose",
+            };
+            leave(
+                &mut out,
+                format!(
+                    "{} takes the same value from the table and {how}",
+                    other.feature
+                ),
+            );
+            continue;
+        }
+        let mut next: Option<f64> = None;
+        for report in &wrong {
+            let Some(per_side) = report
+                .basis
+                .corrected(report.verdict, report.measured_mm)
+                .map_err(|e| at(&report.feature, e))?
+            else {
+                continue;
+            };
+            let mm = step(in_table(value, report.basis.at_mm, per_side));
+            next = Some(match (next, first.verdict) {
+                (None, _) => mm,
+                (Some(so_far), Verdict::TooLoose) => so_far.min(mm),
+                (Some(so_far), _) => so_far.max(mm),
+            });
+        }
+        let Some(next) = next else {
+            continue;
+        };
+        let mut tried = out.table.clone();
+        *slot(&mut tried, value) = next;
+        if let Err(err) = tried.validate() {
+            let why = match err {
+                Error::FitTable { message, .. } => message,
+                other => other.to_string(),
+            };
+            leave(
+                &mut out,
+                format!("the table cannot follow: {why}; print the fit-test coupon instead"),
+            );
+            continue;
+        }
+        out.table = tried;
+        out.values.push(value);
+        out.corrects.extend(wrong.iter().map(|r| r.feature.clone()));
+    }
+    if out.values.is_empty() {
+        let why: Vec<String> = out
+            .leaves
+            .iter()
+            .map(|(feature, why)| format!("{feature}: {why}"))
+            .collect();
+        return Err(Error::Feedback {
+            message: format!("the fit table stays as it is. {}", why.join("; ")),
+        });
+    }
+    if out.table.calibration == Calibration::Uncalibrated {
+        out.table.calibration = Calibration::Corrected;
+    }
+    // The report's order, whichever value corrected each.
+    let place = |feature: &String| reports.iter().position(|r| r.feature == *feature);
+    out.corrects.sort_by_key(place);
+    out.leaves.sort_by_key(|(feature, _)| place(feature));
+    Ok(out)
+}
+
+/// `err` with the feature it is about.
+fn at(feature: &str, err: Error) -> Error {
+    match err {
+        Error::Feedback { message } => Error::Feedback {
+            message: format!("{feature}: {message}"),
+        },
+        other => other,
+    }
+}
+
+/// What the table holds for `value` when a feature of size `at_mm` is to
+/// have `per_side_mm` of it. The table keeps the hole shrink of the
+/// coupon's 6 mm hole, and other sizes follow the curve of
+/// [`FitTable::hole_shrink_at_mm`].
+fn in_table(value: FitValue, at_mm: f64, per_side_mm: f64) -> f64 {
+    match value {
+        FitValue::HoleShrink => {
+            per_side_mm * hole_compensation_mm(COUPON.peg_mm) / hole_compensation_mm(at_mm)
+        }
+        FitValue::Press | FitValue::Sliding | FitValue::Loose => per_side_mm,
+    }
+}
+
+fn slot(table: &mut FitTable, value: FitValue) -> &mut f64 {
+    match value {
+        FitValue::Press => &mut table.press_mm,
+        FitValue::Sliding => &mut table.sliding_mm,
+        FitValue::Loose => &mut table.loose_mm,
+        FitValue::HoleShrink => &mut table.hole_shrink_mm,
+    }
+}
+
+impl FitTable {
+    /// The table as one corrected feature reads it: `value` gives a
+    /// feature of size `at_mm` exactly `per_side_mm`. Only that feature is
+    /// sized from it, so the order of the clearances does not matter, and
+    /// it is never kept.
+    pub fn with_value(&self, value: FitValue, at_mm: f64, per_side_mm: f64) -> Self {
+        let mut table = self.clone();
+        *slot(&mut table, value) = in_table(value, at_mm, per_side_mm);
+        table
+    }
+}
+
+#[cfg(test)]
+mod tests;
