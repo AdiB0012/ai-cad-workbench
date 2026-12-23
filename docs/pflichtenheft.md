@@ -9,7 +9,7 @@ The AI CAD Workbench is a desktop app where an AI agent builds parametric CAD mo
 | Item | Value |
 | --- | --- |
 | Product | AI CAD Workbench (working title) |
-| Document | Pflichtenheft, version 0.18, draft |
+| Document | Pflichtenheft, version 0.19, draft |
 | Architecture and specification | Drafted by Claude as senior architect and developer |
 | Basis | No separate Lastenheft exists. This document covers both the owner's wishes and the technical answer to them. |
 
@@ -18,6 +18,14 @@ The AI CAD Workbench is a desktop app where an AI agent builds parametric CAD mo
 **Priority.** Must, Should or Could. Anything the product will not do is listed under non-goals in section 1.
 
 **Releases.** R0 spike, R1 MVP (one part that prints and fits), R2 build-around, R3 optimize, R4 later. Section 9 has the plan and the effort.
+
+### Changes in version 0.19
+
+Version 0.19 moves F-905, the reprint list, from R2 to R1 (ACW-102). It is part of Print prep mode, which the owner asked to be built now. Which requirements that pulls forward is an agent's reading of it, and the owner can put F-905 back.
+
+| Area | Change |
+| --- | --- |
+| Workflow, part lifecycle and print feedback | F-905 is R1. The edit named is the first one after the print that changed the part. |
 
 ### Changes in version 0.18
 
@@ -534,7 +542,7 @@ An edit that changes a part's geometry returns it to Modeled and marks its earli
 | F-902 | One command path: hand edits, chat, scripts and MCP clients change the model through the same tool registry. Undo, the action log and the intent record work the same for all of them. | Must | R1 |
 | F-903 | Print record: when the user marks a part as printed, the app stores the part version, target, material, date and result. A later geometry change marks the record as outdated. | Must | R1 |
 | F-904 | Fit feedback: after a print, the user reports for each hole, seat or joint whether it fits, is too tight or is too loose, with a measured value if known. The app proposes a correction to the fit table or a local change to this part, and lists the other parts that a fit-table change affects. | Must | R1 |
-| F-905 | Reprint list: all parts whose printed version is outdated, each with the edit that caused it. | Should | R2 |
+| F-905 | Reprint list: all parts whose printed version is outdated, each with the edit that caused it: the first one after the print that changed the part. | Should | R1 |
 | F-906 | Next step: for the selected part, the app names the next step in the lifecycle and what blocks it, such as an open warning or a fit that is not yet confirmed. | Should | R1 |
 
 ## 5. Product data
