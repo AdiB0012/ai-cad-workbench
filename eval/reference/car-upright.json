@@ -1,0 +1,575 @@
+{
+  "replies": [
+    {
+      "text": "Here is the plan.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "The left upright: a block with a 6800 bearing seat, two pin holes and a steering arm",
+            "steps": [
+              "Create the part upright_left",
+              "The block, 48 x 32 x 14 mm",
+              "The arm, 10 x 24 x 6 mm, behind the block at its left end",
+              "The bearing seat, a pin hole in each short end, the screw hole in the arm"
+            ],
+            "tools": [
+              "create_part",
+              "set_parameter",
+              "add_sketch",
+              "add_extrude",
+              "add_hole"
+            ],
+            "assertions": [
+              {
+                "id": "x",
+                "kind": "size",
+                "part": "upright_left",
+                "axis": "X",
+                "min_mm": 47.95,
+                "max_mm": 48.05
+              },
+              {
+                "id": "y",
+                "kind": "size",
+                "part": "upright_left",
+                "axis": "Y",
+                "min_mm": 55.95,
+                "max_mm": 56.05
+              },
+              {
+                "id": "z",
+                "kind": "size",
+                "part": "upright_left",
+                "axis": "Z",
+                "min_mm": 13.95,
+                "max_mm": 14.05
+              },
+              {
+                "id": "seat",
+                "kind": "hole",
+                "part": "upright_left",
+                "feature": "seat",
+                "hole_kind": "bearing_seat",
+                "size": "6800"
+              },
+              {
+                "id": "rod",
+                "kind": "hole",
+                "part": "upright_left",
+                "feature": "rod_screw",
+                "hole_kind": "clearance",
+                "size": "M3"
+              },
+              {
+                "id": "pins",
+                "kind": "hole",
+                "part": "upright_left",
+                "feature": "pin_left",
+                "hole_kind": "plain",
+                "min_mm": 3.95,
+                "max_mm": 4.05
+              },
+              {
+                "id": "checks",
+                "kind": "checks_pass",
+                "part": "upright_left"
+              }
+            ],
+            "parameters": [{"name": "arm_length", "value": "24 mm"}],
+            "call_count": 10
+          }
+        }
+      ]
+    },
+    {
+      "text": "The block and its arm, then the holes.",
+      "calls": [
+        {"tool": "create_part", "input": {"part": "upright_left"}},
+        {
+          "tool": "set_parameter",
+          "input": {
+            "name": "arm_length",
+            "value": "24 mm",
+            "intent": "How far the steering arm reaches behind the block"
+          }
+        },
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "upright_left",
+            "id": "block_outline",
+            "intent": "The block that holds the axle",
+            "on": {"plane": "XY"},
+            "entities": [
+              {
+                "id": "block",
+                "rect": {
+                  "centre_mm": [0, 0],
+                  "length_mm": 48,
+                  "width_mm": 32
+                }
+              }
+            ]
+          }
+        },
+        {
+          "tool": "add_extrude",
+          "input": {
+            "part": "upright_left",
+            "id": "block",
+            "intent": "It carries the left front wheel",
+            "profile": "block_outline",
+            "distance_mm": 14,
+            "operation": "new"
+          }
+        },
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "upright_left",
+            "id": "arm_outline",
+            "intent": "The steering arm behind the block",
+            "on": {"plane": "XY"},
+            "entities": [
+              {
+                "id": "arm",
+                "rect": {
+                  "centre_mm": [
+                    -19,
+                    {
+                      "expr": "16 mm + arm_length / 2"
+                    }
+                  ],
+                  "length_mm": 10,
+                  "width_mm": {
+                    "expr": "arm_length"
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "tool": "add_extrude",
+          "input": {
+            "part": "upright_left",
+            "id": "arm",
+            "intent": "The steering rod pulls on it",
+            "profile": "arm_outline",
+            "distance_mm": 6,
+            "operation": "add"
+          }
+        },
+        {
+          "tool": "add_hole",
+          "input": {
+            "part": "upright_left",
+            "id": "seat",
+            "intent": "The axle's ball bearing sits here",
+            "on": {"face": "block.end"},
+            "at": [{"id": "axle", "at_mm": [0, 0]}],
+            "kind": "bearing_seat",
+            "size": "6800"
+          }
+        },
+        {
+          "tool": "add_hole",
+          "input": {
+            "part": "upright_left",
+            "id": "pin_left",
+            "intent": "The upper wishbone's pin",
+            "on": {"face": "block.side[block.west]"},
+            "at": [{"id": "pin", "at_mm": [0, -7]}],
+            "kind": "plain",
+            "diameter_mm": 4,
+            "depth_mm": 10
+          }
+        },
+        {
+          "tool": "add_hole",
+          "input": {
+            "part": "upright_left",
+            "id": "pin_right",
+            "intent": "The lower wishbone's pin",
+            "on": {"face": "block.side[block.east]"},
+            "at": [{"id": "pin", "at_mm": [0, 7]}],
+            "kind": "plain",
+            "diameter_mm": 4,
+            "depth_mm": 10
+          }
+        },
+        {
+          "tool": "add_hole",
+          "input": {
+            "part": "upright_left",
+            "id": "rod_screw",
+            "intent": "The steering rod's screw",
+            "on": {"face": "arm.end"},
+            "at": [
+              {
+                "id": "rod",
+                "at_mm": [-19, {"expr": "11 mm + arm_length"}]
+              }
+            ],
+            "kind": "clearance",
+            "size": "M3",
+            "depth_mm": "through"
+          }
+        }
+      ]
+    },
+    {"text": "The left upright is built."},
+    {
+      "text": "The seat and the arm change.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "A 6900 bearing and an arm of 30 mm",
+            "steps": ["The seat for a 6900", "Set arm_length to 30 mm"],
+            "tools": ["set_feature", "set_parameter"],
+            "assertions": [
+              {
+                "id": "x",
+                "kind": "size",
+                "part": "upright_left",
+                "axis": "X",
+                "min_mm": 47.95,
+                "max_mm": 48.05
+              },
+              {
+                "id": "y",
+                "kind": "size",
+                "part": "upright_left",
+                "axis": "Y",
+                "min_mm": 61.95,
+                "max_mm": 62.05
+              },
+              {
+                "id": "z",
+                "kind": "size",
+                "part": "upright_left",
+                "axis": "Z",
+                "min_mm": 13.95,
+                "max_mm": 14.05
+              },
+              {
+                "id": "seat",
+                "kind": "hole",
+                "part": "upright_left",
+                "feature": "seat",
+                "hole_kind": "bearing_seat",
+                "size": "6900"
+              },
+              {
+                "id": "rod",
+                "kind": "hole",
+                "part": "upright_left",
+                "feature": "rod_screw",
+                "hole_kind": "clearance",
+                "size": "M3"
+              },
+              {
+                "id": "pins",
+                "kind": "hole",
+                "part": "upright_left",
+                "feature": "pin_left",
+                "hole_kind": "plain",
+                "min_mm": 3.95,
+                "max_mm": 4.05
+              },
+              {
+                "id": "checks",
+                "kind": "checks_pass",
+                "part": "upright_left"
+              }
+            ],
+            "parameters": [{"name": "arm_length", "value": "30 mm"}],
+            "call_count": 2
+          }
+        }
+      ]
+    },
+    {
+      "text": "Two changes.",
+      "calls": [
+        {
+          "tool": "set_feature",
+          "input": {
+            "part": "upright_left",
+            "id": "seat",
+            "set": {"size": "6900"}
+          }
+        },
+        {
+          "tool": "set_parameter",
+          "input": {"name": "arm_length", "value": "30 mm"}
+        }
+      ]
+    },
+    {"text": "It takes a 6900 now, and the arm is 30 mm long."},
+    {
+      "text": "The mirror image is a part of its own.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "The right upright, the mirror image of the left one",
+            "steps": [
+              "Create the part upright_right",
+              "The same block and holes, with the arm at the right end"
+            ],
+            "tools": [
+              "create_part",
+              "add_sketch",
+              "add_extrude",
+              "add_hole"
+            ],
+            "assertions": [
+              {
+                "id": "x",
+                "kind": "size",
+                "part": "upright_left",
+                "axis": "X",
+                "min_mm": 47.95,
+                "max_mm": 48.05
+              },
+              {
+                "id": "y",
+                "kind": "size",
+                "part": "upright_left",
+                "axis": "Y",
+                "min_mm": 61.95,
+                "max_mm": 62.05
+              },
+              {
+                "id": "z",
+                "kind": "size",
+                "part": "upright_left",
+                "axis": "Z",
+                "min_mm": 13.95,
+                "max_mm": 14.05
+              },
+              {
+                "id": "seat",
+                "kind": "hole",
+                "part": "upright_left",
+                "feature": "seat",
+                "hole_kind": "bearing_seat",
+                "size": "6900"
+              },
+              {
+                "id": "rod",
+                "kind": "hole",
+                "part": "upright_left",
+                "feature": "rod_screw",
+                "hole_kind": "clearance",
+                "size": "M3"
+              },
+              {
+                "id": "pins",
+                "kind": "hole",
+                "part": "upright_left",
+                "feature": "pin_left",
+                "hole_kind": "plain",
+                "min_mm": 3.95,
+                "max_mm": 4.05
+              },
+              {
+                "id": "checks",
+                "kind": "checks_pass",
+                "part": "upright_left"
+              },
+              {
+                "id": "right_x",
+                "kind": "size",
+                "part": "upright_right",
+                "axis": "X",
+                "min_mm": 47.95,
+                "max_mm": 48.05
+              },
+              {
+                "id": "right_y",
+                "kind": "size",
+                "part": "upright_right",
+                "axis": "Y",
+                "min_mm": 61.95,
+                "max_mm": 62.05
+              },
+              {
+                "id": "right_z",
+                "kind": "size",
+                "part": "upright_right",
+                "axis": "Z",
+                "min_mm": 13.95,
+                "max_mm": 14.05
+              },
+              {
+                "id": "right_seat",
+                "kind": "hole",
+                "part": "upright_right",
+                "feature": "seat",
+                "hole_kind": "bearing_seat",
+                "size": "6900"
+              },
+              {
+                "id": "right_rod",
+                "kind": "hole",
+                "part": "upright_right",
+                "feature": "rod_screw",
+                "hole_kind": "clearance",
+                "size": "M3"
+              },
+              {
+                "id": "right_pins",
+                "kind": "hole",
+                "part": "upright_right",
+                "feature": "pin_left",
+                "hole_kind": "plain",
+                "min_mm": 3.95,
+                "max_mm": 4.05
+              },
+              {
+                "id": "right_checks",
+                "kind": "checks_pass",
+                "part": "upright_right"
+              }
+            ],
+            "call_count": 9
+          }
+        }
+      ]
+    },
+    {
+      "text": "The right upright.",
+      "calls": [
+        {"tool": "create_part", "input": {"part": "upright_right"}},
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "upright_right",
+            "id": "block_outline",
+            "intent": "The block that holds the axle",
+            "on": {"plane": "XY"},
+            "entities": [
+              {
+                "id": "block",
+                "rect": {
+                  "centre_mm": [0, 0],
+                  "length_mm": 48,
+                  "width_mm": 32
+                }
+              }
+            ]
+          }
+        },
+        {
+          "tool": "add_extrude",
+          "input": {
+            "part": "upright_right",
+            "id": "block",
+            "intent": "It carries the right front wheel",
+            "profile": "block_outline",
+            "distance_mm": 14,
+            "operation": "new"
+          }
+        },
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "upright_right",
+            "id": "arm_outline",
+            "intent": "The steering arm behind the block",
+            "on": {"plane": "XY"},
+            "entities": [
+              {
+                "id": "arm",
+                "rect": {
+                  "centre_mm": [
+                    19,
+                    {
+                      "expr": "16 mm + arm_length / 2"
+                    }
+                  ],
+                  "length_mm": 10,
+                  "width_mm": {
+                    "expr": "arm_length"
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "tool": "add_extrude",
+          "input": {
+            "part": "upright_right",
+            "id": "arm",
+            "intent": "The steering rod pulls on it",
+            "profile": "arm_outline",
+            "distance_mm": 6,
+            "operation": "add"
+          }
+        },
+        {
+          "tool": "add_hole",
+          "input": {
+            "part": "upright_right",
+            "id": "seat",
+            "intent": "The axle's ball bearing sits here",
+            "on": {"face": "block.end"},
+            "at": [{"id": "axle", "at_mm": [0, 0]}],
+            "kind": "bearing_seat",
+            "size": "6900"
+          }
+        },
+        {
+          "tool": "add_hole",
+          "input": {
+            "part": "upright_right",
+            "id": "pin_left",
+            "intent": "The upper wishbone's pin",
+            "on": {"face": "block.side[block.west]"},
+            "at": [{"id": "pin", "at_mm": [0, -7]}],
+            "kind": "plain",
+            "diameter_mm": 4,
+            "depth_mm": 10
+          }
+        },
+        {
+          "tool": "add_hole",
+          "input": {
+            "part": "upright_right",
+            "id": "pin_right",
+            "intent": "The lower wishbone's pin",
+            "on": {"face": "block.side[block.east]"},
+            "at": [{"id": "pin", "at_mm": [0, 7]}],
+            "kind": "plain",
+            "diameter_mm": 4,
+            "depth_mm": 10
+          }
+        },
+        {
+          "tool": "add_hole",
+          "input": {
+            "part": "upright_right",
+            "id": "rod_screw",
+            "intent": "The steering rod's screw",
+            "on": {"face": "arm.end"},
+            "at": [
+              {
+                "id": "rod",
+                "at_mm": [19, {"expr": "11 mm + arm_length"}]
+              }
+            ],
+            "kind": "clearance",
+            "size": "M3",
+            "depth_mm": "through"
+          }
+        }
+      ]
+    },
+    {"text": "Both uprights are there."}
+  ]
+}

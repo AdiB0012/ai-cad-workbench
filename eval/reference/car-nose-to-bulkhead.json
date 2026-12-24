@@ -1,0 +1,321 @@
+{
+  "replies": [
+    {
+      "text": "First, what the nose has to fit on.",
+      "calls": [
+        {
+          "tool": "get_model_summary",
+          "input": {"part": "bulkhead", "detail": "inputs"}
+        }
+      ]
+    },
+    {
+      "text": "The outline and the holes are known.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "A nose that fits the bulkhead: the same 56 x 40 mm outline with 8 mm corners at its back, and M3 heat inserts behind the bulkhead's screws",
+            "steps": [
+              "The part nose, with zero where the bulkhead's front face has its middle",
+              "The back outline, as on the bulkhead",
+              "The tip, 70 mm in front",
+              "A straight loft from one to the other",
+              "Two M3 heat inserts in the back, 36 mm apart, where the bulkhead's screws are",
+              "It prints standing on its back"
+            ],
+            "tools": [
+              "create_part",
+              "set_parameter",
+              "add_sketch",
+              "add_loft",
+              "add_hole",
+              "set_orientation"
+            ],
+            "assertions": [
+              {
+                "id": "x",
+                "kind": "size",
+                "part": "nose",
+                "axis": "X",
+                "min_mm": 55.95,
+                "max_mm": 56.05
+              },
+              {
+                "id": "y",
+                "kind": "size",
+                "part": "nose",
+                "axis": "Y",
+                "min_mm": 69.95,
+                "max_mm": 70.05
+              },
+              {
+                "id": "z",
+                "kind": "size",
+                "part": "nose",
+                "axis": "Z",
+                "min_mm": 39.95,
+                "max_mm": 40.05
+              },
+              {
+                "id": "inserts",
+                "kind": "hole",
+                "part": "nose",
+                "feature": "inserts",
+                "hole_kind": "heat_insert",
+                "size": "M3"
+              },
+              {
+                "id": "checks",
+                "kind": "checks_pass",
+                "part": "nose"
+              }
+            ],
+            "parameters": [{"name": "tip_height", "value": "15 mm"}],
+            "call_count": 8
+          }
+        }
+      ]
+    },
+    {
+      "text": "The nose.",
+      "calls": [
+        {"tool": "create_part", "input": {"part": "nose"}},
+        {
+          "tool": "set_parameter",
+          "input": {
+            "name": "tip_height",
+            "value": "15 mm",
+            "intent": "How high the middle of the tip is above the nose's underside"
+          }
+        },
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "nose",
+            "id": "back_outline",
+            "intent": "The same outline as the bulkhead",
+            "on": {"plane": "XZ"},
+            "entities": [
+              {
+                "id": "back",
+                "rect": {
+                  "centre_mm": [0, 20],
+                  "length_mm": 56,
+                  "width_mm": 40,
+                  "corner_radius_mm": 8
+                }
+              }
+            ]
+          }
+        },
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "nose",
+            "id": "tip_outline",
+            "intent": "The tip, 70 mm in front of the bulkhead",
+            "on": {"plane": "XZ", "offset_mm": 70},
+            "entities": [
+              {
+                "id": "tip",
+                "rect": {
+                  "centre_mm": [
+                    0,
+                    {
+                      "expr": "tip_height"
+                    }
+                  ],
+                  "length_mm": 20,
+                  "width_mm": 10,
+                  "corner_radius_mm": 3
+                }
+              }
+            ]
+          }
+        },
+        {
+          "tool": "add_loft",
+          "input": {
+            "part": "nose",
+            "id": "body",
+            "intent": "The nose parts the air",
+            "profiles": ["back_outline", "tip_outline"],
+            "ruled": true,
+            "operation": "new"
+          }
+        },
+        {
+          "tool": "add_hole",
+          "input": {
+            "part": "nose",
+            "id": "inserts",
+            "intent": "The bulkhead's screws go into them",
+            "on": {"face": "body.start"},
+            "at": [
+              {"id": "left", "at_mm": [-18, -20]},
+              {"id": "right", "at_mm": [18, -20]}
+            ],
+            "kind": "heat_insert",
+            "size": "M3"
+          }
+        },
+        {
+          "tool": "set_orientation",
+          "input": {"part": "nose", "face": "body.start"}
+        }
+      ]
+    },
+    {"text": "The nose fits the bulkhead."},
+    {
+      "text": "Only the tip moves.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "The tip 6 mm lower",
+            "steps": ["Set tip_height to 9 mm"],
+            "tools": ["set_parameter"],
+            "assertions": [
+              {
+                "id": "x",
+                "kind": "size",
+                "part": "nose",
+                "axis": "X",
+                "min_mm": 55.95,
+                "max_mm": 56.05
+              },
+              {
+                "id": "y",
+                "kind": "size",
+                "part": "nose",
+                "axis": "Y",
+                "min_mm": 69.95,
+                "max_mm": 70.05
+              },
+              {
+                "id": "z",
+                "kind": "size",
+                "part": "nose",
+                "axis": "Z",
+                "min_mm": 39.95,
+                "max_mm": 40.05
+              },
+              {
+                "id": "inserts",
+                "kind": "hole",
+                "part": "nose",
+                "feature": "inserts",
+                "hole_kind": "heat_insert",
+                "size": "M3"
+              },
+              {
+                "id": "checks",
+                "kind": "checks_pass",
+                "part": "nose"
+              }
+            ],
+            "parameters": [{"name": "tip_height", "value": "9 mm"}],
+            "call_count": 1
+          }
+        }
+      ]
+    },
+    {
+      "text": "One change.",
+      "calls": [
+        {
+          "tool": "set_parameter",
+          "input": {"name": "tip_height", "value": "9 mm"}
+        }
+      ]
+    },
+    {"text": "The tip is 6 mm lower."},
+    {
+      "text": "One point holds both.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "The nose on the bulkhead, where they sit in the car",
+            "steps": [
+              "A point in the middle of the bulkhead's front lower edge",
+              "Both parts on it"
+            ],
+            "tools": ["set_skeleton", "place_part"],
+            "assertions": [
+              {
+                "id": "x",
+                "kind": "size",
+                "part": "nose",
+                "axis": "X",
+                "min_mm": 55.95,
+                "max_mm": 56.05
+              },
+              {
+                "id": "y",
+                "kind": "size",
+                "part": "nose",
+                "axis": "Y",
+                "min_mm": 69.95,
+                "max_mm": 70.05
+              },
+              {
+                "id": "z",
+                "kind": "size",
+                "part": "nose",
+                "axis": "Z",
+                "min_mm": 39.95,
+                "max_mm": 40.05
+              },
+              {
+                "id": "inserts",
+                "kind": "hole",
+                "part": "nose",
+                "feature": "inserts",
+                "hole_kind": "heat_insert",
+                "size": "M3"
+              },
+              {
+                "id": "checks",
+                "kind": "checks_pass",
+                "part": "nose"
+              }
+            ],
+            "call_count": 3
+          }
+        }
+      ]
+    },
+    {
+      "text": "The point and both places.",
+      "calls": [
+        {
+          "tool": "set_skeleton",
+          "input": {
+            "name": "nose_joint",
+            "point_mm": [0, 100, 20],
+            "intent": "The middle of the lower edge between the nose and the bulkhead"
+          }
+        },
+        {
+          "tool": "place_part",
+          "input": {
+            "part": "bulkhead",
+            "on": {"skeleton": "nose_joint"},
+            "intent": "The bulkhead at the front of the chassis"
+          }
+        },
+        {
+          "tool": "place_part",
+          "input": {
+            "part": "nose",
+            "on": {"skeleton": "nose_joint"},
+            "intent": "The nose against the bulkhead"
+          }
+        }
+      ]
+    },
+    {"text": "The nose sits on the bulkhead, with the screw holes in line."}
+  ]
+}

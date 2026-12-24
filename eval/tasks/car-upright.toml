@@ -1,0 +1,144 @@
+# A part with a left and a right, and its mirror image as a part of its own.
+id = "car-upright"
+group = "car"
+title = "Upright with a steering arm, another bearing, then its mirror image"
+covers = ["F-101", "F-107", "F-503"]
+
+[[round]]
+say = "Make the left front upright of the car, the part that holds the wheel's axle, as the part upright_left. It lies flat, the way it prints. It is a block, 48 mm from left to right, 32 mm from front to back and 14 mm high. In the middle of its top is a seat for a 6800 ball bearing. Each of the two short ends, left and right, has a plain 4 mm hole, 10 mm deep, in its middle. At the back the steering arm sticks out: 24 mm long to the back, 10 mm wide and 6 mm high. It is flush with the block's left end and with its underside. The arm has a clearance hole for an M3 screw from top to bottom, in the middle of its width and 5 mm from its rear end."
+questions = "none"
+
+  [[round.check]]
+  kind = "box"
+  mm = [48, 56, 14]
+
+  [[round.check]]
+  kind = "hole"
+  hole_kind = "bearing_seat"
+  size = "6800"
+  middle_mm = [24, 16, 11.5]
+
+  [[round.check]]
+  kind = "hole"
+  hole_kind = "plain"
+  diameter_mm = 4
+  middle_mm = [5, 16, 7]
+
+  [[round.check]]
+  kind = "hole"
+  hole_kind = "plain"
+  diameter_mm = 4
+  middle_mm = [43, 16, 7]
+
+  # At the left end of the box, not at the right one.
+  [[round.check]]
+  kind = "hole"
+  hole_kind = "clearance"
+  size = "M3"
+  middle_mm = [5, 51, 3]
+
+  # Across the arm.
+  [[round.check]]
+  kind = "section"
+  axis = "Y"
+  at_mm = 40
+  mm = [10, 6]
+  middle_mm = [5, 3]
+  area_mm2 = 60
+
+  [[round.check]]
+  kind = "checks_pass"
+
+[[round]]
+say = "Two changes. The axle gets a stronger bearing: take a 6900 instead of the 6800, in the same place. And the steering is too quick: make the arm 30 mm long. Its hole stays 5 mm from the rear end."
+
+  [[round.check]]
+  kind = "box"
+  mm = [48, 62, 14]
+
+  [[round.check]]
+  kind = "hole"
+  hole_kind = "bearing_seat"
+  size = "6900"
+  middle_mm = [24, 16, 11]
+
+  [[round.check]]
+  kind = "hole"
+  hole_kind = "plain"
+  diameter_mm = 4
+  count = 2
+
+  [[round.check]]
+  kind = "hole"
+  hole_kind = "clearance"
+  size = "M3"
+  middle_mm = [5, 57, 3]
+
+  [[round.check]]
+  kind = "checks_pass"
+
+[[round]]
+say = "The right side needs one too: its exact mirror image, as a second part, upright_right. The steering arm is then flush with the right end. upright_left stays as it is."
+
+  [[round.check]]
+  kind = "parts"
+  count = 2
+
+  [[round.check]]
+  kind = "box"
+  part = "upright_right"
+  mm = [48, 62, 14]
+
+  [[round.check]]
+  kind = "hole"
+  part = "upright_right"
+  hole_kind = "bearing_seat"
+  size = "6900"
+  middle_mm = [24, 16, 11]
+
+  [[round.check]]
+  kind = "hole"
+  part = "upright_right"
+  hole_kind = "plain"
+  diameter_mm = 4
+  middle_mm = [5, 16, 7]
+
+  [[round.check]]
+  kind = "hole"
+  part = "upright_right"
+  hole_kind = "plain"
+  diameter_mm = 4
+  middle_mm = [43, 16, 7]
+
+  [[round.check]]
+  kind = "hole"
+  part = "upright_right"
+  hole_kind = "clearance"
+  size = "M3"
+  middle_mm = [43, 57, 3]
+
+  [[round.check]]
+  kind = "section"
+  part = "upright_right"
+  axis = "Y"
+  at_mm = 40
+  mm = [10, 6]
+  middle_mm = [43, 3]
+  area_mm2 = 60
+
+  [[round.check]]
+  kind = "checks_pass"
+  part = "upright_right"
+
+  # The left one as it was.
+  [[round.check]]
+  kind = "box"
+  part = "upright_left"
+  mm = [48, 62, 14]
+
+  [[round.check]]
+  kind = "hole"
+  part = "upright_left"
+  hole_kind = "clearance"
+  size = "M3"
+  middle_mm = [5, 57, 3]

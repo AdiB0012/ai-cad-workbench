@@ -1,0 +1,397 @@
+{
+  "replies": [
+    {
+      "text": "The request is complete, so here is the plan.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "A hollow nose cone, 90 mm high, standing on its open back end, with a 1.6 mm wall",
+            "steps": [
+              "Create the part nose",
+              "The outline of the back end and that of the tip, 90 mm above it",
+              "A loft between them",
+              "The inside: a second loft, one wall smaller all round and below the tip, cut out"
+            ],
+            "tools": [
+              "create_part",
+              "set_parameter",
+              "add_sketch",
+              "add_loft"
+            ],
+            "assertions": [
+              {
+                "id": "x",
+                "kind": "size",
+                "part": "nose",
+                "axis": "X",
+                "min_mm": 59.95,
+                "max_mm": 60.05
+              },
+              {
+                "id": "y",
+                "kind": "size",
+                "part": "nose",
+                "axis": "Y",
+                "min_mm": 43.95,
+                "max_mm": 44.05
+              },
+              {
+                "id": "z",
+                "kind": "size",
+                "part": "nose",
+                "axis": "Z",
+                "min_mm": 89.95,
+                "max_mm": 90.05
+              },
+              {
+                "id": "checks",
+                "kind": "checks_pass",
+                "part": "nose"
+              },
+              {
+                "id": "tip_wall",
+                "kind": "clearance",
+                "part": "nose",
+                "ref": "hollow.end",
+                "to": "cone.end",
+                "min_mm": 1.55,
+                "max_mm": 1.65
+              }
+            ],
+            "parameters": [
+              {"name": "nose_length", "value": "90 mm"},
+              {"name": "wall", "value": "1.6 mm"}
+            ],
+            "call_count": 9
+          }
+        }
+      ]
+    },
+    {
+      "text": "The outside first, then the inside.",
+      "calls": [
+        {"tool": "create_part", "input": {"part": "nose"}},
+        {
+          "tool": "set_parameter",
+          "input": {
+            "name": "nose_length",
+            "value": "90 mm",
+            "intent": "How far the nose reaches from its back end"
+          }
+        },
+        {
+          "tool": "set_parameter",
+          "input": {
+            "name": "wall",
+            "value": "1.6 mm",
+            "intent": "The shell's thickness everywhere"
+          }
+        },
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "nose",
+            "id": "back",
+            "intent": "The outline of the open back end",
+            "on": {"plane": "XY"},
+            "entities": [
+              {
+                "id": "out",
+                "rect": {
+                  "centre_mm": [0, 0],
+                  "length_mm": 60,
+                  "width_mm": 44,
+                  "corner_radius_mm": 10
+                }
+              }
+            ]
+          }
+        },
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "nose",
+            "id": "tip",
+            "intent": "The outline of the tip",
+            "on": {"plane": "XY", "offset_mm": {"expr": "nose_length"}},
+            "entities": [
+              {
+                "id": "out",
+                "rect": {
+                  "centre_mm": [0, 0],
+                  "length_mm": 18,
+                  "width_mm": 12,
+                  "corner_radius_mm": 4
+                }
+              }
+            ]
+          }
+        },
+        {
+          "tool": "add_loft",
+          "input": {
+            "part": "nose",
+            "id": "cone",
+            "intent": "The outside runs straight from the back end to the tip",
+            "profiles": ["back", "tip"],
+            "operation": "new"
+          }
+        },
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "nose",
+            "id": "back_inside",
+            "intent": "The back end's outline, one wall further in",
+            "on": {"plane": "XY"},
+            "entities": [
+              {
+                "id": "in",
+                "rect": {
+                  "centre_mm": [0, 0],
+                  "length_mm": {
+                    "expr": "60 mm - 2 * wall"
+                  },
+                  "width_mm": {
+                    "expr": "44 mm - 2 * wall"
+                  },
+                  "corner_radius_mm": {
+                    "expr": "10 mm - wall"
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "nose",
+            "id": "tip_inside",
+            "intent": "The cone's outline one wall below the tip, one wall further in",
+            "on": {
+              "plane": "XY",
+              "offset_mm": {"expr": "nose_length - wall"}
+            },
+            "entities": [
+              {
+                "id": "in",
+                "rect": {
+                  "centre_mm": [0, 0],
+                  "length_mm": {
+                    "expr": "18 mm - 2 * wall + 42 mm * wall / nose_length"
+                  },
+                  "width_mm": {
+                    "expr": "12 mm - 2 * wall + 32 mm * wall / nose_length"
+                  },
+                  "corner_radius_mm": {
+                    "expr": "4 mm - wall + 6 mm * wall / nose_length"
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "tool": "add_loft",
+          "input": {
+            "part": "nose",
+            "id": "hollow",
+            "intent": "The inside, open at the back end",
+            "profiles": ["back_inside", "tip_inside"],
+            "operation": "cut"
+          }
+        }
+      ]
+    },
+    {"text": "The nose cone is built."},
+    {
+      "text": "Only the length changes: the inside follows it.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "The nose 105 mm high, with the same ends and wall",
+            "steps": ["Set nose_length to 105 mm"],
+            "tools": ["set_parameter"],
+            "assertions": [
+              {
+                "id": "x",
+                "kind": "size",
+                "part": "nose",
+                "axis": "X",
+                "min_mm": 59.95,
+                "max_mm": 60.05
+              },
+              {
+                "id": "y",
+                "kind": "size",
+                "part": "nose",
+                "axis": "Y",
+                "min_mm": 43.95,
+                "max_mm": 44.05
+              },
+              {
+                "id": "z",
+                "kind": "size",
+                "part": "nose",
+                "axis": "Z",
+                "min_mm": 104.95,
+                "max_mm": 105.05
+              },
+              {
+                "id": "checks",
+                "kind": "checks_pass",
+                "part": "nose"
+              },
+              {
+                "id": "tip_wall",
+                "kind": "clearance",
+                "part": "nose",
+                "ref": "hollow.end",
+                "to": "cone.end",
+                "min_mm": 1.55,
+                "max_mm": 1.65
+              }
+            ],
+            "parameters": [{"name": "nose_length", "value": "105 mm"}],
+            "call_count": 1
+          }
+        }
+      ]
+    },
+    {
+      "text": "One change.",
+      "calls": [
+        {
+          "tool": "set_parameter",
+          "input": {"name": "nose_length", "value": "105 mm"}
+        }
+      ]
+    },
+    {"text": "The nose is 15 mm longer, and its wall is as thick as before."},
+    {
+      "text": "The collar goes under the back end, and one hole runs through both of its sides.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "A straight collar, 12 mm high, under the back end, with an M3 screw hole in its left and its right side",
+            "steps": [
+              "A ring of the back end's outline and the wall's thickness, 12 mm down",
+              "A clearance hole for M3 through both sides, at half the collar's height"
+            ],
+            "tools": ["add_sketch", "add_extrude", "add_hole"],
+            "assertions": [
+              {
+                "id": "x",
+                "kind": "size",
+                "part": "nose",
+                "axis": "X",
+                "min_mm": 59.95,
+                "max_mm": 60.05
+              },
+              {
+                "id": "y",
+                "kind": "size",
+                "part": "nose",
+                "axis": "Y",
+                "min_mm": 43.95,
+                "max_mm": 44.05
+              },
+              {
+                "id": "z",
+                "kind": "size",
+                "part": "nose",
+                "axis": "Z",
+                "min_mm": 116.95,
+                "max_mm": 117.05
+              },
+              {
+                "id": "checks",
+                "kind": "checks_pass",
+                "part": "nose"
+              },
+              {
+                "id": "screws",
+                "kind": "hole",
+                "part": "nose",
+                "feature": "screws",
+                "hole_kind": "clearance",
+                "size": "M3"
+              }
+            ],
+            "call_count": 3
+          }
+        }
+      ]
+    },
+    {
+      "text": "The collar, then the holes.",
+      "calls": [
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "nose",
+            "id": "collar_outline",
+            "intent": "The collar has the outline and the wall of the back end",
+            "on": {"plane": "XY"},
+            "entities": [
+              {
+                "id": "out",
+                "rect": {
+                  "centre_mm": [0, 0],
+                  "length_mm": 60,
+                  "width_mm": 44,
+                  "corner_radius_mm": 10
+                }
+              },
+              {
+                "id": "in",
+                "rect": {
+                  "centre_mm": [0, 0],
+                  "length_mm": {
+                    "expr": "60 mm - 2 * wall"
+                  },
+                  "width_mm": {
+                    "expr": "44 mm - 2 * wall"
+                  },
+                  "corner_radius_mm": {
+                    "expr": "10 mm - wall"
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "tool": "add_extrude",
+          "input": {
+            "part": "nose",
+            "id": "collar",
+            "intent": "The straight collar the screws go through",
+            "profile": "collar_outline",
+            "distance_mm": 12,
+            "direction": "reverse",
+            "operation": "add"
+          }
+        },
+        {
+          "tool": "add_hole",
+          "input": {
+            "part": "nose",
+            "id": "screws",
+            "intent": "One M3 screw from each side holds the nose",
+            "on": {"face": "collar.side[out.east]"},
+            "at": [{"id": "side", "at_mm": [0, -6]}],
+            "kind": "clearance",
+            "size": "M3",
+            "depth_mm": "through"
+          }
+        }
+      ]
+    },
+    {"text": "The collar is there, with a screw hole on each side."}
+  ]
+}

@@ -1,0 +1,383 @@
+{
+  "replies": [
+    {
+      "text": "Here is the plan.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "A front wheel, 62 mm across and 28 mm wide, with a web, a hub for a 625 bearing and five windows",
+            "steps": [
+              "Create the part wheel",
+              "The web, a disc of 62 mm and 5 mm thick",
+              "The rim, a ring with a 2.5 mm wall, 28 mm high",
+              "The hub, 24 mm across, up to 16 mm",
+              "A seat for a 625 in the top of the hub",
+              "One window, then five round the axle"
+            ],
+            "tools": [
+              "create_part",
+              "set_parameter",
+              "add_sketch",
+              "add_extrude",
+              "add_hole",
+              "add_pattern"
+            ],
+            "assertions": [
+              {
+                "id": "x",
+                "kind": "size",
+                "part": "wheel",
+                "axis": "X",
+                "min_mm": 61.95,
+                "max_mm": 62.05
+              },
+              {
+                "id": "y",
+                "kind": "size",
+                "part": "wheel",
+                "axis": "Y",
+                "min_mm": 61.95,
+                "max_mm": 62.05
+              },
+              {
+                "id": "z",
+                "kind": "size",
+                "part": "wheel",
+                "axis": "Z",
+                "min_mm": 27.95,
+                "max_mm": 28.05
+              },
+              {
+                "id": "seat",
+                "kind": "hole",
+                "part": "wheel",
+                "feature": "seat",
+                "hole_kind": "bearing_seat",
+                "size": "625"
+              },
+              {
+                "id": "windows",
+                "kind": "hole",
+                "part": "wheel",
+                "feature": "window",
+                "hole_kind": "plain",
+                "min_mm": 11.95,
+                "max_mm": 12.05
+              },
+              {
+                "id": "checks",
+                "kind": "checks_pass",
+                "part": "wheel"
+              }
+            ],
+            "parameters": [{"name": "rim_width", "value": "28 mm"}],
+            "call_count": 11
+          }
+        }
+      ]
+    },
+    {
+      "text": "The web, the rim, the hub, then the holes.",
+      "calls": [
+        {"tool": "create_part", "input": {"part": "wheel"}},
+        {
+          "tool": "set_parameter",
+          "input": {
+            "name": "rim_width",
+            "value": "28 mm",
+            "intent": "How wide the wheel is"
+          }
+        },
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "wheel",
+            "id": "web_outline",
+            "intent": "The web closes the rim at the bottom",
+            "on": {"plane": "XY"},
+            "entities": [
+              {
+                "id": "edge",
+                "circle": {"centre_mm": [0, 0], "d_mm": 62}
+              }
+            ]
+          }
+        },
+        {
+          "tool": "add_extrude",
+          "input": {
+            "part": "wheel",
+            "id": "web",
+            "intent": "The flat web between the rim and the hub",
+            "profile": "web_outline",
+            "distance_mm": 5,
+            "operation": "new"
+          }
+        },
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "wheel",
+            "id": "rim_outline",
+            "intent": "The rim is a ring with a 2.5 mm wall",
+            "on": {"plane": "XY"},
+            "entities": [
+              {
+                "id": "outside",
+                "circle": {"centre_mm": [0, 0], "d_mm": 62}
+              },
+              {
+                "id": "inside",
+                "circle": {"centre_mm": [0, 0], "d_mm": 57}
+              }
+            ]
+          }
+        },
+        {
+          "tool": "add_extrude",
+          "input": {
+            "part": "wheel",
+            "id": "rim",
+            "intent": "The rim carries the tyre",
+            "profile": "rim_outline",
+            "distance_mm": {"expr": "rim_width"},
+            "operation": "add"
+          }
+        },
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "wheel",
+            "id": "hub_outline",
+            "intent": "The hub round the axle",
+            "on": {"plane": "XY"},
+            "entities": [
+              {
+                "id": "round",
+                "circle": {"centre_mm": [0, 0], "d_mm": 24}
+              }
+            ]
+          }
+        },
+        {
+          "tool": "add_extrude",
+          "input": {
+            "part": "wheel",
+            "id": "hub",
+            "intent": "The hub holds the bearing",
+            "profile": "hub_outline",
+            "distance_mm": 16,
+            "operation": "add"
+          }
+        },
+        {
+          "tool": "add_hole",
+          "input": {
+            "part": "wheel",
+            "id": "seat",
+            "intent": "A 625 bearing sits in the top of the hub",
+            "on": {"face": "hub.end"},
+            "at": [{"id": "axle", "at_mm": [0, 0]}],
+            "kind": "bearing_seat",
+            "size": "625"
+          }
+        },
+        {
+          "tool": "add_hole",
+          "input": {
+            "part": "wheel",
+            "id": "window",
+            "intent": "The first of the round windows",
+            "on": {"face": "web.end"},
+            "at": [{"id": "w", "at_mm": [21, 0]}],
+            "kind": "plain",
+            "diameter_mm": 12,
+            "depth_mm": "through"
+          }
+        },
+        {
+          "tool": "add_pattern",
+          "input": {
+            "part": "wheel",
+            "id": "windows",
+            "intent": "Five windows, evenly spaced",
+            "features": ["window"],
+            "polar": {"axis": {"axis": "Z"}, "count": 5}
+          }
+        }
+      ]
+    },
+    {"text": "The wheel is built."},
+    {
+      "text": "Only the rim grows.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "The rim 34 mm wide, all else as it is",
+            "steps": ["Set rim_width to 34 mm"],
+            "tools": ["set_parameter"],
+            "assertions": [
+              {
+                "id": "x",
+                "kind": "size",
+                "part": "wheel",
+                "axis": "X",
+                "min_mm": 61.95,
+                "max_mm": 62.05
+              },
+              {
+                "id": "y",
+                "kind": "size",
+                "part": "wheel",
+                "axis": "Y",
+                "min_mm": 61.95,
+                "max_mm": 62.05
+              },
+              {
+                "id": "z",
+                "kind": "size",
+                "part": "wheel",
+                "axis": "Z",
+                "min_mm": 33.95,
+                "max_mm": 34.05
+              },
+              {
+                "id": "seat",
+                "kind": "hole",
+                "part": "wheel",
+                "feature": "seat",
+                "hole_kind": "bearing_seat",
+                "size": "625"
+              },
+              {
+                "id": "windows",
+                "kind": "hole",
+                "part": "wheel",
+                "feature": "window",
+                "hole_kind": "plain",
+                "min_mm": 11.95,
+                "max_mm": 12.05
+              },
+              {
+                "id": "checks",
+                "kind": "checks_pass",
+                "part": "wheel"
+              }
+            ],
+            "parameters": [{"name": "rim_width", "value": "34 mm"}],
+            "call_count": 1
+          }
+        }
+      ]
+    },
+    {
+      "text": "One change.",
+      "calls": [
+        {
+          "tool": "set_parameter",
+          "input": {"name": "rim_width", "value": "34 mm"}
+        }
+      ]
+    },
+    {"text": "The rim is 34 mm wide."},
+    {
+      "text": "A thicker axle asks for three changes.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "A 626 bearing in a hub of 27 mm, and six windows",
+            "steps": [
+              "The hub 27 mm across",
+              "The seat for a 626",
+              "Six windows on the same circle"
+            ],
+            "tools": ["edit_sketch", "set_feature"],
+            "assertions": [
+              {
+                "id": "x",
+                "kind": "size",
+                "part": "wheel",
+                "axis": "X",
+                "min_mm": 61.95,
+                "max_mm": 62.05
+              },
+              {
+                "id": "y",
+                "kind": "size",
+                "part": "wheel",
+                "axis": "Y",
+                "min_mm": 61.95,
+                "max_mm": 62.05
+              },
+              {
+                "id": "z",
+                "kind": "size",
+                "part": "wheel",
+                "axis": "Z",
+                "min_mm": 33.95,
+                "max_mm": 34.05
+              },
+              {
+                "id": "seat",
+                "kind": "hole",
+                "part": "wheel",
+                "feature": "seat",
+                "hole_kind": "bearing_seat",
+                "size": "626"
+              },
+              {
+                "id": "windows",
+                "kind": "hole",
+                "part": "wheel",
+                "feature": "window",
+                "hole_kind": "plain",
+                "min_mm": 11.95,
+                "max_mm": 12.05
+              },
+              {
+                "id": "checks",
+                "kind": "checks_pass",
+                "part": "wheel"
+              }
+            ],
+            "call_count": 3
+          }
+        }
+      ]
+    },
+    {
+      "text": "The hub first, so that the larger seat has its wall.",
+      "calls": [
+        {
+          "tool": "edit_sketch",
+          "input": {
+            "part": "wheel",
+            "id": "hub_outline",
+            "upsert": [
+              {
+                "id": "round",
+                "circle": {"centre_mm": [0, 0], "d_mm": 27}
+              }
+            ]
+          }
+        },
+        {
+          "tool": "set_feature",
+          "input": {"part": "wheel", "id": "seat", "set": {"size": "626"}}
+        },
+        {
+          "tool": "set_feature",
+          "input": {
+            "part": "wheel",
+            "id": "windows",
+            "set": {"polar": {"axis": {"axis": "Z"}, "count": 6}}
+          }
+        }
+      ]
+    },
+    {"text": "The wheel takes a 626 now and has six windows."}
+  ]
+}

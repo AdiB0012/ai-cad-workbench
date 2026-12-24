@@ -1,0 +1,478 @@
+{
+  "replies": [
+    {
+      "text": "Here is the plan.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "A hollow side pod, 110 mm high, flat on the left and smoothly bulging on the right",
+            "steps": [
+              "Create the part side_pod",
+              "Four sections, all with their left side in one plane",
+              "One smooth loft through them",
+              "Four sections 1.6 mm further in, and a smooth cut through them, open at both ends"
+            ],
+            "tools": [
+              "create_part",
+              "set_parameter",
+              "add_sketch",
+              "add_loft"
+            ],
+            "assertions": [
+              {
+                "id": "y",
+                "kind": "size",
+                "part": "side_pod",
+                "axis": "Y",
+                "min_mm": 49.95,
+                "max_mm": 50.05
+              },
+              {
+                "id": "z",
+                "kind": "size",
+                "part": "side_pod",
+                "axis": "Z",
+                "min_mm": 109.95,
+                "max_mm": 110.05
+              },
+              {
+                "id": "checks",
+                "kind": "checks_pass",
+                "part": "side_pod"
+              }
+            ],
+            "parameters": [{"name": "wall", "value": "1.6 mm"}],
+            "call_count": 13
+          }
+        }
+      ]
+    },
+    {
+      "text": "The four sections, the loft, the wall.",
+      "calls": [
+        {"tool": "create_part", "input": {"part": "side_pod"}},
+        {
+          "tool": "set_parameter",
+          "input": {
+            "name": "wall",
+            "value": "1.6 mm",
+            "intent": "How thick the duct's wall is"
+          }
+        },
+        {
+          "tool": "set_parameter",
+          "input": {
+            "name": "outlet_width",
+            "value": "32 mm",
+            "intent": "How wide the top end is from left to right"
+          }
+        },
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "side_pod",
+            "id": "inlet",
+            "intent": "The end the air goes in",
+            "on": {"plane": "XY"},
+            "entities": [
+              {
+                "id": "duct",
+                "rect": {
+                  "centre_mm": [14.0, 0],
+                  "length_mm": 28,
+                  "width_mm": 50,
+                  "corner_radius_mm": 6
+                }
+              }
+            ]
+          }
+        },
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "side_pod",
+            "id": "shoulder",
+            "intent": "Where the pod starts to bulge",
+            "on": {"plane": "XY", "offset_mm": 40},
+            "entities": [
+              {
+                "id": "duct",
+                "rect": {
+                  "centre_mm": [18.0, 0],
+                  "length_mm": 36,
+                  "width_mm": 50,
+                  "corner_radius_mm": 6
+                }
+              }
+            ]
+          }
+        },
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "side_pod",
+            "id": "belly",
+            "intent": "The widest place",
+            "on": {"plane": "XY", "offset_mm": 75},
+            "entities": [
+              {
+                "id": "duct",
+                "rect": {
+                  "centre_mm": [21.0, 0],
+                  "length_mm": 42,
+                  "width_mm": 50,
+                  "corner_radius_mm": 6
+                }
+              }
+            ]
+          }
+        },
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "side_pod",
+            "id": "outlet",
+            "intent": "The end the air goes out",
+            "on": {"plane": "XY", "offset_mm": 110},
+            "entities": [
+              {
+                "id": "duct",
+                "rect": {
+                  "centre_mm": [
+                    {
+                      "expr": "outlet_width / 2"
+                    },
+                    0
+                  ],
+                  "length_mm": {
+                    "expr": "outlet_width"
+                  },
+                  "width_mm": 50,
+                  "corner_radius_mm": 6
+                }
+              }
+            ]
+          }
+        },
+        {
+          "tool": "add_loft",
+          "input": {
+            "part": "side_pod",
+            "id": "pod",
+            "intent": "The outside of the side pod",
+            "profiles": ["inlet", "shoulder", "belly", "outlet"],
+            "ruled": false,
+            "operation": "new"
+          }
+        },
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "side_pod",
+            "id": "inlet_air",
+            "intent": "The inside of the bottom end",
+            "on": {"plane": "XY"},
+            "entities": [
+              {
+                "id": "duct",
+                "rect": {
+                  "centre_mm": [
+                    {
+                      "expr": "28 mm / 2"
+                    },
+                    0
+                  ],
+                  "length_mm": {
+                    "expr": "28 mm - 2 * wall"
+                  },
+                  "width_mm": {
+                    "expr": "50 mm - 2 * wall"
+                  },
+                  "corner_radius_mm": {
+                    "expr": "6 mm - wall"
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "side_pod",
+            "id": "shoulder_air",
+            "intent": "The inside where the pod starts to bulge",
+            "on": {"plane": "XY", "offset_mm": 40},
+            "entities": [
+              {
+                "id": "duct",
+                "rect": {
+                  "centre_mm": [
+                    {
+                      "expr": "36 mm / 2"
+                    },
+                    0
+                  ],
+                  "length_mm": {
+                    "expr": "36 mm - 2 * wall"
+                  },
+                  "width_mm": {
+                    "expr": "50 mm - 2 * wall"
+                  },
+                  "corner_radius_mm": {
+                    "expr": "6 mm - wall"
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "side_pod",
+            "id": "belly_air",
+            "intent": "The inside of the widest place",
+            "on": {"plane": "XY", "offset_mm": 75},
+            "entities": [
+              {
+                "id": "duct",
+                "rect": {
+                  "centre_mm": [
+                    {
+                      "expr": "42 mm / 2"
+                    },
+                    0
+                  ],
+                  "length_mm": {
+                    "expr": "42 mm - 2 * wall"
+                  },
+                  "width_mm": {
+                    "expr": "50 mm - 2 * wall"
+                  },
+                  "corner_radius_mm": {
+                    "expr": "6 mm - wall"
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "side_pod",
+            "id": "outlet_air",
+            "intent": "The inside of the top end",
+            "on": {"plane": "XY", "offset_mm": 110},
+            "entities": [
+              {
+                "id": "duct",
+                "rect": {
+                  "centre_mm": [
+                    {
+                      "expr": "outlet_width / 2"
+                    },
+                    0
+                  ],
+                  "length_mm": {
+                    "expr": "outlet_width - 2 * wall"
+                  },
+                  "width_mm": {
+                    "expr": "50 mm - 2 * wall"
+                  },
+                  "corner_radius_mm": {
+                    "expr": "6 mm - wall"
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "tool": "add_loft",
+          "input": {
+            "part": "side_pod",
+            "id": "duct",
+            "intent": "The air goes through it",
+            "profiles": [
+              "inlet_air",
+              "shoulder_air",
+              "belly_air",
+              "outlet_air"
+            ],
+            "ruled": false,
+            "operation": "cut"
+          }
+        }
+      ]
+    },
+    {"text": "The side pod is built."},
+    {
+      "text": "Two sizes change.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "A 2 mm wall and an outlet 36 mm wide",
+            "steps": ["Set wall to 2 mm", "Set outlet_width to 36 mm"],
+            "tools": ["set_parameter"],
+            "assertions": [
+              {
+                "id": "y",
+                "kind": "size",
+                "part": "side_pod",
+                "axis": "Y",
+                "min_mm": 49.95,
+                "max_mm": 50.05
+              },
+              {
+                "id": "z",
+                "kind": "size",
+                "part": "side_pod",
+                "axis": "Z",
+                "min_mm": 109.95,
+                "max_mm": 110.05
+              },
+              {
+                "id": "checks",
+                "kind": "checks_pass",
+                "part": "side_pod"
+              }
+            ],
+            "parameters": [
+              {"name": "wall", "value": "2 mm"},
+              {"name": "outlet_width", "value": "36 mm"}
+            ],
+            "call_count": 2
+          }
+        }
+      ]
+    },
+    {
+      "text": "Two changes.",
+      "calls": [
+        {"tool": "set_parameter", "input": {"name": "wall", "value": "2 mm"}},
+        {
+          "tool": "set_parameter",
+          "input": {"name": "outlet_width", "value": "36 mm"}
+        }
+      ]
+    },
+    {"text": "The wall is 2 mm thick, and the top end 36 mm wide."},
+    {
+      "text": "A lug at each side, then its hole.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "A 3 mm lug with an M3 clearance hole in front of the duct and behind it",
+            "steps": [
+              "The front lug, 12 mm wide and sticking out 12 mm, that ends inside the wall",
+              "A clearance hole in its middle",
+              "Mirror both to the back"
+            ],
+            "tools": [
+              "add_sketch",
+              "add_extrude",
+              "add_hole",
+              "add_mirror"
+            ],
+            "assertions": [
+              {
+                "id": "y",
+                "kind": "size",
+                "part": "side_pod",
+                "axis": "Y",
+                "min_mm": 73.95,
+                "max_mm": 74.05
+              },
+              {
+                "id": "z",
+                "kind": "size",
+                "part": "side_pod",
+                "axis": "Z",
+                "min_mm": 109.95,
+                "max_mm": 110.05
+              },
+              {
+                "id": "screws",
+                "kind": "hole",
+                "part": "side_pod",
+                "feature": "screw",
+                "hole_kind": "clearance",
+                "size": "M3"
+              },
+              {
+                "id": "checks",
+                "kind": "checks_pass",
+                "part": "side_pod"
+              }
+            ],
+            "call_count": 4
+          }
+        }
+      ]
+    },
+    {
+      "text": "The lugs and their holes.",
+      "calls": [
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "side_pod",
+            "id": "lug_outline",
+            "intent": "The lug reaches 1 mm into the wall, so that it holds",
+            "on": {"plane": "XY"},
+            "entities": [
+              {
+                "id": "lug",
+                "rect": {
+                  "centre_mm": [14, -30.5],
+                  "length_mm": 12,
+                  "width_mm": 13
+                }
+              }
+            ]
+          }
+        },
+        {
+          "tool": "add_extrude",
+          "input": {
+            "part": "side_pod",
+            "id": "lug",
+            "intent": "The front M3 screw holds the pod down",
+            "profile": "lug_outline",
+            "distance_mm": 3,
+            "operation": "add"
+          }
+        },
+        {
+          "tool": "add_hole",
+          "input": {
+            "part": "side_pod",
+            "id": "screw",
+            "intent": "The front screw into the chassis",
+            "on": {"face": "lug.end"},
+            "at": [{"id": "front", "at_mm": [14, -31]}],
+            "kind": "clearance",
+            "size": "M3",
+            "depth_mm": "through"
+          }
+        },
+        {
+          "tool": "add_mirror",
+          "input": {
+            "part": "side_pod",
+            "id": "rear_lug",
+            "intent": "The same lug and hole behind the duct",
+            "features": ["lug", "screw"],
+            "plane": {"plane": "XZ"}
+          }
+        }
+      ]
+    },
+    {"text": "Both lugs are there, and the duct is free."}
+  ]
+}

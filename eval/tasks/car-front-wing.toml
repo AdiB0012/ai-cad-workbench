@@ -1,0 +1,119 @@
+# A wing section pulled along the car's width, with its mount in the middle,
+# and end plates that stand past the wing on every side.
+id = "car-front-wing"
+group = "car"
+title = "Front wing with its mount, then wider, then with end plates"
+covers = ["F-101", "F-107", "F-503"]
+
+[[round]]
+say = "Make the front wing of the car. It runs 150 mm from left to right and has the same section all the way. Seen from the side: the underside is flat and 45 mm deep from front to back. The front edge is upright and 5 mm high, the rear edge is upright and 1.6 mm high. The top is one arc from the top of the front edge to the top of the rear edge, and 18 mm behind the front edge it is 8 mm above the underside. In the middle of the wing's width stands a mount, a block 16 mm wide from left to right. It starts 8 mm behind the front edge, is 24 mm deep from front to back, and its top is 22 mm above the wing's underside. Two clearance holes for M3 screws go through the mount from left to right, both 16 mm above the wing's underside, one 14 mm and the other 26 mm behind the front edge. The wing prints lying on its flat underside."
+questions = "none"
+
+  [[round.check]]
+  kind = "box"
+  mm = [150, 45, 22]
+
+  # The wing alone, near its left end.
+  [[round.check]]
+  kind = "section"
+  axis = "X"
+  at_mm = 20
+  mm = [45, 8]
+  area_mm2 = 286.5
+  tol_pct = 0.5
+
+  # Through the mount.
+  [[round.check]]
+  kind = "section"
+  axis = "Z"
+  at_mm = 21
+  mm = [16, 24]
+  middle_mm = [75, 20]
+  area_mm2 = 384
+
+  [[round.check]]
+  kind = "hole"
+  hole_kind = "clearance"
+  size = "M3"
+  middle_mm = [75, 14, 16]
+
+  [[round.check]]
+  kind = "hole"
+  hole_kind = "clearance"
+  size = "M3"
+  middle_mm = [75, 26, 16]
+
+  [[round.check]]
+  kind = "checks_pass"
+
+[[round]]
+say = "The rules allow a wider wing: make it 170 mm wide, the same on both sides. The section stays as it is, and the mount stays in the middle."
+
+  [[round.check]]
+  kind = "box"
+  mm = [170, 45, 22]
+
+  [[round.check]]
+  kind = "section"
+  axis = "X"
+  at_mm = 165
+  mm = [45, 8]
+  area_mm2 = 286.5
+  tol_pct = 0.5
+
+  [[round.check]]
+  kind = "section"
+  axis = "Z"
+  at_mm = 21
+  mm = [16, 24]
+  middle_mm = [85, 20]
+  area_mm2 = 384
+
+  [[round.check]]
+  kind = "hole"
+  hole_kind = "clearance"
+  size = "M3"
+  middle_mm = [85, 14, 16]
+
+  [[round.check]]
+  kind = "checks_pass"
+
+[[round]]
+say = "Add an end plate at each end of the wing: upright, 2 mm thick from left to right, 55 mm long from front to back and 30 mm high. They sit against the ends of the wing, so the whole part gets 4 mm wider. Each one starts 4 mm in front of the wing's front edge, and its lower edge is level with the wing's underside."
+
+  [[round.check]]
+  kind = "box"
+  mm = [174, 55, 30]
+
+  [[round.check]]
+  kind = "section"
+  axis = "X"
+  at_mm = 1
+  mm = [55, 30]
+  area_mm2 = 1650
+
+  [[round.check]]
+  kind = "section"
+  axis = "X"
+  at_mm = 173
+  mm = [55, 30]
+  area_mm2 = 1650
+
+  # Between the plates: the wing 4 mm behind their front.
+  [[round.check]]
+  kind = "section"
+  axis = "X"
+  at_mm = 20
+  mm = [45, 8]
+  middle_mm = [26.5, 4]
+  area_mm2 = 286.5
+  tol_pct = 0.5
+
+  [[round.check]]
+  kind = "hole"
+  hole_kind = "clearance"
+  size = "M3"
+  count = 2
+
+  [[round.check]]
+  kind = "checks_pass"
