@@ -27,6 +27,7 @@ use crate::chats::{Chats, ChatsView};
 use crate::components::{Components, ComponentsView};
 use crate::first_run::FirstRun;
 use crate::fixes::{Failed, FixesView};
+use crate::history::{SharedTimeline, Unread};
 use crate::keys::{KeyStatus, KeysView};
 use crate::materials::{Materials, MaterialsView};
 use crate::models::ModelsView;
@@ -61,7 +62,7 @@ use acw_tools::spec::{Effect, Group};
 use acw_tools::{
     ActionLog, Actor, CommandPath, Confirmation, Context, Envelope, ErrorCode, FileActionLog,
     Geometry, LibraryExecutor, Moved, NoWorker, Registry, Request, SharedCatalog, Shown, Sinks,
-    ToolError, Warning,
+    Timeline, ToolError, Warning,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -252,6 +253,11 @@ pub struct History {
     pub undo: Vec<String>,
     /// What redo would make again, next first.
     pub redo: Vec<String>,
+    /// The timeline's stamp: the window reads what changed since the one it
+    /// knows (architecture, "Timeline").
+    pub stamp: u64,
+    /// The earlier sessions are still being read.
+    pub reading: bool,
 }
 
 /// Where a part's meshes stand.
@@ -709,14 +715,11 @@ impl Open {
         geometry: Box<dyn Geometry + Send>,
         catalog: SharedCatalog,
         programs: Programs,
-        problems: Problems,
+        log: impl FnOnce(FileActionLog) -> SessionLog,
     ) -> Self {
         // One action log per session, named after the time it started.
         let root = opened.session.project().root();
-        let log = SessionLog {
-            file: FileActionLog::create(root, &at.replace(':', "-")),
-            problems,
-        };
+        let log = log(FileActionLog::create(root, &at.replace(':', "-")));
         let slicer = ProjectSlicer::new(root, programs);
         Self {
             path: CommandPath::new(
@@ -868,6 +871,10 @@ pub struct Workbench {
     /// The projects opened last; the materials' library keeps them.
     recent: Recent,
     switches: u64,
+    /// What happened in the open project, in all its sessions.
+    timeline: SharedTimeline,
+    /// Its earlier sessions, until a thread reads them.
+    unread: Option<Unread>,
 }
 
 /// How many servers' answers the models slice keeps.
@@ -975,6 +982,8 @@ impl Workbench {
             last_run: None,
             recent: Recent::default(),
             switches: 0,
+            timeline: SharedTimeline::default(),
+            unread: None,
         };
         bench.restock();
         bench
@@ -1180,6 +1189,16 @@ impl Workbench {
     /// The slicer and the file manager, as the app starts them (F-509).
     pub fn programs(&self) -> Programs {
         self.programs.clone()
+    }
+
+    /// The timeline, for the window's command that reads it.
+    pub fn timeline(&self) -> SharedTimeline {
+        self.timeline.clone()
+    }
+
+    /// The earlier sessions of a project just opened, for a thread to read.
+    pub fn take_unread(&mut self) -> Option<Unread> {
+        self.unread.take()
     }
 
     /// Makes `choice` the slicer that opens the user's parts, and keeps it
@@ -1862,8 +1881,15 @@ impl Workbench {
     /// once the window has what the command changed: a slow disk must not
     /// hold up a stop (NF-05).
     pub fn save_conversation(&mut self) -> bool {
-        self.chats
-            .save_due(&mut self.chat, self.materials.shared_library())
+        let saved = self
+            .chats
+            .save_due(&mut self.chat, self.materials.shared_library());
+        // A turn's first step gives its conversation a file: the action log
+        // says from then on where the turn came from.
+        if saved && let Phase::Open(open) = &mut self.phase {
+            open.log.chat = self.chats.current().map(str::to_string);
+        }
+        saved
     }
 
     /// Whether a new turn can start, and whether the user can go to another
@@ -2017,16 +2043,30 @@ impl Workbench {
         };
         self.recent
             .opened(self.materials.shared_library(), project, at);
+        self.forget_history();
         self.phase = match opening {
             Opening::Ready(opened) => {
-                let geometry = (self.geometry)(opened.session.project().root());
+                let root = opened.session.project().root().to_path_buf();
+                let geometry = (self.geometry)(&root);
                 let geometry = self.meter.time(geometry);
                 let catalog = Arc::clone(&self.catalog);
                 let programs = self.programs.clone();
                 let problems = self.problems.clone();
-                Phase::Open(Box::new(Open::new(
-                    *opened, at, geometry, catalog, programs, problems,
-                )))
+                let prints = opened.transactions.state().prints();
+                let prints = prints.map(|(_, print)| print.clone()).collect();
+                // The stamps of two projects never meet: the switch between
+                // them is in their upper half.
+                *self.timeline.lock() = Timeline::new(self.switches << 32);
+                let timeline = self.timeline.clone();
+                let log = |file| SessionLog::new(file, timeline, problems);
+                let open = Open::new(*opened, at, geometry, catalog, programs, log);
+                self.unread = Some(Unread {
+                    project: root,
+                    open: open.log.file.path().to_path_buf(),
+                    prints,
+                    timeline: self.timeline.clone(),
+                });
+                Phase::Open(Box::new(open))
             }
             Opening::Recover(recovery) => Phase::Recovering(recovery),
         };
@@ -2034,6 +2074,12 @@ impl Workbench {
         self.chat.take_draft(&mut next);
         // F-305: what this project has cost so far.
         self.refresh_costs(at);
+    }
+
+    /// The timeline is the next project's, or nobody's.
+    fn forget_history(&mut self) {
+        *self.timeline.lock() = Timeline::default();
+        self.unread = None;
     }
 
     /// Whether the project `folder` of the list can be opened now, and the
@@ -2181,6 +2227,7 @@ impl Workbench {
             ));
         }
         let root = recovery.project().root().to_path_buf();
+        let left_out = recovery.leaves_out_after(restore);
         let result = if restore {
             recovery.restore()
         } else {
@@ -2189,6 +2236,10 @@ impl Workbench {
         match result {
             Ok(opened) => {
                 self.set_opening(Opening::Ready(Box::new(opened)), at);
+                if let (Some(after), Phase::Open(open)) = (left_out, &mut self.phase) {
+                    let at = at.to_string();
+                    open.log.record(&acw_tools::Event::Dropped { at, after });
+                }
                 Ok(())
             }
             Err(err) => {
@@ -2209,6 +2260,7 @@ impl Workbench {
         self.save_open()?;
         self.switches += 1;
         self.phase = Phase::Closed;
+        self.forget_history();
         self.save_error = None;
         self.view.clear();
         self.stood.clear();
@@ -2257,6 +2309,40 @@ impl Workbench {
         };
         path.undo(Actor::User, based_on, at, &mut sinks)
             .map_err(|e| Failure::new("refused", e.to_string()))?;
+        Ok(())
+    }
+
+    /// Takes the model back to before the step `entry` of the timeline: as
+    /// many undos as that takes, each a step of its own that redo makes
+    /// again (F-205).
+    pub fn undo_to(&mut self, entry: u64, based_on: u64, at: &str) -> Result<(), Failure> {
+        let steps = self.timeline.lock().undos_to(entry);
+        self.repeat(steps, based_on, |wb, revision| wb.undo(revision, at))
+    }
+
+    /// Makes the undone step `entry` of the timeline again, with those
+    /// before it.
+    pub fn redo_to(&mut self, entry: u64, based_on: u64, at: &str) -> Result<(), Failure> {
+        let steps = self.timeline.lock().redos_to(entry);
+        self.repeat(steps, based_on, |wb, revision| wb.redo(revision, at))
+    }
+
+    /// Runs `step` as often as `steps` says, each time on the revision the
+    /// one before made.
+    fn repeat(
+        &mut self,
+        steps: Option<usize>,
+        based_on: u64,
+        mut step: impl FnMut(&mut Self, u64) -> Result<(), Failure>,
+    ) -> Result<(), Failure> {
+        check_base(&self.open_mut()?.path, based_on)?;
+        let steps = steps.ok_or_else(|| {
+            Failure::new("step_gone", "undo and redo do not reach that step any more")
+        })?;
+        for _ in 0..steps {
+            let revision = self.open_mut()?.path.transactions().revision();
+            step(self, revision)?;
+        }
         Ok(())
     }
 
@@ -3252,9 +3338,14 @@ impl Workbench {
                     skeleton: crate::assembly::skeleton(state, &evaluation),
                     places: crate::assembly::places(state, &self.stood),
                     plates: on_plates(state, &self.view),
-                    history: History {
-                        undo: transactions.undo_labels().map(str::to_string).collect(),
-                        redo: transactions.redo_labels().map(str::to_string).collect(),
+                    history: {
+                        let timeline = self.timeline.lock();
+                        History {
+                            undo: transactions.undo_labels().map(str::to_string).collect(),
+                            redo: transactions.redo_labels().map(str::to_string).collect(),
+                            stamp: timeline.stamp(),
+                            reading: timeline.is_reading(),
+                        }
                     },
                     recovery: None,
                     chat: ChatView::default(),

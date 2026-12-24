@@ -1,0 +1,58 @@
+//! The History tab's timeline (F-213, AC-05; architecture, "Timeline"): the
+//! open project's [`Timeline`], shared by the action log that feeds it, the
+//! thread that reads the earlier sessions, and the window's command.
+//!
+//! It is not a slice of the state: ten thousand entries would travel with
+//! every change. The `history` slice carries the timeline's stamp, and the
+//! window asks for what changed since the one it knows. The answer never
+//! waits for the workbench, which an edit or a build holds for as long as a
+//! rebuild takes (NF-05).
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use acw_core::prints::PrintRecord;
+use acw_tools::timeline::Page;
+use acw_tools::{Past, Timeline};
+
+/// The timeline of the open project; an empty one while none is open.
+#[derive(Clone, Default)]
+pub struct SharedTimeline(Arc<Mutex<Timeline>>);
+
+impl SharedTimeline {
+    pub fn lock(&self) -> MutexGuard<'_, Timeline> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// What changed since the window's stamp, or all of it.
+    pub fn page(&self, since: Option<u64>) -> Page {
+        self.lock().page(since)
+    }
+}
+
+/// The earlier sessions of a project just opened, still to be read.
+pub struct Unread {
+    /// The project's folder.
+    pub project: PathBuf,
+    /// The log of the open session.
+    pub open: PathBuf,
+    /// The print records the project held when it was opened.
+    pub prints: Vec<PrintRecord>,
+    pub timeline: SharedTimeline,
+}
+
+impl Unread {
+    /// Reads them, which takes as long as the logs are, and puts them into
+    /// the timeline. Says whether they went in: another project may have
+    /// been opened meanwhile.
+    pub fn read(self) -> bool {
+        let project = self.timeline.lock().from();
+        let past = Past::read(&self.project, &self.open, &self.prints);
+        let mut timeline = self.timeline.lock();
+        let same = timeline.from() == project && timeline.is_reading();
+        if same {
+            timeline.add_past(past);
+        }
+        same
+    }
+}

@@ -7,6 +7,7 @@
 use std::collections::BTreeMap;
 
 use acw_core::names::{FaceName, Tail};
+use acw_tools::timeline::Touched;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -61,6 +62,8 @@ pub enum Target {
     /// Features by their ids, together: those that place one kind of bought
     /// part, which may stand in several parts (F-401).
     Features(Vec<FeatureId>),
+    /// What an entry of the history changed, in each of its parts.
+    Changed(Vec<Touched>),
 }
 
 /// A feature of a part.
@@ -182,8 +185,41 @@ fn named(features: &[FeatureId], meshes: &[PartMesh]) -> Result<Vec<Selected>, F
     Ok(selected)
 }
 
+/// What selecting `changed` selects: in each part the features the viewport
+/// shows a face of, or the whole part when it shows none, as after a change
+/// of its target or once the features are gone.
+fn changed(changed: &[Touched], meshes: &[PartMesh]) -> Result<Vec<Selected>, Failure> {
+    let mut selected = Vec::new();
+    for touched in changed {
+        let Some(part) = meshes.iter().find(|m| m.part == touched.part) else {
+            continue;
+        };
+        let shown = touched.features.iter().filter(|f| shows(part, f));
+        let before = selected.len();
+        selected.extend(shown.map(|feature| Selected {
+            part: part.part.clone(),
+            kind: Kind::Feature,
+            reference: Some(json!({ "feature": feature })),
+        }));
+        if selected.len() == before {
+            selected.push(Selected {
+                part: part.part.clone(),
+                kind: Kind::Part,
+                reference: None,
+            });
+        }
+    }
+    if selected.is_empty() {
+        return Err(Failure::new(
+            "part_gone",
+            "none of the parts it changed is in the project any more",
+        ));
+    }
+    Ok(selected)
+}
+
 /// What `target` selects, in the parts the viewport shows. A click selects
-/// one thing; only features come several at once.
+/// one thing; only features and what a step changed come several at once.
 pub fn resolve(target: &Target, meshes: &[PartMesh]) -> Result<Vec<Selected>, Failure> {
     let gone = || {
         Failure::new(
@@ -194,6 +230,7 @@ pub fn resolve(target: &Target, meshes: &[PartMesh]) -> Result<Vec<Selected>, Fa
     let unnamed = || Failure::new("no_name", "that face has no name, so it cannot be selected");
     let selected = match target {
         Target::Features(features) => return named(features, meshes),
+        Target::Changed(parts) => return changed(parts, meshes),
         Target::Part { part } => meshes
             .iter()
             .find(|m| &m.part == part)

@@ -440,6 +440,19 @@ impl Recovery {
         !self.interrupted_save
     }
 
+    /// The revision after which the project will not hold what the last
+    /// session did, when the answer leaves something out: dropping the edits
+    /// leaves out all of them, and restoring those after a broken line of
+    /// the journal.
+    pub fn leaves_out_after(&self, restore: bool) -> Option<u64> {
+        let saved = self.session.saved_revision;
+        if !restore {
+            return Some(saved);
+        }
+        self.damage.as_ref()?;
+        Some(self.pending.last().map_or(saved, |entry| entry.revision))
+    }
+
     /// Replay the pending edits over the files and save the result.
     pub fn restore(self) -> Result<Opened, Error> {
         let mut session = self.session;
