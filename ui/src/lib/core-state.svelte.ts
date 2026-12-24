@@ -376,7 +376,7 @@ export class CoreState {
     if (set.history !== undefined) this.history = set.history;
     if (set.recovery !== undefined) this.recovery = set.recovery;
     if (set.meshes !== undefined) this.meshes = set.meshes;
-    if (set.selection !== undefined) this.selectedRefs = set.selection;
+    if (set.selection !== undefined) this.takeSelection(set.selection);
     if (set.chat !== undefined) this.chat = set.chat;
     if (set.chats !== undefined) this.chats = set.chats;
     if (set.privacy !== undefined) this.privacy = set.privacy;
@@ -596,6 +596,17 @@ export class CoreState {
   select(part: string, feature: string): void {
     this.selected = { part, feature };
     this.latest = 'feature';
+  }
+
+  /**
+   * What the core has selected now. The project tree shows the features of
+   * one part, the one in view, so a feature picked in another part is let
+   * go: nothing would show that an action still works on it.
+   */
+  private takeSelection(selection: Selected[]): void {
+    this.selectedRefs = selection;
+    const picked = this.selected?.part;
+    if (picked !== undefined && selection.length > 0 && !selection.some((s) => s.part === picked)) this.selected = null;
   }
 
   /**

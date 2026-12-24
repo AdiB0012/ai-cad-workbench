@@ -79,13 +79,25 @@
   // The part that opens, such as one clicked in the view, comes into sight
   // among many. It waits for its details, which come with it.
   $effect(() => {
-    const rows = list;
-    if (!rows || opened === undefined || view.closed.has('parts')) return;
-    void tick().then(() => {
-      const row = rows.querySelector<HTMLElement>(`[data-part="${CSS.escape(opened)}"]`);
-      if (row) keepInSight(rows, row);
-    });
+    if (opened !== undefined) void show(opened);
   });
+  // So does what an export says, below the line of its part.
+  $effect(() => {
+    const part = core.exported?.part ?? core.exporting;
+    if (part) void show(part, '[role="status"]');
+  });
+
+  /** Scrolls the list to a part's line and what stands below it. Where that is too much, it scrolls to `most`. */
+  async function show(part: string, most?: string): Promise<void> {
+    const rows = list;
+    if (!rows || view.closed.has('parts')) return;
+    await tick();
+    const row = rows.querySelector<HTMLElement>(`[data-part="${CSS.escape(part)}"]`);
+    if (!row) return;
+    keepInSight(rows, row);
+    const said = most && row.querySelector<HTMLElement>(most);
+    if (said) keepInSight(rows, said);
+  }
 
   function button(action: string): HTMLElement | null | undefined {
     return list?.querySelector<HTMLElement>(`[data-action="${CSS.escape(action)}"]`);

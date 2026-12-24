@@ -122,6 +122,45 @@ test('what is bought is counted across the project, and a click selects it in th
   expect(errors).toEqual([]);
 });
 
+test('a pick goes when another part opens, so nothing works on a feature that does not show', async ({ page }) => {
+  await openProject(page, 'gearbox');
+  const suppress = palette(page).locator('[data-action-id="feature.suppress"]');
+  await feature(page, 'motor_mount.bolt_holes').click();
+  await page.keyboard.press('Control+K');
+  await palette(page).getByRole('combobox').fill('Suppress');
+  await expect(suppress).toHaveAttribute('aria-disabled', 'false');
+  await page.keyboard.press('Escape');
+  await part(page, 'spur_gear').click();
+  await expect(details(page)).toHaveAccessibleName('Details of Spur gear');
+  await expect(panel(page).getByRole('region', { name: 'Properties' })).toHaveCount(0);
+  // The palette can do nothing to the holes either.
+  await page.keyboard.press('Control+K');
+  await palette(page).getByRole('combobox').fill('Suppress');
+  await expect(suppress).toHaveAttribute('aria-disabled', 'true');
+  await page.keyboard.press('Escape');
+
+  // The part last in view stays open, with the form in it, when nothing is selected.
+  await section(page, 'Prints').getByRole('button', { name: 'Mark as printed…' }).click();
+  await section(page, 'Prints').getByRole('textbox', { name: /Note/ }).fill('Teeth are sharp');
+  await page.getByRole('region', { name: 'Selection' }).getByRole('button', { name: 'Clear the selection' }).click();
+  await expect(selection(page)).toHaveCount(0);
+  await expect(details(page)).toHaveAccessibleName('Details of Spur gear');
+  await expect(section(page, 'Prints').getByRole('textbox', { name: /Note/ })).toHaveValue('Teeth are sharp');
+});
+
+test('the prints have no section to fold in Print prep, where they stand beside the assistant', async ({ page }) => {
+  await openProject(page, 'gearbox');
+  const fold = palette(page).getByRole('option', { name: /^Fold or open: Prints/ });
+  await page.keyboard.press('Control+K');
+  await palette(page).getByRole('combobox').fill('Fold or open: Prints');
+  await expect(fold).toHaveAttribute('aria-disabled', 'false');
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Control+3');
+  await page.keyboard.press('Control+K');
+  await palette(page).getByRole('combobox').fill('Fold or open: Prints');
+  await expect(fold).toHaveAttribute('aria-disabled', 'true');
+});
+
 test('sections fold from the mouse, the keyboard and the palette, and the core keeps how they were left', async ({ page }) => {
   const { errors } = await openProject(page);
   for (const name of ['Parts', 'Components', 'Features', 'Prints', 'Parameters']) {
@@ -245,6 +284,21 @@ test('a part that is not open exports from the palette, and its line says how it
   const row = section(page, 'Parts').locator('li[data-part="spur_gear"]');
   await expect(row).toContainText(/Saved exports\/Spur gear-.*\.step/);
   await expect(details(page)).toHaveAccessibleName('Details of Motor mount');
+});
+
+test('the list of parts scrolls to what an export says (F-702)', async ({ page }) => {
+  await openProject(page);
+  const saved = (name: string) => section(page, 'Parts').getByText(new RegExp(`^Saved exports/${name}-`));
+  // The last part of thirty, whose line is out of sight.
+  await expect(part(page, 'halo')).not.toBeInViewport();
+  await command(page, 'Export Halo STEP');
+  await expect(saved('Halo')).toBeInViewport({ ratio: 1 });
+  // And one that is open at the lower edge of the list.
+  await part(page, 'halo').click();
+  await details(page).getByRole('button', { name: 'Export Halo' }).click();
+  await page.getByRole('menu', { name: 'Export Halo' }).getByRole('menuitem', { name: /^STL/ }).click();
+  await expect(saved('Halo')).toContainText('.stl');
+  await expect(saved('Halo')).toBeInViewport({ ratio: 1 });
 });
 
 test('the panel speaks German (NF-19)', async ({ page }) => {

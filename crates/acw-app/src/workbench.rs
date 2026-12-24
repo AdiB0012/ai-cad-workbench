@@ -88,8 +88,8 @@ pub struct Slices {
     pub recovery: Option<RecoveryView>,
     /// What the viewport shows of each part, in the model's order (F-109).
     pub meshes: Vec<PartMesh>,
-    /// The faces, edges and parts the user picked, as named references
-    /// (F-110).
+    /// The faces, edges, parts and features the user picked, as named
+    /// references (F-110).
     pub selection: Vec<Selected>,
     /// The assistant panel's conversation (F-200).
     pub chat: ChatView,

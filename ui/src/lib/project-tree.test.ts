@@ -63,6 +63,16 @@ describe('selectBought', () => {
     expect(picked(state)).toHaveLength(4);
   });
 
+  it('picks nothing in a part the core left out, such as one that does not rebuild', async () => {
+    const { state, view } = car;
+    view.lastPart = 'chassis_middle';
+    const select = state.selectTarget.bind(state);
+    state.selectTarget = () => select({ features: [{ part: 'chassis_front', feature: 'inserts' }] }, false);
+    await selectBought(state, view, bought('heat_insert'));
+    expect(state.partInView?.id).toBe('chassis_front');
+    expect(state.selected).toBeNull();
+  });
+
   it('is an action, pressed while just that is selected', async () => {
     const { state, view } = car;
     const actions = new Actions();
@@ -73,6 +83,23 @@ describe('selectBought', () => {
     expect(screw!.pressed?.()).toBe(false);
     await state.selectTarget({ part: { part: 'halo' } }, true);
     expect(bearing!.pressed?.()).toBe(false);
+  });
+});
+
+describe('a picked feature', () => {
+  it('is let go once only another part is selected', async () => {
+    const { state } = await start('/projects/hinges');
+    const feature = state.parts[0]!.features[0]!.id;
+    state.select('mount', feature);
+    await state.selectTarget({ part: { part: 'mount' } }, false);
+    expect(state.selected).toEqual({ part: 'mount', feature });
+    // With both selected it stays, and without a selection.
+    await state.selectTarget({ part: { part: 'lid' } }, true);
+    expect(state.selected).toEqual({ part: 'mount', feature });
+    await state.clearSelection();
+    expect(state.selected).toEqual({ part: 'mount', feature });
+    await state.selectTarget({ part: { part: 'lid' } }, false);
+    expect(state.selected).toBeNull();
   });
 });
 

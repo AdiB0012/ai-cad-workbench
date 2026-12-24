@@ -38,7 +38,9 @@ export async function selectBought(core: CoreState, view: View, { at }: Bought):
     features.map((feature) => feature.part),
     false,
   );
-  if ((await core.selectTarget({ features }, false)) && own.length === 1) core.select(own[0]!.part, own[0]!.feature);
+  // The core leaves out a part that shows none of them, such as one that does not rebuild.
+  const shown = (await core.selectTarget({ features }, false)) && core.selectedRefs.some((selected) => selected.part === part);
+  if (shown && own.length === 1) core.select(own[0]!.part, own[0]!.feature);
 }
 
 /** How a change that waits for Accept or Reject alters the features of `part`, by feature. */
@@ -72,7 +74,8 @@ export function registerTreeActions(actions: Actions, core: CoreState, view: Vie
       id: `tree.section.${section}`,
       label: () => 'tree.fold',
       params: () => ({ section: sectionTitle(section) }),
-      enabled: () => core.project !== null,
+      // Print prep has the prints beside the assistant.
+      enabled: () => core.project !== null && (section !== 'prints' || view.mode !== 'print'),
       run: () => (view.closed.has(section) || !inSight() ? view.showTree(section) : view.fold(section, true)),
     });
   }
