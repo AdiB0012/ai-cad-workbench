@@ -121,9 +121,9 @@
     focusOn('[data-action="components.cancel"]');
   }
 
-  /** Goes on with `then`, after a question if the user would lose what they typed. A command under way ends first. */
+  /** Goes on with `then`, after a question if the user would lose what they typed. A form that is being saved stays until then. */
   function leave(then: () => void): void {
-    if (busy) return;
+    if (busy && open) return;
     if (touched) ask({ kind: 'discard', then });
     else then();
   }
@@ -193,12 +193,14 @@
     await during(async () => {
       if (!shown) return true;
       const { id, origin } = shown;
+      const picked = view.component;
       asking = null;
       const removed = await core.removeComponent(id);
-      if (removed) show(origin === 'added' ? null : id);
+      // Unless the user went on to another component meanwhile.
+      if (removed && view.component === picked) show(origin === 'added' ? null : id);
       return removed;
     });
-    focusOn('[data-action="components.edit"]');
+    if (!focused()) focusOn('[data-action="components.edit"]');
   }
 
   /** Closes the library and opens the tool bar's form with the shown component in it (F-404). */

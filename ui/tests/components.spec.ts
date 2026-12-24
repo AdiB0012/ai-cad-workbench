@@ -214,6 +214,44 @@ test('a component entered by hand joins the list', async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
+test('Escape closes the library while it still deletes a component', async ({ page }) => {
+  const { errors } = await open(page);
+  await openLibrary(page);
+  await button(page, 'Copy').click();
+  await library(page).getByLabel('Model').fill('Kit motor');
+  await button(page, 'Save').click();
+  await expect(title(page)).toHaveText('Hobbywing Kit motor');
+  const deleted = await page.evaluateHandle(() => window.__acwMockCore!.hold('components_remove'));
+  await button(page, 'Delete').click();
+  await question(page, /Delete Hobbywing Kit motor/).getByRole('button', { name: 'Delete' }).click();
+  await page.keyboard.press('Escape');
+  await expect(library(page)).toHaveCount(0);
+  await deleted.evaluate((go) => go());
+  await openLibrary(page);
+  await expect(entry(page, 'Kit motor')).toHaveCount(0);
+  await expect(title(page)).toContainText('3652SL');
+  expect(errors).toEqual([]);
+});
+
+test('a component picked while another one is deleted stays picked', async ({ page }) => {
+  const { errors } = await open(page);
+  await openLibrary(page);
+  await button(page, 'Copy').click();
+  await library(page).getByLabel('Model').fill('Kit motor');
+  await button(page, 'Save').click();
+  await expect(title(page)).toHaveText('Hobbywing Kit motor');
+  const deleted = await page.evaluateHandle(() => window.__acwMockCore!.hold('components_remove'));
+  await button(page, 'Delete').click();
+  await question(page, /Delete Hobbywing Kit motor/).getByRole('button', { name: 'Delete' }).click();
+  await entry(page, 'HS-422').getByRole('button').click();
+  await expect(title(page)).toHaveText('Hitec HS-422');
+  await deleted.evaluate((go) => go());
+  await expect(entry(page, 'Kit motor')).toHaveCount(0);
+  await expect(title(page)).toHaveText('Hitec HS-422');
+  await expect(entry(page, 'HS-422').getByRole('button')).toBeFocused();
+  expect(errors).toEqual([]);
+});
+
 test('a copy is another product: unsaved until Save, and without sources', async ({ page }) => {
   const { errors } = await open(page);
   await openLibrary(page);
