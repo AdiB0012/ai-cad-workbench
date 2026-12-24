@@ -8,7 +8,7 @@
 //!   it while it is idle and starts it again after a crash.
 //! - Every call has a time limit. A worker that dies, runs past the limit,
 //!   breaks the protocol or is cancelled is killed; the next call starts a
-//!   fresh one after a back-off.
+//!   fresh one, after a back-off unless it was cancelled.
 //! - A worker holds no model between calls (AD-15): every call carries what
 //!   it needs, so a restarted worker needs nothing restored, and the core's
 //!   journal keeps every edit (NF-08).
@@ -270,6 +270,14 @@ impl Slot {
         record.next_start = Some(Instant::now() + self.spec.backoff(record.failures_in_row));
     }
 
+    /// The worker was killed because a call of it was stopped. That is no
+    /// failure of the worker, so the next one starts at once.
+    fn stopped_for_a_cancel(&self) {
+        let mut record = self.record();
+        record.running = false;
+        record.pid = None;
+    }
+
     /// Tells a failure to whoever asked for them. A cancelled call is no
     /// failure: the user or a newer edit stopped it.
     async fn tell(&self, err: &WorkerError) {
@@ -439,7 +447,11 @@ impl Slot {
             }
             Err(failure) => {
                 let exit = self.end(guard.take(), &failure).await;
-                self.failed();
+                if matches!(failure, Failure::Cancelled) {
+                    self.stopped_for_a_cancel();
+                } else {
+                    self.failed();
+                }
                 let err = failure.error(worker, method, exit, limit);
                 self.tell(&err).await;
                 Err(err)
@@ -620,9 +632,23 @@ impl Supervisor {
         method: &str,
         params: Value,
     ) -> Result<Value, WorkerError> {
-        match self.call(worker, method, params.clone()).await {
+        let limit = self.slot(worker)?.spec.call_limit;
+        self.retry_with_limit(worker, method, params, limit).await
+    }
+
+    /// As [`Supervisor::call_with_retry`], with a time limit of its own for
+    /// each try.
+    pub async fn retry_with_limit(
+        &self,
+        worker: &str,
+        method: &str,
+        params: Value,
+        limit: Duration,
+    ) -> Result<Value, WorkerError> {
+        let slot = self.slot(worker)?;
+        match slot.call(method, params.clone(), limit).await {
             Err(err) if err.restarted() && !matches!(err, WorkerError::Cancelled { .. }) => {
-                self.call(worker, method, params).await
+                slot.call(method, params, limit).await
             }
             other => other,
         }

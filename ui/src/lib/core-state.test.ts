@@ -250,6 +250,48 @@ describe('core state', () => {
     expect(state.pending).toBe(0);
   });
 
+  it('says how far a message is until the core has taken it (NF-05)', async () => {
+    const core = createMockCore(undefined, undefined, undefined, 'Mock model');
+    const state = new CoreState(core);
+    await state.start();
+    await state.run('project_open', { folder: '/projects/gearbox' });
+    const letGo = { selection: core.hold('selection_set'), message: core.hold('chat_send') };
+    const selecting = state.selectTarget({ part: { part: 'motor_mount' } }, false);
+    const sending = state.sendMessage('Design a gearbox.');
+    expect(state.telling).toBe('queued');
+    letGo.selection();
+    await selecting;
+    await vi.waitFor(() => expect(core.calls.at(-1)?.command).toBe('chat_send'));
+    expect(state.telling).toBe('sent');
+    letGo.message();
+    await vi.waitFor(() => expect(state.chat.messages).toHaveLength(2));
+    expect(state.telling).toBeNull();
+    expect(await sending).toBe(true);
+
+    // Two in a row: the end of the first says nothing of the second.
+    await vi.waitFor(() => expect(state.chat.turn).toBeNull());
+    const first = core.hold('chat_answer');
+    const second = core.hold('chat_send');
+    const answering = state.answerQuestions([null]);
+    const next = state.sendMessage('And the lid?');
+    expect(state.telling).toBe('queued');
+    first();
+    // No questions wait, so the core refuses the answers.
+    expect(await answering).toBe(false);
+    await vi.waitFor(() => expect(core.calls.at(-1)?.command).toBe('chat_send'));
+    expect(state.telling).toBe('sent');
+    second();
+    expect(await next).toBe(true);
+    expect(state.telling).toBeNull();
+
+    // A refused message waits for nothing either.
+    await vi.waitFor(() => expect(state.chat.turn).toBeNull());
+    core.scriptReply({ pieces: ['Let me think'], end: 'hang' });
+    await state.sendMessage('And now?');
+    expect(await state.sendMessage('Too early.')).toBe(false);
+    expect(state.telling).toBeNull();
+  });
+
   it('shows a failed stop, and the user can stop again', async () => {
     let stops = 0;
     const core: Core = {

@@ -32,6 +32,10 @@ Geometry worker
   starts: 2, failures in a row: 0
   kernel: OCCT 7.9.3
 
+Geometry worker of the print checks
+  running, process 9344
+  starts: 1, failures in a row: 0
+
 Settings
   model: Claude API, claude-sonnet-5-5
   local-only mode: off
