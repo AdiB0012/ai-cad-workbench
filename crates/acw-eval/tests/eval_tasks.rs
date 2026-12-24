@@ -68,12 +68,19 @@ fn missed(result: &TaskResult) -> Vec<String> {
 /// tools their plans name: a tool whose texts are too long shows here. The
 /// planted mistakes below run without a limit.
 fn right_answers_pass(group: Group) {
+    right_answers_pass_from(group, 0, 1);
+}
+
+/// The same for every `step`th task of the group from `first` on, so that a
+/// group of long builds can run in parts at the same time.
+fn right_answers_pass_from(group: Group, first: usize, step: usize) {
     let suite = Suite::load(&root()).unwrap();
     let dir = TempDir::new().unwrap();
     let mut harness = harness_with(dir.path(), Window::Tokens(32_768));
     assert_eq!(harness.window_tokens(), Some(32_768));
     let mut failed = Vec::new();
-    for task in suite.tasks.iter().filter(|t| t.group == group) {
+    let of_group = suite.of_groups(&[group]);
+    for task in of_group.into_iter().skip(first).step_by(step) {
         let missed = missed(&harness.run_task(&suite, task));
         if !missed.is_empty() {
             failed.push((task.id.clone(), missed));
@@ -123,6 +130,18 @@ fn the_right_answers_to_the_mounts_for_components_pass() {
 #[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
 fn the_right_answers_to_the_print_fixes_pass() {
     right_answers_pass(Group::PrintFix);
+}
+
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn the_right_answers_to_the_first_parts_of_the_car_pass() {
+    right_answers_pass_from(Group::Car, 0, 2);
+}
+
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn the_right_answers_to_the_other_parts_of_the_car_pass() {
+    right_answers_pass_from(Group::Car, 1, 2);
 }
 
 /// The strap's right answer passes. One whose holes are as far apart as the
@@ -256,6 +275,14 @@ fn input<'a>(answer: &'a mut Reference, tool: &str, id: Option<&str>) -> &'a mut
         .find(|c| c.tool == tool && id.is_none_or(|id| c.input["id"] == id))
         .map(|c| &mut c.input)
         .unwrap()
+}
+
+/// Writes `to` for `from` everywhere in a call's input, such as a number
+/// for the parameter an expression names.
+fn rewrite(input: &mut Value, from: &str, to: &str) {
+    let text = input.to_string();
+    assert!(text.contains(from), "{from:?} is not in {text}");
+    *input = serde_json::from_str(&text.replace(from, to)).unwrap();
 }
 
 /// The names of the last round's findings that failed. Each round must
@@ -586,6 +613,161 @@ fn a_wrong_shape_fails_the_check_that_names_the_mistake() {
     assert_eq!(
         failed(&result),
         ["slot 12 x 3.4 mm x2", "volume 8981.2 mm³"]
+    );
+    h.shutdown();
+}
+
+/// The change in the second round reaches only half of what it should
+/// (ACW-111). Each part has the size that was asked for, and its own Verify
+/// passes.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn a_change_that_reaches_half_of_a_car_part_fails() {
+    let planted = Planted::new();
+    let dir = TempDir::new().unwrap();
+    let mut h = harness(dir.path());
+    let mut second = |task: &str, tool: &str, id: &str, from: &str, to: &str| {
+        let result = planted.run_rounds(&mut h, task, 2, |a| {
+            rewrite(input(a, tool, Some(id)), from, to);
+            // A model that builds so does not see it: its first plan names
+            // no key size, which Verify would move a little, and no plan
+            // asserts the wall at the tip.
+            let calls = a.replies.iter_mut().flat_map(|r| &mut r.calls);
+            for (n, plan) in calls.filter(|c| c.tool == "submit_plan").enumerate() {
+                let checks = plan.input["assertions"].as_array_mut().unwrap();
+                checks.retain(|c| c["id"] != "tip_wall");
+                if n == 0 {
+                    plan.input.as_object_mut().unwrap().remove("parameters");
+                }
+            }
+        });
+        failed(&result).join(", ")
+    };
+
+    // The nose gets longer, and the hollow in it does not.
+    assert_eq!(
+        second(
+            "car-nose-cone",
+            "add_sketch",
+            "tip_inside",
+            "nose_length",
+            "90 mm"
+        ),
+        "section Z at 52.5 mm"
+    );
+    // The outer eye moves out, and one arm still ends where it was.
+    assert_eq!(
+        second("car-wishbone", "add_sketch", "front_line", "reach", "70 mm"),
+        "section X at 40 mm, volume 5429 mm³"
+    );
+    // The motor's hole moves up without its screws.
+    assert_eq!(
+        second(
+            "car-motor-bracket",
+            "add_hole",
+            "motor_screws",
+            "motor_height",
+            "26 mm"
+        ),
+        "hole clearance M3 x1, hole clearance M3 x1"
+    );
+    // The wing gets wider on one side only.
+    assert_eq!(
+        second(
+            "car-front-wing",
+            "add_sketch",
+            "section",
+            "-span / 2",
+            "-75 mm"
+        ),
+        "section Z at 21 mm, hole clearance M3 x1"
+    );
+    // The wing's rear screws move, and the end plate's hole does not.
+    assert_eq!(
+        second("car-rear-wing", "add_hole", "screws", "rear_screw", "26 mm"),
+        "hole clearance M3 x1"
+    );
+    h.shutdown();
+}
+
+/// Parts of the car with a mistake that their size does not show (ACW-111).
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn a_wrong_part_of_the_car_fails_the_check_that_names_the_mistake() {
+    let planted = Planted::new();
+    let dir = TempDir::new().unwrap();
+    let mut h = harness(dir.path());
+
+    // The rear slots do not hang on the battery's length: they are right
+    // until it changes (F-102).
+    let result = planted.run(&mut h, "car-floor", |a| {
+        let slots = input(a, "add_sketch", Some("strap_outline"));
+        rewrite(slots, "battery_length", "96 mm");
+    });
+    assert_eq!(failed(&result), ["parameter 96 to 110 mm"]);
+
+    // The bulkhead's holes are guessed instead of read.
+    let result = planted.run(&mut h, "car-nose-to-bulkhead", |a| {
+        let inserts = input(a, "add_hole", Some("inserts"));
+        rewrite(inserts, "18", "16");
+    });
+    assert_eq!(
+        failed(&result),
+        ["hole heat_insert M3 x1", "hole heat_insert M3 x1"]
+    );
+
+    // The top end grows to both sides, so the side pod's left side is no
+    // longer flat.
+    let result = planted.run_rounds(&mut h, "car-side-pod", 2, |a| {
+        for id in ["outlet", "outlet_air"] {
+            let end = input(a, "add_sketch", Some(id));
+            rewrite(end, "outlet_width / 2", "16 mm");
+        }
+    });
+    // Its low side is the top end's now, 2 mm further left.
+    assert_eq!(
+        failed(&result),
+        ["section Z at 40 mm", "section Z at 75 mm"]
+    );
+
+    // A web that is 1 mm too thick: the part's box does not show it.
+    let result = planted.run(&mut h, "car-wheel", |a| {
+        let web = input(a, "add_extrude", Some("web"));
+        assert_eq!(web["distance_mm"], 5);
+        web["distance_mm"] = json!(6);
+    });
+    assert_eq!(failed(&result), ["volume 25351 mm³"]);
+
+    // The wing's threads 1 mm too high on one side: the four of them are
+    // still there, as far apart as they should be.
+    let result = planted.run(&mut h, "car-rear-wing", |a| {
+        let threads = input(a, "add_hole", Some("threads_right"));
+        for hole in threads["at"].as_array_mut().unwrap() {
+            assert_eq!(hole["at_mm"][1], 4);
+            hole["at_mm"][1] = json!(5);
+        }
+    });
+    assert_eq!(failed(&result), ["hole tapped M3 x1", "hole tapped M3 x1"]);
+
+    // The larger bearing goes into the hub as it was.
+    let result = planted.run_rounds(&mut h, "car-wheel", 3, |a| {
+        let last = a.replies.iter_mut().rfind(|r| r.calls.len() == 3).unwrap();
+        assert_eq!(last.calls.remove(0).input["id"], "hub_outline");
+    });
+    assert_eq!(failed(&result), ["section Z at 13 mm"]);
+
+    // The right upright is a copy of the left one, not its mirror image.
+    let result = planted.run_rounds(&mut h, "car-upright", 3, |a| {
+        for call in a.replies.iter_mut().flat_map(|r| &mut r.calls) {
+            let id = call.input["id"].as_str().unwrap_or_default();
+            if call.input["part"] == "upright_right" && ["arm_outline", "rod_screw"].contains(&id) {
+                rewrite(&mut call.input, "19", "-19");
+            }
+        }
+    });
+    assert_eq!(
+        failed(&result),
+        ["hole clearance M3 x1", "section Y at 40 mm"]
     );
     h.shutdown();
 }

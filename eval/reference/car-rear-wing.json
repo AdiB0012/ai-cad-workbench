@@ -1,0 +1,571 @@
+{
+  "replies": [
+    {
+      "text": "Here is the plan.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "A rear wing with a thread for two M3 screws in each end, and an end plate with holes that match",
+            "steps": [
+              "The part rear_wing, 120 x 36 x 9 mm, with its long top edges rounded",
+              "Two M3 threads in each end, on sizes both parts share",
+              "The part endplate, 3 x 48 x 52 mm, with its top front corner cut off",
+              "Two M3 clearance holes where the wing's threads are"
+            ],
+            "tools": [
+              "create_part",
+              "set_parameter",
+              "add_sketch",
+              "add_extrude",
+              "add_fillet",
+              "add_hole"
+            ],
+            "assertions": [
+              {
+                "id": "wing_x",
+                "kind": "size",
+                "part": "rear_wing",
+                "axis": "X",
+                "min_mm": 119.95,
+                "max_mm": 120.05
+              },
+              {
+                "id": "wing_y",
+                "kind": "size",
+                "part": "rear_wing",
+                "axis": "Y",
+                "min_mm": 35.95,
+                "max_mm": 36.05
+              },
+              {
+                "id": "wing_z",
+                "kind": "size",
+                "part": "rear_wing",
+                "axis": "Z",
+                "min_mm": 8.95,
+                "max_mm": 9.05
+              },
+              {
+                "id": "plate_x",
+                "kind": "size",
+                "part": "endplate",
+                "axis": "X",
+                "min_mm": 2.95,
+                "max_mm": 3.05
+              },
+              {
+                "id": "plate_y",
+                "kind": "size",
+                "part": "endplate",
+                "axis": "Y",
+                "min_mm": 47.95,
+                "max_mm": 48.05
+              },
+              {
+                "id": "plate_z",
+                "kind": "size",
+                "part": "endplate",
+                "axis": "Z",
+                "min_mm": 51.95,
+                "max_mm": 52.05
+              },
+              {
+                "id": "threads",
+                "kind": "hole",
+                "part": "rear_wing",
+                "feature": "threads_right",
+                "hole_kind": "tapped",
+                "size": "M3"
+              },
+              {
+                "id": "threads_left",
+                "kind": "hole",
+                "part": "rear_wing",
+                "feature": "threads_left",
+                "hole_kind": "tapped",
+                "size": "M3"
+              },
+              {
+                "id": "screws",
+                "kind": "hole",
+                "part": "endplate",
+                "feature": "screws",
+                "hole_kind": "clearance",
+                "size": "M3"
+              },
+              {
+                "id": "wing_checks",
+                "kind": "checks_pass",
+                "part": "rear_wing"
+              },
+              {
+                "id": "plate_checks",
+                "kind": "checks_pass",
+                "part": "endplate"
+              }
+            ],
+            "parameters": [
+              {"name": "wing_depth", "value": "36 mm"},
+              {"name": "rear_screw", "value": "26 mm"}
+            ],
+            "call_count": 13
+          }
+        }
+      ]
+    },
+    {
+      "text": "The wing, then its end plate.",
+      "calls": [
+        {
+          "tool": "set_parameter",
+          "input": {
+            "name": "wing_depth",
+            "value": "36 mm",
+            "intent": "How deep the wing is from front to back"
+          }
+        },
+        {
+          "tool": "set_parameter",
+          "input": {
+            "name": "rear_screw",
+            "value": "26 mm",
+            "intent": "How far the rear screw is behind the wing's front edge"
+          }
+        },
+        {"tool": "create_part", "input": {"part": "rear_wing"}},
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "rear_wing",
+            "id": "outline",
+            "intent": "The wing seen from above, its front edge at Y = 0",
+            "on": {"plane": "XY"},
+            "entities": [
+              {
+                "id": "wing",
+                "rect": {
+                  "centre_mm": [
+                    0,
+                    {
+                      "expr": "wing_depth / 2"
+                    }
+                  ],
+                  "length_mm": 120,
+                  "width_mm": {
+                    "expr": "wing_depth"
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "tool": "add_extrude",
+          "input": {
+            "part": "rear_wing",
+            "id": "body",
+            "intent": "The wing presses the rear axle down",
+            "profile": "outline",
+            "distance_mm": 9,
+            "operation": "new"
+          }
+        },
+        {
+          "tool": "add_fillet",
+          "input": {
+            "part": "rear_wing",
+            "id": "soft_edges",
+            "intent": "The air flows round the long top edges",
+            "edges": [
+              {
+                "id": "front",
+                "edge": ["body.end", "body.side[wing.south]"]
+              },
+              {
+                "id": "rear",
+                "edge": ["body.end", "body.side[wing.north]"]
+              }
+            ],
+            "radius_mm": 4
+          }
+        },
+        {
+          "tool": "add_hole",
+          "input": {
+            "part": "rear_wing",
+            "id": "threads_right",
+            "intent": "The right end plate's screws cut their thread here",
+            "on": {"face": "body.side[wing.east]"},
+            "at": [
+              {"id": "front", "at_mm": [10, 4]},
+              {
+                "id": "rear",
+                "at_mm": [{"expr": "rear_screw"}, 4]
+              }
+            ],
+            "kind": "tapped",
+            "size": "M3"
+          }
+        },
+        {
+          "tool": "add_hole",
+          "input": {
+            "part": "rear_wing",
+            "id": "threads_left",
+            "intent": "The left end plate's screws cut their thread here",
+            "on": {"face": "body.side[wing.west]"},
+            "at": [
+              {"id": "front", "at_mm": [10, -4]},
+              {
+                "id": "rear",
+                "at_mm": [{"expr": "rear_screw"}, -4]
+              }
+            ],
+            "kind": "tapped",
+            "size": "M3"
+          }
+        },
+        {"tool": "create_part", "input": {"part": "endplate"}},
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "endplate",
+            "id": "outline",
+            "intent": "The end plate seen from the right, with zero where the wing's front lower edge is",
+            "on": {"plane": "YZ"},
+            "entities": [
+              {
+                "id": "lower",
+                "line": {
+                  "from_mm": [-6, -35],
+                  "to_mm": [42, -35]
+                }
+              },
+              {
+                "id": "rear",
+                "line": {
+                  "from_mm": [42, -35],
+                  "to_mm": [42, 17]
+                }
+              },
+              {
+                "id": "upper",
+                "line": {
+                  "from_mm": [42, 17],
+                  "to_mm": [9, 17]
+                }
+              },
+              {
+                "id": "cut",
+                "line": {
+                  "from_mm": [9, 17],
+                  "to_mm": [-6, 2]
+                }
+              },
+              {
+                "id": "front",
+                "line": {
+                  "from_mm": [-6, 2],
+                  "to_mm": [-6, -35]
+                }
+              }
+            ]
+          }
+        },
+        {
+          "tool": "add_extrude",
+          "input": {
+            "part": "endplate",
+            "id": "plate",
+            "intent": "The end plate keeps the air on the wing",
+            "profile": "outline",
+            "distance_mm": 3,
+            "operation": "new"
+          }
+        },
+        {
+          "tool": "add_hole",
+          "input": {
+            "part": "endplate",
+            "id": "screws",
+            "intent": "The screws into the wing's end",
+            "on": {"face": "plate.end"},
+            "at": [
+              {"id": "front", "at_mm": [10, 4]},
+              {
+                "id": "rear",
+                "at_mm": [{"expr": "rear_screw"}, 4]
+              }
+            ],
+            "kind": "clearance",
+            "size": "M3",
+            "depth_mm": "through"
+          }
+        }
+      ]
+    },
+    {"text": "Both parts are built."},
+    {
+      "text": "Two shared sizes change.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "The wing 40 mm deep and the rear screws 4 mm further back in both parts",
+            "steps": [
+              "Set wing_depth to 40 mm and rear_screw to 30 mm"
+            ],
+            "tools": ["set_parameter"],
+            "assertions": [
+              {
+                "id": "wing_x",
+                "kind": "size",
+                "part": "rear_wing",
+                "axis": "X",
+                "min_mm": 119.95,
+                "max_mm": 120.05
+              },
+              {
+                "id": "wing_y",
+                "kind": "size",
+                "part": "rear_wing",
+                "axis": "Y",
+                "min_mm": 39.95,
+                "max_mm": 40.05
+              },
+              {
+                "id": "wing_z",
+                "kind": "size",
+                "part": "rear_wing",
+                "axis": "Z",
+                "min_mm": 8.95,
+                "max_mm": 9.05
+              },
+              {
+                "id": "plate_x",
+                "kind": "size",
+                "part": "endplate",
+                "axis": "X",
+                "min_mm": 2.95,
+                "max_mm": 3.05
+              },
+              {
+                "id": "plate_y",
+                "kind": "size",
+                "part": "endplate",
+                "axis": "Y",
+                "min_mm": 47.95,
+                "max_mm": 48.05
+              },
+              {
+                "id": "plate_z",
+                "kind": "size",
+                "part": "endplate",
+                "axis": "Z",
+                "min_mm": 51.95,
+                "max_mm": 52.05
+              },
+              {
+                "id": "threads",
+                "kind": "hole",
+                "part": "rear_wing",
+                "feature": "threads_right",
+                "hole_kind": "tapped",
+                "size": "M3"
+              },
+              {
+                "id": "threads_left",
+                "kind": "hole",
+                "part": "rear_wing",
+                "feature": "threads_left",
+                "hole_kind": "tapped",
+                "size": "M3"
+              },
+              {
+                "id": "screws",
+                "kind": "hole",
+                "part": "endplate",
+                "feature": "screws",
+                "hole_kind": "clearance",
+                "size": "M3"
+              },
+              {
+                "id": "wing_checks",
+                "kind": "checks_pass",
+                "part": "rear_wing"
+              },
+              {
+                "id": "plate_checks",
+                "kind": "checks_pass",
+                "part": "endplate"
+              }
+            ],
+            "parameters": [
+              {"name": "wing_depth", "value": "40 mm"},
+              {"name": "rear_screw", "value": "30 mm"}
+            ],
+            "call_count": 2
+          }
+        }
+      ]
+    },
+    {
+      "text": "Two changes.",
+      "calls": [
+        {
+          "tool": "set_parameter",
+          "input": {"name": "wing_depth", "value": "40 mm"}
+        },
+        {
+          "tool": "set_parameter",
+          "input": {"name": "rear_screw", "value": "30 mm"}
+        }
+      ]
+    },
+    {"text": "The wing is 40 mm deep, and the rear screws moved in both parts."},
+    {
+      "text": "One point holds them all.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "The rear wing put together: the wing in the middle, an end plate at each end",
+            "steps": [
+              "A point where the wing's front lower edge crosses the middle of the car",
+              "The wing on it, and an end plate 60 mm to each side"
+            ],
+            "tools": ["set_skeleton", "place_part"],
+            "assertions": [
+              {
+                "id": "wing_x",
+                "kind": "size",
+                "part": "rear_wing",
+                "axis": "X",
+                "min_mm": 119.95,
+                "max_mm": 120.05
+              },
+              {
+                "id": "wing_y",
+                "kind": "size",
+                "part": "rear_wing",
+                "axis": "Y",
+                "min_mm": 39.95,
+                "max_mm": 40.05
+              },
+              {
+                "id": "wing_z",
+                "kind": "size",
+                "part": "rear_wing",
+                "axis": "Z",
+                "min_mm": 8.95,
+                "max_mm": 9.05
+              },
+              {
+                "id": "plate_x",
+                "kind": "size",
+                "part": "endplate",
+                "axis": "X",
+                "min_mm": 2.95,
+                "max_mm": 3.05
+              },
+              {
+                "id": "plate_y",
+                "kind": "size",
+                "part": "endplate",
+                "axis": "Y",
+                "min_mm": 47.95,
+                "max_mm": 48.05
+              },
+              {
+                "id": "plate_z",
+                "kind": "size",
+                "part": "endplate",
+                "axis": "Z",
+                "min_mm": 51.95,
+                "max_mm": 52.05
+              },
+              {
+                "id": "threads",
+                "kind": "hole",
+                "part": "rear_wing",
+                "feature": "threads_right",
+                "hole_kind": "tapped",
+                "size": "M3"
+              },
+              {
+                "id": "threads_left",
+                "kind": "hole",
+                "part": "rear_wing",
+                "feature": "threads_left",
+                "hole_kind": "tapped",
+                "size": "M3"
+              },
+              {
+                "id": "screws",
+                "kind": "hole",
+                "part": "endplate",
+                "feature": "screws",
+                "hole_kind": "clearance",
+                "size": "M3"
+              },
+              {
+                "id": "wing_checks",
+                "kind": "checks_pass",
+                "part": "rear_wing"
+              },
+              {
+                "id": "plate_checks",
+                "kind": "checks_pass",
+                "part": "endplate"
+              }
+            ],
+            "call_count": 4
+          }
+        }
+      ]
+    },
+    {
+      "text": "The point and the three places.",
+      "calls": [
+        {
+          "tool": "set_skeleton",
+          "input": {
+            "name": "wing_front",
+            "point_mm": [0, 200, 90],
+            "intent": "The middle of the rear wing's front lower edge"
+          }
+        },
+        {
+          "tool": "place_part",
+          "input": {
+            "part": "rear_wing",
+            "on": {"skeleton": "wing_front"},
+            "intent": "The wing in the middle of the car"
+          }
+        },
+        {
+          "tool": "place_part",
+          "input": {
+            "part": "endplate",
+            "place": "endplate_right",
+            "on": {"skeleton": "wing_front"},
+            "offset_mm": [60, 0, 0],
+            "intent": "Against the wing's right end"
+          }
+        },
+        {
+          "tool": "place_part",
+          "input": {
+            "part": "endplate",
+            "place": "endplate_left",
+            "on": {"skeleton": "wing_front"},
+            "offset_mm": [-63, 0, 0],
+            "intent": "Against the wing's left end"
+          }
+        }
+      ]
+    },
+    {"text": "The rear wing is put together, with the screw holes in line."}
+  ]
+}
