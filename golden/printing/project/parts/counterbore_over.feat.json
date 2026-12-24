@@ -1,0 +1,119 @@
+{
+  "aliases": {},
+  "bodies": [
+    "main"
+  ],
+  "features": [
+    {
+      "entities": [
+        {
+          "id": "e0",
+          "line": {
+            "from": [
+              "0 mm",
+              "0 mm"
+            ],
+            "to": [
+              "40 mm",
+              "0 mm"
+            ]
+          }
+        },
+        {
+          "id": "e1",
+          "line": {
+            "from": [
+              "40 mm",
+              "0 mm"
+            ],
+            "to": [
+              "40 mm",
+              "20 mm"
+            ]
+          }
+        },
+        {
+          "id": "e2",
+          "line": {
+            "from": [
+              "40 mm",
+              "20 mm"
+            ],
+            "to": [
+              "0 mm",
+              "20 mm"
+            ]
+          }
+        },
+        {
+          "id": "e3",
+          "line": {
+            "from": [
+              "0 mm",
+              "20 mm"
+            ],
+            "to": [
+              "0 mm",
+              "0 mm"
+            ]
+          }
+        }
+      ],
+      "id": "outline",
+      "intent": "p34",
+      "on": {
+        "plane": "XY"
+      },
+      "type": "sketch"
+    },
+    {
+      "distance": "8 mm",
+      "id": "plate",
+      "intent": "p34",
+      "operation": "new",
+      "profile": "outline",
+      "type": "extrude"
+    },
+    {
+      "at": [
+        {
+          "at": [
+            "10 mm",
+            "-10 mm"
+          ],
+          "id": "a"
+        }
+      ],
+      "diameter": "screw_d",
+      "id": "screw",
+      "intent": "p35",
+      "kind": "plain",
+      "on": {
+        "face": "plate.start"
+      },
+      "type": "hole"
+    },
+    {
+      "at": [
+        {
+          "at": [
+            "10 mm",
+            "-10 mm"
+          ],
+          "id": "a"
+        }
+      ],
+      "depth": "3 mm",
+      "diameter": "6.5 mm",
+      "id": "head",
+      "intent": "p36",
+      "kind": "plain",
+      "on": {
+        "face": "plate.start"
+      },
+      "type": "hole"
+    }
+  ],
+  "part": "counterbore_over",
+  "schema_version": 1
+}

@@ -27,11 +27,12 @@ use crate::error::Error;
 use crate::fits::{ArmUse, FitPoint, FitSize, FitUse, Fits};
 use crate::graph::{
     AlignmentPin, AxisRef, BaseAxis, BasePlane, BasePlaneRef, Boolean, BooleanOperation, Chamfer,
-    Count, Direction, Dovetail, DovetailEnd, Entity, Expect, Extrude, FaceRef, Feature, Fillet,
-    FitClass, FitCorrection, Hole, HoleAt, HoleKind, HolePoint, Loft, MAIN_BODY, Mirror,
-    NamedEdgeRef, Operation, PartGraph, Pattern, Pin, PinEnd, PlaneRef, Point, Polygon, Rect,
-    Revolve, SCHEMA_VERSION, Shell, ShellDirection, Sketch, Slot, SnapEnd, SnapFit, SplitEnd,
-    SplitJoint, SplitShape, StandardAt, StandardPart, Sweep, Text, TextStyle, Up,
+    Circle, CircleEntity, Count, Direction, Dovetail, DovetailEnd, Entity, Expect, Extrude,
+    FaceRef, Feature, Fillet, FitClass, FitCorrection, Hole, HoleAt, HoleKind, HolePoint, Loft,
+    MAIN_BODY, Mirror, NamedEdgeRef, Operation, PartGraph, Pattern, Pin, PinEnd, PlaneRef, Point,
+    Polygon, Rect, Revolve, Roof, RoofShape, SCHEMA_VERSION, Shell, ShellDirection, Sketch, Slot,
+    SnapEnd, SnapFit, SplitEnd, SplitJoint, SplitShape, StandardAt, StandardPart, Sweep, Text,
+    TextStyle, Up,
 };
 use crate::names::{FaceName, Key, Role, Tail, is_identifier};
 use crate::params::Evaluation;
@@ -283,11 +284,13 @@ pub fn part_build(
 /// part's joint that keeps the fit's clearance, or from the target's
 /// material, which the table comes with: a snap fit's hook. A
 /// plain hole with a correction reads it too, for the printer and the
-/// material the correction holds for.
+/// material the correction holds for, and one with a bridge for the layer
+/// height.
 fn takes_fits(feature: &Feature) -> bool {
     match feature {
         Feature::Hole(h) => {
-            (h.kind != HoleKind::Plain || h.fit_correction.is_some()) && !h.suppressed
+            let plain = h.kind == HoleKind::Plain && h.fit_correction.is_none();
+            (!plain || h.bridge) && !h.suppressed
         }
         Feature::Pin(p) => p.end == PinEnd::Hole && !p.suppressed,
         Feature::AlignmentPin(p) => p.end == PinEnd::Hole && !p.suppressed,
@@ -463,7 +466,10 @@ fn sha256_hex(bytes: &[u8]) -> String {
 
 /// One side of shape `id` as the worker takes a line or an arc.
 fn drawn(id: &str, side: &shape::Side) -> Value {
-    let name = format!("{id}.{}", side.name);
+    let name = match side.name.as_str() {
+        "" => id.to_owned(),
+        side => format!("{id}.{side}"),
+    };
     match side.curve {
         Curve::Line { from, to } => {
             json!({ "id": name, "line": { "from_mm": from, "to_mm": to } })
@@ -995,6 +1001,18 @@ impl<'g> Resolver<'g> {
                 let sides = self.whole(&e.polygon.sides).unwrap_or(most).min(most);
                 ("polygon", (1..=sides).map(|i| format!("s{i}")).collect())
             }
+            // The round side keeps the circle's own name.
+            Entity::Circle(CircleEntity { circle, .. })
+                if side.is_some() && circle.roof.is_some() =>
+            {
+                let flat = circle
+                    .roof
+                    .as_ref()
+                    .is_some_and(|r| r.shape == RoofShape::Flat);
+                let sides = shape::ROOF_SIDES.into_iter();
+                let sides = sides.chain(flat.then_some(shape::ROOF_FLAT));
+                ("circle with a roof", sides.map(str::to_owned).collect())
+            }
             Entity::Line(_) | Entity::Arc(_) | Entity::Circle(_) | Entity::Point(_) => {
                 return match side {
                     None => Ok(()),
@@ -1210,11 +1228,12 @@ impl<'g> Resolver<'g> {
     }
 
     /// A hole's names: `f[<point>].wall` for every hole, `.floor` for a
-    /// blind one, `.nut` and `.seat` for the kinds that make them (Appendix
-    /// B, 4.3).
+    /// blind one, `.nut` and `.seat` for the kinds that make them, and
+    /// `.roof` and `.bridge` for a hole that has one (Appendix B, 4.3).
     fn hole_faces(&self, f: &Hole, name: &FaceName) -> Result<(), String> {
         let roles = "a hole makes [<point id>].wall, .floor when it is blind, .nut for a \
-                     captive nut, and .seat and .opening for a bearing seat";
+                     captive nut, .seat and .opening for a bearing seat, .roof with a roof, and \
+                     .bridge with a sacrificial bridge";
         let (Some(Key::Id(point)), Tail::Role(role)) = (&name.key, &name.tail) else {
             return Err(roles.into());
         };
@@ -1232,6 +1251,8 @@ impl<'g> Resolver<'g> {
             Role::Floor => Ok(()),
             Role::Nut if f.kind == HoleKind::CaptiveNut => Ok(()),
             Role::Seat | Role::Opening if f.kind == HoleKind::BearingSeat => Ok(()),
+            Role::Roof if f.roof.is_some() => Ok(()),
+            Role::Bridge if f.bridge => Ok(()),
             _ => Err(roles.into()),
         }
     }
@@ -1662,7 +1683,11 @@ impl<'g> Resolver<'g> {
         entity: &Entity,
     ) -> Option<Result<Vec<shape::Side>, Error>> {
         match entity {
-            Entity::Line(_) | Entity::Arc(_) | Entity::Circle(_) | Entity::Point(_) => None,
+            Entity::Line(_) | Entity::Arc(_) | Entity::Point(_) => None,
+            Entity::Circle(e) => {
+                let roof = e.circle.roof.as_ref()?;
+                Some(self.roofed(id, &format!("{field}.circle"), &e.circle, roof))
+            }
             Entity::Rect(e) => Some(self.rect(id, &format!("{field}.rect"), &e.rect)),
             Entity::Slot(e) => Some(self.slot(id, &format!("{field}.slot"), &e.slot)),
             Entity::Polygon(e) => Some(self.polygon(id, &format!("{field}.polygon"), &e.polygon)),
@@ -1674,6 +1699,30 @@ impl<'g> Resolver<'g> {
         angle.map_or(Ok(0.0), |source| {
             self.quantity(id, &format!("{field}.angle"), source, Dimension::ANGLE)
         })
+    }
+
+    /// A circle whose top a roof closes, as its sides (F-505).
+    fn roofed(
+        &self,
+        id: &str,
+        field: &str,
+        e: &Circle,
+        roof: &Roof,
+    ) -> Result<Vec<shape::Side>, Error> {
+        let centre = self.place(id, &format!("{field}.centre"), &e.centre)?;
+        let d = self.positive(id, &format!("{field}.d"), &e.d)?;
+        let toward = self.toward(id, &format!("{field}.roof"), roof)?;
+        Ok(shape::roofed(centre, d, roof.shape, toward))
+    }
+
+    /// The way a roof points, in degrees.
+    fn toward(&self, id: &str, field: &str, roof: &Roof) -> Result<f64, Error> {
+        self.quantity(
+            id,
+            &format!("{field}.toward"),
+            &roof.toward,
+            Dimension::ANGLE,
+        )
     }
 
     fn rect(&self, id: &str, field: &str, e: &Rect) -> Result<Vec<shape::Side>, Error> {
@@ -2049,8 +2098,71 @@ impl<'g> Resolver<'g> {
         if let Some(depth) = f.depth.as_deref().filter(|_| !through(f)) {
             out["depth_mm"] = json!(self.positive(id, "depth", depth)?);
         }
+        if let Some(roof) = &f.roof {
+            out["outline"] = self.roof(f, roof, &out["diameter_mm"])?;
+        }
+        if f.bridge {
+            out["bridge_mm"] = json!(self.bridge(f)?);
+        }
         self.faces_on.insert(id, body);
         Ok(out)
+    }
+
+    /// The outline of a hole with a roof, around its centre (F-505): the
+    /// diameter is the one the kind and the fit table give, so the hole
+    /// fits as it does without the roof.
+    fn roof(&self, f: &Hole, roof: &Roof, diameter: &Value) -> Result<Value, Error> {
+        let id = f.id.as_str();
+        if !rules_kind(f.kind).is_none_or(hole::HoleKind::takes_roof) {
+            return Err(self.error(
+                id,
+                "roof",
+                format!(
+                    "a {} hole stays round: what it takes holds on to its wall all round. Only a \
+                     plain, a clearance and a captive_nut hole take a roof; lay the part so that \
+                     this hole stands upright",
+                    hole_kind(f.kind)
+                ),
+            ));
+        }
+        let toward = self.toward(id, "roof", roof)?;
+        let d = diameter.as_f64().unwrap_or_default();
+        let sides = shape::roofed([0.0, 0.0], d, roof.shape, toward);
+        let corner = |side: &shape::Side| {
+            let role = if side.name.is_empty() { "wall" } else { "roof" };
+            match side.curve {
+                Curve::Line { from, .. } => json!({ "at_mm": from, "role": role }),
+                Curve::Arc { from, through, .. } => {
+                    json!({ "at_mm": from, "via_mm": through, "role": role })
+                }
+            }
+        };
+        Ok(sides.iter().map(corner).collect())
+    }
+
+    /// How thick the layer is that closes a hole over a counterbore, from
+    /// the layer height of the part's target (F-505).
+    fn bridge(&self, f: &Hole) -> Result<f64, Error> {
+        let id = f.id.as_str();
+        if !rules_kind(f.kind).is_none_or(hole::HoleKind::takes_bridge) {
+            return Err(self.error(
+                id,
+                "bridge",
+                format!(
+                    "a {} hole takes its part right from the face, so no layer can close it; only \
+                     a plain, a clearance, a captive_nut and a bearing_seat hole take a bridge",
+                    hole_kind(f.kind)
+                ),
+            ));
+        }
+        match self.fits {
+            Fits::Table { layer_mm, .. } => Ok(*layer_mm),
+            Fits::Missing(reason) => Err(self.error(
+                id,
+                "bridge",
+                format!("a sacrificial bridge is one layer thick, and {reason}"),
+            )),
+        }
     }
 
     /// The diameter a plain hole designed `diameter` mm wide is drawn with:

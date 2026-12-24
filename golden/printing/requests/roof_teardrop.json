@@ -1,0 +1,128 @@
+{
+  "features": [
+    {
+      "body": "main",
+      "entities": [
+        {
+          "id": "e0",
+          "line": {
+            "from_mm": [
+              0.0,
+              0.0
+            ],
+            "to_mm": [
+              30.0,
+              0.0
+            ]
+          }
+        },
+        {
+          "id": "e1",
+          "line": {
+            "from_mm": [
+              30.0,
+              0.0
+            ],
+            "to_mm": [
+              30.0,
+              30.0
+            ]
+          }
+        },
+        {
+          "id": "e2",
+          "line": {
+            "from_mm": [
+              30.0,
+              30.0
+            ],
+            "to_mm": [
+              0.0,
+              30.0
+            ]
+          }
+        },
+        {
+          "id": "e3",
+          "line": {
+            "from_mm": [
+              0.0,
+              30.0
+            ],
+            "to_mm": [
+              0.0,
+              0.0
+            ]
+          }
+        }
+      ],
+      "hash": "5fb9bc077cd824ac780f05d99aeb1c69ef4108e6649bc0766ce899f5988887bb",
+      "id": "section",
+      "on": {
+        "offset_mm": 0.0,
+        "plane": "XZ"
+      },
+      "type": "sketch"
+    },
+    {
+      "body": "main",
+      "direction": "normal",
+      "distance_mm": 16.0,
+      "hash": "e7cc104b26376cea9545bae33f371fe511ccdd04d8947fac56f451cf4a826130",
+      "id": "block",
+      "operation": "new",
+      "profile": "section",
+      "type": "extrude"
+    },
+    {
+      "body": "main",
+      "diameter_mm": 13.0,
+      "hash": "cffbf0b2be441f6e183bbbd2f7a2f1da75ec4ead269db1cf588dc9cc7b954203",
+      "id": "bore",
+      "kind": "plain",
+      "on": {
+        "expect": "one",
+        "face": "block.end"
+      },
+      "outline": [
+        {
+          "at_mm": [
+            -4.5961940777155,
+            4.5961940777155
+          ],
+          "role": "wall",
+          "via_mm": [
+            0.0,
+            -6.5
+          ]
+        },
+        {
+          "at_mm": [
+            4.5961940777155,
+            4.5961940777155
+          ],
+          "role": "roof"
+        },
+        {
+          "at_mm": [
+            0.0,
+            9.192388155419236
+          ],
+          "role": "roof"
+        }
+      ],
+      "points": [
+        {
+          "at_mm": [
+            15.0,
+            14.0
+          ],
+          "id": "a"
+        }
+      ],
+      "through": true,
+      "type": "hole"
+    }
+  ],
+  "part": "roof_teardrop"
+}

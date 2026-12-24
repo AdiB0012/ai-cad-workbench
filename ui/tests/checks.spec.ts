@@ -462,3 +462,137 @@ test('a part that grows past the printer turns red at once, with the excess per 
   await expect(row).toHaveAttribute('data-status', 'pass');
   expect(errors).toEqual([]);
 });
+
+/** The card with the fixes of a finding, over the model. */
+const card = (page: Page) => page.getByRole('region', { name: 'Fixes for a print check' });
+const fixes = (page: Page) => card(page).getByRole('list', { name: 'Fixes' }).getByRole('listitem');
+const steps = (page: Page) => page.getByRole('list', { name: 'Steps, newest first' }).getByRole('listitem');
+
+/** The bolt holes of the motor mount, as if they lay on their side. */
+async function withWideHoles(page: Page) {
+  await page.evaluate(() =>
+    window.__acwMockCore?.checkAs('motor_mount', [
+      { check: 'overhang', status: 'pass', angle_deg: 0, limit_deg: 45, faces: [] },
+      { check: 'horizontal_hole', status: 'warn', value_mm: 13, limit_mm: 6.35, faces: ['bolt_holes[h1].wall', 'bolt_holes[h2].wall'] },
+    ]),
+  );
+}
+
+test('two clicks fix a finding: Fix… previews the first fix, and Apply takes it (F-505)', async ({ page }) => {
+  const { errors, outside } = await open(page);
+  await openGearbox(page);
+  await withWideHoles(page);
+  const row = part(page, 'motor_mount').locator('li[data-check="horizontal_hole"]');
+  await expect(row.getByRole('button')).toHaveText(['Show', 'Fix…', 'Accept…']);
+  // What passes has nothing to fix.
+  await expect(part(page, 'spur_gear').getByRole('button', { name: 'Fix…' })).toHaveCount(0);
+  await row.getByRole('button', { name: 'Fix…' }).click();
+
+  // What was found, the fixes, and what the check says after each.
+  await expect(card(page)).toBeFocused();
+  await expect(card(page).getByRole('heading', { level: 3 })).toHaveText('motor_mount: Horizontal hole 13.00 mm');
+  await expect(card(page)).toContainText('Above 6.35 mm the top sags without support.');
+  await expect(fixes(page)).toHaveCount(2);
+  await expect(fixes(page).nth(0)).toContainText('Give bolt_holes a teardrop top');
+  await expect(fixes(page).nth(0)).toContainText('The check passes then');
+  await expect(fixes(page).nth(1)).toContainText('Give bolt_holes a flat top');
+  await expect(card(page).getByRole('status')).toContainText('no check finds anything new');
+  // The first one is in the preview already, and nothing is kept yet.
+  await expect(fixes(page).nth(0)).toHaveAttribute('aria-current', 'true');
+  await expect(card(page).getByRole('region', { name: 'Preview' })).toContainText('bolt_holes');
+  await expect(canvas(page)).toHaveAttribute('data-ghost', '1');
+  await expect(row).toHaveAttribute('data-status', 'warn');
+  await expect(row.getByRole('button', { name: 'Fix…' })).toBeDisabled();
+
+  await card(page).getByRole('button', { name: 'Apply fix' }).click();
+  await expect(card(page)).toHaveCount(0);
+  await expect(row).toHaveCount(0);
+  await expect(part(page, 'motor_mount').locator('li[data-check="nothing"]')).toContainText('Horizontal holes');
+  // The card had the focus; the part's checks have it now.
+  await expect(part(page, 'motor_mount')).toBeFocused();
+  await page.getByRole('tab', { name: 'History' }).click();
+  await expect(steps(page)).toHaveText(['Give bolt_holes a teardrop top', 'Set plate_h', 'Set base_t']);
+  // One undo takes all of it back.
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await page.getByRole('tab', { name: 'Checks' }).click();
+  await expect(row).toHaveAttribute('data-status', 'warn');
+  expect(errors).toEqual([]);
+  expect(outside).toEqual([]);
+});
+
+test('a finding can be left as it is, or fixed by turning the part (F-505, F-506)', async ({ page }) => {
+  const { errors } = await open(page);
+  await openGearbox(page);
+  await withWideHoles(page);
+  const hole = part(page, 'motor_mount').locator('li[data-check="horizontal_hole"]');
+  await hole.getByRole('button', { name: 'Fix…' }).click();
+  await expect(fixes(page).nth(0)).toHaveAttribute('aria-current', 'true');
+  await card(page).getByRole('button', { name: 'Back to the part' }).click();
+  // Looking at the part again opens no fix by itself.
+  await expect(card(page).getByRole('region', { name: 'Preview' })).toHaveCount(0);
+  await expect(fixes(page)).toHaveCount(2);
+  await expect(page.getByRole('button', { name: 'Save a problem report…' })).toHaveCount(0);
+  await card(page).locator('.foot').getByRole('button', { name: 'Leave it as it is' }).click();
+  await expect(card(page)).toHaveCount(0);
+  await expect(hole).toBeFocused();
+  await expect(hole).toHaveAttribute('data-status', 'warn');
+
+  // As modeled a ledge hangs over: upside down it does not.
+  await page.evaluate(() => {
+    window.__acwMockCore?.checkAs('motor_mount', null);
+    window.__acwMockCore?.waysAs('motor_mount', { 'base.start': { overhang_deg: 90, hangs: ['base.side[front]'] } });
+  });
+  const overhang = part(page, 'motor_mount').locator('li[data-check="overhang"]');
+  await expect(overhang).toHaveAttribute('data-status', 'warn');
+  await overhang.getByRole('button', { name: 'Fix…' }).click();
+  await expect(fixes(page)).toHaveCount(1);
+  // The face found, whose middle is there, stands in the middle of what the card leaves free.
+  const [view, over] = [(await canvas(page).boundingBox())!, (await card(page).boundingBox())!];
+  const at = (await page.evaluate(() => window.__acwScene?.screenPoint([30, -20, 2])))!;
+  expect(Math.abs(at[0] - (over.x - view.x) / 2)).toBeLessThan(3);
+  expect(Math.abs(at[1] - view.height / 2)).toBeLessThan(3);
+  await expect(fixes(page)).toContainText('Turn the part: lay it on base.end');
+  await expect(card(page).getByRole('region', { name: 'Preview' })).toContainText('base.end');
+  await card(page).getByRole('button', { name: 'Apply fix' }).click();
+  await expect(overhang).toHaveAttribute('data-status', 'pass');
+  await expect(overhang).toBeFocused();
+  await expect(part(page, 'motor_mount').locator('li[data-check="orientation"]')).toContainText('It lies on base.end');
+
+  // The palette lists the button too (NF-20), and says when nothing helps.
+  await page.evaluate(() =>
+    window.__acwMockCore?.checkAs('motor_mount', [{ check: 'island', status: 'fail', count: 1, faces: ['base.start'] }]),
+  );
+  await page.keyboard.press('Control+K');
+  await page
+    .getByRole('dialog', { name: 'Command palette' })
+    .getByRole('combobox')
+    .fill('Look for fixes of what the Floating islands check finds at motor_mount');
+  await page.keyboard.press('Enter');
+  await expect(card(page).getByRole('status')).toHaveText('No fix was found that helps and brings nothing new.');
+  expect(errors).toEqual([]);
+});
+
+test('a search for fixes that breaks off says so (F-505, NF-16)', async ({ page }) => {
+  const { errors } = await open(page);
+  await openGearbox(page);
+  await withWideHoles(page);
+  const reason = 'WORKER_CRASHED: the geometry worker <b>stopped</b>';
+  await page.evaluate((why) => window.__acwMockCore?.breakSearch(why), reason);
+  const fix = part(page, 'motor_mount').getByRole('button', { name: 'Fix…' });
+  await fix.click();
+  // What it found so far is on offer.
+  await expect(fixes(page)).toHaveCount(2);
+  await expect(card(page).getByRole('status')).toContainText('there may be more than the ones here');
+  await expect(card(page).getByRole('status')).toContainText(reason);
+  await card(page).getByRole('button', { name: 'Back to the part' }).click();
+  await expect(card(page).getByRole('button', { name: 'Save a problem report…' })).toBeVisible();
+  await card(page).locator('.foot').getByRole('button', { name: 'Leave it as it is' }).click();
+
+  // Without any, it is not said that nothing helps.
+  await page.evaluate(() =>
+    window.__acwMockCore?.checkAs('motor_mount', [{ check: 'island', status: 'fail', count: 1, faces: ['base.start'] }]),
+  );
+  await fix.click();
+  await expect(card(page).getByRole('status')).toContainText('Close this and try again.');
+  expect(errors).toEqual([]);
+});

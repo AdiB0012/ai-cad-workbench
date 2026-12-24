@@ -1,0 +1,104 @@
+{
+  "features": [
+    {
+      "body": "main",
+      "entities": [
+        {
+          "id": "e0",
+          "line": {
+            "from_mm": [
+              0.0,
+              0.0
+            ],
+            "to_mm": [
+              40.0,
+              0.0
+            ]
+          }
+        },
+        {
+          "id": "e1",
+          "line": {
+            "from_mm": [
+              40.0,
+              0.0
+            ],
+            "to_mm": [
+              40.0,
+              20.0
+            ]
+          }
+        },
+        {
+          "id": "e2",
+          "line": {
+            "from_mm": [
+              40.0,
+              20.0
+            ],
+            "to_mm": [
+              0.0,
+              20.0
+            ]
+          }
+        },
+        {
+          "id": "e3",
+          "line": {
+            "from_mm": [
+              0.0,
+              20.0
+            ],
+            "to_mm": [
+              0.0,
+              0.0
+            ]
+          }
+        }
+      ],
+      "hash": "808e0363edd76fd3f942ba7929b2b8ca0bafd23d25758e499bc91c6df520bfd1",
+      "id": "outline",
+      "on": {
+        "offset_mm": 0.0,
+        "plane": "XY"
+      },
+      "type": "sketch"
+    },
+    {
+      "body": "main",
+      "direction": "normal",
+      "distance_mm": 8.0,
+      "hash": "74ff1cdf270729aa1cbf214929cb9d61c905db36ce0a5747e6bb814613ef9bed",
+      "id": "plate",
+      "operation": "new",
+      "profile": "outline",
+      "type": "extrude"
+    },
+    {
+      "body": "main",
+      "edges": [
+        {
+          "edge": [
+            "plate.end",
+            "plate.side[e0]"
+          ],
+          "expect": "one",
+          "id": "top"
+        },
+        {
+          "edge": [
+            "plate.start",
+            "plate.side[e0]"
+          ],
+          "expect": "one",
+          "id": "bottom"
+        }
+      ],
+      "hash": "7eb2ed34bee7b690a54e94b531df504d4ccb7d43b47ed50c22ef504b8f14a4ed",
+      "id": "round",
+      "radius_mm": 2.0,
+      "type": "fillet"
+    }
+  ],
+  "part": "fillet_over"
+}

@@ -101,8 +101,9 @@ pub struct Slices {
     /// alters, and the ghost the viewport draws of it (F-205). `None`
     /// while no change waits.
     pub preview: Option<PreviewView>,
-    /// The last failure and the fixes the core found for it (F-214).
-    /// `None` when nothing failed, or the user is done with it.
+    /// The last failure, or the finding of a print check the user wants
+    /// fixed, and the fixes the core found for it (F-214, F-505). `None`
+    /// when there is neither, or the user is done with it.
     pub fixes: Option<FixesView>,
     /// The fit table of each printer and material, default or calibrated,
     /// and the coupon the calibration wizard prints (F-501).
@@ -2374,6 +2375,36 @@ impl Workbench {
         Ok(())
     }
 
+    /// Looks for the fixes of what `check` finds at `part` (F-505). The
+    /// first one found shows as a preview by itself.
+    pub fn fix_finding(
+        &mut self,
+        part: &str,
+        check: acw_checks::Check,
+        at: &str,
+    ) -> Result<(), Failure> {
+        self.nothing_waits()?;
+        let Open { path, .. } = self.open_mut()?;
+        if path.transactions().is_staging() {
+            return Err(Failure::new(
+                "refused",
+                "a change is waiting: accept or reject it first",
+            ));
+        }
+        let search = path
+            .finding(part, check)
+            .map_err(|err| Failure::new("refused", err.to_string()))?
+            .ok_or_else(|| {
+                Failure::new(
+                    "no_finding",
+                    format!("the {check} check of part {part:?} finds nothing to fix"),
+                )
+            })?;
+        let revision = path.transactions().revision();
+        self.failed = Some(Failed::finding(search, revision, at));
+        Ok(())
+    }
+
     /// Shows the fix at `index` as a preview: its calls run in a staged
     /// workspace of their own, and the ghost and the list show what they
     /// change (F-214, F-205). A fix previewed before goes first.
@@ -3520,7 +3551,7 @@ impl Workbench {
     /// Rebuild the first part that waits for its meshes, as a command of
     /// its own (AD-16), and say whether there was one. The model's parts
     /// come before the ghost's, and both before the next step of a search
-    /// for fixes (F-214).
+    /// for fixes (F-214, F-505).
     pub fn build_view(&mut self) -> bool {
         let waiting = |parts: &[Viewed]| {
             parts
@@ -3536,8 +3567,16 @@ impl Workbench {
             && let Some(failed) = self.failed.as_mut().filter(|f| f.is_searching())
         {
             // The search tries variants, none of which is the model.
-            self.meter
-                .unless(|_| true, || open.path.search(failed.search()));
+            let opens = self.meter.unless(|_| true, || failed.step(&mut open.path));
+            // F-505: a finding's first fix shows by itself. It was tried, so
+            // only the worker's own trouble keeps it away, and the card says
+            // so. The user can still pick it.
+            if let Some(at) = opens
+                && let Err(err) = self.fix_preview(0, &at)
+                && let Some(failed) = &mut self.failed
+            {
+                failed.not_opened(err.detail);
+            }
         } else {
             return false;
         }
@@ -5166,6 +5205,46 @@ mod tests {
         wb.undo(shown_revision(&wb), AT).unwrap();
         wb.publish();
         assert_eq!(stands(&wb), (Status::PrintReady, 0, 1));
+    }
+
+    /// F-505: the first fix that works shows by itself. When the worker dies
+    /// on the way, the card says that the search broke off, not that nothing
+    /// helps.
+    #[test]
+    fn a_search_for_the_fixes_of_a_finding_that_breaks_off_says_so() {
+        let dir = TempDir::new().unwrap();
+        let geometry = Meshes::default();
+        let mut wb = meshed(&dir, geometry.clone());
+        run_checks(&mut wb);
+        let overhang = acw_checks::Check::Overhang;
+        wb.fix_finding("plate", overhang, AT).unwrap();
+        settle(&mut wb);
+        let shown = fixes(&wb);
+        // Upside down the plate has no ledge.
+        assert_eq!((shown.fixes.len(), shown.previewing), (1, Some(0)));
+        assert_eq!(shown.stopped, None);
+
+        // The first fix may be there and its preview not: the card says so
+        // until the user looks at one.
+        wb.fix_back(AT).unwrap();
+        let failed = wb.failed.as_mut().unwrap();
+        failed.not_opened("the worker died".into());
+        assert_eq!(failed.view().stopped.as_deref(), Some("the worker died"));
+        wb.fix_preview(0, AT).unwrap();
+        wb.publish();
+        assert_eq!(fixes(&wb).stopped, None);
+        wb.fix_dismiss(AT).unwrap();
+
+        // An edit, so that nothing is kept from the first search.
+        assert!(wb.set_parameter("base_t", "5 mm", AT));
+        run_checks(&mut wb);
+        let died = ToolError::new(acw_tools::ErrorCode::WorkerCrashed, "the worker died");
+        *geometry.fail.lock().unwrap() = Some(died);
+        wb.fix_finding("plate", overhang, AT).unwrap();
+        settle(&mut wb);
+        let shown = fixes(&wb);
+        assert!(!shown.searching && shown.fixes.is_empty());
+        assert!(shown.stopped.unwrap().contains("the worker died"));
     }
 
     /// AD-17: a failure is no warning, so nothing accepts it.
@@ -9138,7 +9217,7 @@ mod tests {
         wb.publish();
         // The refusal shows at once; the fixes follow in the background.
         let shown = fixes(&wb);
-        assert_eq!(shown.error.feature.as_deref(), Some("rim"));
+        assert_eq!(shown.error.unwrap().feature.as_deref(), Some("rim"));
         assert_eq!(shown.change.as_deref(), Some("Hand edit"));
         assert!(shown.searching && shown.fixes.is_empty());
         assert!(wb.view_waiting());
@@ -9402,7 +9481,7 @@ mod tests {
         settle(&mut wb);
         let shown = fixes(&wb);
         assert_eq!(shown.change, None);
-        assert_eq!(shown.error.feature.as_deref(), Some("rim"));
+        assert_eq!(shown.error.unwrap().feature.as_deref(), Some("rim"));
         assert_eq!(shown.fixes.len(), 2);
         assert!(shown.fixes.iter().all(|fix| fix.change.is_none()));
         wb.fix_preview(0, AT).unwrap();

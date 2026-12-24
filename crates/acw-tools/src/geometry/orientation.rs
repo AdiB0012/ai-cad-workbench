@@ -39,7 +39,7 @@ pub struct PartOrientations {
 
 impl PartOrientations {
     /// Every way, or why there is none.
-    fn ways(self) -> Result<Vec<Way>, ToolError> {
+    pub(crate) fn ways(self) -> Result<Vec<Way>, ToolError> {
         match self.failed {
             Some(err) => Err(err),
             None => Ok(self.ways.unwrap_or_default()),

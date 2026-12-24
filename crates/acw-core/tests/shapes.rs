@@ -302,3 +302,36 @@ fn a_shape_is_no_path_for_a_sweep() {
     assert_eq!(field, "path");
     assert!(message.contains("slot \"a\", which is closed"), "{message}");
 }
+
+/// F-505: a circle with a roof is drawn as an arc and lines. Its round side
+/// keeps the circle's name, so what was named after the hole still is.
+#[test]
+fn a_circle_with_a_roof_keeps_its_name_where_it_is_round() {
+    let circle = |roof: Value| json!({ "id": "bore", "circle": { "centre": ["2 mm", "3 mm"], "d": "10 mm", "roof": roof } });
+    let (curves, ids) = drawn(circle(json!({ "shape": "teardrop", "toward": "90 deg" })));
+    assert_eq!(ids, ["bore", "bore.right", "bore.left"]);
+    let lowest = &curves[0]["arc"]["through_mm"];
+    assert!((lowest[0].as_f64().unwrap() - 2.0).abs() < 1e-9);
+    assert!((lowest[1].as_f64().unwrap() + 2.0).abs() < 1e-9);
+    let (_, ids) = drawn(circle(
+        json!({ "shape": "flat", "toward": "w / 1 mm * 1 deg" }),
+    ));
+    assert_eq!(ids, ["bore", "bore.right", "bore.flat", "bore.left"]);
+
+    let teardrop = circle(json!({ "shape": "teardrop", "toward": "90 deg" }));
+    for face in [
+        "plate.side[bore]",
+        "plate.side[bore.left]",
+        "plate.side[bore.right]",
+    ] {
+        request(json!([teardrop.clone()]), on(face)).unwrap();
+    }
+    let (_, _, message) =
+        request(json!([teardrop.clone()]), on("plate.side[bore.flat]")).unwrap_err();
+    assert!(message.contains("circle with a roof"), "{message}");
+    let round = json!({ "id": "bore", "circle": { "centre": ["0 mm", "0 mm"], "d": "10 mm" } });
+    request(json!([round]), on("plate.side[bore.left]")).unwrap_err();
+
+    let (field, _) = refused(circle(json!({ "shape": "teardrop", "toward": "3 mm" })));
+    assert_eq!(field, "entities[0].circle.roof.toward");
+}

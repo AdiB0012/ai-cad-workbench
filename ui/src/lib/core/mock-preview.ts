@@ -1,13 +1,15 @@
 // The preview slice as the mocked core makes it (F-205), after
 // crates/acw-app/src/preview.rs: the staged model compared with the
-// committed one. The mock keeps no part fields and has no tool that sets
-// an alias or moves a feature, and its lofts never swing out, so its
-// preview has no such rows; src/lib/preview.test.ts covers their wording.
+// committed one. The mock keeps no part field but how the part lies, has no
+// tool that sets an alias or moves a feature, and its lofts never swing out,
+// so its preview has no such rows; src/lib/preview.test.ts covers their
+// wording.
 // Its skeleton and places come from ./mock-assembly, its plates from
 // ./mock-plate.
 import { mockWeight } from './mock-mass';
 import type { MockBox } from './mock-mesh';
 import { evaluated, resolve, volume } from './mock-model';
+import { mockLies, type Laid } from './mock-orientation';
 import { mockTargetChanges } from './mock-targets';
 import type {
   FeatureChange,
@@ -31,6 +33,8 @@ interface Model {
   parameters: ParameterView[];
   /** The project's default target (F-800). */
   made_for: MadeFor | null;
+  /** How each part was laid on the plate (F-506). */
+  laid?: Record<string, Laid>;
 }
 
 /**
@@ -67,11 +71,13 @@ export function mockPreview(
     const after = now ? measured(stagedBoxes.get(part.id), now, staged.parameters, materials) : null;
     // A new target, such as another material, changes the mass alone (F-600).
     const reweighed = JSON.stringify(before?.weight ?? null) !== JSON.stringify(after?.weight ?? null);
-    if (!rebuilt.has(part.id) && features.length === 0 && !reweighed && was && now) continue;
+    const [stood, lies] = [liesOn(committed, part.id), liesOn(staged, part.id)];
+    const fields: FieldChange[] = stood === lies ? [] : [{ field: 'orientation.lies', before: stood, after: lies }];
+    if (!rebuilt.has(part.id) && features.length === 0 && fields.length === 0 && !reweighed && was && now) continue;
     parts.push({
       part: part.id,
       change: !was ? 'added' : !now ? 'removed' : 'changed',
-      fields: [],
+      fields: was && now ? fields : [],
       features,
       before,
       after,
@@ -85,6 +91,12 @@ export function mockPreview(
     sizes: meshes.flatMap((mesh) => sizeChanges(mesh, committed, staged)),
     meshes,
   };
+}
+
+/** The face the part lies on, or the direction that points up, as the core's `orientation.lies` says it. */
+function liesOn(model: Model, id: string): string {
+  const { face, up } = mockLies(model.laid?.[id]);
+  return face ?? up ?? '';
 }
 
 /** The faces a size of the mocked features acts at: a box has an end and flat marks for its holes. */

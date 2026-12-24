@@ -1,0 +1,109 @@
+{
+  "aliases": {},
+  "bodies": [
+    "main"
+  ],
+  "features": [
+    {
+      "entities": [
+        {
+          "id": "e0",
+          "line": {
+            "from": [
+              "0 mm",
+              "0 mm"
+            ],
+            "to": [
+              "40 mm",
+              "0 mm"
+            ]
+          }
+        },
+        {
+          "id": "e1",
+          "line": {
+            "from": [
+              "40 mm",
+              "0 mm"
+            ],
+            "to": [
+              "40 mm",
+              "20 mm"
+            ]
+          }
+        },
+        {
+          "id": "e2",
+          "line": {
+            "from": [
+              "40 mm",
+              "20 mm"
+            ],
+            "to": [
+              "0 mm",
+              "20 mm"
+            ]
+          }
+        },
+        {
+          "id": "e3",
+          "line": {
+            "from": [
+              "0 mm",
+              "20 mm"
+            ],
+            "to": [
+              "0 mm",
+              "0 mm"
+            ]
+          }
+        }
+      ],
+      "id": "outline",
+      "intent": "p32",
+      "on": {
+        "plane": "XY"
+      },
+      "type": "sketch"
+    },
+    {
+      "distance": "4 mm",
+      "id": "plate",
+      "intent": "p32",
+      "operation": "new",
+      "profile": "outline",
+      "type": "extrude"
+    },
+    {
+      "entities": [
+        {
+          "id": "r",
+          "rect": {
+            "centre": [
+              "20 mm",
+              "10 mm"
+            ],
+            "length": "30 mm",
+            "width": "0.6 mm"
+          }
+        }
+      ],
+      "id": "rib_sketch",
+      "intent": "p33",
+      "on": {
+        "face": "plate.end"
+      },
+      "type": "sketch"
+    },
+    {
+      "distance": "6 mm",
+      "id": "rib",
+      "intent": "p33",
+      "operation": "add",
+      "profile": "rib_sketch",
+      "type": "extrude"
+    }
+  ],
+  "part": "wall_over",
+  "schema_version": 1
+}

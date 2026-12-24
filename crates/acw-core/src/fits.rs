@@ -22,7 +22,7 @@
 use acw_rules::Material;
 use acw_rules::feedback::FitBasis;
 use acw_rules::fit::FitTable;
-use acw_rules::hole::{FitValue, HoleSize};
+use acw_rules::hole::{self, FitValue, HoleSize};
 use acw_rules::joint::{DovetailSize, PinSize};
 use acw_rules::snap::{CatchSize, HookSize};
 use acw_rules::split::SplitSize;
@@ -44,6 +44,9 @@ pub enum Fits {
         printer: String,
         table: FitTable,
         material: Box<Material>,
+        /// How thick a sacrificial bridge is (F-505): a layer of the
+        /// target's print settings.
+        layer_mm: f64,
     },
     /// Why the part has no fit table to use, as the end of a sentence:
     /// such as "part \"plate\" has no manufacturing target".
@@ -71,12 +74,38 @@ impl Fits {
                 printer,
                 table,
                 material: Box::new(material),
+                layer_mm: hole::sacrificial_mm(layer_height(value), nozzle(value)),
             },
             Err(reason) => Self::Missing(format!(
                 "target {name:?} in targets.lock breaks a rule ({reason}); set_target sets it again"
             )),
         }
     }
+}
+
+/// The diameter of the target's nozzle, in mm; the usual one where the
+/// target names none, which `acw-print` refuses where targets are set.
+fn nozzle(target: &Value) -> f64 {
+    const USUAL_MM: f64 = 0.4;
+    target
+        .pointer("/nozzle/diameter_mm")
+        .and_then(Value::as_f64)
+        .filter(|d| *d > 0.0)
+        .unwrap_or(USUAL_MM)
+}
+
+/// The layer height the target's printer profile holds for its nozzle. An
+/// imported printer's holds none.
+fn layer_height(target: &Value) -> Option<f64> {
+    let number = |v: &Value, key: &str| v.get(key).and_then(Value::as_f64);
+    let nozzle = nozzle(target);
+    target
+        .pointer("/printer/print_defaults")?
+        .as_array()?
+        .iter()
+        .find(|d| number(d, "nozzle_mm") == Some(nozzle))
+        .and_then(|d| number(d, "layer_height_mm"))
+        .filter(|mm| *mm > 0.0)
 }
 
 /// The fit table a target pins, when it keeps its rules and is the table
