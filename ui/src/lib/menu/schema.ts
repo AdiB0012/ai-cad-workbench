@@ -144,8 +144,10 @@ export type FieldKind =
   | { kind: 'sketch' }
   /** Features of the part, by their ids. */
   | { kind: 'features' }
-  /** Positions in the frame of the selected face, each as X and Y. */
-  | { kind: 'position' }
+  /** A bought component of the library, by its id (F-404). */
+  | { kind: 'component' }
+  /** Positions in the frame of the selected face, each as X and Y, or with `component` the points of a component in the part, such as its mounting holes. */
+  | { kind: 'position'; component: boolean }
   /** The one position of a tool that takes no list of them, such as a text's, as X and Y. */
   | { kind: 'point' }
   /** Two or more sketches of the part, by their ids, in the order the user picks them. */
@@ -227,7 +229,7 @@ export function fieldKind(name: string, schema: Schema): FieldKind | null {
     return { kind: 'quantity', words };
   }
   if (ways.some((way) => way.type === 'array' && Object.keys(propertiesOf(way.items)).sort().join() === 'at_mm,id')) {
-    return { kind: 'position' };
+    return { kind: 'position', component: ways.some((way) => 'component' in propertiesOf(way)) };
   }
   // A tool with two such fields, such as a dovetail's run from one point to
   // another, asks for more than a position.
@@ -245,6 +247,9 @@ export function fieldKind(name: string, schema: Schema): FieldKind | null {
   }
   if (schema.type === 'array' && name === 'profiles') {
     return { kind: 'sketches' };
+  }
+  if (schema.type === 'string' && name === 'component') {
+    return { kind: 'component' };
   }
   if (schema.type === 'string') {
     return SKETCH_FIELDS.includes(name) ? { kind: 'sketch' } : { kind: 'text' };

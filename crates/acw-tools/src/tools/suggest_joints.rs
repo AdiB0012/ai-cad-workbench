@@ -140,7 +140,7 @@ pub enum WhyNot {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SuggestJointsInput {
-    /// The piece that carries the pins, tails or tabs.
+    /// The piece with the pins, tails or tabs.
     pub a: Piece,
     /// The piece they go into.
     pub b: Piece,

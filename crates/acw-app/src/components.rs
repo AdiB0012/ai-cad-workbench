@@ -111,6 +111,15 @@ impl Components {
         }
     }
 
+    /// The components that can be read, for the assistant's tools and the
+    /// forms (F-404).
+    pub fn readable(&self) -> Vec<Component> {
+        self.entries
+            .iter()
+            .filter_map(|entry| entry.component.as_ref().ok().cloned())
+            .collect()
+    }
+
     /// The slice.
     pub fn view(&self) -> ComponentsView {
         ComponentsView {

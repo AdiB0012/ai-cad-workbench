@@ -518,7 +518,86 @@ def test_a_standard_parts_face_gives_a_plane_and_nothing_else() -> None:
         "type": "hole",
     }
     g["features"].append(hole)
-    assert any("is a standard part's face" in e for e in check(g).errors)
+    assert any("is the face of a reference" in e for e in check(g).errors)
+
+
+def with_motor(**patch: Any) -> dict[str, Any]:
+    """The sample with a bought motor on its rail and the holes for it."""
+    motor = {
+        "at": ["0 mm", "0 mm"],
+        "component": "example-3650",
+        "id": "motor",
+        "intent": "i-0017",
+        "on": {"face": "rail.end"},
+        "turn": "30 deg",
+        "type": "component",
+    }
+    holes = {
+        "at": {"component": "motor", "item": "mount.holes"},
+        "id": "motor_holes",
+        "intent": "i-0018",
+        "kind": "clearance",
+        "on": {"face": "rail.end"},
+        "size": "M3",
+        "type": "hole",
+    }
+    g = copy.deepcopy(SAMPLE)
+    g["features"] += [{**motor, **patch}, holes]
+    return g
+
+
+def test_holes_go_at_a_components_points() -> None:
+    g = with_motor()
+    g["aliases"]["can"] = "motor.outer"
+    g["aliases"]["screw_way"] = "motor_holes[m2].wall"
+    assert check(g).errors == []
+    for name in ("motor[m1].wall", "motor[m1].floor", "motor.side[shaft.flat]", "motor.seat"):
+        g["aliases"]["can"] = name
+        assert check(g).errors == [], name
+    for name in ("motor[a].wall", "motor[m1].seat", "motor.side[left]"):
+        g["aliases"]["can"] = name
+        assert any("makes no face" in e for e in check(g).errors), name
+
+
+@pytest.mark.parametrize(
+    "patch",
+    [
+        {"body": "main"},
+        {"component": "Example 3650"},
+        {"on": None},
+        {"diameter": "36 mm"},
+        {"at": [{"id": "a", "at": ["0 mm", "0 mm"]}]},
+    ],
+)
+def test_the_schema_refuses_a_component_with_a_size_or_a_body(patch: dict[str, Any]) -> None:
+    errors = check(with_motor(**patch)).errors
+    assert errors and all(e.startswith("schema:") for e in errors)
+
+
+def test_only_holes_go_at_a_component_that_is_there() -> None:
+    assert any("is suppressed" in e for e in check(with_motor(suppressed=True)).errors)
+    g = with_motor()
+    g["features"][-1]["at"]["component"] = "rail"
+    assert any("is a extrude" in e for e in check(g).errors)
+    g = with_motor()
+    g["features"][-1] = {
+        "at": {"component": "motor", "item": "mount.holes"},
+        "diameter": "3 mm",
+        "end": "pin",
+        "fit": "press",
+        "id": "pins",
+        "intent": "i-0018",
+        "length": "5 mm",
+        "on": {"face": "rail.end"},
+        "type": "pin",
+    }
+    assert any("a pin goes to points" in e for e in check(g).errors)
+    g = with_motor()
+    row = {"direction": {"axis": "X"}, "count": 2, "spacing": "50 mm"}
+    g["features"].append(
+        {"features": ["motor"], "id": "row", "intent": "i-0019", "linear": row, "type": "pattern"}
+    )
+    assert any("is a component" in e for e in check(g).errors)
 
 
 def test_a_hole_at_a_sketch_is_named_after_its_points() -> None:

@@ -51,6 +51,7 @@
     hole: ['M2.5 4.5 8 2l5.5 2.5v7L8 14l-5.5-2.5z'],
     pattern: ['M2.5 2.5h4v4h-4z', 'M9.5 9.5h4v4h-4z'],
     mirror: ['M5.5 4v8l-4-1.5v-5z', 'M10.5 4v8l4-1.5v-5z'],
+    component: ['M4.5 4.5h7v9h-7z', 'M8 4.5v-3M6.5 7v4M9.5 7v4M4.5 13.5H2.5M11.5 13.5h2'],
   } as const;
 
   /** Dashed lines, as [path, dash pattern], for the icons that have them. */

@@ -57,6 +57,17 @@ struct TargetsLock {
     targets: BTreeMap<String, serde_json::Value>,
 }
 
+/// `components.lock`: the bought components the project uses, by their
+/// library ids, each with its whole spec (F-402). So the project rebuilds
+/// without the library, and keeps its sizes when the library's change. What
+/// a spec means is decided by `acw-rules`, not here.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ComponentsLock {
+    schema_version: u32,
+    components: BTreeMap<String, serde_json::Value>,
+}
+
 /// `skeleton.json`: the project's named planes, axes and points (F-117).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -270,6 +281,31 @@ impl Project {
         let lock = TargetsLock {
             schema_version: SCHEMA_VERSION,
             targets,
+        };
+        write_atomic(&path, &to_json(&path, &lock)?)
+    }
+
+    /// The components in `components.lock`, by their library ids (F-402). A
+    /// project without the file has none.
+    pub fn read_components(&self) -> Result<BTreeMap<String, serde_json::Value>, Error> {
+        let path = self.root.join(layout::COMPONENTS);
+        let lock = read_versioned::<ComponentsLock>(&path, SCHEMA_VERSION)?;
+        Ok(lock.map(|lock| lock.components).unwrap_or_default())
+    }
+
+    /// Write `components.lock`, pretty and with sorted keys. A project gets
+    /// the file with its first component.
+    pub fn write_components(
+        &self,
+        components: BTreeMap<String, serde_json::Value>,
+    ) -> Result<(), Error> {
+        let path = self.root.join(layout::COMPONENTS);
+        if components.is_empty() && !path.exists() {
+            return Ok(());
+        }
+        let lock = ComponentsLock {
+            schema_version: SCHEMA_VERSION,
+            components,
         };
         write_atomic(&path, &to_json(&path, &lock)?)
     }

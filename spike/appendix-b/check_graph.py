@@ -26,7 +26,7 @@ REPO = Path(__file__).resolve().parents[2]
 SCHEMA = REPO / "docs" / "appendix-b" / "feature-graph.schema.json"
 
 PROFILE_TYPES = {"extrude", "revolve", "loft", "sweep"}
-CROSS_PART_KEYS = {"skeleton", "interface", "component"}
+CROSS_PART_KEYS = {"skeleton", "interface"}
 NAME = re.compile(
     r"^(?P<fid>[a-z][a-z0-9_]*)(?:\[(?P<key>[a-z0-9_]+)\])?(?P<sep>[./])(?P<rest>.+)$"
 )
@@ -42,9 +42,23 @@ STANDARD_ROLES = {
 # (section 4.2).
 SIDES = {"south", "east", "north", "west"}
 CORNERS = {"south_east", "north_east", "north_west", "south_west"}
-# Where a standard part's face gives a plane: its only uses inside a part
+# The features that place a reference beside the part's bodies: a standard part
+# or a bought component (section 4.3).
+REFERENCE_TYPES = {"standard_part", "component"}
+# The faces a component may have (section 4.3). Which of them it has is in its
+# spec, which the checker does not see.
+COMPONENT_ROLE = re.compile(
+    r"seat|top|bottom|outer|bore|face\[(flange|boss|shaft)\]"
+    r"|side\[((flange\.)?(east|north|west|south)|boss|shaft|shaft\.flat)\]"
+)
+# Where a reference's face gives a plane: its only uses inside a part
 # (section 6, rule 8).
-PLANE_FIELDS = {("sketch", "on"), ("mirror", "plane"), ("standard_part", "on")}
+PLANE_FIELDS = {
+    ("sketch", "on"),
+    ("mirror", "plane"),
+    ("standard_part", "on"),
+    ("component", "on"),
+}
 # The faces of each shape of a split joint, a plug's and a socket's
 # (section 4.3).
 RUN = {"start", "end"}
@@ -160,7 +174,7 @@ class Rules:
     def check_bodies(self, f: dict[str, Any]) -> None:
         """Section 6, rule 4: make a body once, use only live bodies."""
         fid, body = f["id"], f.get("body", "main")
-        if f["type"] in {"sketch", "standard_part"}:
+        if f["type"] in {"sketch", *REFERENCE_TYPES}:
             return
         if f["type"] in PROFILE_TYPES and f["operation"] == "new":
             if body in self.made:
@@ -179,7 +193,7 @@ class Rules:
 
     def check_feature(self, f: dict[str, Any]) -> None:
         fid, here = f["id"], self.order[f["id"]]
-        if f["type"] != "standard_part" and f.get("body", "main") not in self.bodies:
+        if f["type"] not in REFERENCE_TYPES and f.get("body", "main") not in self.bodies:
             self.error(fid, f"body {f.get('body')!r} is not in bodies")
         if f["type"] == "sketch":
             ids = [e["id"] for e in f["entities"]]
@@ -210,6 +224,16 @@ class Rules:
             self.need(fid, "at.hole", at["hole"], here, {"hole"})
             if self.by_id.get(at["hole"], {}).get("suppressed"):
                 self.error(fid, f"at.hole: {at['hole']!r} is suppressed")
+        if "component" in at:
+            self.need(fid, "at.component", at["component"], here, {"component"})
+            if f["type"] != "hole":
+                self.error(fid, f"at.component: a {f['type']} goes to points or a sketch's")
+            if self.by_id.get(at["component"], {}).get("suppressed"):
+                self.error(fid, f"at.component: {at['component']!r} is suppressed")
+        if f["type"] in {"pattern", "mirror"}:
+            for seed in f["features"]:
+                if self.kinds.get(seed) == "component":
+                    self.error(fid, f"features: {seed!r} is a component, and each has its own")
         self.check_correction(f)
         for path, ref in walk(f):
             self.check_ref(fid, here, path, ref)
@@ -261,8 +285,8 @@ class Rules:
             problem = self.name_problem(name, here)
             if problem:
                 self.error(fid, f"{path}: {problem}")
-            elif self.standard(name) and (self.kinds[fid], path) not in PLANE_FIELDS:
-                self.error(fid, f"{path}: {name!r} is a standard part's face")
+            elif self.reference(name) and (self.kinds[fid], path) not in PLANE_FIELDS:
+                self.error(fid, f"{path}: {name!r} is the face of a reference, not of a body")
             elif self.suppressed(name):
                 self.report.warnings.append(
                     f"{fid}: {path}: {name!r} comes from a suppressed feature "
@@ -348,8 +372,8 @@ class Rules:
         elif t == "shell":
             m = re.fullmatch(r"inner\[(.+)\]", role)
             if key is None and m:
-                if self.standard(m[1]):
-                    return f"{name!r}: a shell hollows no standard part"
+                if self.reference(m[1]):
+                    return f"{name!r}: a shell hollows no reference"
                 return self.name_problem(m[1], self.order[f["id"]])
         elif t == "hole":
             if self.no_point(f, key):
@@ -400,6 +424,14 @@ class Rules:
             plug, socket = SPLIT_ROLES[f["shape"]]
             if role in (plug if f["end"] == "plug" else socket):
                 return None
+        elif t == "component":
+            # A mounting hole's wall, and its floor where it ends inside; the
+            # other faces have no key.
+            hole = key is not None and re.fullmatch(r"m[1-9][0-9]*", key)
+            if (hole and role in {"wall", "floor"}) or (
+                key is None and COMPONENT_ROLE.fullmatch(role)
+            ):
+                return None
         elif t == "text":
             # All letters share their names: a floor cut in, a top raised.
             allowed = {"wall", "floor"} if f["style"] == "engraved" else {"outer", "top"}
@@ -419,7 +451,8 @@ class Rules:
 
     def point_keys(self, f: dict[str, Any]) -> set[str] | None:
         """The ids the names of a hole, a pin or a standard part may use, or None
-        when they come from an interface the checker cannot see."""
+        when they come from an interface or a component's spec, which the checker
+        cannot see."""
         at = f["at"]
         if isinstance(at, list):
             return {p["id"] for p in at}
@@ -431,13 +464,14 @@ class Rules:
             return self.point_keys(hole) if hole.get("type") == "hole" else set()
         return None
 
-    def standard(self, name: str) -> bool:
-        """Whether a name is a face of a standard part, or of a copy of one."""
+    def reference(self, name: str) -> bool:
+        """Whether a name is a face of a standard part, of a copy of one, or of a
+        component."""
         name = self.aliases.get(name, name)
-        # A copy `f[i]/<name>` is a standard part's when `<name>` is.
+        # A copy `f[i]/<name>` is a reference's when `<name>` is.
         while (m := NAME.match(name)) and m["sep"] == "/":
             name = m["rest"]
-        return m is not None and self.kinds.get(m["fid"]) == "standard_part"
+        return m is not None and self.kinds.get(m["fid"]) in REFERENCE_TYPES
 
     def suppressed(self, name: str) -> bool:
         resolved = self.aliases.get(name, name)

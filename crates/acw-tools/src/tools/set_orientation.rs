@@ -47,7 +47,6 @@ pub enum MainLoad {
     X,
     Y,
     Z,
-    /// The part's own shape says it: its long side.
     #[serde(rename = "auto")]
     Auto,
 }
@@ -77,10 +76,9 @@ pub struct SetOrientationInput {
     /// the part as modeled.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub up: Option<Upward>,
-    /// The axis of the model the part is mainly loaded along, for the
-    /// scores of score_orientations and the check of sharp corners. auto,
-    /// as at the start: the longer a side of the part, the more load along
-    /// it, and no corner check.
+    /// The axis of the model the part is mainly loaded along, for
+    /// score_orientations and the check of sharp corners. auto, as at the
+    /// start: the longer a side, the more load along it, and no such check.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub load: Option<MainLoad>,
 }

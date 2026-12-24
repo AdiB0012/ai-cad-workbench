@@ -11,7 +11,8 @@
   // another calibration than the one in Settings, shows a note with the one
   // click that moves what is made for that printer and material to the
   // user's calibration (F-501). A hole or a joint whose correction from a
-  // print was made at another size has a note too (F-904). A warning, never a failure, has an Accept
+  // print was made at another size has a note too (F-904), and so has a bought
+  // component whose sizes nobody has measured (F-414). A warning, never a failure, has an Accept
   // button: the user may print the part as it is, such as with supports, and
   // the row then says so and takes it back (F-900). The first row says how the part lies on the
   // plate, which every check goes by, and which way prints better (F-506).
@@ -32,7 +33,8 @@
     statusName,
     type Accepting,
   } from '../lib/checks';
-  import type { CheckName, CheckResult, EditResult, FitFlag, PartChecks } from '../lib/core';
+  import { unmeasuredText } from '../lib/component-text';
+  import type { CheckName, CheckResult, ComponentNote, EditResult, FitFlag, PartChecks } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
   import { fitsDetail, fitsLabel, fitsStep, waitingDetail } from '../lib/fits';
   import { FIX_CARD_PX, fixable } from '../lib/fixes';
@@ -142,6 +144,36 @@
         run: () => view.openSettings('printers'),
       }),
     ];
+    return () => removes.forEach((remove) => remove());
+  });
+
+  // A component whose sizes changed in the library since the part took them
+  // (F-402): the click sets it again, which takes the library's for every
+  // part that holds it. Undo gives the old ones back.
+  const takeId = (note: ComponentNote) => `component.take.${note.component}`;
+  $effect.pre(() => {
+    const newer = new Map(
+      core.checks.flatMap(({ part, components }) => components.filter((note) => note.newer).map((note) => [takeId(note), { part, note }] as const)),
+    );
+    const removes = [...newer].map(([id, { part, note }]) => {
+      const { component, name, features } = note;
+      return actions.register({
+        id,
+        label: () => 'component.take',
+        title: () => 'component.takeTitle',
+        params: () => ({ name }),
+        run: () => void core.edit('set_feature', { part, id: features[0]!, set: { component } }, t('edit.takeComponent', { name })),
+      });
+    });
+    removes.push(
+      actions.register({
+        id: 'component.library',
+        label: () => 'component.library',
+        title: () => 'component.libraryTitle',
+        palette: false,
+        run: () => view.openSettings('components'),
+      }),
+    );
     return () => removes.forEach((remove) => remove());
   });
 
@@ -337,7 +369,7 @@
           <p class="error">{checksError(part.error)}</p>
           {#if checksBroke(part.error)}<div class="broke"><ReportLink /></div>{/if}
         {/if}
-        {#if part.results.length > 0 || part.not_checked.length > 0 || part.fits || part.waiting_corrections.length > 0 || showsOrientation(part)}
+        {#if part.results.length > 0 || part.not_checked.length > 0 || part.fits || part.waiting_corrections.length > 0 || part.components.length > 0 || showsOrientation(part)}
           <ul>
             <PartOrientation checks={part} bind:open={compared[part.part]} />
             {#each part.results.filter((result) => !foundNothing(result)) as result (result.check)}
@@ -398,6 +430,23 @@
                 <span class="badge none" aria-hidden="true"></span>
                 <span class="label">{t('fits.label.waiting')}</span>
                 <span class="detail">{waitingDetail(waiting)}</span>
+                <span class="status">{t('fits.status')}</span>
+              </li>
+            {/each}
+            {#each part.components as note (note.component)}
+              <!-- F-414: a mount can only be as right as the sizes it was made from. -->
+              <li data-check="component" data-component={note.component} data-status="note" tabindex="-1">
+                <span class="badge none" aria-hidden="true"></span>
+                <span class="label">{note.name}</span>
+                <span class="detail">
+                  {unmeasuredText(note.unmeasured)}
+                  {#if note.newer}{t('component.newer')}{/if}
+                </span>
+                {#if note.newer}
+                  <ActionButton id={takeId(note)} variant="text" />
+                {:else}
+                  <ActionButton id="component.library" variant="text" />
+                {/if}
                 <span class="status">{t('fits.status')}</span>
               </li>
             {/each}

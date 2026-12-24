@@ -534,6 +534,8 @@ export interface PartChecks {
   fits: FitFlag | null;
   /** Notes too: the features whose correction from a print does not hold at the size they have now (F-904). */
   waiting_corrections: WaitingCorrection[];
+  /** Notes too: the bought components in the part whose sizes nobody has measured, or which the library holds otherwise by now (F-402, F-414). */
+  components: ComponentNote[];
   /** How the part lies on the plate, and the ways to lay it down (F-506). */
   orientation: OrientationView;
 }
@@ -613,6 +615,20 @@ export interface WaitingCorrection {
   now_mm: number;
   /** It takes the fit table's value meanwhile; a plain hole takes none and is drawn as designed. */
   from_table: boolean;
+}
+
+/** What to know about one component of a part (F-402, F-414). */
+export interface ComponentNote {
+  /** Its id in the library. */
+  component: string;
+  /** Its maker and name. Shown as text (F-810). */
+  name: string;
+  /** The features that place it, in the part's order. */
+  features: string[];
+  /** The sizes nobody has measured, as the project keeps them. */
+  unmeasured: Unmeasured[];
+  /** The library holds other sizes for it: setting a feature's `component` again takes them. */
+  newer: boolean;
 }
 
 /** One number `apply_calibration` changed, in mm (F-501). */

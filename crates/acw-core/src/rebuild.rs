@@ -23,16 +23,17 @@ use serde::Deserialize as _;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
+use crate::component;
 use crate::error::Error;
 use crate::fits::{ArmUse, FitPoint, FitSize, FitUse, Fits};
 use crate::graph::{
     AlignmentPin, AxisRef, BaseAxis, BasePlane, BasePlaneRef, Boolean, BooleanOperation, Chamfer,
-    Circle, CircleEntity, Count, Direction, Dovetail, DovetailEnd, Entity, Expect, Extrude,
-    FaceRef, Feature, Fillet, FitClass, FitCorrection, Hole, HoleAt, HoleKind, HolePoint, Loft,
-    MAIN_BODY, Mirror, NamedEdgeRef, Operation, PartGraph, Pattern, Pin, PinEnd, PlaneRef, Point,
-    Polygon, Rect, Revolve, Roof, RoofShape, SCHEMA_VERSION, Shell, ShellDirection, Sketch, Slot,
-    SnapEnd, SnapFit, SplitEnd, SplitJoint, SplitShape, StandardAt, StandardPart, Sweep, Text,
-    TextStyle, Up,
+    Circle, CircleEntity, Component, Count, CrossPartRef, Direction, Dovetail, DovetailEnd, Entity,
+    Expect, Extrude, FaceRef, Feature, Fillet, FitClass, FitCorrection, Hole, HoleAt, HoleKind,
+    HolePoint, Loft, MAIN_BODY, Mirror, NamedEdgeRef, Operation, PartGraph, Pattern, Pin, PinEnd,
+    PlaneRef, Point, Polygon, Rect, Revolve, Roof, RoofShape, SCHEMA_VERSION, Shell,
+    ShellDirection, Sketch, Slot, SnapEnd, SnapFit, SplitEnd, SplitJoint, SplitShape, StandardAt,
+    StandardPart, Sweep, Text, TextStyle, Up,
 };
 use crate::names::{FaceName, Key, Role, Tail, is_identifier};
 use crate::params::Evaluation;
@@ -90,7 +91,26 @@ pub fn request(graph: &PartGraph, values: &Evaluation) -> Result<Value, Error> {
     let fits = Fits::Missing(
         "the request is made outside a project, so the part has no manufacturing target".into(),
     );
-    build(graph, values, &fits).map(|b| b.request)
+    build(graph, values, &fits, &Pinned::new()).map(|b| b.request)
+}
+
+/// The components `components.lock` pins, by id, each read or with why it
+/// cannot be (F-402).
+pub type Pinned = BTreeMap<String, Result<component::Spec, String>>;
+
+/// The pinned components that `graph` places. What the lock does not have
+/// is left out: the rebuild says so.
+fn pinned(state: &ProjectState, graph: &PartGraph) -> Pinned {
+    graph
+        .features
+        .iter()
+        .filter_map(|feature| match feature {
+            Feature::Component(f) => Some(f.component.as_str()),
+            _ => None,
+        })
+        .filter_map(|id| Some((id, state.component(id)?)))
+        .map(|(id, spec)| (id.to_string(), component::pinned(id, spec)))
+        .collect()
 }
 
 /// A part's `rebuild_part` request, and what its target decided: the
@@ -108,10 +128,15 @@ pub struct Build {
 }
 
 /// The `rebuild_part` parameters for `graph`, with `values` from the
-/// project's parameters and `fits` for the features that take their
-/// numbers from the fit table (F-503).
-pub fn build(graph: &PartGraph, values: &Evaluation, fits: &Fits) -> Result<Build, Error> {
-    let mut r = Resolver::new(graph, values, fits)?;
+/// project's parameters, `fits` for the features that take their numbers
+/// from the fit table (F-503), and the project's `components` (F-407).
+pub fn build(
+    graph: &PartGraph,
+    values: &Evaluation,
+    fits: &Fits,
+    components: &Pinned,
+) -> Result<Build, Error> {
+    let mut r = Resolver::new(graph, values, fits, components)?;
     let mut features = Vec::new();
     for (at, feature) in graph.features.iter().enumerate() {
         let common = feature.common();
@@ -133,6 +158,7 @@ pub fn build(graph: &PartGraph, values: &Evaluation, fits: &Fits) -> Result<Buil
             Feature::Mirror(f) => r.mirror(f)?,
             Feature::Hole(f) => r.hole(f)?,
             Feature::StandardPart(f) => r.standard_part(f)?,
+            Feature::Component(f) => r.component(f)?,
             Feature::Pin(f) => r.pin(&PinView::joint(f))?,
             Feature::AlignmentPin(f) => r.pin(&PinView::alignment(f))?,
             Feature::Dovetail(f) => r.dovetail(f)?,
@@ -258,7 +284,7 @@ pub fn part_build(
             "part {id:?} has no hole by kind, pin hole, dovetail slot, snap fit or split joint"
         ))
     };
-    let built = build(&graph, values, &fits)?;
+    let built = build(&graph, values, &fits, &pinned(state, &graph))?;
     // Rule 6, after rules 1 to 5: a broken reference is reported before a
     // missing record.
     for feature in &graph.features {
@@ -339,7 +365,9 @@ pub fn request_key(request: &Value) -> String {
 /// so they do not count, in a pattern's or a mirror's list either: a screw
 /// placed for reference leaves a print current (F-401). One does count when
 /// a feature that counts names a face of it, such as a sketch on a
-/// bearing's top. How the part lies on the plate turns the finished part
+/// bearing's top. A bought component is a reference too, and counts once a
+/// feature that counts uses it, such as holes at its mounting points
+/// (F-404). How the part lies on the plate turns the finished part
 /// and changes nothing of it, so it does not count either (F-506).
 pub fn version(request: &Value) -> String {
     let mut made = as_modeled(request);
@@ -360,14 +388,14 @@ pub fn version(request: &Value) -> String {
     sha256_hex(request_key(&made).as_bytes())
 }
 
-/// The ids of the features that place standard parts and nothing else: the
-/// standard parts, and the patterns and mirrors of nothing but them. It
-/// reads the features of a graph as well as those of a request.
+/// The ids of the features that place references and nothing else: standard
+/// parts and components, and the patterns and mirrors of nothing but them.
+/// It reads the features of a graph as well as those of a request.
 pub fn standard_features(features: &[Value]) -> BTreeSet<String> {
     let mut standard: BTreeSet<String> = BTreeSet::new();
     for feature in features {
         let only = match text(feature, "type") {
-            Some("standard_part") => true,
+            Some("standard_part" | "component") => true,
             Some("pattern" | "mirror") => feature
                 .get("features")
                 .and_then(Value::as_array)
@@ -386,13 +414,18 @@ pub fn standard_features(features: &[Value]) -> BTreeSet<String> {
     standard
 }
 
+/// The field of a request's hole that names the component feature whose
+/// points it is drilled at.
+const COMPONENT: &str = "component";
+
 /// The text of `feature`'s field `name`.
 fn text<'v>(feature: &'v Value, name: &str) -> Option<&'v str> {
     feature.get(name).and_then(Value::as_str)
 }
 
 /// Takes out of `unused` each feature that a face name in `value` goes
-/// through: the feature that made the face, and those that copied it.
+/// through: the feature that made the face, and those that copied it. A
+/// component's id does the same: the holes at its points follow it.
 fn used_faces(value: &Value, unused: &mut BTreeSet<String>) {
     fn through(name: &FaceName, unused: &mut BTreeSet<String>) {
         unused.remove(&name.feature);
@@ -408,7 +441,12 @@ fn used_faces(value: &Value, unused: &mut BTreeSet<String>) {
             }
         }
         Value::Array(items) => items.iter().for_each(|item| used_faces(item, unused)),
-        Value::Object(fields) => fields.values().for_each(|field| used_faces(field, unused)),
+        Value::Object(fields) => {
+            if let Some(component) = fields.get(COMPONENT).and_then(Value::as_str) {
+                unused.remove(component);
+            }
+            fields.values().for_each(|field| used_faces(field, unused));
+        }
         _ => {}
     }
 }
@@ -744,13 +782,20 @@ struct Resolver<'g> {
     arm_uses: Vec<ArmUse>,
     /// The holes, seats and joints a print can be reported on (F-904).
     fit_points: Vec<FitPoint>,
-    /// The features resolved so far that place standard parts and nothing
-    /// else ([`standard_features`]). They work on no body.
+    /// The features resolved so far that place references and nothing else
+    /// ([`standard_features`]). They work on no body.
     standard: BTreeSet<&'g str>,
+    /// The project's components, by their library ids (F-402).
+    components: &'g Pinned,
 }
 
 impl<'g> Resolver<'g> {
-    fn new(graph: &'g PartGraph, values: &'g Evaluation, fits: &'g Fits) -> Result<Self, Error> {
+    fn new(
+        graph: &'g PartGraph,
+        values: &'g Evaluation,
+        fits: &'g Fits,
+        components: &'g Pinned,
+    ) -> Result<Self, Error> {
         if graph.schema_version != SCHEMA_VERSION {
             return Err(Error::BadPart {
                 id: graph.part.clone(),
@@ -770,6 +815,7 @@ impl<'g> Resolver<'g> {
             arm_uses: Vec::new(),
             fit_points: Vec::new(),
             standard: BTreeSet::new(),
+            components,
         };
         // Rule 1: ids are identifiers and unique.
         let mut bodies = BTreeSet::new();
@@ -954,6 +1000,7 @@ impl<'g> Resolver<'g> {
             Feature::Mirror(f) => return self.copy_faces(feature, &f.features, Some(1), name),
             Feature::Hole(f) => return self.hole_faces(f, name),
             Feature::StandardPart(f) => return self.standard_faces(f, name),
+            Feature::Component(f) => return self.component_faces(f, name),
             Feature::Pin(f) => return self.pin_faces(&PinView::joint(f), name),
             Feature::AlignmentPin(f) => return self.pin_faces(&PinView::alignment(f), name),
             Feature::Dovetail(f) => return Self::dovetail_faces(f, name),
@@ -1179,7 +1226,7 @@ impl<'g> Resolver<'g> {
             .map_err(|m| format!("inner[{outer}]: {m}"))?;
         if self.is_standard(outer) {
             return Err(format!(
-                "inner[{outer}]: a shell hollows a body, not a standard part"
+                "inner[{outer}]: a shell hollows a body, not a standard part or a component"
             ));
         }
         let text = outer.to_string();
@@ -1299,14 +1346,33 @@ impl<'g> Resolver<'g> {
         }
     }
 
-    /// Whether `name` is a face of a standard part, or of a copy of one.
-    /// Standard parts are references: they stand beside the bodies.
+    /// A component's names (F-407): the faces its spec has, each under a
+    /// role of its own, and `f[<hole>].wall` and `.floor` for its mounting
+    /// holes. Without the spec nothing can be said: the rebuild then says
+    /// that `components.lock` does not have it.
+    fn component_faces(&self, f: &Component, name: &FaceName) -> Result<(), String> {
+        let Some(Ok(spec)) = self.components.get(&f.component) else {
+            return Ok(());
+        };
+        let solid = spec.solid().map_err(|e| e.to_string())?;
+        let text = name.to_string();
+        let made = component::faces(&solid);
+        let own = text.strip_prefix(f.id.as_str()).unwrap_or_default();
+        if made.iter().any(|face| face == own) {
+            Ok(())
+        } else {
+            Err(format!("{} makes {}", spec.id, made.join(", ")))
+        }
+    }
+
+    /// Whether `name` is a face of a standard part or a component, or of a
+    /// copy of one. They are references: they stand beside the bodies.
     fn is_standard(&self, name: &FaceName) -> bool {
         match &name.tail {
             Tail::Copy(inner) => self.is_standard(inner),
             Tail::Role(_) => matches!(
                 self.index.get(name.feature.as_str()),
-                Some((_, Feature::StandardPart(_)))
+                Some((_, Feature::StandardPart(_) | Feature::Component(_)))
             ),
         }
     }
@@ -1322,6 +1388,8 @@ impl<'g> Resolver<'g> {
         match at {
             HoleAt::Points(points) => Some(ids(points)),
             HoleAt::Sketch { sketch } => self.sketch_points(sketch),
+            // The spec's own ids, which are not in the part: a hole of a
+            // name it lacks is found missing by the worker.
             HoleAt::CrossPart(_) => None,
         }
     }
@@ -2103,6 +2171,27 @@ impl<'g> Resolver<'g> {
         match &f.at {
             HoleAt::Points(points) => out["points"] = self.listed_points(id, "a hole", points)?,
             HoleAt::Sketch { sketch } => out["sketch"] = self.point_sketch(id, sketch)?,
+            HoleAt::CrossPart(CrossPartRef::Component { component, item }) => {
+                let spec = self.mounted(id, component)?;
+                out["points"] = self.component_points(f, spec, item)?;
+                out[COMPONENT] = json!(component);
+                if item == component::SHAFT
+                    && f.kind == HoleKind::Plain
+                    && let Some(shaft) = &spec.shaft
+                    && out["diameter_mm"]
+                        .as_f64()
+                        .is_some_and(|d| d <= shaft.diameter_mm)
+                {
+                    return Err(self.error(
+                        id,
+                        "diameter",
+                        format!(
+                            "the shaft of {} is {} mm wide; its hole must be wider",
+                            spec.id, shaft.diameter_mm
+                        ),
+                    ));
+                }
+            }
             HoleAt::CrossPart(_) => {
                 return Err(self.error(
                     id,
@@ -2919,6 +3008,120 @@ impl<'g> Resolver<'g> {
         Ok(out)
     }
 
+    /// A bought component (F-407): the shape its pinned spec gives, at its
+    /// real size (AD-04), and where it sits. It works on no body, so it may
+    /// come before the first one.
+    fn component(&mut self, f: &'g Component) -> Result<Value, Error> {
+        let id = f.id.as_str();
+        if f.body.is_some() {
+            return Err(self.error(
+                id,
+                "body",
+                "a component is a reference and belongs to no body; leave body out",
+            ));
+        }
+        self.standard.insert(id);
+        let on = match &f.on {
+            PlaneRef::Base(base) => self.base_plane(id, "on", base)?,
+            PlaneRef::Face(face) => self.face(id, "on.face", face)?,
+        };
+        let solid = self
+            .spec(id, "component", f)?
+            .solid()
+            .map_err(|e| self.error(id, "component", e.to_string()))?;
+        let turn = match &f.turn {
+            Some(source) => self
+                .quantity(id, "turn", source, Dimension::ANGLE)?
+                .rem_euclid(FULL_TURN_DEG),
+            None => 0.0,
+        };
+        let offset = match &f.offset {
+            Some(source) => self.quantity(id, "offset", source, Dimension::LENGTH)?,
+            None => 0.0,
+        };
+        let at = match &f.at {
+            Some(at) => self.place(id, "at", at)?,
+            None => [0.0, 0.0],
+        };
+        Ok(json!({
+            "id": id, "type": "component", "on": on, "at_mm": at,
+            "turn_deg": turn, "offset_mm": offset, "reverse": f.reverse, "solid": solid,
+        }))
+    }
+
+    /// The spec of the component that feature `f` places. An error names
+    /// `field` of feature `id`, which asks for it.
+    fn spec(&self, id: &str, field: &str, f: &Component) -> Result<&'g component::Spec, Error> {
+        match self.components.get(&f.component) {
+            Some(Ok(spec)) => Ok(spec),
+            Some(Err(why)) => Err(self.error(id, field, why.clone())),
+            None => Err(self.error(
+                id,
+                field,
+                format!(
+                    "components.lock has no component {:?}; add_component takes one from the \
+                     library",
+                    f.component
+                ),
+            )),
+        }
+    }
+
+    /// The spec of the component that the earlier feature `component`
+    /// places, for the holes `id` at its points.
+    fn mounted(&self, id: &str, component: &str) -> Result<&'g component::Spec, Error> {
+        let placed = match self.earlier(id, "at.component", component)? {
+            Feature::Component(placed) if placed.suppressed => {
+                return Err(self.error(
+                    id,
+                    "at.component",
+                    format!("component {component:?} is suppressed"),
+                ));
+            }
+            Feature::Component(placed) => placed,
+            other => {
+                return Err(self.error(
+                    id,
+                    "at.component",
+                    format!("{component:?} is {}, not a component", kind(other)),
+                ));
+            }
+        };
+        self.spec(id, "at.component", placed)
+    }
+
+    /// The points of a component's mounting interface that hole `f` is
+    /// drilled at, in the component's own frame (Appendix B, 5.3): the
+    /// spec's mounting holes, or its shaft. The spec decides them, so
+    /// nobody copies a hole pattern (F-404).
+    fn component_points(
+        &self,
+        f: &Hole,
+        spec: &component::Spec,
+        item: &str,
+    ) -> Result<Value, Error> {
+        let refused = |message: String| self.error(&f.id, "at.item", message);
+        match item {
+            component::HOLES => {
+                let holes =
+                    component::holes_for(spec, f.kind, f.size.as_deref()).map_err(refused)?;
+                Ok(holes
+                    .iter()
+                    .map(|hole| json!({ "id": hole.id, "at_mm": [hole.x_mm, hole.y_mm] }))
+                    .collect())
+            }
+            component::SHAFT => {
+                let x = component::shaft_for(spec).map_err(refused)?;
+                Ok(json!([{ "id": "shaft", "at_mm": [x, 0.0] }]))
+            }
+            other => Err(refused(format!(
+                "{other:?} is not something a component is mounted by; it is {:?} or {:?}",
+                component::HOLES,
+                component::SHAFT
+            ))),
+        }
+    }
+
     /// The features a pattern or a mirror copies: earlier, listed once,
     /// not suppressed, on its body, and of a type that adds or cuts
     /// material (Appendix B, 4.3).
@@ -2951,6 +3154,16 @@ impl<'g> Resolver<'g> {
                     ),
                 });
             }
+            if let Feature::Component(_) = feature {
+                return Err(self.error(
+                    id,
+                    &field,
+                    format!(
+                        "{target:?} is a component, which is bought and not copied; place each \
+                         one with a feature of its own"
+                    ),
+                ));
+            }
             // References, which work on no body.
             if self.standard.contains(target.as_str()) {
                 continue;
@@ -2963,7 +3176,7 @@ impl<'g> Resolver<'g> {
                 Feature::Hole(_) | Feature::Pattern(_) | Feature::Mirror(_) => None,
                 Feature::Pin(_) | Feature::AlignmentPin(_) | Feature::Dovetail(_) => None,
                 Feature::SnapFit(_) | Feature::SplitJoint(_) => None,
-                Feature::StandardPart(_) | Feature::Text(_) => None,
+                Feature::StandardPart(_) | Feature::Component(_) | Feature::Text(_) => None,
                 other => {
                     return Err(self.error(
                         id,

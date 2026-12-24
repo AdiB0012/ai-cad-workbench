@@ -272,6 +272,7 @@ mod tests {
             error: None,
             fits: None,
             waiting_corrections: Vec::new(),
+            components: Vec::new(),
             orientation: Default::default(),
         };
         assert_eq!(

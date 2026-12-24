@@ -74,6 +74,11 @@ pub enum Error {
         name: String,
         reason: &'static str,
     },
+    /// A component of `components.lock` is not allowed (F-402).
+    BadComponent {
+        id: String,
+        reason: &'static str,
+    },
     /// A print record of `prints.jsonl` is not allowed (F-903).
     BadPrint {
         id: u64,
@@ -211,6 +216,7 @@ impl fmt::Display for Error {
             }
             Self::BadPart { id, reason } => write!(f, "part {id:?}: {reason}"),
             Self::BadTarget { name, reason } => write!(f, "target {name:?}: {reason}"),
+            Self::BadComponent { id, reason } => write!(f, "component {id:?}: {reason}"),
             Self::BadPrint { id, reason } => write!(f, "print record {id}: {reason}"),
             Self::BadElement { name, reason } => write!(f, "skeleton element {name:?}: {reason}"),
             Self::BadPlacement { id, reason } => write!(f, "placement {id:?}: {reason}"),

@@ -6,9 +6,11 @@
   // Fields the tool cannot change in this version stay read-only
   // (Appendix A, 2.1). A plain number can become a parameter (F-102): then a
   // slider changes it, and with it every number in line with it. The core
-  // says which numbers those are, also inside the lists.
+  // says which numbers those are, also inside the lists. A bought component
+  // shows its name, and which of its sizes nobody has measured (F-414).
   import { getContext, tick } from 'svelte';
   import type { Actions } from '../lib/actions';
+  import { componentTitle, unmeasuredText } from '../lib/component-text';
   import type { CoreState } from '../lib/core-state.svelte';
   import type { Size } from '../lib/core';
   import { fieldText, fieldValue, isScalar, type PropertyRow, propertyRows, setFor } from '../lib/edit/fields';
@@ -34,6 +36,15 @@
   const sizeOf = (row: PropertyRow) => sizes.find((s) => s.field === row.label);
   /** The sizes inside the lists, such as an outline's length: the rows show no field for them. */
   const inLists = $derived(sizes.filter((s) => !rows.some((row) => row.label === s.field)));
+  /** The bought component the feature places: its name, and its sizes nobody has measured, as the project keeps them. */
+  const bought = $derived.by(() => {
+    const id = selection?.feature.kind === 'component' ? selection.feature.inputs.component : undefined;
+    if (!selection || typeof id !== 'string') return null;
+    const { part } = selection;
+    const note = core.checks.find((c) => c.part === part)?.components.find((n) => n.component === id);
+    const held = core.components.components.find((c) => c.id === id)?.spec;
+    return { name: note?.name ?? (held ? componentTitle(held) : id), unmeasured: note?.unmeasured ?? [] };
+  });
   const taken = $derived(core.parameters.map((p) => p.name));
   /** The number that is getting a name, with the name so far. */
   let naming = $state<{ feature: string; field: string; name: string } | null>(null);
@@ -167,6 +178,12 @@
     {:else}
       <p class="note">{t('intent.missingNote')}</p>
     {/if}
+    {#if bought}
+      <p class="bought">
+        <span class="name">{bought.name}</span>
+        {#if bought.unmeasured.length > 0}<br /><span class="note">{unmeasuredText(bought.unmeasured)}</span>{/if}
+      </p>
+    {/if}
     <div class="actions">
       <ActionButton id="feature.suppress" variant="text" />
       <ActionButton id="feature.moveUp" variant="text" />
@@ -248,6 +265,11 @@
   .mark {
     color: var(--muted);
     font-size: 12px;
+  }
+  .bought {
+    margin: 0 0 8px;
+    font-size: 12px;
+    overflow-wrap: anywhere;
   }
   .intent {
     margin: 0 0 8px;

@@ -33,6 +33,7 @@ use acw_core::rebuild::standard_features;
 use acw_core::{ChangeSet, Intent, ProjectState};
 use serde_json::Value;
 
+use crate::component;
 use crate::core_executor::author;
 use crate::edit::{edit_record, position};
 use crate::envelope::{FeatureAt, Outcome, Warning};
@@ -114,7 +115,8 @@ pub fn delete_feature(
         bodies.retain(|b| b.as_str().is_some_and(|b| used.contains(&b.to_string())));
     }
 
-    let mut change = ChangeSet::default().set_part(part, graph);
+    let change = ChangeSet::default().set_part(part, graph);
+    let mut change = component::without_unused(change, model);
     if let Some(intent) = &input.intent {
         change = change.add_intent(
             &edit_record(model, part, id),
@@ -182,7 +184,7 @@ pub fn delete_part(
     after
         .apply(&change)
         .map_err(|e| ToolError::invalid("part", e.to_string()))?;
-    change = without_unused(change, model, &after);
+    change = component::without_unused(without_unused(change, model, &after), model);
     if let Some(intent) = &input.intent {
         change = change.add_intent(
             &delete_record(model, part),

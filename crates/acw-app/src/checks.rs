@@ -20,6 +20,7 @@ use acw_tools::acceptance::Covered;
 use acw_tools::{CommandPath, ErrorCode, ToolError};
 use serde::Serialize;
 
+use crate::component_note::ComponentNote;
 use crate::fit_flag::{FitFlag, WaitingCorrection};
 use crate::orientation::OrientationView;
 use crate::target::{MadeFor, of_part};
@@ -88,6 +89,10 @@ pub struct PartChecksView {
     /// Notes too: the features whose correction from a print does not hold
     /// at the size they have now (F-904).
     pub waiting_corrections: Vec<WaitingCorrection>,
+    /// Notes too: the bought components in the part whose sizes nobody has
+    /// measured, or which the library holds otherwise by now (F-402,
+    /// F-414).
+    pub components: Vec<ComponentNote>,
     /// How the part lies on the plate, and the ways to lay it down (F-506).
     pub orientation: OrientationView,
 }
@@ -113,7 +118,7 @@ pub enum Run<'a> {
 /// why, is not checked: like the viewport, the checks do not rebuild a
 /// part that crashed the worker until it changes. Each part's flag on
 /// default fits comes with it, read against the calibrations of `catalog`
-/// (F-501).
+/// (F-501), and so do the notes on its components (F-414).
 pub fn view(
     path: &mut CommandPath,
     failed: &BTreeMap<String, Failure>,
@@ -122,6 +127,7 @@ pub fn view(
 ) -> Vec<PartChecksView> {
     let state = path.transactions().state();
     let mut flags = crate::fit_flag::flags(state, catalog);
+    let mut notes = crate::component_note::notes(state, catalog.components());
     let parts: Vec<(String, Option<MadeFor>, OrientationView, _)> = state
         .part_ids()
         .map(|id| {
@@ -134,6 +140,7 @@ pub fn view(
         .into_iter()
         .map(|(part, made_for, mut orientation, waiting_corrections)| {
             let fits = flags.remove(&part);
+            let components = notes.remove(&part).unwrap_or_default();
             let checks = match &made_for {
                 None => Err(Failure::new(
                     "no_target",
@@ -170,6 +177,7 @@ pub fn view(
                         made_for,
                         fits,
                         waiting_corrections,
+                        components,
                         orientation,
                     }
                 }
@@ -184,6 +192,7 @@ pub fn view(
                     error: Some(error),
                     fits,
                     waiting_corrections,
+                    components,
                     orientation,
                 },
             }
