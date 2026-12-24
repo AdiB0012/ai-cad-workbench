@@ -778,14 +778,14 @@ A warning of a print check holds a part at Modeled (AD-17). Some parts are fine 
 | Tool | Full | Effect | Risk | Does | Requirements |
 | --- | --- | --- | --- | --- | --- |
 | `get_model_summary@1` | yes | read | safe | The compact model summary the agent works from: parts, feature trees with names, parameters, the skeleton and the parts placed on it, targets, open warnings (F-307). | F-307, F-110, F-117 |
-| `measure@1` | yes | read | safe | Exact measurements of named faces, edges or a whole part from the kernel, never from the mesh (F-109): size, distance, angle, radius, area. | F-109, F-201 |
-| `find_faces@1` | yes | read | safe | Names of the faces that match a description: by feature, role, surface type, normal or position. The agent picks references from the answer, never by index (F-106). A standard part's faces are listed only when feature names the add_standard_part feature, or the pattern or mirror that copied it. | F-106, F-110 |
+| `measure@1` | yes | read | safe | Exact measurements of named faces, edges or a whole part (F-109): size, distance, angle, radius, area. | F-109, F-201 |
+| `find_faces@1` | yes | read | safe | Names of the faces that match a description: by feature, role, surface type, normal or position. Take references from the answer (F-106). A standard part's faces come only with feature naming its add_standard_part, or the pattern or mirror that copied it. | F-106, F-110 |
 
 ### 3.2 Analysis
 
 | Tool | Full | Effect | Risk | Does | Requirements |
 | --- | --- | --- | --- | --- | --- |
-| `mass_properties@1` | yes | read | safe | Volume, and an estimate of mass, centre of mass and inertia for the part's material, walls and infill (F-600). Density comes from the material in targets.lock. | F-600, F-502 |
+| `mass_properties@1` | yes | read | safe | Volume, and an estimate of mass, centre of mass and inertia for the part's material, walls and infill (F-600). | F-600, F-502 |
 
 ### 3.3 Modeling
 
@@ -818,7 +818,7 @@ A warning of a print check holds a part at Modeled (AD-17). Some parts are fine 
 | Tool | Full | Effect | Risk | Does | Requirements |
 | --- | --- | --- | --- | --- | --- |
 | `add_hole@1` | yes | propose | safe | Holes by kind (F-503). The AI names the kind and size; the rules engine takes the diameter from the part's fit table in targets.lock, and for inserts, tapped holes, captive nuts and bearing seats the depth too (AD-04, AD-13). Only a plain hole takes a diameter. | F-503, F-501, F-101 |
-| `check_printability@1` | yes | read | safe | Print checks of a part against its target, as it lies on the plate (F-504, F-802). | F-504, F-802, F-801, F-506 |
+| `check_printability@1` | yes | read | safe | Print checks of a part against its target, as it lies on the plate, and fixes for what they find (F-504, F-505, F-802). | F-504, F-802, F-801, F-506 |
 | `score_orientations@1` | yes | read | safe | The best ways to lay a part on the plate, with their scores (F-506). set_orientation takes a way by its face, or by its up when it has none. | F-506 |
 | `set_orientation@1` | yes | propose | safe | Lay a part on the plate for printing: on a flat face, or with a direction of the model up (F-506). It turns the finished part, not the model: the print checks, the fit in the printer and export_slicer_3mf use it. score_orientations says which way is best. | F-506 |
 | `accept_warning@1` | yes | propose | never_ai | The user accepts a warning of a print check, such as an overhang to print with supports, so it no longer holds the part back; or takes that back. It holds for this finding on this target. A failure cannot be accepted. | F-900, F-504 |

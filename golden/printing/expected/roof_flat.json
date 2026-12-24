@@ -1,0 +1,98 @@
+{
+  "bodies": {
+    "main": {
+      "area_centre_mm": [
+        15.0,
+        -8.0,
+        14.918922
+      ],
+      "area_inertia_mm4": [
+        587849.632269,
+        868880.154574,
+        587168.11021,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "area_mm2": 4113.300769,
+      "bbox_mm": {
+        "max": [
+          30.0,
+          0.0,
+          30.0
+        ],
+        "min": [
+          0.0,
+          -16.0,
+          0.0
+        ],
+        "size": [
+          30.0,
+          16.0,
+          30.0
+        ]
+      },
+      "centre_mm": [
+        15.0,
+        -8.0,
+        15.16127
+      ],
+      "edges": 24,
+      "faces": 10,
+      "inertia_mm5": [
+        1315636.888387,
+        2111729.478419,
+        1318639.610332,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "names": {
+        "block.end": 1,
+        "block.side[e0]": 1,
+        "block.side[e1]": 1,
+        "block.side[e2]": 1,
+        "block.side[e3]": 1,
+        "block.start": 1,
+        "bore.side[rim.flat]": 1,
+        "bore.side[rim.left]": 1,
+        "bore.side[rim.right]": 1,
+        "bore.side[rim]": 1
+      },
+      "solids": 1,
+      "volume_mm3": 12247.195788
+    }
+  },
+  "features": [
+    {
+      "faces_made": [],
+      "id": "section"
+    },
+    {
+      "faces_made": [
+        "block.end",
+        "block.side[e0]",
+        "block.side[e1]",
+        "block.side[e2]",
+        "block.side[e3]",
+        "block.start"
+      ],
+      "id": "block"
+    },
+    {
+      "faces_made": [],
+      "id": "bore_sketch"
+    },
+    {
+      "faces_made": [
+        "bore.side[rim.flat]",
+        "bore.side[rim.left]",
+        "bore.side[rim.right]",
+        "bore.side[rim]"
+      ],
+      "id": "bore"
+    }
+  ],
+  "part": "roof_flat",
+  "references": []
+}

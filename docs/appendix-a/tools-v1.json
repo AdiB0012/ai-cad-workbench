@@ -644,7 +644,7 @@
       "executor": [
         "worker"
       ],
-      "summary": "Exact measurements of named faces, edges or a whole part from the kernel, never from the mesh (F-109): size, distance, angle, radius, area.",
+      "summary": "Exact measurements of named faces, edges or a whole part (F-109): size, distance, angle, radius, area.",
       "requirements": [
         "F-109",
         "F-201"
@@ -754,7 +754,7 @@
         "core",
         "worker"
       ],
-      "summary": "Names of the faces that match a description: by feature, role, surface type, normal or position. The agent picks references from the answer, never by index (F-106). A standard part's faces are listed only when feature names the add_standard_part feature, or the pattern or mirror that copied it.",
+      "summary": "Names of the faces that match a description: by feature, role, surface type, normal or position. Take references from the answer (F-106). A standard part's faces come only with feature naming its add_standard_part, or the pattern or mirror that copied it.",
       "requirements": [
         "F-106",
         "F-110"
@@ -904,7 +904,7 @@
         "worker",
         "rules"
       ],
-      "summary": "Volume, and an estimate of mass, centre of mass and inertia for the part's material, walls and infill (F-600). Density comes from the material in targets.lock.",
+      "summary": "Volume, and an estimate of mass, centre of mass and inertia for the part's material, walls and infill (F-600).",
       "requirements": [
         "F-600",
         "F-502"
@@ -6950,12 +6950,13 @@
         "worker",
         "rules"
       ],
-      "summary": "Print checks of a part against its target, as it lies on the plate (F-504, F-802).",
+      "summary": "Print checks of a part against its target, as it lies on the plate, and fixes for what they find (F-504, F-505, F-802).",
       "requirements": [
         "F-504",
         "F-802",
         "F-801",
-        "F-506"
+        "F-506",
+        "F-505"
       ],
       "input": {
         "type": "object",
@@ -6989,6 +6990,10 @@
               "best"
             ],
             "description": "Default: as set_orientation laid the part down, or as modeled. best: as laid down; if it was not, the way score_orientations puts first (F-506)."
+          },
+          "fixes": {
+            "type": "boolean",
+            "description": "Also list the fixes that work for each finding (F-505). Only without orientation: they are for the part as it lies."
           }
         }
       },
@@ -7152,6 +7157,150 @@
               ]
             },
             "description": "The checks whose warning the user accepted (accept_warning): it holds the part no more. Left out when there is none."
+          },
+          "fixes": {
+            "type": "array",
+            "description": "With fixes: what the app tried on a copy of the part and what worked, for each finding that is not accepted, the best first. After a fix no check finds anything new (F-505).",
+            "items": {
+              "type": "object",
+              "required": [
+                "check",
+                "label",
+                "calls"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "check": {
+                  "enum": [
+                    "overhang",
+                    "horizontal_hole",
+                    "bridge",
+                    "island",
+                    "trapped_volume",
+                    "min_wall",
+                    "smallest_feature",
+                    "sharp_corner",
+                    "build_volume"
+                  ]
+                },
+                "label": {
+                  "type": "string",
+                  "description": "What it does, in one sentence"
+                },
+                "left": {
+                  "type": "object",
+                  "required": [
+                    "check",
+                    "status"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "check": {
+                      "enum": [
+                        "overhang",
+                        "horizontal_hole",
+                        "bridge",
+                        "island",
+                        "trapped_volume",
+                        "min_wall",
+                        "smallest_feature",
+                        "sharp_corner",
+                        "build_volume"
+                      ]
+                    },
+                    "status": {
+                      "enum": [
+                        "pass",
+                        "note",
+                        "warn",
+                        "fail"
+                      ]
+                    },
+                    "value_mm": {
+                      "type": "number"
+                    },
+                    "limit_mm": {
+                      "type": "number"
+                    },
+                    "count": {
+                      "type": "integer",
+                      "description": "How many there are: of island the places that start in mid-air, of trapped_volume the hollows, of sharp_corner the pairs of faces that meet at one"
+                    },
+                    "angle_deg": {
+                      "type": "number",
+                      "description": "overhang: the steepest overhang, from the vertical"
+                    },
+                    "limit_deg": {
+                      "type": "number",
+                      "description": "overhang: the limit, from the vertical"
+                    },
+                    "faces": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "The faces past the limit, by name, sorted"
+                    },
+                    "unnamed_count": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "description": "How many more faces are past the limit that no feature named; left out when there are none"
+                    },
+                    "excess_mm": {
+                      "type": "array",
+                      "items": {
+                        "type": "number"
+                      },
+                      "description": "build_volume, on a fail: how far the part's box reaches past the usable volume along X, Y and Z, as it lies; 0 along an axis that fits"
+                    },
+                    "size_mm": {
+                      "type": "array",
+                      "items": {
+                        "type": "number"
+                      },
+                      "description": "build_volume: the box of the part as it lies, along X, Y and Z: X and Y on the plate, Z up"
+                    },
+                    "usable_mm": {
+                      "type": "array",
+                      "items": {
+                        "type": "number"
+                      },
+                      "description": "build_volume: the usable volume of the target's printer along X, Y and Z"
+                    },
+                    "zones": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "build_volume, on a warning: the exclusion zones that leave the box no place on the plate"
+                    },
+                    "turned": {
+                      "type": "boolean",
+                      "description": "build_volume: true when the box fits only turned a quarter turn about Z"
+                    }
+                  },
+                  "description": "What the check still finds after it, as one of the results; left out when it passes"
+                },
+                "calls": {
+                  "type": "array",
+                  "description": "The calls that make it, in order",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "tool",
+                      "input"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "tool": {
+                        "type": "string"
+                      },
+                      "input": {}
+                    }
+                  }
+                }
+              }
+            }
           }
         }
       },

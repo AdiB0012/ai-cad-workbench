@@ -31,8 +31,12 @@
 
 use std::collections::{BTreeSet, VecDeque};
 
+use acw_checks::CheckResult;
+use acw_checks::orientation::Way as Lay;
+use acw_core::graph::RoofShape;
 use acw_core::{ChangeSet, Dimension, ProjectState};
-use serde::Serialize;
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::core_executor::features_using;
@@ -58,7 +62,9 @@ const FACES: usize = 2;
 const ALIKE_RAD: f64 = 10.0 * std::f64::consts::PI / 180.0;
 
 /// One tool call of a fix.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(inline)]
 pub struct FixCall {
     /// `name` or `name@version`.
     pub tool: String,
@@ -72,7 +78,7 @@ pub struct Place {
     pub feature: String,
 }
 
-/// A size a fix makes smaller: a feature's own, or the parameter it is.
+/// A size a fix changes: a feature's own, or the parameter it is.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Size {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -81,7 +87,8 @@ pub struct Size {
     pub feature: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parameter: Option<String>,
-    /// `radius`, `distance`, `distance2` or `thickness`; `value` for a
+    /// `radius`, `distance`, `distance2` or `thickness`, or of a sketch's
+    /// shape `width`, `length`, `d` or `across_flats`; `value` for a
     /// parameter.
     pub field: &'static str,
     pub was_mm: f64,
@@ -115,6 +122,27 @@ pub enum FixAction {
     },
     /// The features go.
     Remove { features: Vec<Place> },
+    /// The holes that `holes` make get a roof, so they print on their side
+    /// (F-505).
+    Roof {
+        holes: Vec<String>,
+        shape: RoofShape,
+    },
+    /// The fillets become chamfers of the same size, where they hang over
+    /// (F-505).
+    Chamfer { fillets: Vec<String> },
+    /// Thin walls as thick as they print (F-505).
+    Thicker { sizes: Vec<Size> },
+    /// A layer closes the narrower hole over a counterbore (F-505).
+    Bridge { holes: Vec<String> },
+    /// The part lies on another face, or with another direction up (F-505,
+    /// F-506).
+    Turn {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        face: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        up: Option<String>,
+    },
 }
 
 /// On which side of another feature a feature moves.
@@ -138,7 +166,7 @@ pub enum ChangeFate {
 }
 
 /// A fix the core tried on a copy of the model, which then rebuilt
-/// (F-214).
+/// (F-214), or passed the print check it is for (F-505).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Fix {
     /// What it does, in one plain English sentence.
@@ -149,6 +177,10 @@ pub struct Fix {
     /// without one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub change: Option<ChangeFate>,
+    /// What the print check that found something says after it (F-505).
+    /// `None` for the fix of a rebuild that failed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub result: Option<CheckResult>,
     /// The calls that make it, in order. Each passes the rebuild gate on
     /// its own.
     pub calls: Vec<FixCall>,
@@ -173,6 +205,12 @@ pub(crate) trait Bench {
         part: &str,
         measure: Value,
     ) -> Result<Value, ToolError>;
+    /// What every print check says of `part` in `state` (F-504). The error
+    /// says why one could not run.
+    fn checks(&mut self, state: &ProjectState, part: &str) -> Result<Vec<CheckResult>, ToolError>;
+    /// The ways to lay `part` of `state` on the plate, the best first
+    /// (F-506).
+    fn ways(&mut self, state: &ProjectState, part: &str) -> Result<Vec<Lay>, ToolError>;
 }
 
 /// How the refused change stands to a feature.
@@ -414,6 +452,7 @@ impl Search {
             label: label(&action, change),
             action,
             change,
+            result: None,
             calls: trial.calls,
         };
         self.found.push((group, fix));
@@ -1109,7 +1148,7 @@ impl FixCall {
         self.tool.split('@').next().unwrap_or_default()
     }
 
-    fn set_feature(part: &str, id: &str) -> Self {
+    pub(crate) fn set_feature(part: &str, id: &str) -> Self {
         Self {
             tool: "set_feature".into(),
             input: json!({ "part": part, "id": id }),
@@ -1123,7 +1162,7 @@ impl FixCall {
     }
 
     /// Adds a field to a `set_feature`'s `set`.
-    fn set(&mut self, key: &str, value: Value) {
+    pub(crate) fn set(&mut self, key: &str, value: Value) {
         if !self.input["set"].is_object() {
             self.input["set"] = json!({});
         }
@@ -1142,7 +1181,7 @@ fn taken_in(mut aside: Vec<String>, next: String) -> Option<Vec<String>> {
 
 /// Whether a failure says something about the part: a crash, a time limit
 /// or a kernel that did not load does not.
-fn about_the_part(err: &ToolError) -> bool {
+pub(crate) fn about_the_part(err: &ToolError) -> bool {
     match err.code {
         ErrorCode::WorkerCrashed | ErrorCode::LimitExceeded => false,
         ErrorCode::KernelFailed => err.feature.is_some(),
@@ -1169,7 +1208,7 @@ fn answered<T>(asked: Result<T, ToolError>) -> Result<Option<T>, ToolError> {
 }
 
 /// `source` when it is an expression of parameters, not a plain size.
-fn expression(source: &str) -> Option<String> {
+pub(crate) fn expression(source: &str) -> Option<String> {
     let names = acw_core::expr::parse(source).ok()?.names();
     (!names.is_empty()).then(|| source.trim().to_string())
 }
@@ -1182,22 +1221,22 @@ fn same_model(a: &ProjectState, b: &ProjectState) -> bool {
         && a.part_ids().all(|id| a.part(id) == b.part(id))
 }
 
-fn features_of<'s>(state: &'s ProjectState, part: &str) -> &'s [Value] {
+pub(crate) fn features_of<'s>(state: &'s ProjectState, part: &str) -> &'s [Value] {
     state
         .part(part)
         .and_then(|graph| graph.get("features")?.as_array())
         .map_or(&[], Vec::as_slice)
 }
 
-fn position(features: &[Value], id: &str) -> Option<usize> {
+pub(crate) fn position(features: &[Value], id: &str) -> Option<usize> {
     crate::edit::position(features, id)
 }
 
-fn text<'v>(value: &'v Value, key: &str) -> Option<&'v str> {
+pub(crate) fn text<'v>(value: &'v Value, key: &str) -> Option<&'v str> {
     value.get(key)?.as_str()
 }
 
-fn suppressed(feature: &Value) -> bool {
+pub(crate) fn suppressed(feature: &Value) -> bool {
     feature.get("suppressed") == Some(&Value::Bool(true))
 }
 
@@ -1240,7 +1279,7 @@ fn each_reference(
     }
 }
 
-fn vector(value: &Value) -> Option<[f64; 3]> {
+pub(crate) fn vector(value: &Value) -> Option<[f64; 3]> {
     let numbers: Option<Vec<f64>> = value.as_array()?.iter().map(Value::as_f64).collect();
     numbers?.try_into().ok()
 }
@@ -1252,14 +1291,14 @@ fn angle(a: [f64; 3], b: [f64; 3]) -> f64 {
 }
 
 /// A fix in one plain sentence, with what becomes of the refused change.
-fn label(action: &FixAction, change: Option<ChangeFate>) -> String {
+pub(crate) fn label(action: &FixAction, change: Option<ChangeFate>) -> String {
     let joined = |items: Vec<String>| match items.as_slice() {
         [] => String::new(),
         [one] => one.clone(),
         [first @ .., last] => format!("{} and {last}", first.join(", ")),
     };
     let what = match action {
-        FixAction::Smaller { sizes } => {
+        FixAction::Smaller { sizes } | FixAction::Thicker { sizes } => {
             let each = sizes.iter().map(|s| {
                 let name = match (&s.feature, &s.parameter) {
                     (Some(feature), _) => format!("{feature}'s {}", s.field),
@@ -1301,6 +1340,28 @@ fn label(action: &FixAction, change: Option<ChangeFate>) -> String {
             "Remove {}",
             joined(features.iter().map(|p| p.feature.clone()).collect())
         ),
+        FixAction::Roof { holes, shape } => {
+            let shape = match shape {
+                RoofShape::Teardrop => "teardrop",
+                RoofShape::Flat => "flat",
+            };
+            format!("Give {} a {shape} top", joined(holes.clone()))
+        }
+        FixAction::Chamfer { fillets } => format!(
+            "Make {} a chamfer of the same size instead of a fillet",
+            joined(fillets.clone())
+        ),
+        FixAction::Bridge { holes } => format!(
+            "Close {} with one layer, to be drilled out after the print",
+            joined(holes.clone())
+        ),
+        FixAction::Turn { face, up } => match (face, up) {
+            (Some(face), _) => format!("Turn the part: lay it on {face}"),
+            (None, up) => format!(
+                "Turn the part: {} points up",
+                up.as_deref().unwrap_or_default()
+            ),
+        },
     };
     match change {
         Some(ChangeFate::Kept) => format!("{what}, and make the change"),

@@ -818,7 +818,7 @@
               "description": "Closes a hole that prints on its side without support (F-505). Its size\nstays.",
               "properties": {
                 "shape": {
-                  "description": "The shape of a [`Roof`].",
+                  "description": "flat: a teardrop cut off level.",
                   "enum": [
                     "teardrop",
                     "flat"
@@ -2712,7 +2712,7 @@
             "description": "Only for plain, clearance and captive_nut holes.",
             "properties": {
               "shape": {
-                "description": "The shape of a [`Roof`].",
+                "description": "flat: a teardrop cut off level.",
                 "enum": [
                   "teardrop",
                   "flat"
@@ -5472,6 +5472,10 @@
             },
             "type": "array"
           },
+          "fixes": {
+            "description": "Also list the fixes that work for each finding (F-505).",
+            "type": "boolean"
+          },
           "orientation": {
             "description": "Default: as set_orientation laid the part down, or as modeled.",
             "oneOf": [
@@ -5518,6 +5522,65 @@
             },
             "type": "array"
           },
+          "fixes": {
+            "description": "With `fixes`: what the app tried on a copy of the part and what\nworked, for each finding that is not accepted, the best first (F-505).",
+            "items": {
+              "additionalProperties": false,
+              "description": "A fix for one finding of a print check. After it no check finds anything\nnew.",
+              "properties": {
+                "calls": {
+                  "description": "The calls that make it, in order.",
+                  "items": {
+                    "additionalProperties": false,
+                    "description": "One tool call of a fix.",
+                    "properties": {
+                      "input": true,
+                      "tool": {
+                        "description": "`name` or `name@version`.",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "tool",
+                      "input"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "check": {
+                  "description": "The check whose finding it is for.",
+                  "enum": [
+                    "overhang",
+                    "horizontal_hole",
+                    "bridge",
+                    "island",
+                    "trapped_volume",
+                    "min_wall",
+                    "smallest_feature",
+                    "sharp_corner",
+                    "build_volume"
+                  ],
+                  "type": "string"
+                },
+                "label": {
+                  "description": "What it does, in one sentence.",
+                  "type": "string"
+                },
+                "left": {
+                  "$ref": "#/$defs/CheckResult",
+                  "description": "What the check still finds after it; left out when it passes."
+                }
+              },
+              "required": [
+                "check",
+                "label",
+                "calls"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
           "not_checked": {
             "description": "The checks asked for that could not run, because the target lacks\nwhat they measure against, each with the reason.",
             "items": {
@@ -5553,10 +5616,11 @@
         "F-504",
         "F-802",
         "F-801",
-        "F-506"
+        "F-506",
+        "F-505"
       ],
       "risk": "safe",
-      "summary": "Print checks of a part against its target, as it lies on the plate (F-504, F-802).",
+      "summary": "Print checks of a part against its target, as it lies on the plate, and fixes for what they find (F-504, F-505, F-802).",
       "version": 1
     },
     {
@@ -6356,7 +6420,7 @@
         "F-110"
       ],
       "risk": "safe",
-      "summary": "Names of the faces that match a description: by feature, role, surface type, normal or position. The agent picks references from the answer, never by index (F-106). A standard part's faces are listed only when feature names the add_standard_part feature, or the pattern or mirror that copied it.",
+      "summary": "Names of the faces that match a description: by feature, role, surface type, normal or position. Take references from the answer (F-106). A standard part's faces come only with feature naming its add_standard_part, or the pattern or mirror that copied it.",
       "version": 1
     },
     {
@@ -6743,7 +6807,7 @@
         "F-502"
       ],
       "risk": "safe",
-      "summary": "Volume, and an estimate of mass, centre of mass and inertia for the part's material, walls and infill (F-600). Density comes from the material in targets.lock.",
+      "summary": "Volume, and an estimate of mass, centre of mass and inertia for the part's material, walls and infill (F-600).",
       "version": 1
     },
     {
@@ -6864,7 +6928,7 @@
         "F-201"
       ],
       "risk": "safe",
-      "summary": "Exact measurements of named faces, edges or a whole part from the kernel, never from the mesh (F-109): size, distance, angle, radius, area.",
+      "summary": "Exact measurements of named faces, edges or a whole part (F-109): size, distance, angle, radius, area.",
       "version": 1
     },
     {

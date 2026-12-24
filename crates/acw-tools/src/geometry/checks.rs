@@ -401,6 +401,7 @@ impl Gate {
             results: checked.checks.results,
             accepted: checked.accepted.into_iter().map(|a| a.check).collect(),
             not_checked: checked.checks.not_checked,
+            fixes: None,
         };
         let mut outcome = Envelope::measured(&measure);
         outcome.affected = vec![part.to_string()];

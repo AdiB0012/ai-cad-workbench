@@ -85,7 +85,7 @@ impl Tool for Measure {
         risk: Risk::Safe,
         executor: &[Runs::Worker],
         fit_critical: false,
-        summary: "Exact measurements of named faces, edges or a whole part from the kernel, never from the mesh (F-109): size, distance, angle, radius, area.",
+        summary: "Exact measurements of named faces, edges or a whole part (F-109): size, distance, angle, radius, area.",
         requirements: &["F-109", "F-201"],
         errors: &[
             ErrorCode::InvalidInput,

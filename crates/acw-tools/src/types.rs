@@ -834,7 +834,7 @@ pub struct Circle {
     pub roof: Option<Roof>,
 }
 
-/// The shape of a [`Roof`].
+/// flat: a teardrop cut off level.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 #[schemars(inline)]

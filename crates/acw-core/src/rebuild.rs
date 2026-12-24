@@ -281,11 +281,13 @@ pub fn part_build(
 /// part's joint that keeps the fit's clearance, or from the target's
 /// material, which the table comes with: a snap fit's hook. A
 /// plain hole with a correction reads it too, for the printer and the
-/// material the correction holds for.
+/// material the correction holds for, and one with a bridge for the layer
+/// height.
 fn takes_fits(feature: &Feature) -> bool {
     match feature {
         Feature::Hole(h) => {
-            (h.kind != HoleKind::Plain || h.fit_correction.is_some()) && !h.suppressed
+            let plain = h.kind == HoleKind::Plain && h.fit_correction.is_none();
+            (!plain || h.bridge) && !h.suppressed
         }
         Feature::Pin(p) => p.end == PinEnd::Hole && !p.suppressed,
         Feature::AlignmentPin(p) => p.end == PinEnd::Hole && !p.suppressed,

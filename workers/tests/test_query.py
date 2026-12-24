@@ -328,3 +328,28 @@ def test_the_server_lists_faces_and_refuses_a_bad_point() -> None:
     assert "plate.end" in names
     params["measure"] = {"what": "faces", "near_mm": [0, 0]}
     assert _ask("query", params)["error"]["code"] == INVALID_PARAMS
+
+
+def beside(features: list[dict[str, Any]], feature: str) -> list[str]:
+    params = part(*features)
+    params["measure"] = {"what": "beside", "feature": feature}
+    assert check(params["measure"]) is None
+    return query(params)["beside"]
+
+
+def test_the_faces_beside_a_feature_share_an_edge_with_it() -> None:
+    # The hole runs from the top to the underside and touches no side.
+    assert beside(drilled(), "h") == ["plate.end", "plate.start"]
+    # A pocket in from the edge x = -20 opens there and in the top.
+    pocket = [*plate(),
+              sketch("p", rect("p", -20, -4, -10, 4), face="plate.end"),
+              extrude("cut", "p", 2.0, "cut", "reverse")]
+    assert beside(pocket, "cut") == ["plate.end", "plate.side[e_left]"]
+    # A feature whose id only starts alike is another one.
+    assert beside(pocket, "cu") == []
+
+
+@pytest.mark.parametrize("spec", [{"what": "beside"}, {"what": "beside", "feature": 1},
+                                  {"what": "beside", "feature": "h", "refs": []}])
+def test_beside_takes_one_feature(spec: dict[str, Any]) -> None:
+    assert check(spec) == "beside takes the id of one feature"

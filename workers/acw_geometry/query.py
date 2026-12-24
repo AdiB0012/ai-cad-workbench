@@ -46,8 +46,13 @@ as closed lines of points, the frame, and the body it lies in with its box.
 the face, and says for each whether it lies in the body's material; a point
 on the surface does not. It may take `onward_mm` too, and `onward` then says
 for each of those points whether the body has material anywhere on the line
-from it straight away from the face, into the piece. The core asks for them
-itself; no tool's input names them.
+from it straight away from the face, into the piece.
+
+`beside` names the faces that share an edge with a face of one `feature` of
+the part. After a hole got a roof, a face it did not touch before says that
+the roof comes out of the part there (F-505).
+
+The core asks for these three itself; no tool's input names them.
 
 Standard parts are references beside the part's bodies (F-401). A reference
 may name their faces, so a clearance to a screw or a bearing is a distance,
@@ -81,7 +86,7 @@ from OCP.TopLoc import TopLoc_Location
 from OCP.TopoDS import TopoDS, TopoDS_Compound, TopoDS_Edge, TopoDS_Face, TopoDS_Shape
 
 from acw_geometry.errors import RebuildError
-from acw_geometry.naming import faces_of, subshapes
+from acw_geometry.naming import ShapeSet, edges_of, faces_of, subshapes
 from acw_geometry.orient import Lost, Unsupported, orientations, orientations_request
 from acw_geometry.rebuild import Replay, planar_frame, replay, shared_edges
 from acw_geometry.rebuild import _resolved as _report
@@ -98,6 +103,8 @@ ORIENTATIONS = "orientations"
 OUTLINE, INSIDE = "outline", "inside"
 # The most points one `inside` takes, of each kind.
 MAX_POINTS = 100_000
+# The faces around a feature.
+BESIDE = "beside"
 # How far a face's border may lie from the lines `outline` gives for it, in
 # mm, and how far each line may turn, in radians.
 OUTLINE_MM = 0.02
@@ -154,6 +161,10 @@ def check(spec: Any) -> str | None:
         return orientations_request(spec)
     if isinstance(spec, dict) and spec.get("what") in (OUTLINE, INSIDE):
         return _check_face(spec)
+    if isinstance(spec, dict) and spec.get("what") == BESIDE:
+        if set(spec) != {"what", "feature"} or not isinstance(spec["feature"], str):
+            return "beside takes the id of one feature"
+        return None
     if not isinstance(spec, dict) or spec.get("what") not in QUANTITIES:
         return f"measure takes {{\"what\": one of {', '.join((*QUANTITIES, FACES, ORIENTATIONS))}}}"
     refs = spec.get("refs") or []
@@ -211,6 +222,8 @@ def query(params: dict[str, Any]) -> dict[str, Any]:
     what = spec["what"]
     if what == FACES:
         return {"faces": _faces(state, spec.get("near_mm"))}
+    if what == BESIDE:
+        return {"beside": _beside(state, spec["feature"])}
     if what == ORIENTATIONS:
         if not state.bodies:
             raise QueryError("INVALID_INPUT", "the part has no body to lay down")
@@ -266,6 +279,20 @@ def _faces(state: Replay, near: list[float] | None) -> list[dict[str, Any]]:
             entry["distance_mm"] = min(_point_distance(point, face, name) for face in faces)
         listed.append(entry)
     return listed
+
+
+def _beside(state: Replay, feature: str) -> list[str]:
+    """The names of the faces that share an edge with a face of `feature`,
+    without its own, sorted."""
+    beside: set[str] = set()
+    for body in state.bodies.values():
+        own = {name: faces for name, faces in body.names.faces.items()
+               if name.startswith((f"{feature}.", f"{feature}["))}
+        border = ShapeSet(e for faces in own.values() for f in faces for e in edges_of(f))
+        beside.update(name for name, faces in body.names.faces.items()
+                      if name not in own
+                      and any(border.find(e) is not None for f in faces for e in edges_of(f)))
+    return sorted(beside)
 
 
 def _face_frame(ref: Ref) -> Frame:

@@ -567,6 +567,12 @@ fn a_bridge_is_one_layer_of_the_target_thick() {
     ] });
     assert_eq!(thick(settings), 0.32);
     assert_eq!(thick(json!({})), 0.3);
+    // A plain hole takes nothing else from the target.
+    let plain = json!({ "kind": "plain", "size": null, "diameter": "6 mm", "depth": "3 mm",
+                        "bridge": true });
+    let build = built(plain, &pla_default());
+    assert_eq!(hole_request(&build)["bridge_mm"], json!(0.2));
+    assert!(build.fits.is_empty());
 }
 
 #[test]

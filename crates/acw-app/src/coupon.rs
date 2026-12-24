@@ -100,6 +100,7 @@ fn circle(id: &str, x: f64, y: f64, d: f64) -> Entity {
         circle: Circle {
             centre: point(x, y),
             d: mm(d),
+            roof: None,
         },
     })
 }
@@ -250,6 +251,8 @@ pub fn graph(coupon: &Coupon) -> PartGraph {
             size: None,
             diameter: Some(mm(coupon.peg_mm + 2.0 * step)),
             depth: Some("through".into()),
+            roof: None,
+            bridge: false,
             fit_correction: None,
         }));
     }

@@ -1,0 +1,157 @@
+{
+  "features": [
+    {
+      "body": "main",
+      "entities": [
+        {
+          "id": "e0",
+          "line": {
+            "from_mm": [
+              0.0,
+              0.0
+            ],
+            "to_mm": [
+              30.0,
+              0.0
+            ]
+          }
+        },
+        {
+          "id": "e1",
+          "line": {
+            "from_mm": [
+              30.0,
+              0.0
+            ],
+            "to_mm": [
+              30.0,
+              30.0
+            ]
+          }
+        },
+        {
+          "id": "e2",
+          "line": {
+            "from_mm": [
+              30.0,
+              30.0
+            ],
+            "to_mm": [
+              0.0,
+              30.0
+            ]
+          }
+        },
+        {
+          "id": "e3",
+          "line": {
+            "from_mm": [
+              0.0,
+              30.0
+            ],
+            "to_mm": [
+              0.0,
+              0.0
+            ]
+          }
+        }
+      ],
+      "hash": "5fb9bc077cd824ac780f05d99aeb1c69ef4108e6649bc0766ce899f5988887bb",
+      "id": "section",
+      "on": {
+        "offset_mm": 0.0,
+        "plane": "XZ"
+      },
+      "type": "sketch"
+    },
+    {
+      "body": "main",
+      "direction": "normal",
+      "distance_mm": 16.0,
+      "hash": "e7cc104b26376cea9545bae33f371fe511ccdd04d8947fac56f451cf4a826130",
+      "id": "block",
+      "operation": "new",
+      "profile": "section",
+      "type": "extrude"
+    },
+    {
+      "body": "main",
+      "entities": [
+        {
+          "arc": {
+            "from_mm": [
+              10.4038059222845,
+              18.596194077715502
+            ],
+            "through_mm": [
+              15.0,
+              7.5
+            ],
+            "to_mm": [
+              19.596194077715502,
+              18.596194077715502
+            ]
+          },
+          "id": "rim"
+        },
+        {
+          "id": "rim.right",
+          "line": {
+            "from_mm": [
+              19.596194077715502,
+              18.596194077715502
+            ],
+            "to_mm": [
+              17.692388155419238,
+              20.5
+            ]
+          }
+        },
+        {
+          "id": "rim.flat",
+          "line": {
+            "from_mm": [
+              17.692388155419238,
+              20.5
+            ],
+            "to_mm": [
+              12.307611844580764,
+              20.5
+            ]
+          }
+        },
+        {
+          "id": "rim.left",
+          "line": {
+            "from_mm": [
+              12.307611844580764,
+              20.5
+            ],
+            "to_mm": [
+              10.4038059222845,
+              18.596194077715502
+            ]
+          }
+        }
+      ],
+      "hash": "a4052f7db4285d05f386bcf6bf1eb7044039e5dd93c3702f2db164abe7cb0146",
+      "id": "bore_sketch",
+      "on": {
+        "offset_mm": 0.0,
+        "plane": "XZ"
+      },
+      "type": "sketch"
+    },
+    {
+      "body": "main",
+      "direction": "normal",
+      "distance_mm": 16.0,
+      "hash": "55ddb2c76fef602e532e7d84fa57a4b7dc97f6817780bb373008fd83cd375824",
+      "id": "bore",
+      "operation": "cut",
+      "profile": "bore_sketch",
+      "type": "extrude"
+    }
+  ],
+  "part": "roof_flat"
+}
