@@ -293,7 +293,7 @@ pub enum Check {
     /// they were made. With `pitch_mm`, the nearest ends of two such slots
     /// lie that far apart, centre to centre. Two round holes of the width
     /// have the same walls as a slot's ends, so a round with this check
-    /// also checks the part's volume, or the area of a cut through it.
+    /// also checks the part's volume.
     Slot {
         #[serde(default)]
         part: PartName,
@@ -613,21 +613,17 @@ impl Suite {
             }
             for check in &round.checks {
                 // Two round holes the slot's length apart have the same walls
-                // and the same gap: the volume tells them apart, or the area of
-                // a cut.
+                // and the same gap: the volume tells them apart.
                 let alone = |part: &PartName| {
-                    !round.checks.iter().any(|c| match c {
-                        Check::Volume { part: p, .. } => p == part,
-                        Check::Section {
-                            part: p, area_mm2, ..
-                        } => p == part && area_mm2.is_some(),
-                        _ => false,
-                    })
+                    !round
+                        .checks
+                        .iter()
+                        .any(|c| matches!(c, Check::Volume { part: p, .. } if p == part))
                 };
                 let wrong = match check {
-                    Check::Slot { part, .. } if alone(part) => Some(
-                        "a slot needs a check of its part's volume, or of the area of a cut, beside it",
-                    ),
+                    Check::Slot { part, .. } if alone(part) => {
+                        Some("a slot needs a volume check of its part beside it")
+                    }
                     _ => check.wrong(),
                 };
                 if let Some(why) = wrong {
@@ -772,9 +768,9 @@ mod tests {
                 .unwrap_err()
                 .to_string()
         };
-        assert!(validated("").contains("needs a check of its part's volume"));
+        assert!(validated("").contains("needs a volume check"));
         let of_another = "[[round.check]]\nkind = \"volume\"\npart = \"lid\"\nmm3 = 9\n";
-        assert!(validated(of_another).contains("needs a check of its part's volume"));
+        assert!(validated(of_another).contains("needs a volume check"));
         // With it, the next thing missing is the reference solution.
         let beside = "[[round.check]]\nkind = \"volume\"\nmm3 = 9\n";
         assert!(!validated(beside).contains("volume"));

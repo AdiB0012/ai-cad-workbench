@@ -57,6 +57,8 @@ questions = "none"
   at_mm = 15
   mm = [62, 12]
 
+  # Four inserts, 30 mm apart each way, two of them held where they belong.
+  # Their hole is 6.7 mm deep.
   [[round.check]]
   kind = "hole"
   hole_kind = "heat_insert"
@@ -65,10 +67,54 @@ questions = "none"
   pitch_mm = 30
 
   [[round.check]]
+  kind = "hole"
+  hole_kind = "heat_insert"
+  size = "M3"
+  middle_mm = [30, 15, 8.65]
+
+  [[round.check]]
+  kind = "hole"
+  hole_kind = "heat_insert"
+  size = "M3"
+  middle_mm = [60, 45, 8.65]
+
+  # Just inside the servo's opening: its front and its rear edge, then its
+  # left and its right one, where the cut also meets the frame's front and
+  # rear wall.
+  [[round.check]]
+  kind = "section"
+  axis = "Y"
+  at_mm = 62
+  area_mm2 = 196
+
+  [[round.check]]
+  kind = "section"
+  axis = "Y"
+  at_mm = 82
+  area_mm2 = 196
+
+  [[round.check]]
+  kind = "section"
+  axis = "X"
+  at_mm = 25
+  area_mm2 = 856
+
+  [[round.check]]
+  kind = "section"
+  axis = "X"
+  at_mm = 65
+  area_mm2 = 856
+
+  [[round.check]]
   kind = "slot"
   width_mm = 3
   between_mm = 17
   count = 4
+
+  [[round.check]]
+  kind = "volume"
+  mm3 = 80285
+  tol_pct = 0.3
 
   [[round.check]]
   kind = "hole"
@@ -145,6 +191,11 @@ say = "I found a battery with more capacity. It is 106 mm long, as wide and as h
   width_mm = 3
   between_mm = 17
   count = 4
+
+  [[round.check]]
+  kind = "volume"
+  mm3 = 80885
+  tol_pct = 0.3
 
   [[round.check]]
   kind = "section"

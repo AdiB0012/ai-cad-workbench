@@ -312,7 +312,7 @@ pub struct Comparison {
 
 impl Comparison {
     /// `now` against `before`, task by task. `None` when `before` is of
-    /// another results version, or holds none of the tasks of `now`.
+    /// another results version.
     pub fn of(before: &RunResult, now: &RunResult) -> Option<Self> {
         if before.schema != SCHEMA {
             return None;
@@ -340,10 +340,11 @@ impl Comparison {
                 _ => {}
             }
         }
-        if both == 0 {
-            return None;
-        }
-        let pass_rate = (better.len() as f64 - worse.len() as f64) / f64::from(both);
+        let pass_rate = if both == 0 {
+            0.0
+        } else {
+            (better.len() as f64 - worse.len() as f64) / f64::from(both)
+        };
         Some(Self {
             before: before.started.clone(),
             pass_rate,

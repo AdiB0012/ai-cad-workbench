@@ -28,13 +28,34 @@ questions = "none"
   area_mm2 = 317.1
   tol_pct = 0.3
 
+  # A thread for M3 is 6 mm deep, so its middle is 3 mm in from the end.
   [[round.check]]
   kind = "hole"
   part = "rear_wing"
   hole_kind = "tapped"
   size = "M3"
-  count = 4
-  pitch_mm = 16
+  middle_mm = [3, 10, 4]
+
+  [[round.check]]
+  kind = "hole"
+  part = "rear_wing"
+  hole_kind = "tapped"
+  size = "M3"
+  middle_mm = [3, 26, 4]
+
+  [[round.check]]
+  kind = "hole"
+  part = "rear_wing"
+  hole_kind = "tapped"
+  size = "M3"
+  middle_mm = [117, 10, 4]
+
+  [[round.check]]
+  kind = "hole"
+  part = "rear_wing"
+  hole_kind = "tapped"
+  size = "M3"
+  middle_mm = [117, 26, 4]
 
   # The plate without its corner and the two screw holes.
   [[round.check]]
@@ -45,6 +66,17 @@ questions = "none"
   mm = [48, 52]
   area_mm2 = 2361
   tol_pct = 0.3
+
+  # Above the cut's lower end, the plate starts further back: 1 mm below its
+  # top edge, 14 mm.
+  [[round.check]]
+  kind = "section"
+  part = "endplate"
+  axis = "Z"
+  at_mm = 51
+  mm = [3, 34]
+  middle_mm = [1.5, 31]
+  area_mm2 = 102
 
   [[round.check]]
   kind = "hole"
@@ -90,8 +122,28 @@ say = "I need more grip at the back. Make the wing 40 mm deep from front to back
   part = "rear_wing"
   hole_kind = "tapped"
   size = "M3"
-  count = 4
-  pitch_mm = 20
+  middle_mm = [3, 10, 4]
+
+  [[round.check]]
+  kind = "hole"
+  part = "rear_wing"
+  hole_kind = "tapped"
+  size = "M3"
+  middle_mm = [3, 30, 4]
+
+  [[round.check]]
+  kind = "hole"
+  part = "rear_wing"
+  hole_kind = "tapped"
+  size = "M3"
+  middle_mm = [117, 10, 4]
+
+  [[round.check]]
+  kind = "hole"
+  part = "rear_wing"
+  hole_kind = "tapped"
+  size = "M3"
+  middle_mm = [117, 30, 4]
 
   [[round.check]]
   kind = "section"
@@ -101,6 +153,17 @@ say = "I need more grip at the back. Make the wing 40 mm deep from front to back
   mm = [48, 52]
   area_mm2 = 2361
   tol_pct = 0.3
+
+  # Above the cut's lower end, the plate starts further back: 1 mm below its
+  # top edge, 14 mm.
+  [[round.check]]
+  kind = "section"
+  part = "endplate"
+  axis = "Z"
+  at_mm = 51
+  mm = [3, 34]
+  middle_mm = [1.5, 31]
+  area_mm2 = 102
 
   [[round.check]]
   kind = "hole"

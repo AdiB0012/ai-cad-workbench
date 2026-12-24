@@ -211,6 +211,19 @@ fn latest_name(args: &Args) -> Option<String> {
     })
 }
 
+/// The file of the last whole run that holds these tasks: the suite's, or
+/// that of the set of its own they are all from.
+fn set_name(tasks: &[TaskResult]) -> String {
+    match tasks {
+        [first, others @ ..]
+            if first.group.apart() && others.iter().all(|t| t.group == first.group) =>
+        {
+            format!("latest-{}.json", first.group.name())
+        }
+        _ => "latest.json".into(),
+    }
+}
+
 /// The worker's Python: `--python`, `ACW_PYTHON`, or the runtime that
 /// `workers/stage_runtime.py` stages in `target/python-runtime`.
 fn python(args: &Args) -> PathBuf {
@@ -360,12 +373,13 @@ fn run(args: &Args) -> Result<u8, Error> {
     let model = ModelSpec::parse(args.model.as_deref().unwrap_or("reference"))?;
     let (run, folder) = run_suite(args, model)?;
     let latest = latest_name(args).map(|name| folder.join(name));
-    // The first run of a group finds its tasks in the last whole run.
+    // Single tasks, and the first run of a group, find their tasks in the
+    // last whole run of the set they belong to.
     let before = args.compare.clone().unwrap_or_else(|| {
         latest
             .clone()
             .filter(|own| own.exists())
-            .unwrap_or_else(|| folder.join("latest.json"))
+            .unwrap_or_else(|| folder.join(set_name(&run.tasks)))
     });
     let comparison = if before.exists() {
         match RunResult::read(&before) {
@@ -495,7 +509,16 @@ mod tests {
             either.map(latest),
             [(); 2].map(|()| Some("latest-fits-car.json".into()))
         );
+        // Single tasks leave no file, and are compared with their set's.
         assert_eq!(latest("run --task a"), None);
+        let of = |group| TaskResult {
+            group,
+            ..result(None, None)
+        };
+        let car = [of(Group::Car), of(Group::Car)];
+        assert_eq!(set_name(&car), "latest-car.json");
+        assert_eq!(set_name(&[of(Group::Fits)]), "latest.json");
+        assert_eq!(set_name(&[of(Group::Car), of(Group::Fits)]), "latest.json");
         assert!(args("run --group cars").is_err());
         assert!(args("run --group car --task a").is_err());
     }

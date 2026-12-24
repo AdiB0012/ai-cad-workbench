@@ -74,9 +74,15 @@ jobs:
       # never matches, so the newest run with this prefix is restored.
       - uses: actions/cache@v6
         with:
-          path: target/eval/*/latest*.json
+          path: target/eval/*/latest.json
           key: eval-results-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: eval-results-
+      # The same for the car's tasks, which have a file of their own.
+      - uses: actions/cache@v6
+        with:
+          path: target/eval/*/latest-*.json
+          key: eval-groups-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: eval-groups-
       - name: Run the suite
         env:
           # Without the secret the run stops before the first task.
