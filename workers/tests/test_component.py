@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 from OCP.BRepAdaptor import BRepAdaptor_Surface
 from test_export import project
-from test_holes_patterns import hole
+from test_holes_patterns import circle, hole
 from test_rebuild import extrude, main, part, plate, rect, sketch, stops
 
 from acw_geometry.export import export_part
@@ -226,11 +226,102 @@ def test_what_stands_where_the_shaft_goes_is_measured() -> None:
     # a side than the spec.
     assert set(found["in_the_way_mm3"]) == {"boss", "shaft"}
     assert found["in_the_way_mm3"]["boss"] == pytest.approx(disc(7.6, 2.0), rel=1e-6)
-    tray = [sketch("outline", rect("e", -40, -20, 40, 20)), extrude("plate", "outline", 6.0)]
     window = [sketch("w", rect("w", -20.5, -10.5, 20.5, 10.5), face="plate.end"),
               extrude("window", "w", 60.0, "cut", direction="reverse")]
-    assert meets(SERVO, *window, on=tray)["in_the_way_mm3"] == {}
-    assert set(meets(SERVO, on=tray)["in_the_way_mm3"]) == {"body"}
+    assert meets(SERVO, *window, on=TRAY)["in_the_way_mm3"] == {}
+    assert set(meets(SERVO, on=TRAY)["in_the_way_mm3"]) == {"body"}
+
+
+TRAY = [sketch("outline", rect("e", -40, -20, 40, 20)), extrude("plate", "outline", 6.0)]
+
+
+def test_what_stands_where_the_body_goes_is_measured_on_both_sides_of_the_face() -> None:
+    # A motor turned round by mistake has its body in the plate under it, and
+    # one placed too deep does too.
+    turned = meets(MOTOR, on=TRAY, reverse=True)
+    left = disc(27.6, 6.0) - 4 * disc(3.4, 6.0)
+    assert turned["in_the_way_mm3"] == {"body": pytest.approx(left, rel=1e-6)}
+    assert all("wall_mm" not in at for at in turned["holes"].values())
+    deep = meets(MOTOR, on=TRAY, offset_mm=-4.0)["in_the_way_mm3"]
+    # The motor's own blind holes hold nothing of it.
+    assert deep["body"] == pytest.approx(disc(27.6, 4.0) - 4 * disc(3.4, 4.0), rel=1e-6)
+    battery = {"body": {"size_mm": [60.0, 30.0], "from_mm": 0.0, "to_mm": 25.0}}
+    sunk = meets(battery, on=TRAY, offset_mm=-4.0)["in_the_way_mm3"]
+    assert sunk == {"body": pytest.approx(59.6 * 29.6 * 4.0, rel=1e-6)}
+    assert meets(battery, on=TRAY)["in_the_way_mm3"] == {}
+
+
+def test_what_fits_snugly_is_not_in_the_way() -> None:
+    # A tube with the can's own diameter round the motor, which stands on the
+    # floor of it.
+    tube = [sketch("ring", [circle("r", 0.0, 0.0, 40.0)]), extrude("plate", "ring", 20.0),
+            hole("can", [("a", 0.0, 0.0)], 28.0, 14.0)]
+    snug = component(MOTOR, on={"face": "can[a].floor"})
+    bore = {**hole("bore", [("a", 0.0, 0.0)], 9.0, on="plate.start"), "component": "c",
+            "points": [{"id": "shaft", "at_mm": [0.0, 0.0]}]}
+    params = part(*tube, snug, bore)
+    measure = {"what": "mounting", "component": "c", "pins_mm": {}}
+    assert query({**params, "measure": measure})["mounting"]["in_the_way_mm3"] == {}
+    # An axle through a wheel fills its bore and nothing else.
+    axle = [*TRAY, sketch("a", [circle("a", 0.0, 0.0, 12.0)], face="plate.end"),
+            extrude("axle", "a", 40.0, "add")]
+    assert meets(WHEEL, on=axle)["in_the_way_mm3"] == {}
+    thick = [*TRAY, sketch("a", [circle("a", 0.0, 0.0, 14.0)], face="plate.end"),
+             extrude("axle", "a", 40.0, "add")]
+    assert set(meets(WHEEL, on=thick)["in_the_way_mm3"]) == {"body"}
+    # What reaches into the ears is told apart from the body.
+    window = [sketch("w", rect("w", -20.5, -10.5, 20.5, 10.5), face="plate.end"),
+              extrude("window", "w", 60.0, "cut", direction="reverse")]
+    rib = [sketch("b", rect("b", 26, -9, 30, 9), face="plate.end"), extrude("rib", "b", 2.0, "add")]
+    ears = meets(SERVO, *window, *rib, on=TRAY)["in_the_way_mm3"]
+    assert ears == {"ears": pytest.approx(0.8 * 17.6 * 2.0, rel=1e-6)}
+
+
+def test_a_part_that_does_not_reach_the_component_has_a_gap() -> None:
+    near = meets(MOTOR, screws(MOTOR), offset_mm=1.0)["holes"]["m1"]
+    assert near["gap_mm"] == pytest.approx(1.0)
+    assert "open_mm" not in near
+    assert meets(MOTOR, screws(MOTOR), offset_mm=20.0)["holes"]["m3"]["gap_mm"] == pytest.approx(20)
+    # The pocket of a nut under the motor is no gap: the part touches it
+    # beside the pocket.
+    pockets = {**screws(MOTOR, 6.4, through=False, depth_mm=2.0), "id": "nuts"}
+    met = meets(MOTOR, screws(MOTOR), pockets, on=TRAY)["holes"]["m1"]
+    assert "gap_mm" not in met
+    assert "open_mm" not in met
+
+
+def test_a_slot_holds_a_screw_and_a_rounded_corner_is_no_hole() -> None:
+    def slot(x0: float, x1: float, y: float = 0.0) -> list[dict[str, Any]]:
+        """A slot 3.4 mm wide between the centres of its round ends."""
+        r = 1.7
+        return [{"id": "s_a", "line": {"from_mm": [x0, y - r], "to_mm": [x1, y - r]}},
+                {"id": "s_b", "arc": {"from_mm": [x1, y - r], "through_mm": [x1 + r, y],
+                                      "to_mm": [x1, y + r]}},
+                {"id": "s_c", "line": {"from_mm": [x1, y + r], "to_mm": [x0, y + r]}},
+                {"id": "s_d", "arc": {"from_mm": [x0, y + r], "through_mm": [x0 - r, y],
+                                      "to_mm": [x0, y - r]}}]
+
+    def cut(entities: list[dict[str, Any]]) -> dict[str, Any]:
+        return meets(MOTOR, sketch("s", entities, face="plate.end"),
+                     extrude("slot", "s", 60.0, "cut", direction="reverse"), on=TRAY)["holes"]["m1"]
+
+    # The screw at (8, 0) is in the slot's middle, and the slot's ends stand
+    # 2.3 mm from it.
+    along = cut(slot(5.7, 10.3))
+    assert "open_mm" not in along
+    assert along["near"]["off_mm"] == pytest.approx(2.3)
+    # The slot ends before the screw, so the end nearest to it is named.
+    short = cut(slot(3.0, 6.0))
+    assert short["open_mm"] == pytest.approx(0.0)
+    assert short["near"]["off_mm"] == pytest.approx(2.0)
+    # A pocket with a rounded corner beside the screw: a quarter turn.
+    corner = [{"id": "p_a", "line": {"from_mm": [6.0, 5.0], "to_mm": [6.0, 14.0]}},
+              {"id": "p_b", "line": {"from_mm": [6.0, 14.0], "to_mm": [14.0, 14.0]}},
+              {"id": "p_c", "line": {"from_mm": [14.0, 14.0], "to_mm": [14.0, 3.0]}},
+              {"id": "p_d", "line": {"from_mm": [14.0, 3.0], "to_mm": [8.0, 3.0]}},
+              {"id": "p_e", "arc": {"from_mm": [8.0, 3.0], "to_mm": [6.0, 5.0],
+                                    "through_mm": [8.0 - math.sqrt(2.0), 5.0 - math.sqrt(2.0)]}}]
+    assert "near" not in cut(corner)
 
 
 def test_a_component_beside_the_part_has_no_wall_at_its_holes() -> None:

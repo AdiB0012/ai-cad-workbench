@@ -173,26 +173,49 @@ def build(solid: dict[str, Any]) -> Part:
     return part
 
 
-def below(solid: dict[str, Any], slack_mm: float) -> dict[str, TopoDS_Shape]:
-    """What reaches below the mounting face, each `slack_mm` thinner to a
-    side: the boss, the shaft, and the body where it hangs below."""
-    body, boss, shaft = solid["body"], solid.get("boss"), solid.get("shaft")
+def pieces(solid: dict[str, Any], slack_mm: float) -> dict[str, TopoDS_Shape]:
+    """What the component takes up, by what it is: its body, its ears, its
+    boss and its shaft, on both sides of the mounting face. Each is
+    `slack_mm` thinner to a side, and its bore and its holes are that much
+    wider, so what fits snugly is no obstacle."""
+    body, flange = solid["body"], solid.get("flange")
+    boss, shaft = solid.get("boss"), solid.get("shaft")
     slim = 2 * slack_mm
+
+    def block(size: list[float], low: float, high: float) -> Part:
+        return _box(size, low, high, str, ".low", ".high")
+
+    def trunk(less: float) -> Part:
+        low, high = body["from_mm"], body["to_mm"]
+        if "d_mm" in body:
+            return _cylinder(0.0, 0.0, body["d_mm"] - less, low, high, "", ".low", ".high")
+        return block([size - less for size in body["size_mm"]], low, high)
+
     out: dict[str, TopoDS_Shape] = {}
+    if min(body.get("size_mm", [body.get("d_mm", 0.0)])) > slim:
+        out["body"] = trunk(slim).shape
+    if flange is not None and min(flange["size_mm"]) > slim:
+        ears = block([size - slim for size in flange["size_mm"]], 0.0, flange["to_mm"])
+        # What the body fills is the body's.
+        out["ears"] = _cut(ears, trunk(0.0)).shape
     if boss is not None and boss["d_mm"] > slim:
         out["boss"] = _cylinder(boss["x_mm"], 0.0, boss["d_mm"] - slim, -boss["height_mm"], 0.0,
                                 "", ".low", ".high").shape
-    if shaft is not None and shaft["to_mm"] < 0 and shaft["d_mm"] > slim:
-        out["shaft"] = _cylinder(shaft["x_mm"], 0.0, shaft["d_mm"] - slim, shaft["to_mm"], 0.0,
+    if shaft is not None and shaft["d_mm"] > slim:
+        low, high = sorted((shaft["from_mm"], shaft["to_mm"]))
+        out["shaft"] = _cylinder(shaft["x_mm"], 0.0, shaft["d_mm"] - slim, low, high,
                                  "", ".low", ".high").shape
-    if body["from_mm"] < 0:
-        if "d_mm" in body:
-            hanging = _cylinder(0.0, 0.0, body["d_mm"] - slim, body["from_mm"], 0.0,
-                                "", ".low", ".high")
-        else:
-            hanging = _box([size - slim for size in body["size_mm"]], body["from_mm"], 0.0,
-                           str, ".low", ".high")
-        out["body"] = hanging.shape
+    bore = solid.get("bore_d_mm")
+    openings = [(hole["at_mm"], hole["d_mm"], hole["from_mm"], hole["to_mm"])
+                for hole in solid.get("holes", [])]
+    if bore is not None:
+        reach = boss["height_mm"] if boss else 0.0
+        openings.append(([0.0, 0.0], bore, min(body["from_mm"], 0.0) - reach, body["to_mm"]))
+    for at, d, low, high in openings:
+        tool = _cylinder(*at, d + slim, low - OVERCUT_MM, high + OVERCUT_MM, "", ".low", ".high")
+        for name in ("body", "ears", "boss"):
+            if name in out:
+                out[name] = BRepAlgoAPI_Cut(out[name], tool.shape).Shape()
     return out
 
 

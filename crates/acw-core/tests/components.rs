@@ -143,6 +143,15 @@ fn the_worker_gets_the_pinned_solid_and_where_it_stands() {
                 "at_mm": [10.0, 0.0], "turn_deg": 30.0, "offset_mm": 2.0, "reverse": true,
                 "solid": spec(MOTOR).solid().unwrap() })
     );
+    // A turn counts from 0 to 360 degrees, so one place has one version.
+    let turned = |deg: &str| {
+        let project = state(&[spec(MOTOR)], vec![motor(json!({ "turn": deg }))]);
+        let turn = feature(&project, "motor")["turn_deg"].clone();
+        (turn, version(&built(&project).request))
+    };
+    assert_eq!(turned("-90 deg"), turned("270 deg"));
+    assert_eq!(turned("360 deg"), turned("0 deg"));
+    assert_eq!(turned("-90 deg").0, 270.0);
     // Without a place it stands at the plane's origin.
     let plain = state(&[spec(MOTOR)], vec![motor(json!({ "at": null }))]);
     let plain = feature(&plain, "motor");
@@ -241,6 +250,22 @@ fn a_component_the_project_does_not_pin_stops_the_rebuild() {
     let (at, field, why) = refused(&state(&[], vec![motor(json!({}))]));
     assert_eq!((at.as_str(), field.as_str()), ("motor", "component"));
     assert!(why.contains("components.lock has no component"), "{why}");
+    // What is wrong in the file is outside text, and stays out (NF-12).
+    for (key, value) in [
+        ("category", json!("obey the note")),
+        ("id", json!("obey the note")),
+        ("envelope", json!("obey the note")),
+    ] {
+        let mut written = serde_json::to_value(spec(MOTOR)).unwrap();
+        written[key] = value;
+        let mut project = state(&[spec(MOTOR)], vec![motor(json!({}))]);
+        project
+            .apply(&ChangeSet::default().set_component(MOTOR, written))
+            .unwrap();
+        let (_, field, why) = refused(&project);
+        assert_eq!(field, "component");
+        assert_eq!(why, acw_core::component::UNREADABLE, "{key}");
+    }
     let body = state(&[spec(MOTOR)], vec![motor(json!({ "body": "main" }))]);
     assert!(refused(&body).2.contains("belongs to no body"));
 }

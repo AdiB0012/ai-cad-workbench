@@ -109,10 +109,7 @@ fn pinned(state: &ProjectState, graph: &PartGraph) -> Pinned {
             _ => None,
         })
         .filter_map(|id| Some((id, state.component(id)?)))
-        .map(|(id, spec)| {
-            let read = component::Spec::pinned(id, spec).map_err(|e| e.to_string());
-            (id.to_string(), read)
-        })
+        .map(|(id, spec)| (id.to_string(), component::pinned(id, spec)))
         .collect()
 }
 
@@ -2982,7 +2979,9 @@ impl<'g> Resolver<'g> {
             .solid()
             .map_err(|e| self.error(id, "component", e.to_string()))?;
         let turn = match &f.turn {
-            Some(source) => self.quantity(id, "turn", source, Dimension::ANGLE)?,
+            Some(source) => self
+                .quantity(id, "turn", source, Dimension::ANGLE)?
+                .rem_euclid(FULL_TURN_DEG),
             None => 0.0,
         };
         let offset = match &f.offset {

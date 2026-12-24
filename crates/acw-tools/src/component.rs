@@ -257,9 +257,9 @@ pub fn newer<'l>(spec: &Spec, library: &'l [Spec]) -> Option<&'l Spec> {
 pub fn pinned(model: &ProjectState, id: &str) -> Result<Option<Spec>, ToolError> {
     model
         .component(id)
-        .map(|spec| Spec::pinned(id, spec))
+        .map(|spec| acw_core::component::pinned(id, spec))
         .transpose()
-        .map_err(|e| ToolError::invalid("component", e.to_string()))
+        .map_err(|why| ToolError::invalid("component", why))
 }
 
 fn in_library<'l>(library: &'l [Spec], id: &str) -> Result<&'l Spec, ToolError> {
@@ -320,12 +320,31 @@ pub(crate) fn without_unused(mut change: ChangeSet, model: &ProjectState) -> Cha
 
 /// The components some feature places, a suppressed one included.
 fn in_use(model: &ProjectState) -> BTreeSet<String> {
+    placed(model).map(|(_, _, of)| of.to_string()).collect()
+}
+
+/// Every feature of `model` that places the component `of`, as its part's id
+/// and its own, a suppressed one included.
+pub(crate) fn places<'m>(
+    model: &'m ProjectState,
+    of: &'m str,
+) -> impl Iterator<Item = (&'m str, &'m str)> {
+    placed(model).filter_map(move |(part, feature, id)| (id == of).then_some((part, feature)))
+}
+
+/// Every component a feature of `model` places: the part, the feature and the
+/// component's id.
+fn placed(model: &ProjectState) -> impl Iterator<Item = (&str, &str, &str)> {
     model
         .part_ids()
-        .filter_map(|id| model.part(id)?.get("features")?.as_array())
-        .flatten()
-        .filter(|feature| feature["type"] == "component")
-        .filter_map(|feature| feature["component"].as_str())
-        .map(str::to_string)
-        .collect()
+        .filter_map(|part| Some((part, model.part(part)?.get("features")?.as_array()?)))
+        .flat_map(|(part, features)| features.iter().map(move |feature| (part, feature)))
+        .filter(|(_, feature)| feature["type"] == "component")
+        .filter_map(|(part, feature)| {
+            Some((
+                part,
+                feature["id"].as_str()?,
+                feature["component"].as_str()?,
+            ))
+        })
 }

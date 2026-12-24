@@ -11,11 +11,12 @@ use acw_core::component::{Spec, faces};
 use acw_core::transaction::NoJournal;
 use acw_core::{ProjectState, Transactions};
 use acw_print::Catalog;
+use acw_rules::component::Category;
 use acw_tools::tools::submit_plan::SubmitPlanInput;
 use acw_tools::verify::{Depth, Status, Verdict};
 use acw_tools::{
-    Actor, CommandPath, Envelope, ErrorCode, Geometry, LibraryExecutor, MemoryLog, Registry,
-    Request, Sinks, ToolError,
+    Actor, CommandPath, Context, Envelope, ErrorCode, Geometry, LibraryExecutor, MemoryLog, Phase,
+    Registry, Request, Sinks, ToolError,
 };
 use serde_json::{Value, json};
 
@@ -414,17 +415,50 @@ fn the_project_keeps_the_sizes_until_the_component_is_taken_again() {
     let wide =
         |bench: &Bench| bench.state().component(MOTOR).unwrap()["envelope"]["diameter_mm"].clone();
     assert_eq!(wide(&bench), 36.0);
-    // Named again, it comes as the library has it now, for both.
+    // And a third one in another part.
+    let part = json!({ "part": "cover" });
+    assert!(bench.hand("create_part", part).ok);
+    let beside = json!({ "part": "cover", "on": { "plane": "XY" } });
+    let beside = bench.hand("add_component", motor(beside));
+    assert!(beside.ok, "{beside:?}");
+    // Named again, it comes as the library has it now, for all of them, and
+    // the answer names each.
     let taken = bench.hand(
         "set_feature",
         json!({ "part": "mount", "id": "motor", "set": { "component": MOTOR } }),
     );
     assert!(taken.ok, "{taken:?}");
-    assert_eq!(codes(&taken), ["COMPONENT_UNMEASURED"]);
-    let sent = bench.kernel.last.lock().unwrap().clone();
-    for feature in [2, 3] {
-        assert_eq!(sent["features"][feature]["solid"]["body"]["d_mm"], 36.2);
-    }
+    assert_eq!(taken.affected, ["cover", "mount"]);
+    let mut said: Vec<(&str, &str, &str)> = taken
+        .warnings
+        .iter()
+        .map(|w| {
+            let at = |of: &'static str| match of {
+                "part" => w.part.as_deref().unwrap(),
+                _ => w.feature.as_deref().unwrap(),
+            };
+            (w.code.as_str(), at("part"), at("feature"))
+        })
+        .collect();
+    said.sort_unstable();
+    let open = "COMPONENT_UNMEASURED";
+    assert_eq!(
+        said,
+        [
+            (open, "cover", "motor"),
+            (open, "mount", "motor"),
+            (open, "mount", "spare")
+        ]
+    );
+    assert_eq!(wide(&bench), 36.2);
+    // The same sizes once more change this feature alone.
+    let again = bench.hand(
+        "set_feature",
+        json!({ "part": "mount", "id": "motor", "set": { "component": MOTOR, "offset_mm": 1 } }),
+    );
+    assert_eq!(again.affected, ["mount"]);
+    assert_eq!(codes(&again), [open]);
+    bench.undo();
     bench.undo();
     assert_eq!(wide(&bench), 36.0);
 }
@@ -535,6 +569,29 @@ fn verify_holds_the_mount_against_the_spec() {
     let mut blocked = drilled(6, 3.4, 0.0);
     blocked["in_the_way_mm3"]["shaft"] = json!(24.19);
     failed(blocked, "24.2 mm³ of the part are where the shaft goes");
+    // Turned round, the body is in the plate and no screw reaches it.
+    let turned = json!({ "holes": [], "in_the_way_mm3": { "body": 4321.0, "ears": 0.6 } });
+    failed(turned.clone(), "no screw holds it: no hole of the part");
+    failed(
+        turned,
+        "4321.0 mm³ of the part are where the body goes; 0.6 mm³ of the part are where the ears go",
+    );
+    failed(drilled(0, 3.4, 0.0), "no screw holds it");
+    // A plate far below has holes, and holds nothing.
+    let gap = |mm: f64| {
+        let mut found = drilled(6, 3.4, 0.0);
+        for hole in found["holes"].as_array_mut().unwrap() {
+            hole["gap_mm"] = json!(mm);
+        }
+        found
+    };
+    failed(
+        gap(14.0),
+        "no screw holds it: the part starts 14 mm below its mounting face",
+    );
+    let spaced = verify(gap(1.5), Depth::Full).checks.remove(1);
+    assert_eq!(spaced.status, Status::Passed, "{spaced:?}");
+    assert!(spaced.detail.unwrap().starts_with("1.5 mm between it and"));
     // The kernel was asked for the thread each hole takes.
     let asked = bench.kernel.asked.lock().unwrap()[0].clone();
     assert_eq!(
@@ -560,8 +617,13 @@ fn verify_says_which_mounting_holes_the_part_leaves_out() {
     };
     let some = note(drilled(2, 3.4, 0.0));
     assert!(some.starts_with("held at m1, m2, not at m3"), "{some}");
-    let none = note(drilled(0, 3.4, 0.0));
-    assert!(none.starts_with("no hole of the part goes with"), "{none}");
+    // The screws go through slots, whose ends stand to the side.
+    let mut slots = drilled(6, 3.4, 0.0);
+    for hole in slots["holes"].as_array_mut().unwrap() {
+        hole["near"]["off_mm"] = json!(2.3);
+    }
+    let slots = note(slots);
+    assert!(slots.starts_with("nobody has measured"), "{slots}");
     // A hole that takes m1's screw stands near m2 too: it is not m2's.
     let mut shared = drilled(3, 3.4, 0.0);
     let first = shared["holes"][0]["near"]["at_mm"].clone();
@@ -588,7 +650,116 @@ fn a_component_without_holes_only_needs_its_room() {
         refused(&drilled).2.contains("has no mounting holes"),
         "{drilled:?}"
     );
-    *bench.kernel.mounting.lock().unwrap() = json!({ "holes": [], "in_the_way_mm3": {} });
+    let nothing = json!({ "holes": [], "in_the_way_mm3": {} });
+    *bench.kernel.mounting.lock().unwrap() = nothing.clone();
     let verdict = bench.path.verify(&plan(), Depth::Full, None);
     assert_eq!(verdict.checks[1].status, Status::Passed);
+    // Tape may hold a speed controller that has holes too. A servo needs its
+    // screws.
+    let held = |category: Category| {
+        let mut bench = Bench::new();
+        bench.library(vec![Spec {
+            category,
+            ..spec(MOTOR)
+        }]);
+        assert!(bench.hand("add_component", motor(json!({}))).ok);
+        *bench.kernel.mounting.lock().unwrap() = nothing.clone();
+        let mut verdict = bench.path.verify(&plan(), Depth::Full, None);
+        verdict.checks.remove(1)
+    };
+    assert_eq!(held(Category::Servo).status, Status::Failed);
+    let taped = held(Category::Esc);
+    assert_eq!(taped.status, Status::Passed, "{taped:?}");
+    let said = taped.detail.unwrap();
+    assert!(said.starts_with("no hole of the part goes with"), "{said}");
+}
+
+/// An AI turn on the bench, up to its Verify: the calls of `steps`, then
+/// what the kernel finds at a component from then on.
+fn turn(bench: &mut Bench, steps: &[(&str, Value)]) {
+    let agent = Context::agent(Phase::Act);
+    let mut log = MemoryLog::default();
+    let based_on = bench.path.transactions().revision();
+    bench.path.begin(&agent, based_on, AT, &mut log).unwrap();
+    for (tool, input) in steps {
+        let done = bench.path.call(
+            &agent,
+            Request {
+                tool,
+                input,
+                confirmation: None,
+                at: AT,
+            },
+            &mut log,
+        );
+        assert!(done.ok, "{done:?}");
+    }
+}
+
+#[test]
+fn verify_checks_the_components_of_every_part_a_build_touches() {
+    let mut bench = Bench::new();
+    let cover = |input: Value| patched(motor(input), json!({ "part": "cover" }));
+    assert!(bench.hand("create_part", json!({ "part": "cover" })).ok);
+    let plane = json!({ "on": { "plane": "XY" } });
+    assert!(bench.hand("add_component", cover(plane)).ok);
+    *bench.kernel.mounting.lock().unwrap() = drilled(6, 3.4, 0.8);
+    let ids = |bench: &mut Bench| -> Vec<String> {
+        let verdict = bench.path.verify(&plan(), Depth::Full, None);
+        verdict.checks.into_iter().map(|c| c.id).collect()
+    };
+    // The plan speaks of the mount alone, and the build leaves the cover be.
+    turn(&mut bench, &[("add_component", motor(json!({})))]);
+    assert_eq!(ids(&mut bench), ["tall", "components.mount.motor"]);
+    bench
+        .path
+        .reject(&Context::user(), AT, &mut MemoryLog::default())
+        .unwrap();
+    // It moves the cover's motor too, which nothing in the plan says.
+    let moved = json!({ "part": "cover", "id": "motor", "set": { "offset_mm": 1 } });
+    turn(&mut bench, &[("set_feature", moved)]);
+    assert_eq!(ids(&mut bench), ["tall", "components.cover.motor"]);
+}
+
+#[test]
+fn a_mount_that_was_wrong_before_the_build_is_only_noted() {
+    let mut bench = Bench::new();
+    assert!(bench.hand("add_component", motor(json!({}))).ok);
+    *bench.kernel.mounting.lock().unwrap() = drilled(0, 3.4, 0.0);
+    let verify = |bench: &mut Bench| {
+        let mut verdict = bench.path.verify(&plan(), Depth::Full, None);
+        verdict.checks.remove(1)
+    };
+    // The user put the motor there and has not drilled its holes. Without a
+    // build, that is wrong.
+    assert_eq!(verify(&mut bench).status, Status::Failed);
+    let depth = json!({ "part": "mount", "id": "plate", "set": { "distance_mm": 6 } });
+    turn(&mut bench, &[("set_feature", depth)]);
+    let kept = verify(&mut bench);
+    assert_eq!(kept.status, Status::Passed, "{kept:?}");
+    let said = kept.detail.unwrap();
+    assert!(
+        said.starts_with("as before this build: no screw holds it"),
+        "{said}"
+    );
+    bench
+        .path
+        .reject(&Context::user(), AT, &mut MemoryLog::default())
+        .unwrap();
+    // A motor the build itself adds has to be held.
+    turn(
+        &mut bench,
+        &[("add_component", motor(json!({ "id": "spare" })))],
+    );
+    let verdict = bench.path.verify(&plan(), Depth::Full, None);
+    let status: Vec<Status> = verdict.checks.iter().map(|c| c.status).collect();
+    assert_eq!(status, [Status::Passed, Status::Passed, Status::Failed]);
+}
+
+/// `base` with the keys of `patch`.
+fn patched(mut base: Value, patch: Value) -> Value {
+    for (key, value) in patch.as_object().unwrap() {
+        base[key] = value.clone();
+    }
+    base
 }

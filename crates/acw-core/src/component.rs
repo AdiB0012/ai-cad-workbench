@@ -13,6 +13,18 @@ use acw_rules::component::{Feature, MountingHole};
 
 use crate::graph::HoleKind;
 
+/// The spec that `components.lock` holds as `spec` under `id` (F-402), or that
+/// it cannot be read. The file may come with a project from another computer,
+/// and what is wrong with it is told in its own words, so the message leaves
+/// that out: it goes to the model without a mark (NF-12).
+pub fn pinned(id: &str, spec: &serde_json::Value) -> Result<Spec, String> {
+    Spec::pinned(id, spec).map_err(|_| UNREADABLE.to_string())
+}
+
+/// What a refusal says of a spec in `components.lock` that cannot be read.
+pub const UNREADABLE: &str = "the sizes components.lock holds of this component cannot be read; \
+                              name the component again to take the library's";
+
 /// The mounting holes, as a hole's `at.item` names them.
 pub const HOLES: &str = "mount.holes";
 

@@ -4,16 +4,20 @@ The core asks this about a `component` feature; no tool's input names it.
 The answer is in the component's own frame, in which the part lies below the
 mounting face, and says for each mounting hole:
 
+- `gap_mm`: how far below the mounting face the part starts there. Left out
+  where it reaches the face.
 - `wall_mm`: how thick the part is there, from where it starts to where it
   ends. Left out where nothing of the part lies under the hole.
 - `open_mm`: how deep a pin of the hole's `d_mm` goes in from there. Left
   out where it goes all the way through.
 - `near`: the part's round hole nearest to it, with where its axis stands
   (`at_mm`), how far that is off (`off_mm`) and how wide the hole is
-  (`d_mm`). Left out where there is none.
+  (`d_mm`). Left out where there is none. The round end of a slot counts as
+  one, and a rounded corner does not.
 
-`in_the_way_mm3` gives, for the boss, the shaft and a body that reaches
-below the mounting face, how much of the part is where they are.
+`in_the_way_mm3` gives, for the component's body, its ears, its boss and its
+shaft, how much of the part is where they are, on both sides of the mounting
+face.
 
 These are measurements. What they mean for the check is the core's to say.
 """
@@ -35,7 +39,7 @@ from OCP.IntCurvesFace import IntCurvesFace_ShapeIntersector
 from OCP.TopAbs import TopAbs_REVERSED
 from OCP.TopoDS import TopoDS_Face, TopoDS_Shape
 
-from acw_geometry.component import below
+from acw_geometry.component import pieces
 from acw_geometry.naming import faces_of
 
 # How many directions round a hole are looked at, and how far from its
@@ -47,7 +51,7 @@ RINGS = (1.0, 1.5)
 HELD = 0.5
 # Two faces of the part within this of each other are one level (mm).
 LEVEL_MM = 0.05
-# How far the pin and what reaches below the face are drawn in, so a snug
+# How far the pin and what the component takes up are drawn in, so a snug
 # hole is no obstacle (mm to a side).
 SNUG_MM = 0.02
 SLACK_MM = 0.2
@@ -56,6 +60,9 @@ SLACK_MM = 0.2
 NEAR = 2.0
 # Two axes closer than this, in radians, are parallel.
 SAME_DIRECTION = 1e-6
+# A round face goes round this far at least to be a hole, or the end of a
+# slot: half a turn, less the kernel's noise. A rounded corner goes round less.
+HALF_TURN = math.pi - 1e-6
 
 
 @dataclass(frozen=True)
@@ -80,11 +87,11 @@ def measure(bodies: list[TopoDS_Shape], stands: gp_Ax3, solid: dict[str, Any],
         ray = IntCurvesFace_ShapeIntersector()
         ray.Load(body, 1e-7)
         rays.append(ray)
-    bores = [bore for body in moved for face in faces_of(body) if (bore := _bore(face))]
+    bores = [bore for body in moved for bore in _bores(body)]
     holes = [_hole(hole["id"], hole["at_mm"], pins[hole["id"]], rays, bores)
              for hole in solid.get("holes", []) if hole["id"] in pins]
     blocked = {}
-    for name, shape in below(solid, SLACK_MM).items():
+    for name, shape in pieces(solid, SLACK_MM).items():
         volume = sum(_shared(body, shape) for body in moved)
         if volume > 0:
             blocked[name] = volume
@@ -114,9 +121,11 @@ def _hole(hid: str, at: list[float], d: float, rays: list[IntCurvesFace_ShapeInt
     # The first level of the part round the hole, on the ring that meets
     # most of it.
     best: list[Span] = []
+    starts = []
     for width in RINGS:
         met = [spans[0] for a in ring
                if (spans := _spans(rays, x + width * d * math.cos(a), y + width * d * math.sin(a)))]
+        starts += [s.start for s in met]
         top = min((s.start for s in met), default=0.0)
         level = [s for s in met if s.start - top <= LEVEL_MM]
         if len(level) > len(best):
@@ -124,6 +133,10 @@ def _hole(hid: str, at: list[float], d: float, rays: list[IntCurvesFace_ShapeInt
     if len(best) < HELD * AROUND:
         return out
     start, end = min(s.start for s in best), max(s.end for s in best)
+    # A nut's pocket or a countersink may lie between the hole and what
+    # touches the component.
+    if min(starts) > LEVEL_MM:
+        out["gap_mm"] = min(starts)
     out["wall_mm"] = end - start
     pin = d / 2 - SNUG_MM
     tried = [(x, y), *((x + pin * math.cos(a), y + pin * math.sin(a)) for a in ring)]
@@ -141,23 +154,32 @@ def _hole(hid: str, at: list[float], d: float, rays: list[IntCurvesFace_ShapeInt
     return out
 
 
-def _bore(face: TopoDS_Face) -> tuple[float, float, float, float, float] | None:
-    """A round hole of the part that runs square to the mounting face: its
-    axis, its radius, and the depths it runs between."""
-    surface = BRepAdaptor_Surface(face)
-    if surface.GetType() != GeomAbs_Cylinder:
-        return None
-    cylinder = surface.Cylinder()
-    axis = cylinder.Axis()
-    if not axis.Direction().IsParallel(gp_Dir(0.0, 0.0, 1.0), SAME_DIRECTION):
-        return None
-    # A cylinder's own normal points out of it, so a hole's face is reversed.
-    if (face.Orientation() == TopAbs_REVERSED) != cylinder.Direct():
-        return None
-    ends = [surface.Value(surface.FirstUParameter(), v).Z()
-            for v in (surface.FirstVParameter(), surface.LastVParameter())]
-    centre = axis.Location()
-    return centre.X(), centre.Y(), cylinder.Radius(), -max(ends), -min(ends)
+def _bores(body: TopoDS_Shape) -> list[tuple[float, float, float, float, float]]:
+    """The round holes of `body` that run square to the mounting face, a
+    slot's ends among them: each one's axis, its radius, and the depths it
+    runs between."""
+    # One hole may have its wall in pieces, side by side round its axis.
+    walls: dict[tuple[float, float, float], list[tuple[float, float, float]]] = {}
+    for face in faces_of(body):
+        surface = BRepAdaptor_Surface(face)
+        if surface.GetType() != GeomAbs_Cylinder:
+            continue
+        cylinder = surface.Cylinder()
+        axis = cylinder.Axis()
+        if not axis.Direction().IsParallel(gp_Dir(0.0, 0.0, 1.0), SAME_DIRECTION):
+            continue
+        # A cylinder's own normal points out of it, so a hole's face is
+        # reversed.
+        if (face.Orientation() == TopAbs_REVERSED) != cylinder.Direct():
+            continue
+        ends = [surface.Value(surface.FirstUParameter(), v).Z()
+                for v in (surface.FirstVParameter(), surface.LastVParameter())]
+        centre = axis.Location()
+        at = (round(centre.X(), 6), round(centre.Y(), 6), round(cylinder.Radius(), 6))
+        walls.setdefault(at, []).append(
+            (surface.LastUParameter() - surface.FirstUParameter(), -max(ends), -min(ends)))
+    return [(*at, min(low for _, low, _ in pieces), max(high for _, _, high in pieces))
+            for at, pieces in walls.items() if sum(turn for turn, _, _ in pieces) >= HALF_TURN]
 
 
 def _shared(body: TopoDS_Shape, shape: TopoDS_Shape) -> float:

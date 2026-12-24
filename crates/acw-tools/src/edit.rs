@@ -131,17 +131,30 @@ pub fn set_feature(
     let mut warnings: Vec<Warning> = crate::add::fit_warning(model, part, id, &change, &[id])
         .into_iter()
         .collect();
+    let mut affected = vec![part.to_string()];
     if let Some(named) = named {
         let mut after = model.clone();
         if after.apply(&change).is_ok()
             && let Some(spec) = component::pinned(&after, named)?
         {
             warnings.extend(component::warnings(&spec, library, part, id));
+            // The project holds one spec of a component, so other sizes
+            // reach every part that has it.
+            if model.component(named) != after.component(named) {
+                for (other, feature) in component::places(&after, named) {
+                    if other != part {
+                        affected.push(other.to_string());
+                    }
+                    if (other, feature) != (part, id) {
+                        warnings.extend(component::warnings(&spec, library, other, feature));
+                    }
+                }
+            }
         }
     }
     Ok(Outcome {
         change: serde_json::to_value(&change).ok(),
-        affected: vec![part.to_string()],
+        affected,
         measure_from: Some(FeatureAt {
             part: part.to_string(),
             feature: id.to_string(),

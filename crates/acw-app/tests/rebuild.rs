@@ -1096,12 +1096,12 @@ fn verify_holds_a_mount_s_holes_against_the_motor_s_own() {
     let revision = path.transactions().revision();
     path.begin(&agent, revision, "2026-12-24T10:00:00Z", &mut log)
         .unwrap();
-    let mut change = |path: &mut CommandPath, set: Value| {
+    let mut change = |path: &mut CommandPath, id: &str, set: Value| {
         let done = path.call(
             &agent,
             Request {
                 tool: "set_feature",
-                input: &json!({ "part": "motor_mount", "id": "screws", "set": set }),
+                input: &json!({ "part": "motor_mount", "id": id, "set": set }),
                 confirmation: None,
                 at: "2026-12-24T10:00:00Z",
             },
@@ -1117,13 +1117,13 @@ fn verify_holds_a_mount_s_holes_against_the_motor_s_own() {
         (found.status, found.detail.clone().unwrap_or_default())
     };
 
-    let (status, said) = change(&mut path, json!({ "diameter_mm": 3.5 }));
+    let (status, said) = change(&mut path, "screws", json!({ "diameter_mm": 3.5 }));
     assert_eq!(status, Status::Passed, "{said}");
     // It passes, and still says that nobody has measured the motor.
     assert!(said.contains("measured"), "{said}");
 
     // Too narrow for an M3 screw.
-    let (status, said) = change(&mut path, json!({ "diameter_mm": 2.9 }));
+    let (status, said) = change(&mut path, "screws", json!({ "diameter_mm": 2.9 }));
     assert_eq!(status, Status::Failed, "{said}");
 
     // Typed positions a millimetre further out than the motor has them.
@@ -1132,8 +1132,35 @@ fn verify_holds_a_mount_s_holes_against_the_motor_s_own() {
         json!({ "id": format!("t{k}"), "at_mm": [13.7 * cos, 13.7 * sin] })
     };
     let typed: Vec<Value> = (0..6).map(|k| round(f64::from(k))).collect();
-    let (status, said) = change(&mut path, json!({ "diameter_mm": 3.4, "at": typed }));
+    let (status, said) = change(
+        &mut path,
+        "screws",
+        json!({ "diameter_mm": 3.4, "at": typed }),
+    );
     assert_eq!(status, Status::Failed, "{said}");
+
+    // Its own positions again, and the motor turned round into the plate,
+    // then 3 mm too deep, then far above it.
+    let own = json!({ "at": { "component": "motor", "item": "mount.holes" } });
+    let (status, said) = change(&mut path, "screws", own);
+    assert_eq!(status, Status::Passed, "{said}");
+    for (set, why) in [
+        (json!({ "reverse": true }), "where the body goes"),
+        (
+            json!({ "reverse": false, "offset_mm": -3 }),
+            "where the body goes",
+        ),
+        (
+            json!({ "offset_mm": 20 }),
+            "the part starts 20 mm below its mounting face",
+        ),
+    ] {
+        let (status, said) = change(&mut path, "motor", set);
+        assert_eq!(status, Status::Failed, "{said}");
+        assert!(said.contains(why), "{said}");
+    }
+    let (status, said) = change(&mut path, "motor", json!({ "offset_mm": 0 }));
+    assert_eq!(status, Status::Passed, "{said}");
 }
 
 #[test]

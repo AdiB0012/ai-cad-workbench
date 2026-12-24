@@ -34,11 +34,11 @@
 //!   check comes after the assertions, as `parameters.<name>`; an
 //!   assertion's id holds no period, so the two cannot meet.
 //! - **A component is held where its spec says.** In each part the plan's
-//!   assertions name, code checks every bought component on its own, as
-//!   `components.<part>.<feature>`: the part's holes meet the component's
-//!   mounting holes and let the screws in, and nothing is where its shaft
-//!   or its body goes (F-404; [`crate::mounting`]). The model writes no
-//!   assertion for it, so it cannot leave it out.
+//!   assertions name or the build changed, code checks every bought
+//!   component on its own, as `components.<part>.<feature>`: the part's
+//!   holes meet the component's mounting holes and let the screws in, and
+//!   nothing is where the component stands (F-404; [`crate::mounting`]).
+//!   The model writes no assertion for it, so it cannot leave it out.
 //! - **After each step, only what is kept.** [`Depth::Quick`] reads the
 //!   rebuilds the gate kept and asks the kernel nothing, so it is cheap
 //!   enough to run after every call of a turn. What needs the kernel, and
@@ -152,11 +152,12 @@ impl Verdict {
     }
 }
 
-/// Measures `plan`'s assertions on `state`. With `parts`, only the
-/// assertions about those parts. Nothing changes but the results the gate
-/// keeps.
+/// Measures `plan`'s assertions on `state`, a build on top of `before` while
+/// one is open. With `parts`, only the assertions about those parts. Nothing
+/// changes but the results the gate keeps.
 pub fn verify(
     plan: &SubmitPlanInput,
+    before: Option<&ProjectState>,
     state: &ProjectState,
     gate: &mut Gate,
     depth: Depth,
@@ -181,7 +182,7 @@ pub fn verify(
             .iter()
             .filter_map(|a| a.part.as_ref().map(|part| part.as_str()))
             .collect();
-        checks.extend(crate::mounting::checks(&named, state, gate));
+        checks.extend(crate::mounting::checks(&named, before, state, gate));
     }
     Verdict { checks }
 }
