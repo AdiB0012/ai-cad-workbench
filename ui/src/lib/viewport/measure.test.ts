@@ -106,7 +106,7 @@ describe('measure', () => {
 
   it('gives two faces their distance and angle, and says why one fails', async () => {
     const { read, whats } = core({ distance: { distance_mm: 6 }, angle: { angle_deg: 180 } });
-    expect(texts(await measure([top, bottom], read))).toEqual([['Distance', '6.00 mm'], ['Angle', '180.00°']]);
+    expect(texts(await measure([top, bottom], read))).toEqual([['Distance', '6.00 mm'], ['Angle', '180.00 deg']]);
     expect(whats()).toEqual(['axis_distance', 'distance', 'angle']);
     const dies = core({ distance: { distance_mm: 6 }, angle: refused('WORKER_CRASHED', 'the worker died') });
     expect((await measure([top, bottom], dies.read))[1]).toEqual({
@@ -132,9 +132,12 @@ describe('measure', () => {
     expect(stood.asked.at(-1)).toEqual({ part: 'plate', place: 'base', to_part: 'gear', to_place: 'drive', what: 'distance' });
 
     // One of them has no place yet.
-    const lines = await measure([at(top, 'base'), { ...gear, place: null }], stood.read);
+    const lines = await measure([at(top, 'base'), { ...gear, place: null, unplaced: true }], stood.read);
     expect(lines[0]).toEqual({ key: 'viewport.measureNoPlace', params: { part: 'gear' }, tone: 'note' });
     expect(stood.asked.at(-1)).toEqual({ part: 'plate', place: 'base', to_part: 'gear', what: 'distance' });
+    // Or neither has, also where the view shows places.
+    const none = await measure([{ ...top, place: null, unplaced: true }, { ...gear, place: null, unplaced: true }], stood.read);
+    expect(none.slice(0, 2).map((l) => [l.key, l.params.part])).toEqual([['viewport.measureNoPlace', 'plate'], ['viewport.measureNoPlace', 'gear']]);
   });
 
   it('tells two places of one part apart, and measures at one place by itself', async () => {

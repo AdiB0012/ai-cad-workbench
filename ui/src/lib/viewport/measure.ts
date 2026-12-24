@@ -20,6 +20,8 @@ export interface Picked<Ref = FaceRef | EdgeRef> {
   part: string;
   /** The place it was picked at, in Assemble mode: the part is measured where it stands there. */
   place?: string | null;
+  /** Whether the view shows parts at their places and this one has none yet. */
+  unplaced?: boolean;
   /**
    * Whether the view shows the part turned otherwise than it is measured, as
    * on its plate in Print prep: X, Y and Z would then not be the view's.
@@ -32,7 +34,7 @@ export interface Picked<Ref = FaceRef | EdgeRef> {
 export interface Line {
   key: MessageKey;
   params: Record<string, string>;
-  /** The value with its unit, as the line shows it, to be copied. */
+  /** The value with its unit, to be copied. A length and an angle can go into an expression as they are. */
   copy?: string;
   /** Not a value: it says what the values are about, or why there are none. */
   tone?: 'note' | 'failed';
@@ -74,7 +76,8 @@ export function refForEdge(names: string[][], [one, other]: [number, number]): E
 /** A length as the window shows it: to 0.01 mm (NF-21). */
 const shown = (value: number) => value.toFixed(2);
 
-const UNITS = { mm: ' mm', mm2: ' mm²', deg: '°' } as const;
+/** Units as they are copied: those of a length and an angle are an expression's (F-102). */
+const UNITS = { mm: ' mm', mm2: ' mm²', deg: ' deg' } as const;
 
 /** The line of one value: its message has the unit, which the copy needs too. */
 function line(key: MessageKey, value: number, unit: keyof typeof UNITS = 'mm', params: Record<string, string> = {}): Line {
@@ -219,7 +222,7 @@ export async function measure(
 
 /** Says which of two parts were measured as modeled rather than where they stand. */
 function asModeled(first: Picked, second: Picked): Line[] {
-  const loose = [first, second].filter((p) => (p.place ?? null) === null);
-  if (loose.length === 2) return [{ key: 'viewport.measureAsModeled', params: {}, tone: 'note' }];
-  return loose.map(({ part }) => ({ key: 'viewport.measureNoPlace', params: { part }, tone: 'note' }));
+  const loose = [first, second].filter((p) => p.unplaced);
+  if (loose.length > 0) return loose.map(({ part }) => ({ key: 'viewport.measureNoPlace', params: { part }, tone: 'note' }));
+  return (first.place ?? null) === null ? [{ key: 'viewport.measureAsModeled', params: {}, tone: 'note' }] : [];
 }

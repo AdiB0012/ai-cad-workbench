@@ -125,11 +125,11 @@ test('each value is copied with its unit, by its button or from the palette', as
   await clickAt(page, [52, 0, 4]);
   await clickAt(page, [52, -20, 2]);
   await expect(values(page)).toHaveCount(2);
-  await measured(page).getByRole('button', { name: 'Copy 90.00°' }).click();
-  await expect(measured(page).getByRole('button', { name: 'Copied 90.00°' })).toBeVisible();
-  expect(await pasted()).toBe('90.00°');
+  await measured(page).getByRole('button', { name: 'Copy 90.00 deg' }).click();
+  await expect(measured(page).getByRole('button', { name: 'Copied 90.00 deg' })).toBeVisible();
+  expect(await pasted()).toBe('90.00 deg');
   // The button offers it again after a moment.
-  await expect(measured(page).getByRole('button', { name: 'Copy 90.00°' })).toBeVisible();
+  await expect(measured(page).getByRole('button', { name: 'Copy 90.00 deg' })).toBeVisible();
 
   await page.keyboard.press('Control+K');
   await page.getByRole('dialog', { name: 'Command palette' }).getByRole('combobox').fill('Copy 0.00 mm');
@@ -142,9 +142,9 @@ test('each value is copied with its unit, by its button or from the palette', as
     navigator.clipboard.writeText = () => Promise.reject(new Error('not allowed'));
     document.addEventListener('copy', () => say((document.activeElement as HTMLTextAreaElement).value));
   });
-  await measured(page).getByRole('button', { name: 'Copy 90.00°' }).click();
-  await expect(measured(page).getByRole('button', { name: 'Copied 90.00°' })).toBeVisible();
-  expect(await page.evaluate(() => (window as unknown as { __copied: string }).__copied)).toBe('90.00°');
+  await measured(page).getByRole('button', { name: 'Copy 90.00 deg' }).click();
+  await expect(measured(page).getByRole('button', { name: 'Copied 90.00 deg' })).toBeVisible();
+  expect(await page.evaluate(() => (window as unknown as { __copied: string }).__copied)).toBe('90.00 deg');
   expect(errors).toEqual([]);
 });
 
@@ -170,4 +170,44 @@ test('the values that are there show while the gap is worked out, and an answer 
   await expect(values(page)).toHaveCount(0);
   await page.evaluate(() => (window as unknown as { __release: () => void }).__release());
   await expect(values(page)).toHaveText(['Area: 1600.00 mm²']);
+});
+
+test('on its plate, a part that lies turned gives no X, Y and Z, and gives them again in Design mode', async ({ page }) => {
+  const { errors } = await openMount(page);
+  await lookAtHoles(page);
+  await clickAt(page, [...HOLES.left]);
+  await clickAt(page, [...HOLES.right]);
+  await expect(values(page)).toHaveCount(5);
+  await page.evaluate(async () => {
+    const core = window.__acwMockCore!;
+    const { slices } = await core.invoke('project_snapshot');
+    const input = { part: 'motor_mount', up: '+X' };
+    await core.invoke('edit_call', { tool: 'set_orientation', input, label: 'Orient', based_on: slices.project!.revision });
+  });
+  const mode = (name: string) => page.getByRole('navigation', { name: 'Mode' }).getByRole('button', { name });
+  await mode('Print prep').click();
+  await expect(canvas(page)).toHaveAttribute('data-picked', '2');
+  await expect(values(page)).toHaveText(['Centre distance: 16.00 mm', 'Shortest distance: 12.60 mm']);
+  await mode('Design').click();
+  await expect(values(page)).toHaveCount(5);
+
+  // The right-click menu's measurement does the same with the selection.
+  const selection = page.getByRole('region', { name: 'Selection' });
+  const measureSelection = async () => {
+    await page.keyboard.press('Control+K');
+    const palette = page.getByRole('dialog', { name: 'Command palette' });
+    await palette.getByRole('combobox').fill('Measure');
+    await palette.locator('[data-action-id="selection.measure"]').click();
+  };
+  await page.getByRole('button', { name: 'Select', exact: true }).click();
+  await clickAt(page, [...HOLES.left]);
+  const [x, y] = await page.evaluate((p) => window.__acwScene!.screenPoint(p), [...HOLES.right] as [number, number, number]);
+  await canvas(page).click({ position: { x: x!, y: y! }, modifiers: ['Shift'] });
+  await measureSelection();
+  await expect(selection.getByRole('status').getByRole('listitem')).toHaveCount(5);
+  await mode('Print prep').click();
+  await expect(selection.getByRole('status')).toHaveCount(0);
+  await measureSelection();
+  await expect(selection.getByRole('status').getByRole('listitem')).toHaveText(['Centre distance: 16.00 mm', 'Shortest distance: 12.60 mm']);
+  expect(errors).toEqual([]);
 });

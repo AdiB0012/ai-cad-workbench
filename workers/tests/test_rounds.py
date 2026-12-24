@@ -81,10 +81,12 @@ def test_a_pin_has_a_diameter_and_a_length() -> None:
     pin = {"diameter_mm": pytest.approx(5), "length_mm": pytest.approx(8)}
     assert measured("diameter", face("boss.side[c]"), features=boss(5, 8)) == pin
     assert measured("diameter", edge("boss.end", "boss.side[c]"), features=boss(5, 8)) == pin
-    # The rounding at its foot and the chamfer at its tip belong to it.
-    dressed = [*boss(5, 8), fillet("foot", [{"id": "f", **edge("plate.end", "boss.side[c]")}], 1.0),
-               chamfer("tip", [{"id": "t", **edge("boss.end", "boss.side[c]")}], 0.5)]
-    assert measured("diameter", face("boss.side[c]"), features=dressed) == pin
+    # What is at its foot and at its tip belongs to it, rounded or chamfered.
+    for at_foot, at_tip in ((fillet, chamfer), (chamfer, fillet)):
+        dressed = [*boss(5, 8),
+                   at_foot("foot", [{"id": "f", **edge("plate.end", "boss.side[c]")}], 1.0),
+                   at_tip("tip", [{"id": "t", **edge("boss.end", "boss.side[c]")}], 0.5)]
+        assert measured("diameter", face("boss.side[c]"), features=dressed) == pin
 
 
 @pytest.mark.parametrize("kind", ["fillet", "chamfer"])
@@ -97,6 +99,26 @@ def test_what_leads_into_a_hole_counts_for_its_depth(kind: str) -> None:
     # The mouth itself is as wide as it opens, and no wall ends there.
     assert measured("diameter", edge("plate.end", "mouth.face[m]"), features=features) == {
         "diameter_mm": pytest.approx(5.6)}
+
+
+@pytest.mark.parametrize("between", [("mouth.face[m]", "h[a].wall"),
+                                     ("plate.end", "mouth.face[m]")])
+def test_a_rounding_beside_a_chamfer_counts_for_the_depth_too(between: tuple[str, str]) -> None:
+    features = [*drilled(), chamfer("mouth", [{"id": "m", **edge("plate.end", "h[a].wall")}], 0.8),
+                fillet("soft", [{"id": "s", **edge(*between)}], 0.5)]
+    assert measured("diameter", face("h[a].wall"), features=features) == {
+        "diameter_mm": pytest.approx(4), "depth_mm": pytest.approx(6)}
+
+
+@pytest.mark.parametrize("kind", ["fillet", "chamfer", "both"])
+def test_the_edge_of_a_blind_holes_floor_counts_for_its_depth(kind: str) -> None:
+    floor = [{"id": "f", **edge("h[a].floor", "h[a].wall")}]
+    blind = [*plate(), hole("h", [("a", 3.0, 2.0)], 4.0, depth_mm=4.5),
+             fillet("low", floor, 0.8) if kind == "fillet" else chamfer("low", floor, 0.8)]
+    if kind == "both":
+        blind.append(fillet("soft", [{"id": "s", **edge("h[a].floor", "low.face[f]")}], 0.3))
+    assert measured("diameter", face("h[a].wall"), features=blind) == {
+        "diameter_mm": pytest.approx(4), "depth_mm": pytest.approx(4.5)}
 
 
 def test_the_point_a_drill_leaves_does_not_count() -> None:
@@ -116,6 +138,21 @@ def test_the_point_a_drill_leaves_does_not_count() -> None:
         "diameter_mm": pytest.approx(20), "length_mm": pytest.approx(12)}
 
 
+def test_a_cone_down_to_a_narrower_hole_does_not_count() -> None:
+    # 4 mm wide for 5 mm, then a cone to a hole 2 mm wide that runs on.
+    corners = [[1, 0], [10, 0], [10, 12], [2, 12], [2, 7], [1, 6]]
+    names = ["bottom", "outside", "top", "bore", "step", "narrow"]
+    turned = [sketch("half", [{"id": name, "line": {"from_mm": corners[i],
+                                                    "to_mm": corners[(i + 1) % 6]}}
+                              for i, name in enumerate(names)], plane="XZ"),
+              revolve("block", "half", {"axis": "Z", "reverse": False})]
+    assert measured("diameter", face("block.side[bore]"), features=turned) == {
+        "diameter_mm": pytest.approx(4), "depth_mm": pytest.approx(5)}
+    # For the narrower hole the same cone is its mouth.
+    assert measured("diameter", face("block.side[narrow]"), features=turned) == {
+        "diameter_mm": pytest.approx(2), "depth_mm": pytest.approx(7)}
+
+
 def test_what_goes_round_by_half_or_less_has_a_radius_only() -> None:
     rounded = [*plate(), fillet("corner", [
         {"id": "c", **edge("plate.side[e_front]", "plate.side[e_left]")}], 3.0)]
@@ -129,6 +166,20 @@ def test_what_goes_round_by_half_or_less_has_a_radius_only() -> None:
     assert measured("length", arc, features=rounded)["length_mm"] == pytest.approx(1.5 * math.pi)
     for flat in (face("plate.end"), edge("plate.end", "plate.side[e_front]")):
         assert refused("diameter", flat).code == "INVALID_INPUT"
+
+
+def test_a_fillet_in_pieces_is_still_no_hole() -> None:
+    # Two notches cut the corner's rounding into three pieces, one above the other.
+    corner = {**face("corner.face[c]"), "expect": "all"}
+    notches = [feature for z in (1.0, 4.0) for feature in (
+        sketch(f"at_{z:.0f}", rect("n", -21, -11, -14, -4), offset_mm=z),
+        extrude(f"notch_{z:.0f}", f"at_{z:.0f}", 1.0, "cut"))]
+    rounded = [*plate(), fillet("corner", [
+        {"id": "c", **edge("plate.side[e_front]", "plate.side[e_left]")}], 3.0), *notches]
+    assert measured("area", corner, features=rounded)["area_mm2"] == pytest.approx(6 * math.pi)
+    stopped = refused("diameter", corner, features=rounded)
+    assert stopped.code == "INVALID_INPUT" and "radius" in str(stopped)
+    assert measured("radius", corner, features=rounded)["radius_mm"] == pytest.approx(3)
 
 
 def test_a_hole_that_a_gap_cuts_in_two_is_measured_as_one() -> None:

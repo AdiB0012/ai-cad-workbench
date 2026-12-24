@@ -819,7 +819,7 @@ A warning of a print check holds a part at Modeled (AD-17). Some parts are fine 
 | `axis_distance` | two, one of them round at least | `distance_mm`, and `along_mm`, the same way along X, Y and Z, never below 0 |
 
 - **A diameter** belongs to what goes round by more than half. A fillet or the end of a slot has a radius only, and `diameter` is `INVALID_INPUT`.
-- **The depth of a hole** counts what leads into it: a chamfer, a countersink and every rounding on its axis. The cone that a drill leaves at the bottom does not count. The length of a pin counts its chamfered or rounded ends the same way. The rim of a hole gives the depth of the hole it ends.
+- **The depth of a hole** counts the chamfers, the countersinks and the roundings on its axis, at its mouth and round its floor. The cone that a drill leaves at the bottom does not count, nor does one down to a narrower hole. The length of a pin counts its chamfered or rounded tip and foot the same way. The rim of a hole gives the depth of the hole it ends.
 - **An axis distance** lies square to the axes. A straight edge counts by its line and a flat face by its plane, so a hole can be measured from its centre to a side of the part. Two axes that slant or cross have no one distance: `INVALID_INPUT`.
 - **Where a part stands.** With `place`, the part is measured at that place, along the project's axes (2.22). Without it, it is measured as modeled, along its own.
 - **Two parts.** `to_part` says which part the second reference is of, and `to_place` where it stands. `to_place` alone means another place of the same part. `distance` without references is the gap between the two whole parts; it is 0 when they touch or overlap. Only `distance`, `angle` and `axis_distance` take two parts.

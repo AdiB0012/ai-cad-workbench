@@ -210,9 +210,17 @@
     return { faces, edges };
   }
 
-  /** Whether the view shows `body` turned but has no place to measure it at: on its plate (F-506). */
-  const turnedIn = ({ place, pose }: Stand) =>
-    place === null && (pose?.rotation.some((row, i) => row.some((c, j) => Math.abs(c - (i === j ? 1 : 0)) > 1e-9)) ?? false);
+  /** Whether the view shows `body` turned otherwise than as modeled. */
+  const isTurned = ({ pose }: Stand) =>
+    pose?.rotation.some((row, i) => row.some((c, j) => Math.abs(c - (i === j ? 1 : 0)) > 1e-9)) ?? false;
+
+  /** How the view shows `body`, for what is measured on it. On its plate a part is turned but has no place to measure it at (F-506). */
+  const shownAs = (body: Stand) => ({
+    part: body.part,
+    place: body.place,
+    unplaced: sceneMode === 'assemble' && body.place === null,
+    turned: body.place === null && isTurned(body),
+  });
 
   /** Picks the edge or face under the canvas point `x`, `y` to be measured; a third pick starts again. */
   function pickAt(x: number, y: number): void {
@@ -222,13 +230,13 @@
       return;
     }
     const ref = 'face' in at ? refFor(body.faces, at.face) : refForEdge(body.faces, at.faces);
-    const picked = { part: body.part, place: body.place, turned: turnedIn(body), ref };
+    const picked = { ...shownAs(body), ref };
     picks = [...(picks.length >= 2 ? [] : picks), { at, picked, stamp: stampOf(body) }];
   }
 
-  /** What the values measured on `body` rest on: the shape of its whole part, and where that stands. */
-  function stampOf({ part, pose }: Stand): string {
-    return JSON.stringify([core.meshes.find((m) => m.part === part)?.bodies.map((b) => b.handle), pose]);
+  /** What the values measured on `body` rest on: the shape of its whole part, and where and how that stands in the view. */
+  function stampOf(body: Stand): string {
+    return JSON.stringify([core.meshes.find((m) => m.part === body.part)?.bodies.map((b) => b.handle), body.pose, shownAs(body)]);
   }
 
   /** Whether the viewport waits for a click on a piece of a joint (F-507). */
@@ -297,11 +305,11 @@
     const kept = picks.flatMap(({ at, picked }) => {
       for (const body of shown.filter((s) => s.part === picked.part && s.place === picked.place)) {
         if (body.key === at.body) {
-          return [{ at, picked, stamp: stampOf(body) }];
+          return [{ at, picked: { ...picked, ...shownAs(body) }, stamp: stampOf(body) }];
         }
         const now = found(picked.ref, body);
         if (now) {
-          return [{ at: now, picked: { ...picked, turned: turnedIn(body) }, stamp: stampOf(body) }];
+          return [{ at: now, picked: { ...picked, ...shownAs(body) }, stamp: stampOf(body) }];
         }
       }
       return [];
@@ -514,6 +522,7 @@
     const current = new ViewportScene(canvas, colors());
     scene = current;
     menu.touching = (start) => contactOf(start, core.meshes, loadedBodies);
+    menu.turned = (part) => inScene.some((s) => s.part === part && isTurned(s));
     menu.flat = (piece) => isFlat(piece, core.meshes, loadedBodies);
     shownView = current.view;
     current.onmove = (byUser) => {
@@ -647,6 +656,7 @@
       current.dispose();
       scene = null;
       menu.touching = null;
+      menu.turned = null;
       menu.flat = null;
       loader.clear();
       ghostLoader.clear();
@@ -889,8 +899,9 @@
     });
   });
 
-  // What the menu measured was about the selection and the model as they were.
+  // What the menu measured was about the selection, the model and the view as they were.
   $effect(() => {
+    void view.mode;
     void core.selectedRefs;
     void core.project?.revision;
     menu.clearMeasured();

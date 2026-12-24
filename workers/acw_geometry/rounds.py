@@ -4,10 +4,9 @@
   half: a caliper finds two opposite sides there. What goes round less, such
   as a fillet or the end of a slot, has a radius and no diameter.
 - **Along.** How deep a hole goes, or how long a pin is: how far its round
-  wall reaches along the axis, with what leads into it. A chamfer or a
-  countersink at a hole's mouth, a pin's chamfered tip and every rounding
-  count; the cone a drill leaves at the bottom does not. A round edge
-  has the depth or the length of the wall it ends.
+  wall reaches along the axis, with the chamfers, the countersinks and the
+  roundings at both of its ends. The cone a drill leaves at the bottom does
+  not count. A round edge has the depth or the length of the wall it ends.
 - **Between axes.** How far apart two axes are, square to them, and that way
   along X, Y and Z. A straight edge counts by its line and a flat face by its
   plane, so a hole can be measured from its centre to a side too. One of the
@@ -24,18 +23,24 @@ from OCP.Bnd import Bnd_Box
 from OCP.BRepAdaptor import BRepAdaptor_Curve, BRepAdaptor_Surface
 from OCP.BRepBndLib import BRepBndLib
 from OCP.BRepGProp import BRepGProp_Face
+from OCP.collections import (
+    IndexedDataMap_TopoDS_Shape_List_TopoDS_Shape_TopTools_ShapeMapHasher as FacesOfEdges,
+)
 from OCP.GeomAbs import (
     GeomAbs_Circle,
     GeomAbs_Cone,
     GeomAbs_Cylinder,
+    GeomAbs_Plane,
     GeomAbs_Sphere,
     GeomAbs_Torus,
 )
 from OCP.gp import gp_Ax1, gp_Ax3, gp_Dir, gp_Pnt, gp_Trsf, gp_Vec
+from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE
+from OCP.TopExp import TopExp
 from OCP.TopLoc import TopLoc_Location
 from OCP.TopoDS import TopoDS, TopoDS_Edge, TopoDS_Face, TopoDS_Shape
 
-from acw_geometry.naming import edges_of, faces_of
+from acw_geometry.naming import ShapeSet, edges_of
 from acw_geometry.placing import (
     SAME_POINT_MM,
     SAME_WAY_RAD,
@@ -49,6 +54,14 @@ from acw_geometry.sketch import Vec3
 # Lengths worked out from axes keep this many decimals of a millimetre: what
 # lies beyond is the noise of the arithmetic.
 DECIMALS = 9
+
+# How far a face reaches comes from its box, which the kernel leaves up to
+# 1e-7 mm too large.
+BOX_DECIMALS = 6
+
+# A rounding that the kernel draws as a free surface keeps to its circles
+# within this, in mm.
+DRAWN_MM = 1e-4
 
 # A face or edge that goes round by more than half has a diameter.
 HALF_ROUND = math.pi + 1e-6
@@ -108,7 +121,7 @@ def across(faces: list[TopoDS_Face], body: TopoDS_Shape) -> dict[str, float]:
     radii = [wall.Cylinder().Radius() for wall in walls]
     if max(radii) - min(radii) > SAME_POINT_MM:
         raise NotRound("its faces have different diameters")
-    _goes_round(sum(wall.LastUParameter() - wall.FirstUParameter() for wall in walls))
+    _goes_round(_round_about(faces))
     return {"diameter_mm": 2 * radii[0], **_along(faces, radii[0], body)}
 
 
@@ -135,31 +148,94 @@ def _goes_round(turn: float) -> None:
         raise NotRound("it goes round by half or less, so it has a radius, not a diameter")
 
 
-def _along(walls: list[TopoDS_Face], radius: float, body: TopoDS_Shape) -> dict[str, float]:
-    """How deep the hole with `walls` goes, or how long the pin is."""
-    axis = BRepAdaptor_Surface(walls[0]).Cylinder().Axis()
+def _upright(wall: TopoDS_Face) -> TopLoc_Location:
+    """The turn and move after which the axis of the round `wall` is the Z axis."""
+    axis = BRepAdaptor_Surface(wall).Cylinder().Axis()
     turned = gp_Trsf()
     turned.SetTransformation(gp_Ax3(axis.Location(), axis.Direction()))
-    # Seen from here on with the axis as the Z axis.
-    upright = TopLoc_Location(turned)
-    ends = [edge for wall in walls for edge in edges_of(wall)]
-    beside = [face for face in faces_of(body)
-              if not any(face.IsSame(wall) for wall in walls)
-              and any(edge.IsSame(end) for edge in edges_of(face) for end in ends)]
+    return TopLoc_Location(turned)
+
+
+def _round_about(walls: list[TopoDS_Face]) -> float:
+    """How far round their one axis `walls` go together. Pieces that lie one
+    after another along the axis, such as a fillet cut by a notch, cover the
+    same way round and count once."""
+    upright = _upright(walls[0])
+    ways = []
+    for wall in walls:
+        surface = BRepAdaptor_Surface(TopoDS.Face(wall.Moved(upright)))
+        first, last = surface.FirstUParameter(), surface.LastUParameter()
+        height = (surface.FirstVParameter() + surface.LastVParameter()) / 2
+        turn = last - first
+        # A quarter of the way on at most, so the sign of the turn is clear.
+        a, b = (surface.Value(u, height) for u in (first, first + turn / 4))
+        left = a.X() * b.Y() - a.Y() * b.X() > 0
+        if not left:
+            a = surface.Value(last, height)
+        start = math.atan2(a.Y(), a.X()) % math.tau
+        ways += [(start, start + turn), (start - math.tau, start + turn - math.tau)]
+    covered, reached = 0.0, 0.0
+    for start, end in sorted(ways):
+        start, end = max(start, reached), min(end, math.tau)
+        if end > start:
+            covered, reached = covered + end - start, end
+    return covered
+
+
+def _along(walls: list[TopoDS_Face], radius: float, body: TopoDS_Shape) -> dict[str, float]:
+    """How deep the hole with `walls` goes, or how long the pin is.
+
+    From each end of the wall this goes on over what turns about the same
+    axis: the chamfer, the countersink and the roundings. Where a hole gets
+    narrower, or a pin wider, that counts only down to a flat floor: a
+    chamfer round the floor does, the point of a drill, a step to a narrower
+    hole and a cone that a pin stands on do not."""
+    upright = _upright(walls[0])
+    beside = FacesOfEdges()
+    TopExp.MapShapesAndAncestors_s(body, TopAbs_EDGE, TopAbs_FACE, beside)
+
+    def onward(face: TopoDS_Face) -> list[TopoDS_Face]:
+        return [TopoDS.Face(other) for edge in edges_of(face) if beside.Contains(edge)
+                for other in beside.FindFromKey(edge)]
+
     standing = [TopoDS.Face(wall.Moved(upright)) for wall in walls]
     hollow = _hollow(standing[0])
-    low, high, _ = _reach(standing)
-    for face in (TopoDS.Face(face.Moved(upright)) for face in beside):
-        if not _turns_about_z(face) or _hollow(face) != hollow:
+    low, high = _reach(standing)
+    middle = (low + high) / 2
+    seen = ShapeSet(walls)
+    counted: list[TopoDS_Face] = []
+    # Each face to look at, with those before it that wait for a flat floor.
+    ahead: list[tuple[TopoDS_Face, list[TopoDS_Face]]] = [
+        (face, []) for wall in walls for face in onward(wall)]
+    while ahead:
+        face, waiting = ahead.pop()
+        if seen.find(face) is not None:
             continue
-        bottom, top, wide = _reach([face])
-        # A hole's mouth opens and a pin's tip closes. A cone the other way
-        # is what a drill leaves at the bottom, or what the pin stands on.
-        if (BRepAdaptor_Surface(face).GetType() == GeomAbs_Cone
-                and (wide > radius + SAME_POINT_MM) != hollow):
+        here = TopoDS.Face(face.Moved(upright))
+        if waiting and _is_floor(here, middle):
+            counted += waiting
+        if not _turns_about_z(here) or _hollow(here) != hollow:
             continue
-        low, high = min(low, bottom), max(high, top)
-    return {"depth_mm" if hollow else "length_mm": round(high - low, DECIMALS)}
+        seen.add(face)
+        against = (BRepAdaptor_Surface(here).GetType() == GeomAbs_Cone
+                   and (_widest(here) > radius + SAME_POINT_MM) != hollow)
+        if waiting or against:
+            waiting = [*waiting, here]
+        else:
+            counted.append(here)
+        ahead += [(other, waiting) for other in onward(face)]
+    low, high = _reach([*standing, *counted])
+    return {"depth_mm" if hollow else "length_mm": round(high - low, BOX_DECIMALS)}
+
+
+def _is_floor(face: TopoDS_Face, middle: float) -> bool:
+    """Whether `face` is flat, lies square to the Z axis and faces the height
+    `middle`, as the floor of a hole faces its mouth."""
+    place = face_place(face)
+    if place is None or place[0] != "plane":
+        return False
+    _, point, normal = place
+    return math.hypot(normal[0], normal[1]) <= SAME_WAY_RAD and normal[2] * (middle - point[2]) > 0
 
 
 def _turns_about_z(face: TopoDS_Face) -> bool:
@@ -172,11 +248,32 @@ def _turns_about_z(face: TopoDS_Face) -> bool:
         axis = surface.Torus().Axis()
     elif kind == GeomAbs_Sphere:
         axis = gp_Ax1(surface.Sphere().Location(), gp_Dir(0, 0, 1))
-    else:
+    elif kind in (GeomAbs_Plane, GeomAbs_Cylinder):
         return False
+    else:
+        return _drawn_about_z(surface)
     at = axis.Location()
     return (math.hypot(at.X(), at.Y()) <= SAME_POINT_MM
             and axis.Direction().IsParallel(gp_Dir(0, 0, 1), SAME_WAY_RAD))
+
+
+def _drawn_about_z(surface: BRepAdaptor_Surface) -> bool:
+    """Whether a free surface turns about the Z axis: going round on it, the
+    height and the distance to the axis stay. The kernel makes such a one of
+    a rounding between a cone and a cylinder."""
+    ways_u, ways_v = (
+        [first + (last - first) * n / 4 for n in range(5)]
+        for first, last in ((surface.FirstUParameter(), surface.LastUParameter()),
+                            (surface.FirstVParameter(), surface.LastVParameter())))
+    points = [[surface.Value(u, v) for v in ways_v] for u in ways_u]
+
+    def level(ring: list[gp_Pnt]) -> bool:
+        heights = [p.Z() for p in ring]
+        widths = [math.hypot(p.X(), p.Y()) for p in ring]
+        return (max(heights) - min(heights) <= DRAWN_MM
+                and max(widths) - min(widths) <= DRAWN_MM)
+
+    return all(map(level, points)) or all(level(list(ring)) for ring in zip(*points, strict=True))
 
 
 def _hollow(face: TopoDS_Face) -> bool:
@@ -193,11 +290,17 @@ def _hollow(face: TopoDS_Face) -> bool:
     return normal.Dot(gp_Vec(middle, point)) < 0
 
 
-def _reach(faces: list[TopoDS_Face]) -> tuple[float, float, float]:
-    """From where to where `faces` reach along the Z axis, and how far out
-    from it."""
+def _widest(cone: TopoDS_Face) -> float:
+    """How far out from the Z axis a cone about it goes."""
+    surface = BRepAdaptor_Surface(cone)
+    rims = (surface.Value(surface.FirstUParameter(), v)
+            for v in (surface.FirstVParameter(), surface.LastVParameter()))
+    return max(math.hypot(rim.X(), rim.Y()) for rim in rims)
+
+
+def _reach(faces: list[TopoDS_Face]) -> tuple[float, float]:
+    """From where to where `faces` reach along the Z axis."""
     box = Bnd_Box()
     for face in faces:
         BRepBndLib.AddOptimal_s(face, box, False, False)
-    low, high = box.CornerMin(), box.CornerMax()
-    return low.Z(), high.Z(), max(high.X(), high.Y(), -low.X(), -low.Y())
+    return box.CornerMin().Z(), box.CornerMax().Z()

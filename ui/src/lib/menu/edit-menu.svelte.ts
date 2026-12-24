@@ -42,6 +42,8 @@ export class EditMenu {
   joint = $state.raw<JointPick | null>(null);
   /** Finds the two faces where a face or a part touches another piece; the viewport sets it, as it has the meshes. */
   touching: ((start: JointStart) => JointPick | null) | null = null;
+  /** Whether the viewport shows a part turned otherwise than as modeled; the viewport sets it. */
+  turned: ((part: string) => boolean) | null = null;
   /** Whether a piece's face is flat; the viewport sets it too. */
   flat: ((piece: Piece) => boolean) | null = null;
   /** The button of the Design tool bar whose form is open beside the view. */
@@ -113,10 +115,13 @@ export class EditMenu {
     else if (view.mode === 'print') view.mode = 'design';
   }
 
-  /** Measures the selected faces or edges with the core's `measure@1` (F-109). */
+  /**
+   * Measures the selected faces or edges with the core's `measure@1`
+   * (F-109): as modeled, since a selection is of a part and not of a place.
+   */
   async measure(core: CoreState, target: Target): Promise<void> {
     const ticket = (this.asked += 1);
-    const picks: Picked[] = target.references.map((ref) => ({ part: target.part, ref }));
+    const picks: Picked[] = target.references.map((ref) => ({ part: target.part, turned: this.turned?.(target.part), ref }));
     const show = (lines: Line[]) => {
       if (ticket === this.asked) this.measured = lines;
       return ticket === this.asked;

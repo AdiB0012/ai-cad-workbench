@@ -1,6 +1,6 @@
 <script lang="ts">
   // What was measured (F-109): one line for each value, with a button that
-  // copies it with its unit, so it can go into an expression as it is.
+  // copies it with its unit, so a length or an angle can go into an expression.
   import { getContext } from 'svelte';
   import type { Actions } from '../lib/actions';
   import { copyText } from '../lib/clipboard';
