@@ -329,8 +329,54 @@ export interface Slices {
   first_run: FirstRunView;
   /** The slicer that opens the user's parts, and what else could (F-509). */
   slicer: SlicerInUse;
+  /** How the run of the app before this one ended, when it did not end as it should, until the user closes the notice (NF-16). */
+  last_run: LastRunView | null;
   /** The projects opened last, for the start page and the project menu (ACW-96). */
   recent: RecentView;
+}
+
+/** A run of the app that did not end as it should (NF-16). */
+export interface LastRunView {
+  /** When it started, as RFC 3339 in UTC. */
+  started: string;
+  /** The app noted a crash. Without one, something else ended it, such as the computer going off. */
+  crashed: boolean;
+}
+
+/** What only the window knows about itself, for a problem report (NF-16). */
+export interface WindowInfo {
+  language: string;
+  width: number;
+  height: number;
+  /** How many of the screen's pixels one of the window's has. */
+  scale: number;
+  /** The graphics card, as the browser engine names it; empty without one. */
+  graphics: string;
+}
+
+/** A problem report before it is saved: the core saves exactly these texts (NF-16). */
+export interface ReportView {
+  /** The report's texts, whole, by their path in the zip file. */
+  files: { name: string; text: string }[];
+  /** What comes along when the user wants the project in it too; `null` while none is open. */
+  project: ReportProject | null;
+  /** Whether the saved API keys were looked for word for word; the keychain may not answer. */
+  keys_checked: boolean;
+}
+
+/** The project's part of a problem report. */
+export interface ReportProject {
+  name: string;
+  /** The files that come along, from the project folder. */
+  files: string[];
+  bytes: number;
+  /** The project's other files, which stay out: pictures and models, and what is over the limit. */
+  left_out: string[];
+}
+
+/** A saved problem report. */
+export interface SavedReport {
+  bytes: number;
 }
 
 /** The projects opened last, as this computer's library keeps them (ACW-96). */
@@ -1347,8 +1393,8 @@ export interface ChatImage {
  */
 export type ChatState = 'done' | 'streaming' | 'cut_off' | 'stopped' | 'failed' | 'limit' | 'interrupted';
 
-/** A limit of an AI turn (F-209). `budget`: its provider's budget for the month (F-305). `context`: the model's context window, in tokens (F-307). */
-export type LimitName = 'tool_calls' | 'time' | 'tokens' | 'cost' | 'budget' | 'context';
+/** A limit of an AI turn (F-209). `stalled`: tool calls that changed nothing new. `budget`: its provider's budget for the month (F-305). `context`: the model's context window, in tokens (F-307). */
+export type LimitName = 'tool_calls' | 'stalled' | 'time' | 'tokens' | 'cost' | 'budget' | 'context';
 
 /** The limit a turn reached: what it allowed, and what the turn had used. Time is in minutes, cost in US dollars. */
 export interface ChatReached {
@@ -1438,6 +1484,8 @@ export interface PlanInput {
   steps: string[];
   /** The tools the steps need, for a build in a small context window (F-307). */
   tools?: string[];
+  /** About how many tool calls the build takes (F-209). */
+  call_count?: number;
   assertions: PlanAssertion[];
 }
 
@@ -1495,6 +1543,14 @@ export interface Verdict {
  */
 export type PlanState = 'proposed' | 'set_aside' | 'building' | 'review' | 'accepted' | 'rejected' | 'stopped' | 'lost';
 
+/** The limits per request a plan raises for its own build once approved, each `null` when the user's own is enough (F-209). */
+export interface PlanRaises {
+  /** About how many tool calls the plan takes. */
+  calls: number;
+  tool_calls: number | null;
+  tokens: number | null;
+}
+
 /** A plan card under the reply that proposed it (F-204). */
 export interface ChatPlan {
   /** The reply that proposed it. */
@@ -1504,6 +1560,8 @@ export interface ChatPlan {
   proposed: PlanInput;
   /** The plan the user approved, with their edits: the one built and measured. */
   approved: PlanInput | null;
+  /** What its build may use beyond the user's limits per request, while the plan waits for approval; `null` when it fits them (F-209). */
+  raises: PlanRaises | null;
   /** The last Verify of the build. */
   verdict: Verdict | null;
   /** How many times Verify measured the build. */
@@ -2006,6 +2064,16 @@ export interface Commands {
   slicer_use: { args: { slicer: SlicerApp }; result: Applied };
   /** The system's file picker for a slicer's program, which opens the parts from then on; `null` when the user cancels (F-509). */
   slicer_pick: { args: { title: string; filter: string }; result: Applied | null };
+  /** Keeps an error of the window in the app's error log (NF-16). */
+  problem_note: { args: { text: string }; result: null };
+  /** Makes a problem report and shows it: nothing is saved, and nothing is sent (NF-16). */
+  problem_report: { args: { window: WindowInfo }; result: ReportView };
+  /** Saves the report shown last as one zip file in the system's save dialog, with the project's files if the user wants them in it; `null` when the user cancels (NF-16). */
+  problem_report_save: { args: { title: string; filter: string; project: boolean }; result: SavedReport | null };
+  /** Shows the report saved last in the system's file manager. */
+  problem_report_show: { args: NoArgs; result: null };
+  /** Closes the notice on how the last run ended (NF-16). */
+  problem_dismiss: { args: NoArgs; result: Applied };
 }
 
 /** The commands that change what the window shows; each answers with {@link Applied}. */
@@ -2057,7 +2125,8 @@ export type ChangeCommand =
   | 'printers_set_default'
   | 'first_run_set'
   | 'slicer_look'
-  | 'slicer_use';
+  | 'slicer_use'
+  | 'problem_dismiss';
 
 export type CommandName = keyof Commands;
 

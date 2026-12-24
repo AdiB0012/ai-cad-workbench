@@ -69,6 +69,7 @@ describe('shell actions', () => {
       'panel.project.minimize',
       'panel.project.toggle',
       'panel.resetSizes',
+      'problem.open',
       'settings.close',
       'settings.open',
       'settings.section.components',

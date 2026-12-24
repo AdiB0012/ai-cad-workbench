@@ -1,7 +1,11 @@
 import { mount } from 'svelte';
 import App from './App.svelte';
 import './app.css';
-import { core } from './lib/core';
+import { core, noteProblem } from './lib/core';
+import { noteErrorsOf } from './lib/problem-notes';
+
+// Before anything else can go wrong (NF-16).
+noteErrorsOf(window, console, noteProblem);
 
 const target = document.getElementById('app');
 if (!target) {

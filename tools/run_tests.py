@@ -90,6 +90,7 @@ IGNORED = {
     "feedback": "kernel",
     "eval_tasks": "kernel",
     "stop": "kernel",
+    "problem_report": "kernel",
     "live": "live",
     # Claude Code signed in with a Claude plan, or on this computer.
     "live_claude_code": "manual",
@@ -164,9 +165,9 @@ LAYERS: tuple[Layer, ...] = (
     ),
     Layer(
         "crash",
-        "Autosave, journal, worker restarts and stops: no committed edit is lost (NF-08)",
+        "Autosave, journal, worker restarts and stops: no committed edit is lost (NF-08), and a crash is in the problem report (NF-16)",
         COMMIT,
-        rust=("session", "transactions", "supervisor", "stop"),
+        rust=("session", "transactions", "supervisor", "stop", "problem_report"),
     ),
     Layer(
         "recovery",

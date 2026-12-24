@@ -16,6 +16,7 @@
       <span class="bad" title={core.project.save_error.detail}>
         {t('status.saveFailed', { reason: failureMessage(core.project.save_error.code) })}
       </span>
+      <span class="report"><ActionButton id="problem.open" variant="text" /></span>
     {:else}
       <span>{core.project.saved ? t('status.saved') : t('status.unsaved')}</span>
     {/if}
@@ -62,6 +63,7 @@
     border: 1px solid currentColor;
     border-radius: 9px;
   }
+  .report :global(.tb),
   .language :global(.tb) {
     /* 18 px high, so the 28 px bar keeps its height. */
     padding: 0 6px;

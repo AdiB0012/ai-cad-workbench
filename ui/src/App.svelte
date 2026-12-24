@@ -12,10 +12,12 @@
   import FixCard from './components/FixCard.svelte';
   import Header from './components/Header.svelte';
   import JointPicker from './components/JointPicker.svelte';
+  import LastRunNotice from './components/LastRunNotice.svelte';
   import Notice from './components/Notice.svelte';
   import PartPrints from './components/PartPrints.svelte';
   import PrinterCard from './components/PrinterCard.svelte';
   import PrintPanel from './components/PrintPanel.svelte';
+  import ProblemDialog from './components/ProblemDialog.svelte';
   import ProjectTree from './components/ProjectTree.svelte';
   import RecoveryDialog from './components/RecoveryDialog.svelte';
   import SettingsDialog from './components/SettingsDialog.svelte';
@@ -37,7 +39,7 @@
   import { EditMenu } from './lib/menu/edit-menu.svelte';
   import { registerPrintActions, registerPrintRows } from './lib/print-actions';
   import { partShown } from './lib/print-prep';
-  import { registerExportActions, registerProjectActions } from './lib/project-actions';
+  import { registerExportActions, registerLastRunAction, registerProjectActions } from './lib/project-actions';
   import { registerRecentActions, showsStart } from './lib/recent';
   import { registerShellActions } from './lib/shell-actions';
   import { partsPointedAt, registerPartVisibility, registerVisibilityActions } from './lib/visibility';
@@ -85,6 +87,11 @@
   // Without a project the start page takes the place of the panels and the
   // viewport. They stay as they are, out of sight and out of reach.
   const starting = $derived(showsStart(coreState));
+
+  // The note on the last run stands over the viewport or on the start page;
+  // its button is one action for both (NF-16).
+  const ended = $derived(coreState.lastRun !== null);
+  $effect.pre(() => (ended ? registerLastRunAction(actions, coreState) : undefined));
 
   // The part last in view stays on Print prep's plate.
   $effect.pre(() => {
@@ -277,8 +284,11 @@
       <ChecksPanel state={view.panels.checks} tab={view.shownTab} />
       <!-- Over the model, between the side panels, so it never covers the
            assistant's message box or the project tree. -->
-      {#if coreState.failure && view.dialog !== 'recovery' && !starting}
-        <div class="notice" class:beside={menu.bar !== null}><Notice failure={coreState.failure} /></div>
+      {#if (coreState.failure || coreState.lastRun) && view.dialog !== 'recovery' && !starting}
+        <div class="notice" class:beside={menu.bar !== null}>
+          {#if coreState.failure}<Notice failure={coreState.failure} />{/if}
+          {#if coreState.lastRun}<LastRunNotice run={coreState.lastRun} />{/if}
+        </div>
       {/if}
       {#if coreState.fixes}
         <div class="fixes"><FixCard view={coreState.fixes} /></div>
@@ -316,6 +326,7 @@
   {:else if view.dialog === 'confirm' && menu.question}
     <ConfirmDialog question={menu.question} />
   {/if}
+  {#if view.problem}<ProblemDialog />{/if}
 </div>
 
 <style>
@@ -398,6 +409,9 @@
     left: 50%;
     transform: translateX(-50%);
     width: min(420px, calc(100% - 32px));
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
     z-index: 10;
   }
   /* A form of the tool bar takes the left side. */

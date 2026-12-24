@@ -329,6 +329,11 @@ export function checksError(error: Failure): string {
   return key ? t(key, { detail: error.detail }) : error.detail;
 }
 
+/** Whether the checks are missing because something broke, not because the part is not ready for them (NF-16). */
+export function checksBroke(error: Failure): boolean {
+  return ['rebuild_stopped', 'check_failed', 'worker_failed'].includes(error.code);
+}
+
 /**
  * Where the faces `names` of `part` are among the bodies the viewport
  * draws: every face of a body that carries one of them, each face once, so

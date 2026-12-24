@@ -31,6 +31,7 @@
   import FirstRunModel from './FirstRunModel.svelte';
   import Icon from './Icon.svelte';
   import PrintersSection from './PrintersSection.svelte';
+  import ReportLink from './ReportLink.svelte';
 
   const core = getContext<CoreState>('core');
   const actions = getContext<Actions>('actions');
@@ -221,6 +222,7 @@
       {t(coupon.saved ? 'firstRun.coupon.saved' : 'firstRun.coupon.about', pairNames)}
     {/if}
   </p>
+  {#if !fitsDone && coupon.failure}<ReportLink />{/if}
   <div class="buttons">
     {#if fitsDone}
       {#if canMoveFits(core)}<ActionButton id="firstRun.checks" variant="text" tone="secondary" />{/if}

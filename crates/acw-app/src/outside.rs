@@ -160,9 +160,15 @@ impl Programs {
     /// answer names it, in the system's file manager. Only a file of the
     /// project's `exports/` is shown.
     pub fn show(&self, root: &Path, file: &str) -> Result<(), Failure> {
-        let file = exported(root, file)?;
+        self.show_saved(&exported(root, file)?)
+    }
+
+    /// Shows `file`, which the user just saved where they wanted it, in the
+    /// system's file manager. The path is the core's own, never one from
+    /// the window.
+    pub fn show_saved(&self, file: &Path) -> Result<(), Failure> {
         let start = Arc::clone(&self.inner().start);
-        start(show_command(&file)).map_err(|err| {
+        start(show_command(file)).map_err(|err| {
             Failure::new(
                 "folder_not_shown",
                 format!("the file manager did not start: {}", err.kind()),

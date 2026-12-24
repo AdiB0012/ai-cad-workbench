@@ -19,11 +19,14 @@ outside a project, such as the calibration coupon (F-501), writes to the
 from __future__ import annotations
 
 import argparse
+import faulthandler
 import json
 import os
 import platform
 import sys
 import threading
+import time
+import traceback
 from importlib import metadata
 from typing import Any, BinaryIO
 
@@ -79,6 +82,7 @@ class Kernel:
             self_test()
             self._status = ("ready", None)
         except Exception as err:  # noqa: BLE001 - any failure is reported, not raised
+            traceback.print_exc()
             self._status = ("failed", f"{type(err).__name__}: {err}")
         finally:
             self._ready.set()
@@ -121,6 +125,13 @@ def error(id_: Any, code: int, message: str, data: Any = None) -> dict[str, Any]
     if data is not None:
         body["data"] = data
     return {"jsonrpc": "2.0", "id": id_, "error": body}
+
+
+def worker_bug(err: Exception) -> str:
+    """The message for a failure nobody expected. Where it happened goes to
+    the log, for a problem report."""
+    traceback.print_exception(err)
+    return f"the worker failed: {type(err).__name__}: {err}"
 
 
 def _orientation_refused(params: dict[str, Any]) -> str | None:
@@ -166,7 +177,7 @@ def rebuild(id_: Any, params: Any, kernel: Kernel) -> dict[str, Any]:
         return error(id_, REBUILD_FAILED, str(err), err.data())
     except Exception as err:  # noqa: BLE001 - a worker bug must not end the loop
         data = {"code": "KERNEL_FAILED", "feature": None,
-                "message": f"the worker failed: {type(err).__name__}: {err}"}
+                "message": worker_bug(err)}
         return error(id_, REBUILD_FAILED, data["message"], data)
 
 
@@ -193,7 +204,7 @@ def measure(id_: Any, params: Any, kernel: Kernel) -> dict[str, Any]:
         return error(id_, REBUILD_FAILED, str(err), err.data())
     except Exception as err:  # noqa: BLE001 - a worker bug must not end the loop
         data = {"code": "KERNEL_FAILED", "feature": None,
-                "message": f"the worker failed: {type(err).__name__}: {err}"}
+                "message": worker_bug(err)}
         return error(id_, REBUILD_FAILED, data["message"], data)
 
 
@@ -226,7 +237,7 @@ def printability(id_: Any, params: Any, kernel: Kernel) -> dict[str, Any]:
         return error(id_, REBUILD_FAILED, data["message"], data)
     except Exception as err:  # noqa: BLE001 - a worker bug must not end the loop
         data = {"code": "KERNEL_FAILED", "feature": None,
-                "message": f"the worker failed: {type(err).__name__}: {err}"}
+                "message": worker_bug(err)}
         return error(id_, REBUILD_FAILED, data["message"], data)
 
 
@@ -272,7 +283,7 @@ def export(id_: Any, params: Any, kernel: Kernel) -> dict[str, Any]:
         return error(id_, REBUILD_FAILED, data["message"], data)
     except Exception as err:  # noqa: BLE001 - a worker bug must not end the loop
         data = {"code": "WORKER_CRASHED", "feature": None,
-                "message": f"the worker failed: {type(err).__name__}: {err}"}
+                "message": worker_bug(err)}
         return error(id_, REBUILD_FAILED, data["message"], data)
 
 
@@ -353,6 +364,17 @@ def _std_output_to_log() -> None:
         raise ctypes.WinError(ctypes.get_last_error())  # type: ignore[attr-defined]
 
 
+def start_log() -> None:
+    """Say in the log that a worker starts, and have a crash of the kernel's
+    C++ code leave the Python line that called it there. Without this a
+    segmentation fault leaves nothing but an exit code.
+    """
+    now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    print(f"{now} geometry worker {__version__}, process {os.getpid()}",
+          file=sys.stderr, flush=True)
+    faulthandler.enable(sys.stderr)
+
+
 def main(argv: list[str] | None = None) -> int:
     """Run the worker, or with `--self-test` load the kernel and print versions."""
     parser = argparse.ArgumentParser(prog="python -m acw_geometry")
@@ -372,6 +394,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     protocol = claim_stdout()
+    start_log()
     kernel = Kernel()
     kernel.start()
     return serve(sys.stdin.buffer, protocol, kernel)

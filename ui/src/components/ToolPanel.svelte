@@ -51,7 +51,9 @@
   // Escape leaves the form, also with the focus in the view. In a text field
   // elsewhere the key stays with that field.
   function onkeydown(event: KeyboardEvent): void {
-    if (event.key !== 'Escape' || event.isComposing || event.defaultPrevented || view.dialog !== null || menu.open) return;
+    if (event.key !== 'Escape' || event.isComposing || event.defaultPrevented) return;
+    // Something else stands over the form, and the key is for that.
+    if (view.dialog !== null || view.problem || menu.open) return;
     if (isTextField(event.target) && !box?.contains(event.target as Node)) return;
     event.preventDefault();
     oncancel();

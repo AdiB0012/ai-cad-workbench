@@ -29,6 +29,7 @@ import type {
   PartMesh,
   PrivacyView,
   KeysView,
+  LastRunView,
   Limits,
   MaterialsView,
   MaterialValues,
@@ -50,13 +51,16 @@ import type {
   ProjectInfo,
   RecentView,
   RecoveryView,
+  ReportView,
   SavedCoupon,
+  SavedReport,
   Slicer,
   SlicerApp,
   SlicerInUse,
   SlicerView,
   Slices,
   TargetChangeView,
+  WindowInfo,
 } from './core';
 
 /** How often a resync asks again while patches keep overtaking it. */
@@ -165,6 +169,8 @@ export class CoreState {
   firstRun = $state<FirstRunView>({ open: false, printer_picked: false, printable_s: null });
   /** The slicer that opens the user's parts, and what else could (F-509): the core's slicer slice. */
   slicer = $state<SlicerInUse>({ looked: false, found: [], chosen: null, in_use: null });
+  /** How the run before this one ended, when it did not end as it should (NF-16): the core's last_run slice. */
+  lastRun = $state<LastRunView | null>(null);
   /** The projects opened last (ACW-96): the core's recent slice. */
   recent = $state<RecentView>({ items: [], error: null });
   /** The recent project that opens now: its drive may take some seconds to answer. */
@@ -362,6 +368,7 @@ export class CoreState {
     if (set.target_change !== undefined) this.targetChange = set.target_change;
     if (set.first_run !== undefined) this.firstRun = set.first_run;
     if (set.slicer !== undefined) this.slicer = set.slicer;
+    if (set.last_run !== undefined) this.lastRun = set.last_run;
     if (set.recent !== undefined) this.recent = set.recent;
     this.revision = revision;
     const still = [];
@@ -1051,6 +1058,35 @@ export class CoreState {
       this.failed(err);
       return false;
     }
+  }
+
+  /**
+   * Makes a problem report for the window to show (NF-16), or says why there
+   * is none. A report is asked for when something is wrong, so it skips the
+   * queue, where a command may hang, and leaves `failure` alone.
+   */
+  problemReport(window: WindowInfo): Promise<ReportView | Failure> {
+    return this.answered(this.core.invoke('problem_report', { window }));
+  }
+
+  /** Saves the report shown last where the user picks, in the system's save dialog; `null` when they cancel (NF-16). */
+  saveProblemReport(title: string, filter: string, project: boolean): Promise<SavedReport | null | Failure> {
+    return this.answered(this.core.invoke('problem_report_save', { title, filter, project }));
+  }
+
+  /** Shows the report saved last in the system's file manager; resolves to why it did not. */
+  showProblemReport(): Promise<Failure | null> {
+    return this.answered(this.core.invoke('problem_report_show'));
+  }
+
+  /** Closes the notice on how the last run ended (NF-16). */
+  dismissLastRun(): Promise<boolean> {
+    return this.run('problem_dismiss');
+  }
+
+  /** The answer of a command, or why it failed. */
+  private answered<T>(sent: Promise<T>): Promise<T | Failure> {
+    return sent.catch((err: unknown) => (isFailure(err) ? err : { code: 'unknown', detail: String(err) }));
   }
 
   /** Queues `work` behind the commands sent before it, counting it as pending. */

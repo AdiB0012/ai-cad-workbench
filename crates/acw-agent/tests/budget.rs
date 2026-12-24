@@ -13,7 +13,7 @@ use acw_agent::{
     Answered, Cause, Check, Confirm, Conversation, Depth, Finished, Host, Limits, MAX_TOKENS,
     Outcome, Phase, PlanInput, SYSTEM, State, Status, Summary, USE_TOOL, Verdict, Waiting, offered,
 };
-use acw_gateway::{Abilities, ChatRequest, Part, Reply, Stop, ToolCall, Usage};
+use acw_gateway::{Abilities, ChatRequest, Part, Price, Reply, Stop, ToolCall, Usage};
 use acw_tools::{Context, Registry};
 use serde_json::{Value, json};
 
@@ -174,14 +174,21 @@ fn approved(
     plan: Value,
     host: &mut Building,
 ) -> (Conversation, u64, ChatRequest) {
+    approved_at(tokens, None, plan, host)
+}
+
+/// [`approved`], on a model of `price`.
+fn approved_at(
+    tokens: Option<u32>,
+    price: Option<Price>,
+    plan: Value,
+    host: &mut Building,
+) -> (Conversation, u64, ChatRequest) {
     let mut chat = Conversation::starting_at(1);
+    chat.set_price(price);
     chat.set_abilities(Abilities {
         context_tokens: tokens,
         ..Abilities::default()
-    });
-    chat.set_limits(Limits {
-        tool_calls: 1_000,
-        ..Limits::DEFAULT
     });
     chat.set_summary(Some(Summary {
         features: json!({ "parts": [], "parameters": {}, "warnings": [] }),
@@ -202,16 +209,33 @@ fn approved(
 
 /// Builds with `calls`, one for each reply, and answers every request of the
 /// build. The build has to reach Verify, and the change waits for the user.
+/// Its limits are the ones a new installation starts with, as far as the
+/// plan does not raise them (F-209).
 fn built(
     chat: &mut Conversation,
     first: (u64, ChatRequest),
     calls: impl IntoIterator<Item = (&'static str, Value)>,
     host: &mut Building,
 ) -> Vec<ChatRequest> {
+    built_reporting(chat, first, calls, host, |_| Usage::default())
+}
+
+/// [`built`], with a model that reports `usage` for the requests so far.
+fn built_reporting(
+    chat: &mut Conversation,
+    first: (u64, ChatRequest),
+    calls: impl IntoIterator<Item = (&'static str, Value)>,
+    host: &mut Building,
+    usage: impl Fn(&[ChatRequest]) -> Usage,
+) -> Vec<ChatRequest> {
     let (mut id, request) = first;
     let mut requests = vec![request];
     for call in calls {
-        let ended = chat.finish(id, String::new(), replying(&[call]), host);
+        let mut reply = replying(&[call]);
+        if let Outcome::Ended(reply) = &mut reply {
+            reply.usage = usage(&requests);
+        }
+        let ended = chat.finish(id, String::new(), reply, host);
         let Finished::Next { id: next, request } = ended else {
             panic!("the build goes on: {:?}", chat.entries().last());
         };
@@ -366,6 +390,48 @@ fn a_build_of_80_steps_keeps_every_request_within_a_budget() {
     for pair in requests.windows(2) {
         assert!(pair[1].messages.starts_with(&pair[0].messages));
     }
+}
+
+/// The done-when of ACW-193: a plan of 80 steps, each a reply of its own,
+/// runs to Verify on the default settings (F-209). Without the plan's raise
+/// it stops at 50 calls, and at 1,000,000 tokens before that. The model
+/// counts a quarter more tokens than the app estimates, as Claude does, and
+/// reads what it had before from its cache, so the cost limit holds it as
+/// it stands.
+#[test]
+fn a_plan_of_80_steps_runs_to_verify_on_the_default_limits() {
+    let mut host = Building::default();
+    let price = acw_gateway::price::claude("claude-sonnet-5-5");
+    let (mut chat, id, request) = approved_at(None, price, plan(80, &["add_sketch"]), &mut host);
+    assert_eq!(chat.limits(), Limits::DEFAULT);
+    let counted = |request: &ChatRequest| context::request_tokens(request) * 5 / 4;
+    built_reporting(
+        &mut chat,
+        (id, request),
+        long_build(80),
+        &mut host,
+        |requests| {
+            let input = counted(requests.last().unwrap());
+            let before = requests.iter().rev().nth(1).map_or(0, counted);
+            Usage {
+                input_tokens: input,
+                output_tokens: 400,
+                cache_read_tokens: before,
+                cache_write_tokens: input - before,
+            }
+        },
+    );
+    let (spent, limits) = (chat.spent(), chat.turn_limits());
+    println!("80 steps: {spent:?} of {limits:?}");
+    assert_eq!((spent.tool_calls, spent.idle_calls), (80, 0));
+    assert!(spent.tokens > 2 * Limits::DEFAULT.tokens, "{spent:?}");
+    // The room for repairs is there for the tokens too.
+    assert!(
+        limits.tokens > spent.tokens * 5 / 4,
+        "{spent:?}, {limits:?}"
+    );
+    assert_eq!(limits.minutes, Limits::DEFAULT.minutes);
+    assert_eq!(limits.cost_usd, Limits::DEFAULT.cost_usd);
 }
 
 /// In a small window old steps give way, and a cut makes room for several
