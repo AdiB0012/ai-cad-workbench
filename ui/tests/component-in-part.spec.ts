@@ -15,7 +15,7 @@ const form = (page: Page, name: string) => page.getByRole('dialog', { name, exac
 const add = (page: Page, name: string) => form(page, name).getByRole('button', { name: 'Add' });
 const feature = (page: Page, id: string) => page.locator(`[data-feature="${id}"]`);
 const note = (page: Page) => page.locator('li[data-check="component"]');
-const settings = (page: Page) => page.getByRole('dialog', { name: 'Settings' });
+const library = (page: Page) => page.getByRole('dialog', { name: 'Component library' });
 
 const MOTOR = 'hobbywing-quicrun-3652sl-g2';
 const MOTOR_NAME = 'Hobbywing QuicRun 3652SL G2 4000KV';
@@ -162,6 +162,68 @@ test('the holes of a mount go where the motor has its own (F-404)', async ({ pag
   expect(errors).toEqual([]);
 });
 
+test('the library sends a component into the form of the tool bar (F-404)', async ({ page }) => {
+  const { errors } = await openGearbox(page);
+  await clickAt(page, [55, 0, 4]);
+  // From the library: the form opens with the component, on the face that was picked.
+  await page.getByRole('banner').getByRole('button', { name: 'Component library' }).click();
+  await library(page).getByRole('button', { name: /^Hitec HS-422/ }).click();
+  await library(page).getByRole('button', { name: 'Add to a part…' }).click();
+  await expect(library(page)).toHaveCount(0);
+  const component = form(page, 'Component');
+  await expect(component.getByLabel('Component').locator('option:checked')).toHaveText('Hitec HS-422');
+  // From the form: the library opens at its component, and another one takes its place there.
+  await component.getByLabel('Offset from the face').fill('0.5');
+  await component.getByRole('button', { name: 'Component library…' }).click();
+  await expect(library(page).locator('#component-title')).toHaveText('Hitec HS-422');
+  await library(page).getByRole('button', { name: /3652SL/ }).click();
+  await library(page).getByRole('button', { name: 'Add to a part…' }).click();
+  await expect(component.getByLabel('Component').locator('option:checked')).toHaveText(MOTOR_NAME);
+  await expect(component.getByLabel('Offset from the face')).toHaveValue('0.5');
+  await add(page, 'Component').click();
+  await expect(component).toHaveCount(0);
+  expect((await edits(page)).at(-1)).toMatchObject({ tool: 'add_component', input: { part: 'motor_mount', component: MOTOR } });
+  expect(errors).toEqual([]);
+});
+
+test('the library says so when it does not have the component of a part (F-414)', async ({ page }) => {
+  const { errors } = await openGearbox(page);
+  await clickAt(page, [55, 0, 4]);
+  await page.getByRole('banner').getByRole('button', { name: 'Component library' }).click();
+  // A component of the user's own goes into the part and is then deleted from the library.
+  await library(page).getByRole('button', { name: /^Hitec HS-422/ }).click();
+  await library(page).getByRole('button', { name: 'Copy', exact: true }).click();
+  await library(page).getByLabel('Model').fill('Kit servo');
+  await library(page).getByRole('button', { name: 'Save', exact: true }).click();
+  await library(page).getByRole('button', { name: 'Add to a part…' }).click();
+  const component = form(page, 'Component');
+  await add(page, 'Component').click();
+  await expect(component).toHaveCount(0);
+  await page.getByRole('banner').getByRole('button', { name: 'Component library' }).click();
+  await library(page).getByRole('button', { name: 'Delete', exact: true }).click();
+  await library(page).getByRole('group', { name: /Delete Hitec Kit servo/ }).getByRole('button', { name: 'Delete' }).click();
+  await page.keyboard.press('Escape');
+  // The note in Checks leads to no other component.
+  await note(page).getByRole('button', { name: 'Component library' }).click();
+  await expect(library(page).locator('#component-title')).toHaveText('The library does not have this component');
+  await expect(library(page).getByRole('button', { name: 'Edit', exact: true })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await page.getByRole('banner').getByRole('button', { name: 'Component library' }).click();
+  await expect(library(page).locator('#component-title')).toHaveText(MOTOR_NAME);
+  expect(errors).toEqual([]);
+});
+
+test('a component sent from the library waits for the part (F-404)', async ({ page }) => {
+  const { errors } = await openGearbox(page);
+  await page.getByRole('banner').getByRole('button', { name: 'Component library' }).click();
+  await library(page).getByRole('button', { name: /^Hitec HS-422/ }).click();
+  await library(page).getByRole('button', { name: 'Add to a part…' }).click();
+  const component = form(page, 'Component');
+  await component.getByLabel('Part').selectOption({ label: 'Motor mount' });
+  await expect(component.getByLabel('Component').locator('option:checked')).toHaveText('Hitec HS-422');
+  expect(errors).toEqual([]);
+});
+
 for (const colorScheme of ['light', 'dark'] as const) {
   test.describe(`in the ${colorScheme} theme`, () => {
     test.use({ colorScheme });
@@ -178,13 +240,15 @@ for (const colorScheme of ['light', 'dark'] as const) {
 
       // The user measures the real motor.
       await note(page).getByRole('button', { name: 'Component library' }).click();
-      const group = (name: string) => settings(page).getByRole('group', { name, exact: true });
+      await expect(library(page).locator('#component-title')).toHaveText(MOTOR_NAME);
+      await library(page).getByRole('button', { name: 'Edit', exact: true }).click();
+      const group = (name: string) => library(page).getByRole('group', { name, exact: true });
       await group('Boss round the shaft').getByLabel('This part').selectOption('known');
       await group('Boss round the shaft').getByLabel('Diameter').fill('11.1');
       await group('Boss round the shaft').getByLabel('Height').fill('2');
       for (const name of ['Body', 'Shaft', 'Mounting holes', 'Boss round the shaft']) await group(name).getByRole('checkbox').check();
-      await settings(page).getByRole('button', { name: 'Save', exact: true }).click();
-      await expect(settings(page)).toContainText('Every size is measured on the real part.');
+      await library(page).getByRole('button', { name: 'Save', exact: true }).click();
+      await expect(library(page)).toContainText('Every size is measured on the real part.');
       await page.keyboard.press('Escape');
 
       // The project keeps its own sizes until the user takes the new ones.

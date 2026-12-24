@@ -1,6 +1,6 @@
 <script lang="ts">
   // The window's head (spec section 7): the project and the part in view,
-  // the modes, the search and the panels' buttons.
+  // the modes, the search, the panels' buttons, the component library and the settings.
   import { getContext } from 'svelte';
   import { t } from '../lib/i18n/index.svelte';
   import { partName, partNames } from '../lib/names.svelte';
@@ -71,6 +71,7 @@
       <ActionButton id="edit.undo"><Icon name="undo" /></ActionButton>
       <ActionButton id="edit.redo"><Icon name="redo" /></ActionButton>
     {/if}
+    <ActionButton id="library.open"><Icon name="library" /></ActionButton>
     <ActionButton id="settings.open"><Icon name="settings" /></ActionButton>
   </div>
 </header>
@@ -193,13 +194,19 @@
     margin: 0 6px;
     flex: none;
   }
-  /* In a narrow window the names need the room: the field shrinks to its
-     icon and keeps its name for a screen reader. */
-  @media (max-width: 960px) {
+  /* One row down to the smallest window, in German and with a wide font too. */
+  @media (max-width: 1200px) {
     .start,
     .end {
       flex-basis: 160px;
     }
+    .search :global(.tb) {
+      min-width: 132px;
+    }
+  }
+  /* In a narrow window the names need the room: the field shrinks to its
+     icon and keeps its name for a screen reader. */
+  @media (max-width: 960px) {
     .search :global(.tb) {
       min-width: 0;
       padding: 0 7px;

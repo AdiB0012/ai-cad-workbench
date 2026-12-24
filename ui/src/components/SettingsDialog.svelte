@@ -1,6 +1,6 @@
 <script lang="ts">
   // Settings (spec section 7): general, with the theme and the language; AI
-  // providers; printers and calibration; materials; the component library;
+  // providers; printers and calibration; materials;
   // privacy with the local-only switch and the connection log. Each section
   // fills in with its own feature; until then it says what is missing.
   // F-300, F-313: the AI providers section sets up each way to reach a
@@ -14,8 +14,6 @@
   // set each value by hand. F-305: each card shows what its replies cost,
   // with the monthly budget and the model's price (CostsSection). F-502:
   // the materials section edits and adds materials (MaterialsSettings).
-  // F-400, F-402: the component library lists the bought parts to design
-  // around and edits their specs (ComponentsSettings).
   // F-500: the printers section lists the printers and imports them from a
   // slicer (PrintersSection), above their fit tables (CalibrationSection).
   import { getContext } from 'svelte';
@@ -29,7 +27,6 @@
   import ActionButton from './ActionButton.svelte';
   import CalibrationSection from './CalibrationSection.svelte';
   import CapabilitiesTable from './CapabilitiesTable.svelte';
-  import ComponentsSettings from './ComponentsSettings.svelte';
   import CostsSection from './CostsSection.svelte';
   import MaterialsSettings from './MaterialsSettings.svelte';
   import Icon from './Icon.svelte';
@@ -544,12 +541,10 @@
             {/if}
           {/if}
           <p class="note">{t('privacy.outside')}</p>
-        {:else if section === 'printers'}
+        {:else}
           <PrintersSection />
           <SlicerSection />
           <CalibrationSection />
-        {:else}
-          <ComponentsSettings />
         {/if}
       </section>
     </div>

@@ -268,7 +268,7 @@ fn in_library<'l>(library: &'l [Spec], id: &str) -> Result<&'l Spec, ToolError> 
             "component",
             format!(
                 "the library has no component {id:?}; find_components lists the ones it has, and \
-                 the user adds one in Settings, Component library"
+                 the user adds one in the component library"
             ),
         )
     })
