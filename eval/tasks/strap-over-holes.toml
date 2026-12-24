@@ -1,0 +1,39 @@
+# A new part takes a size from one that is there (F-109). The user does not
+# give the distance between the two holes: the model measures it, or works
+# it out from where they are. No plan assertion says how far apart holes are.
+id = "strap-over-holes"
+group = "measuring"
+title = "Strap whose holes match two in a plate"
+covers = ["F-109", "F-902"]
+setup = "plate-four-holes"
+
+[[round]]
+say = "Make a second part called strap: a flat strap to bolt onto this plate: 70 mm long, 16 mm wide and 3 mm thick. It runs across the plate from the front left hole to the back right one, with an 8 mm through hole over each of them. The two holes are the same distance from the strap's ends, on its centre line. Leave the plate as it is."
+
+  [[round.check]]
+  kind = "box"
+  part = "strap"
+  mm = [70, 16, 3]
+
+  [[round.check]]
+  kind = "hole"
+  part = "strap"
+  hole_kind = "plain"
+  diameter_mm = 8
+  count = 2
+  pitch_mm = 44.721
+
+  [[round.check]]
+  kind = "volume"
+  part = "strap"
+  mm3 = 3058.4
+  tol_pct = 0.3
+
+  [[round.check]]
+  kind = "box"
+  part = "plate"
+  mm = [60, 40, 4]
+
+  [[round.check]]
+  kind = "checks_pass"
+  part = "strap"

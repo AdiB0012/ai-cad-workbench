@@ -1,6 +1,6 @@
 # The agent evaluation suite
 
-28 tasks that measure how well a model builds parts with the app (spec section 10, "Agent evaluation suite"; AC-01, AC-02): the 20 of R1, two about key sizes, four with shapes, the first assembly, and one whose likely mistake only a picture shows. How the runner works, and what passes a task, is in `docs/architecture.md`, "Evaluation".
+29 tasks that measure how well a model builds parts with the app (spec section 10, "Agent evaluation suite"; AC-01, AC-02): the 20 of R1, two about key sizes, four with shapes, the first assembly, one whose likely mistake only a picture shows, and one that takes a size from a part that is there. How the runner works, and what passes a task, is in `docs/architecture.md`, "Evaluation".
 
 | Folder | Holds |
 | --- | --- |
@@ -31,7 +31,7 @@ The reference solutions are free and prove the tasks. A real model:
 
 - `cargo run -p acw-eval -- estimate` says what a run costs on each Claude model, from the reference solutions.
 - `--max-usd 5` starts no further task once the run has cost 5 US dollars. The task that runs still ends, so a run can cost a little more. A model whose price is unknown is not held.
-- `--min-pass 0.70` fails a run below that pass rate: 0.70 for AC-01, 0.40 for AC-02. It counts the 20 tasks of R1, which both name; the tasks about key sizes, the shapes, the assemblies and the pictures show in the summary only.
+- `--min-pass 0.70` fails a run below that pass rate: 0.70 for AC-01, 0.40 for AC-02. It counts the 20 tasks of R1, which both name; the tasks about key sizes, the shapes, the assemblies, the pictures and the measuring show in the summary only.
 - `--window` sets the context window the turns go by: `detected`, `unknown` (nothing is cut) or a number of tokens (F-307). With a number the reference model takes it too, so `--model reference --window 32768` shows for free that every task builds in the window of a small local model.
 - `--pictures off` gives the model no pictures of what it built (F-206); `on` is the default, as in the app. The summary says which it was, so two runs of one model show what the pictures are worth. That costs a paid model twice: ask the owner first.
 

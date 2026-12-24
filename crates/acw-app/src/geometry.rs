@@ -736,6 +736,10 @@ pub fn tool_error(err: &WorkerError) -> ToolError {
             if let Some(reference) = text("reference") {
                 out = out.at_reference(reference);
             }
+            // Only a measurement between two parts names one: the other.
+            if let Some(part) = text("part") {
+                out = out.in_part(part);
+            }
             out
         }
         WorkerError::Rpc { .. } => ToolError::new(

@@ -70,7 +70,7 @@ impl Tool for MassProperties {
         risk: Risk::Safe,
         executor: &[Runs::Worker, Runs::Rules],
         fit_critical: false,
-        summary: "Volume, and an estimate of mass, centre of mass and inertia for the part's material, walls and infill (F-600). Density comes from the material in targets.lock.",
+        summary: "Volume, and an estimate of mass, centre of mass and inertia for the part's material, walls and infill (F-600).",
         requirements: &["F-600", "F-502"],
         errors: &[
             ErrorCode::InvalidInput,
