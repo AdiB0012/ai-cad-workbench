@@ -89,6 +89,14 @@ pub const MIGRATIONS: &[&str] = &[
         picture BLOB,
         picture_sha256 TEXT
     ) STRICT;",
+    // Version 7 (ACW-106, F-400): the components the user edited or added.
+    // A row whose id is a built-in component's holds the user's edit of
+    // it; any other row is a component the user added. `toml` is the spec
+    // as a built-in component's file holds it.
+    "CREATE TABLE components (
+        id TEXT PRIMARY KEY NOT NULL,
+        toml TEXT NOT NULL
+    ) STRICT;",
 ];
 
 /// How long a call waits while another app instance writes the file. A
@@ -101,6 +109,14 @@ const BUSY_TIMEOUT: Duration = Duration::from_millis(500);
 pub struct MaterialRow {
     pub id: String,
     /// The material's TOML text, as a built-in material's file holds it.
+    pub toml: String,
+}
+
+/// One row of the components table.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ComponentRow {
+    pub id: String,
+    /// The spec's TOML text, as a built-in component's file holds it.
     pub toml: String,
 }
 
@@ -280,6 +296,44 @@ impl Library {
         rows.collect::<Result<_, _>>().map_err(database(&self.path))
     }
 
+    /// The components the user edited or added, by id (F-400).
+    pub fn components(&self) -> Result<Vec<ComponentRow>, Error> {
+        let mut statement = self
+            .conn
+            .prepare("SELECT id, toml FROM components ORDER BY id")
+            .map_err(database(&self.path))?;
+        let rows = statement
+            .query_map([], |row| {
+                Ok(ComponentRow {
+                    id: row.get(0)?,
+                    toml: row.get(1)?,
+                })
+            })
+            .map_err(database(&self.path))?;
+        rows.collect::<Result<_, _>>().map_err(database(&self.path))
+    }
+
+    /// Saves a component's row, in place of any row with its id.
+    pub fn save_component(&self, row: &ComponentRow) -> Result<(), Error> {
+        self.conn
+            .execute(
+                "INSERT INTO components (id, toml) VALUES (?1, ?2)
+                 ON CONFLICT (id) DO UPDATE SET toml = excluded.toml",
+                params![row.id, row.toml],
+            )
+            .map(|_| ())
+            .map_err(database(&self.path))
+    }
+
+    /// Removes the component's row with this id. Answers whether there was
+    /// one.
+    pub fn remove_component(&self, id: &str) -> Result<bool, Error> {
+        self.conn
+            .execute("DELETE FROM components WHERE id = ?1", params![id])
+            .map(|removed| removed > 0)
+            .map_err(database(&self.path))
+    }
+
     /// Saves an imported printer's row, in place of any row with its id.
     pub fn save_printer(&self, row: &PrinterRow) -> Result<(), Error> {
         self.conn
@@ -395,12 +449,13 @@ mod tests {
     #[test]
     fn a_new_library_has_the_current_schema_and_no_rows() {
         let library = Library::in_memory().unwrap();
-        assert_eq!(version(library.path(), &library.conn).unwrap(), 6);
-        assert_eq!(schema_version(), 6);
+        assert_eq!(version(library.path(), &library.conn).unwrap(), 7);
+        assert_eq!(schema_version(), 7);
         assert!(library.ledger_month("2026-12").unwrap().is_empty());
         assert!(library.materials().unwrap().is_empty());
         assert!(library.calibrations().unwrap().is_empty());
         assert!(library.printers().unwrap().is_empty());
+        assert!(library.components().unwrap().is_empty());
         assert!(library.recent_projects().unwrap().is_empty());
     }
 
@@ -454,6 +509,25 @@ mod tests {
             id: id.into(),
             toml: toml.into(),
         }
+    }
+
+    #[test]
+    fn components_are_kept_by_id_and_removed() {
+        let library = Library::in_memory().unwrap();
+        let row = |id: &str, toml: &str| ComponentRow {
+            id: id.into(),
+            toml: toml.into(),
+        };
+        library.save_component(&row("user-b", "1")).unwrap();
+        library.save_component(&row("user-a", "2")).unwrap();
+        library.save_component(&row("user-b", "3")).unwrap();
+        assert_eq!(
+            library.components().unwrap(),
+            [row("user-a", "2"), row("user-b", "3")]
+        );
+        assert!(library.remove_component("user-b").unwrap());
+        assert!(!library.remove_component("user-b").unwrap());
+        assert_eq!(library.components().unwrap(), [row("user-a", "2")]);
     }
 
     #[test]

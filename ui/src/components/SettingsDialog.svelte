@@ -14,6 +14,8 @@
   // set each value by hand. F-305: each card shows what its replies cost,
   // with the monthly budget and the model's price (CostsSection). F-502:
   // the materials section edits and adds materials (MaterialsSettings).
+  // F-400, F-402: the component library lists the bought parts to design
+  // around and edits their specs (ComponentsSettings).
   // F-500: the printers section lists the printers and imports them from a
   // slicer (PrintersSection), above their fit tables (CalibrationSection).
   import { getContext } from 'svelte';
@@ -27,6 +29,7 @@
   import ActionButton from './ActionButton.svelte';
   import CalibrationSection from './CalibrationSection.svelte';
   import CapabilitiesTable from './CapabilitiesTable.svelte';
+  import ComponentsSettings from './ComponentsSettings.svelte';
   import CostsSection from './CostsSection.svelte';
   import MaterialsSettings from './MaterialsSettings.svelte';
   import Icon from './Icon.svelte';
@@ -546,7 +549,7 @@
           <SlicerSection />
           <CalibrationSection />
         {:else}
-          <p class="empty">{t(`settings.${section}.empty`)}</p>
+          <ComponentsSettings />
         {/if}
       </section>
     </div>

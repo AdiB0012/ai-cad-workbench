@@ -1,0 +1,31 @@
+# Gens Ace Redline 2.0, 2S 5000 mAh: a LiPo pack in a hard case (F-400,
+# F-402). See src/component.rs for what each value means.
+
+schema_version = 1
+id = "gens-ace-redline-2s-5000"
+maker = "Gens Ace"
+model = "Redline 2.0 2S 5000 mAh hardcase"
+category = "battery"
+note = "The maker allows 5 mm more or less on every side: measure your pack before you make its tray."
+license = "Sizes only. The app holds no file of the maker."
+
+[envelope]
+shape = "box"
+length_mm = 139.0
+width_mm = 47.0
+height_mm = 18.5
+cite = ["product-page"]
+
+[mass]
+g = 224.0
+cite = ["product-page"]
+
+[electrical]
+nominal_voltage_v = 7.4
+capacity_mah = 5000.0
+cite = ["product-page"]
+
+[sources.product-page]
+title = "Redline 2.0 Series 5000mAh 7.4V 140C 2S1P hardcase, product page (Gens Ace)"
+url = "https://www.gensace.de/gens-ace-redline-series-5000mah-7-4v-140c-2s1p-hardcase-hv-lipo-battery-pack-with-hardcase-56.html"
+checked = "2026-12-24"

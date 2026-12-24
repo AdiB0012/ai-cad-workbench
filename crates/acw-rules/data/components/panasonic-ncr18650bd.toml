@@ -1,0 +1,31 @@
+# Panasonic NCR18650BD: a lithium-ion cell of the size 18650 (F-400,
+# F-402). See src/component.rs for what each value means.
+#
+# The sizes include the cell's plastic tube.
+
+schema_version = 1
+id = "panasonic-ncr18650bd"
+maker = "Panasonic"
+model = "NCR18650BD"
+category = "battery"
+license = "Sizes only. The app holds no file of the maker."
+
+[envelope]
+shape = "cylinder"
+diameter_mm = 18.5
+length_mm = 65.3
+cite = ["product-page"]
+
+[mass]
+g = 49.5
+cite = ["product-page"]
+
+[electrical]
+nominal_voltage_v = 3.6
+capacity_mah = 3030.0
+cite = ["product-page"]
+
+[sources.product-page]
+title = "NCR18650BD, lithium-ion batteries (Panasonic Energy)"
+url = "https://energy.panasonic.com/eu/business/products/lithium-ion/models/NCR18650BD"
+checked = "2026-12-24"

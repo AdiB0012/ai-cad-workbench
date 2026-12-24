@@ -1,0 +1,37 @@
+# Hobbywing QuicRun WP 1060 Brushed: a waterproof speed controller for
+# brushed motors (F-400, F-402). See src/component.rs for what each value
+# means.
+#
+# The product page names no mounting holes.
+
+schema_version = 1
+id = "hobbywing-quicrun-wp-1060"
+maker = "Hobbywing"
+model = "QuicRun WP 1060 Brushed"
+category = "esc"
+note = "The product page names no mounting holes. Such controllers are usually held by double-sided tape."
+license = "Sizes only. The app holds no file of the maker."
+
+[envelope]
+shape = "box"
+length_mm = 36.5
+width_mm = 32.0
+height_mm = 18.0
+cite = ["product-page"]
+
+[mass]
+g = 39.0
+cite = ["product-page"]
+
+# Two or three LiPo cells, or six to nine NiMH cells: from 7.2 V, six NiMH
+# cells, to 12.6 V, three full LiPo cells.
+[electrical]
+min_voltage_v = 7.2
+max_voltage_v = 12.6
+current_a = 60.0
+cite = ["product-page"]
+
+[sources.product-page]
+title = "QuicRun WP 1060 Brushed, product page (Hobbywing)"
+url = "https://hobbywing.com/en/products/quicrun-wp-1060-brushed55"
+checked = "2026-12-24"
