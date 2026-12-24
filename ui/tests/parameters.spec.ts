@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { CommandName } from '../src/lib/core/types';
-import { open } from './app';
+import { open, steps } from './app';
 
 // Named sizes (F-102, F-107): a parameter is added, renamed and deleted in
 // the project panel, a number of a feature becomes one in its properties,
@@ -115,7 +115,7 @@ test('a new name follows to everything that uses the parameter', async ({ page }
   ]);
   await page.keyboard.press('Escape');
   await page.getByRole('tab', { name: 'History' }).click();
-  await expect(page.getByRole('list', { name: 'Steps, newest first' }).getByRole('listitem').first()).toHaveText('Rename base_t to thickness');
+  await expect(steps(page).first()).toHaveText('Rename base_t to thickness');
 });
 
 test('a number of a feature becomes a parameter, with the numbers in line with it', async ({ page }) => {

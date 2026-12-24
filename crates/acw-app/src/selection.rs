@@ -623,4 +623,54 @@ mod tests {
             Some(bolts("nose"))
         );
     }
+
+    /// A click on an entry of the history selects what it changed, in each
+    /// part that is still there.
+    #[test]
+    fn what_a_step_changed_is_selected_by_its_features_or_as_a_whole_part() {
+        let part = |part: &str, names: &[&[&str]]| {
+            let mut mesh = plate(MeshState::Ready, names, &[]).remove(0);
+            mesh.part = part.into();
+            mesh
+        };
+        let meshes = [
+            part("floor", &[&["main.end"], &["rib.end"]]),
+            part("nose", &[&["shell.end"]]),
+        ];
+        let at = |parts: &[(&str, &[&str])]| {
+            let touched = |(part, features): &(&str, &[&str])| Touched {
+                part: part.to_string(),
+                features: features.iter().map(|f| f.to_string()).collect(),
+            };
+            Target::Changed(parts.iter().map(touched).collect())
+        };
+        let one = |part: &str, feature: Option<&str>| Selected {
+            part: part.into(),
+            kind: feature.map_or(Kind::Part, |_| Kind::Feature),
+            reference: feature.map(|feature| json!({ "feature": feature })),
+        };
+        // A feature that shows nothing, such as a sketch or one that is gone,
+        // leaves the others; a part whose features show nothing is selected.
+        let step = at(&[
+            ("floor", &["outline", "rib"]),
+            ("nose", &["gone"]),
+            ("deleted", &["body"]),
+        ]);
+        assert_eq!(
+            super::resolve(&step, &meshes).unwrap(),
+            [one("floor", Some("rib")), one("nose", None)]
+        );
+        assert_eq!(
+            super::resolve(&at(&[("floor", &[])]), &meshes).unwrap(),
+            [one("floor", None)]
+        );
+        let failure = super::resolve(&at(&[("deleted", &["body"])]), &meshes).unwrap_err();
+        assert_eq!(failure.code, "part_gone");
+        // As the window sends it.
+        let sent = json!({ "changed": [{ "part": "floor", "features": ["rib"] }] });
+        assert_eq!(
+            serde_json::from_value::<Target>(sent).unwrap(),
+            at(&[("floor", &["rib"])])
+        );
+    }
 }

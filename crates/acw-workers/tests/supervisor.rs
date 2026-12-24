@@ -130,6 +130,24 @@ async fn a_call_past_its_limit_is_stopped() {
     sup.shutdown().await;
 }
 
+/// A part's print checks may take longer than the worker's other calls.
+#[tokio::test]
+async fn a_retried_call_can_have_a_limit_of_its_own() {
+    let mut quick = spec("geometry");
+    quick.call_limit = Duration::from_millis(100);
+    let sup = one(quick);
+    let sleep = || json!({"ms": 400});
+    let err = sup.call_with_retry("geometry", "sleep", sleep()).await;
+    assert!(matches!(err, Err(WorkerError::TimedOut { .. })), "{err:?}");
+    assert_eq!(
+        sup.retry_with_limit("geometry", "sleep", sleep(), Duration::from_secs(10))
+            .await
+            .unwrap(),
+        json!({"slept_ms": 400})
+    );
+    sup.shutdown().await;
+}
+
 #[tokio::test]
 async fn cancel_kills_the_running_call() {
     let sup = std::sync::Arc::new(one(spec("geometry")));
@@ -143,6 +161,52 @@ async fn cancel_kills_the_running_call() {
     let err = running.await.unwrap().unwrap_err();
     assert!(matches!(err, WorkerError::Cancelled { .. }), "{err:?}");
     assert_ne!(pid(&sup, "geometry").await, first);
+    sup.shutdown().await;
+}
+
+/// Checks that an edit overtakes are cancelled again and again (ACW-191):
+/// a back-off that grew with each would hold up the last one.
+#[tokio::test]
+async fn a_cancelled_call_is_no_failure_and_brings_no_back_off() {
+    let mut slow = spec("checks");
+    slow.backoff_first = Duration::from_secs(30);
+    slow.backoff_max = Duration::from_secs(30);
+    let sup = std::sync::Arc::new(one(slow));
+    for starts in 1..=3 {
+        let running = {
+            let sup = std::sync::Arc::clone(&sup);
+            tokio::spawn(async move { sup.call("checks", "sleep", json!({"ms": 5000})).await })
+        };
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(sup.status("checks").unwrap().running);
+        sup.cancel("checks").unwrap();
+        let err = running.await.unwrap().unwrap_err();
+        assert!(matches!(err, WorkerError::Cancelled { .. }), "{err:?}");
+        let status = sup.status("checks").unwrap();
+        assert_eq!((status.starts, status.failures_in_row), (starts, 0));
+        assert!(!status.running && status.pid.is_none());
+    }
+    sup.shutdown().await;
+}
+
+/// One worker's running call holds up no other worker, and cancelling it
+/// leaves the other alone (AD-12, ACW-191).
+#[tokio::test]
+async fn two_workers_run_side_by_side() {
+    let sup = std::sync::Arc::new(Supervisor::new([spec("geometry"), spec("checks")]));
+    let geometry = pid(&sup, "geometry").await;
+    assert_eq!(sup.status("checks").unwrap().starts, 0);
+    let running = {
+        let sup = std::sync::Arc::clone(&sup);
+        tokio::spawn(async move { sup.call("checks", "sleep", json!({"ms": 5000})).await })
+    };
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let asked = Instant::now();
+    assert_eq!(pid(&sup, "geometry").await, geometry);
+    assert!(asked.elapsed() < Duration::from_secs(1));
+    sup.cancel("checks").unwrap();
+    assert!(running.await.unwrap().is_err());
+    assert_eq!(pid(&sup, "geometry").await, geometry);
     sup.shutdown().await;
 }
 

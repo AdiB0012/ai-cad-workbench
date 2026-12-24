@@ -42,6 +42,11 @@ pub struct Unread {
 }
 
 impl Unread {
+    /// Whether there is nothing to read, as in a new project.
+    pub fn is_empty(&self) -> bool {
+        self.prints.is_empty() && !Past::is_there(&self.project, &self.open)
+    }
+
     /// Reads them, which takes as long as the logs are, and puts them into
     /// the timeline. Says whether they went in: another project may have
     /// been opened meanwhile.

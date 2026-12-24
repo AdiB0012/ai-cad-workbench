@@ -34,7 +34,7 @@ use tauri::{AppHandle, Manager as _, Runtime};
 use crate::Shell;
 use crate::clock;
 use crate::commands::{AppInfo, Bench, PRODUCT_NAME};
-use crate::geometry::WORKER;
+use crate::geometry::{CHECKS, WORKER};
 use crate::scrub::Scrub;
 use crate::workbench::{Failure, MeshState, Slices};
 
@@ -186,11 +186,11 @@ impl Reports {
                 system: system(),
                 webview: tauri::webview_version().unwrap_or_else(|_| "unknown".into()),
                 window,
-                worker: worker.as_deref().map(|supervisor| {
-                    worker_state(
-                        supervisor.status(WORKER),
-                        supervisor.health(WORKER).as_ref(),
-                    )
+                workers: worker.as_deref().map(|supervisor| {
+                    [(WORKER, "part"), (CHECKS, "print check")].map(|(name, first)| {
+                        let health = supervisor.health(name);
+                        worker_state(supervisor.status(name), health.as_ref(), first)
+                    })
                 }),
                 notes,
                 slices: &slices,
@@ -205,7 +205,7 @@ impl Reports {
             for (name, text) in [
                 ("errors.txt", shell.problems.errors(ERRORS_LIMIT)),
                 ("calls.txt", calls),
-                ("geometry.txt", shell.problems.worker(WORKER_LIMIT)),
+                ("geometry.txt", shell.problems.workers(WORKER_LIMIT)),
             ] {
                 if !text.is_empty() {
                     files.push(ReportFile {
@@ -437,8 +437,9 @@ fn system() -> String {
         )
 }
 
-/// The geometry worker's state in lines, with its last answer to `health`.
-fn worker_state(status: Option<WorkerStatus>, health: Option<&Value>) -> Vec<String> {
+/// A geometry worker's state in lines, with its last answer to `health`.
+/// It starts with the `first` thing it is asked for.
+fn worker_state(status: Option<WorkerStatus>, health: Option<&Value>, first: &str) -> Vec<String> {
     let mut lines = Vec::new();
     let status = status.unwrap_or_default();
     let running = status.pid.filter(|_| status.running);
@@ -446,7 +447,7 @@ fn worker_state(status: Option<WorkerStatus>, health: Option<&Value>) -> Vec<Str
         Some(pid) => format!("running, process {pid}"),
         None if status.starts > 0 => "not running".to_owned(),
         None if status.failures_in_row > 0 => "it does not start".to_owned(),
-        None => "not started yet: it starts with the first part".to_owned(),
+        None => format!("not started yet: it starts with the first {first}"),
     });
     lines.push(format!(
         "starts: {}, failures in a row: {}",
@@ -475,8 +476,9 @@ struct Facts<'a> {
     system: String,
     webview: String,
     window: WindowInfo,
-    /// `None` when the geometry worker's supervisor did not start.
-    worker: Option<Vec<String>>,
+    /// The state of the worker that builds the parts and of the one that
+    /// runs the print checks; `None` when their supervisor did not start.
+    workers: Option<[Vec<String>; 2]>,
     notes: Vec<String>,
     slices: &'a Slices,
 }
@@ -519,12 +521,10 @@ impl Facts<'_> {
                 ),
             ],
         );
-        section(
-            "Geometry worker",
-            self.worker
-                .clone()
-                .unwrap_or_else(|| vec!["did not start in this session".to_owned()]),
-        );
+        let absent = || vec!["did not start in this session".to_owned()];
+        let [worker, checks] = self.workers.clone().unwrap_or_else(|| [absent(), absent()]);
+        section("Geometry worker", worker);
+        section("Geometry worker of the print checks", checks);
         section("Settings", self.settings());
         section("Project", self.project());
         if !self.notes.is_empty() {
@@ -684,7 +684,10 @@ mod tests {
                     scale: 1.5,
                     graphics: "AMD Radeon RX 6700 XT".into(),
                 },
-                worker: Some(vec!["running, process 7".into()]),
+                workers: Some([
+                    vec!["running, process 7".into()],
+                    worker_state(None, None, "print check"),
+                ]),
                 notes: vec!["the app was busy".into()],
                 slices,
             }
@@ -698,6 +701,7 @@ mod tests {
             "  browser engine 143.0.3650.96\n",
             "  window 1280 x 800 at scale 1.5, language de\n",
             "\nGeometry worker\n  running, process 7\n",
+            "\nGeometry worker of the print checks\n  not started yet: it starts with the first print check\n",
             "  model: none\n",
             "\nProject\n  none is open\n",
             "\nThis report\n  the app was busy\n",
@@ -733,14 +737,14 @@ mod tests {
             })
         };
         let health = serde_json::json!({"kernel": "ready", "pid": 7});
-        let first = |status, health| worker_state(status, health)[0].clone();
+        let first = |status, health| worker_state(status, health, "part")[0].clone();
         assert_eq!(
             first(None, None),
             "not started yet: it starts with the first part"
         );
         assert_eq!(first(status(false, None, 0, 3), None), "it does not start");
         assert_eq!(
-            worker_state(status(true, Some(7), 1, 0), Some(&health)),
+            worker_state(status(true, Some(7), 1, 0), Some(&health), "part"),
             [
                 "running, process 7",
                 "starts: 1, failures in a row: 0",
@@ -753,7 +757,7 @@ mod tests {
             (status(false, None, 1, 1), "not running"),
             (status(true, Some(8), 2, 0), "running, process 8"),
         ] {
-            let lines = worker_state(now, Some(&health));
+            let lines = worker_state(now, Some(&health), "part");
             assert_eq!((lines[0].as_str(), lines[2].as_str()), (says, ended));
         }
     }

@@ -177,6 +177,15 @@ impl Changed {
         for part in parts.chain(&answer.affected).chain(moved) {
             changed.part(part);
         }
+        // F-102: the features a parameter is a size of.
+        let used_by = Vec::<String>::deserialize(&answer.measure.used_by);
+        for user in used_by.into_iter().flatten() {
+            if let Some((part, feature)) = user.split_once('/')
+                && changed.parts.iter().any(|t| t.part == part)
+            {
+                changed.feature(part, feature);
+            }
+        }
         // F-904: what a report on a print is about, and what a correction
         // changed.
         let fits = input.get("fits").and_then(Value::as_array);
@@ -301,6 +310,8 @@ struct Measured {
     added: Value,
     #[serde(default)]
     this_part: Value,
+    #[serde(default)]
+    used_by: Value,
 }
 
 /// The staged workspace, as the log tells of it.
@@ -550,6 +561,12 @@ impl Reader {
 pub struct Past(Reader);
 
 impl Past {
+    /// Whether the project folder `project` holds a log of an earlier session
+    /// than the one that writes `open`.
+    pub fn is_there(project: &Path, open: &Path) -> bool {
+        sessions(project).iter().any(|path| path != open)
+    }
+
     /// Reads the logs in the project folder `project`, without `open`, the
     /// open session's. `prints` are the records the project held when it was
     /// opened: one that no log tells of, since its log is gone, gets an entry

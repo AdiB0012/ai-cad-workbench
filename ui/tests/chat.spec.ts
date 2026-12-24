@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { open } from './app';
+import { open, steps } from './app';
 
 // The assistant panel (F-200, F-309): the conversation the core keeps, the
 // reply as it streams, images and the selection on a message. The mocked
@@ -409,7 +409,7 @@ test('a plan waits as a card, the user edits and approves it, and the app checks
   await expect(page.getByText("Assistant's change, not applied")).toHaveCount(0);
   expect(await sent(page, 'chat_accept')).toEqual([{ label: 'Assistant: A thicker base plate' }]);
   await page.getByRole('tab', { name: 'History' }).click();
-  await expect(page.getByRole('list', { name: 'Steps, newest first' }).getByRole('listitem').first()).toHaveText(
+  await expect(steps(page).first()).toHaveText(
     'Assistant: A thicker base plate',
   );
   expect(errors).toEqual([]);
@@ -476,7 +476,7 @@ test('a plan is approved from the palette, and a rejected build keeps nothing (F
   await expect(page.locator('canvas')).toHaveAttribute('data-ghost', '0');
   await expect(card.getByRole('button', { name: 'Accept' })).toHaveCount(0);
   await page.getByRole('tab', { name: 'History' }).click();
-  await expect(page.getByRole('list', { name: 'Steps, newest first' }).getByRole('listitem')).toHaveText([
+  await expect(steps(page)).toHaveText([
     'Set plate_h',
     'Set base_t',
   ]);
@@ -626,6 +626,50 @@ test('Stop reaches the turn while a command waits in the core, and says at once 
   const stops = await page.evaluate(() => window.__acwMockCore?.calls.filter((c) => c.command === 'chat_stop').length);
   expect(stops).toBe(1);
   await expect(selection).toContainText('Spur gear', { timeout: 6000 });
+  expect(errors).toEqual([]);
+});
+
+test('a message that cannot start at once says what it waits for (ACW-191, NF-05)', async ({ page }) => {
+  const { errors } = await open(page);
+  await openGearbox(page);
+  const waits = assistant(page).getByTestId('turn-wait').getByRole('status');
+  type Held = { step: () => boolean; release: () => void };
+
+  // The core rebuilds one part after another, and takes no message meanwhile.
+  await page.evaluate(() => {
+    const core = window.__acwMockCore!;
+    const held = { step: core.buildOneByOne(), release: core.hold('chat_send') };
+    Object.assign(window, { held });
+    held.step();
+  });
+  await box(page).fill('How thick is the base?');
+  await box(page).press('Enter');
+  await expect(waits).toHaveText('Waiting until Spur gear is rebuilt…');
+  await expect(waits).toBeVisible();
+  // The message stays in the box until the assistant has it.
+  await expect(box(page)).toHaveValue('How thick is the base?');
+  await expect(messages(page)).toHaveCount(0);
+  await page.evaluate(() => {
+    const { step, release } = (window as unknown as { held: Held }).held;
+    while (step());
+    release();
+  });
+  await expect(messages(page).nth(1)).toHaveAttribute('data-state', 'done');
+  await expect(waits).toHaveCount(0);
+
+  // Behind a step of the user's own that is still under way.
+  const release = await page.evaluateHandle(() => window.__acwMockCore!.hold('selection_set'));
+  await page
+    .getByRole('complementary', { name: 'Project', exact: true })
+    .getByRole('button', { name: 'Spur gear', exact: true })
+    .click();
+  await box(page).fill('And this one?');
+  await box(page).press('Enter');
+  await expect(waits).toHaveText('Waiting until your last step is done…');
+  await release.evaluate((go) => go());
+  await expect(messages(page).nth(3)).toHaveAttribute('data-state', 'done');
+  await expect(waits).toHaveCount(0);
+  await expect(messages(page).nth(2)).toContainText('Spur gear');
   expect(errors).toEqual([]);
 });
 

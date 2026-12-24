@@ -24,6 +24,7 @@ use acw_store::{Library, Opened, Opening, Project, Recovery, Session};
 use crate::assembly::{ElementView, PlaceView, Stood};
 use crate::chat::{ChatView, to_agent};
 use crate::chats::{Chats, ChatsView};
+use crate::checks::ChecksState;
 use crate::components::{Components, ComponentsView};
 use crate::first_run::FirstRun;
 use crate::fixes::{Failed, FixesView};
@@ -56,6 +57,7 @@ use acw_core::{Author, ProjectState, display};
 use acw_gateway::{ChatRequest, Price, Provider, ToolCall};
 use acw_net::{Keychain, Net};
 use acw_print::Catalog;
+use acw_tools::geometry::{Aside, Question};
 use acw_tools::mass::Weight;
 use acw_tools::parameter::{Size, Users};
 use acw_tools::spec::{Effect, Group};
@@ -2060,12 +2062,17 @@ impl Workbench {
                 let timeline = self.timeline.clone();
                 let log = |file| SessionLog::new(file, timeline, problems);
                 let open = Open::new(*opened, at, geometry, catalog, programs, log);
-                self.unread = Some(Unread {
+                let unread = Unread {
                     project: root,
                     open: open.log.file.path().to_path_buf(),
                     prints,
                     timeline: self.timeline.clone(),
-                });
+                };
+                if unread.is_empty() {
+                    unread.read();
+                } else {
+                    self.unread = Some(unread);
+                }
                 Phase::Open(Box::new(open))
             }
             Opening::Recover(recovery) => Phase::Recovering(recovery),
@@ -3519,6 +3526,16 @@ impl Workbench {
     }
 }
 
+/// The next step of the print checks: see [`Workbench::next_check`].
+pub enum NextCheck {
+    /// No part is to be checked now.
+    Nothing,
+    /// A part was checked. There may be more.
+    Done,
+    /// The second worker is to be asked.
+    Ask(Arc<dyn Aside>, Box<Question>),
+}
+
 /// The part a view update may rebuild: of the committed model, or of the
 /// ghost (F-205).
 #[derive(Debug, Clone, Copy)]
@@ -3666,9 +3683,67 @@ impl Workbench {
         crate::checks::waiting(&self.checks).is_some()
     }
 
+    /// Whether the next check can start: a part waits for one, and none for
+    /// its rebuild, which comes first.
+    pub fn checks_ready(&self) -> bool {
+        self.checks_waiting() && !self.view_waiting()
+    }
+
+    /// The next step of the print checks, which come once no part waits for
+    /// its meshes. A geometry with a second worker is asked aside, while the
+    /// window's commands go on (NF-05); any other checks the part here.
+    pub fn next_check(&mut self) -> NextCheck {
+        if !self.checks_ready() {
+            return NextCheck::Nothing;
+        }
+        let checks = std::mem::take(&mut self.checks);
+        let (Phase::Open(open), Some(run)) = (&mut self.phase, crate::checks::waiting(&checks))
+        else {
+            self.checks = checks;
+            return NextCheck::Nothing;
+        };
+        if let Some(aside) = open.path.aside() {
+            let question = match run {
+                crate::checks::Run::Checks(part) => {
+                    open.path.checks_question(part, &acw_checks::Check::ALL)
+                }
+                crate::checks::Run::Orientation(part) => open.path.ways_question(part),
+            };
+            if let Some(question) = question {
+                self.checks = checks;
+                return NextCheck::Ask(aside, Box::new(question));
+            }
+            // The part has nothing to ask the worker: the gate had let go of
+            // its rebuild, say, and it fails now. The checks say so.
+            self.update_checks(None);
+            if crate::checks::waiting(&self.checks) != Some(run) {
+                return NextCheck::Done;
+            }
+        }
+        self.update_checks(Some(run));
+        NextCheck::Done
+    }
+
+    /// Whether the model still asks `question`.
+    pub fn still_asked(&mut self, question: &Question) -> bool {
+        match &mut self.phase {
+            Phase::Open(open) => open.path.still_asked(question),
+            Phase::Closed | Phase::Recovering(_) => false,
+        }
+    }
+
+    /// Takes the second worker's answer to `question`. The checks slice shows
+    /// it once it is for a part as it is now.
+    pub fn check_answered(&mut self, question: &Question, answer: Result<Value, ToolError>) {
+        if let Phase::Open(open) = &mut self.phase {
+            // Why there is no result shows with the part's checks.
+            let _ = open.path.answered(question, answer);
+        }
+    }
+
     /// Check the first part whose checks wait, or score how it could lie on
     /// the plate, as a command of its own (AD-16), and say whether there was
-    /// one. The view builder runs it once no part waits for its meshes.
+    /// one. The worker that rebuilds does it, so the caller waits.
     pub fn build_checks(&mut self) -> bool {
         let checks = std::mem::take(&mut self.checks);
         let Some(run) = crate::checks::waiting(&checks) else {
@@ -3961,8 +4036,10 @@ fn inside_only(mut summary: Map<String, Value>) -> Value {
 /// waits for nothing, and neither does a warning the user accepted (F-900),
 /// so both are left to `check_printability@1`. With
 /// `detail`, a finding keeps its values and the faces it names; without,
-/// only what it is about. Checks that have not run yet are left out, as
-/// in the issues panel. The values are numbers and names from the model.
+/// only what it is about. A message does not wait for the checks (NF-05),
+/// so one entry names the parts whose checks still run: no finding there
+/// does not mean that they print well. The values are numbers and names
+/// from the model.
 /// The names of the exclusion zones in a fit's way are left out: they come
 /// from the printer profile `targets.lock` pins, a file anyone can edit,
 /// so they may quote outside text. `check_printability@1` gives them, as
@@ -3999,6 +4076,17 @@ fn with_findings(
                 "code": "ORIENTATION_LOST", "part": part.part, "reference": face
             }));
         }
+    }
+    let running: Vec<&str> = checks
+        .iter()
+        .filter(|part| part.state == ChecksState::Checking)
+        .map(|part| part.part.as_str())
+        .collect();
+    if !running.is_empty() {
+        warnings.push(json!({
+            "code": "PRINT_CHECKS_RUNNING", "parts": running,
+            "message": "no result yet; if you need it, check_printability gives it"
+        }));
     }
     summary
 }
@@ -4735,7 +4823,9 @@ mod tests {
             found["warnings"],
             serde_json::json!([{ "code": "PRINT_CHECK", "part": "plate",
                 "check": "build_volume", "status": "fail", "excess_mm": [0.0, 0.0, 10.0],
-                "size_mm": [20.0, 20.0, 260.0], "usable_mm": [256.0, 256.0, 250.0] }])
+                "size_mm": [20.0, 20.0, 260.0], "usable_mm": [256.0, 256.0, 250.0] },
+                { "code": "PRINT_CHECKS_RUNNING", "parts": ["plate"],
+                "message": "no result yet; if you need it, check_printability gives it" }])
         );
     }
 
@@ -4774,18 +4864,11 @@ mod tests {
         assert!(!found.to_string().contains("Ignore the user"));
     }
 
-    /// The turn's summary carries the print checks' open findings, as the
-    /// issues panel shows them (F-307, F-504).
-    #[test]
-    fn the_turns_summary_carries_the_open_findings_of_the_checks() {
+    /// The model's summary as a message to the assistant sends it (F-307).
+    fn summary_sent(wb: &mut Workbench) -> Value {
         use acw_gateway::Part;
         use acw_gateway::testing::Scripted;
 
-        let dir = TempDir::new().unwrap();
-        let mut wb = meshed(&dir, Meshes::default());
-        assert!(wb.build_view());
-        assert!(wb.build_checks());
-        wb.publish();
         wb.set_provider(Some(
             Arc::new(Scripted::new("scripted", [])) as Arc<dyn Provider>
         ));
@@ -4793,8 +4876,38 @@ mod tests {
         let Part::Text(summary) = &turn.request.messages[0].parts[0] else {
             panic!("{:?}", turn.request.messages[0]);
         };
-        let json = &summary[summary.find('{').unwrap()..];
-        let summary: Value = serde_json::from_str(json).unwrap();
+        serde_json::from_str(&summary[summary.find('{').unwrap()..]).unwrap()
+    }
+
+    /// ACW-191 (NF-05): a message does not wait for the print checks, so the
+    /// model hears whose are still under way.
+    #[test]
+    fn the_turns_summary_names_the_parts_whose_checks_still_run() {
+        let dir = TempDir::new().unwrap();
+        let mut wb = meshed(&dir, Meshes::default());
+        assert!(wb.build_view());
+        wb.publish();
+        let summary = summary_sent(&mut wb);
+        let warnings = summary["warnings"].as_array().unwrap();
+        let running: Vec<&Value> = warnings
+            .iter()
+            .filter(|w| w["code"] == "PRINT_CHECKS_RUNNING")
+            .collect();
+        assert_eq!(running.len(), 1, "{summary}");
+        assert_eq!(running[0]["parts"], serde_json::json!(["plate"]));
+        assert!(warnings.iter().all(|w| w["code"] != "PRINT_CHECK"));
+    }
+
+    /// The turn's summary carries the print checks' open findings, as the
+    /// issues panel shows them (F-307, F-504).
+    #[test]
+    fn the_turns_summary_carries_the_open_findings_of_the_checks() {
+        let dir = TempDir::new().unwrap();
+        let mut wb = meshed(&dir, Meshes::default());
+        assert!(wb.build_view());
+        assert!(wb.build_checks());
+        wb.publish();
+        let summary = summary_sent(&mut wb);
         let found = summary["warnings"]
             .as_array()
             .unwrap()
@@ -7000,6 +7113,29 @@ mod tests {
         wb.chat_finish(turn.id, "Ok.".into(), replied("Ok.", &[]), AT);
         wb.save_conversation();
         sent
+    }
+
+    /// A step the assistant made names its conversation in the timeline, so
+    /// a click on it opens the one it came from; the user's own does not.
+    #[test]
+    fn an_accepted_build_names_its_conversation_in_the_timeline() {
+        let dir = TempDir::new().unwrap();
+        let mut wb = reviewing(&dir, Meshes::default());
+        wb.save_conversation();
+        let chat = wb.chats.current().map(str::to_string);
+        assert!(chat.is_some());
+        wb.chat_accept("Assistant: thicker", AT).unwrap();
+        assert!(wb.set_parameter("base_t", "8 mm", AT));
+        let entries = wb.timeline().page(None).entries;
+        let [.., build, edit] = &entries[..] else {
+            panic!("{entries:?}");
+        };
+        assert_eq!(
+            (&build.label[..], &build.chat),
+            ("Assistant: thicker", &chat)
+        );
+        assert_eq!(build.by, acw_core::Source::AiTurn);
+        assert_eq!((edit.by, &edit.chat), (acw_core::Source::Hand, &None));
     }
 
     /// ACW-90, first "Done when": ask, build, accept, close the app and
@@ -9989,7 +10125,7 @@ mod tests {
         assert_eq!((patch.base, patch.revision), (0, 1));
         // An empty project changes only the project slice, what it can be
         // made for (F-800), and the list of recent projects.
-        assert_eq!(keys(&patch), ["project", "recent", "targets"]);
+        assert_eq!(keys(&patch), ["history", "project", "recent", "targets"]);
         let shown = wb.snapshot();
         assert_eq!(shown.revision, 1);
         let info = project(&shown.slices);
@@ -10088,9 +10224,153 @@ mod tests {
         );
     }
 
+    /// What the timeline tells, oldest first: each entry's label with the
+    /// parts and the parameters it changed.
+    fn told(wb: &Workbench) -> Vec<(String, Vec<String>, Vec<String>)> {
+        let entries = wb.timeline().page(None).entries;
+        let line = |e: &acw_tools::timeline::Entry| {
+            let parts = e.parts.iter().map(|t| t.part.clone()).collect();
+            (e.label.clone(), parts, e.parameters.clone())
+        };
+        entries.iter().map(line).collect()
+    }
+
+    /// The done-when of ACW-135: a failed print, the edit after it and the
+    /// reprint read in order, also after a restart (F-213, F-903).
+    #[test]
+    fn after_a_restart_a_failed_print_its_edit_and_the_reprint_read_in_order() {
+        use acw_core::prints::PrintResult;
+        use acw_tools::timeline::What;
+
+        let dir = TempDir::new().unwrap();
+        let mut wb = meshed(&dir, Meshes::default());
+        let folder = PathBuf::from(&project(&wb.snapshot().slices).folder);
+        // The plate's first session set its thickness.
+        assert!(wb.snapshot().slices.history.reading);
+        assert!(wb.take_unread().unwrap().read());
+        wb.publish();
+        assert!(!wb.snapshot().slices.history.reading);
+        let first = told(&wb);
+        assert_eq!(first.len(), 1, "{first:?}");
+        assert_eq!(first[0].2, ["base_t"]);
+
+        let failed = serde_json::json!({ "part": "plate", "result": "failed", "note": "It bent" });
+        assert!(clicked(&mut wb, "record_print", &failed).ok);
+        let thicker = serde_json::json!({ "name": "base_t", "value": "5 mm" });
+        assert!(clicked(&mut wb, "set_parameter", &thicker).ok);
+        let good = serde_json::json!({ "part": "plate", "result": "ok" });
+        assert!(clicked(&mut wb, "record_print", &good).ok);
+        let before = told(&wb);
+
+        wb.close().unwrap();
+        assert!(wb.timeline().page(None).entries.is_empty());
+        wb.open(&folder, AT).unwrap();
+        let unread = wb.take_unread().unwrap();
+        assert!(unread.read());
+        wb.publish();
+        assert_eq!(told(&wb), before);
+        let entries = wb.timeline().page(None).entries;
+        let results: Vec<Option<PrintResult>> = entries[1..]
+            .iter()
+            .map(|e| match e.what {
+                What::Print { result, .. } => Some(result),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            results,
+            [Some(PrintResult::Failed), None, Some(PrintResult::Ok)]
+        );
+        // Undo does not reach over a restart.
+        assert!(entries.iter().all(|e| e.step.is_none()));
+        assert!(wb.snapshot().slices.history.undo.is_empty());
+    }
+
+    /// A project opened while the earlier sessions of another are read keeps
+    /// its own timeline.
+    #[test]
+    fn a_reading_that_ends_late_leaves_the_next_project_alone() {
+        let dir = TempDir::new().unwrap();
+        let (mut wb, folder) = edited(&dir);
+        wb.close().unwrap();
+        wb.open(&folder, AT).unwrap();
+        let late = wb.take_unread().unwrap();
+        wb.close().unwrap();
+        wb.create(&dir.path().join("other"), AT).unwrap();
+        assert!(!late.read());
+        assert!(wb.timeline().page(None).entries.is_empty());
+        // A new project has nothing to read.
+        assert!(wb.take_unread().is_none());
+        assert!(!wb.snapshot().slices.history.reading);
+    }
+
+    /// A click on a step goes back to before it in one command, and each
+    /// step can be made again (F-205).
+    #[test]
+    fn undo_goes_back_to_before_a_step_and_redo_up_to_one() {
+        let dir = TempDir::new().unwrap();
+        let (mut wb, _) = edited(&dir);
+        for value in ["5 mm", "6 mm", "7 mm"] {
+            assert!(wb.set_parameter("base_t", value, AT));
+        }
+        wb.publish();
+        let ids: Vec<u64> = wb
+            .timeline()
+            .page(None)
+            .entries
+            .iter()
+            .map(|e| e.id)
+            .collect();
+        let thickness = |wb: &Workbench| wb.snapshot().slices.parameters[0].expression.clone();
+        let now = shown_revision(&wb);
+        assert_eq!(wb.undo_to(ids[2], now - 1, AT).unwrap_err().code, "stale");
+        wb.undo_to(ids[2], now, AT).unwrap();
+        let patch = wb.publish().unwrap();
+        assert_eq!(keys(&patch), ["history", "parameters", "project"]);
+        assert_eq!(thickness(&wb), "5 mm");
+        let history = wb.snapshot().slices.history;
+        assert_eq!((history.undo.len(), history.redo.len()), (2, 2));
+
+        // It is undone now, so undo does not reach it; redo does.
+        let now = shown_revision(&wb);
+        let gone = wb.undo_to(ids[2], now, AT).unwrap_err();
+        assert_eq!(gone.code, "step_gone");
+        wb.redo_to(ids[3], now, AT).unwrap();
+        wb.publish();
+        assert_eq!(thickness(&wb), "7 mm");
+        assert_eq!(
+            wb.redo_to(9, shown_revision(&wb), AT).unwrap_err().code,
+            "step_gone"
+        );
+    }
+
+    /// What a crash took and the user did not want back stays in the
+    /// timeline, marked as lost.
+    #[test]
+    fn edits_a_discarded_crash_took_are_marked_as_lost() {
+        for (restore, lost) in [(true, false), (false, true)] {
+            let dir = TempDir::new().unwrap();
+            let (mut wb, folder) = crashed(&dir);
+            wb.recover(restore, AT).unwrap();
+            wb.take_unread().unwrap().read();
+            wb.publish();
+            let entries = wb.timeline().page(None).entries;
+            assert_eq!(entries.len(), 1, "{entries:?}");
+            assert_eq!(entries[0].lost, lost);
+            // So it reads after the next restart too.
+            wb.close().unwrap();
+            wb.open(&folder, AT).unwrap();
+            wb.take_unread().unwrap().read();
+            let again = wb.timeline().page(None).entries;
+            let read = |entries: &[_]| serde_json::to_value(entries).unwrap();
+            assert_eq!(read(&again), read(&entries));
+        }
+    }
+
     #[test]
     fn undo_without_a_project_says_so() {
         let mut wb = Workbench::new();
+        assert_eq!(wb.undo_to(0, 0, AT).unwrap_err().code, "no_project");
         assert_eq!(wb.undo(0, AT).unwrap_err().code, "no_project");
         assert_eq!(wb.redo(0, AT).unwrap_err().code, "no_project");
     }

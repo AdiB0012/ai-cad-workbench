@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { CommandName } from '../src/lib/core/types';
-import { open } from './app';
+import { open, steps } from './app';
 
 // Guided recovery (F-214, UC-11, AC-18): a change that fails says what
 // failed and where, offers fixes that show first as a preview, and always
@@ -28,7 +28,7 @@ function sent(page: Page, command: CommandName) {
 
 async function history(page: Page) {
   await page.getByRole('tab', { name: 'History' }).click();
-  return page.getByRole('list', { name: 'Steps, newest first' }).getByRole('listitem');
+  return steps(page);
 }
 
 const radius = (page: Page) =>
@@ -65,18 +65,18 @@ test('a change that fails offers its fixes, and an accepted one is one undo step
   const preview = card(page).getByRole('region', { name: 'Preview' });
   await expect(preview).toContainText('16');
   await expect(page.locator('canvas')).toHaveAttribute('data-ghost', '1');
-  await expect(page.getByRole('list', { name: 'Steps, newest first' }).getByRole('listitem')).toHaveCount(2);
+  await expect(steps(page)).toHaveCount(2);
 
   await card(page).getByRole('button', { name: 'Apply fix' }).click();
   await expect(card(page)).toHaveCount(0);
-  await expect(page.getByRole('list', { name: 'Steps, newest first' }).getByRole('listitem')).toHaveText([
+  await expect(steps(page)).toHaveText([
     'Set the radius of Corners to 16 mm instead of 30 mm',
     'Set plate_h',
     'Set base_t',
   ]);
   expect(await sent(page, 'fix_accept')).toEqual([{ label: 'Set the radius of Corners to 16 mm instead of 30 mm' }]);
   await page.keyboard.press('Control+z');
-  await expect(page.getByRole('list', { name: 'Steps, newest first' }).getByRole('listitem')).toHaveCount(3);
+  await expect(steps(page)).toHaveCount(3);
   await panel(page).getByRole('option', { name: /Corners/ }).click();
   await expect(radius(page)).toHaveValue('2');
   expect(errors).toEqual([]);

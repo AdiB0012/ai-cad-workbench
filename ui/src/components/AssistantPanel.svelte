@@ -27,12 +27,14 @@
   import { textBlocks } from '../lib/reply-text';
   import { modelLabel } from '../lib/project-actions';
   import { selectionLabel } from '../lib/selection-label';
+  import { turnWait } from '../lib/turn-wait';
   import type { View } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
   import Icon from './Icon.svelte';
   import ModelMenu from './ModelMenu.svelte';
   import PlanCard from './PlanCard.svelte';
   import ReportLink from './ReportLink.svelte';
+  import Working from './Working.svelte';
 
   const core = getContext<CoreState>('core');
   const actions = getContext<Actions>('actions');
@@ -60,6 +62,8 @@
   const confirming = $derived(chat.waiting === 'confirmation' ? chat.confirming : null);
   /** The turn runs, or waits for a click: Stop ends it (F-209). */
   const stoppable = $derived(replying || confirming !== null);
+  /** NF-05: why what the user just sent has not started yet. */
+  const waiting = $derived(turnWait(core, t));
   let clicking = $state(false);
 
   /** The user's click on the call that waits (F-209, NF-12). */
@@ -557,6 +561,10 @@
       <!-- F-214: the fix's own card, over the model, has the buttons. -->
       <p class="note" role="status">{t('fix.locked')}</p>
     {/if}
+    {#if waiting !== null}
+      <!-- NF-05: a message starts at once unless the core is at work on the model; then this says on what. -->
+      <p class="wait" data-testid="turn-wait"><Working busy text={waiting} /></p>
+    {/if}
     <!-- The message box is a raised card: what goes with the message, the text, and its buttons. -->
     <div class="box">
       {#if core.selectedRefs.length > 0 || chat.draft.length > 0}
@@ -922,6 +930,10 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .wait {
+    margin: 0;
+    overflow-wrap: anywhere;
   }
   .composer {
     position: relative;

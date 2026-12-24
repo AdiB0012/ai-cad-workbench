@@ -209,7 +209,8 @@ fn a_step_is_one_entry_and_undo_marks_it() {
     assert_eq!(first.at, at(1));
     assert_eq!(first.what, What::Change);
     assert_eq!(first.parameters, ["base_t"]);
-    assert_eq!(first.parts, [part("plate", &[])]);
+    // The base is as thick as the parameter says.
+    assert_eq!(first.parts, [part("plate", &["base"])]);
     assert_eq!(first.chat, None);
     // The call that was stepped back over is not in it.
     assert_eq!(build.parameters, ["base_t"]);
@@ -408,13 +409,25 @@ fn an_entry_names_what_the_step_changed() {
             Some(4),
             4,
         ),
+        // A parameter changes the features it is a size of.
+        edit(
+            "set_parameter",
+            json!({ "name": "rim_r", "value": "2 mm" }),
+            ok(
+                json!({ "parameters": { "rim_r": "2 mm" } }),
+                json!({ "used_by": ["mount/rim", "lid/rim"] }),
+                &["mount", "lid"],
+            ),
+            Some(5),
+            5,
+        ),
         // One that changed nothing.
         edit(
             "set_target",
             json!({}),
             ok(Value::Null, json!({}), &[]),
             None,
-            5,
+            6,
         ),
     ]);
     let parts: Vec<&[Touched]> = entries.iter().map(|e| e.parts.as_slice()).collect();
@@ -428,8 +441,10 @@ fn an_entry_names_what_the_step_changed() {
             ],
             &[part("mount", &["bore"])],
             &[part("wheel", &[])],
+            &[part("mount", &["rim"]), part("lid", &["rim"])],
         ]
     );
+    assert_eq!(entries[4].parameters, ["rim_r"]);
 }
 
 #[test]

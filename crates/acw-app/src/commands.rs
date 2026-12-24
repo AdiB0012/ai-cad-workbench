@@ -22,6 +22,7 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 
 use crate::Shell;
 use crate::chat::{AGENT_STREAM, Piece};
+use crate::checker::{Checker, LAST_CHECK_WAIT};
 use crate::clock;
 use crate::history::Unread;
 use crate::pictures::LookView;
@@ -32,7 +33,8 @@ use crate::settings::{LimitSettings, PanelSettings, PriceSettings, Section};
 use crate::startup::SmokeReport;
 use crate::turn::TurnControl;
 use crate::workbench::{
-    Applied, ChatTurn, EditCall, EditDraft, EditResult, Failure, MakeGeometry, Snapshot, Workbench,
+    Applied, ChatTurn, EditCall, EditDraft, EditResult, Failure, MakeGeometry, NextCheck, Snapshot,
+    Workbench,
 };
 
 /// The event that carries a [`crate::workbench::Patch`] to the UI.
@@ -99,8 +101,10 @@ pub struct Bench {
     viewing: Arc<AtomicBool>,
     /// Set while the app asks Claude Code whether it is signed in.
     asking_claude_code: Arc<AtomicBool>,
+    /// The thread that runs the print checks beside the commands.
+    checker: Checker,
     /// The window's commands that wait for the workbench. The view's
-    /// builder lets them go first.
+    /// builder and the checks let them go first.
     queued: Arc<AtomicUsize>,
     /// The reply that streams, kept apart from the workbench so a piece
     /// never waits for a rebuild.
@@ -141,7 +145,7 @@ struct Streaming {
     task: tauri::async_runtime::JoinHandle<()>,
 }
 
-/// How long the view's builder waits before it looks again whether the
+/// How long the background waits before it looks again whether the
 /// window's commands are done.
 const GIVE_WAY: Duration = Duration::from_millis(1);
 
@@ -162,8 +166,9 @@ pub const FOLDER_WAIT: Duration = Duration::from_secs(5);
 enum Turn {
     /// A command of the window, which goes first.
     Window,
-    /// The view's builder, which waits until no command of the window does.
-    Builder,
+    /// The view's builder or the print checks, which wait until no command
+    /// of the window does.
+    Background,
 }
 
 /// Clears `viewing` when the builder's thread ends, also by a panic.
@@ -185,6 +190,7 @@ impl Default for Bench {
             workbench: Arc::new(Mutex::new(workbench)),
             shown: Arc::new(Mutex::new(shown)),
             viewing: Arc::new(AtomicBool::new(false)),
+            checker: Checker::default(),
             asking_claude_code: Arc::new(AtomicBool::new(false)),
             queued: Arc::new(AtomicUsize::new(0)),
             reply: Arc::new(Mutex::new(None)),
@@ -668,11 +674,11 @@ impl Bench {
         self.change_in_turn(Turn::Window, app, op)
     }
 
-    /// The workbench, once it is `turn`'s. The view's builder waits while
-    /// a command of the window waits, so a command waits for one part's
+    /// The workbench, once it is `turn`'s. The background waits while a
+    /// command of the window waits, so a command waits for one part's
     /// rebuild at most (AD-16, NF-05).
     fn workbench(&self, turn: Turn) -> MutexGuard<'_, Workbench> {
-        if turn == Turn::Builder {
+        if turn == Turn::Background {
             while self.queued.load(Ordering::Acquire) > 0 {
                 std::thread::sleep(GIVE_WAY);
             }
@@ -711,12 +717,17 @@ impl Bench {
         if bench.save_conversation() {
             self.show(app, &mut bench);
         }
-        let waiting = bench.view_waiting() || bench.checks_waiting();
+        self.checker.follow(|question| bench.still_asked(question));
+        let building = bench.view_waiting();
+        let checking = bench.checks_ready();
         let revision = bench.revision();
         let unread = bench.take_unread();
         drop(bench);
-        if waiting {
+        if building {
             self.build_view(app);
+        }
+        if checking {
+            self.check(app);
         }
         if let Some(unread) = unread {
             self.read_history(app, unread);
@@ -751,9 +762,8 @@ impl Bench {
 
     /// Build the parts that wait for their meshes on a thread of their
     /// own, one part per command, so the window's commands take turns with
-    /// them in the queue (AD-16), then check the parts whose checks wait
-    /// (F-504). At most one such thread runs. If it fails, the parts wait
-    /// for the next change to try again.
+    /// them in the queue (AD-16). At most one such thread runs. If it fails,
+    /// the parts wait for the next change to try again.
     fn build_view<R: Runtime>(&self, app: &AppHandle<R>) {
         if self.viewing.swap(true, Ordering::AcqRel) {
             return;
@@ -766,9 +776,7 @@ impl Bench {
                 let mut viewing = Viewing(Arc::clone(&bench.viewing));
                 loop {
                     let built = bench
-                        .change_in_turn(Turn::Builder, &app, |wb, _| {
-                            Ok(wb.build_view() || wb.build_checks())
-                        })
+                        .change_in_turn(Turn::Background, &app, |wb, _| Ok(wb.build_view()))
                         .is_ok_and(|(built, _)| built);
                     if built {
                         continue;
@@ -776,7 +784,7 @@ impl Bench {
                     drop(viewing);
                     // A change that came in between saw this thread at work
                     // and left its parts to it.
-                    let waiting = bench.read(|wb| wb.view_waiting() || wb.checks_waiting());
+                    let waiting = bench.read(Workbench::view_waiting);
                     if !waiting || bench.viewing.swap(true, Ordering::AcqRel) {
                         break;
                     }
@@ -787,6 +795,71 @@ impl Bench {
             self.viewing.store(false, Ordering::Release);
             crate::report!("the view's parts are not built: no thread: {err}");
         }
+    }
+
+    /// Runs the print checks that wait on a thread of their own (F-504,
+    /// F-506), once every part has its meshes. The worker is asked while the
+    /// workbench is free, so no command waits for a check, a chat message
+    /// neither (NF-05). At most one such thread runs. If it fails, the checks
+    /// wait for the next change to try again.
+    fn check<R: Runtime>(&self, app: &AppHandle<R>) {
+        let Some(mut working) = self.checker.start() else {
+            return;
+        };
+        let (bench, app) = (self.clone(), app.clone());
+        let spawned = std::thread::Builder::new()
+            .name("print checks".into())
+            .spawn(move || {
+                loop {
+                    while bench.check_next(&app) {}
+                    drop(working);
+                    // As for the view's builder: what came in between was
+                    // left to this thread.
+                    if !bench.read(Workbench::checks_ready) {
+                        break;
+                    }
+                    let Some(again) = bench.checker.start() else {
+                        break;
+                    };
+                    working = again;
+                }
+            });
+        if let Err(err) = spawned {
+            crate::report!("the parts are not checked: no thread: {err}");
+        }
+    }
+
+    /// Runs one print check that waits, and says whether there was one.
+    fn check_next<R: Runtime>(&self, app: &AppHandle<R>) -> bool {
+        if self.checker.ended() {
+            return false;
+        }
+        let asked = self.change_in_turn(Turn::Background, app, |wb, _| {
+            Ok(match wb.next_check() {
+                NextCheck::Nothing => None,
+                NextCheck::Done => Some(None),
+                // Noted while the workbench is held, so the next change
+                // finds the check that runs.
+                NextCheck::Ask(aside, question) => {
+                    Some(Some((aside, self.checker.asks(*question))))
+                }
+            })
+        });
+        let Ok((Some(asked), _)) = asked else {
+            return false;
+        };
+        let Some((aside, running)) = asked else {
+            return true;
+        };
+        let answer = aside.ask(running.question(), &|| running.needed());
+        let kept = self.change_in_turn(Turn::Background, app, |wb, _| {
+            self.checker.answered();
+            if let Some(answer) = answer {
+                wb.check_answered(running.question(), answer);
+            }
+            Ok(())
+        });
+        kept.is_ok()
     }
 
     /// Stops a streaming reply that is no longer the conversation's turn:
@@ -814,6 +887,8 @@ impl Bench {
             // does not wait for a rebuild.
             control.stop(Cause::User);
         }
+        // So does the check that runs: its worker would go on after the app.
+        self.checker.end();
         let mut streaming = None;
         let closed = self.change(app, |wb, _| {
             streaming = self
@@ -831,6 +906,9 @@ impl Bench {
             if gone.is_err() {
                 crate::report!("the reply under way did not stop on exit");
             }
+        }
+        if !self.checker.gone(LAST_CHECK_WAIT) {
+            crate::report!("the print check under way did not stop on exit");
         }
         closed.map(|_| ())
     }
@@ -2489,7 +2567,10 @@ mod tests {
     use std::sync::atomic::AtomicU32;
     use std::time::Instant;
 
-    use acw_tools::{Geometry, ToolError};
+    use acw_tools::geometry::{Aside, Method, Question};
+    use acw_tools::{ErrorCode, Geometry, ToolError};
+
+    use crate::checks::ChecksState;
 
     /// A worker that takes `REBUILD` for each part and writes its mesh. It
     /// counts the rebuilds it finished, and panics on the first if asked.
@@ -2498,6 +2579,62 @@ mod tests {
         root: PathBuf,
         built: Arc<AtomicU32>,
         panic_once: Arc<AtomicBool>,
+        /// The second worker, if there is one.
+        checks: Option<Arc<HeldChecks>>,
+    }
+
+    /// A second worker whose print checks take until `go`. It notes the part
+    /// and the thickness of each it is asked for, and the ones stopped.
+    #[derive(Default)]
+    struct HeldChecks {
+        go: AtomicBool,
+        asked: Mutex<Vec<(Method, String, f64)>>,
+        stopped: AtomicU32,
+    }
+
+    impl HeldChecks {
+        /// The parts it was asked to check so far, each with its thickness.
+        fn checked(&self) -> Vec<(String, f64)> {
+            let asked = self.asked.lock().unwrap();
+            let checks = asked.iter().filter(|(m, ..)| *m == Method::Check);
+            checks.map(|(_, part, t)| (part.clone(), *t)).collect()
+        }
+    }
+
+    impl Aside for HeldChecks {
+        fn ask(
+            &self,
+            question: &Question,
+            needed: &dyn Fn() -> bool,
+        ) -> Option<Result<Value, ToolError>> {
+            let thick = question.call()["features"][1]["distance_mm"].as_f64();
+            self.asked.lock().unwrap().push((
+                question.method(),
+                question.part().to_string(),
+                thick.unwrap(),
+            ));
+            while !self.go.load(Ordering::SeqCst) {
+                if !needed() {
+                    self.stopped.fetch_add(1, Ordering::SeqCst);
+                    return None;
+                }
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            if question.method() == Method::Query {
+                return Some(Err(ToolError::new(ErrorCode::KernelFailed, "no ways")));
+            }
+            let none = |key: &str| serde_json::json!({ key: null, "faces": [], "unnamed": 0 });
+            let count = serde_json::json!({ "count": 0, "faces": [], "unnamed": 0 });
+            // Its thinnest wall is the plate's own thickness.
+            let walls = serde_json::json!({ "thinnest_mm": thick, "faces": [], "unnamed": 0 });
+            Some(Ok(serde_json::json!({
+                "part": question.part(),
+                "overhang": { "angle_deg": 0.0, "faces": [], "unnamed": 0 },
+                "horizontal_hole": none("widest_mm"), "bridge": none("longest_mm"),
+                "island": count, "trapped_volume": count,
+                "min_wall": walls, "smallest_feature": walls,
+            })))
+        }
     }
 
     const REBUILD: Duration = Duration::from_millis(100);
@@ -2515,8 +2652,16 @@ mod tests {
             std::fs::create_dir_all(acw_store::layout::mesh_dir(&self.root)).unwrap();
             std::fs::write(crate::mesh::file(&self.root, &handle), b"ACWM").unwrap();
             self.built.fetch_add(1, Ordering::SeqCst);
+            let t = &request["features"][1]["distance_mm"];
             Ok(serde_json::json!({ "part": part, "bodies": { "main": {
+                "volume_mm3": 300.0,
+                "bbox_mm": { "min": [-10, -10, 0], "max": [10, 10, t], "size": [20, 20, t] },
                 "mesh": { "handle": handle, "triangles": 12, "faces": [] } } } }))
+        }
+
+        fn aside(&self) -> Option<Arc<dyn Aside>> {
+            let checks = self.checks.clone()?;
+            Some(checks)
         }
     }
 
@@ -2569,16 +2714,201 @@ mod tests {
         bench.change(app, |wb, at| wb.open(&folder, at)).unwrap();
     }
 
+    /// Waits until `done`, or fails with `what` after a while.
+    fn until(what: &str, done: impl Fn() -> bool) {
+        let start = Instant::now();
+        while !done() {
+            assert!(start.elapsed() < Duration::from_secs(10), "{what}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
     /// Waits until no part waits for its meshes, or fails after a while.
     fn all_built(bench: &Bench) {
-        let start = Instant::now();
-        while bench.read(Workbench::view_waiting) || bench.viewing.load(Ordering::Acquire) {
-            assert!(
-                start.elapsed() < Duration::from_secs(10),
-                "the view is never built"
-            );
-            std::thread::sleep(Duration::from_millis(10));
+        until("the view is never built", || {
+            !bench.read(Workbench::view_waiting) && !bench.viewing.load(Ordering::Acquire)
+        });
+    }
+
+    /// How far each part's checks are, and its thinnest wall.
+    fn checks(bench: &Bench) -> Vec<(ChecksState, Option<f64>)> {
+        let rows = bench.snapshot().slices.checks;
+        rows.iter()
+            .map(|row| {
+                let wall = |r: &&acw_checks::CheckResult| r.check == acw_checks::Check::MinWall;
+                let wall = row.results.iter().find(wall);
+                let wall = wall.map(|r| serde_json::to_value(r).unwrap()["value_mm"].as_f64());
+                (row.state, wall.flatten())
+            })
+            .collect()
+    }
+
+    /// The model's revision, which an edit is based on.
+    fn model(wb: &Workbench) -> u64 {
+        wb.snapshot().slices.project.unwrap().revision
+    }
+
+    /// Makes `part` `thick` mm thick, as the user's edit.
+    fn thicken(bench: &Bench, app: &AppHandle<tauri::test::MockRuntime>, part: &str, thick: f64) {
+        let input =
+            serde_json::json!({ "part": part, "id": "body", "set": { "distance_mm": thick } });
+        bench
+            .change(app, |wb, at| {
+                let done = wb.edit("set_feature", &input, "Thicker", false, model(wb), at)?;
+                assert!(done.ok, "{:?}", done.error);
+                Ok(())
+            })
+            .unwrap();
+    }
+
+    /// The plates `parts` on a bench whose second worker holds its checks.
+    fn being_checked(
+        app: &AppHandle<tauri::test::MockRuntime>,
+        dir: &Path,
+        parts: &[&str],
+        bench: &Bench,
+    ) -> Arc<HeldChecks> {
+        let held = Arc::new(HeldChecks::default());
+        let geometry = Slow {
+            checks: Some(Arc::clone(&held)),
+            ..Slow::default()
+        };
+        opened(bench, app, dir, parts, &geometry);
+        until("no check starts", || held.checked().len() == 1);
+        held
+    }
+
+    /// ACW-191 (NF-05): a check that takes a minute holds up no command, and
+    /// it ends for the part it was asked for.
+    #[test]
+    fn no_command_waits_for_a_print_check() {
+        let app = tauri::test::mock_app();
+        let bench = Bench::default();
+        let dir = tempfile::tempdir().unwrap();
+        let held = being_checked(app.handle(), dir.path(), &["a", "b"], &bench);
+        let asked = Instant::now();
+        for _ in 0..10 {
+            bench.change(app.handle(), |_, _| Ok(())).unwrap();
         }
+        assert!(asked.elapsed() < Duration::from_secs(1));
+        assert_eq!(checks(&bench), [(ChecksState::Checking, None); 2]);
+        assert_eq!(held.checked().len(), 1, "one check at a time");
+
+        held.go.store(true, Ordering::SeqCst);
+        until("the checks never end", || {
+            !bench.read(Workbench::checks_waiting)
+        });
+        assert_eq!(checks(&bench), [(ChecksState::Checked, Some(4.0)); 2]);
+        assert_eq!(held.checked(), [("a".into(), 4.0), ("b".into(), 4.0)]);
+        // What could not be measured is asked once and no more.
+        until("the thread never ends", || {
+            bench.checker.gone(Duration::ZERO)
+        });
+        assert_eq!(held.asked.lock().unwrap().len(), 4);
+        assert_eq!(held.stopped.load(Ordering::SeqCst), 0);
+    }
+
+    /// ACW-191: the checks show the part as it is, never an older version.
+    #[test]
+    fn a_check_of_an_older_version_stops_and_the_part_is_checked_as_it_is() {
+        let app = tauri::test::mock_app();
+        let bench = Bench {
+            checker: Checker::letting_outdated_run(Duration::from_millis(100)),
+            ..Bench::default()
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let held = being_checked(app.handle(), dir.path(), &["a"], &bench);
+        thicken(&bench, app.handle(), "a", 9.0);
+        until("the new version is not checked", || {
+            held.checked().len() == 2
+        });
+        assert_eq!(held.stopped.load(Ordering::SeqCst), 1);
+        assert_eq!(checks(&bench), [(ChecksState::Checking, None)]);
+        held.go.store(true, Ordering::SeqCst);
+        until("the checks never end", || {
+            !bench.read(Workbench::checks_waiting)
+        });
+        assert_eq!(checks(&bench), [(ChecksState::Checked, Some(9.0))]);
+        assert_eq!(held.checked(), [("a".into(), 4.0), ("a".into(), 9.0)]);
+    }
+
+    /// A check that ends soon after an edit costs no restart of the worker:
+    /// its answer is kept for the version it is about, which an undo brings
+    /// back. A change of another part leaves it alone.
+    #[test]
+    fn an_outdated_check_may_end_and_an_undo_takes_it_back() {
+        let app = tauri::test::mock_app();
+        let bench = Bench::default();
+        let dir = tempfile::tempdir().unwrap();
+        let held = being_checked(app.handle(), dir.path(), &["a", "b"], &bench);
+        thicken(&bench, app.handle(), "b", 5.0);
+        thicken(&bench, app.handle(), "a", 9.0);
+        held.go.store(true, Ordering::SeqCst);
+        until("the checks never end", || {
+            !bench.read(Workbench::checks_waiting)
+        });
+        let done = |wall| (ChecksState::Checked, Some(wall));
+        assert_eq!(checks(&bench), [done(9.0), done(5.0)]);
+        assert_eq!(held.stopped.load(Ordering::SeqCst), 0);
+        let first = held.checked();
+        assert_eq!(first[0], ("a".to_string(), 4.0));
+
+        bench
+            .change(app.handle(), |wb, at| wb.undo(model(wb), at))
+            .unwrap();
+        assert_eq!(checks(&bench), [done(4.0), done(5.0)]);
+        assert_eq!(held.checked(), first, "nothing is checked twice");
+    }
+
+    #[test]
+    fn a_closed_project_and_the_end_of_the_app_stop_the_check() {
+        let app = tauri::test::mock_app();
+        let bench = Bench {
+            checker: Checker::letting_outdated_run(Duration::from_millis(50)),
+            ..Bench::default()
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let held = being_checked(app.handle(), dir.path(), &["a"], &bench);
+        bench.change(app.handle(), |wb, _| wb.close()).unwrap();
+        until("the check goes on", || {
+            held.stopped.load(Ordering::SeqCst) == 1
+        });
+        assert!(bench.checker.gone(Duration::from_secs(5)));
+
+        // The app does not wait for the check it leaves outdated.
+        let bench = Bench::default();
+        let dir = tempfile::tempdir().unwrap();
+        let held = being_checked(app.handle(), dir.path(), &["a"], &bench);
+        let ended = Instant::now();
+        bench.close_for_good(app.handle()).unwrap();
+        assert!(
+            ended.elapsed() < Duration::from_secs(1),
+            "{:?}",
+            ended.elapsed()
+        );
+        assert_eq!(held.stopped.load(Ordering::SeqCst), 1);
+        assert!(bench.checker.gone(Duration::ZERO));
+        assert!(
+            bench.checker.start().is_none(),
+            "nothing is checked any more"
+        );
+    }
+
+    /// A geometry with one worker checks as part of a command, as the
+    /// evaluation suite does.
+    #[test]
+    fn without_a_second_worker_the_checks_still_end() {
+        let app = tauri::test::mock_app();
+        let bench = Bench::default();
+        let dir = tempfile::tempdir().unwrap();
+        opened(&bench, app.handle(), dir.path(), &["a"], &Slow::default());
+        until("the checks never end", || {
+            !bench.read(|wb| wb.view_waiting() || wb.checks_waiting())
+        });
+        // The stand-in checks nothing, and says so.
+        let row = bench.snapshot().slices.checks[0].clone();
+        assert_eq!(row.state, ChecksState::Checked);
+        assert_eq!(row.error.unwrap().code, "worker_failed");
     }
 
     #[test]
