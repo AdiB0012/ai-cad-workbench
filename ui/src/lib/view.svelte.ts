@@ -43,15 +43,16 @@ export type AssembleTab = 'inspector' | 'assistant';
  * What the window brings into view: the cause of a blocker (F-906), which
  * is a part's checks in the issues panel, one row of them with `check`, or
  * one of its print records; or the list of what the last change of target
- * did, above the checks (F-805). From the search, a feature or a parameter
- * in the project tree.
+ * did, above the checks (F-805), or which placed parts run into each other
+ * (F-112). From the search, a feature or a parameter in the project tree.
  */
 export type Reveal =
   | { part: string; check: ChecksRow | null }
   | { part: string; print: number }
   | { part: string; feature: string }
   | { parameter: string }
-  | 'targetChange';
+  | 'targetChange'
+  | 'collisions';
 /** A row of a part's checks: a check, how the part lies on the plate (F-506), or its fit table (F-501). */
 export type ChecksRow = CheckName | 'orientation' | 'fits';
 /**
@@ -121,6 +122,13 @@ export class View {
    * dialog, so an error in one can be reported without closing it.
    */
   problem = $state(false);
+  /**
+   * The collision the viewport shows (F-112), by `clashKey`, or `null`: the
+   * two things see-through, what they share marked, and the rest faint. It
+   * ends as the exploded view does: with its button, with another mode, and
+   * when a change waits.
+   */
+  clash = $state<string | null>(null);
   /** The form Assemble mode has open in the project panel, or `null`. */
   layoutForm = $state<LayoutForm | null>(null);
   /**

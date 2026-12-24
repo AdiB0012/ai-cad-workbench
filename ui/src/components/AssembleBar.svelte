@@ -1,8 +1,9 @@
 <script lang="ts">
   // The tool bar of Assemble mode, over the top of the view, with the six
   // buttons of the mockup (F-111, F-117). Place and Skeleton open their form
-  // in the project panel, and Explode moves the parts apart in the view
-  // (F-109). Joint, Interface and Interference are to come and say so.
+  // in the project panel, Interference shows which parts run into each other
+  // (F-112), and Explode moves the parts apart in the view (F-109). Joint and
+  // Interface are to come and say so.
   import { t } from '../lib/i18n/index.svelte';
   import ActionButton from './ActionButton.svelte';
 </script>

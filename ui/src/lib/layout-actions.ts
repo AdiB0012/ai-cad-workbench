@@ -44,14 +44,33 @@ export function registerLayoutActions(actions: Actions, core: CoreState, view: V
     enabled: () => ready() && core.parts.length > 0,
     run: () => view.openLayout({ kind: 'place', place: null, part: null, face: null }),
   });
-  // What holds two parts together, and what runs into what, are to come: their buttons say so.
+  // What holds two parts together is to come: the buttons say so.
   for (const [id, why] of [
     ['layout.joint', 'layout.jointLater'],
     ['layout.interface', 'layout.interfaceLater'],
-    ['layout.interference', 'layout.interferenceLater'],
   ] as const) {
     actions.register({ id, label: () => id, enabled: () => false, why: () => why, run: () => {} });
   }
+  actions.register({
+    id: 'layout.interference',
+    label: () => 'layout.interference',
+    title: () => 'layout.interferenceTitle',
+    // The core compares the parts by itself: the button shows what it found.
+    enabled: () => ready() && core.collisions.state !== 'nothing',
+    why: () => (core.project ? 'layout.interferenceWhy' : null),
+    run: () => {
+      view.mode = 'assemble';
+      view.show('collisions');
+    },
+  });
+  actions.register({
+    id: 'clash.done',
+    label: () => 'clash.done',
+    title: () => 'clash.doneTitle',
+    // The button that shows a collision ends it too, and the palette has that one.
+    palette: false,
+    run: () => (view.clash = null),
+  });
   actions.register({
     id: 'layout.explode',
     label: () => 'layout.explode',
@@ -62,6 +81,7 @@ export function registerLayoutActions(actions: Actions, core: CoreState, view: V
     pressed: () => view.apart !== null,
     run: () => {
       view.mode = 'assemble';
+      view.clash = null;
       view.apart = view.apart === null ? 1 : null;
     },
   });

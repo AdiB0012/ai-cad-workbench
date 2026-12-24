@@ -26,6 +26,8 @@ type Input = Record<string, InputValue>;
 export interface MockLayout {
   skeleton: Record<string, { input: Input; intent: IntentView | null }>;
   places: Record<string, { part: string; input: Input; intent: IntentView | null }>;
+  /** The air the user wants between two placed parts (F-112). */
+  clearance_mm?: number;
 }
 
 export const NO_LAYOUT: MockLayout = { skeleton: {}, places: {} };

@@ -6,6 +6,7 @@
   import { partName } from '../lib/names.svelte';
   import type { EditMenu } from '../lib/menu/edit-menu.svelte';
   import { checkName, facesNamed } from '../lib/checks';
+  import { clashDrawing, clashLine, clashShown } from '../lib/collisions';
   import { madeBy } from '../lib/fits';
   import { findingAction, nameLabels, openFindings, signLabels, sizeLabels, type ViewLabel } from '../lib/labels';
   import type { Theme, View } from '../lib/view.svelte';
@@ -13,7 +14,7 @@
   import { Framing } from '../lib/viewport/framing';
   import { MeshLoader, type LoadedBody } from '../lib/viewport/loader';
   import { measure, refFor, refForEdge, type Line, type Picked } from '../lib/viewport/measure';
-  import { SMOOTH_LINES, type SmoothLines } from '../lib/viewport/mesh';
+  import { parseMesh, SMOOTH_LINES, type ParsedMesh, type SmoothLines } from '../lib/viewport/mesh';
   import { at, share, snapped, stepFor } from '../lib/viewport/section';
   import {
     ViewportScene,
@@ -403,15 +404,18 @@
   $effect(() => {
     void folder;
     const current = scene;
-    if (current) untrack(() => apart.drop(current));
+    untrack(() => {
+      view.clash = null;
+      if (current) apart.drop(current);
+    });
   });
   $effect(() => {
     // Hidden parts, and others in their place, change what comes apart.
     void drawn;
     const current = scene;
     const share = view.apart;
-    // Another mode, and a change that waits for the user, show the parts where they stand at once.
-    const atOnce = view.mode !== 'assemble' || drafted !== null;
+    // Another mode, a change that waits for the user and a collision show the parts where they stand at once.
+    const atOnce = view.mode !== 'assemble' || drafted !== null || view.clash !== null;
     if (!current) return;
     untrack(() => {
       if (share === null) apart.close(current, atOnce);
@@ -426,6 +430,54 @@
     untrack(() => {
       apart.step(current);
       keepSection(current, false);
+    });
+  });
+
+  /**
+   * The collision the view shows (F-112). It ends with the parts apart, in
+   * another mode, with a change that waits, and once the core compared the
+   * parts again and does not find it any more. While the core still compares
+   * them, it comes back when it is found again.
+   */
+  const clash = $derived(clashShown(core, view));
+  $effect(() => {
+    if (view.clash === null) return;
+    const gone = clash === null && core.collisions.state !== 'checking';
+    if (gone || view.mode !== 'assemble' || drafted !== null || view.apart !== null) view.clash = null;
+  });
+  /** The mesh of what its two things share, by handle: `null` when it could not be read. */
+  let shared = $state.raw<{ handle: string; mesh: ParsedMesh | null } | null>(null);
+  const sharedHandle = $derived(clash?.kind === 'overlap' ? (clash.shape?.mesh ?? null) : null);
+  $effect(() => {
+    const handle = sharedHandle;
+    if (handle === null) return;
+    let wanted = true;
+    const take = (mesh: ParsedMesh | null) => {
+      if (wanted) shared = { handle, mesh };
+    };
+    core.loadMesh(handle).then(parseMesh).then(take, () => take(null));
+    return () => (wanted = false);
+  });
+  /** What the view marks of it, for tests. */
+  let clashing = $state<ViewportScene['clashing']>(null);
+  /** The collision the camera went to last: it goes there once, and the view is the user's again. */
+  let looked: string | null = null;
+  $effect(() => {
+    void drawn;
+    const current = scene;
+    const found = clash;
+    const mesh = shared?.handle === sharedHandle ? (shared?.mesh ?? null) : null;
+    if (!current) return;
+    untrack(() => {
+      if (view.clash === null) looked = null;
+      // The mode's own bodies come once their meshes are there.
+      current.setClash(found && sceneMode === 'assemble' ? clashDrawing(found, shownStands(), mesh) : null);
+      clashing = current.clashing;
+      if (clashing && clashing.things > 0 && looked !== view.clash) {
+        looked = view.clash;
+        current.frameClash();
+        framing.move();
+      }
     });
   });
 
@@ -535,6 +587,8 @@
       label: style.getPropertyValue('--panel').trim() || '#FFFFFF',
       plate: style.getPropertyValue('--panel').trim() || '#FFFFFF',
       zone: style.getPropertyValue('--bad').trim() || '#DC2626',
+      overlap: style.getPropertyValue('--bad').trim() || '#DC2626',
+      close: style.getPropertyValue('--warn').trim() || '#D97706',
     };
   }
 
@@ -871,15 +925,17 @@
   /** What the view marks as picked: the selection, or the faces of a joint's two pieces while one is made. */
   const pickedRefs = $derived(menu.joint ? [menu.joint.a, menu.joint.b].flatMap((piece) => (piece ? [asSelected(piece)] : [])) : core.selectedRefs);
 
-  // The selection shows over its bodies; while measuring, the picks do.
+  // The selection shows over its bodies; while measuring, the picks do. A
+  // collision in view has the marks for itself: a marked part would cover it.
   $effect(() => {
     void drawn;
     const selection = pickedRefs;
-    const { faces, edges } = measuring ? { faces: [], edges: [] } : marks(selection);
+    const unmarked = measuring || clash !== null;
+    const { faces, edges } = unmarked ? { faces: [], edges: [] } : marks(selection);
     // The place whose form is open shows which of a part's places it is (F-111).
     const form = view.layoutForm;
     const place = form?.kind === 'place' ? form.place : null;
-    if (place !== null && !measuring) {
+    if (place !== null && !unmarked) {
       for (const { key, faces: names } of shownStands().filter((s) => s.place === place)) {
         names.forEach((_, face) => faces.push({ body: key, face }));
       }
@@ -1020,6 +1076,7 @@
     data-ghost={ghosted}
     data-skeleton={elements}
     data-apart={apart.spreads ? apart.share.toFixed(2) : undefined}
+    data-clash={clashing ? Object.values(clashing).join() : undefined}
     data-plate={drawnPlate ? drawnPlate.area.size_mm.join('x') : undefined}
     data-zones={drawnPlate?.area.zones.length}
     class:measuring={measuring || joining}
@@ -1080,7 +1137,7 @@
       </section>
     {/if}
     {#if !measuring && !joining && core.selectedRefs.length > 0}
-      <section class="selection" class:beside={menu.bar !== null} class:below={view.apart !== null} aria-label={t('selection.panel')}>
+      <section class="selection" class:beside={menu.bar !== null} class:below={view.apart !== null || clash !== null} aria-label={t('selection.panel')}>
         <ul>
           {#each core.selectedRefs as selected, i (i)}
             <li>{selectionLabel(selected)}</li>
@@ -1170,6 +1227,15 @@
           <span class="num share">{t('layout.apartValue', { share: Math.round(view.apart * 100) })}</span>
         </label>
         <ActionButton id="layout.together" variant="text" tone="secondary" />
+      </div>
+    {/if}
+    {#if clash}
+      <div class="clash" role="group" aria-label={t('clash.view')} data-kind={clash.kind}>
+        <p role="status">
+          {clashLine(clash)}
+          {#if clash.kind === 'overlap' && (sharedHandle === null || (shared?.handle === sharedHandle && shared.mesh === null))}{t('clash.noShape')}{/if}
+        </p>
+        <ActionButton id="clash.done" variant="text" tone="secondary" />
       </div>
     {/if}
     {#if section && extent}
@@ -1343,7 +1409,7 @@
   .selection.beside {
     max-width: min(360px, calc(100% - 384px));
   }
-  /* The exploded view's slider takes the room at the top. */
+  /* The exploded view's slider and a collision's line take the room at the top. */
   .selection.below {
     top: auto;
     bottom: 40px;
@@ -1479,6 +1545,33 @@
     overflow-wrap: anywhere;
   }
   .joining :global(.btn) {
+    flex: none;
+  }
+  /* What the view marks, in the colour it marks it with. */
+  .clash {
+    flex: none;
+    align-self: center;
+    pointer-events: auto;
+    box-sizing: border-box;
+    max-width: min(560px, 100%);
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 6px 8px 6px 12px;
+    background: var(--panel);
+    border: 1px solid var(--bad);
+    border-radius: 8px;
+    font-size: 12px;
+    box-shadow: var(--elev-2);
+  }
+  .clash[data-kind='close'] {
+    border-color: var(--warn);
+  }
+  .clash p {
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+  .clash :global(.btn) {
     flex: none;
   }
   /* What the colours mean, at the foot of the assembly as the mockup draws it. */

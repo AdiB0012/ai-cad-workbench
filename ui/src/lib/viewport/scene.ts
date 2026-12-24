@@ -29,6 +29,7 @@ import {
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import type { Pose } from '../core';
 import type { Spread } from './apart.svelte';
+import { ClashLayer, type ClashDrawing } from './clash';
 import { Cover } from './cover';
 import { GhostLayer } from './ghost';
 import type { Point } from './label-places';
@@ -64,6 +65,9 @@ export interface SceneColors {
   /** The print plate a part lies on, and what must stay free of it (F-801). */
   plate: string;
   zone: string;
+  /** What two parts share, and a gap between them that is too narrow (F-112). */
+  overlap: string;
+  close: string;
 }
 
 /** One face of one body: the body's key in the scene and the face's number in its mesh. */
@@ -169,6 +173,13 @@ const WAITING_OPACITY = 0.4;
 /** How see-through every body is in the transparent view. */
 const TRANSPARENT_OPACITY = 0.3;
 
+/** How faint a body is while the view shows a collision of two others, and how faint its edges are (F-112). */
+const FAINT_OPACITY = 0.07;
+const FAINT_EDGE_OPACITY = 0.14;
+
+/** A collision shows with this much around the smaller of its two things, so the other one is in the picture too. */
+const CLASH_ROOM = 1.5;
+
 /**
  * When lighter lines and the marks of picked edges are drawn among what is
  * see-through: before every face, as the sharp edges are, so a face in front
@@ -252,6 +263,9 @@ export class ViewportScene {
   private readonly lighterEdges = this.edges.clone();
   private readonly waitingLighterEdges = this.edges.clone();
   private smoothLines: SmoothLines = 'lighter';
+  /** The bodies a collision in view is not about (F-112). */
+  private readonly faintFaces = this.faces.clone();
+  private readonly faintEdges = this.edges.clone();
   /**
    * The inside faces a cut shows. Drawing a body's back faces in their own
    * colour closes the cut to the eye; the core computes no cap.
@@ -295,6 +309,18 @@ export class ViewportScene {
   private spreads: Spread[] = [];
   private share = 0;
   private readonly trails = new TrailLayer();
+  /** The collision of two parts the view shows (F-112). */
+  private readonly clash = new ClashLayer();
+  private clashMarks: Mark[] = [];
+  /** The faces a gap that is too narrow lies between. */
+  private readonly clashFaces = new MeshBasicMaterial({
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+    transparent: true,
+    opacity: 0.45,
+    depthWrite: false,
+  });
   /** The bodies a waiting change replaces: drawn see-through, like a part that waits. */
   private replaced = new Set<string>();
   /** The bodies of hidden parts: kept, but neither drawn nor picked, cut or fitted (F-109). */
@@ -330,7 +356,7 @@ export class ViewportScene {
     headlight.position.set(0.3, 0.5, 1);
     this.camera.add(headlight);
     this.scene.add(this.camera);
-    this.scene.add(this.ghost.group, this.skeleton.group, this.plate.group, this.trails.lines);
+    this.scene.add(this.ghost.group, this.skeleton.group, this.plate.group, this.trails.lines, this.clash.group);
 
     // Cuts apply to the model only, not to the build plane.
     this.renderer.localClippingEnabled = true;
@@ -355,6 +381,7 @@ export class ViewportScene {
         };
         this.highlights = this.highlights.filter(elsewhere);
         this.selectionMarks = this.selectionMarks.filter(elsewhere);
+        this.clashMarks = this.clashMarks.filter(elsewhere);
         this.scene.remove(drawn.group);
         drawn.mesh.geometry.dispose();
         drawn.sharp.lines.geometry.dispose();
@@ -414,9 +441,21 @@ export class ViewportScene {
     return material;
   }
 
-  /** Gives a body the materials of its state: see-through while its part waits or a change replaces it. */
+  /**
+   * Gives a body the materials of its state: see-through while its part
+   * waits, a change replaces it or a collision in view is about it, and
+   * faint while one is about others.
+   */
   private dress(key: string, drawn: Drawn): void {
-    const dim = drawn.waiting || this.replaced.has(key);
+    const clash = this.clash.shown;
+    if (clash && !clash.things.some((keys) => keys.has(key))) {
+      drawn.mesh.material = this.faintFaces;
+      drawn.sharp.lines.material = this.faintEdges;
+      drawn.smooth.lines.visible = drawn.cut.visible = false;
+      drawn.group.visible = !this.hidden.has(key);
+      return;
+    }
+    const dim = drawn.waiting || this.replaced.has(key) || clash !== null;
     if (drawn.standard) {
       drawn.mesh.material = dim ? this.waitingStandardFaces : this.standardFaces;
     } else {
@@ -471,6 +510,47 @@ export class ViewportScene {
   setGhost(bodies: SceneBody[]): void {
     this.ghost.set(bodies);
     this.requestRender();
+  }
+
+  /**
+   * Shows the collision `drawing` (F-112): its two things see-through, what
+   * they share or the gap between them marked, and every other body faint.
+   * `null` draws the model as it was.
+   */
+  setClash(drawing: ClashDrawing | null): void {
+    if (drawing === null && this.clash.shown === null) return;
+    this.clashMarks.forEach(dropMark);
+    this.clash.set(drawing);
+    this.clashFaces.color.set(this.colors[drawing?.kind ?? 'close']);
+    this.clashMarks = (drawing?.faces ?? []).map((at) => this.faceMark(at, this.clashFaces)).filter((mark) => mark !== null);
+    for (const [key, drawn] of this.bodies) {
+      this.dress(key, drawn);
+    }
+    this.requestRender();
+  }
+
+  /** The collision in view: its bodies, the faint ones, its marked faces and the triangles of what its things share, for tests. */
+  get clashing(): { things: number; faint: number; faces: number; triangles: number } | null {
+    const clash = this.clash.shown;
+    if (!clash) return null;
+    const about = this.shown().filter(([key]) => clash.things.some((keys) => keys.has(key))).length;
+    return { things: about, faint: this.shown().length - about, faces: this.clashMarks.length, triangles: (clash.shape?.mesh.triangles.length ?? 0) / 3 };
+  }
+
+  /**
+   * Looks at the collision in view from where the camera looks now: at the
+   * smaller of its two things, with room around it, and the marked spot.
+   */
+  frameClash(): void {
+    const clash = this.clash.shown;
+    if (!clash) return;
+    const spot = new Box3().setFromCenterAndSize(new Vector3(...clash.at), new Vector3().setScalar(2 * clash.reach));
+    const [smaller = spot] = clash.things
+      .map((keys) => this.boxOf(keys))
+      .filter((box) => !box.isEmpty())
+      .sort((a, b) => a.getSize(new Vector3()).length() - b.getSize(new Vector3()).length());
+    const { center, radius } = smaller.union(spot).getBoundingSphere(new Sphere());
+    this.place(center, this.direction(), this.distanceFor(Math.max(CLASH_ROOM * radius, FOCUS_MIN_RADIUS_MM)));
   }
 
   /**
@@ -868,6 +948,8 @@ export class ViewportScene {
       [this.lighterEdges, lighterLook(false)],
       [this.waitingLighterEdges, lighterLook(true)],
       [this.waitingCut, faceLook(false, true)],
+      [this.faintFaces, { transparent: true, opacity: FAINT_OPACITY, depthWrite: false }],
+      [this.faintEdges, { transparent: true, opacity: FAINT_EDGE_OPACITY, depthWrite: false }],
     ];
     for (const [material, look] of looks) {
       Object.assign(material, look);
@@ -886,13 +968,17 @@ export class ViewportScene {
       this.pickedFaces,
       this.selectedFaces,
       this.selectedEdges,
+      this.faintFaces,
+      this.faintEdges,
+      this.clashFaces,
     ]) {
       material.clippingPlanes = planes;
       material.needsUpdate = true;
     }
     this.ghost.setClipping(planes);
-    for (const drawn of this.bodies.values()) {
-      drawn.cut.visible = this.showsCut();
+    this.clash.setClipping(planes);
+    for (const [key, drawn] of this.bodies) {
+      this.dress(key, drawn);
     }
     this.requestRender();
   }
@@ -963,13 +1049,13 @@ export class ViewportScene {
   setColors(colors: SceneColors): void {
     this.colors = colors;
     this.drawGrid();
-    for (const material of [this.faces, this.waitingFaces]) {
+    for (const material of [this.faces, this.waitingFaces, this.faintFaces]) {
       material.color.set(colors.model);
     }
     for (const material of [this.standardFaces, this.waitingStandardFaces]) {
       material.color.set(colors.standardPart);
     }
-    for (const material of [this.edges, this.waitingEdges, this.lighterEdges, this.waitingLighterEdges]) {
+    for (const material of [this.edges, this.waitingEdges, this.lighterEdges, this.waitingLighterEdges, this.faintEdges]) {
       material.color.set(colors.modelEdge);
     }
     this.cut.color.set(colors.modelCut);
@@ -980,6 +1066,8 @@ export class ViewportScene {
     this.ghost.setColor(colors.ghost);
     this.skeleton.setColors(colors.skeleton, colors.picked, colors.label);
     this.trails.setColor(colors.skeleton);
+    this.clash.setColors(colors.overlap, colors.close, colors.label);
+    this.clashFaces.color.set(colors[this.clash.shown?.kind ?? 'close']);
     this.plate.setColors({
       sheet: colors.plate,
       grid: colors.grid,
@@ -1186,6 +1274,7 @@ export class ViewportScene {
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
     this.skeleton.setScreen(height, this.camera.fov);
+    this.clash.setScreen(height, this.camera.fov);
     this.plate.setScreen(height, this.camera.fov);
     this.requestRender();
   }
@@ -1255,6 +1344,7 @@ export class ViewportScene {
     this.setBodies([]);
     this.ghost.dispose();
     this.skeleton.dispose();
+    this.clash.dispose();
     this.trails.dispose();
     this.plate.dispose();
     this.setPicked([]);
@@ -1273,6 +1363,9 @@ export class ViewportScene {
       this.pickedFaces,
       this.selectedFaces,
       this.selectedEdges,
+      this.faintFaces,
+      this.faintEdges,
+      this.clashFaces,
     ]) {
       material.dispose();
     }

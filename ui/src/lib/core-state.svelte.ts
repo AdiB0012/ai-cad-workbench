@@ -9,6 +9,7 @@ import type {
   ChatMessage,
   CheckName,
   ChatsView,
+  CollisionsView,
   ChatView,
   Commands,
   CostsView,
@@ -83,6 +84,18 @@ const RESYNC_TRIES = 3;
  */
 const PATCH_WAIT_MS = 250;
 
+/** Without a project, nothing is placed. */
+const NO_COLLISIONS: CollisionsView = {
+  state: 'nothing',
+  clearance_mm: null,
+  findings: [],
+  touching: [],
+  not_compared: [],
+  pair_count: 0,
+  waiting_count: 0,
+  waiting_parts: [],
+};
+
 function isFailure(value: unknown): value is Failure {
   return (
     typeof value === 'object' &&
@@ -104,6 +117,8 @@ export class CoreState {
   skeleton = $state<ElementView[]>([]);
   /** Where the parts stand in the project (F-111): the core's places slice. */
   places = $state<PlaceView[]>([]);
+  /** Which placed parts run into each other (F-112): the core's collisions slice. */
+  collisions = $state<CollisionsView>(NO_COLLISIONS);
   /** How each part lies on the plate it is made for (F-506, F-801): the core's plates slice. */
   plates = $state<OnPlate[]>([]);
   history = $state<History>({ undo: [], redo: [], stamp: 0, reading: false });
@@ -388,6 +403,7 @@ export class CoreState {
     if (set.bought !== undefined) this.bought = set.bought;
     if (set.skeleton !== undefined) this.skeleton = set.skeleton;
     if (set.places !== undefined) this.places = set.places;
+    if (set.collisions !== undefined) this.collisions = set.collisions;
     if (set.plates !== undefined) this.plates = set.plates;
     if (set.history !== undefined) this.history = set.history;
     if (set.recovery !== undefined) this.recovery = set.recovery;
