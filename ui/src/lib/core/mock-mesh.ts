@@ -1,6 +1,7 @@
 // Mesh files for the mocked core: a box, written in the layout the geometry
 // worker uses (docs/architecture.md, "Caches and meshes"). The app never
 // runs this; the real meshes come from the worker.
+import type { KeptComponents } from './mock-components';
 import { brokenInput, outlineOf, resolve } from './mock-model';
 import type { BodyMesh, EditResult, Failure, InputValue, ParameterView, PartMesh, PartView, PlaceView, Pose, SelectTarget, Selected } from './types';
 
@@ -125,7 +126,8 @@ const GAP_MM = 10;
  * What the viewport shows of `parts`, as the core's meshes slice: each part
  * that builds is a box over its first extrusion's sketch, as deep as the
  * extrusion. Each standard part is a small box on top of it, at the first
- * point of its feature. A hole by kind on top of the box is a flat mark at
+ * point of its feature, and each component of `kept` a box of its body's
+ * size, also in a part that has nothing else yet. A hole by kind on top of the box is a flat mark at
  * each of its points, since a box has nothing round: the mark carries the
  * name of the hole's wall, so a click finds the hole. A later extrusion of
  * a sketch on top of the box is a box there too, flat where it cuts. The
@@ -141,9 +143,26 @@ export function partMeshes(
   files: Map<string, ArrayBuffer>,
   boxes: Map<string, MockBox> = new Map(),
   asSketched = false,
+  kept: KeptComponents = {},
 ): PartMesh[] {
   boxes.clear();
   let x = 0;
+  const meshOf = (body: string, low: Vec3, high: Vec3, faces: string[][], standard_part: boolean, shape?: unknown, more: Mark[] = []): BodyMesh => {
+    const marks = more.map(({ low, high }): [Vec3, Vec3] => [low, high]);
+    const handle = mockHandle(JSON.stringify([low, high, shape, ...marks]));
+    if (!files.has(handle)) {
+      files.set(handle, boxMesh(low, high, marks));
+    }
+    const edges = [0, ...more.map((_, i) => 6 * (i + 1))].flatMap((from) => boxEdges().map(([f, g]): [number, number] => [f + from, g + from]));
+    return {
+      body,
+      standard_part,
+      handle,
+      triangles: 12 * (1 + more.length),
+      faces: [...faces, ...more.flatMap((mark) => mark.faces)],
+      edges,
+    };
+  };
   return parts.map((part) => {
     const broken = brokenInput(part, parameters);
     if (broken) {
@@ -154,7 +173,8 @@ export function partMeshes(
     const outline = outlineOf(sketch?.inputs.entities, parameters);
     const depth = resolve(extrude?.inputs.distance_mm, parameters);
     if (!extrude || !outline || depth === null) {
-      return { part: part.id, state: 'ready', bodies: [], error: null };
+      const bodies = componentBoxes(part, kept, [x, 0, 0], parameters).map(({ id, low, high }) => meshOf(id, low, high, componentFaces(id), true));
+      return { part: part.id, state: 'ready', bodies, error: null };
     }
     const { size: [w, h], centre: [cx, cy] } = outline;
     const placed = asSketched || cx !== 0 || cy !== 0;
@@ -163,27 +183,11 @@ export function partMeshes(
     if (!placed) x += w + GAP_MM;
     const marked = holeMarks(part, extrude.id, min, max, parameters);
     boxes.set(part.id, { feature: extrude.id, min, max, holes: new Map(marked.map(({ name, hole }) => [name, hole])) });
-    const box = (body: string, low: Vec3, high: Vec3, faces: string[][], standard_part: boolean, shape?: unknown, more: Mark[] = []): BodyMesh => {
-      const marks = more.map(({ low, high }): [Vec3, Vec3] => [low, high]);
-      const handle = mockHandle(JSON.stringify([low, high, shape, ...marks]));
-      if (!files.has(handle)) {
-        files.set(handle, boxMesh(low, high, marks));
-      }
-      const edges = [0, ...more.map((_, i) => 6 * (i + 1))].flatMap((from) => boxEdges().map(([f, g]): [number, number] => [f + from, g + from]));
-      return {
-        body,
-        standard_part,
-        handle,
-        triangles: 12 * (1 + more.length),
-        faces: [...faces, ...more.flatMap((mark) => mark.faces)],
-        edges,
-      };
-    };
     // The box shows no rounding, but the shape is another one, as in the core.
     const rounding = part.features
       .filter((f) => f.kind === 'fillet' && !f.suppressed)
       .map((f) => resolve(f.inputs.radius_mm, parameters));
-    const bodies = [box('main', min, max, boxFaceNames(extrude.id), false, rounding, [
+    const bodies = [meshOf('main', min, max, boxFaceNames(extrude.id), false, rounding, [
       ...extrudeMarks(part, extrude.id, min, max, parameters),
       ...marked,
     ])];
@@ -195,11 +199,37 @@ export function partMeshes(
         const top: Vec3 = [low[0] + across, low[1] + across, depth + high];
         const side = [`${placed.id}[${at.id}].outer`];
         const faces = [[`${placed.id}[${at.id}].bottom`], [`${placed.id}[${at.id}].top`], side, side, side, side];
-        bodies.push(box(placed.id, low, top, faces, true));
+        bodies.push(meshOf(placed.id, low, top, faces, true));
       }
+    }
+    for (const { id, low, high } of componentBoxes(part, kept, [min[0] + w / 2, min[1] + h / 2, depth], parameters)) {
+      bodies.push(meshOf(id, low, high, componentFaces(id), true));
     }
     return { part: part.id, state: 'ready', bodies, error: null };
   });
+}
+
+/** The faces of the box that stands for a component, by the core's names. */
+function componentFaces(id: string): string[][] {
+  return [[`${id}.seat`], [`${id}.top`], ...['south', 'east', 'north', 'west'].map((side) => [`${id}.side[${side}]`])];
+}
+
+/** The body of each component in `part`, on `origin` or below it where the feature turns it round (F-404). */
+function componentBoxes(part: PartView, kept: KeptComponents, origin: Vec3, parameters: ParameterView[]): { id: string; low: Vec3; high: Vec3 }[] {
+  return part.features
+    .filter((f) => f.kind === 'component' && !f.suppressed)
+    .flatMap(({ id, inputs }) => {
+      const body = kept[String(inputs.component)]?.envelope;
+      if (!body) return [];
+      const size = body.diameter_mm === undefined ? [body.length_mm, body.width_mm ?? 0, body.height_mm ?? 0] : [body.diameter_mm, body.diameter_mm, body.length_mm];
+      const [across, deep, tall] = size as Vec3;
+      const [dx, dy] = Array.isArray(inputs.at_mm) ? inputs.at_mm.map((v) => resolve(v, parameters) ?? 0) : [0, 0];
+      const from = -(body.sinks_mm ?? 0);
+      const [bottom, top] = inputs.reverse === true ? [-(from + tall), -from] : [from, from + tall];
+      const [cx, cy] = [origin[0] + (dx ?? 0), origin[1] + (dy ?? 0)];
+      const low: Vec3 = [cx - across / 2, cy - deep / 2, origin[2] + bottom];
+      return [{ id, low, high: [low[0] + across, low[1] + deep, origin[2] + top] }];
+    });
 }
 
 /** A box on top of a part's own that stands for one more thing the part has, with the names of its faces. */

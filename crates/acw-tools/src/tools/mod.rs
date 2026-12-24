@@ -9,6 +9,7 @@ pub mod accept_warning;
 pub mod add_alignment_pin;
 pub mod add_boolean;
 pub mod add_chamfer;
+pub mod add_component;
 pub mod add_dovetail;
 mod add_extrude;
 pub mod add_fillet;
@@ -35,6 +36,7 @@ pub mod delete_part;
 pub mod edit_sketch;
 pub mod export;
 pub mod export_slicer_3mf;
+pub mod find_components;
 pub mod find_faces;
 mod get_model_summary;
 pub mod make_parameter;
@@ -59,7 +61,9 @@ pub mod submit_plan;
 pub mod suggest_joints;
 
 pub use add_extrude::{AddExtrude, AddExtrudeInput, Direction};
-pub use add_hole::{AddHole, AddHoleInput, Depth, HoleAt, HoleKind, HoleMeasure, HolePoint, Size};
+pub use add_hole::{
+    AddHole, AddHoleInput, Depth, HoleAt, HoleKind, HoleMeasure, HolePoint, MountItem, Size,
+};
 pub use get_model_summary::{Detail, GetModelSummary, GetModelSummaryInput, ModelSummary};
 pub use set_parameter::{ParameterMeasure, ParameterUnit, SetParameter, SetParameterInput};
 
@@ -181,6 +185,8 @@ catalogue! {
     AcceptWarning => accept_warning::AcceptWarning,
     // Component
     AddStandardPart => add_standard_part::AddStandardPart,
+    FindComponents => find_components::FindComponents,
+    AddComponent => add_component::AddComponent,
     // Export
     Export => export::Export,
     ExportSlicer3mf => export_slicer_3mf::ExportSlicer3mf,

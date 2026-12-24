@@ -92,6 +92,7 @@ test('a fillet, a chamfer and an insert hole made from the menu are tool calls i
     'Snap fit…',
     'Connect with a joint…',
     'Standard part…',
+    'Component…',
     'Text…',
     'Shell…',
     'Mirror…',
@@ -459,7 +460,7 @@ test("a standard part's face offers no tool that changes a body (F-401)", async 
   await panel(page).getByRole('button', { name: 'Open project…' }).click();
   await expect(canvas(page)).toHaveAttribute('data-standard-parts', '1');
   await menuAt(page, [30, 0, 14]);
-  await expect(entries(page)).toHaveText(['Standard part…', 'Name the face…', 'Place by this face…', 'Measure', 'Ask the AI']);
+  await expect(entries(page)).toHaveText(['Standard part…', 'Component…', 'Name the face…', 'Place by this face…', 'Measure', 'Ask the AI']);
   expect(errors).toEqual([]);
 });
 

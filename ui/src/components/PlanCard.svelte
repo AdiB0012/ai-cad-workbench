@@ -18,7 +18,7 @@
   import type { CoreState } from '../lib/core-state.svelte';
   import { count } from '../lib/costs';
   import { t } from '../lib/i18n/index.svelte';
-  import { featureName, partName } from '../lib/names.svelte';
+  import { featureName, fullName, partName } from '../lib/names.svelte';
   import ActionButton from './ActionButton.svelte';
   import BuildPictures from './BuildPictures.svelte';
   import Icon from './Icon.svelte';
@@ -231,17 +231,26 @@
 
   /**
    * The check of the assertion at `index`. A verdict of the whole plan has
-   * one check per assertion, in order, and then one per key size, so it goes
-   * by place; any other goes by id, and an assertion it did not measure waits.
+   * one check per assertion, in order, and then one per key size and one per
+   * component, so it goes by place; any other goes by id, and an assertion it did not measure waits.
    */
   function markOf(a: PlanAssertion, index: number): { mark: Mark; check: PlanCheck | undefined } {
-    const whole = checks.filter((c) => !c.id.startsWith(SIZE)).length === shown.assertions.length;
+    const whole = checks.filter((c) => !c.id.startsWith(SIZE) && !c.id.startsWith(COMPONENT)).length === shown.assertions.length;
     return marked(whole ? checks[index] : checks.find((c) => c.id === a.id));
   }
 
   /** What Verify's checks of the key sizes are named with; no assertion's id has a dot. */
   const SIZE = 'parameters.';
   const sizeMark = ({ name }: PlanParameter) => marked(checks.find((c) => c.id === `${SIZE}${name}`));
+
+  /** Verify's own checks of the bought components in the plan's parts (F-404), named with the part and the feature. */
+  const COMPONENT = 'components.';
+  const mounted = $derived(checks.filter((c) => c.id.startsWith(COMPONENT)));
+
+  function mountedName(id: string): string {
+    const [part = '', feature = ''] = id.slice(COMPONENT.length).split('.');
+    return fullName(part, feature);
+  }
 
   function marked(check: PlanCheck | undefined): { mark: Mark; check: PlanCheck | undefined } {
     return { mark: check?.status ?? 'waiting', check };
@@ -250,14 +259,14 @@
   const GLYPHS: Record<Mark, string> = { passed: '✓', failed: '✗', pending: '…', unchecked: '–', waiting: '○' };
 </script>
 
-<!-- One thing the app checks, with its mark, and what it found when that does not hold. -->
-{#snippet checked(what: string, { mark, check }: { mark: Mark; check: PlanCheck | undefined })}
+<!-- One thing the app checks, with its mark, and what it found when that does not hold, or `always`. -->
+{#snippet checked(what: string, { mark, check }: { mark: Mark; check: PlanCheck | undefined }, always = false)}
   <li data-status={mark}>
     <span class="mark" title={t(`plan.mark.${mark}`)}>
       <span aria-hidden="true">{GLYPHS[mark]}</span><span class="sr">{t(`plan.mark.${mark}`)}</span>
     </span>
     <span class="what">{what}</span>
-    {#if check?.detail && mark !== 'passed' && mark !== 'pending'}<span class="detail">{check.detail}</span>{/if}
+    {#if check?.detail && (always || (mark !== 'passed' && mark !== 'pending'))}<span class="detail">{check.detail}</span>{/if}
   </li>
 {/snippet}
 
@@ -342,6 +351,8 @@
       <h4>{t('plan.doneWhen')}</h4>
       <ul class="checks" aria-label={t('plan.doneWhen')}>
         {#each shown.assertions as a, i (i)}{@render checked(describe(a), markOf(a, i))}{/each}
+        <!-- F-414: a mount that holds still says which sizes nobody has measured. -->
+        {#each mounted as c (c.id)}{@render checked(t('plan.component', { component: mountedName(c.id) }), marked(c), true)}{/each}
       </ul>
       {#if plan.verdict && plan.rounds > 1}<p class="note">{t('plan.rounds', { rounds: String(plan.rounds) })}</p>{/if}
       {#if edited}<p class="note">{t('plan.edited')}</p>{/if}

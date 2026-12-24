@@ -597,6 +597,7 @@ fn a_fit_critical_hole_takes_no_raw_diameter() {
         &serde_json::from_value(input).unwrap(),
         &Context::user(),
         path.transactions().state(),
+        &[],
     )
     .unwrap();
     let change: ChangeSet = serde_json::from_value(read.change.unwrap()).unwrap();

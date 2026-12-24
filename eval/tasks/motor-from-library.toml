@@ -1,0 +1,73 @@
+# A mount for a motor the app's library knows (ACW-106). The user gives no
+# size of the motor: its hole circle comes from the library, and nobody but
+# the app says it. Then the motor moves, and its holes go with it.
+id = "motor-from-library"
+group = "components"
+title = "A mount for a motor from the component library, then the motor moves"
+covers = ["F-402", "F-404", "F-407", "F-503"]
+
+[[round]]
+say = "Make a mount for my motor, the Hobbywing QuicRun 3652SL G2: a square plate, 50 mm on each side and 5 mm thick, that prints lying down. The motor sits on it in the middle. Drill a plain 13 mm hole for its shaft, and clearance holes for M3 screws where the motor has its own holes. All holes go through the plate."
+questions = "none"
+
+  [[round.check]]
+  kind = "box"
+  mm = [50, 50, 5]
+
+  # The motor is there at its real size, as a reference beside the plate.
+  [[round.check]]
+  kind = "feature"
+  feature = "component"
+  with = { component = "hobbywing-quicrun-3652sl-g2" }
+
+  [[round.check]]
+  kind = "hole"
+  hole_kind = "plain"
+  diameter_mm = 13
+  middle_mm = [25, 25, 2.5]
+
+  # Six on a circle of 25.4 mm: as far from the next as from the middle.
+  [[round.check]]
+  kind = "hole"
+  hole_kind = "clearance"
+  size = "M3"
+  count = 6
+  pitch_mm = 12.7
+
+  [[round.check]]
+  kind = "spacing"
+  holes = [{ hole_kind = "plain", diameter_mm = 13 }, { hole_kind = "clearance", size = "M3" }]
+  mm = 12.7
+
+  [[round.check]]
+  kind = "checks_pass"
+
+[[round]]
+say = "Make the plate 80 mm long from left to right, and put the motor nearer the left end: its middle 25 mm from there, still in the middle from front to back. Its holes go with it."
+
+  [[round.check]]
+  kind = "size"
+  axis = "X"
+  min_mm = 79.95
+  max_mm = 80.05
+
+  [[round.check]]
+  kind = "hole"
+  hole_kind = "plain"
+  diameter_mm = 13
+  middle_mm = [25, 25, 2.5]
+
+  [[round.check]]
+  kind = "hole"
+  hole_kind = "clearance"
+  size = "M3"
+  count = 6
+  pitch_mm = 12.7
+
+  [[round.check]]
+  kind = "spacing"
+  holes = [{ hole_kind = "plain", diameter_mm = 13 }, { hole_kind = "clearance", size = "M3" }]
+  mm = 12.7
+
+  [[round.check]]
+  kind = "checks_pass"

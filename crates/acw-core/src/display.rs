@@ -1,5 +1,5 @@
 //! The names of parts and features as people read them, beside their ids
-//! (D-03; Appendix B, 4.1 and section 6, rule 15).
+//! (D-03; Appendix B, 4.1 and section 6, rule 16).
 //!
 //! An id is what references, files and the undo history use, and it never
 //! changes. A name only says what the thing is called: no geometry comes

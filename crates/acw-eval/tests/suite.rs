@@ -13,7 +13,7 @@ fn suite() -> Suite {
 }
 
 #[test]
-fn the_suite_has_the_20_tasks_of_r1_in_three_groups_and_five_groups_beside_them() {
+fn the_suite_has_the_20_tasks_of_r1_in_three_groups_and_six_groups_beside_them() {
     let suite = suite();
     let tasks = |group: Group| suite.tasks.iter().filter(|t| t.group == group).count();
     for group in [Group::Simple, Group::Fits, Group::PrintFix] {
@@ -27,7 +27,8 @@ fn the_suite_has_the_20_tasks_of_r1_in_three_groups_and_five_groups_beside_them(
     assert_eq!(tasks(Group::Assembly), 1);
     assert_eq!(tasks(Group::Pictures), 1);
     assert_eq!(tasks(Group::Measuring), 1);
-    assert_eq!(suite.tasks.len(), 29);
+    assert_eq!(tasks(Group::Components), 1);
+    assert_eq!(suite.tasks.len(), 30);
 }
 
 /// The first part of the guide is measured as the guide asks for it

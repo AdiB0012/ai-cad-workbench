@@ -7,6 +7,7 @@
   // (F-902, AC-23). A refusal shows here and the form stays open.
   import { getContext, onMount, tick } from 'svelte';
   import type { Actions } from '../lib/actions';
+  import { componentTitle, holesText, unmeasuredText } from '../lib/component-text';
   import type { EditResult, InputValue } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
   import { t, type MessageKey } from '../lib/i18n/index.svelte';
@@ -16,6 +17,7 @@
   import type { EditMenu, Question } from '../lib/menu/edit-menu.svelte';
   import {
     choicesOf,
+    componentPoints,
     cutsAway,
     inputOf,
     movedFrom,
@@ -31,6 +33,7 @@
   } from '../lib/menu/forms';
   import type { FieldKind } from '../lib/menu/schema';
   import { selectionLabel } from '../lib/selection-label';
+  import type { View } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
   import EditResultLine from './EditResultLine.svelte';
   import Icon from './Icon.svelte';
@@ -64,6 +67,7 @@
   const actions = getContext<Actions>('actions');
   const core = getContext<CoreState>('core');
   const menu = getContext<EditMenu>('menu');
+  const view = getContext<View>('view');
 
   /** A call as it was sent, to tell whether what came back is still about the form. */
   interface Sent {
@@ -82,6 +86,9 @@
   const fields = $derived(shownFields(form, values));
   const moved = $derived(movedFrom(form, values, part));
   const input = $derived(inputOf(form, values, core.parameters.map((p) => p.name)));
+  /** The library's components that can be read (F-400), and the points of the ones the part holds already. */
+  const library = $derived(core.components.components.flatMap(({ id, spec, unmeasured }) => (spec ? [{ id, spec, unmeasured }] : [])));
+  const points = $derived(componentPoints(part, core.components.components));
   const own = $derived((form.tool.input.properties ?? {}) as Record<string, unknown>);
   /** The form is gone, such as after a change of mode: a late answer closes nothing else. */
   let gone = false;
@@ -115,11 +122,26 @@
     if (kind.kind === 'quantity' && kind.words.length > 0) return t('form.words', { words: kind.words.join(', ') });
     if (kind.kind === 'sketch' && choicesOf('sketch', form, part).length === 0) return t('form.noSketch');
     if (kind.kind === 'sketch' && beside && text(field) === '') return t('form.pickSketch');
+    if (kind.kind === 'component') return componentHint(text(field));
     if (kind.kind === 'base' && text(field) === '') return t(kind.takes === 'edge' ? 'form.orEdge' : 'form.orFace');
     if (field === 'height_mm') return t('form.capital');
     if (field.endsWith('angle_deg')) return t(form.tool.name === 'add_text' ? 'form.upright' : 'form.fullTurn');
     if (field === 'direction' && form.tool.name === 'add_extrude' && cutsAway(values, part)) return t('form.cutsAway');
     return field === 'alias' && moved !== null ? t('form.aliasMoves', { alias: text(field).trim(), face: moved }) : null;
+  }
+
+  /** What to know about the library's component `id`: which of its sizes nobody has measured (F-402). */
+  function componentHint(id: string): string | null {
+    const open = library.find((c) => c.id === id)?.unmeasured ?? [];
+    return open.length > 0 ? unmeasuredText(open) : null;
+  }
+
+  /** What the line under a field of positions says while it holds a component's points: which screws go there. */
+  function pointsHint(word: string): string {
+    const at = points.find((p) => p.word === word);
+    const id = part?.features.find((f) => f.id === at?.feature)?.inputs.component;
+    const holes = at?.item === 'mount.holes' ? library.find((c) => c.id === id)?.spec.mount?.holes : undefined;
+    return holes ? holesText(holes) : t('form.atComponentHint');
   }
 
   /** Whether faces or edges of the part are selected that the form cannot take. */
@@ -233,8 +255,8 @@
   }
 </script>
 
-{#snippet label(field: string, optional: boolean)}
-  <label for={`tool-${field}`}>{fieldName(field)}{#if optional}<span class="optional">{t('form.optional')}</span>{/if}</label>
+{#snippet label(field: string, optional: boolean, name = fieldName(field))}
+  <label for={`tool-${field}`}>{name}{#if optional}<span class="optional">{t('form.optional')}</span>{/if}</label>
 {/snippet}
 
 <!-- What is picked in the view for a field, or what to pick. -->
@@ -293,9 +315,24 @@
   {:else if kind.kind === 'position' || kind.kind === 'point'}
     {@const typed = list(field)}
     {@const pairs = pairsOf(typed)}
+    {@const at = text(field)}
     <div class="field positions" role="group" aria-label={fieldName(field)}>
       <span class="name">{fieldName(field)}</span>
       <div class="pairs">
+        {#if kind.kind === 'position' && kind.component && points.length > 0}
+          <!-- A component in the part knows where its holes are (F-404). -->
+          <select
+            aria-label={t('form.whereAt')}
+            aria-describedby={`tool-${field}-hint`}
+            value={at}
+            onchange={(event) => set(field, event.currentTarget.value === '' ? ['', ''] : event.currentTarget.value)}
+          >
+            <option value="">{t('form.atTyped')}</option>
+            {#each points as { word, feature, item } (word)}
+              <option value={word}>{t(item === 'shaft' ? 'form.atShaft' : 'form.atHoles', { feature: featureName(form.target.part, feature) })}</option>
+            {/each}
+          </select>
+        {/if}
         {#each pairs as pair, n (n)}
           <div class="value">
             {#each ['X', 'Y'] as axis, i (axis)}
@@ -321,18 +358,28 @@
             {/if}
           </div>
         {/each}
-        {#if kind.kind === 'position'}
+        {#if kind.kind === 'position' && at === ''}
           <button type="button" class="tb more" onclick={() => addPosition(field)}><Icon name="plus" size={12} />{t('form.morePosition')}</button>
         {/if}
       </div>
-      <p class="hint" id={`tool-${field}-hint`}>{t('form.positionHint')}</p>
+      <p class="hint" id={`tool-${field}-hint`}>{at === '' ? t('form.positionHint') : pointsHint(at)}</p>
     </div>
   {:else}
     {@const hint = hintFor(field, kind)}
     <div class="field">
-      {@render label(field, !required)}
+      {@render label(field, !required, kind.kind === 'base' && field === 'on' ? t('field.on.base') : undefined)}
       <div class="value">
-        {#if kind.kind === 'choice' || kind.kind === 'sketch' || kind.kind === 'base'}
+        {#if kind.kind === 'component'}
+          <select
+            id={`tool-${field}`}
+            aria-describedby={hint ? `tool-${field}-hint` : undefined}
+            value={text(field)}
+            onchange={(event) => set(field, event.currentTarget.value)}
+          >
+            {#if text(field) === ''}<option value="">{t('form.choose')}</option>{/if}
+            {#each library as { id, spec } (id)}<option value={id}>{componentTitle(spec)}</option>{/each}
+          </select>
+        {:else if kind.kind === 'choice' || kind.kind === 'sketch' || kind.kind === 'base'}
           {@const options =
             kind.kind === 'choice' ? kind.options : kind.kind === 'base' ? [...kind.words, PICKED] : choicesOf('sketch', form, part)}
           <select
@@ -378,6 +425,9 @@
         </div>
       {/if}
       {#if hint}<p class="hint" id={`tool-${field}-hint`}>{hint}</p>{/if}
+      {#if kind.kind === 'component'}
+        <button type="button" class="tb more" onclick={() => view.openSettings('components')}>{t('form.library')}</button>
+      {/if}
       {#if kind.kind === 'base' && text(field) === PICKED}{@render picks(field, kind)}{/if}
     </div>
   {/if}

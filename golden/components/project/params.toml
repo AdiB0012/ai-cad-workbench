@@ -1,0 +1,7 @@
+schema_version = 1
+
+[parameters]
+motor_turn = "15 deg"
+mount_t = "5 mm"
+mount_w = "50 mm"
+tray_l = "80 mm"

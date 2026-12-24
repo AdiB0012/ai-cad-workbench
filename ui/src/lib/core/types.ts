@@ -538,6 +538,8 @@ export interface PartChecks {
   error: Failure | null;
   /** A note, not a check: the part's fit-table numbers come from a default table or an older calibration (F-501). */
   fits: FitFlag | null;
+  /** Notes too: the bought components in the part whose sizes nobody has measured, or which the library holds otherwise by now (F-402, F-414). */
+  components: ComponentNote[];
   /** How the part lies on the plate, and the ways to lay it down (F-506). */
   orientation: OrientationView;
 }
@@ -606,6 +608,20 @@ export interface FitFlag {
   ready: string[];
   /** What they move to is a default table corrected from the user's prints, not a calibration (F-904). */
   ready_corrected: boolean;
+}
+
+/** What to know about one component of a part (F-402, F-414). */
+export interface ComponentNote {
+  /** Its id in the library. */
+  component: string;
+  /** Its maker and name. Shown as text (F-810). */
+  name: string;
+  /** The features that place it, in the part's order. */
+  features: string[];
+  /** The sizes nobody has measured, as the project keeps them. */
+  unmeasured: Unmeasured[];
+  /** The library holds other sizes for it: setting a feature's `component` again takes them. */
+  newer: boolean;
 }
 
 /** One number `apply_calibration` changed, in mm (F-501). */

@@ -18,8 +18,7 @@ pub struct AddLoftInput {
     pub intent: Intent,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub body: Option<Id>,
-    /// The sketches the loft runs through, in order. The sides are named
-    /// after the entities of the first.
+    /// In order.
     pub profiles: List<Id, 2, ANY>,
     /// Straight sides between the profiles instead of smooth ones. Default
     /// false.

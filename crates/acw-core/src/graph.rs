@@ -188,6 +188,7 @@ pub enum Feature {
     Mirror(Mirror),
     Hole(Hole),
     StandardPart(StandardPart),
+    Component(Component),
     Pin(Pin),
     AlignmentPin(AlignmentPin),
     Dovetail(Dovetail),
@@ -213,6 +214,7 @@ impl Feature {
             Self::Mirror(_) => "mirror",
             Self::Hole(_) => "hole",
             Self::StandardPart(_) => "standard_part",
+            Self::Component(_) => "component",
             Self::Pin(_) => "pin",
             Self::AlignmentPin(_) => "alignment_pin",
             Self::Dovetail(_) => "dovetail",
@@ -248,6 +250,7 @@ impl Feature {
             Self::Mirror(f) => common!(f),
             Self::Hole(f) => common!(f),
             Self::StandardPart(f) => common!(f),
+            Self::Component(f) => common!(f),
             Self::Pin(f) => common!(f),
             Self::AlignmentPin(f) => common!(f),
             Self::Dovetail(f) => common!(f),
@@ -375,8 +378,10 @@ pub struct SketchLineRef {
     pub reverse: bool,
 }
 
-/// A reference to the skeleton, an interface or a component. Reserved in R1:
-/// the file may hold one, and the R1 core refuses it (Appendix B, 5.3).
+/// A reference to the skeleton, an interface or a component of the part
+/// (Appendix B, 5.3). A hole may go at a component's points; the skeleton
+/// and the interfaces are reserved: the file may hold one, and the core
+/// refuses it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum CrossPartRef {
@@ -749,8 +754,8 @@ pub struct HolePoint {
     pub at: Point,
 }
 
-/// Where holes go: listed points, a sketch's point entities, or (R2) an
-/// interface's hole points.
+/// Where holes go: listed points, a sketch's point entities, the points of a
+/// component the part holds (F-404), or, reserved, an interface's.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum HoleAt {
@@ -875,6 +880,34 @@ feature_type!(
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub offset: Option<Quantity>,
         /// `true` turns the parts round, to point the other way.
+        #[serde(default, skip_serializing_if = "is_false")]
+        pub reverse: bool,
+    }
+);
+
+feature_type!(
+    /// A bought component to design around (F-400, F-407): a motor, a servo,
+    /// a battery. It is a reference like a standard part, at its real size:
+    /// every size comes from the spec `components.lock` pins, and the
+    /// feature holds none.
+    Component {
+        /// Its id in `components.lock`, which is its library id.
+        pub component: String,
+        /// The plane its mounting face lies on.
+        pub on: PlaneRef,
+        /// Where the middle of its mounting face lies, in the plane's frame.
+        /// The frame's origin without it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub at: Option<Point>,
+        /// How far it is turned about the plane's normal, counter-clockwise
+        /// seen from outside.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub turn: Option<Quantity>,
+        /// How far its mounting face stands off the plane, along the normal.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub offset: Option<Quantity>,
+        /// `true` turns it round, so that its body goes in where it stood
+        /// out.
         #[serde(default, skip_serializing_if = "is_false")]
         pub reverse: bool,
     }
@@ -1062,7 +1095,7 @@ mod tests {
         );
     }
 
-    /// Appendix B, section 6, rule 15: a name that is no text stops nothing.
+    /// Appendix B, section 6, rule 16: a name that is no text stops nothing.
     #[test]
     fn a_name_that_is_no_text_counts_as_absent() {
         for (name, read) in [

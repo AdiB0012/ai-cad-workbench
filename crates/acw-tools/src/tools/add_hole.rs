@@ -66,29 +66,48 @@ pub struct HolePoint {
     pub at_mm: Point,
 }
 
-/// Where the holes go: a list of points, or the points of a sketch.
+/// Where the holes go: a list of points, the points of a sketch, or those
+/// of a component the part holds (F-404).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(untagged)]
 pub enum HoleAt {
     Points(Vec<HolePoint>),
     Sketch { sketch: Id },
+    Component { component: Id, item: MountItem },
+}
+
+// What a component is mounted by (Appendix B, 5.3): its mounting holes as
+// its spec places them, or the axis of its shaft. The field `at` says so.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
+pub enum MountItem {
+    #[default]
+    #[serde(rename = "mount.holes")]
+    Holes,
+    #[serde(rename = "shaft")]
+    Shaft,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct SketchPoints {
-    sketch: Id,
+struct Placed {
+    sketch: Option<Id>,
+    component: Option<Id>,
+    item: Option<MountItem>,
 }
 
 /// Reads `at` in place, so an error deep inside keeps its full path, such
 /// as `at[1].at_mm[0]`.
 struct HoleAtVisitor;
 
+const AT: &str = "a list of {\"id\", \"at_mm\"} points, {\"sketch\": \"<sketch id>\"} or \
+                  {\"component\": \"<add_component feature id>\"}";
+
 impl<'de> Visitor<'de> for HoleAtVisitor {
     type Value = HoleAt;
 
     fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        f.write_str("a list of {\"id\", \"at_mm\"} points, or {\"sketch\": \"<sketch id>\"}")
+        f.write_str(AT)
     }
 
     fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<HoleAt, A::Error> {
@@ -96,8 +115,15 @@ impl<'de> Visitor<'de> for HoleAtVisitor {
     }
 
     fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<HoleAt, A::Error> {
-        let at = SketchPoints::deserialize(MapAccessDeserializer::new(map))?;
-        Ok(HoleAt::Sketch { sketch: at.sketch })
+        let at = Placed::deserialize(MapAccessDeserializer::new(map))?;
+        match (at.sketch, at.component, at.item) {
+            (Some(sketch), None, None) => Ok(HoleAt::Sketch { sketch }),
+            (None, Some(component), item) => Ok(HoleAt::Component {
+                component,
+                item: item.unwrap_or_default(),
+            }),
+            _ => Err(de::Error::custom(format!("at is one of: {AT}"))),
+        }
     }
 }
 
@@ -115,19 +141,64 @@ impl JsonSchema for HoleAt {
         "hole_at".into()
     }
     fn json_schema(generator: &mut SchemaGenerator) -> Schema {
-        let point = generator.subschema_for::<HolePoint>();
         let id = generator.subschema_for::<Id>();
-        json_schema!({
-            "oneOf": [
-                { "type": "array", "minItems": 1, "items": point },
-                {
-                    "type": "object",
-                    "required": ["sketch"],
-                    "additionalProperties": false,
-                    "properties": { "sketch": id }
-                }
-            ]
-        })
+        let item = generator.subschema_for::<MountItem>();
+        let mut forms = points_forms(generator);
+        forms.push(json!({
+            "type": "object",
+            "required": ["component"],
+            "additionalProperties": false,
+            "properties": { "component": id, "item": item }
+        }));
+        json_schema!({ "oneOf": forms })
+    }
+}
+
+/// The two forms that name points of the part itself: a list, and a sketch.
+fn points_forms(generator: &mut SchemaGenerator) -> Vec<serde_json::Value> {
+    let point = generator.subschema_for::<HolePoint>();
+    let id = generator.subschema_for::<Id>();
+    vec![
+        json!({ "type": "array", "minItems": 1, "items": point }),
+        json!({
+            "type": "object",
+            "required": ["sketch"],
+            "additionalProperties": false,
+            "properties": { "sketch": id }
+        }),
+    ]
+}
+
+/// Where a joint's ends go: a list of points, or the points of a sketch.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum PointsAt {
+    Points(Vec<HolePoint>),
+    Sketch { sketch: Id },
+}
+
+impl<'de> Deserialize<'de> for PointsAt {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        match HoleAt::deserialize(deserializer)? {
+            HoleAt::Points(points) => Ok(Self::Points(points)),
+            HoleAt::Sketch { sketch } => Ok(Self::Sketch { sketch }),
+            HoleAt::Component { .. } => Err(de::Error::custom(
+                "only add_hole takes a component's points",
+            )),
+        }
+    }
+}
+
+impl JsonSchema for PointsAt {
+    fn inline_schema() -> bool {
+        true
+    }
+    fn schema_name() -> Cow<'static, str> {
+        "points_at".into()
+    }
+    fn json_schema(generator: &mut SchemaGenerator) -> Schema {
+        let forms = points_forms(generator);
+        json_schema!({ "oneOf": forms })
     }
 }
 
@@ -270,6 +341,8 @@ pub struct AddHoleInput {
     pub body: Option<Id>,
     /// The face the holes start from.
     pub on: FaceRef,
+    /// Points in the face's frame, a sketch's points, or an add_component
+    /// feature's mount.holes, the default, or its shaft.
     pub at: HoleAt,
     pub kind: HoleKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -373,7 +446,7 @@ impl Validate for AddHoleInput {
         }
         match &self.at {
             HoleAt::Points(points) => distinct_points(points),
-            HoleAt::Sketch { .. } => Ok(()),
+            HoleAt::Sketch { .. } | HoleAt::Component { .. } => Ok(()),
         }
     }
 }

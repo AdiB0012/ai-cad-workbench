@@ -22,9 +22,8 @@ pub struct AddDovetail;
 #[serde(rename_all = "snake_case")]
 #[schemars(inline)]
 pub enum DovetailEnd {
-    /// The tail, a rail standing on the face, widest at its top.
+    // No texts for the model: the tool's summary says them (F-307).
     Tail,
-    /// The slot the tail slides into, cut into the face.
     Slot,
 }
 
@@ -40,8 +39,7 @@ pub struct AddDovetailInput {
     pub on: FaceRef,
     /// Where the run starts, in the face's frame.
     pub from_mm: Point,
-    /// Where the run ends, in the face's frame. A slot runs on past both
-    /// ends by the fit, so the tail fits its whole length.
+    /// Where the run ends, in the face's frame.
     pub to_mm: Point,
     pub end: DovetailEnd,
     /// The tail's height.

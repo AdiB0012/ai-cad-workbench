@@ -1,0 +1,229 @@
+{
+  "bodies": {
+    "main": {
+      "area_centre_mm": [
+        -2.221113,
+        0.0,
+        1.5
+      ],
+      "area_inertia_mm4": [
+        1058608.042528,
+        3787078.400005,
+        4823118.739425,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "area_mm2": 5825.983181,
+      "bbox_mm": {
+        "max": [
+          40.0,
+          20.0,
+          3.0
+        ],
+        "min": [
+          -40.0,
+          -20.0,
+          0.0
+        ],
+        "size": [
+          80.0,
+          40.0,
+          3.0
+        ]
+      },
+      "centre_mm": [
+        -3.88414,
+        0.0,
+        1.5
+      ],
+      "edges": 36,
+      "faces": 14,
+      "inertia_mm5": [
+        1187624.770813,
+        4327532.366438,
+        5504785.590999,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "names": {
+        "screws[m1].wall": 1,
+        "screws[m2].wall": 1,
+        "screws[m3].wall": 1,
+        "screws[m4].wall": 1,
+        "tray.end": 1,
+        "tray.side[r.east]": 1,
+        "tray.side[r.north]": 1,
+        "tray.side[r.south]": 1,
+        "tray.side[r.west]": 1,
+        "tray.start": 1,
+        "window.side[w.east]": 1,
+        "window.side[w.north]": 1,
+        "window.side[w.south]": 1,
+        "window.side[w.west]": 1
+      },
+      "solids": 1,
+      "volume_mm3": 6914.364168
+    }
+  },
+  "features": [
+    {
+      "faces_made": [
+        "servo.bottom",
+        "servo.face[flange]",
+        "servo.face[shaft]",
+        "servo.seat",
+        "servo.side[east]",
+        "servo.side[flange.east]",
+        "servo.side[flange.north]",
+        "servo.side[flange.south]",
+        "servo.side[flange.west]",
+        "servo.side[north]",
+        "servo.side[shaft]",
+        "servo.side[south]",
+        "servo.side[west]",
+        "servo.top",
+        "servo[m1].wall",
+        "servo[m2].wall",
+        "servo[m3].wall",
+        "servo[m4].wall"
+      ],
+      "id": "servo"
+    },
+    {
+      "faces_made": [],
+      "id": "outline"
+    },
+    {
+      "faces_made": [
+        "tray.end",
+        "tray.side[r.east]",
+        "tray.side[r.north]",
+        "tray.side[r.south]",
+        "tray.side[r.west]",
+        "tray.start"
+      ],
+      "id": "tray"
+    },
+    {
+      "faces_made": [],
+      "id": "window_outline"
+    },
+    {
+      "faces_made": [
+        "window.side[w.east]",
+        "window.side[w.north]",
+        "window.side[w.south]",
+        "window.side[w.west]"
+      ],
+      "id": "window"
+    },
+    {
+      "faces_made": [
+        "screws[m1].wall",
+        "screws[m2].wall",
+        "screws[m3].wall",
+        "screws[m4].wall"
+      ],
+      "id": "screws"
+    }
+  ],
+  "part": "servo_tray",
+  "references": [
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "feature": "window_outline",
+      "kind": "plane",
+      "reference": "tray.end"
+    },
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "feature": "screws",
+      "kind": "plane",
+      "reference": "tray.end"
+    }
+  ],
+  "standard_parts": {
+    "servo": {
+      "area_centre_mm": [
+        9.888456,
+        0.0,
+        -4.325496
+      ],
+      "area_inertia_mm4": [
+        1568471.571424,
+        2743290.427793,
+        2025264.597137,
+        0.0,
+        15702.054399,
+        0.0
+      ],
+      "area_mm2": 6759.535391,
+      "bbox_mm": {
+        "max": [
+          37.0,
+          10.0,
+          17.0
+        ],
+        "min": [
+          -17.0,
+          -10.0,
+          -24.0
+        ],
+        "size": [
+          54.0,
+          20.0,
+          41.0
+        ]
+      },
+      "centre_mm": [
+        9.962617,
+        0.0,
+        -5.249031
+      ],
+      "edges": 73,
+      "faces": 34,
+      "inertia_mm5": [
+        4480424.618771,
+        7724344.295722,
+        5256073.880638,
+        0.0,
+        22901.114713,
+        0.0
+      ],
+      "names": {
+        "servo.bottom": 1,
+        "servo.face[flange]": 2,
+        "servo.face[shaft]": 1,
+        "servo.seat": 2,
+        "servo.side[east]": 2,
+        "servo.side[flange.east]": 3,
+        "servo.side[flange.north]": 3,
+        "servo.side[flange.south]": 3,
+        "servo.side[flange.west]": 3,
+        "servo.side[north]": 3,
+        "servo.side[shaft]": 1,
+        "servo.side[south]": 3,
+        "servo.side[west]": 2,
+        "servo.top": 1,
+        "servo[m1].wall": 2,
+        "servo[m2].wall": 1,
+        "servo[m3].wall": 1,
+        "servo[m4].wall": 2
+      },
+      "solids": 1,
+      "volume_mm3": 30254.054207
+    }
+  }
+}

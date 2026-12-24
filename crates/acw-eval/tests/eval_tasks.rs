@@ -115,6 +115,12 @@ fn the_right_answers_to_the_assemblies_pass() {
 
 #[test]
 #[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn the_right_answers_to_the_mounts_for_components_pass() {
+    right_answers_pass(Group::Components);
+}
+
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
 fn the_right_answers_to_the_print_fixes_pass() {
     right_answers_pass(Group::PrintFix);
 }
@@ -348,6 +354,29 @@ fn a_wrong_answer_fails_the_check_that_names_the_mistake() {
         texts.next_back().unwrap().input["text"] = json!("L");
     });
     assert_eq!(failed(&result), ["feature text x1", "volume 4884.8 mm³"]);
+
+    // The motor's holes from the model's own memory, 0.2 mm off, and no motor
+    // from the library (ACW-106): its plan and Verify have nothing to hold
+    // them against.
+    let result = planted.run(&mut h, "motor-from-library", |a| {
+        for reply in &mut a.replies {
+            reply.calls.retain(|c| c.tool != "add_component");
+        }
+        input(a, "add_hole", Some("bore"))["at"] = json!([{ "id": "middle", "at_mm": [0, 0] }]);
+        let round = |k: i32| {
+            let (sin, cos) = (f64::from(k) * std::f64::consts::FRAC_PI_3).sin_cos();
+            json!({ "id": format!("h{k}"), "at_mm": [12.5 * cos, 12.5 * sin] })
+        };
+        input(a, "add_hole", Some("screws"))["at"] = (0..6).map(round).collect();
+    });
+    assert_eq!(
+        failed(&result),
+        [
+            "feature component x1",
+            "hole clearance M3 x6",
+            "spacing plain 13 mm to clearance M3 12.7 mm"
+        ]
+    );
 
     // Two holes of different kinds, each right, but not where they belong.
     let result = planted.run(&mut h, "captive-nut-strap", |a| {

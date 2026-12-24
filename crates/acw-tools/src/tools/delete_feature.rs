@@ -13,7 +13,6 @@ use crate::types::*;
 #[serde(deny_unknown_fields)]
 pub struct DeleteFeatureInput {
     pub part: Id,
-    /// The feature to remove.
     pub id: Id,
     /// Why it goes, in one sentence. The core keeps it beside the feature's
     /// own intent record (F-207).

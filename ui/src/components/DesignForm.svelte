@@ -11,7 +11,7 @@
   import { pickHint } from '../lib/menu/actions';
   import { DESIGN_TOOLS, lockedBy, type DesignTool, type Way } from '../lib/menu/design-bar';
   import type { EditMenu } from '../lib/menu/edit-menu.svelte';
-  import { barForm, choicesOf, takesPick, targetIn, type AskedField, type ToolForm, type Values } from '../lib/menu/forms';
+  import { barForm, choicesOf, componentPoints, takesPick, targetIn, type AskedField, type ToolForm, type Values } from '../lib/menu/forms';
   import ToolFields from './ToolFields.svelte';
   import ToolPanel from './ToolPanel.svelte';
 
@@ -63,10 +63,18 @@
     picked = id;
   }
 
-  /** Puts a feature the user picked where the form takes one: a sketch as the outline, or one more to copy. */
+  /** Puts a feature the user picked where the form takes one: a sketch as the outline, a component for its holes, or one more to copy. */
   function take(id: string, feature: string, again: boolean): boolean {
     const of = core.parts.find((p) => p.id === id);
     const found = formIn(id);
+    // A component gives a hole its places: the mounting holes, or else the shaft.
+    const place = found?.asks.find(({ kind }) => kind.kind === 'position' && kind.component);
+    const at = componentPoints(of, core.components.components).find((points) => points.feature === feature);
+    if (place && at) {
+      goTo(id);
+      typed = { ...typed, [place.name]: at.word };
+      return true;
+    }
     const ask = found && namesFeatures(found).find(({ kind }) => choicesOf(kind.kind as 'sketch', found, of).includes(feature));
     if (!found || !ask) return false;
     goTo(id);

@@ -14,10 +14,10 @@ use crate::types::{DisplayName, Id};
 #[serde(deny_unknown_fields)]
 pub struct SetNameInput {
     pub part: Id,
-    /// The feature to name. Leave it out to name the part.
+    /// Left out: the part itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<Id>,
-    /// Leave it out to go back to the name the id reads as.
+    /// Left out: the id's words again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<DisplayName>,
 }

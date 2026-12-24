@@ -570,6 +570,61 @@ fn the_skeleton_and_the_placements_are_saved_and_read_back() {
     );
 }
 
+/// F-402: the spec of a component stands beside the project, whole, so a
+/// change in the library or another computer does not move a size.
+#[test]
+fn the_components_are_saved_and_read_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = new_project(&dir);
+    let lock = root.join(layout::COMPONENTS);
+    let spec = json!({ "id": "esc", "title": "ESC", "body": { "shape": "box" } });
+    let edit = |change: ChangeSet, opened: &mut Opened| {
+        let revision = opened.transactions.revision();
+        opened
+            .transactions
+            .edit(
+                Source::Hand,
+                "Edit",
+                change,
+                revision,
+                opened.session.journal(),
+            )
+            .unwrap();
+    };
+    let mut opened = ready(&root);
+    // A project without a component has no file for one (NF-22): this is what
+    // every project from before them looks like.
+    edit(
+        ChangeSet::default().set_parameter("track", "160 mm"),
+        &mut opened,
+    );
+    opened.session.autosave(&opened.transactions).unwrap();
+    assert!(!lock.exists());
+    // A crash loses no component.
+    edit(
+        ChangeSet::default().set_component("esc", spec.clone()),
+        &mut opened,
+    );
+    drop(opened);
+    assert!(!lock.exists());
+    let opened = recover(&root).restore().unwrap();
+    assert_eq!(opened.transactions.state().component("esc"), Some(&spec));
+    drop(opened);
+    assert_eq!(
+        fs::read_to_string(&lock).unwrap(),
+        "{\n  \"components\": {\n    \"esc\": {\n      \"body\": {\n        \"shape\": \"box\"\n      },\n      \"id\": \"esc\",\n      \"title\": \"ESC\"\n    }\n  },\n  \"schema_version\": 1\n}\n"
+    );
+    let mut opened = ready(&root);
+    assert_eq!(opened.transactions.state().component("esc"), Some(&spec));
+    // The last one gone leaves an empty file, not the old one.
+    edit(ChangeSet::default().remove_component("esc"), &mut opened);
+    opened.session.autosave(&opened.transactions).unwrap();
+    assert_eq!(
+        fs::read_to_string(&lock).unwrap(),
+        "{\n  \"components\": {},\n  \"schema_version\": 1\n}\n"
+    );
+}
+
 #[test]
 fn a_broken_layout_file_names_the_file_and_the_problem() {
     let dir = tempfile::tempdir().unwrap();
@@ -604,6 +659,26 @@ fn a_broken_layout_file_names_the_file_and_the_problem() {
             layout::ASSEMBLY,
             r#"{"schema_version": 1, "placements": {"a": {"part": "a"}}}"#,
             "missing field `on`",
+        ),
+        (
+            layout::COMPONENTS,
+            r#"{"components": {}}"#,
+            "schema_version is missing",
+        ),
+        (
+            layout::COMPONENTS,
+            r#"{"schema_version": 1, "components": {"ESC 60A": {}}}"#,
+            "component \"ESC 60A\"",
+        ),
+        (
+            layout::COMPONENTS,
+            r#"{"schema_version": 1, "components": {"esc": 3}}"#,
+            "component \"esc\"",
+        ),
+        (
+            layout::COMPONENTS,
+            r#"{"schema_version": 1, "components": {}, "from": "a shop"}"#,
+            "from",
         ),
     ] {
         fs::write(root.join(file), text).unwrap();

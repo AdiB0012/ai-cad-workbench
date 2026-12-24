@@ -971,8 +971,8 @@ impl Workbench {
         bench
     }
 
-    /// Writes the catalog again from the printers, the materials and the
-    /// calibrations, after any of them changed. A row that cannot be read
+    /// Writes the catalog again from the printers, the materials, the
+    /// calibrations and the components, after any of them changed. A row that cannot be read
     /// is left out: Settings shows why, and nothing is pinned from it.
     fn restock(&self) {
         let calibrated = self.calibrated.values().flatten().cloned().collect();
@@ -980,7 +980,8 @@ impl Workbench {
             self.printers.readable(),
             self.materials.readable(),
             calibrated,
-        );
+        )
+        .with_components(self.components.readable());
         // Replaced whole, so a panic elsewhere leaves nothing half written.
         *self.catalog.write().unwrap_or_else(PoisonError::into_inner) = catalog;
     }
@@ -1383,7 +1384,9 @@ impl Workbench {
             .materials
             .shared_library()
             .map_err(crate::components::unavailable)?;
-        self.components.save(library, id, draft)
+        let saved = self.components.save(library, id, draft);
+        self.restock();
+        saved
     }
 
     /// Removes the user's edit of a built-in component, or a component the
@@ -1393,7 +1396,9 @@ impl Workbench {
             .materials
             .shared_library()
             .map_err(crate::components::unavailable)?;
-        self.components.remove(library, id)
+        let removed = self.components.remove(library, id);
+        self.restock();
+        removed
     }
 
     /// What stops the geometry worker's calls of a stopped turn; the
@@ -4619,6 +4624,7 @@ mod tests {
             worst: Some(acw_checks::Status::Warn),
             error: None,
             fits: None,
+            components: Vec::new(),
             orientation: Default::default(),
         }];
         let summary = serde_json::json!({ "parts": [], "warnings": [] });
@@ -4687,6 +4693,7 @@ mod tests {
             worst: Some(acw_checks::Status::Fail),
             error: None,
             fits: None,
+            components: Vec::new(),
             orientation: Default::default(),
         }];
         let summary = serde_json::json!({ "parts": [], "warnings": [] });

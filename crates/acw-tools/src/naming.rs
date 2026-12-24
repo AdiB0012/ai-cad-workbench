@@ -1,5 +1,5 @@
 //! `set_name@1`: say what a part or a feature is called (D-03, F-107;
-//! Appendix B, 4.1 and section 6, rule 15).
+//! Appendix B, 4.1 and section 6, rule 16).
 //!
 //! A name lies beside the id, which everything else refers to, so a rename
 //! is one small edit: no reference, no geometry and no version changes with

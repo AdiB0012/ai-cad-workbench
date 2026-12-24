@@ -48,6 +48,9 @@ function around(shapes: Outline[]): Projection['box'] {
 
 const middle = (role: Role, w: number, h: number): Outline => ({ kind: 'rect', role, x: -w / 2, y: -h / 2, w, h });
 
+/** The boss stands round a shaft that comes out of the same face. */
+const bossX = ({ shaft }: Drawn): number => (shaft?.side === 'mount' ? (shaft.offset_mm ?? 0) : 0);
+
 /** The component from above, looking at the mount. */
 export function fromAbove(spec: Drawn): Projection {
   const { envelope: body, flange, boss, shaft, bore, mount } = spec;
@@ -58,7 +61,7 @@ export function fromAbove(spec: Drawn): Projection {
       ? { kind: 'circle', role: 'body', x: 0, y: 0, r: (body.diameter_mm ?? 0) / 2 }
       : middle('body', body.length_mm, body.width_mm ?? 0),
   );
-  if (boss) shapes.push({ kind: 'circle', role: 'boss', x: 0, y: 0, r: boss.diameter_mm / 2 });
+  if (boss) shapes.push({ kind: 'circle', role: 'boss', x: bossX(spec), y: 0, r: boss.diameter_mm / 2 });
   if (bore) shapes.push({ kind: 'circle', role: 'bore', x: 0, y: 0, r: bore.diameter_mm / 2 });
   if (shaft) shapes.push({ kind: 'circle', role: 'shaft', x: shaft.offset_mm ?? 0, y: 0, r: shaft.diameter_mm / 2 });
   for (const holes of mount?.holes ?? []) {
@@ -89,6 +92,6 @@ export function fromSide(spec: Drawn): Projection {
     const y = shaft.side === 'mount' ? -shaft.length_mm : low + tall;
     shapes.push(column('shaft', shaft.diameter_mm, y, shaft.length_mm, shaft.offset_mm ?? 0));
   }
-  if (boss) shapes.push(column('boss', boss.diameter_mm, -boss.height_mm, boss.height_mm));
+  if (boss) shapes.push(column('boss', boss.diameter_mm, -boss.height_mm, boss.height_mm, bossX(spec)));
   return { shapes, box: around(shapes) };
 }

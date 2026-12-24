@@ -21,7 +21,7 @@ pub enum Surface {
     Other,
 }
 
-/// Which way a face faces.
+/// Its outward normal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[schemars(inline)]
 pub enum Normal {
@@ -95,7 +95,7 @@ pub struct FindFacesInput {
     pub surface: Option<Surface>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub normal: Option<Normal>,
-    /// Faces near this point of the part.
+    /// Near this point.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub near_mm: Option<[Length; 3]>,
 }
@@ -132,7 +132,7 @@ impl Tool for FindFaces {
         risk: Risk::Safe,
         executor: &[Runs::Core, Runs::Worker],
         fit_critical: false,
-        summary: "Names of the faces that match a description (F-106): by feature, role, surface type, normal or position. A standard part's faces are listed only when feature names what added or copied it.",
+        summary: "The names of faces (F-106), by feature, role, surface type, normal or position. Those of a standard part or component only with the feature that added or copied it.",
         requirements: &["F-106", "F-110"],
         errors: &[
             ErrorCode::InvalidInput,
