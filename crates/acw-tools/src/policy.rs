@@ -98,6 +98,15 @@ const ASK_QUESTIONS: &str = "ask_questions";
 /// The tool that submits the plan card (F-204).
 const SUBMIT_PLAN: &str = "submit_plan";
 
+/// The tool that proposes the project plan (F-901).
+const PROPOSE_PROJECT_PLAN: &str = "propose_project_plan";
+
+/// The tools whose turn ends with a word from the user. Act builds the plan
+/// the user approved, so it has none of them (F-204).
+fn asks_the_user(spec: &ToolSpec) -> bool {
+    [ASK_QUESTIONS, SUBMIT_PLAN, PROPOSE_PROJECT_PLAN].contains(&spec.name)
+}
+
 /// True when a model in this context may see the tool in its tool list.
 pub fn offered(spec: &ToolSpec, ctx: &Context) -> bool {
     if spec.risk == Risk::NeverAi && ctx.actor.is_model() {
@@ -110,7 +119,7 @@ pub fn offered(spec: &ToolSpec, ctx: &Context) -> bool {
         (_, Some(Phase::Plan)) => spec.effect == Effect::Read && spec.name != ASK_QUESTIONS,
         // Act builds the plan the user approved: it neither asks nor plans
         // again (F-204).
-        (_, Some(Phase::Act)) => spec.name != ASK_QUESTIONS && spec.name != SUBMIT_PLAN,
+        (_, Some(Phase::Act)) => !asks_the_user(spec),
         // The in-app agent always works in a phase; without one it gets
         // the narrowest list.
         (Actor::Agent, None) => spec.effect == Effect::Read,
@@ -275,13 +284,15 @@ mod tests {
         const PLAN: ToolSpec = spec("submit_plan", Effect::Read, Risk::Safe);
         let act = Context::agent(Phase::Act);
         assert!(offered(&SUMMARY, &act));
-        for tool in [&ASK, &PLAN] {
+        const PROJECT: ToolSpec = spec("propose_project_plan", Effect::Read, Risk::Safe);
+        for tool in [&ASK, &PLAN, &PROJECT] {
             assert!(!offered(tool, &act), "{}", tool.name);
             let err = gate(tool, &act).unwrap_err();
             assert_eq!(err.code, ErrorCode::Denied);
             assert!(err.message.contains("approved the plan"), "{}", err.message);
         }
-        // Plan still submits its plan.
+        // Plan still submits its plan, for a part or for the project.
         assert!(offered(&PLAN, &Context::agent(Phase::Plan)));
+        assert!(offered(&PROJECT, &Context::agent(Phase::Plan)));
     }
 }

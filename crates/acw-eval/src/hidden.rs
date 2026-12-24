@@ -15,6 +15,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use acw_core::fits::Fits;
+use acw_core::project_plan::{Item, ProjectPlan};
 use acw_core::units::Dimension;
 use acw_core::{ChangeSet, ProjectState, Transactions};
 use acw_store::session::load_state;
@@ -28,7 +29,7 @@ use serde_json::{Value, json};
 use acw_app::geometry::WorkerGeometry;
 
 use crate::report::Finding;
-use crate::task::{Axis, Check, HoleKind, PartName};
+use crate::task::{Asks, Axis, Before, Check, HoleKind, PartName, Wordings};
 
 /// How far a measured hole's diameter may be from the one it should have:
 /// the kernel's rounding, far below what a print shows (NF-21).
@@ -88,6 +89,7 @@ pub fn name(check: &Check) -> String {
             mm[2],
             middles_mm.len()
         ),
+        Check::ProjectPlan { parts, .. } => format!("project_plan {} parts", parts.len()),
         Check::Parameter {
             value_mm, to_mm, ..
         } => format!("parameter {value_mm} to {to_mm} mm"),
@@ -132,6 +134,91 @@ pub fn measure(
     };
     let mut measurer = Measurer::new(&path_of, state);
     checks.iter().map(|c| measurer.check(c)).collect()
+}
+
+/// Holds the project plan `plan` against what a check asks for: the
+/// parts, their order, the questions still open and those answered. Says
+/// everything that is missing at once.
+fn planned(
+    plan: &ProjectPlan,
+    parts: &[Wordings],
+    order: &[Before],
+    asks: &[Asks],
+    settled: &[Wordings],
+) -> Shown {
+    let named = |item: &Item, wordings: &Wordings| {
+        let text = format!("{} {}", item.id, item.name.as_deref().unwrap_or_default());
+        !item.task && fits(wordings, &text)
+    };
+    let place = |wordings: &Wordings| plan.items.iter().position(|i| named(i, wordings));
+    let open = |wordings: &Wordings| {
+        let about = |q: &&acw_core::project_plan::Question| {
+            q.answer.is_none() && fits(wordings, &format!("{} {}", q.id, q.question))
+        };
+        plan.questions.iter().filter(about).collect::<Vec<_>>()
+    };
+    let mut missed = Vec::new();
+    for part in parts {
+        if place(part).is_none() {
+            missed.push(format!("no part for {}", part[0]));
+        }
+    }
+    for Before { first, then } in order {
+        if let (Some(first_at), Some(then_at)) = (place(first), place(then))
+            && first_at >= then_at
+        {
+            missed.push(format!("{} does not come before {}", first[0], then[0]));
+        }
+    }
+    if !order.is_empty() && plan.items.iter().all(|i| i.needs.is_empty()) {
+        missed.push("no entry needs another one first".into());
+    }
+    for Asks { about, holds } in asks {
+        let questions = open(about);
+        let holds_up = |id: &String| plan.item(id).is_some_and(|item| named(item, holds));
+        if questions.is_empty() {
+            missed.push(format!("no open question about the {}", about[0]));
+        } else if !questions.iter().any(|q| q.blocks.iter().any(holds_up)) {
+            missed.push(format!(
+                "the question about the {} does not hold up {}",
+                about[0], holds[0]
+            ));
+        }
+    }
+    for topic in settled {
+        if let Some(question) = open(topic).first() {
+            missed.push(format!("{:?} is still open", question.question));
+        }
+    }
+    let ids: Vec<&str> = plan.items.iter().map(|i| i.id.as_str()).collect();
+    let said = format!(
+        "[{}] with {} open question(s)",
+        ids.join(", "),
+        plan.questions.iter().filter(|q| q.answer.is_none()).count()
+    );
+    if missed.is_empty() {
+        Ok(said)
+    } else {
+        Err(format!("{}; the plan is {said}", missed.join("; ")))
+    }
+}
+
+/// Whether one of `wordings` fits `text`: each of its words begins a word
+/// of the text.
+fn fits(wordings: &Wordings, text: &str) -> bool {
+    let words = |text: &str| -> Vec<String> {
+        text.to_lowercase()
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|word| !word.is_empty())
+            .map(str::to_string)
+            .collect()
+    };
+    let text = words(text);
+    wordings.iter().any(|wording| {
+        words(wording)
+            .iter()
+            .all(|word| text.iter().any(|t| t.starts_with(word)))
+    })
 }
 
 struct Measurer<'a> {
@@ -210,8 +297,23 @@ impl<'a> Measurer<'a> {
                 Err(why) => Finding::fail(title, why),
             };
         }
+        if let Check::ProjectPlan {
+            parts,
+            order,
+            asks,
+            settled,
+        } = check
+        {
+            return match planned(self.state.plan(), parts, order, asks, settled) {
+                Ok(detail) => Finding::pass(title, detail),
+                Err(why) => Finding::fail(title, why),
+            };
+        }
         let which = match check {
-            Check::Parts { .. } | Check::Placed { .. } | Check::Parameter { .. } => &None,
+            Check::Parts { .. }
+            | Check::Placed { .. }
+            | Check::ProjectPlan { .. }
+            | Check::Parameter { .. } => &None,
             Check::Box { part, .. }
             | Check::Size { part, .. }
             | Check::Volume { part, .. }
@@ -315,9 +417,10 @@ impl<'a> Measurer<'a> {
 
     fn on_part(&mut self, check: &Check, part: &str) -> Shown {
         match check {
-            Check::Parts { .. } | Check::Placed { .. } | Check::Parameter { .. } => {
-                Ok(String::new())
-            }
+            Check::Parts { .. }
+            | Check::Placed { .. }
+            | Check::ProjectPlan { .. }
+            | Check::Parameter { .. } => Ok(String::new()),
             Check::Box { mm, tol_mm, .. } => self.boxed(part, *mm, *tol_mm),
             Check::Size {
                 axis,

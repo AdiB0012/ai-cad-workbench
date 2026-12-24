@@ -113,6 +113,7 @@ export type MountStage =
 const WAITING: Record<NonNullable<CoreState['chat']['waiting']>, MountStage> = {
   answers: 'answer',
   approval: 'plan',
+  project_plan: 'plan',
   confirmation: 'allow',
   review: 'accept',
 };

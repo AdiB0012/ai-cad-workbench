@@ -265,6 +265,10 @@ test('in the smallest window the header keeps one row, and in a narrower one the
   await status(page).getByRole('button', { name: 'EN', exact: true }).click();
   await expect(header(page)).toContainText('Druckvorbereitung');
   expect((await header(page).boundingBox())!.height).toBeLessThan(56);
+  // Another computer may have a wider font.
+  await header(page).evaluate((bar) => bar.querySelectorAll<HTMLElement>('*').forEach((part) => (part.style.letterSpacing = '0.6px')));
+  expect((await header(page).boundingBox())!.height).toBeLessThan(56);
+  await header(page).evaluate((bar) => bar.querySelectorAll<HTMLElement>('*').forEach((part) => (part.style.letterSpacing = '')));
   await status(page).getByRole('button', { name: 'DE', exact: true }).click();
 
   await page.setViewportSize({ width: 860, height: 640 });

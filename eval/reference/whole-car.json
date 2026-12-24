@@ -1,0 +1,75 @@
+{
+  "replies": [
+    {
+      "text": "Here is a plan for the whole car. The chassis comes first, since everything stands on it, and the motor mount waits until you know the motor.",
+      "calls": [
+        {
+          "tool": "propose_project_plan",
+          "input": {
+            "items": [
+              { "id": "fit_coupon", "name": "Print the fit coupon", "task": true, "note": "It gives the clearances for the bearings and inserts" },
+              { "id": "chassis_floor", "note": "In two pieces with a joint: longer than the plate" },
+              { "id": "front_upright", "name": "Front upright", "needs": ["chassis_floor", "fit_coupon"], "note": "Carries a front wheel on two bearings, left and right" },
+              { "id": "steering_mount", "name": "Steering servo mount", "needs": ["chassis_floor"] },
+              { "id": "motor_mount", "needs": ["chassis_floor"], "note": "Slots for the screws, so the gears can be set" },
+              { "id": "front_wheel", "needs": ["fit_coupon"] },
+              { "id": "rear_wheel", "needs": ["motor_mount"] },
+              { "id": "nose_cone", "needs": ["chassis_floor"] },
+              { "id": "front_wing", "needs": ["nose_cone"] },
+              { "id": "rear_wing", "needs": ["motor_mount"] },
+              { "id": "body_shell", "needs": ["steering_mount", "motor_mount"], "note": "Comes off with four screws" }
+            ],
+            "questions": [
+              {
+                "id": "motor",
+                "question": "Which motor drives the rear wheels?",
+                "proposal": "A 3650 brushless motor with a 3.17 mm shaft",
+                "blocks": ["motor_mount"]
+              },
+              {
+                "id": "servo",
+                "question": "Which servo steers?",
+                "proposal": "A standard servo, about 40 x 20 mm",
+                "blocks": ["steering_mount"]
+              },
+              {
+                "id": "tyres",
+                "question": "Do you buy the tyres or print them?",
+                "proposal": "Bought rubber tyres on printed rims",
+                "blocks": ["front_wheel", "rear_wheel"]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "The motor is settled, and the battery gets a tray on the floor.",
+      "calls": [
+        {
+          "tool": "propose_project_plan",
+          "input": {
+            "items": [
+              { "id": "battery_tray", "needs": ["chassis_floor"], "after": "motor_mount" }
+            ],
+            "questions": [
+              {
+                "id": "motor",
+                "question": "Which motor drives the rear wheels?",
+                "proposal": "A 3650 brushless motor with a 3.17 mm shaft",
+                "blocks": ["motor_mount"],
+                "answer": "A 3650 brushless motor"
+              },
+              {
+                "id": "battery",
+                "question": "Which battery goes into the tray?",
+                "proposal": "A 2S pack, about 138 x 47 x 25 mm",
+                "blocks": ["battery_tray"]
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

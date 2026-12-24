@@ -455,7 +455,10 @@ pub fn create_part(input: &CreatePartInput, model: &ProjectState) -> Result<Outc
     if let Some(reason) = acw_core::names::part_id_problem(part) {
         return Err(invalid("part", format!("{part:?}: {reason}")));
     }
-    let name = input.name.as_ref().map(|name| name.as_str());
+    // F-901: a planned part is called what the plan calls it.
+    let planned = crate::project_plan::name_for(model, part);
+    let given = input.name.as_ref().map(|name| name.as_str());
+    let name = given.or(planned.as_deref());
     crate::naming::free(
         model,
         part,

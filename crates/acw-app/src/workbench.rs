@@ -39,6 +39,7 @@ use crate::printers::{DEFAULT_PRINTER, Printers, PrintersView};
 use crate::prints::PrintView;
 use crate::privacy::PrivacyView;
 use crate::problems::{LastRun, Problems, SessionLog};
+use crate::project_plan::ProjectPlanView;
 use crate::rebuild_time::{Meter, RebuildView};
 use crate::recent::{HasProject, Look, Recent, RecentView};
 use crate::selection::{Selected, Target};
@@ -53,6 +54,7 @@ use acw_agent::{
 use acw_checks::orientation::Lying;
 use acw_core::gist::{self, Bought, Gist};
 use acw_core::lifecycle::{self as life, Lifecycle};
+use acw_core::params::Evaluation;
 use acw_core::{Author, ProjectState, display};
 use acw_gateway::{ChatRequest, Price, Provider, ToolCall};
 use acw_net::{Keychain, Net};
@@ -86,6 +88,9 @@ pub struct Slices {
     /// How each part with a target lies on that target's plate, in the
     /// model's order (F-506, F-801).
     pub plates: Vec<OnPlate>,
+    /// The project plan: what is to be built, in which order, and what to
+    /// work on next (F-901).
+    pub plan: ProjectPlanView,
     pub history: History,
     /// Set while a crash's edits wait for the user's choice (F-115).
     pub recovery: Option<RecoveryView>,
@@ -1903,7 +1908,9 @@ impl Workbench {
             (Some(_), _) => AgentError::TurnRunning,
             (None, Some(Waiting::Review)) => AgentError::ReviewWaiting,
             (None, Some(Waiting::Confirmation)) => AgentError::ConfirmationWaiting,
-            (None, Some(Waiting::Answers | Waiting::Approval) | None) => return Ok(()),
+            (None, Some(Waiting::Answers | Waiting::Approval | Waiting::ProjectPlan) | None) => {
+                return Ok(());
+            }
         };
         Err(agent_failure(busy))
     }
@@ -2906,6 +2913,53 @@ impl Workbench {
         Ok(())
     }
 
+    /// The user accepts the project plan the reply `reply` proposed (F-901,
+    /// UC-10): it is their edit, one undo step named `label`. `edited` is
+    /// the plan as they changed it in the card, as `set_project_plan` takes
+    /// it, and is checked as every edit is. A refused one is an answer, as
+    /// for [`Workbench::edit`]: the plan stays as it was, and the card
+    /// waits.
+    pub fn chat_proposal_accept(
+        &mut self,
+        reply: u64,
+        edited: Option<&Value>,
+        label: &str,
+        based_on: u64,
+        at: &str,
+    ) -> Result<EditResult, Failure> {
+        let open = self.open_mut()?;
+        let planned = open.path.transactions().state().plan().clone();
+        let proposed = self
+            .chat
+            .proposal_waiting()
+            .filter(|proposal| proposal.reply == reply)
+            .map(|proposal| crate::chat::proposed(&planned, &proposal.input))
+            .ok_or_else(|| agent_failure(AgentError::NoPlan))?;
+        // The tool wants the entries, also when the plan has none yet.
+        let input = edited
+            .cloned()
+            .unwrap_or_else(|| json!({ "items": proposed.items, "questions": proposed.questions }));
+        let result = self.edit("set_project_plan", &input, label, false, based_on, at)?;
+        if result.ok {
+            let kept = self.open_mut()?.path.transactions().state().plan();
+            let changed = *kept != proposed;
+            self.chat
+                .accept_proposal(reply, changed)
+                .map_err(agent_failure)?;
+            self.keep_conversation(at);
+        }
+        Ok(result)
+    }
+
+    /// The user declines the project plan the reply `reply` proposed:
+    /// nothing of it is kept.
+    pub fn chat_proposal_decline(&mut self, reply: u64, at: &str) -> Result<(), Failure> {
+        self.open_mut()?;
+        self.chat.decline_proposal(reply).map_err(agent_failure)?;
+        self.keep_conversation(at);
+        Ok(())
+    }
+
     /// Whether a build's change waits for the user's decision.
     fn review_waiting(&mut self) -> Result<(), Failure> {
         self.open_mut()?;
@@ -3238,6 +3292,10 @@ impl Workbench {
             &self.chat,
             self.provider.as_ref().map(|p| p.model()),
             self.abilities(),
+            match &self.phase {
+                Phase::Open(open) => Some(open.path.transactions().state().plan()),
+                Phase::Closed | Phase::Recovering(_) => None,
+            },
         );
         slices.chats = self.chats.view(&self.chat);
         slices.privacy = crate::privacy::view(
@@ -3288,6 +3346,7 @@ impl Workbench {
                 let evaluation = state.params().evaluate();
                 let exports = crate::lifecycle::exports(open.root());
                 let mut users = acw_tools::parameter::all_users(state);
+                let parts = self.part_views(state, &evaluation, &exports);
                 Slices {
                     project: Some(ProjectInfo {
                         name: open.session.project().manifest.name.clone(),
@@ -3299,39 +3358,8 @@ impl Workbench {
                     }),
                     meshes: self.view.iter().map(|v| v.mesh.clone()).collect(),
                     selection: self.selection.clone(),
-                    parts: {
-                        let mut weigher = crate::preview::Weigher::new(state);
-                        let mut names = display::of_parts(state);
-                        state
-                            .part_ids()
-                            .zip(crate::target::of_parts(state))
-                            .map(|(id, made_for)| {
-                                let printed = crate::prints::of_part(state, id, &evaluation);
-                                PartView {
-                                    id: id.to_string(),
-                                    name: names.remove(id).unwrap_or_default(),
-                                    made_for,
-                                    weight: self.weight_of(id, &mut weigher),
-                                    lifecycle: crate::lifecycle::of(
-                                        state,
-                                        id,
-                                        &evaluation,
-                                        self.geometry_of(id),
-                                        self.checks.iter().find(|c| c.part == id),
-                                        &exports,
-                                    ),
-                                    aliases: aliases_of(state.part(id)),
-                                    features: features_of(
-                                        state.part(id),
-                                        state,
-                                        gist::of_part(state, id, &evaluation),
-                                    ),
-                                    prints: printed.prints,
-                                    fits_off: printed.off,
-                                }
-                            })
-                            .collect()
-                    },
+                    plan: crate::project_plan::view(state.plan(), &parts),
+                    parts,
                     parameters: state
                         .params()
                         .names()
@@ -3385,6 +3413,46 @@ impl Workbench {
                 }
             }
         }
+    }
+
+    /// Each part of the committed model `state`, in its order.
+    fn part_views(
+        &self,
+        state: &ProjectState,
+        evaluation: &Evaluation,
+        exports: &[String],
+    ) -> Vec<PartView> {
+        let mut weigher = crate::preview::Weigher::new(state);
+        let mut names = display::of_parts(state);
+        state
+            .part_ids()
+            .zip(crate::target::of_parts(state))
+            .map(|(id, made_for)| {
+                let printed = crate::prints::of_part(state, id, evaluation);
+                PartView {
+                    id: id.to_string(),
+                    name: names.remove(id).unwrap_or_default(),
+                    made_for,
+                    weight: self.weight_of(id, &mut weigher),
+                    lifecycle: crate::lifecycle::of(
+                        state,
+                        id,
+                        evaluation,
+                        self.geometry_of(id),
+                        self.checks.iter().find(|c| c.part == id),
+                        exports,
+                    ),
+                    aliases: aliases_of(state.part(id)),
+                    features: features_of(
+                        state.part(id),
+                        state,
+                        gist::of_part(state, id, evaluation),
+                    ),
+                    prints: printed.prints,
+                    fits_off: printed.off,
+                }
+            })
+            .collect()
     }
 
     /// The mass of `part` as the viewport shows it, the committed model's
@@ -4022,6 +4090,9 @@ fn inside_only(mut summary: Map<String, Value>) -> Value {
         for part in parts.iter_mut().filter_map(Value::as_object_mut) {
             part.remove("made_for");
         }
+    }
+    if let Some(plan) = summary.get_mut("plan") {
+        crate::project_plan::without_texts(plan);
     }
     if let Some(Value::Array(warnings)) = summary.get_mut("warnings") {
         for warning in warnings.iter_mut().filter_map(Value::as_object_mut) {
@@ -7138,6 +7209,217 @@ mod tests {
         );
         assert_eq!(build.by, acw_core::Source::AiTurn);
         assert_eq!((edit.by, &edit.chat), (acw_core::Source::Hand, &None));
+    }
+
+    /// The plan of a car whose floor is the plate the project has, as a
+    /// model proposes it.
+    fn car_plan() -> Value {
+        json!({
+            "items": [
+                { "id": "coupon", "name": "Print the coupon", "task": true },
+                { "id": "plate", "note": "Carries everything" },
+                { "id": "motor_mount", "name": "Motor mount", "needs": ["plate"], "note": "M3 screws" },
+                { "id": "wing", "name": "Rear wing", "needs": ["motor_mount"] }
+            ],
+            "questions": [{
+                "id": "motor", "question": "Which motor?", "proposal": "A 3650",
+                "blocks": ["motor_mount"]
+            }]
+        })
+    }
+
+    /// The user sends a brief, and the model proposes `plan`. Answers the
+    /// reply whose card waits.
+    fn propose(wb: &mut Workbench, plan: &Value) -> u64 {
+        let turn = wb.chat_send("A 1:7 F1 car with a rear motor.", AT).unwrap();
+        let call = calling("Here is a plan.", &[("propose_project_plan", plan.clone())]);
+        let next = wb.chat_finish(turn.id, "Here is a plan.".into(), call, AT);
+        assert!(next.is_none(), "the turn waits for the user");
+        wb.save_conversation();
+        wb.publish();
+        turn.id
+    }
+
+    fn accept(wb: &mut Workbench, reply: u64, edited: Option<&Value>) -> EditResult {
+        let based_on = shown_revision(wb);
+        let result = wb
+            .chat_proposal_accept(reply, edited, "Project plan", based_on, AT)
+            .unwrap();
+        wb.save_conversation();
+        wb.publish();
+        result
+    }
+
+    fn planned(wb: &Workbench) -> Vec<(&str, Option<acw_core::lifecycle::Status>)> {
+        let items = &wb.shown.plan.items;
+        items.iter().map(|i| (i.name.as_str(), i.status)).collect()
+    }
+
+    /// F-901, first "Done when": the assistant proposes a plan with parts,
+    /// order and questions, and nothing changes until the user accepts. The
+    /// plan is then one undo step and survives a restart.
+    #[test]
+    fn a_proposed_project_plan_changes_nothing_until_the_user_accepts_it() {
+        use acw_core::lifecycle::Status;
+
+        let dir = TempDir::new().unwrap();
+        let mut wb = talking(&dir);
+        wb.publish();
+        let before = shown_revision(&wb);
+        let reply = propose(&mut wb, &car_plan());
+        assert_eq!(wb.shown.chat.waiting, Some("project_plan"));
+        let card = &wb.shown.chat.proposals[0];
+        assert_eq!((card.reply, card.state), (reply, "proposed"));
+        assert_eq!((card.entries, card.questions), (4, 1));
+        let plan = card.plan.clone().unwrap();
+        assert_eq!(plan.items.len(), 4);
+        assert_eq!(wb.shown.plan, ProjectPlanView::default());
+        assert_eq!(shown_revision(&wb), before);
+        assert!(!dir.path().join("plate/plan.json").exists());
+
+        // The card outlives the app, and its plan is still not the project's.
+        drop(wb);
+        let mut wb = restarted(&dir);
+        let reply = wb.shown.chat.proposals[0].reply;
+        assert_eq!(wb.shown.chat.waiting, Some("project_plan"));
+        assert_eq!(wb.shown.chat.proposals[0].plan.as_ref(), Some(&plan));
+        assert!(accept(&mut wb, reply, None).ok);
+        assert_eq!(wb.shown.chat.waiting, None);
+        let card = &wb.shown.chat.proposals[0];
+        assert_eq!((card.state, card.edited), ("accepted", false));
+        assert!(card.plan.is_none());
+        let of_the_car = [
+            ("Print the coupon", None),
+            ("Plate", Some(Status::Modeled)),
+            ("Motor mount", Some(Status::Planned)),
+            ("Rear wing", Some(Status::Planned)),
+        ];
+        assert_eq!(planned(&wb), of_the_car);
+        assert_eq!(wb.shown.plan.items[2].asks, ["motor"]);
+        assert_eq!(wb.shown.history.undo, ["Project plan"]);
+
+        wb.close().unwrap();
+        let mut wb = restarted(&dir);
+        assert_eq!(planned(&wb), of_the_car);
+        // The model hears that it was accepted, and gets the plan with the
+        // summary, but not the sentences in it.
+        let messages = wb.chat_send("What is next?", AT).unwrap().request.messages;
+        assert!(format!("{messages:?}").contains("The user accepted this project plan."));
+        let parts = &messages.last().unwrap().parts;
+        let Some(summary) = parts.iter().find_map(|part| match part {
+            acw_gateway::Part::Text(text) if text.contains("summarised by the core") => Some(text),
+            _ => None,
+        }) else {
+            panic!("{messages:?}");
+        };
+        let summary: Value = serde_json::from_str(&summary[summary.find('{').unwrap()..]).unwrap();
+        assert_eq!(summary["plan"]["questions"][0]["open"], json!(true));
+        assert_eq!(summary["plan"]["items"][1], json!({ "id": "plate" }));
+    }
+
+    /// The user edits the proposal in its card: their version is kept, and
+    /// one that cannot be kept leaves the card waiting.
+    #[test]
+    fn the_user_edits_a_proposed_plan_before_accepting_it() {
+        let dir = TempDir::new().unwrap();
+        let mut wb = talking(&dir);
+        let reply = propose(&mut wb, &car_plan());
+        let mut edited = json!(wb.shown.chat.proposals[0].plan);
+        edited["items"][0]["needs"] = json!(["wing"]);
+        edited["items"][1]["needs"] = json!(["coupon"]);
+        let refused = accept(&mut wb, reply, Some(&edited));
+        let why = refused.error.unwrap().to_string();
+        assert!(why.contains("need"), "{why}");
+        assert_eq!(wb.shown.chat.waiting, Some("project_plan"));
+        assert!(wb.shown.plan.items.is_empty());
+
+        edited["items"][0]["needs"] = json!([]);
+        edited["items"].as_array_mut().unwrap().pop();
+        assert!(accept(&mut wb, reply, Some(&edited)).ok);
+        assert!(wb.shown.chat.proposals[0].edited);
+        assert_eq!(wb.shown.plan.items.len(), 3);
+        assert_eq!(wb.shown.plan.items[1].needs, ["coupon"]);
+
+        // The card is decided: no second click, and none on a stale model.
+        let again = wb.chat_proposal_accept(reply, None, "Again", shown_revision(&wb), AT);
+        assert_eq!(again.unwrap_err().code, "no_plan");
+        assert_eq!(
+            wb.chat_proposal_decline(reply, AT).unwrap_err().code,
+            "no_plan"
+        );
+    }
+
+    /// A proposal may only ask, also in a project without a plan.
+    #[test]
+    fn a_plan_of_questions_alone_can_be_accepted() {
+        let dir = TempDir::new().unwrap();
+        let mut wb = talking(&dir);
+        let mut asks = json!({ "questions": car_plan()["questions"].clone() });
+        asks["questions"][0]["blocks"] = json!([]);
+        let reply = propose(&mut wb, &asks);
+        assert!(accept(&mut wb, reply, None).ok);
+        assert!(!wb.shown.chat.proposals[0].edited);
+        assert!(wb.shown.plan.items.is_empty());
+        assert_eq!(wb.shown.plan.questions.len(), 1);
+    }
+
+    #[test]
+    fn a_declined_or_outdated_card_keeps_nothing() {
+        let dir = TempDir::new().unwrap();
+        let mut wb = talking(&dir);
+        let reply = propose(&mut wb, &car_plan());
+        let stale = wb.chat_proposal_accept(reply, None, "Plan", shown_revision(&wb) + 1, AT);
+        assert_eq!(stale.unwrap_err().code, "stale");
+        assert_eq!(wb.chat.waiting(), Some(Waiting::ProjectPlan));
+        wb.chat_proposal_decline(reply, AT).unwrap();
+        wb.publish();
+        assert_eq!(wb.shown.chat.proposals[0].state, "declined");
+        assert_eq!(wb.shown.plan, ProjectPlanView::default());
+        assert!(wb.shown.history.undo.is_empty());
+    }
+
+    /// F-901, second "Done when": the plan survives an undo and a part that
+    /// is deleted. A part the plan names is built under its id and takes
+    /// the plan's name.
+    #[test]
+    fn the_plan_follows_its_parts_as_they_come_and_go() {
+        use acw_core::lifecycle::Status;
+
+        let dir = TempDir::new().unwrap();
+        let mut wb = talking(&dir);
+        let reply = propose(&mut wb, &car_plan());
+        assert!(accept(&mut wb, reply, None).ok);
+        let mount = |wb: &Workbench| {
+            let item = &wb.shown.plan.items[2];
+            (item.name.clone(), item.exists, item.status)
+        };
+
+        assert!(clicked(&mut wb, "create_part", &json!({ "part": "motor_mount" })).ok);
+        assert_eq!(wb.shown.parts[0].name, "Motor mount");
+        assert!(mount(&wb).1);
+        let renamed = json!({ "part": "motor_mount", "name": "Motor bracket" });
+        assert!(clicked(&mut wb, "set_name", &renamed).ok);
+        assert_eq!(mount(&wb).0, "Motor bracket");
+        assert!(clicked(&mut wb, "delete_part", &json!({ "part": "motor_mount" })).ok);
+        let gone = ("Motor bracket".to_string(), false, Some(Status::Planned));
+        assert_eq!(mount(&wb), gone);
+        undo(&mut wb);
+        assert_eq!(
+            (mount(&wb).0.as_str(), mount(&wb).1),
+            ("Motor bracket", true)
+        );
+
+        // Undone down to the plan itself, and made again.
+        for _ in 0..3 {
+            undo(&mut wb);
+        }
+        assert_eq!(wb.shown.plan, ProjectPlanView::default());
+        wb.redo(shown_revision(&wb), AT).unwrap();
+        wb.publish();
+        assert_eq!(wb.shown.plan.items.len(), 4);
+        // A part that is not in the plan says so.
+        assert!(clicked(&mut wb, "create_part", &json!({ "part": "fan" })).ok);
+        assert_eq!(wb.shown.plan.unplanned, ["fan"]);
     }
 
     /// ACW-90, first "Done when": ask, build, accept, close the app and

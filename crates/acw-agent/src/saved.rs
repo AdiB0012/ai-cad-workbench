@@ -2,7 +2,7 @@
 //! change, and how it reads a conversation back.
 //!
 //! A conversation is one JSON Lines file. Each line is a step: the messages
-//! and plan cards that changed since the line before, whole, and where the
+//! and cards that changed since the line before, whole, and where the
 //! conversation stands after them. A later line replaces what an earlier
 //! one said of the same message or card. A line is written at once, so a
 //! crash loses at most the reply under way (NF-08).
@@ -16,7 +16,7 @@
 //! What was under way when the project closed is over once the conversation is
 //! read back: the reply says so, a call that waited did not run, and a
 //! build that was not accepted kept nothing, since the staged workspace is
-//! gone. Questions and a plan that waited still wait.
+//! gone. Questions, a plan and a project plan that waited still wait.
 //!
 //! The marks on outside text come back with the messages, so a call that
 //! needed the user's click needs it still (NF-12). A file this app did not
@@ -37,7 +37,8 @@ use serde_json::Value;
 
 use crate::{
     Answer, Approval, Attached, Called, Conversation, Entry, Limit, Phase, Plan, PlanInput,
-    PlanState, Ran, Reached, Selected, Spent, State, Tally, Unsaved, Waiting,
+    PlanState, Proposal, ProposalInput, ProposalState, Ran, Reached, Selected, Spent, State, Tally,
+    Unsaved, Waiting,
 };
 
 /// The version of the file's lines.
@@ -97,6 +98,9 @@ struct Step {
     entries: Vec<SavedEntry>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     plans: Vec<SavedPlan>,
+    /// The project plans the model proposed (F-901).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    proposals: Vec<SavedProposal>,
     state: SavedState,
 }
 
@@ -142,6 +146,7 @@ struct SavedTally {
 enum SavedWaiting {
     Answers,
     Approval,
+    ProjectPlan,
     Review,
     Confirmation,
 }
@@ -343,6 +348,27 @@ enum SavedPlanState {
     Lost,
 }
 
+/// A project plan the model proposed. What the user made of it is in the
+/// project once they accepted it.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SavedProposal {
+    reply: u64,
+    state: SavedProposalState,
+    input: ProposalInput,
+    #[serde(default, skip_serializing_if = "is_false")]
+    edited: bool,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum SavedProposalState {
+    Proposed,
+    SetAside,
+    Accepted,
+    Declined,
+}
+
 fn is_false(b: &bool) -> bool {
     !*b
 }
@@ -367,11 +393,13 @@ macro_rules! pairs {
     };
 }
 
-pairs!(Waiting, SavedWaiting: Answers, Approval, Review, Confirmation);
+pairs!(Waiting, SavedWaiting: Answers, Approval, ProjectPlan, Review, Confirmation);
 pairs!(Role, SavedRole: User, Assistant);
 pairs!(Limit, SavedLimit: ToolCalls, Stalled, Time, Tokens, Cost, Budget, Context);
 pairs!(PlanState, SavedPlanState:
     Proposed, SetAside, Building, Review, Accepted, Rejected, Stopped, Lost);
+
+pairs!(ProposalState, SavedProposalState: Proposed, SetAside, Accepted, Declined);
 
 impl SavedEnd {
     /// How `state` is written; a reply that streams is not.
@@ -720,6 +748,17 @@ impl Conversation {
                     ended: p.ended.map(|id| id - before),
                 })
                 .collect(),
+            proposals: self
+                .proposals
+                .iter()
+                .filter(|p| self.unsaved.proposals.contains(&p.reply))
+                .map(|p| SavedProposal {
+                    reply: p.reply - before,
+                    state: p.state.into(),
+                    input: p.input.clone(),
+                    edited: p.edited,
+                })
+                .collect(),
             state: SavedState {
                 next_id: self.next_id - before,
                 phase: self.phase,
@@ -758,6 +797,7 @@ impl Conversation {
             any: !self.entries.is_empty(),
             entries: self.entries.iter().map(|e| e.id).collect(),
             plans: self.plans.iter().map(|p| p.reply).collect(),
+            proposals: self.proposals.iter().map(|p| p.reply).collect(),
         };
     }
 
@@ -777,11 +817,13 @@ impl Conversation {
     pub fn restore(text: &str, next_id: u64) -> Result<Self, Unreadable> {
         let mut entries = BTreeMap::new();
         let mut plans = BTreeMap::new();
+        let mut proposals = BTreeMap::new();
         let mut state = None;
         for (i, line) in text.lines().enumerate() {
             let step = read_step(line, i + 1)?;
             entries.extend(step.entries.into_iter().map(|e| (e.id, e)));
             plans.extend(step.plans.into_iter().map(|p| (p.reply, p)));
+            proposals.extend(step.proposals.into_iter().map(|p| (p.reply, p)));
             state = Some(step.state);
         }
         let state = state.ok_or_else(|| Unreadable("it is empty".into()))?;
@@ -819,6 +861,14 @@ impl Conversation {
                 rounds: saved.rounds,
                 seen: None,
                 ended: saved.ended.map(|id| ids.of(id)).transpose()?,
+            });
+        }
+        for saved in proposals.into_values() {
+            chat.proposals.push(Proposal {
+                reply: ids.of(saved.reply)?,
+                input: saved.input,
+                state: saved.state.into(),
+                edited: saved.edited,
             });
         }
         chat.phase = state.phase;
@@ -875,7 +925,8 @@ impl Conversation {
             }
             Some(Waiting::Review) => self.waiting = None,
             Some(Waiting::Answers) if self.questions().is_none() => self.waiting = None,
-            Some(Waiting::Answers | Waiting::Approval) | None => {}
+            Some(Waiting::ProjectPlan) if self.proposal_waiting().is_none() => self.waiting = None,
+            Some(Waiting::Answers | Waiting::Approval | Waiting::ProjectPlan) | None => {}
         }
         for plan in &mut self.plans {
             if matches!(plan.state, PlanState::Building | PlanState::Review) {

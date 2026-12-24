@@ -21,7 +21,7 @@ pub enum Surface {
     Other,
 }
 
-/// Its outward normal.
+// Its outward normal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[schemars(inline)]
 pub enum Normal {
@@ -95,7 +95,7 @@ pub struct FindFacesInput {
     pub surface: Option<Surface>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub normal: Option<Normal>,
-    /// Near this point.
+    // Near this point.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub near_mm: Option<[Length; 3]>,
 }

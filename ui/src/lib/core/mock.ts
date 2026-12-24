@@ -10,6 +10,7 @@ import type {
   ChatCall,
   ChatConfirming,
   ChatPlan,
+  ChatProposal,
   CheckResult,
   NotChecked,
   ChatReached,
@@ -52,6 +53,7 @@ import type {
   PlanInput,
   PlanRaises,
   PreviewView,
+  ProjectPlan,
   RebuildView,
   RecentItem,
   RecoveryView,
@@ -129,6 +131,8 @@ import {
   withFits,
   type MockFeedback,
 } from './mock-feedback';
+import { CAR_PLAN, mockMerged, mockPlanProblem, mockPlanView, mockWithoutPart, NO_PLAN } from './mock-plan';
+import { samePlan, whole, type Plan } from '../project-plan';
 import {
   CAPABILITY_NAMES,
   fixedFor,
@@ -174,6 +178,8 @@ export interface MockProject {
   asSketched?: boolean;
   /** How each part was laid on the plate as the project opens (F-506). */
   laid?: Record<string, Laid>;
+  /** The project plan (F-901). */
+  plan?: ProjectPlan;
 }
 
 /** The model as the mocked core keeps it: what an edit changes and undo puts back. */
@@ -196,6 +202,8 @@ interface Model {
   accepted?: Record<string, MockAccepted[]>;
   /** The components the project holds, as components.lock keeps them (F-402). */
   kept?: KeptComponents;
+  /** The project plan (F-901). */
+  plan?: Plan;
 }
 
 /** Where the parts of `model` stand, with the elements they stand on (F-111). */
@@ -253,6 +261,7 @@ const EDITS = [
   'place_part',
   'create_part',
   'set_name',
+  'set_project_plan',
   ...ADDS,
 ];
 
@@ -365,6 +374,8 @@ function runEdit(tool: string, input: unknown, model: Model, context: EditContex
       return createPart(args, model);
     case 'set_name':
       return setName(args, model);
+    case 'set_project_plan':
+      return setPlan(args, model);
     case 'add_joint':
       return addJoint(args, model);
     case 'set_skeleton':
@@ -469,9 +480,25 @@ function setName(args: Record<string, unknown>, model: Model): Proposed {
   };
 }
 
-/** `create_part`: a part without features, made for the project's target. */
+/** `set_project_plan`: the whole plan as it is to be (F-901). */
+function setPlan(args: Record<string, unknown>, model: Model): Proposed {
+  const plan = whole(structuredClone(args) as ProjectPlan);
+  const problem = mockPlanProblem(plan);
+  if (problem) return refusal('set_project_plan', 'INVALID_INPUT', problem, { field: 'items' });
+  const task_count = plan.items.filter((item) => item.task).length;
+  const measure = {
+    part_count: plan.items.length - task_count,
+    task_count,
+    open_question_count: plan.questions.filter((q) => !q.answer).length,
+  };
+  return { model: { ...model, plan }, result: { ok: true, measure, warnings: [], affected: [], moves: [], error: null } };
+}
+
+/** `create_part`: a part without features, made for the project's target. The plan names one it has (F-901). */
 function createPart(args: Record<string, unknown>, model: Model): Proposed {
   const id = String(args.part);
+  const planned = model.plan?.items.find((item) => item.id === id && !item.task)?.name;
+  if (args.name === undefined && planned && !nameTaken(model.parts, id, planned)) args = { ...args, name: planned };
   if (model.parts.some((p) => p.id === id)) {
     return refusal('create_part', 'INVALID_INPUT', `there is a part "${id}" already`, { field: 'part' });
   }
@@ -794,6 +821,7 @@ function deletePart(args: Record<string, unknown>, model: Model): Proposed {
     model: {
       ...model,
       parts: model.parts.filter((p) => p !== part),
+      ...(model.plan && { plan: mockWithoutPart(model.plan, part) }),
       ...(model.layout && { layout: { ...model.layout, places: Object.fromEntries(places) } }),
     },
     result: {
@@ -1705,6 +1733,8 @@ export function mockProjects(): Record<string, MockProject> {
     '/projects/floor': floor,
     '/projects/car': car,
     '/projects/racer': racer,
+    // Three parts of it, and the plan for the rest (F-901); the wheel is not in it.
+    '/projects/planned-car': { ...racer, name: 'planned-car', parts: racer.parts.slice(0, 3), layout: undefined, plan: CAR_PLAN },
     '/projects/buggy': buggy,
     '/projects/hinges': hinges,
     '/projects/axle': axle,
@@ -1885,6 +1915,7 @@ export function emptyChat(model: string | null, abilities: ChatAbilities = mockA
     turn: null,
     questions: null,
     plans: [],
+    proposals: [],
     waiting: null,
     confirming: null,
     limits: { ...DEFAULT_LIMITS },
@@ -1909,6 +1940,7 @@ function emptySlices(): Slices {
     skeleton: [],
     places: [],
     plates: [],
+    plan: NO_PLAN,
     history: { undo: [], redo: [], stamp: 0, reading: false },
     recovery: null,
     meshes: [],
@@ -2121,6 +2153,10 @@ export function createMockCore(
   let accepted: Record<string, MockAccepted[]> = {};
   /** The components the open project holds (F-402); undo brings back which. */
   let kept: KeptComponents = {};
+  /** The open project's plan (F-901); undo brings back what it was. */
+  let plan: Plan = whole(null);
+  /** What each reply proposed for the project plan, by its id. */
+  const proposed = new Map<number, unknown>();
   /** What a hand edit reads beside the model. */
   function editContext(): EditContext {
     const defaults = mockFits(printers.view().printers, new Map()).tables;
@@ -2400,6 +2436,11 @@ export function createMockCore(
     return state.chat.plans;
   }
 
+  /** A proposed project plan that the user answered with a message instead (F-901). */
+  function proposalsAside(proposals: ChatProposal[]): ChatProposal[] {
+    return proposals.map((p) => (p.state === 'proposed' ? { ...p, state: 'set_aside' } : p));
+  }
+
   /** The plan card being built, if any. */
   function building(): ChatPlan | undefined {
     return state.chat.plans.find((p) => p.state === 'building');
@@ -2436,6 +2477,12 @@ export function createMockCore(
     );
     if (guessed >= 0) return `assertions[${guessed}]: only a plain hole takes min_mm and max_mm`;
     return null;
+  }
+
+  /** The card of the project plan the reply `reply` proposed (F-901). */
+  function proposalOf(reply: number, input: unknown): ChatProposal {
+    const { items = [], questions = [] } = (input ?? {}) as { items?: unknown[]; questions?: unknown[] };
+    return { reply, state: 'proposed', edited: false, entries: items.length, questions: questions.length, plan: null };
   }
 
   /** The questions of an `ask_questions` call's input. */
@@ -2482,11 +2529,12 @@ export function createMockCore(
     }
     // F-209: a turn at one of its limits stops with a message.
     const ran = (tool: string) => calls.find((c) => c.tool === tool && c.state === 'ok');
-    const goesOn = calls.length > 0 && !ran('ask_questions') && !ran('submit_plan');
+    const goesOn = calls.length > 0 && !ran('ask_questions') && !ran('submit_plan') && !ran('propose_project_plan');
     const limit = ended === 'done' ? (script?.limit ?? (goesOn ? costs.reached() : null)) : null;
     if (limit) ended = 'limit';
     const asked = ended === 'done' ? ran('ask_questions') : undefined;
     const submitted = ended === 'done' ? ran('submit_plan') : undefined;
+    const project = ended === 'done' ? ran('propose_project_plan') : undefined;
     const plan = building();
     // F-204: each call of the build changes the staged model.
     if (plan && staged && ended === 'done') {
@@ -2542,12 +2590,17 @@ export function createMockCore(
         p === built ? { ...p, verdict, rounds, seen, ...(next === null ? { state: 'review', ended: turn } : {}) } : p,
       );
     }
-    if (ended === 'done' && calls.length > 0 && !asked && !submitted) next = chatIds++;
+    if (project) {
+      proposed.set(turn, structuredClone(project.input));
+      waiting = 'project_plan';
+    }
+    if (ended === 'done' && calls.length > 0 && !asked && !submitted && !project) next = chatIds++;
     changeChat((chat) => ({
       ...chat,
       turn: next,
       questions: asked ? { reply: turn, items: questionsOf(asked.input) } : null,
       plans,
+      proposals: project ? [...chat.proposals, proposalOf(turn, project.input)] : chat.proposals,
       waiting,
       messages: [
         ...chat.messages.map((m) =>
@@ -2719,6 +2772,12 @@ export function createMockCore(
       state.target_change = mockTargetChange(shownModel, now, defaultOf, fits) ?? state.target_change;
     }
     shownModel = now;
+    // F-901: where each entry of the plan stands, and what a waiting proposal would make of it.
+    state.plan = mockPlanView(plan, state.parts);
+    state.chat = {
+      ...state.chat,
+      proposals: state.chat.proposals.map((p) => ({ ...p, plan: p.state === 'proposed' ? mockMerged(plan, proposed.get(p.reply)) : null })),
+    };
     // The fixes are for the model they were found on (F-214).
     if (failed && failed.revision !== modelRevision) dropFixes();
     state.fixes = failed && {
@@ -2801,7 +2860,7 @@ export function createMockCore(
 
   /** The committed model: what an edit starts from and undo keeps. */
   function modelNow(): Model {
-    return { parts: state.parts, parameters: state.parameters, made_for: state.project?.made_for ?? null, pins, feedback, layout, asSketched, laid, accepted, kept };
+    return { parts: state.parts, parameters: state.parameters, made_for: state.project?.made_for ?? null, pins, feedback, layout, asSketched, laid, accepted, kept, plan };
   }
 
   function showModel(model: Model): void {
@@ -2811,6 +2870,7 @@ export function createMockCore(
     laid = model.laid ?? {};
     accepted = model.accepted ?? {};
     kept = model.kept ?? {};
+    plan = model.plan ?? whole(null);
     state.parts = model.parts;
     state.parameters = model.parameters;
     if (state.project) state.project = { ...state.project, made_for: model.made_for };
@@ -2826,6 +2886,7 @@ export function createMockCore(
     accepted = {};
     const taken = keptFor(project.parts, {}, components.view().components, null);
     kept = typeof taken === 'string' ? {} : taken;
+    plan = whole(structuredClone(project.plan) ?? null);
     const { defaultOf } = editContext();
     const sizesOf = (part: PartView) => drawnSizes(pointsOf(part, { pins, parameters: state.parameters }, defaultOf));
     // A project's check results are its own, as the core keeps them by version.
@@ -2854,6 +2915,7 @@ export function createMockCore(
       skeleton: [],
       places: [],
       plates: [],
+      plan: NO_PLAN,
       history: { ...structuredClone(project.history), stamp: 0, reading: false },
       recovery: null,
       meshes: [],
@@ -3142,6 +3204,7 @@ export function createMockCore(
         turn,
         questions: null,
         plans: setAside(state.chat.plans),
+        proposals: proposalsAside(state.chat.proposals),
         waiting: null,
       };
       const result = applied();
@@ -3284,6 +3347,34 @@ export function createMockCore(
         ...state.chat,
         plans: state.chat.plans.map((p) => (p.state === 'review' ? { ...p, state: 'accepted' } : p)),
         waiting: null,
+      };
+      return applied();
+    },
+    chat_proposal_accept: ({ reply, plan: edited, label, based_on }) => {
+      const refused = editable('set_project_plan', based_on);
+      if (refused) return refused;
+      const card = state.chat.proposals.at(-1);
+      if (state.chat.waiting !== 'project_plan' || card?.reply !== reply) return fail('no_plan', 'no plan of the assistant waits for the user');
+      const { model, result } = proposeEdit('set_project_plan', edited ?? card.plan!, modelNow(), editContext());
+      if (model) {
+        const changed = edited !== null && !samePlan(whole(edited), whole(card.plan));
+        state.chat = {
+          ...state.chat,
+          waiting: null,
+          proposals: state.chat.proposals.map((p) => (p === card ? { ...p, state: 'accepted', edited: changed, plan: null } : p)),
+        };
+        commit(model, label);
+      }
+      return Promise.resolve({ revision, result });
+    },
+    chat_proposal_decline: ({ reply }) => {
+      if (state.chat.waiting !== 'project_plan' || state.chat.proposals.at(-1)?.reply !== reply) {
+        return fail('no_plan', 'no plan of the assistant waits for the user');
+      }
+      state.chat = {
+        ...state.chat,
+        waiting: null,
+        proposals: state.chat.proposals.map((p) => (p.reply === reply ? { ...p, state: 'declined', plan: null } : p)),
       };
       return applied();
     },
