@@ -1,10 +1,10 @@
 import { readFileSync } from 'node:fs';
-import { Box3, type LineBasicMaterial, LineSegments, PerspectiveCamera, Vector3 } from 'three';
+import { Box3, BoxGeometry, BufferGeometry, type LineBasicMaterial, LineSegments, Mesh, PerspectiveCamera, Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
 import type { PartMesh, PlaceView, Pose } from '../core';
 import { boxMesh } from '../core/mock-mesh';
 import { edgeLines, parseMesh } from './mesh';
-import { pictureEye, pictureKey, pictureScene, pictureStands } from './picture';
+import { pictureEye, pictureImage, pictureKey, pictureScene, pictureStands } from './picture';
 import { directionOf } from './views';
 
 const at = (x: number): Pose => ({ rotation: [[1, 0, 0], [0, 1, 0], [0, 0, 1]], move_mm: [x, 0, 0] });
@@ -105,5 +105,33 @@ describe('the picture of a project (ACW-96)', () => {
     expect(lines.map((l) => (l.material as LineBasicMaterial).opacity)).toEqual([1, 0.3]);
     expect(lines.map((l) => l.geometry.getAttribute('position').array)).toEqual([edgeLines(mesh, false).points, edgeLines(mesh, true).points]);
     dispose();
+  });
+
+  it('takes what the view has drawn, and leaves it to the view (NF-05)', () => {
+    const colors = { model: '#fff', standardPart: '#888', modelEdge: '#000' };
+    const [inView, elsewhere] = [parseMesh(boxMesh([0, 0, 0], [10, 10, 10])), parseMesh(boxMesh([0, 0, 0], [5, 5, 5]))];
+    const body = (key: string, mesh: typeof inView) => ({ key, mesh, pose: null, waiting: false, standard: false });
+    const of = { faces: new BoxGeometry(10, 10, 10), sharp: new BufferGeometry(), smooth: new BufferGeometry() };
+    const freed: unknown[] = [];
+    for (const geometry of Object.values(of)) geometry.addEventListener('dispose', () => freed.push(geometry));
+
+    const { scene, dispose } = pictureScene([body('a', inView), body('b', elsewhere)], colors, new Map([[inView, of]]));
+    const used: BufferGeometry[] = [];
+    scene.traverse((object) => (object instanceof Mesh || object instanceof LineSegments) && used.push(object.geometry));
+    expect(used.slice(0, 3)).toEqual([of.faces, of.sharp, of.smooth]);
+    expect(used).toHaveLength(6);
+    const own = used.slice(3);
+    for (const geometry of own) geometry.addEventListener('dispose', () => freed.push(geometry));
+    dispose();
+    expect(freed).toEqual(own);
+  });
+
+  it('turns the rows of the graphics card round, and makes see-through colours whole', () => {
+    // Two pixels wide, three rows from the bottom up; colours come dimmed by how see-through they are.
+    const clear = [0, 0, 0, 0];
+    const pixels = Uint8Array.from([[10, 20, 30, 255], clear, clear, [64, 32, 0, 128], [1, 1, 1, 1], [200, 100, 50, 255]].flat());
+    expect([...pictureImage(pixels, 2, 3)]).toEqual(
+      [[255, 255, 255, 1], [200, 100, 50, 255], clear, [128, 64, 0, 128], [10, 20, 30, 255], clear].flat(),
+    );
   });
 });

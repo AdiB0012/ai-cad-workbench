@@ -787,6 +787,42 @@ test('the window answers within 100 ms while a long reply streams fast, and Stop
   expect(errors).toEqual([]);
 });
 
+test('the picture of the project waits until a reply has ended (F-309, NF-05)', async ({ page }) => {
+  const { errors } = await open(page);
+  // Notes at each picture whether a reply streams.
+  await page.evaluate(() => {
+    const scene = window.__acwScene!;
+    const draw = scene.picture.bind(scene);
+    scene.picture = (bodies) => {
+      const streams = document.querySelector('li.message[data-state="streaming"]') !== null;
+      document.body.dataset.pictures = `${document.body.dataset.pictures ?? ''}${streams ? 'while it streams ' : 'after it '}`;
+      return draw(bodies);
+    };
+  });
+  // The model comes only once the reply streams, however slow the computer is.
+  const built = await page.evaluateHandle(() => window.__acwMockCore!.buildOneByOne());
+  await openGearbox(page);
+  await page.evaluate(longReply);
+  await box(page).fill('Explain the whole gearbox.');
+  await box(page).press('Enter');
+  await expect(messages(page).nth(1)).toContainText('Piece 0050');
+  await built.evaluate((next) => {
+    while (next());
+  });
+  const canvas = page.locator('canvas[data-bodies]');
+  await expect(canvas).not.toHaveAttribute('data-bodies', '0');
+
+  // Without the reply it would be drawn after a second.
+  await page.waitForTimeout(1500);
+  await expect(messages(page).nth(1)).toHaveAttribute('data-state', 'streaming');
+  await expect(page.locator('body')).not.toHaveAttribute('data-pictures');
+
+  await assistant(page).getByRole('button', { name: 'Stop' }).click();
+  await expect(messages(page).nth(1)).toHaveAttribute('data-state', 'stopped');
+  await expect(page.locator('body')).toHaveAttribute('data-pictures', 'after it ');
+  expect(errors).toEqual([]);
+});
+
 test('a tool that needs the user waits in a card for Allow, and Stop still ends the turn (F-209, NF-12)', async ({
   page,
 }) => {
