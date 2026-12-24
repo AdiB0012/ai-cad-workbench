@@ -4,7 +4,7 @@ Dec 24, 2026
 
 ## Document information
 
-**Version.** 0.25, draft for review. It completes Pflichtenheft version 0.3, section 5, and architecture version 0.2, "Geometry worker, feature graph and stable references". A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.26, draft for review. It completes Pflichtenheft version 0.3, section 5, and architecture version 0.2, "Geometry worker, feature graph and stable references". A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** The R0 reference tests ACW-17 (inside one part) and ACW-18 (between two parts), in `spike/references/`. Their README has the measurements behind the rules in section 5.
 
@@ -15,6 +15,14 @@ Dec 24, 2026
 - `spike/appendix-b/check_graph.py` checks a part file against the schema and the rules in section 6.
 
 From R1, the schema in `schemas/` is generated from the Rust definition, and it must accept the same files (NF-24).
+
+### Changes in version 0.26
+
+Version 0.26 lets a slot run from point to point, so an arm between two eyes follows them (ACW-208, F-101, F-102).
+
+| Area | Change |
+| --- | --- |
+| 4.2 | A `slot` holds `from`, `to` and `width`, or `centre`, `between_centres`, `width` and an optional `angle`. Its sides have the same names either way. The schema version stays at 1, since no release reads version 1 yet. |
 
 ### Changes in version 0.25
 
@@ -359,12 +367,13 @@ Hole positions use the same frame on the face they are drilled into. Standard pa
 | `circle` | `centre`, `d`, optional `roof` | A circle by its diameter, or a round hole that closes over without support ("Roofs" below) |
 | `point` | `at` | A point, such as a hole's centre |
 | `rect` | `centre`, `length`, `width`, optional `corner_radius`, optional `angle` | A rectangle with sharp corners, or with round ones of `corner_radius` |
-| `slot` | `centre`, `between_centres`, `width`, optional `angle` | A straight slot with round ends, `between_centres` from the middle of one end to that of the other |
+| `slot` | `width` and either `from` and `to`, or `centre`, `between_centres` and an optional `angle` | A straight slot or bar with round ends. `from` and `to` are the middles of its two ends, and `between_centres` is how far these lie apart |
 | `polygon` | `centre`, `sides`, either `across_flats` or `across_corners`, optional `angle` | A regular polygon |
 
 The last three are shapes. The file keeps a shape as its sizes, each a quantity like any other, so a rounded plate is one entity with one corner radius. The core works out the lines and the arcs when it builds the rebuild request (AD-04).
 
 - **`angle`** turns a shape about its centre, from the frame's first axis toward the second. Absent, it is not turned. A rectangle's `length` and a slot's run lie along the turned first axis, and a polygon's first corner lies on it.
+- **A slot from point to point** has no turn of its own: `from` and `to` say which way it runs. So a slot whose points follow the same parameters as the things at its ends stays with them. The first axis of the shape points from `from` to `to`, so `to` lies in the end `east` and `from` in `west`. When an end moves, the sides turn with the slot and keep their names. Two points in one place are refused, since they give no direction.
 - **A polygon's width** is a diameter: `across_flats` that of the circle that touches every side, `across_corners` that of the circle through its corners. With an even number of sides, these are the widths a wrench or a caliper measures, so an M3 nut has 6 sides and `across_flats` of 5.5 mm.
 - **The largest corner radius** is half the shorter of `length` and `width`. A larger one is refused, and the error names the largest that fits. At the largest, the round corners take up the two shorter sides, or all four sides of a square.
 
@@ -378,7 +387,9 @@ Each side of a shape has a fixed name. It stays when a size changes, so the face
 
 `south` to `west` are those of a map on which the turned first axis points east and the second north. They turn with the shape. Words such as `front`, `top` or `right` would say something about the part, and a sketch can lie any way in it.
 
-For example, `{"id": "plate", "rect": {"centre": ["0 mm", "0 mm"], "length": "plate_l", "width": "40 mm", "corner_radius": "5 mm"}}`, extruded as `floor`, gives the faces `floor.side[plate.south]`, `floor.side[plate.south_east]` and so on, and an edge between `floor.end` and `floor.side[plate.north]` stays rounded when the corner radius changes.
+For example, `{"id": "arm", "slot": {"from": ["0 mm", "25 mm"], "to": ["reach", "sweep"], "width": "6 mm"}}` is the arm of a wishbone. It gets longer with `reach`, and `sweep` turns it.
+
+As another example, `{"id": "plate", "rect": {"centre": ["0 mm", "0 mm"], "length": "plate_l", "width": "40 mm", "corner_radius": "5 mm"}}`, extruded as `floor`, gives the faces `floor.side[plate.south]`, `floor.side[plate.south_east]` and so on, and an edge between `floor.end` and `floor.side[plate.north]` stays rounded when the corner radius changes.
 
 **Roofs.** The top of a round hole that lies on its side hangs over as it prints. A `roof` closes it with flat sides that need no support (F-505). A `circle` and a `hole` (section 4.3) take one, with the same fields:
 

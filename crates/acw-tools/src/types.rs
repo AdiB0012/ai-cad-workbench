@@ -894,9 +894,8 @@ pub struct SketchPoint {
     pub at_mm: Point,
 }
 
-/// A rectangle around its centre. Its sides are south, east, north and west,
-/// as on a map with the length running east; a round corner is south_east
-/// and so on.
+/// A rectangle. Its sides are south, east, north and west, as on a map with
+/// the length running east; a round corner is south_east and so on.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(inline)]
@@ -911,19 +910,94 @@ pub struct Rect {
     pub angle_deg: Option<Angle>,
 }
 
-/// A straight slot with round ends, along the sketch's first axis turned by
-/// angle_deg. Its sides are named like a rect's: the round ends are east and
-/// west.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-#[schemars(inline)]
+/// A straight slot with round ends, given in exactly one of two ways.
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Slot {
-    pub centre_mm: Point,
-    /// Between the centres of its round ends: how far a screw in it moves.
-    pub between_centres_mm: PositiveLength,
+    #[serde(flatten)]
+    pub run: SlotRun,
     pub width_mm: PositiveLength,
+}
+
+/// Where a slot runs.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum SlotRun {
+    /// Around its middle, along the sketch's first axis turned by the angle.
+    Around {
+        centre_mm: Point,
+        between_centres_mm: PositiveLength,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        angle_deg: Option<Angle>,
+    },
+    /// From the centre of one round end to that of the other.
+    Between { from_mm: Point, to_mm: Point },
+}
+
+/// A slot or bar with round ends. Between two things that may move, give
+/// from_mm and to_mm, the centres of its ends, so that it follows them. Its
+/// sides are named like a rect's, with length running to to_mm: the round
+/// ends are east and west.
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(inline, transform = one_run)]
+struct RawSlot {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub angle_deg: Option<Angle>,
+    from_mm: Option<Point>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    to_mm: Option<Point>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    centre_mm: Option<Point>,
+    /// How far a screw in it moves.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    between_centres_mm: Option<PositiveLength>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    angle_deg: Option<Angle>,
+    width_mm: PositiveLength,
+}
+
+/// Exactly one way, in the schema as in [`Slot`]'s reading.
+fn one_run(schema: &mut Schema) {
+    schema.insert(
+        "oneOf".into(),
+        serde_json::json!([
+            { "required": ["from_mm", "to_mm"],
+              "properties": { "centre_mm": false, "between_centres_mm": false,
+                              "angle_deg": false } },
+            { "required": ["centre_mm", "between_centres_mm"],
+              "properties": { "from_mm": false, "to_mm": false } }
+        ]),
+    );
+}
+
+impl<'de> Deserialize<'de> for Slot {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let raw = RawSlot::deserialize(deserializer)?;
+        let run = match (
+            raw.from_mm,
+            raw.to_mm,
+            raw.centre_mm,
+            raw.between_centres_mm,
+        ) {
+            (Some(from_mm), Some(to_mm), None, None) if raw.angle_deg.is_none() => {
+                SlotRun::Between { from_mm, to_mm }
+            }
+            (None, None, Some(centre_mm), Some(between_centres_mm)) => SlotRun::Around {
+                centre_mm,
+                between_centres_mm,
+                angle_deg: raw.angle_deg,
+            },
+            _ => {
+                return Err(de::Error::custom(
+                    "a slot takes from_mm and to_mm, or centre_mm and between_centres_mm with \
+                     angle_deg if it is turned, never both",
+                ));
+            }
+        };
+        Ok(Self {
+            run,
+            width_mm: raw.width_mm,
+        })
+    }
 }
 
 /// A regular polygon, by exactly one of its widths.
@@ -948,8 +1022,8 @@ pub enum Across {
     Corners(PositiveLength),
 }
 
-/// A regular polygon, sized by one of its widths. Its sides are s1, s2 and so
-/// on, counter-clockwise from its first corner.
+/// A regular polygon. Its sides are s1, s2 and so on, counter-clockwise from
+/// its first corner.
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(inline, transform = one_width)]
@@ -1066,7 +1140,7 @@ impl JsonSchema for Entity {
         let circle = generator.subschema_for::<Circle>();
         let point = generator.subschema_for::<SketchPoint>();
         let rect = generator.subschema_for::<Rect>();
-        let slot = generator.subschema_for::<Slot>();
+        let slot = generator.subschema_for::<RawSlot>();
         let polygon = generator.subschema_for::<RawPolygon>();
         json_schema!({
             "type": "object",
@@ -1335,6 +1409,10 @@ mod tests {
                    "width_mm": 40, "corner_radius_mm": 5, "angle_deg": -30}}),
             json!({"id": "s", "slot": {"centre_mm": [0, 0], "between_centres_mm": 8,
                    "width_mm": 3.4}}),
+            json!({"id": "s", "slot": {"centre_mm": [0, 0], "between_centres_mm": 8,
+                   "width_mm": 3.4, "angle_deg": 90}}),
+            json!({"id": "s", "slot": {"from_mm": [0, 25], "to_mm": [{"expr": "reach"}, 0],
+                   "width_mm": 6}}),
             json!({"id": "p", "polygon": {"centre_mm": [0, 0], "sides": 6,
                    "across_flats_mm": 5.5}}),
             json!({"id": "p", "polygon": {"centre_mm": [0, 0], "sides": {"expr": "n"},
@@ -1360,6 +1438,16 @@ mod tests {
         for sides in [2, 101] {
             let err = polygon(json!({"across_flats_mm": 4, "sides": sides}));
             assert!(err.contains("from 3 to 100"), "{err}");
+        }
+        for slot in [
+            json!({"width_mm": 6}),
+            json!({"from_mm": [0, 0], "width_mm": 6}),
+            json!({"centre_mm": [0, 0], "to_mm": [9, 0], "width_mm": 6}),
+            json!({"from_mm": [0, 0], "to_mm": [9, 0], "width_mm": 6, "angle_deg": 5}),
+            json!({"from_mm": [0, 0], "to_mm": [9, 0], "width_mm": 6, "between_centres_mm": 9}),
+        ] {
+            let err = read::<Entity>(json!({"id": "s", "slot": slot})).unwrap_err();
+            assert!(err.contains("a slot takes from_mm and to_mm, or"), "{err}");
         }
         let err = read::<Entity>(json!({"id": "r", "rect": {"centre_mm": [0, 0],
             "length_mm": 60, "width_mm": 40, "corner_radius_mm": 0}}));

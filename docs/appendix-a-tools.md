@@ -4,7 +4,7 @@ Dec 24, 2026
 
 ## Document information
 
-**Version.** 0.47, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.48, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** F-201 and F-202, and the R1 requirements the tools serve. Appendix B is the feature graph the tools write. The R0 spike adds two lessons: what an untyped MCP server taught (ACW-13), and how names and references hold (ACW-17, ACW-18).
 
@@ -16,6 +16,14 @@ Dec 24, 2026
 - `spike/appendix-a/check_tools.py` checks every definition against the contract, the tool rules and Appendix B.
 
 From R1, each tool is defined once in Rust, and its schema, documentation and MCP descriptor are generated (NF-24). The generated schemas must accept the examples in this appendix.
+
+### Changes in version 0.48
+
+Version 0.48 draws a slot from point to point (ACW-208, F-101, F-102; Appendix B version 0.26).
+
+| Area | Change |
+| --- | --- |
+| 2.26 Shapes in a sketch | A `slot` takes `from_mm` and `to_mm`, or its centre, length and turn. New: when to use which. |
 
 ### Changes in version 0.47
 
@@ -853,11 +861,13 @@ A parameter is a size with a name, and the window shows each one with a slider. 
 
 - **A shape before its parts.** An outline that is a rectangle, a slot, a regular polygon or a circle is one entity. Lines and arcs are for the others. So the model never works out a corner, or the middle of an arc (AD-04), and one number changes the shape.
 - **A circle's `roof`** makes a round hole that a cut takes from the part print on its side, as `add_hole`'s does (2.13; Appendix B, 4.2). Its `toward_deg` counts from the sketch's first axis.
+- **A slot between two things** is given from point to point: `from_mm` and `to_mm` are the middles of its round ends. It is for whatever joins two things that may move, such as the arm of a wishbone between two eyes. When the eyes and the arm take their places from the same parameters, one change moves all of them, and nobody works out a length or an angle (AD-04). A slot that stands by itself, such as one that lets a screw move, is given by `centre_mm`, `between_centres_mm` and, if it is turned, `angle_deg`. A slot that mixes the two ways is `INVALID_INPUT`, and so are two points in one place.
+- **Moving one end** is a change of that point: `edit_sketch` gives the slot again with the other point as it was. The faces keep their names either way, also when the slot turns.
 - **Sizes** take numbers and expressions like any other. A slot's `between_centres_mm` is how far a screw in it can move. Its `width_mm` is the width as drawn: the rules engine adds no clearance, as it does for a hole by kind (2.13).
 - **A change** gives the whole shape again under its id, as for every entity, or changes the parameter the size follows. The faces keep their names, so a fillet on a neighbouring edge stays.
 - **A corner radius too large** for its rectangle is `INVALID_INPUT` at `entities[i].rect.corner_radius`, and the message names the largest that fits. So is a parameter that would make one.
 - **A polygon** takes exactly one of `across_flats_mm` and `across_corners_mm`.
-- **Named sizes.** `make_parameter` takes a shape's sizes as well (2.25), such as `entities[left].slot.between_centres_mm` or `entities[nut].polygon.sides`. Two equal slots of one sketch follow one parameter.
+- **Named sizes.** `make_parameter` takes a shape's sizes as well (2.25), such as `entities[left].slot.between_centres_mm`, `entities[arm].slot.to_mm[0]` or `entities[nut].polygon.sides`. Two equal slots of one sketch follow one parameter.
 - **Measurements** are those of the lines and arcs the shape draws: one closed loop and its area.
 - **A cut from a face** runs into the part: a sketch on a face looks out of it, so `add_extrude` takes `direction` `reverse` with `operation` `cut` (Appendix B, 4.2). With `distance_mm` `through`, the cut runs through the whole body, however thick it is or becomes. Every other operation needs a length, and `through` is `INVALID_INPUT` at `distance_mm` there.
 
@@ -988,7 +998,7 @@ The project plan lists what a whole project needs: its parts, the tasks between 
 | `rename_parameter@1` | yes | propose | safe | Rename a parameter everywhere it is used. | F-102, F-107, F-117 |
 | `delete_parameter@1` | yes | propose | safe | Remove a parameter that nothing uses. | F-102, F-107 |
 | `set_feature@1` | yes | propose | safe | Change inputs of an existing feature, suppress it or move it (F-107). Fields the call leaves out keep their value. | F-107 |
-| `add_sketch@1` | yes | propose | safe | A sketch on a base plane or a planar face. Its entities each carry an id. Draw a rectangle, a slot, a regular polygon or a circle as one entity, and other outlines from lines and arcs (Appendix B, 4.2). | F-101, F-106 |
+| `add_sketch@1` | yes | propose | safe | A sketch on a base plane or a planar face. Draw a rectangle, a slot, a regular polygon or a circle as one entity, and other outlines from lines and arcs (Appendix B, 4.2). | F-101, F-106 |
 | `edit_sketch@1` | yes | propose | safe | Add, change or delete entities of a sketch. A changed entity keeps its id; a new one needs a new id (Appendix B, 5.1 rule 1). | F-101, F-106, F-107 |
 | `add_extrude@1` | yes | propose | safe | Extrude a sketch's closed loops: a new body, or add, cut or intersect. | F-101 |
 | `add_revolve@1` | yes | propose | safe | Revolve a sketch's closed loops about an axis with a sense (Appendix B, 5.2). | F-101 |

@@ -654,6 +654,7 @@ fn the_schema_and_the_rust_checks_agree_on_every_tool() {
                     {"id": "a", "rect": {"centre_mm": [0, 0], "length_mm": 60, "width_mm": {"expr": "w"},
                                          "corner_radius_mm": 5, "angle_deg": -30}},
                     {"id": "b", "slot": {"centre_mm": [0, 0], "between_centres_mm": 8, "width_mm": 3.4}},
+                    {"id": "e", "slot": {"from_mm": [0, 25], "to_mm": [{"expr": "w"}, 0], "width_mm": 6}},
                     {"id": "c", "polygon": {"centre_mm": [0, 0], "sides": 6, "across_flats_mm": 5.5}},
                     {"id": "d", "polygon": {"centre_mm": [0, 0], "sides": {"expr": "n"},
                                             "across_corners_mm": 9, "angle_deg": 30}}
@@ -682,6 +683,30 @@ fn the_schema_and_the_rust_checks_agree_on_every_tool() {
             "add_sketch@1",
             sketch(
                 json!([{"id": "a", "slot": {"centre_mm": [0, 0], "between_centres_mm": 0, "width_mm": 3.4}}]),
+                xy.clone(),
+            ),
+            false,
+        ),
+        (
+            "add_sketch@1",
+            sketch(
+                json!([{"id": "a", "slot": {"from_mm": [0, 0], "width_mm": 3.4}}]),
+                xy.clone(),
+            ),
+            false,
+        ),
+        (
+            "add_sketch@1",
+            sketch(
+                json!([{"id": "a", "slot": {"from_mm": [0, 0], "to_mm": [9, 0], "width_mm": 3.4, "angle_deg": 5}}]),
+                xy.clone(),
+            ),
+            false,
+        ),
+        (
+            "add_sketch@1",
+            sketch(
+                json!([{"id": "a", "slot": {"centre_mm": [0, 0], "between_centres_mm": 8, "width_mm": 3.4, "to_mm": [9, 0]}}]),
                 xy.clone(),
             ),
             false,

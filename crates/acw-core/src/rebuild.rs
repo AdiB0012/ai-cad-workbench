@@ -32,8 +32,8 @@ use crate::graph::{
     Expect, Extrude, FaceRef, Feature, Fillet, FitClass, FitCorrection, Hole, HoleAt, HoleKind,
     HolePoint, Loft, MAIN_BODY, Mirror, NamedEdgeRef, Operation, PartGraph, Pattern, Pin, PinEnd,
     PlaneRef, Point, Polygon, Rect, Revolve, Roof, RoofShape, SCHEMA_VERSION, Shell,
-    ShellDirection, Sketch, Slot, SnapEnd, SnapFit, SplitEnd, SplitJoint, SplitShape, StandardAt,
-    StandardPart, Sweep, Text, TextStyle, Up,
+    ShellDirection, Sketch, Slot, SlotRun, SnapEnd, SnapFit, SplitEnd, SplitJoint, SplitShape,
+    StandardAt, StandardPart, Sweep, Text, TextStyle, Up,
 };
 use crate::names::{FaceName, Key, Role, Tail, is_identifier};
 use crate::params::Evaluation;
@@ -1840,10 +1840,35 @@ impl<'g> Resolver<'g> {
     }
 
     fn slot(&self, id: &str, field: &str, e: &Slot) -> Result<Vec<shape::Side>, Error> {
-        let centre = self.place(id, &format!("{field}.centre"), &e.centre)?;
-        let between = self.positive(id, &format!("{field}.between_centres"), &e.between_centres)?;
+        let (place, between) = match e.run() {
+            Some(SlotRun::Around {
+                centre,
+                between_centres,
+                angle,
+            }) => {
+                let centre = self.place(id, &format!("{field}.centre"), centre)?;
+                let at = format!("{field}.between_centres");
+                let between = self.positive(id, &at, between_centres)?;
+                let angle = self.shape_angle(id, field, angle.map(String::as_str))?;
+                (shape::Place::new(centre, angle), between)
+            }
+            Some(SlotRun::Between { from, to }) => {
+                let from = self.place(id, &format!("{field}.from"), from)?;
+                let at = format!("{field}.to");
+                let to = self.place(id, &at, to)?;
+                shape::Place::between(from, to).ok_or_else(|| {
+                    let why = "from and to are the same point; a slot runs between two, and a \
+                               round shape alone is a circle";
+                    self.error(id, &at, why)
+                })?
+            }
+            None => {
+                let why = "a slot takes centre and between_centres, with angle if it is turned, \
+                           or from and to, never both";
+                return Err(self.error(id, field, why));
+            }
+        };
         let width = self.positive(id, &format!("{field}.width"), &e.width)?;
-        let place = shape::Place::new(centre, self.shape_angle(id, field, e.angle.as_deref())?);
         Ok(shape::slot(place, between, width))
     }
 

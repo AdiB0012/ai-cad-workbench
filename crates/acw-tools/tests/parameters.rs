@@ -569,6 +569,41 @@ fn the_sizes_of_a_sketch_s_shapes_become_parameters() {
     assert_ne!(model.build(), build);
 }
 
+/// ACW-208: the ends of a slot between two points are points like a line's.
+/// What they share with another shape moves with it.
+#[test]
+fn the_ends_of_a_slot_become_parameters() {
+    let graph = json!({
+        "schema_version": 1, "part": "plate", "bodies": ["main"], "aliases": {},
+        "features": [
+            { "type": "sketch", "id": "arms", "intent": "i-1", "on": { "plane": "XY" },
+              "entities": [
+                  { "id": "rear", "slot": { "from": ["0 mm", "25 mm"], "to": ["70 mm", "0 mm"],
+                    "width": "6 mm" } },
+                  { "id": "front", "slot": { "from": ["0 mm", "-25 mm"], "to": ["70 mm", "-50 mm"],
+                    "width": "6 mm" } } ] },
+        ]
+    });
+    let mut model = Model::new(ChangeSet::default().set_part("plate", graph));
+    let build = model.build();
+    for (field, name) in [
+        ("entities[rear].slot.to_mm[0]", "reach"),
+        ("entities[rear].slot.from_mm[1]", "apart"),
+    ] {
+        model.done(
+            "make_parameter",
+            json!({ "part": "plate", "id": "arms", "field": field, "name": name }),
+        );
+    }
+    assert_eq!(model.build(), build, "the model stays");
+    let entities = model.feature("arms")["entities"].clone();
+    for arm in [&entities[0]["slot"], &entities[1]["slot"]] {
+        assert_eq!(arm["to"][0], "reach");
+    }
+    assert_eq!(entities[0]["slot"]["from"][1], "apart / 2");
+    assert_eq!(entities[1]["slot"]["from"][1], "-apart / 2");
+}
+
 #[test]
 fn a_parameter_in_use_is_never_lost() {
     let mut model = named();

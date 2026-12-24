@@ -106,21 +106,9 @@
               {
                 "id": "arm",
                 "slot": {
-                  "centre_mm": [
-                    {
-                      "expr": "reach / 2"
-                    },
-                    {
-                      "expr": "(sweep + 25 mm) / 2"
-                    }
-                  ],
-                  "between_centres_mm": {
-                    "expr": "sqrt(reach * reach + (sweep - 25 mm) * (sweep - 25 mm))"
-                  },
-                  "width_mm": 6,
-                  "angle_deg": {
-                    "expr": "atan2(sweep - 25 mm, reach)"
-                  }
+                  "from_mm": [0, 25],
+                  "to_mm": [{"expr": "reach"}, {"expr": "sweep"}],
+                  "width_mm": 6
                 }
               }
             ]
@@ -148,21 +136,9 @@
               {
                 "id": "arm",
                 "slot": {
-                  "centre_mm": [
-                    {
-                      "expr": "reach / 2"
-                    },
-                    {
-                      "expr": "(sweep - 25 mm) / 2"
-                    }
-                  ],
-                  "between_centres_mm": {
-                    "expr": "sqrt(reach * reach + (sweep + 25 mm) * (sweep + 25 mm))"
-                  },
-                  "width_mm": 6,
-                  "angle_deg": {
-                    "expr": "atan2(sweep + 25 mm, reach)"
-                  }
+                  "from_mm": [0, -25],
+                  "to_mm": [{"expr": "reach"}, {"expr": "sweep"}],
+                  "width_mm": 6
                 }
               }
             ]

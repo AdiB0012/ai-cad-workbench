@@ -200,13 +200,25 @@ export function outlineOf(entities: InputValue | undefined, parameters: Paramete
     return null;
   }
   const of = (field: string) => resolve(shape[field], parameters);
-  const [cx, cy] = Array.isArray(shape.centre_mm) ? shape.centre_mm : [];
-  const centre: [number, number] = [resolve(cx, parameters) ?? 0, resolve(cy, parameters) ?? 0];
+  const at = (field: string): [number, number] => {
+    const [x, y] = Array.isArray(shape[field]) ? shape[field] : [];
+    return [resolve(x, parameters) ?? 0, resolve(y, parameters) ?? 0];
+  };
+  const centre = at('centre_mm');
   const made = (w: number | null, h: number | null, area: (w: number, h: number) => number): Outline | null =>
     w === null || h === null || w <= 0 || h <= 0 ? null : { size: [w, h], centre, area: area(w, h) };
   if (rect) {
     const r = of('corner_radius_mm') ?? 0;
     return made(of('length_mm'), of('width_mm'), (w, h) => w * h - (4 - Math.PI) * r * r);
+  }
+  if (slot?.from_mm) {
+    // From point to point: the box lies square, whichever way the slot runs.
+    const [from, to] = [at('from_mm'), at('to_mm')];
+    const [dx, dy] = [to[0] - from[0], to[1] - from[1]];
+    const across = of('width_mm');
+    const run = Math.hypot(dx, dy);
+    const around = across === null || run === 0 ? null : made(Math.abs(dx) + across, Math.abs(dy) + across, () => run * across + Math.PI * (across / 2) ** 2);
+    return around && { ...around, centre: [(from[0] + to[0]) / 2, (from[1] + to[1]) / 2] };
   }
   if (slot) {
     const between = of('between_centres_mm');
