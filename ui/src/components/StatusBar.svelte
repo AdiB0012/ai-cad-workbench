@@ -1,24 +1,53 @@
 <script lang="ts">
+  // The bar at the bottom of the window (spec section 7): whether the
+  // project is saved, its revision, what the last rebuild took (NF-02), the
+  // model in use and where it runs, and the connections under way, with a
+  // click to their log (F-304). It shows the core's slices as they are.
   import { getContext } from 'svelte';
+  import type { Actions } from '../lib/actions';
   import type { AppInfo } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
   import { failureMessage, t } from '../lib/i18n/index.svelte';
+  import { modelInUse, openHosts, rebuildLine, rebuildTitle } from '../lib/status';
+  import type { View } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
 
   let { info }: { info: AppInfo | null } = $props();
   const core = getContext<CoreState>('core');
+  const actions = getContext<Actions>('actions');
+  const view = getContext<View>('view');
+
+  const model = $derived(modelInUse(core));
+  const open = $derived(core.privacy.connections.filter((c) => c.open));
+
+  $effect.pre(() =>
+    actions.register({
+      id: 'status.connections',
+      label: () => 'status.connections',
+      title: () => (open.length > 0 ? 'status.connections.openTitle' : 'status.connections.title'),
+      params: () => ({ hosts: openHosts(open) }),
+      run: () => view.openSettings('privacy'),
+    }),
+  );
 </script>
 
 <footer class="status" aria-label={t('status.label')}>
   {#if core.project}
-    <span>{core.project.name}</span>
     {#if core.project.save_error}
-      <span class="bad" title={core.project.save_error.detail}>
+      <span class="saved bad" title={core.project.save_error.detail}>
+        <span class="dot" aria-hidden="true"></span>
         {t('status.saveFailed', { reason: failureMessage(core.project.save_error.code) })}
       </span>
       <span class="report"><ActionButton id="problem.open" variant="text" /></span>
     {:else}
-      <span>{core.project.saved ? t('status.saved') : t('status.unsaved')}</span>
+      <span class="saved" class:unsaved={!core.project.saved}>
+        <span class="dot" aria-hidden="true"></span>
+        {core.project.saved ? t('status.saved') : t('status.unsaved')}
+      </span>
+    {/if}
+    <span class="num" title={t('status.revisionTitle')}>{t('status.revision', { revision: core.project.revision })}</span>
+    {#if core.rebuild}
+      <span class="num" title={rebuildTitle(core.rebuild)}>{rebuildLine(core.rebuild)}</span>
     {/if}
   {:else}
     <span>{t('status.noProject')}</span>
@@ -26,10 +55,27 @@
   <!-- The live region stays in the page, so a screen reader announces the text when it appears. -->
   <span class="live" role="status">{core.pending > 0 ? t('status.working') : ''}</span>
   <span class="fill"></span>
+  <span class="model" title={model?.id}>
+    {#if model}
+      {t('status.model')} <span class="name">{model.name}</span>{#if model.where}<span class="where">· {t(model.where)}</span>{/if}
+    {:else}
+      {t('status.noModel')}
+    {/if}
+  </span>
   <!-- F-304: always in view while the mode is on; it opens the privacy settings. -->
   {#if core.privacy.local_only}
     <span class="local-only"><ActionButton id="settings.section.privacy" variant="text">{t('status.localOnly')}</ActionButton></span>
   {/if}
+  <span class="connections">
+    <ActionButton id="status.connections" variant="text">
+      {#if open.length > 0}<span class="dot" aria-hidden="true"></span>{/if}
+      {open.length === 0
+        ? t('status.connections.none')
+        : open.length === 1
+          ? t('status.connections.one')
+          : t('status.connections.some', { count: open.length })}
+    </ActionButton>
+  </span>
   <span>{t('status.units')}</span>
   <span class="language"><ActionButton id="language.toggle" variant="text" /></span>
   {#if info}<span class="num">{t('status.version', { version: info.version })}</span>{/if}
@@ -55,6 +101,37 @@
   .bad {
     color: var(--bad);
   }
+  .saved {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--ok);
+    flex: none;
+  }
+  .unsaved .dot {
+    background: var(--warn);
+  }
+  .bad .dot {
+    background: var(--bad);
+  }
+  /* A model's id can be long, as a local one with its variant. */
+  .model {
+    display: inline-flex;
+    gap: 4px;
+    min-width: 0;
+    white-space: nowrap;
+  }
+  .name {
+    max-width: 220px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: var(--text);
+  }
   .local-only :global(.tb) {
     padding: 0 6px;
     line-height: 18px;
@@ -63,7 +140,13 @@
     border: 1px solid currentColor;
     border-radius: 9px;
   }
+  .connections :global(.tb) {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
   .report :global(.tb),
+  .connections :global(.tb),
   .language :global(.tb) {
     /* 18 px high, so the 28 px bar keeps its height. */
     padding: 0 6px;

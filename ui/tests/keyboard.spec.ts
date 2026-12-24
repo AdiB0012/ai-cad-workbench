@@ -56,7 +56,7 @@ test('arrow keys pick a command, and a disabled one does not run', async ({ page
 
   await search(page).fill('no such command');
   await expect(options(page)).toHaveCount(0);
-  await expect(palette(page).getByRole('status')).toHaveText('No command matches.');
+  await expect(palette(page).getByRole('status')).toHaveText('Nothing matches.');
 });
 
 test('the palette closes on Escape, on Ctrl+K and beside it, and gives the focus back', async ({ page }) => {
@@ -113,9 +113,9 @@ test('every button is in the palette (NF-20)', async ({ page }) => {
     await options(page).evaluateAll((nodes) => nodes.map((n) => n.getAttribute('data-action-id') ?? '')),
   );
   // Buttons that only make sense where they are: the dialog's own close
-  // button, and the status bar's language toggle (the palette lists each
-  // language by its name).
-  const notListed = new Set(['settings.close', 'language.toggle']);
+  // button, the search field, which opens the palette itself, and the status
+  // bar's language toggle (the palette lists each language by its name).
+  const notListed = new Set(['settings.close', 'palette.toggle', 'language.toggle']);
   for (const action of buttons) {
     expect(listed.has(action) || notListed.has(action), action).toBe(true);
   }

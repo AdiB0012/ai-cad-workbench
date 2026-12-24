@@ -129,7 +129,7 @@ test('a part broken when its project opened gets fixes on request, in German too
   await expect(card(page)).not.toContainText('last good state');
   // The core sends the fixes as data, so the language switches with the window (NF-19).
   const language = page.getByRole('contentinfo', { name: 'Status' });
-  await language.getByRole('button', { name: 'EN' }).click();
+  await language.getByRole('button', { name: 'EN', exact: true }).click();
   await expect(page.getByRole('region', { name: 'Geführte Wiederherstellung' })).toContainText(
     'Radius von corners auf 15 mm statt 30 mm setzen',
   );

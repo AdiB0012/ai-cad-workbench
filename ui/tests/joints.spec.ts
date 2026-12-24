@@ -327,7 +327,7 @@ test('the picker speaks German', async ({ page }) => {
   await open(page);
   await openOnTheCut(page);
   await page.keyboard.press('Escape');
-  await page.getByRole('contentinfo', { name: 'Status' }).getByRole('button', { name: 'EN' }).click();
+  await page.getByRole('contentinfo', { name: 'Status' }).getByRole('button', { name: 'EN', exact: true }).click();
   await clickAt(page, [60, 40, 2.5], { button: 'right' });
   await page.getByRole('menuitem', { name: 'Mit einer Verbindung zusammenfügen…' }).click();
   const dialog = page.getByRole('dialog', { name: 'Zwei Stücke mit einer Verbindung zusammenfügen' });

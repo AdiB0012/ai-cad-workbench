@@ -620,6 +620,10 @@ impl Geometry for WorkerGeometry {
     ) -> Result<Exported, ToolError> {
         self.write_export(request, "3mf", version, Some(layout))
     }
+
+    fn starts(&self) -> u32 {
+        self.supervisor.status(WORKER).map_or(0, |s| s.starts)
+    }
 }
 
 impl WorkerGeometry {

@@ -191,7 +191,7 @@ test("words the next step in the window's language (NF-19)", async ({ page }) =>
   await openProject(page, 'workshop');
   await select(page, 'spur_gear');
   await expect(next(page)).toHaveText('Next step: confirm the fit, blocked by the fit, not confirmed yet');
-  await page.getByRole('contentinfo', { name: 'Status' }).getByRole('button', { name: 'EN' }).click();
+  await page.getByRole('contentinfo', { name: 'Status' }).getByRole('button', { name: 'EN', exact: true }).click();
   await expect(page.locator('[data-next-step]')).toHaveText(
     'Nächster Schritt: die Passung bestätigen, blockiert durch die noch nicht bestätigte Passung',
   );

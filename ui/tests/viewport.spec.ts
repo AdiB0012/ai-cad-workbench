@@ -349,7 +349,7 @@ test('standard parts show beside the body in their own colour, and a click names
 test('the view tools speak German', async ({ page }) => {
   await open(page);
   await openGearbox(page);
-  await page.getByRole('contentinfo', { name: 'Status' }).getByRole('button', { name: 'EN' }).click();
+  await page.getByRole('contentinfo', { name: 'Status' }).getByRole('button', { name: 'EN', exact: true }).click();
   await page.getByRole('button', { name: 'Schnittansicht' }).click();
   const panel = page.getByRole('group', { name: 'Schnitt' });
   await expect(panel.getByRole('radiogroup', { name: 'Schnittachse' })).toBeVisible();
@@ -480,7 +480,7 @@ test('with a project open, every button runs an action the palette lists (NF-20)
       .getByRole('option')
       .evaluateAll((nodes) => nodes.map((n) => n.getAttribute('data-action-id') ?? '')),
   );
-  const notListed = new Set(['settings.close', 'language.toggle']);
+  const notListed = new Set(['settings.close', 'palette.toggle', 'language.toggle']);
   for (const id of shown) {
     expect(listed.has(id) || notListed.has(id), id).toBe(true);
   }

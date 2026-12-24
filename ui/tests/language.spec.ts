@@ -27,7 +27,7 @@ test.describe('on a German system', () => {
     await expect(page.locator('html')).toHaveAttribute('lang', 'en');
     await expect(page.getByRole('banner')).toContainText('No project open');
     await expect(
-      page.getByRole('contentinfo', { name: 'Status' }).getByRole('button', { name: 'EN' }),
+      page.getByRole('contentinfo', { name: 'Status' }).getByRole('button', { name: 'EN', exact: true }),
     ).toHaveAccessibleDescription('Switch the language to German');
   });
 });

@@ -14,7 +14,7 @@
   // shape (F-107). Below the properties, the prints of the part in view
   // (F-903). Print prep has them beside the assistant and folds the tree
   // away below its own list; folded, its actions stay in the palette.
-  import { getContext, tick } from 'svelte';
+  import { getContext, tick, untrack } from 'svelte';
   import type { Actions } from '../lib/actions';
   import type { CoreState } from '../lib/core-state.svelte';
   import { t } from '../lib/i18n/index.svelte';
@@ -107,9 +107,23 @@
 
   async function pick(part: string, feature: string): Promise<void> {
     core.select(part, feature);
+    await focus(part, feature);
+  }
+
+  async function focus(part: string, feature: string): Promise<void> {
     await tick();
     tree?.querySelector<HTMLElement>(`[data-feature="${CSS.escape(`${part}.${feature}`)}"]`)?.focus();
   }
+
+  // The feature the search found and picked (NF-20).
+  $effect(() => {
+    const want = view.reveal;
+    if (want === null || typeof want === 'string' || !('feature' in want)) return;
+    untrack(() => {
+      view.reveal = null;
+      void focus(want.part, want.feature);
+    });
+  });
 
   /** Picks a feature for the tool bar's open form too, if it asks for one (F-902). */
   async function choose(part: string, feature: string): Promise<void> {

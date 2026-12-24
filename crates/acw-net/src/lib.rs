@@ -25,7 +25,7 @@
 use std::collections::VecDeque;
 use std::fmt;
 use std::net::{IpAddr, SocketAddr};
-use std::sync::{Arc, Mutex, Once, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, Once, PoisonError};
 
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use reqwest::header::{CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue};
@@ -59,6 +59,11 @@ pub struct Connection {
     pub allowed: bool,
     /// Whether local-only mode was on.
     pub local_only: bool,
+    /// Whether it is under way: from the moment the guard lets the request
+    /// go until its reply is read or given up, and for an outside program
+    /// until it stops. An idle socket the HTTP client keeps for the next
+    /// request carries nothing and does not count.
+    pub open: bool,
 }
 
 /// Why a request did not go out.
@@ -177,8 +182,8 @@ pub fn endpoint(url: &str) -> Result<Endpoint, NetError> {
     })
 }
 
-/// What the log calls when it gains a connection: the app sends the
-/// window the new log.
+/// What the log calls when it gains a connection or one ends: the app
+/// sends the window the new log.
 pub type OnLog = Box<dyn Fn() + Send + Sync>;
 
 /// The egress guard and its log, shared by everything that goes online.
@@ -186,9 +191,8 @@ pub struct Net {
     /// Local-only mode; a request under way watches it, so turning the
     /// mode on cuts it.
     mode: watch::Sender<bool>,
-    log: Mutex<Log>,
+    log: Arc<SharedLog>,
     clock: Box<dyn Fn() -> String + Send + Sync>,
-    on_log: Mutex<Option<OnLog>>,
     /// For requests while local-only mode is off: proxies from the
     /// environment apply.
     open: Client,
@@ -211,6 +215,88 @@ impl fmt::Debug for Net {
 pub struct Log {
     pub connections: VecDeque<Connection>,
     pub dropped: u64,
+}
+
+/// The log, shared with the connections under way: each says when it ends.
+#[derive(Default)]
+struct SharedLog {
+    log: Mutex<Log>,
+    on_log: Mutex<Option<OnLog>>,
+}
+
+impl SharedLog {
+    fn read(&self) -> Log {
+        self.lock().clone()
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Log> {
+        self.log.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Adds `connection`, and marks `before`, the one it takes over from, as
+    /// ended. Answers what marks the new one as ended, if it is open.
+    fn record(self: &Arc<Self>, connection: Connection, before: Option<Open>) -> Option<Open> {
+        let opened = connection.open;
+        let number = {
+            let mut log = self.lock();
+            // Only read here: when it goes, it asks for the log itself.
+            if let Some(before) = &before {
+                log.end(before.number);
+            }
+            if log.connections.len() == LOG_LIMIT {
+                log.connections.pop_front();
+                log.dropped += 1;
+            }
+            log.connections.push_back(connection);
+            log.dropped + log.connections.len() as u64 - 1
+        };
+        self.changed();
+        opened.then(|| Open {
+            log: Arc::clone(self),
+            number,
+        })
+    }
+
+    fn changed(&self) {
+        if let Some(on_log) = &*self.on_log.lock().unwrap_or_else(PoisonError::into_inner) {
+            on_log();
+        }
+    }
+}
+
+impl Log {
+    /// Marks the connection logged as the `number`th of the session as
+    /// ended, unless the log dropped it. Answers whether it was open.
+    fn end(&mut self, number: u64) -> bool {
+        number
+            .checked_sub(self.dropped)
+            .and_then(|at| usize::try_from(at).ok())
+            .and_then(|at| self.connections.get_mut(at))
+            .is_some_and(|connection| std::mem::take(&mut connection.open))
+    }
+}
+
+/// A connection under way. The log shows it as ended once this is gone.
+struct Open {
+    log: Arc<SharedLog>,
+    number: u64,
+}
+
+impl Drop for Open {
+    fn drop(&mut self) {
+        let ended = self.log.lock().end(self.number);
+        if ended {
+            self.log.changed();
+        }
+    }
+}
+
+impl fmt::Debug for Open {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Open")
+            .field("number", &self.number)
+            .finish_non_exhaustive()
+    }
 }
 
 static PROVIDER: Once = Once::new();
@@ -271,9 +357,8 @@ impl Net {
             .map_err(|e| NetError::Client(e.to_string()))?;
         Ok(Self {
             mode: watch::Sender::new(local_only),
-            log: Mutex::new(Log::default()),
+            log: Arc::default(),
             clock: Box::new(clock),
-            on_log: Mutex::new(None),
             open,
             local,
         })
@@ -294,15 +379,16 @@ impl Net {
     /// The connections of this session, oldest first, and how many older
     /// ones the log dropped (NF-17).
     pub fn log(&self) -> Log {
-        self.log
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+        self.log.read()
     }
 
-    /// Calls `on_log` whenever the log gains a connection.
+    /// Calls `on_log` whenever the log gains a connection, or one ends.
     pub fn on_log(&self, on_log: OnLog) {
-        *self.on_log.lock().unwrap_or_else(PoisonError::into_inner) = Some(on_log);
+        *self
+            .log
+            .on_log
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(on_log);
     }
 
     /// A request to `url`, for [`Net::send`].
@@ -347,14 +433,18 @@ impl Net {
         };
         let local_only = self.local_only();
         let allowed = !local_only || is_this_computer(&host);
-        self.record(Connection {
-            at: (self.clock)(),
-            purpose: purpose.to_string(),
-            host: host.to_string(),
-            port,
-            allowed,
-            local_only,
-        });
+        let open = self.log.record(
+            Connection {
+                at: (self.clock)(),
+                purpose: purpose.to_string(),
+                host: host.to_string(),
+                port,
+                allowed,
+                local_only,
+                open: allowed,
+            },
+            None,
+        );
         if !allowed {
             return Err(NetError::LocalOnly {
                 host: host.to_string(),
@@ -369,6 +459,7 @@ impl Net {
             return Ok(Reply {
                 response,
                 cut_by: None,
+                open,
             });
         }
         // Off this computer, possibly: turning local-only mode on cuts the
@@ -381,6 +472,7 @@ impl Net {
         Ok(Reply {
             response,
             cut_by: Some((mode, host.to_string())),
+            open,
         })
     }
 
@@ -403,32 +495,19 @@ impl Net {
     ) -> Result<Outside, NetError> {
         let parsed =
             url::Host::parse(host).map_err(|_| NetError::BadUrl(format!("{host}:{port}")))?;
-        let outside = Outside {
+        let mut outside = Outside {
             net: Arc::clone(self),
             purpose: purpose.to_string(),
             host: parsed.to_string(),
             port,
             this_computer: is_this_computer(&parsed),
             mode: self.mode.subscribe(),
+            open: None,
         };
         if !outside.allowed() {
             return Err(outside.log(false));
         }
         Ok(outside)
-    }
-
-    fn record(&self, connection: Connection) {
-        {
-            let mut log = self.log.lock().unwrap_or_else(PoisonError::into_inner);
-            if log.connections.len() == LOG_LIMIT {
-                log.connections.pop_front();
-                log.dropped += 1;
-            }
-            log.connections.push_back(connection);
-        }
-        if let Some(on_log) = &*self.on_log.lock().unwrap_or_else(PoisonError::into_inner) {
-            on_log();
-        }
     }
 }
 
@@ -457,6 +536,8 @@ pub struct Reply {
     /// For a request sent with the mode off: the mode to watch, and the
     /// host, for the error.
     cut_by: Option<(watch::Receiver<bool>, String)>,
+    /// Shows the connection as under way until the body has ended.
+    open: Option<Open>,
 }
 
 impl Reply {
@@ -474,9 +555,15 @@ impl Reply {
             None => self.response.chunk().await,
             Some((mode, host)) => tokio::select! {
                 next = self.response.chunk() => next,
-                () = switched_on(mode) => return Err(NetError::LocalOnly { host: host.clone() }),
+                () = switched_on(mode) => {
+                    self.open = None;
+                    return Err(NetError::LocalOnly { host: host.clone() });
+                }
             },
         };
+        if !matches!(next, Ok(Some(_))) {
+            self.open = None;
+        }
         next.map(|c| c.map(|b| b.to_vec()))
             .map_err(|e| NetError::Failed(e.to_string()))
     }
@@ -492,7 +579,8 @@ impl Reply {
 }
 
 /// A connection an outside program makes for the core, as
-/// [`Net::outside`] allowed it. A copy watches the same mode.
+/// [`Net::outside`] allowed it. A copy watches the same mode. The log shows
+/// it as under way from [`Outside::started`] until each copy is gone.
 #[derive(Debug, Clone)]
 pub struct Outside {
     net: Arc<Net>,
@@ -501,6 +589,7 @@ pub struct Outside {
     port: u16,
     this_computer: bool,
     mode: watch::Receiver<bool>,
+    open: Option<Arc<Open>>,
 }
 
 impl Outside {
@@ -532,15 +621,20 @@ impl Outside {
     }
 
     /// Logs the connection as `allowed` or not; answers the refusal.
-    fn log(&self, allowed: bool) -> NetError {
-        self.net.record(Connection {
+    fn log(&mut self, allowed: bool) -> NetError {
+        // The program goes on with another request: the one before ended,
+        // unless a copy still holds it.
+        let before = self.open.take().and_then(Arc::into_inner);
+        let connection = Connection {
             at: (self.net.clock)(),
             purpose: self.purpose.clone(),
             host: self.host.clone(),
             port: self.port,
             allowed,
             local_only: self.net.local_only(),
-        });
+            open: allowed,
+        };
+        self.open = self.net.log.record(connection, before).map(Arc::new);
         self.refused()
     }
 
@@ -674,6 +768,7 @@ mod tests {
                 port,
                 allowed: true,
                 local_only: true,
+                open: false,
             }
         );
         assert_eq!(log[1].host, "localhost");
@@ -698,7 +793,7 @@ mod tests {
         }
         let log = net.log().connections;
         assert_eq!(log.len(), 4);
-        assert!(log.iter().all(|c| !c.allowed && c.local_only));
+        assert!(log.iter().all(|c| !c.allowed && c.local_only && !c.open));
         assert_eq!(log[0].host, "api.example.com");
         assert_eq!(log[0].port, 443);
         assert_eq!(log[1].port, 11434);
@@ -912,6 +1007,95 @@ mod tests {
         let log = net.log();
         assert_eq!(log.connections.len(), LOG_LIMIT);
         assert_eq!(log.dropped, 3);
+    }
+
+    /// Which connections of the log are under way.
+    fn open(net: &Net) -> Vec<bool> {
+        net.log().connections.iter().map(|c| c.open).collect()
+    }
+
+    #[tokio::test]
+    async fn a_connection_is_open_until_its_reply_is_read_dropped_or_cut() {
+        let net = net(false);
+        let calls = Arc::new(AtomicUsize::new(0));
+        let counted = Arc::clone(&calls);
+        net.on_log(Box::new(move || {
+            counted.fetch_add(1, Ordering::AcqRel);
+        }));
+        let send = async |port: u16| {
+            let request = net
+                .request(reqwest::Method::GET, &format!("http://127.0.0.1:{port}/"))
+                .unwrap();
+            net.send("test", request).await
+        };
+
+        // Read to its end: the reply itself may still be there.
+        let mut read = send(server().await).await.unwrap();
+        assert_eq!(open(&net), [true], "the reply has only begun");
+        assert_eq!(read.chunk().await, Ok(Some(b"ok".to_vec())));
+        assert_eq!(read.chunk().await, Ok(None));
+        assert_eq!(open(&net), [false]);
+        assert_eq!(calls.load(Ordering::Acquire), 2, "it began and it ended");
+        drop(read);
+        assert_eq!(calls.load(Ordering::Acquire), 2, "it ends once");
+
+        // Given up half way, as a stopped reply is.
+        let streams =
+            answering(b"HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n5\r\nhello\r\n").await;
+        let dropped = send(streams).await.unwrap();
+        assert_eq!(open(&net), [false, true]);
+        drop(dropped);
+        assert_eq!(open(&net), [false, false]);
+
+        // Cut by local-only mode.
+        let mut cut = send(streams).await.unwrap();
+        assert_eq!(cut.chunk().await, Ok(Some(b"hello".to_vec())));
+        net.set_local_only(true);
+        assert!(cut.chunk().await.is_err());
+        assert_eq!(open(&net), [false; 3]);
+        net.set_local_only(false);
+
+        // Nobody answers.
+        let free = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let nobody = free.local_addr().unwrap().port();
+        drop(free);
+        assert_eq!(send(nobody).await.unwrap_err().code(), "network");
+        assert_eq!(open(&net), [false; 4]);
+    }
+
+    #[tokio::test]
+    async fn an_outside_program_s_connection_is_open_until_the_last_copy_is_gone() {
+        let net = Arc::new(net(false));
+        let mut outside = net
+            .outside("claude_code", "api.anthropic.com", 443)
+            .unwrap();
+        outside.started().unwrap();
+        assert_eq!(open(&net), [true]);
+        // The program goes on with its next request.
+        outside.started().unwrap();
+        assert_eq!(open(&net), [false, true]);
+        let watching = outside.clone();
+        drop(outside);
+        assert_eq!(open(&net), [false, true]);
+        drop(watching);
+        assert_eq!(open(&net), [false, false]);
+    }
+
+    #[tokio::test]
+    async fn an_open_connection_the_log_dropped_ends_without_a_trace() {
+        let net = Arc::new(net(false));
+        let mut long = net
+            .outside("claude_code", "api.anthropic.com", 443)
+            .unwrap();
+        long.started().unwrap();
+        for _ in 0..LOG_LIMIT {
+            let mut next = net.outside("test", "localhost", 8080).unwrap();
+            next.started().unwrap();
+        }
+        let before = net.log();
+        assert_eq!(before.dropped, 1);
+        drop(long);
+        assert_eq!(net.log(), before);
     }
 
     /// A server on this computer that answers each request with the
