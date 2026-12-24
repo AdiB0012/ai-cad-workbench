@@ -15,6 +15,9 @@
 //!   their sources, and the ids of the materials the user adds.
 //! - [`catalog`]: the materials the user sees, built-in, edited and
 //!   added, from the rows of the library database.
+//! - [`component`]: a bought component to design around (F-402), such as a
+//!   motor or a servo: its sizes, its mounting holes, and what each value
+//!   rests on.
 //! - [`fit`]: fit tables (F-501), with the default table every built-in
 //!   printer ships per built-in material, and the calibration that turns
 //!   a fit-test coupon report into a measured table.
@@ -43,11 +46,12 @@
 //!   settings, as an estimate (F-600).
 //!
 //! A project pins the material it builds with in `targets.lock`, values
-//! included (AD-13). The materials the user edits and adds live in the
-//! library database (`acw-store`), which keeps their TOML; this crate
-//! checks what it means.
+//! included (AD-13). The materials and components the user edits and adds
+//! live in the library database (`acw-store`), which keeps their TOML;
+//! this crate checks what it means.
 
 pub mod catalog;
+pub mod component;
 pub mod edit;
 pub mod error;
 pub mod feedback;

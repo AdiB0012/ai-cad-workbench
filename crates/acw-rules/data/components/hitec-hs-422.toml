@@ -1,0 +1,36 @@
+# Hitec HS-422: a servo of the standard size (F-400, F-402). See
+# src/component.rs for what each value means.
+#
+# The product page gives the body, the weight and the voltage. The places
+# of the ears, their holes and the shaft are not in its text, so they are
+# listed as unknown rather than taken from another servo of the size.
+
+schema_version = 1
+id = "hitec-hs-422"
+maker = "Hitec"
+model = "HS-422"
+category = "servo"
+note = "Measure the ears, how far the body reaches below them, their holes and the shaft before you make the mount."
+license = "Sizes only. The app holds no file of the maker."
+unknown = ["flange", "mount", "shaft"]
+
+[envelope]
+shape = "box"
+length_mm = 40.6
+width_mm = 19.8
+height_mm = 36.6
+cite = ["product-page"]
+
+[mass]
+g = 45.5
+cite = ["product-page"]
+
+[electrical]
+min_voltage_v = 4.8
+max_voltage_v = 6.0
+cite = ["product-page"]
+
+[sources.product-page]
+title = "HS-422 Deluxe Standard Servo, product page (Hitec)"
+url = "https://hitecrcd.com/hs-422-deluxe-standard-servo/"
+checked = "2026-12-24"

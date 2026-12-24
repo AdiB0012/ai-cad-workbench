@@ -10,6 +10,11 @@ pub enum Error {
     MaterialParse { material: String, message: String },
     /// A material parses, but a value in it is not allowed.
     Material { material: String, message: String },
+    /// A component's spec does not parse as TOML, or holds a field the
+    /// spec does not know. `component` names it, such as its file name.
+    ComponentParse { component: String, message: String },
+    /// A component's spec parses, but a value in it is not allowed.
+    Component { component: String, message: String },
     /// A fit table, or a file of default tables, does not parse or holds
     /// a value that is not allowed.
     FitTable { table: String, message: String },
@@ -59,6 +64,12 @@ impl fmt::Display for Error {
                 write!(f, "material {material} does not parse: {message}")
             }
             Self::Material { material, message } => write!(f, "material {material}: {message}"),
+            Self::ComponentParse { component, message } => {
+                write!(f, "component {component} does not parse: {message}")
+            }
+            Self::Component { component, message } => {
+                write!(f, "component {component}: {message}")
+            }
             Self::FitTable { table, message } => write!(f, "fit table {table}: {message}"),
             Self::Calibration { table, message } => {
                 write!(f, "calibration of {table}: {message}")
