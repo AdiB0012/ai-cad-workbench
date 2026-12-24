@@ -13,6 +13,7 @@
   import EditResultLine from './EditResultLine.svelte';
   import Icon from './Icon.svelte';
   import ParameterEditor from './ParameterEditor.svelte';
+  import TreeSection from './TreeSection.svelte';
 
   const core = getContext<CoreState>('core');
   const actions = getContext<Actions>('actions');
@@ -21,7 +22,7 @@
   let adding = $state(false);
   let name = $state('');
   let value = $state('');
-  let section = $state<HTMLElement>();
+  let rows = $state<HTMLElement>();
   let nameField = $state<HTMLInputElement>();
   const taken = $derived(core.parameters.map((p) => p.name));
   const problem = $derived(name === '' ? null : nameProblem(name, taken));
@@ -40,7 +41,8 @@
     addButton()?.focus();
   }
 
-  const addButton = () => section?.querySelector<HTMLElement>('[data-action="parameter.add"]');
+  // The button stands in the section's head, before the rows.
+  const addButton = () => rows?.closest('section')?.querySelector<HTMLElement>('[data-action="parameter.add"]');
 
   /**
    * The parameter's own row, once the core shows it. The focus goes to its
@@ -48,7 +50,7 @@
    */
   async function focus(parameter: string): Promise<void> {
     await tick();
-    section?.querySelector<HTMLElement>(`[data-parameter="${CSS.escape(parameter)}"] [data-action]`)?.focus();
+    rows?.querySelector<HTMLElement>(`[data-parameter="${CSS.escape(parameter)}"] [data-action]`)?.focus();
   }
 
   // The parameter the search found (NF-20).
@@ -92,7 +94,7 @@
         } else {
           adding = true;
           // From the palette the form opens in a tree that Print prep folds away.
-          view.showTree();
+          view.showTree('parameters');
           void tick().then(() => nameField?.focus());
         }
       },
@@ -100,58 +102,44 @@
   );
 </script>
 
-<section aria-labelledby="project-parameters" bind:this={section}>
-  <header>
-    <h3 id="project-parameters">{t('project.parameters')}</h3>
-    <ActionButton id="parameter.add"><Icon name="plus" size={14} /></ActionButton>
-  </header>
-  {#if adding}
-    <!-- Escape puts the form away, wherever in it the focus is. -->
-    <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-    <form onsubmit={add} onkeydown={(event) => event.key === 'Escape' && close()} aria-label={t('parameter.addTitle')}>
-      <label>
-        <span>{t('parameter.name')}</span>
-        <input type="text" spellcheck="false" autocomplete="off" bind:value={name} bind:this={nameField} placeholder="plate_length" aria-invalid={problem !== null} />
-      </label>
-      <label>
-        <span>{t('parameter.value')}</span>
-        <input type="text" spellcheck="false" autocomplete="off" bind:value placeholder="60 mm" />
-      </label>
-      {#if problem}<p class="problem" role="status">{t(problem, { name })}</p>{/if}
-      {#if refused}<EditResultLine result={refused} />{/if}
-      <div class="row">
-        <button type="submit" class="tb btn primary" disabled={name === '' || value.trim() === '' || problem !== null}>{t('parameter.create')}</button>
-        <button type="button" class="tb btn" onclick={close}>{t('parameter.cancel')}</button>
-      </div>
-    </form>
-  {/if}
-  {#if core.parameters.length === 0}
-    {#if !adding}<p class="empty">{t('project.noParameters')}</p>{/if}
-  {:else}
-    <ul class="parameters" aria-labelledby="project-parameters">
-      {#each core.parameters as parameter (parameter.name)}
-        <li data-parameter={parameter.name}><ParameterEditor {parameter} onrenamed={focus} ondeleted={focusBeside} /></li>
-      {/each}
-    </ul>
-  {/if}
-</section>
+<TreeSection section="parameters" count={core.parameters.length}>
+  {#snippet extra()}<ActionButton id="parameter.add"><Icon name="plus" size={14} /></ActionButton>{/snippet}
+  <div class="rows" bind:this={rows}>
+    {#if adding}
+      <!-- Escape puts the form away, wherever in it the focus is. -->
+      <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+      <form onsubmit={add} onkeydown={(event) => event.key === 'Escape' && close()} aria-label={t('parameter.addTitle')}>
+        <label>
+          <span>{t('parameter.name')}</span>
+          <input type="text" spellcheck="false" autocomplete="off" bind:value={name} bind:this={nameField} placeholder="plate_length" aria-invalid={problem !== null} />
+        </label>
+        <label>
+          <span>{t('parameter.value')}</span>
+          <input type="text" spellcheck="false" autocomplete="off" bind:value placeholder="60 mm" />
+        </label>
+        {#if problem}<p class="problem" role="status">{t(problem, { name })}</p>{/if}
+        {#if refused}<EditResultLine result={refused} />{/if}
+        <div class="row">
+          <button type="submit" class="tb btn primary" disabled={name === '' || value.trim() === '' || problem !== null}>{t('parameter.create')}</button>
+          <button type="button" class="tb btn" onclick={close}>{t('parameter.cancel')}</button>
+        </div>
+      </form>
+    {/if}
+    {#if core.parameters.length === 0}
+      {#if !adding}<p class="empty">{t('project.noParameters')}</p>{/if}
+    {:else}
+      <ul class="parameters" aria-label={t('project.parameters')}>
+        {#each core.parameters as parameter (parameter.name)}
+          <li data-parameter={parameter.name}><ParameterEditor {parameter} onrenamed={focus} ondeleted={focusBeside} /></li>
+        {/each}
+      </ul>
+    {/if}
+  </div>
+</TreeSection>
 
 <style>
-  header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    margin: 0 0 6px;
-  }
-  header :global(.ib) {
-    width: 24px;
-    height: 24px;
-  }
-  h3 {
-    margin: 0;
-    font-size: 12px;
-    font-weight: 600;
-    color: var(--muted);
+  .rows {
+    padding: 4px 8px 0 22px;
   }
   ul {
     list-style: none;
@@ -198,7 +186,8 @@
     color: var(--bad);
   }
   .empty {
+    margin: 0;
+    font-size: 12px;
     color: var(--muted);
-    margin: 0 0 10px;
   }
 </style>

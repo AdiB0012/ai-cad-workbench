@@ -31,6 +31,7 @@
   import Viewport from './components/Viewport.svelte';
   import { Actions } from './lib/actions';
   import { core, type AppInfo } from './lib/core';
+  import { TREE_SECTIONS } from './lib/core/types';
   import { CoreState } from './lib/core-state.svelte';
   import { registerFirstRunActions } from './lib/first-run';
   import { locale, setLocale, systemLocale, t } from './lib/i18n/index.svelte';
@@ -40,6 +41,7 @@
   import { EditMenu } from './lib/menu/edit-menu.svelte';
   import { registerPrintActions, registerPrintRows } from './lib/print-actions';
   import { partShown } from './lib/print-prep';
+  import { registerBoughtActions, registerTreeActions } from './lib/project-tree';
   import { registerExportActions, registerLastRunAction, registerProjectActions } from './lib/project-actions';
   import { registerRecentActions, showsStart } from './lib/recent';
   import { registerRename } from './lib/rename';
@@ -60,6 +62,7 @@
   registerDesignActions(actions, coreState, view, menu);
   registerLayoutActions(actions, coreState, view);
   registerPrintActions(actions, coreState, view);
+  registerTreeActions(actions, coreState, view);
   setContext('view', view);
   setContext('actions', actions);
   setContext('core', coreState);
@@ -84,6 +87,9 @@
   // And those of Print prep's lists, with "Mark as printed…" (F-903).
   $effect.pre(() => registerPrintRows(actions, coreState, view));
 
+  // And the bought parts of the project (F-401, F-407).
+  $effect.pre(() => registerBoughtActions(actions, coreState, view));
+
   // And the projects opened last, for the start page and the header's menu (ACW-96).
   $effect.pre(() => registerRecentActions(actions, coreState));
 
@@ -96,10 +102,10 @@
   const ended = $derived(coreState.lastRun !== null);
   $effect.pre(() => (ended ? registerLastRunAction(actions, coreState) : undefined));
 
-  // The part last in view stays on Print prep's plate.
+  // The part last in view stays open in the project tree and on Print prep's plate.
   $effect.pre(() => {
     const shown = partShown(coreState, view)?.id;
-    if (shown !== undefined) view.plated = shown;
+    if (shown !== undefined) view.lastPart = shown;
   });
 
   // The prints of a part show in one panel: beside the assistant in Print
@@ -139,7 +145,7 @@
       menu.bar = null;
       menu.naming = false;
       view.layoutForm = null;
-      view.plated = null;
+      view.lastPart = null;
       view.recording = null;
       menu.joint = null;
       if (view.dialog === 'joint') view.closeDialog();
@@ -192,8 +198,24 @@
   $effect.pre(() => {
     const parts = altered === '' ? [] : altered.split(' ');
     untrack(() => {
-      if (view.mode === 'print' && parts.some((part) => part !== view.plated)) view.mode = 'design';
+      if (view.mode === 'print' && parts.some((part) => part !== view.lastPart)) view.mode = 'design';
     });
+  });
+
+  // The window starts with the sections of the project tree as the user left
+  // them, and the core keeps each change for the next start.
+  let keptClosed: string | null = null;
+  const closedNow = () => TREE_SECTIONS.filter((section) => view.closed.has(section));
+  function takeClosed(): void {
+    for (const section of coreState.panel.closed) view.fold(section, true);
+    keptClosed = closedNow().join();
+  }
+  $effect(() => {
+    const closed = closedNow();
+    // Until the core has said how they were, a click is not kept.
+    if (keptClosed === null || keptClosed === closed.join()) return;
+    keptClosed = closed.join();
+    coreState.keepClosed(closed);
   });
 
   let info = $state<AppInfo | null>(null);
@@ -204,6 +226,7 @@
       .then((answer) => (info = answer))
       .catch((err: unknown) => console.error('app_info failed:', err));
     const listening = coreState.start();
+    void listening.then(takeClosed);
     void coreState.loadTools();
     return () => void listening.then((stop) => stop());
   });

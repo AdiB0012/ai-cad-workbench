@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { open } from './app';
+import { called, open } from './app';
 
 // What the view frames by itself (F-109; docs/architecture.md, "Viewport",
 // "Framing"): a project as its parts come, and the first shape of a new
@@ -219,12 +219,14 @@ test('the shape form asked for again for another part frames that one', async ({
     await project(page).getByRole('button', { name: 'New part' }).click();
     await page.keyboard.type(name);
     await page.keyboard.press('Enter');
-    await expect(project(page).getByRole('button', { name: 'Add a shape…' })).toHaveCount(name === 'tower' ? 1 : 2);
+    await expect(project(page).getByRole('button', { name: called(name), exact: true })).toHaveAttribute('aria-pressed', 'true');
   }
-  await project(page).getByRole('button', { name: 'Add a shape…' }).first().click();
+  await project(page).getByRole('button', { name: 'Tower', exact: true }).click();
+  await project(page).getByRole('button', { name: 'Add a shape…' }).click();
   // The user looks elsewhere, then turns to the other part without closing the form.
   await orbit(page, 80, 10);
-  await project(page).getByRole('button', { name: 'Add a shape…' }).last().click();
+  await project(page).getByRole('button', { name: 'Mast', exact: true }).click();
+  await project(page).getByRole('button', { name: 'Add a shape…' }).click();
   const field = (name: string) => shape(page).getByLabel(name, { exact: true });
   await field('Length').fill('30');
   await field('Width').fill('30');

@@ -65,7 +65,7 @@ export function printGroups(parts: readonly PartView[]): PrintGroup[] {
  * assistant reads the selection (F-110).
  */
 export function partOnPlate(core: CoreState, view: View): PartView | null {
-  return core.partInView ?? core.parts.find((part) => part.id === view.plated) ?? printGroups(core.parts)[0]?.parts[0] ?? null;
+  return core.partInView ?? core.parts.find((part) => part.id === view.lastPart) ?? printGroups(core.parts)[0]?.parts[0] ?? null;
 }
 
 /** The part the window speaks of: in Print prep the one on the plate, elsewhere the one in view. */

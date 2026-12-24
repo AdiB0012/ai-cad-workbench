@@ -114,11 +114,11 @@ describe('the part on the plate', () => {
     const { state, view } = await open('hinges');
     expect(partOnPlate(state, view)?.id).toBe('mount');
     expect(state.partInView).toBeNull();
-    view.plated = 'lid';
+    view.lastPart = 'lid';
     expect(partOnPlate(state, view)?.id).toBe('lid');
     await state.selectTarget({ part: { part: 'mount' } }, false);
     await expect.poll(() => partOnPlate(state, view)?.id).toBe('mount');
-    view.plated = 'gone';
+    view.lastPart = 'gone';
     await state.run('selection_clear');
     await expect.poll(() => state.partInView).toBeNull();
     expect(partOnPlate(state, view)?.id).toBe('mount');

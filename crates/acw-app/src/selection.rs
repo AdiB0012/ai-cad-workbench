@@ -1,11 +1,12 @@
-//! The selection (F-110): the faces, edges and parts the user picked, as
-//! the named references a tool takes (F-106, Appendix B, 5). The core owns
+//! The selection (F-110): the faces, edges, parts and features the user
+//! picked, as the named references a tool takes (F-106, Appendix B, 5). The core owns
 //! it (AD-01): the window sends what was clicked, the core turns it into
 //! names and sends the selection back in a patch. Names are stable, so the
 //! selection outlives the edits that keep them.
 
 use std::collections::BTreeMap;
 
+use acw_core::names::{FaceName, Tail};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -18,6 +19,8 @@ pub enum Kind {
     Face,
     Edge,
     Part,
+    /// All a feature made, such as the screws it places.
+    Feature,
 }
 
 /// One selected thing, as the AI gets it.
@@ -26,8 +29,8 @@ pub struct Selected {
     pub part: String,
     pub kind: Kind,
     /// The reference as tools take it: `{"face": name}`, with `"expect":
-    /// "all"` when the face carries no name of its own, or `{"edge":
-    /// [face, face]}`. `None` for a whole part.
+    /// "all"` when the face carries no name of its own, `{"edge": [face,
+    /// face]}`, or `{"feature": id}`. `None` for a whole part.
     pub reference: Option<Value>,
 }
 
@@ -55,6 +58,16 @@ pub enum Target {
     Part {
         part: String,
     },
+    /// Features by their ids, together: those that place one kind of bought
+    /// part, which may stand in several parts (F-401).
+    Features(Vec<FeatureId>),
+}
+
+/// A feature of a part.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct FeatureId {
+    pub part: String,
+    pub feature: String,
 }
 
 /// How many faces of `bodies` carry each name. A name lives in one body
@@ -125,8 +138,53 @@ fn meet(body: &BodyMesh, a: usize, b: usize) -> bool {
         .any(|&[f, g]| (f, g) == (a, b) || (f, g) == (b, a))
 }
 
-/// What `target` selects, in the parts the viewport shows.
-pub fn resolve(target: &Target, meshes: &[PartMesh]) -> Result<Selected, Failure> {
+/// Whether the face `name` is one that `feature` made: its own, or a copy
+/// of one that a pattern or a mirror stands elsewhere.
+fn made_by(feature: &str, name: &str) -> bool {
+    let mut name = FaceName::parse(name).ok();
+    while let Some(at) = name {
+        if at.feature == feature {
+            return true;
+        }
+        name = match at.tail {
+            Tail::Copy(copied) => Some(*copied),
+            Tail::Role(_) => None,
+        };
+    }
+    false
+}
+
+/// Whether `part` shows a face that `feature` made.
+fn shows(part: &PartMesh, feature: &str) -> bool {
+    let faces = part.bodies.iter().flat_map(|body| &body.faces);
+    faces.flatten().any(|name| made_by(feature, name))
+}
+
+/// What selecting `features` selects: those the viewport shows a face of.
+fn named(features: &[FeatureId], meshes: &[PartMesh]) -> Result<Vec<Selected>, Failure> {
+    let shown = features.iter().filter(|at| {
+        let part = meshes.iter().find(|m| m.part == at.part);
+        part.is_some_and(|part| shows(part, &at.feature))
+    });
+    let selected: Vec<Selected> = shown
+        .map(|at| Selected {
+            part: at.part.clone(),
+            kind: Kind::Feature,
+            reference: Some(json!({ "feature": at.feature })),
+        })
+        .collect();
+    if selected.is_empty() {
+        return Err(Failure::new(
+            "nothing_shown",
+            "the view does not show it: its part is not built yet, or does not rebuild",
+        ));
+    }
+    Ok(selected)
+}
+
+/// What `target` selects, in the parts the viewport shows. A click selects
+/// one thing; only features come several at once.
+pub fn resolve(target: &Target, meshes: &[PartMesh]) -> Result<Vec<Selected>, Failure> {
     let gone = || {
         Failure::new(
             "not_shown",
@@ -134,7 +192,8 @@ pub fn resolve(target: &Target, meshes: &[PartMesh]) -> Result<Selected, Failure
         )
     };
     let unnamed = || Failure::new("no_name", "that face has no name, so it cannot be selected");
-    match target {
+    let selected = match target {
+        Target::Features(features) => return named(features, meshes),
         Target::Part { part } => meshes
             .iter()
             .find(|m| &m.part == part)
@@ -176,7 +235,8 @@ pub fn resolve(target: &Target, meshes: &[PartMesh]) -> Result<Selected, Failure
                 )),
             }
         }
-    }
+    }?;
+    Ok(vec![selected])
 }
 
 /// The faces of `part` that carry `name`, as (body, face number).
@@ -202,12 +262,16 @@ fn carrying<'a>(part: &'a PartMesh, name: &str) -> Vec<(&'a BodyMesh, usize)> {
 ///   5.2 allows for a split face.
 /// - An edge stays while both its faces still carry their own names and
 ///   still meet.
+/// - A feature stays while the part shows a face it made.
 pub fn refreshed(selected: Selected, meshes: &[PartMesh]) -> Option<Selected> {
     let part = meshes.iter().find(|m| m.part == selected.part)?;
     if selected.kind == Kind::Part || part.state != MeshState::Ready {
         return Some(selected);
     }
     let fields = selected.reference.as_ref()?.as_object()?;
+    if let Some(Value::String(feature)) = fields.get("feature") {
+        return shows(part, feature).then_some(selected);
+    }
     if let Some(Value::String(name)) = fields.get("face") {
         return match carrying(part, name).len() {
             0 => None,
@@ -234,6 +298,11 @@ pub fn refreshed(selected: Selected, meshes: &[PartMesh]) -> Option<Selected> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What a click selects.
+    fn resolve(target: &Target, meshes: &[PartMesh]) -> Result<Selected, Failure> {
+        super::resolve(target, meshes).map(|mut one| one.remove(0))
+    }
 
     fn names(list: &[&[&str]]) -> Vec<Vec<String>> {
         list.iter()
@@ -465,5 +534,56 @@ mod tests {
         );
         // A part no longer in the model is gone.
         assert_eq!(refreshed(side, &[]), None);
+    }
+
+    #[test]
+    fn a_feature_is_all_it_made_in_every_part_with_its_copies() {
+        let part = |id: &str, state: MeshState, body: &str, faces: &[&[&str]]| PartMesh {
+            part: id.into(),
+            state,
+            bodies: vec![BodyMesh {
+                standard_part: true,
+                body: body.into(),
+                handle: id.into(),
+                triangles: 12,
+                faces: names(faces),
+                edges: Vec::new(),
+            }],
+            error: None,
+        };
+        let meshes = [
+            part("floor", MeshState::Ready, "bolts", &[&["bolts[a].head"]]),
+            part(
+                "nose",
+                MeshState::Ready,
+                "row",
+                &[&["row[2]/bolts[a].head"]],
+            ),
+            part("wing", MeshState::Failed, "bolts", &[]),
+        ];
+        let at = |parts: &[&str]| {
+            let feature = |part: &&str| FeatureId {
+                part: part.to_string(),
+                feature: "bolts".into(),
+            };
+            Target::Features(parts.iter().map(feature).collect())
+        };
+        let selected = super::resolve(&at(&["floor", "nose", "wing"]), &meshes).unwrap();
+        let bolts = |part: &str| Selected {
+            part: part.into(),
+            kind: Kind::Feature,
+            reference: Some(json!({ "feature": "bolts" })),
+        };
+        assert_eq!(selected, [bolts("floor"), bolts("nose")]);
+        let failure = super::resolve(&at(&["wing", "gone"]), &meshes).unwrap_err();
+        assert_eq!(failure.code, "nothing_shown");
+        // It goes with the last face it made, and waits out a rebuild.
+        assert_eq!(refreshed(bolts("nose"), &meshes), Some(bolts("nose")));
+        let without = |state| [part("nose", state, "main", &[&["row[2]/pins[a].outer"]])];
+        assert_eq!(refreshed(bolts("nose"), &without(MeshState::Ready)), None);
+        assert_eq!(
+            refreshed(bolts("nose"), &without(MeshState::Building)),
+            Some(bolts("nose"))
+        );
     }
 }

@@ -17,6 +17,11 @@ const viewMenu = (page: Page) => page.getByRole('button', { name: /^View: / });
 const part = (page: Page, id: string) => project(page).getByRole('button', { name: called(id), exact: true });
 const eye = (page: Page, id: string) => project(page).getByRole('button', { name: new RegExp(`^(Hide|Show) ${called(id)}$`) });
 const only = (page: Page, id: string) => project(page).getByRole('button', { name: `Show only ${called(id)}` });
+/** "Show only" stands with the details of the open part, so a click on its name comes first. */
+async function showOnly(page: Page, id: string) {
+  await part(page, id).click();
+  await only(page, id).click();
+}
 
 /** The middle of the wheels' tops, where the bearing seat of their hub is; the nose cone's top is at 50 mm. */
 const HUB: [number, number, number] = [60, 0, 25];
@@ -330,7 +335,7 @@ test('a finding on a hidden part shows the part again', async ({ page }) => {
       { check: 'overhang', status: 'warn', angle_deg: 90, limit_deg: 45, faces: ['body.start'] },
     ]),
   );
-  await only(page, 'side_pod').click();
+  await showOnly(page, 'side_pod');
   await shows(page, ['side_pod']);
   const row = page
     .getByRole('region', { name: 'Checks and history' })
@@ -350,7 +355,7 @@ test('a finding on a hidden part shows the part again', async ({ page }) => {
 
 test('a plan and a change that waits show the hidden parts they point at', async ({ page }) => {
   const { errors } = await openCar(page);
-  await only(page, 'side_pod').click();
+  await showOnly(page, 'side_pod');
   await shows(page, ['side_pod']);
   await proposeWheel(page, 30);
   await shows(page, ['side_pod', 'wheel_rear']);
@@ -420,7 +425,7 @@ test('the ghost of a hidden part takes no room in the cut or the view', async ({
   await page.getByRole('button', { name: 'Section view' }).click();
 
   // The fit after "Show only" already leaves the ghost out: another fit changes nothing.
-  await only(page, 'side_pod').click();
+  await showOnly(page, 'side_pod');
   await expect(canvas(page)).toHaveAttribute('data-ghost', '0');
   const corner = async () => (await pointOf(page, [120, 25, 0])).map((c) => Math.round(c * 100) / 100);
   const shown = await corner();
@@ -450,6 +455,7 @@ test('the eye and "Show only" cover nothing of a part\'s row in the narrowest pa
   await openCar(page);
   await page.getByRole('separator', { name: 'Resize the project panel' }).press('Home');
   for (const id of PARTS) {
+    await part(page, id).click();
     await only(page, id).focus();
     const row = project(page).locator('.parts > li', { has: page.locator(`[data-action="part.eye.${id}"]`) });
     const buttons = [await eye(page, id).boundingBox(), await only(page, id).boundingBox()];
@@ -468,7 +474,7 @@ test('the eye and "Show only" cover nothing of a part\'s row in the narrowest pa
 
 test('another project starts with every part in view, and one part alone has nothing to be shown without', async ({ page }) => {
   await openCar(page);
-  await only(page, 'side_pod').click();
+  await showOnly(page, 'side_pod');
   await shows(page, ['side_pod']);
   const palette = page.getByRole('dialog', { name: 'Command palette' });
   await page.keyboard.press('Control+K');

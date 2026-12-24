@@ -64,7 +64,8 @@ test('a new nozzle checks the parts again and lists the status it changed (F-805
 
 test('one part with a target of its own is the only one listed', async ({ page }) => {
   const { errors } = await openEnclosure(page);
-  await retarget(page, '[data-action="target.choose.cover"]', { Material: 'PLA' });
+  await project(page).getByRole('button', { name: 'Cover', exact: true }).click();
+  await retarget(page, '[data-action="target.choose.cover"][data-target-line="tree"]', { Material: 'PLA' });
   await expect(list(page)).toContainText('1 part checked again: nothing changed.');
   await expect(list(page)).toContainText('PETG → PLA');
   await expect(list(page)).toContainText('Unchanged: Cover');

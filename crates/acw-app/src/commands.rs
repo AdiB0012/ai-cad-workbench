@@ -26,7 +26,7 @@ use crate::pictures::LookView;
 use crate::problem_report::{ReportView, Reports, SavedReport, WindowInfo};
 use crate::recent::Look;
 use crate::selection::Target;
-use crate::settings::{LimitSettings, PriceSettings};
+use crate::settings::{LimitSettings, PanelSettings, PriceSettings, Section};
 use crate::startup::SmokeReport;
 use crate::turn::TurnControl;
 use crate::workbench::{
@@ -1905,6 +1905,20 @@ pub async fn looks_set<R: Runtime>(
     on: bool,
 ) -> Result<Applied, Failure> {
     in_background(app, bench, move |wb, _| wb.set_looks(on)).await
+}
+
+/// Keeps which sections of the project panel are folded away.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn panel_set<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    closed: BTreeSet<Section>,
+) -> Result<Applied, Failure> {
+    in_background(app, bench, move |wb, _| {
+        wb.set_panel(PanelSettings { closed });
+        Ok(())
+    })
+    .await
 }
 
 /// Sets the limits of the AI turns from the next one on (F-209); the core

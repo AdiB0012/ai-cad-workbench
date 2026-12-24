@@ -189,6 +189,11 @@ export function featureOfFace(face: string): string {
   return face.split(/[[./]/, 1)[0] ?? face;
 }
 
+/** Whether `feature` made the face `name`: its own, or one that a pattern or a mirror copied, which the name says after its `/`. */
+export function madeBy(feature: string, name: string): boolean {
+  return name.split('/').some((own) => featureOfFace(own) === feature);
+}
+
 /** One hole's correction for its part alone, such as "Inserts: Ø 4.404 → 4.504 mm". */
 export function featureLine(part: string, change: FeatureCorrection, kind: string): string {
   const { feature, was_mm, now_mm } = change;
