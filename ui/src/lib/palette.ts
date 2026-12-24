@@ -14,7 +14,7 @@ export interface PaletteEntry {
  * Lower case without accents, so "ansicht" finds "Ansicht", "a" finds "ä"
  * and "schliessen" finds "schließen".
  */
-function fold(text: string): string {
+export function fold(text: string): string {
   return text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/ß/g, 'ss');
 }
 

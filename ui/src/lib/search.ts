@@ -1,0 +1,135 @@
+// What the command palette finds in the model (spec section 7): parts,
+// features and parameters by name, beside the actions (NF-20). Picking one
+// goes to it: a part is selected and the view turns to it, a feature and a
+// parameter get the focus in the project tree.
+import type { Actions } from './actions';
+import type { CoreState } from './core-state.svelte';
+import type { MessageKey } from './i18n/index.svelte';
+import { fold, paletteEntries, type PaletteEntry } from './palette';
+import type { View } from './view.svelte';
+import { pickedParts } from './visibility';
+
+/** Where picking a found thing leads. */
+export type Place = { part: string; feature?: string } | { parameter: string };
+
+/** A part, feature or parameter in the palette's list. */
+export interface FoundEntry extends PaletteEntry {
+  /** What it is, such as "extrude in floor". */
+  note: string;
+  place: Place;
+  /** The action that does the same, which the list then leaves out. */
+  twin?: string;
+}
+
+export interface SearchResult {
+  entries: (PaletteEntry | FoundEntry)[];
+  /** How many more parts, features and parameters match than the list shows. */
+  more: number;
+}
+
+type Translate = (key: MessageKey, params?: Record<string, string>) => string;
+type Model = Pick<CoreState, 'parts' | 'parameters'>;
+
+/** The most parts, features and parameters the list shows: a letter may match hundreds. */
+export const MOST_FOUND = 50;
+
+/** Names as people type them: "front wing" finds `front_wing`. */
+const spoken = (text: string) => fold(text).replace(/_/g, ' ');
+
+/** Everything in the model that has a name, parts first. */
+function named(model: Model, t: Translate): FoundEntry[] {
+  return [
+    ...model.parts.map(({ id }) => ({
+      id: `find.part.${id}`,
+      title: id,
+      note: t('palette.part'),
+      enabled: true,
+      place: { part: id },
+      twin: `selection.part.${id}`,
+    })),
+    ...model.parts.flatMap((part) =>
+      part.features.map(({ id, kind }) => ({
+        id: `find.feature.${part.id}.${id}`,
+        title: id,
+        note: t('palette.feature', { kind, part: part.id }),
+        enabled: true,
+        place: { part: part.id, feature: id },
+      })),
+    ),
+    ...model.parameters.map(({ name, value, expression }) => ({
+      id: `find.parameter.${name}`,
+      title: name,
+      note: t('palette.parameter', { value: value ?? expression }),
+      enabled: true,
+      place: { parameter: name },
+    })),
+  ];
+}
+
+/**
+ * What the palette lists for `query`, best first: the model's own names that
+ * read exactly so, then what starts with the query, then the other names and
+ * the other actions that hold its words, then features found through their
+ * kind or part, and last the actions that cannot run now. An action that
+ * starts with a name from the model, as German ones do, comes after the
+ * thing itself. Without a query it lists the actions alone.
+ */
+export function searchEntries(actions: Actions, model: Model, query: string, t: Translate, locale: string): SearchResult {
+  const matching = paletteEntries(actions, query, t, locale);
+  const words = spoken(query).split(/\s+/).filter(Boolean);
+  if (words.length === 0) return { entries: matching, more: 0 };
+  const start = words.join(' ');
+
+  /** How well a name fits: 0 exactly, 1 its start, 2 it holds the words, 3 only with its kind or part. */
+  const rank = (entry: FoundEntry): number | null => {
+    const name = spoken(entry.title);
+    if (name === start) return 0;
+    if (name.startsWith(start)) return 1;
+    if (words.every((w) => name.includes(w))) return 2;
+    const about = `${name} ${spoken(entry.note)}`;
+    return words.every((w) => about.includes(w)) ? 3 : null;
+  };
+  const found = named(model, t)
+    .map((entry, at) => ({ entry, at, rank: rank(entry) }))
+    .filter((f): f is typeof f & { rank: number } => f.rank !== null)
+    .sort((a, b) => a.rank - b.rank || a.at - b.at);
+  const shown = found.slice(0, MOST_FOUND);
+  const ranked = (n: number) => shown.filter((f) => f.rank === n).map((f) => f.entry);
+
+  const twins = new Set(shown.map((f) => f.entry.twin));
+  const listed = matching.filter((action) => !twins.has(action.id));
+  const begins = ({ id, enabled }: PaletteEntry) => {
+    const action = actions.get(id);
+    return enabled && fold(t((action.title ?? action.label)())).startsWith(start);
+  };
+  return {
+    entries: [
+      ...ranked(0),
+      ...listed.filter(begins),
+      ...ranked(1),
+      ...ranked(2),
+      ...listed.filter((action) => action.enabled && !begins(action)),
+      ...ranked(3),
+      ...listed.filter((action) => !action.enabled),
+    ],
+    more: found.length - shown.length,
+  };
+}
+
+/** Goes to what the user picked: selects it and brings it into view. */
+export function goTo(core: CoreState, view: View, place: Place): void {
+  if ('parameter' in place) {
+    view.show({ parameter: place.parameter });
+    return;
+  }
+  const { part, feature } = place;
+  if (feature === undefined) {
+    void core.selectTarget({ part: { part } }, false);
+  } else {
+    // Another part's selection would keep the window's panels on that part.
+    if (core.selectedRefs.length > 0 && pickedParts(core).some((id) => id !== part)) void core.clearSelection();
+    core.select(part, feature);
+    view.show({ part, feature });
+  }
+  view.frame(part, null);
+}

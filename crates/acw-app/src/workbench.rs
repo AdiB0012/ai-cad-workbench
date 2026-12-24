@@ -35,6 +35,7 @@ use crate::printers::{DEFAULT_PRINTER, Printers, PrintersView};
 use crate::prints::PrintView;
 use crate::privacy::PrivacyView;
 use crate::problems::{LastRun, Problems, SessionLog};
+use crate::rebuild_time::{Meter, RebuildView};
 use crate::recent::{HasProject, Look, Recent, RecentView};
 use crate::selection::{Selected, Target};
 use crate::settings::{AppSettings, LimitSettings, ProviderKind};
@@ -118,6 +119,9 @@ pub struct Slices {
     /// Each part's print checks against its target, in the model's order
     /// (F-504, F-802).
     pub checks: Vec<crate::checks::PartChecksView>,
+    /// How long the last rebuild took, for the status bar. `None` until the
+    /// open project has rebuilt a part (NF-02).
+    pub rebuild: Option<RebuildView>,
     /// What the last change of target did, until the user closes the list
     /// (F-805).
     pub target_change: Option<TargetChangeView>,
@@ -711,14 +715,21 @@ impl Open {
         self.session.project().root()
     }
 
-    /// What a turn's calls run on, at the time `at`, under the turn's stop.
-    fn turn_host<'a>(&'a mut self, at: &'a str, control: Option<&'a TurnControl>) -> TurnHost<'a> {
+    /// What a turn's calls run on, at the time `at`, under the turn's stop,
+    /// with `meter` to time what they rebuild.
+    fn turn_host<'a>(
+        &'a mut self,
+        at: &'a str,
+        control: Option<&'a TurnControl>,
+        meter: &'a Meter,
+    ) -> TurnHost<'a> {
         TurnHost {
             path: &mut self.path,
             log: &mut self.log,
             project: self.session.project().root(),
             at,
             control,
+            meter,
         }
     }
 }
@@ -742,6 +753,8 @@ pub struct Workbench {
     /// Why the last save of the open project did not work.
     save_error: Option<Failure>,
     geometry: MakeGeometry,
+    /// Times the open project's rebuilds.
+    meter: Meter,
     /// The viewport's parts, in the model's order.
     view: Vec<Viewed>,
     /// The ghost, while a build's change or a fix waits for the user: each
@@ -899,6 +912,7 @@ impl Workbench {
             shown: Slices::default(),
             save_error: None,
             geometry: Arc::new(|_: &Path| Box::new(NoWorker)),
+            meter: Meter::default(),
             view: Vec::new(),
             ghost: Vec::new(),
             stood: Vec::new(),
@@ -1917,6 +1931,7 @@ impl Workbench {
         self.target_changes = TargetChanges::default();
         self.selection.clear();
         self.failed = None;
+        self.meter.reset();
         // The images attached to the next message stay, as its text does.
         let mut next = Conversation::starting_at(self.chat.next_id());
         next.take_draft(&mut self.chat);
@@ -1930,6 +1945,7 @@ impl Workbench {
         self.phase = match opening {
             Opening::Ready(opened) => {
                 let geometry = (self.geometry)(opened.session.project().root());
+                let geometry = self.meter.time(geometry);
                 let catalog = Arc::clone(&self.catalog);
                 let programs = self.programs.clone();
                 let problems = self.problems.clone();
@@ -2208,6 +2224,7 @@ impl Workbench {
         based_on: u64,
         at: &str,
     ) -> Result<EditResult, Failure> {
+        let meter = self.meter.clone();
         let Open { session, path, log } = self.open_mut()?;
         an_edit(path, tool)?;
         check_base(path, based_on)?;
@@ -2222,7 +2239,7 @@ impl Workbench {
             journal: session.journal(),
             log,
         };
-        let envelope = path.hand(request, label, based_on, &mut sinks);
+        let envelope = meter.unless(refused, || path.hand(request, label, based_on, &mut sinks));
         // While a fix waits as a preview, the edit is refused and the
         // failure stays on show.
         if !path.transactions().is_staging() {
@@ -2336,23 +2353,27 @@ impl Workbench {
             .and_then(|failed| failed.calls(index))
             .ok_or_else(no_fix)?;
         self.fix_back(at)?;
+        let meter = self.meter.clone();
         let Open { path, log, .. } = self.open_mut()?;
         let revision = path.transactions().revision();
         path.begin_recovery(revision, at, log)
             .map_err(|err| Failure::new("refused", err.to_string()))?;
-        for call in &calls {
-            let request = Request {
-                tool: &call.tool,
-                input: &call.input,
-                confirmation: None,
-                at,
-            };
-            // The search tried these calls, so only the worker's own
-            // trouble, such as a crash, stops one here.
-            if let Some(err) = path.call(&Context::user(), request, log).error {
-                let _ = path.reject(&Context::user(), at, log);
-                return Err(Failure::new("fix_failed", err.to_string()));
-            }
+        let stopped = meter.unless(Option::is_some, || {
+            calls.iter().find_map(|call| {
+                let request = Request {
+                    tool: &call.tool,
+                    input: &call.input,
+                    confirmation: None,
+                    at,
+                };
+                path.call(&Context::user(), request, log).error
+            })
+        });
+        // The search tried these calls, so only the worker's own trouble,
+        // such as a crash, stops one here.
+        if let Some(err) = stopped {
+            let _ = path.reject(&Context::user(), at, log);
+            return Err(Failure::new("fix_failed", err.to_string()));
         }
         if let Some(failed) = &mut self.failed {
             failed.preview(Some(index));
@@ -2442,6 +2463,7 @@ impl Workbench {
         based_on: u64,
         at: &str,
     ) -> Result<EditResult, Failure> {
+        let meter = self.meter.clone();
         let Open { path, .. } = self.open_mut()?;
         an_edit(path, tool)?;
         check_base(path, based_on)?;
@@ -2451,7 +2473,8 @@ impl Workbench {
             confirmation: None,
             at,
         };
-        Ok(path.preview(request, based_on).into())
+        let answer = meter.unless(refused, || path.preview(request, based_on));
+        Ok(answer.into())
     }
 
     /// A hand edit that takes several calls, such as a shape and the
@@ -2466,6 +2489,7 @@ impl Workbench {
         based_on: u64,
         at: &str,
     ) -> Result<EditResult, Failure> {
+        let meter = self.meter.clone();
         let Open { session, path, log } = self.open_mut()?;
         let requests = requests(path, calls, at)?;
         check_base(path, based_on)?;
@@ -2473,7 +2497,10 @@ impl Workbench {
             journal: session.journal(),
             log,
         };
-        let answers = path.hand_all(&requests, label, based_on, at, &mut sinks);
+        let answers = meter.unless(
+            |answers: &Vec<Envelope>| answers.iter().any(refused),
+            || path.hand_all(&requests, label, based_on, at, &mut sinks),
+        );
         // As after any edit, an older failure's fixes go, unless one of
         // them waits as a preview.
         if !path.transactions().is_staging() {
@@ -2492,10 +2519,14 @@ impl Workbench {
         based_on: u64,
         at: &str,
     ) -> Result<EditDraft, Failure> {
+        let meter = self.meter.clone();
         let Open { path, .. } = self.open_mut()?;
         let requests = requests(path, calls, at)?;
         check_base(path, based_on)?;
-        let (answers, previewed) = path.preview_all(&requests, based_on);
+        let (answers, previewed) = meter.unless(
+            |(answers, _): &(Vec<Envelope>, _)| answers.iter().any(refused),
+            || path.preview_all(&requests, based_on),
+        );
         let committed = path.transactions().state().clone();
         let preview = previewed.map(|after| {
             let ghost: Vec<Viewed> = altered(&viewed_keys(&self.view), after.shown)
@@ -2830,7 +2861,7 @@ impl Workbench {
             // A turn ends with its project.
             return None;
         };
-        let mut host = open.turn_host(at, control.as_deref());
+        let mut host = open.turn_host(at, control.as_deref(), &self.meter);
         let finished = self.chat.finish(turn, text, outcome, &mut host);
         self.settle(finished, &ctx, at)
     }
@@ -2853,7 +2884,7 @@ impl Workbench {
         let Phase::Open(open) = &mut self.phase else {
             return Err(Failure::new("no_project", "no project is open"));
         };
-        let mut host = open.turn_host(at, Some(&turn.control));
+        let mut host = open.turn_host(at, Some(&turn.control), &self.meter);
         let finished = self.chat.confirm(allow, &mut host).map_err(agent_failure)?;
         Ok(self.settle(finished, &ctx, at).map(|next| ChatTurn {
             id: next.id,
@@ -2932,7 +2963,9 @@ impl Workbench {
         if let Some(turn) = self.chat.turn() {
             self.chat_finish(turn, String::new(), Outcome::Stopped(cause), at);
         } else if let Phase::Open(open) = &mut self.phase
-            && self.chat.stop_waiting(cause, &mut open.turn_host(at, None))
+            && self
+                .chat
+                .stop_waiting(cause, &mut open.turn_host(at, None, &self.meter))
         {
             let ctx = self.chat.context();
             self.settle(Finished::Idle, &ctx, at);
@@ -3124,6 +3157,7 @@ impl Workbench {
                         state,
                     ),
                     checks: self.checks.clone(),
+                    rebuild: self.meter.view(),
                     // `publish` adds it: it reads the slices above.
                     target_change: None,
                     first_run: crate::first_run::FirstRunView::default(),
@@ -3235,6 +3269,11 @@ impl Workbench {
         }
         self.target_changes.follow(&now);
         now.target_change = self.target_changes.list().cloned();
+        // The rebuilds of this change are done, unless parts still wait for
+        // theirs, as after a project opens: those belong to it too.
+        if !self.parts_waiting() {
+            self.meter.begin();
+        }
         let patch = diff(&self.shown, &now)?;
         let base = self.revision;
         self.revision += 1;
@@ -3434,11 +3473,15 @@ impl Workbench {
     /// Whether a part of the model or of the ghost waits for the rebuild
     /// that makes its meshes, or the search for fixes has more to try.
     pub fn view_waiting(&self) -> bool {
+        self.parts_waiting() || self.failed.as_ref().is_some_and(Failed::is_searching)
+    }
+
+    /// Whether a part of the model or of the ghost waits for its rebuild.
+    fn parts_waiting(&self) -> bool {
         self.view
             .iter()
             .chain(&self.ghost)
             .any(|v| v.mesh.state == MeshState::Building)
-            || self.failed.as_ref().is_some_and(Failed::is_searching)
     }
 
     /// Rebuild the first part that waits for its meshes, as a command of
@@ -3459,7 +3502,9 @@ impl Workbench {
         } else if let Phase::Open(open) = &mut self.phase
             && let Some(failed) = self.failed.as_mut().filter(|f| f.is_searching())
         {
-            open.path.search(failed.search());
+            // The search tries variants, none of which is the model.
+            self.meter
+                .unless(|_| true, || open.path.search(failed.search()));
         } else {
             return false;
         }
@@ -3553,6 +3598,8 @@ struct TurnHost<'a> {
     at: &'a str,
     /// The turn's stop: a stop cancels the call or Verify that runs.
     control: Option<&'a TurnControl>,
+    /// Times what each call rebuilds.
+    meter: &'a Meter,
 }
 
 impl TurnHost<'_> {
@@ -3580,7 +3627,15 @@ impl Host for TurnHost<'_> {
             at: self.at,
         };
         let (path, log) = (&mut *self.path, &mut *self.log);
-        let envelope = Self::work(self.control, || path.call(ctx, request, log))?;
+        // Each call is a change of its own: added up, a build of forty calls
+        // would seem to take forty times what its part does. A refused one
+        // changes nothing, and the search for its fixes tries variants
+        // (F-214).
+        self.meter.begin();
+        let envelope = self.meter.unless(
+            |done: &Option<Envelope>| !done.as_ref().is_some_and(|e| e.ok),
+            || Self::work(self.control, || path.call(ctx, request, log)),
+        )?;
         // An envelope is plain data; should it ever not serialise, the
         // model and the window still hear that the call failed.
         Some(Answered {
@@ -3601,7 +3656,13 @@ impl Host for TurnHost<'_> {
     fn verify(&mut self, plan: &PlanInput, depth: Depth, parts: Option<&[String]>) -> Verdict {
         let path = &mut *self.path;
         // A turn stopped first measures nothing; the loop sees the stop.
-        Self::work(self.control, || path.verify(plan, depth, parts))
+        // Verify tries the plan's sizes a little larger and smaller, which
+        // is not the model either.
+        self.meter
+            .unless(
+                |_| true,
+                || Self::work(self.control, || path.verify(plan, depth, parts)),
+            )
             .unwrap_or(Verdict { checks: Vec::new() })
     }
 
@@ -3615,7 +3676,13 @@ impl Host for TurnHost<'_> {
 
     fn look(&mut self) -> Option<acw_agent::Look> {
         let (path, project) = (&mut *self.path, self.project);
-        Self::work(self.control, || pictured(path, project)).flatten()
+        // What is built again for its pictures is no change of the model.
+        self.meter
+            .unless(
+                |_| true,
+                || Self::work(self.control, || pictured(path, project)),
+            )
+            .flatten()
     }
 
     fn mark(&self) -> usize {
@@ -3835,6 +3902,11 @@ fn diff(before: &Slices, after: &Slices) -> Option<Map<String, Value>> {
     (!changed.is_empty()).then_some(changed)
 }
 
+/// Whether the core refused the call, so the model is what it was.
+fn refused(answer: &Envelope) -> bool {
+    !answer.ok
+}
+
 /// Whether two paths name the same folder, even when written differently.
 fn same_folder(a: &Path, b: &Path) -> bool {
     let canonical = |p: &Path| fs::canonicalize(p).unwrap_or_else(|_| PathBuf::from(p));
@@ -3844,6 +3916,8 @@ fn same_folder(a: &Path, b: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use std::sync::atomic::Ordering;
+    use std::time::Duration;
 
     use tempfile::TempDir;
 
@@ -3875,11 +3949,22 @@ mod tests {
         (wb, folder)
     }
 
+    /// A meter whose clock goes on by `step` milliseconds each time it is
+    /// read: a rebuild reads it twice, so each takes one step.
+    fn ticking(step: u64) -> Meter {
+        let now = std::sync::atomic::AtomicU64::new(0);
+        Meter::with_clock(Arc::new(move || {
+            Duration::from_millis(now.fetch_add(step, Ordering::Relaxed))
+        }))
+    }
+
     /// A project with a plate: a sketch and an extrude as thick as
-    /// `base_t`, rebuilt by a geometry that takes every request as built.
+    /// `base_t`, rebuilt by a geometry that takes every request as built,
+    /// in no time.
     fn plate(dir: &TempDir) -> Workbench {
         let folder = dir.path().join("plate");
         let mut wb = Workbench::new();
+        wb.meter = ticking(0);
         wb.create(&folder, AT).unwrap();
         assert!(wb.set_parameter("base_t", "4 mm", AT));
         wb.close().unwrap();
@@ -4125,8 +4210,12 @@ mod tests {
         assert!(wb.build_view());
         let patch = wb.publish().unwrap();
         // The checks follow the rebuild, and the parts too: the rebuild
-        // gives the part its mass (F-504, F-600).
-        assert_eq!(keys(&patch), ["checks", "meshes", "parts", "plates"]);
+        // gives the part its mass (F-504, F-600). The window hears how long
+        // it took (NF-02).
+        assert_eq!(
+            keys(&patch),
+            ["checks", "meshes", "parts", "plates", "rebuild"]
+        );
         assert!(wb.snapshot().slices.parts[0].weight.is_some());
         let shown = mesh_of(&wb);
         assert_eq!(shown.state, MeshState::Ready);
@@ -4620,6 +4709,143 @@ mod tests {
         assert_eq!(mesh_of(&wb).bodies[0].handle, first);
         assert!(!wb.view_waiting());
         assert_eq!(geometry.rebuilds(), after);
+    }
+
+    /// The window's last reading: its milliseconds and how many parts.
+    fn rebuilt(wb: &Workbench) -> Option<(u64, usize)> {
+        let reading = wb.snapshot().slices.rebuild;
+        reading.map(|reading| (reading.ms, reading.parts))
+    }
+
+    #[test]
+    fn the_window_hears_how_long_the_last_rebuild_took() {
+        let dir = TempDir::new().unwrap();
+        let geometry = Meshes::default();
+        let mut wb = plate(&dir);
+        let folder = PathBuf::from(&project(&wb.snapshot().slices).folder);
+        // Two parts, so opening the project takes two rebuilds.
+        let plate = fs::read_to_string(folder.join("parts/plate.feat.json")).unwrap();
+        wb.close().unwrap();
+        wb.publish();
+        assert_eq!(rebuilt(&wb), None);
+        fs::write(
+            folder.join("parts/lid.feat.json"),
+            plate
+                .replace("\"plate\"", "\"lid\"")
+                .replace("\"base_t\"", "\"2 mm\""),
+        )
+        .unwrap();
+        let intent = fs::read_to_string(folder.join("intent.jsonl")).unwrap();
+        fs::write(
+            folder.join("intent.jsonl"),
+            intent.clone() + &intent.replace("\"plate\"", "\"lid\"").replace("i-1", "i-2"),
+        )
+        .unwrap();
+        wb.meter = ticking(70);
+        let kernel = geometry.clone();
+        wb.set_geometry(Arc::new(move |root: &Path| {
+            Box::new(Meshes {
+                root: Some(root.to_path_buf()),
+                ..kernel.clone()
+            })
+        }));
+        wb.open(&folder, AT).unwrap();
+        wb.publish();
+        assert_eq!(rebuilt(&wb), None, "nothing is rebuilt yet");
+        settle(&mut wb);
+        assert_eq!(rebuilt(&wb), Some((140, 2)), "opening is one reading");
+
+        // An edit rebuilds the part it changes.
+        assert!(wb.set_parameter("base_t", "5 mm", AT));
+        wb.publish();
+        assert_eq!(rebuilt(&wb), Some((70, 1)));
+        let after = geometry.rebuilds();
+
+        // An undo goes back to a rebuild the gate kept, and a refused edit
+        // leaves the model as it was: neither is a rebuild of the model.
+        wb.undo(shown_revision(&wb), AT).unwrap();
+        wb.publish();
+        assert_eq!(geometry.rebuilds(), after);
+        assert_eq!(rebuilt(&wb), Some((70, 1)));
+        *geometry.fail.lock().unwrap() = Some(ToolError::new(
+            acw_tools::ErrorCode::KernelFailed,
+            "the plate does not fit",
+        ));
+        assert!(!wb.set_parameter("base_t", "6 mm", AT));
+        wb.publish();
+        assert_eq!(rebuilt(&wb), Some((70, 1)));
+
+        wb.close().unwrap();
+        wb.publish();
+        assert_eq!(rebuilt(&wb), None, "no project, no reading");
+    }
+
+    #[test]
+    fn a_refused_edit_leaves_the_last_rebuild_however_far_it_got() {
+        let dir = TempDir::new().unwrap();
+        let geometry = Meshes::default();
+        let mut wb = meshed(&dir, geometry.clone());
+        wb.meter = ticking(10);
+        wb.close().unwrap();
+        wb.open(&dir.path().join("plate"), AT).unwrap();
+        settle(&mut wb);
+        assert_eq!(rebuilt(&wb), Some((10, 1)));
+        let based_on = shown_revision(&wb);
+        // Sets the thickness to each of `mm` in turn.
+        let thick = |mm: &[&str]| -> Vec<EditCall> {
+            let input = |mm: &&str| serde_json::json!({ "name": "base_t", "value": mm });
+            let call = |mm| EditCall {
+                tool: "set_parameter".into(),
+                input: input(mm),
+            };
+            mm.iter().map(call).collect()
+        };
+        // Each call of the edit rebuilds the plate, and their times add up.
+        let done = wb.edit_all(&thick(&["5 mm", "6 mm"]), "Thicker", based_on, AT);
+        assert!(done.unwrap().ok);
+        wb.publish();
+        assert_eq!(rebuilt(&wb), Some((20, 1)));
+
+        // The first call rebuilds the plate, then the core refuses the next.
+        let based_on = shown_revision(&wb);
+        let before = geometry.rebuilds();
+        let done = wb.edit_all(&thick(&["8 mm", "none"]), "Thicker", based_on, AT);
+        assert!(!done.unwrap().ok);
+        assert_eq!(geometry.rebuilds(), before + 1);
+        wb.publish();
+        assert_eq!(rebuilt(&wb), Some((20, 1)));
+
+        // A preview counts too: it rebuilds once, with every call made.
+        let draft = wb.preview_all(&thick(&["7 mm", "9 mm"]), based_on, AT);
+        assert!(draft.unwrap().result.ok);
+        wb.publish();
+        assert_eq!(rebuilt(&wb), Some((10, 1)));
+    }
+
+    #[test]
+    fn what_a_build_or_a_search_tries_is_not_the_last_rebuild() {
+        // Verify and the calls of a turn (F-204): the plate's call rebuilt
+        // it once.
+        let dir = TempDir::new().unwrap();
+        let geometry = Meshes::default();
+        let mut wb = reviewing(&dir, geometry.clone());
+        wb.publish();
+        assert_eq!(rebuilt(&wb), Some((0, 1)));
+
+        // The search for fixes tries variants (F-214).
+        let dir = TempDir::new().unwrap();
+        let mut wb = rounded(&dir, "2 mm");
+        wb.meter = ticking(10);
+        wb.close().unwrap();
+        wb.open(&dir.path().join("plate"), AT).unwrap();
+        settle(&mut wb);
+        assert_eq!(rebuilt(&wb), Some((10, 1)));
+        let shown = wb.revision();
+        assert!(!wb.set_parameter("rim_r", "8 mm", AT));
+        settle(&mut wb);
+        assert_eq!(fixes(&wb).fixes.len(), 2);
+        assert!(wb.revision() > shown);
+        assert_eq!(rebuilt(&wb), Some((10, 1)));
     }
 
     #[test]

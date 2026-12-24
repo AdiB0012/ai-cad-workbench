@@ -200,6 +200,10 @@ struct SavedEntry {
     limit: Option<SavedReached>,
     #[serde(default, skip_serializing_if = "is_false")]
     thought: bool,
+    /// The model that gave the reply, by its provider and id. A file of an
+    /// app that did not keep it has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    model: Option<String>,
 }
 
 /// An attached image: that there was one, not its pixels.
@@ -523,6 +527,7 @@ fn save_entry(entry: &Entry, before: u64) -> Option<SavedEntry> {
             used: r.used,
         }),
         thought: entry.thought,
+        model: entry.model.clone(),
     })
 }
 
@@ -637,6 +642,7 @@ fn read_entry(saved: SavedEntry, ids: &Ids) -> Result<Entry, Unreadable> {
         used: r.used,
     });
     entry.thought = saved.thought;
+    entry.model = saved.model;
     Ok(entry)
 }
 
@@ -838,7 +844,8 @@ impl Conversation {
             if seen.contains(&reply) {
                 return Err(Unreadable("its reply under way had ended".into()));
             }
-            let mut lost = Entry::new(reply, Role::Assistant);
+            // It ran on the model of the last turn.
+            let mut lost = Entry::reply(reply, &chat.model);
             lost.state = State::Interrupted;
             chat.entries.push(lost);
             chat.entries.sort_by_key(|e| e.id);

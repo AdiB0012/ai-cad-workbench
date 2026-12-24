@@ -450,6 +450,10 @@ pub struct Entry {
     /// The model reasoned in this reply, whether or not its reasoning came
     /// back: a reply cut off without text spent its tokens on it (F-302).
     pub thought: bool,
+    /// The model that gave the reply, as [`Conversation::set_model`] named
+    /// it: the user can switch in mid-conversation (UC-08). `None` for the
+    /// user's message, and for a reply whose model nobody named.
+    pub model: Option<String>,
 }
 
 impl Entry {
@@ -471,7 +475,15 @@ impl Entry {
             taken_back: false,
             limit: None,
             thought: false,
+            model: None,
         }
+    }
+
+    /// A reply of `model`; an empty name is no name.
+    fn reply(id: u64, model: &str) -> Self {
+        let mut entry = Self::new(id, Role::Assistant);
+        entry.model = Some(model.to_string()).filter(|m| !m.is_empty());
+        entry
     }
 }
 
@@ -1610,7 +1622,7 @@ impl Conversation {
     fn next_reply(&mut self) -> Option<(u64, ChatRequest)> {
         let request = self.request()?;
         let id = self.take_id();
-        let mut entry = Entry::new(id, Role::Assistant);
+        let mut entry = Entry::reply(id, &self.model);
         entry.state = State::Streaming;
         self.entry_changed(id);
         self.entries.push(entry);

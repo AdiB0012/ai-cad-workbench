@@ -4,6 +4,7 @@
 // Test helpers sit outside #[test] functions, where clippy.toml allows unwrap.
 #![allow(clippy::unwrap_used)]
 
+use std::io::{Read, Write};
 use std::path::Path;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -201,7 +202,53 @@ fn every_connection_reaches_the_window_in_the_log() {
             "host": "api.example.com",
             "port": 443,
             "allowed": false,
-            "local_only": true
+            "local_only": true,
+            "open": false
         }])
     );
+}
+
+/// The status bar counts the connections under way (F-304), so the window
+/// hears of each one when it begins and again when its reply ends.
+#[test]
+fn a_connection_shows_as_open_until_its_reply_is_read() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let (app, window) = app(dir.path());
+    invoke(&window, "privacy_set_local_only", json!({ "on": true })).unwrap();
+    let (tx, rx) = mpsc::channel();
+    app.listen("state:patch", move |event| {
+        let _ = tx.send(serde_json::from_str::<Value>(event.payload()).unwrap());
+    });
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = server.local_addr().unwrap().port();
+    let answering = std::thread::spawn(move || {
+        let (mut stream, _) = server.accept().unwrap();
+        let _ = stream.read(&mut [0; 1024]).unwrap();
+        stream
+            .write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nok")
+            .unwrap();
+    });
+    let shows = |open: bool| {
+        let patch = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        let log = &patch["set"]["privacy"]["connections"];
+        assert_eq!(log.as_array().unwrap().len(), 1);
+        assert_eq!(log[0]["port"], port);
+        assert_eq!(log[0]["open"], open);
+    };
+    let net = app.state::<Bench>().net().unwrap();
+    let mut reply = tauri::async_runtime::block_on(async {
+        let request = net
+            .request(acw_net::Method::GET, &format!("http://127.0.0.1:{port}/"))
+            .unwrap();
+        net.send("model: test", request).await.unwrap()
+    });
+    shows(true);
+    let read = tauri::async_runtime::block_on(async {
+        let text = reply.chunk().await.unwrap();
+        assert_eq!(reply.chunk().await, Ok(None));
+        text
+    });
+    assert_eq!(read.as_deref(), Some(&b"ok"[..]));
+    shows(false);
+    answering.join().unwrap();
 }

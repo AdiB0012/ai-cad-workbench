@@ -656,9 +656,13 @@ async fn each_step_that_calls_tools_is_a_reply_and_the_next_brings_its_results()
         }
     );
     assert_eq!(setup.left().len(), 2, "its files stay while it waits");
+    // One program runs, so one connection is open, also across a step.
+    let open = || -> Vec<bool> { net.log().connections.iter().map(|c| c.open).collect() };
+    assert_eq!(open(), [true]);
 
     let second = answered(first, &one);
     let two = ask_for(&adapter, &second).await.result.unwrap();
+    assert_eq!(open(), [false, true]);
     assert_eq!(
         two,
         Reply {
@@ -733,6 +737,7 @@ async fn each_step_that_calls_tools_is_a_reply_and_the_next_brings_its_results()
         log.iter()
             .all(|c| c.allowed && c.host == "api.anthropic.com" && c.purpose == "claude_code")
     );
+    assert_eq!(open(), [false; 3], "the program stopped");
     assert!(setup.left().is_empty(), "nothing is left in the folder");
 }
 

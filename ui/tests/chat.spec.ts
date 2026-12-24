@@ -37,7 +37,7 @@ test('a message gets a reply that streams in and stays in the conversation', asy
   await expect(messages(page).nth(0)).toContainText('How thick is the base?');
   await expect(messages(page).nth(1)).toHaveAttribute('data-state', 'streaming');
   await expect(messages(page).nth(1)).toHaveAttribute('data-state', 'done');
-  await expect(messages(page).nth(1)).toHaveText(/Assistant:\s*The base is 4 mm thick\./);
+  await expect(messages(page).nth(1)).toHaveText(/Assistant:\s*Mock model\s*The base is 4 mm thick\./);
 
   // Shift+Enter starts a new line; the second message carries both.
   await box(page).fill('Why');

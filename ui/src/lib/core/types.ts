@@ -323,6 +323,8 @@ export interface Slices {
   targets: TargetChoices;
   /** Each part's print checks against its target, in the model's order (F-504, F-802). */
   checks: PartChecks[];
+  /** How long the last rebuild took, or `null` until the project has rebuilt a part (NF-02). */
+  rebuild: RebuildView | null;
   /** What the last change of target did, until the user closes the list, or `null` (F-805). */
   target_change: TargetChangeView | null;
   /** The first-run guide (spec section 7, "First run"). */
@@ -333,6 +335,15 @@ export interface Slices {
   last_run: LastRunView | null;
   /** The projects opened last, for the start page and the project menu (ACW-96). */
   recent: RecentView;
+}
+
+/** What the last change that rebuilt something took (NF-02). A change that needs no rebuild, such as most undos, leaves it. */
+export interface RebuildView {
+  ms: number;
+  /** How many parts were rebuilt. */
+  parts: number;
+  /** The geometry kernel started for it, which takes longer than most rebuilds. */
+  with_start: boolean;
 }
 
 /** A run of the app that did not end as it should (NF-16). */
@@ -877,6 +888,8 @@ export interface ConnectionView {
   allowed: boolean;
   /** Whether local-only mode was on. */
   local_only: boolean;
+  /** Whether it is under way: its reply is not read to the end yet. */
+  open: boolean;
 }
 
 export type Vec3 = [number, number, number];
@@ -1471,6 +1484,8 @@ export interface ChatMessage {
   looked: string[];
   /** What the assistant changed after it looked was taken back at this reply: the build is what Verify passed. */
   taken_back: boolean;
+  /** The id of the model that gave the reply, which the user can switch in mid-conversation (UC-08); `null` for the user's message. */
+  model: string | null;
 }
 
 /** The user's approval of a plan card. */

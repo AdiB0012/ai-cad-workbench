@@ -49,6 +49,7 @@ import type {
   PlanInput,
   PlanRaises,
   PreviewView,
+  RebuildView,
   RecentItem,
   RecoveryView,
   SavedCoupon,
@@ -933,7 +934,9 @@ export interface MockCore extends Core {
   /** The pictures the next builds have, or why they cannot be drawn; `null` for a plate's in place of each part's (F-206). */
   drawPictures(pictures: BuildPictures | Failure | null): void;
   /** Adds a connection to the log, as a request through the guard would (NF-17). */
-  logConnection(connection: ConnectionView): void;
+  logConnection(connection: Omit<ConnectionView, 'open'> & { open?: boolean }): void;
+  /** Ends the connections under way, as when their replies are read to the end. */
+  endConnections(): void;
   /** Counts `count` older connections as dropped from the core's log. */
   dropConnections(count: number): void;
   /** Makes every keychain call fail with `failure`, or work again with `null` (F-306). */
@@ -1655,6 +1658,7 @@ function emptySlices(): Slices {
     printers: { ...new MockPrinters().view(), editable: false },
     targets: { printers: [], materials: [] },
     checks: [],
+    rebuild: null,
     target_change: null,
     // A browser starts as an app in use does: the guide is closed until a
     // test or the user opens it (see `firstStart`).
@@ -1865,6 +1869,9 @@ export function createMockCore(
   const wayChanges = new Map<string, Record<string, WayChange>>();
   /** The model of the last patch, with its checks: a change of target is found against it (F-805). */
   let shownModel: ShownModel | null = null;
+  /** Each version of a part the kernel has built for this project, and whether the kernel runs at all. */
+  const rebuilt = new Set<string>();
+  let kernelRuns = false;
   /** The part versions a test made the geometry worker crash on, and why. */
   const crashes = new Map<string, { version: string; error: string }>();
   /** The parts built so far while they build one by one; `null` when all are at once. */
@@ -2082,6 +2089,7 @@ export function createMockCore(
       thought: false,
       looked: [],
       taken_back: false,
+      model,
     };
   }
 
@@ -2338,6 +2346,24 @@ export function createMockCore(
     };
   }
 
+  /**
+   * NF-02: what this change rebuilt, or `null` when the kernel had nothing
+   * to do, as for most undos: the core keeps what it built. The times are
+   * made up, the same each run, and the first one starts the kernel.
+   */
+  function rebuiltNow(sizesOf: (part: PartView) => ReturnType<typeof drawnSizes>): RebuildView | null {
+    const fresh = state.meshes
+      .filter((mesh) => mesh.state === 'ready' && mesh.bodies.length > 0)
+      .map((mesh) => state.parts.find((part) => part.id === mesh.part)!)
+      .map((part) => `${part.id} ${mockVersion(part, state.parameters, sizesOf(part))}`)
+      .filter((version) => !rebuilt.has(version));
+    if (fresh.length === 0) return null;
+    fresh.forEach((version) => rebuilt.add(version));
+    const with_start = !kernelRuns;
+    kernelRuns = true;
+    return { ms: 420 * fresh.length + (with_start ? 1300 : 0), parts: fresh.length, with_start };
+  }
+
   function publish(): void {
     // AD-14: whether a print is outdated is derived from the part as it is now.
     const { defaultOf } = editContext();
@@ -2360,6 +2386,7 @@ export function createMockCore(
       if (stopped.has(mesh.part)) return { part: mesh.part, state: 'failed', bodies: [], error: crashes.get(mesh.part)!.error };
       return builtParts && !builtParts.has(mesh.part) ? { part: mesh.part, state: 'building', bodies: [], error: null } : mesh;
     });
+    state.rebuild = state.project && (rebuiltNow(sizesOf) ?? state.rebuild);
     // F-111, F-117: the elements and the places, worked out from the model.
     Object.assign(state, laidOut(modelNow()));
     // F-506, F-801: how each part lies on the plate it is made for.
@@ -2500,6 +2527,7 @@ export function createMockCore(
     walls.clear();
     wayChanges.clear();
     crashes.clear();
+    rebuilt.clear();
     shownModel = null;
     for (const [part, results] of Object.entries(project.checks ?? {})) {
       found.set(part, { results: structuredClone(results), not_checked: [] });
@@ -2536,6 +2564,7 @@ export function createMockCore(
       printers: printers.view(),
       targets: mockTargets(printers.view(), materials.view(), project),
       checks: [],
+      rebuild: null,
       target_change: null,
       first_run: { ...firstRun },
       slicer: slicer.view(),
@@ -2752,6 +2781,7 @@ export function createMockCore(
         thought: false,
         looked: [],
         taken_back: false,
+        model: null,
       };
       state.chat = {
         ...state.chat,
@@ -2805,6 +2835,7 @@ export function createMockCore(
         thought: false,
         looked: [],
         taken_back: false,
+        model: null,
       };
       state.chat = {
         ...state.chat,
@@ -2854,6 +2885,7 @@ export function createMockCore(
         thought: false,
         looked: [],
         taken_back: false,
+        model: null,
       };
       staged = modelNow();
       state.chat = {
@@ -3516,7 +3548,11 @@ export function createMockCore(
       drawn = pictures;
     },
     logConnection(connection) {
-      privacy = { ...privacy, connections: [...privacy.connections, connection] };
+      privacy = { ...privacy, connections: [...privacy.connections, { open: false, ...connection }] };
+      publish();
+    },
+    endConnections() {
+      privacy = { ...privacy, connections: privacy.connections.map((c) => ({ ...c, open: false })) };
       publish();
     },
     failKeychain(failure) {
