@@ -72,7 +72,7 @@
       <ActionButton id="edit.undo"><Icon name="undo" /></ActionButton>
       <ActionButton id="edit.redo"><Icon name="redo" /></ActionButton>
       <span class="sep"></span>
-      <ActionButton id="projectPlan.toggle"><Icon name="plan" /></ActionButton>
+      <ActionButton id="project.plan.toggle"><Icon name="plan" /></ActionButton>
     {/if}
     <ActionButton id="library.open"><Icon name="library" /></ActionButton>
     <ActionButton id="settings.open"><Icon name="settings" /></ActionButton>

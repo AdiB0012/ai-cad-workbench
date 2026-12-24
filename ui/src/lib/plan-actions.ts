@@ -17,7 +17,7 @@ export function planLocked(core: CoreState): MessageKey | null {
 
 export function registerPlanActions(actions: Actions, core: CoreState, view: View): void {
   actions.register({
-    id: 'projectPlan.toggle',
+    id: 'project.plan.toggle',
     label: () => 'projectPlan.title',
     title: () => (view.planOpen ? 'projectPlan.close' : 'projectPlan.open'),
     enabled: () => core.project !== null && core.recovery === null,
@@ -47,7 +47,7 @@ export function registerPlanRows(actions: Actions, core: CoreState, view: View, 
     if (task) {
       return [
         actions.register({
-          id: `projectPlan.done.${id}`,
+          id: `project.plan.done.${id}`,
           label: () => 'projectPlan.done',
           title: () => 'projectPlan.doneTitle',
           ...shared,
@@ -60,7 +60,7 @@ export function registerPlanRows(actions: Actions, core: CoreState, view: View, 
     if (exists) {
       return [
         actions.register({
-          id: `projectPlan.show.${id}`,
+          id: `project.plan.show.${id}`,
           label: () => 'projectPlan.show',
           title: () => 'projectPlan.showTitle',
           ...shared,
@@ -73,7 +73,7 @@ export function registerPlanRows(actions: Actions, core: CoreState, view: View, 
     }
     return [
       actions.register({
-        id: `projectPlan.assistant.${id}`,
+        id: `project.plan.assistant.${id}`,
         label: () => 'projectPlan.assistant',
         title: () => 'projectPlan.assistantTitle',
         ...shared,
@@ -85,7 +85,7 @@ export function registerPlanRows(actions: Actions, core: CoreState, view: View, 
         },
       }),
       actions.register({
-        id: `projectPlan.byHand.${id}`,
+        id: `project.plan.byHand.${id}`,
         label: () => 'projectPlan.byHand',
         title: () => 'projectPlan.byHandTitle',
         ...shared,

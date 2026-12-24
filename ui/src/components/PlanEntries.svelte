@@ -46,7 +46,7 @@
   }: {
     plan: Plan;
     /** Names the actions: the plan view and a card can stand side by side. */
-    scope: 'projectPlan' | 'proposal';
+    scope: 'project.plan' | 'proposal';
     /** Why nothing can be edited now. */
     locked: MessageKey | null;
     /** Where the entries stand, for the project's own plan. */

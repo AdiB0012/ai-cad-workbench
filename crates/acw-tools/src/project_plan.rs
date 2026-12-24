@@ -42,7 +42,7 @@ pub fn propose(
             && plan.item(after.as_str()).is_none()
         {
             return Err(ToolError::invalid(
-                &format!("items[{n}].after"),
+                format!("items[{n}].after"),
                 format!("there is no entry {:?} in the plan", after.as_str()),
             ));
         }

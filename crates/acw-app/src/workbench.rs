@@ -7303,10 +7303,18 @@ mod tests {
         assert_eq!(planned(&wb), of_the_car);
         // The model hears that it was accepted, and gets the plan with the
         // summary, but not the sentences in it.
-        let sent = sent(&mut wb, "What is next?");
-        assert!(sent.contains("The user accepted this project plan."));
-        assert!(sent.contains(r#"\\\"open\\\":true"#) || sent.contains(r#"\"open\":true"#));
-        assert!(!sent.contains("Carries everything\\\",\\\"done"));
+        let messages = wb.chat_send("What is next?", AT).unwrap().request.messages;
+        assert!(format!("{messages:?}").contains("The user accepted this project plan."));
+        let parts = &messages.last().unwrap().parts;
+        let Some(summary) = parts.iter().find_map(|part| match part {
+            acw_gateway::Part::Text(text) if text.contains("summarised by the core") => Some(text),
+            _ => None,
+        }) else {
+            panic!("{messages:?}");
+        };
+        let summary: Value = serde_json::from_str(&summary[summary.find('{').unwrap()..]).unwrap();
+        assert_eq!(summary["plan"]["questions"][0]["open"], json!(true));
+        assert_eq!(summary["plan"]["items"][1], json!({ "id": "plate" }));
     }
 
     /// The user edits the proposal in its card: their version is kept, and

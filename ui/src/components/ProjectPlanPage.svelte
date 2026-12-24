@@ -54,7 +54,7 @@
   $effect.pre(() => {
     const removes = [
       actions.register({
-        id: 'projectPlan.addParts',
+        id: 'project.plan.addParts',
         label: () => 'projectPlan.addParts',
         title: () => 'projectPlan.addPartsTitle',
         enabled: () => outside.length > 0 && locked === null,
@@ -65,7 +65,7 @@
         },
       }),
       actions.register({
-        id: 'projectPlan.ask',
+        id: 'project.plan.ask',
         label: () => 'projectPlan.ask',
         title: () => 'projectPlan.askTitle',
         enabled: () => core.chat.model !== null,
@@ -87,12 +87,12 @@
 <!-- The ways to go on with an entry: a planned part, one that exists, or a task. -->
 {#snippet start(item: PlanItemView, main = false)}
   {#if item.task}
-    {#if !item.done}<ActionButton id={`projectPlan.done.${item.id}`} variant="text" tone={main ? 'primary' : 'secondary'} />{/if}
+    {#if !item.done}<ActionButton id={`project.plan.done.${item.id}`} variant="text" tone={main ? 'primary' : 'secondary'} />{/if}
   {:else if item.exists}
-    <ActionButton id={`projectPlan.show.${item.id}`} variant="text" tone={main ? 'primary' : 'secondary'} />
+    <ActionButton id={`project.plan.show.${item.id}`} variant="text" tone={main ? 'primary' : 'secondary'} />
   {:else}
-    <ActionButton id={`projectPlan.assistant.${item.id}`} variant="text" tone={main ? 'primary' : 'secondary'} />
-    <ActionButton id={`projectPlan.byHand.${item.id}`} variant="text" tone="secondary" />
+    <ActionButton id={`project.plan.assistant.${item.id}`} variant="text" tone={main ? 'primary' : 'secondary'} />
+    <ActionButton id={`project.plan.byHand.${item.id}`} variant="text" tone="secondary" />
   {/if}
 {/snippet}
 {#snippet more(item: PlanItemView)}{@render start(item)}{/snippet}
@@ -101,8 +101,8 @@
   <header>
     <h2 id="project-plan-title">{t('projectPlan.title')}</h2>
     <span class="spacer"></span>
-    <ActionButton id="projectPlan.ask" variant="text" tone="secondary" />
-    <ActionButton id="projectPlan.toggle"><Icon name="close" /></ActionButton>
+    <ActionButton id="project.plan.ask" variant="text" tone="secondary" />
+    <ActionButton id="project.plan.toggle"><Icon name="close" /></ActionButton>
   </header>
   <div class="scroll">
     <div class="inner">
@@ -129,16 +129,16 @@
 
       <section class="card block" aria-labelledby="project-plan-questions">
         <h3 id="project-plan-questions">{t('projectPlan.questions')}{#if open > 0}<span class="count num">{open}</span>{/if}</h3>
-        <PlanQuestions {plan} {locked} scope="projectPlan" onchange={change} />
+        <PlanQuestions {plan} {locked} scope="project.plan" onchange={change} />
       </section>
 
       <section class="card block" aria-labelledby="project-plan-entries">
         <h3 id="project-plan-entries">{t('projectPlan.entries')}{#if plan.items.length > 0}<span class="count num">{plan.items.length}</span>{/if}</h3>
-        <PlanEntries {plan} {shown} {locked} {more} scope="projectPlan" onchange={change} onrename={rename} />
+        <PlanEntries {plan} {shown} {locked} {more} scope="project.plan" onchange={change} onrename={rename} />
         {#if outside.length > 0}
           <div class="row outside">
             <p class="note">{t('projectPlan.outside', { names: outside.map((id) => nameOf({ part: id, feature: null })).join(', ') })}</p>
-            <ActionButton id="projectPlan.addParts" variant="text" tone="secondary" />
+            <ActionButton id="project.plan.addParts" variant="text" tone="secondary" />
           </div>
         {/if}
       </section>

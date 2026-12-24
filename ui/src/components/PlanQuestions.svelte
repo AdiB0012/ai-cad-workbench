@@ -34,7 +34,7 @@
   }: {
     plan: Plan;
     /** Names the actions, as in PlanEntries. */
-    scope: 'projectPlan' | 'proposal';
+    scope: 'project.plan' | 'proposal';
     locked: MessageKey | null;
     marks?: Marks;
     onchange: (change: PlanChange, label: string) => void;
