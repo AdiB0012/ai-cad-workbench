@@ -101,7 +101,8 @@ function overlap(a: Rect, b: Rect): boolean {
   return a.left < b.left + b.width && b.left < a.left + a.width && a.top < b.top + b.height && b.top < a.top + a.height;
 }
 
-function within([x, y]: Point, { left, top, width, height }: Rect): boolean {
+/** Whether a point lies in a box. */
+export function within([x, y]: Point, { left, top, width, height }: Rect): boolean {
   return x > left && x < left + width && y > top && y < top + height;
 }
 

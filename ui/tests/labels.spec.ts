@@ -106,6 +106,33 @@ test('a picked face and a picked edge show their names beside them, at one size'
   expect(errors).toEqual([]);
 });
 
+test('a name stays beside an open form, and with a face whose middle is out of the picture', async ({ page }) => {
+  await openGearbox(page);
+  await page.getByRole('toolbar', { name: 'Design tools' }).getByRole('button', { name: 'Fillet', exact: true }).click();
+  const form = page.getByRole('dialog', { name: 'Fillet', exact: true });
+  await clickAt(page, [60, 0, 4]);
+  await expect(names(page)).toHaveText(['Edge base.end, base.side[right]']);
+  await expect(names(page)).toBeVisible();
+  const [label, panel] = [(await names(page).boundingBox())!, (await form.boundingBox())!];
+  // The name stands beside the form, within its height.
+  expect(label.y).toBeLessThan(panel.y + panel.height);
+  expect(label.x > panel.x + panel.width || label.x + label.width < panel.x).toBe(true);
+  await page.keyboard.press('Escape');
+  await expect(form).toHaveCount(0);
+
+  await clickAt(page, MOUNT_TOP);
+  await expect(names(page)).toHaveText(['base.end']);
+  const box = (await canvas(page).boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  for (let i = 0; i < 6; i += 1) await page.mouse.wheel(0, -400);
+  await page.keyboard.down('Shift');
+  await orbit(page, 0, -300);
+  await page.keyboard.up('Shift');
+  const [, middle] = await onCanvas(page, MOUNT_TOP);
+  expect(middle).toBeLessThan(0);
+  await expect(names(page)).toBeVisible();
+});
+
 test('measuring names the picked faces, also two of one name', async ({ page }) => {
   await openGearbox(page);
   await page.keyboard.press('m');
@@ -167,6 +194,30 @@ test('a warning and a failure show a sign at their face, whose click opens the r
   await expect(warn).toHaveCount(0);
   await expect(fail).toBeVisible();
   expect(errors).toEqual([]);
+});
+
+test('signs near each other are one while they say the same', async ({ page }) => {
+  await openGearbox(page);
+  const thin = { check: 'min_wall' as const, status: 'warn' as const, value_mm: 0.6, limit_mm: 0.84, faces: ['base.side[front]', 'base.side[right]'] };
+  const check = (more: boolean) =>
+    page.evaluate(
+      ([wall, also]) => {
+        const ledge = { check: 'overhang' as const, status: 'warn' as const, angle_deg: 62, limit_deg: 45, faces: ['base.side[right]'] };
+        window.__acwMockCore?.checkAs('motor_mount', also ? [wall, ledge] : [wall]);
+      },
+      [thin, more] as const,
+    );
+  const shown = () => signs(page).evaluateAll((all) => all.filter((el) => getComputedStyle(el).visibility === 'visible').map((el) => el.getAttribute('title') ?? ''));
+  await check(false);
+  await expect.poll(async () => (await shown()).length).toBe(2);
+  const box = (await canvas(page).boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  for (let i = 0; i < 12; i += 1) await page.mouse.wheel(0, 400);
+  await expect.poll(async () => (await shown()).length).toBe(1);
+  // The second finding of one of the two faces keeps its sign.
+  await check(true);
+  await expect.poll(async () => (await shown()).length).toBe(2);
+  expect((await shown()).filter((title) => title.includes('Overhang'))).toHaveLength(1);
 });
 
 test('a label hides behind its part, and a hidden part has none', async ({ page }) => {

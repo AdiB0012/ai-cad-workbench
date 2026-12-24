@@ -13,7 +13,7 @@ export interface Spot {
 }
 
 /** How many spots a face or an edge gets. */
-const SPOTS = 10;
+const SPOTS = 24;
 
 /** How many places of a face they are picked from: a face of few triangles is divided until it has as many. */
 const CANDIDATES = 48;

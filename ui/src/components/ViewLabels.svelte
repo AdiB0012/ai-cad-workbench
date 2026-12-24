@@ -10,7 +10,7 @@
   import type { Actions } from '../lib/actions';
   import { t } from '../lib/i18n/index.svelte';
   import type { ViewLabel } from '../lib/labels';
-  import { lineEnd, placeLabels, type Point, type Rect } from '../lib/viewport/label-places';
+  import { lineEnd, placeLabels, within, type Point, type Rect } from '../lib/viewport/label-places';
   import type { BodySpot, ViewportScene } from '../lib/viewport/scene';
 
   interface Props {
@@ -25,7 +25,7 @@
 
   /** How long a frame may look for the spots that show, in ms. */
   const LOOK_MS = 3;
-  /** Signs of one finding this near to each other, in pixels, are one: a thin wall names both its sides. */
+  /** Signs that say the same are one this near to each other, in pixels: a thin wall names both its sides. */
   const SAME_PX = 32;
 
   let layer: HTMLElement;
@@ -43,28 +43,41 @@
     stale: boolean;
   }
 
+  /** What the user sees of `el`: a frame that draws nothing and lets clicks through, such as the row around a tool bar, is only what stands in it. */
+  function drawn(el: Element): Element[] {
+    const { pointerEvents, backgroundColor } = getComputedStyle(el);
+    const frame = pointerEvents === 'none' && backgroundColor === 'rgba(0, 0, 0, 0)' && el.children.length > 0;
+    return frame ? [...el.children].flatMap(drawn) : [el];
+  }
+
   /** The panels over the canvas, which no label covers. */
   function panels(): Rect[] {
     const { left, top } = layer.getBoundingClientRect();
     const beside = [...(layer.parentElement?.children ?? [])].filter((el) => el !== layer && !(el instanceof HTMLCanvasElement));
-    // The column at the top is as large as the view: what stands in it counts.
-    const boxes = beside.flatMap((el) => (el.classList.contains('top') ? [...el.children] : [el])).map((el) => el.getBoundingClientRect());
+    const boxes = beside.flatMap(drawn).map((el) => el.getBoundingClientRect());
     return boxes.filter((r) => r.width > 0 && r.height > 0).map((r) => ({ left: r.left - left, top: r.top - top, width: r.width, height: r.height }));
   }
 
-  function put(standing: Standing[]): void {
+  /** Whether the user sees `spot`: it lies in the picture, beside the panels, and nothing of the model hides it. */
+  function inSight(spot: BodySpot, taken: Rect[]): boolean {
+    const at = scene.spotOnScreen(spot);
+    return at !== null && !taken.some((rect) => within(at, rect)) && scene.sees(spot);
+  }
+
+  function put(standing: Standing[], taken: Rect[]): void {
     const size: Point = [layer.clientWidth, layer.clientHeight];
     const seen: { item: Standing; spot: Point }[] = [];
     for (const item of standing) {
       const spot = item.spot && scene.spotOnScreen(item.spot);
       if (!spot) continue;
       const { sign } = item.label;
-      const same = (other: Standing) => sign !== undefined && other.label.sign?.action === sign.action;
+      // They say the same, so the one that stays leaves out no finding.
+      const same = (other: Standing) => sign !== undefined && other.label.sign?.title === sign.title;
       if (seen.some((s) => same(s.item) && Math.hypot(s.spot[0] - spot[0], s.spot[1] - spot[1]) < SAME_PX)) continue;
       seen.push({ item, spot });
     }
     const wanted = seen.map(({ item, spot }) => ({ kind: item.label.kind, spot, size: item.size }));
-    const places = seen.length > 0 ? placeLabels(wanted, size, panels(), scene.middleOnScreen()) : [];
+    const places = seen.length > 0 ? placeLabels(wanted, size, taken, scene.middleOnScreen()) : [];
     const shown = new Map(seen.flatMap(({ item, spot }, i) => (places[i] ? [[item, { spot, place: places[i] }]] : [])));
     for (const item of standing) {
       const at = shown.get(item);
@@ -97,16 +110,17 @@
     const look = () => {
       cancelAnimationFrame(frame);
       const until = performance.now() + LOOK_MS;
+      const taken = standing.length > 0 ? panels() : [];
       for (let i = 0; i < standing.length; i += 1) {
         const item = standing[turn % standing.length]!;
         if (item.stale) {
-          item.spot = item.spots.find((spot) => current.sees(spot)) ?? null;
+          item.spot = item.spots.find((spot) => inSight(spot, taken)) ?? null;
           item.stale = false;
         }
         turn += 1;
         if (performance.now() > until) break;
       }
-      put(standing);
+      put(standing, taken);
       if (standing.some((item) => item.stale)) frame = requestAnimationFrame(look);
     };
     const moved = () => {
@@ -115,10 +129,10 @@
     };
     current.onrender = moved;
     moved();
-    // A panel that opens, grows or closes over the view leaves other room.
+    // A panel that opens, grows or closes over the view hides other spots and leaves other room.
     const later = () => {
       cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(look);
+      frame = requestAnimationFrame(moved);
     };
     const observer = new MutationObserver((changes) => {
       if (changes.some((change) => !layer.contains(change.target))) later();

@@ -256,6 +256,29 @@ fn a_lofts_profiles_act_at_the_ends_and_sides_they_shape() {
     );
 }
 
+/// A sweep's profile names its sides, and a longer path moves its end.
+#[test]
+fn a_sweeps_path_acts_at_its_end() {
+    let tube = |d: &str, long: &str| {
+        state(json!([
+            sketch("ring", json!({ "plane": "XY" }),
+                json!([{ "id": "c", "circle": { "centre": ["0 mm", "0 mm"], "d": d } }])),
+            sketch("way", json!({ "plane": "XZ" }),
+                json!([{ "id": "up", "line": { "from": ["0 mm", "0 mm"], "to": ["0 mm", long] } }])),
+            { "type": "sweep", "id": "tube", "intent": "i", "profile": "ring", "path": "way",
+              "operation": "new" },
+        ]))
+    };
+    let changed = changed(&tube("8 mm", "30 mm"), &tube("9 mm", "40 mm"));
+    assert_eq!(
+        listed(&changed),
+        ["ring c.d_mm 8.00 9.00", "way up.length_mm 30.00 40.00"]
+    );
+    let names = ["tube.start", "tube.side[c]", "tube.end"];
+    assert_eq!(changed[0].faces(names.into_iter()), ["tube.side[c]"]);
+    assert_eq!(changed[1].faces(names.into_iter()), ["tube.end"]);
+}
+
 /// What the change adds, takes away, suppresses, makes of another type or
 /// moves has no size to compare, nor has a change too small to show.
 #[test]

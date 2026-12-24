@@ -359,16 +359,18 @@ impl<'a> Side<'a> {
                 })
             });
             let whole = (request["profile"].as_str() == Some(id)).then_some(Section::First);
+            // A sweep ends where its path does, so a longer path moves its end.
+            let path = (request["path"].as_str() == Some(id)).then_some(Section::Last);
             Some(User {
                 feature: feature.clone(),
-                section: whole.or(place)?,
+                section: whole.or(place).or(path)?,
             })
         };
         self.features.iter().filter_map(uses).collect()
     }
 }
 
-/// A feature that sweeps a sketch, and which of its sections the sketch is.
+/// A feature that uses a sketch, and what the sketch is to it.
 struct User {
     feature: String,
     section: Section,
@@ -380,6 +382,7 @@ enum Section {
     First,
     /// Within a loft.
     Between,
+    /// A loft's last one, or the path of a sweep.
     Last,
 }
 
