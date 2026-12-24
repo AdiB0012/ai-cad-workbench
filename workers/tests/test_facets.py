@@ -167,6 +167,16 @@ def test_the_same_fillet_on_the_side_that_meshes_is_built(radius_mm: float) -> N
     exports(neck(fillet("rim", [edge("top", ["l.end", "l.side[e_right]"], "all")], radius_mm)))
 
 
+def test_a_corner_with_a_gap_that_has_no_width_is_built() -> None:
+    # The triangles of one corner miss a sliver of its outline whose two ends
+    # are one point of the file.
+    exports([*through([square(20), square(25), [circle("c", [0, 0], 28)], square(16)], 10.0),
+             fillet("r", [edge("top", ["l.end", "l.side[e_left]"], "all"),
+                          edge("up", ["l.side[e_back]", "l.side[e_left]"], "all")], 1.0),
+             sketch("rib", rect("k", -3, -30, 3, 30), offset_mm=4.0),
+             extrude("add", "rib", 12.0, "add")])
+
+
 def test_a_corner_that_a_later_cut_removes_does_no_harm() -> None:
     rim = fillet("rim", [edge("top", ["l.end", "l.side[e_front]"], "all")], 1.0)
     exports(neck(rim, sketch("top", square(40), offset_mm=55.0), extrude("cut", "top", 10.0, "cut")))

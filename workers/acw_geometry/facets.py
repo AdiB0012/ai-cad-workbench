@@ -262,7 +262,13 @@ def _outline(face: TopoDS_Face) -> list[tuple[TopoDS_Edge, list[Point]]] | None:
         nodes = [polygon.Node(i) for i in range(1, polygon.NbNodes() + 1)]
         sides ^= {(min(pair), max(pair)) for pair in itertools.pairwise(nodes)}
         out.append((edge, [_welded(triangulation.Node(n).Transformed(transform)) for n in nodes]))
-    return None if sides else out
+    # What is left may be a gap without a width, which the welding closes.
+    gaps: set[tuple[Point, Point]] = set()
+    for pair in sides:
+        p, q = sorted(_welded(triangulation.Node(n).Transformed(transform)) for n in pair)
+        if p != q:
+            gaps ^= {(p, q)}
+    return None if gaps else out
 
 
 def _welded(p: gp_Pnt) -> Point:
