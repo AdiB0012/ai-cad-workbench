@@ -11,7 +11,7 @@ use schemars::generate::SchemaSettings;
 use serde_json::{Map, Value, json};
 
 use crate::error::ErrorCode;
-use crate::policy::{Context, Phase};
+use crate::policy::{Context, Phase, needs_a_build};
 use crate::registry::Registry;
 use crate::spec::Effect;
 
@@ -154,7 +154,7 @@ fn inline(schema: &Value, defs: &Map<String, Value>, inside: &mut Vec<String>) -
 /// builds, in name order, the latest version of each. A `never_ai` tool is
 /// the user's alone, an `io` tool acts outside the model, and the act phase
 /// offers neither `ask_questions` nor `submit_plan`, which only a turn can
-/// use. So every entry is a tool the AI can call with the same input
+/// use; nor is `correct_checks` one, which needs a build. So every entry is a tool the AI can call with the same input
 /// (AC-23). A tool this build has no executor for is left out until it has
 /// one, since the menu would only offer a refusal. Each comes with its definition's fields and its input schema
 /// with the definitions in place ([`inlined_input`]), as a model's tool
@@ -166,6 +166,7 @@ pub fn menu_tools(registry: &Registry) -> Vec<Value> {
         .offered(&agent)
         .into_iter()
         .filter(|spec| matches!(spec.effect, Effect::Propose | Effect::Read))
+        .filter(|spec| !needs_a_build(spec))
         .filter_map(|spec| {
             let id = spec.id();
             // The tool's own example always passes its checks.

@@ -5,8 +5,8 @@
 
 use acw_agent::look::{Picture, Pictured, View};
 use acw_agent::{
-    Answered, Cause, Check, Confirm, Conversation, Depth, Finished, Host, LOOK, Limit, Limits,
-    Look, Outcome, Plan, PlanInput, PlanState, State, Status, Verdict, Waiting,
+    Answered, Assertion, Cause, Check, Confirm, Conversation, Depth, Finished, Host, LOOK, Limit,
+    Limits, Look, Outcome, Plan, PlanInput, PlanState, State, Status, Verdict, Waiting,
 };
 use acw_gateway::{
     Abilities, ChatRequest, GatewayError, Image, MediaType, Part, Reply, Stop, ToolCall, Usage,
@@ -72,6 +72,10 @@ impl Host for App {
         }
         self.measured += 1;
         verdict(self.verdicts.remove(0))
+    }
+
+    fn measure(&mut self, _: &[Assertion]) -> Vec<Check> {
+        Vec::new()
     }
 
     fn confirm(&mut self, _: &Context, call: &ToolCall) -> Option<Confirm> {

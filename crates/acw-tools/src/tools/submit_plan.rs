@@ -25,6 +25,7 @@ pub enum AssertionKind {
     Size,
     Hole,
     Clearance,
+    AxisDistance,
     ChecksPass,
     FitsTarget,
 }
@@ -35,9 +36,20 @@ impl AssertionKind {
             Self::Size => "size",
             Self::Hole => "hole",
             Self::Clearance => "clearance",
+            Self::AxisDistance => "axis_distance",
             Self::ChecksPass => "checks_pass",
             Self::FitsTarget => "fits_target",
         }
+    }
+
+    /// Whether it holds a length against a range.
+    pub fn is_measured_in_mm(self) -> bool {
+        !matches!(self, Self::ChecksPass | Self::FitsTarget)
+    }
+
+    /// Whether it measures from one face to another.
+    pub fn is_between_faces(self) -> bool {
+        matches!(self, Self::Clearance | Self::AxisDistance)
     }
 }
 
@@ -57,11 +69,13 @@ pub struct Assertion {
     /// of `hole_kind` and `size` where given. Only a plain hole takes
     /// min_mm and max_mm, for its diameter: the app sizes every other.
     /// clearance: the shortest distance from the face `ref` to the face
-    /// `to` is at least min_mm, at most max_mm where given, but none to
-    /// the floor of a hole whose depth the app decides. fits_target: the
-    /// part fits its printer. checks_pass: every print check of the part
-    /// passes. A warning fails it, so leave it out where an overhang is
-    /// meant, such as a snap hook's barb.
+    /// `to`, at least min_mm, at most max_mm where given. No max_mm to the
+    /// wall or the floor of a hole the app sizes: measure to its middle.
+    /// axis_distance: from the middle of the hole whose wall is `ref` to
+    /// the flat face `to`, or to the middle of the hole whose wall it is.
+    /// fits_target: the part fits its printer. checks_pass: every print
+    /// check of the part passes. A warning fails it, so leave it out where
+    /// an overhang is meant, such as a snap hook's barb.
     pub kind: AssertionKind,
     // The part it is about.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -92,6 +106,9 @@ pub struct Assertion {
     /// clearance: the face to measure to, named as `ref` is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub to: Option<FaceName>,
+    /// The part `to` is of, when another: measured where the two stand.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to_part: Option<Id>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min_mm: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -114,6 +131,7 @@ impl Assertion {
             ("point", self.point.is_some()),
             ("ref", self.reference.is_some()),
             ("to", self.to.is_some()),
+            ("to_part", self.to_part.is_some()),
             ("min_mm", self.min_mm.is_some()),
             ("max_mm", self.max_mm.is_some()),
             ("hole_kind", self.hole_kind.is_some()),
@@ -190,7 +208,28 @@ impl Assertion {
                 if self.min_mm.is_none() {
                     return Err(("min_mm", "a clearance assertion needs min_mm".into()));
                 }
-                &["ref", "to", "min_mm", "max_mm"]
+                &["ref", "to", "to_part", "min_mm", "max_mm"]
+            }
+            AssertionKind::AxisDistance => {
+                if self.reference.is_none() {
+                    return Err((
+                        "ref",
+                        "an axis_distance assertion names the wall of the hole it is from".into(),
+                    ));
+                }
+                if self.to.is_none() {
+                    return Err((
+                        "to",
+                        "an axis_distance assertion names the face it is to".into(),
+                    ));
+                }
+                if !bound {
+                    return Err((
+                        "",
+                        "an axis_distance assertion needs min_mm, max_mm or both".into(),
+                    ));
+                }
+                &["ref", "to", "to_part", "min_mm", "max_mm"]
             }
             AssertionKind::ChecksPass | AssertionKind::FitsTarget => &[],
         };
@@ -219,18 +258,29 @@ fn hole_of(kind: HoleKind) -> &'static str {
     }
 }
 
-/// Whether `face` lies as deep as the hole feature `hole` goes: the floor
-/// of its hole, a nut's pocket or a bearing's seat, also in a copy that a
-/// pattern or a mirror made (Appendix B, 5.1). An alias does not say which
-/// feature it is of, so Verify alone sees that one.
-fn at_depth_of(face: &FaceName, hole: &Id) -> bool {
-    let Some((path, role)) = face.as_str().rsplit_once('.') else {
-        return false;
+/// What of a hole the app's rules decide where a face of it lies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Decided {
+    Depth,
+    Width,
+}
+
+/// What decides where `face` of the hole feature `hole`, of `kind`, lies,
+/// when the app's rules do: the floor of its hole, a nut's pocket or a
+/// bearing's seat lies as deep as the hole goes, and its wall as far out as
+/// the hole is wide. A copy that a pattern or a mirror made counts too
+/// (Appendix B, 5.1). An alias does not say which feature it is of, so
+/// Verify alone sees that one.
+fn decided(face: &FaceName, hole: &Id, kind: HoleKind) -> Option<Decided> {
+    let (path, role) = face.as_str().rsplit_once('.')?;
+    let decided = match role {
+        "floor" | "nut" | "seat" if kind.depth_from_table() => Decided::Depth,
+        "wall" if kind != HoleKind::Plain => Decided::Width,
+        _ => return None,
     };
-    matches!(role, "floor" | "nut" | "seat")
-        && path
-            .split('/')
-            .any(|step| step.split(['[', '.']).next() == Some(hole.as_str()))
+    path.split('/')
+        .any(|step| step.split(['[', '.']).next() == Some(hole.as_str()))
+        .then_some(decided)
 }
 
 /// The most sizes one plan names. Verify moves each of them once or twice,
@@ -365,14 +415,15 @@ impl SubmitPlanInput {
         }
     }
 
-    /// The core rule (AD-04) for a hole's depth. Where the plan itself says
-    /// that a hole is of a kind whose depth the rules engine decides, a
-    /// largest distance to its floor is the model's guess at that depth, and
-    /// Verify would hold a right part against it. A smallest one alone may be
-    /// the user's own wish: the material to leave under the hole.
-    fn check_depths(&self) -> Result<(), Problem> {
+    /// The core rule (AD-04) for a hole's depth and width. Where the plan
+    /// itself says that a hole is of a kind the rules engine sizes, a largest
+    /// distance to its floor or its wall is the model's guess at that size,
+    /// and Verify would hold a right part against it. A smallest one alone
+    /// may be the user's own wish: the material to leave under the hole or
+    /// beside it.
+    fn check_sized_holes(&self) -> Result<(), Problem> {
         let sized = |a: &Assertion| {
-            let kind = a.hole_kind.filter(|kind| kind.depth_from_table())?;
+            let kind = a.hole_kind.filter(|kind| *kind != HoleKind::Plain)?;
             Some((a.part.clone()?, a.feature.clone()?, kind))
         };
         let holes: Vec<(Id, Id, HoleKind)> = self.assertions.iter().filter_map(sized).collect();
@@ -380,27 +431,43 @@ impl SubmitPlanInput {
             if a.kind != AssertionKind::Clearance || a.max_mm.is_none() {
                 continue;
             }
-            let at_floor = |hole: &Id| {
-                [&a.reference, &a.to]
-                    .into_iter()
-                    .flatten()
-                    .any(|face| at_depth_of(face, hole))
+            let ends = [
+                (&a.reference, &a.part),
+                (
+                    &a.to,
+                    if a.to_part.is_some() {
+                        &a.to_part
+                    } else {
+                        &a.part
+                    },
+                ),
+            ];
+            let guessed = holes.iter().find_map(|(part, hole, kind)| {
+                ends.iter()
+                    .filter(|(_, of)| of.as_ref() == Some(part))
+                    .filter_map(|(face, _)| decided(face.as_ref()?, hole, *kind))
+                    .map(|decided| (hole, *kind, decided))
+                    .next()
+            });
+            let Some((hole, kind, decided)) = guessed else {
+                continue;
             };
-            let guessed = holes
-                .iter()
-                .find(|(part, hole, _)| a.part.as_ref() == Some(part) && at_floor(hole));
-            if let Some((_, hole, kind)) = guessed {
-                return Err(Problem::new(
-                    format!("assertions[{i}].max_mm"),
-                    format!(
-                        "{} is {}, and the app's rules decide how deep it goes: leave this check \
-                         out. Only where the user asked for material under it, give min_mm \
-                         alone, from its floor to the face below",
-                        hole.as_str(),
-                        hole_of(*kind)
+            let (hole, kind) = (hole.as_str(), hole_of(kind));
+            return Err(Problem::new(
+                format!("assertions[{i}].max_mm"),
+                match decided {
+                    Decided::Depth => format!(
+                        "{hole} is {kind}, and the app's rules decide how deep it goes: leave \
+                         this check out. Only where the user asked for material under it, give \
+                         min_mm alone, from its floor to the face below"
                     ),
-                ));
-            }
+                    Decided::Width => format!(
+                        "{hole} is {kind}, and the app's rules decide how wide it is, so the \
+                         distance to its wall is no number to plan: measure to its middle with \
+                         kind axis_distance, or give min_mm alone"
+                    ),
+                },
+            ));
         }
         Ok(())
     }
@@ -455,7 +522,7 @@ impl Validate for SubmitPlanInput {
                 Problem::new(field, message)
             })?;
         }
-        self.check_depths()
+        self.check_sized_holes()
     }
 }
 

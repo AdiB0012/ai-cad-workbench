@@ -12,7 +12,10 @@
 //!   holes from the rebuild: each hole the feature should make must be
 //!   there, and with a bound the kernel measures the diameter of every
 //!   hole's wall. `clearance` is the kernel's
-//!   shortest distance between two named faces. `fits_target` puts the
+//!   shortest distance between two named faces, and `axis_distance` the
+//!   one from the middle of a hole, whose own width the app decides. The
+//!   second face may be one of another part: the two are measured where they
+//!   stand (F-111). `fits_target` puts the
 //!   part's box in the usable volume of the printer its target pins
 //!   (F-802).
 //!   `checks_pass` runs the part's print checks against its target (F-504):
@@ -60,6 +63,7 @@ use crate::geometry::{Gate, all_names, part_size};
 use crate::parameter::unit_of;
 use crate::target::{imported_printer, made_for};
 use crate::tools::ParameterUnit;
+use crate::tools::measure::MeasureInput;
 use crate::tools::submit_plan::{Assertion, AssertionKind, PlanParameter, SubmitPlanInput};
 use crate::types::BaseAxis;
 
@@ -103,7 +107,8 @@ pub struct Check {
     pub id: String,
     pub status: Status,
     /// The length code measured, in mm: the extent for `size`, the
-    /// diameter for `hole`, the distance for `clearance`. `fits_target`
+    /// diameter for `hole`, the distance for `clearance` and
+    /// `axis_distance`. `fits_target`
     /// has none: its detail gives the excess along each axis.
     pub measured_mm: Option<f64>,
     /// Why it failed, waits or was not checked, in the core's words.
@@ -185,6 +190,16 @@ pub fn verify(
         checks.extend(crate::mounting::checks(&named, before, state, gate));
     }
     Verdict { checks }
+}
+
+/// Measures `assertions` alone on `state`, one check for each, in their
+/// order: what a correction of the plan's checks is held against before the
+/// user sees it (F-204, AD-18).
+pub fn measure(assertions: &[Assertion], state: &ProjectState, gate: &mut Gate) -> Vec<Check> {
+    assertions
+        .iter()
+        .map(|a| check(a, state, gate, Depth::Full))
+        .collect()
 }
 
 /// How far Verify moves a key size, up first and then down: a twentieth of
@@ -343,7 +358,7 @@ fn check(a: &Assertion, state: &ProjectState, gate: &mut Gate, depth: Depth) -> 
         AssertionKind::Size => size(a, part, &result),
         AssertionKind::FitsTarget => fits_target(id, part, state, &result),
         AssertionKind::Hole => hole(a, part, state, &result, gate, depth),
-        _ => clearance(a, part, state, gate, depth),
+        _ => apart(a, part, state, gate, depth),
     }
 }
 
@@ -704,16 +719,13 @@ fn hole(
     }
 }
 
-fn clearance(
-    a: &Assertion,
-    part: &str,
-    state: &ProjectState,
-    gate: &mut Gate,
-    depth: Depth,
-) -> Check {
+/// How far the face the assertion measures to is from the one it measures
+/// from: the shortest distance between the two for a `clearance`, or from
+/// the middle of a hole for an `axis_distance`.
+fn apart(a: &Assertion, part: &str, state: &ProjectState, gate: &mut Gate, depth: Depth) -> Check {
     let id = a.id.as_str();
     let (Some(from), Some(to)) = (&a.reference, &a.to) else {
-        return Check::failed(id, None, "a clearance assertion names two faces");
+        return Check::failed(id, None, "the assertion names two faces");
     };
     if depth == Depth::Quick {
         return Check::new(
@@ -724,43 +736,155 @@ fn clearance(
         );
     }
     let (from, to) = (from.as_str(), to.as_str());
-    // An alias points at a face name; the worker knows only face names.
-    let aliases = state
-        .part(part)
-        .and_then(|graph| graph["aliases"].as_object());
-    let named = |face: &str| -> String {
-        aliases
-            .and_then(|a| a.get(face))
-            .and_then(Value::as_str)
-            .unwrap_or(face)
-            .to_string()
+    let other = a.to_part.as_ref().map_or(part, |other| other.as_str());
+    let of_other = if other == part {
+        String::new()
+    } else {
+        format!(" of {other}")
     };
-    let measure = json!({
-        "what": "distance",
-        "refs": [
-            { "face": named(from), "expect": "all" },
-            { "face": named(to), "expect": "all" },
-        ],
-    });
-    match gate.query(state, part, measure) {
-        Ok(found) => match found["distance_mm"].as_f64() {
-            Some(distance) => bounded(
-                id,
-                distance,
-                a,
-                &format!("the distance from {from} to {to}"),
-            ),
-            None => Check::failed(id, None, "the kernel gave no distance"),
-        },
-        Err(err) => Check::failed(
-            id,
-            None,
-            format!(
-                "the distance from {from} to {to} could not be measured: {}",
-                err.message
-            ),
-        ),
+    let what = match a.kind {
+        AssertionKind::AxisDistance => format!("the distance from the middle of {from} to {to}"),
+        _ => format!("the distance from {from} to {to}"),
+    };
+    let what = format!("{what}{of_other}");
+    let refs = json!([
+        { "face": named(state, part, from), "expect": "all" },
+        { "face": named(state, other, to), "expect": "all" },
+    ]);
+    let quantity = match a.kind {
+        AssertionKind::AxisDistance => "axis_distance",
+        _ => "distance",
+    };
+    let measured = if other == part {
+        gate.query(state, part, json!({ "what": quantity, "refs": refs }))
+            .map(|found| found["distance_mm"].as_f64())
+    } else {
+        between(state, gate, [part, other], quantity, &refs)
+    };
+    match measured {
+        Ok(Some(distance)) => bounded(id, distance, a, &what),
+        Ok(None) => Check::failed(id, None, "the kernel gave no distance"),
+        Err(err) => {
+            let mut why = format!("{what} could not be measured: {}", err.message);
+            if err.code == ErrorCode::RefNotFound {
+                for (face, of) in [(from, part), (to, other)] {
+                    if let Some(hint) = elsewhere(state, gate, of, face) {
+                        why.push_str(". ");
+                        why.push_str(&hint);
+                    }
+                }
+            }
+            Check::failed(id, None, why)
+        }
     }
+}
+
+/// The face name behind `face` of `part`: an alias points at one, and the
+/// worker knows only face names.
+fn named(state: &ProjectState, part: &str, face: &str) -> String {
+    state
+        .part(part)
+        .and_then(|graph| graph["aliases"].as_object())
+        .and_then(|aliases| aliases.get(face))
+        .and_then(Value::as_str)
+        .unwrap_or(face)
+        .to_string()
+}
+
+/// The most ways two parts that stand in several places are measured
+/// against each other: four wheels against the parts of four corners, twice.
+const MAX_PAIRS: usize = 32;
+
+/// `quantity` from the first reference, a face of the first part, to the
+/// second, a face of the second, with both parts where they stand (F-111). A
+/// part may stand in several places: then it is the smallest of all, since a
+/// gap is where the two come closest.
+fn between(
+    state: &ProjectState,
+    gate: &mut Gate,
+    parts: [&str; 2],
+    quantity: &str,
+    refs: &Value,
+) -> Result<Option<f64>, ToolError> {
+    if state.part(parts[1]).is_none() {
+        return Err(ToolError::invalid(
+            "to_part",
+            format!("there is no part {:?}", parts[1]),
+        ));
+    }
+    let mut places: [Vec<&str>; 2] = [Vec::new(), Vec::new()];
+    for (part, places) in parts.iter().zip(&mut places) {
+        places.extend(
+            state
+                .placements()
+                .filter(|(_, placement)| placement.part == *part)
+                .map(|(place, _)| place),
+        );
+        if places.is_empty() {
+            return Err(ToolError::invalid(
+                "to_part",
+                format!("{part} does not stand in the project yet: place it with place_part"),
+            ));
+        }
+    }
+    let [from, to] = places;
+    if from.len() * to.len() > MAX_PAIRS {
+        return Err(ToolError::invalid(
+            "to_part",
+            format!(
+                "the two parts stand in {} and {} places, and a check measures {MAX_PAIRS} pairs \
+                 of places at most",
+                from.len(),
+                to.len()
+            ),
+        ));
+    }
+    let mut smallest: Option<f64> = None;
+    for (place, to_place) in from.iter().flat_map(|a| to.iter().map(move |b| (a, b))) {
+        let input: MeasureInput = serde_json::from_value(json!({
+            "part": parts[0], "what": quantity, "refs": refs,
+            "place": place, "to_part": parts[1], "to_place": to_place,
+        }))
+        .map_err(|err| ToolError::invalid("refs", err.to_string()))?;
+        let measured = gate.measure_part(state, &input)?;
+        if let Some(distance) = measured.measure.get("distance_mm").and_then(Value::as_f64) {
+            smallest = Some(smallest.map_or(distance, |least| least.min(distance)));
+        }
+    }
+    Ok(smallest)
+}
+
+/// The most parts a hint names.
+const MAX_HINTS: usize = 3;
+
+/// Where else in the project `face` is a face of, when `part` has none of
+/// that name: the plan then forgot to say which part it means.
+fn elsewhere(state: &ProjectState, gate: &mut Gate, part: &str, face: &str) -> Option<String> {
+    let mut has = |id: &str| {
+        let name = named(state, id, face);
+        gate.rebuilt(state, id)
+            .ok()
+            .flatten()
+            .is_some_and(|result| {
+                final_names(&result).contains(&name) || all_names(&result).contains(&name)
+            })
+    };
+    if has(part) {
+        return None;
+    }
+    let others: Vec<String> = state
+        .part_ids()
+        .filter(|id| *id != part && has(id))
+        .take(MAX_HINTS)
+        .map(str::to_string)
+        .collect();
+    (!others.is_empty()).then(|| {
+        format!(
+            "{part} has no face {face}, but {} has: a face of another part goes in `to`, and \
+             that part in `to_part`",
+            others.join(", ")
+        )
+    })
 }
 
 /// The holes `feature` makes, as (point id, wall name): an add_hole

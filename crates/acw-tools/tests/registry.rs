@@ -273,13 +273,15 @@ fn plan_and_clarify_offer_only_read_tools() {
     assert_eq!(ids(&Context::agent(Phase::Clarify)), read);
     assert_eq!(ids(&Context::agent(Phase::Plan)), read[1..]);
     // Act adds the propose and io tools, and builds the approved plan
-    // without asking or planning again (F-204): every other tool but
+    // without asking or planning again (F-204); it alone corrects a check of
+    // that plan. So it has every other tool but
     // record_print, report_fit, accept_warning and set_project_plan, which
     // no model sees (never_ai, F-903, F-904, F-900, F-901).
     let all = registry.entries().count();
-    assert_eq!(all, 55);
+    assert_eq!(all, 56);
     let act = ids(&Context::agent(Phase::Act));
     assert_eq!(act.len(), all - 7);
+    assert!(act.contains(&"correct_checks@1".to_string()));
     assert!(!act.contains(&"ask_questions@1".to_string()));
     assert!(!act.contains(&"submit_plan@1".to_string()));
     assert!(!act.contains(&"propose_project_plan@1".to_string()));

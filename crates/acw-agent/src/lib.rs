@@ -16,7 +16,9 @@
 //! (Verify). A failed assertion goes back to the model, at most
 //! [`MAX_VERIFY_ROUNDS`] times in all; then the change waits for the
 //! user's Accept or Reject, with the verdict on the card. The ghost and
-//! the changed-parameter list come with F-205.
+//! the changed-parameter list come with F-205. A check that was wrong, and
+//! not the part, waits for the user's yes to its correction instead of
+//! another repair ([`correction`]).
 //!
 //! Look (F-206): once Verify has passed a build, the model gets pictures of
 //! the parts the build changed and may repair what looks wrong, at most
@@ -58,6 +60,7 @@
 //! ([`saved`]).
 
 pub mod context;
+pub mod correction;
 pub mod look;
 pub mod proposal;
 pub mod saved;
@@ -73,13 +76,15 @@ use acw_gateway::{
 use acw_gateway::{Price, Usage};
 use acw_tools::{Actor, Context};
 use context::Window;
+use correction::CORRECT_CHECKS;
 use serde_json::Value;
 
 pub use acw_tools::Phase;
 pub use acw_tools::policy::Confirm;
 use acw_tools::tools::submit_plan::MAX_CALLS;
-pub use acw_tools::tools::submit_plan::SubmitPlanInput as PlanInput;
+pub use acw_tools::tools::submit_plan::{Assertion, SubmitPlanInput as PlanInput};
 pub use acw_tools::verify::{Check, Depth, Status, Verdict};
+pub use correction::Correction;
 pub use look::{LOOK, Look, MAX_LOOKS};
 pub use proposal::{Proposal, ProposalInput, ProposalState};
 pub use toolbox::{USE_TOOL, offered};
@@ -446,6 +451,9 @@ pub struct Entry {
     /// What Verify measured when this reply ended the build without a call
     /// (F-204, AD-18).
     pub verdict: Option<Verdict>,
+    /// What it measured for the corrections the model had proposed of
+    /// checks that were wrong ([`correction`]).
+    pub corrected: Vec<Check>,
     /// The parts whose pictures the model got after that (F-206).
     pub looked: Vec<String>,
     /// What the build changed since the model looked at it was taken back
@@ -477,6 +485,7 @@ impl Entry {
             answers: Vec::new(),
             approval: None,
             verdict: None,
+            corrected: Vec::new(),
             looked: Vec::new(),
             taken_back: false,
             limit: None,
@@ -565,8 +574,12 @@ pub struct Plan {
     /// measured.
     pub approved: Option<PlanInput>,
     pub state: PlanState,
-    /// The last Verify of the build.
+    /// The last Verify of the build, against the plan as approved.
     pub verdict: Option<Verdict>,
+    /// The checks of the plan the model proposed to correct, and the user's
+    /// word on each ([`correction`]). [`Plan::result`] is the verdict with
+    /// the ones they said yes to.
+    pub corrections: Vec<Correction>,
     /// How many times Verify measured the build.
     pub rounds: usize,
     /// Whether the pictures the model looked at last show the build as it
@@ -597,6 +610,10 @@ pub trait Host {
     /// Measures `plan`'s assertions; with `parts`, only those about them
     /// (AD-18).
     fn verify(&mut self, plan: &PlanInput, depth: Depth, parts: Option<&[String]>) -> Verdict;
+    /// Measures `checks` alone, with the kernel: one answer for each, in
+    /// their order. A correction of the plan's checks is held against the
+    /// build with it before the user sees it (AD-18).
+    fn measure(&mut self, checks: &[Assertion]) -> Vec<Check>;
     /// Why `call` waits for the user's click before it runs, if it does: a
     /// tool that deletes, overwrites or leaves the project, or one that
     /// acts outside the model after the turn read outside text (F-209,
@@ -832,6 +849,8 @@ pub enum AgentError {
     ReviewWaiting,
     /// No change waits for Accept or Reject.
     NoReview,
+    /// The assistant proposed no such correction of a check (F-204).
+    NoCorrection,
     /// A tool call waits for the user's click first.
     ConfirmationWaiting,
     /// No tool call waits for the user's click.
@@ -863,6 +882,7 @@ impl AgentError {
             Self::NoPlan => "no_plan",
             Self::ReviewWaiting => "review_waiting",
             Self::NoReview => "no_review",
+            Self::NoCorrection => "no_correction",
             Self::ConfirmationWaiting => "confirmation_waiting",
             Self::NoConfirmation => "no_confirmation",
             Self::NoImageInput => "no_image_input",
@@ -891,6 +911,7 @@ impl fmt::Display for AgentError {
             Self::NoPlan => write!(f, "no plan of the assistant waits for approval"),
             Self::ReviewWaiting => write!(f, "accept or reject the assistant's change first"),
             Self::NoReview => write!(f, "no change of the assistant waits for a decision"),
+            Self::NoCorrection => write!(f, "the assistant proposed no such correction"),
             Self::ConfirmationWaiting => {
                 write!(f, "allow or decline the assistant's tool call first")
             }
@@ -970,6 +991,8 @@ struct Fit {
 #[derive(Debug, Clone, PartialEq)]
 struct Passed {
     verdict: Verdict,
+    /// The corrections that waited for the user then.
+    corrections: Vec<Correction>,
     /// Where the staged workspace stood ([`Host::mark`]).
     mark: usize,
     /// The model has answered the pictures, so it saw them.
@@ -1537,6 +1560,24 @@ impl Conversation {
         self.decide(PlanState::Accepted)
     }
 
+    /// The user says yes to the correction the model proposed of the check
+    /// `check` of the plan card `plan`, or takes the yes back, while the
+    /// change waits for them (F-204, AD-18).
+    pub fn correct(&mut self, plan: u64, check: &str, yes: bool) -> Result<(), AgentError> {
+        if self.waiting() != Some(Waiting::Review) {
+            return Err(AgentError::NoReview);
+        }
+        let correction = self
+            .plans
+            .last_mut()
+            .filter(|p| p.reply == plan && p.state == PlanState::Review)
+            .and_then(|card| card.corrections.iter_mut().find(|c| c.id() == check))
+            .ok_or(AgentError::NoCorrection)?;
+        correction.accepted = yes;
+        self.plan_changed(plan);
+        Ok(())
+    }
+
     /// The user rejected the change the build left in the staged
     /// workspace; the app has discarded it (F-205).
     pub fn reject(&mut self) -> Result<(), AgentError> {
@@ -1904,18 +1945,25 @@ impl Conversation {
             let (ran, quotes_outside_text) = match confirmed {
                 Err(why) => (Ran::NotRun(why), false),
                 Ok(_) if asks => (Ran::Answered(toolbox::described(&call)), false),
-                Ok(confirmed) => match host.run(&context, &call, confirmed) {
-                    Some(answered) => {
-                        let mut envelope = answered.envelope;
-                        let change = envelope.as_object_mut().and_then(|e| e.remove("change"));
-                        changed = envelope["ok"] == true && change.is_some_and(|c| !c.is_null());
-                        (Ran::Answered(envelope), answered.quotes_outside_text)
-                    }
-                    // A stop came between the check above and the call.
-                    None => (
-                        Ran::NotRun(self.not_run_text(host.stopped().unwrap_or(Cause::User))),
-                        false,
-                    ),
+                Ok(confirmed) => match self.corrections_of(name, &call, plan.as_ref(), host) {
+                    Err(why) => (Ran::NotRun(why), false),
+                    Ok(corrections) => match host.run(&context, &call, confirmed) {
+                        Some(answered) => {
+                            let mut envelope = answered.envelope;
+                            let change = envelope.as_object_mut().and_then(|e| e.remove("change"));
+                            let ok = envelope["ok"] == true;
+                            changed = ok && change.is_some_and(|c| !c.is_null());
+                            if ok {
+                                self.keep_corrections(corrections);
+                            }
+                            (Ran::Answered(envelope), answered.quotes_outside_text)
+                        }
+                        // A stop came between the check above and the call.
+                        None => (
+                            Ran::NotRun(self.not_run_text(host.stopped().unwrap_or(Cause::User))),
+                            false,
+                        ),
+                    },
                 },
             };
             // NF-12: the reply's later calls, too, come after outside text.
@@ -1990,6 +2038,7 @@ impl Conversation {
                 approved: None,
                 state: PlanState::Proposed,
                 verdict: None,
+                corrections: Vec::new(),
                 rounds: 0,
                 seen: None,
                 ended: None,
@@ -2022,10 +2071,73 @@ impl Conversation {
         }
     }
 
+    /// The corrections the call proposes of the checks of `plan`, measured
+    /// on the build as it is ([`correction`]); none for any other call, and
+    /// for one the registry is about to refuse. The error says why the call
+    /// does not run.
+    fn corrections_of(
+        &self,
+        name: &str,
+        call: &ToolCall,
+        plan: Option<&PlanInput>,
+        host: &mut impl Host,
+    ) -> Result<Vec<Correction>, String> {
+        let (CORRECT_CHECKS, Some(plan)) = (name, plan) else {
+            return Ok(Vec::new());
+        };
+        if self.passed.is_some() {
+            return Err(
+                "The checks of this build are settled, and what you change after the pictures \
+                 has to keep the ones that passed. Repair the part, or leave it as it is."
+                    .into(),
+            );
+        }
+        let Ok(input) = serde_json::from_value(call.input.clone()) else {
+            return Ok(Vec::new());
+        };
+        let standing = self.building().map_or(&[][..], |card| &card.corrections);
+        correction::propose(&input, plan, standing, host)
+    }
+
+    /// Puts what the model proposed on the plan's card. One check has one
+    /// correction: the last.
+    fn keep_corrections(&mut self, corrections: Vec<Correction>) {
+        if corrections.is_empty() {
+            return;
+        }
+        if let Some(card) = self.building_mut() {
+            card.corrections
+                .retain(|old| corrections.iter().all(|new| new.id() != old.id()));
+            card.corrections.extend(corrections);
+        }
+    }
+
+    /// Measures the corrections that wait on the build's card on the build as
+    /// it is now, and answers what came of each.
+    fn measure_corrections(&mut self, host: &mut impl Host) -> Vec<Check> {
+        let checks: Vec<Assertion> = self
+            .building()
+            .into_iter()
+            .flat_map(|card| &card.corrections)
+            .map(|c| c.check.clone())
+            .collect();
+        if checks.is_empty() {
+            return Vec::new();
+        }
+        let measured = host.measure(&checks);
+        if let Some(card) = self.building_mut() {
+            for (correction, measured) in card.corrections.iter_mut().zip(&measured) {
+                correction.measured = measured.clone();
+            }
+        }
+        measured
+    }
+
     /// Verify, once the reply `id` ended the build without a call: the
     /// core measures every assertion of `plan` (F-204, AD-18). A failed
     /// one goes back to the model while rounds are left and the turn is
-    /// within its limits. A build that passed goes back with its pictures
+    /// within its limits, but for one whose correction holds and waits for
+    /// the user: the model has nothing left to do about it. A build that passed goes back with its pictures
     /// (F-206), until the model leaves it as it is. Then the change waits
     /// for the user's decision.
     fn verify_build(&mut self, id: u64, plan: &PlanInput, host: &mut impl Host) -> Finished {
@@ -2040,15 +2152,19 @@ impl Conversation {
             return Finished::Idle;
         }
         let verdict = host.verify(plan, Depth::Full, None);
+        let corrected = self.measure_corrections(host);
         // A stop that came while Verify measured may have cut it short.
         if let Some(cause) = host.stopped() {
             self.halt(id, cause, host);
             return Finished::Idle;
         }
         let mut over = self.over_budget().map(|limit| self.reached(limit));
-        let failed = verdict.failed();
+        let failed = verdict.checks.iter().any(|check| {
+            check.status == Status::Failed && !correction::waits_for_the_user(check, &corrected)
+        });
         if let Some(entry) = self.entry_mut(id) {
             entry.verdict = Some(verdict.clone());
+            entry.corrected = corrected;
         }
         let rounds = MAX_VERIFY_ROUNDS + self.pictures.len();
         let Some(card) = self.building_mut() else {
@@ -2118,8 +2234,12 @@ impl Conversation {
         let mark = host.mark();
         self.entry_mut(id)?.looked = look.names();
         self.pictures.insert(id, look);
+        let corrections = self
+            .building()
+            .map_or_else(Vec::new, |card| card.corrections.clone());
         self.passed = Some(Passed {
             verdict,
+            corrections,
             mark,
             answered: false,
             changed: false,
@@ -2153,6 +2273,9 @@ impl Conversation {
         if let Some(card) = self.building_mut() {
             card.state = PlanState::Review;
             card.ended = Some(id);
+            if let Some(verdict) = &card.verdict {
+                correction::settle(&mut card.corrections, verdict);
+            }
             self.waiting = Some(Waiting::Review);
         }
     }
@@ -2174,6 +2297,7 @@ impl Conversation {
             }
             if let Some(card) = self.building_mut() {
                 card.verdict = Some(passed.verdict);
+                card.corrections = passed.corrections;
                 card.seen = Some(true);
             }
         }
@@ -2311,6 +2435,7 @@ impl Conversation {
         if let Some(card) = self.building_mut() {
             card.state = PlanState::Stopped;
             card.ended = Some(id);
+            card.corrections.clear();
         }
     }
 
@@ -2775,7 +2900,12 @@ impl Conversation {
                 let ended = self.plans.iter().find(|p| p.ended == Some(entry.id));
                 if let Some(verdict) = &entry.verdict {
                     let last = ended.is_some();
-                    notes.push(Part::Text(verdict_text(verdict, last, entry.taken_back)));
+                    notes.push(Part::Text(verdict_text(
+                        verdict,
+                        &entry.corrected,
+                        last,
+                        entry.taken_back,
+                    )));
                 }
                 // F-206: the pictures go only within the turn that drew them.
                 match self.pictures.get(&entry.id) {
@@ -2788,6 +2918,12 @@ impl Conversation {
                 }
                 if let Some(note) = ended.and_then(|plan| outcome_text(plan.state)) {
                     notes.push(Part::Text(note.into()));
+                }
+                // AD-18: what the user made of its corrections.
+                let decided = ended.filter(|plan| plan.state == PlanState::Accepted);
+                if let Some(note) = decided.and_then(|plan| correction::outcome(&plan.corrections))
+                {
+                    notes.push(Part::Text(note));
                 }
                 // F-901: what came of the project plan it proposed.
                 let proposal = self.proposals.iter().find(|p| p.reply == entry.id);
@@ -3051,24 +3187,44 @@ fn step_check_text(check: &Verdict, before: &BTreeMap<&str, &Check>) -> Option<S
     Some(text)
 }
 
-/// What Verify measured, as the model reads it (F-204, AD-18). `last`: the
-/// build ended with it. `taken_back`: what it measured was taken back
+/// What Verify measured, as the model reads it (F-204, AD-18). `corrected`:
+/// what it measured for the checks the model had proposed to correct. `last`:
+/// the build ended with it. `taken_back`: what it measured was taken back
 /// (F-206).
-fn verdict_text(verdict: &Verdict, last: bool, taken_back: bool) -> String {
+fn verdict_text(verdict: &Verdict, corrected: &[Check], last: bool, taken_back: bool) -> String {
     let mut text = String::from("Verify: the core measured the plan's assertions on the build.");
+    let (mut to_fix, mut waits) = (false, false);
     for c in &verdict.checks {
         text.push_str(&format!("\n- {}", check_line(c)));
+        if c.status != Status::Failed {
+            continue;
+        }
+        if correction::waits_for_the_user(c, corrected) {
+            waits = true;
+            text.push_str("; your correction holds");
+        } else {
+            to_fix = true;
+            if let Some(new) = corrected.iter().find(|new| new.id == c.id) {
+                let why = new.detail.as_deref().unwrap_or("it could not be measured");
+                text.push_str(&format!("; your correction does not hold: {why}"));
+            }
+        }
     }
     let held = verdict.count(Status::Passed);
     let all = verdict.checks.len();
     text.push_str(&format!("\n{held} of {all} hold."));
-    if verdict.failed() && !last {
+    if to_fix && !last {
         text.push_str(
             " Fix what failed with the tools, then end your reply without a tool call: \
-             Verify measures again. You cannot mark the work as done yourself.",
+             Verify measures again. Where the part is right and the check itself was wrong, \
+             propose the right one with correct_checks. You cannot mark the work as done \
+             yourself.",
         );
-    } else if verdict.failed() && !taken_back {
+    } else if to_fix && !taken_back {
         text.push_str(" No fixes are left: the user decides on the change as it is.");
+    }
+    if waits {
+        text.push_str(" The user decides on your correction: there is nothing to do about it.");
     }
     text
 }
@@ -3282,6 +3438,9 @@ mod tests {
             Some(Answered::plain(self(ctx, call)))
         }
         fn verify(&mut self, _: &PlanInput, _: Depth, _: Option<&[String]>) -> Verdict {
+            panic!("no plan is built here")
+        }
+        fn measure(&mut self, _: &[Assertion]) -> Vec<Check> {
             panic!("no plan is built here")
         }
         fn confirm(&mut self, _: &Context, _: &ToolCall) -> Option<Confirm> {
@@ -4345,6 +4504,9 @@ mod tests {
         fn verify(&mut self, _: &PlanInput, _: Depth, _: Option<&[String]>) -> Verdict {
             verdict(&[("thick", Status::Passed)])
         }
+        fn measure(&mut self, _: &[Assertion]) -> Vec<Check> {
+            Vec::new()
+        }
         fn confirm(&mut self, _: &Context, call: &ToolCall) -> Option<Confirm> {
             (call.name == "export").then_some(self.confirm).flatten()
         }
@@ -4689,6 +4851,10 @@ mod tests {
                 Depth::Quick => verdict(&[("thick", Status::Passed), ("holes", Status::Pending)]),
                 Depth::Full => self.full.remove(0),
             }
+        }
+
+        fn measure(&mut self, _: &[Assertion]) -> Vec<Check> {
+            Vec::new()
         }
     }
 

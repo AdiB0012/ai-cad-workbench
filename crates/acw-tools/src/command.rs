@@ -433,6 +433,16 @@ impl CommandPath {
         )
     }
 
+    /// Measures `assertions` alone on the model the turn sees, one check for
+    /// each: what a correction of the plan's checks is held against (F-204,
+    /// AD-18; [`crate::verify::measure`]).
+    pub fn measure_checks(
+        &mut self,
+        assertions: &[crate::tools::submit_plan::Assertion],
+    ) -> Vec<crate::verify::Check> {
+        crate::verify::measure(assertions, self.transactions.view(), &mut self.gate)
+    }
+
     /// The print checks among `wanted` of `part` in the committed model,
     /// against its target (F-504, F-802): see [`Gate::part_checks`]. With
     /// `run`, a rebuild or a worker check that is not kept is made now.

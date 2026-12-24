@@ -48,8 +48,8 @@ use crate::target::{MadeFor, TargetChoices};
 use crate::target_change::{TargetChangeView, TargetChanges};
 use crate::turn::{Halt, TurnControl};
 use acw_agent::{
-    AgentError, Answered, Cause, Confirm, Conversation, Depth, Finished, Host, Limits, Outcome,
-    PlanInput, Summary, Verdict, Waiting,
+    AgentError, Answered, Assertion, Cause, Check, Confirm, Conversation, Depth, Finished, Host,
+    Limits, Outcome, PlanInput, Summary, Verdict, Waiting,
 };
 use acw_checks::orientation::Lying;
 use acw_core::gist::{self, Bought, Gist};
@@ -4026,6 +4026,16 @@ impl Host for TurnHost<'_> {
                 || Self::work(self.control, || path.verify(plan, depth, parts)),
             )
             .unwrap_or(Verdict { checks: Vec::new() })
+    }
+
+    fn measure(&mut self, checks: &[Assertion]) -> Vec<Check> {
+        let path = &mut *self.path;
+        self.meter
+            .unless(
+                |_| true,
+                || Self::work(self.control, || path.measure_checks(checks)),
+            )
+            .unwrap_or_default()
     }
 
     fn confirm(&mut self, ctx: &Context, call: &ToolCall) -> Option<Confirm> {
