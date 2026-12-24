@@ -123,6 +123,17 @@
     if (feature && feature.part === part?.id) take(feature.part, feature.feature.id, false);
   });
 
+  // The library's "Add to a part…" fills in its component, also in a form
+  // that was open with a place already picked (F-404).
+  $effect.pre(() => {
+    const component = menu.component;
+    if (component === null || button !== 'component') return;
+    untrack(() => {
+      typed = { ...typed, component };
+      menu.component = null;
+    });
+  });
+
   onMount(() => {
     menu.onfeature = (id, name) => {
       const asks = namesFeatures(form).length > 0;

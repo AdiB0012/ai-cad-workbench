@@ -6,6 +6,7 @@
   import ChatMenu from './components/ChatMenu.svelte';
   import ChecksPanel from './components/ChecksPanel.svelte';
   import CommandPalette from './components/CommandPalette.svelte';
+  import ComponentLibrary from './components/ComponentLibrary.svelte';
   import ConfirmDialog from './components/ConfirmDialog.svelte';
   import ContextMenu from './components/ContextMenu.svelte';
   import FirstRun from './components/FirstRun.svelte';
@@ -344,6 +345,8 @@
     <CommandPalette />
   {:else if view.dialog === 'settings'}
     <SettingsDialog />
+  {:else if view.dialog === 'library'}
+    <ComponentLibrary />
   {:else if view.dialog === 'tool' && menu.form}
     <ToolForm form={menu.form} />
   {:else if view.dialog === 'joint' && menu.joint?.a && menu.joint.b}

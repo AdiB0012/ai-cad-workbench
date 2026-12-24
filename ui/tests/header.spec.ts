@@ -261,6 +261,11 @@ test('in the smallest window the header keeps one row, and in a narrower one the
   expect((await header(page).boundingBox())!.height).toBeLessThan(56);
   expect((await status(page).boundingBox())!.height).toBeLessThan(36);
   expect((await search(page).boundingBox())!.width).toBeGreaterThan(120);
+  // German has the longer words.
+  await status(page).getByRole('button', { name: 'EN', exact: true }).click();
+  await expect(header(page)).toContainText('Druckvorbereitung');
+  expect((await header(page).boundingBox())!.height).toBeLessThan(56);
+  await status(page).getByRole('button', { name: 'DE', exact: true }).click();
 
   await page.setViewportSize({ width: 860, height: 640 });
   expect((await header(page).boundingBox())!.height).toBeLessThan(56);

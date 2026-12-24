@@ -122,6 +122,14 @@ export function registerShellActions(actions: Actions, view: View): void {
       pressed: () => view.dialog === 'settings' && view.settingsSection === section,
     });
   }
+  // F-400: the bought parts to design around, from the header and the palette.
+  actions.register({
+    id: 'library.open',
+    label: () => 'library.open',
+    title: () => 'library.openTitle',
+    run: () => view.openLibrary(),
+    enabled: () => view.dialog !== 'library',
+  });
   // NF-16: from the palette, from Settings and from every error message.
   actions.register({
     id: 'problem.open',
