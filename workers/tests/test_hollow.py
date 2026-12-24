@@ -22,6 +22,7 @@ from test_profiles import arc, line, loft
 from test_rebuild import extrude, main, part, sketch, stops
 
 from acw_geometry import rebuild
+from acw_geometry.hollow import NoWall, hollow
 from acw_geometry.naming import faces_of
 from acw_geometry.rebuild import rebuild_part, replay
 from acw_geometry.wall import fault
@@ -268,6 +269,34 @@ def test_a_boss_or_hole_too_narrow_for_the_wall_is_refused(
     assert (stopped.code, stopped.feature) == ("KERNEL_FAILED", "hollow")
     assert "mm thick in one place" in stopped.detail
     assert "add the shell before bosses and holes narrower than twice the wall" in stopped.detail
+
+
+def test_a_hollow_that_runs_into_itself_is_refused() -> None:
+    # The body steps down over a blind hole from below. The far side of the
+    # hole's wall runs across that of the step, and every face is where it
+    # should be: only the wall over the hole is missing.
+    lower = sketch("n", [line("s", [-20, -21], [20, -21]), line("e", [20, -21], [20, -15]),
+                         line("n", [20, -15], [-20, -15]), line("w", [-20, -15], [-20, -21])],
+                   offset_mm=7.6)
+    hole = sketch("h", [{"id": "c", "circle": {"centre_mm": [-3.7, -9.3], "d_mm": 4.3}}])
+    box = [sketch("s", sharp(23, 40)), extrude("body", "s", 13)]
+    stopped = stops(part(*box, lower, extrude("step", "n", 20, "cut"), hole,
+                         extrude("hole", "h", 6.6, "cut"), shell("hollow", ["body.end"], 2.0)))
+    assert (stopped.code, stopped.feature) == ("KERNEL_FAILED", "hollow")
+    assert "its faces run through each other" in stopped.detail
+
+
+def test_a_hollow_without_a_width_is_refused() -> None:
+    # An arm 3.4 mm wide at one end and 3.21 mm at the other leaves 0.01 mm
+    # between two walls of 1.6 mm.
+    def corner(arm: float) -> Features:
+        points = [[0, 0], [25, 0], [25, 8], [arm, 8], [arm, 20], [0, 20]]
+        return [line(f"e{i}", a, b) for i, (a, b) in
+                enumerate(zip(points, points[1:] + points[:1], strict=True))]
+
+    body = replay(part(*lofted([(0.0, corner(3.4)), (30.0, corner(3.21))])))[0].bodies["main"]
+    with pytest.raises(NoWall, match="the hollow gets too narrow"):
+        hollow(body.shape, [TopoDS.Face(body.names.faces["body.end"][0])], WALL, False)
 
 
 STEP = [sketch("s", sharp(40, 30)), extrude("body", "s", 10),

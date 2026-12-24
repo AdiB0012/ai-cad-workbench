@@ -15,6 +15,7 @@ from collections.abc import Iterator, Sequence
 
 from OCP.BRep import BRep_Builder, BRep_Tool
 from OCP.BRepAdaptor import BRepAdaptor_Curve, BRepAdaptor_Curve2d, BRepAdaptor_Surface
+from OCP.BRepAlgoAPI import BRepAlgoAPI_Check
 from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeVertex
 from OCP.BRepClass import BRepClass_FaceClassifier
 from OCP.BRepClass3d import BRepClass3d_SolidClassifier
@@ -108,6 +109,14 @@ def fault(body: TopoDS_Shape, kept: Sequence[TopoDS_Face], result: TopoDS_Shape,
                 if not corners.hold(beyond):
                     return "it is too thick in one place"
     return None if measured else "it could not be measured"
+
+
+def crosses(shape: TopoDS_Shape) -> bool:
+    """Whether faces of a solid run through each other. The kernel lays a
+    hollow across itself where the walls of two faces meet that do not touch,
+    as those of a step and of a blind hole below it, and calls it valid. Then
+    the wall is missing though every face is in its place."""
+    return not BRepAlgoAPI_Check(shape, False, True).IsValid()
 
 
 class _Near:

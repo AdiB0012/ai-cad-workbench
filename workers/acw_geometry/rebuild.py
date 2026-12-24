@@ -138,8 +138,8 @@ from acw_geometry.sketch import (
     profile,
 )
 from acw_geometry.standard import generate
+from acw_geometry.wall import crosses, normal_at
 from acw_geometry.wall import fault as wall_fault
-from acw_geometry.wall import normal_at
 
 # Feature types this worker build replays (F-101).
 SUPPORTED = ("sketch", "extrude", "revolve", "loft", "sweep", "fillet", "chamfer", "shell",
@@ -1290,6 +1290,8 @@ def _hollowed(body: Body, opened: list[TopoDS_Face], thickness: float, outward: 
             continue
         rims = bound(unique(r for face in opened for r in made.history.modified(face)), present)
         fault = wall_fault(shape, kept, made.shape, rims, thickness, outward)
+        if fault is None and not curved and crosses(made.shape):
+            fault = "its faces run through each other"
         if fault is None:
             return made
         wrong = wrong or fault

@@ -639,21 +639,24 @@ def _left(form: Tube, columns: list[int], ss: list[Array], ws: list[Array],
     """The columns whose far side has a width. A corner rounded more tightly
     than the wall is thick leaves none: its neighbours meet beyond it. A
     corner that does so along a part of its length only has no such form."""
-    left, folded = [], False
+    left, folded, narrow = [], False, False
     for c, k in enumerate(columns):
-        widest = -math.inf
+        widths: list[float] = []
         for r, row in enumerate(form.rows):
             grid = grids[r][c]
             places = np.stack(np.meshgrid(ss[c], ws[r], indexing="ij"), axis=2)
             source = row[k].points(places.reshape(-1, 2))[0].reshape(grid.shape)
             across = _steps(grid, source)
             along = _steps(grid.swapaxes(0, 1), source.swapaxes(0, 1))
-            widest = max(widest, float(across.sum(axis=0).max()))
+            widths += across.sum(axis=0).tolist()
             folded |= min(float(across.min()), float(along.min())) < -FOLD_MM
-        if widest > VANISHED_MM:
+        if max(widths) > VANISHED_MM:
             left.append(k)
+            narrow |= min(widths) < VANISHED_MM
     if len(left) == len(columns) and folded:
         raise NoWall("the body curves about as tightly as the wall is thick")
+    if len(left) == len(columns) and narrow:
+        raise NoWall("the hollow gets too narrow")
     return left
 
 
