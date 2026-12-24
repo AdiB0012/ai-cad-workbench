@@ -7,7 +7,7 @@ import { CoreState } from './core-state.svelte';
 import { createMockCore } from './core/mock';
 import { setLocale } from './i18n/index.svelte';
 import { EditMenu } from './menu/edit-menu.svelte';
-import { registerPlanActions, registerPlanRows } from './plan-actions';
+import { followAction, registerPlanActions, registerPlanRows } from './plan-actions';
 import { aboutProject, cardNote, monthCost, pageParts, progressOf, stepOf, stepTitle, upcoming, type PagePart } from './plan-page';
 import { registerPrintRows } from './print-actions';
 import { View } from './view.svelte';
@@ -126,6 +126,24 @@ describe('what to do on an entry of the plan', () => {
     expect(with_({ status: 'modeled', outdated: true, ...next(finding) })[1]).toMatch(/^Changed since the print/);
   });
 
+  it('has a part printed for another material printed again, after the work', async () => {
+    const { core, step } = await open();
+    expect(core.plan.next[0]).toBe('receiver_box');
+    expect((await core.edit('set_target', { part: 'receiver_box', material: 'petg' }, 'PETG', true))?.ok).toBe(true);
+    await expect.poll(() => core.parts.find((part) => part.id === 'receiver_box')?.prints[0]?.other_target).toBe(true);
+    expect(core.parts.find((part) => part.id === 'receiver_box')?.lifecycle.status).toBe('printed');
+    expect(core.plan.next.slice(0, 2)).toEqual(['motor_mount', 'body_loft']);
+    // It comes among the parts to print, in the plan's order.
+    expect(core.plan.next.indexOf('receiver_box')).toBeGreaterThan(core.plan.next.indexOf('front_wing'));
+    expect(stepTitle(step('receiver_box'))).toBe('Print Receiver box again');
+    expect(step('receiver_box').about).toContain('Printed on another printer or in another material.');
+    // What the checks find for the new material is said, too.
+    const part = core.parts.find((part) => part.id === 'receiver_box')!;
+    const found = { ...part, lifecycle: { ...part.lifecycle, warnings: 2 } };
+    const at = { ...core, parts: [found], checks: core.checks, plan: core.plan } as unknown as CoreState;
+    expect(stepOf(at, core.plan.items.find((item) => item.id === part.id)!).about).toMatch(/ 2 warnings\.$/);
+  });
+
   it('lists what comes after the first entry, and what the rest waits for', async () => {
     const { core } = await open();
     expect(core.plan.next.slice(0, 3)).toEqual(['receiver_box', 'motor_mount', 'body_loft']);
@@ -205,13 +223,56 @@ describe('where a click on the page leads', () => {
     expect(pressed()).toEqual([false, true]);
     actions.run('project.plan.open');
     expect(pressed()).toEqual([true, false]);
-    // The tab leads back to the overview, whatever was edited.
+    // The open tab leaves what stands there as it is. Opened again, the plan starts at the overview.
     actions.run('project.plan.edit');
-    expect(view.planEditing).toBe(true);
+    view.togglePanel('assistant');
     actions.run('project.plan.open');
-    expect(view.planEditing).toBe(false);
+    expect([view.planEditing, view.shows('assistant')]).toEqual([true, 'open']);
     actions.run('project.workspace');
     expect(pressed()).toEqual([false, true]);
+    actions.run('project.plan.open');
+    expect([view.planEditing, view.shows('assistant')]).toEqual([false, 'hidden']);
+  });
+
+  it('nothing looks for fixes while a change waits', async () => {
+    const { core, view } = await open('broken');
+    await core.editPlan((plan) => ({ ...plan, items: [{ id: 'motor_mount' }, { id: 'spur_gear' }] }), 'Plan');
+    const actions = new Actions();
+    registerPlanRows(actions, core, view, new EditMenu());
+    const start = () => [actions.isEnabled('project.plan.start.motor_mount'), actions.get('project.plan.start.motor_mount').why!()];
+    expect(stepTitle(stepOf(core, core.plan.items[0]!))).toBe('Mend Motor mount');
+    expect(start()).toEqual([true, null]);
+    actions.run('project.plan.start.motor_mount');
+    await expect.poll(() => core.fixes?.fixes.length).toBeGreaterThan(0);
+    await core.previewFix(0);
+    await expect.poll(() => core.pendingChange).not.toBeNull();
+    expect(start()).toEqual([false, 'design.waiting']);
+    // The other steps only lead somewhere.
+    expect(actions.isEnabled('project.plan.start.spur_gear')).toBe(true);
+  });
+
+  it('what the palette runs over the plan shows where it acts', () => {
+    const after = (id: string) => {
+      const view = new View();
+      view.openPlan();
+      followAction(view, id);
+      return [view.planOpen, view.shows('assistant')];
+    };
+    const plan = [true, 'hidden'];
+    const beside = [true, 'open'];
+    const workspace = [false, 'open'];
+    for (const id of ['theme.dark', 'edit.undo', 'project.plan.done.coupon', 'model.pick.anthropic.claude-sonnet-5-5', 'fits.coupon', 'panel.resetSizes']) {
+      expect(after(id), id).toEqual(plan);
+    }
+    for (const id of ['chat.attach', 'chats.menu', 'cost.menu', 'model.menu']) expect(after(id), id).toEqual(beside);
+    // What nobody named acts in the workspace.
+    for (const id of ['checks.accept.nose.overhang', 'layout.explode', 'part.eye.nose', 'viewport.measure', 'fits.apply', 'models.new']) {
+      expect(after(id), id).toEqual(workspace);
+    }
+    // In the workspace, nothing changes.
+    const view = new View();
+    followAction(view, 'cost.menu');
+    expect([view.planOpen, view.planChat]).toEqual([false, false]);
   });
 });
 

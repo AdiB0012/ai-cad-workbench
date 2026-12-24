@@ -270,6 +270,9 @@ pub struct PartAt {
     /// The app still works out how it stands: it rebuilds, or its checks
     /// run. There is nothing to do on it until that is known.
     pub busy: bool,
+    /// The user can say how its print fits: one of the part as it is, on the
+    /// printer and in the material it is made for (F-904).
+    pub to_try_on: bool,
 }
 
 impl PartAt {
@@ -277,6 +280,7 @@ impl PartAt {
     pub const PLANNED: Self = Self {
         status: Status::Planned,
         busy: false,
+        to_try_on: false,
     };
 }
 
@@ -365,21 +369,26 @@ pub fn standing<'p>(
 /// one or for an answer is left out, and so is one the app is still busy
 /// with.
 ///
-/// A printed part whose fit nobody has confirmed comes first: saying how it
-/// fits takes a minute, and the answer can change the fits of the parts after
-/// it (F-904). Only one does, so that prints nobody can try on yet do not
-/// crowd out the work. Then parts without a shape or with a finding, and
-/// tasks, come in the plan's order. Parts that only have to be exported,
+/// A printed part the user can try on, and whose fit is not confirmed, comes
+/// first: saying how it fits takes a minute, and the answer can change the
+/// fits of the parts after it (F-904). Only one does, so that several prints
+/// do not crowd out the work. Then parts without a shape or with a finding,
+/// and tasks, come in the plan's order. Parts that only have to be exported,
 /// printed or tried on follow in theirs: a print takes hours, and the next
-/// part need not wait for it.
+/// part need not wait for it. So does a part whose print is on another
+/// printer or in another material: only a new print shows how it fits.
 pub fn next<'p>(standing: &[Standing<'p>]) -> Vec<&'p str> {
     let ready = |entry: &&Standing<'p>| {
         !entry.finished && !entry.is_blocked() && !entry.part.is_some_and(|at| at.busy)
     };
     let to_print = |entry: &&Standing<'p>| entry.part.is_some_and(|at| at.status > Status::Modeled);
-    let printed = |entry: &&Standing<'p>| entry.part.is_some_and(|at| at.status == Status::Printed);
+    let to_report = |entry: &&Standing<'p>| {
+        entry
+            .part
+            .is_some_and(|at| at.status == Status::Printed && at.to_try_on)
+    };
     let (mut later, first): (Vec<_>, Vec<_>) = standing.iter().filter(ready).partition(to_print);
-    let report = later.iter().position(printed).map(|at| later.remove(at));
+    let report = later.iter().position(to_report).map(|at| later.remove(at));
     report
         .into_iter()
         .chain(first)
@@ -421,6 +430,7 @@ mod tests {
             at.get(id).map(|status| PartAt {
                 status: *status,
                 busy: false,
+                to_try_on: *status == Status::Printed,
             })
         }
     }
@@ -612,6 +622,32 @@ mod tests {
     }
 
     #[test]
+    fn a_print_for_another_printer_or_material_does_not_come_before_the_work() {
+        let mut plan = car();
+        plan.items[0].done = true;
+        plan.questions.clear();
+        // The floor has to be printed again, and the wing can be tried on.
+        let at = |wing: Status| {
+            move |id: &str| match id {
+                "floor" => Some(PartAt {
+                    status: Status::Printed,
+                    busy: false,
+                    to_try_on: false,
+                }),
+                _ => parts(&[("wing", wing)])(id),
+            }
+        };
+        assert_eq!(
+            next_of(&plan, at(Status::Modeled)),
+            ["motor_mount", "wing", "floor"]
+        );
+        assert_eq!(
+            next_of(&plan, at(Status::Printed)),
+            ["wing", "motor_mount", "floor"]
+        );
+    }
+
+    #[test]
     fn a_part_the_app_is_busy_with_is_nobodys_next_step() {
         let mut plan = car();
         plan.items[0].done = true;
@@ -619,6 +655,7 @@ mod tests {
             (id == "floor").then_some(PartAt {
                 status: Status::Modeled,
                 busy: true,
+                to_try_on: false,
             })
         };
         // What it needs is there all the same.

@@ -8,7 +8,7 @@
   import { innerHeight, innerWidth } from 'svelte/reactivity/window';
   import type { PlanItemView } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
-  import { t } from '../lib/i18n/index.svelte';
+  import { t, type MessageKey } from '../lib/i18n/index.svelte';
   import { readable } from '../lib/names.svelte';
   import { planLocked } from '../lib/plan-actions';
   import { aboutProject, pageParts, progressOf } from '../lib/plan-page';
@@ -53,6 +53,15 @@
     const entry = untrack(() => (editing ? view.planEntry : null));
     const at = entry === null ? '[data-action="project.plan.edit"]' : `[data-action="project.plan.entry.${entry}"]`;
     page?.querySelector<HTMLElement>(at)?.focus();
+  });
+
+  /** What waits for the user elsewhere in the window: fixes or a preview over the model, or the assistant. */
+  const waits = $derived.by((): { text: MessageKey; inWorkspace: boolean } | null => {
+    const { waiting } = core.chat;
+    if (core.fixes !== null) return { text: 'planPage.fixesWait', inWorkspace: true };
+    if (waiting === 'review' || core.pendingChange !== null) return { text: 'planPage.changeWaits', inWorkspace: true };
+    if (waiting === null) return null;
+    return { text: waiting === 'project_plan' ? 'projectPlan.proposalWaits' : 'planPage.assistantWaits', inWorkspace: false };
   });
 
   /** What the core did not take of the last edit here. */
@@ -131,11 +140,11 @@
       {/if}
     </div>
 
-    {#if core.chat.waiting !== null}
+    {#if waits}
       <div class="card waits" role="status">
-        <p>{t(core.chat.waiting === 'project_plan' ? 'projectPlan.proposalWaits' : core.chat.waiting === 'review' ? 'planPage.changeWaits' : 'planPage.assistantWaits')}</p>
-        {#if core.chat.waiting === 'review'}
-          <ActionButton id="project.plan.continue" variant="text" tone="secondary">{t('planPage.toWorkspace')}</ActionButton>
+        <p>{t(waits.text)}</p>
+        {#if waits.inWorkspace}
+          <ActionButton id="project.plan.waiting" variant="text" tone="secondary" />
         {:else if !view.planChat}
           <ActionButton id="panel.assistant.expand" variant="text" tone="secondary">{t('planPage.toAssistant')}</ActionButton>
         {/if}

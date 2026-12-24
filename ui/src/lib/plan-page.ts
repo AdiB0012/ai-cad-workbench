@@ -122,7 +122,8 @@ export function stepOf(core: CoreState, item: PlanItemView): PlanStep {
     }
     case 'report': {
       if (part.fits_off.length > 0) return print('planPage.do.correct', `${rowNote(part)}.`, 'planPage.start.correct');
-      if (printedElsewhere(part)) return print('planPage.do.again', rowNote(part) ?? '');
+      // The checks go by the printer and the material of now, and the lifecycle of a printed part does not name what they find.
+      if (printedElsewhere(part)) return print('planPage.do.again', sentences(rowNote(part), warned(part) && `${warned(part)}.`));
       const asked = part.prints.find((p) => p.asks);
       const table = checks?.fits && fitOrigin(checks.fits.fit_source) === 'default' ? t('planPage.about.defaultFits') : null;
       return print('planPage.do.report', sentences(asked && t('planPage.about.printed', { when: printedOn(asked) }), table), 'planPage.start.report');
@@ -146,6 +147,12 @@ export function upcoming(plan: ProjectPlanView, count = 2): { item: PlanItemView
   return [...free.map((item) => ({ item, held: null })), ...waiting.map((item) => ({ item, held: heldText(item, plan, t) }))].slice(0, count);
 }
 
+/** How many findings of the checks nobody accepted, or `null` for none. */
+function warned({ lifecycle: { warnings } }: PartView): string | null {
+  if (warnings === 0) return null;
+  return warnings === 1 ? t('lifecycle.warning') : t('lifecycle.warnings', { count: warnings });
+}
+
 /** The printer and the material of a part, or an empty text without them. */
 function madeFor(part: PartView): string {
   const target = part.made_for?.target;
@@ -166,7 +173,7 @@ export function cardNote(one: PagePart, core: CoreState): CardNote | null {
   const life = part!.lifecycle;
   const change = core.pendingChange;
   const preview = change && [...change.meshes, ...change.parts].some((changed) => changed.part === one.id) ? t('planPage.card.preview') : null;
-  const warnings = life.warnings === 0 ? null : life.warnings === 1 ? t('lifecycle.warning') : t('lifecycle.warnings', { count: life.warnings });
+  const warnings = warned(part!);
   if (warnings || life.outdated) return due([life.outdated ? t('planPage.card.reprint') : null, warnings, preview].filter(Boolean).join(' · '));
   if (preview) return due(preview);
   switch (one.status) {

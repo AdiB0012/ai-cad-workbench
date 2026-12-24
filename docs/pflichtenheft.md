@@ -882,7 +882,7 @@ The plan of the whole build is the start page of a project (F-901). It takes the
 
 - **What is in it:** the parts and the tasks between them, such as a test print, in the order to work in. Each says what it needs first, and may have a note. A part shows its real status (F-900) and is Planned until it exists. Only a task is ticked off by hand.
 - **Questions:** what is still open, each with a proposed answer and the parts that wait for it. The user takes the proposal or writes an answer.
-- **What comes next:** the plan names the next entry from the order and from what is blocked, and says why when there is none. A printed part whose fit nobody reported comes first, since the report may change the fits of the parts after it. A part that has no shape yet starts with the assistant or by hand.
+- **What comes next:** the plan names the next entry from the order and from what is blocked, and says why when there is none. A printed part comes first when its fit can be reported, since the report may change the fits of the parts after it. A part that has no shape yet starts with the assistant or by hand.
 - **From a brief:** the user describes the project in the chat, such as "a 1:7 F1 car with a rear motor". The assistant proposes the plan as a card. The user edits it there and accepts it, and nothing changes before that. Later the assistant proposes changes to the plan the same way.
 - **By hand:** the user adds, moves, renames and removes entries and questions at any time. Each is one undo step.
 

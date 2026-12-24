@@ -12,6 +12,7 @@
   import type { CoreState } from '../lib/core-state.svelte';
   import { goToBlocker } from '../lib/go-to-blocker';
   import { t } from '../lib/i18n/index.svelte';
+  import { lockedBy } from '../lib/menu/design-bar';
   import { partName } from '../lib/names.svelte';
   import { blockerEntries, entryText, stepText, type BlockerEntry } from '../lib/next-step';
   import { partShown } from '../lib/print-prep';
@@ -67,7 +68,8 @@
             label: () => 'fix.searchTitle',
             params: () => ({ part: partName(id) }),
             // While a change waits as a preview, the search has no model of its own.
-            enabled: () => core.pendingChange === null && core.chat.turn === null,
+            enabled: () => lockedBy(core) === null,
+            why: () => lockedBy(core),
             run,
           });
         case 'target':

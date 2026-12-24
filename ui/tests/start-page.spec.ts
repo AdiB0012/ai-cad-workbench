@@ -230,8 +230,10 @@ test('the assistant works beside the plan, and what waits for the user says wher
   await card(page, 'nose_cone').getByRole('button').click();
   await plan(page).getByRole('button', { name: 'Build with the assistant' }).click();
   await expect(box(page)).toHaveValue('Build the part Nose cone (id nose_cone) from the project plan.');
+  // The tab that is open leaves it all as it is.
   await tab(page, 'Plan').click();
-  await expect(assistant(page)).toBeHidden();
+  await expect(box(page)).toBeVisible();
+  await plan(page).getByRole('button', { name: 'Done', exact: true }).click();
 
   // A plan it proposed waits beside the page, and the page says so.
   await page.evaluate(() =>
@@ -240,7 +242,6 @@ test('the assistant works beside the plan, and what waits for the user says wher
       calls: [{ id: 'plan', tool: 'propose_project_plan', state: 'ok', detail: null, code: null, input: { items: [{ id: 'halo' }] } }],
     }),
   );
-  await beside.click();
   await box(page).fill('What is missing?');
   await box(page).press('Enter');
   await expect(plan(page).getByRole('status').filter({ hasText: 'Accept or decline it' })).toBeVisible();
@@ -254,6 +255,72 @@ test('the assistant works beside the plan, and what waits for the user says wher
   await expect(plan(page)).toHaveCount(0);
   await expect(assistant(page)).toContainText('A halo is missing.');
   await expect(box(page)).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test('what the palette runs over the plan shows where it acts (NF-20)', async ({ page }) => {
+  const { errors } = await openProject(page, 'rc-f1');
+  const run = async (title: string) => {
+    await page.keyboard.press('Control+k');
+    await page.getByRole('combobox', { name: 'Command palette' }).fill(title);
+    await page.getByRole('option', { name: title, exact: true }).click();
+  };
+  // The assistant's own menus stand beside the plan.
+  await run("Show what the assistant's replies cost");
+  await expect(assistant(page).getByRole('dialog')).toBeVisible();
+  await expect(plan(page)).toBeVisible();
+  await page.keyboard.press('Escape');
+
+  // The form that accepts a warning is in the Checks tab.
+  await page.keyboard.press('Control+k');
+  await page.getByRole('combobox', { name: 'Command palette' }).fill('checks.accept.front_wing');
+  await page.locator('[data-action-id="checks.accept.front_wing.overhang"]').click();
+  await expect(plan(page)).toHaveCount(0);
+  await expect(checks(page).getByRole('textbox')).toBeFocused();
+  await page.keyboard.press('Escape');
+
+  // The parts come apart in Assemble mode.
+  await tab(page, 'Plan').click();
+  await page.keyboard.press('Control+k');
+  await page.getByRole('combobox', { name: 'Command palette' }).fill('layout.explode');
+  await page.locator('[data-action-id="layout.explode"]').click();
+  await expect(plan(page)).toHaveCount(0);
+  await expect(tab(page, 'Assemble')).toHaveAttribute('aria-pressed', 'true');
+  expect(errors).toEqual([]);
+});
+
+test('fixes that wait over the model are named on the page, with the way back', async ({ page }) => {
+  const { errors } = await openProject(page, 'rc-f1');
+  await later(page).nth(0).getByRole('button', { name: 'Show the finding' }).click();
+  await checks(page).getByRole('button', { name: 'Fix…' }).first().click();
+  const fixes = page.getByRole('region', { name: 'Fixes for a print check' });
+  await expect(fixes).toBeVisible();
+  await tab(page, 'Plan').click();
+  await expect(fixes).toBeHidden();
+  const waits = plan(page).getByRole('status').filter({ hasText: 'Fixes are open in the workspace' });
+  await waits.getByRole('button', { name: 'Go to the fixes' }).click();
+  await expect(plan(page)).toHaveCount(0);
+  await expect(fixes).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test('the first-run guide is never behind the plan', async ({ page }) => {
+  const { errors } = await openProject(page, 'rc-f1');
+  const guide = page.getByRole('region', { name: 'Getting started' });
+  await page.keyboard.press('Control+,');
+  await page.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: 'Getting started' }).click();
+  await expect(guide).toBeVisible();
+  await expect(plan(page)).toHaveCount(0);
+  // A project with a plan that opens meanwhile leaves it in view.
+  await page.evaluate(() => window.__acwMockCore!.invoke('project_open', { folder: '/projects/planned-car' }));
+  await expect(header(page)).toContainText('planned-car');
+  await expect(guide).toBeVisible();
+  // Behind the plan the user turned to, it is found again.
+  await tab(page, 'Plan').click();
+  await expect(guide).toBeHidden();
+  await page.keyboard.press('Control+,');
+  await page.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: 'Getting started' }).click();
+  await expect(guide).toBeVisible();
   expect(errors).toEqual([]);
 });
 

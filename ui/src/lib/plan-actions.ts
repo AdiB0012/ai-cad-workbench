@@ -28,7 +28,10 @@ export function registerPlanActions(actions: Actions, core: CoreState, view: Vie
     title: () => 'projectPlan.open',
     enabled,
     pressed: () => view.planOpen,
-    run: () => view.openPlan(),
+    // Open already, it stays as the user has it.
+    run: () => {
+      if (!view.planOpen) view.openPlan();
+    },
   });
   actions.register({
     id: 'project.workspace',
@@ -60,6 +63,37 @@ export function registerPlanActions(actions: Actions, core: CoreState, view: Vie
       view.showAssistant();
     },
   });
+  // What waits for the user in the workspace: the fixes stand over the model, a change at the assistant.
+  actions.register({
+    id: 'project.plan.waiting',
+    label: () => (core.fixes === null ? 'planPage.toPreview' : 'planPage.toFixes'),
+    palette: false,
+    run: () => {
+      view.planOpen = false;
+      if (core.fixes === null) view.showAssistant();
+    },
+  });
+}
+
+/** What of the palette is in the assistant's panel, which opens beside the plan. */
+const BESIDE = ['chat', 'chats', 'cost', 'model.menu', 'pictures'];
+/** What of the palette is neither there nor in the workspace: the plan's own, the header's and the status bar's, settings and dialogs. */
+const APART = [
+  'assistant', 'component.library', 'edit', 'fits.coupon', 'language', 'lastRun', 'library', 'model', 'notice', 'panel',
+  'privacy', 'problem', 'project', 'proposal', 'recent', 'settings', 'status', 'theme',
+];
+
+/**
+ * Shows where the action `id` acts, once the palette has run it over the
+ * plan: the palette lists every action, also those whose button the plan
+ * hides (NF-20). One that is not named above acts in the workspace, so the
+ * plan gives way.
+ */
+export function followAction(view: View, id: string): void {
+  if (!view.planOpen) return;
+  const of = (names: string[]) => names.some((name) => id === name || id.startsWith(`${name}.`));
+  if (of(BESIDE)) view.planChat = true;
+  else if (!of(APART)) view.planOpen = false;
 }
 
 /** Goes to the workspace, to where the next step of the entry's part is. */
@@ -130,6 +164,11 @@ export function registerPlanRows(actions: Actions, core: CoreState, view: View, 
     }
     if (!toBeBuilt(item, core.parts)) {
       const step = () => stepOf(core, now() ?? item);
+      // The core looks for fixes on the model as it is, so not while a change waits.
+      const looks = () => {
+        const { to } = step();
+        return to !== null && to !== 'print' && to.kind === 'fixes';
+      };
       return [
         actions.register({
           id: `project.plan.start.${id}`,
@@ -137,6 +176,8 @@ export function registerPlanRows(actions: Actions, core: CoreState, view: View, 
           title: () => step().title,
           ...shared,
           params: () => step().params,
+          enabled: () => !looks() || lockedBy(core) === null,
+          why: () => (looks() ? lockedBy(core) : null),
           run: () => void start({ actions, view }, core, now() ?? item),
         }),
       ];

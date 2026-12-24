@@ -106,8 +106,9 @@ export function mockPlanView(planned: ProjectPlan, parts: PartView[]): ProjectPl
   };
   const ready = items.filter((item) => !item.finished && item.waits_for.length + item.asks.length === 0 && (item.task || !busy(item.id)));
   const later = (item: (typeof items)[number]) => item.status !== null && !['planned', 'modeled'].includes(item.status);
-  // One print to report on comes first, as in the core.
-  const report = ready.find((item) => item.status === 'printed');
+  // One print the user can report on comes first, as in the core.
+  const asks = (id: string) => parts.find((part) => part.id === id)?.prints.some((print) => print.asks && !print.outdated) === true;
+  const report = ready.find((item) => item.status === 'printed' && asks(item.id));
   const rest = ready.filter((item) => item !== report);
   return {
     items,

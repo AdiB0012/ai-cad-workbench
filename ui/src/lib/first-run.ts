@@ -198,10 +198,12 @@ export function registerFirstRunActions(actions: Actions, state: CoreState, view
     id: 'firstRun.open',
     label: () => 'firstRun.open',
     title: () => 'firstRun.openTitle',
-    enabled: () => !state.firstRun.open,
+    // Open, it can be behind the project's plan (F-901).
+    enabled: () => !state.firstRun.open || view.planOpen,
     run: () => {
       if (view.dialog === 'settings') view.closeDialog();
-      void state.showFirstRun(true);
+      view.planOpen = false;
+      if (!state.firstRun.open) void state.showFirstRun(true);
     },
   });
   actions.register({
