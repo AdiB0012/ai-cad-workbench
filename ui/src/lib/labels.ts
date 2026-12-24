@@ -1,0 +1,109 @@
+// What the viewport writes on the model (F-109; docs/architecture.md,
+// "Labels"): the name of each picked face and edge, how much each size of a
+// waiting change grows or shrinks (F-205), and a sign at each open warning
+// and failure (F-504). The core decides all of it. This file only words it
+// and says at which faces of the bodies in view it stands. Names come from
+// the model and show as text (F-810).
+import { facesNamed, resultLabel, statusName } from './checks';
+import type { CheckName, CheckResult, PartChecks, SizeChange } from './core';
+import { t } from './i18n/index.svelte';
+import type { LabelKind } from './viewport/label-places';
+import type { EdgeRef, FaceRef } from './viewport/measure';
+import type { EdgesBetween, FaceAt, LabelPlace } from './viewport/scene';
+import type { Stand } from './viewport/stands';
+
+/** One label of the view. */
+export interface ViewLabel {
+  /** Names it among the labels. */
+  id: string;
+  kind: LabelKind;
+  text: string;
+  /** What it may point at, the best first: it stands at the first one in sight. */
+  places: LabelPlace[];
+  /** What a click on a sign does, and what it says of the findings. */
+  sign?: { status: 'warn' | 'fail'; action: string; title: string };
+}
+
+/** A picked face or edge, and where it shows. */
+interface Named {
+  reference: FaceRef | EdgeRef;
+  faces: FaceAt[];
+  edges: EdgesBetween[];
+}
+
+/** The name of each picked face and edge. Two of them may share a name, as two holes of one feature do. */
+export function nameLabels(picked: readonly Named[]): ViewLabel[] {
+  return picked.map(({ reference, faces, edges }, i) => ({
+    id: `name:${i}`,
+    kind: 'name',
+    text: 'face' in reference ? reference.face : t('labels.edge', { a: reference.edge[0], b: reference.edge[1] }),
+    places: [...faces.map((face) => ({ ghost: false, face })), ...edges.map((edge) => ({ ghost: false, edge }))],
+  }));
+}
+
+/** How much each of `sizes` changes, at the faces of the ghost's bodies `stands`. */
+export function sizeLabels(sizes: readonly SizeChange[], stands: Stand[]): ViewLabel[] {
+  return sizes.map(({ part, feature, size, change, unit, faces }) => ({
+    id: `size:${part}:${feature}:${size}`,
+    kind: 'size',
+    // A minus sign as long as the plus, in place of the hyphen.
+    text: t(unit === 'deg' ? 'preview.deg' : 'preview.mm', { value: `${change < 0 ? '−' : '+'}${Math.abs(change).toFixed(2)}` }),
+    places: facesNamed(stands, part, faces).map((face) => ({ ghost: true, face })),
+  }));
+}
+
+/** A warning or a failure the user has not accepted (F-900), which names faces. */
+export interface Finding {
+  part: string;
+  check: CheckName;
+  result: CheckResult;
+}
+
+/** The open findings of `checks` that name faces, the failures first. */
+export function openFindings(checks: readonly PartChecks[]): Finding[] {
+  const found = checks.flatMap(({ part, results, accepted }) =>
+    results
+      .filter(({ check, status, faces }) => {
+        const open = status === 'fail' || (status === 'warn' && !accepted.some((a) => a.check === check));
+        return open && (faces?.length ?? 0) > 0;
+      })
+      .map((result) => ({ part, check: result.check, result })),
+  );
+  const worse = (finding: Finding) => (finding.result.status === 'fail' ? 0 : 1);
+  return found.sort((a, b) => worse(a) - worse(b));
+}
+
+/** The action that opens a finding's row in the Checks tab. */
+export const findingAction = ({ part, check }: Finding): string => `checks.open.${part}.${check}`;
+
+/**
+ * A sign at each face that open findings name. Several findings of one face
+ * share its sign: it looks like the worst of them and opens that one's row,
+ * and its title names them all.
+ */
+export function signLabels(findings: readonly Finding[], stands: Stand[]): ViewLabel[] {
+  const at = new Map<string, { part: string; face: string; findings: Finding[] }>();
+  for (const finding of findings) {
+    for (const face of finding.result.faces ?? []) {
+      const key = `${finding.part}:${face}`;
+      const sign = at.get(key) ?? { part: finding.part, face, findings: [] };
+      sign.findings.push(finding);
+      at.set(key, sign);
+    }
+  }
+  return [...at].map(([key, { part, face, findings }]) => {
+    const worst = findings[0]!;
+    const said = findings.map(({ result }) => t('labels.finding', { status: statusName(result.status), finding: resultLabel(result) }));
+    return {
+      id: `sign:${key}`,
+      kind: 'sign',
+      text: '!',
+      places: facesNamed(stands, part, [face]).map((face) => ({ ghost: false, face })),
+      sign: {
+        status: worst.result.status === 'fail' ? 'fail' : 'warn',
+        action: findingAction(worst),
+        title: t('labels.sign', { part, findings: said.join(' ') }),
+      },
+    };
+  });
+}

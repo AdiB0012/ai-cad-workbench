@@ -12,6 +12,7 @@ declare global {
     __acwMockCore?: MockCore;
     /** Set with the mocked core: where a point of the model shows on the canvas, and what a click there picks, for UI tests. */
     __acwScene?: {
+      onrender: (() => void) | null;
       screenPoint(at: [number, number, number]): [number, number];
       extent(axis: 'x' | 'y' | 'z'): [number, number] | null;
       pickEdgeOrFace(x: number, y: number): { body: string; face: number } | { body: string; faces: [number, number] } | null;
