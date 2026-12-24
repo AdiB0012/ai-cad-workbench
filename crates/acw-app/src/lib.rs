@@ -40,6 +40,7 @@ pub mod prints;
 pub mod privacy;
 pub mod problem_report;
 pub mod problems;
+pub mod project_plan;
 pub mod rebuild_time;
 pub mod recent;
 pub mod report;
@@ -191,6 +192,8 @@ pub fn builder<R: Runtime>(builder: tauri::Builder<R>, shell: Shell) -> tauri::B
             commands::chat_approve,
             commands::chat_accept,
             commands::chat_reject,
+            commands::chat_proposal_accept,
+            commands::chat_proposal_decline,
             commands::fix_search,
             commands::fix_finding,
             commands::fix_preview,

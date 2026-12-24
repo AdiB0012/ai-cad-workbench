@@ -4,7 +4,7 @@
 // sketch's entities, so this form is its own. What it makes are the calls
 // the AI makes for the same shape: `add_sketch`, then `add_extrude`
 // (AC-23). It works nothing out: a size it holds is one the user typed.
-import type { EditCall, FeatureView, InputValue, PartView } from '../core/types';
+import type { EditCall, FeatureView, InputValue } from '../core/types';
 import { quantityValue } from '../edit/fields';
 import { readable, tidied } from '../names.svelte';
 import type { Reference } from './forms';
@@ -216,7 +216,7 @@ const LONGEST_ID = 56;
  * it, and the name itself where the id does not read so (D-03). `part` is
  * empty while nothing is typed.
  */
-export function newPart(typed: string, parts: readonly PartView[]): { part: string; name?: string } {
+export function newPart(typed: string, parts: readonly { id: string }[]): { part: string; name?: string } {
   const name = tidied(typed);
   if (name === '') return { part: '' };
   // A name in another script has no letter an id takes.

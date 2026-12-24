@@ -1,6 +1,7 @@
 <script lang="ts">
   // The window's head (spec section 7): the project and the part in view,
-  // the modes, the search, the panels' buttons, the component library and the settings.
+  // the modes, the search, the panels' buttons, the project plan, the component library and
+  // the settings.
   import { getContext } from 'svelte';
   import { t } from '../lib/i18n/index.svelte';
   import { partName, partNames } from '../lib/names.svelte';
@@ -70,6 +71,8 @@
       <span class="sep"></span>
       <ActionButton id="edit.undo"><Icon name="undo" /></ActionButton>
       <ActionButton id="edit.redo"><Icon name="redo" /></ActionButton>
+      <span class="sep"></span>
+      <ActionButton id="project.plan.toggle"><Icon name="plan" /></ActionButton>
     {/if}
     <ActionButton id="library.open"><Icon name="library" /></ActionButton>
     <ActionButton id="settings.open"><Icon name="settings" /></ActionButton>
@@ -199,6 +202,15 @@
     .start,
     .end {
       flex-basis: 160px;
+    }
+    .header {
+      column-gap: 10px;
+    }
+    .modes :global(.tb) {
+      padding: 5px 8px;
+    }
+    .sep {
+      margin: 0 3px;
     }
     .search :global(.tb) {
       min-width: 132px;

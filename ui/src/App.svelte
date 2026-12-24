@@ -22,6 +22,7 @@
   import PrinterCard from './components/PrinterCard.svelte';
   import PrintPanel from './components/PrintPanel.svelte';
   import ProblemDialog from './components/ProblemDialog.svelte';
+  import ProjectPlanPage from './components/ProjectPlanPage.svelte';
   import ProjectTree from './components/ProjectTree.svelte';
   import RecoveryDialog from './components/RecoveryDialog.svelte';
   import SettingsDialog from './components/SettingsDialog.svelte';
@@ -45,6 +46,7 @@
   import { registerDesignActions } from './lib/menu/design-bar';
   import { EditMenu } from './lib/menu/edit-menu.svelte';
   import type { ModeId } from './lib/modes';
+  import { registerPlanActions, registerPlanRows } from './lib/plan-actions';
   import { registerPrintActions, registerPrintRows } from './lib/print-actions';
   import { partShown } from './lib/print-prep';
   import { registerBoughtActions, registerTreeActions } from './lib/project-tree';
@@ -69,6 +71,7 @@
   registerLayoutActions(actions, coreState, view);
   registerPrintActions(actions, coreState, view);
   registerAnalyzeActions(actions, coreState, view);
+  registerPlanActions(actions, coreState, view);
   registerTreeActions(actions, coreState, view);
   setContext('view', view);
   setContext('actions', actions);
@@ -96,6 +99,9 @@
 
   // And the parts Analyze mode lists (F-600).
   $effect.pre(() => registerAnalyzeRows(actions, coreState, view));
+
+  // And what each entry of the project plan starts (F-901).
+  $effect.pre(() => registerPlanRows(actions, coreState, view, menu));
 
   // And the bought parts of the project (F-401, F-407).
   $effect.pre(() => registerBoughtActions(actions, coreState, view));
@@ -193,6 +199,7 @@
       view.apart = null;
       view.pickedPlace = null;
       view.lastPart = null;
+      view.planOpen = false;
       view.historyFilter = { part: null, by: 'all' };
       view.recording = null;
       view.analyzeTool = 'mass';
@@ -206,6 +213,13 @@
   $effect.pre(() => {
     const ids = coreState.parts.map((part) => part.id);
     untrack(() => view.keepHidden(ids));
+  });
+
+  // A change that waits for the user shows in the viewport, and so do the
+  // fixes of a finding, so the project plan gives way when one arrives.
+  const inView = $derived(coreState.pendingChange !== null || coreState.fixes !== null);
+  $effect.pre(() => {
+    if (inView) untrack(() => (view.planOpen = false));
   });
 
   // The tool bar and its form are Design's (spec section 7, "Modes").
@@ -365,7 +379,8 @@
         {#if printing}<div class="card"><PrinterCard /></div>{/if}
       </div>
     </SidePanel>
-    <main class="centre">
+    <main class="centre" class:planning={view.planOpen}>
+      {#if view.planOpen}<ProjectPlanPage />{/if}
       {#if coreState.firstRun.open && !coreState.recovery}<FirstRun />{/if}
       <Viewport theme={view.theme} />
       <ChecksPanel state={view.panels.checks} tab={view.shownTab} />
@@ -493,8 +508,14 @@
     flex-direction: column;
     position: relative;
   }
+  /* The project plan stands over the model; what is under it is out of
+     sight and out of reach, but a message still shows. */
+  .centre.planning {
+    visibility: hidden;
+  }
   /* Below the tool bar, which stays in reach. */
   .notice {
+    visibility: visible;
     position: absolute;
     top: 56px;
     left: 50%;

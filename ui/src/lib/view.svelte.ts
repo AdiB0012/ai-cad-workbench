@@ -134,6 +134,8 @@ export class View {
     checks: 'open',
   });
   dialog = $state<Dialog | null>(null);
+  /** Whether the project plan stands over the viewport (F-901). What shows something in the viewport or the bottom panel closes it. */
+  planOpen = $state(false);
   /**
    * Whether the problem report is open (NF-16). It stands over every other
    * dialog, so an error in one can be reported without closing it.
@@ -261,6 +263,7 @@ export class View {
 
   /** Opens a form of Assemble mode, in that mode and in the open project panel. */
   openLayout(form: LayoutForm): void {
+    this.planOpen = false;
     this.mode = 'assemble';
     this.expand('project');
     this.layoutForm = form;
@@ -274,6 +277,7 @@ export class View {
    */
   frame(part: string, faces: string[] | null, card = 0): void {
     this.setHidden([part], false);
+    this.planOpen = false;
     this.focus = { part, faces: faces && [...faces], seq: (this.focus?.seq ?? 0) + 1, card };
   }
 
@@ -291,6 +295,7 @@ export class View {
     } else if (typeof reveal !== 'string' && !('check' in reveal)) {
       this.showTree('parameter' in reveal ? 'parameters' : 'features');
     } else {
+      this.planOpen = false;
       this.bottomTab = 'checks';
       this.expand('checks');
     }
@@ -337,6 +342,7 @@ export class View {
 
   /** Opens the inspector of Assemble mode, in that mode. */
   showInspector(): void {
+    if (this.mode !== 'assemble') this.planOpen = false;
     this.mode = 'assemble';
     this.assembleTab = 'inspector';
     this.expand('assistant');

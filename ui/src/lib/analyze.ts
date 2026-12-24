@@ -92,6 +92,8 @@ export function comparedWith([a, b]: [string | null, string | null], part: strin
 /** Opens `tool` in Analyze mode. Compare starts with the waiting change, or with the part in view. */
 export function openTool(core: CoreState, view: View, tool: AnalyzeTool): void {
   view.mode = 'analyze';
+  // Its answer shows in the view, so the project plan gives way (F-901).
+  view.planOpen = false;
   view.analyzeTool = tool;
   view.reviewing = tool === 'compare' && reviewable(core).length > 0;
   view.showResults();

@@ -278,8 +278,9 @@ describe('the buttons of Analyze mode', () => {
     const { actions, view } = await open('buggy');
     view.mode = 'design';
     view.analyzeTab = 'assistant';
+    view.planOpen = true;
     actions.run('analyze.overhang');
-    expect([view.mode, view.analyzeTool, view.analyzeTab]).toEqual(['analyze', 'overhang', 'results']);
+    expect([view.mode, view.analyzeTool, view.analyzeTab, view.planOpen]).toEqual(['analyze', 'overhang', 'results', false]);
     expect(actions.get('analyze.overhang').pressed?.()).toBe(true);
     expect(actions.isEnabled('analyze.strength')).toBe(false);
     expect(actions.get('analyze.strength').why?.()).toBe('analyze.strengthLater');

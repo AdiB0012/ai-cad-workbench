@@ -27,13 +27,18 @@ const FREE: u64 = 6_000;
 
 /// The estimated tokens the instructions and the tools of each phase may
 /// take. Clarify and Plan have to leave some room in a window of 8,192
-/// tokens, where a small model still answers questions about the model.
+/// tokens, where a small model still answers questions about the model: the
+/// first number is for what they send there, the second for every tool.
 /// Every tool of Act goes to a model whose request holds twice as much.
-const BUDGETS: [(Phase, u64); 3] = [
-    (Phase::Clarify, 5_300),
-    (Phase::Plan, 5_100),
-    (Phase::Act, 18_500),
+const BUDGETS: [(Phase, u64, u64); 3] = [
+    (Phase::Clarify, 5_300, 5_750),
+    (Phase::Plan, 5_100, 5_550),
+    (Phase::Act, 18_500, 18_500),
 ];
+
+/// The tool a small window goes without: a project plan does not fit there
+/// either (F-901).
+const FOR_LARGE: &str = "propose_project_plan";
 
 fn fixed(request: &ChatRequest) -> u64 {
     context::fixed_tokens(&request.system, &request.tools)
@@ -47,12 +52,12 @@ fn window(tokens: u32) -> Window {
 fn the_fixed_part_of_each_phase_stays_within_its_budget() {
     let sizes: Vec<(Phase, u64, u64)> = BUDGETS
         .into_iter()
-        .map(|(phase, budget)| {
-            (
-                phase,
-                context::fixed_tokens(SYSTEM, &offered(phase)),
-                budget,
-            )
+        .flat_map(|(phase, small, whole)| {
+            let mut tools = offered(phase);
+            let every = context::fixed_tokens(SYSTEM, &tools);
+            tools.retain(|tool| tool.name != FOR_LARGE);
+            let fewer = context::fixed_tokens(SYSTEM, &tools);
+            [(phase, fewer, small), (phase, every, whole)]
         })
         .collect();
     let report: Vec<String> = sizes
@@ -67,6 +72,32 @@ fn the_fixed_part_of_each_phase_stays_within_its_budget() {
     );
     let small = window(8_192).input();
     assert!(BUDGETS[0].1 < small && BUDGETS[1].1 < small);
+}
+
+/// A window that holds no project plan does without the tool for one, and
+/// the window a local model builds in has it (F-901).
+#[test]
+fn a_small_window_leaves_out_the_tool_for_a_project_plan() {
+    for (tokens, there) in [
+        (Some(8_192), false),
+        (Some(16_384), false),
+        (Some(LOCAL), true),
+        (Some(200_000), true),
+        (None, true),
+    ] {
+        let mut chat = Conversation::starting_at(1);
+        chat.set_abilities(Abilities {
+            context_tokens: tokens,
+            ..Abilities::default()
+        });
+        let (_, request) = chat.send("Plan a 1:7 F1 car.", vec![]).unwrap();
+        let mut all = offered(Phase::Clarify);
+        assert!(all.iter().any(|tool| tool.name == FOR_LARGE));
+        if !there {
+            all.retain(|tool| tool.name != FOR_LARGE);
+        }
+        assert_eq!(request.tools, all, "{tokens:?}");
+    }
 }
 
 /// A host that builds: each call answers what its tool's example measures,

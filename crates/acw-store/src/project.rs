@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use acw_core::{Element, Placement, assembly, skeleton};
+use acw_core::{Element, Placement, ProjectPlan, assembly, project_plan, skeleton};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
@@ -82,6 +82,16 @@ struct SkeletonFile {
 struct AssemblyFile {
     schema_version: u32,
     placements: BTreeMap<String, Placement>,
+}
+
+/// `plan.json`: the project plan (F-901, D-16). The plan is a field of its
+/// own, not flattened: `flatten` would let an unknown field through, and the
+/// next save would drop it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PlanFile {
+    schema_version: u32,
+    plan: ProjectPlan,
 }
 
 /// A project folder, opened.
@@ -350,6 +360,28 @@ impl Project {
         let file = AssemblyFile {
             schema_version: assembly::SCHEMA_VERSION,
             placements,
+        };
+        write_atomic(&path, &to_json(&path, &file)?)
+    }
+
+    /// The project plan in `plan.json` (F-901). A project without the file
+    /// has an empty one.
+    pub fn read_plan(&self) -> Result<ProjectPlan, Error> {
+        let path = self.root.join(layout::PLAN);
+        let file = read_versioned::<PlanFile>(&path, project_plan::SCHEMA_VERSION)?;
+        Ok(file.map(|file| file.plan).unwrap_or_default())
+    }
+
+    /// Write `plan.json`, pretty and with sorted keys. A project gets the
+    /// file with its first entry.
+    pub fn write_plan(&self, plan: ProjectPlan) -> Result<(), Error> {
+        let path = self.root.join(layout::PLAN);
+        if plan.is_empty() && !path.exists() {
+            return Ok(());
+        }
+        let file = PlanFile {
+            schema_version: project_plan::SCHEMA_VERSION,
+            plan,
         };
         write_atomic(&path, &to_json(&path, &file)?)
     }

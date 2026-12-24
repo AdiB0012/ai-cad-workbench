@@ -17,6 +17,7 @@ const EMPTY: Slices = {
   skeleton: [],
   places: [],
   plates: [],
+  plan: { items: [], questions: [], next: [], unplanned: [] },
   history: { undo: [], redo: [], stamp: 0, reading: false },
   recovery: null,
   meshes: [],

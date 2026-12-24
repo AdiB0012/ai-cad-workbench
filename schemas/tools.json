@@ -6894,7 +6894,6 @@
             "$ref": "#/$defs/id"
           },
           "near_mm": {
-            "description": "Near this point.",
             "items": {
               "$ref": "#/$defs/length_mm"
             },
@@ -6903,7 +6902,6 @@
             "type": "array"
           },
           "normal": {
-            "description": "Its outward normal.",
             "enum": [
               "+X",
               "-X",
@@ -7070,6 +7068,11 @@
             "description": "Where the parts stand (F-111): each place by name, in one line. A\npart without one is not placed.",
             "type": "object"
           },
+          "plan": {
+            "additionalProperties": true,
+            "description": "The project plan (F-901): its entries, in their order, and its\nquestions. An entry whose part is not among `parts` does not exist\nyet. `outline` has the entries' ids alone. None while there is no\nplan, and in a summary of one part.",
+            "type": "object"
+          },
           "selection": {
             "description": "Names the user has selected (F-110)",
             "items": {
@@ -7101,10 +7104,11 @@
       "requirements": [
         "F-307",
         "F-110",
-        "F-117"
+        "F-117",
+        "F-901"
       ],
       "risk": "safe",
-      "summary": "The model summary (F-307): parts, feature trees, parameters, skeleton, places, targets and open warnings.",
+      "summary": "The model summary (F-307): parts, feature trees, parameters, skeleton, places, targets, the project plan and open warnings.",
       "version": 1
     },
     {
@@ -7942,6 +7946,190 @@
       ],
       "risk": "safe",
       "summary": "From the user's fit reports on a part's prints, correct this part's holes, seats and joints that do not fit, and report the same correction in the fit table with the parts it affects.",
+      "version": 1
+    },
+    {
+      "effect": "read",
+      "errors": [
+        "INVALID_INPUT"
+      ],
+      "example": {
+        "input": {
+          "items": [
+            {
+              "id": "chassis_floor",
+              "note": "Two pieces: longer than the printer"
+            },
+            {
+              "id": "motor_mount",
+              "needs": [
+                "chassis_floor"
+              ]
+            }
+          ],
+          "questions": [
+            {
+              "blocks": [
+                "motor_mount"
+              ],
+              "id": "motor",
+              "proposal": "A 3650 brushless motor",
+              "question": "Which motor drives the rear axle?"
+            }
+          ]
+        },
+        "measure": {
+          "open_question_count": 1,
+          "part_count": 2,
+          "task_count": 0
+        }
+      },
+      "executor": [
+        "core"
+      ],
+      "fit_critical": false,
+      "group": "project",
+      "id": "propose_project_plan@1",
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "description": "In the order to work in.",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "after": {
+                  "$ref": "#/$defs/id",
+                  "description": "Puts it behind this entry."
+                },
+                "id": {
+                  "$ref": "#/$defs/id",
+                  "description": "The id to build the part with."
+                },
+                "name": {
+                  "$ref": "#/$defs/display_name"
+                },
+                "needs": {
+                  "description": "Entries that come first.",
+                  "items": {
+                    "$ref": "#/$defs/id"
+                  },
+                  "maxItems": 200,
+                  "type": "array"
+                },
+                "note": {
+                  "maxLength": 500,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "task": {
+                  "description": "No part, but something to do, such as a test print.",
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "id"
+              ],
+              "type": "object"
+            },
+            "maxItems": 200,
+            "type": "array"
+          },
+          "questions": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "answer": {
+                  "description": "The user's answer.",
+                  "maxLength": 500,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "blocks": {
+                  "description": "Entries that wait for it.",
+                  "items": {
+                    "$ref": "#/$defs/id"
+                  },
+                  "maxItems": 200,
+                  "type": "array"
+                },
+                "id": {
+                  "$ref": "#/$defs/id"
+                },
+                "proposal": {
+                  "description": "The answer you propose.",
+                  "maxLength": 500,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "question": {
+                  "maxLength": 500,
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "question",
+                "proposal"
+              ],
+              "type": "object"
+            },
+            "maxItems": 50,
+            "type": "array"
+          },
+          "remove": {
+            "description": "Entries to drop.",
+            "items": {
+              "$ref": "#/$defs/id"
+            },
+            "maxItems": 200,
+            "type": "array"
+          },
+          "remove_questions": {
+            "items": {
+              "$ref": "#/$defs/id"
+            },
+            "maxItems": 50,
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "measure": {
+        "additionalProperties": false,
+        "description": "What a project plan holds.",
+        "properties": {
+          "open_question_count": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "part_count": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "task_count": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "part_count",
+          "task_count",
+          "open_question_count"
+        ],
+        "type": "object"
+      },
+      "name": "propose_project_plan",
+      "requirements": [
+        "F-901",
+        "UC-10"
+      ],
+      "risk": "safe",
+      "summary": "Proposes the plan of a whole project to the user, or a change to it (F-901): what you leave out stays as it is. The turn ends and waits for the user.",
       "version": 1
     },
     {
@@ -8897,6 +9085,188 @@
     {
       "effect": "propose",
       "errors": [
+        "INVALID_INPUT"
+      ],
+      "example": {
+        "input": {
+          "items": [
+            {
+              "done": true,
+              "id": "fit_coupon",
+              "name": "Print the fit coupon",
+              "task": true
+            },
+            {
+              "id": "chassis_floor",
+              "note": "Two pieces: longer than the printer"
+            },
+            {
+              "id": "motor_mount",
+              "needs": [
+                "chassis_floor",
+                "fit_coupon"
+              ]
+            }
+          ],
+          "questions": [
+            {
+              "blocks": [
+                "motor_mount"
+              ],
+              "id": "motor",
+              "proposal": "A 3650 brushless motor",
+              "question": "Which motor drives the rear axle?"
+            }
+          ]
+        },
+        "measure": {
+          "open_question_count": 1,
+          "part_count": 2,
+          "task_count": 1
+        }
+      },
+      "executor": [
+        "core"
+      ],
+      "fit_critical": false,
+      "group": "project",
+      "id": "set_project_plan@1",
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "description": "Every entry, in the order to work in.",
+            "items": {
+              "additionalProperties": false,
+              "description": "A part to build, or a task.",
+              "properties": {
+                "done": {
+                  "description": "The task is done. A part's status comes from the model instead.",
+                  "type": "boolean"
+                },
+                "id": {
+                  "$ref": "#/$defs/id",
+                  "description": "The id of the part, also while it does not exist yet. A task has one\nof its own."
+                },
+                "name": {
+                  "$ref": "#/$defs/display_name",
+                  "description": "Left out: the id's words. A part that exists has its own name."
+                },
+                "needs": {
+                  "description": "The entries it needs first.",
+                  "items": {
+                    "$ref": "#/$defs/id"
+                  },
+                  "maxItems": 200,
+                  "type": "array"
+                },
+                "note": {
+                  "description": "What to know when it is built.",
+                  "maxLength": 500,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "task": {
+                  "description": "It is a task, such as a test print, and not a part.",
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "id"
+              ],
+              "type": "object"
+            },
+            "maxItems": 200,
+            "type": "array"
+          },
+          "questions": {
+            "items": {
+              "additionalProperties": false,
+              "description": "An open question of the build, with the answer proposed for it.",
+              "properties": {
+                "answer": {
+                  "description": "The user's answer. Left out: the question is open.",
+                  "maxLength": 500,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "blocks": {
+                  "description": "The entries that wait for the answer.",
+                  "items": {
+                    "$ref": "#/$defs/id"
+                  },
+                  "maxItems": 200,
+                  "type": "array"
+                },
+                "id": {
+                  "$ref": "#/$defs/id"
+                },
+                "proposal": {
+                  "maxLength": 500,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "question": {
+                  "maxLength": 500,
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "question",
+                "proposal"
+              ],
+              "type": "object"
+            },
+            "maxItems": 50,
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "measure": {
+        "additionalProperties": false,
+        "description": "What a project plan holds.",
+        "properties": {
+          "open_question_count": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "part_count": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "task_count": {
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "part_count",
+          "task_count",
+          "open_question_count"
+        ],
+        "type": "object"
+      },
+      "name": "set_project_plan",
+      "requirements": [
+        "F-901",
+        "D-16"
+      ],
+      "risk": "never_ai",
+      "summary": "Sets the project plan: parts, tasks, their order and open questions. The user's edit, or the plan card they accepted.",
+      "version": 1
+    },
+    {
+      "effect": "propose",
+      "errors": [
         "INVALID_INPUT",
         "LIMIT_EXCEEDED",
         "WORKER_CRASHED",
@@ -9337,7 +9707,7 @@
                   "description": "Unique in the plan."
                 },
                 "kind": {
-                  "description": "size: the part's extent along `axis`, within min_mm and max_mm.\nhole: every hole of `feature`, or its hole at `point`, is built,\nof `hole_kind` and `size` where given. Only a plain hole takes\nmin_mm and max_mm, for its diameter: the app's rules size every\nother hole. clearance: the shortest distance from the face\n`ref` to the face `to` is at least min_mm, and at most max_mm where\ngiven, but none to the floor of a hole whose depth the app decides.\nfits_target: the part fits its printer. checks_pass: every print\ncheck of the part passes. A warning fails it, so leave it out for a\npart whose overhang is meant, such as a snap hook's barb.",
+                  "description": "size: the part's extent along `axis`, within min_mm and max_mm.\nhole: every hole of `feature`, or its hole at `point`, is built,\nof `hole_kind` and `size` where given. Only a plain hole takes\nmin_mm and max_mm, for its diameter: the app sizes every other.\nclearance: the shortest distance from the face `ref` to the face\n`to` is at least min_mm, at most max_mm where given, but none to\nthe floor of a hole whose depth the app decides. fits_target: the\npart fits its printer. checks_pass: every print check of the part\npasses. A warning fails it, so leave it out where an overhang is\nmeant, such as a snap hook's barb.",
                   "enum": [
                     "size",
                     "hole",
@@ -9501,7 +9871,7 @@
         "F-204"
       ],
       "risk": "safe",
-      "summary": "Plan phase: the plan card with key sizes, steps and the assertions that prove success, which the core evaluates in Verify (F-204, AD-18). The user approves it.",
+      "summary": "The plan card: key sizes, steps and the assertions that prove success, which the core measures in Verify (F-204, AD-18). The user approves it.",
       "version": 1
     },
     {
