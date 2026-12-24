@@ -1001,6 +1001,12 @@ impl CommandPath {
         error.fixes = search.fixes();
     }
 
+    /// How many calls of the open turn staged a change: how often
+    /// [`CommandPath::step_back`] can go back (F-206).
+    pub fn changes(&self) -> usize {
+        self.turn.as_ref().map_or(0, |turn| turn.savepoints.len())
+    }
+
     /// Drop the change of the last call that staged one (F-214). The
     /// turn's own caller or the user may step back.
     pub fn step_back(

@@ -27,6 +27,7 @@ acw-checks = { path = "../acw-checks" }
 acw-core = { path = "../acw-core" }
 acw-gateway = { path = "../acw-gateway" }
 acw-net = { path = "../acw-net" }
+acw-picture = { path = "../acw-picture" }
 acw-print = { path = "../acw-print" }
 acw-rules = { path = "../acw-rules" }
 acw-store = { path = "../acw-store" }

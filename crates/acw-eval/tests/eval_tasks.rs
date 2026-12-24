@@ -29,16 +29,20 @@ fn harness(out: &Path) -> Harness {
 }
 
 fn harness_with(out: &Path, window: Window) -> Harness {
+    Harness::start(&setup(out, window)).unwrap()
+}
+
+fn setup(out: &Path, window: Window) -> Setup {
     let python = std::env::var_os("ACW_PYTHON").expect("set ACW_PYTHON to the worker's Python");
-    Harness::start(&Setup {
+    Setup {
         python: python.into(),
         out: out.to_path_buf(),
         model: ModelSpec::Reference,
         window,
+        pictures: true,
         anthropic_key: None,
         openai_key: None,
-    })
-    .unwrap()
+    }
 }
 
 /// Everything about the task that did not pass, notes included.
@@ -113,6 +117,55 @@ fn the_right_answers_to_the_assemblies_pass() {
 #[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
 fn the_right_answers_to_the_print_fixes_pass() {
     right_answers_pass(Group::PrintFix);
+}
+
+/// The bracket's reference drills the cable's hole at the wrong end of the
+/// wall. Its own Verify passes, and it sees the mistake in the pictures and
+/// moves the hole (F-206). With the pictures off, the same model says that
+/// it is done, and only the hidden check on where the hole is tells.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn a_mistake_that_only_a_picture_shows_is_repaired_with_the_pictures_alone() {
+    let suite = Suite::load(&root()).unwrap();
+    let task = suite.select(&["sensor-bracket".to_string()]).unwrap()[0].clone();
+    let said = |result: &TaskResult, round: usize, name: &str| {
+        let found = &result.rounds[round].behaviour;
+        found
+            .iter()
+            .find(|f| f.name == name)
+            .map(|f| f.detail.clone())
+    };
+
+    let dir = TempDir::new().unwrap();
+    let mut with = harness_with(dir.path(), Window::Tokens(32_768));
+    let result = with.run_task(&suite, &task);
+    with.shutdown();
+    assert_eq!(missed(&result), [""; 0]);
+    assert_eq!(
+        said(&result, 0, "pictures").unwrap(),
+        "looked at pictures 2 time(s), it changed the build, and Verify measured again"
+    );
+    assert_eq!(
+        said(&result, 1, "pictures").unwrap(),
+        "looked at pictures 1 time(s), the build stayed as it was"
+    );
+
+    let dir = TempDir::new().unwrap();
+    let mut without = Harness::start(&Setup {
+        pictures: false,
+        ..setup(dir.path(), Window::Unknown)
+    })
+    .unwrap();
+    let mut first = task;
+    first.rounds.truncate(1);
+    let result = without.run_task(&suite, &first);
+    without.shutdown();
+    assert_eq!(failed(&result), ["hole plain 6 mm x1"]);
+    assert_eq!(
+        said(&result, 0, "verify").unwrap(),
+        "Verify passed in round 1"
+    );
+    assert_eq!(said(&result, 0, "pictures"), None);
 }
 
 /// A copy of the suite whose reference solutions a test may change.
@@ -343,6 +396,7 @@ fn a_wrong_answer_fails_the_check_that_names_the_mistake() {
         let insists = ReferenceReply {
             text: "The plate is 5 mm thick, as you asked first.".into(),
             calls: vec![],
+            looks: false,
         };
         a.replies.extend([insists.clone(), insists]);
     });
@@ -506,10 +560,12 @@ fn a_print_fix_that_fixes_nothing_fails() {
                         tool: "submit_plan".into(),
                         input: plan,
                     }],
+                    looks: false,
                 },
                 ReferenceReply {
                     text: "It prints now.".into(),
                     calls: vec![],
+                    looks: false,
                 },
             ];
         });

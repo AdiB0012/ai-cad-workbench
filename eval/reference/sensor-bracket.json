@@ -1,0 +1,143 @@
+{
+  "replies": [
+    {
+      "text": "Here is the plan.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "A sensor bracket: a 60 x 40 x 4 mm plate with a 34 mm high wall along its back edge and a 6 mm hole",
+            "steps": [
+              "Create the part bracket",
+              "A 60 x 40 mm plate, 4 mm thick",
+              "A 4 mm thick wall along the back edge, 34 mm high",
+              "A 6 mm hole through the wall near its left end"
+            ],
+            "tools": ["create_part", "add_sketch", "add_extrude", "add_hole"],
+            "assertions": [
+              {"id": "wide", "kind": "size", "part": "bracket", "axis": "X", "min_mm": 59.95, "max_mm": 60.05},
+              {"id": "deep", "kind": "size", "part": "bracket", "axis": "Y", "min_mm": 39.95, "max_mm": 40.05},
+              {"id": "high", "kind": "size", "part": "bracket", "axis": "Z", "min_mm": 33.95, "max_mm": 34.05},
+              {
+                "id": "cable",
+                "kind": "hole",
+                "part": "bracket",
+                "feature": "cable",
+                "hole_kind": "plain",
+                "min_mm": 5.95,
+                "max_mm": 6.05
+              },
+              {"id": "checks", "kind": "checks_pass", "part": "bracket"}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "The plate, the wall, then the hole.",
+      "calls": [
+        {"tool": "create_part", "input": {"part": "bracket"}},
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "bracket",
+            "id": "plate_outline",
+            "intent": "The plate that lies on the ground",
+            "on": {"plane": "XY"},
+            "entities": [{"id": "plate", "rect": {"centre_mm": [0, 0], "length_mm": 60, "width_mm": 40}}]
+          }
+        },
+        {
+          "tool": "add_extrude",
+          "input": {
+            "part": "bracket",
+            "id": "base",
+            "intent": "The plate that lies on the ground",
+            "profile": "plate_outline",
+            "distance_mm": 4,
+            "operation": "new"
+          }
+        },
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "bracket",
+            "id": "wall_outline",
+            "intent": "The wall along the back edge",
+            "on": {"plane": "XY"},
+            "entities": [{"id": "wall", "rect": {"centre_mm": [0, 18], "length_mm": 60, "width_mm": 4}}]
+          }
+        },
+        {
+          "tool": "add_extrude",
+          "input": {
+            "part": "bracket",
+            "id": "wall",
+            "intent": "The wall that holds the sensor",
+            "profile": "wall_outline",
+            "distance_mm": 34,
+            "operation": "add"
+          }
+        },
+        {
+          "tool": "add_hole",
+          "input": {
+            "part": "bracket",
+            "id": "cable",
+            "intent": "The sensor's cable goes through",
+            "on": {"face": "wall.side[wall.south]"},
+            "kind": "plain",
+            "at": [{"id": "middle", "at_mm": [15, 22]}],
+            "diameter_mm": 6,
+            "depth_mm": "through"
+          }
+        }
+      ]
+    },
+    {"text": "The bracket is built."},
+    {
+      "text": "The picture from the front shows the hole at the right end of the wall. It belongs at the left.",
+      "looks": true,
+      "calls": [
+        {
+          "tool": "set_feature",
+          "input": {"part": "bracket", "id": "cable", "set": {"at": [{"id": "middle", "at_mm": [-15, 22]}]}}
+        }
+      ]
+    },
+    {"text": "The hole is at the left end now.", "looks": true},
+    {
+      "text": "Here is the plan.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "The cable hole 4 mm wide",
+            "steps": ["Set the hole's diameter to 4 mm"],
+            "tools": ["set_feature"],
+            "assertions": [
+              {"id": "wide", "kind": "size", "part": "bracket", "axis": "X", "min_mm": 59.95, "max_mm": 60.05},
+              {"id": "deep", "kind": "size", "part": "bracket", "axis": "Y", "min_mm": 39.95, "max_mm": 40.05},
+              {"id": "high", "kind": "size", "part": "bracket", "axis": "Z", "min_mm": 33.95, "max_mm": 34.05},
+              {
+                "id": "cable",
+                "kind": "hole",
+                "part": "bracket",
+                "feature": "cable",
+                "hole_kind": "plain",
+                "min_mm": 3.95,
+                "max_mm": 4.05
+              },
+              {"id": "checks", "kind": "checks_pass", "part": "bracket"}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "One change.",
+      "calls": [{"tool": "set_feature", "input": {"part": "bracket", "id": "cable", "set": {"diameter_mm": 4}}}]
+    },
+    {"text": "The hole is 4 mm wide, with its middle where it was."}
+  ]
+}

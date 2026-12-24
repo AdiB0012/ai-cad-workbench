@@ -3,10 +3,11 @@
 // and snapshots. The UI never edits these itself (AD-01, F-107): a command
 // goes to the core, and the change comes back as a patch.
 import type {
-  CheckName,
+  BuildPictures,
   CapabilityName,
   ChangeCommand,
   ChatMessage,
+  CheckName,
   ChatsView,
   ChatView,
   Commands,
@@ -118,6 +119,7 @@ export class CoreState {
     confirming: null,
     // Until the first snapshot brings the core's.
     limits: { tool_calls: 50, minutes: 15, tokens: 1_000_000, cost_usd: 2 },
+    looks: true,
     priced: false,
     spent: { tokens: 0, cost_usd: null },
     session: { tokens: 0, cost_usd: 0, unpriced_tokens: 0 },
@@ -198,6 +200,8 @@ export class CoreState {
   stopping = $state(false);
   /** The last command that failed, until the next one works or the user dismisses it. */
   failure = $state<Failure | null>(null);
+  /** The settings file did not keep whether the assistant looks at pictures (F-206). */
+  looksNotKept = $state(false);
   /**
    * The feature the user picked in the project tree. It is not model state:
    * it names a feature, and names nothing once the core no longer shows it.
@@ -788,6 +792,23 @@ export class CoreState {
   /** Sets the limits of the AI turns from the next one on (F-209). */
   setLimits(limits: Limits): Promise<boolean> {
     return this.run('limits_set', { limits });
+  }
+
+  /** Whether the assistant looks at pictures of what it built before it says done, from the next turn on (F-206). */
+  async setLooks(on: boolean): Promise<boolean> {
+    const kept = await this.run('looks_set', { on });
+    this.looksNotKept = !kept && this.failure?.code === 'io';
+    return kept;
+  }
+
+  /** The pictures of the build that waits (F-206), or `null` when they cannot be drawn: the user can decide without them. */
+  async buildPictures(): Promise<BuildPictures | null> {
+    try {
+      return await this.core.invoke('build_pictures');
+    } catch (err) {
+      console.error('build_pictures failed:', err);
+      return null;
+    }
   }
 
   /** Sets the price of `provider`'s model `model` from the next turn on, or goes back to the built-in one with `null` (F-305). */

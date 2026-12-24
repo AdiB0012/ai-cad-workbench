@@ -1489,6 +1489,10 @@ export interface ChatMessage {
   limit: ChatReached | null;
   /** The model reasoned for this reply; a reply cut off with no text spent its tokens on that. */
   thought: boolean;
+  /** The parts the app showed the assistant pictures of after this reply, to check its build (F-206). */
+  looked: string[];
+  /** What the assistant changed after it looked was taken back at this reply: the build is what Verify passed. */
+  taken_back: boolean;
   /** The id of the model that gave the reply, which the user can switch in mid-conversation (UC-08); `null` for the user's message. */
   model: string | null;
 }
@@ -1592,6 +1596,28 @@ export interface ChatPlan {
   rounds: number;
   /** The reply the build ended with. */
   ended: number | null;
+  /** Whether the assistant looked at pictures of the build as it stands (F-206), not before its last change; `null` when it looked at none. */
+  seen: boolean | null;
+}
+
+/** The pictures of the build that waits for the user's decision, as the assistant gets them (F-205, F-206). */
+export interface BuildPictures {
+  parts: PicturedPart[];
+  /** The other parts the build changed. */
+  others: string[];
+}
+
+export interface PicturedPart {
+  part: string;
+  pictures: PartPicture[];
+}
+
+export interface PartPicture {
+  view: 'front' | 'right' | 'top' | 'isometric' | 'section';
+  /** Where a section cuts: the axis it is square to, and the place on it. */
+  cut: { axis: 'X' | 'Y'; at_mm: number } | null;
+  /** The PNG file in base64. */
+  png: string;
 }
 
 /** A question the assistant asked, with the answer it proposes (F-203). */
@@ -1636,6 +1662,8 @@ export interface ChatView {
   confirming: ChatConfirming | null;
   /** The limits the next turn takes (F-209). */
   limits: Limits;
+  /** Whether the assistant looks at pictures of what it built, from the next turn on (F-206). */
+  looks: boolean;
   /** Whether the cost limit counts the connected model: its price is known. A model without one is held to the other limits only. */
   priced: boolean;
   /** What the turn under way has used, or the last one (F-305). */
@@ -2036,6 +2064,10 @@ export interface Commands {
   chat_confirm: { args: { allow: boolean }; result: Applied };
   /** Sets the limits of the AI turns from the next one on; the core keeps them in the app's settings (`limits_invalid` outside their ranges, F-209). */
   limits_set: { args: { limits: Limits }; result: Applied };
+  /** Whether the assistant looks at pictures of what it built before it says done, from the next turn on; the core keeps it in the app's settings (F-206). */
+  looks_set: { args: { on: boolean }; result: Applied };
+  /** The pictures of the build that waits for the user's Accept or Reject (`no_review`, F-205, F-206). */
+  build_pictures: { args: NoArgs; result: BuildPictures };
   /** Sets the price of an adapter's model, or goes back to the built-in one with `null` (F-305). */
   price_set: { args: { provider: ModelProvider; model: string; price: Price | null }; result: Applied };
   /** Sets what a provider's replies may cost in a month, in US dollars, or no budget with `null` (F-305). */
@@ -2131,6 +2163,7 @@ export type ChangeCommand =
   | 'chat_stop'
   | 'chat_confirm'
   | 'limits_set'
+  | 'looks_set'
   | 'price_set'
   | 'budget_set'
   | 'chat_attach_image'

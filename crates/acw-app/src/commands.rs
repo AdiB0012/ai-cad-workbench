@@ -22,6 +22,7 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use crate::Shell;
 use crate::chat::{AGENT_STREAM, Piece};
 use crate::clock;
+use crate::pictures::LookView;
 use crate::problem_report::{ReportView, Reports, SavedReport, WindowInfo};
 use crate::recent::Look;
 use crate::selection::Target;
@@ -1880,6 +1881,30 @@ pub async fn chat_confirm<R: Runtime>(
     })
     .await
     .map_err(|err| Failure::new("io", err.to_string()))?
+}
+
+/// The pictures of the build that waits for the user's Accept or Reject, as
+/// the assistant gets them to look at (F-205, F-206).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn build_pictures(bench: State<'_, Bench>) -> Result<LookView, Failure> {
+    let bench = bench.inner().clone();
+    blocking(move || {
+        // Drawing takes a moment, and needs the files alone.
+        let (project, meshes) = bench.read(Workbench::build_meshes)?;
+        Ok(crate::pictures::of_build(&project, &meshes).into())
+    })
+    .await?
+}
+
+/// Says whether the assistant looks at pictures of what it built before it
+/// says done, from the next turn on (F-206).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn looks_set<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    on: bool,
+) -> Result<Applied, Failure> {
+    in_background(app, bench, move |wb, _| wb.set_looks(on)).await
 }
 
 /// Sets the limits of the AI turns from the next one on (F-209); the core
