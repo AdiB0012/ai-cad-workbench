@@ -669,7 +669,7 @@ test('a message that cannot start at once says what it waits for (ACW-191, NF-05
   await release.evaluate((go) => go());
   await expect(messages(page).nth(3)).toHaveAttribute('data-state', 'done');
   await expect(waits).toHaveCount(0);
-  await expect(messages(page).nth(2)).toContainText('spur_gear');
+  await expect(messages(page).nth(2)).toContainText('Spur gear');
   expect(errors).toEqual([]);
 });
 
