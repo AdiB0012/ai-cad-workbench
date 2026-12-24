@@ -41,7 +41,7 @@ pub struct Task {
 
 /// The groups of the suite (spec section 10): the three of R1 that AC-01
 /// and AC-02 count, the parts with key sizes to change, the shapes of a
-/// sketch, and the assemblies of R2.
+/// sketch, the assemblies of R2, and what only a picture shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Group {
@@ -58,16 +58,20 @@ pub enum Group {
     Shapes,
     /// Assemblies: parts placed against the skeleton (F-111, F-117).
     Assembly,
+    /// Things on the side the user named: no assertion of a plan measures
+    /// where they stand, and a picture shows it (F-206).
+    Pictures,
 }
 
 impl Group {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Simple,
         Self::Fits,
         Self::PrintFix,
         Self::Parametric,
         Self::Shapes,
         Self::Assembly,
+        Self::Pictures,
     ];
 
     /// Whether AC-01 and AC-02 count the group: they ask for a pass rate
@@ -84,6 +88,7 @@ impl Group {
             Self::Parametric => "parametric",
             Self::Shapes => "shapes",
             Self::Assembly => "assembly",
+            Self::Pictures => "pictures",
         }
     }
 }
@@ -224,6 +229,9 @@ pub enum Check {
     /// With `pitch_mm`, the two such holes nearest to each other lie that
     /// far apart, centre to centre. With `corner_mm`, only a hole in a corner
     /// counts: its centre lies that far in from two sides of the part's box.
+    /// With `middle_mm`, only a hole whose middle lies there counts: along X,
+    /// Y and Z from the lowest corner of the part's box, so it holds wherever
+    /// the model put the part's zero.
     Hole {
         #[serde(default)]
         part: PartName,
@@ -240,6 +248,8 @@ pub enum Check {
         pitch_mm: Option<f64>,
         #[serde(default)]
         corner_mm: Option<f64>,
+        #[serde(default)]
+        middle_mm: Option<[f64; 3]>,
     },
     /// A hole of the first sort and the nearest one of the second lie `mm`
     /// apart, centre to centre. Both are found as [`Check::Hole`] finds them.
@@ -464,6 +474,10 @@ pub struct ReferenceReply {
     pub text: String,
     #[serde(default)]
     pub calls: Vec<Call>,
+    /// The reply answers the pictures of the build (F-206), or goes on with
+    /// the repair they led to. It is left out when the model gets none.
+    #[serde(default)]
+    pub looks: bool,
 }
 
 /// A task's reference solution: the replies a model that solves it gives,

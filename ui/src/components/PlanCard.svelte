@@ -6,11 +6,11 @@
   // (F-102); the edit can take one out, and the size is then a plain number.
   // A plan beyond the user's limits per request says what its build may use
   // instead (F-209).
-  // After the build the core measures each check, so
-  // the marks are the app's, never the assistant's (AD-18). A build that
-  // waits for the user's decision shows its preview, with Accept and Reject,
-  // which the assistant panel registers, since the composer offers them too
-  // (F-205).
+  // After the build the core measures each check, so the marks are the
+  // app's, never the assistant's (AD-18). A build that waits for the user's
+  // decision shows its preview and its pictures (F-206), with Accept and
+  // Reject, which the assistant panel registers, since the composer offers
+  // them too (F-205).
   // The assistant wrote the plan: it shows as text, never as HTML (F-810).
   import { getContext } from 'svelte';
   import type { Actions } from '../lib/actions';
@@ -19,6 +19,7 @@
   import { count } from '../lib/costs';
   import { t } from '../lib/i18n/index.svelte';
   import ActionButton from './ActionButton.svelte';
+  import BuildPictures from './BuildPictures.svelte';
   import Icon from './Icon.svelte';
   import PreviewList from './PreviewList.svelte';
 
@@ -381,6 +382,7 @@
   {/if}
   {#if reviewing}
     <PreviewList />
+    <BuildPictures {plan} />
     <p class="hint">{t('plan.reviewHint')}</p>
     <div class="foot">
       <ActionButton id="chat.reject" variant="text" tone="secondary" />

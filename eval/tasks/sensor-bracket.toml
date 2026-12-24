@@ -1,0 +1,45 @@
+# A hole on the wrong end of a wall has the size the plan asserts, so the
+# model's own Verify passes. The picture from the front shows it (F-206).
+id = "sensor-bracket"
+group = "pictures"
+title = "Bracket with a hole at the left end of its back wall"
+covers = ["F-206", "F-201"]
+
+[[round]]
+say = "I need a small bracket for a sensor. A plate lies flat on the ground, 60 mm wide from left to right, 40 mm deep and 4 mm thick. Along its back edge stands a wall over the whole width, 4 mm thick, so that the bracket is 34 mm high in all. One round 6 mm hole goes straight through the wall for the sensor's cable: looking at the bracket from the front, its middle is 15 mm from the left end and 22 mm above the ground."
+questions = "none"
+
+  [[round.check]]
+  kind = "box"
+  mm = [60, 40, 34]
+
+  [[round.check]]
+  kind = "volume"
+  mm3 = 16686.9
+
+  # From the lowest corner: left to right, front to back, up. The wall stands
+  # at the back, 38 mm in, and the hole near its left end.
+  [[round.check]]
+  kind = "hole"
+  hole_kind = "plain"
+  diameter_mm = 6
+  middle_mm = [15, 38, 22]
+
+  [[round.check]]
+  kind = "checks_pass"
+
+[[round]]
+say = "The cable is thinner than I thought. Make the hole 4 mm wide, and leave its middle where it is."
+
+  [[round.check]]
+  kind = "box"
+  mm = [60, 40, 34]
+
+  [[round.check]]
+  kind = "hole"
+  hole_kind = "plain"
+  diameter_mm = 4
+  middle_mm = [15, 38, 22]
+
+  [[round.check]]
+  kind = "checks_pass"

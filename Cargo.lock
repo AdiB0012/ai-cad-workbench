@@ -7,6 +7,7 @@ name = "acw-agent"
 version = "0.1.0"
 dependencies = [
  "acw-gateway",
+ "acw-picture",
  "acw-tools",
  "serde",
  "serde_json",
@@ -21,6 +22,7 @@ dependencies = [
  "acw-core",
  "acw-gateway",
  "acw-net",
+ "acw-picture",
  "acw-print",
  "acw-rules",
  "acw-store",
@@ -125,6 +127,14 @@ dependencies = [
  "windows-native-keyring-store",
  "zbus-secret-service-keyring-store",
  "zeroize",
+]
+
+[[package]]
+name = "acw-picture"
+version = "0.1.0"
+dependencies = [
+ "png",
+ "sha2",
 ]
 
 [[package]]

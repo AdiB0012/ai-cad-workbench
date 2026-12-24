@@ -20,6 +20,7 @@ fn setup(out: &Path, model: &str) -> Setup {
         out: out.to_path_buf(),
         model: ModelSpec::parse(model).unwrap(),
         window: Window::Unknown,
+        pictures: true,
         anthropic_key: None,
         openai_key: None,
     }

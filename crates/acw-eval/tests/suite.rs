@@ -13,7 +13,7 @@ fn suite() -> Suite {
 }
 
 #[test]
-fn the_suite_has_the_20_tasks_of_r1_in_three_groups_and_three_groups_beside_them() {
+fn the_suite_has_the_20_tasks_of_r1_in_three_groups_and_four_groups_beside_them() {
     let suite = suite();
     let tasks = |group: Group| suite.tasks.iter().filter(|t| t.group == group).count();
     for group in [Group::Simple, Group::Fits, Group::PrintFix] {
@@ -25,7 +25,8 @@ fn the_suite_has_the_20_tasks_of_r1_in_three_groups_and_three_groups_beside_them
     assert_eq!(tasks(Group::Parametric), 2);
     assert_eq!(tasks(Group::Shapes), 3);
     assert_eq!(tasks(Group::Assembly), 1);
-    assert_eq!(suite.tasks.len(), 26);
+    assert_eq!(tasks(Group::Pictures), 1);
+    assert_eq!(suite.tasks.len(), 27);
 }
 
 /// The first part of the guide is measured as the guide asks for it
@@ -103,6 +104,14 @@ fn the_suite_covers_what_other_tickets_left_to_it() {
         c,
         Check::Hole { corrected_mm, .. } if *corrected_mm != 0.0
     )));
+    // F-206: one task has a mistake that only a picture shows, which its
+    // reference makes and repairs.
+    let looks = suite.tasks.iter().filter(|t| {
+        let replies = suite.reference(&t.id).unwrap().replies;
+        replies.iter().any(|r| r.looks)
+    });
+    let ids: Vec<&str> = looks.map(|t| t.id.as_str()).collect();
+    assert_eq!(ids, ["sensor-bracket"]);
     // F-102: a key size is a parameter, and changing it changes what
     // belongs to it.
     assert!(
@@ -167,6 +176,8 @@ fn every_reference_and_setup_belongs_to_a_task() {
 
 /// F-307: a build in a small window has the tools its plan names. A
 /// reference shows a model at work, so its plans name what their builds call.
+/// A repair after a look at the pictures comes unplanned (F-206): the tools
+/// that repair are always there.
 #[test]
 fn each_plan_of_a_reference_names_the_tools_its_build_calls() {
     let suite = suite();
@@ -178,6 +189,7 @@ fn each_plan_of_a_reference_names_the_tools_its_build_calls() {
             .unwrap()
             .replies
             .iter()
+            .filter(|r| !r.looks)
             .flat_map(|r| &r.calls)
         {
             if call.tool == "submit_plan" {

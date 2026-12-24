@@ -40,6 +40,8 @@ Options:
                     target/python-runtime)
   --window W        the context window the turns go by: detected (default),
                     unknown (no sizing), or a number of tokens
+  --pictures P      whether the model gets pictures of what it built: on
+                    (default, as in the app) or off
   --min-pass R      fail the run below this pass rate, from 0 to 1
   --max-usd N       start no further task once the run has cost this much
   --compare FILE    compare with this results file (default: the model's last run)
@@ -57,6 +59,7 @@ struct Args {
     out: Option<PathBuf>,
     python: Option<PathBuf>,
     window: Option<String>,
+    pictures: Option<String>,
     min_pass: Option<f64>,
     max_usd: Option<f64>,
     compare: Option<PathBuf>,
@@ -79,6 +82,7 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Args, Error> {
             "--out" => parsed.out = Some(value()?.into()),
             "--python" => parsed.python = Some(value()?.into()),
             "--window" => parsed.window = Some(value()?),
+            "--pictures" => parsed.pictures = Some(value()?),
             "--compare" => parsed.compare = Some(value()?.into()),
             "--min-pass" => {
                 let text = value()?;
@@ -187,6 +191,14 @@ fn window(args: &Args) -> Result<Window, Error> {
     }
 }
 
+fn pictures(args: &Args) -> Result<bool, Error> {
+    match args.pictures.as_deref() {
+        None | Some("on") => Ok(true),
+        Some("off") => Ok(false),
+        Some(text) => Err(Error::Usage(format!("--pictures {text}: give on or off"))),
+    }
+}
+
 fn var(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|v| !v.trim().is_empty())
 }
@@ -245,6 +257,7 @@ fn run_suite(args: &Args, model: ModelSpec) -> Result<(RunResult, PathBuf), Erro
         out: folder.clone(),
         model: model.clone(),
         window: window(args)?,
+        pictures: pictures(args)?,
         anthropic_key: var(ANTHROPIC_KEY_VAR),
         openai_key: var(OPENAI_KEY_VAR),
     };
@@ -280,6 +293,7 @@ fn run_suite(args: &Args, model: ModelSpec) -> Result<(RunResult, PathBuf), Erro
         model.label(),
         started,
         window_tokens,
+        setup.pictures,
         var("GITHUB_SHA"),
         results,
     );
@@ -403,5 +417,8 @@ mod tests {
             assert!(args(wrong).is_err(), "{wrong}");
         }
         assert!(window(&args("run --window 0").unwrap()).is_err());
+        assert!(pictures(&args("run").unwrap()).unwrap());
+        assert!(!pictures(&args("run --pictures off").unwrap()).unwrap());
+        assert!(pictures(&args("run --pictures few").unwrap()).is_err());
     }
 }
