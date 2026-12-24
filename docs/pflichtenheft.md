@@ -9,7 +9,7 @@ The AI CAD Workbench is a desktop app where an AI agent builds parametric CAD mo
 | Item | Value |
 | --- | --- |
 | Product | AI CAD Workbench (working title) |
-| Document | Pflichtenheft, version 0.34, draft |
+| Document | Pflichtenheft, version 0.35, draft |
 | Architecture and specification | Drafted by Claude as senior architect and developer |
 | Basis | No separate Lastenheft exists. This document covers both the owner's wishes and the technical answer to them. |
 
@@ -18,6 +18,14 @@ The AI CAD Workbench is a desktop app where an AI agent builds parametric CAD mo
 **Priority.** Must, Should or Could. Anything the product will not do is listed under non-goals in section 1.
 
 **Releases.** R0 spike, R1 MVP (one part that prints and fits), R2 build-around, R3 optimize, R4 later. Section 9 has the plan and the effort.
+
+### Changes in version 0.35
+
+Version 0.35 says what Analyze mode shows before the strength check is there (ACW-120). It adds no requirement ID and changes no release: F-608 stays a requirement of R3, and mass, centre of mass, the overhang map and Compare follow it already. An agent worded it from the ticket and the mockups; the owner can change it.
+
+| Area | Change |
+| --- | --- |
+| User interface | Section 7: new, "Analyze mode". The results stand beside the AI panel. |
 
 ### Changes in version 0.34
 
@@ -826,7 +834,7 @@ One window with four areas. The chat sits beside the model, never on top of it, 
 
 Tabs at the top switch between Design, Assemble, Print prep and Analyze. A mode changes the toolbar, which checks run and what the side panels show; the data stays the same. The modes follow the part lifecycle of section 4.9: a part is modeled in Design, placed in Assemble, and made print-ready, recorded as printed and confirmed in Print prep.
 
-In the left panel, a mode puts its own items above the project tree: the skeleton, interfaces and components in Assemble, the plates and the reprint list in Print prep, the studies in Analyze. In the right panel, a mode can add its own tab beside the AI panel, such as the fit report in Print prep, or in Assemble the inspector, which shows the inputs and the result of what is picked. Two things hold in every mode:
+In the left panel, a mode puts its own items above the project tree: the skeleton, interfaces and components in Assemble, the plates and the reprint list in Print prep, the parts with their results in Analyze, and later the studies. In the right panel, a mode can add its own tab beside the AI panel, such as the fit report in Print prep, in Assemble the inspector, which shows the inputs and the result of what is picked, or in Analyze the results. Two things hold in every mode:
 
 - The project tree, with each part's lifecycle status, stays in the left panel (F-900).
 - The AI panel stays beside the viewport. When an AI turn shows a preview, the AI panel comes to the front.
@@ -843,6 +851,17 @@ In the left panel, a mode puts its own items above the project tree: the skeleto
 8. When a change fails, pick one of the offered fixes or return to the last good state (F-214).
 9. Right-click a face, an edge, a feature or a part to pick an action for it by hand, such as a fillet on the selected edges (F-120).
 10. Switch the model from the small menu above the button beside Send: Claude on the user's plan, Claude with an API key, or a local model. The conversation goes on with the new model (UC-08).
+
+### Analyze mode
+
+The mode answers questions about the model and changes nothing in it. Its tool bar has five buttons: Mass, Centre of mass, Strength, Overhang map and Compare. Strength is grey until F-601 is built.
+
+- **Mass:** one part, or all printed parts with their sum (F-600).
+- **Centre of mass:** a marker in the view, for one part or for all parts where they stand.
+- **Overhang map:** each part coloured by how far its faces lean out as it prints, with a legend that shows the limit (F-504). The colours can be told apart in both themes and by colour-blind users.
+- **Compare:** the size, the mass and the checks of two parts side by side, or of a part before and after a change that waits.
+
+Each result names what it assumes and how exact it is (F-608). None of the four needs a connected model.
 
 ### Component library
 

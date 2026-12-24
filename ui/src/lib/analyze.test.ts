@@ -235,6 +235,18 @@ describe('Compare', () => {
     expect(table.exact).toBe("Sizes and volumes come from the exact shape. A mass is an estimate, within about ±15\u00a0% of a slicer's answer.");
   });
 
+  it('marks no difference at a check that still runs', async () => {
+    const { state, view, actions } = await open('buggy');
+    actions.run('analyze.compare');
+    actions.run('analyze.part.wheel');
+    actions.run('analyze.part.nose');
+    const overhangs = () => comparedOf(state, view)!.rows.find((row) => row.label === 'Overhangs')!;
+    await expect.poll(() => comparedOf(state, view)?.rows.some((row) => row.label === 'Overhangs')).toBe(true);
+    await expect.poll(() => overhangs().values).toEqual(['Pass', 'Pass']);
+    state.checks = state.checks.map((c) => (c.part === 'nose' ? { ...c, state: 'checking', results: [], not_checked: [] } : c));
+    expect(overhangs()).toMatchObject({ values: ['Pass', 'Checking…'], statuses: ['pass', null], differs: false });
+  });
+
   it('shows a part before and after the change that waits, with the checks of both', async () => {
     const opened = await open('buggy');
     const { state, view, actions, subject, results } = opened;
