@@ -743,33 +743,33 @@ test('the window answers within 100 ms while a long reply streams fast, and Stop
   expect(errors).toEqual([]);
 });
 
-test('Stop answers within 100 ms also when the picture of the project falls due (F-309, NF-05)', async ({ page }) => {
+test('the picture of the project waits until a reply has ended (F-309, NF-05)', async ({ page }) => {
   const { errors } = await open(page);
-  // A second after a project opened, the window draws its picture for the
-  // list of recent projects. Here it waits, so that it falls due with the click.
+  // Notes at each picture whether a reply streams.
   await page.evaluate(() => {
     const scene = window.__acwScene!;
     const draw = scene.picture.bind(scene);
-    scene.picture = (bodies) =>
-      new Promise((resolve) => {
-        document.addEventListener('click', () => resolve(draw(bodies)), { once: true });
-        document.body.dataset.picture = 'due';
-      });
+    scene.picture = (bodies) => {
+      const streams = document.querySelector('li.message[data-state="streaming"]') !== null;
+      document.body.dataset.pictures = `${document.body.dataset.pictures ?? ''}${streams ? 'while it streams ' : 'after it '}`;
+      return draw(bodies);
+    };
   });
   await openGearbox(page);
   await page.evaluate(longReply);
   await box(page).fill('Explain the whole gearbox.');
   await box(page).press('Enter');
-  await expect(messages(page).nth(1)).toContainText('Piece 0150');
-  await expect(page.locator('body')).toHaveAttribute('data-picture', 'due');
+  // 400 pieces take 1.6 seconds: without the reply the picture had been drawn.
+  await expect(messages(page).nth(1)).toContainText('Piece 0400');
+  await expect(messages(page).nth(1)).toHaveAttribute('data-state', 'streaming');
+  await expect(page.locator('body')).not.toHaveAttribute('data-pictures');
 
-  const stopped = await clickAndTime(page, 'chat.stop', 'li.message[data-state="stopped"]');
-  console.log(`NF-05 while the picture is drawn: stopped after ${stopped.toFixed(1)} ms`);
-  expect(stopped).toBeLessThan(100);
-  // The picture came all the same.
+  await assistant(page).getByRole('button', { name: 'Stop' }).click();
+  await expect(messages(page).nth(1)).toHaveAttribute('data-state', 'stopped');
   await expect
     .poll(() => page.evaluate(() => window.__acwMockCore?.calls.filter((c) => c.command === 'project_picture').length))
     .toBe(1);
+  await expect(page.locator('body')).toHaveAttribute('data-pictures', 'after it ');
   expect(errors).toEqual([]);
 });
 

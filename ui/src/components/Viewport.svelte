@@ -731,14 +731,17 @@
   // ACW-96: the list of recent projects shows a small picture of each model.
   // It is drawn when the model has not changed for a moment, so an edit in
   // steps draws one, and it shows the whole model, whatever the view hides.
+  // It also waits for a reply that streams: nobody waits for the picture, and
+  // on a slow graphics card it would hold up the Stop button (F-309, NF-05).
   let pictured = '';
+  const replying = $derived(core.chat.turn !== null);
   $effect(() => {
     const current = scene;
     const folder = core.project?.folder;
     const bodies = pictureStands(core.meshes, core.places);
     // The meshes load after the core named them, some later than that moment.
     void drawn;
-    if (!current || folder === undefined || bodies === null || bodies.length === 0) {
+    if (!current || folder === undefined || bodies === null || bodies.length === 0 || replying) {
       return;
     }
     const key = pictureKey(folder, bodies);
