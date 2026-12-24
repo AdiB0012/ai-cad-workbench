@@ -103,7 +103,7 @@ test('a corrected hole of another size takes no correction, and the checks say s
   await say(page, 'vent', 'Too tight');
   await option(page, 'this_part').getByRole('button', { name: 'Correct this part' }).click();
   await expect(corrected(page)).toContainText('Corrected.');
-  const checks = page.getByRole('region', { name: 'Checks and history' }).getByRole('region', { name: 'mount', exact: true });
+  const checks = page.getByRole('region', { name: 'Checks and history' }).getByRole('region', { name: called('mount'), exact: true });
   const note = checks.locator('li[data-check="correction"]');
   await expect(checks.locator('li[data-check="fits"]')).toBeVisible();
   await expect(note).toHaveCount(0);
