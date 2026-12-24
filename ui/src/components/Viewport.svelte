@@ -374,6 +374,8 @@
     if (buildOf !== null) framing.begin();
   });
   $effect.pre(() => {
+    // An open form that is asked for again starts anew, such as for another part.
+    void menu.opened;
     if (menu.bar !== null) framing.begin();
   });
   $effect.pre(() => {

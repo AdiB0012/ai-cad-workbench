@@ -213,6 +213,46 @@ test('the shape form frames the first shape and follows it while its sizes grow'
   expect(await camera(page)).toEqual(turned);
 });
 
+test('the shape form asked for again for another part frames that one', async ({ page }) => {
+  await newProject(page);
+  for (const name of ['tower', 'mast']) {
+    await project(page).getByRole('button', { name: 'New part' }).click();
+    await page.keyboard.type(name);
+    await page.keyboard.press('Enter');
+    await expect(project(page).getByRole('button', { name: 'Add a shape…' })).toHaveCount(name === 'tower' ? 1 : 2);
+  }
+  await project(page).getByRole('button', { name: 'Add a shape…' }).first().click();
+  // The user looks elsewhere, then turns to the other part without closing the form.
+  await orbit(page, 80, 10);
+  await project(page).getByRole('button', { name: 'Add a shape…' }).last().click();
+  const field = (name: string) => shape(page).getByLabel(name, { exact: true });
+  await field('Length').fill('30');
+  await field('Width').fill('30');
+  await field('Height').fill('900');
+  await expect(canvas(page)).toHaveAttribute('data-ghost', '1');
+  await expect.poll(() => page.evaluate(() => window.__acwScene?.extent('z'))).toEqual([0, 900]);
+  await expect.poll(() => takes(page, firstPart(30, 30, 900))).toBeLessThan(1);
+});
+
+test('a part that an undo brings back moves nothing, though the user has not moved the view', async ({ page }) => {
+  await open(page);
+  await page.evaluate(() => window.__acwMockCore?.pickFolder('/projects/gearbox'));
+  await project(page).getByRole('button', { name: 'Open project…' }).click();
+  await expect(canvas(page)).toHaveAttribute('data-bodies', '2');
+  await project(page).getByRole('button', { name: 'spur_gear', exact: true }).click({ button: 'right' });
+  await page.getByRole('menu').getByRole('menuitem', { name: 'Delete part…' }).click();
+  await page.getByRole('dialog', { name: 'Delete part spur_gear?' }).getByRole('button', { name: 'Delete' }).click();
+  await expect(canvas(page)).toHaveAttribute('data-bodies', '1');
+  // Fit view, so the view is as the app left it, with no room for the gear beside the motor mount.
+  await page.keyboard.press('f');
+  const near = await camera(page);
+  expect(await takes(page, [[90, 0, 8]])).toBeGreaterThan(1);
+  await page.keyboard.press('Control+z');
+  await expect(canvas(page)).toHaveAttribute('data-bodies', '2');
+  await page.waitForTimeout(100);
+  expect(await camera(page)).toEqual(near);
+});
+
 /** Opens the racer, whose parts then build one at a time: a wheel first, then the long chassis, the nose and the wing. */
 async function openSlowly(page: Page) {
   await open(page);

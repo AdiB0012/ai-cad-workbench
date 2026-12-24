@@ -35,6 +35,17 @@ describe('a project that opens', () => {
     expect(framing.showModel(['knob', 'lid', 'plate'], false, fits)).toEqual(['knob', 'lid', 'plate']);
   });
 
+  it('keeps the view of a user who then opens a form while parts are still built', () => {
+    const framing = new Framing();
+    framing.open();
+    framing.showModel(['knob'], true, fits);
+    framing.move();
+    framing.begin();
+    expect(framing.showModel(['knob', 'lid'], true, outgrown)).toEqual([]);
+    // The form's own new part is framed all the same.
+    expect(framing.showGhost(['plate'], fits)).toEqual(['plate']);
+  });
+
   it('starts anew after another project', () => {
     const framing = opened(['plate']);
     framing.move();
@@ -101,6 +112,14 @@ describe('the first preview of a new part', () => {
     expect(framing.showGhost(['plate'], outgrown)).toEqual([]);
   });
 
+  it('counts a part that was deleted as new, but only at the next build or form', () => {
+    const framing = opened(['plate']);
+    framing.showModel([], false, fits);
+    framing.move();
+    framing.begin();
+    expect(framing.showGhost(['plate'], fits)).toEqual(['plate']);
+  });
+
   it('fits again when the picture gets another shape, while the view is as the app left it', () => {
     const framing = opened();
     expect(framing.resized(outgrown)).toEqual([]);
@@ -109,6 +128,16 @@ describe('the first preview of a new part', () => {
     expect(framing.resized(fits)).toEqual([]);
     expect(framing.resized(outgrown)).toEqual(['plate']);
     framing.move();
+    expect(framing.resized(outgrown)).toEqual([]);
+  });
+
+  it('leaves the camera alone once the part is saved, whatever shape the picture gets', () => {
+    const framing = opened(['chassis']);
+    expect(framing.resized(outgrown)).toEqual([]);
+    framing.begin();
+    framing.showGhost(['chassis', 'wheel'], fits);
+    framing.showModel(['chassis', 'wheel'], false, fits);
+    framing.showGhost([], fits);
     expect(framing.resized(outgrown)).toEqual([]);
   });
 });
@@ -122,7 +151,7 @@ describe('a part made by hand', () => {
 
   it('is not framed again when it comes back with an undo', () => {
     const framing = opened(['plate']);
-    framing.move();
+    framing.fitted();
     framing.showModel([], false, fits);
     expect(framing.showModel(['plate'], false, outgrown)).toEqual([]);
   });
