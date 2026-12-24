@@ -27,6 +27,7 @@ pub mod models;
 pub mod navigation;
 pub mod orientation;
 pub mod outside;
+pub mod pictures;
 pub mod plate;
 pub mod preview;
 pub mod printers;
@@ -192,7 +193,9 @@ pub fn builder<R: Runtime>(builder: tauri::Builder<R>, shell: Shell) -> tauri::B
             commands::target_change_dismiss,
             commands::chat_stop,
             commands::chat_confirm,
+            commands::build_pictures,
             commands::limits_set,
+            commands::looks_set,
             commands::price_set,
             commands::budget_set,
             commands::chat_attach_image,

@@ -20,7 +20,7 @@ use crate::workbench::Failure;
 pub const AGENT_STREAM: &str = "agent:stream";
 
 /// The conversation slice.
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ChatView {
     /// The connected model's name, or `None` while no model is connected.
     pub model: Option<String>,
@@ -43,6 +43,9 @@ pub struct ChatView {
     pub confirming: Option<ConfirmingView>,
     /// The limits the next turn takes (F-209).
     pub limits: LimitsView,
+    /// Whether the assistant looks at pictures of what it built, from the
+    /// next turn on (F-206).
+    pub looks: bool,
     /// Whether the cost limit counts the connected model: its price is
     /// known. A model without one is held to the other limits only.
     pub priced: bool,
@@ -56,6 +59,29 @@ pub struct ChatView {
     pub nearing: Vec<ReachedView>,
     /// What the model in use can do, as the panel needs it (F-302).
     pub abilities: AbilitiesView,
+}
+
+/// An empty conversation of a new app, which looks at its pictures.
+impl Default for ChatView {
+    fn default() -> Self {
+        Self {
+            model: None,
+            messages: Vec::new(),
+            draft: Vec::new(),
+            turn: None,
+            questions: None,
+            plans: Vec::new(),
+            waiting: None,
+            confirming: None,
+            limits: LimitsView::default(),
+            looks: true,
+            priced: false,
+            spent: SpentView::default(),
+            session: TotalView::default(),
+            nearing: Vec::new(),
+            abilities: AbilitiesView::default(),
+        }
+    }
 }
 
 /// What a turn has used so far (F-305).
@@ -173,6 +199,10 @@ pub struct PlanView {
     pub verdict: Option<Verdict>,
     /// How many times Verify measured the build.
     pub rounds: usize,
+    /// Whether the assistant looked at pictures of the build as it stands
+    /// now (F-206): `false` when it changed the build afterwards, `None`
+    /// when it looked at none.
+    pub seen: Option<bool>,
     /// The reply the build ended with.
     pub ended: Option<u64>,
 }
@@ -240,6 +270,11 @@ pub struct MessageView {
     pub approval: Option<ApprovalView>,
     /// What Verify measured after this reply ended the build (AD-18).
     pub verdict: Option<Verdict>,
+    /// The parts whose pictures the assistant got after that (F-206).
+    pub looked: Vec<String>,
+    /// What the build changed after the assistant looked was taken back at
+    /// this reply (F-206).
+    pub taken_back: bool,
     /// The limit the turn reached at this reply (F-209).
     pub limit: Option<ReachedView>,
     /// The model reasoned for this reply. A reply cut off with no text
@@ -367,6 +402,7 @@ pub fn view(chat: &Conversation, model: Option<&str>, abilities: Abilities) -> C
             },
         }),
         limits: chat.limits().into(),
+        looks: chat.looks(),
         priced: chat.price().is_some(),
         spent: SpentView {
             tokens: chat.spent().tokens,
@@ -428,6 +464,7 @@ fn plan(card: &Plan, limits: Limits) -> PlanView {
         raises: raises(card, limits),
         verdict: card.verdict.clone(),
         rounds: card.rounds,
+        seen: card.seen,
         ended: card.ended,
     }
 }
@@ -486,6 +523,8 @@ fn message(entry: &Entry) -> MessageView {
             edited: a.edited,
         }),
         verdict: entry.verdict.clone(),
+        looked: entry.looked.clone(),
+        taken_back: entry.taken_back,
         limit: entry.limit.as_ref().map(reached),
         thought: entry.thought,
         // The conversation names it by its provider and id.

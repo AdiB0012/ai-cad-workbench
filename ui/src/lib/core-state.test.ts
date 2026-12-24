@@ -383,6 +383,8 @@ describe('core state', () => {
       verdict: null,
       limit: null,
       thought: false,
+      looked: [],
+      taken_back: false,
       model: 'm',
     };
     const abilities = { images: true, tools: true, thinking: true };

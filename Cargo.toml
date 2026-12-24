@@ -19,3 +19,13 @@ unsafe_code = "forbid"
 # (.claude/rules/rust.md). Tests are allowed through clippy.toml.
 unwrap_used = "deny"
 expect_used = "deny"
+
+# A picture is over a million pixels. Without this it takes a second in a
+# debug build, and the tests that build whole parts wait for hundreds of them.
+[profile.dev.package]
+acw-picture.opt-level = 3
+fdeflate.opt-level = 3
+flate2.opt-level = 3
+miniz_oxide.opt-level = 3
+png.opt-level = 3
+zlib-rs.opt-level = 3

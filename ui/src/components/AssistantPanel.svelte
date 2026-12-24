@@ -429,6 +429,11 @@
             <span>{t('chat.verdict', { held: String(held), all: String(all) })}</span>
           </p>
         {/if}
+        <!-- F-206: the app's word on the pictures, too. -->
+        {#if message.looked.length > 0}
+          <p class="note looked">{t('chat.looked', { parts: message.looked.join(', ') })}</p>
+        {/if}
+        {#if message.taken_back}<p class="note taken-back">{t('chat.takenBack')}</p>{/if}
         {#each chat.plans.filter((p) => p.reply === message.id) as plan (plan.reply)}
           <PlanCard {plan} onstart={() => (following = true)} />
         {/each}
