@@ -399,7 +399,7 @@
   const apart = new Apart(() => {
     if (scene) followShown(scene);
   });
-  /** How far the parts are apart, as the tests read it: "1.00" only once every part has arrived. */
+  /** How far the parts are apart, as the tests read it: on the way "1.00" only at its end, not a few frames before. */
   const apartNow = $derived(apart.spreads ? (apart.share < 1 ? Math.min(apart.share, 0.99) : 1).toFixed(2) : undefined);
   // Another project is framed by itself: neither its parts nor the camera go on where the last one was left.
   $effect(() => {
