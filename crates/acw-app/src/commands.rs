@@ -1778,6 +1778,18 @@ pub async fn fix_search<R: Runtime>(
     in_background(app, bench, move |wb, _| wb.fix_search(&part)).await
 }
 
+/// Looks for the fixes of what `check` finds at a part; the fixes slice
+/// shows them as they are found, the first one as a preview (F-505).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn fix_finding<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    part: String,
+    check: acw_checks::Check,
+) -> Result<Applied, Failure> {
+    in_background(app, bench, move |wb, at| wb.fix_finding(&part, check, at)).await
+}
+
 /// Shows the fix at `index` of the fixes slice as a preview in the staged
 /// workspace, in place of the one shown before (F-214, F-205).
 #[tauri::command(rename_all = "snake_case")]

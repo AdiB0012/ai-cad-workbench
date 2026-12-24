@@ -3,11 +3,14 @@
   // the fixes the core tried and found to rebuild, and the way back to the
   // last good state. The model stays as it was until the user applies a
   // fix; a fix shows first as a preview in the viewport.
+  // The same card shows what a print check found and its fixes (F-505). The
+  // core previews the first of them by itself, so one more click applies it.
   // Names come from the model and show as text, never as HTML (F-810).
-  import { getContext } from 'svelte';
+  import { getContext, onMount } from 'svelte';
   import type { Actions } from '../lib/actions';
   import type { FixesView } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
+  import { resultDetail, resultLabel } from '../lib/checks';
   import { failureText, fateText, fixText, stepText } from '../lib/fixes';
   import { t } from '../lib/i18n/index.svelte';
   import ActionButton from './ActionButton.svelte';
@@ -19,8 +22,15 @@
   const core = getContext<CoreState>('core');
   const actions = getContext<Actions>('actions');
 
-  /** A part that was broken when its project opened has no last good state here. */
+  /** The part is as it is: it was broken when its project opened, or a check found something at it. There is no change to take back. */
   const broken = $derived(view.change === null);
+  const finding = $derived(view.finding);
+  // Who asked for the fixes of a finding goes on in the card. A failure
+  // comes up while the user types a value, which keeps the focus.
+  let card = $state<HTMLElement>();
+  onMount(() => {
+    if (finding) card?.focus();
+  });
   const shown = $derived(view.previewing === null ? null : (view.fixes[view.previewing] ?? null));
   const count = $derived(view.fixes.length);
 
@@ -63,15 +73,24 @@
   });
 </script>
 
-<section class="fixes card" aria-label={t('fix.card')}>
+<section class="fixes card" bind:this={card} tabindex="-1" aria-label={t(finding ? 'fix.cardFinding' : 'fix.card')}>
   <header>
-    <span class="dot" aria-hidden="true"></span>
-    <h3>{broken ? t('fix.titleBroken', { part: view.error.part ?? '' }) : t('fix.title')}</h3>
+    <span class={['dot', finding?.result.status]} aria-hidden="true"></span>
+    <h3>
+      {#if finding}
+        {t('fix.titleFinding', { part: finding.part, finding: resultLabel(finding.result) })}
+      {:else}
+        {broken ? t('fix.titleBroken', { part: view.error?.part ?? '' }) : t('fix.title')}
+      {/if}
+    </h3>
     <ActionButton id="fix.dismiss"><Icon name="close" /></ActionButton>
   </header>
   <div class="body">
-    <p class="what" role="alert">{failureText(view.error, t)}</p>
-    <p class="detail">{view.error.message}</p>
+    {#if finding}<p class="what">{resultDetail(finding.result)}</p>{/if}
+    {#if view.error}
+      <p class="what" role="alert">{failureText(view.error, t)}</p>
+      <p class="detail">{view.error.message}</p>
+    {/if}
     {#if view.change !== null}<p class="detail">{t('fix.notMade', { change: view.change })}</p>{/if}
   </div>
   {#if count > 0}
@@ -96,9 +115,9 @@
     {#if view.searching}
       {t('fix.searching')}
     {:else if count === 0}
-      {t(broken ? 'fix.noneBroken' : 'fix.none')}
+      {t(finding ? 'fix.noneFinding' : broken ? 'fix.noneBroken' : 'fix.none')}
     {:else}
-      {t(broken ? 'fix.triedBroken' : 'fix.tried')}
+      {t(finding ? 'fix.triedFinding' : broken ? 'fix.triedBroken' : 'fix.tried')}
     {/if}
   </p>
   {#if shown}
@@ -109,7 +128,8 @@
     </div>
   {:else}
     <div class="foot">
-      <ActionButton id="problem.open" variant="text" />
+      <!-- A finding is no fault of the app, so there is nothing to report. -->
+      {#if !finding}<ActionButton id="problem.open" variant="text" />{/if}
       <ActionButton id="fix.dismiss" variant="text" tone="secondary" />
     </div>
   {/if}
@@ -117,13 +137,20 @@
 
 <style>
   /* It floats over the model, like the notice above it: a red dot marks the
-     failure, and a soft ring the preview that waits for a decision. */
+     failure, a yellow one a warning, and a soft ring the preview that waits
+     for a decision. */
   .fixes {
     display: flex;
     flex-direction: column;
     min-height: 0;
     overflow: hidden auto;
     box-shadow: var(--elev-2);
+  }
+  .fixes:focus {
+    outline: none;
+  }
+  .fixes:focus-visible {
+    outline: 2px solid var(--accent);
   }
   header {
     display: flex;
@@ -147,6 +174,9 @@
     border-radius: 50%;
     background: var(--bad);
     flex: none;
+  }
+  .dot.warn {
+    background: var(--warn);
   }
   .body {
     display: flex;

@@ -21,6 +21,7 @@ import type {
   EditCall,
   EditResult,
   ElementView,
+  FixesView,
   EventName,
   Events,
   Failure,
@@ -83,7 +84,7 @@ import { mockCalibrate, mockFits } from './mock-fits';
 import { MockCosts, noCost, type MockUsage } from './mock-costs';
 import { MockChats } from './mock-chats';
 import { MockMaterials } from './mock-materials';
-import { mockFixes, uses, type MockFix, type MockRefused } from './mock-fixes';
+import { mockFindingFixes, mockFixes, uses, type MockFix, type MockRefused } from './mock-fixes';
 import { mockWeight } from './mock-mass';
 import { mockTargetChange, retargeted, type ShownModel } from './mock-target-change';
 import { MockPrinters } from './mock-printers';
@@ -1979,12 +1980,14 @@ export function createMockCore(
   let layout: MockLayout = NO_LAYOUT;
   let asSketched = false;
   /**
-   * The last failure and the fixes found for it (F-214). Like the core, the
-   * mock finds them one after the other, after the refusal is out. A fix
-   * under preview is the staged model.
+   * The last failure, or the finding to fix, and the fixes found for it
+   * (F-214, F-505). Like the core, the mock finds them one after the other,
+   * after the refusal is out, and previews the first one for a finding. A
+   * fix under preview is the staged model.
    */
   let failed: {
-    error: ToolError;
+    error: ToolError | null;
+    finding: FixesView['finding'];
     change: string | null;
     revision: number;
     /** Every fix the search finds; `shown` of them are out. */
@@ -2010,11 +2013,14 @@ export function createMockCore(
 
   /** Looks for the fixes of `error`, in place of the ones before. */
   function searchFixes(error: ToolError, change: string | null, refused: MockRefused | null): void {
+    offer({ error, finding: null, change }, mockFixes(error, modelNow(), refused));
+  }
+
+  /** Shows `found`, the fixes for a failure or a finding, one after the other. */
+  function offer(what: Pick<NonNullable<typeof failed>, 'error' | 'finding' | 'change'>, found: MockFix[]): void {
     dropFixes();
-    const found = mockFixes(error, modelNow(), refused);
     const search: NonNullable<typeof failed> = {
-      error,
-      change,
+      ...what,
       revision: modelRevision,
       found,
       shown: 0,
@@ -2028,6 +2034,11 @@ export function createMockCore(
         setTimeout(() => {
           if (n <= found.length) search.shown = n;
           else search.searching = false;
+          // F-505: a finding's first fix shows by itself.
+          if (n === 1 && found[0] && search.finding && !staged) {
+            staged = found[0].model;
+            search.previewing = 0;
+          }
           publish();
         }, PIECE_MS * n),
       );
@@ -2368,6 +2379,7 @@ export function createMockCore(
     if (failed && failed.revision !== modelRevision) dropFixes();
     state.fixes = failed && {
       error: failed.error,
+      finding: failed.finding,
       change: failed.change,
       fixes: failed.found.slice(0, failed.shown).map((f) => f.fix),
       searching: failed.searching,
@@ -2875,6 +2887,18 @@ export function createMockCore(
       if (!broken) return fail('no_failure', `part "${id}" rebuilds`);
       const [feature, field, message] = broken;
       searchFixes({ code: 'KERNEL_FAILED', message, part: id, feature, field, fixes: [] }, null, null);
+      return applied();
+    },
+    fix_finding: ({ part, check }) => {
+      if (state.recovery) return fail('recovery_waiting', 'decide about the recovered edits first');
+      if (!state.project) return fail('no_project', 'no project is open');
+      if (failed && failed.previewing !== null) return fail('fix_waiting', 'apply the previewed fix, or go back first');
+      if (staged) return fail('refused', 'a change is waiting: accept or reject it first');
+      const checks = state.checks.find((c) => c.part === part);
+      const result = checks?.results.find((r) => r.check === check);
+      if (!result || result.status === 'pass' || result.status === 'note') return fail('no_finding', `the ${check} check of part "${part}" finds nothing to fix`);
+      const ways = found.has(part) ? [] : (checks?.orientation.ways ?? []);
+      offer({ error: null, finding: { part, result }, change: null }, mockFindingFixes(part, result, modelNow(), ways));
       return applied();
     },
     fix_preview: ({ index }) => {

@@ -3,6 +3,7 @@
 // and snapshots. The UI never edits these itself (AD-01, F-107): a command
 // goes to the core, and the change comes back as a patch.
 import type {
+  CheckName,
   CapabilityName,
   ChangeCommand,
   ChatMessage,
@@ -157,7 +158,7 @@ export class CoreState {
    * and the ghost the viewport draws of it (F-205). The core's preview slice.
    */
   pendingChange = $state<PreviewView | null>(null);
-  /** The last failure and the fixes the core found for it (F-214): the core's fixes slice. */
+  /** The last failure, or the finding the user wants fixed, and the fixes the core found for it (F-214, F-505): the core's fixes slice. */
   fixes = $state<FixesView | null>(null);
   /** A fix is under preview: it holds the staged workspace, so no turn and no edit starts until the user applies it or goes back. */
   get fixPreviewed(): boolean {
@@ -716,6 +717,11 @@ export class CoreState {
   /** Looks for the fixes of a part that does not rebuild (F-214). */
   searchFixes(part: string): Promise<boolean> {
     return this.run('fix_search', { part });
+  }
+
+  /** Looks for the fixes of what `check` finds at `part`, and previews the first (F-505). */
+  fixFinding(part: string, check: CheckName): Promise<boolean> {
+    return this.run('fix_finding', { part, check });
   }
 
   /** Shows the fix at `index` as a preview (F-214). */

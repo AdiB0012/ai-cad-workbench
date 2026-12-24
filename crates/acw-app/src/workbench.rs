@@ -98,8 +98,9 @@ pub struct Slices {
     /// alters, and the ghost the viewport draws of it (F-205). `None`
     /// while no change waits.
     pub preview: Option<PreviewView>,
-    /// The last failure and the fixes the core found for it (F-214).
-    /// `None` when nothing failed, or the user is done with it.
+    /// The last failure, or the finding of a print check the user wants
+    /// fixed, and the fixes the core found for it (F-214, F-505). `None`
+    /// when there is neither, or the user is done with it.
     pub fixes: Option<FixesView>,
     /// The fit table of each printer and material, default or calibrated,
     /// and the coupon the calibration wizard prints (F-501).
@@ -2280,6 +2281,36 @@ impl Workbench {
         Ok(())
     }
 
+    /// Looks for the fixes of what `check` finds at `part` (F-505). The
+    /// first one found shows as a preview by itself.
+    pub fn fix_finding(
+        &mut self,
+        part: &str,
+        check: acw_checks::Check,
+        at: &str,
+    ) -> Result<(), Failure> {
+        self.nothing_waits()?;
+        let Open { path, .. } = self.open_mut()?;
+        if path.transactions().is_staging() {
+            return Err(Failure::new(
+                "refused",
+                "a change is waiting: accept or reject it first",
+            ));
+        }
+        let search = path
+            .finding(part, check)
+            .map_err(|err| Failure::new("refused", err.to_string()))?
+            .ok_or_else(|| {
+                Failure::new(
+                    "no_finding",
+                    format!("the {check} check of part {part:?} finds nothing to fix"),
+                )
+            })?;
+        let revision = path.transactions().revision();
+        self.failed = Some(Failed::finding(search, revision, at));
+        Ok(())
+    }
+
     /// Shows the fix at `index` as a preview: its calls run in a staged
     /// workspace of their own, and the ghost and the list show what they
     /// change (F-214, F-205). A fix previewed before goes first.
@@ -3394,7 +3425,7 @@ impl Workbench {
     /// Rebuild the first part that waits for its meshes, as a command of
     /// its own (AD-16), and say whether there was one. The model's parts
     /// come before the ghost's, and both before the next step of a search
-    /// for fixes (F-214).
+    /// for fixes (F-214, F-505).
     pub fn build_view(&mut self) -> bool {
         let waiting = |parts: &[Viewed]| {
             parts
@@ -3409,7 +3440,11 @@ impl Workbench {
         } else if let Phase::Open(open) = &mut self.phase
             && let Some(failed) = self.failed.as_mut().filter(|f| f.is_searching())
         {
-            open.path.search(failed.search());
+            // F-505: a finding's first fix shows by itself. When the
+            // assistant started a turn meanwhile, the user picks one later.
+            if let Some(at) = failed.step(&mut open.path) {
+                let _ = self.fix_preview(0, &at);
+            }
         } else {
             return false;
         }
@@ -8782,7 +8817,7 @@ mod tests {
         wb.publish();
         // The refusal shows at once; the fixes follow in the background.
         let shown = fixes(&wb);
-        assert_eq!(shown.error.feature.as_deref(), Some("rim"));
+        assert_eq!(shown.error.unwrap().feature.as_deref(), Some("rim"));
         assert_eq!(shown.change.as_deref(), Some("Hand edit"));
         assert!(shown.searching && shown.fixes.is_empty());
         assert!(wb.view_waiting());
@@ -9046,7 +9081,7 @@ mod tests {
         settle(&mut wb);
         let shown = fixes(&wb);
         assert_eq!(shown.change, None);
-        assert_eq!(shown.error.feature.as_deref(), Some("rim"));
+        assert_eq!(shown.error.unwrap().feature.as_deref(), Some("rim"));
         assert_eq!(shown.fixes.len(), 2);
         assert!(shown.fixes.iter().all(|fix| fix.change.is_none()));
         wb.fix_preview(0, AT).unwrap();

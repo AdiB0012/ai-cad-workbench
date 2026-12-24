@@ -13,11 +13,15 @@
 mod common;
 #[path = "common/printing.rs"]
 mod printing;
+mod window;
+
+use std::time::{Duration, Instant};
 
 use acw_core::transaction::NoJournal;
 use acw_tools::{Actor, CommandPath, Fix, MemoryLog, Request, Sinks};
 use printing::{AT, checked, finding, found, hand, number, printing};
 use serde_json::{Value, json};
+use window::Run;
 
 const TURN: &str = "Turn the part: lay it on ";
 
@@ -394,4 +398,119 @@ fn a_fix_that_harms_the_part_is_not_offered() {
     let teardrop = "Give bore a teardrop top";
     let all = [teardrop, flat, turn];
     offers(&mut path, "hole_over", "horizontal_hole", &all);
+}
+
+/// Waits until `done` says so of the window's slices.
+fn wait_for(run: &Run, done: impl Fn(&Value) -> bool) -> Value {
+    let asked = Instant::now();
+    loop {
+        let slices = run.slices();
+        if done(&slices) {
+            return slices;
+        }
+        assert!(asked.elapsed() < Duration::from_secs(180), "{slices:#}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// The bracket of the ticket, made in the app and fixed there with two
+/// clicks: "Fix…" shows the first fix as a preview, and "Apply" keeps it.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn two_clicks_fix_a_motor_bracket_in_the_window() {
+    let scratch = tempfile::tempdir().unwrap();
+    let run = window::start(scratch.path(), None);
+    let part = "motor_bracket";
+    run.edit("create_part", json!({ "part": part }));
+    let made = |tool: &str, mut input: Value| {
+        input["part"] = json!(part);
+        run.edit(tool, input);
+    };
+    let entity =
+        json!({ "id": "r", "rect": { "centre_mm": [0, 16], "length_mm": 32, "width_mm": 32 } });
+    made(
+        "add_sketch",
+        json!({ "id": "plate_sketch", "intent": "The upright plate", "on": { "plane": "XZ" },
+                "entities": [entity] }),
+    );
+    made(
+        "add_extrude",
+        json!({ "id": "plate", "intent": "The upright plate", "profile": "plate_sketch",
+                "distance_mm": 5, "operation": "new" }),
+    );
+    let bore = json!({ "id": "bore", "intent": "The motor's collar sits in it",
+                       "on": { "face": "plate.end" }, "kind": "plain", "diameter_mm": 13,
+                       "at": [{ "id": "a", "at_mm": [0, 16] }] });
+    made("add_hole", bore);
+    let finding = |slices: &Value| -> Option<Value> {
+        let checked = slices["checks"]
+            .as_array()?
+            .iter()
+            .find(|c| c["part"] == part)?;
+        (checked["state"] == "checked").then(|| {
+            let mut results = checked["results"].as_array().unwrap().iter();
+            results
+                .find(|r| r["check"] == "horizontal_hole")
+                .unwrap()
+                .clone()
+        })
+    };
+    let slices = wait_for(&run, |slices| finding(slices).is_some());
+    assert_eq!(finding(&slices).unwrap()["status"], "warn");
+    let steps = run.undo();
+
+    // Nothing to fix: no search.
+    let args = json!({ "part": part, "check": "bridge" });
+    assert_eq!(
+        run.invoke("fix_finding", args).unwrap_err()["code"],
+        "no_finding"
+    );
+    assert_eq!(run.slices()["fixes"], Value::Null);
+
+    // The first click.
+    let args = json!({ "part": part, "check": "horizontal_hole" });
+    run.invoke("fix_finding", args.clone()).unwrap();
+    let slices = wait_for(&run, |slices| slices["fixes"]["searching"] == false);
+    let fixes = &slices["fixes"];
+    assert_eq!(fixes["error"], Value::Null);
+    assert_eq!(fixes["finding"]["part"], part);
+    assert_eq!(fixes["finding"]["result"]["value_mm"], 13.0);
+    let kinds: Vec<&Value> = fixes["fixes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| &f["kind"])
+        .collect();
+    assert_eq!(kinds, ["roof", "roof", "turn"]);
+    assert_eq!(fixes["fixes"][0]["result"]["status"], "pass");
+    // The preview is there without another click, and nothing is kept yet.
+    assert_eq!(fixes["previewing"], 0);
+    assert_ne!(slices["preview"], Value::Null);
+    assert_eq!(run.undo(), steps);
+    let again = run.invoke("fix_finding", args).unwrap_err();
+    assert_eq!(again["code"], "fix_waiting");
+
+    // A look back at the part keeps the fixes on offer and opens none.
+    run.invoke("fix_back", json!({})).unwrap();
+    let slices = run.slices();
+    assert_eq!(slices["fixes"]["previewing"], Value::Null);
+    assert_eq!(slices["preview"], Value::Null);
+    run.invoke("fix_preview", json!({ "index": 0 })).unwrap();
+
+    // The second click.
+    let label = "Give bore a teardrop top";
+    run.invoke("fix_accept", json!({ "label": label })).unwrap();
+    let slices = wait_for(&run, |slices| finding(slices).is_some());
+    assert_eq!(finding(&slices).unwrap()["status"], "pass");
+    assert_eq!(slices["fixes"], Value::Null);
+    assert_eq!(run.undo()[0], label);
+    assert_eq!(
+        run.undo().as_array().unwrap().len(),
+        steps.as_array().unwrap().len() + 1
+    );
+    wait_for(&run, |_| run.status(part) == "checked");
+    // Nothing holds the part back from the slicer any more.
+    run.export_slicer(part);
+    wait_for(&run, |_| run.status(part) == "print_ready");
+    run.stop();
 }

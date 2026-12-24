@@ -309,7 +309,7 @@ export interface Slices {
   models: ModelsView;
   /** The change that waits for the user's Accept or Reject, or `null` (F-205). */
   preview: PreviewView | null;
-  /** The last failure and the fixes the core found for it, or `null` (F-214). */
+  /** The last failure, or the finding the user wants fixed, and the fixes the core found for it, or `null` (F-214, F-505). */
   fixes: FixesView | null;
   /** Each printer and material's fit table, and the calibration coupon (F-501). */
   fits: FitsView;
@@ -706,12 +706,12 @@ export interface FeaturePlace {
   feature: string;
 }
 
-/** A size a fix makes smaller: a feature's own, or the parameter it is. */
+/** A size a fix changes: a feature's own, or the parameter it is. */
 export interface FixSize {
   part?: string;
   feature?: string;
   parameter?: string;
-  /** `radius`, `distance`, `distance2` or `thickness`; `value` for a parameter. */
+  /** `radius`, `distance`, `distance2` or `thickness`, or of a sketch's shape `width`, `length`, `d` or `across_flats`; `value` for a parameter. */
   field: string;
   was_mm: number;
   value_mm: number;
@@ -725,20 +725,29 @@ export type FixAction =
   | { kind: 'repick'; features: string[]; reference: string; face: string }
   | { kind: 'all_pieces'; feature: string; reference: string }
   | { kind: 'order'; feature: string; place: 'before' | 'after'; other: string }
-  | { kind: 'remove'; features: FeaturePlace[] };
+  | { kind: 'remove'; features: FeaturePlace[] }
+  // For what a print check finds (F-505).
+  | { kind: 'roof'; holes: string[]; shape: 'teardrop' | 'flat' }
+  | { kind: 'chamfer'; fillets: string[] }
+  | { kind: 'thicker'; sizes: FixSize[] }
+  | { kind: 'bridge'; holes: string[] }
+  | { kind: 'turn'; face?: string; up?: string };
 
 /**
  * A fix the core tried and that rebuilds (F-214). `change` says what becomes
  * of the refused change: made with a better value or face, made after the
- * fix, or left out. Without a change there is none.
+ * fix, or left out. Without a change there is none. `result` is what the
+ * print check that found something says after the fix (F-505).
  */
-export type Fix = FixAction & { change?: 'corrected' | 'kept' | 'dropped' | null };
+export type Fix = FixAction & { change?: 'corrected' | 'kept' | 'dropped' | null; result?: CheckResult };
 
-/** The fixes slice: what failed, and what the core offers for it (F-214, UC-11). */
+/** The fixes slice: what failed or what a print check found, and what the core offers for it (F-214, F-505). */
 export interface FixesView {
-  /** What failed, and where. */
-  error: ToolError;
-  /** The hand edit that was not made, as the history would have named it; `null` for a part that was broken when its project opened. */
+  /** What failed, and where; `null` for a finding. */
+  error: ToolError | null;
+  /** The finding of a print check the user wants fixed; `null` for a failure. */
+  finding: { part: string; result: CheckResult } | null;
+  /** The hand edit that was not made, as the history would have named it; `null` for a finding, and for a part that was broken when its project opened. */
   change: string | null;
   /** The fixes found so far, three at most. */
   fixes: Fix[];
@@ -1994,6 +2003,8 @@ export interface Commands {
   chat_reject: { args: NoArgs; result: Applied };
   /** Looks for the fixes of a part that does not rebuild; the fixes slice shows them as they are found (F-214). */
   fix_search: { args: { part: string }; result: Applied };
+  /** Looks for the fixes of what a print check finds at a part; the first one found shows as a preview by itself (F-505). */
+  fix_finding: { args: { part: string; check: CheckName }; result: Applied };
   /** Shows the fix at `index` of the fixes slice as a preview, in place of the one shown before (F-214, F-205). */
   fix_preview: { args: { index: number }; result: Applied };
   /** Drops the previewed fix; the fixes stay on offer (F-214). */
@@ -2096,6 +2107,7 @@ export type ChangeCommand =
   | 'chat_accept'
   | 'chat_reject'
   | 'fix_search'
+  | 'fix_finding'
   | 'fix_preview'
   | 'fix_back'
   | 'fix_accept'

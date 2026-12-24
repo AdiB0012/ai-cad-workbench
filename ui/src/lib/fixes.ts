@@ -1,7 +1,9 @@
-// Guided recovery in words (F-214, UC-11): what failed and where, what each
-// fix does, and the history step an accepted fix makes. The core sends all
-// of it as data; this only words it in the UI's language (NF-19).
-import type { Fix, FixSize, FixesView, ToolError } from './core';
+// Fixes in words, for guided recovery (F-214, UC-11) and for what a print
+// check finds (F-505): what failed and where, what each fix does, and the
+// history step an accepted fix makes. The core sends all of it as data; this
+// only words it in the UI's language (NF-19).
+import { resultLabel } from './checks';
+import type { CheckResult, Fix, FixSize, FixesView, ToolError } from './core';
 import { locale, type MessageKey } from './i18n/index.svelte';
 
 type Translate = (key: MessageKey, params?: Record<string, string | number>) => string;
@@ -35,6 +37,10 @@ function sizeText(size: FixSize, t: Translate): string {
   const names: Record<string, MessageKey> = {
     radius: 'fix.size.radius',
     thickness: 'fix.size.thickness',
+    width: 'fix.size.width',
+    length: 'fix.size.length',
+    d: 'fix.size.diameter',
+    across_flats: 'fix.size.acrossFlats',
   };
   const name = size.parameter ?? t(names[size.field] ?? 'fix.size.distance', { feature: size.feature ?? '' });
   const mm = new Intl.NumberFormat(locale(), { maximumFractionDigits: 3, useGrouping: false });
@@ -47,6 +53,7 @@ function sizeText(size: FixSize, t: Translate): string {
 export function fixText(fix: Fix, t: Translate): string {
   switch (fix.kind) {
     case 'smaller':
+    case 'thicker':
       return t('fix.smaller', { sizes: listed(fix.sizes.map((size) => sizeText(size, t))) });
     case 'repick':
       return t('fix.repick', { features: listed(fix.features), face: fix.face, reference: fix.reference });
@@ -56,11 +63,25 @@ export function fixText(fix: Fix, t: Translate): string {
       return t(fix.place === 'before' ? 'fix.before' : 'fix.after', { feature: fix.feature, other: fix.other });
     case 'remove':
       return t('fix.remove', { features: listed(fix.features.map((f) => f.feature)) });
+    case 'roof':
+      return t(fix.shape === 'flat' ? 'fix.roofFlat' : 'fix.roofTeardrop', { holes: listed(fix.holes) });
+    case 'chamfer':
+      return t('fix.chamfer', { fillets: listed(fix.fillets) });
+    case 'bridge':
+      return t('fix.bridge', { holes: listed(fix.holes) });
+    case 'turn':
+      return fix.face ? t('fix.turnFace', { face: fix.face }) : t('fix.turnUp', { up: fix.up ?? '' });
   }
 }
 
-/** What becomes of the refused change, or `null` when there was none. */
+/** Whether the core looks for fixes of `result` (F-505): a pass needs none, and a note, such as a sharp corner, is the design's own choice. */
+export function fixable(result: CheckResult): boolean {
+  return result.status === 'warn' || result.status === 'fail';
+}
+
+/** What becomes of the refused change, or what the print check says after the fix; `null` without either. */
 export function fateText(fix: Fix, t: Translate): string | null {
+  if (fix.result) return fixable(fix.result) ? t('fix.left', { finding: resultLabel(fix.result) }) : t('fix.passes');
   if (!fix.change) return null;
   return t(`fix.change.${fix.change}`);
 }
