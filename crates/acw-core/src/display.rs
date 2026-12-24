@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 
 use serde_json::Value;
 
+use crate::names::is_device;
 use crate::state::ProjectState;
 
 /// The most characters a name has.
@@ -155,10 +156,11 @@ pub fn file_stem(name: &str, id: &str) -> String {
     // Linux hides a file that starts with a dot, and Windows takes a dot or
     // a space off the end.
     let stem = stem.trim_matches([' ', '.']);
-    if stem.is_empty() {
-        id.to_string()
-    } else {
-        stem.to_string()
+    match stem.split_once('.') {
+        _ if stem.is_empty() => id.to_string(),
+        // Windows takes "Aux. bracket" for the device before its first dot.
+        Some((first, rest)) if is_device(first.trim_end()) => format!("{first}-{rest}"),
+        _ => stem.to_string(),
     }
 }
 
@@ -269,6 +271,11 @@ mod tests {
             ("..hidden. ", "hidden"),
             ("a\\b|c?d*e<f>g", "a-b-c-d-e-f-g"),
             ("...", "lid"),
+            // Windows keeps these for devices, up to the first dot.
+            ("Aux. bracket", "Aux- bracket"),
+            ("con .v2.1", "con -v2.1"),
+            ("Auxiliary. bracket", "Auxiliary. bracket"),
+            ("Aux", "Aux"),
         ] {
             assert_eq!(file_stem(name, "lid"), stem);
         }

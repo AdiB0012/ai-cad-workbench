@@ -119,7 +119,7 @@ test('an expression sets a parameter, and a refusal says why', async ({ page }) 
   await expression.fill('0 mm');
   await expression.press('Enter');
   await expect(base.getByRole('status')).toHaveText(
-    'Refused: distance_mm must be more than 0 mm, not 0 mm (base · distance_mm)',
+    'Refused: distance_mm must be more than 0 mm, not 0 mm (Base · distance_mm)',
   );
   await expect(base).toContainText('4.00 mm');
 
@@ -210,7 +210,7 @@ test('a picked feature shows its inputs and changes through set_feature', async 
   await distance.fill('nope_t');
   await distance.press('Enter');
   await expect(props.getByRole('status')).toHaveText(
-    'Refused: distance_mm takes a number in mm or an expression, not "nope_t" (base · set.distance_mm)',
+    'Refused: distance_mm takes a number in mm or an expression, not "nope_t" (Base · set.distance_mm)',
   );
   expect((await sent(page, 'edit_call')).map((c) => (c as { input: unknown }).input)).toEqual([
     { part: 'motor_mount', id: 'bolt_holes', set: { diameter_mm: 4 } },
@@ -238,7 +238,7 @@ test('suppress and move are actions on the picked feature, also in the palette',
   // One step more would put the fillet before the base it rounds: refused.
   await props.getByRole('button', { name: 'Move up' }).click();
   await expect(props.getByRole('status')).toHaveText(
-    'Refused: corners uses base, which comes later (corners · move_after)',
+    'Refused: corners uses base, which comes later (Corners · move_after)',
   );
   await expect(page.getByRole('alert')).toHaveCount(0);
   await expect(features.getByRole('option')).toHaveText([/^Outline/, /^Base/, /^Corners/, /^Bolt holes/]);

@@ -322,7 +322,8 @@
    * the part of a build the user has not accepted yet, so it says that
    * (F-509). The model wrote the part's id and may have named the part:
    * only an id that reads as one is put into the sentence, and in its place
-   * a name of plain words, so neither can add a sentence of its own.
+   * a name of plain words. It stands in quotes, which it cannot hold itself,
+   * so neither reads as the app's own words.
    */
   function confirmText({ tool, input, why }: ChatConfirming): string {
     const part = (input as { part?: unknown } | null)?.part;

@@ -23,7 +23,6 @@ use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 use std::time::Duration;
 
 use acw_core::Source;
-use acw_core::names::is_identifier;
 use acw_store::{RunMark, SizedLog};
 use acw_tools::log::redact;
 use acw_tools::{ActionLog, Actor, Event, FileActionLog};
@@ -323,9 +322,11 @@ const WRITTEN: [&str; 9] = [
     "default", "intent", "note", "options", "question", "reason", "steps", "summary", "text",
 ];
 
-/// The field that holds a parameter's id in some tools, and in others what
-/// the user calls a part or a feature (D-03). Only the id stays.
-const NAMED: &str = "name";
+/// The tools whose `name` is what the user calls a part or a feature
+/// (D-03). In every other tool it is an id, which stays. One word in small
+/// letters could be either, so the tool decides. A test goes through every
+/// tool for it.
+const CALLED: [&str; 2] = ["create_part", "set_name"];
 
 /// The other fields of the tools that take any text: ids, sizes and
 /// expressions. A sentence in one of them is left out all the same.
@@ -362,7 +363,7 @@ fn outline(event: &Event, scrub: &Scrub) -> Value {
             ..
         } => {
             step(&mut put, at, "user", tool);
-            put("input", clean(None, input, scrub));
+            put("input", given(tool, input, scrub));
             put("revision", json!(revision));
             answered(&mut put, result, scrub);
         }
@@ -373,7 +374,7 @@ fn outline(event: &Event, scrub: &Scrub) -> Value {
             result,
         } => {
             step(&mut put, at, "user", tool);
-            put("input", clean(None, input, scrub));
+            put("input", given(tool, input, scrub));
             answered(&mut put, result, scrub);
         }
         Event::Call {
@@ -385,7 +386,7 @@ fn outline(event: &Event, scrub: &Scrub) -> Value {
             ..
         } => {
             step(&mut put, at, name_of(*actor), tool);
-            put("input", clean(None, input, scrub));
+            put("input", given(tool, input, scrub));
             answered(&mut put, result, scrub);
         }
         Event::Begin {
@@ -480,6 +481,19 @@ fn answered(put: &mut dyn FnMut(&str, Value), result: &Value, scrub: &Scrub) {
     put("warnings", codes.into());
 }
 
+/// The input of a call of `tool`, as [`clean`] keeps it, without what the
+/// user calls a part or a feature.
+fn given(tool: &str, input: &Value, scrub: &Scrub) -> Value {
+    let mut kept = clean(None, input, scrub);
+    if CALLED.contains(&tool.split('@').next().unwrap_or(tool))
+        && let Some(name) = kept.get_mut("name")
+        && let Some(text) = input.get("name").and_then(Value::as_str)
+    {
+        *name = left_out(text);
+    }
+    kept
+}
+
 /// A call's input with its numbers, ids and expressions, and without its
 /// secrets and what somebody wrote. `key` is the field it stands in.
 fn clean(key: Option<&str>, value: &Value, scrub: &Scrub) -> Value {
@@ -498,17 +512,20 @@ fn clean(key: Option<&str>, value: &Value, scrub: &Scrub) -> Value {
         Value::String(text) => {
             let word =
                 text.len() <= WORD_LIMIT && text.is_ascii() && !text.contains(char::is_whitespace);
-            let written = key.is_some_and(|key| {
-                WRITTEN.contains(&key) || (key == NAMED && !is_identifier(text))
-            });
+            let written = key.is_some_and(|key| WRITTEN.contains(&key));
             if !written && (word || acw_core::expr::parse(text).is_ok()) {
                 scrub.text(text).into()
             } else {
-                format!("[text of {} characters]", text.chars().count()).into()
+                left_out(text)
             }
         }
         other => other.clone(),
     }
+}
+
+/// What stands for a text that is left out.
+fn left_out(text: &str) -> Value {
+    format!("[text of {} characters]", text.chars().count()).into()
 }
 
 #[cfg(test)]
@@ -720,6 +737,19 @@ mod tests {
         problems.call(&call("set_name@1", named, taken));
         let set = json!({ "name": "base_t", "value": "4 mm" });
         problems.call(&call("set_parameter@1", set, json!({ "ok": true })));
+        // One small word could be an id, and is a name all the same.
+        for (tool, input) in [
+            (
+                "set_name@1",
+                json!({ "part": "lid", "name": "mueller_gmbh" }),
+            ),
+            (
+                "create_part@1",
+                json!({ "part": "lid", "name": "halterung" }),
+            ),
+        ] {
+            problems.call(&call(tool, input, json!({ "ok": true })));
+        }
         let log = problems.calls(10_000);
         let lines: Vec<Value> = log
             .lines()
@@ -727,7 +757,9 @@ mod tests {
             .collect();
         let named = json!({ "part": "motor_mount", "name": "[text of 9 characters]" });
         assert_eq!(lines[0]["input"], named);
-        assert!(!log.contains("Halterung"), "{log}");
+        for name in ["Halterung", "mueller_gmbh", "halterung"] {
+            assert!(!log.contains(name), "{log}");
+        }
         assert_eq!(lines[1]["input"]["name"], json!("base_t"));
     }
 
@@ -781,15 +813,22 @@ mod tests {
         }
         let catalogue = acw_tools::catalogue::generate(&acw_tools::Registry::new());
         let mut found = std::collections::BTreeSet::new();
+        let mut called = Vec::new();
         for tool in catalogue["tools"].as_array().unwrap() {
             let id = tool["id"].as_str().unwrap();
             let input = acw_tools::catalogue::inlined_input(&catalogue, id).unwrap();
-            fields(&input, "", &mut found);
+            let mut its = std::collections::BTreeSet::new();
+            fields(&input, "", &mut its);
+            if its.remove("name") {
+                called.push(id.split('@').next().unwrap().to_owned());
+            }
+            found.append(&mut its);
         }
+        called.sort();
+        assert_eq!(called, CALLED);
         let known: std::collections::BTreeSet<String> = WRITTEN
             .iter()
             .chain(&PLAIN)
-            .chain(&[NAMED])
             .map(|s| (*s).to_owned())
             .collect();
         assert_eq!(found, known);

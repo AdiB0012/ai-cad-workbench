@@ -157,11 +157,12 @@
     openRename(core, view, { part, feature });
   }
 
-  /** F2 on a part's name renames that part, whatever was picked last. */
-  function onpartkey(event: KeyboardEvent, part: string): void {
-    if (event.key !== 'F2' || event.ctrlKey || event.altKey || event.shiftKey || event.metaKey) return;
+  /** F2 on a row renames what the row is about, whatever was picked last. */
+  function onrenamekey(event: KeyboardEvent, part: string, feature: string | null): boolean {
+    if (event.key !== 'F2' || event.ctrlKey || event.altKey || event.shiftKey || event.metaKey) return false;
     event.preventDefault();
-    rename(event, part, null);
+    rename(event, part, feature);
+    return true;
   }
 
   /** A field that is gone gives the focus back to its row. */
@@ -202,6 +203,7 @@
   }
 
   function onkeydown(event: KeyboardEvent, part: string, ids: string[], index: number): void {
+    if (onrenamekey(event, part, ids[index] ?? null)) return;
     const to = { ArrowDown: index + 1, ArrowUp: index - 1, Home: 0, End: ids.length - 1 }[event.key];
     const target = to === undefined ? undefined : ids[to];
     if (target !== undefined) {
@@ -254,7 +256,7 @@
                     class="part"
                     oncontextmenu={(event) => onpartmenu(event, part.id)}
                     ondblclick={(event) => rename(event, part.id, null)}
-                    onkeydown={(event) => onpartkey(event, part.id)}
+                    onkeydown={(event) => onrenamekey(event, part.id, null)}
                   ><ActionButton id={`selection.part.${part.id}`} variant="text">{part.name}</ActionButton></span>
                 {/if}
                 {#if part.made_for?.own}<span class="own">{t('target.own')}</span>{/if}

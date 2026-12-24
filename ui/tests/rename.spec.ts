@@ -150,6 +150,14 @@ test('a feature is renamed from its menu, by F2 and by a double-click on its nam
   await page.keyboard.press('Enter');
   await expect(feature(page, 'motor_mount.corners')).toContainText('Schraubenlöcher');
 
+  // F2 is about the row it is pressed on, also when a part was picked last.
+  await part(page, 'Spur gear').click();
+  await feature(page, 'motor_mount.corners').focus();
+  await page.keyboard.press('F2');
+  await expect(panel(page).getByRole('textbox', { name: /^New name of/ })).toHaveAccessibleName('New name of Schraubenlöcher');
+  await page.keyboard.press('Escape');
+  await expect(feature(page, 'motor_mount.corners')).toBeFocused();
+
   await feature(page, 'motor_mount.base').getByText('Base', { exact: true }).dblclick();
   await expect(field(page, 'Base')).toBeFocused();
   await page.keyboard.press('Escape');

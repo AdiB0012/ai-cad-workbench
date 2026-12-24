@@ -221,7 +221,7 @@ test('the assistant’s call says that it starts a program, and with which versi
   };
 
   await ask('motor_mount');
-  await expect(card).toContainText('The assistant wants to open Motor mount in Bambu Studio.');
+  await expect(card).toContainText('The assistant wants to open “Motor mount” in Bambu Studio.');
   await expect(card).toContainText('starts a program on your computer');
   await expect(card).toContainText('does not follow if you reject the build or the part changes later');
   await card.getByRole('button', { name: "Don't allow" }).click();
