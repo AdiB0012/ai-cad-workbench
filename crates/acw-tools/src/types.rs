@@ -830,6 +830,28 @@ pub struct Arc {
 pub struct Circle {
     pub centre_mm: Point,
     pub d_mm: PositiveLength,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub roof: Option<Roof>,
+}
+
+/// The shape of a [`Roof`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[schemars(inline)]
+pub enum RoofShape {
+    Teardrop,
+    Flat,
+}
+
+/// Closes a hole that prints on its side without support (F-505). Its size
+/// stays.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(inline)]
+pub struct Roof {
+    pub shape: RoofShape,
+    /// The way up as it prints, from the frame's first axis.
+    pub toward_deg: Angle,
 }
 
 /// A point, such as a hole centre.

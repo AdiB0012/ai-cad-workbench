@@ -46,6 +46,11 @@ pub enum Role {
     Seat,
     /// A bearing seat's opening through its shoulder (F-503).
     Opening,
+    /// The flat sides that close a hole on its side (F-505).
+    Roof,
+    /// The inner side of the layer that closes a hole over a counterbore
+    /// (F-505).
+    Bridge,
     /// The faces of a standard part (F-401). A pin names its sides
     /// `outer` and its tip `top`, an alignment pin and its hole their
     /// chamfer `chamfer`, and a dovetail's tail its top `top` (F-503). A
@@ -63,7 +68,7 @@ pub enum Role {
 }
 
 /// The roles a name writes as one word, without a key.
-const WORDS: [Role; 17] = [
+const WORDS: [Role; 19] = [
     Role::Start,
     Role::End,
     Role::Wall,
@@ -71,6 +76,8 @@ const WORDS: [Role; 17] = [
     Role::Nut,
     Role::Seat,
     Role::Opening,
+    Role::Roof,
+    Role::Bridge,
     Role::Top,
     Role::Bottom,
     Role::Outer,
@@ -97,6 +104,8 @@ impl Role {
             Self::Nut => "nut",
             Self::Seat => "seat",
             Self::Opening => "opening",
+            Self::Roof => "roof",
+            Self::Bridge => "bridge",
             Self::Top => "top",
             Self::Bottom => "bottom",
             Self::Outer => "outer",
@@ -277,9 +286,10 @@ impl<'t> Parser<'t> {
                     self.at = start;
                     return Err(self.fail(
                         "expected a role: start, end, side[..], face, face[..], inner[..], wall, \
-                         floor, nut, seat or opening; top, outer, chamfer, under or bottom, as \
-                         pins, dovetails, snap fits and split joints name them; or a standard part's top, bottom, \
-                         outer, bore, flats, chamfer, head, under, shank or socket",
+                         floor, nut, seat, opening, roof or bridge; top, outer, chamfer, under or \
+                         bottom, as pins, dovetails, snap fits and split joints name them; or a \
+                         standard part's top, bottom, outer, bore, flats, chamfer, head, under, \
+                         shank or socket",
                     ));
                 }
             },
@@ -327,6 +337,9 @@ mod tests {
             "axles[1]/axle_boss.side[c]",
             "rail_round.face[rail]",
             "rail_round.face",
+            "axle_hole[left].roof",
+            "nuts[a].bridge",
+            "bore.side[rim.left]",
             "body_shell.inner[floor.side[e1]]",
             "seats[b1].seat",
             "nuts[n].nut",

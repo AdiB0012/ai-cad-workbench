@@ -181,6 +181,7 @@ fn the_schema_and_the_rust_checks_agree() {
         "part": "chassis", "id": "rail", "intent": "Servo rail, right side",
         "profile": "rail_sketch", "distance_mm": 6, "operation": "add"
     });
+    let roof = json!({ "shape": "teardrop", "toward_deg": 90 });
     let hole = json!({
         "part": "chassis", "id": "servo_inserts", "intent": "M3 inserts for the tray",
         "on": { "face": "rail.end" }, "at": [{ "id": "rear", "at_mm": [30, -34] }],
@@ -289,6 +290,40 @@ fn the_schema_and_the_rust_checks_agree() {
             true,
         ),
         ("add_hole@1", with(&hole, "kind", json!("plain")), false),
+        ("add_hole@1", with(&hole, "roof", roof.clone()), false),
+        ("add_hole@1", with(&hole, "bridge", json!(true)), false),
+        (
+            "add_hole@1",
+            with(
+                &with(&hole, "kind", json!("captive_nut")),
+                "roof",
+                roof.clone(),
+            ),
+            true,
+        ),
+        (
+            "add_hole@1",
+            with(
+                &with(&hole, "kind", json!("clearance")),
+                "roof",
+                json!({"shape": "teardrop"}),
+            ),
+            false,
+        ),
+        (
+            "add_hole@1",
+            with(
+                &with(&hole, "kind", json!("bearing_seat")),
+                "bridge",
+                json!(true),
+            ),
+            true,
+        ),
+        (
+            "add_hole@1",
+            with(&with(&hole, "kind", json!("bearing_seat")), "roof", roof),
+            false,
+        ),
         ("add_hole@1", with(&hole, "at", json!([])), false),
         (
             "add_hole@1",

@@ -812,6 +812,29 @@
             },
             "d_mm": {
               "$ref": "#/$defs/positive_length_mm"
+            },
+            "roof": {
+              "additionalProperties": false,
+              "description": "Closes a hole that prints on its side without support (F-505). Its size\nstays.",
+              "properties": {
+                "shape": {
+                  "description": "The shape of a [`Roof`].",
+                  "enum": [
+                    "teardrop",
+                    "flat"
+                  ],
+                  "type": "string"
+                },
+                "toward_deg": {
+                  "$ref": "#/$defs/angle_deg",
+                  "description": "The way up as it prints, from the frame's first axis."
+                }
+              },
+              "required": [
+                "shape",
+                "toward_deg"
+              ],
+              "type": "object"
             }
           },
           "required": [
@@ -2558,6 +2581,45 @@
                 ]
               }
             }
+          },
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "heat_insert",
+                    "tapped",
+                    "bearing_seat"
+                  ]
+                }
+              }
+            },
+            "then": {
+              "not": {
+                "required": [
+                  "roof"
+                ]
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "heat_insert",
+                    "tapped"
+                  ]
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "bridge": {
+                  "const": false
+                }
+              }
+            }
           }
         ],
         "properties": {
@@ -2601,6 +2663,10 @@
           "body": {
             "$ref": "#/$defs/id"
           },
+          "bridge": {
+            "description": "One layer closes the narrower hole over a counterbore, nut or seat,\nso that it prints without support; drilled out after the print.",
+            "type": "boolean"
+          },
           "depth_mm": {
             "description": "Only for plain and clearance holes; the others take it from the fit\ntable.",
             "oneOf": [
@@ -2641,6 +2707,29 @@
           "part": {
             "$ref": "#/$defs/id"
           },
+          "roof": {
+            "additionalProperties": false,
+            "description": "Only for plain, clearance and captive_nut holes.",
+            "properties": {
+              "shape": {
+                "description": "The shape of a [`Roof`].",
+                "enum": [
+                  "teardrop",
+                  "flat"
+                ],
+                "type": "string"
+              },
+              "toward_deg": {
+                "$ref": "#/$defs/angle_deg",
+                "description": "The way up as it prints, from the frame's first axis."
+              }
+            },
+            "required": [
+              "shape",
+              "toward_deg"
+            ],
+            "type": "object"
+          },
           "size": {
             "description": "A screw or bearing size, such as M3 or 623",
             "pattern": "^[A-Za-z0-9][A-Za-z0-9.x-]*$",
@@ -2662,6 +2751,11 @@
         "properties": {
           "bbox_mm": {
             "$ref": "#/$defs/bbox_mm"
+          },
+          "bridge_mm": {
+            "description": "How thick the layer is that closes a hole with a bridge",
+            "format": "double",
+            "type": "number"
           },
           "faces_made": {
             "description": "Names the feature made (Appendix B, 5.1)",
@@ -2730,7 +2824,8 @@
       "requirements": [
         "F-503",
         "F-501",
-        "F-101"
+        "F-101",
+        "F-505"
       ],
       "risk": "safe",
       "summary": "Holes by kind (F-503). The AI names the kind and size; the rules engine takes the diameter from the part's fit table in targets.lock, and for inserts, tapped holes, captive nuts and bearing seats the depth too (AD-04, AD-13). Only a plain hole takes a diameter.",

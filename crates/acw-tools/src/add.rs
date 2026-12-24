@@ -174,7 +174,7 @@ pub fn hole(
     if let Some(depth) = hole.get("depth_mm").filter(|_| hole["through"] != true) {
         measure.insert("hole_depth_mm".into(), depth.clone());
     }
-    for key in ["nut_flats_mm", "nut_depth_mm", "opening_d_mm"] {
+    for key in ["nut_flats_mm", "nut_depth_mm", "opening_d_mm", "bridge_mm"] {
         if let Some(value) = hole.get(key) {
             measure.insert(key.into(), value.clone());
         }

@@ -486,6 +486,62 @@ fn an_agent_turn_adds_a_tapped_hole_and_set_feature_reads_it_back() {
     );
 }
 
+/// F-505: a roof and a bridge are options of the hole. An edit sets and
+/// takes them away, and the fit stays the one of the round hole.
+#[test]
+fn a_hole_gets_and_loses_a_roof_and_a_bridge() {
+    let mut path = plate(true, false);
+    let round = ok(
+        &mut path,
+        "add_hole",
+        hole("nuts", json!({ "kind": "captive_nut", "size": "M3" })),
+    );
+    let roof = json!({ "shape": "teardrop", "toward_deg": 90 });
+    let set = |path: &mut CommandPath, set: Value| {
+        ok(
+            path,
+            "set_feature",
+            json!({ "part": "plate", "id": "nuts", "set": set }),
+        )
+    };
+    set(&mut path, json!({ "roof": roof, "bridge": true }));
+    let feature = written(&path, "nuts");
+    assert_eq!(
+        feature["roof"],
+        json!({ "shape": "teardrop", "toward": "90 deg" })
+    );
+    assert_eq!(feature["bridge"], json!(true));
+    // As the add tool takes them, so the next edit reads them back.
+    let read = to_input(&feature);
+    assert_eq!(
+        read["roof"],
+        json!({ "shape": "teardrop", "toward_deg": 90.0 })
+    );
+    assert_eq!(read["bridge"], json!(true));
+    set(&mut path, json!({ "roof": null, "bridge": false }));
+    let feature = written(&path, "nuts");
+    assert!(feature.get("roof").is_none() && feature.get("bridge").is_none());
+
+    let printable = ok(
+        &mut path,
+        "add_hole",
+        hole(
+            "more",
+            json!({ "kind": "captive_nut", "size": "M3", "roof": roof, "bridge": true }),
+        ),
+    );
+    assert_eq!(printable.measure["hole_d_mm"], round.measure["hole_d_mm"]);
+    // Half the nozzle: this target's printer names no layer height.
+    assert_eq!(printable.measure["bridge_mm"], json!(0.2));
+    assert!(round.measure.get("bridge_mm").is_none());
+    let sideways = json!({ "part": "plate", "id": "nuts",
+                           "set": { "roof": roof, "kind": "bearing_seat", "size": "623" } });
+    assert_eq!(
+        hand(&mut path, "set_feature", sideways).error.unwrap().code,
+        ErrorCode::InvalidInput
+    );
+}
+
 #[test]
 fn an_edit_or_a_copy_of_a_hole_on_default_fits_is_flagged_too() {
     // F-501: set_feature that makes a plain hole a heat insert, and a

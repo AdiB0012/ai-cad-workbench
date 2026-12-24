@@ -490,6 +490,26 @@
         }
       }
     },
+    "roof": {
+      "type": "object",
+      "required": [
+        "shape",
+        "toward"
+      ],
+      "additionalProperties": false,
+      "description": "Flat sides in place of the top of a hole that prints on its side (F-505)",
+      "properties": {
+        "shape": {
+          "enum": [
+            "teardrop",
+            "flat"
+          ]
+        },
+        "toward": {
+          "$ref": "#/$defs/quantity"
+        }
+      }
+    },
     "entity": {
       "type": "object",
       "required": [
@@ -550,6 +570,9 @@
             },
             "d": {
               "$ref": "#/$defs/quantity"
+            },
+            "roof": {
+              "$ref": "#/$defs/roof"
             }
           }
         },
@@ -1307,6 +1330,45 @@
               ]
             }
           }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "enum": [
+                  "heat_insert",
+                  "tapped",
+                  "bearing_seat"
+                ]
+              }
+            }
+          },
+          "then": {
+            "not": {
+              "required": [
+                "roof"
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "enum": [
+                  "heat_insert",
+                  "tapped"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "bridge": {
+                "const": false
+              }
+            }
+          }
         }
       ],
       "required": [
@@ -1383,6 +1445,13 @@
               "$ref": "#/$defs/quantity"
             }
           ]
+        },
+        "roof": {
+          "$ref": "#/$defs/roof"
+        },
+        "bridge": {
+          "type": "boolean",
+          "description": "One layer closes the narrower hole over a counterbore, to be drilled out after the print (F-505)"
         },
         "fit_correction": {
           "$ref": "#/$defs/fit_correction"

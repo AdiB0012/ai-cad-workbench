@@ -1,5 +1,6 @@
 //! The shapes of a sketch: rectangles, slots and regular polygons, by their
-//! sizes (F-101; Appendix B, 4.2).
+//! sizes (F-101; Appendix B, 4.2), and the outline of a round hole with a
+//! roof (F-505).
 //!
 //! The file keeps a shape as one entity. The core draws it here as the lines
 //! and arcs the worker builds, so nobody works out a corner or the middle of
@@ -10,9 +11,15 @@
 //! size changes (F-106). A rectangle's and a slot's are those of a map with
 //! the shape's own first axis pointing east: `south`, `east`, `north` and
 //! `west`, and a rounded corner is `north_east` and so on. A polygon's are
-//! `s1`, `s2` and so on, from its first corner.
+//! `s1`, `s2` and so on, from its first corner. The flat sides of a roof are
+//! `left` and `right` of the way it points, and `flat` is the level one
+//! between them; its round side has no name of its own.
 
 use std::f64::consts::FRAC_1_SQRT_2;
+
+use acw_rules::hole::ROOF_LEAN_DEG;
+
+use crate::graph::RoofShape;
 
 /// A point in the sketch's frame, in mm.
 pub type P = [f64; 2];
@@ -35,6 +42,13 @@ pub const SIDES: [&str; 4] = ["south", "east", "north", "west"];
 /// The round corners of a rectangle.
 pub const CORNERS: [&str; 4] = ["south_east", "north_east", "north_west", "south_west"];
 
+/// The leaning sides of a roof, looking the way it points with the frame's
+/// normal up.
+pub const ROOF_SIDES: [&str; 2] = ["left", "right"];
+
+/// The level side of a flat roof, between the leaning ones.
+pub const ROOF_FLAT: &str = "flat";
+
 /// One line or arc of a shape, run counter-clockwise.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Curve {
@@ -45,6 +59,8 @@ pub enum Curve {
 /// One side of a shape, by its name.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Side {
+    /// Empty for the round side of a circle with a roof, which keeps the
+    /// name the circle has without one.
     pub name: String,
     pub curve: Curve,
 }
@@ -192,6 +208,35 @@ pub fn slot(place: Place, between: f64, width: f64) -> Vec<Side> {
         place.line("north", [x, r], [-x, r]),
         place.arc("west", [-x, r], ([-x, 0.0], r, [-1.0, 0.0]), [-x, -r]),
     ]
+}
+
+/// A circle of diameter `d` with a roof that points `toward_deg` from the
+/// frame's first axis: the outline of a round hole that lies on its side and
+/// prints without support (F-505). The round wall runs on, without a corner,
+/// into two sides that lean [`ROOF_LEAN_DEG`] from the way the roof points.
+/// They meet in an edge, or stop at a flat side level with the top the circle
+/// had. Nothing of the circle is lost: the roof only adds room above it.
+pub fn roofed(centre: P, d: f64, roof: RoofShape, toward_deg: f64) -> Vec<Side> {
+    let r = d / 2.0;
+    let [cos, sin] = direction(ROOF_LEAN_DEG);
+    // The shape's own second axis points the way the roof does.
+    let place = Place::new(centre, toward_deg - 90.0);
+    let (left, right) = ([-r * cos, r * sin], [r * cos, r * sin]);
+    let mut sides = vec![place.arc("", left, ([0.0, 0.0], r, [0.0, -1.0]), right)];
+    match roof {
+        RoofShape::Teardrop => {
+            let edge = [0.0, r / sin];
+            sides.push(place.line("right", right, edge));
+            sides.push(place.line("left", edge, left));
+        }
+        RoofShape::Flat => {
+            let half = r * (1.0 - sin) / cos;
+            sides.push(place.line("right", right, [half, r]));
+            sides.push(place.line(ROOF_FLAT, [half, r], [-half, r]));
+            sides.push(place.line("left", [-half, r], left));
+        }
+    }
+    sides
 }
 
 /// How wide a regular polygon is.
@@ -432,5 +477,50 @@ mod tests {
         closed(&sides);
         assert!((area(&sides) - 3.0 * 3f64.sqrt()).abs() < 1e-9);
         assert!(close(ends(&sides[0]).0, [0.0, 2.0]));
+    }
+
+    /// F-505: a hole keeps its size, and its roof leans 45 degrees.
+    #[test]
+    fn a_roof_only_adds_room_above_the_circle() {
+        let r = 6.5;
+        let circle = std::f64::consts::PI * r * r;
+        let sides = roofed([1.0, 2.0], 13.0, RoofShape::Teardrop, 90.0);
+        assert_eq!(names(&sides), ["", "right", "left"]);
+        closed(&sides);
+        // The round side is three quarters of the circle, about its centre.
+        let Curve::Arc { from, through, to } = sides[0].curve else {
+            panic!("the round side is an arc")
+        };
+        let k = r * FRAC_1_SQRT_2;
+        assert!(close(from, [1.0 - k, 2.0 + k]) && close(to, [1.0 + k, 2.0 + k]));
+        assert!(close(through, [1.0, 2.0 - r]));
+        // The edge stands r times the root of two over the centre.
+        assert!(close(ends(&sides[1]).1, [1.0, 2.0 + r * 2f64.sqrt()]));
+        // Two triangles over the tangent points, less a quarter of the
+        // circle that was there.
+        assert!((area(&sides) - (0.75 * circle + r * r)).abs() < 1e-8);
+
+        let sides = roofed([1.0, 2.0], 13.0, RoofShape::Flat, 90.0);
+        assert_eq!(names(&sides), ["", "right", "flat", "left"]);
+        closed(&sides);
+        // The flat side is level with the circle's top, 0.83 r wide.
+        let (from, to) = ends(side(&sides, "flat"));
+        let half = r * (2f64.sqrt() - 1.0);
+        assert!(close(from, [1.0 + half, 8.5]) && close(to, [1.0 - half, 8.5]));
+        assert!(area(&sides) > circle);
+    }
+
+    #[test]
+    fn a_roof_points_where_it_is_told() {
+        let edge = |toward| ends(&roofed([0.0, 0.0], 2.0, RoofShape::Teardrop, toward)[1]).1;
+        let far = 2f64.sqrt();
+        assert!(close(edge(0.0), [far, 0.0]));
+        assert!(close(edge(180.0), [-far, 0.0]));
+        assert!(close(edge(-90.0), [0.0, -far]));
+        assert!(close(edge(45.0), [1.0, 1.0]));
+        // Left and right are those of somebody who looks that way.
+        let sides = roofed([0.0, 0.0], 2.0, RoofShape::Teardrop, 0.0);
+        let (_, foot) = ends(side(&sides, "left"));
+        assert!(foot[1] > 0.0);
     }
 }

@@ -379,6 +379,13 @@ fn face_names_follow_the_kind() {
         "h[a].opening",
     )
     .unwrap();
+    let roof = json!({ "shape": "flat", "toward": "0 deg" });
+    named(json!({ "kind": "clearance", "roof": roof }), "h[a].roof").unwrap();
+    named(
+        json!({ "kind": "captive_nut", "bridge": true }),
+        "h[a].bridge",
+    )
+    .unwrap();
     for (hole, name, says) in [
         (
             json!({ "kind": "captive_nut" }),
@@ -396,6 +403,12 @@ fn face_names_follow_the_kind() {
             "a bearing seat has no floor",
         ),
         (json!({}), "h[a].nut", "a hole makes"),
+        (json!({}), "h[a].roof", "a hole makes"),
+        (
+            json!({ "kind": "captive_nut" }),
+            "h[a].bridge",
+            "a hole makes",
+        ),
         (
             json!({ "kind": "captive_nut" }),
             "h[a].opening",
@@ -490,4 +503,114 @@ fn changes_lists_each_number_a_new_table_changes() {
         .unwrap();
     assert!(acw_core::fits::changes(&before, &other).is_empty());
     assert!(acw_core::fits::changes(&before, &before).is_empty());
+}
+
+/// F-505: the roof is drawn round the diameter the fit table gives, so the
+/// screw fits as it does in a round hole.
+#[test]
+fn a_roof_is_drawn_round_the_diameter_from_the_fit_table() {
+    let round = built(json!({ "kind": "clearance" }), &pla_default());
+    let d = hole_request(&round)["diameter_mm"].as_f64().unwrap();
+    let roof = |shape: &str| json!({ "kind": "clearance", "roof": { "shape": shape, "toward": "90 deg" } });
+    let build = built(roof("teardrop"), &pla_default());
+    let hole = hole_request(&build);
+    assert_eq!(hole["diameter_mm"], json!(d));
+    assert_eq!(
+        hole_size(&build.fits[0]).diameter_mm,
+        hole_size(&round.fits[0]).diameter_mm
+    );
+    let outline = hole["outline"].as_array().unwrap();
+    let roles: Vec<_> = outline
+        .iter()
+        .map(|c| c["role"].as_str().unwrap())
+        .collect();
+    assert_eq!(roles, ["wall", "roof", "roof"]);
+    // The round wall runs through the lowest point of the circle, and the
+    // roof's edge stands over its centre.
+    let near = |place: &Value, want: [f64; 2]| {
+        let at = |i: usize| place[i].as_f64().unwrap();
+        assert!(
+            (at(0) - want[0]).abs() < 1e-9 && (at(1) - want[1]).abs() < 1e-9,
+            "{place}"
+        );
+    };
+    near(&outline[0]["via_mm"], [0.0, -d / 2.0]);
+    near(&outline[2]["at_mm"], [0.0, d / 2.0 * 2f64.sqrt()]);
+    let flat = built(roof("flat"), &pla_default());
+    assert_eq!(hole_request(&flat)["outline"].as_array().unwrap().len(), 4);
+    // A hole without a roof is asked for as before.
+    assert!(hole_request(&round).get("outline").is_none());
+    assert!(hole_request(&round).get("bridge_mm").is_none());
+}
+
+/// F-505: the layer that closes a hole is one of the target's print
+/// settings for its nozzle; an imported printer names none, so half the
+/// nozzle is taken.
+#[test]
+fn a_bridge_is_one_layer_of_the_target_thick() {
+    let thick = |printer: Value| {
+        let mut target = target(&pla_default());
+        target["nozzle"] = json!({ "diameter_mm": 0.6 });
+        for (key, value) in printer.as_object().unwrap() {
+            target["printer"][key] = value.clone();
+        }
+        let state = state(
+            graph(json!({ "kind": "captive_nut", "bridge": true })),
+            Some(target),
+        );
+        let values = state.params().evaluate();
+        let build = part_build(&state, "plate", &values).unwrap().unwrap();
+        build.request["features"][2]["bridge_mm"].as_f64().unwrap()
+    };
+    let settings = json!({ "print_defaults": [
+        { "nozzle_mm": 0.4, "layer_height_mm": 0.2 }, { "nozzle_mm": 0.6, "layer_height_mm": 0.32 }
+    ] });
+    assert_eq!(thick(settings), 0.32);
+    assert_eq!(thick(json!({})), 0.3);
+}
+
+#[test]
+fn a_hole_that_cannot_have_a_roof_or_a_bridge_says_why() {
+    let roof = json!({ "shape": "teardrop", "toward": "90 deg" });
+    for (hole, field, says) in [
+        (
+            json!({ "roof": roof }),
+            "roof",
+            "a heat_insert hole stays round",
+        ),
+        (
+            json!({ "kind": "bearing_seat", "size": "608", "roof": roof }),
+            "roof",
+            "a bearing_seat hole stays round",
+        ),
+        (
+            json!({ "bridge": true }),
+            "bridge",
+            "a heat_insert hole takes its part right from",
+        ),
+        (
+            json!({ "kind": "tapped", "bridge": true }),
+            "bridge",
+            "no layer can close it",
+        ),
+        (
+            json!({ "kind": "clearance", "roof": { "shape": "flat", "toward": "3 mm" } }),
+            "roof.toward",
+            "",
+        ),
+    ] {
+        let (feature, got, msg) =
+            refused(&state(graph(hole.clone()), Some(target(&pla_default()))));
+        assert_eq!(
+            (feature.as_str(), got.as_str()),
+            ("h", field),
+            "{hole}: {msg}"
+        );
+        assert!(msg.contains(says), "{hole}: {msg}");
+    }
+    let plain = json!({ "kind": "plain", "size": null, "diameter": "6 mm", "depth": "3 mm",
+                        "bridge": true });
+    let (_, field, msg) = refused(&state(graph(plain), None));
+    assert_eq!(field, "bridge");
+    assert!(msg.contains("one layer thick, and"), "{msg}");
 }

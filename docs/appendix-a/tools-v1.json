@@ -283,6 +283,27 @@
       "minLength": 3,
       "maxLength": 300
     },
+    "roof": {
+      "type": "object",
+      "required": [
+        "shape",
+        "toward_deg"
+      ],
+      "additionalProperties": false,
+      "description": "Closes a hole that prints on its side without support (F-505). Its size stays.",
+      "properties": {
+        "shape": {
+          "enum": [
+            "teardrop",
+            "flat"
+          ]
+        },
+        "toward_deg": {
+          "description": "The way up as it prints, from the frame's first axis.",
+          "$ref": "#/$defs/angle_deg"
+        }
+      }
+    },
     "entity": {
       "type": "object",
       "required": [
@@ -344,6 +365,9 @@
             },
             "d_mm": {
               "$ref": "#/$defs/positive_length_mm"
+            },
+            "roof": {
+              "$ref": "#/$defs/roof"
             }
           }
         },
@@ -4720,7 +4744,8 @@
       "requirements": [
         "F-503",
         "F-501",
-        "F-101"
+        "F-101",
+        "F-505"
       ],
       "input": {
         "type": "object",
@@ -4812,6 +4837,14 @@
                 "$ref": "#/$defs/positive_length_mm"
               }
             ]
+          },
+          "roof": {
+            "description": "Only for plain, clearance and captive_nut holes.",
+            "$ref": "#/$defs/roof"
+          },
+          "bridge": {
+            "type": "boolean",
+            "description": "One layer closes the narrower hole over a counterbore, nut or seat, so that it prints without support; drilled out after the print."
           }
         },
         "allOf": [
@@ -4862,6 +4895,45 @@
                 "required": [
                   "depth_mm"
                 ]
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "heat_insert",
+                    "tapped",
+                    "bearing_seat"
+                  ]
+                }
+              }
+            },
+            "then": {
+              "not": {
+                "required": [
+                  "roof"
+                ]
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "heat_insert",
+                    "tapped"
+                  ]
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "bridge": {
+                  "const": false
+                }
               }
             }
           }
@@ -4915,6 +4987,10 @@
           "opening_d_mm": {
             "type": "number",
             "description": "A bearing seat's opening through its shoulder"
+          },
+          "bridge_mm": {
+            "type": "number",
+            "description": "How thick the layer is that closes a hole with a bridge"
           },
           "fit_source": {
             "type": "string",
