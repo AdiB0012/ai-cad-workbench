@@ -1,0 +1,134 @@
+# A duct with a curved outside and one flat side. The cuts give the wall
+# where the section is widest, inside a shape no box can describe.
+id = "car-side-pod"
+group = "car"
+title = "Side pod as a hollow duct, then a thicker wall and a wider end, then lugs"
+covers = ["F-101", "F-107", "F-503"]
+
+[[round]]
+say = "Make the right side pod of the car as a hollow duct that is open at both ends. Model it the way it prints: standing on end, 110 mm high, the air goes in at the bottom and out at the top. Every level cut through it is a rectangle with corners rounded to 6 mm. From front to back it is 50 mm everywhere. Its left side is flat and upright, because it lies against the chassis. Its right side bulges: the duct is 28 mm wide from left to right at the bottom, 36 mm at a height of 40 mm, 42 mm at a height of 75 mm and 32 mm at the top, with one smooth surface through all four. The wall is 1.6 mm thick."
+questions = "none"
+
+  [[round.check]]
+  kind = "size"
+  axis = "Y"
+  min_mm = 49.9
+  max_mm = 50.1
+
+  [[round.check]]
+  kind = "size"
+  axis = "Z"
+  min_mm = 109.95
+  max_mm = 110.05
+
+  [[round.check]]
+  kind = "section"
+  axis = "Z"
+  at_mm = 40
+  mm = [36, 50]
+  middle_mm = [18, 25]
+  area_mm2 = 251
+  tol_pct = 3
+
+  [[round.check]]
+  kind = "section"
+  axis = "Z"
+  at_mm = 75
+  mm = [42, 50]
+  middle_mm = [21, 25]
+  area_mm2 = 268
+  tol_pct = 3
+
+  [[round.check]]
+  kind = "section"
+  axis = "Z"
+  at_mm = 109.5
+  middle_mm = [16.1, 25]
+  tol_mm = 0.3
+  area_mm2 = 239
+  tol_pct = 4
+
+  [[round.check]]
+  kind = "checks_pass"
+
+[[round]]
+say = "It has to survive a crash: make the wall 2 mm thick. The outside stays as it is. And make the top end 36 mm wide from left to right instead of 32 mm; the left side stays flat."
+
+  [[round.check]]
+  kind = "size"
+  axis = "Z"
+  min_mm = 109.95
+  max_mm = 110.05
+
+  [[round.check]]
+  kind = "section"
+  axis = "Z"
+  at_mm = 40
+  mm = [36, 50]
+  middle_mm = [18, 25]
+  area_mm2 = 311
+  tol_pct = 3
+
+  [[round.check]]
+  kind = "section"
+  axis = "Z"
+  at_mm = 75
+  mm = [42, 50]
+  middle_mm = [21, 25]
+  area_mm2 = 332
+  tol_pct = 3
+
+  [[round.check]]
+  kind = "section"
+  axis = "Z"
+  at_mm = 109.5
+  middle_mm = [18.1, 25]
+  tol_mm = 0.3
+  area_mm2 = 311
+  tol_pct = 4
+
+  [[round.check]]
+  kind = "checks_pass"
+
+[[round]]
+say = "Now it needs lugs to screw it down with. Add one in front of the duct and one behind it, both at the bottom end, with their undersides level with it. Each lug is 3 mm thick, 12 mm wide from left to right and sticks out 12 mm from the duct. It starts 8 mm to the right of the flat left side. In the middle of each lug goes a clearance hole for an M3 screw from top to bottom. The inside of the duct stays free."
+
+  [[round.check]]
+  kind = "size"
+  axis = "Y"
+  min_mm = 73.9
+  max_mm = 74.1
+
+  [[round.check]]
+  kind = "hole"
+  hole_kind = "clearance"
+  size = "M3"
+  middle_mm = [14, 6, 1.5]
+
+  [[round.check]]
+  kind = "hole"
+  hole_kind = "clearance"
+  size = "M3"
+  middle_mm = [14, 68, 1.5]
+
+  # The duct's ring and both lugs without their holes: a lug that reaches
+  # into the duct shows.
+  [[round.check]]
+  kind = "section"
+  axis = "Z"
+  at_mm = 1.5
+  area_mm2 = 546
+  tol_pct = 2
+
+  # Above the lugs nothing changed.
+  [[round.check]]
+  kind = "section"
+  axis = "Z"
+  at_mm = 40
+  mm = [36, 50]
+  middle_mm = [18, 37]
+  area_mm2 = 311
+  tol_pct = 3
+
+  [[round.check]]
+  kind = "checks_pass"

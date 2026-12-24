@@ -8,8 +8,8 @@
 //! tokens the context builder estimates (F-307). Two factors turn that into
 //! dollars: [`COUNTED`], what Claude counts for the same text, gives the
 //! least a run costs; [`MORE_REPLIES`], what a real model does beyond the
-//! reference solution, gives the figure to plan with. A real run's results
-//! replace both.
+//! reference solution, gives the figure to plan with. A real run's own
+//! results say what it did cost.
 
 use std::fmt::Write as _;
 
@@ -25,7 +25,9 @@ pub const COUNTED: f64 = 1.4;
 
 /// How many times the reference run's requests a real model is taken to
 /// send: it reads the model before it builds, thinks, takes smaller steps
-/// and repairs failed calls. A guess until the first real run.
+/// and repairs failed calls. It held for the 20 tasks of R1: planned at
+/// about $2.40 on Claude Sonnet 5.5, the two runs of 2026-12-23 cost $2.63
+/// and $2.42. The harder tasks may take more; their first run will show it.
 pub const MORE_REPLIES: f64 = 2.0;
 
 /// The cost of one run on one model.
@@ -93,7 +95,8 @@ pub fn render(reference: &RunResult, runs_per_month: u32) -> String {
         "Claude counts about {COUNTED} tokens for one of these (measured), which \
          gives the least a run costs. A real model also reads before it builds, \
          thinks and repairs failed calls: the planning column takes \
-         {MORE_REPLIES} times as many, a guess until a real run measures it. \
+         {MORE_REPLIES} times as many, as the two real runs of 2026-12-23 did on \
+         the 20 tasks of R1. Harder tasks may take more. \
          Prices: `acw_gateway::price`, with the prompt cache's own prices for what \
          it reads and writes."
     );

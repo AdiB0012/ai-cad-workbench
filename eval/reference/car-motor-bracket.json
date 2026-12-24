@@ -1,0 +1,459 @@
+{
+  "replies": [
+    {
+      "text": "Here is the plan.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "An angle bracket for a 540 motor: a base plate and an upright wall along its front, with the motor's holes in the wall and four screw holes in the base",
+            "steps": [
+              "Create the part bracket",
+              "The base plate, 60 x 40 x 4 mm",
+              "The wall along the front edge, 4 mm thick, up to 50 mm",
+              "The bore and the two motor screws, 26 mm up",
+              "Four screw holes in the base",
+              "Lay the bracket on its wall, so that every hole in the wall prints upright"
+            ],
+            "tools": [
+              "create_part",
+              "set_parameter",
+              "add_sketch",
+              "add_extrude",
+              "add_hole",
+              "set_orientation"
+            ],
+            "assertions": [
+              {
+                "id": "x",
+                "kind": "size",
+                "part": "bracket",
+                "axis": "X",
+                "min_mm": 59.95,
+                "max_mm": 60.05
+              },
+              {
+                "id": "y",
+                "kind": "size",
+                "part": "bracket",
+                "axis": "Y",
+                "min_mm": 39.95,
+                "max_mm": 40.05
+              },
+              {
+                "id": "z",
+                "kind": "size",
+                "part": "bracket",
+                "axis": "Z",
+                "min_mm": 49.95,
+                "max_mm": 50.05
+              },
+              {
+                "id": "bore",
+                "kind": "hole",
+                "part": "bracket",
+                "feature": "bore",
+                "hole_kind": "plain",
+                "min_mm": 12.95,
+                "max_mm": 13.05
+              },
+              {
+                "id": "motor",
+                "kind": "hole",
+                "part": "bracket",
+                "feature": "motor_screws",
+                "hole_kind": "clearance",
+                "size": "M3"
+              },
+              {
+                "id": "base",
+                "kind": "hole",
+                "part": "bracket",
+                "feature": "base_screws",
+                "hole_kind": "clearance",
+                "size": "M3"
+              },
+              {
+                "id": "checks",
+                "kind": "checks_pass",
+                "part": "bracket"
+              }
+            ],
+            "parameters": [
+              {"name": "motor_height", "value": "26 mm"},
+              {"name": "wall_height", "value": "50 mm"}
+            ],
+            "call_count": 11
+          }
+        }
+      ]
+    },
+    {
+      "text": "The plate, the wall and the holes.",
+      "calls": [
+        {"tool": "create_part", "input": {"part": "bracket"}},
+        {
+          "tool": "set_parameter",
+          "input": {
+            "name": "motor_height",
+            "value": "26 mm",
+            "intent": "How high the motor's axis is above the underside"
+          }
+        },
+        {
+          "tool": "set_parameter",
+          "input": {
+            "name": "wall_height",
+            "value": "50 mm",
+            "intent": "How high the bracket is in all"
+          }
+        },
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "bracket",
+            "id": "base_outline",
+            "intent": "The base plate seen from above",
+            "on": {"plane": "XY"},
+            "entities": [
+              {
+                "id": "outline",
+                "rect": {
+                  "centre_mm": [0, 0],
+                  "length_mm": 60,
+                  "width_mm": 40
+                }
+              }
+            ]
+          }
+        },
+        {
+          "tool": "add_extrude",
+          "input": {
+            "part": "bracket",
+            "id": "base",
+            "intent": "The base plate is screwed to the floor of the car",
+            "profile": "base_outline",
+            "distance_mm": 4,
+            "operation": "new"
+          }
+        },
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "bracket",
+            "id": "wall_outline",
+            "intent": "The wall stands along the front edge",
+            "on": {"plane": "XY"},
+            "entities": [
+              {
+                "id": "outline",
+                "rect": {
+                  "centre_mm": [0, -18],
+                  "length_mm": 60,
+                  "width_mm": 4
+                }
+              }
+            ]
+          }
+        },
+        {
+          "tool": "add_extrude",
+          "input": {
+            "part": "bracket",
+            "id": "wall",
+            "intent": "The wall holds the motor",
+            "profile": "wall_outline",
+            "distance_mm": {"expr": "wall_height"},
+            "operation": "add"
+          }
+        },
+        {
+          "tool": "add_hole",
+          "input": {
+            "part": "bracket",
+            "id": "bore",
+            "intent": "The motor's boss goes through it",
+            "on": {"face": "wall.side[outline.south]"},
+            "at": [
+              {
+                "id": "axis",
+                "at_mm": [0, {"expr": "motor_height"}]
+              }
+            ],
+            "kind": "plain",
+            "diameter_mm": 13,
+            "depth_mm": "through"
+          }
+        },
+        {
+          "tool": "add_hole",
+          "input": {
+            "part": "bracket",
+            "id": "motor_screws",
+            "intent": "The motor's two M3 screws, 25 mm apart",
+            "on": {"face": "wall.side[outline.south]"},
+            "at": [
+              {
+                "id": "left",
+                "at_mm": [-12.5, {"expr": "motor_height"}]
+              },
+              {
+                "id": "right",
+                "at_mm": [12.5, {"expr": "motor_height"}]
+              }
+            ],
+            "kind": "clearance",
+            "size": "M3",
+            "depth_mm": "through"
+          }
+        },
+        {
+          "tool": "add_hole",
+          "input": {
+            "part": "bracket",
+            "id": "base_screws",
+            "intent": "Four M3 screws hold the bracket on the car",
+            "on": {"face": "base.end"},
+            "at": [
+              {"id": "front_left", "at_mm": [-22, -6]},
+              {"id": "front_right", "at_mm": [22, -6]},
+              {"id": "back_left", "at_mm": [-22, 14]},
+              {"id": "back_right", "at_mm": [22, 14]}
+            ],
+            "kind": "clearance",
+            "size": "M3",
+            "depth_mm": "through"
+          }
+        },
+        {
+          "tool": "set_orientation",
+          "input": {"part": "bracket", "face": "wall.side[outline.south]"}
+        }
+      ]
+    },
+    {"text": "The bracket is built. It prints lying on its wall, without supports."},
+    {
+      "text": "The motor and its screws hang on one height.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "The motor 6 mm higher, and the wall with it",
+            "steps": [
+              "Set motor_height to 32 mm and wall_height to 56 mm"
+            ],
+            "tools": ["set_parameter"],
+            "assertions": [
+              {
+                "id": "x",
+                "kind": "size",
+                "part": "bracket",
+                "axis": "X",
+                "min_mm": 59.95,
+                "max_mm": 60.05
+              },
+              {
+                "id": "y",
+                "kind": "size",
+                "part": "bracket",
+                "axis": "Y",
+                "min_mm": 39.95,
+                "max_mm": 40.05
+              },
+              {
+                "id": "z",
+                "kind": "size",
+                "part": "bracket",
+                "axis": "Z",
+                "min_mm": 55.95,
+                "max_mm": 56.05
+              },
+              {
+                "id": "bore",
+                "kind": "hole",
+                "part": "bracket",
+                "feature": "bore",
+                "hole_kind": "plain",
+                "min_mm": 12.95,
+                "max_mm": 13.05
+              },
+              {
+                "id": "motor",
+                "kind": "hole",
+                "part": "bracket",
+                "feature": "motor_screws",
+                "hole_kind": "clearance",
+                "size": "M3"
+              },
+              {
+                "id": "base",
+                "kind": "hole",
+                "part": "bracket",
+                "feature": "base_screws",
+                "hole_kind": "clearance",
+                "size": "M3"
+              },
+              {
+                "id": "checks",
+                "kind": "checks_pass",
+                "part": "bracket"
+              }
+            ],
+            "parameters": [
+              {"name": "motor_height", "value": "32 mm"},
+              {"name": "wall_height", "value": "56 mm"}
+            ],
+            "call_count": 2
+          }
+        }
+      ]
+    },
+    {
+      "text": "Two changes.",
+      "calls": [
+        {
+          "tool": "set_parameter",
+          "input": {"name": "wall_height", "value": "56 mm"}
+        },
+        {
+          "tool": "set_parameter",
+          "input": {"name": "motor_height", "value": "32 mm"}
+        }
+      ]
+    },
+    {"text": "The motor sits 6 mm higher."},
+    {
+      "text": "Two ribs, the second a mirror image of the first.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "A triangular rib, 4 mm thick, at each end of the wall",
+            "steps": [
+              "A triangle behind the wall at the left end, 30 mm along the base and 40 mm up the wall",
+              "Mirror it to the right end"
+            ],
+            "tools": ["add_sketch", "add_extrude", "add_mirror"],
+            "assertions": [
+              {
+                "id": "x",
+                "kind": "size",
+                "part": "bracket",
+                "axis": "X",
+                "min_mm": 59.95,
+                "max_mm": 60.05
+              },
+              {
+                "id": "y",
+                "kind": "size",
+                "part": "bracket",
+                "axis": "Y",
+                "min_mm": 39.95,
+                "max_mm": 40.05
+              },
+              {
+                "id": "z",
+                "kind": "size",
+                "part": "bracket",
+                "axis": "Z",
+                "min_mm": 55.95,
+                "max_mm": 56.05
+              },
+              {
+                "id": "bore",
+                "kind": "hole",
+                "part": "bracket",
+                "feature": "bore",
+                "hole_kind": "plain",
+                "min_mm": 12.95,
+                "max_mm": 13.05
+              },
+              {
+                "id": "motor",
+                "kind": "hole",
+                "part": "bracket",
+                "feature": "motor_screws",
+                "hole_kind": "clearance",
+                "size": "M3"
+              },
+              {
+                "id": "base",
+                "kind": "hole",
+                "part": "bracket",
+                "feature": "base_screws",
+                "hole_kind": "clearance",
+                "size": "M3"
+              },
+              {
+                "id": "checks",
+                "kind": "checks_pass",
+                "part": "bracket"
+              }
+            ],
+            "call_count": 3
+          }
+        }
+      ]
+    },
+    {
+      "text": "The ribs.",
+      "calls": [
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "bracket",
+            "id": "rib_outline",
+            "intent": "The rib seen from the left",
+            "on": {"plane": "YZ", "offset_mm": -30},
+            "entities": [
+              {
+                "id": "foot",
+                "line": {
+                  "from_mm": [-16, 4],
+                  "to_mm": [14, 4]
+                }
+              },
+              {
+                "id": "slope",
+                "line": {
+                  "from_mm": [14, 4],
+                  "to_mm": [-16, 44]
+                }
+              },
+              {
+                "id": "back",
+                "line": {
+                  "from_mm": [-16, 44],
+                  "to_mm": [-16, 4]
+                }
+              }
+            ]
+          }
+        },
+        {
+          "tool": "add_extrude",
+          "input": {
+            "part": "bracket",
+            "id": "rib",
+            "intent": "The left rib keeps the wall from bending",
+            "profile": "rib_outline",
+            "distance_mm": 4,
+            "operation": "add"
+          }
+        },
+        {
+          "tool": "add_mirror",
+          "input": {
+            "part": "bracket",
+            "id": "rib_right",
+            "intent": "The same rib at the right end",
+            "features": ["rib"],
+            "plane": {"plane": "YZ"}
+          }
+        }
+      ]
+    },
+    {"text": "Both ribs are there."}
+  ]
+}

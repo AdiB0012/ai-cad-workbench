@@ -1,0 +1,124 @@
+# Two arms that run between points: a point that moves takes both arms with
+# it. The cut across the arms shows where they run and how wide they are.
+id = "car-wishbone"
+group = "car"
+title = "Front wishbone, then a wider track, then swept back"
+covers = ["F-101", "F-107"]
+
+[[round]]
+say = "Make a front wishbone for the car: a flat V of two arms, 5 mm thick all over, lying the way you see it from above. Two inner eyes hold it on the chassis. They are discs of 9 mm diameter on the left, with their centres 50 mm apart, one straight behind the other. The outer eye is a disc of 13 mm diameter. Its centre is 70 mm to the right of the inner ones, half way between them from front to back. A straight arm, 6 mm wide, runs from the centre of each inner eye to the centre of the outer eye. Each inner eye gets a plain 3.2 mm hole in its middle, the outer eye a plain 4 mm hole, all right through."
+questions = "none"
+
+  [[round.check]]
+  kind = "box"
+  mm = [81, 59, 5]
+
+  [[round.check]]
+  kind = "hole"
+  hole_kind = "plain"
+  diameter_mm = 3.2
+  middle_mm = [4.5, 4.5, 2.5]
+
+  [[round.check]]
+  kind = "hole"
+  hole_kind = "plain"
+  diameter_mm = 3.2
+  middle_mm = [4.5, 54.5, 2.5]
+
+  [[round.check]]
+  kind = "hole"
+  hole_kind = "plain"
+  diameter_mm = 4
+  middle_mm = [74.5, 29.5, 2.5]
+
+  # Across both arms, about half way out.
+  [[round.check]]
+  kind = "section"
+  axis = "X"
+  at_mm = 40
+  mm = [31.01, 5]
+  middle_mm = [29.5, 2.5]
+  area_mm2 = 63.7
+  tol_pct = 1
+
+  [[round.check]]
+  kind = "volume"
+  mm3 = 4982
+  tol_pct = 1
+
+  [[round.check]]
+  kind = "checks_pass"
+
+[[round]]
+say = "The track gets wider: move the outer eye 8 mm further out. The arms have to follow it. The inner eyes stay where they are, and so do all widths, diameters and holes."
+
+  [[round.check]]
+  kind = "box"
+  mm = [89, 59, 5]
+
+  [[round.check]]
+  kind = "hole"
+  hole_kind = "plain"
+  diameter_mm = 3.2
+  count = 2
+  pitch_mm = 50
+
+  [[round.check]]
+  kind = "hole"
+  hole_kind = "plain"
+  diameter_mm = 4
+  middle_mm = [82.5, 29.5, 2.5]
+
+  [[round.check]]
+  kind = "section"
+  axis = "X"
+  at_mm = 40
+  mm = [33.54, 5]
+  middle_mm = [29.5, 2.5]
+  area_mm2 = 63.0
+  tol_pct = 1
+
+  [[round.check]]
+  kind = "volume"
+  mm3 = 5429
+  tol_pct = 1
+
+  [[round.check]]
+  kind = "checks_pass"
+
+[[round]]
+say = "Now sweep it back: move the outer eye 12 mm towards the back, with its hole. Again the arms follow, and the inner eyes stay."
+
+  [[round.check]]
+  kind = "box"
+  mm = [89, 59, 5]
+
+  [[round.check]]
+  kind = "hole"
+  hole_kind = "plain"
+  diameter_mm = 3.2
+  count = 2
+  pitch_mm = 50
+
+  [[round.check]]
+  kind = "hole"
+  hole_kind = "plain"
+  diameter_mm = 4
+  middle_mm = [82.5, 41.5, 2.5]
+
+  [[round.check]]
+  kind = "section"
+  axis = "X"
+  at_mm = 40
+  mm = [33.6, 5]
+  middle_mm = [34.82, 2.5]
+  area_mm2 = 63.6
+  tol_pct = 1
+
+  [[round.check]]
+  kind = "volume"
+  mm3 = 5475
+  tol_pct = 1
+
+  [[round.check]]
+  kind = "checks_pass"

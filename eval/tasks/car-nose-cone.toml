@@ -1,0 +1,95 @@
+# A hollow, tapering shell. The cut half way up shows the wall: a nose that
+# was made longer by hand, or hollowed out before it grew, has another one.
+id = "car-nose-cone"
+group = "car"
+title = "Hollow nose cone, then longer, then a collar with screw holes"
+covers = ["F-101", "F-102", "F-107", "F-503"]
+
+[[round]]
+say = "Make the nose cone of the car as a hollow shell. Model it the way it prints: it stands on its open back end, and the tip points straight up. The back end is a rectangle, 60 mm along X and 44 mm along Y, with its corners rounded to 10 mm. The tip is a rectangle too, 18 mm along X and 12 mm along Y, with its corners rounded to 4 mm, and it sits right above the middle of the back end. The nose is 90 mm high, and its sides run straight from the back end to the tip. The wall is 1.6 mm thick everywhere, at the tip as well. Only the back end is open."
+questions = "none"
+
+  [[round.check]]
+  kind = "box"
+  mm = [60, 44, 90]
+
+  # Half way up: 39 x 28 mm with corners of 7 mm, and the wall all round.
+  [[round.check]]
+  kind = "section"
+  axis = "Z"
+  at_mm = 45
+  mm = [39, 28]
+  middle_mm = [30, 22]
+  area_mm2 = 190
+  tol_pct = 3
+
+  # Just below the tip's top: closed.
+  [[round.check]]
+  kind = "section"
+  axis = "Z"
+  at_mm = 89.2
+  area_mm2 = 211
+  tol_pct = 3
+
+  [[round.check]]
+  kind = "checks_pass"
+
+[[round]]
+say = "Make it 15 mm longer. The back end, the tip and the thickness of the wall stay as they are."
+
+  [[round.check]]
+  kind = "box"
+  mm = [60, 44, 105]
+
+  [[round.check]]
+  kind = "section"
+  axis = "Z"
+  at_mm = 52.5
+  mm = [39, 28]
+  middle_mm = [30, 22]
+  area_mm2 = 190
+  tol_pct = 3
+
+  [[round.check]]
+  kind = "section"
+  axis = "Z"
+  at_mm = 104.2
+  area_mm2 = 211
+  tol_pct = 3
+
+  [[round.check]]
+  kind = "checks_pass"
+
+[[round]]
+say = "Now it needs something to screw it on with. Add a straight collar below the back end, 12 mm high, with the same outline as the back end and the same wall. It is open at the bottom, and the inside stays open from there up into the cone. The two sides of the collar that face along X each get a hole for an M3 screw to pass through, in the middle of the side and 6 mm above the new lower edge."
+
+  [[round.check]]
+  kind = "box"
+  mm = [60, 44, 117]
+
+  [[round.check]]
+  kind = "hole"
+  hole_kind = "clearance"
+  size = "M3"
+
+  # Through the middle of the holes: the collar's ring without 1.6 mm of
+  # wall as wide as each hole.
+  [[round.check]]
+  kind = "section"
+  axis = "Z"
+  at_mm = 6
+  mm = [60, 44]
+  area_mm2 = 286
+  tol_pct = 1
+
+  [[round.check]]
+  kind = "section"
+  axis = "Z"
+  at_mm = 64.5
+  mm = [39, 28]
+  middle_mm = [30, 22]
+  area_mm2 = 190
+  tol_pct = 3
+
+  [[round.check]]
+  kind = "checks_pass"
