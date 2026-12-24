@@ -88,6 +88,7 @@ from OCP.TopoDS import TopoDS, TopoDS_Compound, TopoDS_Edge, TopoDS_Face, TopoDS
 
 from acw_geometry.errors import RebuildError
 from acw_geometry.cache import mesh_folder
+from acw_geometry.facets import free_form, open_faces
 from acw_geometry.loft import DoublesBack, LoftError, SamePlace, smooth_loft
 from acw_geometry.mesh import tessellate, write
 from acw_geometry.naming import (
@@ -95,6 +96,8 @@ from acw_geometry.naming import (
     Expect,
     FaceIndex,
     Names,
+    ShapeSet,
+    SurfaceSet,
     ToolsHistory,
     bound,
     edges_of,
@@ -177,6 +180,24 @@ class Copyable:
     anchors: list[Anchor]
 
 
+@dataclass(frozen=True)
+class Blend:
+    """A fillet or a chamfer as it was made: its body before and after, and
+    the faces along the edges of each of its references."""
+
+    feature: str
+    kind: str
+    before: TopoDS_Shape
+    after: TopoDS_Shape
+    made: dict[str, list[TopoDS_Face]]
+
+    def own(self) -> list[TopoDS_Face]:
+        """The faces the blend made: `made`, and the corners between those.
+        A face it only trimmed still lies on its old surface."""
+        old = SurfaceSet(faces_of(self.before))
+        return [face for face in faces_of(self.after) if not old.holds(face)]
+
+
 @dataclass
 class Replay:
     """What the features built so far."""
@@ -198,6 +219,8 @@ class Replay:
     references: dict[tuple[str, str], dict[str, Any]] = field(default_factory=dict)
     # How far each smooth loft swings out, and between which profiles.
     swings: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # The fillets and chamfers in order, for `_refuse_open_blends`.
+    blends: list[Blend] = field(default_factory=list)
 
     def body(self, name: str, feature: str) -> Body:
         found = self.bodies.get(name)
@@ -839,14 +862,16 @@ def _blend(replay: Replay, f: dict[str, Any], kind: str) -> None:
                              if g.ShapeType() == TopAbs_FACE)
     body.names.carry(BuilderHistory(builder), result, fid)
     present = FaceIndex(result)
+    along: dict[str, list[TopoDS_Face]] = {}
     for rid, faces in made.items():
-        kept = bound(unique(faces), present)
+        kept = along[rid] = bound(unique(faces), present)
         if not kept:
             raise RebuildError("KERNEL_FAILED", fid,
                                f"the {kind} made no face for edge reference {rid!r}")
         body.names.add(f"{fid}.face[{rid}]", kept)
         body.names.add(f"{fid}.face", kept)
     body.names.bind(result)
+    replay.blends.append(Blend(fid, kind, body.shape, result, along))
     body.shape = body.checked = result
 
 
@@ -860,6 +885,56 @@ def do_chamfer(replay: Replay, f: dict[str, Any]) -> None:
     if f["distance_mm"] <= 0 or f.get("distance2_mm", 1.0) <= 0:
         raise RebuildError("INVALID_INPUT", f["id"], "distances must be above zero")
     _blend(replay, f, "chamfer")
+
+
+def _refuse_open_blends(replay: Replay) -> None:
+    """Refuse the fillet or the chamfer that left a face at which the export
+    mesh cannot close (F-101, ACW-196). The kernel calls such a blend done
+    and valid, so the part would rebuild and fail only when it is exported.
+
+    The finished bodies are asked, once: a face that a later feature cut
+    away harms nothing. An open face that has nothing to do with a blend is
+    not refused here."""
+    bodies = [body for body in replay.bodies.values() if free_form(body.shape)]
+    if not replay.blends or not bodies:
+        return
+    own = {blend.feature: blend.own() for blend in replay.blends}
+    rounded = SurfaceSet(face for faces in own.values() for face in faces)
+    left = [(body, open_faces(body.shape, filter(rounded.holds, faces_of(body.shape))))
+            for body in bodies]
+    if not any(faces for _, faces in left):
+        return
+    still = SurfaceSet(face for _, faces in left for face in faces)
+    for blend in replay.blends:
+        before = FaceIndex(blend.before)
+        opened = [face for face in open_faces(blend.after, own[blend.feature])
+                  if before.find(face) is None]
+        if any(map(still.holds, opened)):
+            raise _open_blend(blend, f"the {blend.kind} leaves a face", blend.made, opened)
+    for blend in replay.blends:
+        surfaces = SurfaceSet(own[blend.feature])
+        for body, faces in left:
+            pieces = [face for face in faces if surfaces.holds(face)]
+            if pieces:
+                made = {rid: body.names.faces.get(f"{blend.feature}.face[{rid}]", [])
+                        for rid in blend.made}
+                raise _open_blend(blend, f"a later feature leaves a piece of the {blend.kind}",
+                                  made, pieces)
+
+
+def _open_blend(blend: Blend, what: str, made: dict[str, list[TopoDS_Face]],
+                faces: list[TopoDS_Face]) -> RebuildError:
+    """`made` says which faces lie along which edge reference; the message
+    names the references whose faces are, or touch, one of `faces`."""
+    rims = ShapeSet(edge for face in faces for edge in edges_of(face))
+    beside = [repr(rid) for rid, along in made.items()
+              if any(rims.find(edge) is not None for face in along for edge in edges_of(face))]
+    where = f" beside {', '.join(beside)}" if beside else ""
+    size = "radius" if blend.kind == "fillet" else "distance"
+    return RebuildError(
+        "KERNEL_FAILED", blend.feature,
+        f"{what}{where} that cannot be meshed, so the part could not be exported; "
+        f"another {size} may fit")
 
 
 # Two faces whose normals differ by less than this along their shared edge
@@ -2147,6 +2222,9 @@ def rebuild_part(params: dict[str, Any]) -> dict[str, Any]:
     `frames` says beside a body's `names` which plane or axis each named
     face lies on, by which the core places the part (F-111).
 
+    A fillet or a chamfer that left a face the export could not mesh stops
+    the rebuild too, although the kernel calls it valid.
+
     A smooth loft's entry in `features` has its `swing`: how far its surface
     swings out where it does so most for the loft's thickness, and between
     which two profiles (`acw_geometry.swing`).
@@ -2156,6 +2234,7 @@ def rebuild_part(params: dict[str, Any]) -> dict[str, Any]:
     it cannot lie that way, which stops no rebuild (F-506)."""
     folder = mesh_folder(params["mesh_dir"]) if params.get("mesh_dir") is not None else None
     state, features = replay(params)
+    _refuse_open_blends(state)
 
     def described(solids: dict[str, Body]) -> dict[str, Any]:
         out = {}

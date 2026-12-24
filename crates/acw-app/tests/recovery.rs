@@ -166,6 +166,31 @@ fn outline(ids: [&str; 4], [x, y]: [f64; 2]) -> Value {
     ])
 }
 
+/// A new part `neck`: a smooth loft from a square foot of 20 mm through a
+/// circle of the same width to one of 30 mm.
+fn neck() -> Vec<(&'static str, Value)> {
+    let ring = |d: f64| json!([{ "id": "c", "circle": { "centre_mm": [10, 10], "d_mm": d } }]);
+    let square = outline(["e_front", "e_right", "e_back", "e_left"], [20.0, 20.0]);
+    let sketch = |id: &str, z: f64, entities: Value| {
+        (
+            "add_sketch",
+            json!({ "part": "neck", "id": id, "intent": "A section of the neck",
+                    "on": { "plane": "XY", "offset_mm": z }, "entities": entities }),
+        )
+    };
+    vec![
+        ("create_part", json!({ "part": "neck" })),
+        sketch("foot", 0.0, square),
+        sketch("waist", 20.0, ring(20.0)),
+        sketch("mouth", 40.0, ring(30.0)),
+        (
+            "add_loft",
+            json!({ "part": "neck", "id": "body", "intent": "The neck",
+                    "profiles": ["foot", "waist", "mouth"], "operation": "new" }),
+        ),
+    ]
+}
+
 /// A drum as a helper body of its own in the `grooved` plate, `depth` deep
 /// from below. The plate is 60 x 40 mm, so the drum covers all of it.
 fn drum(depth: f64) -> Vec<(&'static str, Value)> {
@@ -258,6 +283,21 @@ fn a_failed_fillet_or_shell_gets_a_fix_that_rebuilds() {
             part: "cleat",
             feature: "hollow",
             fixes: &["Build feet after hollow, and make the change"],
+        },
+        Case {
+            // The kernel calls it valid, and it could not be exported (ACW-196).
+            name: "a new fillet whose corner cannot be meshed",
+            project: "blends",
+            before: neck(),
+            tool: "add_fillet",
+            input: json!({ "part": "neck", "id": "rim", "intent": "A soft rim",
+                           "edges": [{ "id": "top", "edge": ["body.end", "body.side[e_front]"],
+                                       "expect": "all" }],
+                           "radius_mm": 4 }),
+            code: ErrorCode::KernelFailed,
+            part: "neck",
+            feature: "rim",
+            fixes: &["Set rim's radius to 2 mm instead of 4 mm"],
         },
     ];
     for case in cases {

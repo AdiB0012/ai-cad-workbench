@@ -23,7 +23,8 @@ import pytest
 from acw_geometry import cache, server
 from acw_geometry.cache import export_folder
 from acw_geometry.errors import RebuildError
-from acw_geometry.export import ANGULAR_DEG, STEP_TIME_STAMP, export_part, triangles
+from acw_geometry.export import STEP_TIME_STAMP, export_part
+from acw_geometry.facets import ANGULAR_DEG, triangles
 from acw_geometry.rebuild import replay
 
 from test_rebuild import extrude, part, plate, rect, sketch
