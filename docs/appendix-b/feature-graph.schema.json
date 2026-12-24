@@ -443,7 +443,7 @@
       ]
     },
     "fit_correction": {
-      "description": "A fit value of the feature's own, in place of the fit table's, from the user's report on a print of the part (F-904). It holds for one printer and material. Only propose_fit_correction writes it (AD-04).",
+      "description": "A fit value of the feature's own, in place of the fit table's, from the user's report on a print of the part (F-904). It holds for one printer and material and, with at_size, at one size. Only propose_fit_correction writes it (AD-04).",
       "type": "object",
       "required": [
         "printer",
@@ -470,6 +470,10 @@
           ]
         },
         "per_side": {
+          "$ref": "#/$defs/quantity"
+        },
+        "at_size": {
+          "description": "The size the design gave the feature when it was corrected. At another size the feature takes the fit table's value.",
           "$ref": "#/$defs/quantity"
         }
       }

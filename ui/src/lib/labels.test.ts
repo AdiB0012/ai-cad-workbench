@@ -18,6 +18,7 @@ const checked = (part: string, results: CheckResult[], accepted: CheckResult['ch
   worst: null,
   error: null,
   fits: null,
+  waiting_corrections: [],
   components: [],
   orientation: { face: null, up: '+Z', load: null, lost: null, ways: [], better: false, scoring: false },
 });
