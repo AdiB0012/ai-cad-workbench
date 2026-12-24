@@ -104,7 +104,8 @@ const SAID_ONCE: [&str; 9] = [
 
 /// Takes out of the shared definitions what the instructions say once for
 /// all of them (F-307): what an id, a face's name and an intent look like,
-/// and that a number may be an expression. The limits of a number stay.
+/// and that a number may be an expression. The limits of a number stay. What
+/// a base plane or a base axis is, its names say.
 fn say_once(catalogue: &mut Value) {
     let Some(defs) = catalogue["$defs"].as_object_mut() else {
         return;
@@ -115,6 +116,23 @@ fn say_once(catalogue: &mut Value) {
                 def.remove(keyword);
             }
         }
+    }
+    for (name, field) in [("plane_ref", "plane"), ("axis_ref", "axis")] {
+        if let Some(Value::Object(base)) = defs
+            .get_mut(name)
+            .and_then(|def| def.pointer_mut("/oneOf/0"))
+        {
+            base.remove("description");
+            if let Some(Value::Object(names)) = base
+                .get_mut("properties")
+                .and_then(|fields| fields.get_mut(field))
+            {
+                names.remove("description");
+            }
+        }
+    }
+    if let Some(Value::Object(face)) = defs.get_mut("face_ref") {
+        face.remove("description");
     }
     for name in ["face_ref", "named_edge_ref"] {
         if let Some(Value::Object(expect)) = defs

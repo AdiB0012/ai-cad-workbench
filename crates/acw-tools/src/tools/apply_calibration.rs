@@ -13,9 +13,9 @@ use crate::tools::add_extrude::FEATURE_ERRORS;
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ApplyCalibrationInput {
-    /// The targets to move, by their names in targets.lock, each once.
-    /// Leave it out to move every target the project uses whose printer and
-    /// material the library holds another calibration for.
+    /// The targets to move, by name. Default: every one the project uses
+    /// whose printer and material the library holds another calibration
+    /// for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(length(min = 1), inner(length(min = 1)))]
     pub targets: Option<Vec<String>>,

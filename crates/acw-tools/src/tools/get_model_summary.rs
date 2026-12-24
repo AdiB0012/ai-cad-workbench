@@ -28,7 +28,7 @@ pub enum Detail {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct GetModelSummaryInput {
-    /// Only this part; every part when left out.
+    /// Only this part.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub part: Option<Id>,
     // Each of its values says what it gives.
@@ -104,7 +104,7 @@ impl Tool for GetModelSummary {
         risk: Risk::Safe,
         executor: &[Runs::Core],
         fit_critical: false,
-        summary: "The model summary (F-307): parts, feature trees, parameters, the skeleton and the parts placed on it, targets, open warnings.",
+        summary: "The model summary (F-307): parts, feature trees, parameters, skeleton, places, targets and open warnings.",
         requirements: &["F-307", "F-110", "F-117"],
         errors: &[ErrorCode::InvalidInput],
     };

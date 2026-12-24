@@ -45,7 +45,8 @@ pub type SharedCatalog = Arc<RwLock<Catalog>>;
 
 /// The [`CoreExecutor`] with the app's library behind it: `set_target` pins
 /// the user's own materials and calibrations too, not only built-in data,
-/// and `apply_calibration` moves a project to the user's calibrations.
+/// `apply_calibration` moves a project to the user's calibrations, and
+/// `add_component` takes a component as the user measured it.
 pub struct LibraryExecutor {
     catalog: SharedCatalog,
 }
@@ -64,6 +65,18 @@ impl Executor for LibraryExecutor {
                 // is still whole.
                 let catalog = self.catalog.read().unwrap_or_else(PoisonError::into_inner);
                 set_target(input, model, &catalog)
+            }
+            Call::SetFeature(input) => {
+                let catalog = self.catalog.read().unwrap_or_else(PoisonError::into_inner);
+                crate::edit::set_feature(input, ctx, model, catalog.components())
+            }
+            Call::FindComponents(input) => {
+                let catalog = self.catalog.read().unwrap_or_else(PoisonError::into_inner);
+                Ok(crate::component::find(input, catalog.components()))
+            }
+            Call::AddComponent(input) => {
+                let catalog = self.catalog.read().unwrap_or_else(PoisonError::into_inner);
+                crate::component::add(input, ctx, model, catalog.components())
             }
             Call::ApplyCalibration(input) => {
                 let catalog = self.catalog.read().unwrap_or_else(PoisonError::into_inner);

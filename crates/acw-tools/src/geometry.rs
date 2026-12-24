@@ -682,6 +682,18 @@ impl Gate {
         }
     }
 
+    /// Whether `part` rebuilds from another request in `after` than in
+    /// `before`, so its geometry may differ.
+    pub(crate) fn differs(before: &ProjectState, after: &ProjectState, part: &str) -> bool {
+        let key =
+            |state: &ProjectState| match Self::request(state, part, &state.params().evaluate()) {
+                Request::Made(request) => Some(request_key(&request)),
+                Request::Absent | Request::Refused(_) => None,
+            };
+        let now = key(after);
+        now.is_none() || now != key(before)
+    }
+
     /// A query of the worker on `part` of `state`, with `measure` as the
     /// worker's `query` takes it, such as `{"what": "radius", "refs": [...]}`
     /// (F-109). Verify measures with it (F-204, AD-18).

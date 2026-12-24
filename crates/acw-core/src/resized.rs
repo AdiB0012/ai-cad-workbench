@@ -129,6 +129,13 @@ fn sizes_of(kind: &str) -> &'static [(&'static str, &'static [&'static str])] {
             ("nut_depth_mm", &["nut"]),
             ("opening_d_mm", &["opening"]),
         ],
+        // A component's sizes change when the project takes them from the
+        // library again (F-402).
+        "component" => &[
+            ("solid.body.d_mm", &["outer"]),
+            ("solid.body.to_mm", &["top"]),
+            ("solid.shaft.d_mm", &["side:shaft"]),
+        ],
         "pin" | "alignment_pin" => &[
             ("diameter_mm", &["outer", "wall"]),
             ("length_mm", &["top", "floor"]),

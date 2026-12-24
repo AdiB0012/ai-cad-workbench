@@ -47,7 +47,7 @@ const TOP_FACE = { face: 'base.end' };
 const FRONT = ['base.end', 'base.side[front]'];
 const RIGHT = ['base.end', 'base.side[right]'];
 
-const BUTTONS = ['Sketch', 'Extrude', 'Revolve', 'Loft', 'Fillet', 'Hole', 'Pattern', 'Mirror'];
+const BUTTONS = ['Sketch', 'Extrude', 'Revolve', 'Loft', 'Fillet', 'Hole', 'Pattern', 'Mirror', 'Component'];
 
 for (const colorScheme of ['light', 'dark'] as const) {
   test.describe(`in the ${colorScheme} theme`, () => {
@@ -68,6 +68,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
         ['Hole', 'Pick a flat face in the view.'],
         ['Pattern', 'Pick a part: here, in the project tree or in the view.'],
         ['Mirror', 'Pick a part: here, in the project tree or in the view.'],
+        ['Component', 'Pick a part: here, in the project tree or in the view.'],
       ];
       for (const [name, ask] of asks) {
         await button(page, name).click();
@@ -77,13 +78,14 @@ for (const colorScheme of ['light', 'dark'] as const) {
       }
 
       // With the part known, each asks for its own fields, and sends nothing before they are filled.
-      await form(page, 'Mirror').getByLabel('Part').selectOption('motor_mount');
+      await form(page, 'Component').getByLabel('Part').selectOption('motor_mount');
       const fields: [string, string[]][] = [
         ['Extrude', ['Part', 'Sketch', 'Distance', 'Operation', 'Direction optional', 'Name', 'Why']],
         ['Revolve', ['Part', 'Sketch', 'Axis', 'Operation', 'Angle optional', 'Name', 'Why']],
         ['Loft', ['Part', 'outline', 'Operation', 'Straight sides optional', 'Name', 'Why']],
         ['Pattern', ['In a line', 'Around an axis', 'Part', 'base', 'bolt_holes', 'Direction', 'Count, with the original', 'Spacing', 'Name', 'Why']],
         ['Mirror', ['Part', 'base', 'bolt_holes', 'Mirror plane', 'Name', 'Why']],
+        ['Component', ['Part', 'Component', 'Stands on', 'Offset from the face optional', 'Turn round optional', 'Turned by optional', 'Name', 'Why']],
       ];
       await panel(page).locator('[data-action="selection.part.motor_mount"]').click();
       const hints: Record<string, string> = {

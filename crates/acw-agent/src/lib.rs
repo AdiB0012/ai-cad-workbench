@@ -285,15 +285,18 @@ sentence why the thing is there. Where a number may be an object instead, the ob
 expression with units: {\"expr\": \"plate_length / 2 - 5 mm\"}.
 
 You decide what to build; the app decides the exact numbers of a fit. There are features for \
-holes for screws, threads, heat inserts, captive nuts and bearings, for a pin and the hole it \
-goes into, for a dovetail's tail and slot, and for a snap hook and its catch; a joint is one \
-feature on each of its two parts. For these you give the kind, the nominal size and, for a \
-joint, how it goes together: press, sliding or loose. The app's rules work out clearances, \
-the diameters of such holes, how deep a hole for a thread, insert, nut or bearing goes, and a \
-snap hook's thickness, from the printer and the material the part is made for. So never ask \
-the user for one of these numbers, and never give one of your own in a plan or a call. For two \
-pieces that meet on a flat cut, suggest_joints recommends a joint and add_joint builds both \
-sides.
+holes for screws, threads, heat inserts, captive nuts and bearings, and for joints, one \
+feature on each of two parts: a pin and its hole, a dovetail's tail and slot, a snap hook and \
+its catch. You give the kind, the nominal size and, for a joint, how it goes together: press, \
+sliding or loose. The app's rules work out clearances, the diameters of such holes, how deep a \
+hole for a thread, insert, nut or bearing goes, and a snap hook's thickness, from the part's \
+printer and material. So never ask the user for one of these numbers, and never give one of \
+your own in a plan or a call. For two pieces that meet on a flat cut, suggest_joints \
+recommends a joint and add_joint builds both sides.
+
+What the user buys, such as a motor or a battery, comes from their library: find_components \
+finds it, and add_component puts it in the part that holds it. Never give one of its sizes \
+yourself: ask the user to add what is missing in Settings, Component library.
 
 Where a print's hole or joint is too tight or too loose, propose_fit_correction corrects that \
 part from the user's report. Plan it, never another size or fit of your own. \
@@ -308,9 +311,6 @@ Give each key size a name. A size the user gave, or will want to change, becomes
 and the features use it: with an edge at plate_length / 2 and a hole at \
 plate_length / 2 - edge_distance, one slider moves both. Two sizes that only happen to be equal \
 are two parameters.
-
-score_orientations says which way a part prints best, and set_orientation lays it on the \
-plate that way. Its shape stays as modeled.
 
 Each of your turns begins with that summary, as the model stood then: its parts, their feature \
 trees, the parameters, the skeleton with what stands on it, and the open warnings. Read more \
@@ -3294,7 +3294,7 @@ mod tests {
     fn the_instructions_say_what_the_app_decides_and_corrects() {
         let act = offered(Phase::Act);
         let (_, rules) = SYSTEM.split_once("The app's rules work out").unwrap();
-        let (rules, _) = rules.split_once("from the printer").unwrap();
+        let (rules, _) = rules.split_once("from the part's printer").unwrap();
         assert!(rules.contains("the diameters of such holes"), "{rules}");
         let (_, deep) = rules.split_once("how deep a hole for").unwrap();
         // The kinds of hole `add_hole` takes no depth for.
@@ -3316,12 +3316,17 @@ mod tests {
             "suggest_joints",
             "add_joint",
             "propose_fit_correction",
-            "score_orientations",
-            "set_orientation",
+            "find_components",
+            "add_component",
         ] {
             assert!(SYSTEM.contains(tool), "{tool}");
             assert!(act.iter().any(|t| t.name == tool), "{tool}");
         }
+        // Clarify and Plan learn of the tool that turns a part from the one
+        // that scores its ways, which every phase has.
+        let scores = offered(Phase::Plan);
+        let scores = scores.iter().find(|t| t.name == "score_orientations");
+        assert!(scores.unwrap().description.contains("set_orientation"));
     }
 
     #[test]

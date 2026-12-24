@@ -18,6 +18,7 @@ const checked = (part: string, results: CheckResult[], accepted: CheckResult['ch
   worst: null,
   error: null,
   fits: null,
+  components: [],
   orientation: { face: null, up: '+Z', load: null, lost: null, ways: [], better: false, scoring: false },
 });
 const overhang = (faces: string[]): CheckResult => ({ check: 'overhang', status: 'warn', angle_deg: 62, limit_deg: 45, faces });

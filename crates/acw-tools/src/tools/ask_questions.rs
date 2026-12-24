@@ -15,7 +15,7 @@ use crate::types::*;
 #[schemars(inline)]
 pub struct Question {
     pub question: Text<5, ANY>,
-    /// The answer the app proposes; the user can take it with one click.
+    /// The answer you propose; the user takes it with one click.
     pub default: Text<1, ANY>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub options: Option<List<String, 0, 5>>,
@@ -46,7 +46,7 @@ impl Tool for AskQuestions {
         risk: Risk::Safe,
         executor: &[Runs::Core],
         fit_critical: false,
-        summary: "Clarify phase: at most 3 focused questions, each with a proposed default. The turn ends and waits for the user (F-203).",
+        summary: "Asks the user at most 3 focused questions (F-203). The turn ends and waits for the answers.",
         requirements: &["F-203"],
         errors: &[ErrorCode::InvalidInput],
     };

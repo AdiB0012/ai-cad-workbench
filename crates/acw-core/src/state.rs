@@ -3,13 +3,16 @@
 //!
 //! A [`ChangeSet`] says what each touched item becomes: a parameter's
 //! expression, a part's feature graph, an intent record, a manufacturing
-//! target, a print record, an element of the skeleton, a placement, or
-//! nothing when it goes away. Applying one returns its exact inverse, so
-//! undo restores the state before it, item by item (F-105).
+//! target, a bought component, a print record, an element of the skeleton,
+//! a placement, or nothing when it goes away. Applying one returns its
+//! exact inverse, so undo restores the state before it, item by item
+//! (F-105).
 //!
 //! The core keeps a manufacturing target as `targets.lock` holds it: a
 //! name and the values it pins (F-800, AD-13). What the values mean is
-//! `acw-print`'s to say.
+//! `acw-print`'s to say. A bought component is kept the same way, as
+//! `components.lock` holds it: its library id and its whole spec, which
+//! `acw-rules` reads (F-402).
 
 use std::collections::BTreeMap;
 
@@ -67,6 +70,10 @@ pub struct ChangeSet {
         deserialize_with = "present"
     )]
     pub default_target: Option<Option<String>>,
+    /// The components of `components.lock`, by their library ids, each with
+    /// its whole spec (F-402).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub components: BTreeMap<String, Option<Value>>,
     /// The print records of `prints.jsonl`, by id (F-903).
     #[serde(
         default,
@@ -128,6 +135,7 @@ impl ChangeSet {
             && self.intents.is_empty()
             && self.targets.is_empty()
             && self.default_target.is_none()
+            && self.components.is_empty()
             && self.prints.is_empty()
             && self.skeleton.is_empty()
             && self.placements.is_empty()
@@ -166,6 +174,17 @@ impl ChangeSet {
 
     pub fn remove_target(mut self, name: &str) -> Self {
         self.targets.insert(name.to_string(), None);
+        self
+    }
+
+    /// Pin the component `id` with its whole spec (F-402).
+    pub fn set_component(mut self, id: &str, spec: Value) -> Self {
+        self.components.insert(id.to_string(), Some(spec));
+        self
+    }
+
+    pub fn remove_component(mut self, id: &str) -> Self {
+        self.components.insert(id.to_string(), None);
         self
     }
 
@@ -220,6 +239,9 @@ impl ChangeSet {
         if later.default_target.is_some() {
             self.default_target.clone_from(&later.default_target);
         }
+        for (k, v) in &later.components {
+            self.components.insert(k.clone(), v.clone());
+        }
         for (k, v) in &later.prints {
             self.prints.insert(*k, v.clone());
         }
@@ -242,6 +264,7 @@ pub struct ProjectState {
     intents: BTreeMap<String, Intent>,
     targets: BTreeMap<String, Value>,
     default_target: Option<String>,
+    components: BTreeMap<String, Value>,
     prints: BTreeMap<u64, PrintRecord>,
     skeleton: BTreeMap<String, Element>,
     placements: BTreeMap<String, Placement>,
@@ -279,6 +302,16 @@ impl ProjectState {
 
     pub fn targets(&self) -> impl Iterator<Item = (&str, &Value)> {
         self.targets.iter().map(|(k, v)| (k.as_str(), v))
+    }
+
+    /// A component of `components.lock`: the spec it pins (F-402).
+    pub fn component(&self, id: &str) -> Option<&Value> {
+        self.components.get(id)
+    }
+
+    /// Every component of `components.lock`, by its library id.
+    pub fn components(&self) -> impl Iterator<Item = (&str, &Value)> {
+        self.components.iter().map(|(k, v)| (k.as_str(), v))
     }
 
     /// The name of the target every part builds with that names none of
@@ -437,6 +470,28 @@ impl ProjectState {
                 inverse.default_target = Some(self.default_target.clone());
             }
         }
+        for (id, spec) in &change.components {
+            if !is_component_id(id) {
+                return Err(Error::BadComponent {
+                    id: id.clone(),
+                    reason: "a component's id is lower-case words joined by hyphens",
+                });
+            }
+            // As for a part, null would read back from the journal as
+            // "remove" (NF-08).
+            if let Some(spec) = spec
+                && !spec.is_object()
+            {
+                return Err(Error::BadComponent {
+                    id: id.clone(),
+                    reason: "a component's spec is a JSON object",
+                });
+            }
+            let before = self.components.get(id).cloned();
+            if before.as_ref() != spec.as_ref() {
+                inverse.components.insert(id.clone(), before);
+            }
+        }
         for (id, record) in &change.prints {
             if !crate::prints::is_id(*id) {
                 return Err(Error::BadPrint {
@@ -498,6 +553,12 @@ impl ProjectState {
         if let Some(name) = &change.default_target {
             self.default_target.clone_from(name);
         }
+        for (id, spec) in &change.components {
+            match spec {
+                Some(spec) => self.components.insert(id.clone(), spec.clone()),
+                None => self.components.remove(id),
+            };
+        }
         for (id, record) in &change.prints {
             match record {
                 Some(record) => self.prints.insert(*id, record.clone()),
@@ -539,6 +600,7 @@ impl ProjectState {
         if self.default_target != after.default_target {
             change.default_target = Some(after.default_target.clone());
         }
+        diff_maps(&self.components, &after.components, &mut change.components);
         diff_maps(&self.prints, &after.prints, &mut change.prints);
         diff_maps(&self.skeleton, &after.skeleton, &mut change.skeleton);
         diff_maps(&self.placements, &after.placements, &mut change.placements);
@@ -548,6 +610,17 @@ impl ProjectState {
 
 /// Why a name of the skeleton or of a placement is refused.
 const NOT_AN_ID: &str = "its name is a lower-case letter, then a-z, 0-9 or _";
+
+/// Whether `id` can name a component: words of a-z and 0-9 joined by single
+/// hyphens, as the library writes its ids (F-400).
+fn is_component_id(id: &str) -> bool {
+    id.split('-').all(|word| {
+        !word.is_empty()
+            && word
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+    })
+}
 
 /// A target's name is an id, as a part's feature graph names it (Appendix
 /// B, section 3).

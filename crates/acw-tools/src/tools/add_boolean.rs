@@ -10,8 +10,7 @@ use crate::spec::{Effect, Group, Risk, Runs, ToolSpec};
 use crate::tools::add_extrude::FEATURE_ERRORS;
 use crate::types::*;
 
-/// How the helper body meets the feature's body. A boolean never makes a
-/// body, so it has no `new`.
+/// How the helper body meets the feature's body.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 #[schemars(inline)]

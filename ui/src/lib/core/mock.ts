@@ -4,6 +4,7 @@ import type {
   AppInfo,
   Applied,
   CapabilityName,
+  ComponentView,
   ChatAbilities,
   ChatCall,
   ChatConfirming,
@@ -86,7 +87,7 @@ import { deleteParameter, makeParameter, NO_USERS, renameParameter, withSizes } 
 import { mockCalibrate, mockFits } from './mock-fits';
 import { MockCosts, noCost, type MockUsage } from './mock-costs';
 import { MockChats } from './mock-chats';
-import { MockComponents } from './mock-components';
+import { keptFor, MockComponents, mockComponentNotes, unmeasuredWords, type KeptComponents } from './mock-components';
 import { MockMaterials } from './mock-materials';
 import { mockFindingFixes, mockFixes, uses, type MockFix, type MockRefused } from './mock-fixes';
 import { mockWeight } from './mock-mass';
@@ -182,6 +183,8 @@ interface Model {
   laid?: Record<string, Laid>;
   /** The warnings the user accepted on each part (F-900). */
   accepted?: Record<string, MockAccepted[]>;
+  /** The components the project holds, as components.lock keeps them (F-402). */
+  kept?: KeptComponents;
 }
 
 /** Where the parts of `model` stand, with the elements they stand on (F-111). */
@@ -215,7 +218,7 @@ function refusal(
 const refused = (...args: Parameters<typeof refusal>) => ({ model: null, result: refusal(...args).result });
 
 /** The tools that add a feature the mocked core makes, as the forms of the menu and the tool bar call them (F-120, F-902). */
-const ADDS = ['add_fillet', 'add_chamfer', 'add_hole', 'add_pin', 'add_alignment_pin', 'add_snap_fit', 'add_standard_part', 'add_text', 'add_shell', 'add_mirror', 'add_revolve', 'add_extrude', 'add_loft', 'add_pattern', 'add_sketch'];
+const ADDS = ['add_fillet', 'add_chamfer', 'add_hole', 'add_pin', 'add_alignment_pin', 'add_snap_fit', 'add_standard_part', 'add_component', 'add_text', 'add_shell', 'add_mirror', 'add_revolve', 'add_extrude', 'add_loft', 'add_pattern', 'add_sketch'];
 
 /** The tools the mocked core runs for a hand edit. */
 const EDITS = [
@@ -251,11 +254,26 @@ interface EditContext {
   /** What the viewport shows, to look a face up in. */
   meshes: PartMesh[];
   boxes: Map<string, MockBox>;
+  /** The component library (F-400). */
+  components: ComponentView[];
+}
+
+/** `proposed` with the components its parts hold, or the refusal of one that is nowhere (F-402). */
+function withComponents(tool: string, input: unknown, proposed: Proposed, model: Model, { components }: EditContext): Proposed {
+  if (!proposed.model) return proposed;
+  const { component, set } = (input ?? {}) as { component?: string; set?: { component?: string } };
+  const kept = keptFor(proposed.model.parts, model.kept ?? {}, components, tool === 'set_feature' ? (set?.component ?? null) : null);
+  if (typeof kept === 'string') {
+    return refusal(tool, 'INVALID_INPUT', `the library has no component "${kept}"`, { field: 'component' });
+  }
+  const open = tool === 'add_component' ? unmeasuredWords(kept[component!]!) : null;
+  const warnings = [...proposed.result.warnings, ...(open === null ? [] : [{ code: 'COMPONENT_UNMEASURED', message: open }])];
+  return { ...proposed, model: { ...proposed.model, kept }, result: { ...proposed.result, warnings } };
 }
 
 /** Runs a tool of `EDITS` on `model` the way the core answers it, with the places it moves (Appendix A, F-119). */
 function proposeEdit(tool: string, input: unknown, model: Model, context: EditContext): Proposed {
-  const proposed = runEdit(tool, input, model, context);
+  const proposed = withComponents(tool, input, runEdit(tool, input, model, context), model, context);
   if (!proposed.model) return proposed;
   const { result } = proposed;
   const moves = mockMoves(laidOut(model).places, laidOut(proposed.model).places, result.affected);
@@ -1853,13 +1871,15 @@ export function createMockCore(
   let laid: Record<string, Laid> = {};
   /** The warnings the user accepted on each part of the open project (F-900); undo brings back which. */
   let accepted: Record<string, MockAccepted[]> = {};
+  /** The components the open project holds (F-402); undo brings back which. */
+  let kept: KeptComponents = {};
   /** What a hand edit reads beside the model. */
   function editContext(): EditContext {
     const defaults = mockFits(printers.view().printers, new Map()).tables;
     const library = fitLibrary();
     const defaultOf = (target: TargetView) =>
       defaults.find((t) => t.printer === target.printer.id && t.material === fitKey(target, library));
-    return { targets: state.targets, library, defaultOf, checks: state.checks, meshes: state.meshes, boxes };
+    return { targets: state.targets, library, defaultOf, checks: state.checks, meshes: state.meshes, boxes, components: components.view().components };
   }
   function fitLibrary(): Library {
     return { calibrated, materials: materials.view().materials };
@@ -2356,7 +2376,7 @@ export function createMockCore(
   /** What `change` would do to the model, with its ghost (F-205). */
   function previewOf(change: Model): PreviewView {
     const stagedBoxes = new Map<string, MockBox>();
-    const ghost = partMeshes(change.parts, change.parameters, meshFiles, stagedBoxes, asSketched);
+    const ghost = partMeshes(change.parts, change.parameters, meshFiles, stagedBoxes, asSketched, change.kept);
     return {
       ...mockPreview({ ...modelNow(), meshes: state.meshes }, change, ghost, boxes, stagedBoxes, materials.view()),
       skeleton: mockElementChanges(state.skeleton, laidOut(change).skeleton),
@@ -2401,7 +2421,7 @@ export function createMockCore(
     const stopped = new Set(
       state.parts.filter((p) => crashes.get(p.id)?.version === mockVersion(p, state.parameters, sizesOf(p))).map((p) => p.id),
     );
-    state.meshes = partMeshes(state.parts, state.parameters, meshFiles, boxes, asSketched).map((mesh) => {
+    state.meshes = partMeshes(state.parts, state.parameters, meshFiles, boxes, asSketched, kept).map((mesh) => {
       if (stopped.has(mesh.part)) return { part: mesh.part, state: 'failed', bodies: [], error: crashes.get(mesh.part)!.error };
       return builtParts && !builtParts.has(mesh.part) ? { part: mesh.part, state: 'building', bodies: [], error: null } : mesh;
     });
@@ -2414,7 +2434,11 @@ export function createMockCore(
     const [committed, fits] = [modelNow(), fitLibrary()];
     state.checks = mockChecks(state.meshes, state.parts, boxes, usableOf, found, stopped, walls, laid, wayChanges, accepted).map((checks) => {
       const part = state.parts.find((p) => p.id === checks.part);
-      return { ...checks, fits: part ? mockFitFlag(part, committed, fits, feedback.corrections) : null };
+      return {
+        ...checks,
+        fits: part ? mockFitFlag(part, committed, fits, feedback.corrections) : null,
+        components: part ? mockComponentNotes(part, kept, components.view().components) : [],
+      };
     });
     // F-600, F-900: each part's mass, from the rebuild the viewport shows,
     // and its lifecycle, derived again for every patch, never kept.
@@ -2520,7 +2544,7 @@ export function createMockCore(
 
   /** The committed model: what an edit starts from and undo keeps. */
   function modelNow(): Model {
-    return { parts: state.parts, parameters: state.parameters, made_for: state.project?.made_for ?? null, pins, feedback, layout, asSketched, laid, accepted };
+    return { parts: state.parts, parameters: state.parameters, made_for: state.project?.made_for ?? null, pins, feedback, layout, asSketched, laid, accepted, kept };
   }
 
   function showModel(model: Model): void {
@@ -2529,6 +2553,7 @@ export function createMockCore(
     layout = model.layout ?? NO_LAYOUT;
     laid = model.laid ?? {};
     accepted = model.accepted ?? {};
+    kept = model.kept ?? {};
     state.parts = model.parts;
     state.parameters = model.parameters;
     if (state.project) state.project = { ...state.project, made_for: model.made_for };
@@ -2542,6 +2567,7 @@ export function createMockCore(
     asSketched = project.asSketched ?? false;
     laid = structuredClone(project.laid ?? {});
     accepted = {};
+    kept = {};
     const { defaultOf } = editContext();
     const sizesOf = (part: PartView) => drawnSizes(pointsOf(part, { pins }, defaultOf));
     // A project's check results are its own, as the core keeps them by version.
