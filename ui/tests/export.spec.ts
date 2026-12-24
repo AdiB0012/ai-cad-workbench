@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { open } from './app';
+import { historyRows, open, steps } from './app';
 
 // Exporting a part (F-702): the menu in the part's row of the project tree,
 // or the palette, asks the core for a format. The core names the file.
@@ -25,9 +25,7 @@ function exports(page: Page) {
 test('the menu exports the part and the row names the file', async ({ page }) => {
   const { errors, outside } = await openGearbox(page);
   await page.getByRole('tab', { name: 'History' }).click();
-  const steps = page.getByRole('list', { name: 'Steps, newest first' }).getByRole('listitem');
-  await expect(steps).not.toHaveCount(0);
-  const before = await steps.allTextContents();
+  await expect(steps(page)).toHaveText(['Set plate_h', 'Set base_t']);
   await trigger(page).click();
   await expect(menu(page).getByRole('menuitem')).toHaveText([
     /^Open in Bambu Studio/,
@@ -49,8 +47,9 @@ test('the menu exports the part and the row names the file', async ({ page }) =>
   expect(await exports(page)).toEqual([
     { tool: 'export', input: { part: 'motor_mount', format: 'step' }, label: 'Export Motor mount as STEP' },
   ]);
-  // Exporting is no edit: the history has the steps it had.
-  expect(await steps.allTextContents()).toEqual(before);
+  // The history has it at its time (F-213), and undo goes on with the step before: exporting is no edit.
+  await expect(steps(page)).toHaveText(['Exported as STEP', 'Set plate_h', 'Set base_t']);
+  await expect(historyRows(page).nth(1)).toHaveAttribute('aria-current', 'step');
   // Once the model changes, the file is an earlier version: the line goes.
   await page.getByRole('button', { name: 'Undo' }).click();
   await expect(said).toBeHidden();

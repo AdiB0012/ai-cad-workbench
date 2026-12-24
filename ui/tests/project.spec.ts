@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { CommandName } from '../src/lib/core/types';
-import { open } from './app';
+import { historyRows, open, steps, undone } from './app';
 
 // The project in the window: open and new, the project tree, history with
 // undo and redo, crash recovery, failures and a busy core (spec section 7;
@@ -69,12 +69,13 @@ test('undo and redo go to the core and the history follows its patches', async (
   await expect(redo).toBeDisabled();
 
   await page.getByRole('tab', { name: 'History' }).click();
-  const history = page.getByRole('list', { name: 'Steps, newest first' });
-  await expect(history.getByRole('listitem')).toHaveText(['Set plate_h', 'Set base_t']);
-  await expect(history.getByRole('listitem').first()).toHaveAttribute('aria-current', 'step');
+  await expect(steps(page)).toHaveText(['Set plate_h', 'Set base_t']);
+  await expect(undone(page)).toHaveCount(0);
+  await expect(historyRows(page).first()).toHaveAttribute('aria-current', 'step');
 
   await page.keyboard.press('Control+Z');
-  await expect(history.getByRole('listitem')).toHaveText(['Set plate_h undone', 'Set base_t']);
+  await expect(undone(page)).toHaveText(['Set plate_h']);
+  await expect(historyRows(page).nth(1)).toHaveAttribute('aria-current', 'step');
   // The parameter comes back as the core sends it.
   await expect(panel(page).getByRole('textbox', { name: 'Expression of plate_h' })).toHaveValue('base_t * 10');
   await expect(header(page).getByRole('img', { name: 'Unsaved changes' })).toBeVisible();
@@ -83,8 +84,9 @@ test('undo and redo go to the core and the history follows its patches', async (
 
   await undo.click();
   await expect(undo).toBeDisabled();
+  await expect(undone(page)).toHaveText(['Set plate_h', 'Set base_t']);
   await page.keyboard.press('Control+Shift+Z');
-  await expect(history.getByRole('listitem')).toHaveText(['Set plate_h undone', 'Set base_t']);
+  await expect(undone(page)).toHaveText(['Set plate_h']);
 
   // Each step was based on the model revision the window showed.
   const sent = await page.evaluate(() =>
@@ -119,7 +121,7 @@ test('a crash recovery waits for the user before anything else (F-115)', async (
   await expect(dialog).toBeHidden();
   await expect(header(page)).toContainText('crashed');
   await page.getByRole('tab', { name: 'History' }).click();
-  await expect(page.getByRole('list', { name: 'Steps, newest first' }).getByRole('listitem')).toHaveText([
+  await expect(steps(page)).toHaveText([
     'Set plate_h',
     'Set base_t',
   ]);
@@ -155,8 +157,7 @@ test('two quick undos both land, each based on the step before (F-205)', async (
 
   await page.keyboard.press('Control+Z');
   await page.keyboard.press('Control+Z');
-  const history = page.getByRole('list', { name: 'Steps, newest first' });
-  await expect(history.getByRole('listitem')).toHaveText(['Set plate_h undone', 'Set base_t undone']);
+  await expect(undone(page)).toHaveText(['Set plate_h', 'Set base_t']);
   await expect(page.getByRole('alert')).toHaveCount(0);
   const sent = await page.evaluate(() =>
     window.__acwMockCore?.calls.filter((c) => c.command === 'edit_undo').map((c) => c.args),
@@ -175,9 +176,9 @@ test('a lost patch makes the window ask for a snapshot', async ({ page }) => {
   await page.evaluate(() => window.__acwMockCore?.dropPatches(1));
   await page.keyboard.press('Control+Z');
   await page.getByRole('tab', { name: 'History' }).click();
-  const history = page.getByRole('list', { name: 'Steps, newest first' });
-  await expect(history.getByRole('listitem')).toHaveText(['Set plate_h undone', 'Set base_t']);
-  expect(await calls(page, 'project_snapshot')).toBe(2);
+  await expect(undone(page)).toHaveText(['Set plate_h']);
+  await expect.poll(() => calls(page, 'project_snapshot')).toBe(2);
+  await expect(header(page).getByRole('button', { name: 'Redo' })).toBeEnabled();
 });
 
 test('a failed save shows in the status bar until a save works (NF-10)', async ({ page }) => {

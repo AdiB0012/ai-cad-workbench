@@ -2,6 +2,7 @@
 // model data (AD-01): the model's state comes only from the core.
 import { SvelteSet } from 'svelte/reactivity';
 import type { CheckName, EditResult, TreeSection } from './core';
+import type { HistoryFilter } from './history';
 import type { ModeId } from './modes';
 
 /** A side or bottom panel: open, minimized to a rail, or hidden. */
@@ -103,6 +104,8 @@ export class View {
   mode = $state<ModeId>('design');
   theme = $state<Theme>('light');
   bottomTab = $state<BottomTab>('checks');
+  /** What the History tab lists of the timeline; another project starts with all of it (F-213). */
+  historyFilter = $state<HistoryFilter>({ part: null, by: 'all' });
   /** The tab Print prep shows on the right. */
   sideTab = $state<SideTab>('assistant');
   /** The tab Assemble mode shows on the right. */
