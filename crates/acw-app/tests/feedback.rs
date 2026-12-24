@@ -246,3 +246,77 @@ fn holes_too_tight_correct_the_fit_table_and_name_the_parts_to_reprint() {
 
     run.stop();
 }
+
+/// F-904: a correction holds at the size that was printed. Moved to another
+/// size the hole is drawn as designed again, and the Checks tab says so;
+/// moved back, or undone, it takes the correction again.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn a_corrected_hole_at_another_size_takes_no_correction() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let run = window::start(dir.path(), None);
+    plate(&run, "mount", &[]);
+    run.edit(
+        "add_hole",
+        json!({ "part": "mount", "id": "vent", "intent": "Lets warm air out",
+                "on": { "face": "body.end" }, "kind": "plain", "diameter_mm": 5,
+                "depth_mm": "through", "at": [{ "id": "a", "at_mm": [30, 20] }] }),
+    );
+    let first = print(&run, "mount");
+    let tight = json!([{ "feature": "vent", "fit": "too_tight" }]);
+    report(&run, first, tight);
+    run.edit("propose_fit_correction", json!({ "part": "mount" }));
+    near(diameter(&run, "mount", "vent"), 5.1);
+
+    // The size becomes a parameter, which moves nothing.
+    run.edit(
+        "make_parameter",
+        json!({ "name": "vent_d", "intent": "The vent's diameter", "part": "mount",
+                "id": "vent", "field": "diameter_mm" }),
+    );
+    near(diameter(&run, "mount", "vent"), 5.1);
+    let waiting = || {
+        let checks = run.slices()["checks"].clone();
+        let mount = checks.as_array().unwrap().iter();
+        let mut mount = mount.filter(|c| c["part"] == "mount");
+        mount.next().unwrap()["waiting_corrections"].clone()
+    };
+    let resize = |expression: &str| {
+        run.edit(
+            "set_parameter",
+            json!({ "name": "vent_d", "value": expression, "intent": "Another size" }),
+        );
+    };
+    assert_eq!(waiting(), json!([]));
+
+    resize("8 mm");
+    near(diameter(&run, "mount", "vent"), 8.0);
+    let noted = json!([{ "feature": "vent", "made_at_mm": 5.0, "now_mm": 8.0,
+                         "from_table": false }]);
+    assert_eq!(waiting(), noted);
+    // It is a note: the part is Checked as any other.
+    checked(&run, "mount");
+    resize("5 mm");
+    near(diameter(&run, "mount", "vent"), 5.1);
+    assert_eq!(waiting(), json!([]));
+
+    // An undo brings it back as well.
+    resize("8 mm");
+    let based_on = run.slices()["project"]["revision"].clone();
+    run.invoke("edit_undo", json!({ "based_on": based_on }))
+        .unwrap();
+    near(diameter(&run, "mount", "vent"), 5.1);
+    assert_eq!(waiting(), json!([]));
+
+    // The project's files keep what waits, and at which size.
+    resize("8 mm");
+    let folder = json!({ "folder": run.project.to_str().unwrap() });
+    run.invoke("project_close", json!({})).unwrap();
+    run.invoke("project_open", folder).unwrap();
+    near(diameter(&run, "mount", "vent"), 8.0);
+    assert_eq!(waiting(), noted);
+    resize("5 mm");
+    near(diameter(&run, "mount", "vent"), 5.1);
+    assert_eq!(waiting(), json!([]));
+    run.stop();
+}

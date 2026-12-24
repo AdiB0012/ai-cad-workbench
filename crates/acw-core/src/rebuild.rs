@@ -44,7 +44,7 @@ use crate::units::Dimension;
 use acw_rules::feedback::FitBasis;
 use acw_rules::fit::FitTable;
 use acw_rules::hole;
-use acw_rules::joint::{self, PinKind};
+use acw_rules::joint::{self, DOVETAIL_WIDTH_PER_DEPTH, PinKind};
 use acw_rules::lettering;
 use acw_rules::snap;
 use acw_rules::split;
@@ -741,6 +741,22 @@ impl<'g> PinView<'g> {
             (PinKind::Alignment, PinEnd::Hole) => "an alignment pin's hole",
         }
     }
+}
+
+/// What a feature's own fit correction (F-904) comes to as the part is made
+/// and drawn now.
+#[derive(Debug, Clone, Copy, Default)]
+struct OwnFit {
+    /// The value it takes in place of the fit table's, in mm per side.
+    per_side: Option<f64>,
+    /// The size the correction was made at, where the feature has another
+    /// one now, so it takes the fit table's value.
+    waits_for_mm: Option<f64>,
+}
+
+/// `mm` kept to the micrometre, as the rules engine keeps every size.
+fn to_um(mm: f64) -> f64 {
+    (mm * 1e3).round() / 1e3
 }
 
 struct Resolver<'g> {
@@ -2259,39 +2275,34 @@ impl<'g> Resolver<'g> {
     /// needs a correction (F-904).
     fn plain_hole(&mut self, f: &Hole, diameter: f64) -> Result<f64, Error> {
         let id = f.id.as_str();
-        let per_side = match &f.fit_correction {
-            None => None,
+        let own = match &f.fit_correction {
+            None => OwnFit::default(),
             Some(correction) => {
                 let (_, table) = self.table(id, "fit_correction", "a corrected hole")?;
                 let asks = FitBasis::plain(diameter, 0.0);
-                self.per_side(id, Some(correction), &asks, table)?
+                self.own_fit(id, Some(correction), &asks, Some(diameter), table)?
             }
         };
-        let basis = FitBasis::plain(diameter, per_side.unwrap_or(0.0));
-        self.fit_points.push(FitPoint {
-            feature: id.to_string(),
-            kind: hole_kind(f.kind),
-            size: None,
-            basis,
-            own: per_side.is_some(),
-        });
+        let basis = FitBasis::plain(diameter, own.per_side.unwrap_or(0.0));
+        self.fit_point(id, hole_kind(f.kind), None, basis, Some(diameter), own);
         // Without a correction the design's own number goes out as it is.
-        Ok(per_side.map_or(diameter, |_| basis.drawn_mm))
+        Ok(own.per_side.map_or(diameter, |_| basis.drawn_mm))
     }
 
-    /// The fit value of `correction` in mm per side, where the feature has
-    /// one that holds for the target's printer and material (F-904). It must
-    /// replace the value the feature's fit rests on, `asks`, and stay
-    /// within that value's limits.
-    fn per_side(
+    /// What `correction` gives the feature, `design_mm` wide as the design
+    /// gives it (F-904). It must replace the value the feature's fit rests
+    /// on, `asks`, and stay within that value's limits. It holds for the
+    /// target's printer and material alone, and at the size it was made at.
+    fn own_fit(
         &self,
         id: &str,
         correction: Option<&FitCorrection>,
         asks: &FitBasis,
+        design_mm: Option<f64>,
         table: &FitTable,
-    ) -> Result<Option<f64>, Error> {
+    ) -> Result<OwnFit, Error> {
         let Some(correction) = correction else {
-            return Ok(None);
+            return Ok(OwnFit::default());
         };
         if correction.value != asks.value {
             return Err(self.error(
@@ -2314,9 +2325,29 @@ impl<'g> Resolver<'g> {
                 format!("{per_side} mm is not between {least} and {most} mm per side"),
             ));
         }
-        let holds = matches!(self.fits, Fits::Table { printer, .. }
+        let made_at = match &correction.at_size {
+            Some(size) => Some(self.positive(id, "fit_correction.at_size", size)?),
+            None => None,
+        };
+        let same_pair = matches!(self.fits, Fits::Table { printer, .. }
             if *printer == correction.printer && table.material == correction.material);
-        Ok(holds.then_some(per_side))
+        if !same_pair {
+            return Ok(OwnFit::default());
+        }
+        let other_size = made_at
+            .zip(design_mm)
+            .map(|(made_at, now)| (to_um(made_at), to_um(now)))
+            .filter(|(made_at, now)| made_at != now);
+        Ok(match other_size {
+            Some((made_at, _)) => OwnFit {
+                per_side: None,
+                waits_for_mm: Some(made_at),
+            },
+            None => OwnFit {
+                per_side: Some(per_side),
+                waits_for_mm: None,
+            },
+        })
     }
 
     /// Refuses a correction on a joint's end that takes nothing from the
@@ -2385,8 +2416,9 @@ impl<'g> Resolver<'g> {
         let refused = |e: acw_rules::Error| self.error(id, "size", e.to_string());
         let mut sized = hole::hole(parts, kind, size, table).map_err(refused)?;
         let mut basis = FitBasis::hole(&sized, table);
-        let own = self.per_side(id, f.fit_correction.as_ref(), &basis, table)?;
-        if let Some(per_side) = own {
+        let held = sized.held_mm;
+        let own = self.own_fit(id, f.fit_correction.as_ref(), &basis, Some(held), table)?;
+        if let Some(per_side) = own.per_side {
             let table = table.with_value(basis.value, basis.at_mm, per_side);
             sized = hole::hole(parts, kind, size, &table).map_err(refused)?;
             basis = FitBasis::hole(&sized, &table);
@@ -2402,14 +2434,8 @@ impl<'g> Resolver<'g> {
         if let Some(opening) = sized.opening_d_mm {
             out["opening_d_mm"] = json!(opening);
         }
-        self.fit_points.push(FitPoint {
-            feature: id.to_string(),
-            kind: name,
-            size: Some(size.to_string()),
-            basis,
-            own: own.is_some(),
-        });
-        self.took(id, target, table, own.is_some(), FitSize::Hole(sized));
+        self.fit_point(id, name, Some(size), basis, Some(held), own);
+        self.took(id, target, table, own, FitSize::Hole(sized));
         Ok(())
     }
 
@@ -2435,7 +2461,8 @@ impl<'g> Resolver<'g> {
     /// correction of its `own` in place of the value its fit rests on
     /// (F-904). Its numbers are then measured by the user's print, unless it
     /// takes a second value from a table that is not.
-    fn took(&mut self, id: &str, target: &str, table: &FitTable, own: bool, size: FitSize) {
+    fn took(&mut self, id: &str, target: &str, table: &FitTable, own: OwnFit, size: FitSize) {
+        let own = own.per_side.is_some();
         self.fit_uses.push(FitUse {
             feature: id.to_string(),
             target: target.to_string(),
@@ -2451,32 +2478,47 @@ impl<'g> Resolver<'g> {
         });
     }
 
-    /// Note that a print can be reported on the joint `id` (F-904).
-    fn joint_point(&mut self, id: &str, kind: &'static str, basis: FitBasis, own: bool) {
+    /// Note that a print can be reported on the hole, seat or joint `id`,
+    /// `design_mm` wide as the design gives it (F-904).
+    fn fit_point(
+        &mut self,
+        id: &str,
+        kind: &'static str,
+        size: Option<&str>,
+        basis: FitBasis,
+        design_mm: Option<f64>,
+        own: OwnFit,
+    ) {
         self.fit_points.push(FitPoint {
             feature: id.to_string(),
             kind,
-            size: None,
+            size: size.map(str::to_string),
             basis,
-            own,
+            design_mm: design_mm.map(to_um),
+            own: own.per_side.is_some(),
+            waits_for_mm: own.waits_for_mm,
         });
     }
 
-    /// The table a joint's end `id` of fit class `fit` is sized from: the
-    /// part's, with the end's own correction where it has one (F-904), and
-    /// whether it has.
+    /// The table a joint's end `id` of fit class `fit` is sized from, for a
+    /// joint `design_mm` wide as the design gives it: the part's, with the
+    /// end's own correction where that holds (F-904), and what came of the
+    /// correction.
     fn joint_table(
         &self,
         id: &str,
         fit: FitClass,
         correction: Option<&FitCorrection>,
+        design_mm: Option<f64>,
         table: &FitTable,
-    ) -> Result<(FitTable, bool), Error> {
+    ) -> Result<(FitTable, OwnFit), Error> {
         let asks = FitBasis::clearance(fit.into(), 0.0, table);
-        Ok(match self.per_side(id, correction, &asks, table)? {
-            Some(per_side) => (table.with_value(asks.value, asks.at_mm, per_side), true),
-            None => (table.clone(), false),
-        })
+        let own = self.own_fit(id, correction, &asks, design_mm, table)?;
+        let sized_by = match own.per_side {
+            Some(per_side) => table.with_value(asks.value, asks.at_mm, per_side),
+            None => table.clone(),
+        };
+        Ok((sized_by, own))
     }
 
     /// One end of a pin joint or of an alignment pin (F-503): pins standing
@@ -2498,7 +2540,8 @@ impl<'g> Resolver<'g> {
             }
             PinEnd::Hole => {
                 let (target, table) = self.table(id, "end", p.what())?;
-                let (sized_by, own) = self.joint_table(id, p.fit, p.correction, table)?;
+                let (sized_by, own) =
+                    self.joint_table(id, p.fit, p.correction, Some(diameter), table)?;
                 Some((target, table, sized_by, own))
             }
         };
@@ -2536,7 +2579,8 @@ impl<'g> Resolver<'g> {
             }
         }
         if let Some((target, table, sized_by, own)) = table {
-            self.joint_point(id, p.type_name(), FitBasis::pin(&sized, &sized_by), own);
+            let basis = FitBasis::pin(&sized, &sized_by);
+            self.fit_point(id, p.type_name(), None, basis, Some(diameter), own);
             self.took(id, target, table, own, FitSize::Pin(sized));
         }
         self.faces_on.insert(id, body);
@@ -2599,8 +2643,9 @@ impl<'g> Resolver<'g> {
             }
             SnapEnd::Catch => {
                 let (target, table) = self.table(id, "end", "a snap fit's catch")?;
+                let correction = f.fit_correction.as_ref();
                 let (sized_by, own) =
-                    self.joint_table(id, f.fit, f.fit_correction.as_ref(), table)?;
+                    self.joint_table(id, f.fit, correction, Some(width), table)?;
                 let sized = snap::catch(width, undercut, f.fit, Some(&sized_by))
                     .map_err(|e| self.error(id, "end", e.to_string()))?;
                 out["width_mm"] = json!(sized.width_mm);
@@ -2623,7 +2668,8 @@ impl<'g> Resolver<'g> {
             }
         }
         if let Some((target, table, sized_by, own, sized)) = catch {
-            self.joint_point(id, "snap_fit", FitBasis::catch(&sized, &sized_by), own);
+            let basis = FitBasis::catch(&sized, &sized_by);
+            self.fit_point(id, "snap_fit", None, basis, Some(width), own);
             self.took(id, target, table, own, FitSize::SnapCatch(sized));
         }
         if let Some(size) = hook {
@@ -2659,6 +2705,8 @@ impl<'g> Resolver<'g> {
             Some(width) => Some(self.positive(id, "width", width)?),
             None => None,
         };
+        // The tail's width at the face, which the slot takes in.
+        let neck = width.unwrap_or(DOVETAIL_WIDTH_PER_DEPTH * depth);
         let table = match f.end {
             DovetailEnd::Tail => {
                 self.no_correction(id, "a dovetail's tail", f.fit_correction.as_ref())?;
@@ -2666,8 +2714,8 @@ impl<'g> Resolver<'g> {
             }
             DovetailEnd::Slot => {
                 let (target, table) = self.table(id, "end", "a dovetail's slot")?;
-                let (sized_by, own) =
-                    self.joint_table(id, f.fit, f.fit_correction.as_ref(), table)?;
+                let correction = f.fit_correction.as_ref();
+                let (sized_by, own) = self.joint_table(id, f.fit, correction, Some(neck), table)?;
                 Some((target, table, sized_by, own))
             }
         };
@@ -2680,7 +2728,8 @@ impl<'g> Resolver<'g> {
             "depth_mm": sized.depth_mm, "extend_mm": sized.extend_mm,
         });
         if let Some((target, table, sized_by, own)) = table {
-            self.joint_point(id, "dovetail", FitBasis::dovetail(&sized, &sized_by), own);
+            let basis = FitBasis::dovetail(&sized, &sized_by);
+            self.fit_point(id, "dovetail", None, basis, Some(neck), own);
             self.took(id, target, table, own, FitSize::Dovetail(sized));
         }
         self.faces_on.insert(id, body);
@@ -2815,7 +2864,8 @@ impl<'g> Resolver<'g> {
         }
         let table = if f.shape.takes_fit(f.end) {
             let (target, table) = self.table(id, "fit", &format!("the {shape}"))?;
-            let (sized_by, own) = self.joint_table(id, fit, f.fit_correction.as_ref(), table)?;
+            let correction = f.fit_correction.as_ref();
+            let (sized_by, own) = self.joint_table(id, fit, correction, layout.width_mm, table)?;
             Some((target, table, sized_by, own))
         } else {
             None
@@ -2835,7 +2885,8 @@ impl<'g> Resolver<'g> {
             // Only a socket takes the other piece in, so only its fit can be
             // reported on (F-904).
             if f.end == SplitEnd::Socket {
-                self.joint_point(id, "split_joint", FitBasis::split(&sized, &sized_by), own);
+                let basis = FitBasis::split(&sized, &sized_by);
+                self.fit_point(id, "split_joint", None, basis, layout.width_mm, own);
             }
             self.took(id, target, table, own, FitSize::Split(sized));
         }

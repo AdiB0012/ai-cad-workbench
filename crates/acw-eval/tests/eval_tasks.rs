@@ -730,6 +730,25 @@ fn a_wrong_part_of_the_car_fails_the_check_that_names_the_mistake() {
         ["section Z at 40 mm", "section Z at 75 mm"]
     );
 
+    // A web that is 1 mm too thick: the part's box does not show it.
+    let result = planted.run(&mut h, "car-wheel", |a| {
+        let web = input(a, "add_extrude", Some("web"));
+        assert_eq!(web["distance_mm"], 5);
+        web["distance_mm"] = json!(6);
+    });
+    assert_eq!(failed(&result), ["volume 25351 mm³"]);
+
+    // The wing's threads 1 mm too high on one side: the four of them are
+    // still there, as far apart as they should be.
+    let result = planted.run(&mut h, "car-rear-wing", |a| {
+        let threads = input(a, "add_hole", Some("threads_right"));
+        for hole in threads["at"].as_array_mut().unwrap() {
+            assert_eq!(hole["at_mm"][1], 4);
+            hole["at_mm"][1] = json!(5);
+        }
+    });
+    assert_eq!(failed(&result), ["hole tapped M3 x1", "hole tapped M3 x1"]);
+
     // The larger bearing goes into the hub as it was.
     let result = planted.run_rounds(&mut h, "car-wheel", 3, |a| {
         let last = a.replies.iter_mut().rfind(|r| r.calls.len() == 3).unwrap();

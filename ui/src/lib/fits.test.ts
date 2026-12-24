@@ -15,6 +15,7 @@ import {
   partSizeLine,
   saidLine,
   sizeLine,
+  waitingDetail,
 } from './fits';
 import { setLocale } from './i18n/index.svelte';
 import { readable } from './names.svelte';
@@ -128,6 +129,12 @@ describe('the flag on default fits (F-501)', () => {
     // Another calibration flags it again.
     const other: Library = { ...LIBRARY, calibrated: new Map([['bambu-lab-p1s petg', { ...CALIBRATED, hole_shrink_mm: 0.15 }]]) };
     expect(mockFitFlag(lid!, moved.model, other)).toMatchObject({ calibrated: true, ready: [PETG.name] });
+  });
+
+  it('flags a hole whose correction was made at another size, as it takes the table again (F-904)', () => {
+    const corrected = (at_mm: number) => mockFitFlag(LID, project(LID), EMPTY, { 'lid/inserts': { per_side: 0.25, at_mm } });
+    expect(corrected(4)).toBeNull();
+    expect(corrected(5.6)?.features).toEqual(['inserts']);
   });
 
   it('finds the calibration of a material the user added by the material it builds with', () => {
@@ -289,6 +296,16 @@ describe('fit feedback in words (F-904)', () => {
   it('finds the feature a face belongs to', () => {
     // A hole's wall, a pattern's copy, and a face an edit split.
     expect(['inserts[c1].wall', 'ring[2]/seat[c].floor', 'base.side[front]'].map(featureOfFace)).toEqual(['inserts', 'ring', 'base']);
+  });
+
+  it('words a correction that was made at another size', () => {
+    const vent = { feature: 'vent', made_at_mm: 5, now_mm: 8, from_table: false };
+    expect(waitingDetail('lid', vent)).toBe('Vent was corrected from a print at 5.00 mm. At 8.00 mm it is drawn as designed. Print it to see how it fits.');
+    expect(waitingDetail('lid', { feature: 'inserts', made_at_mm: 4, now_mm: 5.6, from_table: true })).toBe(
+      "Inserts was corrected from a print at 4.00 mm. At 5.60 mm it takes the fit table's value. Print it to see how it fits.",
+    );
+    setLocale('de');
+    expect(waitingDetail('lid', vent)).toBe('Vent wurde nach einem Druck mit 5,00 mm korrigiert. Mit 8,00 mm gilt das Maß aus dem Entwurf. Ein Druck zeigt, wie es passt.');
   });
 
   it('words a report and a correction', () => {
