@@ -138,12 +138,11 @@ test('an expression sets a parameter, and a refusal says why', async ({ page }) 
 test('each feature shows why it exists, and its properties say who wrote that and when', async ({ page }) => {
   const { errors } = await openGearbox(page);
   const features = panel(page).getByRole('listbox', { name: 'Features of Motor mount' });
-  // The tree cuts the reason to one line; the whole text stays in the title.
+  // The line says what the feature is; the reason stands in its tooltip, under the id.
   const holes = features.getByRole('option', { name: /^Bolt holes/ });
-  await expect(holes).toContainText('M3 clearance for the motor flange screws');
-  await expect(holes.getByTitle('M3 clearance for the motor flange screws')).toBeVisible();
-  // A screen reader hears the id and the type as the name, and the reason as the description.
-  await expect(holes).toHaveAccessibleName('Bolt holes hole');
+  await expect(holes).toHaveAttribute('title', 'bolt_holes · Hole Ø3.2 × 4\nM3 clearance for the motor flange screws');
+  // A screen reader hears the name and what the feature is, then the reason as the description.
+  await expect(holes).toHaveAccessibleName('Bolt holes Hole Ø3.2 × 4');
   await expect(holes).toHaveAccessibleDescription('M3 clearance for the motor flange screws');
 
   await holes.click();
@@ -162,7 +161,7 @@ test('a feature whose reason is lost says so', async ({ page }) => {
   await panel(page).getByRole('button', { name: 'Open project…' }).click();
   const features = panel(page).getByRole('listbox', { name: 'Features of Motor mount' });
   const corners = features.getByRole('option', { name: /^Corners/ });
-  await expect(corners).toContainText('No reason recorded');
+  await expect(corners).toContainText('no reason');
   await expect(corners).toHaveAccessibleDescription('No reason recorded');
   await corners.click();
   await expect(properties(page)).toContainText('intent.jsonl has no record of why this feature exists');
@@ -171,7 +170,8 @@ test('a feature whose reason is lost says so', async ({ page }) => {
 
 test('a picked feature shows its inputs and changes through set_feature', async ({ page }) => {
   await openGearbox(page);
-  await expect(properties(page)).toContainText('Select a feature to see its properties.');
+  // Until a feature is picked, the list stands alone.
+  await expect(properties(page)).toHaveCount(0);
   const features = panel(page).getByRole('listbox', { name: 'Features of Motor mount' });
   await features.getByRole('option', { name: /Bolt holes/ }).click();
   await expect(features.getByRole('option', { name: /Bolt holes/ })).toHaveAttribute('aria-selected', 'true');
@@ -280,6 +280,7 @@ test('the feature list works from the keyboard, and double-click edits', async (
 
 test('a feature its tool cannot change yet is read-only, but can be suppressed', async ({ page }) => {
   await openGearbox(page);
+  await panel(page).getByRole('button', { name: 'Spur gear', exact: true }).click();
   await panel(page).getByRole('listbox', { name: 'Features of Spur gear' }).getByRole('option', { name: /^Hub/ }).click();
   const props = properties(page);
   await expect(props).toContainText('In this version a loft can only be suppressed or moved.');
@@ -319,6 +320,7 @@ test('a count moves in whole steps', async ({ page }) => {
 
 test("a pattern's count is edited in its group, and lists say they are not edited here", async ({ page }) => {
   await openGearbox(page);
+  await panel(page).getByRole('button', { name: 'Spur gear', exact: true }).click();
   await panel(page).getByRole('listbox', { name: 'Features of Spur gear' }).getByRole('option', { name: /^Ring/ }).click();
   const props = properties(page);
   await expect(props).toContainText('Lists, such as hole positions, are shown here but not edited yet.');
@@ -355,8 +357,7 @@ test('another project starts with no pick and no answer', async ({ page }) => {
   await page.getByRole('main', { name: 'Your projects' }).getByRole('button', { name: 'Open project…' }).click();
   await expect(page.getByRole('banner')).toContainText('gearbox');
 
-  await expect(properties(page)).toContainText('Select a feature to see its properties.');
-  await expect(properties(page).getByRole('status')).toHaveCount(0);
+  await expect(properties(page)).toHaveCount(0);
   // With nothing picked, Tab reaches each list at its first feature.
   await expect(features.getByRole('option', { name: /^Outline/ })).toHaveAttribute('tabindex', '0');
   await expect(features.getByRole('option', { name: /^Corners/ })).toHaveAttribute('tabindex', '-1');

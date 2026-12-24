@@ -7,7 +7,7 @@
 import { facesNamed, resultLabel, statusName } from './checks';
 import type { CheckName, CheckResult, PartChecks, SizeChange } from './core';
 import { t } from './i18n/index.svelte';
-import { partName } from './names.svelte';
+import { featureName, partName } from './names.svelte';
 import type { LabelKind } from './viewport/label-places';
 import type { EdgeRef, FaceRef } from './viewport/measure';
 import type { EdgesBetween, FaceAt, LabelPlace } from './viewport/scene';
@@ -25,19 +25,26 @@ export interface ViewLabel {
   sign?: { status: 'warn' | 'fail'; action: string; title: string };
 }
 
-/** A picked face or edge, and where it shows. */
+/** A picked face or edge, or all that a feature made, and where it shows. */
 interface Named {
-  reference: FaceRef | EdgeRef;
+  part: string;
+  reference: FaceRef | EdgeRef | { feature: string };
   faces: FaceAt[];
   edges: EdgesBetween[];
 }
 
-/** The name of each picked face and edge. Two of them may share a name, as two holes of one feature do. */
+/** What `reference` of `part` reads as on the model. */
+function nameOf(part: string, reference: Named['reference']): string {
+  if ('feature' in reference) return featureName(part, reference.feature);
+  return 'face' in reference ? reference.face : t('labels.edge', { a: reference.edge[0], b: reference.edge[1] });
+}
+
+/** The name of each picked thing. Two of them may share a name, as two holes of one feature do. */
 export function nameLabels(picked: readonly Named[]): ViewLabel[] {
-  return picked.map(({ reference, faces, edges }, i) => ({
+  return picked.map(({ part, reference, faces, edges }, i) => ({
     id: `name:${i}`,
     kind: 'name',
-    text: 'face' in reference ? reference.face : t('labels.edge', { a: reference.edge[0], b: reference.edge[1] }),
+    text: nameOf(part, reference),
     places: [...faces.map((face) => ({ ghost: false, face })), ...edges.map((edge) => ({ ghost: false, edge }))],
   }));
 }

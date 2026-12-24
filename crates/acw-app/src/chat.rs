@@ -360,6 +360,7 @@ pub fn to_agent(selected: &Selected) -> acw_agent::Selected {
         Kind::Face => "face",
         Kind::Edge => "edge",
         Kind::Part => "part",
+        Kind::Feature => "feature",
     };
     acw_agent::Selected {
         part: selected.part.clone(),

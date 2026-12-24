@@ -8,7 +8,7 @@
 //! and the slicer that opens the user's parts (F-509) live here. No secret
 //! does: keys stay in the OS keychain (F-306).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
@@ -29,10 +29,10 @@ pub const SET_ASIDE: &str = "settings.unreadable.json";
 /// The version of the file's layout. Version 1 had no models, version 2
 /// no Claude subscription, version 3 no capabilities set by hand, version
 /// 4 no turn limits, version 5 no prices or budgets, version 6 no printer,
-/// version 7 no first-run guide, version 8 no slicer and version 9 no
-/// switch for the assistant's pictures; each reads as version 10 with the
-/// defaults of what it lacked.
-const SCHEMA_VERSION: u32 = 10;
+/// version 7 no first-run guide, version 8 no slicer, version 9 no switch
+/// for the assistant's pictures and version 10 no folded sections; each
+/// reads as version 11 with the defaults of what it lacked.
+const SCHEMA_VERSION: u32 = 11;
 
 /// The app's own settings.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -64,10 +64,40 @@ pub struct AppSettings {
     /// then, and in files before version 9: the first one found opens them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub slicer: Option<SlicerChoice>,
+    /// How the user left the project panel. Missing until they fold a
+    /// section, and from files before version 11: every section is open.
+    #[serde(default, skip_serializing_if = "PanelSettings::is_open")]
+    pub panel: PanelSettings,
 }
 
 fn yes() -> bool {
     true
+}
+
+/// How the user left the project panel (spec section 7, "Layout").
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PanelSettings {
+    /// The sections that are folded away.
+    pub closed: BTreeSet<Section>,
+}
+
+impl PanelSettings {
+    /// Whether every section is open.
+    fn is_open(&self) -> bool {
+        self.closed.is_empty()
+    }
+}
+
+/// A section of the project panel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Section {
+    Parts,
+    Components,
+    Features,
+    Prints,
+    Parameters,
 }
 
 impl Default for AppSettings {
@@ -81,6 +111,7 @@ impl Default for AppSettings {
             printer: None,
             first_run: None,
             slicer: None,
+            panel: PanelSettings::default(),
         }
     }
 }
@@ -102,6 +133,7 @@ impl AppSettings {
             && (v >= 8 || self.first_run.is_none())
             && (v >= 9 || self.slicer.is_none())
             && (v >= 10 || self.looks_at_pictures)
+            && (v >= 11 || self.panel.is_open())
     }
 }
 
@@ -686,7 +718,7 @@ mod tests {
         assert_eq!(
             text,
             r#"{
-  "schema_version": 10,
+  "schema_version": 11,
   "local_only": true,
   "models": {
     "provider": null,
@@ -813,6 +845,33 @@ mod tests {
         let loaded =
             read(r#"{"schema_version": 9, "local_only": false, "looks_at_pictures": false}"#);
         assert!(loaded.unreadable.is_some());
+    }
+
+    #[test]
+    fn the_folded_sections_are_kept_and_a_version_10_file_has_none() {
+        let dir = TempDir::new().unwrap();
+        let read = |text: &str| {
+            fs::write(dir.path().join(FILE), text).unwrap();
+            load(dir.path())
+        };
+        let loaded = read(r#"{"schema_version": 10, "local_only": false}"#);
+        assert_eq!(loaded.unreadable, None);
+        assert!(loaded.settings.panel.closed.is_empty());
+        let folded = AppSettings {
+            panel: PanelSettings {
+                closed: BTreeSet::from([Section::Components, Section::Parameters]),
+            },
+            ..loaded.settings
+        };
+        save(dir.path(), &folded).unwrap();
+        assert_eq!(load(dir.path()).settings, folded);
+        for text in [
+            // A version 10 file cannot say what only version 11 knows.
+            r#"{"schema_version": 10, "local_only": false, "panel": {"closed": ["parts"]}}"#,
+            r#"{"schema_version": 11, "local_only": false, "panel": {"closed": ["cellar"]}}"#,
+        ] {
+            assert!(read(text).unreadable.is_some(), "{text}");
+        }
     }
 
     #[test]
@@ -1014,7 +1073,7 @@ mod tests {
         // A version 3 file cannot name what only a later version knows.
         fs::write(
             dir.path().join(FILE),
-            text.replace("\"schema_version\": 10", "\"schema_version\": 3"),
+            text.replace("\"schema_version\": 11", "\"schema_version\": 3"),
         )
         .unwrap();
         assert!(load(dir.path()).unreadable.is_some());
@@ -1161,7 +1220,7 @@ mod tests {
             "{ not json",
             "{\"schema_version\": 1}",
             "{\"schema_version\": 0, \"local_only\": false}",
-            "{\"schema_version\": 11, \"local_only\": false}",
+            "{\"schema_version\": 12, \"local_only\": false}",
             "{\"schema_version\": 6, \"local_only\": false, \"printer\": \"bambu-lab-p1s\"}",
             "{\"schema_version\": 1, \"local_only\": false, \"extra\": 1}",
             "{\"schema_version\": 2, \"local_only\": false, \"models\": {\"provider\": \"ollama\"}}",

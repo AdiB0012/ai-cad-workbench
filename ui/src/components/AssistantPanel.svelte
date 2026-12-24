@@ -911,6 +911,7 @@
     display: inline-flex;
     align-items: center;
     gap: 4px;
+    box-sizing: border-box;
     max-width: 100%;
     padding: 2px 4px 2px 8px;
     border: 1px solid var(--card-line);

@@ -28,7 +28,10 @@ const sent = (page: Page) =>
 
 test('a print is recorded as one undo step, and an edit makes it outdated (F-903)', async ({ page }) => {
   const { errors, outside } = await openProject(page);
-  await expect(prints(page)).toContainText('Select a part to see its prints and mark it as printed.');
+  // The first part is open until another one comes into view.
+  await expect(prints(page)).toContainText('No print of Motor mount is recorded yet.');
+  await panel(page).getByRole('button', { name: 'Spur gear', exact: true }).click();
+  await expect(prints(page)).toContainText('No print of Spur gear is recorded yet.');
   await panel(page).getByRole('button', { name: 'Motor mount', exact: true }).click();
   await expect(prints(page)).toContainText('No print of Motor mount is recorded yet.');
 

@@ -30,9 +30,9 @@ afterEach(() => setLocale('en'));
 describe('nameLabels', () => {
   it('names a picked face and an edge, and keeps two of one name apart', () => {
     const labels = nameLabels([
-      { reference: { face: 'base.end' }, faces: [{ body: 'a', face: 1 }], edges: [] },
-      { reference: { face: 'base.end' }, faces: [{ body: 'b', face: 0 }], edges: [] },
-      { reference: { edge: ['base.end', 'base.side[front]'] }, faces: [], edges: [{ body: 'a', a: [1], b: [2] }] },
+      { part: 'mount', reference: { face: 'base.end' }, faces: [{ body: 'a', face: 1 }], edges: [] },
+      { part: 'mount', reference: { face: 'base.end' }, faces: [{ body: 'b', face: 0 }], edges: [] },
+      { part: 'mount', reference: { edge: ['base.end', 'base.side[front]'] }, faces: [], edges: [{ body: 'a', a: [1], b: [2] }] },
     ]);
     expect(labels.map((l) => l.text)).toEqual(['base.end', 'base.end', 'Edge base.end, base.side[front]']);
     expect(new Set(labels.map((l) => l.id)).size).toBe(3);

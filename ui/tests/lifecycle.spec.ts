@@ -19,9 +19,9 @@ async function openProject(page: Page, folder: string) {
 test('each part shows its lifecycle status beside its name', async ({ page }) => {
   const { errors } = await openProject(page, '/projects/workshop');
   await expect(panel(page).getByRole('region', { name: 'Parts' }).locator('.part')).toHaveText([
-    'Motor mount',
-    'Spur gear',
-    'Cover',
+    'Motor mount Modeled · 1 warning',
+    'Spur gear Printed',
+    'Cover Planned',
   ]);
   await expect(statuses(page)).toHaveText(['Modeled · 1 warning', 'Printed', 'Planned']);
   // The tooltip says what the status means, and why a part is held (AD-17).
@@ -35,6 +35,7 @@ test('each part shows its lifecycle status beside its name', async ({ page }) =>
 
 test('a geometry edit outdates a print, an edit elsewhere leaves it, undo brings it back', async ({ page }) => {
   await openProject(page, '/projects/workshop');
+  await panel(page).getByRole('button', { name: 'Spur gear', exact: true }).click();
   const features = panel(page).getByRole('listbox', { name: 'Features of Spur gear' });
   await features.getByRole('option', { name: /^Blank/ }).click();
   const properties = panel(page).getByRole('region', { name: 'Properties' });
@@ -68,14 +69,14 @@ test('passing checks make a part Checked, its slicer file Print-ready, and a fin
   await page.getByRole('menu', { name: 'Export Motor mount' }).getByRole('menuitem', { name: /^For the slicer/ }).click();
   await expect(statuses(page)).toHaveText(['Print-ready', 'Checked']);
   await expect(statuses(page).first()).toHaveAttribute('title', 'Checked, and placed in a 3MF for the slicer.');
-  // The status stays beside the export button, and the lines that name the
-  // file keep the row's whole width.
+  // The status stays beside the part's name, and the lines that name the
+  // file keep the panel's whole width.
   const status = await statuses(page).first().boundingBox();
-  const button = await panel(page).getByRole('button', { name: 'Export Motor mount' }).boundingBox();
+  const name = await panel(page).getByRole('button', { name: 'Motor mount', exact: true }).boundingBox();
   const saved = await panel(page).getByText(/^Saved exports\/Motor mount-/).boundingBox();
   const parts = await panel(page).getByRole('region', { name: 'Parts' }).boundingBox();
-  if (!status || !button || !saved || !parts) throw new Error('a box is missing');
-  expect(Math.abs(status.y + status.height / 2 - (button.y + button.height / 2))).toBeLessThan(4);
+  if (!status || !name || !saved || !parts) throw new Error('a box is missing');
+  expect(Math.abs(status.y + status.height / 2 - (name.y + name.height / 2))).toBeLessThan(4);
   expect(saved.width).toBeGreaterThan(parts.width * 0.8);
   // A click on the status is a click beside the menu: it closes.
   await panel(page).getByRole('button', { name: 'Export Motor mount' }).click();

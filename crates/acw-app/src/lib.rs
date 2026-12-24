@@ -200,6 +200,7 @@ pub fn builder<R: Runtime>(builder: tauri::Builder<R>, shell: Shell) -> tauri::B
             commands::build_pictures,
             commands::limits_set,
             commands::looks_set,
+            commands::panel_set,
             commands::price_set,
             commands::budget_set,
             commands::chat_attach_image,

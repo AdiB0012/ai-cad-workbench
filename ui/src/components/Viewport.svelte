@@ -6,6 +6,7 @@
   import { partName } from '../lib/names.svelte';
   import type { EditMenu } from '../lib/menu/edit-menu.svelte';
   import { checkName, facesNamed } from '../lib/checks';
+  import { madeBy } from '../lib/fits';
   import { findingAction, nameLabels, openFindings, signLabels, sizeLabels, type ViewLabel } from '../lib/labels';
   import type { Theme, View } from '../lib/view.svelte';
   import { Framing } from '../lib/viewport/framing';
@@ -191,7 +192,7 @@
     }
   }
 
-  /** The faces and edges of the parts in view that the selection names, at each place of a part. */
+  /** The faces and edges of the parts in view that the selection names, or that its features made, at each place of a part. */
   function marks(selection: Selected[]): { faces: FaceAt[]; edges: EdgesBetween[] } {
     const faces: FaceAt[] = [];
     const edges: EdgesBetween[] = [];
@@ -201,6 +202,10 @@
         const carrying = (name: string) => names.flatMap((own, i) => (own.includes(name) ? [i] : []));
         if (!reference) {
           names.forEach((_, face) => faces.push({ body: key, face }));
+        } else if ('feature' in reference) {
+          names.forEach((own, face) => {
+            if (own.some((name) => madeBy(reference.feature, name))) faces.push({ body: key, face });
+          });
         } else if ('face' in reference) {
           for (const face of carrying(reference.face)) faces.push({ body: key, face });
         } else {
@@ -849,12 +854,12 @@
     if (!labelled) return [];
     const names = nameLabels(
       measuring
-        ? picks.flatMap(({ at, picked: { ref } }) => {
+        ? picks.flatMap(({ at, picked: { part, ref } }) => {
             const where = 'face' in at ? { faces: [at], edges: [] } : { faces: [], edges: [betweenFaces(at)] };
-            return ref ? [{ reference: ref, ...where }] : [];
+            return ref ? [{ part, reference: ref, ...where }] : [];
           })
         : // A picked part has no name beside it: its whole body is marked.
-          pickedRefs.flatMap((selected) => (selected.reference ? [{ reference: selected.reference, ...marks([selected]) }] : [])),
+          pickedRefs.flatMap((selected) => (selected.reference ? [{ part: selected.part, reference: selected.reference, ...marks([selected]) }] : [])),
     );
     const hidden = hiddenParts();
     const sizes = sizeLabels(drafted?.sizes ?? [], inGhost.filter((s) => !hidden.has(s.part)));

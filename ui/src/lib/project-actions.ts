@@ -80,8 +80,12 @@ export function registerExportActions(actions: Actions, state: CoreState, view: 
   // parameter, never part of a key.
   const openLabel = (): MessageKey => (state.slicer.in_use === null ? 'slicer.openPart' : 'slicer.openPartIn');
   const openParams = () => ({ part: partName(part), slicer: state.slicer.in_use ?? '' });
-  const open = () => {
+  const showRow = () => {
     view.expand('project');
+    view.fold('parts', false);
+  };
+  const open = () => {
+    showRow();
     void state.openInSlicer(part, t(openLabel(), openParams()));
   };
   const removes = EXPORT_KINDS.map((kind) => {
@@ -92,7 +96,7 @@ export function registerExportActions(actions: Actions, state: CoreState, view: 
       label: () => label,
       params,
       run: () => {
-        view.expand('project');
+        showRow();
         void state.exportPart(part, kind.id, t(label, params()));
       },
     });

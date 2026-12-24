@@ -1,5 +1,6 @@
 <script lang="ts">
-  // The picked feature's properties (F-107). First why the feature exists,
+  // The picked feature's properties (F-107), below the list of the open
+  // part's features while it is one of them. First why the feature exists,
   // who wrote that and when (F-207). Each input shows as its add tool takes
   // it; a changed field goes to the core as one set_feature call and comes
   // back as a patch. Suppressing and moving are registered actions (NF-20).
@@ -18,6 +19,7 @@
   import { t } from '../lib/i18n/index.svelte';
   import { fullName } from '../lib/names.svelte';
   import { byline } from '../lib/intent';
+  import { openedPart, openPart } from '../lib/project-tree';
   import type { View } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
   import EditResultLine from './EditResultLine.svelte';
@@ -27,6 +29,7 @@
   const actions = getContext<Actions>('actions');
   const view = getContext<View>('view');
   const selection = $derived(core.selection);
+  const shown = $derived(selection !== null && selection.part === openedPart(core, view)?.id);
   /** Tells the picked feature from the others, and what it is called. */
   const key = $derived(selection ? `${selection.part}.${selection.feature.id}` : '');
   const name = $derived(selection ? fullName(selection.part, selection.feature.id) : '');
@@ -91,7 +94,8 @@
         params: () => ({ what: sizeLabel(size, t), feature: name, count: String(size.places), value: size.value }),
         run: () => {
           naming = { feature: key, field: size.field, name: suggestName(sel.part, sel.feature, size, taken) };
-          view.showTree();
+          openPart(core, view, sel.part);
+          view.showTree('features');
           void tick().then(() => nameField?.select());
         },
       }),
@@ -165,9 +169,9 @@
   {/if}
 {/snippet}
 
-<section class="properties" bind:this={panel} tabindex="-1" aria-labelledby="feature-properties">
-  <h3 id="feature-properties">{t('properties.title')}</h3>
-  {#if selection}
+{#if selection && shown}
+  <section class="properties" bind:this={panel} tabindex="-1" aria-labelledby="feature-properties">
+    <h4 id="feature-properties">{t('properties.title')}</h4>
     <p class="which">
       <span class="name" title={key}>{name}</span>
       <span class="kind">{selection.feature.kind}</span>
@@ -219,7 +223,7 @@
       {/each}
     </dl>
     {#if inLists.length > 0}
-      <h4 id="feature-sizes">{t('properties.sizes')}</h4>
+      <h5 id="feature-sizes">{t('properties.sizes')}</h5>
       <ul class="sizes" aria-labelledby="feature-sizes">
         {#each inLists as size (size.field)}
           <li title={size.field}>
@@ -234,20 +238,24 @@
     {#if last}
       <EditResultLine result={last} />
     {/if}
-  {:else}
-    <p class="empty">{t('properties.none')}</p>
-  {/if}
-</section>
+  </section>
+{/if}
 
 <style>
+  /* It belongs to the row above it, so a line at its side ties it to the list. */
+  .properties {
+    margin: 6px 8px 4px 22px;
+    padding: 2px 0 2px 10px;
+    border-left: 2px solid var(--accent-soft);
+  }
   .properties:focus {
     outline: none;
   }
   .properties:focus-visible {
     outline: 2px solid var(--accent);
-    outline-offset: 4px;
+    outline-offset: 2px;
   }
-  h3 {
+  h4 {
     margin: 0 0 6px;
     font-size: 12px;
     font-weight: 600;
@@ -311,8 +319,7 @@
     color: var(--muted);
     opacity: 0.6;
   }
-  .note,
-  .empty {
+  .note {
     color: var(--muted);
     margin: 0 0 6px;
     font-size: 12px;
@@ -360,7 +367,7 @@
     width: 22px;
     height: 22px;
   }
-  h4 {
+  h5 {
     margin: 10px 0 4px;
     font-size: 12px;
     font-weight: 600;
