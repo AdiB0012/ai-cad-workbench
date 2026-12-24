@@ -18,6 +18,12 @@
 //! user's Accept or Reject, with the verdict on the card. The ghost and
 //! the changed-parameter list come with F-205.
 //!
+//! Look (F-206): once Verify has passed a build, the model gets pictures of
+//! the parts the build changed and may repair what looks wrong, at most
+//! [`MAX_LOOKS`] times. What it repairs is measured again, and a build that
+//! Verify has passed is never lost to a look: whatever ends the turn then,
+//! the build waits for the user as Verify passed it ([`look`]).
+//!
 //! Guardrails (F-209): every turn runs under [`Limits`] on its tool calls,
 //! its time, its tokens and their cost. A turn that reaches one stops
 //! cleanly, and its last reply says which. A plan that needs more tool
@@ -52,6 +58,7 @@
 //! ([`saved`]).
 
 pub mod context;
+pub mod look;
 pub mod saved;
 mod toolbox;
 
@@ -72,6 +79,7 @@ pub use acw_tools::policy::Confirm;
 use acw_tools::tools::submit_plan::MAX_CALLS;
 pub use acw_tools::tools::submit_plan::SubmitPlanInput as PlanInput;
 pub use acw_tools::verify::{Check, Depth, Status, Verdict};
+pub use look::{LOOK, Look, MAX_LOOKS};
 pub use toolbox::{USE_TOOL, offered};
 
 /// The largest image a message takes: the smallest limit of the R1
@@ -257,7 +265,8 @@ pub const THINKING_MAX_TOKENS: u32 = 32_000;
 /// How many times Verify measures one build: the first time, and after
 /// each of the model's fixes. A build still failing after the last one
 /// waits for the user with its verdict (architecture, "Agent phases":
-/// bounded retries).
+/// bounded retries). Each look the model took at the build allows one more,
+/// for what it repaired there (F-206).
 pub const MAX_VERIFY_ROUNDS: usize = 3;
 
 /// The instructions before every conversation. They stay the same for
@@ -431,6 +440,11 @@ pub struct Entry {
     /// What Verify measured when this reply ended the build without a call
     /// (F-204, AD-18).
     pub verdict: Option<Verdict>,
+    /// The parts whose pictures the model got after that (F-206).
+    pub looked: Vec<String>,
+    /// What the build changed since the model looked at it was taken back
+    /// here: the build is as Verify passed it before the look (F-206).
+    pub taken_back: bool,
     /// The limit the turn reached at this reply (F-209).
     pub limit: Option<Reached>,
     /// The model reasoned in this reply, whether or not its reasoning came
@@ -453,6 +467,8 @@ impl Entry {
             answers: Vec::new(),
             approval: None,
             verdict: None,
+            looked: Vec::new(),
+            taken_back: false,
             limit: None,
             thought: false,
         }
@@ -535,6 +551,10 @@ pub struct Plan {
     pub verdict: Option<Verdict>,
     /// How many times Verify measured the build.
     pub rounds: usize,
+    /// Whether the pictures the model looked at last show the build as it
+    /// ended (F-206); `None` when it looked at none. The conversation's
+    /// file leaves it out: it is about a change that waits for the user.
+    pub seen: Option<bool>,
     /// The reply the build ended with.
     pub ended: Option<u64>,
 }
@@ -567,6 +587,13 @@ pub trait Host {
     /// Why the turn was stopped from outside: the user's Stop, or its time
     /// limit. `None` while it runs.
     fn stopped(&self) -> Option<Cause>;
+    /// Draws the parts whose shape the turn changed, for the model to look
+    /// at (F-206). `None` when there is nothing to see.
+    fn look(&mut self) -> Option<Look>;
+    /// How far the turn has changed the model, for [`Host::back_to`].
+    fn mark(&self) -> usize;
+    /// Takes back what the turn changed since `mark`.
+    fn back_to(&mut self, ctx: &Context, mark: usize);
 }
 
 /// What the app answers for a call that ran.
@@ -913,6 +940,17 @@ struct Fit {
     cut: bool,
 }
 
+/// The build as Verify passed it, while the model looks at its pictures and
+/// repairs what looks wrong (F-206).
+#[derive(Debug, Clone, PartialEq)]
+struct Passed {
+    verdict: Verdict,
+    /// Where the staged workspace stood ([`Host::mark`]).
+    mark: usize,
+    /// The model has changed the build since.
+    changed: bool,
+}
+
 /// The assistant panel's conversation (F-200).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Conversation {
@@ -952,6 +990,15 @@ pub struct Conversation {
     session: Tally,
     /// The reply's calls while one waits for the user's click.
     pending: Option<Pending>,
+    /// Whether the model looks at pictures of what it built (F-206), for the
+    /// next turn, and for the turn under way or the last one.
+    looks: bool,
+    turn_looks: bool,
+    /// The pictures of the turn under way, or of the last one, by the reply
+    /// Verify followed.
+    pictures: BTreeMap<u64, Look>,
+    /// The build as Verify passed it before the model's last look.
+    passed: Option<Passed>,
     /// What the model in use can do (F-302).
     abilities: Abilities,
     /// What the model of the turn under way, or of the last one, could do
@@ -1017,6 +1064,10 @@ impl Conversation {
             spent: Spent::default(),
             session: Tally::default(),
             pending: None,
+            looks: true,
+            turn_looks: true,
+            pictures: BTreeMap::new(),
+            passed: None,
             abilities: Abilities::default(),
             turn_abilities: Abilities::default(),
             summary: None,
@@ -1058,6 +1109,16 @@ impl Conversation {
     /// The limits of the turn under way, or of the last one.
     pub fn turn_limits(&self) -> Limits {
         self.turn_limits
+    }
+
+    /// Whether the model looks at pictures of what it built, from the next
+    /// turn on (F-206).
+    pub fn set_looks(&mut self, looks: bool) {
+        self.looks = looks;
+    }
+
+    pub fn looks(&self) -> bool {
+        self.looks
     }
 
     /// The price of the model the next turn talks to; `None` when it is
@@ -1533,6 +1594,9 @@ impl Conversation {
             cost_usd: self.price.map(|_| 0.0),
         };
         self.turn_abilities = self.abilities;
+        self.turn_looks = self.looks;
+        self.pictures.clear();
+        self.passed = None;
         self.fit = Fit::default();
         self.next_reply()
     }
@@ -1571,6 +1635,12 @@ impl Conversation {
     /// ends otherwise, stopped, failed, cut off or at a limit, keeps
     /// nothing: the app discards its workspace.
     ///
+    /// Before a build that Verify passed waits for the user, the model
+    /// looks at pictures of it (F-206). When it changes nothing, Verify's
+    /// word stands; when it repairs something, Verify measures again.
+    /// However the turn ends from then on, the build stays as Verify passed
+    /// it.
+    ///
     /// A call that waits for the user's click pauses the turn: the reply's
     /// later calls wait with it until [`Conversation::confirm`] (F-209,
     /// NF-12). A turn stopped from outside, by the user or its time limit,
@@ -1604,13 +1674,13 @@ impl Conversation {
         let reply = match outcome {
             Outcome::Ended(reply) => reply,
             Outcome::Stopped(cause) => {
-                self.halt(id, cause);
+                self.halt(id, cause, host);
                 return Finished::Idle;
             }
             Outcome::Failed(error) => {
                 entry.state = State::Failed;
                 entry.error = Some(error);
-                self.build_stopped(id);
+                self.build_stopped(id, host);
                 return Finished::Idle;
             }
         };
@@ -1632,7 +1702,7 @@ impl Conversation {
                 })
                 .collect();
             self.spend(reply.usage);
-            self.build_stopped(id);
+            self.build_stopped(id, host);
             return Finished::Idle;
         }
         entry.state = State::Done;
@@ -1675,8 +1745,9 @@ impl Conversation {
 
     /// The turn was stopped for `cause` while a call waited for the user's
     /// click: the call and the reply's later calls do not run, and a build
-    /// keeps nothing. Answers whether a call waited.
-    pub fn stop_waiting(&mut self, cause: Cause) -> bool {
+    /// keeps nothing, unless Verify had passed it (F-206). Answers whether a
+    /// call waited.
+    pub fn stop_waiting(&mut self, cause: Cause, host: &mut impl Host) -> bool {
         if self.waiting() != Some(Waiting::Confirmation) {
             return false;
         }
@@ -1695,7 +1766,7 @@ impl Conversation {
                     quotes_outside_text: false,
                 }));
         }
-        self.halt(pending.reply, cause);
+        self.halt(pending.reply, cause, host);
         true
     }
 
@@ -1806,6 +1877,9 @@ impl Conversation {
             self.spent.tool_calls += 1;
             // A change the turn made before is no step ahead: a build that
             // sets a size to and fro goes in circles.
+            if changed && let Some(passed) = self.passed.as_mut() {
+                passed.changed = true;
+            }
             let ahead = changed && self.turn_changes.insert(change_key(name, &call.input));
             if !ahead {
                 self.spent.idle_calls += 1;
@@ -1853,7 +1927,7 @@ impl Conversation {
         // A stopped turn keeps neither its questions nor its plan: nothing
         // waits for the user after a stop.
         if let Some(cause) = halted.or_else(|| host.stopped()) {
-            self.halt(id, cause);
+            self.halt(id, cause, host);
             return Finished::Idle;
         }
         if let Some(proposed) = so_far.proposed {
@@ -1865,6 +1939,7 @@ impl Conversation {
                 state: PlanState::Proposed,
                 verdict: None,
                 rounds: 0,
+                seen: None,
                 ended: None,
             });
         }
@@ -1877,14 +1952,14 @@ impl Conversation {
             return Finished::Idle;
         }
         if let Some(limit) = self.over_budget() {
-            self.halt(id, Cause::Limit(limit));
+            self.halt(id, Cause::Limit(limit), host);
             return Finished::Idle;
         }
         match self.next_reply() {
             Some((next, request)) => Finished::Next { id: next, request },
             // F-307: the turn cannot go on within the model's window.
             None => {
-                self.halt(id, Cause::Limit(Limit::Context));
+                self.halt(id, Cause::Limit(Limit::Context), host);
                 Finished::Idle
             }
         }
@@ -1893,16 +1968,24 @@ impl Conversation {
     /// Verify, once the reply `id` ended the build without a call: the
     /// core measures every assertion of `plan` (F-204, AD-18). A failed
     /// one goes back to the model while rounds are left and the turn is
-    /// within its limits; else the change waits for the user's decision.
+    /// within its limits. A build that passed goes back with its pictures
+    /// (F-206), until the model leaves it as it is. Then the change waits
+    /// for the user's decision.
     fn verify_build(&mut self, id: u64, plan: &PlanInput, host: &mut impl Host) -> Finished {
+        // The model looked at the build and left it as it is.
+        if self.passed.as_ref().is_some_and(|passed| !passed.changed) {
+            self.passed = None;
+            self.review(id);
+            return Finished::Idle;
+        }
         if let Some(cause) = host.stopped() {
-            self.halt(id, cause);
+            self.halt(id, cause, host);
             return Finished::Idle;
         }
         let verdict = host.verify(plan, Depth::Full, None);
         // A stop that came while Verify measured may have cut it short.
         if let Some(cause) = host.stopped() {
-            self.halt(id, cause);
+            self.halt(id, cause, host);
             return Finished::Idle;
         }
         let mut over = self.over_budget().map(|limit| self.reached(limit));
@@ -1910,12 +1993,15 @@ impl Conversation {
         if let Some(entry) = self.entry_mut(id) {
             entry.verdict = Some(verdict.clone());
         }
+        let rounds = MAX_VERIFY_ROUNDS + self.pictures.len();
         let Some(card) = self.building_mut() else {
             return Finished::Idle;
         };
         card.rounds = card.rounds.saturating_add(1);
-        card.verdict = Some(verdict);
-        let fix = failed && card.rounds < MAX_VERIFY_ROUNDS;
+        card.verdict = Some(verdict.clone());
+        // What the model saw is not what the build is now.
+        card.seen = card.seen.map(|_| false);
+        let fix = failed && card.rounds < rounds;
         if fix && over.is_none() {
             match self.next_reply() {
                 Some((id, request)) => return Finished::Next { id, request },
@@ -1923,12 +2009,12 @@ impl Conversation {
                 None => over = Some(self.reached(Limit::Context)),
             }
         }
-        let Some(card) = self.building_mut() else {
-            return Finished::Idle;
-        };
-        card.state = PlanState::Review;
-        card.ended = Some(id);
-        self.waiting = Some(Waiting::Review);
+        if !failed
+            && over.is_none()
+            && let Some((next, request)) = self.look(id, verdict, host)
+        {
+            return Finished::Next { id: next, request };
+        }
         // F-209: the model would fix the build, but the turn is at a limit;
         // the user decides on the change as it is.
         if fix
@@ -1938,12 +2024,91 @@ impl Conversation {
             entry.state = State::Limit;
             entry.limit = Some(reached);
         }
+        // F-206: a repair that Verify does not pass costs no build that it
+        // did.
+        if !failed {
+            self.passed = None;
+        }
+        if !self.back_to_passed(id, host) {
+            self.review(id);
+        }
         Finished::Idle
     }
 
+    /// Gives the model the pictures of the build that Verify passed with
+    /// `verdict` after the reply `id` (F-206), and answers its next reply.
+    /// `None` when there is nothing to look at: the user turned it off, the
+    /// model reads no images, it has looked [`MAX_LOOKS`] times, the build
+    /// changed no part's shape, or the pictures do not fit its window. The
+    /// conversation is then as it was.
+    fn look(
+        &mut self,
+        id: u64,
+        verdict: Verdict,
+        host: &mut impl Host,
+    ) -> Option<(u64, ChatRequest)> {
+        if !self.turn_looks || !self.turn_abilities.images || self.pictures.len() >= MAX_LOOKS {
+            return None;
+        }
+        let look = host.look().filter(|look| !look.parts.is_empty())?;
+        // A stop that came while the app drew: the build waits as it is.
+        if host.stopped().is_some() {
+            return None;
+        }
+        let before = self.clone();
+        let mark = host.mark();
+        self.entry_mut(id)?.looked = look.names();
+        self.pictures.insert(id, look);
+        self.passed = Some(Passed {
+            verdict,
+            mark,
+            changed: false,
+        });
+        self.building_mut()?.seen = Some(true);
+        match self.next_reply() {
+            Some(next) if !self.fit.noted.contains(&id) => Some(next),
+            // F-307: without the pictures there is nothing to look at.
+            _ => {
+                *self = before;
+                None
+            }
+        }
+    }
+
+    /// The build waits for the user's Accept or Reject; the reply `id` was
+    /// its last (F-204, F-205).
+    fn review(&mut self, id: u64) {
+        if let Some(card) = self.building_mut() {
+            card.state = PlanState::Review;
+            card.ended = Some(id);
+            self.waiting = Some(Waiting::Review);
+        }
+    }
+
+    /// The build ended at the reply `id` after Verify had passed it and the
+    /// model looked at it (F-206): it goes back to what Verify passed, and
+    /// waits for the user. Answers whether there was such a build.
+    fn back_to_passed(&mut self, id: u64, host: &mut impl Host) -> bool {
+        let Some(passed) = self.passed.take() else {
+            return false;
+        };
+        if passed.changed {
+            host.back_to(&self.context(), passed.mark);
+            if let Some(entry) = self.entry_mut(id) {
+                entry.taken_back = true;
+            }
+            if let Some(card) = self.building_mut() {
+                card.verdict = Some(passed.verdict);
+                card.seen = Some(true);
+            }
+        }
+        self.review(id);
+        true
+    }
+
     /// The turn stopped at the reply `id` for `cause`: the reply says why,
-    /// and a build keeps nothing.
-    fn halt(&mut self, id: u64, cause: Cause) {
+    /// and a build keeps nothing, unless Verify had passed it (F-206).
+    fn halt(&mut self, id: u64, cause: Cause, host: &mut impl Host) {
         let reached = match cause {
             Cause::User => None,
             Cause::Limit(limit) => Some(self.reached(limit)),
@@ -1956,7 +2121,7 @@ impl Conversation {
             };
             entry.limit = reached;
         }
-        self.build_stopped(id);
+        self.build_stopped(id, host);
     }
 
     /// Adds a reply's tokens, and their cost at the turn's price, to what
@@ -2060,9 +2225,10 @@ impl Conversation {
     }
 
     /// The build of the turn ended at the reply `id` before Verify:
-    /// nothing of it is kept.
-    fn build_stopped(&mut self, id: u64) {
-        if self.phase != Phase::Act {
+    /// nothing of it is kept. A build that Verify had passed, and that the
+    /// model was looking at, waits for the user instead (F-206).
+    fn build_stopped(&mut self, id: u64, host: &mut impl Host) {
+        if self.phase != Phase::Act || self.back_to_passed(id, host) {
             return;
         }
         if let Some(card) = self.building_mut() {
@@ -2293,7 +2459,7 @@ impl Conversation {
 
     /// What each entry's messages take, in estimated tokens, from the
     /// first one the fit keeps on: as they are, and with their tool
-    /// results as notes. The notes the fit puts in front of the turn's
+    /// results and pictures as notes. The notes the fit puts in front of the turn's
     /// message or the conversation are left out. Opaque pieces count where
     /// they go: in the turn's replies until a cut. Counted before the cuts
     /// and once more after them, so that each cut costs only a sum.
@@ -2311,7 +2477,8 @@ impl Conversation {
                     return Cost::default();
                 }
                 let full = count(at, false);
-                let noted = if self.entries[at].calls.is_empty() {
+                let entry = &self.entries[at];
+                let noted = if entry.calls.is_empty() && entry.looked.is_empty() {
                     full
                 } else {
                     count(at, true)
@@ -2481,8 +2648,8 @@ impl Conversation {
 
     /// The messages the entry at `at` adds: the user's message, or a reply
     /// with its tool results and the notes after it. `opaque`: the reply's
-    /// opaque pieces go with it. `noted`: its tool results go as notes
-    /// (F-307).
+    /// opaque pieces go with it. `noted`: its tool results and the pictures
+    /// after it go as notes (F-307).
     fn entry_messages(
         &self,
         at: usize,
@@ -2521,7 +2688,17 @@ impl Conversation {
                 let mut notes = Vec::new();
                 let ended = self.plans.iter().find(|p| p.ended == Some(entry.id));
                 if let Some(verdict) = &entry.verdict {
-                    notes.push(Part::Text(verdict_text(verdict, ended.map(|p| p.state))));
+                    let last = ended.is_some();
+                    notes.push(Part::Text(verdict_text(verdict, last, entry.taken_back)));
+                }
+                // F-206: the pictures go only within the turn that drew them.
+                match self.pictures.get(&entry.id) {
+                    Some(look) if !noted => notes.extend(look.shown()),
+                    _ if !entry.looked.is_empty() => notes.push(look::noted(&entry.looked)),
+                    _ => {}
+                }
+                if entry.taken_back {
+                    notes.push(Part::Text(TAKEN_BACK.into()));
                 }
                 if let Some(note) = ended.and_then(|plan| outcome_text(plan.state)) {
                     notes.push(Part::Text(note.into()));
@@ -2780,9 +2957,10 @@ fn step_check_text(check: &Verdict, before: &BTreeMap<&str, &Check>) -> Option<S
     Some(text)
 }
 
-/// What Verify measured, as the model reads it (F-204, AD-18). `ended`
-/// says where the build stands when the verdict was its last.
-fn verdict_text(verdict: &Verdict, ended: Option<PlanState>) -> String {
+/// What Verify measured, as the model reads it (F-204, AD-18). `last`: the
+/// build ended with it. `taken_back`: what it measured was taken back
+/// (F-206).
+fn verdict_text(verdict: &Verdict, last: bool, taken_back: bool) -> String {
     let mut text = String::from("Verify: the core measured the plan's assertions on the build.");
     for c in &verdict.checks {
         text.push_str(&format!("\n- {}", check_line(c)));
@@ -2790,12 +2968,12 @@ fn verdict_text(verdict: &Verdict, ended: Option<PlanState>) -> String {
     let held = verdict.count(Status::Passed);
     let all = verdict.checks.len();
     text.push_str(&format!("\n{held} of {all} hold."));
-    if ended.is_none() && verdict.failed() {
+    if verdict.failed() && !last {
         text.push_str(
             " Fix what failed with the tools, then end your reply without a tool call: \
              Verify measures again. You cannot mark the work as done yourself.",
         );
-    } else if verdict.failed() {
+    } else if verdict.failed() && !taken_back {
         text.push_str(" No fixes are left: the user decides on the change as it is.");
     }
     text
@@ -2916,6 +3094,11 @@ fn outcome_text(state: PlanState) -> Option<&'static str> {
     }
 }
 
+/// What the model hears when its repair after a look was not finished
+/// (F-206).
+const TAKEN_BACK: &str = "What you changed after you looked at the pictures was taken back: the \
+build is as Verify passed it before.";
+
 /// The selection as the model reads it (F-110).
 fn selection_text(selection: &[Selected]) -> String {
     let mut text =
@@ -3013,6 +3196,16 @@ mod tests {
         fn stopped(&self) -> Option<Cause> {
             None
         }
+
+        fn look(&mut self) -> Option<Look> {
+            None
+        }
+
+        fn mark(&self) -> usize {
+            0
+        }
+
+        fn back_to(&mut self, _: &Context, _: usize) {}
     }
 
     /// A runner for a reply that makes no call.
@@ -4057,6 +4250,16 @@ mod tests {
         fn stopped(&self) -> Option<Cause> {
             (self.ran.len() >= self.after).then_some(self.cause)
         }
+
+        fn look(&mut self) -> Option<Look> {
+            None
+        }
+
+        fn mark(&self) -> usize {
+            0
+        }
+
+        fn back_to(&mut self, _: &Context, _: usize) {}
     }
 
     #[test]
@@ -4253,8 +4456,11 @@ mod tests {
         );
         chat.finish(turn, String::new(), outcome, &mut host);
         assert_eq!(chat.waiting(), Some(Waiting::Confirmation));
-        assert!(chat.stop_waiting(Cause::User));
-        assert!(!chat.stop_waiting(Cause::User), "nothing waits any more");
+        assert!(chat.stop_waiting(Cause::User, &mut no_calls));
+        assert!(
+            !chat.stop_waiting(Cause::User, &mut no_calls),
+            "nothing waits any more"
+        );
         assert_eq!(chat.waiting(), None);
         assert_eq!(chat.plans()[0].state, PlanState::Stopped);
         let entry = chat.entries().last().unwrap();
@@ -4360,6 +4566,16 @@ mod tests {
         fn stopped(&self) -> Option<Cause> {
             None
         }
+
+        fn look(&mut self) -> Option<Look> {
+            None
+        }
+
+        fn mark(&self) -> usize {
+            0
+        }
+
+        fn back_to(&mut self, _: &Context, _: usize) {}
 
         fn verify(&mut self, plan: &PlanInput, depth: Depth, parts: Option<&[String]>) -> Verdict {
             self.measured

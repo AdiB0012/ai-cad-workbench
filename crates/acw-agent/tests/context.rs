@@ -5,8 +5,8 @@
 
 use acw_agent::context::{self, Window};
 use acw_agent::{
-    AgentError, Answered, Cause, Confirm, Conversation, Depth, Finished, Limit, Outcome, PlanInput,
-    State, Summary, Verdict,
+    AgentError, Answered, Cause, Confirm, Conversation, Depth, Finished, Limit, Look, Outcome,
+    PlanInput, State, Summary, Verdict,
 };
 use acw_agent::{Host, Limits};
 use acw_gateway::{Abilities, ChatRequest, Message, Opaque, Part, Reply, Stop, ToolCall, Usage};
@@ -36,6 +36,16 @@ impl Host for Answering {
     fn stopped(&self) -> Option<Cause> {
         None
     }
+
+    fn look(&mut self) -> Option<Look> {
+        None
+    }
+
+    fn mark(&self) -> usize {
+        0
+    }
+
+    fn back_to(&mut self, _: &Context, _: usize) {}
 }
 
 /// A reply with a thinking block, `text` and a call of `get_model_summary`

@@ -10,7 +10,7 @@ use std::collections::BTreeSet;
 
 use acw_agent::context::{self, Window};
 use acw_agent::{
-    Answered, Cause, Check, Confirm, Conversation, Depth, Finished, Host, Limits, MAX_TOKENS,
+    Answered, Cause, Check, Confirm, Conversation, Depth, Finished, Host, Limits, Look, MAX_TOKENS,
     Outcome, Phase, PlanInput, SYSTEM, State, Status, Summary, USE_TOOL, Verdict, Waiting, offered,
 };
 use acw_gateway::{Abilities, ChatRequest, Part, Price, Reply, Stop, ToolCall, Usage};
@@ -120,6 +120,16 @@ impl Host for Building {
     fn stopped(&self) -> Option<Cause> {
         None
     }
+
+    fn look(&mut self) -> Option<Look> {
+        None
+    }
+
+    fn mark(&self) -> usize {
+        0
+    }
+
+    fn back_to(&mut self, _: &Context, _: usize) {}
 }
 
 fn replying(calls: &[(&str, Value)]) -> Outcome {

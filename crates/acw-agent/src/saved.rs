@@ -9,7 +9,8 @@
 //!
 //! What stays out of the file: secrets, which the log's redaction filter
 //! replaces (NF-13); the pixels of attached images, of which the history
-//! keeps the name and size; and a provider's opaque pieces, such as
+//! keeps the name and size; the pictures the model looked at, of which it
+//! keeps the names of the parts (F-206); and a provider's opaque pieces, such as
 //! thinking blocks, which go back only within the turn that made them.
 //!
 //! What was under way when the project closed is over once the conversation is
@@ -189,6 +190,12 @@ struct SavedEntry {
     approval: Option<SavedApproval>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     verdict: Option<Verdict>,
+    /// The parts whose pictures the model looked at, not the pictures: the
+    /// app can draw them again.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    looked: Vec<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    taken_back: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     limit: Option<SavedReached>,
     #[serde(default, skip_serializing_if = "is_false")]
@@ -508,6 +515,8 @@ fn save_entry(entry: &Entry, before: u64) -> Option<SavedEntry> {
             edited: a.edited,
         }),
         verdict: entry.verdict.clone(),
+        looked: entry.looked.clone(),
+        taken_back: entry.taken_back,
         limit: entry.limit.map(|r| SavedReached {
             limit: r.limit.into(),
             allowed: r.allowed,
@@ -620,6 +629,8 @@ fn read_entry(saved: SavedEntry, ids: &Ids) -> Result<Entry, Unreadable> {
         None => None,
     };
     entry.verdict = saved.verdict;
+    entry.looked = saved.looked;
+    entry.taken_back = saved.taken_back;
     entry.limit = saved.limit.map(|r| Reached {
         limit: r.limit.into(),
         allowed: r.allowed,
@@ -800,6 +811,7 @@ impl Conversation {
                 state: saved.state.into(),
                 verdict: saved.verdict,
                 rounds: saved.rounds,
+                seen: None,
                 ended: saved.ended.map(|id| ids.of(id)).transpose()?,
             });
         }
