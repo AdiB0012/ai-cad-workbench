@@ -42,20 +42,19 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use acw_checks::acceptance::{SAME_DEG, SAME_MM, helps, is_new};
 use acw_checks::orientation::{Lying, Way};
 use acw_checks::{Check, CheckResult, Status};
+use acw_core::ProjectState;
 use acw_core::graph::RoofShape;
 use acw_core::names::{FaceName, Role, Tail};
-use acw_core::{Dimension, ProjectState};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::core_executor::{features_using, layout_using};
 use crate::edit::{START, to_input};
 use crate::envelope::Outcome;
 use crate::error::{ErrorCode, MAX_FIXES, ToolError};
+use crate::numbers::{Number, Numbers, copied};
 use crate::policy::Context;
 use crate::recovery::{
-    Bench, Fix, FixAction, FixCall, Size, about_the_part, expression, features_of, label, position,
-    suppressed, text, vector,
+    Bench, Fix, FixAction, FixCall, Size, about_the_part, label, position, suppressed, text, vector,
 };
 use crate::tools::check_printability::{CheckPrintabilityInput, PrintFix, Printability};
 
@@ -436,27 +435,21 @@ impl FindingSearch {
         Ok(())
     }
 
+    /// Where the part's numbers are.
+    fn numbers(&self) -> Numbers<'_> {
+        Numbers {
+            state: &self.base,
+            part: &self.part,
+        }
+    }
+
     fn features(&self) -> &[Value] {
-        features_of(&self.base, &self.part)
+        self.numbers().features()
     }
 
     /// The feature `id`, when it is of type `kind`.
     fn feature(&self, id: &str, kind: &str) -> Option<&Value> {
-        let features = self.features();
-        let feature = &features[position(features, id)?];
-        (text(feature, "type") == Some(kind)).then_some(feature)
-    }
-
-    /// The sketch `feature` alone draws its profile from: a change of a
-    /// sketch that others use too would change them.
-    fn own_sketch(&self, feature: &Value) -> Option<&Value> {
-        let sketch = self.feature(text(feature, "profile")?, "sketch")?;
-        let (id, user) = (text(sketch, "id")?, text(feature, "id")?);
-        let shared = self
-            .features()
-            .iter()
-            .any(|f| text(f, "id") != Some(user) && draws_from(f, id));
-        (!shared).then_some(sketch)
+        self.numbers().feature(id, kind)
     }
 
     // ---- Roofs -------------------------------------------------------------
@@ -520,7 +513,7 @@ impl FindingSearch {
         let Role::Side(side) = role else {
             return None;
         };
-        let sketch = self.own_sketch(self.feature(id, "extrude")?)?;
+        let sketch = self.numbers().own_sketch(self.feature(id, "extrude")?)?;
         let name = side.split('.').next()?;
         let entities = sketch.get("entities")?.as_array()?;
         let circle = entities[position(entities, name)?].get("circle")?;
@@ -587,9 +580,7 @@ impl FindingSearch {
         let index = match position(edited, entity) {
             Some(index) => index,
             None => {
-                let input = to_input(self.feature(sketch, "sketch")?);
-                let entities = input.get("entities")?.as_array()?;
-                edited.push(entities[position(entities, entity)?].clone());
+                edited.push(self.numbers().entity_input(sketch, entity)?);
                 edited.len() - 1
             }
         };
@@ -909,7 +900,7 @@ impl FindingSearch {
             .fold(0.0, f64::max);
         let mut numbers: Vec<Number> = Vec::new();
         for face in faces {
-            for number in self.numbers(face) {
+            for number in self.thickness(face) {
                 if !numbers.contains(&number) {
                     numbers.push(number);
                 }
@@ -921,7 +912,7 @@ impl FindingSearch {
             .collect();
         let mut sizes: Vec<(Number, Size)> = Vec::new();
         for number in numbers {
-            let Some(was_mm) = self.length(&number.source) else {
+            let Some(was_mm) = self.numbers().length(&number.source) else {
                 continue;
             };
             if (was_mm - measured).abs() > SAME_MM {
@@ -930,7 +921,7 @@ impl FindingSearch {
             // Whole hundredths, as values show (NF-21), and never below what
             // is needed.
             let value_mm = ((wanted + (was_mm - measured).max(0.0)) * 100.0 - 1e-6).ceil() / 100.0;
-            if let Some(size) = self.sized(&number, &owners, was_mm, value_mm)
+            if let Some(size) = self.numbers().sized(&number, &owners, was_mm, value_mm)
                 && !sizes.iter().any(|(_, known)| *known == size)
             {
                 sizes.push((number, size));
@@ -949,7 +940,7 @@ impl FindingSearch {
 
     /// The numbers that may be the thickness of the wall `face` belongs to, or
     /// the height of its text.
-    fn numbers(&self, face: &FaceName) -> Vec<Number> {
+    fn thickness(&self, face: &FaceName) -> Vec<Number> {
         let Tail::Role(role) = &face.tail else {
             return Vec::new();
         };
@@ -970,114 +961,11 @@ impl FindingSearch {
                 let sketch = ["extrude", "revolve"]
                     .into_iter()
                     .find_map(|kind| self.feature(id, kind))
-                    .and_then(|feature| self.own_sketch(feature));
-                sketch.map_or_else(Vec::new, |sketch| self.drawn(sketch, side))
+                    .and_then(|feature| self.numbers().own_sketch(feature));
+                sketch.map_or_else(Vec::new, |sketch| self.numbers().drawn(sketch, side))
             }
             _ => Vec::new(),
         }
-    }
-
-    /// The numbers of `sketch` that may be the width of what `side`, an
-    /// entity or a side of a shape, bounds.
-    fn drawn(&self, sketch: &Value, side: &str) -> Vec<Number> {
-        let (id, side) = side.split_once('.').unwrap_or((side, ""));
-        let entities = sketch.get("entities").and_then(Value::as_array);
-        let Some(entity) = entities.and_then(|list| Some(&list[position(list, id)?])) else {
-            return Vec::new();
-        };
-        let across: &[&'static str] = match side {
-            "south" | "north" => &["width"],
-            "east" | "west" => &["length"],
-            _ => &["width", "length"],
-        };
-        let of = |shape: &str, fields: &[&'static str]| -> Vec<Number> {
-            fields
-                .iter()
-                .filter_map(|&field| Number::of(sketch, Some((id, shape, entity)), field))
-                .collect()
-        };
-        for (shape, fields) in [
-            ("rect", across),
-            ("slot", &["width"][..]),
-            ("circle", &["d"][..]),
-            ("polygon", &["across_flats"][..]),
-        ] {
-            if entity.get(shape).is_some() {
-                return of(shape, fields);
-            }
-        }
-        // Lines have no width of their own. A parameter in their points may
-        // be it.
-        let mut names = BTreeSet::new();
-        crate::core_executor::rewrite_quantities(&mut entity.clone(), &mut |source| {
-            if let Ok(parsed) = acw_core::expr::parse(source) {
-                names.extend(parsed.names());
-            }
-            None
-        });
-        let owner = text(sketch, "id").unwrap_or_default();
-        names
-            .into_iter()
-            .map(|name| Number {
-                owner: owner.to_string(),
-                entity: None,
-                field: "value",
-                source: name,
-            })
-            .collect()
-    }
-
-    /// The length an expression of the part gives, in mm.
-    fn length(&self, source: &str) -> Option<f64> {
-        let values = self.base.params().evaluate();
-        values.resolve(source, Dimension::LENGTH).ok()
-    }
-
-    /// `number` as a size to set: the parameter it is, when only the walls
-    /// that are too thin use it, so they stay tied to it (F-102); else the
-    /// number itself. `owners` are the features of those walls.
-    fn sized(
-        &self,
-        number: &Number,
-        owners: &BTreeSet<String>,
-        was_mm: f64,
-        value_mm: f64,
-    ) -> Option<Size> {
-        let params = self.base.params();
-        let name = number.source.trim();
-        if let Some(source) = params.source(name) {
-            let used = params.dependents(name);
-            let (elements, places) = layout_using(&self.base, &used);
-            let users = features_using(&self.base, &used);
-            if used == BTreeSet::from([name.to_string()])
-                && elements.is_empty()
-                && places.is_empty()
-                && users.iter().all(|user| owners.contains(user))
-            {
-                return Some(Size {
-                    part: None,
-                    feature: None,
-                    parameter: Some(name.to_string()),
-                    field: "value",
-                    was_mm,
-                    value_mm,
-                    expression: expression(source),
-                });
-            }
-        }
-        // Lines have no number to set in the parameter's place.
-        if number.field == "value" {
-            return None;
-        }
-        Some(Size {
-            part: Some(self.part.clone()),
-            feature: Some(number.owner.clone()),
-            parameter: None,
-            field: number.field,
-            was_mm,
-            value_mm,
-            expression: expression(&number.source),
-        })
     }
 
     fn size_calls(&self, sizes: &[(Number, Size)]) -> Option<Vec<FixCall>> {
@@ -1171,35 +1059,6 @@ struct Closed {
     after: Option<String>,
 }
 
-/// A number of the part that may be a wall's thickness.
-#[derive(Debug, Clone, PartialEq)]
-struct Number {
-    /// The feature, or the sketch, that holds it.
-    owner: String,
-    /// The entity of the sketch and its shape.
-    entity: Option<(String, String)>,
-    field: &'static str,
-    /// The expression it is.
-    source: String,
-}
-
-impl Number {
-    /// `field` of `feature`, or of a shape in it: an entity's id, its shape
-    /// and the entity.
-    fn of(feature: &Value, at: Option<(&str, &str, &Value)>, field: &'static str) -> Option<Self> {
-        let holder = match at {
-            Some((_, shape, entity)) => entity.get(shape)?,
-            None => feature,
-        };
-        Some(Self {
-            owner: text(feature, "id")?.to_string(),
-            entity: at.map(|(id, shape, _)| (id.to_string(), shape.to_string())),
-            field,
-            source: text(holder, field)?.to_string(),
-        })
-    }
-}
-
 /// One candidate for all of `items`, then one for each of the first
 /// [`EACH`] when there are several.
 fn all_then_each<T>(items: &[T], make: impl Fn(&[T]) -> Option<Candidate>) -> Vec<Candidate> {
@@ -1238,14 +1097,6 @@ fn named(rebuilt: Option<&Value>) -> BTreeSet<String> {
         .collect()
 }
 
-/// The face a copy was made of: `row[1]/bore[a].wall` is `bore[a].wall`.
-fn copied(name: FaceName) -> FaceName {
-    match name.tail {
-        Tail::Copy(inner) => copied(*inner),
-        _ => name,
-    }
-}
-
 fn edge_ids(fillet: &Value) -> BTreeSet<String> {
     let edges = fillet.get("edges").and_then(Value::as_array);
     edges
@@ -1253,26 +1104,6 @@ fn edge_ids(fillet: &Value) -> BTreeSet<String> {
         .flatten()
         .filter_map(|edge| text(edge, "id").map(str::to_string))
         .collect()
-}
-
-/// Whether `value`, a feature or a piece of one, uses the sketch `id`.
-fn draws_from(value: &Value, id: &str) -> bool {
-    match value {
-        Value::Object(fields) => fields.iter().any(|(key, value)| match key.as_str() {
-            "profile" | "path" | "sketch" => value.as_str() == Some(id),
-            "profiles" => value.as_array().is_some_and(|all| {
-                all.iter()
-                    .any(|one| one.as_str() == Some(id) || draws_from(one, id))
-            }),
-            "sketch_line" => value
-                .as_str()
-                .and_then(|line| line.split_once('.'))
-                .is_some_and(|(sketch, _)| sketch == id),
-            _ => draws_from(value, id),
-        }),
-        Value::Array(items) => items.iter().any(|item| draws_from(item, id)),
-        _ => false,
-    }
 }
 
 /// The normal of the plane `feature` stands on: a base plane's, or the way

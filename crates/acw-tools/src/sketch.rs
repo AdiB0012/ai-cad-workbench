@@ -1,6 +1,8 @@
 //! What `add_sketch@1` measures, in the core (Appendix A: executor
 //! `core`): how many closed loops and open chains a sketch's curves make,
-//! and the area its closed loops bound.
+//! and the area its closed loops bound. The same reading says which loops
+//! are holes, for the fixes that move a face out of the material
+//! ([`crate::recovery`]).
 //!
 //! The core reads the sketch as the rebuild request sends it, with every
 //! quantity resolved to millimetres, and follows the geometry worker's own
@@ -85,6 +87,18 @@ enum Boundary {
 }
 
 impl Boundary {
+    /// Whether `drawn` is a piece of this loop, or all of it.
+    fn has(&self, drawn: &Drawn) -> bool {
+        match (self, drawn) {
+            (Self::Circle { centre, r }, Drawn::Circle(c, d)) => centre == c && *r == d / 2.0,
+            // Two curves of a sketch never meet away from their ends.
+            (Self::Curves(all), Drawn::Curve(curve)) => {
+                all.iter().any(|one| one.middle() == curve.middle())
+            }
+            _ => false,
+        }
+    }
+
     /// Whether `p` lies inside, by the angle the loop turns about it: a
     /// full turn inside, none outside. `p` lies off the loop, since the
     /// rebuild refuses loops that touch.
@@ -99,57 +113,103 @@ impl Boundary {
     }
 }
 
+/// What an entity draws: a curve, or a loop by itself with its diameter.
+enum Drawn {
+    Curve(Curve),
+    Circle(P, f64),
+}
+
+impl Drawn {
+    /// None for a point, which draws nothing, and `Some(None)` for an entity
+    /// whose numbers do not read.
+    fn of(entity: &Value) -> Option<Option<Self>> {
+        let at = |shape: &Value, field: &str| point(shape.get(field));
+        if let Some(line) = entity.get("line") {
+            let ends = at(line, "from_mm").zip(at(line, "to_mm"));
+            Some(ends.map(|(a, b)| Self::Curve(Curve::Line(a, b))))
+        } else if let Some(arc) = entity.get("arc") {
+            let ends = at(arc, "from_mm").zip(at(arc, "to_mm"));
+            let drawn = ends.zip(at(arc, "through_mm"));
+            Some(drawn.map(|((a, b), m)| Self::Curve(Curve::Arc(a, m, b))))
+        } else {
+            let circle = entity.get("circle")?;
+            let d = circle.get("d_mm").and_then(Value::as_f64);
+            Some(
+                at(circle, "centre_mm")
+                    .zip(d)
+                    .map(|(c, d)| Self::Circle(c, d)),
+            )
+        }
+    }
+}
+
+/// The loops of a sketch.
+struct Loops {
+    /// Each closed loop, or None for one that cannot be measured.
+    closed: Vec<Option<Loop>>,
+    open_chains: u32,
+    /// Whether every line and arc could be read.
+    complete: bool,
+}
+
+impl Loops {
+    fn of(feature: &Value) -> Self {
+        let mut curves = Vec::new();
+        let mut closed = Vec::new();
+        let mut complete = true;
+        for entity in entities(feature) {
+            match Drawn::of(entity) {
+                Some(Some(Drawn::Curve(curve))) => curves.push(curve),
+                Some(Some(Drawn::Circle(c, d))) => closed.push(Some(circle_loop(c, d / 2.0))),
+                Some(None) if entity.get("circle").is_some() => closed.push(None),
+                Some(None) => complete = false,
+                None => {}
+            }
+        }
+        let (chains, open_chains) = chains(&curves);
+        closed.extend(chains.iter().map(|chain| closed_loop(chain)));
+        Self {
+            closed,
+            open_chains,
+            complete,
+        }
+    }
+
+    /// The loops, when all of them can be measured.
+    fn measured(self) -> Option<Vec<Loop>> {
+        let loops: Option<Vec<Loop>> = self.closed.into_iter().collect();
+        loops.filter(|_| self.complete)
+    }
+}
+
+fn entities(feature: &Value) -> &[Value] {
+    let entities = feature.get("entities").and_then(Value::as_array);
+    entities.map(Vec::as_slice).unwrap_or_default()
+}
+
 /// The measurements of a resolved sketch feature, as the rebuild request
 /// holds it: `entities` with `line`, `arc`, `circle` or `point` and their
 /// numbers under `<name>_mm`.
 pub fn measure(feature: &Value) -> SketchMeasure {
-    let entities = feature
-        .get("entities")
-        .and_then(Value::as_array)
-        .map(Vec::as_slice)
-        .unwrap_or_default();
-    let mut curves = Vec::new();
-    let mut loops = Vec::new();
-    let mut measurable = true;
-    for entity in entities {
-        if let Some(line) = entity.get("line") {
-            match (point(line.get("from_mm")), point(line.get("to_mm"))) {
-                (Some(a), Some(b)) => curves.push(Curve::Line(a, b)),
-                _ => measurable = false,
-            }
-        } else if let Some(arc) = entity.get("arc") {
-            match (
-                point(arc.get("from_mm")),
-                point(arc.get("through_mm")),
-                point(arc.get("to_mm")),
-            ) {
-                (Some(a), Some(m), Some(b)) => curves.push(Curve::Arc(a, m, b)),
-                _ => measurable = false,
-            }
-        } else if let Some(circle) = entity.get("circle") {
-            let centre = point(circle.get("centre_mm"));
-            let d = circle.get("d_mm").and_then(Value::as_f64);
-            match (centre, d) {
-                (Some(c), Some(d)) => loops.push(Some(circle_loop(c, d / 2.0))),
-                _ => loops.push(None),
-            }
-        }
-    }
-    let (chains, open_chains) = chains(&curves);
-    for chain in chains {
-        loops.push(closed_loop(&chain));
-    }
-    let closed_loops = loops.len() as u32;
-    let loops: Option<Vec<Loop>> = loops.into_iter().collect();
-    let area_mm2 = match loops {
-        Some(loops) if measurable && !loops.is_empty() => Some(bounded_area(&loops)),
-        _ => None,
-    };
+    let loops = Loops::of(feature);
+    let (closed_loops, open_chains) = (loops.closed.len() as u32, loops.open_chains);
+    let area = |loops: Vec<Loop>| (!loops.is_empty()).then(|| bounded_area(&loops));
     SketchMeasure {
         closed_loops,
         open_chains,
-        area_mm2,
+        area_mm2: loops.measured().and_then(area),
     }
+}
+
+/// Whether the entity `id` of a resolved sketch feature bounds a hole in the
+/// face around it, such as the inner circle of a ring. None when it is no
+/// piece of a closed loop, or the sketch cannot be measured.
+pub(crate) fn is_hole(feature: &Value, id: &str) -> Option<bool> {
+    let named = |e: &&Value| e.get("id").and_then(Value::as_str) == Some(id);
+    let drawn = Drawn::of(entities(feature).iter().find(named)?)??;
+    let loops = Loops::of(feature).measured()?;
+    let own = loops.iter().position(|one| one.boundary.has(&drawn))?;
+    Some(!depth(&loops, own).is_multiple_of(2))
 }
 
 fn point(value: Option<&Value>) -> Option<P> {
@@ -370,20 +430,26 @@ fn closed_loop(curves: &[Curve]) -> Option<Loop> {
     })
 }
 
+/// How many of the other loops the loop `i` lies inside. As in the worker,
+/// only a larger loop can hold another.
+fn depth(loops: &[Loop], i: usize) -> usize {
+    let this = &loops[i];
+    let holds = |(j, other): &(usize, &Loop)| {
+        *j != i && other.area.abs() > this.area.abs() && other.boundary.holds(this.on)
+    };
+    loops.iter().enumerate().filter(holds).count()
+}
+
 /// The area the loops bound: a loop inside an odd number of others is a
-/// hole in the face around it. As in the worker, only a larger loop can
-/// hold another.
+/// hole in the face around it.
 fn bounded_area(loops: &[Loop]) -> f64 {
     let mut total = 0.0;
     for (i, this) in loops.iter().enumerate() {
-        let depth = loops
-            .iter()
-            .enumerate()
-            .filter(|(j, other)| {
-                *j != i && other.area.abs() > this.area.abs() && other.boundary.holds(this.on)
-            })
-            .count();
-        let sign = if depth % 2 == 0 { 1.0 } else { -1.0 };
+        let sign = if depth(loops, i).is_multiple_of(2) {
+            1.0
+        } else {
+            -1.0
+        };
         total += sign * this.area.abs();
     }
     total
@@ -462,6 +528,33 @@ mod tests {
             close(m.area_mm2.unwrap(), 1600.0 - PI * 100.0 + 16.0),
             "{m:?}"
         );
+    }
+
+    #[test]
+    fn a_loop_inside_an_odd_number_of_others_is_a_hole() {
+        // A ring with a square window, a pin in the window, and beside it a
+        // circle round the same centre as the ring's outside.
+        let mut entities = rect("window", -5.0, -5.0, 5.0, 5.0);
+        entities.push(circle("outside", [0.0, 0.0], 40.0));
+        entities.push(circle("pin", [0.0, 0.0], 4.0));
+        entities.push(circle("beside", [30.0, 0.0], 4.0));
+        entities.push(json!({ "id": "p", "point": { "at_mm": [1.0, 1.0] } }));
+        let mut feature = json!({ "id": "s", "type": "sketch", "entities": entities });
+        for (id, hole) in [
+            ("outside", Some(false)),
+            ("window_a", Some(true)),
+            ("window_d", Some(true)),
+            ("pin", Some(false)),
+            ("beside", Some(false)),
+            ("p", None),
+            ("gone", None),
+        ] {
+            assert_eq!(is_hole(&feature, id), hole, "{id}");
+        }
+        // Nothing is known of a sketch that does not close.
+        feature["entities"][3]["line"]["to_mm"] = json!([-5.0, -4.0]);
+        assert_eq!(is_hole(&feature, "window_a"), None);
+        assert_eq!(is_hole(&feature, "pin"), Some(true));
     }
 
     #[test]
