@@ -149,6 +149,12 @@ const FIT_MARGIN = 1.15;
 /** A face shown from a check's finding is framed as at least this big, so a sliver does not fill the view. */
 const FOCUS_MIN_RADIUS_MM = 5;
 
+/** Beside a card with fixes, the faces show with this much of the part around them, since a fix changes more than they are. */
+const FIX_ROOM = 2;
+
+/** A card over the view is taken to cover this share of its width at most: in a narrow window it covers the faces whatever the camera does. */
+const CARD_MOST = 0.6;
+
 /** The build plane: at least 300 mm across, in 10 mm squares. Lengths are millimetres (NF-21). */
 const GRID_SIZE_MM = 300;
 const GRID_STEP_MM = 10;
@@ -939,10 +945,10 @@ export class ViewportScene {
   }
 
   /** How far the camera stays from a sphere of `radius` that fills the view, in mm. */
-  private distanceFor(radius: number): number {
+  private distanceFor(radius: number, aspect: number = this.camera.aspect): number {
     // The narrower of the two view angles decides the distance.
     const vertical = (this.camera.fov * Math.PI) / 180;
-    const horizontal = 2 * Math.atan(Math.tan(vertical / 2) * this.camera.aspect);
+    const horizontal = 2 * Math.atan(Math.tan(vertical / 2) * aspect);
     return (radius * FIT_MARGIN) / Math.sin(Math.min(vertical, horizontal) / 2);
   }
 
@@ -961,9 +967,11 @@ export class ViewportScene {
    * enough that they fill the view, as a click on a check's finding asks
    * (F-504). When all of them face away, as an underside does from above,
    * the camera goes to their side. A small face is framed as one of a few
-   * millimetres. Says whether a face was in view to look at.
+   * millimetres. Where a card covers `card` px of the view at its right,
+   * the faces stand in the middle of the rest. Says whether a face was in
+   * view to look at.
    */
-  frameFaces(faces: FaceAt[]): boolean {
+  frameFaces(faces: FaceAt[], card = 0): boolean {
     const box = new Box3();
     const normals: Vector3[] = [];
     for (const { body, face } of faces) {
@@ -987,7 +995,20 @@ export class ViewportScene {
     }
     const sphere = box.getBoundingSphere(new Sphere());
     const direction = showing(this.direction(), normals);
-    this.place(sphere.center, direction, this.distanceFor(Math.max(sphere.radius, FOCUS_MIN_RADIUS_MM)));
+    const radius = Math.max(sphere.radius, FOCUS_MIN_RADIUS_MM);
+    const covered = Math.min(card / Math.max(this.renderer.domElement.clientWidth, 1), CARD_MOST);
+    if (covered <= 0) {
+      this.place(sphere.center, direction, this.distanceFor(radius));
+      return true;
+    }
+    const { aspect, fov } = this.camera;
+    const distance = this.distanceFor(FIX_ROOM * radius, aspect * (1 - covered));
+    this.place(sphere.center, direction, distance);
+    // The camera moves right until the faces are in the middle of what is free.
+    this.camera.updateMatrix();
+    const right = new Vector3().setFromMatrixColumn(this.camera.matrix, 0);
+    const half = distance * Math.tan((fov * Math.PI) / 360) * aspect;
+    this.place(sphere.center.addScaledVector(right, covered * half), direction, distance);
     return true;
   }
 

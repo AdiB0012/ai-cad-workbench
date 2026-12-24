@@ -34,7 +34,7 @@
   import type { CheckName, CheckResult, EditResult, FitFlag, PartChecks } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
   import { fitsDetail, fitsLabel, fitsStep } from '../lib/fits';
-  import { fixable } from '../lib/fixes';
+  import { FIX_CARD_PX, fixable } from '../lib/fixes';
   import { t } from '../lib/i18n/index.svelte';
   import { showsOrientation } from '../lib/orientation';
   import { jumpTo } from '../lib/reveal';
@@ -226,14 +226,18 @@
     const removes = core.checks.flatMap((part) =>
       part.results
         .filter((result) => fixes(part, result))
-        .map(({ check }) =>
+        .map(({ check, faces }) =>
           actions.register({
             id: fixId(part.part, check),
             label: () => 'fix.finding',
             title: () => 'fix.findingTitle',
             params: () => ({ part: part.part, check: checkName(check) }),
             enabled: () => core.pending === 0 && core.pendingChange === null && core.chat.turn === null,
-            run: () => void core.fixFinding(part.part, check),
+            run: () => {
+              // The place shows beside the card, so the preview does too.
+              if (faces?.length) view.frame(part.part, faces, FIX_CARD_PX);
+              void core.fixFinding(part.part, check);
+            },
           }),
         ),
     );
@@ -484,8 +488,9 @@
     width: 170px;
     font-weight: 500;
   }
+  /* Narrow enough that three buttons in German still leave the status its place. */
   .part :global(.detail) {
-    flex: 1 1 260px;
+    flex: 1 1 200px;
     color: var(--muted);
     overflow-wrap: anywhere;
   }

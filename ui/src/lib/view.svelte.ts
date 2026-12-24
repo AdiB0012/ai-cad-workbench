@@ -127,7 +127,7 @@ export class View {
    * Faces the viewport frames next, by part and name: a click on a check's
    * finding asks for them (F-504). `seq` makes each click a new request.
    */
-  focus = $state<{ part: string; faces: string[]; seq: number } | null>(null);
+  focus = $state<{ part: string; faces: string[]; seq: number; card: number } | null>(null);
   /**
    * What a click asks to see: a blocker's cause (F-906), or what a new
    * target changed (F-805). The panel that holds it shows it and clears the
@@ -191,10 +191,14 @@ export class View {
     this.layoutForm = form;
   }
 
-  /** Asks the viewport to frame the faces `faces` of `part`, and shows the part if it was hidden. */
-  frame(part: string, faces: string[]): void {
+  /**
+   * Asks the viewport to frame the faces `faces` of `part`, beside a card
+   * that covers `card` px of it at the right, and shows the part if it was
+   * hidden.
+   */
+  frame(part: string, faces: string[], card = 0): void {
     this.setHidden([part], false);
-    this.focus = { part, faces: [...faces], seq: (this.focus?.seq ?? 0) + 1 };
+    this.focus = { part, faces: [...faces], seq: (this.focus?.seq ?? 0) + 1, card };
   }
 
   /**

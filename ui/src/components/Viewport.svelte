@@ -770,7 +770,7 @@
       return;
     }
     untrack(() => {
-      if (current.frameFaces(facesNamed(shownStands(), focus.part, focus.faces))) {
+      if (current.frameFaces(facesNamed(shownStands(), focus.part, focus.faces), focus.card)) {
         view.focus = null;
         framing.move();
       }

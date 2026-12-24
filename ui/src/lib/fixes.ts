@@ -8,6 +8,9 @@ import { locale, type MessageKey } from './i18n/index.svelte';
 
 type Translate = (key: MessageKey, params?: Record<string, string | number>) => string;
 
+/** How much of the view the card with the fixes covers at the right, with its margin, in CSS pixels. */
+export const FIX_CARD_PX = 352;
+
 /** "a", "a and b" or "a, b and c", as the language joins them. */
 function listed(items: string[]): string {
   return new Intl.ListFormat(locale(), { type: 'conjunction' }).format(items);

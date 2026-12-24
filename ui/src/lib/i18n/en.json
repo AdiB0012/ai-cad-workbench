@@ -517,7 +517,7 @@
   "fix.previewTitle": "Preview the fix: {fix}",
   "fix.previewing": "In the preview",
   "fix.back": "Back to the last good state",
-  "fix.backBroken": "Back to the part as it is",
+  "fix.backBroken": "Back to the part",
   "fix.backTitle": "Leave the previewed fix. The other fixes stay on offer.",
   "fix.accept": "Apply fix",
   "fix.acceptTitle": "Apply the previewed fix as one step in the history.",

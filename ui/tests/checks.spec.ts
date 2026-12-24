@@ -527,7 +527,7 @@ test('a finding can be left as it is, or fixed by turning the part (F-505, F-506
   const hole = part(page, 'motor_mount').locator('li[data-check="horizontal_hole"]');
   await hole.getByRole('button', { name: 'Fix…' }).click();
   await expect(fixes(page).nth(0)).toHaveAttribute('aria-current', 'true');
-  await card(page).getByRole('button', { name: 'Back to the part as it is' }).click();
+  await card(page).getByRole('button', { name: 'Back to the part' }).click();
   // Looking at the part again opens no fix by itself.
   await expect(card(page).getByRole('region', { name: 'Preview' })).toHaveCount(0);
   await expect(fixes(page)).toHaveCount(2);
@@ -546,6 +546,11 @@ test('a finding can be left as it is, or fixed by turning the part (F-505, F-506
   await expect(overhang).toHaveAttribute('data-status', 'warn');
   await overhang.getByRole('button', { name: 'Fix…' }).click();
   await expect(fixes(page)).toHaveCount(1);
+  // The face found, whose middle is there, stands in the middle of what the card leaves free.
+  const [view, over] = [(await canvas(page).boundingBox())!, (await card(page).boundingBox())!];
+  const at = (await page.evaluate(() => window.__acwScene?.screenPoint([30, -20, 2])))!;
+  expect(Math.abs(at[0] - (over.x - view.x) / 2)).toBeLessThan(3);
+  expect(Math.abs(at[1] - view.height / 2)).toBeLessThan(3);
   await expect(fixes(page)).toContainText('Turn the part: lay it on base.end');
   await expect(card(page).getByRole('region', { name: 'Preview' })).toContainText('base.end');
   await card(page).getByRole('button', { name: 'Apply fix' }).click();
