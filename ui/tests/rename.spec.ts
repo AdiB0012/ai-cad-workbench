@@ -221,7 +221,7 @@ test('nothing is renamed while a change of the assistant waits, whose list says 
   await part(page, 'Spur gear').dblclick();
   await page.keyboard.press('F2');
   await expect(panel(page).getByRole('textbox', { name: /^New name of/ })).toHaveCount(0);
-  await assistant(page).getByRole('button', { name: 'Accept', exact: true }).click();
+  await assistant(page).getByRole('group', { name: "The assistant's change" }).getByRole('button', { name: 'Accept' }).click();
   await expect(part(page, 'Ritzel')).toBeVisible();
   await undo(page).click();
   await expect(part(page, 'Spur gear')).toBeVisible();

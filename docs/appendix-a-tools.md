@@ -4,7 +4,7 @@ Dec 24, 2026
 
 ## Document information
 
-**Version.** 0.41, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.42, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** F-201 and F-202, and the R1 requirements the tools serve. Appendix B is the feature graph the tools write. The R0 spike adds two lessons: what an untyped MCP server taught (ACW-13), and how names and references hold (ACW-17, ACW-18).
 
@@ -16,6 +16,19 @@ Dec 24, 2026
 - `spike/appendix-a/check_tools.py` checks every definition against the contract, the tool rules and Appendix B.
 
 From R1, each tool is defined once in Rust, and its schema, documentation and MCP descriptor are generated (NF-24). The generated schemas must accept the examples in this appendix.
+
+### Changes in version 0.42
+
+Version 0.42 gives parts and features a name beside the id, and a tool that changes it (ACW-116, D-03, F-107).
+
+| Area | Change |
+| --- | --- |
+| 2.7 Removing, naming and new parts | New: `set_name`, and what a name may be. `create_part` takes a `name`. |
+| 2.10, 2.14 | An exported file takes the part's name instead of its id. The file for the slicer calls the part by its name. |
+| 2.16 Recording a print | A record keeps what the part was called. |
+| 2.27 Reading what a feature was made with | The summary gives the names that the ids do not say. |
+| 3. Catalogue | `set_name` is new and full: 51 full definitions. Shorter summaries of the pins, `add_dovetail`, `add_snap_fit`, `add_joint` and `place_part`, to make room for it (F-307). |
+| 4. Open points | Point 4: a file's name can be read now. |
 
 ### Changes in version 0.41
 
@@ -493,7 +506,12 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
   - The intent records of its features stay, as a deleted feature's record does (F-207). The call's `intent`, when given, is a record of its own, `delete.<part>.<n>`, numbered from 1, since a part of the same id may be made and deleted again.
   - It reports the part and the ids of the features it held, in their order. One undo brings the part back whole.
 - **`set_alias`** adds an alias, points it at another face name, or removes it when `face` is left out. It reports the face it points at and the one it pointed at before (`was`). An alias points at a face name some feature makes, never at another alias (Appendix B, 5.1). A reference that uses the alias follows it to its new face, so the part rebuilds. An alias a reference still uses cannot be removed (`INVALID_INPUT`).
-- **`create_part`** adds a part with no body and no feature. Its first feature declares its body. A part that exists already refuses the call, and so does a name its file cannot have: one longer than 64 characters, or one Windows keeps for a device, such as `con`. A part gets its own manufacturing target from `set_target`, as every part does (F-800). `create_part` is `safe` and `set_target` is `confirm`, so a new part cannot change a target without the user's click.
+- **`set_name`** says what a part is called, or a feature of it when `id` names one (D-03). Without `name`, it is called after its id again, so `motor_mount` reads "Motor mount". It reports the name and the one before (`was`).
+  - The id never changes, and everything that points at the part or the feature uses the id. So a rename breaks no reference, changes no geometry and no version, and the part keeps its status and its print records (AD-14). It is one undo step.
+  - A name is one line of plain text with 1 to 60 characters. Spaces beside each other become one. A character that nobody sees is `INVALID_INPUT`.
+  - Two parts never share a name, whether it was given or comes from the id, and capitals do not tell two apart. A name that is taken is `INVALID_INPUT`, and the message names the part that has it. The same holds for the name an id reads as: the call that would bring back a taken one is refused. Two features may share a name.
+  - The tools that add a feature take no name, only an id that reads well. A `name` on each of them would cost more of a small window than it is worth (F-307).
+- **`create_part`** adds a part with no body and no feature. Its first feature declares its body. A part that exists already refuses the call, and so does a name its file cannot have: one longer than 64 characters, or one Windows keeps for a device, such as `con`. A part gets its own manufacturing target from `set_target`, as every part does (F-800). `create_part` is `safe` and `set_target` is `confirm`, so a new part cannot change a target without the user's click. `name` says what the user calls the part where the id does not say so, by the rules of `set_name`. A part whose id reads as a name that is taken needs another id or a name.
 - **`add_boolean`** never makes a body, so its `operation` has no `new`, and its `tool` is another body than the one it changes. It names no faces, so `faces_made` is empty.
 - **`add_loft`** lists each profile once. Each profile is one loop without holes; the rebuild refuses others. **`add_sweep`** takes another sketch as its path than its profile. A path is open lines and arcs, so a path with a circle or a shape is `INVALID_INPUT`.
 
@@ -539,10 +557,10 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 
 `export` writes one part, with all its bodies, to the project's `exports/` folder (F-702).
 
-- **Name.** The file is `<part>-<version>.<format>`. `<version>` is the first 8 digits of the part's version, its geometry hash (AD-14), in the name and in the answer.
-- **No overwriting** (F-209). An export never replaces a file that differs. If such a file has the name, the export takes the next free one, `<part>-<version>-2.<format>`, and `file` says so. Exporting the same version again gives the same bytes and the same file.
+- **Name.** The file is `<name>-<version>.<format>`. `<name>` is what the part is called (D-03), with a hyphen for each character a file name cannot hold on Windows. `<version>` is the first 8 digits of the part's version, its geometry hash (AD-14), in the name and in the answer.
+- **No overwriting** (F-209). An export never replaces a file that differs. If such a file has the name, the export takes the next free one, `<name>-<version>-2.<format>`, and `file` says so. Exporting the same version again gives the same bytes and the same file.
 - **What is exported.** A call by hand exports the committed model. A call inside a turn exports the turn's workspace, and its file stays when the user rejects the change.
-- **Orientation.** The part goes out as modeled, also when it was laid on the plate: another CAD tool wants the model. `best` turns it as 2.24 says, and the file's name then says so: `<part>-<version>-laid<4 digits>.<format>`. The digits stand for the way the part lies.
+- **Orientation.** The part goes out as modeled, also when it was laid on the plate: another CAD tool wants the model. `best` turns it as 2.24 says, and the file's name then says so: `<name>-<version>-laid<4 digits>.<format>`. The digits stand for the way the part lies.
 - **Measurements.** `volume_mm3` is the exact volume of the bodies. `triangles` is there for STL and 3MF only: a STEP file holds exact surfaces.
 - **Errors.** A part that does not rebuild is `INVALID_INPUT` and names the feature. A file that cannot be made or written is `CHECK_FAILED`. A failure of the worker itself is `WORKER_CRASHED`.
 
@@ -599,11 +617,11 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 
 `export_slicer_3mf` writes one part as a 3MF for the slicer, on its target's plate, in the project's `exports/` folder (F-509). It names and keeps files as `export` does (2.10), and fails with the same errors.
 
-- **Name.** The file is `<part>-<version>-print.3mf`, so it never takes the name of the plain 3MF of the same version. A part that was turned has `-laid<4 digits>` before `-print`, as in 2.10: only a file of the part as it lies now makes it Print-ready (F-900).
+- **Name.** The file is `<name>-<version>-print.3mf`, with the name as in 2.10, so it never takes the name of the plain 3MF of the same version. A part that was turned has `-laid<4 digits>` before `-print`, as in 2.10: only a file of the part as it lies now makes it Print-ready (F-900).
 - **Target.** The file is made for the target the part is made for (F-800). A part made for no target is `INVALID_INPUT`: the file would have no plate to go on. So is a target that breaks a rule (2.9); setting it again mends it.
 - **Plate and orientation.** The part goes out as it lies: as `set_orientation` laid it down, or as modeled with its +Z up (F-506). `orientation` asks for another way, as in 2.12. Its lowest point sits on the plate. Its bodies keep their places to each other. The middle of their box sits over the middle of the printer's printable area, if the box lies there inside the edge margin and clear of every exclusion zone (F-802). Otherwise it sits over the free place nearest the middle, so a part that `fits_target` passes goes where the printer can print it. The export does not turn the part about the vertical. The file holds that one plate.
 - **A part that does not fit** goes on the middle of the plate all the same, with the warning `DOES_NOT_FIT` and the reason, as the fit check words it: too big along an axis, no place clear of an exclusion zone, or a fit only once turned a quarter turn about Z. The user can turn, scale or split it in the slicer. A finding never stops the export (AD-17).
-- **What the file records.** The file names this app as its maker and the part as its title. It records the target's printer, nozzle, plate and material, the filament the material is based on, the part's whole version, how it lies (`as_modeled`, `face:` and the face on the plate, or `up:` and the direction that points up), and the suggested settings, each as metadata under the app's own namespace.
+- **What the file records.** The file names this app as its maker and what the part is called as its title, so the slicer lists it by that name (D-03). It records the target's printer, nozzle, plate and material, the filament the material is based on, the part's whole version, how it lies (`as_modeled`, `face:` and the face on the plate, or `up:` and the direction that points up), and the suggested settings, each as metadata under the app's own namespace.
 - **What the user picks.** Bambu Studio, OrcaSlicer and PrusaSlicer apply a printer, a filament, a plate type and print settings only from project files they wrote themselves. So they open the part where the file puts it, and the user picks the rest in the slicer, if it is not set already. The answer lists it: `made_for` names the printer, nozzle, material and plate, and `settings` the layer height, line width, walls, solid layers and infill.
 - **Settings.** They are the slicer's defaults for the target's printer and nozzle, from the printer profile the target pins (AD-13): layer height, line width, wall loops, top and bottom shell layers and sparse infill. A printer without them, such as an imported one, or a target pinned before profiles carried them, gives none, so `settings` is left out; for the latter, `set_target` with `refresh` takes them from the library.
 - **Supports.** `supports` is true when the user accepted a warning that support in the slicer answers, and the part still gives it as the file lays it down (2.28). The user then turns supports on in the slicer. Otherwise it is left out. The file itself does not record it.
@@ -624,7 +642,7 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 
 `record_print` is the user's word that a part was printed (F-903). It is `never_ai`: no model sees it or calls it, and the right-click menu does not offer it either, since that menu offers only tools a model may call (F-120, AC-23). The window asks for it from the Prints section of the project panel.
 
-- **What a record holds.** The part, its version, the target it is made for, the result, the user's note, and when it was recorded. The version is the whole geometry hash (AD-14); the answer carries its first 8 digits, as an export's file name does (2.10). The target is held by name and with every value `targets.lock` pins, since a target nothing is made for any more leaves that file (AD-13). It also keeps the size each hole, seat and joint was drawn at, so a later report on the print is about what was printed (2.20).
+- **What a record holds.** The part, what it is called, its version, the target it is made for, the result, the user's note, and when it was recorded. The version is the whole geometry hash (AD-14); the answer carries its first 8 digits, as an export's file name does (2.10). The target is held by name and with every value `targets.lock` pins, since a target nothing is made for any more leaves that file (AD-13). It also keeps the size each hole, seat and joint was drawn at, so a later report on the print is about what was printed (2.20). The name stays as it was then, also when the part is renamed. A record from before parts had names is called after its part's id.
 - **Which version.** The part as the committed model has it when the user records the print. It must rebuild with a body. A part whose features do not resolve has no version. One the kernel cannot make, or one with no body yet, is not what was printed. Each is `INVALID_INPUT` and names why. The core asks the rebuild gate, which answers from the result it keeps where it has one.
 - **A target is needed.** A part made for no target, or for one that breaks a rule, is `INVALID_INPUT`: set the target first (2.9).
 - **The result** is `ok` or `failed`. A failed print stays as history, but the part does not count as printed (F-900).
@@ -783,6 +801,7 @@ A parameter is a size with a name, and the window shows each one with a slider. 
 A call's result says what the call made. What the part holds is read when it is needed, with `get_model_summary` (F-307).
 
 - **`detail` `inputs`** adds `inputs` to each part: every feature by its id, with its type and its inputs in the form `set_feature` takes them (2.1), and `suppressed` where it is set.
+- **Names** (D-03). A part whose name is not the one its id reads as has `name` beside it, and `feature_names` holds those of its features, by their ids. The user speaks of a part by its name, and the calls take the id.
 - **`feature`** limits that to one feature. It needs `part`, and a part without that feature is `INVALID_INPUT`. A call that names a feature reads its inputs, so it leaves `detail` out.
 - **The summary a turn starts with** stays at `features`: ids and parameters, without inputs.
 
@@ -842,7 +861,7 @@ A warning of a print check holds a part at Modeled (AD-17). Some parts are fine 
 
 ## 3. Catalogue
 
-"Full" marks the 50 tools defined in full in `tools-v1.json`. They were chosen as the ones an R1 session calls most: reading the model, the clarify and plan steps, every F-101 feature, removing and naming, a new part, its target and removing it, the skeleton and the parts' places on it, naming the sizes, text, holes, pins, dovetails and snap fits, joints between two pieces, checks, how a part lies on the plate, standard parts, export, the file for the slicer and opening it there. `record_print` and `accept_warning` join them because the window calls them, and `apply_calibration` because the window's one click after a calibration calls it. The others have one-line entries and get full definitions in a later version.
+"Full" marks the 51 tools defined in full in `tools-v1.json`. They were chosen as the ones an R1 session calls most: reading the model, the clarify and plan steps, every F-101 feature, removing and naming, a new part, its target and removing it, the skeleton and the parts' places on it, naming the sizes, text, holes, pins, dovetails and snap fits, joints between two pieces, checks, how a part lies on the plate, standard parts, export, the file for the slicer and opening it there. `record_print` and `accept_warning` join them because the window calls them, and `apply_calibration` because the window's one click after a calibration calls it. The others have one-line entries and get full definitions in a later version.
 
 ### 3.1 Query
 
@@ -881,6 +900,7 @@ A warning of a print check holds a part at Modeled (AD-17). Some parts are fine 
 | `add_boolean@1` | yes | propose | safe | Add, cut or intersect a helper body into a body; the helper body is used up. | F-101 |
 | `add_text@1` | yes | propose | safe | Engraves or raises a label, a number or an arrow on a flat face (ACW-99). All of it must lie on the face. A mirror refuses text: give the other side its own. | F-101, F-902 |
 | `delete_feature@1` | yes | propose | safe | Remove a feature. References to its names fail loudly and start guided recovery. | F-107 |
+| `set_name@1` | yes | propose | safe | Say what a part or a feature is called. Its id and its shape stay. | D-03, F-107 |
 | `set_alias@1` | yes | propose | safe | Give a face name a short alias, such as top. | F-106, F-110 |
 | `set_skeleton@1` | yes | propose | safe | Create or change a named plane, axis or point of the project's skeleton, or remove it when no kind is given (F-117). Its values may be expressions of parameters, such as wheelbase / 2. Parts stand on it with place_part, and move with it. | F-117, F-119, F-411 |
 | `place_part@1` | yes | propose | safe | Put a part in its place in the project, on an element of the skeleton, or take it out (F-111). The part's geometry and version stay. A part may stand in several places, such as one wheel at four corners. | F-111, F-117, F-119 |
@@ -923,7 +943,7 @@ A warning of a print check holds a part at Modeled (AD-17). Some parts are fine 
 | --- | --- | --- | --- | --- | --- |
 | `ask_questions@1` | yes | read | safe | Clarify phase: at most 3 focused questions, each with a proposed default. The turn ends and waits for the user (F-203). | F-203 |
 | `submit_plan@1` | yes | read | safe | Plan phase: the plan card with the key sizes, the steps and the assertions that prove success, which the core evaluates in Verify (F-204, AD-18). The turn waits for the user's approval. | F-204 |
-| `create_part@1` | yes | propose | safe | Add an empty part file. Its own manufacturing target, if it needs one, comes from set_target. | F-100 |
+| `create_part@1` | yes | propose | safe | Add an empty part file. Its own manufacturing target, if it needs one, comes from set_target. | F-100, D-03 |
 | `set_target@1` | yes | propose | confirm | Change the project's or a part's manufacturing target: printer, nozzle, plate and material. The fit table follows from the printer and the material. Lists the parts it changes and the hole and fit sizes that move. | F-800, F-805 |
 | `apply_calibration@1` | yes | propose | confirm | Move the project to the user's calibration: each target takes the library's calibrated fit table for its printer and material. Lists the parts and the numbers it changes. | F-501, AD-13 |
 | `record_print@1` | yes | propose | never_ai | The user marks a part version as printed, with target, material and result. | F-903, F-900 |
@@ -935,6 +955,6 @@ A warning of a print check holds a part at Modeled (AD-17). Some parts are fine 
 1. **Spike inputs.** ACW-14 and ACW-15 will show which tools are missing and which are used most. A later version revisits the catalogue and its full definitions.
 2. **Pins, snap fits, dovetails and alignment pins** (F-503). They are defined now, from published design rules, together with their feature types in Appendix B (ACW-56). This was an agent decision, not the owner's, made on 2026-12-22 so the work need not wait for the first prints. The ACW-15 prints can still change them, and the owner can reverse the decision. All four have full definitions (2.15, 2.18). Their numbers are agent choices from published practice: a female end grows by the fit on every side and at its floor, a dovetail's flanks stand at 60 degrees and its width is 4 times its depth, as the cut tools of PrusaSlicer and Bambu Studio start them, and an alignment pin follows ISO 8734. A snap fit's arm follows Bayer's snap-fit design guide: its strain limit is the material's tensile strength over its modulus, 60 % of it for repeated use, with a 30 degree lead; its root fillet is half its thickness, as Protolabs Network's guide for printed snap fits gives.
 3. **Clarify and plan as tools.** This draft makes `ask_questions` and `submit_plan` tool calls, so every model reports them the same way, and Verify reads the plan's assertions as data. The assertion kinds follow the architecture's open question: size, hole, clearance, passed checks, fit in the build volume. The R1 evaluation tasks will show which are missing.
-4. **Export file names.** A name with the version hash never overwrites another version (F-209), but it is not easy to read. A readable name would need a confirmation before it overwrites.
+4. **Export file names.** A file takes the part's name and the first digits of its version, so it never overwrites another version (F-209). The digits are not easy to read. A name without them would need a confirmation before it overwrites.
 5. **Standard parts in R1** (F-401). They are references inside a part (section 2.11; Appendix B, 4.3), so a hole or a seat can be checked in R1. An agent chose this for ACW-50, and the owner has not confirmed it. The other choice is to let them wait for assemblies in R2. Assemblies can still place them as parts of their own.
 6. **Joints between two pieces** (F-507). The kinds, their sizes, their strengths and the order they are recommended in are agent choices from published practice (ACW-112, section 2.23). The owner can change them.

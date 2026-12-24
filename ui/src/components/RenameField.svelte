@@ -1,9 +1,9 @@
 <script lang="ts">
   // The field for another name of a part or a feature, in its row of the
   // project tree (D-03, F-107). Enter sends `set_name`, the call the
-  // assistant makes too, as one undo step; Escape leaves the name as it is,
-  // and so does a click elsewhere unless a good name is typed. Left empty,
-  // the thing is called after its id again.
+  // assistant makes too, as one undo step, and so does a click elsewhere.
+  // Escape leaves the name as it is. A name that is taken waits in the field.
+  // Left empty, the thing is called after its id again.
   import { getContext, onMount, tick, untrack } from 'svelte';
   import type { EditResult } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';

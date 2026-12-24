@@ -17,6 +17,9 @@
     "part": {
       "$ref": "#/$defs/id"
     },
+    "name": {
+      "$ref": "#/$defs/display_name"
+    },
     "target": {
       "$ref": "#/$defs/id"
     },
@@ -196,6 +199,12 @@
     "id": {
       "type": "string",
       "pattern": "^[a-z][a-z0-9_]*$"
+    },
+    "display_name": {
+      "description": "What a part or a feature is called (sections 2 and 4.1, D-03). Section 6, rule 15 has the rest of the rules.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 60
     },
     "name": {
       "description": "A face name (section 5.1) or an alias.",
@@ -474,6 +483,9 @@
       "properties": {
         "id": {
           "$ref": "#/$defs/id"
+        },
+        "name": {
+          "$ref": "#/$defs/display_name"
         },
         "type": {
           "type": "string"

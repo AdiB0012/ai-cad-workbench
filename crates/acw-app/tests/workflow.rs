@@ -251,7 +251,10 @@ fn a_single_part_goes_from_words_to_a_print_and_a_fit_report() {
     assert_eq!(run.status("mount"), "printed");
     // Renamed again, and a feature too: the print is still the part's, and
     // its record says what the part was called then.
-    run.edit("set_name", json!({ "part": "mount", "name": "Motorhalter" }));
+    run.edit(
+        "set_name",
+        json!({ "part": "mount", "name": "Motorhalter" }),
+    );
     run.edit(
         "set_name",
         json!({ "part": "mount", "id": "screws", "name": "Schraubenlöcher" }),
@@ -259,7 +262,10 @@ fn a_single_part_goes_from_words_to_a_print_and_a_fit_report() {
     assert_eq!(run.status("mount"), "printed");
     let mount = run.part("mount");
     assert_eq!(mount["name"], "Motorhalter", "{mount}");
-    assert_eq!(mount["prints"][0]["name"], "Halter für den Motor", "{mount}");
+    assert_eq!(
+        mount["prints"][0]["name"], "Halter für den Motor",
+        "{mount}"
+    );
     assert_eq!(mount["prints"][0]["outdated"], false, "{mount}");
 
     // Report the fit: the screws pass through, so the part is Fit confirmed
