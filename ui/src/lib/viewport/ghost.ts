@@ -15,7 +15,7 @@ import {
   type Plane,
   Vector3,
 } from 'three';
-import { edgeLines, LIGHTER_SHARE, type SmoothLines } from './mesh';
+import { edgeLines, LIGHTER_SHARE, type ParsedMesh, type SmoothLines } from './mesh';
 import { stand } from './pose';
 import type { SceneBody } from './scene';
 
@@ -41,6 +41,7 @@ interface Body {
   sharp: LineSegments;
   /** The borders between smoothly joined faces (F-109). */
   smooth: LineSegments;
+  parsed: ParsedMesh;
   waiting: boolean;
 }
 
@@ -120,7 +121,7 @@ export class GhostLayer {
         const group = new Group();
         group.name = `ghost:${key}`;
         group.add(mesh, sharp, smooth);
-        body = { group, mesh, sharp, smooth, waiting };
+        body = { group, mesh, sharp, smooth, parsed, waiting };
         this.bodies.set(key, body);
         this.group.add(group);
       }
@@ -184,6 +185,12 @@ export class GhostLayer {
   /** The bodies it shows: all but the hidden ones. */
   private shown(): Body[] {
     return [...this.bodies.values()].filter((body) => body.group.visible);
+  }
+
+  /** The body `key` as it stands, for the labels on it (F-109), or `null` when it does not show. */
+  body(key: string): { group: Group; parsed: ParsedMesh } | null {
+    const body = this.bodies.get(key);
+    return body?.group.visible ? body : null;
   }
 
   /** How many of them wait for a rebuild, for tests. */

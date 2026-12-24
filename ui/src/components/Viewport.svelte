@@ -4,7 +4,8 @@
   import type { CoreState } from '../lib/core-state.svelte';
   import { locale, t } from '../lib/i18n/index.svelte';
   import type { EditMenu } from '../lib/menu/edit-menu.svelte';
-  import { facesNamed } from '../lib/checks';
+  import { checkName, facesNamed } from '../lib/checks';
+  import { findingAction, nameLabels, openFindings, signLabels, sizeLabels, type ViewLabel } from '../lib/labels';
   import type { Theme, View } from '../lib/view.svelte';
   import { Framing } from '../lib/viewport/framing';
   import { MeshLoader, type LoadedBody } from '../lib/viewport/loader';
@@ -38,6 +39,7 @@
   import Icon from './Icon.svelte';
   import PrintBar from './PrintBar.svelte';
   import TargetLine from './TargetLine.svelte';
+  import ViewLabels from './ViewLabels.svelte';
   import ViewMenu from './ViewMenu.svelte';
 
   let { theme }: { theme: Theme } = $props();
@@ -56,13 +58,14 @@
   /** Meshes that did not load, as `[part, why]`. */
   let unloaded = $state<[string, string][]>([]);
   /**
-   * The view settings: a cut across the model, see-through bodies, and how
-   * the lines between smoothly joined faces show. They belong to the window,
-   * not to the model (AD-01).
+   * The view settings: a cut across the model, see-through bodies, how the
+   * lines between smoothly joined faces show, and whether the labels do.
+   * They belong to the window, not to the model (AD-01).
    */
   let section = $state<Section | null>(null);
   let transparent = $state(false);
   let smoothLines = $state<SmoothLines>('lighter');
+  let labelled = $state(true);
   /** The standard view the camera shows, or `null` once the user turned it (F-109). */
   let shownView = $state<StandardView | null>(null);
   /** Where the model begins and ends along the section's axis, in mm. */
@@ -586,6 +589,14 @@
         },
       }),
       actions.register({
+        id: 'viewport.labels',
+        label: () => 'viewport.labels',
+        title: () => 'viewport.labelsTitle',
+        shortcut: 'L',
+        pressed: () => labelled,
+        run: () => (labelled = !labelled),
+      }),
+      actions.register({
         id: 'viewport.transparency',
         label: () => 'viewport.transparency',
         shortcut: 'T',
@@ -743,11 +754,13 @@
     elements = scene?.elements ?? 0;
   });
 
-  // The selection shows over its bodies; while measuring, the picks do, and
-  // while a joint is made, the faces of its two pieces.
+  /** What the view marks as picked: the selection, or the faces of a joint's two pieces while one is made. */
+  const pickedRefs = $derived(menu.joint ? [menu.joint.a, menu.joint.b].flatMap((piece) => (piece ? [asSelected(piece)] : [])) : core.selectedRefs);
+
+  // The selection shows over its bodies; while measuring, the picks do.
   $effect(() => {
     void drawn;
-    const selection = menu.joint ? [menu.joint.a, menu.joint.b].flatMap((piece) => (piece ? [asSelected(piece)] : [])) : core.selectedRefs;
+    const selection = pickedRefs;
     const { faces, edges } = measuring ? { faces: [], edges: [] } : marks(selection);
     // The place whose form is open shows which of a part's places it is (F-111).
     const form = view.layoutForm;
@@ -790,6 +803,36 @@
         framing.move();
       }
     });
+  });
+
+  // F-109: what the view writes on the model. A size of a waiting change
+  // stands on the ghost, a name and a finding on the model as saved.
+  const findings = $derived(openFindings(core.checks));
+  const labels = $derived.by((): ViewLabel[] => {
+    void drawn;
+    if (!labelled) return [];
+    const names = nameLabels(
+      measuring
+        ? picks.flatMap(({ at, picked: { ref } }) => (ref ? [{ reference: ref, faces: [at], edges: [] }] : []))
+        : // A picked part has no name beside it: its whole body is marked.
+          pickedRefs.flatMap((selected) => (selected.reference ? [{ reference: selected.reference, ...marks([selected]) }] : [])),
+    );
+    const hidden = hiddenParts();
+    const sizes = sizeLabels(drafted?.sizes ?? [], inGhost.filter((s) => !hidden.has(s.part)));
+    // A label needs a face in view: hidden parts have none.
+    return [...names, ...sizes, ...signLabels(findings, shownStands())].filter(({ places }) => places.length > 0);
+  });
+  // Each finding's sign is an action, so the palette lists it (NF-20).
+  $effect.pre(() => {
+    const removes = findings.map((finding) =>
+      actions.register({
+        id: findingAction(finding),
+        label: () => 'labels.openFinding',
+        params: () => ({ part: finding.part, check: checkName(finding.check) }),
+        run: () => view.show({ part: finding.part, check: finding.check }),
+      }),
+    );
+    return () => removes.forEach((remove) => remove());
   });
 
   // The picked faces show over their bodies, and the core measures them.
@@ -897,6 +940,7 @@
   ></canvas>
   {#if webgl}
     {#if scene}
+      <ViewLabels {scene} {labels} quiet={measuring || joining} />
       <div class="tools" role="toolbar" aria-label={t('viewport.tools')} aria-orientation="vertical">
         <ActionButton id="viewport.select"><Icon name="select" /></ActionButton>
         <ActionButton id="viewport.measure"><Icon name="measure" /></ActionButton>
@@ -904,7 +948,7 @@
         <ActionButton id="viewport.transparency"><Icon name="transparency" /></ActionButton>
         <ActionButton id="viewport.fit"><Icon name="fit" /></ActionButton>
       </div>
-      <ViewMenu shown={shownView} smooth={smoothLines} />
+      <ViewMenu shown={shownView} smooth={smoothLines} labels={labelled} />
     {/if}
     {#if measuring}
       <section class="measure" aria-label={t('viewport.measurePanel')}>

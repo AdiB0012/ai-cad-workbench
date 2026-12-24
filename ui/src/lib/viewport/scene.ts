@@ -28,12 +28,15 @@ import {
 } from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import type { Pose } from '../core';
+import { Cover } from './cover';
 import { GhostLayer } from './ghost';
+import type { Point } from './label-places';
 import { edgeLines, LIGHTER_SHARE, type ParsedMesh, type SmoothLines } from './mesh';
 import { PICTURE_HEIGHT, PICTURE_WIDTH, pictureScene } from './picture';
 import { PlateLayer, type PlateDrawing } from './plate';
 import { stand } from './pose';
 import { SkeletonLayer, type SkeletonMark } from './skeleton';
+import { edgeSpots, faceSpots, type Spot } from './spots';
 import { directionOf, showing, viewOf, type StandardView } from './views';
 
 /** Colours the scene takes from the theme's CSS variables. */
@@ -79,6 +82,21 @@ export interface EdgesBetween {
   a: number[];
   b: number[];
 }
+
+/** What a label speaks of: a face or an edge of a body of the model, or of the ghost. */
+export type LabelPlace = { ghost: boolean } & ({ face: FaceAt } | { edge: EdgesBetween });
+
+/** A spot a label may point at, on a body of the model or of the ghost. */
+export interface BodySpot extends Spot {
+  ghost: boolean;
+  body: string;
+}
+
+/** A face this far from edge-on, as the cosine of its angle, looks at the viewer: a bore does so all round, seen along its axis. */
+const FACING = 0.005;
+
+/** How far in front of a point, in pixels on the screen, something counts as covering it. */
+const COVER_SLACK_PX = 1.5;
 
 /** How near to an edge, in CSS pixels, a click picks the edge and not the face. */
 const EDGE_PICK_PX = 5;
@@ -260,6 +278,10 @@ export class ViewportScene {
   private hidden = new Set<string>();
   /** Called when the camera moved: by the user, or by the scene for a view or a fit. */
   onmove: ((byUser: boolean) => void) | null = null;
+  /** Called after a frame was drawn: what stands over the canvas follows it. */
+  onrender: (() => void) | null = null;
+  /** What hides a label's spot, by the mesh, made when the first label asks. */
+  private readonly covers = new WeakMap<ParsedMesh, Cover>();
   /** The scene places the camera now, so the move is not the user's. */
   private placing = false;
 
@@ -708,6 +730,91 @@ export class ViewportScene {
     this.requestRender();
   }
 
+  /** The spots a label at `place` may point at, the best one first: none when its body is not there. */
+  spotsOn(place: LabelPlace): BodySpot[] {
+    const { ghost } = place;
+    const { body } = 'face' in place ? place.face : place.edge;
+    const parsed = ghost ? this.ghost.body(body)?.parsed : this.bodies.get(body)?.parsed;
+    if (!parsed) {
+      return [];
+    }
+    const spots = 'face' in place ? faceSpots(parsed, place.face.face) : edgeSpots(parsed, place.edge.a, place.edge.b);
+    return spots.map((spot) => ({ ...spot, ghost, body }));
+  }
+
+  /**
+   * Whether `spot` shows: its face looks at the viewer, the section view
+   * does not cut it off, and nothing lies in front of it. Its own part
+   * always hides it, another one only while it is drawn solid. In the
+   * transparent view nothing does.
+   */
+  sees({ ghost, body, at, normal }: BodySpot): boolean {
+    const own = this.placed(ghost, body);
+    if (!own) {
+      return false;
+    }
+    const point = new Vector3(...at).applyMatrix4(own.group.matrixWorld);
+    const eye = this.camera.position;
+    const way = point.clone().sub(eye);
+    if (this.section && point[this.section.axis] > this.section.at) {
+      return false;
+    }
+    if (normal && new Vector3(...normal).transformDirection(own.group.matrixWorld).dot(way) > -FACING * way.length()) {
+      return false;
+    }
+    if (this.transparent) {
+      return true;
+    }
+    const reach = 1 - (COVER_SLACK_PX * 2 * Math.tan((this.camera.fov * Math.PI) / 360)) / this.renderer.domElement.clientHeight;
+    const section = this.section;
+    const gone = section ? (share: number) => eye[section.axis] + share * way[section.axis] > section.at : undefined;
+    const before = this.shown().filter(([key, d]) => (!ghost && key === body) || !(d.waiting || this.replaced.has(key)));
+    return ![...(ghost ? [own] : []), ...before.map(([, drawn]) => drawn)].some(({ group, parsed }) => {
+      const back = group.matrixWorld.clone().invert();
+      return this.coverOf(parsed).crosses(eye.clone().applyMatrix4(back).toArray(), point.clone().applyMatrix4(back).toArray(), reach, gone);
+    });
+  }
+
+  /** Where `spot` lies on the canvas, in CSS pixels, or `null` off it. */
+  spotOnScreen({ ghost, body, at }: BodySpot): Point | null {
+    const own = this.placed(ghost, body);
+    return own && this.onCanvas(new Vector3(...at).applyMatrix4(own.group.matrixWorld));
+  }
+
+  /** The middle of all in view on the canvas, in CSS pixels. Labels stand away from it. */
+  middleOnScreen(): Point {
+    const box = this.box();
+    const { clientWidth, clientHeight } = this.renderer.domElement;
+    return (box.isEmpty() ? null : this.onCanvas(box.getCenter(new Vector3()))) ?? [clientWidth / 2, clientHeight / 2];
+  }
+
+  /** The point `at` on the canvas, or `null` when the picture does not hold it. */
+  private onCanvas(at: Vector3): Point | null {
+    const { x, y, z } = at.project(this.camera);
+    if (Math.max(Math.abs(x), Math.abs(y), Math.abs(z)) > 1) {
+      return null;
+    }
+    const { clientWidth, clientHeight } = this.renderer.domElement;
+    return [((x + 1) / 2) * clientWidth, ((1 - y) / 2) * clientHeight];
+  }
+
+  /** The body `key` of the model or the ghost as it stands, or `null` when it does not show. */
+  private placed(ghost: boolean, key: string): { group: Group; parsed: ParsedMesh } | null {
+    if (ghost) {
+      return this.ghost.body(key);
+    }
+    return this.hidden.has(key) ? null : (this.bodies.get(key) ?? null);
+  }
+
+  private coverOf(parsed: ParsedMesh): Cover {
+    let cover = this.covers.get(parsed);
+    if (!cover) {
+      cover = new Cover(parsed);
+      this.covers.set(parsed, cover);
+    }
+    return cover;
+  }
+
   /** Where the point `at`, in mm, shows on the canvas, in CSS pixels. Tests click there. */
   screenPoint(at: [number, number, number]): [number, number] {
     const canvas = this.renderer.domElement;
@@ -1060,6 +1167,7 @@ export class ViewportScene {
     this.frame = requestAnimationFrame(() => {
       this.frame = 0;
       this.renderer.render(this.scene, this.camera);
+      this.onrender?.();
     });
   }
 

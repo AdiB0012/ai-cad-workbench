@@ -2,9 +2,10 @@
   // The view menu at the top right of the viewport, as the mockups draw it:
   // "View: Iso" (F-109). The button names the standard view the camera
   // shows, or "Free" once the user turned it. The menu lists the views with
-  // their keys, and below them how the lines between smoothly joined faces
-  // show. Each choice is an action the viewport registers, so the palette
-  // reaches it without the menu, and a view's key too (NF-20).
+  // their keys, below them how the lines between smoothly joined faces show,
+  // and at the end whether the labels on the model do. Each choice is an
+  // action the viewport registers, so the palette reaches it without the
+  // menu, and a view's key too (NF-20).
   import { getContext, tick } from 'svelte';
   import type { Actions } from '../lib/actions';
   import { t } from '../lib/i18n/index.svelte';
@@ -19,8 +20,10 @@
     shown: StandardView | null;
     /** How the lines between smoothly joined faces show. */
     smooth: SmoothLines;
+    /** Whether the labels on the model show. */
+    labels: boolean;
   }
-  let { shown, smooth }: Props = $props();
+  let { shown, smooth, labels }: Props = $props();
 
   const actions = getContext<Actions>('actions');
 
@@ -30,7 +33,7 @@
   let menu = $state<HTMLElement>();
 
   function items(): HTMLElement[] {
-    return [...(menu?.querySelectorAll<HTMLElement>('[role="menuitemradio"]') ?? [])];
+    return [...(menu?.querySelectorAll<HTMLElement>('[role^="menuitem"]') ?? [])];
   }
 
   async function toggle(): Promise<void> {
@@ -109,8 +112,8 @@
     {t('viewport.view', { view: t(shown ? `viewport.view.${shown}` : 'viewport.view.free') })}
     <Icon name="chevronDown" size={14} />
   </ActionButton>
-  {#snippet item(action: string, label: string, checked: boolean, key?: string)}
-    <button type="button" role="menuitemradio" class="item" tabindex="-1" data-action={action} aria-checked={checked} onclick={() => pick(action)}>
+  {#snippet item(action: string, label: string, checked: boolean, key?: string, role: 'menuitemradio' | 'menuitemcheckbox' = 'menuitemradio')}
+    <button type="button" {role} class="item" tabindex="-1" data-action={action} aria-checked={checked} onclick={() => pick(action)}>
       <span class="mark">{#if checked}<Icon name="check" size={14} />{/if}</span>
       <span class="label">{label}</span>
       {#if key}<kbd aria-hidden="true">{shortcutText(key, t)}</kbd>{/if}
@@ -126,6 +129,9 @@
         {#each SMOOTH_LINES as how (how)}
           {@render item(`viewport.smooth.${how}`, t(`viewport.smooth.${how}`), smooth === how)}
         {/each}
+      </div>
+      <div class="group" role="none">
+        {@render item('viewport.labels', t('viewport.labels'), labels, 'L', 'menuitemcheckbox')}
       </div>
     </div>
   {/if}

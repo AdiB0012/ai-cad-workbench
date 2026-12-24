@@ -9,7 +9,7 @@ The AI CAD Workbench is a desktop app where an AI agent builds parametric CAD mo
 | Item | Value |
 | --- | --- |
 | Product | AI CAD Workbench (working title) |
-| Document | Pflichtenheft, version 0.27, draft |
+| Document | Pflichtenheft, version 0.28, draft |
 | Architecture and specification | Drafted by Claude as senior architect and developer |
 | Basis | No separate Lastenheft exists. This document covers both the owner's wishes and the technical answer to them. |
 
@@ -19,13 +19,21 @@ The AI CAD Workbench is a desktop app where an AI agent builds parametric CAD mo
 
 **Releases.** R0 spike, R1 MVP (one part that prints and fits), R2 build-around, R3 optimize, R4 later. Section 9 has the plan and the effort.
 
-### Changes in version 0.27
+### Changes in version 0.28
 
-Version 0.27 moves F-505, the fixes for what the print checks find, from R2 to R1 (ACW-108). The owner asked on 2026-12-23 for what the app is missing to be built now. Which requirements that pulls forward is an agent's reading of it, and the owner can put F-505 back.
+Version 0.28 moves F-505, the fixes for what the print checks find, from R2 to R1 (ACW-108). The owner asked on 2026-12-23 for what the app is missing to be built now. Which requirements that pulls forward is an agent's reading of it, and the owner can put F-505 back.
 
 | Area | Change |
 | --- | --- |
 | Manufacturing intelligence | F-505 is R1. It also names a flat top for a hole and turning the part, and says that only a fix that helps and brings no new finding is offered. |
+
+### Changes in version 0.27
+
+Version 0.27 lets the view write on the model, as the UI mockups draw it (ACW-118). It adds no requirement ID.
+
+| Area | Change |
+| --- | --- |
+| Modeling | F-109: a picked face or edge shows its name, a waiting change shows by how much each size grows or shrinks, and each open warning or failure shows a sign at its face. A click on the sign opens its row in the checks. One setting hides them all. |
 
 ### Changes in version 0.26
 
@@ -412,7 +420,7 @@ The app has 117 functional requirements in nine areas. Each table gives every re
 | F-106 | Stable references: features point at named faces and edges such as `motor_mount.top`, not raw indices, so upstream edits do not break them. References between parts follow F-119. | Must | R1 |
 | F-107 | Edit by hand: parameter values, feature properties, suppressing and reordering features. Hand edits use the same tools as the AI (F-902). | Must | R1 |
 | F-108 | Sketch editor with constraints: coincident, tangent, distance, angle. | Should | R2 |
-| F-109 | 3D viewport with orbit, pan, zoom, section view, measuring and transparency. Seven standard views, front, back, left, right, top, bottom and isometric, from a menu and from keys. Each part can be hidden, or shown alone; what is hidden belongs to the window, not to the model. The view frames a new part, and a project that opens, by itself, and stays where the user put it. A line between two faces that meet without a crease is lighter than a sharp edge; a setting of the view draws it like one or hides it. Exploded view follows in R2 with assemblies. | Must | R1 |
+| F-109 | 3D viewport with orbit, pan, zoom, section view, measuring and transparency. Seven standard views, front, back, left, right, top, bottom and isometric, from a menu and from keys. Each part can be hidden, or shown alone; what is hidden belongs to the window, not to the model. The view frames a new part, and a project that opens, by itself, and stays where the user put it. A line between two faces that meet without a crease is lighter than a sharp edge; a setting of the view draws it like one or hides it. Labels on the model name the picked face or edge, say by how much a waiting change alters each size, and mark each open warning and failure at its face, where a click opens its row in the checks; one setting hides them. Exploded view follows in R2 with assemblies. | Must | R1 |
 | F-110 | Selection as context: a clicked face, edge or part goes to the AI as a stable reference, so "make this face 2 mm thicker" works. | Must | R1 |
 | F-111 | Assemblies with placements and joints: fixed, revolute, slider, ball. | Must | R2 |
 | F-112 | Interference and clearance check across the whole assembly. | Must | R2 |
