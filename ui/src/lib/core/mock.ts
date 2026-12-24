@@ -211,7 +211,7 @@ function refusal(
 const refused = (...args: Parameters<typeof refusal>) => ({ model: null, result: refusal(...args).result });
 
 /** The tools that add a feature the mocked core makes, as the forms of the menu and the tool bar call them (F-120, F-902). */
-const ADDS = ['add_fillet', 'add_chamfer', 'add_hole', 'add_pin', 'add_alignment_pin', 'add_snap_fit', 'add_standard_part', 'add_shell', 'add_mirror', 'add_revolve', 'add_extrude', 'add_loft', 'add_pattern', 'add_sketch'];
+const ADDS = ['add_fillet', 'add_chamfer', 'add_hole', 'add_pin', 'add_alignment_pin', 'add_snap_fit', 'add_standard_part', 'add_text', 'add_shell', 'add_mirror', 'add_revolve', 'add_extrude', 'add_loft', 'add_pattern', 'add_sketch'];
 
 /** The tools the mocked core runs for a hand edit. */
 const EDITS = [

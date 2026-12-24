@@ -17,6 +17,7 @@ const NAMES: Record<CheckName, MessageKey> = {
   trapped_volume: 'checks.name.trappedVolume',
   min_wall: 'checks.name.minWall',
   smallest_feature: 'checks.name.smallestFeature',
+  text_size: 'checks.name.textSize',
   sharp_corner: 'checks.name.sharpCorner',
   build_volume: 'checks.name.buildVolume',
 };
@@ -72,6 +73,7 @@ export interface Accepting {
 /** An example of a reason to accept a warning of `check`: most ask for support, which the slicer turns on. */
 export function reasonExample(check: CheckName): MessageKey {
   if (check === 'min_wall') return 'checks.acceptExample.wall';
+  if (check === 'text_size') return 'checks.acceptExample.text';
   if (check === 'build_volume') return 'checks.acceptExample.zone';
   if (check === 'trapped_volume') return 'checks.acceptExample.trapped';
   return 'checks.acceptExample.supports';
@@ -219,6 +221,9 @@ export function resultLabel(result: CheckResult): string {
     if (result.check === 'smallest_feature' && result.value_mm !== undefined) {
       return t('checks.label.detailAt', { mm: mm(result.value_mm) });
     }
+    if (result.check === 'text_size' && result.value_mm !== undefined) {
+      return t('checks.label.textAt', { mm: mm(result.value_mm) });
+    }
   }
   if (result.check === 'build_volume' && result.status === 'fail') {
     return t('checks.label.tooBig');
@@ -275,6 +280,16 @@ function wallDetail(result: CheckResult & { check: 'min_wall' | 'smallest_featur
   return t(faces.length === 1 ? keys.one : keys.many, { ...words, faces: named(faces) });
 }
 
+/** The words of the check on small letters: how high they are, and from which height they can be read (ACW-99). */
+function textDetail(result: CheckResult): string {
+  if (result.value_mm === undefined || result.limit_mm === undefined) return t('checks.detail.textNone');
+  const words = { value: mm(result.value_mm), limit: mm(result.limit_mm) };
+  if (result.status === 'pass') return t('checks.detail.textPass', words);
+  const faces = result.faces ?? [];
+  if (faces.length === 0) return t('checks.detail.textUnnamed', words);
+  return t('checks.detail.textFaces', { ...words, faces: named(faces) });
+}
+
 /** Why a check did not run, in the UI's language, with the core's reason. */
 export function notCheckedDetail(reason: string): string {
   return t('checks.detail.notChecked', { reason });
@@ -313,6 +328,9 @@ function measuredDetail(result: CheckResult): string {
   }
   if ((result.check === 'min_wall' || result.check === 'smallest_feature') && result.limit_mm !== undefined) {
     return wallDetail({ ...result, check: result.check }, result.limit_mm);
+  }
+  if (result.check === 'text_size') {
+    return textDetail(result);
   }
   if (result.check === 'build_volume') {
     return volumeDetail(result);

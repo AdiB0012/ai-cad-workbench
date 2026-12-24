@@ -134,6 +134,12 @@ impl Check {
         matches!(self, Self::Overhang | Self::HorizontalHole | Self::Bridge)
     }
 
+    /// Whether the part of `request` has what the check is about: a part
+    /// without a text has none that could be too small.
+    pub fn applies_to(self, request: &Value) -> bool {
+        self != Self::TextSize || texts(request).next().is_some()
+    }
+
     /// Whether this version runs it.
     pub fn runs(self) -> bool {
         CORE.contains(&self) || WORKER.contains(&self)
@@ -416,12 +422,12 @@ impl Limits {
     /// load nobody named has none to note, and a part without a text has
     /// none that could be too small.
     pub fn concerning(&self, request: &Value, wanted: &[Check]) -> Vec<Check> {
-        let concerns = |check: Check| match check {
-            Check::SharpCorner => self.load.is_some(),
-            Check::TextSize => texts(request).next().is_some(),
-            _ => true,
-        };
-        wanted.iter().copied().filter(|&c| concerns(c)).collect()
+        let loaded = |check: Check| check != Check::SharpCorner || self.load.is_some();
+        wanted
+            .iter()
+            .copied()
+            .filter(|&check| loaded(check) && check.applies_to(request))
+            .collect()
     }
 
     /// Why `check` cannot run against these limits, or `None`.

@@ -1,12 +1,12 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { standsOf } from './viewport/stands';
-import { acceptedLine, checkName, checksError, facesNamed, foundNothing, notCheckedDetail, resultDetail, resultLabel, selectionOf, statusName } from './checks';
+import { acceptedLine, checkName, checksError, facesNamed, foundNothing, notCheckedDetail, reasonExample, resultDetail, resultLabel, selectionOf, statusName } from './checks';
 import type { CheckResult, MadeFor, PartMesh, PartView } from './core';
 import { mockChecks, mockCovers, mockVolume, worstOf } from './core/mock-checks';
 import type { MockBox } from './core/mock-mesh';
 import { MockPrinters } from './core/mock-printers';
 import { MOCK_MODELED } from './core/mock-lifecycle';
-import { setLocale } from './i18n/index.svelte';
+import { setLocale, t } from './i18n/index.svelte';
 
 const P1S: MadeFor = {
   name: 'bambu_lab_p1s_0_4_stainless_steel_textured_pei_pla',
@@ -159,6 +159,24 @@ describe('the words for a check result (F-504)', () => {
       'base.end, post.side[a] meet at sharp inside corners across the main load, where a part breaks first. A fillet or a chamfer makes them stronger.',
     );
     expect(statusName('note')).toBe('Note');
+  });
+
+  it('says how high small letters are, and how high they have to be (ACW-99)', () => {
+    const small: CheckResult = {
+      check: 'text_size', status: 'warn', value_mm: 1.5, limit_mm: 2, count: 1, faces: ['label.floor', 'label.wall'],
+    };
+    expect(checkName('text_size')).toBe('Letter size');
+    expect(resultLabel(small)).toBe('Letters 1.50 mm');
+    expect(resultDetail(small)).toBe(
+      'The letters of label.floor, label.wall are 1.50 mm high and may not be readable in print. Make them 2.00 mm high or more.',
+    );
+    expect(resultDetail({ ...small, faces: [] })).toMatch(/^Letters 1\.50 mm high may not be readable/);
+    const pass: CheckResult = { ...small, status: 'pass', value_mm: 6, count: 0, faces: [] };
+    expect(resultLabel(pass)).toBe('Letter size');
+    expect(resultDetail(pass)).toBe('The letters are 6.00 mm high; from 2.00 mm they print clearly.');
+    // Asked for by name on a part without a text.
+    expect(resultDetail({ check: 'text_size', status: 'pass', limit_mm: 2, count: 0, faces: [] })).toBe('The part has no text.');
+    expect(t(reasonExample('text_size'))).toBe('Such as: nobody has to read it');
   });
 
   it('names six faces of a long list and counts the rest', () => {

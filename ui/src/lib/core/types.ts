@@ -456,6 +456,7 @@ export type CheckName =
   | 'trapped_volume'
   | 'min_wall'
   | 'smallest_feature'
+  | 'text_size'
   | 'sharp_corner'
   | 'build_volume';
 

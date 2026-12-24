@@ -226,6 +226,14 @@ export function brokenInput(part: PartView, parameters: ParameterView[]): [strin
       continue;
     }
     for (const [field, value] of Object.entries(feature.inputs)) {
+      if (field.endsWith('_mm') && Array.isArray(value)) {
+        // A point's X and Y can be zero or less.
+        const bad = value.findIndex((v) => resolve(v, parameters) === null);
+        if (bad >= 0) {
+          return [feature.id, `${field}[${bad}]`, `${field}[${bad}] does not evaluate`];
+        }
+        continue;
+      }
       // A word such as `through` is the tool's to check, not a number.
       if (field.endsWith('_mm') && typeof value !== 'string') {
         const n = resolve(value, parameters);
