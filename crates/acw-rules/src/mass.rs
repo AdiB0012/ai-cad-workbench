@@ -23,6 +23,9 @@
 //! count more skin than they hold, so the result is an estimate, and every
 //! answer says so.
 //!
+//! How far off the estimate may be was measured against a slicer
+//! ([`accuracy_pct`], F-608).
+//!
 //! Inertia is the tensor about the centre of mass, along the model's axes:
 //! Ixx, Iyy, Izz, then Ixy, Ixz, Iyz with the tensor's sign, Ixy = −∫xy dm.
 
@@ -189,6 +192,42 @@ pub fn estimate(bodies: &[BodyGeometry], printed: &Printed) -> Result<MassProper
     })
 }
 
+/// Skins on top and below count as thick as the walls up to this ratio
+/// between the two.
+const EVEN_SKINS: f64 = 1.15;
+
+/// How far a slicer's answer may lie from an estimated mass, to each side,
+/// in % (F-608), for walls `walls_mm` thick and top and bottom skins of
+/// `skins_mm` in the mean.
+///
+/// Measured on 2026-12-24 on 49 bodies of the evaluation suite, against the
+/// filament that PrusaSlicer 2.7.2 weighs without supports, brim and skirt:
+///
+/// - with Bambu Studio's settings for a 0.4 mm nozzle, whose skins are as
+///   thick as its walls, the estimate was 10.4 % too low to 8.9 % too high,
+///   and with twice the infill 9 % too low to 7 % too high;
+/// - with those for 0.2, 0.6 and 0.8 mm, whose skins are thinner than the
+///   walls, 14 % too low to 33 % too high, and with four walls of 0.42 mm
+///   3 % too low to 38 % too high: the estimate takes every face for a wall.
+pub fn accuracy_pct(walls_mm: f64, skins_mm: f64) -> f64 {
+    let ratio = walls_mm.max(skins_mm) / walls_mm.min(skins_mm);
+    if ratio <= EVEN_SKINS { 15.0 } else { 40.0 }
+}
+
+/// Several masses, each in one point, taken as one: their sum and their
+/// common centre. `None` when nothing in `masses` weighs anything.
+///
+/// The centre needs no more than each part's own centre of mass, since a
+/// body balances as if all of it were there.
+pub fn together(masses: &[(f64, [f64; 3])]) -> Option<(f64, [f64; 3])> {
+    let sum: f64 = masses.iter().map(|(mass, _)| mass).sum();
+    (sum.is_finite() && sum > 0.0).then(|| {
+        let centre =
+            std::array::from_fn(|k| masses.iter().map(|(m, at)| m * at[k]).sum::<f64>() / sum);
+        (sum, centre)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -236,6 +275,18 @@ mod tests {
 
     fn close(a: f64, b: f64) -> bool {
         (a - b).abs() <= 1e-9 * a.abs().max(b.abs()).max(1.0)
+    }
+
+    /// The settings of the 0.4, 0.2, 0.6 and 0.8 mm nozzles, and values
+    /// that say nothing.
+    #[test]
+    fn the_estimate_is_less_exact_where_skins_and_walls_differ() {
+        assert_eq!(accuracy_pct(0.84, 0.8), 15.0);
+        assert_eq!(accuracy_pct(0.8, 0.84), 15.0);
+        for (walls, skins) in [(0.88, 0.6), (1.24, 0.9), (1.64, 1.2), (0.84, 1.6)] {
+            assert_eq!(accuracy_pct(walls, skins), 40.0, "{walls} and {skins}");
+        }
+        assert_eq!(accuracy_pct(0.84, 0.0), 40.0);
     }
 
     #[test]
@@ -317,6 +368,18 @@ mod tests {
         assert!(close(m.inertia_g_mm2[3], -2.0 * each * 5.0 * 5.0));
         let own = a.inertia_mm5[2] * 1.25e-3;
         assert!(close(m.inertia_g_mm2[2], 2.0 * own + 2.0 * each * 50.0));
+    }
+
+    #[test]
+    fn several_masses_balance_where_their_moments_cancel() {
+        // 30 g at the front axle and 10 g at the rear one, 200 mm behind:
+        // a quarter of the way back.
+        let two = [(30.0, [0.0, 0.0, 10.0]), (10.0, [-200.0, 0.0, 30.0])];
+        let (mass, centre) = together(&two).unwrap();
+        assert!(close(mass, 40.0));
+        assert_eq!(centre, [-50.0, 0.0, 15.0]);
+        assert_eq!(together(&[]), None);
+        assert_eq!(together(&[(0.0, [1.0, 2.0, 3.0])]), None);
     }
 
     #[test]

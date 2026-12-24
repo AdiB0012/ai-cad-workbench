@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createMockCore, defaultModels, emptyChat } from './core/mock';
+import { noAnalysis } from './core/mock-analysis';
 import { mockFits } from './core/mock-fits';
 import { MockPrinters } from './core/mock-printers';
 import type { CommandName, Core, Patch, Slices, Snapshot } from './core/types';
@@ -12,6 +13,7 @@ const EMPTY: Slices = {
   parts: [],
   parameters: [],
   bought: [],
+  analysis: noAnalysis(),
   skeleton: [],
   places: [],
   plates: [],

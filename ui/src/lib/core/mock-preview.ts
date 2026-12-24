@@ -5,7 +5,7 @@
 // so its preview has no such rows; src/lib/preview.test.ts covers their
 // wording.
 // Its skeleton and places come from ./mock-assembly, its plates from
-// ./mock-plate.
+// ./mock-plate, its checks from ./mock-checks.
 import { mockWeight } from './mock-mass';
 import type { MockBox } from './mock-mesh';
 import { evaluated, resolve, volume } from './mock-model';
@@ -50,7 +50,7 @@ export function mockPreview(
   boxes: Map<string, MockBox>,
   stagedBoxes: Map<string, MockBox>,
   materials: MaterialsView,
-): Omit<PreviewView, 'skeleton' | 'places' | 'plates'> {
+): Omit<PreviewView, 'skeleton' | 'places' | 'plates' | 'checks'> {
   const handles = (mesh: PartMesh | undefined) => JSON.stringify(mesh?.bodies.map((b) => b.handle) ?? null);
   const partOf = (model: Model, id: string) => model.parts.find((p) => p.id === id);
   const altered = (id: string) => {
@@ -131,6 +131,7 @@ function measured(box: MockBox | undefined, part: PartView, parameters: Paramete
   const solid = volume(part, parameters);
   return {
     size_mm: [box.max[0] - box.min[0], box.max[1] - box.min[1], box.max[2] - box.min[2]],
+    min_mm: [...box.min],
     volume_mm3: solid,
     // Each side weighs for the target of its own model (F-600).
     weight: mockWeight(part, solid, box, materials),

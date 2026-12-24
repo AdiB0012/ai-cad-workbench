@@ -438,6 +438,8 @@ export interface Slices {
   places: PlaceView[];
   /** How each part lies on its target's plate (F-506, F-801). A part without a target that can be used is not in it. */
   plates: OnPlate[];
+  /** The parts' sizes and masses, and what they are together (F-600). */
+  analysis: Analysis;
   /** The project plan: what is to be built, in which order, and what to work on next (F-901). */
   plan: ProjectPlanView;
   history: History;
@@ -1078,6 +1080,8 @@ export interface FeatureChange {
 export interface Measured {
   /** The box around the bodies along X, Y and Z, in mm. */
   size_mm: [number, number, number];
+  /** Where that box begins along X, Y and Z, as modeled. */
+  min_mm: [number, number, number];
   volume_mm3: number;
   /** The estimated mass for the part's target in that model (F-600); `null` without a target or a body. */
   weight: Weight | null;
@@ -1096,11 +1100,15 @@ export interface Weight {
   inertia_g_mm2: [number, number, number, number, number, number];
   /** The material's name, such as `PETG`. */
   material: string;
+  /** What the material weighs, in g/cm³. */
+  density_g_per_cm3: number;
   /** `default:<id>` for a published density, `edited:<id>` for one the user entered. */
   material_source: string;
   wall_count: number;
   line_width_mm: number;
   infill_pct: number;
+  /** How far a slicer's answer may lie from `mass_g`, to each side, in % (F-608). */
+  accuracy_pct: number;
 }
 
 /** A part the change adds, removes or alters. */
@@ -1150,6 +1158,54 @@ export interface SizeChange {
   faces: string[];
 }
 
+/** Why a part has no mass (F-600). */
+export type MissingMass =
+  /** Its rebuild is still to come. */
+  | 'waits'
+  /** It does not rebuild. */
+  | 'not_built'
+  /** It has no body yet, or bought parts only. */
+  | 'empty'
+  /** It is made for no printer and material that can be used. */
+  | 'no_target'
+  /** Its target gives no walls to count with. */
+  | 'refused';
+
+/** One part as Analyze mode reads it (F-600). */
+export interface Analysed {
+  part: string;
+  /** How many pieces of it the project holds: one for each place, and one without any. */
+  count: number;
+  /** The box around its bodies along X, Y and Z as modeled, in mm; `null` until its rebuild is known. */
+  size_mm: [number, number, number] | null;
+  /** Where that box begins. */
+  min_mm: [number, number, number] | null;
+  volume_mm3: number | null;
+  /** The mass of all its pieces; one piece's is the part's `weight`. */
+  mass_g: number | null;
+  missing: MissingMass | null;
+}
+
+/** The analysis slice: the parts one by one, and together (F-600). Only printed parts weigh: bought ones are left out. */
+export interface Analysis {
+  /** Each part, in the model's order. */
+  parts: Analysed[];
+  /** The mass of all pieces together; `null` while no part has one. */
+  mass_g: number | null;
+  /** How far a slicer's answer may lie from that sum, to each side, in % (F-608); `null` without one. */
+  mass_accuracy_pct: number | null;
+  /** How many pieces that is. */
+  pieces: number;
+  /** The centre of mass of the pieces together; `null` while none of them weighs or stands anywhere. */
+  centre_of_mass_mm: [number, number, number] | null;
+  /** The mass of the pieces that centre is of: without the pieces that stand nowhere yet. */
+  centre_mass_g: number | null;
+  /** Whether the centre is that of the parts at their places, and not as modeled. */
+  placed: boolean;
+  /** The parts that count in the sum and not in the centre, since a piece of them stands nowhere yet. */
+  adrift: string[];
+}
+
 /** The preview slice: what a waiting change alters, and its ghost (F-205). */
 export interface PreviewView {
   /** Each named parameter whose expression or value changes, by name. */
@@ -1170,6 +1226,8 @@ export interface PreviewView {
   places: PlaceChange[];
   /** How the change lays each part of its model on the plate. */
   plates: OnPlate[];
+  /** The print checks of each part of `parts` that the change adds or alters, as it leaves the part (F-504). */
+  checks: PartChecks[];
 }
 
 /** One connection the core asked for: sent, or refused by the guard. */
@@ -1240,6 +1298,8 @@ export interface OnPlate {
    * that has no body or cannot lie as it was laid.
    */
   pose: Pose | null;
+  /** The steepest overhang that prints there without support, from the vertical (F-504): the overhang map's limit. */
+  overhang_max_deg: number | null;
 }
 
 /** The area of a plate that the printer prints on, in mm. */

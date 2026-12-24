@@ -265,10 +265,17 @@ test('in the smallest window the header keeps one row, and in a narrower one the
   await status(page).getByRole('button', { name: 'EN', exact: true }).click();
   await expect(header(page)).toContainText('Druckvorbereitung');
   expect((await header(page).boundingBox())!.height).toBeLessThan(56);
-  // Another computer may have a wider font.
-  await header(page).evaluate((bar) => bar.querySelectorAll<HTMLElement>('*').forEach((part) => (part.style.letterSpacing = '0.6px')));
-  expect((await header(page).boundingBox())!.height).toBeLessThan(56);
-  await header(page).evaluate((bar) => bar.querySelectorAll<HTMLElement>('*').forEach((part) => (part.style.letterSpacing = '')));
+  // Another computer may have a wider font. The names at the left give way to the modes, at every width.
+  const spaced = (by: string) => header(page).evaluate((bar, by) => bar.querySelectorAll<HTMLElement>('*').forEach((part) => (part.style.letterSpacing = by)), by);
+  await spaced('1px');
+  for (const width of [1024, 1100, 1101, 1200, 1201, 1280]) {
+    await page.setViewportSize({ width, height: 640 });
+    expect((await header(page).boundingBox())!.height, `${width} px`).toBeLessThan(56);
+    const [left, modes] = [await inView(page).boundingBox(), await header(page).getByRole('navigation').boundingBox()];
+    expect(left!.x + left!.width, `${width} px`).toBeLessThanOrEqual(modes!.x);
+  }
+  await spaced('');
+  await page.setViewportSize({ width: 1024, height: 640 });
   await status(page).getByRole('button', { name: 'DE', exact: true }).click();
 
   await page.setViewportSize({ width: 860, height: 640 });

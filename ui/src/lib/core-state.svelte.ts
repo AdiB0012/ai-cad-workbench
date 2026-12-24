@@ -3,6 +3,7 @@
 // and snapshots. The UI never edits these itself (AD-01, F-107): a command
 // goes to the core, and the change comes back as a patch.
 import type {
+  Analysis,
   BuildPictures,
   CapabilityName,
   ChangeCommand,
@@ -110,6 +111,8 @@ export class CoreState {
   places = $state<PlaceView[]>([]);
   /** How each part lies on the plate it is made for (F-506, F-801): the core's plates slice. */
   plates = $state<OnPlate[]>([]);
+  /** The parts' sizes and masses, and what they are together (F-600): the core's analysis slice. */
+  analysis = $state<Analysis>({ parts: [], mass_g: null, mass_accuracy_pct: null, pieces: 0, centre_of_mass_mm: null, centre_mass_g: null, placed: false, adrift: [] });
   /** The project plan, with where each entry stands and what comes next (F-901): the core's plan slice. */
   plan = $state<ProjectPlanView>({ items: [], questions: [], next: [], unplanned: [] });
   history = $state<History>({ undo: [], redo: [], stamp: 0, reading: false });
@@ -396,6 +399,7 @@ export class CoreState {
     if (set.skeleton !== undefined) this.skeleton = set.skeleton;
     if (set.places !== undefined) this.places = set.places;
     if (set.plates !== undefined) this.plates = set.plates;
+    if (set.analysis !== undefined) this.analysis = set.analysis;
     if (set.plan !== undefined) this.plan = set.plan;
     if (set.history !== undefined) this.history = set.history;
     if (set.recovery !== undefined) this.recovery = set.recovery;
@@ -647,6 +651,11 @@ export class CoreState {
     this.selectedRefs = selection;
     const picked = this.selected?.part;
     if (picked !== undefined && selection.length > 0 && !selection.some((s) => s.part === picked)) this.selected = null;
+  }
+
+  /** Lets go of the picked feature: the properties panel shows none, and its part is no longer in view for it. */
+  dropPick(): void {
+    this.selected = null;
   }
 
   /**

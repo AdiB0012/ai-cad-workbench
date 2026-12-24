@@ -33,6 +33,16 @@
   --standard-part: #6f7785;
   --model-edge: #2a2c33;
   --model-cut: #7ea2f0;
+  /* The overhang map (F-600): what does not lean out, then three steps up to
+     the limit in blue and three past it in orange. Each hue goes one way in
+     lightness, and the two hues hold for colour-blind users. */
+  --overhang-0: #d3d6dc;
+  --overhang-1: #7ba7ef;
+  --overhang-2: #467be0;
+  --overhang-3: #1c48a8;
+  --overhang-4: #e58f45;
+  --overhang-5: #c95a1c;
+  --overhang-6: #86290c;
   --well: #f6f7f9;
   --card: #ffffff;
   --card-line: #e4e4e7;
@@ -75,6 +85,13 @@
   --standard-part: #4b515d;
   --model-edge: #16171a;
   --model-cut: #3b5fb0;
+  --overhang-0: #4c505a;
+  --overhang-1: #3560b8;
+  --overhang-2: #5e91ee;
+  --overhang-3: #a3c4ff;
+  --overhang-4: #b4541d;
+  --overhang-5: #ea8236;
+  --overhang-6: #ffc58a;
   --well: #101012;
   --card: #1c1c20;
   --card-line: #2f2f35;

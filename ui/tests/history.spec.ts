@@ -266,9 +266,12 @@ test('ten thousand entries scroll without a wait, and only those in sight are dr
     const height = list.firstElementChild!.getBoundingClientRect().height;
     let empty = 0;
     for (let i = 1; i <= 20; i += 1) {
+      // The browser may say that it scrolled some frames late, while a graphics
+      // card in software draws the project's picture. The rows are there before
+      // the frame ends in which it does.
+      const scrolled = new Promise((resolve) => scroller.addEventListener('scroll', resolve, { once: true }));
       scroller.scrollTop = (i * 7919 * height) % (scroller.scrollHeight - scroller.clientHeight);
-      // The scroll event comes with the next frame, and the rows before that frame ends.
-      await frame();
+      await scrolled;
       await frame();
       const at = scroller.getBoundingClientRect();
       const shown = document.elementFromPoint(at.left + at.width / 2, at.top + at.height / 2);

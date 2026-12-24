@@ -17,6 +17,7 @@ use std::collections::BTreeMap;
 use acw_checks::{Check, CheckResult, NotChecked, Status};
 use acw_print::Catalog;
 use acw_tools::acceptance::Covered;
+use acw_tools::geometry::Question;
 use acw_tools::{CommandPath, ErrorCode, ToolError};
 use serde::Serialize;
 
@@ -104,28 +105,64 @@ impl PartChecksView {
     }
 }
 
-/// What one part's worker is asked for now: its checks, or the ways to lay
-/// it on the plate.
+/// Which model a part is checked in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Run<'a> {
-    Checks(&'a str),
-    Orientation(&'a str),
+pub enum Of {
+    /// The committed model.
+    Saved,
+    /// The staged workspace, while its change waits for the user (F-205).
+    Staged,
 }
 
-/// The checks of each part of the committed model, in the model's order.
-/// Only the part `run` names is checked or scored now; the others show what
-/// the gate kept, and wait for the rest. A part whose rebuild `failed` names, with
+/// What one part's worker is asked for now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Run {
+    pub of: Of,
+    pub part: String,
+    pub asks: Asks,
+}
+
+/// What the worker says of a part: its checks, or the ways to lay it on the
+/// plate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Asks {
+    Checks,
+    Orientation,
+}
+
+impl Run {
+    /// The question to the worker. `None` when it has nothing to say.
+    pub fn question(&self, path: &mut CommandPath) -> Option<Question> {
+        match (self.asks, self.of) {
+            (Asks::Checks, Of::Saved) => path.checks_question(&self.part, &Check::ALL),
+            (Asks::Checks, Of::Staged) => path.staged_checks_question(&self.part, &Check::ALL),
+            (Asks::Orientation, _) => path.ways_question(&self.part),
+        }
+    }
+}
+
+/// The checks of each part of the committed model or of the staged one, in
+/// the model's order. Only the part `run` names is checked or scored now;
+/// the others show what the gate kept, and wait for the rest. The ways a
+/// part could lie are scored once it is committed. A part whose rebuild `failed` names, with
 /// why, is not checked: like the viewport, the checks do not rebuild a
 /// part that crashed the worker until it changes. Each part's flag on
 /// default fits comes with it, read against the calibrations of `catalog`
 /// (F-501), and so do the notes on its components (F-414).
 pub fn view(
     path: &mut CommandPath,
+    of: Of,
     failed: &BTreeMap<String, Failure>,
-    run: Option<Run<'_>>,
+    run: Option<&Run>,
     catalog: &Catalog,
 ) -> Vec<PartChecksView> {
-    let state = path.transactions().state();
+    let state = match of {
+        Of::Saved => path.transactions().state(),
+        Of::Staged => path.transactions().view(),
+    };
+    let now = |part: &str, asks: Asks| {
+        run.is_some_and(|run| run.of == of && run.asks == asks && run.part == part)
+    };
     let mut flags = crate::fit_flag::flags(state, catalog);
     let mut notes = crate::component_note::notes(state, catalog.components());
     let parts: Vec<(String, Option<MadeFor>, OrientationView, _)> = state
@@ -150,13 +187,18 @@ pub fn view(
                     error: Some(why), ..
                 }) => Err(Failure::new("target_unusable", why.clone())),
                 Some(_) if failed.contains_key(&part) => Err(failed[&part].clone()),
-                Some(_) => path
-                    .part_checks(&part, &Check::ALL, run == Some(Run::Checks(&part)))
-                    .map_err(|err| failure(&err)),
+                Some(_) => {
+                    let run = now(&part, Asks::Checks);
+                    let checks = match of {
+                        Of::Saved => path.part_checks(&part, &Check::ALL, run),
+                        Of::Staged => path.staged_part_checks(&part, &Check::ALL, run),
+                    };
+                    checks.map_err(|err| failure(&err))
+                }
             };
             // A part that cannot be checked is not scored either.
-            if let Ok(checked) = &checks {
-                let run = run == Some(Run::Orientation(&part));
+            if let (Ok(checked), Of::Saved) = (&checks, of) {
+                let run = now(&part, Asks::Orientation);
                 orientation.score(path.part_orientations(&part, run), checked);
             }
             match checks {
@@ -200,14 +242,19 @@ pub fn view(
         .collect()
 }
 
-/// The first part whose checks wait; when none does, the first whose ways
-/// to lie on the plate are still to be scored.
-pub fn waiting(checks: &[PartChecksView]) -> Option<Run<'_>> {
+/// The first part of `checks` whose checks wait; when none does, the first
+/// whose ways to lie on the plate are still to be scored.
+pub fn waiting(of: Of, checks: &[PartChecksView]) -> Option<Run> {
+    let run = |c: &PartChecksView, asks| Run {
+        of,
+        part: c.part.clone(),
+        asks,
+    };
     let checking = checks.iter().find(|c| c.state == ChecksState::Checking);
     let scoring = || checks.iter().find(|c| c.orientation.scoring);
     checking
-        .map(|c| Run::Checks(&c.part))
-        .or_else(|| scoring().map(|c| Run::Orientation(&c.part)))
+        .map(|c| run(c, Asks::Checks))
+        .or_else(|| scoring().map(|c| run(c, Asks::Orientation)))
 }
 
 /// Why a check that ran has no result. A refusal at no feature is about
