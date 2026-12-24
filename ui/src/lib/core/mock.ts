@@ -59,6 +59,7 @@ import type {
   SliceName,
   SlicerApp,
   SlicerView,
+  Selected,
   Slices,
   Snapshot,
   TargetChoices,
@@ -88,6 +89,7 @@ import { deleteParameter, makeParameter, NO_USERS, renameParameter, withSizes } 
 import { mockCalibrate, mockFits } from './mock-fits';
 import { MockCosts, noCost, type MockUsage } from './mock-costs';
 import { MockChats } from './mock-chats';
+import { mockBought, mockGist } from './mock-gist';
 import { keptFor, MockComponents, mockComponentNotes, unmeasuredWords, type KeptComponents } from './mock-components';
 import { MockMaterials } from './mock-materials';
 import { mockFindingFixes, mockFixes, uses, type MockFix, type MockRefused } from './mock-fixes';
@@ -428,6 +430,7 @@ function addFeature(tool: string, args: Record<string, unknown>, model: Model): 
     inputs: { id, ...rest },
     settable: true,
     sizes: [],
+    gist: null,
     intent: { text: String(intent), author: 'user', at: WRITTEN_AT },
   };
   return withFeatures(tool, part, [...part.features, added], model);
@@ -1498,8 +1501,96 @@ export function mockProjects(): Record<string, MockProject> {
     history: { undo: [], redo: [] },
     before: {},
   };
+  // A whole car of thirty parts, with what is bought for it (F-401, F-407):
+  // the project panel lists it without a part's details in the way.
+  const spots = (id: string, x: number, y: number) =>
+    [[-x, -y], [x, -y], [x, y], [-x, y]].map(([px, py], i) => ({ id: `${id}${i + 1}`, at_mm: [px!, py!] }));
+  const carPart = (id: string, at: number, more: FeatureView[] = []): PartView => {
+    const centre_mm = [(at % 6) * 90, Math.floor(at / 6) * 70];
+    return {
+      id,
+      name: readable(id),
+      made_for,
+      lifecycle: MOCK_MODELED,
+      weight: null,
+      aliases: {},
+      prints: [],
+      fits_off: [],
+      features: [
+        feature('outline', 'sketch', { on: { plane: 'XY' }, entities: [{ id: 'r', rect: { centre_mm, length_mm: 70, width_mm: 50 } }] }, `Outline of the ${readable(id).toLowerCase()}`, 'user'),
+        feature('body', 'extrude', { profile: 'outline', distance_mm: 8, operation: 'new' }, 'The part itself'),
+        ...more,
+        feature('edges', 'fillet', { edges: ['body.side.e1', 'body.side.e3'], radius_mm: 2 }, 'Round the outer edges'),
+      ],
+    };
+  };
+  const bolts = (size: string, length_mm: number, style: string | null = null) =>
+    feature('screws', 'standard_part', { kind: 'screw', size, length_mm, ...(style && { style }), on: { face: 'body.end' }, at: spots('s', 24, 14) }, 'Screws that hold the part on the chassis');
+  const inserts = [
+    feature('insert_holes', 'hole', { face: 'body.end', kind: 'heat_insert', size: 'M3', at: spots('i', 24, 14) }, 'Seats for the inserts'),
+    feature('inserts', 'standard_part', { kind: 'heat_insert', size: 'M3x5.7', on: { face: 'body.end' }, at: spots('n', 24, 14) }, 'Threads that last when the car is opened often'),
+  ];
+  const seat = [
+    feature('seat', 'hole', { face: 'body.end', kind: 'bearing_seat', size: '608', at: [{ id: 'c', at_mm: [0, 0] }] }, 'The wheel runs on a 608 bearing'),
+    feature('bearing', 'standard_part', { kind: 'bearing', size: '608', on: { face: 'body.end' }, at: [{ id: 'b', at_mm: [0, 0] }] }, 'Carries the axle'),
+  ];
+  const slots = [
+    feature('slot_outline', 'sketch', {
+      on: { face: 'body.end' },
+      entities: [-12, 12].map((y, i) => ({ id: `s${i + 1}`, slot: { centre_mm: [0, y], between_centres_mm: 14, width_mm: 4.5 } })),
+    }, 'Where the straps go through'),
+    feature('strap_slots', 'extrude', { profile: 'slot_outline', distance_mm: 'through', operation: 'cut' }, 'Straps hold the battery'),
+  ];
+  const holds = (id: string, component: string, reason: string) => feature(id, 'component', { component, on: { face: 'body.end' }, at_mm: [0, 0] }, reason);
+  const fullCar: MockProject = {
+    name: 'full-car',
+    made_for,
+    asSketched: true,
+    parts: [
+      carPart('chassis_front', 0, inserts),
+      carPart('chassis_middle', 1, inserts),
+      carPart('chassis_rear', 2, inserts),
+      carPart('floor_front', 3, [bolts('M3', 8, 'countersunk')]),
+      carPart('floor_rear', 4, [bolts('M3', 8, 'countersunk')]),
+      carPart('diffuser', 5, [bolts('M3', 8, 'countersunk')]),
+      carPart('nose_cone', 6, [bolts('M3', 10)]),
+      carPart('front_wing', 7),
+      carPart('front_wing_flap', 8),
+      carPart('front_endplate_left', 9),
+      carPart('front_endplate_right', 10),
+      carPart('side_pod_left', 11, [bolts('M3', 10)]),
+      carPart('side_pod_right', 12, [bolts('M3', 10)]),
+      carPart('engine_cover', 13),
+      carPart('airbox', 14),
+      carPart('motor_mount', 15, [
+        feature('bore', 'hole', { face: 'body.end', kind: 'plain', diameter_mm: 13, depth_mm: 'through', at: [{ id: 'm', at_mm: [0, 0] }] }, 'The motor boss sits in it'),
+        feature('motor_holes', 'hole', { face: 'body.end', kind: 'clearance', size: 'M3', depth_mm: 'through', at: spots('h', 12, 12) }, 'Holes for the motor screws'),
+        holds('motor', 'hobbywing-quicrun-3652sl-g2', 'Drives the rear axle'),
+      ]),
+      carPart('gear_cover', 16),
+      carPart('battery_tray', 17, [...slots, holds('battery', 'gens-ace-redline-2s-5000', 'Sits low, in the middle of the car')]),
+      carPart('servo_mount', 18, [holds('servo', 'hitec-hs-422', 'Steers the front wheels')]),
+      carPart('receiver_box', 19, [holds('receiver', 'flysky-fs-ia6b', 'Away from the motor wires')]),
+      carPart('upright_front_left', 20, seat),
+      carPart('upright_front_right', 21, seat),
+      carPart('upright_rear_left', 22, seat),
+      carPart('upright_rear_right', 23, seat),
+      carPart('steering_rack', 24),
+      carPart('rear_wing', 25),
+      carPart('rear_wing_pylon', 26, [bolts('M3', 10)]),
+      carPart('rear_endplate_left', 27),
+      carPart('rear_endplate_right', 28),
+      carPart('halo', 29),
+    ],
+    parameters: gearbox.parameters.slice(0, 2),
+    history: { undo: [], redo: [] },
+    before: {},
+    printed: ['nose_cone', 'front_wing'],
+    checks: { battery_tray: [{ check: 'overhang', status: 'warn', angle_deg: 90, limit_deg: 45, faces: ['body.side[front]'] }] },
+  };
   return {
     '/projects/gearbox': gearbox,
+    '/projects/full-car': fullCar,
     '/projects/floor': floor,
     '/projects/car': car,
     '/projects/racer': racer,
@@ -1637,7 +1728,7 @@ function feature(
   author: IntentView['author'] = 'ai',
 ): FeatureView {
   const intent = { text: why, author, at: WRITTEN_AT };
-  return { id, name: readable(id), kind, suppressed: false, inputs: { id, ...inputs }, settable: true, sizes: [], intent };
+  return { id, name: readable(id), kind, suppressed: false, inputs: { id, ...inputs }, settable: true, sizes: [], gist: null, intent };
 }
 
 /** The settings the mock's `export_slicer_3mf` suggests: Bambu Studio's for a 0.4 mm nozzle (F-509). */
@@ -1702,6 +1793,7 @@ function emptySlices(): Slices {
     project: null,
     parts: [],
     parameters: [],
+    bought: [],
     skeleton: [],
     places: [],
     plates: [],
@@ -1732,6 +1824,7 @@ function emptySlices(): Slices {
     slicer: new MockSlicer().view(),
     last_run: null,
     recent: { items: [], error: null },
+    panel: { closed: [] },
   };
 }
 
@@ -2471,6 +2564,12 @@ export function createMockCore(
     state.rebuild = state.project && (rebuiltNow(sizesOf) ?? state.rebuild);
     // F-111, F-117: the elements and the places, worked out from the model.
     Object.assign(state, laidOut(modelNow()));
+    // F-107, F-401: what each feature is in one line, and the bought parts.
+    state.parts = state.parts.map((part) => ({
+      ...part,
+      features: part.features.map((f) => ({ ...f, gist: mockGist(f, part, state.parameters, kept) })),
+    }));
+    state.bought = mockBought(state.parts, state.places.map((place) => place.part), state.parameters, kept);
     // F-506, F-801: how each part lies on the plate it is made for.
     state.plates = mockPlates(state.parts, state.meshes, boxes, laid, usableOf);
     // F-504: the core checks each part after its rebuild; here at once.
@@ -2610,7 +2709,8 @@ export function createMockCore(
     asSketched = project.asSketched ?? false;
     laid = structuredClone(project.laid ?? {});
     accepted = {};
-    kept = {};
+    const taken = keptFor(project.parts, {}, components.view().components, null);
+    kept = typeof taken === 'string' ? {} : taken;
     const { defaultOf } = editContext();
     const sizesOf = (part: PartView) => drawnSizes(pointsOf(part, { pins }, defaultOf));
     // A project's check results are its own, as the core keeps them by version.
@@ -2635,6 +2735,7 @@ export function createMockCore(
       },
       parts: openingPrints(structuredClone(project.parts), project.parameters, project.printed, RECORDED_AT, sizesOf),
       parameters: structuredClone(project.parameters),
+      bought: [],
       skeleton: [],
       places: [],
       plates: [],
@@ -2662,6 +2763,7 @@ export function createMockCore(
       slicer: slicer.view(),
       last_run: problems.lastRun,
       recent: recent.view(),
+      panel: state.panel,
     };
     for (const part of state.parts) {
       for (const print of part.prints) feedback.prints[print.id] = { drawn: sizesOf(part), said: null };
@@ -3157,6 +3259,10 @@ export function createMockCore(
       }));
       return savedSettings();
     },
+    panel_set: ({ closed }) => {
+      state.panel = { closed };
+      return applied();
+    },
     looks_set: ({ on }) => {
       // As the limits: it holds even when the file cannot be written.
       looks = on;
@@ -3464,12 +3570,11 @@ export function createMockCore(
       if ('code' in selected) {
         return Promise.reject(selected);
       }
-      const at = state.selection.findIndex((s) => JSON.stringify(s) === JSON.stringify(selected));
-      state.selection = !add
-        ? [selected]
-        : at >= 0
-          ? state.selection.filter((_, i) => i !== at)
-          : [...state.selection, selected];
+      // As the core: together, those not selected yet join, and all of them leave.
+      const same = (a: Selected, b: Selected) => JSON.stringify(a) === JSON.stringify(b);
+      const others = state.selection.filter((s) => !selected.some((one) => same(s, one)));
+      const missing = selected.filter((one) => !state.selection.some((s) => same(s, one)));
+      state.selection = !add ? selected : missing.length === 0 ? others : [...state.selection, ...missing];
       return applied();
     },
     selection_clear: () => {

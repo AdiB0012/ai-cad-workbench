@@ -95,10 +95,14 @@ test('the picker finds the other half, recommends a joint and builds both sides 
 
   // Both sides are there, and one undo takes both back.
   await expect(feature(page, 'floor_front.joint_1_head_lugs')).toHaveCount(1);
+  await panel(page).getByRole('button', { name: 'Floor rear', exact: true }).click();
   await expect(feature(page, 'floor_rear.joint_1_insert_lugs')).toHaveCount(1);
   await page.getByRole('banner').getByRole('button', { name: 'Undo' }).click();
-  await expect(feature(page, 'floor_front.joint_1_head_lugs')).toHaveCount(0);
+  await expect(feature(page, 'floor_rear.body')).toHaveCount(1);
   await expect(feature(page, 'floor_rear.joint_1_insert_lugs')).toHaveCount(0);
+  await panel(page).getByRole('button', { name: 'Floor front', exact: true }).click();
+  await expect(feature(page, 'floor_front.body')).toHaveCount(1);
+  await expect(feature(page, 'floor_front.joint_1_head_lugs')).toHaveCount(0);
   expect(errors).toEqual([]);
   expect(outside).toEqual([]);
 });

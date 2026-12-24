@@ -24,6 +24,7 @@ import type {
   FirstRunView,
   FitTableView,
   FitsView,
+  Bought,
   FixesView,
   History,
   ParameterView,
@@ -44,6 +45,7 @@ import type {
   Patch,
   Piece,
   OnPlate,
+  PanelView,
   PlaceView,
   PlanInput,
   PreviewView,
@@ -65,6 +67,7 @@ import type {
   SlicerView,
   Slices,
   TargetChangeView,
+  TreeSection,
   WindowInfo,
 } from './core';
 import { learnNames } from './names.svelte';
@@ -94,6 +97,8 @@ export class CoreState {
   project = $state<ProjectInfo | null>(null);
   parts = $state<PartView[]>([]);
   parameters = $state<ParameterView[]>([]);
+  /** The bought parts of the whole project, each kind once (F-401, F-407): the core's bought slice. */
+  bought = $state<Bought[]>([]);
   /** The project's named planes, axes and points (F-117): the core's skeleton slice. */
   skeleton = $state<ElementView[]>([]);
   /** Where the parts stand in the project (F-111): the core's places slice. */
@@ -184,6 +189,8 @@ export class CoreState {
   lastRun = $state<LastRunView | null>(null);
   /** The projects opened last (ACW-96): the core's recent slice. */
   recent = $state<RecentView>({ items: [], error: null });
+  /** How the user left the project panel, for the window's start: the core's panel slice. */
+  panel = $state<PanelView>({ closed: [] });
   /** The recent project that opens now: its drive may take some seconds to answer. */
   openingRecent = $state<string | null>(null);
   /** What the open project and its parts can be made for (F-800): the core's targets slice. */
@@ -238,6 +245,8 @@ export class CoreState {
   private syncing: Promise<void> | null = null;
   /** Commands go to the core one after another (see {@link run}). */
   private queue: Promise<unknown> = Promise.resolve();
+  /** What the window asked the core to keep of the panels, one after another. */
+  private keeping: Promise<unknown> = Promise.resolve();
   /** Commands waiting for the patch of their change. */
   private waiting: { revision: number; arrived: () => void }[] = [];
 
@@ -360,6 +369,7 @@ export class CoreState {
     }
     if (set.parts !== undefined) this.parts = set.parts;
     if (set.parameters !== undefined) this.parameters = set.parameters;
+    if (set.bought !== undefined) this.bought = set.bought;
     if (set.skeleton !== undefined) this.skeleton = set.skeleton;
     if (set.places !== undefined) this.places = set.places;
     if (set.plates !== undefined) this.plates = set.plates;
@@ -388,6 +398,7 @@ export class CoreState {
     if (set.slicer !== undefined) this.slicer = set.slicer;
     if (set.last_run !== undefined) this.lastRun = set.last_run;
     if (set.recent !== undefined) this.recent = set.recent;
+    if (set.panel !== undefined) this.panel = set.panel;
     this.revision = revision;
     const still = [];
     for (const waiter of this.waiting) {
@@ -529,6 +540,17 @@ export class CoreState {
     } catch (err) {
       console.error('project_picture failed:', err);
     }
+  }
+
+  /**
+   * Keeps which sections of the project tree are folded away, for the next
+   * start. No command waits for it, and a failure stops nothing: the window
+   * shows them as the user left them all the same.
+   */
+  keepClosed(closed: TreeSection[]): void {
+    this.keeping = this.keeping
+      .then(() => this.core.invoke('panel_set', { closed }))
+      .catch((err: unknown) => console.error('panel_set failed:', err));
   }
 
   /** Undo, based on the model revision the window shows when it is sent (F-205). */

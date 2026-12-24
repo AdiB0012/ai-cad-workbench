@@ -40,7 +40,7 @@ use crate::problems::{LastRun, Problems, SessionLog};
 use crate::rebuild_time::{Meter, RebuildView};
 use crate::recent::{HasProject, Look, Recent, RecentView};
 use crate::selection::{Selected, Target};
-use crate::settings::{AppSettings, LimitSettings, ProviderKind};
+use crate::settings::{AppSettings, LimitSettings, PanelSettings, ProviderKind};
 use crate::target::{MadeFor, TargetChoices};
 use crate::target_change::{TargetChangeView, TargetChanges};
 use crate::turn::{Halt, TurnControl};
@@ -49,6 +49,7 @@ use acw_agent::{
     PlanInput, Summary, Verdict, Waiting,
 };
 use acw_checks::orientation::Lying;
+use acw_core::gist::{self, Bought, Gist};
 use acw_core::lifecycle::{self as life, Lifecycle};
 use acw_core::{Author, ProjectState, display};
 use acw_gateway::{ChatRequest, Price, Provider, ToolCall};
@@ -72,6 +73,9 @@ pub struct Slices {
     pub project: Option<ProjectInfo>,
     pub parts: Vec<PartView>,
     pub parameters: Vec<ParameterView>,
+    /// The screws, nuts, inserts, bearings, shafts and components of the
+    /// whole project, each kind once with how many there are (F-401, F-407).
+    pub bought: Vec<Bought>,
     /// The project's planes, axes and points, by name (F-117).
     pub skeleton: Vec<ElementView>,
     /// Where the parts stand, by the place's name (F-111).
@@ -141,6 +145,8 @@ pub struct Slices {
     pub last_run: Option<LastRun>,
     /// The projects opened last, for the start page and the project menu.
     pub recent: RecentView,
+    /// Which sections of the project panel the user folded away.
+    pub panel: PanelSettings,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -209,6 +215,9 @@ pub struct FeatureView {
     /// `None` when the record is missing: the part then does not rebuild
     /// (Appendix B, section 6, rule 6).
     pub intent: Option<IntentView>,
+    /// What it is in one line, with its main size worked out, for the
+    /// project panel's list. `None` for a feature this version cannot read.
+    pub gist: Option<Gist>,
 }
 
 /// An intent record as the window shows it (D-09).
@@ -1052,6 +1061,25 @@ impl Workbench {
         self.settings_error = saved.as_ref().err().map(|f| f.detail.clone());
         self.chat.set_looks(looks);
         saved
+    }
+
+    /// Keeps which sections of the project panel are folded away, for the
+    /// next start too. It holds even when the file cannot be written, which
+    /// Settings then says. A file the app could not read stays where it is:
+    /// a click in the panel is no reason to set it aside.
+    pub fn set_panel(&mut self, panel: PanelSettings) {
+        if panel == self.settings.panel {
+            return;
+        }
+        let settings = AppSettings {
+            panel,
+            ..self.settings.clone()
+        };
+        if !self.settings_unreadable {
+            let saved = self.save_settings(&settings);
+            self.settings_error = saved.err().map(|f| f.detail);
+        }
+        self.settings = settings;
     }
 
     /// Takes in the library database the app opened at start, or why it
@@ -2668,17 +2696,19 @@ impl Workbench {
     }
 
     /// Select what `target` names, in place of the selection, or, with
-    /// `add`, as well: a thing already selected is then taken out (F-110).
+    /// `add`, as well: what is selected already is then taken out (F-110).
     pub fn select(&mut self, target: &Target, add: bool) -> Result<(), Failure> {
         self.open_mut()?;
         let meshes: Vec<PartMesh> = self.view.iter().map(|v| v.mesh.clone()).collect();
-        let selected = crate::selection::resolve(target, &meshes)?;
+        let named = crate::selection::resolve(target, &meshes)?;
         if !add {
-            self.selection = vec![selected];
-        } else if let Some(at) = self.selection.iter().position(|s| *s == selected) {
-            self.selection.remove(at);
+            self.selection = named;
+        } else if named.iter().all(|s| self.selection.contains(s)) {
+            self.selection.retain(|s| !named.contains(s));
         } else {
-            self.selection.push(selected);
+            let new = named.into_iter().filter(|s| !self.selection.contains(s));
+            let new: Vec<_> = new.collect();
+            self.selection.extend(new);
         }
         Ok(())
     }
@@ -3139,6 +3169,7 @@ impl Workbench {
         slices.slicer = self.programs.view();
         slices.last_run = self.last_run.clone();
         slices.recent = self.recent.view();
+        slices.panel = self.settings.panel.clone();
         slices
     }
 
@@ -3195,7 +3226,11 @@ impl Workbench {
                                         &exports,
                                     ),
                                     aliases: aliases_of(state.part(id)),
-                                    features: features_of(state.part(id), state),
+                                    features: features_of(
+                                        state.part(id),
+                                        state,
+                                        gist::of_part(state, id, &evaluation),
+                                    ),
                                     prints: printed.prints,
                                     fits_off: printed.off,
                                 }
@@ -3213,6 +3248,7 @@ impl Workbench {
                             error: evaluation.errors.get(name).map(ToString::to_string),
                         })
                         .collect(),
+                    bought: gist::bought(state, &evaluation),
                     skeleton: crate::assembly::skeleton(state, &evaluation),
                     places: crate::assembly::places(state, &self.stood),
                     plates: on_plates(state, &self.view),
@@ -3245,6 +3281,7 @@ impl Workbench {
                     slicer: SlicerView::default(),
                     last_run: None,
                     recent: RecentView::default(),
+                    panel: PanelSettings::default(),
                 }
             }
         }
@@ -3920,7 +3957,13 @@ fn check_base(path: &CommandPath, based_on: u64) -> Result<(), Failure> {
 
 /// The features of part graph `graph` in graph order: id, type, inputs
 /// and the record of why each exists, from `records` (Appendix B; F-207).
-pub(crate) fn features_of(graph: Option<&Value>, records: &ProjectState) -> Vec<FeatureView> {
+/// `gists` says what each one is, in the same order; without it, none does.
+pub(crate) fn features_of(
+    graph: Option<&Value>,
+    records: &ProjectState,
+    gists: Vec<Option<Gist>>,
+) -> Vec<FeatureView> {
+    let mut gists = gists.into_iter();
     graph
         .and_then(|g| g.get("features"))
         .and_then(Value::as_array)
@@ -3942,6 +3985,7 @@ pub(crate) fn features_of(graph: Option<&Value>, records: &ProjectState) -> Vec<
                             Vec::new()
                         },
                         intent: intent_of(records, &text(f, "intent")),
+                        gist: gists.next().flatten(),
                         kind,
                     }
                 })
@@ -8876,6 +8920,96 @@ mod tests {
             .code,
             "no_project"
         );
+    }
+
+    /// The project panel lists each feature with its main size, and selects
+    /// all of a feature at once (F-110).
+    #[test]
+    fn a_feature_says_what_it_is_and_is_selected_whole() {
+        let dir = TempDir::new().unwrap();
+        let mut wb = meshed(&dir, Meshes::default());
+        assert!(wb.build_view());
+        wb.publish();
+        let gists = |wb: &Workbench| {
+            let part = wb.snapshot().slices.parts.remove(0);
+            serde_json::to_value(part.features.iter().map(|f| &f.gist).collect::<Vec<_>>()).unwrap()
+        };
+        assert_eq!(gists(&wb)[1]["main"]["length_mm"], 4.0);
+        assert!(wb.set_parameter("base_t", "5 mm", AT));
+        wb.publish();
+        assert_eq!(
+            gists(&wb),
+            serde_json::json!([
+                { "what": "sketch", "main": null, "count": null },
+                { "what": "extrude", "main": { "length_mm": 5.0 }, "count": null }
+            ])
+        );
+        assert!(wb.snapshot().slices.bought.is_empty());
+
+        while wb.build_view() {}
+        let feature = |id: &str| crate::selection::FeatureId {
+            part: "plate".into(),
+            feature: id.into(),
+        };
+        let part = Target::Part {
+            part: "plate".into(),
+        };
+        // The sketch made no face, so only the body is selected.
+        let both = Target::Features(vec![feature("outline"), feature("body")]);
+        wb.select(&part, false).unwrap();
+        wb.select(&both, true).unwrap();
+        wb.publish();
+        let selected = serde_json::to_value(wb.snapshot().slices.selection).unwrap();
+        assert_eq!(
+            selected,
+            serde_json::json!([
+                { "part": "plate", "kind": "part", "reference": null },
+                { "part": "plate", "kind": "feature", "reference": { "feature": "body" } }
+            ])
+        );
+        // As a face: once more with Shift takes it out.
+        wb.select(&both, true).unwrap();
+        wb.publish();
+        assert_eq!(wb.snapshot().slices.selection.len(), 1);
+        wb.select(&both, false).unwrap();
+        wb.publish();
+        assert_eq!(
+            wb.snapshot().slices.selection[0].kind,
+            crate::selection::Kind::Feature
+        );
+    }
+
+    /// What is folded away in the project panel stays so after a restart. A
+    /// settings file the app could not read is not touched for it.
+    #[test]
+    fn a_folded_section_is_kept_unless_the_settings_cannot_be_read() {
+        let dir = TempDir::new().unwrap();
+        let folder = dir.path().join("config");
+        let folded = PanelSettings {
+            closed: [crate::settings::Section::Components].into(),
+        };
+        let mut wb = Workbench::new();
+        wb.set_net(None, Some(folder.clone()), AppSettings::default(), None);
+        wb.publish();
+        wb.set_panel(folded.clone());
+        assert_eq!(keys(&wb.publish().unwrap()), ["panel"]);
+        assert_eq!(wb.snapshot().slices.panel, folded);
+        assert_eq!(crate::settings::load(&folder).settings.panel, folded);
+
+        let file = folder.join(crate::settings::FILE);
+        fs::write(&file, "{ not json").unwrap();
+        let loaded = crate::settings::load(&folder);
+        wb.set_net(
+            None,
+            Some(folder.clone()),
+            loaded.settings,
+            loaded.unreadable,
+        );
+        wb.set_panel(folded.clone());
+        wb.publish();
+        assert_eq!(wb.snapshot().slices.panel, folded);
+        assert_eq!(fs::read_to_string(&file).unwrap(), "{ not json");
+        assert!(wb.snapshot().slices.privacy.settings_error.is_some());
     }
 
     #[test]

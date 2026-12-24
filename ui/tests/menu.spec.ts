@@ -666,6 +666,7 @@ test('the menu keeps inside the window', async ({ page }) => {
   await open(page);
   await openGearbox(page);
   await page.setViewportSize({ width: 1000, height: 460 });
+  await page.locator('[data-action="selection.part.spur_gear"]').click();
   await feature(page, 'spur_gear.hub').scrollIntoViewIfNeeded();
   await feature(page, 'spur_gear.hub').click({ button: 'right' });
   const box = (await menu(page).boundingBox())!;

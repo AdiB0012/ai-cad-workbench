@@ -1,7 +1,7 @@
 // View state: which mode, panels and theme the window shows. It holds no
 // model data (AD-01): the model's state comes only from the core.
 import { SvelteSet } from 'svelte/reactivity';
-import type { CheckName, EditResult } from './core';
+import type { CheckName, EditResult, TreeSection } from './core';
 import type { ModeId } from './modes';
 
 /** A side or bottom panel: open, minimized to a rail, or hidden. */
@@ -119,10 +119,16 @@ export class View {
   renaming = $state<Named | null>(null);
   /** The form that records a print, or `null` (F-903). */
   recording = $state<PrintForm | null>(null);
-  /** The part last in view, which stays on Print prep's plate when the selection is cleared. */
-  plated = $state<string | null>(null);
+  /** The part last in view: it stays open in the project tree, and on Print prep's plate, when the selection is cleared. */
+  lastPart = $state<string | null>(null);
   /** Whether Print prep shows the project tree below its list. The other modes always show it. */
   treeOpen = $state(false);
+  /**
+   * The sections of the project tree the user folded away. The window
+   * starts with those of the app's settings and keeps each change there
+   * (see App.svelte).
+   */
+  readonly closed = new SvelteSet<TreeSection>();
   /** The open target picker's part, or the project for `null` (F-800); no picker without one. */
   targetPicker = $state<{ part: string | null } | null>(null);
   settingsSection = $state<SettingsSection>('general');
@@ -229,7 +235,7 @@ export class View {
     if (typeof reveal !== 'string' && 'print' in reveal) {
       this.showPrints();
     } else if (typeof reveal !== 'string' && !('check' in reveal)) {
-      this.showTree();
+      this.showTree('parameter' in reveal ? 'parameters' : 'features');
     } else {
       this.bottomTab = 'checks';
       this.expand('checks');
@@ -244,13 +250,21 @@ export class View {
       this.expand('assistant');
     } else {
       this.expand('project');
+      this.fold('prints', false);
     }
   }
 
-  /** Opens the project panel with the project tree, which Print prep folds away. */
-  showTree(): void {
+  /** Opens the project panel with the project tree, which Print prep folds away, and with `section` of it. */
+  showTree(section: TreeSection): void {
     this.treeOpen = true;
     this.expand('project');
+    this.fold(section, false);
+  }
+
+  /** Folds `section` of the project tree away, or opens it. */
+  fold(section: TreeSection, away: boolean): void {
+    if (away) this.closed.add(section);
+    else this.closed.delete(section);
   }
 
   /** Opens the assistant panel with the conversation, also where the fit report stood in its place. */

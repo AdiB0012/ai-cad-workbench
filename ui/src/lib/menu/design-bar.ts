@@ -111,7 +111,7 @@ export function registerDesignActions(actions: Actions, core: CoreState, view: V
     pressed: () => menu.naming,
     run: () => {
       menu.naming = !menu.naming;
-      if (menu.naming) view.showTree();
+      if (menu.naming) view.showTree('parts');
     },
   });
 }

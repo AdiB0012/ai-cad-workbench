@@ -65,7 +65,7 @@ const WHOLE_EPS: f64 = 1e-9;
 
 /// The depth of a hole, or the distance of a cut, that runs through the
 /// whole part (Appendix B, 4.3).
-const THROUGH: &str = "through";
+pub(crate) const THROUGH: &str = "through";
 
 fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]

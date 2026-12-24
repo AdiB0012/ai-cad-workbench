@@ -9,7 +9,7 @@ The AI CAD Workbench is a desktop app where an AI agent builds parametric CAD mo
 | Item | Value |
 | --- | --- |
 | Product | AI CAD Workbench (working title) |
-| Document | Pflichtenheft, version 0.31, draft |
+| Document | Pflichtenheft, version 0.32, draft |
 | Architecture and specification | Drafted by Claude as senior architect and developer |
 | Basis | No separate Lastenheft exists. This document covers both the owner's wishes and the technical answer to them. |
 
@@ -18,6 +18,14 @@ The AI CAD Workbench is a desktop app where an AI agent builds parametric CAD mo
 **Priority.** Must, Should or Could. Anything the product will not do is listed under non-goals in section 1.
 
 **Releases.** R0 spike, R1 MVP (one part that prints and fits), R2 build-around, R3 optimize, R4 later. Section 9 has the plan and the effort.
+
+### Changes in version 0.32
+
+Version 0.32 says how the project panel stays readable with many parts (ACW-117). It adds no requirement ID. An agent worded it from the ticket and the mockups; the owner can change it.
+
+| Area | Change |
+| --- | --- |
+| User interface | Section 7: the project tree has sections that fold, one line per part with the details of the selected one only, and the bought parts of the whole project with how many there are. |
 
 ### Changes in version 0.31
 
@@ -783,6 +791,9 @@ One window with four areas. The chat sits beside the model, never on top of it, 
 
 - **Top, header:** the project and the selected part, the modes, a search field, the panels' buttons, undo and redo, and the settings.
 - **Left, project tree:** parts, components, features, parameters. Each part shows its lifecycle status (F-900). Click to select, double-click to edit.
+  - Each of these is a section with its count that opens and closes. The app remembers which are closed.
+  - A part is one line: its name and its status. What it is made for, its mass, its export and its print records show for the selected part only, and so do the features, each with its kind and main size, such as "Hole Ø13".
+  - Components are the screws, nuts, inserts, bearings, motors and other bought parts of the whole project, each kind once with how many there are. A click selects them in the model.
   - Parts and features show by their name. Without a name of its own, a part or a feature is called after its id: `motor_mount` reads "Motor mount".
   - A double-click on a name, F2 or the right-click menu renames it. That is one undo step and changes neither the geometry nor what refers to it. Two parts never share a name.
   - Exported files, print records, the checks and the assistant use the name. A print record keeps the name the part had then.

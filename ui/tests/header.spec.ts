@@ -112,7 +112,7 @@ test('the search finds features and parameters, and opens the project panel at t
   await expect(project(page)).toBeVisible();
   const focused = page.locator('[data-feature^="spur_gear."]:focus');
   await expect(focused).toHaveAttribute('aria-selected', 'true');
-  await expect(focused).toContainText('extrude');
+  await expect(focused).toContainText('Extrude');
   await expect(inView(page)).toHaveText(/Spur gear/);
 
   await page.keyboard.press('Control+K');

@@ -12,3 +12,13 @@ export function jumpTo(element: HTMLElement, flashed: HTMLElement = element): vo
     { duration: 1600, easing: 'ease-out' },
   );
 }
+
+/** Scrolls `list` as far as `row` needs to be seen in it. The panel around the list stays where it is. */
+export function keepInSight(list: HTMLElement, row: HTMLElement): void {
+  const [shown, wanted] = [list.getBoundingClientRect(), row.getBoundingClientRect()];
+  const above = wanted.top - shown.top;
+  const below = wanted.bottom - shown.bottom;
+  // A row taller than the list shows its start.
+  if (above < 0) list.scrollTop += above;
+  else if (below > 0) list.scrollTop += Math.min(above, below);
+}

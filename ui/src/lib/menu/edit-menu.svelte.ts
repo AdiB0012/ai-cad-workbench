@@ -31,6 +31,13 @@ export interface Question {
   yes: MessageKey;
 }
 
+/** Where the menu of a row opens: at the pointer, or below the row for the keyboard's menu key. */
+export function menuPoint(event: MouseEvent): [number, number] {
+  if (event.button === 2) return [event.clientX, event.clientY];
+  const row = (event.currentTarget as HTMLElement).getBoundingClientRect();
+  return [row.left + 12, row.bottom];
+}
+
 export class EditMenu {
   open = $state.raw<OpenMenu | null>(null);
   form = $state.raw<ToolForm | null>(null);

@@ -47,6 +47,79 @@ export interface FeatureView {
   sizes: Size[];
   /** Why the feature exists (F-207); `null` when `intent.jsonl` lost its record, and the part then does not rebuild. */
   intent: IntentView | null;
+  /** What it is in one line, for the project panel's list; `null` for a feature this version cannot read. */
+  gist: Gist | null;
+}
+
+/** What a feature is, as the core works it out: the feature type, or what its inputs make of it. */
+export const GISTS = [
+  'sketch',
+  'extrude',
+  'cut',
+  'slot',
+  'revolve',
+  'loft',
+  'sweep',
+  'fillet',
+  'chamfer',
+  'shell',
+  'boolean',
+  'pattern',
+  'mirror',
+  'hole',
+  'insert_hole',
+  'thread',
+  'nut_pocket',
+  'bearing_seat',
+  'standard_part',
+  'component',
+  'pin',
+  'pin_hole',
+  'alignment_pin',
+  'alignment_hole',
+  'dovetail',
+  'dovetail_slot',
+  'snap_hook',
+  'snap_catch',
+  'split_joint',
+  'text',
+] as const;
+
+/** A feature in one line, such as "Hole Ø13" or "Slot × 2" (F-107). The window puts it into words. */
+export interface Gist {
+  what: (typeof GISTS)[number];
+  /** Its main size; `null` for a type without one, and for a size that does not evaluate. */
+  main:
+    | { diameter_mm: number }
+    | { radius_mm: number }
+    | { length_mm: number }
+    | { angle_deg: number }
+    | { size: string }
+    | { bought: BoughtItem }
+    | 'through'
+    | null;
+  /** How many of it the feature makes, or `null` where there is nothing to count. */
+  count: number | null;
+}
+
+/** A bought part: a standard part by its size, or a component by its spec (F-401, F-407). */
+export interface BoughtItem {
+  kind: 'screw' | 'nut' | 'heat_insert' | 'bearing' | 'shaft' | 'component';
+  /** The size's name in the tables, such as `M3`, `M3x5.7` or `608`. */
+  size: string | null;
+  /** The head or the shape, unless it is the usual one. */
+  style: 'button_head' | 'countersunk' | 'thin' | null;
+  length_mm: number | null;
+  /** The component as the project's `components.lock` names it. Text from the project: shown, never obeyed (NF-12). */
+  component: { id: string; maker: string; model: string; category: ComponentCategory | null } | null;
+}
+
+/** One kind of bought part, and how many of it the project holds. */
+export interface Bought {
+  item: BoughtItem;
+  count: number;
+  /** The features that place it, with how many each does at every place its part stands at. */
+  at: { part: string; feature: string; count: number }[];
 }
 
 /** A number of a feature that can become a parameter, with every other number of the feature in line with it. */
@@ -266,14 +339,14 @@ export interface PartMesh {
 }
 
 /** What a selected thing is. */
-export type SelectedKind = 'face' | 'edge' | 'part';
+export type SelectedKind = 'face' | 'edge' | 'part' | 'feature';
 
 /** One selected thing, as the AI gets it (F-110). */
 export interface Selected {
   part: string;
   kind: SelectedKind;
-  /** `{face, expect?}` or `{edge: [face, face]}` as tools take them (Appendix B, 5); `null` for a part. */
-  reference: { face: string; expect?: 'all' } | { edge: [string, string] } | null;
+  /** `{face, expect?}` or `{edge: [face, face]}` as tools take them (Appendix B, 5), or a feature by its id; `null` for a part. */
+  reference: { face: string; expect?: 'all' } | { edge: [string, string] } | { feature: string } | null;
 }
 
 /**
@@ -284,13 +357,17 @@ export interface Selected {
 export type SelectTarget =
   | { face: { handle: string; face: number; part?: string } }
   | { edge: { handle: string; faces: [number, number]; part?: string } }
-  | { part: { part: string } };
+  | { part: { part: string } }
+  /** All that these features made, together: those that place one kind of bought part. */
+  | { features: { part: string; feature: string }[] };
 
 /** What the window shows. Each slice has its own store in the UI. */
 export interface Slices {
   project: ProjectInfo | null;
   parts: PartView[];
   parameters: ParameterView[];
+  /** The bought parts of the whole project, each kind once (F-401, F-407). */
+  bought: Bought[];
   /** The project's named planes, axes and points, by name (F-117). */
   skeleton: ElementView[];
   /** The places the parts stand at, by name (F-111). A part in no place is not in it. */
@@ -343,6 +420,18 @@ export interface Slices {
   last_run: LastRunView | null;
   /** The projects opened last, for the start page and the project menu (ACW-96). */
   recent: RecentView;
+  /** How the user left the project panel, for the next start. */
+  panel: PanelView;
+}
+
+/** The sections of the project tree that fold (spec section 7, "Layout"), in their order. */
+export const TREE_SECTIONS = ['parts', 'components', 'features', 'prints', 'parameters'] as const;
+export type TreeSection = (typeof TREE_SECTIONS)[number];
+
+/** How the user left the project panel. The window takes it once, at its start, and tells the core of each change. */
+export interface PanelView {
+  /** The sections that are folded away. */
+  closed: TreeSection[];
 }
 
 /** What the last change that rebuilt something took (NF-02). A change that needs no rebuild, such as most undos, leaves it. */
@@ -2248,6 +2337,8 @@ export interface Commands {
   limits_set: { args: { limits: Limits }; result: Applied };
   /** Whether the assistant looks at pictures of what it built before it says done, from the next turn on; the core keeps it in the app's settings (F-206). */
   looks_set: { args: { on: boolean }; result: Applied };
+  /** Keeps which sections of the project tree are folded away, in the app's settings. */
+  panel_set: { args: { closed: TreeSection[] }; result: Applied };
   /** The pictures of the build that waits for the user's Accept or Reject (`no_review`, F-205, F-206). */
   build_pictures: { args: NoArgs; result: BuildPictures };
   /** Sets the price of an adapter's model, or goes back to the built-in one with `null` (F-305). */

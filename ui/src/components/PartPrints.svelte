@@ -7,9 +7,9 @@
   // button sends record_print as one hand edit, so it is one undo step
   // (F-107). No model may call that tool, and the right-click menu offers
   // none a model may not (AC-23), so the form lives here. The part in view
-  // is the one the viewport's line names: the last thing selected, else the
-  // picked feature's part, and in Print prep the one on the plate. There the
-  // prints stand beside the assistant, elsewhere in the project panel. The
+  // is the one that is open in the project tree, and in Print prep the one on
+  // the plate. There the prints stand beside the assistant, elsewhere in a
+  // section of the tree. The
   // print the core names asks how each hole, seat and joint fits
   // (FitReport), and where one does not, the app proposes the correction
   // (FitCorrection, F-904).
@@ -19,7 +19,8 @@
   import { t } from '../lib/i18n/index.svelte';
   import { partName } from '../lib/names.svelte';
   import { writtenAt } from '../lib/intent';
-  import { outdatedText, partShown } from '../lib/print-prep';
+  import { outdatedText, partOnPlate } from '../lib/print-prep';
+  import { openedPart } from '../lib/project-tree';
   import { jumpTo } from '../lib/reveal';
   import { targetLine } from '../lib/target';
   import { saidLine } from '../lib/fits';
@@ -28,6 +29,12 @@
   import EditResultLine from './EditResultLine.svelte';
   import FitCorrection from './FitCorrection.svelte';
   import FitReport from './FitReport.svelte';
+  import TreeSection from './TreeSection.svelte';
+
+  let { section = false }: {
+    /** Whether they are a section of the project tree, which has the title and folds. */
+    section?: boolean;
+  } = $props();
 
   /** The longest note `record_print` takes (Appendix A, 2.16). */
   const NOTE_MAX = 300;
@@ -35,7 +42,7 @@
   const core = getContext<CoreState>('core');
   const view = getContext<View>('view');
 
-  const shown = $derived(partShown(core, view));
+  const shown = $derived(section ? openedPart(core, view) : partOnPlate(core, view));
   /** The part has a print of its version now that the user can report on. */
   const asked = $derived(shown?.prints.some((p) => p.asks && !p.outdated) ?? false);
 
@@ -97,73 +104,84 @@
   }
 </script>
 
-{#if core.parts.length > 0}
-  <section class="prints" aria-labelledby="part-prints">
-    <h3 id="part-prints">{t('prints.title')}</h3>
-    {#if !shown}
-      <p class="empty">{t('prints.pickPart')}</p>
+{#snippet prints()}
+  {#if shown}
+    {#if shown.prints.length === 0}
+      <p class="empty">{t('prints.none', { part: partName(shown.id) })}</p>
     {:else}
-      {#if shown.prints.length === 0}
-        <p class="empty">{t('prints.none', { part: partName(shown.id) })}</p>
-      {:else}
-        <ul aria-label={t('prints.listOf', { part: partName(shown.id) })} bind:this={list}>
-          {#each shown.prints as print (print.id)}
-            <li
-              data-print={print.id}
-              data-result={print.result}
-              class:outdated={print.outdated}
-              tabindex="-1"
-            >
-              <p class="head">
-                <span class="dot" aria-hidden="true"></span>
-                <span class="result">{t(print.result === 'ok' ? 'prints.ok' : 'prints.failed')}</span>
-                <span class="when">{writtenAt(print.at)}</span>
-                {#if print.outdated}
-                  <span class="mark" title={t('prints.outdatedTitle')}>{t('prints.outdated')}</span>
-                {/if}
-              </p>
-              <p class="what">{t('prints.version', { version: print.version })} · {made(print)}</p>
-              {#if print.name !== partName(shown.id)}<p class="what">{t('prints.calledThen', { name: print.name })}</p>{/if}
-              {#if print.outdated}<p class="what">{outdatedText(print)}</p>{/if}
-              {#if print.note}<p class="note">{print.note}</p>{/if}
-              {#each said(print) as line, i (i)}<p class="what">{line}</p>{/each}
-              {#if print.asks}
-                <FitReport part={shown.id} {print} />
-              {:else if print.result === 'ok' && print.other_target && !print.outdated && !asked}
-                <!-- The part is printed, but the next step cannot be done on this print (F-906). -->
-                <p class="what">{t('fitReport.otherTarget', { part: partName(shown.id) })}</p>
+      <ul aria-label={t('prints.listOf', { part: partName(shown.id) })} bind:this={list}>
+        {#each shown.prints as print (print.id)}
+          <li
+            data-print={print.id}
+            data-result={print.result}
+            class:outdated={print.outdated}
+            tabindex="-1"
+          >
+            <p class="head">
+              <span class="dot" aria-hidden="true"></span>
+              <span class="result">{t(print.result === 'ok' ? 'prints.ok' : 'prints.failed')}</span>
+              <span class="when">{writtenAt(print.at)}</span>
+              {#if print.outdated}
+                <span class="mark" title={t('prints.outdatedTitle')}>{t('prints.outdated')}</span>
               {/if}
-            </li>
-          {/each}
-        </ul>
-      {/if}
-      <FitCorrection part={shown} />
-      {#if recording}
-        <!-- Escape closes the form from any field inside it. -->
-        <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-        <div class="form" role="group" aria-label={t('prints.formOf', { part: partName(shown.id) })} bind:this={form} {onkeydown}>
-          <fieldset>
-            <legend>{t('prints.result')}</legend>
-            <label><input type="radio" name="print-result" value="ok" bind:group={recording.result} /> {t('prints.ok')}</label>
-            <label><input type="radio" name="print-result" value="failed" bind:group={recording.result} /> {t('prints.failed')}</label>
-          </fieldset>
-          <p class="hint">{t('prints.formHint')}</p>
-          <label class="field" for="print-note">{t('prints.note')} <span class="optional">{t('form.optional')}</span></label>
-          <textarea id="print-note" rows="2" maxlength={NOTE_MAX} placeholder={t('prints.notePlaceholder')} bind:value={recording.note}></textarea>
-          {#if recording.answer}<EditResultLine result={recording.answer} />{/if}
-          <div class="buttons">
-            <ActionButton id="print.record.cancel" variant="text" tone="secondary" />
-            <ActionButton id="print.record.submit" variant="text" tone="primary" />
-          </div>
-        </div>
-      {:else}
-        <div class="buttons start"><ActionButton id={`print.record.${shown.id}`} variant="text" tone="secondary" /></div>
-      {/if}
+            </p>
+            <p class="what">{t('prints.version', { version: print.version })} · {made(print)}</p>
+            {#if print.name !== partName(shown.id)}<p class="what">{t('prints.calledThen', { name: print.name })}</p>{/if}
+            {#if print.outdated}<p class="what">{outdatedText(print)}</p>{/if}
+            {#if print.note}<p class="note">{print.note}</p>{/if}
+            {#each said(print) as line, i (i)}<p class="what">{line}</p>{/each}
+            {#if print.asks}
+              <FitReport part={shown.id} {print} />
+            {:else if print.result === 'ok' && print.other_target && !print.outdated && !asked}
+              <!-- The part is printed, but the next step cannot be done on this print (F-906). -->
+              <p class="what">{t('fitReport.otherTarget', { part: partName(shown.id) })}</p>
+            {/if}
+          </li>
+        {/each}
+      </ul>
     {/if}
-  </section>
+    <FitCorrection part={shown} />
+    {#if recording}
+      <!-- Escape closes the form from any field inside it. -->
+      <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+      <div class="form" role="group" aria-label={t('prints.formOf', { part: partName(shown.id) })} bind:this={form} {onkeydown}>
+        <fieldset>
+          <legend>{t('prints.result')}</legend>
+          <label><input type="radio" name="print-result" value="ok" bind:group={recording.result} /> {t('prints.ok')}</label>
+          <label><input type="radio" name="print-result" value="failed" bind:group={recording.result} /> {t('prints.failed')}</label>
+        </fieldset>
+        <p class="hint">{t('prints.formHint')}</p>
+        <label class="field" for="print-note">{t('prints.note')} <span class="optional">{t('form.optional')}</span></label>
+        <textarea id="print-note" rows="2" maxlength={NOTE_MAX} placeholder={t('prints.notePlaceholder')} bind:value={recording.note}></textarea>
+        {#if recording.answer}<EditResultLine result={recording.answer} />{/if}
+        <div class="buttons">
+          <ActionButton id="print.record.cancel" variant="text" tone="secondary" />
+          <ActionButton id="print.record.submit" variant="text" tone="primary" />
+        </div>
+      </div>
+    {:else}
+      <div class="buttons start"><ActionButton id={`print.record.${shown.id}`} variant="text" tone="secondary" /></div>
+    {/if}
+  {/if}
+{/snippet}
+
+{#if core.parts.length > 0}
+  {#if section}
+    <TreeSection section="prints" of={view.closed.has('parts') ? shown?.name : undefined} count={shown?.prints.length ?? 0}>
+      <div class="rows">{@render prints()}</div>
+    </TreeSection>
+  {:else}
+    <section aria-labelledby="part-prints">
+      <h3 id="part-prints">{t('prints.title')}</h3>
+      {@render prints()}
+    </section>
+  {/if}
 {/if}
 
 <style>
+  .rows {
+    padding: 4px 8px 0 22px;
+  }
   h3 {
     margin: 0 0 6px;
     font-size: 12px;
