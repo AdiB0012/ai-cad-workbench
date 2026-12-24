@@ -119,20 +119,37 @@ export const moveItem =
     return placeItem(id, by === 1 ? other.id : (plan.items[at - 2]?.id ?? null))(plan);
   };
 
-/** Adds the question, or changes the one with its id. */
-export const setQuestion =
+const toggled = (ids: string[] = [], id: string, on: boolean): string[] => [...ids.filter((i) => i !== id), ...(on ? [id] : [])];
+
+/** Says whether the entry `id` needs `other` first. */
+export const setNeed =
+  (id: string, other: string, on: boolean): PlanChange =>
+  (plan) => ({ ...plan, items: plan.items.map((item) => (item.id === id ? { ...item, needs: toggled(item.needs, other, on) } : item)) });
+
+export const addQuestion =
   (question: PlannedQuestion): PlanChange =>
-  (plan) => ({
-    ...plan,
-    questions: plan.questions.some((q) => q.id === question.id)
-      ? plan.questions.map((q) => (q.id === question.id ? question : q))
-      : [...plan.questions, question],
-  });
+  (plan) => ({ ...plan, questions: [...plan.questions, question] });
+
+const setQuestion =
+  (id: string, change: (question: PlannedQuestion) => PlannedQuestion): PlanChange =>
+  (plan) => ({ ...plan, questions: plan.questions.map((q) => (q.id === id ? change(q) : q)) });
+
+/** Words the question `id` anew. An answer belongs to the question it was given to, so it is open again. */
+export const askAnew = (id: string, question: string): PlanChange => setQuestion(id, (q) => (q.question === question ? q : { ...q, question, answer: undefined }));
+
+/** Proposes another answer to the question `id`. */
+export const proposeAnswer = (id: string, proposal: string): PlanChange => setQuestion(id, (q) => ({ ...q, proposal }));
+
+/** Says whether the question `id` holds up the entry `item`. */
+export const setBlock = (id: string, item: string, on: boolean): PlanChange => setQuestion(id, (q) => ({ ...q, blocks: toggled(q.blocks, item, on) }));
 
 /** Answers the question `id`, or opens it again without an answer. */
-export const answerQuestion =
-  (id: string, answer: string | null): PlanChange =>
-  (plan) => ({ ...plan, questions: plan.questions.map((q) => (q.id === id ? { ...q, answer: answer ?? undefined } : q)) });
+export const answerQuestion = (id: string, answer: string | null): PlanChange => setQuestion(id, (q) => ({ ...q, answer: answer ?? undefined }));
+
+/** Answers the open questions with what stands in their fields, by the question's id. */
+export const answerTyped =
+  (typed: Record<string, string>): PlanChange =>
+  (plan) => ({ ...plan, questions: plan.questions.map((q) => (q.answer ? q : { ...q, answer: typed[q.id]?.trim() || undefined })) });
 
 export const removeQuestion =
   (id: string): PlanChange =>
@@ -255,17 +272,19 @@ export function heldText(item: PlanItemView, plan: ProjectPlanView, t: Translate
 }
 
 /**
- * The request that starts the entry `item` with the assistant: its name and
- * id, its note, and what was answered about it. It goes into the message box
- * for the user to read, change and send.
+ * The request that starts the entry `item` with the assistant, for the user
+ * to read, change and send. It names the entry and does not quote its note
+ * or what was answered about it: they may have come with somebody else's
+ * project, and the assistant reads them with a tool (NF-12).
  */
-export function requestFor(item: PlanItemView, plan: ProjectPlanView, t: Translate): string {
-  const lines = [t('projectPlan.request', { name: item.name, id: item.id })];
-  if (item.note) lines.push(item.note);
-  for (const q of plan.questions) {
-    if (q.answer !== null && q.blocks.includes(item.id)) lines.push(`${q.question} ${q.answer}`);
-  }
-  return lines.join('\n');
+export function requestFor(item: PlanItemView, t: Translate): string {
+  return t('projectPlan.request', { name: item.name, id: item.id });
+}
+
+/** Whether the entry is a part that waits for its first body: it does not exist yet, or nothing in it has a shape. One that does not rebuild has features to mend. */
+export function toBeBuilt(item: PlanItemView, parts: readonly PartView[]): boolean {
+  if (item.task || item.status !== 'planned') return false;
+  return !parts.some((part) => part.id === item.id && part.lifecycle.failed);
 }
 
 /** A text for the undo history, in short. */

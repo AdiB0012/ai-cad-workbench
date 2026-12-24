@@ -58,16 +58,19 @@ pub struct ProposeProjectPlanInput {
     pub items: Option<List<ProposedItem, 0, ITEMS>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub questions: Option<List<ProposedQuestion, 0, QUESTIONS>>,
-    /// Entries and questions to drop.
+    /// Entries to drop.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remove: Option<List<Id, 0, ITEMS>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remove_questions: Option<List<Id, 0, QUESTIONS>>,
 }
 
 impl Validate for ProposeProjectPlanInput {
     fn validate(&self) -> Result<(), Problem> {
         let nothing = self.items.as_ref().is_none_or(List::is_empty)
             && self.questions.as_ref().is_none_or(List::is_empty)
-            && self.remove.as_ref().is_none_or(List::is_empty);
+            && self.remove.as_ref().is_none_or(List::is_empty)
+            && self.remove_questions.as_ref().is_none_or(List::is_empty);
         if nothing {
             return Err(Problem::new(
                 "items",

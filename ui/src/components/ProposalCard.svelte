@@ -12,7 +12,7 @@
   import type { CoreState } from '../lib/core-state.svelte';
   import { t } from '../lib/i18n/index.svelte';
   import { lockedBy } from '../lib/menu/design-bar';
-  import { marksOf, planOf, samePlan, tidy, whole, type Plan, type PlanChange } from '../lib/project-plan';
+  import { answerTyped, marksOf, planOf, samePlan, tidy, whole, type Plan, type PlanChange } from '../lib/project-plan';
   import type { View } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
   import EditResultLine from './EditResultLine.svelte';
@@ -30,6 +30,8 @@
   const offered = $derived(whole(proposal.plan));
   /** The user's version, once they changed something. */
   let draft = $state.raw<Plan | null>(null);
+  /** What the user typed as an answer without entering it. */
+  let typed = $state<Record<string, string>>({});
   const plan = $derived(draft ?? offered);
   /** What it changes in the plan there is. In a first plan everything is new, which needs no marks. */
   const marks = $derived(core.plan.items.length + core.plan.questions.length > 0 ? marksOf(planOf(core.plan), plan) : undefined);
@@ -63,7 +65,9 @@
   async function accept(): Promise<void> {
     busy = true;
     try {
-      const result = await core.acceptProposal(proposal.reply, draft && tidy(draft), t('edit.plan.accept'));
+      // An answer that still stands in its field counts as given.
+      const version = answerTyped(typed)(plan);
+      const result = await core.acceptProposal(proposal.reply, samePlan(version, offered) ? null : tidy(version), t('edit.plan.accept'));
       if (result?.ok) view.planOpen = true;
     } finally {
       busy = false;
@@ -104,7 +108,10 @@
         label: () => 'chat.discardEdit',
         title: () => 'proposal.resetTitle',
         enabled: () => draft !== null && !busy,
-        run: () => (draft = null),
+        run: () => {
+          draft = null;
+          typed = {};
+        },
       }),
     ];
     return () => removes.forEach((remove) => remove());
@@ -124,7 +131,7 @@
       {#if restarted}<p class="note" role="status">{t('proposal.restarted')}</p>{/if}
       <PlanEntries {plan} {locked} {marks} scope="proposal" onchange={change} />
       <h4>{t('projectPlan.questions')}</h4>
-      <PlanQuestions {plan} {locked} {marks} scope="proposal" onchange={change} />
+      <PlanQuestions {plan} {locked} {marks} bind:typed scope="proposal" onchange={change} />
       {#if refused}<EditResultLine result={refused} />{/if}
     </div>
     <div class="foot">

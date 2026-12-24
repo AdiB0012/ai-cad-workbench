@@ -24,6 +24,7 @@
     plannedName,
     removeItem,
     setItem,
+    setNeed,
     TEXT_MAX,
     type Mark,
     type Marks,
@@ -248,7 +249,7 @@
               choices={plan.items
                 .filter((other) => other.id !== item.id)
                 .map((other) => ({ id: other.id, name: nameOf(other), ...(later.has(other.id) ? { why: t('projectPlan.needsThis') } : {}) }))}
-              onchange={(needs) => change(item.id, { needs })}
+              onpick={(id, on) => onchange(setNeed(item.id, id, on), t('edit.plan.change', { name: nameOf(item) }))}
             />
             <label>
               <span>{t('projectPlan.after')}</span>

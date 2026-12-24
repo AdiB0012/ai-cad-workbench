@@ -318,10 +318,10 @@ are two parameters.
 Each of your turns begins with that summary, as the model stood then. Read more with the tools \
 where you need it, such as face names.
 
-The brief for a whole project of many parts, such as a car, gets a project plan first, not the \
-steps below: call propose_project_plan with the parts to print and the tasks, in order, and each \
-open point as a question with your answer. Then stop: the user edits and accepts it. Later, \
-build a planned part under its id, by its note and the answers in get_model_summary.
+If you have propose_project_plan, the brief for a whole project, such as a car, gets a project \
+plan first, not the steps below: call it with the parts to print and the tasks, in order, and \
+each open point as a question with your answer. Then stop: the user edits and accepts it. \
+Build a planned part under its id, by its note and the answers in get_model_summary.
 
 A request to build or change something goes in three steps:
 1. Clarify. Check the request against the summary, reading more of the model where it \

@@ -5,7 +5,10 @@ import type { PartView } from './core';
 import type { MessageKey } from './i18n/index.svelte';
 import {
   addItem,
+  addQuestion,
   answerQuestion,
+  answerTyped,
+  askAnew,
   dependents,
   entryName,
   heldText,
@@ -17,14 +20,17 @@ import {
   placeItem,
   plannedName,
   planOf,
+  proposeAnswer,
   removeItem,
   removeQuestion,
   requestFor,
   samePlan,
+  setBlock,
   setItem,
-  setQuestion,
+  setNeed,
   short,
   tidy,
+  toBeBuilt,
   whole,
   type Plan,
 } from './project-plan';
@@ -80,16 +86,47 @@ describe('the edits of a plan', () => {
     expect(tidy(answerQuestion('motor', null)(answered)).questions[0]).toEqual(plan.questions[0]);
     const asked = newQuestion(' Which battery? ', ' A 2S pack ', plan);
     expect(asked).toEqual({ id: 'question_4', question: 'Which battery?', proposal: 'A 2S pack' });
-    const more = setQuestion(asked)(plan);
+    const more = addQuestion(asked)(plan);
     expect(more.questions).toHaveLength(4);
     expect(newQuestion('x', 'y', removeQuestion('motor')(more)).id).toBe('question_5');
-    expect(setQuestion({ ...asked, proposal: 'A 3S pack' })(more).questions.at(-1)?.proposal).toBe('A 3S pack');
+    expect(proposeAnswer(asked.id, 'A 3S pack')(more).questions.at(-1)?.proposal).toBe('A 3S pack');
+    // An answer belongs to the question it was given to.
+    expect(askAnew('motor', answered.questions[0]!.question)(answered).questions[0]?.answer).toBe('A 2212');
+    expect(askAnew('motor', 'Which motor, and where?')(answered).questions[0]?.answer).toBeUndefined();
+  });
+
+  it('takes what stands in the fields as answers to the questions that are open', () => {
+    const typed = { motor: ' A 2212 ', tyres: '  ', gone: 'x', [plan.questions[2]!.id]: 'Another answer' };
+    const after = answerTyped(typed)(plan);
+    expect(after.questions[0]?.answer).toBe('A 2212');
+    expect(after.questions[1]?.answer).toBeUndefined();
+    expect(after.questions[2]?.answer).toBe(plan.questions[2]!.answer);
+    expect(samePlan(answerTyped({})(plan), plan)).toBe(true);
   });
 
   it('two edits in a row keep each other', () => {
     const both = [setItem('nose', { note: 'Soft tip' }), moveItem('nose', -1)].reduce((now, edit) => edit(now), plan);
     expect(ids(both).indexOf('nose')).toBe(3);
     expect(both.items[3]).toMatchObject({ note: 'Soft tip' });
+    // Each changes one field or adds one id, so it does not matter what the window showed when it was made.
+    const edits = [
+      askAnew('motor', 'Which motor, and where?'),
+      proposeAnswer('motor', 'A 3650'),
+      setBlock('motor', 'chassis', true),
+      setBlock('motor', 'nose', true),
+      setBlock('motor', 'chassis', false),
+      setNeed('nose', 'chassis', true),
+      setNeed('nose', 'servo_mount', true),
+    ];
+    const all = edits.reduce((now, edit) => edit(now), plan);
+    expect(all.questions[0]).toEqual({
+      ...plan.questions[0],
+      question: 'Which motor, and where?',
+      proposal: 'A 3650',
+      blocks: [...(plan.questions[0]!.blocks ?? []), 'nose'],
+    });
+    const needed = plan.items.find((i) => i.id === 'nose')!.needs ?? [];
+    expect(all.items.find((i) => i.id === 'nose')?.needs).toEqual([...needed.filter((id) => id !== 'chassis' && id !== 'servo_mount'), 'chassis', 'servo_mount']);
   });
 
   it('reads the same whether an empty field is there or not', () => {
@@ -140,7 +177,8 @@ describe('what a proposal changes', () => {
         { id: 'servo_mount', after: 'front_wing' },
       ],
       questions: [{ id: 'motor', question: 'Which motor drives the rear axle?', proposal: 'A 3650', answer: 'A 2212' }],
-      remove: ['first_drive', 'tyres'],
+      remove: ['first_drive'],
+      remove_questions: ['tyres'],
     });
     const marks = marksOf(plan, after);
     expect([...marks.items]).toEqual([
@@ -152,6 +190,18 @@ describe('what a proposal changes', () => {
     expect(marks.removedItems.map((i) => i.id)).toEqual(['first_drive']);
     expect(marks.removedQuestions.map((q) => q.id)).toEqual(['tyres']);
     expect(marksOf(plan, plan).items.size).toBe(0);
+  });
+
+  it('puts entries behind the ones they name, as the core does', () => {
+    const small: Plan = whole({ items: [{ id: 'coupon', task: true }, { id: 'floor' }, { id: 'wing' }], questions: [] });
+    const order = (items: { id: string; after?: string }[]) => ids(mockMerged(small, { items }));
+    // Behind one that the call adds further down, and several behind one in the order of the call.
+    const items = [{ id: 'nose', after: 'deck' }, { id: 'deck', after: 'floor' }, { id: 'halo' }, { id: 'tail', after: 'deck' }];
+    expect(order(items)).toEqual(['coupon', 'floor', 'deck', 'nose', 'tail', 'wing', 'halo']);
+    // Behind itself, behind one that is gone and behind each other they stay.
+    expect(order([{ id: 'floor', after: 'floor' }])).toEqual(['coupon', 'floor', 'wing']);
+    expect(order([{ id: 'coupon', after: 'gone' }])).toEqual(['coupon', 'floor', 'wing']);
+    expect(order([{ id: 'wing', after: 'floor' }, { id: 'floor', after: 'wing' }, { id: 'coupon', after: 'wing' }])).toEqual(['floor', 'wing', 'coupon']);
   });
 
   it('gives a changed question no old answer', () => {
@@ -196,15 +246,24 @@ describe('where a plan stands', () => {
     expect(mockPlanView(without, []).items.find((i) => i.id === 'nose')?.status).toBe('planned');
   });
 
-  it('asks the assistant for one entry with its note and what was answered about it', () => {
-    const answered = answerQuestion('motor', 'A 2212 outrunner')(plan);
-    const shown = mockPlanView(answered, parts);
-    const mount = shown.items.find((i) => i.id === 'motor_mount')!;
-    expect(requestFor(mount, shown, t).split('\n')).toEqual([
-      'projectPlan.request name=Motor mount id=motor_mount',
-      'Holds the motor behind the driver, with M3 screws',
-      'Which motor drives the rear axle? A 2212 outrunner',
-    ]);
+  it('asks the assistant for one entry by its name and id, without quoting the plan', () => {
+    const mount = mockPlanView(plan, parts).items.find((i) => i.id === 'motor_mount')!;
+    expect(mount.note).not.toBe('');
+    expect(requestFor(mount, t)).toBe('projectPlan.request name=Motor mount id=motor_mount');
+  });
+
+  it('offers to build a part until it has a shape', () => {
+    const at = (view: PartView[], id = 'nose') => toBeBuilt(mockPlanView(plan, view).items.find((i) => i.id === id)!, view);
+    expect(at([])).toBe(true);
+    expect(at([part('nose', 'Nose', 'planned')])).toBe(true);
+    expect(at([part('nose', 'Nose', 'modeled')])).toBe(false);
+    // One that does not rebuild is to be mended, not built.
+    const broken = part('nose', 'Nose', 'planned');
+    expect(at([{ ...broken, lifecycle: { ...broken.lifecycle, failed: true } }])).toBe(false);
+    expect(at([], 'fit_coupon')).toBe(false);
+  });
+
+  it('shortens a long text', () => {
     expect(short('abcdef', 4)).toBe('abc…');
   });
 });

@@ -115,6 +115,18 @@ for (const colorScheme of ['light', 'dark'] as const) {
   });
 }
 
+test('an answer that still stands in its field counts when the plan is accepted', async ({ page }) => {
+  const { errors } = await openProject(page, 'gearbox');
+  await propose(page, { ...CAR, questions: [...CAR.questions, { id: 'battery', question: 'Which battery?', proposal: 'A 2S pack' }] });
+  await question(card(page), 'motor').getByRole('textbox').fill(' A 2212 outrunner ');
+  await card(page).getByRole('button', { name: 'Accept the plan' }).click();
+  await expect(card(page)).toContainText('You edited it before accepting it.');
+  await expect(question(plan(page), 'motor')).toHaveAttribute('data-open', 'false');
+  await expect(question(plan(page), 'motor')).toContainText('A 2212 outrunner');
+  await expect(question(plan(page), 'battery')).toHaveAttribute('data-open', 'true');
+  expect(errors).toEqual([]);
+});
+
 test('a declined proposal and one the user talks past keep nothing', async ({ page }) => {
   const { errors } = await openProject(page, 'planned-car');
   const before = await inCore(page);
@@ -271,11 +283,22 @@ test('an entry cannot need one that needs it, and a part keeps its own name', as
 
 test('two quick edits do not undo each other', async ({ page }) => {
   await openPlan(page);
-  await page.evaluate(() => window.__acwMockCore?.invoke('project_snapshot'));
-  await question(plan(page), 'motor').getByRole('button', { name: 'Use proposal' }).click();
+  await question(plan(page), 'motor').getByRole('button', { name: 'Edit the question' }).click();
+  const words = question(plan(page), 'motor').getByRole('textbox', { name: 'Question' });
+  const proposal = question(plan(page), 'motor').getByRole('textbox', { name: 'Proposed answer' });
+  // The core has not answered the first edit when the others are made, so the window still shows the old question.
+  await page.evaluate(() => {
+    (window as { release?: () => void }).release = window.__acwMockCore!.hold('edit_call');
+  });
+  await words.fill('Which motor, and where?');
+  await words.press('Enter');
+  await proposal.fill('A 3650, behind the driver');
+  await proposal.press('Enter');
   await question(plan(page), 'tyres').getByRole('button', { name: 'Use proposal' }).click();
+  await page.evaluate(() => (window as { release?: () => void }).release?.());
   await expect(question(plan(page), 'tyres')).toHaveAttribute('data-open', 'false');
-  await expect(question(plan(page), 'motor')).toHaveAttribute('data-open', 'false');
+  await expect(question(plan(page), 'motor')).toContainText('Which motor, and where?');
+  await expect(question(plan(page), 'motor')).toContainText('A 3650, behind the driver');
 });
 
 test('the next part starts with the assistant or by hand, and takes the name the plan gave it', async ({ page }) => {
@@ -283,8 +306,8 @@ test('the next part starts with the assistant or by hand, and takes the name the
   const servo = entry(plan(page), 'servo_mount');
   await servo.getByRole('button').first().click();
   await servo.getByRole('button', { name: 'Build with the assistant' }).click();
-  // The request is written, not sent.
-  await expect(box(page)).toHaveValue('Build the part Steering servo mount (id servo_mount) from the project plan.\nBetween the front wheels');
+  // The request is written, not sent, and does not quote the plan's note (NF-12).
+  await expect(box(page)).toHaveValue('Build the part Steering servo mount (id servo_mount) from the project plan.');
   expect(await sent(page, 'chat_send')).toEqual([]);
 
   await servo.getByRole('button', { name: 'Build by hand' }).click();
@@ -294,7 +317,13 @@ test('the next part starts with the assistant or by hand, and takes the name the
   await expect(page.getByRole('dialog', { name: 'Add a shape', exact: true })).toBeVisible();
   await toggle(page).click();
   await expect(servo).toContainText('Planned');
-  await expect(servo.getByRole('button', { name: 'Build by hand' })).toHaveCount(0);
+  // It has no shape yet, so both ways to build it are still there. By hand opens the form again, for the same part.
+  await servo.getByRole('button').first().click();
+  await expect(servo.getByRole('button', { name: 'Build with the assistant' })).toBeVisible();
+  await servo.getByRole('button', { name: 'Build by hand' }).click();
+  await expect(plan(page)).toHaveCount(0);
+  await expect(page.getByRole('dialog', { name: 'Add a shape', exact: true })).toBeVisible();
+  expect((await sent(page, 'edit_call')).filter((args) => (args as { tool: string }).tool === 'create_part')).toHaveLength(1);
   expect(errors).toEqual([]);
 });
 

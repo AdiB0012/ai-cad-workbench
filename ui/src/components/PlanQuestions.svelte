@@ -5,15 +5,17 @@
   // again. Questions and proposals show as text, never as HTML (F-810).
   import { getContext } from 'svelte';
   import type { Actions } from '../lib/actions';
-  import type { PlannedQuestion } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
   import { t, type MessageKey } from '../lib/i18n/index.svelte';
   import {
+    addQuestion,
     answerQuestion,
+    askAnew,
     entryName,
     newQuestion,
+    proposeAnswer,
     removeQuestion,
-    setQuestion,
+    setBlock,
     short,
     TEXT_MAX,
     type Mark,
@@ -30,6 +32,7 @@
     scope,
     locked,
     marks,
+    typed = $bindable({}),
     onchange,
   }: {
     plan: Plan;
@@ -37,14 +40,14 @@
     scope: 'project.plan' | 'proposal';
     locked: MessageKey | null;
     marks?: Marks;
+    /** What stands in the fields for the answers and is not entered yet, by the question's id. */
+    typed?: Record<string, string>;
     onchange: (change: PlanChange, label: string) => void;
   } = $props();
 
   const core = getContext<CoreState>('core');
   const actions = getContext<Actions>('actions');
 
-  /** The answers typed so far, by the question's id. */
-  let typed = $state<Record<string, string>>({});
   /** The question whose words are edited. */
   let editing = $state<string | null>(null);
   let adding = $state(false);
@@ -61,13 +64,13 @@
     if (text !== null) delete typed[id];
   }
 
-  const edit = (question: PlannedQuestion) => onchange(setQuestion(question), t('edit.plan.question', params(question.id)));
+  const edit = (id: string, change: PlanChange) => onchange(change, t('edit.plan.question', params(id)));
 
   function add(event: SubmitEvent): void {
     event.preventDefault();
     if (locked !== null || draft.question.trim() === '' || draft.proposal.trim() === '') return;
     const question = newQuestion(draft.question, draft.proposal, plan);
-    onchange(setQuestion(question), t('edit.plan.addQuestion', { question: short(question.question) }));
+    onchange(addQuestion(question), t('edit.plan.addQuestion', { question: short(question.question) }));
     draft = { question: '', proposal: '' };
     adding = false;
   }
@@ -186,8 +189,7 @@
                 disabled={locked !== null}
                 onchange={(event) => {
                   const question = event.currentTarget.value.trim();
-                  // An answer belongs to the question it was given to.
-                  if (question !== '') edit({ ...q, question, answer: undefined });
+                  if (question !== '') edit(q.id, askAnew(q.id, question));
                   else event.currentTarget.value = q.question;
                 }}
               />
@@ -201,7 +203,7 @@
                 disabled={locked !== null}
                 onchange={(event) => {
                   const proposal = event.currentTarget.value.trim();
-                  if (proposal !== '') edit({ ...q, proposal });
+                  if (proposal !== '') edit(q.id, proposeAnswer(q.id, proposal));
                   else event.currentTarget.value = q.proposal;
                 }}
               />
@@ -211,7 +213,7 @@
               disabled={locked !== null}
               picked={q.blocks ?? []}
               choices={plan.items.map((item) => ({ id: item.id, name: entryName(item, core.parts) }))}
-              onchange={(blocks) => edit({ ...q, blocks })}
+              onpick={(id, on) => edit(q.id, setBlock(q.id, id, on))}
             />
             <div class="row"><span class="spacer"></span><ActionButton id={`${scope}.removeQuestion.${q.id}`}><Icon name="remove" /></ActionButton></div>
           </div>

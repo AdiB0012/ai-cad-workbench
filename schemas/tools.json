@@ -8079,11 +8079,18 @@
             "type": "array"
           },
           "remove": {
-            "description": "Entries and questions to drop.",
+            "description": "Entries to drop.",
             "items": {
               "$ref": "#/$defs/id"
             },
             "maxItems": 200,
+            "type": "array"
+          },
+          "remove_questions": {
+            "items": {
+              "$ref": "#/$defs/id"
+            },
+            "maxItems": 50,
             "type": "array"
           }
         },

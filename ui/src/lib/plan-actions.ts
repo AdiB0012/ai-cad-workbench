@@ -7,7 +7,7 @@ import type { CoreState } from './core-state.svelte';
 import { t, type MessageKey } from './i18n/index.svelte';
 import { lockedBy, openTool } from './menu/design-bar';
 import type { EditMenu } from './menu/edit-menu.svelte';
-import { requestFor, setItem } from './project-plan';
+import { requestFor, setItem, toBeBuilt } from './project-plan';
 import type { View } from './view.svelte';
 
 /** Why the plan cannot be edited now: as every hand edit, and while a plan the assistant proposed waits for the user. */
@@ -26,13 +26,15 @@ export function registerPlanActions(actions: Actions, core: CoreState, view: Vie
   });
 }
 
-/** Makes the planned part `part`, which takes the plan's name, and opens the form for its first shape. */
+/** Makes the planned part `part`, which takes the plan's name, unless it is there, and opens the form for its first shape. */
 async function byHand(tools: { actions: Actions; view: View; menu: EditMenu }, core: CoreState, part: string, name: string): Promise<void> {
   const { menu, view } = tools;
-  menu.sending = true;
-  const result = await core.edit('create_part', { part }, t('edit.addPart', { part: name }));
-  menu.sending = false;
-  if (!result?.ok) return;
+  if (!core.parts.some((p) => p.id === part)) {
+    menu.sending = true;
+    const result = await core.edit('create_part', { part }, t('edit.addPart', { part: name }));
+    menu.sending = false;
+    if (!result?.ok) return;
+  }
   await core.selectTarget({ part: { part } }, false);
   view.planOpen = false;
   openTool(tools, 'sketch');
@@ -40,7 +42,8 @@ async function byHand(tools: { actions: Actions; view: View; menu: EditMenu }, c
 
 /** Registers what each entry of the plan can start, and returns what takes it out again. */
 export function registerPlanRows(actions: Actions, core: CoreState, view: View, menu: EditMenu): () => void {
-  const removes = core.plan.items.flatMap(({ id, task, exists, name }) => {
+  const removes = core.plan.items.flatMap((item) => {
+    const { id, task, name } = item;
     // A button keeps its action while the plan changes, so each one reads the entry as it is now.
     const now = () => core.plan.items.find((item) => item.id === id);
     const shared = { params: () => ({ name: now()?.name ?? name }), palette: core.plan.next.includes(id) };
@@ -57,7 +60,7 @@ export function registerPlanRows(actions: Actions, core: CoreState, view: View, 
         }),
       ];
     }
-    if (exists) {
+    if (!toBeBuilt(item, core.parts)) {
       return [
         actions.register({
           id: `project.plan.show.${id}`,
@@ -81,7 +84,7 @@ export function registerPlanRows(actions: Actions, core: CoreState, view: View, 
         why: () => 'projectPlan.noModel',
         run: () => {
           const item = now();
-          if (item) view.writeRequest(requestFor(item, core.plan, t));
+          if (item) view.writeRequest(requestFor(item, t));
         },
       }),
       actions.register({

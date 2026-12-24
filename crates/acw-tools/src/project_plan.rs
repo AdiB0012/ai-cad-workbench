@@ -36,7 +36,26 @@ pub fn propose(
     input: &ProposeProjectPlanInput,
     model: &ProjectState,
 ) -> Result<Outcome, ToolError> {
-    let plan = merged(model.plan(), input);
+    // An entry and a question can have the same id, so each has a list of its
+    // own to be dropped by.
+    let there = model.plan();
+    for (n, id) in ids(input.remove.as_ref()).iter().enumerate() {
+        if there.item(id).is_none() {
+            return Err(ToolError::invalid(
+                format!("remove[{n}]"),
+                format!("there is no entry {id:?} in the plan; questions go in remove_questions"),
+            ));
+        }
+    }
+    for (n, id) in ids(input.remove_questions.as_ref()).iter().enumerate() {
+        if !there.questions.iter().any(|question| question.id == *id) {
+            return Err(ToolError::invalid(
+                format!("remove_questions[{n}]"),
+                format!("there is no question {id:?} in the plan"),
+            ));
+        }
+    }
+    let plan = merged(there, input);
     for (n, item) in input.items.iter().flat_map(List::iter).enumerate() {
         if let Some(after) = &item.after
             && plan.item(after.as_str()).is_none()
@@ -50,7 +69,7 @@ pub fn propose(
     if let Some(problem) = plan.problem() {
         return Err(ToolError::invalid("items", problem));
     }
-    if plan == *model.plan() {
+    if plan == *there {
         return Err(ToolError::invalid(
             "items",
             "the project plan is like this already",
@@ -119,13 +138,15 @@ pub fn merged(plan: &ProjectPlan, input: &ProposeProjectPlanInput) -> ProjectPla
     let gone = ids(input.remove.as_ref());
     if !gone.is_empty() {
         plan.items.retain(|item| !gone.contains(&item.id));
-        plan.questions
-            .retain(|question| !gone.contains(&question.id));
         plan.prune();
     }
+    let gone = ids(input.remove_questions.as_ref());
+    plan.questions
+        .retain(|question| !gone.contains(&question.id));
     for proposed in input.items.iter().flat_map(List::iter) {
         propose_item(&mut plan.items, proposed);
     }
+    place(&mut plan.items, input);
     for proposed in input.questions.iter().flat_map(List::iter) {
         propose_question(&mut plan.questions, proposed);
     }
@@ -151,21 +172,54 @@ fn propose_item(items: &mut Vec<Item>, proposed: &ProposedItem) {
     if let Some(note) = &proposed.note {
         item.note = Some(note.as_str().into());
     }
-    let behind = |items: &[Item]| {
-        let after = proposed.after.as_ref()?;
-        items.iter().position(|item| item.id == after.as_str())
-    };
     match was {
-        Some(at) if behind(items).is_none_or(|after| after == at) => items[at] = item,
-        Some(at) => {
-            items.remove(at);
-            let to = behind(items).map_or(items.len(), |after| after + 1);
-            items.insert(to, item);
+        Some(at) => items[at] = item,
+        None => items.push(item),
+    }
+}
+
+/// Puts each entry `input` gives a place behind the one it names, which the
+/// same proposal may add further down. Several behind one entry stand in the
+/// order of the call. An entry stays where it is when the one it names is
+/// gone, or is itself, or stands behind it.
+fn place(items: &mut Vec<Item>, input: &ProposeProjectPlanInput) {
+    let named: Vec<(&str, &str)> = input
+        .items
+        .iter()
+        .flat_map(List::iter)
+        .filter_map(|item| Some((item.id.as_str(), item.after.as_ref()?.as_str())))
+        .filter(|(_, after)| items.iter().any(|item| item.id == *after))
+        .collect();
+    let behind = |id: &str| named.iter().rev().find(|(it, _)| *it == id).map(|at| at.1);
+    // Whether the way from an entry to the one it goes behind, and on from
+    // there, comes back to it.
+    let circles = |id: &str| {
+        let mut at = behind(id);
+        for _ in 0..named.len() {
+            if at.is_none_or(|at| at == id) {
+                break;
+            }
+            at = at.and_then(behind);
         }
-        None => {
-            let to = behind(items).map_or(items.len(), |after| after + 1);
-            items.insert(to, item);
+        at == Some(id)
+    };
+    let moves: Vec<(String, String)> = named
+        .iter()
+        .filter(|(id, after)| behind(id) == Some(after) && !circles(id))
+        .map(|(id, after)| (id.to_string(), after.to_string()))
+        .collect();
+    let (mut moved, stay): (Vec<Item>, Vec<Item>) = std::mem::take(items)
+        .into_iter()
+        .partition(|item| moves.iter().any(|(id, _)| *id == item.id));
+    // What still has to be written, the next one last.
+    let mut waiting: Vec<Item> = stay.into_iter().rev().collect();
+    while let Some(item) = waiting.pop() {
+        for (id, _) in moves.iter().rev().filter(|(_, after)| *after == item.id) {
+            if let Some(at) = moved.iter().position(|item| item.id == *id) {
+                waiting.push(moved.remove(at));
+            }
         }
+        items.push(item);
     }
 }
 
@@ -275,10 +329,25 @@ mod tests {
 
     #[test]
     fn a_removed_entry_takes_its_references_with_it() {
-        let after = merged(&car(), &proposal(json!({"remove": ["floor", "motor"]})));
+        let gone = json!({"remove": ["floor"], "remove_questions": ["motor"]});
+        let after = merged(&car(), &proposal(gone));
         assert_eq!(order(&after), ["coupon", "wing"]);
         assert!(after.item("wing").unwrap().needs.is_empty());
         assert!(after.questions.is_empty());
+    }
+
+    /// A part and the question about it may well have the same id.
+    #[test]
+    fn a_question_goes_without_the_entry_that_has_its_id() {
+        let mut both = car();
+        both.questions[0].id = "wing".into();
+        let without = |gone: Value| merged(&both, &proposal(gone));
+        let after = without(json!({"remove_questions": ["wing"]}));
+        assert_eq!(order(&after), ["coupon", "floor", "wing"]);
+        assert!(after.questions.is_empty());
+        let after = without(json!({"remove": ["wing"]}));
+        assert_eq!(order(&after), ["coupon", "floor"]);
+        assert_eq!(after.questions.len(), 1);
     }
 
     #[test]
@@ -296,6 +365,25 @@ mod tests {
         assert_eq!(moved("wing", "wing"), car());
         assert_eq!(moved("floor", "gone"), car());
         assert_eq!(order(&moved("new", "gone")).last(), Some(&"new"));
+        // Behind one that the same call adds further down, and several
+        // behind one in the order of the call.
+        let input = json!({"items": [
+            {"id": "nose", "after": "deck"}, {"id": "deck", "after": "floor"}, {"id": "halo"},
+            {"id": "tail", "after": "deck"}
+        ]});
+        assert_eq!(
+            order(&merged(&car(), &proposal(input))),
+            ["coupon", "floor", "deck", "nose", "tail", "wing", "halo"]
+        );
+        // Two that name each other stay, and nothing gets lost.
+        let input = json!({"items": [
+            {"id": "wing", "after": "floor"}, {"id": "floor", "after": "wing"},
+            {"id": "coupon", "after": "wing"}
+        ]});
+        assert_eq!(
+            order(&merged(&car(), &proposal(input))),
+            ["floor", "wing", "coupon"]
+        );
     }
 
     #[test]
@@ -338,6 +426,8 @@ mod tests {
         assert!(said(json!({"items": [{"id": "floor", "needs": ["wing"]}]})).contains("circle"));
         assert!(said(json!({"items": [{"id": "nose", "after": "deck"}]})).contains("\"deck\""));
         assert!(said(json!({"items": [{"id": "floor"}]})).contains("already"));
+        assert!(said(json!({"remove": ["motor"]})).contains("remove_questions"));
+        assert!(said(json!({"remove_questions": ["floor"]})).contains("no question"));
         let good = propose(&proposal(json!({"items": [{"id": "nose"}]})), &model).unwrap();
         assert_eq!(good.change, None);
         assert_eq!(good.measure["part_count"], 3);

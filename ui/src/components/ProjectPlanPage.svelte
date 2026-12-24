@@ -13,7 +13,7 @@
   import { readable } from '../lib/names.svelte';
   import { stepText } from '../lib/next-step';
   import { planLocked } from '../lib/plan-actions';
-  import { addItem, nothingNext, planOf, type PlanChange } from '../lib/project-plan';
+  import { addItem, nothingNext, planOf, toBeBuilt, type PlanChange } from '../lib/project-plan';
   import type { Actions } from '../lib/actions';
   import type { View } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
@@ -84,11 +84,11 @@
   }
 </script>
 
-<!-- The ways to go on with an entry: a planned part, one that exists, or a task. -->
+<!-- The ways to go on with an entry: a part to be built, one that has a shape, or a task. -->
 {#snippet start(item: PlanItemView, main = false)}
   {#if item.task}
     {#if !item.done}<ActionButton id={`project.plan.done.${item.id}`} variant="text" tone={main ? 'primary' : 'secondary'} />{/if}
-  {:else if item.exists}
+  {:else if !toBeBuilt(item, core.parts)}
     <ActionButton id={`project.plan.show.${item.id}`} variant="text" tone={main ? 'primary' : 'secondary'} />
   {:else}
     <ActionButton id={`project.plan.assistant.${item.id}`} variant="text" tone={main ? 'primary' : 'secondary'} />

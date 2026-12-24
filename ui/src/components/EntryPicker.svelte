@@ -10,14 +10,15 @@
     choices,
     picked,
     disabled,
-    onchange,
+    onpick,
   }: {
     label: string;
     /** The entries to pick from, in the plan's order; one with `why` cannot be picked, for that reason. */
     choices: { id: string; name: string; why?: string }[];
     picked: string[];
     disabled: boolean;
-    onchange: (picked: string[]) => void;
+    /** The user picked the entry `id`, or took it out again. */
+    onpick: (id: string, on: boolean) => void;
   } = $props();
 
   const uid = $props.id();
@@ -28,7 +29,7 @@
     const { value } = event.currentTarget;
     // The menu goes back to its first line, whatever comes of the pick.
     event.currentTarget.value = '';
-    if (value !== '') onchange([...picked, value]);
+    if (value !== '') onpick(value, true);
   }
 </script>
 
@@ -39,7 +40,7 @@
       {@const name = names.get(id) ?? id}
       <span class="chip">
         {name}
-        <button type="button" {disabled} aria-label={t('projectPlan.unpick', { name })} title={t('projectPlan.unpick', { name })} onclick={() => onchange(picked.filter((p) => p !== id))}>
+        <button type="button" {disabled} aria-label={t('projectPlan.unpick', { name })} title={t('projectPlan.unpick', { name })} onclick={() => onpick(id, false)}>
           <Icon name="close" size={10} />
         </button>
       </span>

@@ -9,31 +9,36 @@ interface Proposed {
   items?: (Partial<PlannedItem> & { id: string; after?: string })[];
   questions?: PlannedQuestion[];
   remove?: string[];
+  remove_questions?: string[];
 }
 
 /** The plan with what `input` proposes: what it leaves out stays as it is. */
 export function mockMerged(plan: Plan, input: unknown): Plan {
-  const { items = [], questions = [], remove = [] } = (input ?? {}) as Proposed;
+  const { items = [], questions = [], remove = [], remove_questions = [] } = (input ?? {}) as Proposed;
   const left = (ids: string[] | undefined) => ids?.filter((id) => !remove.includes(id));
-  let list: PlannedItem[] = plan.items.filter((item) => !remove.includes(item.id)).map((item) => ({ ...item, needs: left(item.needs) }));
-  for (const { after, ...proposed } of items) {
+  const list: PlannedItem[] = plan.items.filter((item) => !remove.includes(item.id)).map((item) => ({ ...item, needs: left(item.needs) }));
+  for (const { after: _, ...proposed } of items) {
     const at = list.findIndex((item) => item.id === proposed.id);
-    const item = { ...list[at], ...proposed };
-    if (at >= 0 && (after === undefined || after === proposed.id)) {
-      list[at] = item;
-      continue;
-    }
-    list = list.filter((one) => one.id !== proposed.id);
-    const behind = after === undefined ? -1 : list.findIndex((one) => one.id === after);
-    list.splice(behind < 0 ? list.length : behind + 1, 0, item);
+    if (at < 0) list.push(proposed);
+    else list[at] = { ...list[at], ...proposed };
   }
-  const asked: PlannedQuestion[] = plan.questions.filter((q) => !remove.includes(q.id)).map((q) => ({ ...q, blocks: left(q.blocks) }));
+  // Behind one entry, several stand in the order of the call. One that would go behind itself in the end stays.
+  const behind = new Map(items.flatMap(({ id, after }) => (after !== undefined && list.some((item) => item.id === after) ? [[id, after] as const] : [])));
+  const circles = (id: string): boolean => {
+    let at = behind.get(id);
+    for (let i = 0; i < behind.size && at !== undefined && at !== id; i += 1) at = behind.get(at);
+    return at === id;
+  };
+  const moves = [...behind].filter(([id]) => !circles(id));
+  const follow = (item: PlannedItem): PlannedItem[] => [item, ...moves.filter(([, after]) => after === item.id).flatMap(([id]) => follow(list.find((one) => one.id === id)!))];
+  const placed = list.filter((item) => !moves.some(([id]) => id === item.id)).flatMap(follow);
+  const asked: PlannedQuestion[] = plan.questions.filter((q) => !remove_questions.includes(q.id)).map((q) => ({ ...q, blocks: left(q.blocks) }));
   for (const question of questions) {
     const at = asked.findIndex((q) => q.id === question.id);
     if (at < 0) asked.push(question);
     else asked[at] = { ...asked[at]!, answer: asked[at]!.question === question.question ? asked[at]!.answer : undefined, ...question };
   }
-  return { items: list, questions: asked };
+  return { items: placed, questions: asked };
 }
 
 /** Entries that need each other, the first one again at the end. */

@@ -1462,7 +1462,14 @@
             "items": {
               "$ref": "#/$defs/id"
             },
-            "description": "Entries and questions to drop."
+            "description": "Entries to drop."
+          },
+          "remove_questions": {
+            "type": "array",
+            "maxItems": 50,
+            "items": {
+              "$ref": "#/$defs/id"
+            }
           }
         }
       },
