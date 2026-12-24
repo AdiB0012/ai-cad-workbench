@@ -5862,6 +5862,15 @@ mod tests {
         assert_eq!(plate.before.as_ref().unwrap().size_mm, [20.0, 20.0, 4.0]);
         assert_eq!(plate.after.as_ref().unwrap().size_mm, [20.0, 20.0, 5.0]);
         assert_eq!(plate.after.as_ref().unwrap().volume_mm3, 500.0);
+        // The thickness shows where it acts: at the ghost's top (F-109).
+        let size = &preview.sizes[0];
+        assert_eq!(preview.sizes.len(), 1);
+        assert_eq!(
+            (size.part.as_str(), size.feature.as_str(), &size.size[..]),
+            ("plate", "body", "distance_mm")
+        );
+        assert_eq!((size.change, size.unit), (1.0, "mm"));
+        assert_eq!(size.faces, ["body.end"]);
         // The mass for the project's target, a new project's PLA: so thin a
         // plate is all walls, so solid (F-600).
         let pla = acw_rules::builtin_material("pla").unwrap().unwrap();
