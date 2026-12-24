@@ -96,6 +96,18 @@ test('a wrong check waits for the user with both checks, both numbers and the re
     'I left out the round ends of the arms: 4.5 + 70 + 6.5 mm is 81 mm.',
   ]);
   await expect(card(page).getByText('Without your yes a check stays failed')).toHaveCount(1);
+  // Each block and each button says in words which check it is about.
+  await expect(corrections(page).nth(0)).toHaveAccessibleName(/^The assistant says .*: Motor mount: size along X, 74.9 to 75.1 mm$/);
+  await expect(length!.getByRole('button', { name: 'Yes, correct the check' })).toHaveAttribute(
+    'title',
+    'Instead of “Motor mount: size along X, 74.9 to 75.1 mm” the check is “Motor mount: size along X, 80.9 to 81.1 mm”. Nothing of the model changes.',
+  );
+  // The palette has the decision on the change, but no yes to a check whose numbers are out of sight.
+  await page.keyboard.press('Control+k');
+  const palette = page.getByRole('dialog');
+  await expect(palette.locator('[data-action-id="chat.accept"]')).toHaveCount(1);
+  await expect(palette.locator('[data-action-id^="chat.correctCheck"]')).toHaveCount(0);
+  await page.keyboard.press('Escape');
   await expect(inset!.locator('dd').nth(1)).toHaveText(
     /^Motor mount: from the middle of motor_holes\[h1\].wall to body.side\[north\], 4.95 to 5.05 mm\s*✓\s*Holds: the app measured 5 mm$/,
   );

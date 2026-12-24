@@ -185,16 +185,19 @@
   });
 
   // Each correction has its button while the change waits: a yes, and the
-  // way back from it.
+  // way back from it. The palette leaves them out: a yes is given where both
+  // checks and both numbers are in sight (AD-18).
   $effect.pre(() => {
     if (!reviewing) return;
-    const removes = plan.corrections.map(({ planned: { id } }, i) => {
+    const removes = plan.corrections.map(({ planned, corrected }, i) => {
+      const id = planned.id;
       const yes = () => plan.corrections[i]?.accepted === true;
       return actions.register({
         id: `chat.correctCheck.${i}`,
         label: () => (yes() ? 'chat.correctCheckBack' : 'chat.correctCheck'),
         title: () => (yes() ? 'chat.correctCheckBackTitle' : 'chat.correctCheckTitle'),
-        params: () => ({ id }),
+        params: () => ({ was: describe(planned), now: describe(corrected) }),
+        palette: false,
         enabled: () => !busy,
         run: () => void correct(id, !yes()),
       });
@@ -316,7 +319,7 @@
 
 <!-- A check that was wrong, beside the one it should have been (F-204, AD-18). -->
 {#snippet correction(c: ChatCorrection, i: number)}
-  <div class="correction" role="group" aria-label={t('plan.correction')} data-testid="plan-correction" data-accepted={c.accepted}>
+  <div class="correction" role="group" aria-label={`${t('plan.correction')}: ${describe(c.planned)}`} data-testid="plan-correction" data-accepted={c.accepted}>
     <p class="wrong">{t('plan.correction')}</p>
     <dl>
       {@render side(t('plan.correction.was'), c.planned, c.was)}

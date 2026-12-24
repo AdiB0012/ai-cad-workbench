@@ -2899,11 +2899,16 @@ impl Conversation {
                 let ended = self.plans.iter().find(|p| p.ended == Some(entry.id));
                 if let Some(verdict) = &entry.verdict {
                     let last = ended.is_some();
+                    let build = self.entries[..at].iter().rev();
+                    let settled = build
+                        .take_while(|e| e.approval.is_none())
+                        .any(|e| !e.looked.is_empty());
                     notes.push(Part::Text(verdict_text(
                         verdict,
                         &entry.corrected,
                         last,
                         entry.taken_back,
+                        settled,
                     )));
                 }
                 // F-206: the pictures go only within the turn that drew them.
@@ -3189,8 +3194,15 @@ fn step_check_text(check: &Verdict, before: &BTreeMap<&str, &Check>) -> Option<S
 /// What Verify measured, as the model reads it (F-204, AD-18). `corrected`:
 /// what it measured for the checks the model had proposed to correct. `last`:
 /// the build ended with it. `taken_back`: what it measured was taken back
-/// (F-206).
-fn verdict_text(verdict: &Verdict, corrected: &[Check], last: bool, taken_back: bool) -> String {
+/// (F-206). `settled`: the model had looked at the build, so it corrects no
+/// check any more.
+fn verdict_text(
+    verdict: &Verdict,
+    corrected: &[Check],
+    last: bool,
+    taken_back: bool,
+    settled: bool,
+) -> String {
     let mut text = String::from("Verify: the core measured the plan's assertions on the build.");
     let (mut to_fix, mut waits) = (false, false);
     for c in &verdict.checks {
@@ -3215,10 +3227,15 @@ fn verdict_text(verdict: &Verdict, corrected: &[Check], last: bool, taken_back: 
     if to_fix && !last {
         text.push_str(
             " Fix what failed with the tools, then end your reply without a tool call: \
-             Verify measures again. Where the part is right and the check itself was wrong, \
-             propose the right one with correct_checks. You cannot mark the work as done \
-             yourself.",
+             Verify measures again.",
         );
+        if !settled {
+            text.push_str(
+                " Where the part is right and the check itself was wrong, propose the right one \
+                 with correct_checks.",
+            );
+        }
+        text.push_str(" You cannot mark the work as done yourself.");
     } else if to_fix && !taken_back {
         text.push_str(" No fixes are left: the user decides on the change as it is.");
     }

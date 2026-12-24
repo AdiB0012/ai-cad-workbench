@@ -938,6 +938,10 @@ impl Conversation {
         }
         for plan in &mut self.plans {
             if matches!(plan.state, PlanState::Building | PlanState::Review) {
+                // Only a build that ended left the corrections that hold.
+                if plan.state == PlanState::Building {
+                    plan.corrections.clear();
+                }
                 plan.state = PlanState::Lost;
                 plan.ended = plan.ended.or(last_reply);
                 self.unsaved.any = true;

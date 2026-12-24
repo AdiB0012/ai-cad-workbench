@@ -574,8 +574,13 @@ fn the_model_still_looks_at_the_build_while_a_correction_waits() {
     let thinner = ("set_feature", json!({ "what": "wishbone Z", "mm": 3 }));
     let lie = json!([{ "id": "thickness", "min_mm": 2.9, "max_mm": 3.1,
         "reason": "It looks better thinner" }]);
-    let (mut turn, request) = next(&mut chat, turn, &[thinner, correcting(lie)], &mut app);
+    let (turn, request) = next(&mut chat, turn, &[thinner, correcting(lie)], &mut app);
     assert!(heard(&request).contains("The checks of this build are settled"));
+    // Verify names no tool that would be refused now.
+    let (mut turn, request) = next(&mut chat, turn, &[], &mut app);
+    let text = heard(&request);
+    assert!(text.contains("Fix what failed"), "{text}");
+    assert!(!text.contains("with correct_checks"), "{text}");
     while let Finished::Next { id, .. } = chat.finish(turn, String::new(), replying(&[]), &mut app)
     {
         turn = id;
@@ -619,6 +624,24 @@ fn a_kept_conversation_knows_the_corrections() {
     let lost = Conversation::restore(file.lines().next().unwrap(), 1).unwrap();
     assert_eq!((card(&lost).state, lost.waiting()), (PlanState::Lost, None));
     assert!(card(&lost).result().unwrap().failed());
+}
+
+/// A build the app was closed in had no last Verify, so nobody knows whether
+/// its corrections still hold: the card shows none.
+#[test]
+fn a_build_that_was_cut_off_shows_no_correction() {
+    let mut app = wishbone();
+    let (mut chat, _, turn) = building(length(), &mut app);
+    next(
+        &mut chat,
+        turn,
+        &[correcting(json!([right_length()]))],
+        &mut app,
+    );
+    assert_eq!(card(&chat).corrections.len(), 1);
+    let back = Conversation::restore(&chat.unsaved_step(AT).unwrap(), 1).unwrap();
+    assert_eq!(card(&back).state, PlanState::Lost);
+    assert!(card(&back).corrections.is_empty());
 }
 
 /// A turn that is stopped keeps nothing, and asks nothing.
