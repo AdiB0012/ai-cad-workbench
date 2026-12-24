@@ -358,6 +358,19 @@ impl Pose {
         std::array::from_fn(|i| turned[i] + self.move_mm[i] + 0.0)
     }
 
+    /// This place as seen from the part that stands at `other`: a point `p`
+    /// of this one's part is at `rotation * p + move_mm` in the space of
+    /// that part. Two parts that move together stand as before to each
+    /// other.
+    pub fn seen_from(&self, other: &Self) -> Self {
+        let back: Matrix = std::array::from_fn(|i| std::array::from_fn(|j| other.rotation[j][i]));
+        let between = std::array::from_fn(|i| self.move_mm[i] - other.move_mm[i]);
+        Self {
+            rotation: product(&back, &self.rotation).map(|row| row.map(|c| c + 0.0)),
+            move_mm: times(&back, between).map(|c| c + 0.0),
+        }
+    }
+
     /// The box around the box `min` to `max` of the part, once it stands
     /// here. For a part turned by right angles that is the part's own box;
     /// at any other angle the part may fill less of it.
@@ -869,6 +882,36 @@ mod tests {
         );
         assert!(quarter.differs(&Pose::AS_MODELED));
         assert!(!quarter.differs(&quarter));
+    }
+
+    #[test]
+    fn a_place_is_seen_from_another_one() {
+        let corner = Pose {
+            rotation: about(2, 90.0),
+            move_mm: [100.0, 0.0, 5.0],
+        };
+        let wheel = Pose {
+            rotation: about(0, 180.0),
+            move_mm: [100.0, 30.0, 5.0],
+        };
+        let seen = wheel.seen_from(&corner);
+        // What the corner's part has 30 mm along its X stands 30 mm along
+        // the project's Y.
+        assert_eq!(seen.move_mm, [30.0, 0.0, 0.0]);
+        for point in [[0.0, 0.0, 0.0], [1.0, 2.0, 3.0], [-4.0, 0.5, 9.0]] {
+            assert!(near(
+                corner.apply(seen.apply(point)),
+                wheel.apply(point),
+                1e-12
+            ));
+        }
+        assert_eq!(corner.seen_from(&Pose::AS_MODELED), corner);
+        // Both moved alike, they stand to each other as before.
+        let moved = |pose: &Pose| Pose {
+            move_mm: pose.move_mm.map(|c| c + 7.0),
+            ..*pose
+        };
+        assert!(!moved(&wheel).seen_from(&moved(&corner)).differs(&seen));
     }
 
     #[test]

@@ -82,6 +82,17 @@ struct SkeletonFile {
 struct AssemblyFile {
     schema_version: u32,
     placements: BTreeMap<String, Placement>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    clearance_mm: Option<f64>,
+}
+
+/// What `assembly.json` holds.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Assembly {
+    /// Where each part stands, by the place's id (F-111).
+    pub placements: BTreeMap<String, Placement>,
+    /// The air the user wants between the placed parts, in mm (F-112).
+    pub clearance_mm: Option<f64>,
 }
 
 /// `plan.json`: the project plan (F-901, D-16). The plan is a field of its
@@ -342,24 +353,30 @@ impl Project {
         write_atomic(&path, &to_json(&path, &file)?)
     }
 
-    /// The placements in `assembly.json`, by id (F-111). A project without
-    /// the file has none.
-    pub fn read_placements(&self) -> Result<BTreeMap<String, Placement>, Error> {
+    /// What `assembly.json` holds: the placements by id (F-111), and the
+    /// clearance between them (F-112). A project without the file has none.
+    pub fn read_assembly(&self) -> Result<Assembly, Error> {
         let path = self.root.join(layout::ASSEMBLY);
         let file = read_versioned::<AssemblyFile>(&path, assembly::SCHEMA_VERSION)?;
-        Ok(file.map(|file| file.placements).unwrap_or_default())
+        Ok(file
+            .map(|file| Assembly {
+                placements: file.placements,
+                clearance_mm: file.clearance_mm,
+            })
+            .unwrap_or_default())
     }
 
     /// Write `assembly.json`, pretty and with sorted keys. A project gets
-    /// the file with its first placement.
-    pub fn write_placements(&self, placements: BTreeMap<String, Placement>) -> Result<(), Error> {
+    /// the file once it has something to hold.
+    pub fn write_assembly(&self, assembly: Assembly) -> Result<(), Error> {
         let path = self.root.join(layout::ASSEMBLY);
-        if placements.is_empty() && !path.exists() {
+        if assembly == Assembly::default() && !path.exists() {
             return Ok(());
         }
         let file = AssemblyFile {
             schema_version: assembly::SCHEMA_VERSION,
-            placements,
+            placements: assembly.placements,
+            clearance_mm: assembly.clearance_mm,
         };
         write_atomic(&path, &to_json(&path, &file)?)
     }

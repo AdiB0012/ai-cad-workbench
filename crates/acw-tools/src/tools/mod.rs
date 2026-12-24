@@ -28,6 +28,7 @@ pub mod add_sweep;
 pub mod add_text;
 pub mod apply_calibration;
 pub mod ask_questions;
+pub mod check_collisions;
 pub mod check_printability;
 pub mod correct_checks;
 pub mod create_part;
@@ -52,6 +53,7 @@ pub mod rename_parameter;
 pub mod report_fit;
 pub mod score_orientations;
 pub mod set_alias;
+pub mod set_clearance;
 pub mod set_feature;
 pub mod set_name;
 pub mod set_orientation;
@@ -140,6 +142,7 @@ catalogue! {
     FindFaces => find_faces::FindFaces,
     // Analysis
     MassProperties => mass_properties::MassProperties,
+    CheckCollisions => check_collisions::CheckCollisions,
     // Project and agent flow
     AskQuestions => ask_questions::AskQuestions,
     SubmitPlan => submit_plan::SubmitPlan,
@@ -176,6 +179,7 @@ catalogue! {
     SetAlias => set_alias::SetAlias,
     SetSkeleton => set_skeleton::SetSkeleton,
     PlacePart => place_part::PlacePart,
+    SetClearance => set_clearance::SetClearance,
     // Manufacturing
     AddHole => AddHole,
     AddPin => add_pin::AddPin,

@@ -480,6 +480,27 @@ impl CommandPath {
             .part_orientations(self.transactions.state(), part, run)
     }
 
+    /// How the parts of the committed model go together where they stand
+    /// (F-112), with the clearance the project asks for, as far as the gate
+    /// knows: see [`Gate::collisions`].
+    pub fn collisions(&mut self) -> crate::geometry::Collisions {
+        let state = self.transactions.state();
+        self.gate
+            .collisions(state, state.clearance_mm(), None, false)
+    }
+
+    /// Compares some more pairs of parts of the committed model, and says
+    /// whether any waited: see [`Gate::compare_next`].
+    pub fn compare_next(&mut self) -> bool {
+        self.gate.compare_next(self.transactions.state())
+    }
+
+    /// What the worker is to be asked next about the pairs of parts of the
+    /// committed model: see [`Gate::collisions_question`].
+    pub fn collisions_question(&mut self) -> Option<crate::geometry::Question> {
+        self.gate.collisions_question(self.transactions.state())
+    }
+
     /// Who answers a [`crate::geometry::Question`] while the model is let go
     /// of: see [`Gate::aside`].
     pub fn aside(&self) -> Option<std::sync::Arc<dyn crate::geometry::Aside>> {
@@ -1550,10 +1571,10 @@ pub(crate) fn runs(registry: &Registry, call: &Call) -> bool {
 
 /// The executor of every call on the command path: the tools that read the
 /// kernel's shapes, `measure`, `find_faces`, the exports,
-/// `check_printability`, `score_orientations`, `mass_properties`,
-/// `accept_warning` and the joints between two pieces, run on the gate's worker (Appendix A: executor
-/// `worker`), for the user's window and for a turn alike; every other tool
-/// goes to the core's executor. `record_print` asks the gate first whether
+/// `check_printability`, `check_collisions`, `score_orientations`,
+/// `mass_properties`, `accept_warning` and the joints between two pieces, run
+/// on the gate's worker (Appendix A: executor `worker`), for the user's
+/// window and for a turn alike; every other tool goes to the core's executor. `record_print` asks the gate first whether
 /// its part rebuilds with a body, and `open_in_slicer` hands the exported
 /// file to the user's slicer. A check that lists `fixes` tries them as the
 /// window does, with the registry's tools.
@@ -1596,6 +1617,9 @@ impl Executor for Routed<'_> {
                     gate,
                 };
                 print_fixes::listed(&mut trials, model, input, answer)
+            }
+            Call::CheckCollisions(input) => {
+                crate::collisions::check_collisions(&mut self.gate.borrow_mut(), model, input)
             }
             Call::ScoreOrientations(input) => {
                 self.gate.borrow_mut().score_orientations(model, input)

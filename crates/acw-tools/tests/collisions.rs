@@ -1,0 +1,841 @@
+//! ACW-107 (F-112): which placed parts run into each other or come too near,
+//! on the gate: which pairs the worker is asked about, what is kept, and what
+//! the answers say of the assembly.
+
+// Test helpers sit outside #[test] functions, where clippy allows unwrap.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use std::collections::BTreeSet;
+use std::sync::{Arc, Mutex};
+
+use acw_core::transaction::NoJournal;
+use acw_core::{Author, ChangeSet, Intent, ProjectState, Transactions};
+use acw_tools::geometry::{Collisions, Meets, Method, NotCompared, Question};
+use acw_tools::tools::submit_plan::SubmitPlanInput;
+use acw_tools::verify::{Depth, Status};
+use acw_tools::{
+    Actor, CommandPath, Context, CoreExecutor, ErrorCode, Geometry, MemoryLog, Phase, Registry,
+    Request, Sinks, ToolError,
+};
+use serde_json::{Map, Value, json};
+
+const AT: &str = "2026-12-24T18:00:00Z";
+
+type Corners = ([f64; 3], [f64; 3]);
+
+/// A stand-in for the worker, for parts that are square blocks about the Z
+/// axis: as wide as the circle of their sketch and as high as their extrude.
+/// Two blocks share the box their boxes share.
+#[derive(Clone, Default)]
+struct Kernel {
+    /// The two parts of each pair it was asked about, one question after the
+    /// other.
+    asked: Arc<Mutex<Vec<Vec<String>>>>,
+    /// A question about this part stops it.
+    stops_at: Arc<Mutex<Option<String>>>,
+    /// How many of the next rebuilds crash.
+    crashes: Arc<Mutex<u32>>,
+    /// What it says of every two parts, whatever stands where.
+    says: Arc<Mutex<Option<Value>>>,
+}
+
+fn block_of(request: &Value) -> Corners {
+    let features = request["features"].as_array().unwrap();
+    let half = features[0]["entities"][0]["circle"]["d_mm"]
+        .as_f64()
+        .unwrap()
+        / 2.0;
+    let height = features[1]["distance_mm"].as_f64().unwrap();
+    ([-half, -half, 0.0], [half, half, height])
+}
+
+impl Kernel {
+    fn asked(&self) -> Vec<Vec<String>> {
+        std::mem::take(&mut *self.asked.lock().unwrap())
+    }
+}
+
+impl Geometry for Kernel {
+    fn rebuild_part(&mut self, request: &Value) -> Result<Value, ToolError> {
+        let mut crashes = self.crashes.lock().unwrap();
+        if *crashes > 0 {
+            *crashes -= 1;
+            return Err(ToolError::new(ErrorCode::WorkerCrashed, "the worker died"));
+        }
+        let (min, max) = block_of(request);
+        let boxed = |min: [f64; 3], max: [f64; 3]| {
+            let size: Vec<f64> = (0..3).map(|i| max[i] - min[i]).collect();
+            json!({ "min": min, "max": max, "size": size })
+        };
+        let mut bought = Map::new();
+        for feature in request["features"].as_array().unwrap() {
+            if feature["type"] == "standard_part" {
+                // The shaft stands on the block and sticks out by 30 mm.
+                let id = feature["id"].as_str().unwrap();
+                let top = max[2] + 30.0;
+                bought.insert(
+                    id.into(),
+                    json!({ "bbox_mm": boxed([-4.0, -4.0, max[2]], [4.0, 4.0, top]) }),
+                );
+            }
+        }
+        Ok(json!({
+            "part": request["part"],
+            "bodies": { "main": { "volume_mm3": 1.0, "names": {}, "frames": {},
+                                  "bbox_mm": boxed(min, max) } },
+            "standard_parts": bought,
+            "references": []
+        }))
+    }
+
+    fn collide(&mut self, request: &Value) -> Result<Value, ToolError> {
+        let part = |key: &Value| &request["parts"][key.as_str().unwrap()];
+        let pairs = request["pairs"].as_array().unwrap();
+        let named = |pair: &Value| {
+            let mut name = part(&pair["a"])["part"].as_str().unwrap().to_string();
+            if !pair["b"].is_null() {
+                name = format!("{name} {}", part(&pair["b"])["part"].as_str().unwrap());
+            }
+            name
+        };
+        let asked: Vec<String> = pairs.iter().map(named).collect();
+        self.asked.lock().unwrap().push(asked.clone());
+        if let Some(stop) = &*self.stops_at.lock().unwrap()
+            && asked.iter().any(|name| name.contains(stop))
+        {
+            return Err(ToolError::new(ErrorCode::WorkerCrashed, "the worker died"));
+        }
+        let says = self.says.lock().unwrap().clone();
+        let answers: Vec<Value> = pairs
+            .iter()
+            .map(|pair| {
+                if let Some(says) = says.clone().filter(|_| !pair["b"].is_null()) {
+                    return says;
+                }
+                if pair["b"].is_null() {
+                    return json!({ "found": [{ "a": null, "b": "s[a]", "kind": "overlap",
+                        "volume_mm3": 7.0, "at_mm": [0, 0, 1], "size_mm": [3, 2, 1], "deep_mm": 1,
+                        "a_faces": ["core.end"], "b_faces": ["s[a].outer"], "past_fit_mm3": 7.0 }] });
+                }
+                let (low, high) = block_of(part(&pair["a"]));
+                let other = block_of(part(&pair["b"]));
+                let at = &pair["at"]["move_mm"];
+                let by = |i: usize| at[i].as_f64().unwrap();
+                let from: Vec<f64> = (0..3).map(|i| low[i].max(other.0[i] + by(i))).collect();
+                let to: Vec<f64> = (0..3).map(|i| high[i].min(other.1[i] + by(i))).collect();
+                let size: Vec<f64> = (0..3).map(|i| to[i] - from[i]).collect();
+                let air = size.iter().fold(0.0_f64, |air, s| air.max(-s));
+                let faces = (json!(["core.side"]), json!(["core.end"]));
+                if size.iter().all(|s| *s > 0.0) {
+                    let middle: Vec<f64> = (0..3).map(|i| (from[i] + to[i]) / 2.0).collect();
+                    json!({ "found": [{ "a": null, "b": null, "kind": "overlap",
+                        "volume_mm3": size[0] * size[1] * size[2], "at_mm": middle, "size_mm": size,
+                        "deep_mm": size.iter().fold(f64::MAX, |deep, s| deep.min(*s)),
+                        "a_faces": faces.0, "b_faces": faces.1, "mesh": "0f" }] })
+                } else if air == 0.0 {
+                    json!({ "found": [{ "a": null, "b": null, "kind": "gap", "gap_mm": 0 }] })
+                } else if air < pair["clearance_mm"].as_f64().unwrap() {
+                    json!({ "found": [{ "a": null, "b": null, "kind": "gap", "gap_mm": air,
+                        "from_mm": from, "to_mm": to, "a_faces": faces.0, "b_faces": faces.1 }] })
+                } else {
+                    json!({ "found": [] })
+                }
+            })
+            .collect();
+        Ok(json!({ "pairs": answers }))
+    }
+}
+
+fn block(part: &str, wide: &str, high: &str) -> Value {
+    json!({ "schema_version": 1, "part": part, "bodies": ["main"], "aliases": {}, "features": [
+        { "type": "sketch", "id": "outline", "intent": "why", "on": { "plane": "XY" },
+          "entities": [{ "id": "c", "circle": { "centre": ["0 mm", "0 mm"], "d": wide } }] },
+        { "type": "extrude", "id": "core", "intent": "why", "profile": "outline",
+          "distance": high, "operation": "new" }
+    ] })
+}
+
+/// A plate, a post 10 mm wide that stands at three places on it, and a lid
+/// far above.
+fn project(kernel: &Kernel) -> CommandPath {
+    let intent = Intent {
+        part: None,
+        feature: None,
+        text: "A part of the test".into(),
+        author: Author::User,
+        at: AT.into(),
+    };
+    let change = ChangeSet::default()
+        .set_parameter("gap", "0 mm")
+        .set_part("lid", block("lid", "100 mm", "5 mm"))
+        .set_part("plate", block("plate", "100 mm", "5 mm"))
+        .set_part("post", block("post", "10 mm", "20 mm"))
+        .add_intent("why", intent);
+    let mut state = ProjectState::new();
+    state.apply(&change).unwrap();
+    let mut path = CommandPath::new(
+        Registry::new(),
+        Box::new(CoreExecutor),
+        Box::new(kernel.clone()),
+        Transactions::new(state, 1),
+    );
+    hand(
+        &mut path,
+        "set_skeleton",
+        json!({ "name": "home", "point_mm": [0, 0, 0] }),
+    );
+    place(&mut path, "plate", "plate", [0.0, 0.0, 0.0]);
+    place(&mut path, "lid", "lid", [0.0, 0.0, 80.0]);
+    for (post, x) in [("post_l", -30.0), ("post_m", 0.0), ("post_r", 30.0)] {
+        place(&mut path, "post", post, [x, 0.0, 5.0]);
+    }
+    path
+}
+
+fn hand(path: &mut CommandPath, tool: &str, input: Value) {
+    let based_on = path.transactions().revision();
+    let envelope = path.hand(
+        Request {
+            tool,
+            input: &input,
+            confirmation: None,
+            at: AT,
+        },
+        "edit",
+        based_on,
+        &mut Sinks {
+            journal: &mut NoJournal,
+            log: &mut MemoryLog::default(),
+        },
+    );
+    assert!(envelope.ok, "{tool} {input}: {:?}", envelope.error);
+}
+
+/// One undo or redo by hand.
+fn step(
+    path: &mut CommandPath,
+    way: impl FnOnce(&mut CommandPath, Actor, u64, &str, &mut Sinks<'_>) -> Result<u64, ToolError>,
+) {
+    let based_on = path.transactions().revision();
+    let mut sinks = Sinks {
+        journal: &mut NoJournal,
+        log: &mut MemoryLog::default(),
+    };
+    way(path, Actor::User, based_on, AT, &mut sinks).unwrap();
+}
+
+fn place(path: &mut CommandPath, part: &str, place: &str, at: [f64; 3]) {
+    hand(
+        path,
+        "place_part",
+        json!({ "part": part, "place": place, "on": { "skeleton": "home" }, "offset_mm": at }),
+    );
+}
+
+/// What shows once every pair has its answer.
+fn settled(path: &mut CommandPath) -> Collisions {
+    while path.compare_next() {}
+    let all = path.collisions();
+    assert!(all.done());
+    all
+}
+
+/// Which places the findings are between, the worst first.
+fn between(found: &Collisions) -> Vec<(&str, &str)> {
+    found
+        .findings
+        .iter()
+        .map(|c| (c.a.place.as_str(), c.b.place.as_str()))
+        .collect()
+}
+
+#[test]
+fn only_what_a_move_can_change_is_compared_again_and_undo_takes_it_back() {
+    let kernel = Kernel::default();
+    let mut path = project(&kernel);
+    let before = path.collisions();
+    // The lid is far from everything, and the posts from each other.
+    assert_eq!((before.pair_count, before.waiting_count), (3, 3));
+    assert!(before.findings.is_empty() && !before.done());
+    let all = settled(&mut path);
+    assert!(all.findings.is_empty());
+    assert_eq!(all.touching.len(), 3, "each post stands on the plate");
+    assert_eq!(all.touching[0].a.place, "plate");
+    assert_eq!(all.touching[0].b.place, "post_l");
+    assert_eq!(kernel.asked(), [["plate post"; 3]]);
+
+    // One post goes 1 mm into the plate: its pair alone is asked about.
+    place(&mut path, "post", "post_m", [0.0, 0.0, 4.0]);
+    assert_eq!(path.collisions().waiting_count, 1);
+    let hit = settled(&mut path);
+    assert_eq!(kernel.asked(), [["plate post"]]);
+    assert_eq!(between(&hit), [("plate", "post_m")]);
+    let finding = &hit.findings[0];
+    assert_eq!(finding.a.faces, ["core.side"]);
+    assert_eq!(finding.b.faces, ["core.end"]);
+    let Meets::Overlap {
+        volume_mm3,
+        at_mm,
+        shape: Some(shape),
+        ..
+    } = &finding.how
+    else {
+        panic!("{finding:?}");
+    };
+    assert_eq!((*volume_mm3, *at_mm), (100.0, [0.0, 0.0, 4.5]));
+    assert_eq!(shape.mesh, "0f");
+
+    // The other two stand as before, so their answers stay; and the undo
+    // needs no worker at all.
+    step(&mut path, CommandPath::undo);
+    let undone = path.collisions();
+    assert!(undone.done());
+    assert_eq!(undone, all);
+    step(&mut path, CommandPath::redo);
+    assert_eq!(path.collisions(), hit);
+    assert!(kernel.asked().is_empty());
+}
+
+#[test]
+fn two_parts_that_move_together_are_not_compared_again() {
+    let kernel = Kernel::default();
+    let mut path = project(&kernel);
+    settled(&mut path);
+    kernel.asked();
+    hand(
+        &mut path,
+        "set_skeleton",
+        json!({ "name": "home", "point_mm": [1.0 / 3.0, 70.1, -2.7] }),
+    );
+    assert!(path.collisions().done());
+    assert!(!path.compare_next());
+    // A part whose shape changed is, at each of its places.
+    hand(
+        &mut path,
+        "set_feature",
+        json!({ "part": "post", "id": "core", "set": { "distance_mm": 25 } }),
+    );
+    assert_eq!(path.collisions().waiting_parts.len(), 0);
+    settled(&mut path);
+    assert_eq!(kernel.asked(), [["plate post"; 3]]);
+}
+
+#[test]
+fn a_clearance_finds_what_comes_too_near() {
+    let kernel = Kernel::default();
+    let mut path = project(&kernel);
+    place(&mut path, "post", "post_m", [0.0, 0.0, 5.3]);
+    place(&mut path, "post", "post_r", [30.0, 0.0, 5.9]);
+    // Without one, air is air: a pair that does not touch is not even asked.
+    let all = settled(&mut path);
+    assert!(all.findings.is_empty());
+    assert_eq!((all.clearance_mm, all.pair_count), (None, 1));
+    kernel.asked();
+
+    let state = path.transactions().state().clone();
+    let mut gate = gate_of(&kernel);
+    let near = gate.collisions(&state, Some(0.5), None, true);
+    assert!(near.done());
+    assert_eq!(between(&near), [("plate", "post_m")]);
+    let Meets::Close {
+        gap_mm,
+        from_mm,
+        to_mm,
+    } = near.findings[0].how
+    else {
+        panic!("{near:?}");
+    };
+    assert!((gap_mm - 0.3).abs() < 1e-9);
+    assert!((from_mm[2] - to_mm[2]).abs() - 0.3 < 1e-9);
+    let wider = gate.collisions(&state, Some(1.0), None, true);
+    assert_eq!(
+        between(&wider),
+        [("plate", "post_m"), ("plate", "post_r")],
+        "the nearest first"
+    );
+    // Only the pairs of the places asked about.
+    let one = BTreeSet::from(["post_r".to_string()]);
+    let right = gate.collisions(&state, Some(1.0), Some(&one), true);
+    assert_eq!(between(&right), [("plate", "post_r")]);
+    assert_eq!(right.pair_count, 1);
+}
+
+/// A gate of its own, for what the command path does not offer.
+fn gate_of(kernel: &Kernel) -> acw_tools::Gate {
+    acw_tools::Gate::new(Box::new(kernel.clone()))
+}
+
+#[test]
+fn a_pair_that_stops_the_worker_takes_no_other_with_it() {
+    let kernel = Kernel::default();
+    let mut path = project(&kernel);
+    place(&mut path, "lid", "lid", [0.0, 0.0, 24.0]);
+    *kernel.stops_at.lock().unwrap() = Some("lid".into());
+    let all = settled(&mut path);
+    // All six at once, then one after another.
+    let asked = kernel.asked();
+    assert_eq!(asked[0].len(), 6);
+    assert_eq!(asked.len(), 7);
+    assert!(asked[1..].iter().all(|one| one.len() == 1));
+    assert_eq!(all.touching.len(), 3);
+    assert_eq!(
+        all.not_compared[0],
+        NotCompared {
+            places: vec!["lid".into(), "post_l".into()],
+            message: "the worker died".into()
+        }
+    );
+    assert_eq!(all.not_compared.len(), 3);
+
+    // One who asks now has it tried again, and what stops the worker then is
+    // not kept: the next one finds the pairs still open.
+    let state = path.transactions().state().clone();
+    let mut gate = gate_of(&kernel);
+    assert_eq!(gate.collisions(&state, None, None, true), all);
+    assert_eq!(gate.collisions(&state, None, None, false).waiting_count, 3);
+    *kernel.stops_at.lock().unwrap() = None;
+    let now = gate.collisions(&state, None, None, true);
+    assert!(now.not_compared.is_empty());
+    assert_eq!(now.findings.len(), 3, "the posts are 1 mm in the lid");
+}
+
+#[test]
+fn a_part_without_its_shape_waits_or_says_why() {
+    let kernel = Kernel::default();
+    let mut path = project(&kernel);
+    let state = path.transactions().state().clone();
+    let mut gate = gate_of(&kernel);
+    // Nothing is rebuilt for a look at what is known.
+    let waits = gate.collisions(&state, None, None, false);
+    assert_eq!(waits.pair_count, 0);
+    assert_eq!(
+        waits.waiting_parts,
+        ["lid", "plate", "post"].map(String::from).into()
+    );
+    assert!(!waits.done());
+    *kernel.crashes.lock().unwrap() = 1;
+    let known = gate.collisions(&state, None, None, true);
+    assert!(known.done());
+    assert_eq!(known.touching.len(), 3);
+    assert_eq!(known.not_compared.len(), 1);
+    assert_eq!(known.not_compared[0].places, ["lid"]);
+    assert!(known.not_compared[0].message.contains("the worker died"));
+    // A project without places has nothing to compare.
+    for (part, place) in [
+        ("lid", "lid"),
+        ("plate", "plate"),
+        ("post", "post_l"),
+        ("post", "post_m"),
+        ("post", "post_r"),
+    ] {
+        hand(
+            &mut path,
+            "place_part",
+            json!({ "part": part, "place": place }),
+        );
+    }
+    let none = path.collisions();
+    assert_eq!(none, Collisions::default());
+}
+
+/// A part may hold several bodies, and each may be in the way of the same
+/// other thing: two findings. What could not be compared is one entry for
+/// two places, however many of their screws it was.
+#[test]
+fn each_body_has_its_finding_and_each_pair_one_word_on_what_failed() {
+    let kernel = Kernel::default();
+    let mut path = project(&kernel);
+    let hit = |body: &str, volume_mm3: f64| {
+        json!({ "a": null, "b": null, "a_body": "main", "b_body": body, "kind": "overlap",
+                "volume_mm3": volume_mm3, "at_mm": [0, 0, 1], "size_mm": [9, 3, 2],
+                "deep_mm": 0.5, "a_faces": [], "b_faces": [] })
+    };
+    let failed = |item: &str| json!({ "a": null, "b": item, "message": format!("no {item}") });
+    *kernel.says.lock().unwrap() = Some(json!({
+        "found": [hit("main", 4.0), hit("cap", 6.0)], "failed": [failed("s[a]"), failed("s[b]")]
+    }));
+    place(&mut path, "lid", "lid", [0.0, 0.0, -300.0]);
+    place(&mut path, "post", "post_m", [0.0, 0.0, 200.0]);
+    place(&mut path, "post", "post_r", [0.0, 0.0, 400.0]);
+    let all = settled(&mut path);
+    let bodies: Vec<_> = all.findings.iter().map(|c| c.b.body.as_deref()).collect();
+    assert_eq!(bodies, [Some("cap"), Some("main")]);
+    assert_eq!(
+        all.not_compared,
+        [NotCompared {
+            places: vec!["plate".into(), "post_l".into()],
+            message: "no s[a]".into()
+        }]
+    );
+}
+
+#[test]
+fn a_part_is_looked_into_once_for_all_its_places() {
+    let kernel = Kernel::default();
+    let mut path = project(&kernel);
+    settled(&mut path);
+    kernel.asked();
+    hand(
+        &mut path,
+        "add_standard_part",
+        json!({ "part": "post", "id": "s", "intent": "A test's shaft", "kind": "shaft", "size": "8",
+                "length_mm": 30, "on": { "plane": "XY", "offset_mm": 20 }, "at": [{ "id": "a", "at_mm": [0, 0] }] }),
+    );
+    let all = settled(&mut path);
+    let asked: Vec<String> = kernel.asked().into_iter().flatten().collect();
+    assert_eq!(asked.iter().filter(|a| *a == "post").count(), 1);
+    assert_eq!(all.findings.len(), 1);
+    let inside = &all.findings[0];
+    assert_eq!(
+        (inside.a.place.as_str(), inside.b.place.as_str()),
+        ("post_l", "post_l")
+    );
+    assert_eq!(
+        (&inside.a.item, inside.b.item.as_deref()),
+        (&None, Some("s[a]"))
+    );
+}
+
+#[test]
+fn a_question_is_outdated_once_none_of_its_pairs_is_asked_for() {
+    let kernel = Kernel::default();
+    let mut path = project(&kernel);
+    let question: Question = path.collisions_question().unwrap();
+    assert_eq!(question.method(), Method::Collide);
+    assert!(path.still_asked(&question));
+    for (post, x) in [("post_l", -30.0), ("post_m", 0.0), ("post_r", 30.0)] {
+        assert!(path.still_asked(&question));
+        place(&mut path, "post", post, [x, 0.0, 6.0]);
+    }
+    assert!(!path.still_asked(&question));
+    step(&mut path, CommandPath::undo);
+    assert!(path.still_asked(&question));
+    // Its answer is kept for the pairs it is about.
+    let answer = kernel.clone().collide(question.call());
+    path.answered(&question, answer).unwrap();
+    assert!(!path.still_asked(&question));
+    assert_eq!(path.collisions().touching.len(), 1);
+    step(&mut path, CommandPath::undo);
+    step(&mut path, CommandPath::undo);
+    assert!(path.collisions().done());
+}
+
+#[test]
+fn an_answer_that_leaves_a_pair_out_is_asked_for_again() {
+    let mut path = project(&Kernel::default());
+    let question = path.collisions_question().unwrap();
+    let short = path.answered(&question, Ok(json!({ "pairs": [] })));
+    assert_eq!(short.unwrap_err().code, ErrorCode::WorkerCrashed);
+    assert_eq!(path.collisions().waiting_count, 3);
+    let again = path.collisions_question().unwrap();
+    assert_eq!(again.call()["pairs"].as_array().unwrap().len(), 1);
+}
+
+/// What a tool the user or the assistant calls answers.
+fn read(path: &mut CommandPath, input: Value) -> Value {
+    let envelope = path.read(
+        Request {
+            tool: "check_collisions",
+            input: &input,
+            confirmation: None,
+            at: AT,
+        },
+        &mut MemoryLog::default(),
+    );
+    path.registry()
+        .conforms("check_collisions", &envelope)
+        .unwrap();
+    match envelope.error {
+        Some(err) => json!({ "field": err.field, "message": err.message }),
+        None => Value::Object(envelope.measure),
+    }
+}
+
+#[test]
+fn the_tool_lists_what_collides_with_its_places_and_faces() {
+    let kernel = Kernel::default();
+    let mut path = project(&kernel);
+    place(&mut path, "post", "post_m", [0.0, 0.0, 4.0]);
+    place(&mut path, "post", "post_r", [30.0, 0.0, 5.3]);
+    let overlap = json!({
+        "kind": "overlap",
+        "a": { "place": "plate", "part": "plate", "faces": ["core.side"] },
+        "b": { "place": "post_m", "part": "post", "faces": ["core.end"] },
+        "at_mm": [0.0, 0.0, 4.5], "volume_mm3": 100.0, "size_mm": [10.0, 10.0, 1.0],
+        "deep_mm": 1.0
+    });
+    let touching = json!([["plate", "post_l"]]);
+    assert_eq!(
+        read(&mut path, json!({})),
+        json!({ "findings": [overlap], "finding_count": 1, "touching": touching,
+                "touching_count": 1, "not_compared_count": 0 })
+    );
+    // The clearance of the call, for the places it names.
+    let near = read(
+        &mut path,
+        json!({ "clearance_mm": 0.5, "places": ["post_r"] }),
+    );
+    assert_eq!(near["clearance_mm"], 0.5);
+    assert_eq!(near["finding_count"], 1);
+    let gap = &near["findings"][0];
+    assert_eq!(
+        (&gap["kind"], &gap["b"]["place"]),
+        (&json!("too_close"), &json!("post_r"))
+    );
+    assert!((gap["gap_mm"].as_f64().unwrap() - 0.3).abs() < 1e-9);
+    assert_eq!(gap["at_mm"][2], 5.15);
+    assert_eq!(gap.get("volume_mm3"), None);
+    // The project's, once the user sets one; 0 asks for overlaps alone.
+    hand(&mut path, "set_clearance", json!({ "clearance_mm": 1 }));
+    assert_eq!(read(&mut path, json!({}))["finding_count"], 2);
+    assert_eq!(
+        read(&mut path, json!({ "clearance_mm": 0 }))["finding_count"],
+        1
+    );
+    hand(&mut path, "set_clearance", json!({}));
+    assert_eq!(path.transactions().state().clearance_mm(), None);
+    for (input, field) in [
+        (json!({ "places": ["plate", "post"] }), "places[1]"),
+        (json!({ "clearance_mm": -1 }), "clearance_mm"),
+        (json!({ "clearance_mm": 101 }), "clearance_mm"),
+        (json!({ "places": [] }), "places"),
+    ] {
+        assert_eq!(read(&mut path, input.clone())["field"], field, "{input}");
+    }
+}
+
+#[test]
+fn a_long_list_is_cut_and_counted() {
+    let mut path = project(&Kernel::default());
+    for n in 0..25 {
+        let at = [
+            f64::from(n % 5) * 12.0 - 30.0,
+            f64::from(n / 5) * 12.0 - 30.0,
+            4.0,
+        ];
+        place(&mut path, "post", &format!("more_{n}"), at);
+    }
+    let all = read(&mut path, json!({ "places": ["plate"] }));
+    assert_eq!(all["finding_count"], 25);
+    assert_eq!(all["findings"].as_array().unwrap().len(), 20);
+    assert_eq!(all["touching_count"], 3);
+}
+
+#[test]
+fn a_project_without_places_has_nothing_to_compare() {
+    let kernel = Kernel::default();
+    let mut path = project(&kernel);
+    for (part, at) in [
+        ("lid", "lid"),
+        ("plate", "plate"),
+        ("post", "post_l"),
+        ("post", "post_m"),
+        ("post", "post_r"),
+    ] {
+        hand(
+            &mut path,
+            "place_part",
+            json!({ "part": part, "place": at }),
+        );
+    }
+    let none = read(&mut path, json!({}));
+    assert!(
+        none["message"].as_str().unwrap().contains("place_part"),
+        "{none}"
+    );
+}
+
+/// The clearance is the user's: no model sees or calls the tool.
+#[test]
+fn only_the_user_sets_the_clearance() {
+    let registry = Registry::new();
+    for phase in [Phase::Clarify, Phase::Plan, Phase::Act] {
+        let ctx = Context::agent(phase);
+        assert!(
+            registry
+                .offered(&ctx)
+                .iter()
+                .all(|spec| spec.name != "set_clearance")
+        );
+        let called = registry.check(&ctx, "set_clearance", &json!({ "clearance_mm": 9 }));
+        assert_eq!(called.unwrap_err().code, ErrorCode::Denied);
+    }
+    for wrong in [json!(0), json!(-1), json!(101), json!("1 mm")] {
+        let input = json!({ "clearance_mm": wrong });
+        assert!(
+            registry
+                .check(&Context::user(), "set_clearance", &input)
+                .is_err(),
+            "{input}"
+        );
+    }
+}
+
+fn agent(path: &mut CommandPath, tool: &str, input: Value) {
+    let done = path.call(
+        &Context::agent(Phase::Act),
+        Request {
+            tool,
+            input: &input,
+            confirmation: None,
+            at: AT,
+        },
+        &mut MemoryLog::default(),
+    );
+    assert!(done.ok, "{tool} {input}: {:?}", done.error);
+}
+
+/// A turn of the assistant, whose build Verify measures.
+fn turn(path: &mut CommandPath) {
+    let revision = path.transactions().revision();
+    let log = &mut MemoryLog::default();
+    path.begin(&Context::agent(Phase::Act), revision, AT, log)
+        .unwrap();
+}
+
+fn stand(path: &mut CommandPath, part: &str, place: &str, at: [f64; 3]) {
+    agent(
+        path,
+        "place_part",
+        json!({ "part": part, "place": place, "on": { "skeleton": "home" }, "offset_mm": at }),
+    );
+}
+
+/// What Verify says of a build whose plan has these assertions.
+fn verified(
+    path: &mut CommandPath,
+    assertions: Value,
+    depth: Depth,
+) -> Vec<(String, Status, Option<String>)> {
+    let plan: SubmitPlanInput =
+        serde_json::from_value(json!({ "steps": ["Put it together"], "assertions": assertions }))
+            .unwrap();
+    let verdict = path.verify(&plan, depth, None);
+    verdict
+        .checks
+        .into_iter()
+        .map(|c| (c.id, c.status, c.detail))
+        .collect()
+}
+
+#[test]
+fn verify_holds_no_collisions_against_the_build() {
+    let mut path = project(&Kernel::default());
+    let clear = json!([
+        { "id": "all", "kind": "no_collisions" },
+        { "id": "post", "kind": "no_collisions", "part": "post" },
+        { "id": "air", "kind": "no_collisions", "part": "lid", "min_mm": 50 }
+    ]);
+    turn(&mut path);
+    stand(&mut path, "post", "post_m", [0.0, 0.0, 6.0]);
+    // On the way there, a part may stand where another goes next.
+    let quick = verified(&mut path, clear.clone(), Depth::Quick);
+    assert!(
+        quick
+            .iter()
+            .all(|(_, status, _)| *status == Status::Pending),
+        "{quick:?}"
+    );
+    let held = verified(&mut path, clear.clone(), Depth::Full);
+    let wanted = ["all", "post", "air"].map(|id| (id.to_string(), Status::Passed, None));
+    assert_eq!(
+        held, wanted,
+        "an assertion about everything takes the place of the build's own"
+    );
+
+    stand(&mut path, "post", "post_m", [0.0, 0.0, 4.0]);
+    stand(&mut path, "lid", "lid", [0.0, 0.0, 60.0]);
+    let hit = verified(&mut path, clear, Depth::Full);
+    let why = "plate and post_m overlap by 100 mm³, 1 mm deep, 10 x 10 x 1 mm, at 0, 0, 4.5";
+    assert_eq!(hit[0], ("all".into(), Status::Failed, Some(why.into())));
+    assert_eq!(hit[1], ("post".into(), Status::Failed, Some(why.into())));
+    assert_eq!(hit[2].1, Status::Failed);
+    let near = hit[2].2.as_deref().unwrap();
+    assert!(
+        near.starts_with("lid and post_l are only 35 mm apart at "),
+        "{near}"
+    );
+
+    let wrong = json!([
+        { "id": "gone", "kind": "no_collisions", "part": "wheel" },
+    ]);
+    let gone = verified(&mut path, wrong, Depth::Full);
+    assert_eq!(gone[0].2.as_deref(), Some("there is no part \"wheel\""));
+}
+
+/// The model cannot make it easier for itself either: the user's clearance
+/// counts whatever a plan writes, unless the plan asks for more.
+#[test]
+fn a_plan_cannot_ask_for_less_air_than_the_user() {
+    let mut path = project(&Kernel::default());
+    // The lid is 35 mm above the posts.
+    hand(&mut path, "set_clearance", json!({ "clearance_mm": 40 }));
+    turn(&mut path);
+    stand(&mut path, "lid", "lid", [0.0, 0.0, 60.0]);
+    for min_mm in [Some(0), Some(5), Some(45), None] {
+        let mut lid = json!({ "id": "air", "kind": "no_collisions", "part": "lid" });
+        if let Some(min_mm) = min_mm {
+            lid["min_mm"] = json!(min_mm);
+        }
+        let held = verified(&mut path, json!([lid]), Depth::Full);
+        assert_eq!(held[0].1, Status::Failed, "{min_mm:?}: {held:?}");
+        let why = held[0].2.as_deref().unwrap();
+        assert!(why.starts_with("lid and post_l are only 35 mm"), "{why}");
+        // An assertion about one part leaves the build's own in place.
+        assert_eq!(held[1].0, "assembly.collisions");
+        assert_eq!(held[1].1, Status::Failed);
+    }
+}
+
+/// The model cannot leave it out: a build that moves a part is compared.
+#[test]
+fn a_build_answers_for_what_it_moved_and_not_for_what_it_found() {
+    let kernel = Kernel::default();
+    let mut path = project(&kernel);
+    place(&mut path, "post", "post_l", [-30.0, 0.0, 3.0]);
+    let size = json!([{ "id": "tall", "kind": "size", "part": "post", "axis": "Z", "min_mm": 1 }]);
+    turn(&mut path);
+    // Nothing moved: Verify says nothing of the post it found in the plate.
+    agent(
+        &mut path,
+        "set_parameter",
+        json!({ "name": "other", "value": "1 mm" }),
+    );
+    assert_eq!(verified(&mut path, size.clone(), Depth::Full).len(), 1);
+    // A new place far from everything passes, and the old post is not its.
+    stand(&mut path, "lid", "high", [0.0, 0.0, 200.0]);
+    let of_build =
+        |path: &mut CommandPath, depth| verified(path, size.clone(), depth).pop().unwrap();
+    assert_eq!(
+        of_build(&mut path, Depth::Full),
+        ("assembly.collisions".into(), Status::Passed, None)
+    );
+    // The plate moves up a little less than the post is in it: it was so
+    // before, and got better.
+    stand(&mut path, "plate", "plate", [0.0, 0.0, -1.0]);
+    let (_, status, note) = of_build(&mut path, Depth::Full);
+    assert_eq!(status, Status::Passed);
+    let note = note.unwrap();
+    assert!(
+        note.starts_with("as before this build: plate and post_l overlap by 100 mm³"),
+        "{note}"
+    );
+    // Now every post is in it, one deeper than before.
+    stand(&mut path, "plate", "plate", [0.0, 0.0, 1.0]);
+    let (_, status, why) = of_build(&mut path, Depth::Full);
+    assert_eq!(status, Status::Failed);
+    let why = why.unwrap();
+    assert_eq!(why.matches("overlap").count(), 3, "{why}");
+    // After a step, it says nothing yet.
+    assert_eq!(verified(&mut path, size.clone(), Depth::Quick).len(), 1);
+    // A part that cannot be compared is not passed over.
+    stand(&mut path, "plate", "plate", [0.0, 0.0, -20.0]);
+    stand(&mut path, "lid", "high", [0.0, 0.0, 24.0]);
+    *kernel.stops_at.lock().unwrap() = Some("lid".into());
+    let (_, status, why) = of_build(&mut path, Depth::Full);
+    assert_eq!(status, Status::Unchecked);
+    assert!(
+        why.unwrap()
+            .contains("could not be compared: the worker died")
+    );
+}

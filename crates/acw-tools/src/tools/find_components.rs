@@ -118,7 +118,7 @@ impl Tool for FindComponents {
         risk: Risk::Safe,
         executor: &[Runs::Core, Runs::Rules],
         fit_critical: false,
-        summary: "Motors, servos, batteries and other bought parts in the user's library, with their sizes (F-400).",
+        summary: "Bought parts in the user's library, such as motors and batteries, with their sizes (F-400).",
         requirements: &["F-400", "F-402"],
         errors: &[ErrorCode::InvalidInput],
     };
