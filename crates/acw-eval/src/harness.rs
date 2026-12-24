@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use acw_agent::language::{self, Language};
+use acw_agent::language;
 use acw_agent::{Cause, Limit, Outcome};
 use acw_app::chat::{ChatView, MessageView};
 use acw_app::clock;
@@ -953,21 +953,19 @@ fn strayed<'a>(
     mut wrote: impl Iterator<Item = &'a str>,
     said: impl Iterator<Item = &'a str>,
 ) -> Option<String> {
-    let language = wrote.find_map(language::of)?;
+    let language = wrote.find_map(language::likely)?;
     let said: Vec<&str> = said.filter(|text| !text.trim().is_empty()).collect();
     let others: Vec<&str> = said
         .iter()
         .copied()
         .filter(|text| language::is_another(text, language))
         .collect();
-    let first = others.first()?;
-    let begins: Vec<&str> = first.split_whitespace().take(12).collect();
+    let begins: Vec<&str> = others.first()?.split_whitespace().take(12).collect();
     Some(format!(
-        "{} of {} answers are not in {}, which the user writes; the first{}: {:?}",
+        "{} of {} answers are not in {}, which the user writes; the first: {:?}",
         others.len(),
         said.len(),
         language.name(),
-        language::of(first).map_or(String::new(), |l: Language| format!(", in {}", l.name())),
         begins.join(" ")
     ))
 }
@@ -1205,7 +1203,7 @@ mod tests {
         assert_eq!(told(&[say], &[right, "", "Done.", right]), None);
         assert_eq!(
             told(&["ok", say], &[right, "", german, german]).unwrap(),
-            "2 of 3 answers are not in English, which the user writes; the first, in German: \
+            "2 of 3 answers are not in English, which the user writes; the first: \
              \"Beide Änderungen sind im Modell. Der Arm ist 30 mm lang, und\""
         );
         assert_eq!(told(&[german, say], &[german]), None);

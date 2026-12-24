@@ -218,6 +218,27 @@ fn the_answers_to_questions_say_it_too() {
     assert_eq!(last_text(&request), BEARING);
 }
 
+/// An answer the user typed is their newest word, there and in the approval
+/// after it. An option they picked is the model's.
+#[test]
+fn an_answer_the_user_typed_counts_and_an_option_does_not() {
+    let german = "Der 380er, bitte mit vier Schrauben, und nicht zu dick.";
+    for (answer, note) in [(german, GERMAN), ("Der große Motor und das Lager", ENGLISH)] {
+        let mut chat = Conversation::starting_at(1);
+        let id = sent(&mut chat, UPRIGHT);
+        let questions = json!({ "questions": [
+            { "question": "Which motor?", "default": "540 can",
+              "options": ["540 can", "Der große Motor und das Lager"] }
+        ]});
+        let asks = replying("", Some(("ask_questions", questions)));
+        chat.finish(id, String::new(), asks, &mut app());
+        let (id, request) = chat.answer(&[Some(answer.into())], vec![]).unwrap();
+        assert!(last_text(&request).ends_with(note), "{answer}");
+        let (_, request) = approve(&mut chat, id);
+        assert!(last_text(&request).ends_with(note), "{answer}");
+    }
+}
+
 /// A small window leaves the request itself out in a long conversation. The
 /// approval still says what language it was in.
 #[test]

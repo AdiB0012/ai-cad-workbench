@@ -124,7 +124,7 @@ fn the_runner_knows_the_language_of_every_task() {
             let known = task.rounds[..=n]
                 .iter()
                 .rev()
-                .find_map(|r| language::of(&r.say));
+                .find_map(|r| language::likely(&r.say));
             assert_eq!(
                 known,
                 Some(Language::English),

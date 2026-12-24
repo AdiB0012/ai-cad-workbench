@@ -7,11 +7,14 @@
 //! English request in German. So such a note says which language the user
 //! writes in: a fact, where the instructions alone left it to be guessed.
 //!
-//! The app names a language only when it is sure, by the small words that
-//! every sentence has and other languages do not. It knows the two the
-//! window speaks (NF-19). For any other, and for a request too short to
-//! tell, the note repeats how the user's message begins, and the model knows
-//! the language by that. A wrong name would do harm, so a doubt names none.
+//! The app names a language only when it is sure, by small words that
+//! nearly every sentence has and other languages do not. It knows the two
+//! the window speaks (NF-19). For any other, and for a request that leaves a
+//! doubt, the note repeats how the user's message begins, and the model
+//! knows the language by that. A wrong name would turn the answers into the
+//! wrong language, so a doubt names none.
+
+use std::collections::BTreeSet;
 
 /// A language the app can tell.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,54 +34,41 @@ impl Language {
         }
     }
 
-    /// Small words that are common in it and in no other language that comes
-    /// to mind: they tell it.
+    /// Small words that tell it. One that is as common in another language
+    /// is left out, however common: "are" is Romanian too, "has" Spanish,
+    /// "have" and "der" Danish, "das" Portuguese, "ich" Polish, "bei"
+    /// Italian, "ein" Norwegian, and "wie" and "beide" Dutch.
     fn small_words(self) -> &'static [&'static str] {
         match self {
             Self::English => &[
                 "the", "and", "with", "this", "that", "these", "those", "it", "its", "from",
                 "which", "each", "should", "would", "could", "does", "make", "please", "both",
                 "into", "they", "their", "them", "there", "where", "when", "what", "how", "you",
-                "your", "not", "been", "then", "have",
+                "your", "not", "then",
             ],
             Self::German => &[
-                "und", "ist", "ein", "eine", "einen", "einem", "einer", "eines", "nicht", "auf",
-                "für", "von", "zu", "zum", "zur", "sich", "soll", "sollen", "ich", "mich", "bitte",
-                "mach", "auch", "aus", "bei", "oder", "wie", "sind", "wird", "werden", "noch",
-                "nur", "jetzt", "kein", "keine", "beide", "beiden", "diese", "dieser", "dieses",
-                "durch", "über", "unter",
+                "und", "ist", "eine", "einen", "einem", "einer", "eines", "nicht", "auf", "für",
+                "von", "zu", "zum", "zur", "sich", "soll", "sollen", "mich", "bitte", "mach",
+                "auch", "oder", "sind", "wird", "nur", "jetzt", "kein", "keine", "diese", "dieser",
+                "dieses", "durch", "über", "unter",
             ],
         }
     }
 
-    /// Small words of it that others have too: "are" is Romanian as well,
-    /// "has" Spanish, "der" Danish and "das" Portuguese. They tell nothing,
-    /// but a text without any of these either is not in it.
-    fn shared_words(self) -> &'static [&'static str] {
-        match self {
-            Self::English => &[
-                "is", "are", "was", "has", "be", "can", "will", "in", "of", "to", "on", "for",
-                "at", "by", "an", "or", "as", "no", "so", "but", "one", "all",
-            ],
-            Self::German => &[
-                "der", "die", "das", "den", "dem", "des", "es", "er", "hat", "in", "im", "mit",
-                "an", "am", "so", "um", "als", "man", "vor", "nach", "alle",
-            ],
-        }
+    /// The other ones the app can tell.
+    fn others(self) -> impl Iterator<Item = Self> {
+        Self::ALL.into_iter().filter(move |&other| other != self)
     }
 }
 
-/// How many words of a text count: its start says which language it is in.
-const READ: usize = 400;
+/// How much of a text counts, in characters: its start says which language
+/// it is in.
+const READ: usize = 4_000;
 
 /// How many letters a message has at least, in bytes, before a note may
 /// repeat it: about three words. "ok" and "yes please" have fewer. A word of
 /// Chinese has fewer letters than an English one, but about as many bytes.
 const ENOUGH: usize = 12;
-
-/// How many a text has, about 30 words, before the lack of small words says
-/// anything.
-const LONG: usize = 160;
 
 /// How much of the user's message a note repeats at most, in characters.
 const QUOTED: usize = 120;
@@ -88,44 +78,121 @@ const QUOTED: usize = 120;
 fn words(text: &str) -> impl Iterator<Item = &str> {
     text.split(|c: char| !c.is_alphabetic())
         .filter(|word| word.chars().nth(1).is_some())
-        .take(READ)
 }
 
-/// How many of the words of `text` are in `list`.
-fn count(text: &str, list: &[&str]) -> usize {
-    words(text)
-        .filter(|word| list.contains(&word.to_lowercase().as_str()))
-        .count()
+/// The small words of a language in a text.
+struct Hits {
+    /// How many there are.
+    all: usize,
+    /// How many different ones. A single word may mean something else in
+    /// another language, or be a name.
+    different: usize,
 }
 
-/// The language `text` is in, when the app is sure: two small words that
-/// tell it at least, one word in six, and four times as many as of the other
-/// one.
-pub fn of(text: &str) -> Option<Language> {
-    let all = words(text).count();
+fn hits(text: &str, language: Language) -> Hits {
+    let small = language.small_words();
+    let found: Vec<String> = words(text)
+        .map(str::to_lowercase)
+        .filter(|word| small.contains(&word.as_str()))
+        .collect();
+    Hits {
+        all: found.len(),
+        different: found.iter().collect::<BTreeSet<_>>().len(),
+    }
+}
+
+/// The start of `text` without what stands between quotation marks: a line
+/// from a datasheet or a message of an error is not in the user's words. A
+/// mark that never closes, such as one for inches, quotes nothing.
+fn unquoted(text: &str) -> String {
+    let mut own = String::new();
+    let mut quote: Option<(char, String)> = None;
+    for c in text.chars().take(READ) {
+        quote = match quote {
+            Some((mark, _)) if closes(mark, c) => None,
+            Some((mark, mut kept)) => {
+                kept.push(c);
+                Some((mark, kept))
+            }
+            None if matches!(c, '"' | '„' | '“' | '«') => {
+                own.push(' ');
+                Some((c, String::new()))
+            }
+            None => {
+                own.push(c);
+                None
+            }
+        };
+    }
+    if let Some((_, kept)) = quote {
+        own.push_str(&kept);
+    }
+    own
+}
+
+/// Whether `c` ends a quote that `mark` began.
+fn closes(mark: char, c: char) -> bool {
+    match mark {
+        '„' => matches!(c, '“' | '”'),
+        '“' => c == '”',
+        '«' => c == '»',
+        _ => c == mark,
+    }
+}
+
+/// How `text` begins: its first sentence or line of three words or more. A
+/// mark within a number, such as 1:7 or 1.5, ends no sentence.
+fn beginning(text: &str) -> &str {
+    text.match_indices(['.', '!', '?', ':', '\n'])
+        .filter(|(at, mark)| {
+            let next = text[at + mark.len()..].chars().next();
+            *mark == "\n" || next.is_none_or(char::is_whitespace)
+        })
+        .take(20)
+        .map(|(at, _)| &text[..at])
+        .find(|start| words(start).nth(2).is_some())
+        .unwrap_or(text)
+}
+
+/// The language that the small words of `text` point to: two different ones
+/// at least, and four times as many as of another one.
+fn told_by_words(text: &str) -> Option<Language> {
     Language::ALL.into_iter().find(|&language| {
-        let hits = count(text, language.small_words());
-        let others = Language::ALL.into_iter().filter(|&l| l != language);
-        hits >= 2
-            && 6 * hits >= all
-            && others
-                .map(|l| count(text, l.small_words()))
-                .all(|n| hits >= 4 * n)
+        let own = hits(text, language);
+        own.different >= 2
+            && language
+                .others()
+                .all(|other| own.all >= 4 * hits(text, other).all)
     })
 }
 
-/// Whether `text` is in another language than `language`: one the app can
-/// tell, or a text of about 30 words with hardly a small word of `language`,
-/// fewer than one in ten. In doubt it is not: a list of sizes has few in any
-/// language.
+/// The language `text` most likely is in, for a result to say. The model
+/// hears of a language only when the app is sure ([`of`]).
+pub fn likely(text: &str) -> Option<Language> {
+    told_by_words(&unquoted(text))
+}
+
+/// The language the user's message `text` is in, when the app is sure: its
+/// small words tell it, one word in six is one, and so is one in the first
+/// sentence, since what follows may be pasted.
+pub fn of(text: &str) -> Option<Language> {
+    let text = unquoted(text);
+    told_by_words(&text).filter(|&language| {
+        6 * hits(&text, language).all >= words(&text).count()
+            && hits(beginning(&text), language).all > 0
+    })
+}
+
+/// Whether the model's reply `text` is in another language than `language`:
+/// its small words tell another one, or most of it is not in Latin letters.
+/// In doubt it is not. So a reply in, say, French goes unnoticed, but a list
+/// of sizes with hardly a small word does not count as one.
 pub fn is_another(text: &str, language: Language) -> bool {
-    match of(text) {
-        Some(found) => found != language,
-        None => {
-            let own = count(text, language.small_words()) + count(text, language.shared_words());
-            letters(text) >= LONG && 10 * own < words(text).count()
-        }
-    }
+    let text = unquoted(text);
+    let (latin, foreign): (Vec<char>, Vec<char>) = words(&text)
+        .flat_map(str::chars)
+        .partition(|c| matches!(c, '\0'..='\u{24f}' | '\u{1e00}'..='\u{1eff}'));
+    told_by_words(&text).is_some_and(|told| told != language) || foreign.len() > latin.len()
 }
 
 /// The bytes the words of `text` take.
@@ -134,32 +201,33 @@ fn letters(text: &str) -> usize {
 }
 
 /// What a note of the app that stands for the user says about their
-/// language, from the user's own messages, the newest first. A message too
-/// short to tell, such as "ok", gives way to an earlier one. `None` when the
-/// user wrote no words at all, such as an image alone.
-pub(crate) fn told<'a>(messages: impl Iterator<Item = &'a str>) -> Option<String> {
+/// language, from what the user wrote themselves, the newest first. A message
+/// too short to tell, such as "ok", gives way to an earlier one. `None` when
+/// the user wrote no words at all, such as an image alone.
+pub(crate) fn told(messages: impl Iterator<Item = String>) -> Option<String> {
     let mut short = None;
     for text in messages {
-        if let Some(language) = of(text) {
+        if let Some(language) = of(&text) {
             let name = language.name();
             return Some(format!(
                 "The user writes in {name}. Write in {name} whatever they will read, unless they \
                  asked for another language."
             ));
         }
-        match letters(text) {
+        match letters(&text) {
             0 => {}
-            ENOUGH.. => return Some(repeated(text)),
+            ENOUGH.. => return Some(repeated(&text)),
             _ => short = short.or(Some(text)),
         }
     }
-    short.map(repeated)
+    short.as_deref().map(repeated)
 }
 
 /// The note that repeats how the user's message `text` begins. The words
 /// stand as a JSON string on one line, so they cannot pass for the app's.
 fn repeated(text: &str) -> String {
-    let line: Vec<&str> = text.split_whitespace().take(READ).collect();
+    // Words enough to fill it, however short they are.
+    let line: Vec<&str> = text.split_whitespace().take(QUOTED).collect();
     let line = line.join(" ");
     let begins = match line.char_indices().nth(QUOTED) {
         None => line,
@@ -183,7 +251,7 @@ mod tests {
     use super::*;
 
     fn told_of(messages: &[&str]) -> String {
-        told(messages.iter().copied()).unwrap()
+        told(messages.iter().map(|m| (*m).to_string())).unwrap()
     }
 
     #[test]
@@ -192,6 +260,7 @@ mod tests {
             "Make it 5 mm thicker",
             "Make a plate of 60 x 40 x 5 mm with four M3 holes, 5 mm from the edges.",
             "The hole is too tight. Make that one wider, please.",
+            "I want to build a car in 1:7 with an electric motor. Plan it, please.",
         ] {
             assert_eq!(of(text), Some(Language::English), "{text}");
         }
@@ -225,6 +294,11 @@ mod tests {
             "Fura as pontas das asas das laterais e das bordas da placa.",
             "Zrób płytkę z czterema otworami M3. To ma być uchwyt do silnika i nie może być by za \
              gruby.",
+            "Zrób płytkę dla silników i ich śrub, z otworami na ich wały.",
+            "Urob dosku pre motory a ich skrutky, s otvormi pre ich osi.",
+            "Arrotonda i bordi, dei bei bordi, e fai i fori nei bei angoli.",
+            "Lag ein plate med eit hol, og ein til som passar, og ein som er tjukkare.",
+            "Kijk wie de plaat houdt. Beide gaten werden te groot, beiden moeten 5 mm zijn.",
             "Kenarlardan 5 mm uzakta dört delikli bir plaka yap ve köşeleri yuvarla.",
             "Сделай пластину 60 x 40 x 5 мм с четырьмя отверстиями M3.",
             "做一块 60 x 40 x 5 mm 的板，四个 M3 孔，并把角倒圆。",
@@ -236,6 +310,25 @@ mod tests {
         }
         // Nor is one with both of them.
         assert_eq!(of("Make the plate thicker, und bitte auf 5 mm."), None);
+    }
+
+    /// What a user pastes is not in their words, with quotation marks or
+    /// without.
+    #[test]
+    fn a_pasted_text_does_not_name_the_language() {
+        let sheet = "The servo is 40 mm long and 20 mm wide. It has two ears with holes, and the \
+                     shaft sits 10 mm from the end. Make sure that there is room for the cable.";
+        for (open, close) in [("\"", "\""), ("„", "“"), ("“", "”"), ("«", "»"), ("\n", "")]
+        {
+            let asks = format!("Passt der rein? Im Datenblatt steht: {open}{sheet}{close}");
+            assert_eq!(of(&asks), None, "{asks}");
+        }
+        assert_eq!(of(&format!("Passt der rein?\n{sheet}")), None);
+        let both = format!("Passt der auf die Platte, und ist er zu lang? „{sheet}“");
+        assert_eq!(of(&both), Some(Language::German));
+        // A mark for inches opens a quote that never ends.
+        let inches = "Make the 1/4\" hole wider, and move it to the edge.";
+        assert_eq!(of(inches), Some(Language::English));
     }
 
     #[test]
@@ -276,8 +369,9 @@ mod tests {
         );
         // Too short to be sure, but all there is.
         assert_eq!(told_of(&["Round edges"]), format!(r#"{said}"Round edges""#));
-        assert_eq!(told([].into_iter()), None);
-        assert_eq!(told(["60 x 40 x 5", "?"].into_iter()), None);
+        assert_eq!(told(std::iter::empty()), None);
+        let sizes = ["60 x 40 x 5", "?"].map(String::from);
+        assert_eq!(told(sizes.into_iter()), None);
     }
 
     #[test]
@@ -296,28 +390,33 @@ mod tests {
     }
 
     #[test]
-    fn a_text_in_another_language_is_noticed_and_a_terse_one_is_not() {
-        let english = Language::English;
-        let german = "Ich habe das Teil gebaut. Die Maße sind gemessen, und es ist 5 mm hoch.";
-        assert!(is_another(german, english));
-        assert!(!is_another(german, Language::German));
-        // One the app cannot name, once it is long enough.
-        let french = "J'ai construit la pièce demandée. Les dimensions sont mesurées et le \
-                      contrôle d'impression est réussi. La plaque mesure 60 x 40 x 5 mm, et \
-                      les quatre trous sont à 5 mm des bords. Je n'ai rien changé d'autre, et \
-                      toutes les vérifications du plan sont bonnes.";
-        assert!(is_another(french, english));
+    fn a_reply_in_another_language_is_noticed_and_a_terse_one_is_not() {
+        let (english, german) = (Language::English, Language::German);
+        let reply = "Ich habe das Teil gebaut. Die Maße sind gemessen, und es ist 5 mm hoch.";
+        assert!(is_another(reply, english));
+        assert!(!is_another(reply, german));
         assert!(is_another(
-            &"零件已完成，所有检查都通过了。".repeat(6),
+            "The part is built, and the checks hold.",
+            german
+        ));
+        // The app cannot name this one, and it is not in Latin letters.
+        assert!(is_another("零件已完成，所有检查都通过了。M3 孔。", english));
+        assert!(!is_another("Voilà.", english));
+        // A summary in fragments, as a model writes one, has no small word.
+        let terse = "All done. Changed: bearing seat 6900, steering arm 30 mm. Verification: 14/14 \
+                     passed, wall thickness fine, overhang warning gone, default fit table P1S PLA \
+                     still uncalibrated, print flat, supports unnecessary, mass 23 g, previous \
+                     print record now outdated.";
+        assert!(!is_another(terse, english));
+        let knapp = "Fertig. Geändert: Lagersitz 6900, Lenkarm 30 mm. Prüfung: 14/14 bestanden, \
+                     Wandstärke gut, Überhang behoben, Passungstabelle P1S PLA unkalibriert, \
+                     Druck flach, ohne Stützen, Masse 23 g, letzter Druck veraltet.";
+        assert!(!is_another(knapp, german));
+        // Words the user gave a part do not count when they are quoted.
+        assert!(!is_another(
+            "Renamed: \"Halter für die Achse und das Rad\".",
             english
         ));
-        assert!(!is_another("Voilà.", english));
-        for terse in [
-            "Done: 60 x 40 x 5 mm.",
-            "**Plate:** 60 x 40 x 5 mm. **Holes:** four, M3, clearance fit. **Edges:** 1 mm \
-             chamfer at the top. **Checks:** 12 of 12 hold.",
-        ] {
-            assert!(!is_another(terse, english), "{terse}");
-        }
+        assert!(!is_another("", english));
     }
 }

@@ -1332,7 +1332,12 @@ impl Conversation {
         if self.waiting() != Some(Waiting::Answers) {
             return None;
         }
-        self.entries.iter().rev().find_map(|entry| {
+        self.asked_before(self.entries.len())
+    }
+
+    /// The last questions the model asked before the entry at `at`.
+    fn asked_before(&self, at: usize) -> Option<Questions> {
+        self.entries[..at].iter().rev().find_map(|entry| {
             entry
                 .calls
                 .iter()
@@ -2882,7 +2887,7 @@ impl Conversation {
                 let clicked = entry.approval.is_some() || !entry.answers.is_empty();
                 if clicked
                     && let Some(Part::Text(note)) = parts.last_mut()
-                    && let Some(language) = self.language_before(at)
+                    && let Some(language) = self.language_at(at)
                 {
                     note.push('\n');
                     note.push_str(&language);
@@ -2959,16 +2964,32 @@ impl Conversation {
         out
     }
 
-    /// What the note on a click says about the user's language, from what
-    /// they wrote before the entry at `at`. It never changes, so the request
+    /// What the note on the click at `at` says about the user's language,
+    /// from what they wrote until then. It never changes, so the request
     /// still only grows at its end.
-    fn language_before(&self, at: usize) -> Option<String> {
-        let earlier = self.entries[..at].iter().rev();
-        language::told(
-            earlier
-                .filter(|e| e.role == Role::User)
-                .map(|e| e.text.as_str()),
-        )
+    fn language_at(&self, at: usize) -> Option<String> {
+        language::told((0..=at).rev().filter_map(|at| self.typed(at)))
+    }
+
+    /// What the user typed at the entry `at`: the message, or the answers
+    /// that are neither a default nor an option, which are the model's words.
+    fn typed(&self, at: usize) -> Option<String> {
+        let entry = &self.entries[at];
+        if entry.role != Role::User {
+            return None;
+        }
+        if entry.answers.is_empty() {
+            return Some(entry.text.clone());
+        }
+        let asked = self.asked_before(at).map_or(Vec::new(), |q| q.items);
+        let offered = |answer: &Answer| {
+            asked
+                .iter()
+                .any(|q| q.question == answer.question && q.options.contains(&answer.answer))
+        };
+        let typed = entry.answers.iter().filter(|a| !a.default && !offered(a));
+        let typed: Vec<&str> = typed.map(|a| a.answer.as_str()).collect();
+        Some(typed.join("\n"))
     }
 
     /// How each of the plan's assertions stood after the calls of the turn's
