@@ -1351,11 +1351,14 @@ impl<'g> Resolver<'g> {
     /// `f.floor` of one cut in, `f.outer` and `f.top` of a raised one
     /// (Appendix B, 4.3).
     fn text_faces(f: &Text, name: &FaceName) -> Result<(), String> {
-        let made = match (&name.key, &name.tail, f.style) {
-            (None, Tail::Role(Role::Wall | Role::Floor), TextStyle::Engraved)
-            | (None, Tail::Role(Role::Outer | Role::Top), TextStyle::Raised) => true,
-            _ => false,
-        };
+        let made = matches!(
+            (&name.key, &name.tail, f.style),
+            (
+                None,
+                Tail::Role(Role::Wall | Role::Floor),
+                TextStyle::Engraved
+            ) | (None, Tail::Role(Role::Outer | Role::Top), TextStyle::Raised)
+        );
         if made {
             Ok(())
         } else {
