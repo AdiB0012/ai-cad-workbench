@@ -179,7 +179,11 @@ export function sheet(views: readonly [Projection, Projection], width: number, h
   const sum = (n: number[]) => n[0]! + n[1]!;
   const w = views.map((v) => v.box.w);
   const h = views.map((v) => v.box.h);
-  const least = (...n: number[]) => Math.max(Math.min(...n.filter((v) => Number.isFinite(v))), 0.01);
+  /** The least of the scales; a view of no size fits at any, so it has no say. */
+  const least = (...n: number[]) => {
+    const scales = n.filter((v) => Number.isFinite(v));
+    return scales.length > 0 ? Math.max(Math.min(...scales), 0.01) : 1;
+  };
   const beside = least((width - sum(wide)) / sum(w), ...views.map((_, i) => (height - high[i]!) / h[i]!));
   const below = least((height - sum(high)) / sum(h), ...views.map((_, i) => (width - wide[i]!) / w[i]!));
   const row = beside >= below;

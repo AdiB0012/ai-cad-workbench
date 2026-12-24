@@ -166,6 +166,7 @@ test('a size the user measured is confirmed, and Restore takes it back', async (
   await button(page, 'Restore').click();
   await ask.getByRole('button', { name: 'Restore' }).click();
   await expect(size(page, 'envelope')).toContainText('Ø36 × 52 mm');
+  await expect(button(page, 'Edit')).toBeFocused();
   await expect(entry(page, '3652SL')).not.toContainText('Edited');
   expect(errors).toEqual([]);
 });
@@ -209,6 +210,7 @@ test('a component entered by hand joins the list', async ({ page }) => {
   await question(page, /Delete Outrunner 28 from the library\?/).getByRole('button', { name: 'Delete' }).click();
   await expect(entry(page, 'Outrunner 28')).toHaveCount(0);
   await expect(button(page, 'Delete')).toHaveCount(0);
+  await expect(button(page, 'Edit')).toBeFocused();
   expect(errors).toEqual([]);
 });
 
@@ -231,6 +233,22 @@ test('a copy is another product: unsaved until Save, and without sources', async
   await expect(entry(page, 'Kit motor')).toContainText('Yours');
   await expect(title(page)).toHaveText('Mabuchi Motor Kit motor');
   await expect(library(page).getByRole('alert')).toHaveCount(0);
+
+  // A new name shows everywhere, and an empty one keeps the heading until then.
+  await button(page, 'Edit').click();
+  await library(page).getByLabel('Maker').fill('');
+  await library(page).getByLabel('Model').fill('');
+  await expect(title(page)).toHaveText('Mabuchi Motor Kit motor');
+  await library(page).getByLabel('Model').fill('Spare motor');
+  // While the library saves, nothing more can be typed and nothing leaves the form.
+  const saved = await page.evaluateHandle(() => window.__acwMockCore!.hold('components_save'));
+  await button(page, 'Save').click();
+  await expect(library(page).getByLabel('Model')).toBeDisabled();
+  await page.keyboard.press('Escape');
+  await expect(library(page).getByLabel('Model')).toHaveValue('Spare motor');
+  await saved.evaluate((go) => go());
+  await expect(title(page)).toHaveText('Spare motor');
+  await expect(entry(page, 'Spare motor').getByRole('button')).toHaveAttribute('title', /Spare motor/);
   expect(errors).toEqual([]);
 });
 
@@ -260,10 +278,17 @@ test('what was typed is dropped only when the user says so', async ({ page }) =>
   await page.mouse.click(5, 450);
   await expect(ask).toBeVisible();
   await ask.getByRole('button', { name: 'Keep editing' }).click();
+  // Whoever goes on typing is back in the field they were in.
+  const weight = group(page, 'Weight').getByLabel('Weight', { exact: true });
+  await weight.fill('230');
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Enter');
+  await expect(weight).toBeFocused();
   await entry(page, 'HS-422').getByRole('button').click();
   await ask.getByRole('button', { name: 'Discard' }).click();
   await expect(title(page)).toHaveText('Hitec HS-422');
   await expect(button(page, 'Save')).toHaveCount(0);
+  await expect(entry(page, 'HS-422').getByRole('button')).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(library(page)).toHaveCount(0);
   expect(await sent(page)).toEqual([]);

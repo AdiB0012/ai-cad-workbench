@@ -38,8 +38,10 @@
   const list = $derived(core.components.components);
   let query = $state('');
   const found = $derived(byCategory(list, query));
-  /** The component the user picked; the first one until then. */
-  const shown = $derived(list.find((c) => c.id === view.component) ?? list[0] ?? null);
+  /** The component the user picked; the first one until then. `null` for one the library does not have. */
+  const shown = $derived((view.component === null ? list[0] : list.find((c) => c.id === view.component)) ?? null);
+  /** Whether it was opened at a component that only the project has, such as one the user deleted here. */
+  const missing = $derived(view.component !== null && shown === null);
 
   /**
    * The open form: what it holds, what it held at first, and the component
@@ -59,11 +61,29 @@
   let root = $state<HTMLElement>();
   let search = $state<HTMLInputElement>();
   let content = $state<HTMLElement>();
-  onMount(() => search?.focus());
+  onMount(() => {
+    search?.focus();
+    return () => {
+      // The next time it opens at the first one again.
+      if (missing) view.component = null;
+    };
+  });
 
   /** Puts the focus on the first of `selector` once it shows: the button the user pressed may be gone. */
   function focusOn(selector: string): void {
     void tick().then(() => root?.querySelector<HTMLElement>(selector)?.focus());
+  }
+
+  /** What has the focus now, to give it back later. */
+  const focused = () => (document.activeElement instanceof HTMLElement && root?.contains(document.activeElement) ? document.activeElement : null);
+
+  /** Gives the focus back to `from`, or to the button that took its place, or else to `selector`. */
+  function focusBack(from: HTMLElement | null, selector: string): void {
+    void tick().then(() => {
+      const action = from?.dataset.action;
+      const same = from?.isConnected ? from : action ? root?.querySelector<HTMLElement>(`[data-action="${action}"]`) : null;
+      (same ?? root?.querySelector<HTMLElement>(selector))?.focus();
+    });
   }
 
   /** Shows the component `id` to read. */
@@ -92,13 +112,18 @@
     open = { ...open, form: next };
   }
 
+  /** What had the focus when the question came. */
+  let asked: HTMLElement | null = null;
+
   function ask(what: NonNullable<typeof asking>): void {
+    asked = focused();
     asking = what;
     focusOn('[data-action="components.cancel"]');
   }
 
-  /** Goes on with `then`, after a question if the user would lose what they typed. */
+  /** Goes on with `then`, after a question if the user would lose what they typed. A command under way ends first. */
   function leave(then: () => void): void {
+    if (busy) return;
     if (touched) ask({ kind: 'discard', then });
     else then();
   }
@@ -123,7 +148,7 @@
   /** Takes the question back. */
   function stay(): void {
     asking = null;
-    focusOn(open ? '#component-model' : '[data-action="components.edit"]');
+    focusBack(asked, open ? '#component-model' : '[data-action="components.edit"]');
   }
 
   const checked = $derived(open ? draftOf(open.form) : null);
@@ -141,7 +166,7 @@
   const savable = $derived(
     !!checked?.draft && (!changes?.spec || JSON.stringify(checked.draft) !== JSON.stringify(draftOf(formOf(changes.spec)).draft)),
   );
-  const title = $derived(open ? componentTitle(open.form) || t(open.id === null ? 'components.new' : 'components.name') : shown ? nameOf(shown) : '');
+  const title = $derived(open ? componentTitle(open.form) || (changes ? nameOf(changes) : t('components.new')) : shown ? nameOf(shown) : '');
 
   async function during(work: () => Promise<boolean>): Promise<void> {
     busy = true;
@@ -153,17 +178,19 @@
   }
 
   async function save(): Promise<void> {
+    const from = focused();
     await during(async () => {
       if (!open || !checked?.draft) return true;
       const id = await core.saveComponent(open.id, checked.draft);
       if (id !== null) show(id);
       return id !== null;
     });
-    if (!open) focusOn('[data-action="components.edit"]');
+    if (open) focusBack(from, '#component-model');
+    else focusOn('[data-action="components.edit"]');
   }
 
-  const remove = () =>
-    during(async () => {
+  async function remove(): Promise<void> {
+    await during(async () => {
       if (!shown) return true;
       const { id, origin } = shown;
       asking = null;
@@ -171,6 +198,8 @@
       if (removed) show(origin === 'added' ? null : id);
       return removed;
     });
+    focusOn('[data-action="components.edit"]');
+  }
 
   /** Closes the library and opens the tool bar's form with the shown component in it (F-404). */
   function use(): void {
@@ -248,6 +277,8 @@
           const { then } = asking;
           asking = null;
           then();
+          // A form that opened or closed has the focus; a component picked in the list gets it back.
+          void tick().then(() => focused() ?? root?.querySelector<HTMLElement>('nav [aria-pressed="true"]')?.focus());
         },
       }),
       add('components.cancel', () => (asking?.kind === 'discard' ? 'components.keep' : 'components.cancel'), {
@@ -265,7 +296,8 @@
         id: `components.pick.${c.id}`,
         label: () => 'components.pick',
         title: () => 'components.pickTitle',
-        params: () => ({ name: nameOf(c) }),
+        // A button keeps the action it first got, so the name is looked up: an edit may change it.
+        params: () => ({ name: nameOf(list.find((now) => now.id === c.id) ?? c) }),
         palette: false,
         pressed: () => shown?.id === c.id && open?.id !== null,
         run: () => {
@@ -383,7 +415,7 @@
             </div>
           {/if}
           {#if open}
-            <ComponentForm form={open.form} spec={changes?.spec ?? null} {bad} editable={core.components.editable} onedit={edit} onenter={() => actions.run('components.save')} />
+            <ComponentForm form={open.form} spec={changes?.spec ?? null} {bad} {editable} onedit={edit} onenter={() => actions.run('components.save')} />
           {:else if shown}
             {@render question()}
             {@render refusal()}
@@ -392,6 +424,9 @@
             {:else}
               <p class="bad" role="alert">{t('components.unreadable', { detail: shown.error ?? '' })}</p>
             {/if}
+          {:else if missing}
+            <h3 id="component-title">{t('library.missing')}</h3>
+            <p class="note">{t('library.missingHint')}</p>
           {/if}
         </div>
         {#if open}

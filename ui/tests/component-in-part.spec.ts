@@ -186,6 +186,33 @@ test('the library sends a component into the form of the tool bar (F-404)', asyn
   expect(errors).toEqual([]);
 });
 
+test('the library says so when it does not have the component of a part (F-414)', async ({ page }) => {
+  const { errors } = await openGearbox(page);
+  await clickAt(page, [55, 0, 4]);
+  await page.getByRole('banner').getByRole('button', { name: 'Component library' }).click();
+  // A component of the user's own goes into the part and is then deleted from the library.
+  await library(page).getByRole('button', { name: /^Hitec HS-422/ }).click();
+  await library(page).getByRole('button', { name: 'Copy', exact: true }).click();
+  await library(page).getByLabel('Model').fill('Kit servo');
+  await library(page).getByRole('button', { name: 'Save', exact: true }).click();
+  await library(page).getByRole('button', { name: 'Add to a part…' }).click();
+  const component = form(page, 'Component');
+  await add(page, 'Component').click();
+  await expect(component).toHaveCount(0);
+  await page.getByRole('banner').getByRole('button', { name: 'Component library' }).click();
+  await library(page).getByRole('button', { name: 'Delete', exact: true }).click();
+  await library(page).getByRole('group', { name: /Delete Hitec Kit servo/ }).getByRole('button', { name: 'Delete' }).click();
+  await page.keyboard.press('Escape');
+  // The note in Checks leads to no other component.
+  await note(page).getByRole('button', { name: 'Component library' }).click();
+  await expect(library(page).locator('#component-title')).toHaveText('The library does not have this component');
+  await expect(library(page).getByRole('button', { name: 'Edit', exact: true })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await page.getByRole('banner').getByRole('button', { name: 'Component library' }).click();
+  await expect(library(page).locator('#component-title')).toHaveText(MOTOR_NAME);
+  expect(errors).toEqual([]);
+});
+
 test('a component sent from the library waits for the part (F-404)', async ({ page }) => {
   const { errors } = await openGearbox(page);
   await page.getByRole('banner').getByRole('button', { name: 'Component library' }).click();

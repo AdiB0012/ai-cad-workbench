@@ -1286,6 +1286,8 @@
   "library.list": "Komponenten",
   "library.search": "Bibliothek durchsuchen",
   "library.none": "Keine Komponente passt.",
+  "library.missing": "Diese Komponente steht nicht in der Bibliothek",
+  "library.missingHint": "Das Projekt behält seine eigene Kopie der Maße. Wählen Sie links eine andere, oder geben Sie sie mit „Neue Komponente“ neu ein.",
   "components.opening": "Die Bibliotheksdatenbank wird geöffnet. Änderungen warten, bis sie offen ist.",
   "components.libraryError": "Die Bibliotheksdatenbank kann Ihre Komponenten nicht speichern, daher erscheinen die eingebauten: {detail}",
   "components.pick": "{name}",

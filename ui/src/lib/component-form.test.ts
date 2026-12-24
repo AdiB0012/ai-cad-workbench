@@ -210,9 +210,13 @@ describe('the drawing of a component', () => {
   });
 
   it('draws nothing out of its place for sizes that make no sense yet', () => {
-    const { scale, placed } = sheet([fromAbove({ envelope: { shape: 'box', length_mm: 0, width_mm: 0, height_mm: 0 } }), fromSide(SERVO)], 300, 200);
-    expect(scale).toBeGreaterThan(0);
-    expect(placed.every(({ x, y }) => Number.isFinite(x) && Number.isFinite(y))).toBe(true);
+    const nothing = { envelope: { shape: 'box', length_mm: 0, width_mm: 0, height_mm: 0 } } as const;
+    for (const side of [fromSide(SERVO), fromSide(nothing)]) {
+      const { scale, placed } = sheet([fromAbove(nothing), side], 300, 200);
+      expect(scale).toBeGreaterThan(0);
+      expect(scale).toBeLessThan(Infinity);
+      expect(placed.every(({ x, y }) => Number.isFinite(x) && Number.isFinite(y))).toBe(true);
+    }
   });
 
   it('places the holes as the core does', () => {

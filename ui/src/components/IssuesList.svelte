@@ -153,6 +153,9 @@
   // part that holds it. Undo gives the old ones back.
   const takeId = (note: ComponentNote) => `component.take.${note.component}`;
   const openId = (note: ComponentNote) => `component.library.${note.component}`;
+  /** Its name as it is now: a button keeps the action it first got, and an edit may rename the component. */
+  const nameNow = ({ component, name }: Pick<ComponentNote, 'component' | 'name'>) =>
+    core.checks.flatMap(({ components }) => components).find((note) => note.component === component)?.name ?? name;
   $effect.pre(() => {
     const newer = new Map(
       core.checks.flatMap(({ part, components }) => components.filter((note) => note.newer).map((note) => [takeId(note), { part, note }] as const)),
@@ -163,7 +166,7 @@
         id,
         label: () => 'component.take',
         title: () => 'component.takeTitle',
-        params: () => ({ name }),
+        params: () => ({ name: nameNow(note) }),
         run: () => void core.edit('set_feature', { part, id: features[0]!, set: { component } }, t('edit.takeComponent', { name })),
       });
     });
@@ -174,7 +177,7 @@
           id,
           label: () => 'component.library',
           title: () => 'component.libraryTitle',
-          params: () => ({ name }),
+          params: () => ({ name: nameNow({ component, name }) }),
           palette: false,
           run: () => view.openLibrary(component),
         }),

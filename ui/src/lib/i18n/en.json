@@ -1286,6 +1286,8 @@
   "library.list": "Components",
   "library.search": "Search the library",
   "library.none": "No component matches.",
+  "library.missing": "The library does not have this component",
+  "library.missingHint": "The project keeps its own copy of the sizes. Pick another one on the left, or enter it again with New component.",
   "components.opening": "The library database is opening. Changes wait until it is open.",
   "components.libraryError": "The library database cannot keep your components, so the built-in ones show: {detail}",
   "components.pick": "{name}",
