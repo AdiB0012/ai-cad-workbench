@@ -288,7 +288,7 @@ impl Run {
 
     /// The run's connection, to watch while the run waits for the agent.
     pub(super) fn connection(&self) -> Outside {
-        self.outside.clone()
+        self.outside.watcher()
     }
 
     /// Hands Claude Code the `results` of the last reply's calls, so the

@@ -762,8 +762,8 @@
   });
 
   // F-504: a click on a check's finding frames its faces, once they are drawn.
-  // The search frames the part it found. On Print prep's plate the picked
-  // part shows as a whole already.
+  // The search frames the part it found. Print prep shows the picked part
+  // whole on its plate already, so there the request is met at once.
   $effect(() => {
     void drawn;
     const focus = view.focus;
@@ -773,7 +773,11 @@
     }
     untrack(() => {
       if (focus.faces === null) {
-        const keys = sceneMode === 'print' ? new Set<string>() : keysOf([focus.part]);
+        if (view.mode === 'print') {
+          view.focus = null;
+          return;
+        }
+        const keys = keysOf([focus.part]);
         // A part whose first rebuild or mesh is still on its way is framed once it is there.
         const coming = core.meshes.some((m) => m.part === focus.part && (m.state === 'building' || m.bodies.length > 0));
         if (keys.size === 0 && coming) return;

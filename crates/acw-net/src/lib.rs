@@ -579,9 +579,9 @@ impl Reply {
 }
 
 /// A connection an outside program makes for the core, as
-/// [`Net::outside`] allowed it. A copy watches the same mode. The log shows
-/// it as under way from [`Outside::started`] until each copy is gone.
-#[derive(Debug, Clone)]
+/// [`Net::outside`] allowed it. The log shows it as under way from
+/// [`Outside::started`] until it goes on with the next one, or is gone.
+#[derive(Debug)]
 pub struct Outside {
     net: Arc<Net>,
     purpose: String,
@@ -589,7 +589,7 @@ pub struct Outside {
     port: u16,
     this_computer: bool,
     mode: watch::Receiver<bool>,
-    open: Option<Arc<Open>>,
+    open: Option<Open>,
 }
 
 impl Outside {
@@ -602,6 +602,20 @@ impl Outside {
             Ok(())
         } else {
             Err(self.log(false))
+        }
+    }
+
+    /// The same connection, to wait for local-only mode beside the program.
+    /// It does not hold the log's entry open: that is the program's.
+    pub fn watcher(&self) -> Self {
+        Self {
+            net: Arc::clone(&self.net),
+            purpose: self.purpose.clone(),
+            host: self.host.clone(),
+            port: self.port,
+            this_computer: self.this_computer,
+            mode: self.mode.clone(),
+            open: None,
         }
     }
 
@@ -622,9 +636,8 @@ impl Outside {
 
     /// Logs the connection as `allowed` or not; answers the refusal.
     fn log(&mut self, allowed: bool) -> NetError {
-        // The program goes on with another request: the one before ended,
-        // unless a copy still holds it.
-        let before = self.open.take().and_then(Arc::into_inner);
+        // The program goes on with another request: the one before ended.
+        let before = self.open.take();
         let connection = Connection {
             at: (self.net.clock)(),
             purpose: self.purpose.clone(),
@@ -634,7 +647,7 @@ impl Outside {
             local_only: self.net.local_only(),
             open: allowed,
         };
-        self.open = self.net.log.record(connection, before).map(Arc::new);
+        self.open = self.net.log.record(connection, before);
         self.refused()
     }
 
@@ -1064,21 +1077,21 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_outside_program_s_connection_is_open_until_the_last_copy_is_gone() {
+    async fn an_outside_program_s_connection_is_open_until_it_goes_on_or_stops() {
         let net = Arc::new(net(false));
         let mut outside = net
             .outside("claude_code", "api.anthropic.com", 443)
             .unwrap();
         outside.started().unwrap();
         assert_eq!(open(&net), [true]);
-        // The program goes on with its next request.
+        // The program goes on with its next request. What waits for
+        // local-only mode beside it holds nothing open.
+        let watching = outside.watcher();
         outside.started().unwrap();
         assert_eq!(open(&net), [false, true]);
-        let watching = outside.clone();
         drop(outside);
-        assert_eq!(open(&net), [false, true]);
-        drop(watching);
         assert_eq!(open(&net), [false, false]);
+        drop(watching);
     }
 
     #[tokio::test]

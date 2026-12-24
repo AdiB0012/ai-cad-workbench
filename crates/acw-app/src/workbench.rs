@@ -2186,11 +2186,7 @@ impl Workbench {
             journal: session.journal(),
             log,
         };
-        // A refused edit leaves the model as it was.
-        let envelope = meter.unless(
-            |done: &Envelope| !done.ok,
-            || path.hand(request, label, based_on, &mut sinks),
-        );
+        let envelope = meter.unless(refused, || path.hand(request, label, based_on, &mut sinks));
         // While a fix waits as a preview, the edit is refused and the
         // failure stays on show.
         if !path.transactions().is_staging() {
@@ -2304,23 +2300,27 @@ impl Workbench {
             .and_then(|failed| failed.calls(index))
             .ok_or_else(no_fix)?;
         self.fix_back(at)?;
+        let meter = self.meter.clone();
         let Open { path, log, .. } = self.open_mut()?;
         let revision = path.transactions().revision();
         path.begin_recovery(revision, at, log)
             .map_err(|err| Failure::new("refused", err.to_string()))?;
-        for call in &calls {
-            let request = Request {
-                tool: &call.tool,
-                input: &call.input,
-                confirmation: None,
-                at,
-            };
-            // The search tried these calls, so only the worker's own
-            // trouble, such as a crash, stops one here.
-            if let Some(err) = path.call(&Context::user(), request, log).error {
-                let _ = path.reject(&Context::user(), at, log);
-                return Err(Failure::new("fix_failed", err.to_string()));
-            }
+        let stopped = meter.unless(Option::is_some, || {
+            calls.iter().find_map(|call| {
+                let request = Request {
+                    tool: &call.tool,
+                    input: &call.input,
+                    confirmation: None,
+                    at,
+                };
+                path.call(&Context::user(), request, log).error
+            })
+        });
+        // The search tried these calls, so only the worker's own trouble,
+        // such as a crash, stops one here.
+        if let Some(err) = stopped {
+            let _ = path.reject(&Context::user(), at, log);
+            return Err(Failure::new("fix_failed", err.to_string()));
         }
         if let Some(failed) = &mut self.failed {
             failed.preview(Some(index));
@@ -2396,6 +2396,7 @@ impl Workbench {
         based_on: u64,
         at: &str,
     ) -> Result<EditResult, Failure> {
+        let meter = self.meter.clone();
         let Open { path, .. } = self.open_mut()?;
         an_edit(path, tool)?;
         check_base(path, based_on)?;
@@ -2405,7 +2406,8 @@ impl Workbench {
             confirmation: None,
             at,
         };
-        Ok(path.preview(request, based_on).into())
+        let answer = meter.unless(refused, || path.preview(request, based_on));
+        Ok(answer.into())
     }
 
     /// A hand edit that takes several calls, such as a shape and the
@@ -2420,6 +2422,7 @@ impl Workbench {
         based_on: u64,
         at: &str,
     ) -> Result<EditResult, Failure> {
+        let meter = self.meter.clone();
         let Open { session, path, log } = self.open_mut()?;
         let requests = requests(path, calls, at)?;
         check_base(path, based_on)?;
@@ -2427,7 +2430,10 @@ impl Workbench {
             journal: session.journal(),
             log,
         };
-        let answers = path.hand_all(&requests, label, based_on, at, &mut sinks);
+        let answers = meter.unless(
+            |answers: &Vec<Envelope>| answers.iter().any(refused),
+            || path.hand_all(&requests, label, based_on, at, &mut sinks),
+        );
         // As after any edit, an older failure's fixes go, unless one of
         // them waits as a preview.
         if !path.transactions().is_staging() {
@@ -2446,10 +2452,14 @@ impl Workbench {
         based_on: u64,
         at: &str,
     ) -> Result<EditDraft, Failure> {
+        let meter = self.meter.clone();
         let Open { path, .. } = self.open_mut()?;
         let requests = requests(path, calls, at)?;
         check_base(path, based_on)?;
-        let (answers, previewed) = path.preview_all(&requests, based_on);
+        let (answers, previewed) = meter.unless(
+            |(answers, _): &(Vec<Envelope>, _)| answers.iter().any(refused),
+            || path.preview_all(&requests, based_on),
+        );
         let committed = path.transactions().state().clone();
         let preview = previewed.map(|after| {
             let ghost: Vec<Viewed> = altered(&self.view, after.shown)
@@ -3558,8 +3568,10 @@ impl Host for TurnHost<'_> {
             at: self.at,
         };
         let (path, log) = (&mut *self.path, &mut *self.log);
-        // Each call is a change of its own. A refused one changes nothing,
-        // and the search for its fixes tries variants (F-214).
+        // Each call is a change of its own: added up, a build of forty calls
+        // would seem to take forty times what its part does. A refused one
+        // changes nothing, and the search for its fixes tries variants
+        // (F-214).
         self.meter.begin();
         let envelope = self.meter.unless(
             |done: &Option<Envelope>| !done.as_ref().is_some_and(|e| e.ok),
@@ -3787,6 +3799,11 @@ fn diff(before: &Slices, after: &Slices) -> Option<Map<String, Value>> {
         .filter(|(key, value)| before.get(key) != Some(value))
         .collect();
     (!changed.is_empty()).then_some(changed)
+}
+
+/// Whether the core refused the call, so the model is what it was.
+fn refused(answer: &Envelope) -> bool {
+    !answer.ok
 }
 
 /// Whether two paths name the same folder, even when written differently.
@@ -4660,6 +4677,48 @@ mod tests {
         wb.close().unwrap();
         wb.publish();
         assert_eq!(rebuilt(&wb), None, "no project, no reading");
+    }
+
+    #[test]
+    fn a_refused_edit_leaves_the_last_rebuild_however_far_it_got() {
+        let dir = TempDir::new().unwrap();
+        let geometry = Meshes::default();
+        let mut wb = meshed(&dir, geometry.clone());
+        wb.meter = ticking(10);
+        wb.close().unwrap();
+        wb.open(&dir.path().join("plate"), AT).unwrap();
+        settle(&mut wb);
+        assert_eq!(rebuilt(&wb), Some((10, 1)));
+        let based_on = shown_revision(&wb);
+        // Sets the thickness to each of `mm` in turn.
+        let thick = |mm: &[&str]| -> Vec<EditCall> {
+            let input = |mm: &&str| serde_json::json!({ "name": "base_t", "value": mm });
+            let call = |mm| EditCall {
+                tool: "set_parameter".into(),
+                input: input(mm),
+            };
+            mm.iter().map(call).collect()
+        };
+        // Each call of the edit rebuilds the plate, and their times add up.
+        let done = wb.edit_all(&thick(&["5 mm", "6 mm"]), "Thicker", based_on, AT);
+        assert!(done.unwrap().ok);
+        wb.publish();
+        assert_eq!(rebuilt(&wb), Some((20, 1)));
+
+        // The first call rebuilds the plate, then the core refuses the next.
+        let based_on = shown_revision(&wb);
+        let before = geometry.rebuilds();
+        let done = wb.edit_all(&thick(&["8 mm", "none"]), "Thicker", based_on, AT);
+        assert!(!done.unwrap().ok);
+        assert_eq!(geometry.rebuilds(), before + 1);
+        wb.publish();
+        assert_eq!(rebuilt(&wb), Some((20, 1)));
+
+        // A preview counts too: it rebuilds once, with every call made.
+        let draft = wb.preview_all(&thick(&["7 mm", "9 mm"]), based_on, AT);
+        assert!(draft.unwrap().result.ok);
+        wb.publish();
+        assert_eq!(rebuilt(&wb), Some((10, 1)));
     }
 
     #[test]

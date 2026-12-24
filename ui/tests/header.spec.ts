@@ -40,7 +40,9 @@ async function offCentre(page: Page, at: [number, number, number]): Promise<numb
   return Math.hypot(x! - width / 2, y! - height / 2);
 }
 
+/** The middle of the mocked project `car`'s side pod and of its front wheel. */
 const POD: [number, number, number] = [60, 40, 20];
+const WHEEL: [number, number, number] = [60, 0, 12.5];
 
 /** Makes `part` of the mocked project `car` `depth` mm deep by hand, so it rebuilds. */
 const deepen = (page: Page, part: string, depth: number, based_on: number) =>
@@ -136,12 +138,19 @@ test('several selected parts are counted, and in Print prep the header names the
   await page.evaluate(() => window.__acwMockCore?.invoke('selection_set', { target: { part: { part: 'nose_cone' } }, add: false }));
   await page.evaluate(() => window.__acwMockCore?.invoke('selection_set', { target: { part: { part: 'side_pod' } }, add: true }));
   await expect(inView(page)).toHaveText('2 parts selected');
+  const before = await offCentre(page, WHEEL);
+  expect(before).toBeGreaterThan(20);
   await page.keyboard.press('Control+3');
   await find(page, 'wheel_front');
   await page.keyboard.press('Enter');
   await expect(inView(page)).toHaveText(/wheel_front/);
   // Its plate stays as Print prep shows it.
   await expect(page.getByRole('button', { name: 'Print prep' })).toHaveAttribute('aria-pressed', 'true');
+
+  // Back in Design, the view is where the user left it: the search is over.
+  await page.keyboard.press('Control+1');
+  await expect(canvas(page)).toHaveAttribute('data-bodies', '3');
+  expect(await offCentre(page, WHEEL)).toBeCloseTo(before, 0);
 });
 
 test('the status bar shows the revision and the time of the last rebuild (NF-02)', async ({ page }) => {
