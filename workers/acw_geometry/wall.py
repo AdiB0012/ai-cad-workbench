@@ -66,16 +66,12 @@ def fault(body: TopoDS_Shape, kept: Sequence[TopoDS_Face], result: TopoDS_Shape,
     if _loosest(result) > loose:
         return "its faces do not meet"
     off = slack(wall)
-    own = BRep_Builder()
-    old = TopoDS_Compound()
-    own.MakeCompound(old)
-    for face in kept:
-        own.Add(old, face)
+    near = _Near(kept)
     steps = next((n for most, n in GRIDS if len(kept) <= most), 1)
     stays = ShapeSet([*kept, *rims])
     for face in faces_of(result):
         if stays.find(face) is None:
-            thinnest = min((_apart(p, old) for p, _ in _places(face, steps)), default=wall)
+            thinnest = min((near.apart(p) for p, _ in _places(face, steps)), default=wall)
             if thinnest < wall - off:
                 return f"it is {thinnest:.2f} mm thick in one place"
     line = IntCurvesFace_ShapeIntersector()
@@ -99,19 +95,37 @@ def fault(body: TopoDS_Shape, kept: Sequence[TopoDS_Face], result: TopoDS_Shape,
             if early is not None:
                 # Where the body itself is thinner than the wall, the line
                 # leaves it on its other side.
-                if _apart(p.Translated(way * early), old) < 1e-3:
+                if near.apart(p.Translated(way * early)) < 1e-3:
                     continue
                 if solid.at(p.Translated(way * ((early + wall) / 2))) != TopAbs_IN:
                     return f"it is {early:.2f} mm thick in one place"
             beyond = p.Translated(way * (wall + off))
             # Beside an edge the walls of two faces overlap, and only there may
             # a line run on inside them.
-            if (not hits or hits[-1][0] < wall - off) and _apart(beyond, old) > wall + off - 1e-3 \
+            if (not hits or hits[-1][0] < wall - off) and near.apart(beyond) > wall + off - 1e-3 \
                     and solid.at(beyond) != TopAbs_OUT:
                 corners = corners or _Corners(body, kept, wall, outward)
                 if not corners.hold(beyond):
                     return "it is too thick in one place"
     return None if measured else "it could not be measured"
+
+
+class _Near:
+    """How far a point lies from the nearest of some faces. The kernel gets the
+    faces ready once, and not again for each point."""
+
+    def __init__(self, faces: Sequence[TopoDS_Face]) -> None:
+        build, together = BRep_Builder(), TopoDS_Compound()
+        build.MakeCompound(together)
+        for face in faces:
+            build.Add(together, face)
+        self._asked = BRepExtrema_DistShapeShape()
+        self._asked.LoadS2(together)
+
+    def apart(self, point: gp_Pnt) -> float:
+        self._asked.LoadS1(BRepBuilderAPI_MakeVertex(point).Vertex())
+        self._asked.Perform()
+        return float(self._asked.Value())
 
 
 class _Solid:
@@ -201,11 +215,6 @@ def _loosest(shape: TopoDS_Shape) -> float:
     corners = (BRep_Tool.Tolerance_s(TopoDS.Vertex(corner))
                for corner in subshapes(shape, TopAbs_VERTEX))
     return max((*edges, *corners), default=0.0)
-
-
-def _apart(point: gp_Pnt, faces: TopoDS_Shape) -> float:
-    return float(BRepExtrema_DistShapeShape(BRepBuilderAPI_MakeVertex(point).Vertex(),
-                                            faces).Value())
 
 
 def _places(face: TopoDS_Face, steps: int) -> Iterator[tuple[gp_Pnt, gp_Vec]]:
