@@ -29,6 +29,21 @@ function wallResult(check: 'min_wall' | 'smallest_feature', mm: number, limit: n
   return { check, status: thin ? past : 'pass', value_mm: mm, limit_mm: limit, faces: thin && side ? [side] : [] };
 }
 
+/** The smallest capital height that prints, in nozzles, for letters whose thinnest stroke is 15 % of it. The real core reads each letter's own. */
+const TEXT_NOZZLES = 1.5 / 0.15;
+
+/** The check on small letters, for a part with a text: its lowest capitals against the smallest that print (ACW-99). */
+function textResult(part: PartView | undefined, nozzle: number): CheckResult[] {
+  const texts = (part?.features ?? []).filter((f) => f.kind === 'text' && !f.suppressed);
+  const heights = texts.flatMap(({ id, inputs }) => (typeof inputs.height_mm === 'number' ? [{ id, style: inputs.style, mm: inputs.height_mm }] : []));
+  if (heights.length === 0) return [];
+  const limit = TEXT_NOZZLES * nozzle;
+  const small = heights.filter(({ mm }) => mm < limit);
+  const faces = small.flatMap(({ id, style }) => (style === 'raised' ? [`${id}.outer`, `${id}.top`] : [`${id}.floor`, `${id}.wall`])).sort();
+  const value_mm = Math.min(...heights.map(({ mm }) => mm));
+  return [{ check: 'text_size', status: small.length > 0 ? 'warn' : 'pass', value_mm, limit_mm: limit, count: small.length, faces }];
+}
+
 /** What a test made a part's checks find. */
 export interface Found {
   results: CheckResult[];
@@ -241,6 +256,7 @@ export function mockChecks(
       { check: 'trapped_volume', status: 'pass', count: 0, faces: [] },
       wallResult('min_wall', wall, minWall(nozzle), mesh),
       wallResult('smallest_feature', wall, nozzle, mesh),
+      ...textResult(parts.find((p) => p.id === mesh.part), nozzle),
     ];
     // The corners are looked at once the part's main load is named (F-506).
     if (laid[mesh.part]?.load) flat.push({ check: 'sharp_corner', status: 'pass', count: 0, faces: [] });

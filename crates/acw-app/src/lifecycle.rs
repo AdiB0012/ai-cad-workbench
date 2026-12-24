@@ -17,6 +17,7 @@ use acw_core::rebuild;
 use acw_store::layout;
 use acw_tools::fit_feedback;
 use acw_tools::tools::export::laid_tag;
+use serde_json::Value;
 
 use crate::checks::PartChecksView;
 
@@ -95,12 +96,12 @@ pub fn of(
         .as_ref()
         .map(|b| laid_tag(&rebuild::lies(&b.request)))
         .unwrap_or_default();
+    let required = required(checks, build.as_ref().map(|b| &b.request));
     let points = build.map(|b| b.points).unwrap_or_default();
     // A target that cannot be used gets no check results.
     let target = state
         .target_of(part)
         .filter(|name| acw_tools::target::pinned(state, name).is_ok());
-    let required = required(checks);
     // The checks slice holds only results for the version the part has now:
     // the gate keeps them by version and target, and the slice is read
     // again for every patch. Each was measured against the target it names.
@@ -154,14 +155,16 @@ pub fn of(
 /// result, and the part stays Modeled. A check the target cannot measure,
 /// such as the minimum wall of a printer without print settings, does not
 /// hold the part: else a part made for it could never be Checked. Nor does
-/// one that only gives notes.
-fn required(checks: Option<&PartChecksView>) -> Vec<&'static str> {
+/// one that only gives notes, or one about something the part of `request`
+/// does not have, such as a text.
+fn required(checks: Option<&PartChecksView>, request: Option<&Value>) -> Vec<&'static str> {
     let unmeasurable = |check: &acw_checks::Check| {
         checks.is_some_and(|view| view.not_checked.iter().any(|n| n.check == *check))
     };
     acw_checks::Check::ALL
         .into_iter()
         .filter(|check| check.runs() && !check.only_notes() && !unmeasurable(check))
+        .filter(|check| check.applies_to(request.unwrap_or(&Value::Null)))
         .map(acw_checks::Check::name)
         .collect()
 }
@@ -181,6 +184,7 @@ fn outcome(status: acw_checks::Status, accepted: bool) -> Outcome {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     fn names(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| s.to_string()).collect()
@@ -245,7 +249,14 @@ mod tests {
             "build_volume",
         ];
         // A sharp corner is only a note, so nothing waits for it.
-        assert_eq!(required(None), all);
+        let plain = json!({ "part": "plate", "features": [{ "type": "sketch", "id": "s" }] });
+        assert_eq!(required(None, None), all);
+        assert_eq!(required(None, Some(&plain)), all);
+        // Letters are checked on a part that has some (ACW-99).
+        let text = json!({ "part": "plate", "features": [{ "type": "text", "id": "label" }] });
+        let mut with_text = all.to_vec();
+        with_text.insert(7, "text_size");
+        assert_eq!(required(None, Some(&text)), with_text);
         assert_eq!(outcome(acw_checks::Status::Note, false), Outcome::Pass);
         let view = PartChecksView {
             part: "plate".into(),
@@ -263,7 +274,7 @@ mod tests {
             orientation: Default::default(),
         };
         assert_eq!(
-            required(Some(&view)),
+            required(Some(&view), Some(&plain)),
             all.into_iter()
                 .filter(|name| *name != "min_wall")
                 .collect::<Vec<_>>()

@@ -624,6 +624,31 @@ fn the_menu_and_the_ai_make_the_same_insert_hole() {
 
 #[test]
 #[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn the_menu_and_the_ai_make_the_same_text() {
+    // AC-23 for add_text (ACW-99): letters 6 mm high, 0.6 mm deep, in the
+    // bracket's top. The letters come from the app's own lettering.
+    let scratch = tempfile::tempdir().unwrap();
+    let mut path = bracket_for_pla(scratch.path());
+    let input = |id: &str, why: &str| {
+        json!({ "part": "base_plate", "id": id, "intent": why,
+                "on": { "face": "plate.end" }, "text": "L", "style": "engraved",
+                "height_mm": 6, "depth_mm": 0.6, "at_mm": [20, 14] })
+    };
+    let measure = same_by_hand_and_by_ai(&mut path, "add_text", &input, ".floor");
+    // The catalogue's example is this text.
+    let example = Registry::new().find("add_text").unwrap().example().measure;
+    for key in ["width_mm", "detail_mm"] {
+        assert_eq!(measure[key], example[key], "{key}");
+    }
+    let (change, known) = (
+        measure["volume_change_mm3"].as_f64().unwrap(),
+        example["volume_change_mm3"].as_f64().unwrap(),
+    );
+    assert!((change - known).abs() < 0.05, "{change} vs {known}");
+}
+
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
 fn the_tool_bar_and_the_ai_make_the_same_features() {
     // AC-23 for the tools only the Design tool bar has a form for (ACW-113):
     // each with the input its form sends, on sketches and a hole that are

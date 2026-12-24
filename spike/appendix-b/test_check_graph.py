@@ -147,6 +147,13 @@ def _second_mirror_copy(g: dict[str, Any]) -> None:
     feature(g, "rail_round")["edges"][1]["edge"][0] = "rails_mirror[2]/rail.end"
 
 
+def _mirrored_text(g: dict[str, Any]) -> None:
+    at = g["features"].index(feature(g, "axles"))
+    g["features"].insert(at, {"id": "side", "intent": "i-0015", "on": {"face": "rail.end"},
+                              **JOINTS["engraved"]})
+    feature(g, "axles")["features"].append("side")
+
+
 def _duplicate_id(g: dict[str, Any]) -> None:
     feature(g, "vents")["id"] = "vent"
 
@@ -180,6 +187,7 @@ RULE_CASES: dict[str, tuple[Callable[[dict[str, Any]], None], str]] = {
     "a role the feature type does not make": (_role_not_made, "makes no face 'wall'"),
     "a hole point that does not exist": (_unknown_hole_point, "has no point 'middle'"),
     "a second copy of a mirror": (_second_mirror_copy, "copy index out of range"),
+    "a mirror of a text": (_mirrored_text, "features: 'side' is a text"),
     "a duplicate feature id": (_duplicate_id, "duplicate feature id"),
     "a profile that is not a sketch": (_profile_not_a_sketch, "is a extrude"),
     "an alias that does not exist": (_unknown_alias, "is no alias"),
@@ -232,6 +240,11 @@ JOINTS = {
                                           "toward": "90 deg"}],
             "shape": "lug", "end": "plug", "length": "20 mm", "width": "12 mm",
             "depth": "4.5 mm", "wall": "1 mm"},
+    "engraved": {"type": "text", "text": "← L", "style": "engraved", "height": "6 mm",
+                 "depth": "0.6 mm", "at": ["40 mm", "-34 mm"]},
+    "raised": {"type": "text", "text": "7", "style": "raised", "height": "6 mm",
+               "depth": "0.6 mm", "at": ["40 mm", "-34 mm"], "align": "left",
+               "angle": "90 deg"},
 }
 
 
@@ -266,11 +279,16 @@ JOINTS = {
         ("lug", "j[a].side[front]", True),
         ("lug", "j[a].bottom", True),
         ("lug", "j[a].side[back]", False),
+        ("engraved", "j.floor", True),
+        ("engraved", "j.top", False),
+        ("engraved", "j[a].floor", False),
+        ("raised", "j.outer", True),
+        ("raised", "j.wall", False),
     ],
 )
 def test_each_joint_makes_its_own_faces(joint: str, role: str, made: bool) -> None:
     # F-503, F-507: pins, alignment pins, dovetails, snap fits and split
-    # joints (section 4.3).
+    # joints, and text (section 4.3).
     g = copy.deepcopy(SAMPLE)
     at = g["features"].index(feature(g, "insert_chamfer"))
     g["features"].insert(at, {"id": "j", "intent": "i-0015", "on": {"face": "rail.end"},
@@ -327,10 +345,17 @@ def test_a_fit_correction_stands_where_the_fit_is(joint: str, value: str, ok: bo
         ("lug", {"end": "socket"}, False),
         ("lug", {"shape": "tab", "fit": "sliding"}, True),
         ("lug", {"shape": "tab"}, False),
+        ("engraved", {}, True),
+        ("engraved", {"text": ""}, False),
+        ("engraved", {"text": "L" * 61}, False),
+        ("engraved", {"style": "printed"}, False),
+        ("engraved", {"depth": None}, False),
+        ("raised", {"align": "middle"}, False),
     ],
 )
 def test_each_shape_takes_its_own_numbers(joint: str, patch: dict[str, Any], ok: bool) -> None:
-    # F-507: section 4.3, "Joints of a split part". None takes a field away.
+    # F-507 and text: section 4.3, "Joints of a split part" and "Text". None
+    # takes a field away.
     g = copy.deepcopy(SAMPLE)
     at = g["features"].index(feature(g, "insert_chamfer"))
     made = {"id": "j", "intent": "i-0015", "on": {"face": "rail.end"}, **JOINTS[joint], **patch}

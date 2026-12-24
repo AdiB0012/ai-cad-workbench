@@ -589,7 +589,7 @@ fn every_modeling_tool_writes_what_set_feature_reads_back() {
         .collect();
     assert_eq!(
         adds.len(),
-        12,
+        13,
         "{:?}",
         adds.iter().map(|e| e.spec.name).collect::<Vec<_>>()
     );

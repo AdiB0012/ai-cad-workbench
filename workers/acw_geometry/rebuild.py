@@ -84,7 +84,14 @@ from OCP.TopAbs import (
     TopAbs_WIRE,
 )
 from OCP.TopExp import TopExp_Explorer
-from OCP.TopoDS import TopoDS, TopoDS_Compound, TopoDS_Edge, TopoDS_Face, TopoDS_Shape
+from OCP.TopoDS import (
+    TopoDS,
+    TopoDS_Compound,
+    TopoDS_Edge,
+    TopoDS_Face,
+    TopoDS_Shape,
+    TopoDS_Wire,
+)
 
 from acw_geometry.errors import RebuildError
 from acw_geometry.cache import mesh_folder
@@ -123,7 +130,7 @@ from acw_geometry.standard import generate
 # Feature types this worker build replays (F-101).
 SUPPORTED = ("sketch", "extrude", "revolve", "loft", "sweep", "fillet", "chamfer", "shell",
              "boolean", "pattern", "mirror", "hole", "standard_part", "pin", "alignment_pin",
-             "dovetail", "snap_fit", "split_joint")
+             "dovetail", "snap_fit", "split_joint", "text")
 
 
 @dataclass
@@ -136,6 +143,10 @@ class Body:
     # gives it a new shape, so a body still at this one needs no new check
     # (NF-02).
     checked: TopoDS_Shape | None = None
+    # How deep the sides of a text's letters are, or how high they stand, in
+    # mm, by the name of those sides (ACW-99). The checks do not take a
+    # letter's stroke for a wall, or its short side for an overhang.
+    letter_sides: dict[str, float] = field(default_factory=dict)
 
     def check(self, feature: str) -> None:
         """Check the body's shape, unless it passed already."""
@@ -167,6 +178,36 @@ class Anchor:
     radius: float | None = None
 
 
+@dataclass(frozen=True)
+class Letters:
+    """The letters of a text where they stand on a face or are cut into it
+    (ACW-99)."""
+
+    # The id of the text.
+    text: str
+    # Each letter with its pieces, flat faces in the plane of the text's face.
+    drawn: list[tuple[str, list[TopoDS_Face]]]
+    # The outward normal of the face, and the way the text runs.
+    normal: gp_Dir
+    along: gp_Dir
+    # The name of the letters' sides, and how deep or how high they are, in mm.
+    sides: str
+    depth_mm: float
+    # The name of an engraved text's floor; None for a raised text.
+    floor: str | None
+
+    def moved(self, trsf: gp_Trsf, prefix: str) -> Letters:
+        """The letters of a copy, whose names start with `prefix`."""
+        def move(face: TopoDS_Face) -> TopoDS_Face:
+            return TopoDS.Face(BRepBuilderAPI_Transform(face, trsf, True).Shape())
+
+        return Letters(self.text,
+                       [(char, [move(piece) for piece in pieces]) for char, pieces in self.drawn],
+                       self.normal.Transformed(trsf), self.along.Transformed(trsf),
+                       f"{prefix}/{self.sides}", self.depth_mm,
+                       None if self.floor is None else f"{prefix}/{self.floor}")
+
+
 @dataclass
 class Copyable:
     """What a feature added to or cut from its body, or the standard parts
@@ -178,6 +219,9 @@ class Copyable:
     names: dict[str, list[TopoDS_Face]]
     operation: str
     anchors: list[Anchor]
+    # A text's letters where they meet the face, which a copy of them must
+    # lie on as well, and the name of their floors when they are cut in.
+    letters: Letters | None = None
 
 
 @dataclass(frozen=True)
@@ -1082,6 +1126,7 @@ def do_boolean(replay: Replay, f: dict[str, Any]) -> None:
     tool = replay.body(tool_name, fid)
     del replay.bodies[tool_name]
     combine(replay, fid, body_name, f["operation"], tool.shape, tool.names, copyable=False)
+    replay.body(body_name, fid).letter_sides.update(tool.letter_sides)
 
 
 # How far a placed point may lie from its face's plane (mm).
@@ -1514,6 +1559,16 @@ def _place(replay: Replay, fid: str, body_name: str, items: list[Copyable],
                           a.follows, a.radius)
                    for a in item.anchors]
         body = replay.body(body_name, fid)
+        letters = None
+        if item.letters is not None:
+            if trsf.IsNegative():
+                raise RebuildError(
+                    "INVALID_INPUT", fid,
+                    f"nobody could read the mirror image of the text {item.letters.text!r}; "
+                    "give the other side a text of its own")
+            letters = item.letters.moved(trsf, prefix)
+            _copy_on_face(fid, f"copy {prefix} of the text {letters.text!r}", letters, body,
+                          body_name)
         # A copy that only covers holes already there, or follows a cut of
         # its own that did, may cut nothing new: a mirrored bearing seat's
         # opening, or a captive nut's screw hole on the far side.
@@ -1544,6 +1599,9 @@ def _place(replay: Replay, fid: str, body_name: str, items: list[Copyable],
                 f"copy {prefix} of {item.feature!r} cuts nothing from body {body_name!r}; "
                 "it lies outside the part")
         _floors_kept(body, anchors, fid)
+        if letters is not None:
+            replay.copies[fid][-1].letters = letters
+            _letters_kept(body, letters, fid, f"copy {prefix} of the text {letters.text!r}")
 
 
 def do_pattern(replay: Replay, f: dict[str, Any]) -> None:
@@ -2076,6 +2134,225 @@ def do_split_joint(replay: Replay, f: dict[str, Any]) -> None:
     _floors_kept(body, anchors, fid)
 
 
+TEXT_STYLES = ("engraved", "raised")
+
+# How much of a letter's area may lie off its face, or its floor be missing,
+# before it counts: a thousandth of it, far above what the kernel loses.
+LETTER_SHARE = 1e-3
+# A text stands upright on a face within 45 degrees of the vertical, a 45
+# degree chamfer included: what the wall checks call a wall. This is how far
+# up or down the normal of such a face points at most.
+WALL_NORMAL_UP = math.sin(math.radians(45.0)) + 1e-9
+
+
+def _area(shapes: Sequence[TopoDS_Shape]) -> float:
+    """The area of `shapes`, in mm^2."""
+    total = 0.0
+    for shape in shapes:
+        props = GProp_GProps()
+        BRepGProp.SurfaceProperties_s(shape, props)
+        total += abs(props.Mass())
+    return total
+
+
+def do_text(replay: Replay, f: dict[str, Any]) -> None:
+    """Text on a planar face, cut into it or raised on it (ACW-99).
+
+    The core draws the letters, so nothing here knows a font (AD-04, NF-09):
+    each of `letters` has its `char` and its `pieces`, a piece an outline
+    and the holes in it, round the text's point `at_mm` in the face's frame.
+    Style `engraved` cuts them `depth_mm` deep, and their sides are `f.wall`
+    and their floors `f.floor`; style `raised` stands them `depth_mm` out of
+    the face, with the sides `f.outer` and the tops `f.top`. Every letter
+    must lie inside the face, and an engraved one must keep its floor.
+    """
+    fid = f["id"]
+    style = f.get("style")
+    if style not in TEXT_STYLES:
+        raise RebuildError("INVALID_INPUT", fid,
+                           f"a text is {' or '.join(TEXT_STYLES)}, not {style!r}")
+    body_name = f.get("body", "main")
+    body = replay.body(body_name, fid)
+    on = f["on"]
+    faces = replay.named(body, on["face"], _expect(on, fid), fid)
+    frame = _upright(planar_frame(faces, fid, on["face"]), f["at_mm"])
+    raised = style == "raised"
+    depth = _length(f, "depth_mm")
+    sweep = direction(frame, depth if raised else -depth)
+    turn = math.radians(f["angle_deg"])
+    along = gp_Dir(gp_Vec(*frame.x).Multiplied(math.cos(turn)).Added(
+        gp_Vec(*frame.y).Multiplied(math.sin(turn))))
+    sides = f"{fid}.{'outer' if raised else 'wall'}"
+    names = Names()
+    tools: list[TopoDS_Shape] = []
+    drawn: list[tuple[str, list[TopoDS_Face]]] = []
+    for letter in f["letters"]:
+        pieces = [_piece(fid, frame, letter["char"], piece) for piece in letter["pieces"]]
+        for piece in pieces:
+            prism = BRepPrimAPI_MakePrism(piece, sweep)
+            prism.Build()
+            if not prism.IsDone():
+                raise _no_letter(fid, letter["char"])
+            start, end = prism.FirstShape(), prism.LastShape()
+            names.add(f"{fid}.{'top' if raised else 'floor'}", [TopoDS.Face(end)])
+            names.add(sides, [side for side in faces_of(prism.Shape())
+                              if not side.IsSame(start) and not side.IsSame(end)])
+            tools.append(prism.Shape())
+        drawn.append((letter["char"], pieces))
+    if not tools:
+        raise RebuildError("INVALID_INPUT", fid, "the text has no letters")
+    letters = Letters(fid, drawn, gp_Dir(*frame.normal), along, sides, depth,
+                      None if raised else f"{fid}.floor")
+    what = f"the text {fid!r}"
+    _on_face(fid, what, letters, faces, on["face"])
+    combine(replay, fid, body_name, "add" if raised else "cut", _compound(tools), names)
+    replay.copies[fid][-1].letters = letters
+    _letters_kept(replay.body(body_name, fid), letters, fid, what)
+
+
+def _upright(frame: Frame, at: list[float]) -> Frame:
+    """The frame a text is drawn in, round its point `at` of the face's
+    `frame`. On a wall it stands upright: its lines run level, and up is as
+    far up the part as the wall allows, however the wall leans. On any other
+    face, such as a top that slopes a little, it runs along the frame's first
+    axis (Appendix B, 4.3)."""
+    point = frame.point(at)
+    origin = (point.X(), point.Y(), point.Z())
+    n = frame.normal
+    if abs(n[2]) > WALL_NORMAL_UP:
+        return Frame(origin, frame.x, frame.y, n)
+    level = math.hypot(n[0], n[1])
+    x = (-n[1] / level, n[0] / level, 0.0)
+    y = (-n[2] * x[1], n[2] * x[0], level)
+    return Frame(origin, x, y, n)
+
+
+def _no_letter(fid: str, char: str) -> RebuildError:
+    return RebuildError("KERNEL_FAILED", fid, f"the kernel made no letter {char!r}")
+
+
+def _piece(fid: str, frame: Frame, char: str, piece: dict[str, Any]) -> TopoDS_Face:
+    """One piece of a letter as a flat face: its outline with its holes."""
+    maker = BRepBuilderAPI_MakeFace(frame.plane(), _loop(fid, frame, char, piece["outline"]), True)
+    for hole in piece["holes"]:
+        maker.Add(_loop(fid, frame, char, hole))
+    if not maker.IsDone():
+        raise _no_letter(fid, char)
+    return maker.Face()
+
+
+def _loop(fid: str, frame: Frame, char: str, loop: dict[str, Any]) -> TopoDS_Wire:
+    """An outline of a letter: lines, given by their end, and arcs, by a
+    point on them and their end, each from where the last one stopped."""
+    wire = BRepBuilderAPI_MakeWire()
+    at = start = frame.point(loop["from_mm"])
+    curves = loop["curves"]
+    for i, curve in enumerate(curves):
+        # The last curve comes back to the first point itself.
+        to = start if i == len(curves) - 1 else frame.point(curve[-2:])
+        if len(curve) == 2:
+            edge = BRepBuilderAPI_MakeEdge(at, to)
+        else:
+            arc = GC_MakeArcOfCircle(at, frame.point(curve[:2]), to)
+            if not arc.IsDone():
+                raise _no_letter(fid, char)
+            edge = BRepBuilderAPI_MakeEdge(arc.Value())
+        if not edge.IsDone():
+            raise _no_letter(fid, char)
+        wire.Add(edge.Edge())
+        at = to
+    if not wire.IsDone():
+        raise _no_letter(fid, char)
+    return wire.Wire()
+
+
+def _copy_on_face(fid: str, what: str, letters: Letters, body: Body, body_name: str) -> None:
+    """Stop where a copy of a text does not lie wholly on the faces of its
+    body that lie in its plane and face its way."""
+    at = BRepAdaptor_Surface(letters.drawn[0][1][0]).Plane().Location()
+    faces = []
+    for face in faces_of(body.shape):
+        surface = BRepAdaptor_Surface(face)
+        if surface.GetType() != GeomAbs_Plane:
+            continue
+        plane = surface.Plane()
+        if (gp_Dir(*outward_normal(face, plane)).IsEqual(letters.normal, 1e-9)
+                and plane.Distance(at) <= PLACE_MM):
+            faces.append(face)
+    if not faces:
+        raise RebuildError("INVALID_INPUT", fid,
+                           f"{what} lands outside every face of body {body_name!r} that faces "
+                           "its way")
+    _on_face(fid, what, letters, faces, None)
+
+
+def _on_face(fid: str, what: str, letters: Letters, faces: list[TopoDS_Face],
+             reference: str | None) -> None:
+    """Stop where a letter reaches past the face, or lies over a hole in it:
+    a raised one would hang in the air, and a cut one lose its shape. Text
+    longer than its face says how long both are."""
+    pieces = [piece for _, drawn in letters.drawn for piece in drawn]
+    if _area([_covered(pieces, faces)]) >= _area(pieces) * (1 - LETTER_SHARE):
+        return
+    off = [char for char, drawn in letters.drawn
+           if _area([_covered(drawn, faces)]) < _area(drawn) * (1 - LETTER_SHARE)]
+    up = letters.normal.Crossed(letters.along)
+    long, high = (_extent(pieces, way) for way in (letters.along, up))
+    face_long, face_high = (_extent(faces, way) for way in (letters.along, up))
+    size = f"{what} is {long:.4g} mm wide and {high:.4g} mm high"
+    if long > face_long or high > face_high:
+        raise RebuildError(
+            "INVALID_INPUT", fid,
+            f"{size}, and its face only {face_long:.4g} mm by {face_high:.4g} mm along it; "
+            "make the text smaller or shorter, or turn it", reference=reference)
+    raise RebuildError(
+        "INVALID_INPUT", fid,
+        f"{size}, and {_these(off)} past the edge of its face or over a hole in it; move the "
+        "text, turn it or make it smaller", reference=reference)
+
+
+def _these(chars: list[str]) -> str:
+    if len(chars) == 1:
+        return f"its letter {chars[0]!r} reaches"
+    return f"its letters {', '.join(repr(c) for c in chars)} reach"
+
+
+def _covered(pieces: list[TopoDS_Face], faces: list[TopoDS_Face]) -> TopoDS_Shape:
+    """What of `pieces` lies on `faces`, which lie in one plane with them."""
+    common = BRepAlgoAPI_Common()
+    common.SetArguments(_shapes(list(pieces)))
+    common.SetTools(_shapes(list(faces)))
+    common.Build()
+    if not common.IsDone():
+        raise Standard_Failure("the letters could not be laid on the face")
+    return common.Shape()
+
+
+def _extent(faces: Sequence[TopoDS_Shape], way: gp_Dir) -> float:
+    """How far `faces` reach along `way`."""
+    trsf = gp_Trsf()
+    trsf.SetTransformation(gp_Ax3(gp_Pnt(), way))
+    box = Bnd_Box()
+    BRepBndLib.AddOptimal_s(BRepBuilderAPI_Transform(_compound(list(faces)), trsf, True).Shape(),
+                            box, False, False)
+    return box.CornerMax().Z() - box.CornerMin().Z()
+
+
+def _letters_kept(body: Body, letters: Letters, fid: str, what: str) -> None:
+    """Notes the letters' sides on the body. Stops where an engraved letter
+    lost its floor: the part is thinner there than the letter is deep, or
+    hollow under it."""
+    body.letter_sides[letters.sides] = letters.depth_mm
+    if letters.floor is None:
+        return
+    drawn = _area([piece for _, pieces in letters.drawn for piece in pieces])
+    if _area(body.names.faces.get(letters.floor, [])) < drawn * (1 - LETTER_SHARE):
+        raise RebuildError(
+            "INVALID_INPUT", fid,
+            f"{what} runs out of the part: the part is thinner there than the text is deep; "
+            "make the text shallower or the part thicker")
+
+
 HANDLERS: dict[str, Callable[[Replay, dict[str, Any]], None]] = {
     "sketch": do_sketch,
     "extrude": do_extrude,
@@ -2095,6 +2372,7 @@ HANDLERS: dict[str, Callable[[Replay, dict[str, Any]], None]] = {
     "dovetail": do_dovetail,
     "snap_fit": do_snap_fit,
     "split_joint": do_split_joint,
+    "text": do_text,
 }
 
 

@@ -63,6 +63,9 @@ class SkinFace:
     round: int
     # Which closed hollow of the part it bounds, or -1 for the outside.
     hollow: int
+    # How far a side of a text's letters juts out of the face the text is on,
+    # or lies back in it, in mm. 0 for any other face.
+    juts_mm: float
 
 
 @dataclass(frozen=True)
@@ -127,6 +130,11 @@ def skin_of(bodies: list[Body]) -> Skin:
         BRepMesh_IncrementalMesh(shape, fine, False, ANGULAR_RAD, False)
         inside = _closed_in(shape)
         edges = _Edges()
+        # The sides of a text's letters, by the way IsSame tells faces apart.
+        sides: dict[int, list[tuple[TopoDS_Face, float]]] = {}
+        for name, depth_mm in body.letter_sides.items():
+            for side in body.names.faces.get(name, []):
+                sides.setdefault(hash(side), []).append((side, depth_mm))
         for face in faces_of(shape):
             shell = next((i for i, held in enumerate(inside) if held.find(face) is not None), None)
             hollow = -1 if shell is None else hollows + shell
@@ -147,7 +155,9 @@ def skin_of(bodies: list[Body]) -> Skin:
                 along += [_runs(surface, p) for p in points[base:]]
             else:
                 along += [(0.0, 0.0, 0.0)] * (len(points) - base)
-            faces.append(SkinFace(place, face, surface.GetType() == GeomAbs_Plane, around, alike, hollow))
+            juts = next((mm for side, mm in sides.get(hash(face), []) if side.IsSame(face)), 0.0)
+            faces.append(SkinFace(place, face, surface.GetType() == GeomAbs_Plane, around, alike, hollow,
+                                  juts))
         hollows += len(inside)
     triangles = np.concatenate(corners) if corners else np.zeros((0, 3), dtype=np.int64)
     pairs = np.array(joined, dtype=np.int64).reshape(-1, 2)

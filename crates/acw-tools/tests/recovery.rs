@@ -25,6 +25,8 @@ const AT: &str = "2026-12-22T10:00:00Z";
 ///
 /// - a fillet above 3 mm, a boolean with a tool body of 10 mm or more, and
 ///   a shell after a fillet;
+/// - a text above 6 mm on the plate's side, which is 5 mm high and lets no
+///   text through that is cut 10 mm deep or more;
 /// - a reference to a face no feature made, or to one edge of a top that a
 ///   groove split in two.
 #[derive(Clone, Default)]
@@ -128,6 +130,18 @@ impl Kernel {
                         )));
                     }
                     rounded = true;
+                }
+                "text" => {
+                    let size = |key: &str| feature[key].as_f64().unwrap();
+                    let refuse = |message: &str| {
+                        Err(ToolError::new(ErrorCode::InvalidInput, message).at_feature(id))
+                    };
+                    if size("height_mm") > 6.0 {
+                        return refuse("the text does not fit on its face");
+                    }
+                    if size("depth_mm") >= 10.0 {
+                        return refuse("the text is deeper than the part");
+                    }
                 }
                 "shell" if rounded => return fail("the kernel cannot open a rounded rim"),
                 "boolean" if depth[feature["tool"].as_str().unwrap()] >= 10.0 => {
@@ -237,6 +251,12 @@ fn feature(which: &str) -> (&'static str, Value) {
         ),
         "front_mark" => ("add_sketch", "front_mark", mark("body.side[front]")),
         "front_text" => ("add_sketch", "front_text", mark("body.side[front]")),
+        "label" => (
+            "add_text",
+            "label",
+            json!({ "on": { "face": "body.side[front]" }, "text": "front", "style": "engraved",
+                    "height_mm": 3, "depth_mm": 0.6, "at_mm": [0, 0] }),
+        ),
         "groove_s" => ("add_sketch", "groove_s", mark("body.end")),
         "groove" => (
             "add_extrude",
@@ -485,6 +505,36 @@ fn a_boolean_that_leaves_nothing_gets_a_smaller_tool_body() {
             "Remove bite, and make the change"
         ]
     );
+    every_fix_works(&mut path, &search);
+}
+
+#[test]
+fn a_text_too_large_or_too_deep_gets_a_smaller_one() {
+    // ACW-99: the worker refuses a text that runs off its face as an input
+    // that cannot be, not as a failure of the kernel.
+    let mut path = plate(&Kernel::default(), &[]);
+    let (tool, mut input) = feature("label");
+    input["height_mm"] = json!(16);
+    let (err, search) = refused(&mut path, tool, &input);
+    assert_eq!(err.code, ErrorCode::InvalidInput);
+    assert_eq!(
+        labels(&search.fixes()),
+        ["Set label's height to 4 mm instead of 16 mm"]
+    );
+    every_fix_works(&mut path, &search);
+
+    // An edit starts from the size that worked. The other size stays.
+    let edit = json!({ "part": "plate", "id": "label", "set": { "depth_mm": 40.6 } });
+    let (_, search) = refused(&mut path, "set_feature", &edit);
+    let fixes = search.fixes();
+    assert_eq!(
+        labels(&fixes),
+        [
+            "Set label's depth to 4.6 mm instead of 40.6 mm",
+            "Remove label, and leave the change out"
+        ]
+    );
+    assert_eq!(fixes[0].change, Some(ChangeFate::Corrected));
     every_fix_works(&mut path, &search);
 }
 

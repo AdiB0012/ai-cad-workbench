@@ -1,6 +1,6 @@
 # The agent evaluation suite
 
-28 tasks that measure how well a model builds parts with the app (spec section 10, "Agent evaluation suite"; AC-01, AC-02): the 20 of R1, two about key sizes, three with shapes, the first assembly, one whose likely mistake only a picture shows, and one that takes a size from a part that is there. How the runner works, and what passes a task, is in `docs/architecture.md`, "Evaluation".
+29 tasks that measure how well a model builds parts with the app (spec section 10, "Agent evaluation suite"; AC-01, AC-02): the 20 of R1, two about key sizes, four with shapes, the first assembly, one whose likely mistake only a picture shows, and one that takes a size from a part that is there. How the runner works, and what passes a task, is in `docs/architecture.md`, "Evaluation".
 
 | Folder | Holds |
 | --- | --- |

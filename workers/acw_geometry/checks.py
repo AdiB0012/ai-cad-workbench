@@ -56,7 +56,9 @@ reason.
   its ray meets the exact shape. A part whose walls would take more than
   `MAX_SAMPLES` points spreads them out to stay within that many. A ray
   that leaves through a face turned more than `CORNER_DEG` from facing it
-  measures a corner's tip, not a wall, and does not count. The answer
+  measures a corner's tip, not a wall, and does not count. Nor does a ray
+  across a stroke of a text or between two of its letters: the core checks
+  the size of a text by the letters it drew. The answer
   holds `thinnest_mm`, the thinnest wall measured (null when no ray
   counts), and the faces a ray thinner than `min_mm` started from or ended
   on. Both checks measure the same rays; only their limits differ.
@@ -280,10 +282,11 @@ def _past(roof: Roof, limit: float) -> bool:
 
 def corners(bodies: list[Body], fitted: set[str], load: str, max_turn_deg: float) -> dict[str, Any]:
     """The sharp inside corners of `bodies` across the axis `load`. The
-    faces that the features `fitted` made keep theirs."""
+    faces that the features `fitted` made keep theirs, and so do letters."""
     skin = skin_of(bodies)
     kept = {i for i, held in enumerate(skin.faces)
-            if any(_made_by(name) in fitted for name in bodies[held.body].names.names_of(held.face))}
+            if held.juts_mm > 0.0
+            or any(_made_by(name) in fitted for name in bodies[held.body].names.names_of(held.face))}
     pairs = sharp_corners(skin, LOADS[load], max_turn_deg, kept)
     return {"count": len(pairs), **_Named(bodies, skin).listed(f for pair in pairs for f in pair)}
 
@@ -302,7 +305,8 @@ Ray = tuple[float, list[tuple[str | None, tuple[int, int]]]]
 
 def wall_rays(bodies: list[Body], max_lean_deg: float) -> list[Ray]:
     """A level ray from each point of each wall of `bodies`, measured to
-    where it leaves its body."""
+    where it leaves its body. A ray across a stroke of a text, or between two
+    of its letters, measures no wall."""
     level_min = math.cos(math.radians(max_lean_deg))
     meshed = []
     for b, body in enumerate(bodies):
@@ -346,6 +350,8 @@ def wall_rays(bodies: list[Body], max_lean_deg: float) -> list[Ray]:
                 k = min(range(1, meet.NbPnt() + 1), key=meet.WParameter)
                 hit = meet.Face(k)
                 end = end_of(hit)
+                if start[0] == end[0] and start[0] in body.letter_sides:
+                    continue
                 exit_face = exits.get(end[1][1])
                 if exit_face is None:
                     exit_face = (BRepAdaptor_Surface(hit), -1.0 if hit.Orientation() == TopAbs_REVERSED else 1.0)

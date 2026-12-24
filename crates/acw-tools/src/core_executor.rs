@@ -74,6 +74,7 @@ impl Executor for CoreExecutor {
             Call::AddLoft(input) => add::feature("loft", input, ctx, model),
             Call::AddSweep(input) => add::feature("sweep", input, ctx, model),
             Call::AddBoolean(input) => add::feature("boolean", input, ctx, model),
+            Call::AddText(input) => add::text(input, ctx, model),
             // Standard parts (F-401).
             Call::AddStandardPart(input) => add::standard_part(input, ctx, model),
             Call::DeleteFeature(input) => delete::delete_feature(input, ctx, model),
@@ -218,7 +219,7 @@ fn set_parameter(
 /// parameter names, so an operation such as `cut` or an entity id is never
 /// taken for a parameter of the same name. A test holds the list against
 /// the add tools' schemas, so a new field cannot be missed.
-pub const QUANTITY_FIELDS: [&str; 27] = [
+pub const QUANTITY_FIELDS: [&str; 28] = [
     "across_corners",
     "across_flats",
     "angle",
@@ -233,6 +234,7 @@ pub const QUANTITY_FIELDS: [&str; 27] = [
     "distance",
     "distance2",
     "from",
+    "height",
     "length",
     "offset",
     "per_side",

@@ -1,10 +1,10 @@
 # Appendix B – Feature-graph schema
 
-Dec 23, 2026
+Dec 24, 2026
 
 ## Document information
 
-**Version.** 0.18, draft for review. It completes Pflichtenheft version 0.3, section 5, and architecture version 0.2, "Geometry worker, feature graph and stable references". A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.19, draft for review. It completes Pflichtenheft version 0.3, section 5, and architecture version 0.2, "Geometry worker, feature graph and stable references". A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** The R0 reference tests ACW-17 (inside one part) and ACW-18 (between two parts), in `spike/references/`. Their README has the measurements behind the rules in section 5.
 
@@ -15,6 +15,17 @@ Dec 23, 2026
 - `spike/appendix-b/check_graph.py` checks a part file against the schema and the rules in section 6.
 
 From R1, the schema in `schemas/` is generated from the Rust definition, and it must accept the same files (NF-24).
+
+### Changes in version 0.19
+
+Version 0.19 adds text on a face (ACW-99, F-101).
+
+| Area | Change |
+| --- | --- |
+| 4.3 | New feature type `text`, and "Text": what it holds, how it stands, and which copies it takes. |
+| 5.4 | A text lies on its face as a whole. |
+| 6 | Rule 13: what a text can hold. |
+| 7 | The schema version stays 1, as for the other types that were only added. |
 
 ### Changes in version 0.18
 
@@ -332,6 +343,7 @@ Every feature type of F-101 is here. "Output names" are the faces a feature name
 | `dovetail` | `on` (a face); `from` and `to` (points in the face's frame); `end` (`tail` or `slot`); `depth`; optional `width` at the face, by default 4 times the depth; `fit` | `f.side[left]` and `f.side[right]` (the flanks on each hand, walking from `from` to `to`); `f.top` (a tail's) or `f.floor` (a slot's); `f.start` and `f.end` (a slot's only where it stops inside the part) |
 | `snap_fit` | `on` (a face); `at` as for a `pin`; `end` (`hook` or `catch`); `toward` (an angle in the face's frame); `length`; `width`; `undercut`; `use` (`once` or `repeated`); `fit` | a hook's `f[<id>].side[front]` (the barb's side), `.side[back]`, `.side[left]` and `.side[right]` (on each hand, looking the way the barb points with the face's normal up), `.top`, `.chamfer` (the lead), `.under` (the barb's underside), `.face[front]` and `.face[back]` (the root's fillets); a catch's `f[<id>].side[front]` and `.side[back]` (its ends toward the arm's tip and toward its root), `.side[left]` and `.side[right]` (on each hand, looking along `toward` with the face's normal up), and `.floor` where it stops inside the part |
 | `split_joint` | `on` (a face); `at`: a list of points, each with an `id`, its place `at` and `toward` (an angle in the face's frame); `shape`; `end` (`plug` or `socket`); `length`; `width`, `depth` and `wall` as the shape takes them; `fit`, on every shape but a `lug` | `f[<id>].<role>`, with the roles in "Joints of a split part" below |
+| `text` | `on` (a face); `text`, one line; `style` (`engraved` or `raised`); `height` of a capital; `depth`; `at` (a point in the face's frame); optional `align` (`left`, `center`, `right`, default `center`); optional `angle` (default 0 deg) | an engraved text's `f.wall` and `f.floor`, a raised one's `f.outer` and `f.top`, each for all its letters |
 
 `operation` on a profile feature is `new`, `add`, `cut` or `intersect`:
 
@@ -348,7 +360,7 @@ A fillet or chamfer blends each named edge together with the edges tangent to it
 
 A shell with no opened face would give no hollow, so `open` names one face at least. A shell's names stay on the outside of the part. Inward, the faces the shell leaves alone keep their names, and the face offset from a face named `n` is `f.inner[n]`. Outward, `n` moves to the face offset from it, and the original face, now inside, becomes `f.inner[n]`. The kernel cannot open a face that meets a kept face smoothly, as a rim rounded before the shell does. The rebuild then stops with `KERNEL_FAILED` and names both faces. Round such a rim after the shell.
 
-A pattern or a mirror copies what each listed feature added to or cut from its body, as that feature made it. It adds or cuts the copies in order: copy 1 of every listed feature, then copy 2, and so on. It copies extrudes, revolves, lofts, sweeps, holes, pins, alignment pins, dovetails, snap fits, split joints, patterns and mirrors on its own body, and standard parts, whose copies stand beside the bodies too. A pattern or a mirror of standard parts alone needs no body. A listed feature that intersects is refused. One that made the body with `new` is copied as an `add`. A listed pattern or mirror gives its copies, not the features it copied: to mirror a hole together with its pattern, list both.
+A pattern or a mirror copies what each listed feature added to or cut from its body, as that feature made it. It adds or cuts the copies in order: copy 1 of every listed feature, then copy 2, and so on. It copies extrudes, revolves, lofts, sweeps, holes, pins, alignment pins, dovetails, snap fits, split joints, patterns and mirrors on its own body, a pattern text as well, and standard parts, whose copies stand beside the bodies too. A pattern or a mirror of standard parts alone needs no body. A listed feature that intersects is refused. One that made the body with `new` is copied as an `add`. A listed pattern or mirror gives its copies, not the features it copied: to mirror a hole together with its pattern, list both.
 
 A `linear` pattern moves copy `i` along its direction by `i` times `spacing`. A `polar` pattern turns copy `i` about its axis by `i` steps. With `angle` at 360 deg, the step is 360 deg / `count`, so the instances spread evenly round the turn. Below 360 deg, the step is `angle` / (`count` − 1), so the first and the last instance lie `angle` apart. A `count` of 1 makes no copies.
 
@@ -409,6 +421,13 @@ Each part stands on the plane `on` names, seen from the side its normal points t
 - **Names.** `front` is the side `toward` points to. `start` and `end` are the ends of the run: `end` lies on the left hand, looking along `toward` with the face's normal up. A plug that runs through the plate is cut to the outline of its face, so it never stands out of the part's surface, and the faces it is cut to are `outer`. An end that runs out of the part has no `start`, `end` or `floor` there.
 - Every point must lie inside the face. A cut through a hollow part leaves several faces under one name; `"expect": "all"` takes them together. The same holds for a face that an earlier feature of the joint has cut in two.
 - A joint is no thing of its own in the graph. `add_joint` writes its features on both parts (Appendix A, 2.23), and some joints are built from other types: `alignment_pin`, `dovetail` and `hole`.
+
+**Text** is a label, a number or an arrow on a flat face, cut into it (`engraved`) or standing out of it (`raised`). The graph holds the text as typed; how the letters look comes from the rules engine (architecture, "Rules engine"), so a part rebuilds the same on every system.
+
+- **Where it is.** `at` holds the end of the text that `align` names, and up and down half a capital's height. `angle` turns the text about that point, counter-clockwise as it is read.
+- **Which way is up.** On a wall, a text with an `angle` of 0 stands upright: its line runs level, and up is as far up the part as the wall allows. A wall is a face within 45 degrees of the vertical, so a leaning side and a 45 degree chamfer count. On any other face, such as a top that slopes a little, the text runs along the first axis of the face's frame. `at` is in the face's frame on both.
+- **All of it lies on the face**, and an engraved text keeps its floor (section 5.4).
+- **Copies.** A pattern copies a text. A mirror refuses it, also as part of a pattern, since a mirror image cannot be read.
 
 **Fit corrections.** Once a part is printed, the user reports how its holes, seats and joints fit (F-904). A `hole`, or the end of a joint that takes the other in, can then hold a `fit_correction`: a fit value of its own, in place of the fit table's. For example, `"fit_correction": { "printer": "bambu-lab-p1s", "material": "pla", "value": "hole_shrink", "per_side": "0.252 mm" }`.
 
@@ -500,6 +519,7 @@ A reference resolves to the faces or edges that carry its name at that point in 
 - **None:** the rebuild stops at the feature with `REF_NOT_FOUND`. The error names the feature that deleted the faces, or says that no feature made them. A reference to a suppressed feature's names is `REF_NOT_FOUND` too.
 - **Several, when it expects one:** the rebuild stops with `REF_AMBIGUOUS` and the number of pieces.
 - **A position off its face:** every boss centre, hole centre and pattern copy must lie inside the face it is placed on. A hole, or a copy of one, may also start over a round hole of the face that it covers: centred on its point and no wider than the new hole, as a second bearing seat starts over the first one's opening. Such a copy may cut nothing new. Otherwise the rebuild stops with `INVALID_INPUT` at the feature. A copy is placed on whichever face of the body it lands on: a copied hole must start inside a planar face that faces the copy's way. The right face is not enough: after an upstream edit, a point can fall into a slot or an earlier hole. ACW-17 found this; see rule 7 in `spike/references/README.md`. A copy that adds must join the body rather than stand apart from it, and a copy that cuts must take material away.
+- **A text off its face:** every letter must lie on the face as a whole, up to a thousandth of its area, and so must every letter of a copy, on the faces in the text's plane. Otherwise the rebuild stops with `INVALID_INPUT` at the text, or at the pattern that copied it, and the message gives the text's size and its face's, or the letters that reach past the edge or over a hole. An engraved text whose floor would not exist is refused the same way.
 - **A blind hole that runs out of the part:** its floor would not exist, and a feature that uses the floor would fail far from the cause. The rebuild stops with `INVALID_INPUT` at the hole, or at the pattern or mirror that copied it. Drill it through, or make it shallower.
 
 Both start guided recovery (F-214). Nothing falls back to the nearest face (F-106).
@@ -530,13 +550,14 @@ The JSON Schema checks the structure. The core then checks:
 10. **Orientation.** An `orientation` holds a `face` or an `up`, never both, and a `face` is a face name. The face need not exist any more: when an edit takes it away, or lets the part reach past it, the rebuild goes through and says that the part cannot lie that way (AD-17). No other face takes its place (F-106).
 11. **Shapes.** A shape's sizes are above zero, and a polygon has 3 to 100 sides and exactly one width. A `corner_radius` is at most half the rectangle's shorter side. A side that the largest radius takes up has no face, so a reference to it is `REF_NOT_FOUND` in the rebuild.
 12. **Accepted warnings.** `accepted` holds at most one entry for each check and target. An entry whose faces are gone covers nothing. One that does not read, such as one without its `found`, is left out. Neither stops the rebuild.
+13. **Text.** A `text` holds 1 to 60 characters that the app's lettering has, one of them no space, and its `height` and `depth` are above zero. No mirror copies one.
 
 A failed check is `INVALID_INPUT` and names the feature and the field.
 
 ## 7. Versions and migration
 
 - `schema_version` names this schema's version. A change to a feature type, a name or a reference form is a new schema version.
-- A new feature type that is only added, as `standard_part`, `pin`, `alignment_pin`, `dovetail`, `snap_fit` and `split_joint` were, changes none of the files written before it. It kept version 1, because no release reads version 1 yet. After the first release, an app that does not know the type could not read the file, so a new type is then a new version too. The same holds for an optional field that is only added, such as `fit_correction` or a part's `orientation` and `accepted`, and for a new sketch entity such as `rect`, `slot` and `polygon`.
+- A new feature type that is only added, as `standard_part`, `pin`, `alignment_pin`, `dovetail`, `snap_fit`, `split_joint` and `text` were, changes none of the files written before it. It kept version 1, because no release reads version 1 yet. After the first release, an app that does not know the type could not read the file, so a new type is then a new version too. The same holds for an optional field that is only added, such as `fit_correction` or a part's `orientation` and `accepted`, and for a new sketch entity such as `rect`, `slot` and `polygon`.
 - On open, the core backs the project up and migrates the file through every version in order (NF-22).
 - The project's other files, such as `skeleton.json` and `assembly.json`, carry versions of their own (architecture, "Files").
 - A feature type's meaning never changes under one schema version. Tools may get new versions (`add_hole@2`) that write the same feature types.

@@ -101,9 +101,9 @@ impl Place {
 /// The unit vector at `degrees` from the first axis. A quarter turn is
 /// exact. Other turns keep 12 decimals: the last digits of a sine differ
 /// between systems, and a part's version is a hash of these numbers (NF-09,
-/// AD-14). A shape stays true to form all the same, since one vector turns
-/// all of it.
-fn direction(degrees: f64) -> P {
+/// AD-14). A shape or a text stays true to form all the same, since one
+/// vector turns all of it.
+pub(crate) fn direction(degrees: f64) -> P {
     let kept = |v: f64| (v * 1e12).round() / 1e12;
     match degrees.rem_euclid(360.0) {
         0.0 => [1.0, 0.0],

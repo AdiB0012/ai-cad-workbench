@@ -1,0 +1,138 @@
+{
+  "aliases": {},
+  "bodies": [
+    "main"
+  ],
+  "features": [
+    {
+      "entities": [
+        {
+          "id": "block",
+          "rect": {
+            "centre": [
+              "0 mm",
+              "0 mm"
+            ],
+            "length": "80 mm",
+            "width": "50 mm"
+          }
+        }
+      ],
+      "id": "outline",
+      "intent": "t7",
+      "on": {
+        "plane": "XY"
+      },
+      "type": "sketch"
+    },
+    {
+      "distance": "20 mm",
+      "id": "block",
+      "intent": "t8",
+      "operation": "new",
+      "profile": "outline",
+      "type": "extrude"
+    },
+    {
+      "at": [
+        "0 mm",
+        "15 mm"
+      ],
+      "depth": "mark_depth",
+      "height": "label_h",
+      "id": "title",
+      "intent": "t9",
+      "on": {
+        "face": "block.end"
+      },
+      "style": "raised",
+      "text": "Räß 2,5",
+      "type": "text"
+    },
+    {
+      "align": "left",
+      "at": [
+        "-38 mm",
+        "10 mm"
+      ],
+      "depth": "mark_depth",
+      "height": "label_h",
+      "id": "front",
+      "intent": "t10",
+      "on": {
+        "face": "block.side[block.south]"
+      },
+      "style": "engraved",
+      "text": "← vorn",
+      "type": "text"
+    },
+    {
+      "at": [
+        "0 mm",
+        "-10 mm"
+      ],
+      "depth": "mark_depth",
+      "height": "label_h",
+      "id": "back",
+      "intent": "t11",
+      "on": {
+        "face": "block.side[block.north]"
+      },
+      "style": "engraved",
+      "text": "Ü ↑",
+      "type": "text"
+    },
+    {
+      "angle": "90 deg",
+      "at": [
+        "-34 mm",
+        "-8 mm"
+      ],
+      "depth": "mark_depth",
+      "height": "label_h",
+      "id": "up",
+      "intent": "t12",
+      "on": {
+        "expect": "all",
+        "face": "block.end"
+      },
+      "style": "engraved",
+      "text": "UP →",
+      "type": "text"
+    },
+    {
+      "at": [
+        "-16 mm",
+        "-12 mm"
+      ],
+      "depth": "mark_depth",
+      "height": "label_h",
+      "id": "number",
+      "intent": "t13",
+      "on": {
+        "expect": "all",
+        "face": "block.end"
+      },
+      "style": "engraved",
+      "text": "8",
+      "type": "text"
+    },
+    {
+      "features": [
+        "number"
+      ],
+      "id": "numbers",
+      "intent": "t14",
+      "linear": {
+        "count": "3",
+        "direction": {
+          "axis": "X"
+        },
+        "spacing": "18 mm"
+      },
+      "type": "pattern"
+    }
+  ],
+  "part": "signs",
+  "schema_version": 1
+}
