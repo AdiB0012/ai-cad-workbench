@@ -240,6 +240,49 @@ def printability(id_: Any, params: Any, kernel: Kernel) -> dict[str, Any]:
         return error(id_, REBUILD_FAILED, data["message"], data)
 
 
+def collisions(id_: Any, params: Any, kernel: Kernel) -> dict[str, Any]:
+    """The reply to `collide`: what the pairs of parts the call carries come
+    to (F-112), or the error that stopped it."""
+    if not isinstance(params, dict):
+        return error(id_, INVALID_PARAMS, "collide takes parts and pairs")
+    folder = None
+    if params.get("mesh_dir") is not None:
+        # It names where this worker may write (architecture rule 7).
+        try:
+            folder = mesh_folder(params["mesh_dir"])
+        except ValueError as err:
+            return error(id_, INVALID_PARAMS, str(err))
+    kernel.wait()
+    state, reason = kernel.status()
+    if state != "ready":
+        # The worker's own failure, not the parts': the next run tries again.
+        data = {"code": "WORKER_CRASHED", "feature": None, "message": f"the kernel did not load: {reason}"}
+        return error(id_, REBUILD_FAILED, data["message"], data)
+    from acw_geometry.collide import collide, request  # noqa: PLC0415 - after the kernel
+    from acw_geometry.query import QueryError  # noqa: PLC0415 - after the kernel
+
+    refused = request(params)
+    if refused:
+        return error(id_, INVALID_PARAMS, refused)
+    try:
+        return {"jsonrpc": "2.0", "id": id_, "result": collide(params, folder)}
+    except QueryError as err:
+        return error(id_, REBUILD_FAILED, str(err), err.data())
+    except MemoryError:
+        # The worker ran short, which says nothing about the parts.
+        data = {"code": "WORKER_CRASHED", "feature": None, "message": "the worker ran out of memory"}
+        return error(id_, REBUILD_FAILED, data["message"], data)
+    except OSError as err:
+        # No path in the message: it may hold a user name (NF-13).
+        data = {"code": "WORKER_CRASHED", "feature": None,
+                "message": f"a mesh could not be written: {err.strerror or type(err).__name__}"}
+        return error(id_, REBUILD_FAILED, data["message"], data)
+    except Exception as err:  # noqa: BLE001 - a worker bug must not end the loop
+        data = {"code": "KERNEL_FAILED", "feature": None,
+                "message": worker_bug(err)}
+        return error(id_, REBUILD_FAILED, data["message"], data)
+
+
 def export(id_: Any, params: Any, kernel: Kernel) -> dict[str, Any]:
     """The reply to `export`: the part's bodies as one file in the cache
     folder the call names (F-702), or the error that stopped it."""
@@ -317,6 +360,8 @@ def serve(inp: BinaryIO, out: BinaryIO, kernel: Kernel) -> int:
             frame.write(out, measure(id_, message.get("params"), kernel))
         elif method == "check":
             frame.write(out, printability(id_, message.get("params"), kernel))
+        elif method == "collide":
+            frame.write(out, collisions(id_, message.get("params"), kernel))
         elif method == "export":
             frame.write(out, export(id_, message.get("params"), kernel))
         elif method == "shutdown":
