@@ -74,6 +74,7 @@ import type {
   TreeSection,
   WindowInfo,
 } from './core';
+import { NO_COLLISIONS } from './collisions';
 import { learnNames } from './names.svelte';
 import { planOf, samePlan, tidy, type PlanChange } from './project-plan';
 import { Timeline } from './timeline.svelte';
@@ -87,18 +88,6 @@ const RESYNC_TRIES = 3;
  * answer of the command that caused it.
  */
 const PATCH_WAIT_MS = 250;
-
-/** Without a project, nothing is placed. */
-const NO_COLLISIONS: CollisionsView = {
-  state: 'nothing',
-  clearance_mm: null,
-  findings: [],
-  touching: [],
-  not_compared: [],
-  pair_count: 0,
-  waiting_count: 0,
-  waiting_parts: [],
-};
 
 function isFailure(value: unknown): value is Failure {
   return (

@@ -26,16 +26,22 @@
   });
   const wrong = $derived(Number.isNaN(value));
 
+  /** What the core was asked for and has not answered: Enter also ends the typing, and must not ask twice. */
+  let asked = $state<{ value: number | null } | null>(null);
+
   async function send(): Promise<void> {
-    if (typed === null || wrong) return;
+    if (typed === null || wrong || (asked && asked.value === value)) return;
     if (value === now) {
       typed = null;
       return;
     }
-    const label = value === null ? t('edit.noClearance') : t('edit.setClearance', { clearance: text.trim() });
+    const sent = typed;
+    const label = value === null ? t('edit.noClearance') : t('edit.setClearance', { clearance: sent.trim() });
+    asked = { value };
     const result = await core.edit('set_clearance', value === null ? {} : { clearance_mm: value }, label);
-    // What the core refused stays to be mended.
-    if (result?.ok) typed = null;
+    asked = null;
+    // What the core refused stays to be mended, and so does what was typed since.
+    if (result?.ok && typed === sent) typed = null;
   }
 
   function onkeydown(event: KeyboardEvent): void {

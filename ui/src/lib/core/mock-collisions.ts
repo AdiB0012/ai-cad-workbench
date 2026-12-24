@@ -2,21 +2,11 @@
 // (F-112): on the boxes that stand for the parts. Boxes turned by quarter
 // turns stay boxes, so what two of them share is a box too. The app never
 // runs this: the geometry worker compares the real shapes.
+import { NO_COLLISIONS } from '../collisions';
 import { boxFaceNames, boxMesh, mockHandle, placed, type MockBox } from './mock-mesh';
-import type { Collision, CollisionSide, CollisionsView, PlaceView } from './types';
+import type { Collision, CollisionSide, CollisionsView, PlaceView, Pose } from './types';
 
 type Vec3 = [number, number, number];
-
-export const NO_COLLISIONS: CollisionsView = {
-  state: 'nothing',
-  clearance_mm: null,
-  findings: [],
-  touching: [],
-  not_compared: [],
-  pair_count: 0,
-  waiting_count: 0,
-  waiting_parts: [],
-};
 
 /** Parts this near each other touch, in mm. */
 const TOUCH_MM = 0.01;
@@ -26,15 +16,23 @@ interface Item {
   side: Omit<CollisionSide, 'faces'>;
   min: Vec3;
   max: Vec3;
+  /** Its six faces, in the order `boxFaceNames` has them, and how it is turned. */
   faces: string[];
+  rotation: Pose['rotation'];
 }
+
+/** Where each of the six faces of a box looks, in that order: the axis, and which way along it. */
+const LOOKS = [[2, -1], [2, 1], [1, -1], [0, 1], [1, 1], [0, -1]] as const;
 
 const map = (f: (i: 0 | 1 | 2) => number): Vec3 => [f(0), f(1), f(2)];
 const rounded = (mm: number) => Math.round(mm * 1e6) / 1e6;
 
-/** The faces of an item that look at `at` from the side: the mocked parts have only six to name. */
-function faceAt({ faces, min, max }: Item, at: Vec3): string[] {
-  const off = [at[2] - min[2], max[2] - at[2], at[1] - min[1], max[0] - at[0], max[1] - at[1], at[0] - min[0]].map(Math.abs);
+/** The face of an item that is nearest to `at`, a point in it or on it. */
+function faceAt({ faces, rotation, min, max }: Item, at: Vec3): string[] {
+  const off = LOOKS.map(([axis, way]) => {
+    const along = [0, 1, 2].find((i) => Math.abs(rotation[i]![axis]!) > 0.5)! as 0 | 1 | 2;
+    return Math.abs(at[along] - (rotation[along]![axis]! * way > 0 ? max : min)[along]);
+  });
   return [faces[off.indexOf(Math.min(...off))]!];
 }
 
@@ -45,8 +43,8 @@ function itemsOf(places: PlaceView[], boxes: Map<string, MockBox>): Item[] {
     if (!box || !pose) return [];
     const names = boxFaceNames(box.feature).map(([name]) => name!);
     return [
-      { side: { place, part, item: null }, ...placed(box, pose), faces: names },
-      ...(box.bought ?? []).map(({ item, faces, ...region }) => ({ side: { place, part, item }, ...placed(region, pose), faces })),
+      { side: { place, part, item: null }, ...placed(box, pose), faces: names, rotation: pose.rotation },
+      ...(box.bought ?? []).map(({ item, faces, ...region }) => ({ side: { place, part, item }, ...placed(region, pose), faces, rotation: pose.rotation })),
     ];
   });
 }

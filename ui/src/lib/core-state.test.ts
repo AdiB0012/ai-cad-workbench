@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { NO_COLLISIONS } from './collisions';
 import { createMockCore, defaultModels, emptyChat } from './core/mock';
 import { mockFits } from './core/mock-fits';
 import { MockPrinters } from './core/mock-printers';
@@ -14,6 +15,7 @@ const EMPTY: Slices = {
   bought: [],
   skeleton: [],
   places: [],
+  collisions: NO_COLLISIONS,
   plates: [],
   plan: { items: [], questions: [], next: [], unplanned: [] },
   history: { undo: [], redo: [], stamp: 0, reading: false },

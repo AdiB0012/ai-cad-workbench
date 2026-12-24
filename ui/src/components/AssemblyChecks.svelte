@@ -51,7 +51,7 @@
       actions.register({
         id: 'clash.all',
         label: () => (all ? 'clash.fewer' : 'clash.all'),
-        params: () => ({ count: core.collisions.findings.length }),
+        params: () => ({ count: String(core.collisions.findings.length) }),
         palette: false,
         run: () => (all = !all),
       }),
@@ -90,7 +90,7 @@
   {#if view.mode === 'assemble'}
     {#each listed as found (clashKey(found))}
       {@const status = found.kind === 'overlap' ? 'fail' : 'warn'}
-      <li class="finding" data-check="collision" data-status={status} tabindex="-1">
+      <li data-check="collision" data-status={status} tabindex="-1">
         <span class={['badge', status]} aria-hidden="true"></span>
         <span class="label">{clashLabel(found)}</span>
         <span class="detail">{clashDetail(found)}</span>
@@ -99,10 +99,10 @@
       </li>
     {/each}
     {#if findings.length > FIRST}
-      <li class="finding"><ActionButton id="clash.all" variant="text" /></li>
+      <li><ActionButton id="clash.all" variant="text" /></li>
     {/if}
     {#each core.collisions.not_compared as { places, message } (places.join())}
-      <li class="finding" data-check="not_compared" data-status="not_checked">
+      <li data-check="not_compared" data-status="not_checked">
         <span class="badge none" aria-hidden="true"></span>
         <span class="label">{t('clash.notCompared')}</span>
         <span class="detail">{t('clash.notComparedWhy', { places: places.join(', '), why: message })}</span>
@@ -110,7 +110,7 @@
       </li>
     {/each}
     {#if touching}
-      <li class="finding" data-check="touching" data-status="pass">
+      <li data-check="touching" data-status="pass">
         <span class="badge pass" aria-hidden="true"></span>
         <span class="label">{t('clash.touching')}</span>
         <span class="detail">{t('clash.touchingDetail', { pairs: touching })}</span>
@@ -141,9 +141,5 @@
     list-style: none;
     margin: 0;
     padding: 0 0 4px;
-  }
-  /* What was found stands a little in, under the row that counts it. */
-  .finding {
-    padding-left: 28px;
   }
 </style>

@@ -217,6 +217,10 @@
         return t('plan.checksPass', { part });
       case 'fits_target':
         return t('plan.fitsTarget', { part });
+      case 'no_collisions': {
+        const free = a.part ? t('plan.noCollisionsOf', { part }) : t('plan.noCollisions');
+        return a.min_mm ? t('plan.apart', { free, min: mm(a.min_mm) }) : free;
+      }
     }
   }
 
@@ -231,21 +235,25 @@
 
   /**
    * The check of the assertion at `index`. A verdict of the whole plan has
-   * one check per assertion, in order, and then one per key size and one per
-   * component, so it goes by place; any other goes by id, and an assertion it did not measure waits.
+   * one check per assertion, in order, and then the core's own, so it goes by
+   * place; any other goes by id, and an assertion it did not measure waits.
    */
   function markOf(a: PlanAssertion, index: number): { mark: Mark; check: PlanCheck | undefined } {
-    const whole = checks.filter((c) => !c.id.startsWith(SIZE) && !c.id.startsWith(COMPONENT)).length === shown.assertions.length;
+    // No assertion's id has a dot, and each of the core's own has one.
+    const whole = checks.filter((c) => !c.id.includes('.')).length === shown.assertions.length;
     return marked(whole ? checks[index] : checks.find((c) => c.id === a.id));
   }
 
-  /** What Verify's checks of the key sizes are named with; no assertion's id has a dot. */
+  /** What Verify's checks of the key sizes are named with. */
   const SIZE = 'parameters.';
   const sizeMark = ({ name }: PlanParameter) => marked(checks.find((c) => c.id === `${SIZE}${name}`));
 
   /** Verify's own checks of the bought components in the plan's parts (F-404), named with the part and the feature. */
   const COMPONENT = 'components.';
   const mounted = $derived(checks.filter((c) => c.id.startsWith(COMPONENT)));
+
+  /** Verify's own check of how the parts that the build placed or changed go together with the others (F-112). */
+  const together = $derived(checks.find((c) => c.id === 'assembly.collisions'));
 
   function mountedName(id: string): string {
     const [part = '', feature = ''] = id.slice(COMPONENT.length).split('.');
@@ -353,6 +361,7 @@
         {#each shown.assertions as a, i (i)}{@render checked(describe(a), markOf(a, i))}{/each}
         <!-- F-414: a mount that holds still says which sizes nobody has measured. -->
         {#each mounted as c (c.id)}{@render checked(t('plan.component', { component: mountedName(c.id) }), marked(c), true)}{/each}
+        {#if together}{@render checked(t('plan.noCollisions'), marked(together), true)}{/if}
       </ul>
       {#if plan.verdict && plan.rounds > 1}<p class="note">{t('plan.rounds', { rounds: String(plan.rounds) })}</p>{/if}
       {#if edited}<p class="note">{t('plan.edited')}</p>{/if}

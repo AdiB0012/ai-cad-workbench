@@ -12,6 +12,18 @@ import type { FaceAt } from './viewport/scene';
 import type { ParsedMesh } from './viewport/mesh';
 import type { Stand } from './viewport/stands';
 
+/** Without a project, or a part at a place, nothing is compared. */
+export const NO_COLLISIONS: CollisionsView = {
+  state: 'nothing',
+  clearance_mm: null,
+  findings: [],
+  touching: [],
+  not_compared: [],
+  pair_count: 0,
+  waiting_count: 0,
+  waiting_parts: [],
+};
+
 /** The least and the most clearance `set_clearance` takes, in mm: above the first, up to the second. */
 export const CLEARANCE_MM = [0, 100] as const;
 

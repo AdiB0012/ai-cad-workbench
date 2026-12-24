@@ -71,6 +71,7 @@ import type {
   ToolError,
   Verdict,
 } from './types';
+import { NO_COLLISIONS } from '../collisions';
 import { nameTaken, readable, tidied } from '../names.svelte';
 import { mockPictures } from './mock-pictures';
 import { mockMeasure, mockSelect, mockSide, partMeshes, refreshSelected, type MockBox } from './mock-mesh';
@@ -86,7 +87,7 @@ import {
   NO_LAYOUT,
   type MockLayout,
 } from './mock-assembly';
-import { mockCollisions, NO_COLLISIONS } from './mock-collisions';
+import { mockCollisions } from './mock-collisions';
 import { MOCK_MODELED, mockLifecycle, mockPartVersion, mockPrint, mockVersion, noLifecycleFacts, openingPrints, prepare } from './mock-lifecycle';
 import MENU_TOOLS from './mock-tools.json';
 import { brokenInput, evaluated, namesIn, settled, valueOf, volume } from './mock-model';
@@ -2938,6 +2939,7 @@ export function createMockCore(
       bought: [],
       skeleton: [],
       places: [],
+      collisions: NO_COLLISIONS,
       plates: [],
       plan: NO_PLAN,
       history: { ...structuredClone(project.history), stamp: 0, reading: false },
