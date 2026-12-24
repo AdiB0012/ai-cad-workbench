@@ -32,7 +32,8 @@
 //!   where one number is that wall's thickness, and a text that is too small to
 //!   the height its letters need.
 //! - A counterbore that opens downward gets a sacrificial bridge
-//!   ([`acw_rules::hole::sacrificial_mm`]).
+//!   ([`acw_rules::hole::sacrificial_mm`]), and a bearing's seat a shoulder in
+//!   steps ([`acw_rules::hole::ShoulderSteps`]).
 //! - The part is turned: the best-scored way to lie that has no such finding
 //!   (F-506).
 
@@ -766,10 +767,10 @@ impl FindingSearch {
             .find(|id| !taken(id))
     }
 
-    // ---- Sacrificial bridges -----------------------------------------------
+    // ---- Bridges -----------------------------------------------------------
 
-    /// A bridge over the counterbores, nut pockets and seats whose ceiling is
-    /// among `faces`.
+    /// A sacrificial bridge over the counterbores and nut pockets whose
+    /// ceiling is among `faces`, and steps for the seats whose shoulder is.
     fn bridges(&self, faces: &[FaceName]) -> Vec<Candidate> {
         let mut first: Vec<Closed> = Vec::new();
         let mut then: Vec<Closed> = Vec::new();
@@ -835,11 +836,15 @@ impl FindingSearch {
                     call
                 })
                 .collect();
+            let (seats, holes) = ids(holes.iter().map(|c| &c.hole))
+                .into_iter()
+                .partition(|id| {
+                    self.feature(id, "hole")
+                        .is_some_and(|hole| text(hole, "kind") == Some("bearing_seat"))
+                });
             Some(Candidate {
                 kind: Kind::Bridge,
-                action: FixAction::Bridge {
-                    holes: ids(holes.iter().map(|c| &c.hole)),
-                },
+                action: FixAction::Bridge { holes, seats },
                 calls,
             })
         };

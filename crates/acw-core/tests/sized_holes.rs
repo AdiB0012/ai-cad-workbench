@@ -386,6 +386,11 @@ fn face_names_follow_the_kind() {
         "h[a].bridge",
     )
     .unwrap();
+    named(
+        json!({ "kind": "bearing_seat", "size": "608", "bridge": true }),
+        "h[a].bridge",
+    )
+    .unwrap();
     for (hole, name, says) in [
         (
             json!({ "kind": "captive_nut" }),
@@ -575,6 +580,41 @@ fn a_bridge_is_one_layer_of_the_target_thick() {
     assert!(build.fits.is_empty());
 }
 
+/// F-505: a bearing's shoulder is not closed but built in steps, one layer
+/// each. How many depends on what the target's nozzle prints as a ledge.
+#[test]
+fn a_seat_with_a_bridge_gets_the_steps_of_its_shoulder() {
+    let steps = |nozzle_mm: f64| {
+        let mut target = target(&pla_default());
+        target["nozzle"] = json!({ "diameter_mm": nozzle_mm });
+        let seat = json!({ "kind": "bearing_seat", "size": "625", "bridge": true });
+        let state = state(graph(seat), Some(target));
+        let values = state.params().evaluate();
+        let build = part_build(&state, "plate", &values).unwrap().unwrap();
+        let hole = hole_request(&build).clone();
+        let opening = hole["opening_d_mm"].as_f64().unwrap();
+        let across = hole["bridge_steps"]["across_mm"].as_f64().unwrap();
+        assert!(across < opening && opening - across < 0.05);
+        (
+            hole["bridge_mm"].clone(),
+            hole["bridge_steps"]["sides"].clone(),
+        )
+    };
+    assert_eq!(steps(0.4), (json!(0.2), json!([4, 8])));
+    assert_eq!(steps(0.2), (json!(0.1), json!([4, 8, 16])));
+    // No other hole has them, and a plain seat has none either.
+    let nut = built(
+        json!({ "kind": "captive_nut", "bridge": true }),
+        &pla_default(),
+    );
+    assert!(hole_request(&nut).get("bridge_steps").is_none());
+    let plain = built(
+        json!({ "kind": "bearing_seat", "size": "625" }),
+        &pla_default(),
+    );
+    assert!(hole_request(&plain).get("bridge_steps").is_none());
+}
+
 #[test]
 fn a_hole_that_cannot_have_a_roof_or_a_bridge_says_why() {
     let roof = json!({ "shape": "teardrop", "toward": "90 deg" });
@@ -618,5 +658,11 @@ fn a_hole_that_cannot_have_a_roof_or_a_bridge_says_why() {
                         "bridge": true });
     let (_, field, msg) = refused(&state(graph(plain), None));
     assert_eq!(field, "bridge");
-    assert!(msg.contains("one layer thick, and"), "{msg}");
+    assert!(
+        msg.contains("a sacrificial bridge is one layer thick, and"),
+        "{msg}"
+    );
+    let seat = json!({ "kind": "bearing_seat", "size": "625", "bridge": true });
+    let (_, field, msg) = refused(&state(graph(seat), None));
+    assert_eq!(field, "kind", "{msg}");
 }

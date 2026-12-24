@@ -2943,7 +2943,7 @@
             "$ref": "#/$defs/id"
           },
           "bridge": {
-            "description": "One layer closes the narrower hole over a counterbore, nut or seat,\nso that it prints without support; drilled out after the print.",
+            "description": "Prints without support: a layer to drill out closes the narrower hole\nover a counterbore or nut; a seat's shoulder is built in steps.",
             "type": "boolean"
           },
           "depth_mm": {
@@ -3032,7 +3032,7 @@
             "$ref": "#/$defs/bbox_mm"
           },
           "bridge_mm": {
-            "description": "How thick the layer is that closes a hole with a bridge",
+            "description": "How thick the layer is that closes a hole with a bridge, or each step\nof a bearing seat's shoulder",
             "format": "double",
             "type": "number"
           },

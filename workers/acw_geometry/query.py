@@ -450,7 +450,9 @@ def _faces(state: Replay, near: list[float] | None) -> list[dict[str, Any]]:
     from it."""
     point = None if near is None else BRepBuilderAPI_MakeVertex(gp_Pnt(*near)).Vertex()
     named: dict[str, list[TopoDS_Face]] = {}
+    pieces: dict[str, int] = {}
     for body in state.solids():
+        pieces.update(body.names.pieces)
         for name, faces in body.names.faces.items():
             named.setdefault(name, []).extend(faces)
     standard = {name for held in state.standard.values() for name in held.names.faces}
@@ -458,7 +460,7 @@ def _faces(state: Replay, near: list[float] | None) -> list[dict[str, Any]]:
     for name, faces in sorted(named.items()):
         if not faces:
             continue
-        entry: dict[str, Any] = {"name": name, **_report(faces),
+        entry: dict[str, Any] = {"name": name, **_report(faces, pieces.get(name, 1)),
                                  "area_mm2": _area(faces, None)}
         if name in standard:
             entry["standard_part"] = True
