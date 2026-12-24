@@ -1,0 +1,31 @@
+# Scratch for ACW-203: measured once on the branch, never merged.
+name: Probe
+on:
+  push:
+    branches: [claude/project-thread-przie0]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - run: npm ci
+        working-directory: ui
+      - run: npx playwright install --with-deps chromium
+        working-directory: ui
+      - run: nproc; grep -m1 "model name" /proc/cpuinfo
+      - run: REP=25 npx playwright test zz-probe viewport.spec views.spec checks.spec joints.spec --workers=2 --reporter=list 2>&1 | grep -aE "^ok |^SLOW|passed|failed" || true
+        working-directory: ui
+      - run: REP=10 npx playwright test zz-hit viewport.spec --workers=2 --reporter=list 2>&1 | grep -aE "^hit |passed|failed" || true
+        working-directory: ui
