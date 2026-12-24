@@ -6,8 +6,8 @@
 
 use acw_agent::saved::{CHAT_SCHEMA_VERSION, Origin, head};
 use acw_agent::{
-    Answered, Cause, Check, Confirm, Conversation, Depth, Finished, Host, Look, Outcome, PlanInput,
-    PlanState, Ran, State, Status, USE_TOOL, Verdict, Waiting,
+    Answered, Assertion, Cause, Check, Confirm, Conversation, Depth, Finished, Host, Look, Outcome,
+    PlanInput, PlanState, Ran, State, Status, USE_TOOL, Verdict, Waiting,
 };
 use acw_gateway::{Abilities, Usage};
 use acw_gateway::{ChatRequest, GatewayError, Opaque, Part, Price, Reply, Role, Stop, ToolCall};
@@ -41,6 +41,10 @@ impl Host for App {
     fn verify(&mut self, _: &PlanInput, _: Depth, _: Option<&[String]>) -> Verdict {
         self.full.clone()
     }
+    fn measure(&mut self, _: &[Assertion]) -> Vec<Check> {
+        Vec::new()
+    }
+
     fn confirm(&mut self, _: &Context, call: &ToolCall) -> Option<Confirm> {
         (call.name == "export").then_some(Confirm::AfterOutsideText)
     }

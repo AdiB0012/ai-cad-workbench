@@ -528,6 +528,9 @@ impl<T, const MIN: usize, const MAX: usize> List<T, MIN, MAX> {
     pub fn iter(&self) -> std::slice::Iter<'_, T> {
         self.0.iter()
     }
+    pub fn iter_mut(&mut self) -> std::slice::IterMut<'_, T> {
+        self.0.iter_mut()
+    }
     pub fn len(&self) -> usize {
         self.0.len()
     }
