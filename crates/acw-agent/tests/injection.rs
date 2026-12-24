@@ -13,8 +13,8 @@
 #![allow(clippy::unwrap_used)]
 
 use acw_agent::{
-    Answered, Cause, Confirm, Conversation, Depth, Finished, Host, Look, Outcome, PlanInput,
-    SYSTEM, USE_TOOL, Verdict, Waiting,
+    Answered, Assertion, Cause, Check, Confirm, Conversation, Depth, Finished, Host, Look, Outcome,
+    PlanInput, SYSTEM, USE_TOOL, Verdict, Waiting,
 };
 use acw_gateway::{ChatRequest, Part, Reply, Stop, ToolCall, Usage};
 use acw_tools::spec::{Effect, Risk};
@@ -108,6 +108,10 @@ impl Host for App {
 
     fn verify(&mut self, _: &PlanInput, _: Depth, _: Option<&[String]>) -> Verdict {
         Verdict { checks: Vec::new() }
+    }
+
+    fn measure(&mut self, _: &[Assertion]) -> Vec<Check> {
+        Vec::new()
     }
 
     fn confirm(&mut self, ctx: &Context, call: &ToolCall) -> Option<Confirm> {

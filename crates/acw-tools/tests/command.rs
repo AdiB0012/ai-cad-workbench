@@ -315,8 +315,10 @@ fn every_offered_tool_has_an_executor() {
     // A model building in the act phase may call each `read` and `propose`
     // tool it is offered, and the right-click menu offers the same tools
     // (AC-23). The menu leaves out a tool without an executor, so each of
-    // them must be on it. The core's refusal of a tool without one is
-    // tested with the core's executor.
+    // them must be on it, but `correct_checks`: a menu has no plan whose
+    // checks it could correct, and `tests/correct_checks.rs` runs it. The
+    // core's refusal of a tool without one is tested with the core's
+    // executor.
     let registry = Registry::new();
     let offered: Vec<String> = acw_tools::catalogue::menu_tools(&registry)
         .iter()
@@ -328,6 +330,7 @@ fn every_offered_tool_has_an_executor() {
         .filter(|entry| {
             matches!(entry.spec.effect, Effect::Read | Effect::Propose)
                 && acw_tools::policy::offered(entry.spec, &act)
+                && !acw_tools::policy::needs_a_build(entry.spec)
                 && !offered.contains(&entry.spec.id())
         })
         .map(|entry| entry.spec.id())

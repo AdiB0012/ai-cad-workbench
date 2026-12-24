@@ -5,8 +5,8 @@
 
 use acw_agent::proposal::{Proposal, ProposalInput, ProposalState};
 use acw_agent::{
-    Attached, Called, Confirm, Conversation, Entry, Limit, Limits, Plan, PlanState, Question, Ran,
-    Reached, State, Verdict, Waiting,
+    Attached, Called, Check, Confirm, Conversation, Entry, Limit, Limits, Plan, PlanState,
+    Question, Ran, Reached, State, Verdict, Waiting,
 };
 use acw_core::project_plan::ProjectPlan;
 use acw_gateway::{Abilities, Role};
@@ -201,8 +201,12 @@ pub struct PlanView {
     /// `None` when the plan fits them.
     pub raises: Option<RaisesView>,
     /// The last Verify of the build: what the core measured, not what the
-    /// model said (AD-18).
+    /// model said (AD-18). A check whose correction the user said yes to
+    /// stands as the correction was measured.
     pub verdict: Option<Verdict>,
+    /// The checks of the plan the model says were wrong, not the part, once
+    /// the change waits for the user: they decide on each (F-204).
+    pub corrections: Vec<CorrectionView>,
     /// How many times Verify measured the build.
     pub rounds: usize,
     /// Whether the assistant looked at pictures of the build as it stands
@@ -211,6 +215,23 @@ pub struct PlanView {
     pub seen: Option<bool>,
     /// The reply the build ended with.
     pub ended: Option<u64>,
+}
+
+/// A check of the plan and what it is to be instead, side by side. The
+/// model gives the new range or face and its reason; the numbers are the
+/// core's (AD-18).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct CorrectionView {
+    /// The check as the user approved it, and what the core measured for it.
+    pub planned: Value,
+    pub was: Check,
+    /// The check as the model would have it, and what the core measured.
+    pub corrected: Value,
+    pub now: Check,
+    /// What was wrong with it, in the model's words.
+    pub reason: String,
+    /// The user said yes: the plan's check counts as corrected.
+    pub accepted: bool,
 }
 
 /// A project plan the model proposed, or a change to the one there is
@@ -498,11 +519,42 @@ fn plan(card: &Plan, limits: Limits) -> PlanView {
         proposed: json(&card.proposed),
         approved: card.approved.as_ref().map(json),
         raises: raises(card, limits),
-        verdict: card.verdict.clone(),
+        verdict: card.result(),
+        corrections: corrections(card),
         rounds: card.rounds,
         seen: card.seen,
         ended: card.ended,
     }
+}
+
+/// The corrections the user decides on, or did. A build that goes on can
+/// still mend the part instead, so its card has none yet.
+fn corrections(card: &Plan) -> Vec<CorrectionView> {
+    let (PlanState::Review | PlanState::Accepted | PlanState::Rejected | PlanState::Lost) =
+        card.state
+    else {
+        return Vec::new();
+    };
+    let planned = card.approved.as_ref().unwrap_or(&card.proposed);
+    let was = card.verdict.iter().flat_map(|verdict| &verdict.checks);
+    let json = |check| serde_json::to_value(check).unwrap_or_default();
+    card.corrections
+        .iter()
+        .filter_map(|correction| {
+            let own = planned
+                .assertions
+                .iter()
+                .find(|check| check.id.as_str() == correction.id())?;
+            Some(CorrectionView {
+                planned: json(own),
+                was: was.clone().find(|c| c.id == correction.id())?.clone(),
+                corrected: json(&correction.check),
+                now: correction.measured.clone(),
+                reason: correction.reason.clone(),
+                accepted: correction.accepted,
+            })
+        })
+        .collect()
 }
 
 /// The project plan `planned` with what `input` proposes, as the card shows

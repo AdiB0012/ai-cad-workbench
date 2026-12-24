@@ -1224,6 +1224,7 @@
                     "size",
                     "hole",
                     "clearance",
+                    "axis_distance",
                     "checks_pass",
                     "fits_target"
                   ]
@@ -1248,11 +1249,15 @@
                 },
                 "ref": {
                   "$ref": "#/$defs/face_name",
-                  "description": "clearance: the face the distance is measured from (Appendix B, 5.1)"
+                  "description": "clearance: the face the distance is measured from (Appendix B, 5.1). axis_distance: the wall of the hole whose middle it is measured from"
                 },
                 "to": {
                   "$ref": "#/$defs/face_name",
-                  "description": "clearance: the face the distance is measured to"
+                  "description": "clearance and axis_distance: the face the distance is measured to; for axis_distance a flat face, or the wall of another hole"
+                },
+                "to_part": {
+                  "$ref": "#/$defs/id",
+                  "description": "clearance and axis_distance: the part `to` is of, when it is another one. Both stand in the project then"
                 },
                 "min_mm": {
                   "type": "number"
@@ -1350,6 +1355,116 @@
         },
         "measure": {
           "plan": "plan-0003"
+        }
+      }
+    },
+    {
+      "name": "correct_checks",
+      "version": 1,
+      "group": "project",
+      "effect": "read",
+      "risk": "safe",
+      "executor": [
+        "core"
+      ],
+      "summary": "Another range or face for a check of the plan that fails though the part is right (F-204, AD-18). It has to hold on the build as it is, and the user decides.",
+      "requirements": [
+        "F-204"
+      ],
+      "input": {
+        "type": "object",
+        "required": [
+          "checks"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "checks": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 8,
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "reason"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "$ref": "#/$defs/id",
+                  "description": "The check's id in the plan. A field left out stays as planned"
+                },
+                "min_mm": {
+                  "type": "number",
+                  "description": "The new range takes the place of the old one whole: a bound left out is gone"
+                },
+                "max_mm": {
+                  "type": "number"
+                },
+                "kind": {
+                  "enum": [
+                    "clearance",
+                    "axis_distance"
+                  ],
+                  "description": "For a check between two faces: how it measures"
+                },
+                "ref": {
+                  "$ref": "#/$defs/face_name",
+                  "description": "Another face to measure from"
+                },
+                "to": {
+                  "$ref": "#/$defs/face_name",
+                  "description": "Another face to measure to"
+                },
+                "to_part": {
+                  "$ref": "#/$defs/id",
+                  "description": "The part `to` is of. The check's own part when it is none other"
+                },
+                "reason": {
+                  "type": "string",
+                  "minLength": 10,
+                  "maxLength": 300,
+                  "description": "What was wrong with the check, for the user who decides"
+                }
+              }
+            }
+          }
+        }
+      },
+      "measure": {
+        "type": "object",
+        "required": [
+          "proposed"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "proposed": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/id"
+            },
+            "description": "The checks whose correction holds on the build and waits for the user"
+          }
+        }
+      },
+      "errors": [
+        "INVALID_INPUT"
+      ],
+      "example": {
+        "input": {
+          "checks": [
+            {
+              "id": "length",
+              "max_mm": 81.1,
+              "min_mm": 80.9,
+              "reason": "I left out the eyes at both ends: 4.5 + 70 + 6.5 mm is 81 mm"
+            }
+          ]
+        },
+        "measure": {
+          "proposed": [
+            "length"
+          ]
         }
       }
     },

@@ -62,6 +62,12 @@ impl Executor for CoreExecutor {
             // The turn ends and waits for the answers; nothing changes.
             Call::AskQuestions(_) => Ok(Outcome::measured(&json!({}))),
             Call::SubmitPlan(input) => Ok(submit_plan(input)),
+            // The turn loop held it against the plan and the build before it
+            // ran; the card waits for the user (F-204).
+            Call::CorrectChecks(input) => {
+                let ids: Vec<&str> = input.checks.iter().map(|check| check.id.as_str()).collect();
+                Ok(Outcome::measured(&json!({ "proposed": ids })))
+            }
             // The project plan (F-901): what is proposed waits on a card, and
             // what the user says is kept.
             Call::ProposeProjectPlan(input) => project_plan::propose(input, model),

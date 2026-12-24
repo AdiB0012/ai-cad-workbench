@@ -11,6 +11,9 @@ use std::sync::{Arc, Mutex};
 use acw_core::rebuild::part_version;
 use acw_core::transaction::NoJournal;
 use acw_core::{Author, ChangeSet, Intent, Pose, ProjectState, Transactions};
+use acw_tools::registry::Validate;
+use acw_tools::tools::submit_plan::SubmitPlanInput;
+use acw_tools::verify::{Depth, Status};
 use acw_tools::{
     Actor, CommandPath, Context, CoreExecutor, Envelope, ErrorCode, Geometry, MemoryLog, Moved,
     Phase, Placed, Registry, Request, Sinks, ToolError,
@@ -1038,4 +1041,127 @@ fn an_error_of_the_second_part_names_it() {
     *kernel.refuses.lock().unwrap() = Some(stopped(ErrorCode::KernelFailed));
     let err = measure(&mut path, &kernel, gap).0.error.unwrap();
     assert_eq!(err.part.as_deref(), Some("wheel"));
+}
+
+/// What Verify says of a single clearance on the car, and what the worker
+/// was asked for it.
+fn clearance(
+    path: &mut CommandPath,
+    kernel: &Kernel,
+    depth: Depth,
+    fields: Value,
+) -> (acw_tools::verify::Check, Vec<Value>) {
+    let mut assertion = json!({ "id": "gap", "kind": "clearance", "min_mm": 5 });
+    for (field, value) in fields.as_object().unwrap() {
+        assertion[field] = value.clone();
+    }
+    let plan: SubmitPlanInput =
+        serde_json::from_value(json!({ "steps": ["Put it there"], "assertions": [assertion] }))
+            .unwrap();
+    plan.validate().unwrap();
+    kernel.queries.lock().unwrap().clear();
+    let mut verdict = path.verify(&plan, depth, None);
+    let asked = std::mem::take(&mut *kernel.queries.lock().unwrap());
+    // The parts it names hold no component, so there is no check but this.
+    assert_eq!(verdict.checks.len(), 1, "{verdict:?}");
+    (verdict.checks.remove(0), asked)
+}
+
+/// ACW-206 (F-204, F-111): a check measures from a face of one part to a
+/// face of another, where the two stand. A part in several places counts
+/// with the one that comes closest.
+#[test]
+fn a_check_measures_to_a_face_of_another_part_where_the_two_stand() {
+    let kernel = Kernel::default();
+    let mut path = car(&kernel);
+    let gap = json!({ "part": "wheel", "ref": "rim.end", "to": "floor.end", "to_part": "chassis" });
+    let (check, asked) = clearance(&mut path, &kernel, Depth::Quick, gap.clone());
+    assert_eq!(check.status, Status::Pending);
+    assert!(asked.is_empty());
+
+    let (check, asked) = clearance(&mut path, &kernel, Depth::Full, gap.clone());
+    assert_eq!(
+        (check.status, check.measured_mm),
+        (Status::Passed, Some(6.0))
+    );
+    let places: Vec<Value> = ["wheel_fl", "wheel_fr", "wheel_rl", "wheel_rr"]
+        .map(|place| {
+            let pose = pose(&mut path, place);
+            json!({ "rotation": pose.rotation, "move_mm": pose.move_mm })
+        })
+        .into();
+    let at: Vec<Value> = asked.iter().map(|a| a["measure"]["at"].clone()).collect();
+    assert_eq!(at, places);
+    assert!(
+        asked
+            .iter()
+            .all(|a| a["measure"]["to"]["part"]["part"] == "chassis")
+    );
+    assert_eq!(asked[0]["measure"]["what"], "distance");
+
+    let mut wide = gap.clone();
+    wide["min_mm"] = json!(7);
+    let (check, _) = clearance(&mut path, &kernel, Depth::Full, wide);
+    assert_eq!(
+        check.detail.as_deref(),
+        Some(
+            "the distance from rim.end to floor.end of chassis is 6 mm; the plan wants at least 7 mm"
+        )
+    );
+
+    // From the middle of the wheel's bore.
+    let mut middle = gap;
+    (middle["kind"], middle["ref"]) = (json!("axis_distance"), json!("bore[a].wall"));
+    let (check, asked) = clearance(&mut path, &kernel, Depth::Full, middle);
+    assert_eq!(check.status, Status::Passed);
+    assert_eq!(asked[0]["measure"]["what"], "axis_distance");
+}
+
+#[test]
+fn a_check_between_two_parts_says_what_is_missing() {
+    let kernel = Kernel::default();
+    let mut path = open(&parts(), &kernel);
+    let gap =
+        json!({ "part": "nose", "ref": "shell.start", "to": "floor.end", "to_part": "chassis" });
+    let (check, _) = clearance(&mut path, &kernel, Depth::Full, gap.clone());
+    assert_eq!(check.status, Status::Failed);
+    let why = check.detail.unwrap();
+    assert!(
+        why.contains("nose does not stand in the project yet"),
+        "{why}"
+    );
+    let mut nobody = gap;
+    nobody["to_part"] = json!("wing");
+    let why = clearance(&mut path, &kernel, Depth::Full, nobody)
+        .0
+        .detail
+        .unwrap();
+    assert!(why.contains("there is no part \"wing\""), "{why}");
+}
+
+/// The plan of 2026-12-24 named a face of the bulkhead as one of the nose.
+/// The message says whose it is.
+#[test]
+fn a_face_of_another_part_is_named_with_that_part() {
+    let kernel = Kernel::default();
+    let mut path = car(&kernel);
+    let mut why = |from: &str, to: &str| {
+        let missing = ToolError::new(ErrorCode::RefNotFound, "no feature made this face");
+        *kernel.refuses.lock().unwrap() = Some(missing);
+        let gap = json!({ "part": "nose", "ref": from, "to": to });
+        let (check, _) = clearance(&mut path, &kernel, Depth::Full, gap);
+        assert_eq!(check.status, Status::Failed);
+        check.detail.unwrap()
+    };
+    let named = why("shell.start", "floor.end");
+    assert!(
+        named.ends_with(
+            "no feature made this face. nose has no face floor.end, but chassis has: a face of \
+             another part goes in `to`, and that part in `to_part`"
+        ),
+        "{named}"
+    );
+    // A name no part has gets no such hint, and neither does one it has.
+    let nowhere = why("shell.start", "wing.end");
+    assert!(nowhere.ends_with("no feature made this face"), "{nowhere}");
 }

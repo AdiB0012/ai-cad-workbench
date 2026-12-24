@@ -2007,17 +2007,19 @@ export interface PlanParameter {
 /** One check the core measures in Verify (F-204, AD-18). The fields beyond `id`, `kind` and `part` depend on the kind. */
 export interface PlanAssertion {
   id: string;
-  kind: 'size' | 'hole' | 'clearance' | 'checks_pass' | 'fits_target';
+  kind: 'size' | 'hole' | 'clearance' | 'axis_distance' | 'checks_pass' | 'fits_target';
   part?: string;
   axis?: 'X' | 'Y' | 'Z';
   /** hole: the feature that makes the holes. */
   feature?: string;
   /** hole: one hole of the feature. */
   point?: string;
-  /** clearance: the face measured from, by its Appendix B name. */
+  /** clearance: the face measured from, by its Appendix B name. axis_distance: the wall of the hole measured from the middle of. */
   ref?: string;
-  /** clearance: the face measured to. */
+  /** clearance and axis_distance: the face measured to. */
   to?: string;
+  /** clearance and axis_distance: the part `to` is of, when it is another. */
+  to_part?: string;
   min_mm?: number;
   max_mm?: number;
   hole_kind?: string;
@@ -2060,6 +2062,19 @@ export interface PlanRaises {
   tokens: number | null;
 }
 
+/** A check of the plan and what the assistant would have instead, each with what the core measured for it (F-204, AD-18). */
+export interface ChatCorrection {
+  /** The check as the user approved it. */
+  planned: PlanAssertion;
+  was: PlanCheck;
+  corrected: PlanAssertion;
+  now: PlanCheck;
+  /** What was wrong with it, in the assistant's words. */
+  reason: string;
+  /** The user said yes. Without it the check stays failed. */
+  accepted: boolean;
+}
+
 /** A plan card under the reply that proposed it (F-204). */
 export interface ChatPlan {
   /** The reply that proposed it. */
@@ -2071,8 +2086,10 @@ export interface ChatPlan {
   approved: PlanInput | null;
   /** What its build may use beyond the user's limits per request, while the plan waits for approval; `null` when it fits them (F-209). */
   raises: PlanRaises | null;
-  /** The last Verify of the build. */
+  /** The last Verify of the build, with the corrections the user said yes to. */
   verdict: Verdict | null;
+  /** The checks of the plan the assistant says were wrong, once the build waits for the user, who decides on each (F-204). */
+  corrections: ChatCorrection[];
   /** How many times Verify measured the build. */
   rounds: number;
   /** The reply the build ended with. */
@@ -2547,6 +2564,8 @@ export interface Commands {
   chat_accept: { args: { label: string }; result: Applied };
   /** Rejects the build's change: nothing of it is kept (F-205). */
   chat_reject: { args: NoArgs; result: Applied };
+  /** Says yes to the correction of the check `check` of the plan of the reply `plan`, or takes the yes back, while the change waits (F-204, AD-18). */
+  chat_correct: { args: { plan: number; check: string; yes: boolean }; result: Applied };
   /**
    * Accepts the project plan the reply `reply` proposed: it is the user's edit, one undo step named `label` (F-901).
    * `plan` is their version of it, or `null` as proposed. A refused one is an answer, as for `edit_call`, and the card waits.
@@ -2669,6 +2688,7 @@ export type ChangeCommand =
   | 'chat_open'
   | 'chat_accept'
   | 'chat_reject'
+  | 'chat_correct'
   | 'chat_proposal_decline'
   | 'fix_search'
   | 'fix_finding'
