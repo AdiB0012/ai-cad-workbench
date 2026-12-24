@@ -24,6 +24,7 @@ from OCP.TopLoc import TopLoc_Location
 from OCP.TopoDS import TopoDS_Face
 
 from acw_geometry import naming
+from acw_geometry.kept import KEPT
 from acw_geometry.naming import FaceIndex, Names, ShapeSet, bound, faces_of
 from acw_geometry.rebuild import replay
 
@@ -123,7 +124,8 @@ def signature(face: TopoDS_Face) -> Signature:
 
 
 def named_faces(params: dict[str, Any]) -> dict[str, dict[str, list[Signature]]]:
-    """Each body's names, with what each name's faces are."""
+    """Each body's names, with what each name's faces are, in a full rebuild."""
+    KEPT.forget()
     state, _ = replay(params)
     return {
         body_id: {name: sorted(signature(f) for f in faces)

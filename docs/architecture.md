@@ -4,7 +4,18 @@ Dec 24, 2026
 
 ## Document information
 
-**Version.** 0.115, draft. It implements Pflichtenheft version 0.27. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.116, draft. It implements Pflichtenheft version 0.27. A change to this document bumps the version and adds a row to the change table.
+
+### Changes in version 0.116
+
+Version 0.116 builds only what an edit changed (ACW-115, NF-02, NF-09). The kept solids lie in the app's own cache folder instead of the project's, so a project from elsewhere cannot bring solids its features do not make. That place, the limits of memory and disk, and which solids reach the disk are agent choices; the owner can change them.
+
+| Area | Change |
+| --- | --- |
+| Rebuild pipeline | The worker goes on after the last feature whose result it kept, and why the result is that of a full rebuild. The worker makes the keys itself instead of taking the core's hashes. |
+| Caches and meshes | "Kept solids": what is kept, under which key, where, how much, and what a damaged file does. |
+| Runtime processes, Files | The app's own cache folder holds the kept solids. A project's `.cache/` holds none. |
+| Performance budgets, Tests | An edit to the last of 50 features takes less than a third of a full rebuild. |
 
 ### Changes in version 0.115
 
@@ -1258,11 +1269,11 @@ The UI and every worker can be restarted at any time, because the core holds the
 | Analysis worker | Python with Gmsh and CalculiX | On demand | Analysis fails and can be rerun | R3 |
 | Script sandbox | Python, no network, temp folder only | One script run | Killed at its CPU, memory or time limit; the script feature fails | R3 |
 
-The supervisor in the core sends a heartbeat to each worker, puts a time limit on every call and restarts a dead worker with back-off. A worker never writes project files; it writes only to `.cache/` and returns handles. Work that belongs to no project, such as the fit-test coupon, uses the `.cache/` folder in the app's own cache folder, which the core names with `--app-cache` when it starts the worker. A worker inherits this process's environment except the variables its spec hides: an evaluation run hides the keys it was given there (NF-13).
+The supervisor in the core sends a heartbeat to each worker, puts a time limit on every call and restarts a dead worker with back-off. A worker never writes project files; it writes only to `.cache/` and returns handles. Work that belongs to no project, such as the fit-test coupon and the solids a rebuild keeps ("Kept solids"), uses the `.cache/` folder in the app's own cache folder, which the core names with `--app-cache` when it starts the worker. A worker inherits this process's environment except the variables its spec hides: an evaluation run hides the keys it was given there (NF-13).
 
 What a worker writes to its standard error goes into a log file ("Files"). A worker that dies, also in a call that is retried and then works, is an entry in the app's error log, with the end of what the worker wrote. For the geometry worker that names the place in the code: Python's `faulthandler` writes the stack when the kernel crashes the process, and an error of the worker's own code writes its traceback (NF-16).
 
-A running kernel call cannot be stopped reliably from outside, so the stop button and a newer edit cancel it by killing the worker; the disk cache keeps the restart cheap. Rebuilds are deterministic, so a call that crashed or ran out of time is retried once. A second crash is found at its feature: the core rebuilds ever shorter prefixes of the feature list, about log2(n) rebuilds for n features, and reports `KERNEL_FAILED` at the feature that kills the worker. Guided recovery takes over from there (F-214). A call that runs out of time twice is `LIMIT_EXCEEDED` at the part, as the error codes say: finding its feature would cost a full time limit for each try.
+A running kernel call cannot be stopped reliably from outside, so the stop button and a newer edit cancel it by killing the worker; the solids kept on disk keep the restart cheap ("Kept solids"). Rebuilds are deterministic, so a call that crashed or ran out of time is retried once. A second crash is found at its feature: the core rebuilds ever shorter prefixes of the feature list, about log2(n) rebuilds for n features, and reports `KERNEL_FAILED` at the feature that kills the worker. Guided recovery takes over from there (F-214). A call that runs out of time twice is `LIMIT_EXCEEDED` at the part, as the error codes say: finding its feature would cost a full time limit for each try.
 
 A rebuild runs inside the command that asked for it, and that command holds the queue (AD-16). Commands behind it wait, at most two time limits plus the search for a crash. After a failed call of a model they also wait for the search for its fixes, which is part of that call ("Guided recovery"). The window keeps answering from the last state it was sent, which never waits for a command (NF-05). The stop button does not wait for the queue (F-209). An AI turn's stop lives outside it: a stop marks the turn stopped and, while one of the turn's calls or its Verify runs, kills the worker's running call. That call ends at once with `LIMIT_EXCEEDED`, and the stopped turn's staged change is dropped, so nothing it began is committed. Until the call has ended, every other call fails at once instead of starting the worker again. A rebuild for the viewport that is already running is not cancelled; the stop's answer waits for it. To stop a rebuild with a newer hand edit, the core must still run it outside the queue, and commit the change afterwards only if the model has not changed in between.
 
@@ -1444,8 +1455,8 @@ Each part is a JSON feature graph that the Python worker replays through build12
 ### Rebuild pipeline
 
 1. The core sends `rebuild_part` with the feature list, the resolved values and the hash of each feature’s inputs.
-2. The worker finds the first feature whose input hash differs from its cache and replays from there.
-3. Each feature’s resulting solid is cached under the hash of its inputs plus its parent’s hash.
+2. The worker looks for the last feature whose result it kept, and builds only the features after it. If it kept none, it builds them all.
+3. After each feature but a sketch, the worker keeps the part as it is then: its solids, their names, and what later features and checks need from the earlier ones. It then goes on from what it kept and not from what it built, whether or not the caches can be used. So a rebuild that starts in the middle gives the result of a full one, to the last digit (NF-09, "Kept solids").
 4. After each feature, the naming step names the new faces and edges and maps existing names forward. The kernel then checks each body the feature changed: it is valid, has a solid and has a volume. If not, the rebuild stops at that feature with `KERNEL_FAILED`.
 5. The reference check confirms that every name used further down resolves to as many entities as it expects. If not, the rebuild stops at that feature with `REF_NOT_FOUND` or `REF_AMBIGUOUS`. The worker notes what each reference resolved to, for the report in the result.
 6. After the last feature of a part with a fillet or a chamfer, the worker asks whether an export mesh of the finished bodies would close ("Worker API"). If it would not at a face that a fillet or a chamfer made or trimmed, the rebuild stops at that feature with `KERNEL_FAILED`.
@@ -1536,14 +1547,14 @@ The skeleton is one shared layout of named planes, axes and points (F-117). Part
 
 | Method | Purpose |
 | --- | --- |
-| `rebuild_part` | Replay the feature list sent with the call, from the first feature that is not in the cache |
+| `rebuild_part` | Replay the feature list sent with the call, from the first feature whose result is not kept |
 | `preview_change` | The same replay for a staged revision; returns meshes and measurements and commits nothing |
 | `query` | Measure named faces and edges for `measure@1` (F-109), list face names for `find_faces@1` (F-106), and look at the faces two pieces meet on (F-507) |
 | `check` | Print checks of a part against the limits the core sends: what hangs over and what holds it, holes on their side, bridges, islands, closed hollows, the thinnest wall and detail, and sharp inside corners (F-504) |
 | `export` | STEP, STL and 3MF geometry (F-702) |
 | `health`, `shutdown` | Heartbeat and clean stop for the supervisor |
 
-The worker keeps no model between calls. Every call carries the full feature list with its hashes, so a restarted worker needs nothing restored, a preview needs no code path of its own, and any worker in the R2 pool can take any part. Cache keys add the worker build and the OCP version, so an app update never reuses solids from another kernel.
+The worker keeps no model between calls. Every call carries the full feature list with its hashes, so a restarted worker needs nothing restored, a preview needs no code path of its own, and any worker in the R2 pool can take any part. `query`, `check` and `export` replay the part the same way, so on a part that did not change they build nothing again. A key holds the worker build and the kernel's version, so an app update never reuses solids from another kernel ("Kept solids").
 
 The protocol has the pipe to itself. At start the worker sends Python’s and the kernel’s own output to a log file, and every message is length-prefixed, so a stray print cannot corrupt a reply.
 
@@ -1586,7 +1597,7 @@ The core builds the request in `acw-core` (`rebuild::request`) from the part's f
   - A letter with more than a thousandth of its area off the face is refused with `INVALID_INPUT`: with the text's size and its face's where the text is larger, otherwise with the letters that reach past the edge or over a hole. The same holds for each copy of a pattern, on the faces in the text's plane. An engraved letter that loses its floor is refused too.
 - `orientation`, when present, says how the part prints: `{"face": <name>}` lays that flat face on the plate, and `{"up": "+X"}`, or another axis with its sign, points that direction of the model up (F-506). A part that prints as modeled has none. It is no feature and has no hash, so the part's version leaves it out (AD-14).
 - Suppressed features are left out, so their names do not exist (F-107).
-- `hash` is the SHA-256 of the feature's other fields as canonical JSON: keys sorted, no spaces. The solid cache builds on it (steps 2 and 3).
+- `hash` is the SHA-256 of the feature's other fields as canonical JSON: keys sorted, no spaces. The core tells by it which parts to rebuild. The worker makes its own keys from the features ("Kept solids"), so a wrong hash cannot bring a wrong solid.
 - `mesh_dir`, when present, is the absolute path of the project's `.cache/mesh` folder, and the worker writes each body's display mesh there ("Caches and meshes"). The core sends it with every rebuild of an open project, except the shorter replays that look for the feature that crashed the worker.
 - Before it sends anything, the core checks the rules of Appendix B, section 6. A broken rule is `INVALID_INPUT` and names the part, the feature and the field. A reference to the faces of a suppressed feature is `REF_NOT_FOUND`.
 
@@ -1762,9 +1773,22 @@ The worker replays the part and answers with what it measured. It decides nothin
   - Both checks share one set of rays when they ask the same lean. The points and the rays depend on the shape and the fixed mesh tolerances alone (NF-09).
 - A part without a body is `INVALID_INPUT`. A part that does not replay stops with the rebuild's error at its feature. A fault of the check itself is `KERNEL_FAILED` without a feature, which the core reports as `CHECK_FAILED`. A kernel that did not load is `WORKER_CRASHED`: it says nothing about the part, and the next run tries again. A malformed request, an unknown check or a limit that is missing, extra, negative or not a number is `-32602`.
 
+### Kept solids
+
+An edit rebuilds a part from the first feature it changes (NF-02). For that the worker keeps what the part was after each of its features (`workers/acw_geometry/kept.py`, `packing.py`).
+
+- **What is kept.** One state after each feature that built: every body with its names, and what the features before it left for later ones, such as the points of a hole for a pattern and the faces of a fillet for the export check. Sketches are drawn again, which takes less time than reading them.
+- **The key** is a chain of SHA-256: the key of the feature before and this feature's own fields. It starts from the worker's source files and the versions of OpenCascade, build123d, numpy and Python. It names neither project nor part, so an undo, a preview and a copy of a part find their solids too.
+- **Same result, by construction.** The kernel's binary format scales a direction to length 1 again as it reads it, so a solid that is read back can differ from the one written in its last digit. A full rebuild therefore takes the same way: after each feature it writes what the feature changed as bytes, and goes on from the solids it reads back from them. This costs a full rebuild up to a tenth more time, and next to nothing where features take long to build. A feature never changes a kept solid, since what is kept is the bytes.
+- **In memory** the worker holds up to 128 MB. Every state of a part with 50 features takes 2 MB together, since states share what a feature did not change.
+- **On disk** it holds up to 256 MB, in `.cache/brep/` in the app's own cache folder, one file for each state. So a worker that was stopped and an app that was closed go on where they were. A state is written once the features since the last written one took 0.2 s to build; what is faster is built again. How fast the computer is decides only which states are written, never what is built.
+- **Never in a project.** A state comes back without its features being built, so a state in a project folder could bring a solid that the feature list does not describe. The worker without `--app-cache` keeps states in memory only.
+- **The states used longest ago go first**, in memory and on disk.
+- **A damaged file costs the rebuild it would have saved, and nothing else.** Each file starts with a checksum of its key and its content. A file that is missing, cut short or changed counts as not kept and is deleted. The checksum guards against damage, not against somebody who can write to the app's cache folder: they can also write to the app's settings. The folder may be deleted at any time. A disk that is full or that cannot be written is a line in the worker's log, and the rebuild goes on.
+
 ### Caches and meshes
 
-- Solids are cached in worker memory (bounded, least-recently-used) and in `.cache/brep/`, keyed by hash.
+- Solids are kept in the worker's memory and in the app's own cache folder ("Kept solids").
 - Meshes go to `.cache/mesh/<hash>.bin`, where the hash is the SHA-256 of the file's bytes. JSON-RPC carries only the handle, which keeps messages small and makes repeat views free.
 - The worker writes meshes only to the folder the request names ("Runtime processes"). It refuses the folder unless the path is absolute, holds no `..`, and ends in `.cache/mesh` inside a folder that holds `project.toml`. Neither `.cache` nor `mesh` may be a link.
 - A mesh file is written under a temporary name, flushed to disk and then renamed, so a crash cannot leave a short file under a handle. A file of the wrong size is written again. The first write to a folder in a worker's life deletes temporary files older than ten minutes, which a killed worker left behind.
@@ -1838,7 +1862,7 @@ The project folder on disk is the durable truth. The core holds one in-memory co
 | `skeleton.json`, `assembly.json` | JSON: the skeleton's elements, and the places of the parts on them ("Skeleton and placed parts"). Each is written once the project has one | Yes | R2 |
 | `interfaces.json`, `plan.json`, `components.lock` | JSON | Yes | R2 |
 | `exports/` | Exported parts: STEP, STL and 3MF | Optional | R1 |
-| `.cache/` | Meshes and solids; safe to delete | No | R1 |
+| `.cache/` | Meshes and files for export; safe to delete. Solids lie in the app's own cache folder ("Kept solids") | No | R1 |
 | `.acw/` | Journal and project lock | No | R1 |
 
 The app keeps its own settings, apart from any project, in `settings.json` in the app's config folder. It holds local-only mode and the picked model: the adapter in use, each adapter's model, and the OpenAI-compatible server's address (F-300, F-313). For each adapter it keeps the capabilities the user set by hand, by model id, and only the values they set (F-302). For Anthropic and the OpenAI-compatible adapter it keeps the prices the user set, by model id, and the monthly budget (F-305). It also holds the limits of an AI turn (F-209), and the id of the printer new projects start with, once the user picks one (F-500). For the first-run guide it holds whether the guide is open, when the app first started and after how many seconds the first part was ready to print (NF-18). That time stays in this file; the app sends it nowhere (NF-16). It holds the slicer that opens the parts, once the user picks one: its name for one the app finds, or the path of the program the user pointed at (F-509). It holds whether the assistant looks at pictures of what it built (F-206). The file carries `schema_version` 10. A version 1 file reads as version 10 with no model picked, a version 2 file with the default model for Claude on the plan, a version 3 file with nothing set by hand, versions 1 to 4 with the default limits, versions 1 to 5 with no prices and no budgets, versions 1 to 6 with no printer picked, versions 1 to 7 with no first run, so the guide does not open by itself, versions 1 to 8 with no slicer picked, and versions 1 to 9 with the pictures on. No secret goes into it (F-304, F-306). The first save after a file the app could not read, such as one from a newer version, moves that file to `settings.unreadable.json`, so nothing in it is lost. A file that exists but cannot be read starts the app in local-only mode, so a damaged file never turns the mode off. Turning the mode on takes effect even when the file cannot be written; turning it off waits until the file is saved.
@@ -2485,7 +2509,7 @@ The report is in English, for whoever fixes the bug. Its filter (`scrub.rs` in `
 | --- | --- | --- |
 | UI response while work runs | < 100 ms | All heavy work off the UI thread; async IPC (NF-05) |
 | Tool-call overhead | < 50 ms | Warm worker, small JSON, meshes passed by handle (NF-04) |
-| Rebuild, part with up to 50 features | < 2 s | Replay from the first dirty feature with cached solids (NF-02). An edit to the first feature replays all 50, so R0 measures that worst case. `golden/fifty` is that case: CI measures it in the worker on every run, and through the core on Linux, each time with no other rebuild beside it (`crates/acw-app/tests/rebuild_time.rs`) |
+| Rebuild, part with up to 50 features | < 2 s | Replay from the first changed feature on (NF-02, "Kept solids"). An edit to the first feature replays all 50, the worst case. `golden/fifty` is that case: CI measures it in the worker on every run, and through the core on Linux, each time with no other rebuild beside it (`crates/acw-app/tests/rebuild_time.rs`). An edit to the last feature takes less than a third of a full rebuild (`workers/tests/test_rebuild_time.py`) |
 | Rebuild, 150-part assembly after one change | < 10 s | Only affected parts, spread across a worker pool (NF-03, R2) |
 | Viewport, 1 million triangles | ≥ 60 fps | Level of detail, culling, instancing (NF-01) |
 | Warm start until usable | < 5 s | Lazy worker start, cached meshes (NF-06) |
@@ -2567,6 +2591,7 @@ ai-cad-workbench/
 | --- | --- | --- | --- |
 | Unit | Fit and material math, expressions, schemas, migrations | cargo test, pytest | Every commit |
 | Geometry golden | Reference projects rebuild with equal volume, size, face count and reference report. `golden/text` holds letters cut in and raised on four faces, turned and in a pattern, and a left and a right part told apart by an L and an R, which are in their 3MF files too (ACW-99). `golden/references` also checks, at hand-worked positions, that holes stay on their faces after upstream edits (F-106). The requests the core makes from each project are recorded, so a change to either side shows | pytest on `golden/`; cargo test for the requests | Every commit |
+| Kept solids | Each golden project gives the same result, its hashes, names and meshes included, with no cache, with every feature kept, with only the last one built, and from the files alone after a restart. A file that is missing, cut short, changed or another's costs a rebuild and is deleted. Both limits drop the states used longest ago (NF-02, NF-09). `workers/tests/test_kept.py` | pytest | Every commit |
 | Joints of split parts | On cuts of six forms, a plate, a sheet, a block, a closed shell, an open one and a wing: each kind the app offers is built, its two halves overlap nowhere, and each piece stays one solid. Pieces drawn apart and two bodies of one part too (F-507). `crates/acw-app/tests/joint_halves.rs` | cargo test with the geometry worker | Every commit, in the golden layer |
 | Print checks | `golden/printing`, made for PLA on a P1S: for each limit a part that keeps it passes, and one just past it has that finding alone, by the names of its faces. The motor bracket of the app's review gets one finding, for its bore (F-504). `crates/acw-app/tests/print_checks.rs` | cargo test with the geometry worker | Every commit, in the golden layer |
 | Recovery set | Changes that break a part of the golden projects: failed fillets, chamfers, shells and booleans, and lost or split references, and a text that does not fit. Each gets a fix that rebuilds, and the last good state stays (F-214, AC-18). `crates/acw-app/tests/recovery.rs` | cargo test with the geometry worker | Every commit |
