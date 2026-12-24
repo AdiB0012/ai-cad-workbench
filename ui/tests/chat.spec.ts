@@ -661,7 +661,7 @@ test('a message that cannot start at once says what it waits for (ACW-191, NF-05
   const release = await page.evaluateHandle(() => window.__acwMockCore!.hold('selection_set'));
   await page
     .getByRole('complementary', { name: 'Project', exact: true })
-    .getByRole('button', { name: 'spur_gear', exact: true })
+    .getByRole('button', { name: 'Spur gear', exact: true })
     .click();
   await box(page).fill('And this one?');
   await box(page).press('Enter');
