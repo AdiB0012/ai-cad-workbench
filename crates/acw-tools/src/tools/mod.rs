@@ -24,6 +24,7 @@ pub mod add_sketch;
 pub mod add_snap_fit;
 pub mod add_standard_part;
 pub mod add_sweep;
+pub mod add_text;
 pub mod apply_calibration;
 pub mod ask_questions;
 pub mod check_printability;
@@ -158,6 +159,7 @@ catalogue! {
     AddLoft => add_loft::AddLoft,
     AddSweep => add_sweep::AddSweep,
     AddBoolean => add_boolean::AddBoolean,
+    AddText => add_text::AddText,
     DeleteFeature => delete_feature::DeleteFeature,
     SetAlias => set_alias::SetAlias,
     SetSkeleton => set_skeleton::SetSkeleton,

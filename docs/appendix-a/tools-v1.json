@@ -4155,6 +4155,185 @@
       }
     },
     {
+      "name": "add_text",
+      "version": 1,
+      "group": "modeling",
+      "effect": "propose",
+      "risk": "safe",
+      "executor": [
+        "rules",
+        "worker"
+      ],
+      "feature_type": "text",
+      "summary": "Engraves or raises a label, a number or an arrow on a flat face (ACW-99). All of it must lie on the face. A mirror refuses text: give the other side its own.",
+      "requirements": [
+        "F-101",
+        "F-902"
+      ],
+      "input": {
+        "type": "object",
+        "required": [
+          "part",
+          "id",
+          "intent",
+          "on",
+          "text",
+          "style",
+          "height_mm",
+          "depth_mm",
+          "at_mm"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "part": {
+            "$ref": "#/$defs/id"
+          },
+          "id": {
+            "$ref": "#/$defs/id"
+          },
+          "intent": {
+            "$ref": "#/$defs/intent"
+          },
+          "body": {
+            "$ref": "#/$defs/id",
+            "description": "The body that changes. Default main."
+          },
+          "on": {
+            "$ref": "#/$defs/face_ref"
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60,
+            "description": "One line of the characters the app's letters have (section 2.29). ← ↑ → ↓ are arrows. It is data, never an expression."
+          },
+          "style": {
+            "enum": [
+              "engraved",
+              "raised"
+            ],
+            "description": "engraved: cut into the face; raised: standing out of it"
+          },
+          "height_mm": {
+            "$ref": "#/$defs/positive_length_mm",
+            "description": "The height of a capital letter."
+          },
+          "depth_mm": {
+            "$ref": "#/$defs/positive_length_mm",
+            "description": "How deep the text is cut, or how far it stands out."
+          },
+          "at_mm": {
+            "$ref": "#/$defs/point_mm",
+            "description": "The point that holds the text, in the face's frame, at half a capital's height."
+          },
+          "align": {
+            "enum": [
+              "left",
+              "center",
+              "right"
+            ],
+            "description": "What of the text is at at_mm. Default center."
+          },
+          "angle_deg": {
+            "$ref": "#/$defs/angle_deg",
+            "description": "Counter-clockwise, as the text is read. At 0, text stands upright on a wall, and runs along the frame's x axis elsewhere."
+          }
+        }
+      },
+      "measure": {
+        "type": "object",
+        "required": [
+          "volume_mm3",
+          "volume_change_mm3",
+          "bbox_mm",
+          "faces_made",
+          "width_mm",
+          "detail_mm"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "volume_mm3": {
+            "type": "number",
+            "description": "Volume of the part's body after the change"
+          },
+          "volume_change_mm3": {
+            "type": "number"
+          },
+          "bbox_mm": {
+            "$ref": "#/$defs/bbox_mm"
+          },
+          "faces_made": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Names the feature made (Appendix B, 5.1)"
+          },
+          "width_mm": {
+            "type": "number",
+            "description": "From the left edge of the first letter to the right edge of the last"
+          },
+          "detail_mm": {
+            "type": "number",
+            "description": "The thinnest stroke or hole of its letters"
+          }
+        }
+      },
+      "errors": [
+        "INVALID_INPUT",
+        "LIMIT_EXCEEDED",
+        "WORKER_CRASHED",
+        "REF_NOT_FOUND",
+        "REF_AMBIGUOUS",
+        "KERNEL_FAILED"
+      ],
+      "example": {
+        "input": {
+          "part": "bracket_left",
+          "id": "side",
+          "intent": "Tells the left bracket from the right one",
+          "on": {
+            "face": "plate.end"
+          },
+          "text": "L",
+          "style": "engraved",
+          "height_mm": 6,
+          "depth_mm": 0.6,
+          "at_mm": [
+            0,
+            10
+          ]
+        },
+        "measure": {
+          "volume_mm3": 14394.3,
+          "volume_change_mm3": -5.7,
+          "bbox_mm": {
+            "min": [
+              -30.0,
+              -20.0,
+              0.0
+            ],
+            "max": [
+              30.0,
+              20.0,
+              6.0
+            ],
+            "size": [
+              60.0,
+              40.0,
+              6.0
+            ]
+          },
+          "faces_made": [
+            "side.wall",
+            "side.floor"
+          ],
+          "width_mm": 3.8304,
+          "detail_mm": 0.9522
+        }
+      }
+    },
+    {
       "name": "delete_feature",
       "version": 1,
       "group": "modeling",
@@ -6902,6 +7081,7 @@
                 "trapped_volume",
                 "min_wall",
                 "smallest_feature",
+                "text_size",
                 "sharp_corner",
                 "build_volume"
               ]
@@ -6953,6 +7133,7 @@
                     "trapped_volume",
                     "min_wall",
                     "smallest_feature",
+                    "text_size",
                     "sharp_corner",
                     "build_volume"
                   ]
@@ -7050,6 +7231,7 @@
                     "trapped_volume",
                     "min_wall",
                     "smallest_feature",
+                    "text_size",
                     "sharp_corner",
                     "build_volume"
                   ]
@@ -7071,6 +7253,7 @@
                 "trapped_volume",
                 "min_wall",
                 "smallest_feature",
+                "text_size",
                 "sharp_corner",
                 "build_volume"
               ]
@@ -7519,6 +7702,7 @@
               "trapped_volume",
               "min_wall",
               "smallest_feature",
+              "text_size",
               "sharp_corner",
               "build_volume"
             ],
@@ -7554,6 +7738,7 @@
               "trapped_volume",
               "min_wall",
               "smallest_feature",
+              "text_size",
               "sharp_corner",
               "build_volume"
             ]
@@ -7583,6 +7768,7 @@
                   "trapped_volume",
                   "min_wall",
                   "smallest_feature",
+                  "text_size",
                   "sharp_corner",
                   "build_volume"
                 ]
