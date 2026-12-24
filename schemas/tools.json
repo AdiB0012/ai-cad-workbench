@@ -1722,24 +1722,12 @@
             "type": "string"
           },
           "fit": {
-            "description": "How the joint fits.",
-            "oneOf": [
-              {
-                "const": "press",
-                "description": "Goes in with force and holds.",
-                "type": "string"
-              },
-              {
-                "const": "sliding",
-                "description": "Moves by hand with no play.",
-                "type": "string"
-              },
-              {
-                "const": "loose",
-                "description": "Drops in and rattles.",
-                "type": "string"
-              }
-            ]
+            "enum": [
+              "press",
+              "sliding",
+              "loose"
+            ],
+            "type": "string"
           },
           "id": {
             "$ref": "#/$defs/id"
@@ -2371,24 +2359,12 @@
             "type": "string"
           },
           "fit": {
-            "description": "How the joint fits.",
-            "oneOf": [
-              {
-                "const": "press",
-                "description": "Goes in with force and holds.",
-                "type": "string"
-              },
-              {
-                "const": "sliding",
-                "description": "Moves by hand with no play.",
-                "type": "string"
-              },
-              {
-                "const": "loose",
-                "description": "Drops in and rattles.",
-                "type": "string"
-              }
-            ]
+            "enum": [
+              "press",
+              "sliding",
+              "loose"
+            ],
+            "type": "string"
           },
           "from_mm": {
             "$ref": "#/$defs/point_mm",
@@ -3355,23 +3331,13 @@
           },
           "fit": {
             "description": "sliding when left out",
-            "oneOf": [
-              {
-                "const": "press",
-                "description": "Goes in with force and holds.",
-                "type": "string"
-              },
-              {
-                "const": "sliding",
-                "description": "Moves by hand with no play.",
-                "type": "string"
-              },
-              {
-                "const": "loose",
-                "description": "Drops in and rattles.",
-                "type": "string"
-              }
-            ]
+            "enum": [
+              "press",
+              "sliding",
+              "loose",
+              null
+            ],
+            "type": "string"
           },
           "flip": {
             "description": "true: on the other side of the plate, or open to it.",
@@ -4198,24 +4164,12 @@
             "type": "string"
           },
           "fit": {
-            "description": "How the joint fits.",
-            "oneOf": [
-              {
-                "const": "press",
-                "description": "Goes in with force and holds.",
-                "type": "string"
-              },
-              {
-                "const": "sliding",
-                "description": "Moves by hand with no play.",
-                "type": "string"
-              },
-              {
-                "const": "loose",
-                "description": "Drops in and rattles.",
-                "type": "string"
-              }
-            ]
+            "enum": [
+              "press",
+              "sliding",
+              "loose"
+            ],
+            "type": "string"
           },
           "id": {
             "$ref": "#/$defs/id"
@@ -4911,24 +4865,12 @@
             ]
           },
           "fit": {
-            "description": "How the joint fits.",
-            "oneOf": [
-              {
-                "const": "press",
-                "description": "Goes in with force and holds.",
-                "type": "string"
-              },
-              {
-                "const": "sliding",
-                "description": "Moves by hand with no play.",
-                "type": "string"
-              },
-              {
-                "const": "loose",
-                "description": "Drops in and rattles.",
-                "type": "string"
-              }
-            ]
+            "enum": [
+              "press",
+              "sliding",
+              "loose"
+            ],
+            "type": "string"
           },
           "id": {
             "$ref": "#/$defs/id"
@@ -6373,6 +6315,119 @@
       ],
       "risk": "safe",
       "summary": "Print checks of a part against its target, as it lies on the plate (F-504, F-505, F-802).",
+      "version": 1
+    },
+    {
+      "effect": "read",
+      "errors": [
+        "INVALID_INPUT"
+      ],
+      "example": {
+        "input": {
+          "checks": [
+            {
+              "id": "length",
+              "max_mm": 81.1,
+              "min_mm": 80.9,
+              "reason": "I left out the eyes at both ends: 4.5 + 70 + 6.5 mm is 81 mm"
+            }
+          ]
+        },
+        "measure": {
+          "proposed": [
+            "length"
+          ]
+        }
+      },
+      "executor": [
+        "core"
+      ],
+      "fit_critical": false,
+      "group": "project",
+      "id": "correct_checks@1",
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "checks": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "$ref": "#/$defs/id",
+                  "description": "The check's id. What you leave out stays as planned."
+                },
+                "kind": {
+                  "description": "axis_distance measures a clearance from the hole's middle instead.",
+                  "enum": [
+                    "clearance",
+                    "axis_distance",
+                    null
+                  ],
+                  "type": "string"
+                },
+                "max_mm": {
+                  "format": "double",
+                  "type": "number"
+                },
+                "min_mm": {
+                  "description": "The new range whole: a bound left out is gone.",
+                  "format": "double",
+                  "type": "number"
+                },
+                "reason": {
+                  "description": "What was wrong with the check, for the user.",
+                  "maxLength": 300,
+                  "minLength": 10,
+                  "type": "string"
+                },
+                "ref": {
+                  "$ref": "#/$defs/face_name"
+                },
+                "to": {
+                  "$ref": "#/$defs/face_name"
+                },
+                "to_part": {
+                  "$ref": "#/$defs/id"
+                }
+              },
+              "required": [
+                "id",
+                "reason"
+              ],
+              "type": "object"
+            },
+            "maxItems": 8,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "checks"
+        ],
+        "type": "object"
+      },
+      "measure": {
+        "additionalProperties": false,
+        "properties": {
+          "proposed": {
+            "description": "The checks whose correction holds on the build and waits for the user",
+            "items": {
+              "$ref": "#/$defs/id"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "proposed"
+        ],
+        "type": "object"
+      },
+      "name": "correct_checks",
+      "requirements": [
+        "F-204"
+      ],
+      "risk": "safe",
+      "summary": "Another range or face for a check of the plan that fails though the part is right (F-204, AD-18). It has to hold on the build as it is, and the user decides.",
       "version": 1
     },
     {
@@ -10052,11 +10107,12 @@
                   "$ref": "#/$defs/id"
                 },
                 "kind": {
-                  "description": "size: the part's extent along `axis`, within min_mm and max_mm.\nhole: every hole of `feature`, or its hole at `point`, is built,\nof `hole_kind` and `size` where given. Only a plain hole takes\nmin_mm and max_mm, for its diameter. clearance: the shortest\ndistance from the face `ref` to the face `to`, from min_mm up to\nmax_mm where given, but none to the floor of a hole whose depth the\napp decides. fits_target: the part fits its printer.\nchecks_pass: every print check passes, without a warning: leave it\nout where an overhang is meant, such as a snap hook's barb.\nno_collisions: no placed part, or not `part`, overlaps another, or\ncomes nearer than min_mm.",
+                  "description": "size: the part's extent along `axis`, within min_mm and max_mm.\nhole: every hole of `feature`, or its hole at `point`, is built,\nof `hole_kind` and `size` where given. Only a plain hole takes\nmin_mm and max_mm, for its diameter: the app sizes every other.\nclearance: the shortest distance from the face `ref` to the face\n`to`, at least min_mm, at most max_mm where given, but no max_mm to\nthe wall or floor of a hole the app sizes. axis_distance: as\nmeasure does, from the middle of the hole whose wall is `ref`.\nfits_target: the part fits its printer. checks_pass: every print\ncheck of the part passes. A warning fails it, so leave it out where\nan overhang is meant, such as a snap hook's barb.\nno_collisions: no placed part, or not `part`, overlaps another, or\ncomes nearer than min_mm.",
                   "enum": [
                     "size",
                     "hole",
                     "clearance",
+                    "axis_distance",
                     "checks_pass",
                     "fits_target",
                     "no_collisions"
@@ -10089,6 +10145,10 @@
                 },
                 "to": {
                   "$ref": "#/$defs/face_name"
+                },
+                "to_part": {
+                  "$ref": "#/$defs/id",
+                  "description": "The part `to` is of, when another."
                 }
               },
               "required": [

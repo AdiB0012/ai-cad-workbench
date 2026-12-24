@@ -4,7 +4,7 @@ Dec 24, 2026
 
 ## Document information
 
-**Version.** 0.47, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.48, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** F-201 and F-202, and the R1 requirements the tools serve. Appendix B is the feature graph the tools write. The R0 spike adds two lessons: what an untyped MCP server taught (ACW-13), and how names and references hold (ACW-17, ACW-18).
 
@@ -17,15 +17,25 @@ Dec 24, 2026
 
 From R1, each tool is defined once in Rust, and its schema, documentation and MCP descriptor are generated (NF-24). The generated schemas must accept the examples in this appendix.
 
-### Changes in version 0.47
+### Changes in version 0.48
 
-Version 0.47 finds the placed parts that run into each other (ACW-107, F-112).
+Version 0.48 finds the placed parts that run into each other (ACW-107, F-112).
 
 | Area | Change |
 | --- | --- |
 | 2.8 Plans and Verify | New kind of assertion: `no_collisions`. The check `assembly.collisions` comes with every build that moves or changes a placed part. |
 | 2.33 Collisions | New section. |
-| 3. Catalogue | `check_collisions` and `set_clearance` are new and full: 57 full definitions. Shorter texts of `get_model_summary`, `ask_questions`, `submit_plan`, `suggest_joints` and `find_components` make room for them (F-307). |
+| 3. Catalogue | `check_collisions` and `set_clearance` are new and full: 58 full definitions. Shorter texts of `get_model_summary`, `ask_questions`, `submit_plan`, `suggest_joints` and `find_components` make room for them (F-307). |
+
+### Changes in version 0.47
+
+Version 0.47 lets the assistant correct a check of its own plan that was wrong, with the user's yes (ACW-206, F-204, AD-18).
+
+| Area | Change |
+| --- | --- |
+| 2.3 Phases and risk | Act offers `correct_checks`, and nobody else can call it. |
+| 2.8 Plans and Verify | New: correcting a check. The kind `axis_distance` measures from the middle of a hole, and `to_part` measures to a face of another part. A largest distance to the wall of a hole the app sizes is refused, as one to its floor was. |
+| 3. Catalogue | `correct_checks` is new and full: 56 full definitions. Shorter texts of `submit_plan` and of the fit class of the joints, to make room for it (F-307). |
 
 ### Changes in version 0.46
 
@@ -512,7 +522,7 @@ This appendix adds the rules in section 2 and fills the catalogue in section 3.
 
 ### 2.3 Phases and risk
 
-- **By phase.** Clarify offers only `read` tools, `ask_questions`, `submit_plan` and `propose_project_plan` among them. Plan offers the same tools but `ask_questions`: the user has answered, so a request gets one round of questions (F-203). Act adds the `propose` and `io` tools, and offers none of those three: the user approved the plan, so Act builds it (F-204; architecture, "Agent phases").
+- **By phase.** Clarify offers only `read` tools, `ask_questions`, `submit_plan` and `propose_project_plan` among them. Plan offers the same tools but `ask_questions`: the user has answered, so a request gets one round of questions (F-203). Act adds the `propose` and `io` tools, and offers none of those three: the user approved the plan, so Act builds it (F-204; architecture, "Agent phases"). Act alone offers `correct_checks`, since only a build under way has a plan whose checks can turn out wrong (2.8). The user's hand edits, a script, an MCP client and the right-click menu have no such plan, so they have no such tool either.
 - **In a small window.** A build whose model has too little room for every tool of Act gets the ones that read, `set_feature`, `edit_sketch`, `set_parameter`, `delete_feature`, `create_part`, `add_sketch`, `add_extrude` and those its plan names (F-307; architecture, "Context builder"). It has `use_tool` for the others. `use_tool` is the assistant's own and not in this catalogue: with a tool's name it answers what that tool does and takes, and with an input too it is that tool's call, held to the same gate, click and log. Clarify and Plan leave out `propose_project_plan` when their instructions and tools take more than two fifths of the room: such a window holds no plan of a whole project.
 - **`confirm`** tools wait for the user's click.
 - **`never_ai`** tools are in no model's list. `record_print` and `report_fit` are the user's own statements about a print (F-900, F-904), and `set_project_plan` is their word on the plan (F-901). `start_print` (R2) stays out of reach (F-810).
@@ -579,7 +589,10 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
   - `hole` takes `feature`, and may take `point`, `hole_kind`, `size`, `min_mm` and `max_mm`. The feature is an `add_hole` feature, an `add_extrude` that cuts the circles of its profile, or an `add_pin` or `add_alignment_pin` with `end` `hole`. Every hole of the feature, or its hole at `point`, is built, of the kind and size given, with its diameter within the bounds. A cut of circles makes `plain` holes without a size. A pin's hole has neither a kind nor a size.
   - A `hole` takes `min_mm` and `max_mm` only with `hole_kind` `plain`. The rules engine sizes every other hole (AD-04), so a diameter for it in a plan would be the model's guess. A `plain` hole takes no `size`. Either is `INVALID_INPUT` at that field.
   - `clearance` takes `ref`, `to` and `min_mm`, and may take `max_mm`. The shortest distance between the two faces lies within them. Faces are named as Appendix B, 5.1 names them, or by an alias.
-  - A `clearance` takes no `max_mm` when one of its faces is the floor of a hole that a `hole` assertion of the same plan calls `heat_insert`, `tapped`, `captive_nut` or `bearing_seat`: the hole's `floor`, its `nut` or its `seat`. The rules engine decides how deep these holes go (AD-04), so a largest distance would be the model's guess at that depth. It is `INVALID_INPUT` at `max_mm`. A smallest distance alone stays allowed, since a user may ask for material under a hole. The call reads only the plan: it does not see the kind of a hole the plan has no `hole` assertion for, nor the face an alias points at.
+  - A `clearance` takes no `max_mm` when one of its faces belongs to a hole the app sizes and lies where that size puts it. The floor of a hole that a `hole` assertion of the same plan calls `heat_insert`, `tapped`, `captive_nut` or `bearing_seat` is one: the hole's `floor`, its `nut` or its `seat`. The `wall` of a hole of any kind but `plain` is the other. The rules engine decides how deep and how wide these holes are (AD-04), so a largest distance would be the model's guess at that size. It is `INVALID_INPUT` at `max_mm`. A smallest distance alone stays allowed, since a user may ask for material under a hole or beside it. The call reads only the plan: it does not see the kind of a hole the plan has no `hole` assertion for, nor the face an alias points at.
+  - `axis_distance` takes `ref`, `to`, and `min_mm`, `max_mm` or both. `ref` is the wall of a hole, and the distance starts at its middle. `to` is a flat face, or the wall of another hole, whose middle counts then. It is the `axis_distance` of `measure` (2.30). Where a hole of any kind sits is a number the plan can give, since no size of the app's changes it.
+  - `to_part` says that `to` is a face of another part, for `clearance` and `axis_distance`. The two are measured where they stand in the project (2.22), so both need a place: without one the check waits after a step, and fails in Verify with the name of the part that has none. With several places, the smallest distance over them counts, as for the gap between two wheels and a frame. More than 32 pairs of places are not measured.
+  - A face that is not on its part fails the check. When another part of the project has a face of that name, the check says which, and that such a face needs `to_part`.
   - `checks_pass` and `fits_target` take nothing more.
   - `checks_pass` holds when every print check of the part passes against its target, as `check_printability` checks it (2.12). A warning fails it, with what each check found and on which faces, since a part counts as checked only when its print checks pass. A warning the user accepted before does not, and neither does a note (2.28); the result says either. It is not checked for a part without a target, or with a target that cannot be read, for a check the target cannot measure, or when the worker crashed or ran out of time. After a step it reads only results the core has kept; one still to run waits for Verify.
   - `fits_target` holds when the part's bounding box, as the part lies on the plate (2.24) or turned a quarter turn there, fits the usable volume of the printer its target pins, with a place on the plate clear of every exclusion zone (F-802; architecture, "Checks and targets"). A part that fits only once turned passes with a note that says so. A part that is too big fails, with the excess along each axis of the printer, as the part lies. It is not checked for a part without a target, or with a target that breaks a rule, since a target is the user's choice (2.9). Nor is it for a box that fits the limits but reaches into an exclusion zone wherever it is placed: the box cannot say whether the part's outline clears the zone. The check reads the box of the kept rebuild, so it needs no kernel and runs after each step too.
@@ -593,6 +606,11 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 - **After each step** of Act, the core checks the assertions about the parts the call changed, from the rebuild the gate kept, and adds the result to the call's result. Sizes, the fit in the target's usable volume, and whether a hole is built and of what kind and size, are checked then. Diameters, distances and collisions need the kernel, so they wait for Verify, and so does a hole feature that a later step makes. A failed check after a step may belong to a step still to come: Verify decides. The model reads how each assertion stands the first time and then only what the step changed, with the ids of those that failed before and still do. It reads one in full again when the result that said it was left out to fit the window.
 - **Verify** runs when a reply of Act makes no call. It measures every assertion on the staged workspace, with the kernel. A bound holds within 1e-6 mm. The model gets the verdict and cannot overrule it. A failed check sends the model back to fix the build, up to 3 rounds in all. Then the change waits for the user's decision (F-205).
 - **Done** means every check passed. A check that could not be measured, or that this version does not check, keeps the work from counting as done.
+- **A check can be wrong, not the part.** The model writes the checks before it builds. It may add up a length wrongly or name a face of another part, and a right part then fails its own plan. `correct_checks` proposes what such a check should have been: another range, another face, another part for `to`, or `axis_distance` in place of `clearance`. Each comes with the reason, for the user. What the call leaves out stays as planned, but a range replaces the old one whole.
+  - **It corrects and never drops.** The plan keeps every check. `checks_pass` and `fits_target` have no range and no face, so there is nothing to correct in them: a warning is accepted by the user alone (2.28). `no_collisions` is not corrected either: what collides does so whatever the plan says (2.33). A correction follows the rules of `submit_plan`, so it gives no size that the rules engine decides.
+  - **The core measures both.** The call measures the check as it was planned and as it would be, on the build as it is. It does not run when the old check does not fail, when the new one does not hold, when it is the correction that waits already, or when any of the checks it names is refused. The model hears why, with what was measured. So it cannot propose a range that the part misses.
+  - **The user decides.** The turn goes on after the call. At the end of the build, Verify measures the plan as it was approved, and the corrections beside it. A failed check whose correction holds costs no further round of repairs, since the model has nothing left to do about it; any other failed check still goes back to the model. The plan card then shows the old check, the new one, what the core measured for each and the reason. With the user's yes the check counts as the correction was measured, and they can take the yes back until they accept or reject the change. Without it the check stays failed (AD-18). The model hears which it was at the next message.
+  - **One check has one correction.** A later one takes the place of the first. One that no longer holds when the build ends, or whose own check holds by then, is dropped. Once the model has been shown pictures of the build (F-206), the checks are settled, and the call does not run.
 
 ### 2.9 Manufacturing targets
 
@@ -971,7 +989,7 @@ The project plan lists what a whole project needs: its parts, the tasks between 
 
 ## 3. Catalogue
 
-"Full" marks the 57 tools defined in full in `tools-v1.json`. They were chosen as the ones an R1 session calls most: reading the model, the clarify and plan steps, every F-101 feature, removing and naming, a new part, its target and removing it, the skeleton and the parts' places on it, naming the sizes, text, holes, pins, dovetails and snap fits, joints between two pieces, checks, collisions, how a part lies on the plate, standard parts, the components of the library, export, the file for the slicer and opening it there. The plan of a project is among them too. `record_print`, `accept_warning`, `set_clearance` and `set_project_plan` join them because the window calls them, and `apply_calibration` because the window's one click after a calibration calls it. The others have one-line entries and get full definitions in a later version.
+"Full" marks the 58 tools defined in full in `tools-v1.json`. They were chosen as the ones an R1 session calls most: reading the model, the clarify and plan steps, every F-101 feature, removing and naming, a new part, its target and removing it, the skeleton and the parts' places on it, naming the sizes, text, holes, pins, dovetails and snap fits, joints between two pieces, checks, collisions, how a part lies on the plate, standard parts, the components of the library, export, the file for the slicer and opening it there. The plan of a project is among them too. `record_print`, `accept_warning`, `set_clearance` and `set_project_plan` join them because the window calls them, and `apply_calibration` because the window's one click after a calibration calls it. The others have one-line entries and get full definitions in a later version.
 
 ### 3.1 Query
 
@@ -1057,6 +1075,7 @@ The project plan lists what a whole project needs: its parts, the tasks between 
 | --- | --- | --- | --- | --- | --- |
 | `ask_questions@1` | yes | read | safe | Asks the user (F-203). The turn ends and waits for the answers. | F-203 |
 | `submit_plan@1` | yes | read | safe | The plan card: key sizes, steps and the assertions that prove success, which the core measures (F-204, AD-18). | F-204 |
+| `correct_checks@1` | yes | read | safe | Another range or face for a check of the plan that fails though the part is right (F-204, AD-18). It has to hold on the build as it is, and the user decides. | F-204 |
 | `propose_project_plan@1` | yes | read | safe | Proposes the plan of a whole project to the user, or a change to it (F-901): what you leave out stays as it is. The turn ends and waits for the user. | F-901, UC-10 |
 | `set_project_plan@1` | yes | propose | never_ai | Sets the project plan: parts, tasks, their order and open questions. The user's edit, or the plan card they accepted. | F-901, D-16 |
 | `create_part@1` | yes | propose | safe | Add an empty part file. Its own manufacturing target, if it needs one, comes from set_target. | F-100, D-03 |

@@ -195,6 +195,7 @@ describe('mocked core', () => {
     await expect(core.invoke('chat_approve', { plan: 1, edited: null })).rejects.toMatchObject({ code: 'no_plan' });
     await expect(core.invoke('chat_accept', { label: 'Assistant' })).rejects.toMatchObject({ code: 'no_review' });
     await expect(core.invoke('chat_reject')).rejects.toMatchObject({ code: 'no_review' });
+    await expect(core.invoke('chat_correct', { plan: 1, check: 'thick', yes: true })).rejects.toMatchObject({ code: 'no_review' });
   });
 
   it('shows a waiting build as a preview with its ghost, which Accept and Reject take away (F-205)', async () => {

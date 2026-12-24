@@ -50,8 +50,8 @@ use crate::target::{MadeFor, TargetChoices};
 use crate::target_change::{TargetChangeView, TargetChanges};
 use crate::turn::{Halt, TurnControl};
 use acw_agent::{
-    AgentError, Answered, Cause, Confirm, Conversation, Depth, Finished, Host, Limits, Outcome,
-    PlanInput, Summary, Verdict, Waiting,
+    AgentError, Answered, Assertion, Cause, Check, Confirm, Conversation, Depth, Finished, Host,
+    Limits, Outcome, PlanInput, Summary, Verdict, Waiting,
 };
 use acw_checks::orientation::Lying;
 use acw_core::gist::{self, Bought, Gist};
@@ -2929,6 +2929,23 @@ impl Workbench {
         Ok(())
     }
 
+    /// The user says yes to the correction the assistant proposed of the
+    /// check `check` of its plan `plan`, or takes that yes back, while the
+    /// change waits (F-204, AD-18). Nothing of the model changes: the check
+    /// counts as corrected.
+    pub fn chat_correct(
+        &mut self,
+        plan: u64,
+        check: &str,
+        yes: bool,
+        at: &str,
+    ) -> Result<(), Failure> {
+        self.review_waiting()?;
+        self.chat.correct(plan, check, yes).map_err(agent_failure)?;
+        self.keep_conversation(at);
+        Ok(())
+    }
+
     /// The user accepts the project plan the reply `reply` proposed (F-901,
     /// UC-10): it is their edit, one undo step named `label`. `edited` is
     /// the plan as they changed it in the card, as `set_project_plan` takes
@@ -4109,6 +4126,16 @@ impl Host for TurnHost<'_> {
                 || Self::work(self.control, || path.verify(plan, depth, parts)),
             )
             .unwrap_or(Verdict { checks: Vec::new() })
+    }
+
+    fn measure(&mut self, checks: &[Assertion]) -> Vec<Check> {
+        let path = &mut *self.path;
+        self.meter
+            .unless(
+                |_| true,
+                || Self::work(self.control, || path.measure_checks(checks)),
+            )
+            .unwrap_or_default()
     }
 
     fn confirm(&mut self, ctx: &Context, call: &ToolCall) -> Option<Confirm> {
@@ -6620,6 +6647,110 @@ mod tests {
         assert_eq!(slices.preview, None);
         assert!(slices.meshes[0].bodies[0].handle.ends_with('4'));
         assert!(!wb.view_waiting());
+    }
+
+    /// ACW-206: a check of the plan that was wrong, with a right part. The
+    /// card shows it beside what the assistant would have instead, each with
+    /// what the core measured. The user says yes, may take it back, and the
+    /// verdict follows them. Nothing of the model changes with it, and the
+    /// answer lasts with the conversation (F-204, AD-18).
+    #[test]
+    fn the_user_decides_on_a_check_that_was_wrong() {
+        use acw_agent::Status;
+
+        use crate::chat::PlanView;
+
+        /// The plan's card as the window has it.
+        fn shown(wb: &mut Workbench) -> PlanView {
+            wb.publish();
+            wb.snapshot().slices.chat.plans.remove(0)
+        }
+
+        let dir = TempDir::new().unwrap();
+        let mut wb = meshed(&dir, Meshes::default());
+        while wb.build_view() {}
+        wb.publish();
+        equip(&mut wb, &dir);
+        let plan = serde_json::json!({
+            "steps": ["Set the base to 5 mm"],
+            "assertions": [
+                { "id": "high", "kind": "size", "part": "plate", "axis": "Z", "min_mm": 5.9, "max_mm": 6.1 },
+                { "id": "wide", "kind": "size", "part": "plate", "axis": "X", "min_mm": 19.9, "max_mm": 20.1 }
+            ]
+        });
+        let turn = wb.chat_send("Make the plate 5 mm.", AT).unwrap();
+        wb.chat_finish(
+            turn.id,
+            String::new(),
+            calling("", &[("submit_plan", plan)]),
+            AT,
+        );
+        let reply = wb.chat.plans()[0].reply;
+        let turn = wb.chat_approve(reply, None, AT).unwrap();
+        let base = serde_json::json!({ "name": "base_t", "value": "5 mm", "intent": "The base" });
+        let correction = serde_json::json!({ "checks": [{
+            "id": "high", "min_mm": 4.9, "max_mm": 5.1,
+            "reason": "The base is the whole height: 5 mm, not 6"
+        }] });
+        let next = wb
+            .chat_finish(
+                turn.id,
+                String::new(),
+                calling(
+                    "",
+                    &[("set_parameter", base), ("correct_checks", correction)],
+                ),
+                AT,
+            )
+            .unwrap();
+        // While it builds, the card has nothing to decide.
+        assert!(shown(&mut wb).corrections.is_empty());
+        let ended = wb.chat_finish(next.id, "Built.".into(), replied("Built.", &[]), AT);
+        assert!(ended.is_none(), "no round of repairs for a wrong check");
+
+        // The first check of the verdict on the card: `high`.
+        let status = |card: &PlanView| card.verdict.as_ref().unwrap().checks[0].status;
+        let card = shown(&mut wb);
+        assert_eq!((card.state, status(&card)), ("review", Status::Failed));
+        assert_eq!(card.corrections.len(), 1);
+        let high = &card.corrections[0];
+        assert_eq!(high.planned["max_mm"], 6.1);
+        assert_eq!(high.corrected["max_mm"], 5.1);
+        assert_eq!(
+            (high.was.status, high.now.status, high.accepted),
+            (Status::Failed, Status::Passed, false)
+        );
+        assert!(high.was.detail.as_deref().unwrap().contains("5 mm"));
+        assert!(high.reason.starts_with("The base is the whole height"));
+
+        // A check that has no correction, and a plan that is not the one
+        // under review, are refused.
+        for (plan, check) in [(reply, "wide"), (reply + 1, "high")] {
+            let refused = wb.chat_correct(plan, check, true, AT).err();
+            assert_eq!(refused.map(|f| f.code), Some("no_correction"), "{check}");
+        }
+        let revision = shown_revision(&wb);
+        for yes in [true, false, true] {
+            wb.chat_correct(reply, "high", yes, AT).unwrap();
+            let card = shown(&mut wb);
+            let stands = if yes { Status::Passed } else { Status::Failed };
+            assert_eq!((status(&card), card.corrections[0].accepted), (stands, yes));
+            // Both numbers stay on the card.
+            assert_eq!(card.corrections[0].was.status, Status::Failed);
+        }
+        assert!(staging(&wb));
+        assert_eq!(shown_revision(&wb), revision);
+
+        wb.chat_accept("Assistant: thicker", AT).unwrap();
+        let card = shown(&mut wb);
+        assert_eq!(card.state, "accepted");
+        assert!(card.verdict.unwrap().passed());
+        assert!(card.corrections[0].accepted);
+        let late = wb.chat_correct(reply, "high", false, AT).err();
+        assert_eq!(late.map(|f| f.code), Some("no_review"));
+        wb.save_conversation();
+        let saved = std::fs::read_to_string(&chat_files(&dir.path().join("plate"))[0]).unwrap();
+        assert!(saved.contains("\"corrections\""), "{saved}");
     }
 
     /// A change that adds a part: the ghost holds the new part alone, as

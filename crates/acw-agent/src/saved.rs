@@ -31,14 +31,14 @@ use std::fmt;
 
 use acw_gateway::{GatewayError, MediaType, Part, Role, ToolCall};
 use acw_tools::log::{redact, redact_text};
-use acw_tools::verify::Verdict;
+use acw_tools::verify::{Check, Verdict};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::{
-    Answer, Approval, Attached, Called, Conversation, Entry, Limit, Phase, Plan, PlanInput,
-    PlanState, Proposal, ProposalInput, ProposalState, Ran, Reached, Selected, Spent, State, Tally,
-    Unsaved, Waiting,
+    Answer, Approval, Attached, Called, Conversation, Correction, Entry, Limit, Phase, Plan,
+    PlanInput, PlanState, Proposal, ProposalInput, ProposalState, Ran, Reached, Selected, Spent,
+    State, Tally, Unsaved, Waiting,
 };
 
 /// The version of the file's lines.
@@ -195,6 +195,8 @@ struct SavedEntry {
     approval: Option<SavedApproval>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     verdict: Option<Verdict>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    corrected: Vec<Check>,
     /// The parts whose pictures the model looked at, not the pictures: the
     /// app can draw them again.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -330,6 +332,8 @@ struct SavedPlan {
     approved: Option<PlanInput>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     verdict: Option<Verdict>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    corrections: Vec<Correction>,
     rounds: usize,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     ended: Option<u64>,
@@ -547,6 +551,7 @@ fn save_entry(entry: &Entry, before: u64) -> Option<SavedEntry> {
             edited: a.edited,
         }),
         verdict: entry.verdict.clone(),
+        corrected: entry.corrected.clone(),
         looked: entry.looked.clone(),
         taken_back: entry.taken_back,
         limit: entry.limit.map(|r| SavedReached {
@@ -662,6 +667,7 @@ fn read_entry(saved: SavedEntry, ids: &Ids) -> Result<Entry, Unreadable> {
         None => None,
     };
     entry.verdict = saved.verdict;
+    entry.corrected = saved.corrected;
     entry.looked = saved.looked;
     entry.taken_back = saved.taken_back;
     entry.limit = saved.limit.map(|r| Reached {
@@ -744,6 +750,7 @@ impl Conversation {
                     proposed: p.proposed.clone(),
                     approved: p.approved.clone(),
                     verdict: p.verdict.clone(),
+                    corrections: p.corrections.clone(),
                     rounds: p.rounds,
                     ended: p.ended.map(|id| id - before),
                 })
@@ -858,6 +865,7 @@ impl Conversation {
                 approved: saved.approved,
                 state: saved.state.into(),
                 verdict: saved.verdict,
+                corrections: saved.corrections,
                 rounds: saved.rounds,
                 seen: None,
                 ended: saved.ended.map(|id| ids.of(id)).transpose()?,
@@ -930,6 +938,10 @@ impl Conversation {
         }
         for plan in &mut self.plans {
             if matches!(plan.state, PlanState::Building | PlanState::Review) {
+                // Only a build that ended left the corrections that hold.
+                if plan.state == PlanState::Building {
+                    plan.corrections.clear();
+                }
                 plan.state = PlanState::Lost;
                 plan.ended = plan.ended.or(last_reply);
                 self.unsaved.any = true;

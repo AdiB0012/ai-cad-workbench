@@ -27,16 +27,17 @@ pub enum PinEnd {
     Hole,
 }
 
-/// How the joint fits.
+// How the joint fits. No texts for the model: the instructions name the
+// three, and the words say it (F-307).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 #[schemars(inline)]
 pub enum FitClass {
-    /// Goes in with force and holds.
+    // Goes in with force and holds.
     Press,
-    /// Moves by hand with no play.
+    // Moves by hand with no play.
     Sliding,
-    /// Drops in and rattles.
+    // Drops in and rattles.
     Loose,
 }
 
