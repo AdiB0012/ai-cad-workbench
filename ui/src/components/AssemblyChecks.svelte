@@ -10,8 +10,9 @@
   import type { Actions } from '../lib/actions';
   import { clashDetail, clashKey, clashLabel, clashSummary, sideName, toggleClash, touchLine } from '../lib/collisions';
   import type { CoreState } from '../lib/core-state.svelte';
-  import { t } from '../lib/i18n/index.svelte';
+  import { t, type MessageKey } from '../lib/i18n/index.svelte';
   import { placesCheck } from '../lib/inspector';
+  import type { EditMenu } from '../lib/menu/edit-menu.svelte';
   import { jumpTo } from '../lib/reveal';
   import type { View } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
@@ -19,6 +20,7 @@
 
   const actions = getContext<Actions>('actions');
   const core = getContext<CoreState>('core');
+  const menu = getContext<EditMenu>('menu');
   const view = getContext<View>('view');
 
   /** How many findings the list shows before the user asks for the rest. */
@@ -33,6 +35,11 @@
   let summaryRow = $state<HTMLElement>();
 
   const showId = (key: string) => `clash.show.${key}`;
+  /** Why no finding shows now: the view has a change that waits, or the one of an open form. */
+  const whyNotShown = (): MessageKey | null => {
+    if (core.pendingChange !== null || core.fixPreviewed) return 'design.waiting';
+    return menu.draft === null ? null : 'clash.whyDraft';
+  };
   // Each Show button is an action, so the palette lists it (NF-20). It is
   // registered before the list draws the button, which looks it up.
   $effect.pre(() => {
@@ -43,6 +50,8 @@
         label: () => 'checks.showFaces',
         title: () => 'clash.showTitle',
         params: () => ({ a: sideName(found.a), b: sideName(found.b) }),
+        enabled: () => whyNotShown() === null,
+        why: whyNotShown,
         pressed: () => view.mode === 'assemble' && view.clash === key,
         run: () => toggleClash(view, found),
       });

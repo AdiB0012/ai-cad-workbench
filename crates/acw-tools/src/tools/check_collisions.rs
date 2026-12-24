@@ -70,14 +70,17 @@ pub struct CollisionFinding {
     pub kind: CollisionKind,
     pub a: CollisionSide,
     pub b: CollisionSide,
-    /// Where, in the project's space: the middle of the overlap or the gap.
+    /// Where, in the project's space: the middle of the gap, or of the
+    /// overlap's largest piece.
     pub at_mm: [f64; 3],
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub volume_mm3: Option<f64>,
-    /// Length, width and height of the overlap, the longest first: the last
-    /// is about how far the parts have to come apart.
+    /// Length, width and height of that piece, the longest first.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size_mm: Option<[f64; 3]>,
+    /// How deep the one is in the other there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deep_mm: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gap_mm: Option<f64>,
 }
@@ -145,7 +148,8 @@ impl Tool for CheckCollisions {
                         "b": { "place": "wheel_fl", "part": "wheel", "faces": ["rim.start"] },
                         "at_mm": [215.0, 79.5, 30.0],
                         "volume_mm3": 412.6,
-                        "size_mm": [57.4, 8.0, 1.0]
+                        "size_mm": [57.4, 8.0, 1.0],
+                        "deep_mm": 1.0
                     },
                     {
                         "kind": "too_close",

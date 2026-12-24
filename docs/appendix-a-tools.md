@@ -293,8 +293,7 @@ Version 0.20 says what `mass_properties` does beyond its schema, now that it run
 | Area | Change |
 | --- | --- |
 | 2.17 Mass properties | New: what the estimate assumes, where the density and the print settings come from, what standard parts weigh, and which errors the tool gives. |
-| `mass_properties@1` | yes | read | safe | Volume, and an estimate of mass, centre of mass and inertia for the part's material, walls and infill (F-600). | F-600, F-502 |
-| `check_collisions@1` | yes | read | safe | Which placed parts overlap, or are nearer than the clearance (F-112). | F-112 |
+| `mass_properties@1` | The summary says the mass is an estimate. The answer gives the walls, the line width and the infill it assumed, and `material_source` names the material by its id. |
 
 ### Changes in version 0.19
 
@@ -323,7 +322,7 @@ Version 0.17 adds the minimum wall and the smallest feature to `check_printabili
 | --- | --- |
 | 2.8 Plans and Verify | `checks_pass` holds when every print check of the part passes against its target. A warning fails it. It is not checked when a check could not run. |
 | 2.12 Print checks | The checks `min_wall` and `smallest_feature`: what they measure, against which limit, and which is a warning and which a failure. A check the target cannot measure is listed under `not_checked` with why. |
-| `check_printability@1` | yes | read | safe | Print checks of a part against its target, as it lies on the plate (F-504, F-505, F-802). | F-504, F-802, F-801, F-506, F-505 |
+| `check_printability@1` | The answer may list `not_checked`. Every check the input takes now runs. |
 
 ### Changes in version 0.16
 
@@ -332,7 +331,7 @@ Version 0.16 lets `check_printability` run the fit in the usable volume (ACW-61,
 | Area | Change |
 | --- | --- |
 | 2.12 Print checks | `build_volume` runs: what it reads, when it passes, warns or fails, and what its result gives. A part with no body is refused before the worker is asked. |
-| `check_printability@1` | yes | read | safe | Print checks of a part against its target, as it lies on the plate (F-504, F-505, F-802). | F-504, F-802, F-801, F-506, F-505 |
+| `check_printability@1` | A `build_volume` result gives `size_mm`, `usable_mm`, `excess_mm` on a fail, `zones` on a warning and `turned`. The example adds one. |
 
 ### Changes in version 0.15
 
@@ -360,7 +359,7 @@ Version 0.13 says what `check_printability` does beyond its schema, and adds to 
 | Area | Change |
 | --- | --- |
 | 2.12 Print checks | New: which checks run, what a result holds, which version of the part was checked, what `orientation` takes until F-506, and which errors the tool gives. |
-| `check_printability@1` | yes | read | safe | Print checks of a part against its target, as it lies on the plate (F-504, F-505, F-802). | F-504, F-802, F-801, F-506, F-505 |
+| `check_printability@1` | The answer gives the part's `version`. A result names its check from the list the input takes, and the overhang check gives its limit in `limit_deg`. |
 
 ### Changes in version 0.12
 
@@ -424,7 +423,7 @@ Version 0.6 lets a plan name what its own steps will make, and says how Verify m
 | --- | --- |
 | 2.3 Phases and risk | Act offers neither `ask_questions` nor `submit_plan`: the user approved the plan, and Act builds it. |
 | 2.8 Plans and Verify | New: a plan's names resolve in Verify, after the build. Each assertion kind takes its own fields. A hole names its feature; a clearance names two faces. |
-| `submit_plan@1` | yes | read | safe | The plan card: key sizes, steps and the assertions that prove success, which the core measures (F-204, AD-18). | F-204 |
+| `submit_plan@1` | Assertions take `feature`, `point` and `to`. The call fails only with `INVALID_INPUT`, since it resolves no name. |
 
 ### Changes in version 0.5
 
@@ -584,7 +583,7 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
   - `checks_pass` and `fits_target` take nothing more.
   - `checks_pass` holds when every print check of the part passes against its target, as `check_printability` checks it (2.12). A warning fails it, with what each check found and on which faces, since a part counts as checked only when its print checks pass. A warning the user accepted before does not, and neither does a note (2.28); the result says either. It is not checked for a part without a target, or with a target that cannot be read, for a check the target cannot measure, or when the worker crashed or ran out of time. After a step it reads only results the core has kept; one still to run waits for Verify.
   - `fits_target` holds when the part's bounding box, as the part lies on the plate (2.24) or turned a quarter turn there, fits the usable volume of the printer its target pins, with a place on the plate clear of every exclusion zone (F-802; architecture, "Checks and targets"). A part that fits only once turned passes with a note that says so. A part that is too big fails, with the excess along each axis of the printer, as the part lies. It is not checked for a part without a target, or with a target that breaks a rule, since a target is the user's choice (2.9). Nor is it for a box that fits the limits but reaches into an exclusion zone wherever it is placed: the box cannot say whether the part's outline clears the zone. The check reads the box of the kept rebuild, so it needs no kernel and runs after each step too.
-  - `no_collisions` may take `part` and `min_mm`. No placed part runs into another, or only the named one does not, at all its places. `min_mm` is the clearance to check with; without it, the project's own counts, and 0 asks for overlaps alone. It is not checked when a pair could not be compared, and it fails when the part, or the project, has no place. What counts as a finding is in 2.33.
+  - `no_collisions` may take `part` and `min_mm`. No placed part runs into another, or only the named one does not, at all its places. `min_mm` is the clearance to check with where it is more than the project's own. Less changes nothing: the clearance is the user's, and a model that writes a smaller one would pass its own work (AD-18). It is not checked when a pair could not be compared, and it fails when the part, or the project, has no place. What counts as a finding is in 2.33.
 - **The tools it needs.** `tools` names every tool of Act the steps use, since the plan phase offers none of them. A build in a small window has these at hand (2.3). A name that is no tool of Act is `INVALID_INPUT` at that entry. A tool that only reads may be named and changes nothing, since every build has those. A plan without `tools` is taken as it is.
 - **How long it is.** `call_count` says about how many tool calls the build takes, from 1 to 1,000: one for each sketch, feature, parameter and place. The steps do not say it, since one step may take many calls: the plan of the watering can of 2026-12-23 had 7 steps, and its build took 83 calls. The build's limits follow the count (architecture, "Guardrails"; F-209). A plan without `call_count` takes one call for each step. A count outside the range is `INVALID_INPUT` at `call_count`.
 - **Key sizes.** `parameters` names the sizes the user can change later, each with its value, at most 12: the ones the user gave or will want to change (F-102, F-107). A size the rules engine decides is never one (AD-04). A name given twice, a name no parameter may have, or a value that is no expression is `INVALID_INPUT`. The plan card lists them.
@@ -961,13 +960,13 @@ The project plan lists what a whole project needs: its parts, the tasks between 
 `check_collisions` says which placed parts overlap and which are nearer to each other than a clearance (F-112). It changes nothing. How the pairs are chosen and measured is in the architecture, "Collisions between placed parts".
 
 - **What is compared.** Every printed part at each of its places, and each bought part in it: a screw, a bearing, a motor. `places` limits the call to pairs with one of these places. A project without places is `INVALID_INPUT` at `places`.
-- **An overlap** is a finding with its volume, its size and its middle. **`too_close`** is a pair whose gap is smaller than the clearance, with the gap. Two parts that touch are no finding: they stand under `touching`, since a wheel sits on its axle.
+- **An overlap** is a finding with its volume in `volume_mm3`. Two parts may share several pieces. The largest one gives the middle in `at_mm`, the length, width and height in `size_mm`, and how deep the one part is in the other in `deep_mm`: for a shaft too thick for its bore, the thickness of the ring they share. **`too_close`** is a pair whose gap is smaller than the clearance, with the gap. Two parts that touch are no finding: they stand under `touching`, since a wheel sits on its axle.
 - **The clearance** is the project's, set with `set_clearance`. `clearance_mm` of the call takes its place for this call, and 0 asks for overlaps alone. A project without one looks for overlaps alone too.
-- **Bought parts in their own holes are no finding.** A screw whose thread bites into its hole, a heat insert that melts into its wall and a bearing in its seat overlap on purpose. The rules engine says by how much each may (AD-04), and only what goes further counts. The hole may be in another part: a screw through a lid holds in the box below. A nut has no such allowance: it lies in its pocket.
+- **Bought parts in their own holes are no finding.** A screw whose thread bites into its hole, a heat insert that melts into its wall and a bearing in its seat overlap on purpose. The rules engine says by how much each may (AD-04), and only what goes further counts. The hole may be in another part: a screw through a lid holds in the box below. A nut has no such allowance: it lies in its pocket. A gap beside a bought part in its own hole is meant, and so is every other gap between the same two things, such as one under the screw's head.
 - **Inside one part.** A bought part that stands in the way of its own part, or of another bought part there, is a finding with the same place on both sides. The part counts once, not at each of its places.
-- **Names.** Each side has its place, its part, `item` for a bought part, and its faces there, the one with the most to do with it first (F-106).
+- **Names.** Each side has its place, its part, `item` for a bought part, and its faces there, the one with the most to do with it first (F-106). Each body of a part is compared by itself, so a part with two bodies in the way is in two findings, which name their faces.
 - **At most 20** findings, touching pairs and places not compared are listed each, the largest overlap first, then the smallest gap. The counts say how many there are.
-- **`not_compared`** names the places whose parts could not be compared, with the reason, such as a part that does not rebuild. They are not free of collisions.
+- **`not_compared`** names the places whose parts could not be compared, with the reason, such as a part that does not rebuild. They are not free of collisions. Two places are named once, whatever could not be compared between them.
 - **`set_clearance`** is the user's own setting, and `never_ai`: a model that lowers it would pass its own work (AD-18). It goes from above 0 to 100 mm. Without a value, only overlaps count. It is one undo step and stands in `assembly.json`.
 
 ## 3. Catalogue

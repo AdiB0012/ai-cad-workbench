@@ -1296,6 +1296,8 @@ export interface CollisionSide {
   part: string;
   /** The bought part, such as `screws[a]`, or `null` for the part's body. */
   item: string | null;
+  /** The body, by its id, since a part may hold several; `null` for a bought part. */
+  body: string | null;
   /** Its faces there, the one with the most to do with it first. */
   faces: string[];
 }
@@ -1309,11 +1311,13 @@ export interface CollisionSide {
 export type Collision = { a: CollisionSide; b: CollisionSide } & (
   | {
       kind: 'overlap';
+      /** How much they share in all, which may be several pieces. */
       volume_mm3: number;
-      /** What they share, the longest side first: the last says how deep the one is in the other. */
+      /** The largest piece, the longest side first, how deep the one is in the other there, and its middle. */
       size_mm: Vec3;
+      deep_mm: number;
       at_mm: Vec3;
-      /** Its display mesh, by handle, and where that stands. */
+      /** The display mesh of all pieces, by handle, and where that stands. */
       shape: { mesh: string; pose: Pose } | null;
     }
   | { kind: 'close'; gap_mm: number; from_mm: Vec3; to_mm: Vec3 }

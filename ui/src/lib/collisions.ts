@@ -29,7 +29,7 @@ export const CLEARANCE_MM = [0, 100] as const;
 
 /** Names a finding as long as the same two things meet, however they do. */
 export function clashKey({ a, b }: Pick<Collision, 'a' | 'b'>): string {
-  return [a, b].map(({ place, item }) => `${place}/${item ?? ''}`).join('|');
+  return [a, b].map(({ place, item, body }) => `${place}/${item ?? ''}/${body ?? ''}`).join('|');
 }
 
 /** The finding the viewport shows, or `null` when there is none, such as after an edit that ended it. */
@@ -71,14 +71,14 @@ export function clashLabel(found: Collision): string {
 export function clashDetail(found: Collision): string {
   const side = (one: CollisionSide) => (one.faces.length === 0 ? sideName(one) : t('clash.side', { name: sideName(one), faces: one.faces.join(', ') }));
   const both = t('clash.both', { a: side(found.a), b: side(found.b) });
-  return found.kind === 'overlap' ? t('clash.deep', { both, deep: mm(found.size_mm[2]) }) : both;
+  return found.kind === 'overlap' ? t('clash.deep', { both, deep: mm(found.deep_mm) }) : both;
 }
 
 /** What the card over the view says of the finding it shows. */
 export function clashLine(found: Collision): string {
   const names = { a: sideName(found.a), b: sideName(found.b) };
   return found.kind === 'overlap'
-    ? t('clash.overlapLine', { ...names, volume: mm3(found.volume_mm3), deep: mm(found.size_mm[2]) })
+    ? t('clash.overlapLine', { ...names, volume: mm3(found.volume_mm3), deep: mm(found.deep_mm) })
     : t('clash.closeLine', { ...names, gap: mm(found.gap_mm) });
 }
 

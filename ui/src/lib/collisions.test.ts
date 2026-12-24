@@ -6,7 +6,13 @@ import { View } from './view.svelte';
 import type { ParsedMesh } from './viewport/mesh';
 import type { Stand } from './viewport/stands';
 
-const side = (place: string, part: string, item: string | null = null, faces: string[] = []): CollisionSide => ({ place, part, item, faces });
+const side = (place: string, part: string, item: string | null = null, faces: string[] = []): CollisionSide => ({
+  place,
+  part,
+  item,
+  body: item === null ? 'main' : null,
+  faces,
+});
 const CHASSIS = side('chassis', 'chassis', null, ['floor.side[south]']);
 const WHEEL = side('wheel_fr', 'wheel', null, ['tyre.wall', 'rim.end']);
 
@@ -15,7 +21,8 @@ const overlap = (a: CollisionSide, b: CollisionSide, volume_mm3 = 412.62): Colli
   b,
   kind: 'overlap',
   volume_mm3,
-  size_mm: [12, 6, 0.994],
+  size_mm: [12, 6, 2],
+  deep_mm: 0.994,
   at_mm: [100, 20, 5],
   shape: { mesh: 'handle', pose: { rotation: [[1, 0, 0], [0, 1, 0], [0, 0, 1]], move_mm: [100, 0, 0] } },
 });
@@ -52,6 +59,8 @@ describe('what a finding says (F-112)', () => {
     expect(clashKey(close(CHASSIS, { ...WHEEL, faces: [] }))).toBe(clashKey(found));
     expect(clashKey(overlap(CHASSIS, side('wheel_fr', 'wheel', 'bolts[a]')))).not.toBe(clashKey(found));
     expect(clashKey(overlap(CHASSIS, side('wheel_fl', 'wheel')))).not.toBe(clashKey(found));
+    // Two bodies of one part may both be in the way.
+    expect(clashKey(overlap(CHASSIS, { ...WHEEL, body: 'cap' }))).not.toBe(clashKey(found));
   });
 });
 
@@ -98,7 +107,7 @@ describe('what the scene draws of a finding', () => {
     const drawing = clashDrawing(overlap(CHASSIS, WHEEL), STANDS, mesh);
     expect(drawing.things.map((keys) => [...keys])).toEqual([['c'], ['w']]);
     expect(drawing).toMatchObject({ kind: 'overlap', gap: null, faces: [], at: [100, 20, 5], shape: { mesh, pose: { move_mm: [100, 0, 0] } } });
-    expect(drawing.reach).toBeCloseTo(Math.hypot(12, 6, 0.994) / 2, 9);
+    expect(drawing.reach).toBeCloseTo(Math.hypot(12, 6, 2) / 2, 9);
     expect(clashDrawing(overlap(CHASSIS, side('wheel_fr', 'wheel', 'bolts[a]')), STANDS, null)).toMatchObject({ things: [new Set(['c']), new Set(['s'])], shape: null });
   });
 

@@ -86,10 +86,11 @@ def test_a_wheel_pushed_1_mm_into_a_chassis_has_the_right_volume() -> None:
     assert one["volume_mm3"] == pytest.approx(cap(30.0, 1.0) * 26.0, rel=1e-6)
     # As long as the wheel is wide, as high as the chord, 1 mm deep.
     assert one["size_mm"] == pytest.approx([26.0, 2 * math.sqrt(30.0**2 - 29.0**2), 1.0], abs=1e-6)
+    assert one["deep_mm"] == pytest.approx(1.0, abs=1e-6)
     x, y, z = one["at_mm"]
     assert 19.0 < x < 20.0
     assert (y, z) == pytest.approx((0.0, 23.0))
-    assert (one["a"], one["b"]) == (None, None)
+    assert (one["a"], one["b"], one["a_body"], one["b_body"]) == (None, None, "main", "main")
     assert one["a_faces"] == ["plate.side[e_right]"]
     assert one["b_faces"] == ["wheel.side[rim]", "wheel.end", "wheel.start"]
     # Two printed parts have no fit to give way to.
@@ -115,7 +116,8 @@ def test_a_wheel_with_0_3_mm_of_air_is_found_at_a_clearance_of_0_5_mm() -> None:
 def test_two_parts_that_touch_say_no_more(x: float) -> None:
     # Flat on flat, where a layer of a hundredth is their touching too.
     block = [sketch("outline", rect("s", -30, -10, 30, 10)), extrude("block", "outline", 26.0)]
-    touch = [{"a": None, "b": None, "kind": "gap", "gap_mm": 0.0}]
+    touch = [{"a": None, "b": None, "a_body": "main", "b_body": "main",
+              "kind": "gap", "gap_mm": 0.0}]
     assert found(CHASSIS, block, at(x)) == touch
     assert found(CHASSIS, block, at(x), clearance_mm=0.0) == touch
 
@@ -144,6 +146,42 @@ def test_a_turned_part_is_compared_where_it_stands() -> None:
     assert one["size_mm"] == pytest.approx([40.0, 20.0, 1.0])
     assert one["at_mm"] == pytest.approx([0.0, 0.0, 59.5])
     assert one["b_faces"][0] == "wheel.end"
+
+
+@pytest.mark.parametrize("too_thick_mm", [0.1, 1.0])
+def test_a_shaft_too_thick_for_its_bore_is_as_deep_as_the_tube_they_share(
+        too_thick_mm: float) -> None:
+    bore = [sketch("walls", [*rect("o", -10, -10, 10, 10), circle("i", 0, 0, 5.0)]),
+            extrude("hub", "walls", 20.0)]
+    axle = [sketch("ring", [circle("r", 0, 0, 5.0 + 2 * too_thick_mm)]), extrude("axle", "ring", 40.0)]
+    (one,) = found(bore, axle, at(z=-10.0))
+    assert one["volume_mm3"] == pytest.approx(ring(5.0 + 2 * too_thick_mm, 5.0, 20.0))
+    # The box round the tube is as wide as the shaft.
+    assert one["size_mm"][2] == pytest.approx(5.0 + 2 * too_thick_mm, abs=1e-6)
+    assert one["deep_mm"] == pytest.approx(too_thick_mm, abs=1e-6)
+
+
+def test_two_feet_that_go_in_are_measured_at_the_one_that_shares_most() -> None:
+    # Two feet in one body: one 6 mm wide, one 4 mm, 32 mm apart.
+    feet = [sketch("soles", [*rect("p", -18, -3, -12, 3), *rect("q", 14, -3, 18, 3)]),
+            extrude("legs", "soles", 10.0),
+            sketch("frame", rect("f", -18, -3, 18, 3), offset_mm=10.0),
+            extrude("bar", "frame", 4.0, "add")]
+    (one,) = found(CHASSIS, feet, at(z=59.0))
+    assert one["volume_mm3"] == pytest.approx(6 * 6 * 1.0 + 4 * 6 * 1.0)
+    assert one["at_mm"] == pytest.approx([-15.0, 0.0, 59.5])
+    assert one["size_mm"] == pytest.approx([6.0, 6.0, 1.0], abs=1e-6)
+    assert one["deep_mm"] == pytest.approx(1.0, abs=1e-6)
+
+
+def test_each_body_of_a_part_is_compared_by_itself() -> None:
+    # A rim and a tyre round it, each a body of the wheel, both in the way.
+    wheel = [sketch("inner", [circle("rim", 0, 0, 40.0)]), extrude("rim", "inner", 26.0),
+             sketch("outer", [circle("o", 0, 0, 60.0), circle("i", 0, 0, 40.0)]),
+             extrude("tyre", "outer", 26.0, body="tyre")]
+    hits = found(CHASSIS, wheel, at(35.0))
+    assert [(one["a_body"], one["b_body"], one["kind"]) for one in hits] == [
+        ("main", "main", "overlap"), ("main", "tyre", "overlap")]
 
 
 def test_comparing_leaves_nothing_behind() -> None:
@@ -179,7 +217,8 @@ def test_several_pairs_share_their_parts_and_one_that_fails_stops_no_other(
     monkeypatch.setattr(module, "_overlap", broken)
     first, second, *_ = collide(params, None)["pairs"]
     assert first == {"found": [],
-                     "failed": [{"a": None, "b": None, "message": "no common solid"}]}
+                     "failed": [{"a": None, "b": None, "a_body": "main", "b_body": "main",
+                                 "message": "no common solid"}]}
     assert [one["kind"] for one in second["found"]] == ["gap"]
 
 

@@ -246,6 +246,39 @@ test('many findings show the first ones, and the palette finds each', async ({ p
   expect(errors).toEqual([]);
 });
 
+test('no finding shows over a change that waits, and the button says why', async ({ page }) => {
+  const { errors } = await openCar(page);
+  await moveWheel(page, 60);
+  const show = rowOf(page, 'collision').getByRole('button', { name: 'Show' });
+  await show.click();
+  await expect(card(page)).toBeVisible();
+
+  // The assistant's change takes the view, so the finding ends there.
+  await page.evaluate(() => {
+    const core = window.__acwMockCore!;
+    core.connectModel('Mock model');
+    const call = { state: 'ok' as const, code: null, detail: null };
+    core.scriptReply({ pieces: ['A plan.'], calls: [{ id: 'p', tool: 'submit_plan', input: { steps: ['Longer'], assertions: [{ id: 'one', kind: 'no_collisions' }] }, ...call }] });
+    core.scriptReply({ pieces: ['Building.'], calls: [{ id: 'c', tool: 'set_parameter', input: { name: 'wheelbase', value: '500 mm' }, ...call }] });
+    core.scriptReply({ pieces: ['Built.'] });
+  });
+  const assistant = page.getByRole('complementary', { name: 'Assistant', exact: true });
+  await page.getByRole('tab', { name: 'Assistant' }).click();
+  await assistant.getByRole('textbox', { name: 'Message to the assistant' }).fill('Make it longer');
+  await page.keyboard.press('Enter');
+  await assistant.getByRole('region', { name: 'Plan from the assistant' }).getByRole('button', { name: 'Approve' }).click();
+  const decide = assistant.getByRole('group', { name: "The assistant's change" });
+  await expect(decide).toBeVisible();
+  await expect(card(page)).toHaveCount(0);
+  await expect(show).toBeDisabled();
+  await expect(show).toHaveAttribute('title', 'Accept or reject the preview first.');
+
+  await decide.getByRole('button', { name: 'Reject' }).click();
+  await show.click();
+  await expect(card(page)).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
 test('without a place there is nothing to compare, and the button says so', async ({ page }) => {
   const { errors } = await open(page);
   await page.evaluate(() => window.__acwMockCore?.pickFolder('/projects/racer'));

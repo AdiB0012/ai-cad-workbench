@@ -35,6 +35,8 @@ struct Kernel {
     stops_at: Arc<Mutex<Option<String>>>,
     /// How many of the next rebuilds crash.
     crashes: Arc<Mutex<u32>>,
+    /// What it says of every two parts, whatever stands where.
+    says: Arc<Mutex<Option<Value>>>,
 }
 
 fn block_of(request: &Value) -> Corners {
@@ -103,12 +105,16 @@ impl Geometry for Kernel {
         {
             return Err(ToolError::new(ErrorCode::WorkerCrashed, "the worker died"));
         }
+        let says = self.says.lock().unwrap().clone();
         let answers: Vec<Value> = pairs
             .iter()
             .map(|pair| {
+                if let Some(says) = says.clone().filter(|_| !pair["b"].is_null()) {
+                    return says;
+                }
                 if pair["b"].is_null() {
                     return json!({ "found": [{ "a": null, "b": "s[a]", "kind": "overlap",
-                        "volume_mm3": 7.0, "at_mm": [0, 0, 1], "size_mm": [3, 2, 1],
+                        "volume_mm3": 7.0, "at_mm": [0, 0, 1], "size_mm": [3, 2, 1], "deep_mm": 1,
                         "a_faces": ["core.end"], "b_faces": ["s[a].outer"], "past_fit_mm3": 7.0 }] });
                 }
                 let (low, high) = block_of(part(&pair["a"]));
@@ -124,6 +130,7 @@ impl Geometry for Kernel {
                     let middle: Vec<f64> = (0..3).map(|i| (from[i] + to[i]) / 2.0).collect();
                     json!({ "found": [{ "a": null, "b": null, "kind": "overlap",
                         "volume_mm3": size[0] * size[1] * size[2], "at_mm": middle, "size_mm": size,
+                        "deep_mm": size.iter().fold(f64::MAX, |deep, s| deep.min(*s)),
                         "a_faces": faces.0, "b_faces": faces.1, "mesh": "0f" }] })
                 } else if air == 0.0 {
                     json!({ "found": [{ "a": null, "b": null, "kind": "gap", "gap_mm": 0 }] })
@@ -431,6 +438,37 @@ fn a_part_without_its_shape_waits_or_says_why() {
     assert_eq!(none, Collisions::default());
 }
 
+/// A part may hold several bodies, and each may be in the way of the same
+/// other thing: two findings. What could not be compared is one entry for
+/// two places, however many of their screws it was.
+#[test]
+fn each_body_has_its_finding_and_each_pair_one_word_on_what_failed() {
+    let kernel = Kernel::default();
+    let mut path = project(&kernel);
+    let hit = |body: &str, volume_mm3: f64| {
+        json!({ "a": null, "b": null, "a_body": "main", "b_body": body, "kind": "overlap",
+                "volume_mm3": volume_mm3, "at_mm": [0, 0, 1], "size_mm": [9, 3, 2],
+                "deep_mm": 0.5, "a_faces": [], "b_faces": [] })
+    };
+    let failed = |item: &str| json!({ "a": null, "b": item, "message": format!("no {item}") });
+    *kernel.says.lock().unwrap() = Some(json!({
+        "found": [hit("main", 4.0), hit("cap", 6.0)], "failed": [failed("s[a]"), failed("s[b]")]
+    }));
+    place(&mut path, "lid", "lid", [0.0, 0.0, -300.0]);
+    place(&mut path, "post", "post_m", [0.0, 0.0, 200.0]);
+    place(&mut path, "post", "post_r", [0.0, 0.0, 400.0]);
+    let all = settled(&mut path);
+    let bodies: Vec<_> = all.findings.iter().map(|c| c.b.body.as_deref()).collect();
+    assert_eq!(bodies, [Some("cap"), Some("main")]);
+    assert_eq!(
+        all.not_compared,
+        [NotCompared {
+            places: vec!["plate".into(), "post_l".into()],
+            message: "no s[a]".into()
+        }]
+    );
+}
+
 #[test]
 fn a_part_is_looked_into_once_for_all_its_places() {
     let kernel = Kernel::default();
@@ -523,7 +561,8 @@ fn the_tool_lists_what_collides_with_its_places_and_faces() {
         "kind": "overlap",
         "a": { "place": "plate", "part": "plate", "faces": ["core.side"] },
         "b": { "place": "post_m", "part": "post", "faces": ["core.end"] },
-        "at_mm": [0.0, 0.0, 4.5], "volume_mm3": 100.0, "size_mm": [10.0, 10.0, 1.0]
+        "at_mm": [0.0, 0.0, 4.5], "volume_mm3": 100.0, "size_mm": [10.0, 10.0, 1.0],
+        "deep_mm": 1.0
     });
     let touching = json!([["plate", "post_l"]]);
     assert_eq!(
@@ -707,7 +746,7 @@ fn verify_holds_no_collisions_against_the_build() {
     stand(&mut path, "post", "post_m", [0.0, 0.0, 4.0]);
     stand(&mut path, "lid", "lid", [0.0, 0.0, 60.0]);
     let hit = verified(&mut path, clear, Depth::Full);
-    let why = "plate and post_m overlap by 100 mm³, 10 x 10 x 1 mm, at 0, 0, 4.5";
+    let why = "plate and post_m overlap by 100 mm³, 1 mm deep, 10 x 10 x 1 mm, at 0, 0, 4.5";
     assert_eq!(hit[0], ("all".into(), Status::Failed, Some(why.into())));
     assert_eq!(hit[1], ("post".into(), Status::Failed, Some(why.into())));
     assert_eq!(hit[2].1, Status::Failed);
@@ -722,6 +761,30 @@ fn verify_holds_no_collisions_against_the_build() {
     ]);
     let gone = verified(&mut path, wrong, Depth::Full);
     assert_eq!(gone[0].2.as_deref(), Some("there is no part \"wheel\""));
+}
+
+/// The model cannot make it easier for itself either: the user's clearance
+/// counts whatever a plan writes, unless the plan asks for more.
+#[test]
+fn a_plan_cannot_ask_for_less_air_than_the_user() {
+    let mut path = project(&Kernel::default());
+    // The lid is 35 mm above the posts.
+    hand(&mut path, "set_clearance", json!({ "clearance_mm": 40 }));
+    turn(&mut path);
+    stand(&mut path, "lid", "lid", [0.0, 0.0, 60.0]);
+    for min_mm in [Some(0), Some(5), Some(45), None] {
+        let mut lid = json!({ "id": "air", "kind": "no_collisions", "part": "lid" });
+        if let Some(min_mm) = min_mm {
+            lid["min_mm"] = json!(min_mm);
+        }
+        let held = verified(&mut path, json!([lid]), Depth::Full);
+        assert_eq!(held[0].1, Status::Failed, "{min_mm:?}: {held:?}");
+        let why = held[0].2.as_deref().unwrap();
+        assert!(why.starts_with("lid and post_l are only 35 mm"), "{why}");
+        // An assertion about one part leaves the build's own in place.
+        assert_eq!(held[1].0, "assembly.collisions");
+        assert_eq!(held[1].1, Status::Failed);
+    }
 }
 
 /// The model cannot leave it out: a build that moves a part is compared.

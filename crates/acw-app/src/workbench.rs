@@ -4273,8 +4273,9 @@ const TOLD_COLLISIONS: usize = 5;
 
 /// The summary with the placed parts that run into each other or come too
 /// near among its warnings, the worst first, by the names of their places
-/// (F-112). `check_collisions@1` gives the rest, and the result of a
-/// comparison that still runs (NF-05).
+/// (F-112). `check_collisions@1` gives the rest, the result of a comparison
+/// that still runs (NF-05), and why two parts could not be compared: without
+/// a word of these, the model would take them for free of each other.
 fn with_collisions(mut summary: Value, collisions: &CollisionsView) -> Value {
     use acw_tools::geometry::Meets;
     let Some(Value::Array(warnings)) = summary.get_mut("warnings") else {
@@ -4296,6 +4297,15 @@ fn with_collisions(mut summary: Value, collisions: &CollisionsView) -> Value {
         warnings.push(json!({
             "code": "PARTS_COLLIDE", "more_count": findings.len() - TOLD_COLLISIONS,
             "message": "check_collisions lists them"
+        }));
+    }
+    let unknown = &collisions.found.not_compared;
+    if !unknown.is_empty() {
+        let places: Vec<_> = unknown.iter().take(TOLD_COLLISIONS).collect();
+        warnings.push(json!({
+            "code": "COLLISIONS_NOT_COMPARED", "count": unknown.len(),
+            "places": places.iter().map(|one| &one.places).collect::<Vec<_>>(),
+            "message": "they may collide; check_collisions says why"
         }));
     }
     if collisions.state == CollisionsState::Checking {
@@ -4662,7 +4672,7 @@ mod tests {
                     }
                     serde_json::json!({ "found": [{ "a": null, "b": null, "kind": "overlap",
                         "volume_mm3": -400.0 * air, "at_mm": [0.0, 0.0, t],
-                        "size_mm": [20.0, 20.0, -air], "a_faces": ["body.end"],
+                        "size_mm": [20.0, 20.0, -air], "deep_mm": -air, "a_faces": ["body.end"],
                         "b_faces": ["body.start"], "mesh": "0f" }] })
                 })
                 .collect();
@@ -8960,6 +8970,34 @@ mod tests {
         }
     }
 
+    /// What nobody could compare may collide, so the summary says so.
+    #[test]
+    fn the_summary_names_the_parts_that_could_not_be_compared() {
+        use acw_tools::geometry::{Collisions, NotCompared};
+        let unknown = |n: usize| NotCompared {
+            places: vec!["tub".into(), format!("pod_{n}")],
+            message: "the text of the kernel".into(),
+        };
+        let view = CollisionsView {
+            state: CollisionsState::Checked,
+            found: Collisions {
+                not_compared: (1..=7).map(unknown).collect(),
+                ..Collisions::default()
+            },
+        };
+        let summary = with_collisions(json!({ "warnings": [] }), &view);
+        let places: Vec<_> = (1..=5)
+            .map(|n| json!(["tub", format!("pod_{n}")]))
+            .collect();
+        assert_eq!(
+            summary["warnings"],
+            json!([{ "code": "COLLISIONS_NOT_COMPARED", "count": 7, "places": places,
+                     "message": "they may collide; check_collisions says why" }])
+        );
+        let none = with_collisions(json!({ "warnings": [] }), &CollisionsView::default());
+        assert_eq!(none["warnings"], json!([]));
+    }
+
     /// F-112: two placed parts that run into each other show once they were
     /// compared, before the slower print checks, and one undo takes the
     /// finding back without asking the worker again. The assistant hears of
@@ -9010,9 +9048,9 @@ mod tests {
         assert_eq!(
             shown["findings"],
             json!([{
-                "a": { "place": "plate", "part": "plate", "item": null, "faces": ["body.end"] },
-                "b": { "place": "second", "part": "plate", "item": null, "faces": ["body.start"] },
-                "kind": "overlap", "volume_mm3": 400.0, "size_mm": [20.0, 20.0, 1.0],
+                "a": { "place": "plate", "part": "plate", "item": null, "body": null, "faces": ["body.end"] },
+                "b": { "place": "second", "part": "plate", "item": null, "body": null, "faces": ["body.start"] },
+                "kind": "overlap", "volume_mm3": 400.0, "size_mm": [20.0, 20.0, 1.0], "deep_mm": 1.0,
                 "at_mm": [12.0, 0.0, 54.0],
                 "shape": { "mesh": "0f", "pose": {
                     "rotation": [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],

@@ -10,18 +10,23 @@ its bought parts against its bodies and against each other.
 
 What is found of two items is one of these:
 
-- `overlap`: they share space. `volume_mm3` is how much, `at_mm` the middle of
-  it, `size_mm` its length, width and height, the longest first, in the box
-  that fits it closest, however it is turned. `a_faces` and `b_faces` name the
-  faces of each item that lie in the other, the largest first. With a
-  `mesh_dir` the shape of it is written there as a display mesh.
+- `overlap`: they share space. `volume_mm3` is how much, in all. Two items may
+  share several pieces, and the next three are of the largest: `at_mm` is its
+  middle, `size_mm` its length, width and height, the longest first, in the
+  box that fits it closest, however it is turned, and `deep_mm` how deep the
+  one is in the other there: the width of the widest ball found that fits into
+  the piece. For a shaft too thick for its bore that is the thickness of the
+  tube they share, and not the width of its box. `a_faces` and `b_faces` name
+  the faces of each item that lie in the other, the largest first. With a
+  `mesh_dir` the shape of all pieces is written there as a display mesh.
 - `gap`: they do not, and come as near as `gap_mm`, at most the pair's
   `clearance_mm`. `from_mm` and `to_mm` are the two points that come nearest,
   and `a_faces` and `b_faces` the faces these lie on. Two items that come
   within `TOUCH_MM`, or share a layer no thicker than that, touch: their gap
   is 0, and nothing more is said of them.
 
-Every place is in the first part's own space.
+Every place is in the first part's own space. `a` and `b` name the bought part,
+and `a_body` and `b_body` the body, by its id: a part may have several.
 
 A bought part is drawn at its nominal size, and a printed part gives way
 where it is meant to: a thread cuts into it, an insert melts in, a bearing is
@@ -59,10 +64,12 @@ from OCP.BRepBndLib import BRepBndLib
 from OCP.BRepBuilderAPI import BRepBuilderAPI_Copy, BRepBuilderAPI_MakeVertex
 from OCP.BRepClass3d import BRepClass3d_SolidClassifier
 from OCP.BRepExtrema import BRepExtrema_DistShapeShape, BRepExtrema_ShapeProximity
-from OCP.BRepGProp import BRepGProp
+from OCP.BRepGProp import BRepGProp, BRepGProp_Face
 from OCP.BRepMesh import BRepMesh_IncrementalMesh
 from OCP.BRepPrimAPI import BRepPrimAPI_MakeCylinder
+from OCP.BRepTools import BRepTools
 from OCP.GeomAbs import GeomAbs_Cylinder
+from OCP.GeomAPI import GeomAPI_ProjectPointOnSurf
 from OCP.gp import gp_Ax2, gp_Ax3, gp_Dir, gp_Lin, gp_Pnt, gp_Trsf, gp_Vec
 from OCP.GProp import GProp_GProps
 from OCP.IntCurvesFace import IntCurvesFace_ShapeIntersector
@@ -101,6 +108,11 @@ NOISE_SHARE = 1e-6
 # How many faces of an item an overlap names.
 NAMED = 4
 
+# How deep an overlap goes is looked for from this many of its faces, the
+# largest first, from a point this far inside each (mm).
+DEEP_FROM = 12
+INSIDE_MM = 1e-4
+
 # The round faces of a standard part, by their role (`acw_geometry.standard`):
 # its material lies inside the first two, and outside a bore.
 ROUND = ("shank", "outer", "bore")
@@ -129,8 +141,9 @@ NOTHING: Near = ([], [])
 class Item:
     """One solid thing of a part, in the part's own space."""
 
-    # The bought part's name, such as `screws[a]`; a body has none.
+    # The bought part's name, such as `screws[a]`, or the body's id.
     name: str | None
+    body: str | None
     shape: TopoDS_Shape
     faces: list[TopoDS_Face]
     # What a finding calls each of the faces, None for one without a name.
@@ -230,7 +243,8 @@ def _items(part: dict[str, Any]) -> list[Item]:
         state, _ = replay(part)
     except RebuildError as err:
         raise QueryError(err.code, err.detail, err.reference, err.feature, part["part"]) from err
-    items = [_item(None, body.shape, _Called(body)) for _, body in sorted(state.bodies.items())]
+    items = [_item(None, name, body.shape, _Called(body))
+             for name, body in sorted(state.bodies.items())]
     for feature, held in sorted(state.standard.items()):
         items += _bought(state, feature, held, fits)
     _prepared[key] = items
@@ -263,7 +277,7 @@ class _Called:
         return min(self.names(face), key=lambda n: (self._counts[n], n), default=None)
 
 
-def _item(name: str | None, shape: TopoDS_Shape, called: _Called) -> Item:
+def _item(name: str | None, body: str | None, shape: TopoDS_Shape, called: _Called) -> Item:
     box = Bnd_Box()
     BRepBndLib.AddOptimal_s(shape, box, False, False)
     across = 0.0 if box.IsVoid() else box.CornerMin().Distance(box.CornerMax())
@@ -271,7 +285,7 @@ def _item(name: str | None, shape: TopoDS_Shape, called: _Called) -> Item:
     BRepMesh_IncrementalMesh(shape, strays, False, SORT_RAD, False)
     faces = faces_of(shape)
     meshed = all(BRep_Tool.Triangulation_s(face, TopLoc_Location()) is not None for face in faces)
-    return Item(name, shape, faces, [called.best(face) for face in faces], box,
+    return Item(name, body, shape, faces, [called.best(face) for face in faces], box,
                 strays * SORT_ROOM if meshed else None)
 
 
@@ -282,13 +296,13 @@ def _bought(state: Replay, feature: str, held: Body, fits: dict[str, dict[str, f
     items = []
     for solid in subshapes(held.shape, TopAbs_SOLID):
         if feature in state.components:
-            item = _item(feature, solid, called)
+            item = _item(feature, None, solid, called)
             item.drawn_in = _drawn_in(state, feature)
             items.append(item)
             continue
         names = [(name, face) for face in faces_of(solid) for name in called.names(face)]
         match = next((found for name, _ in names if (found := ITEM.match(name))), None)
-        item = _item(match[1] if match else feature, solid, called)
+        item = _item(match[1] if match else feature, None, solid, called)
         item.fits = fits.get(match[2] if match else feature, {})
         item.round = sorted(
             ((role, face) for name, face in names
@@ -321,7 +335,7 @@ def _compare(couples: list[tuple[Item, Item]], at: TopLoc_Location, clearance: f
     could not compare."""
     found, failed = [], []
     for one, other in couples:
-        ends = {"a": one.name, "b": other.name}
+        ends = {"a": one.name, "b": other.name, "a_body": one.body, "b_body": other.body}
         try:
             what = _between(one, other, at, clearance, folder)
         except (Standard_Failure, QueryError, ValueError) as err:
@@ -447,14 +461,18 @@ def _overlap(one: Item, other: Item, moved: TopoDS_Shape, at: TopLoc_Location,
         return None
     if _touches(shape, volume):
         return {"kind": "gap", "gap_mm": 0.0}
+    # The first of the largest, by the order the kernel gives them in.
+    parts = [(piece, _solid(piece)) for piece in subshapes(shape, TopAbs_SOLID)]
+    largest, middle = max(parts, key=lambda one: one[1].Mass(), default=(shape, middle))
     closest = Bnd_OBB()
-    BRepBndLib.AddOBB_s(shape, closest, False, True, False)
+    BRepBndLib.AddOBB_s(largest, closest, False, True, False)
+    size = sorted((2 * closest.XHSize(), 2 * closest.YHSize(), 2 * closest.ZHSize()), reverse=True)
     at_mm = middle.CentreOfMass()
     what: dict[str, Any] = {
         "kind": "overlap", "volume_mm3": volume,
         "at_mm": [at_mm.X(), at_mm.Y(), at_mm.Z()],
-        "size_mm": sorted((2 * closest.XHSize(), 2 * closest.YHSize(), 2 * closest.ZHSize()),
-                          reverse=True),
+        "size_mm": size,
+        "deep_mm": min(_deep(largest) or size[2], size[2]),
         "a_faces": _sharing(common, one, one.faces),
         "b_faces": _sharing(common, other, [TopoDS.Face(f.Moved(at)) for f in other.faces]),
     }
@@ -466,6 +484,63 @@ def _overlap(one: Item, other: Item, moved: TopoDS_Shape, at: TopLoc_Location,
         # given, and the common solid may hold some of an item's own.
         what["mesh"] = write(tessellate(BRepBuilderAPI_Copy(shape, True, False).Shape()), folder)
     return what
+
+
+def _deep(piece: TopoDS_Shape) -> float:
+    """How thick `piece` is where it is thickest: the width of the widest ball
+    found that fits into it, or 0 without one. A ball is tried at the middle
+    of each face, half way to the other side."""
+    # A copy, as for the display mesh.
+    piece = BRepBuilderAPI_Copy(piece, True, False).Shape()
+    BRepMesh_IncrementalMesh(piece, SORT_MM[1], False, SORT_RAD, False)
+    faces = sorted(faces_of(piece), key=lambda face: -round(_area(face), 6))
+    skin, rays = _group(faces), IntCurvesFace_ShapeIntersector()
+    rays.Load(piece, 1e-7)
+    inside = BRepClass3d_SolidClassifier(piece)
+    widest = 0.0
+    for face in faces[:DEEP_FROM]:
+        for point, inward in _middles(face):
+            rays.Perform(gp_Lin(point, inward), INSIDE_MM, math.inf)
+            across = min((rays.WParameter(n) for n in range(1, rays.NbPnt() + 1)), default=0.0)
+            # No ball between these two points is wider than that.
+            if across <= widest:
+                continue
+            centre = point.Translated(gp_Vec(inward).Multiplied(across / 2))
+            inside.Perform(centre, 1e-7)
+            room = BRepExtrema_DistShapeShape(BRepBuilderAPI_MakeVertex(centre).Vertex(), skin)
+            if inside.State() == TopAbs_IN and room.IsDone():
+                widest = max(widest, 2 * room.Value())
+    return widest
+
+
+def _middles(face: TopoDS_Face) -> list[tuple[gp_Pnt, gp_Dir]]:
+    """The points of the surface of the meshed `face` nearest to its centre of
+    mass and to the middle of its largest triangle, each with the way into
+    the solid. The first may lie in a hole of the face, the second does not."""
+    props = GProp_GProps()
+    BRepGProp.SurfaceProperties_s(face, props)
+    points = [props.CentreOfMass()]
+    location = TopLoc_Location()
+    mesh = BRep_Tool.Triangulation_s(face, location)
+    if mesh is not None:
+        corners = [[mesh.Node(n).Transformed(location.Transformation())
+                    for n in mesh.Triangle(i).Get()] for i in range(1, mesh.NbTriangles() + 1)]
+        # The first of the largest, by the mesh's order (NF-09).
+        a, b, c = max(corners, key=lambda abc: round(gp_Vec(abc[0], abc[1]).Crossed(
+            gp_Vec(abc[0], abc[2])).Magnitude(), 9))
+        points.append(gp_Pnt((a.X() + b.X() + c.X()) / 3, (a.Y() + b.Y() + c.Y()) / 3,
+                             (a.Z() + b.Z() + c.Z()) / 3))
+    surface, normal = BRep_Tool.Surface_s(face), BRepGProp_Face(face)
+    middles = []
+    for point in points:
+        foot = GeomAPI_ProjectPointOnSurf(point, surface, *BRepTools.UVBounds_s(face))
+        if foot.NbPoints() == 0:
+            continue
+        on, outward = gp_Pnt(), gp_Vec()
+        normal.Normal(*foot.LowerDistanceParameters(), on, outward)
+        if outward.Magnitude() > 1e-12:
+            middles.append((on, gp_Dir(outward.Reversed())))
+    return middles
 
 
 def _sharing(common: BRepAlgoAPI_BooleanOperation, item: Item,

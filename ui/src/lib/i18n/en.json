@@ -1403,6 +1403,7 @@
   "clash.both": "{a} and {b}",
   "clash.deep": "{both}, {deep} mm deep",
   "clash.showTitle": "Show where {a} and {b} meet, or end that view",
+  "clash.whyDraft": "Finish or close the open form first.",
   "clash.all": "Show all {count}",
   "clash.fewer": "Show fewer",
   "clash.notCompared": "Not compared",

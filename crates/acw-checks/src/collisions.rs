@@ -70,6 +70,12 @@ pub struct Met {
     pub a: Option<String>,
     /// The same of the second part.
     pub b: Option<String>,
+    /// The body of each that it is, by its id, since a part may hold several;
+    /// none for a bought part.
+    #[serde(default)]
+    pub a_body: Option<String>,
+    #[serde(default)]
+    pub b_body: Option<String>,
     #[serde(flatten)]
     pub how: How,
 }
@@ -79,11 +85,14 @@ pub struct Met {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum How {
     Overlap {
+        /// How much the two share in all, which may be several pieces.
         volume_mm3: f64,
-        /// The middle of what the two share.
+        /// The middle of the largest piece.
         at_mm: [f64; 3],
         /// Its length, width and height, the longest first, however it lies.
         size_mm: [f64; 3],
+        /// How deep the one is in the other there.
+        deep_mm: f64,
         /// The faces of each that lie in the other, the largest first.
         a_faces: Vec<String>,
         b_faces: Vec<String>,
@@ -148,10 +157,12 @@ impl Met {
                 volume_mm3,
                 at_mm,
                 size_mm,
+                deep_mm,
                 past_fit_mm3,
                 ..
             } => {
-                length(volume_mm3) && place(at_mm) && size_mm.iter().chain(past_fit_mm3).all(length)
+                let sizes = size_mm.iter().chain([volume_mm3, deep_mm]);
+                place(at_mm) && sizes.chain(past_fit_mm3).all(length)
             }
             How::Gap {
                 gap_mm,
@@ -233,8 +244,8 @@ mod tests {
 
     fn overlap(past_fit_mm3: Value) -> Value {
         json!({ "a": null, "b": "s[a]", "kind": "overlap", "volume_mm3": 12.0,
-                "at_mm": [0, 0, 3], "size_mm": [5, 3, 3], "a_faces": ["h.wall"],
-                "b_faces": ["s[a].shank"], "past_fit_mm3": past_fit_mm3 })
+                "at_mm": [0, 0, 3], "size_mm": [5, 3, 3], "deep_mm": 3,
+                "a_faces": ["h.wall"], "b_faces": ["s[a].shank"], "past_fit_mm3": past_fit_mm3 })
     }
 
     fn gap(gap_mm: f64, held: bool) -> Value {

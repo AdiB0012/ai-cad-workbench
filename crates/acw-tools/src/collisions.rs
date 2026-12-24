@@ -120,6 +120,7 @@ fn finding(collision: &Collision) -> CollisionFinding {
         Meets::Overlap {
             volume_mm3,
             size_mm,
+            deep_mm,
             at_mm,
             ..
         } => CollisionFinding {
@@ -129,6 +130,7 @@ fn finding(collision: &Collision) -> CollisionFinding {
             at_mm: *at_mm,
             volume_mm3: Some(*volume_mm3),
             size_mm: Some(*size_mm),
+            deep_mm: Some(*deep_mm),
             gap_mm: None,
         },
         Meets::Close {
@@ -142,6 +144,7 @@ fn finding(collision: &Collision) -> CollisionFinding {
             at_mm: std::array::from_fn(|i| (from_mm[i] + to_mm[i]) / 2.0),
             volume_mm3: None,
             size_mm: None,
+            deep_mm: None,
             gap_mm: Some(*gap_mm),
         },
     }
@@ -194,10 +197,12 @@ pub(crate) fn asserted(
         let why = "the placed parts are compared once the build is done";
         return Check::new(id, Status::Pending, None, Some(why.into()));
     }
-    let clearance_mm = match a.min_mm {
-        Some(mm) => Some(mm).filter(|mm| *mm > 0.0),
-        None => state.clearance_mm(),
-    };
+    // The plan may ask for more air than the user does, and never for less:
+    // a model that writes a smaller number would pass its own work (AD-18).
+    let clearance_mm = [a.min_mm.filter(|mm| *mm > 0.0), state.clearance_mm()]
+        .into_iter()
+        .flatten()
+        .reduce(f64::max);
     let found = gate.collisions(state, clearance_mm, places.as_ref(), true);
     judged(
         id,
@@ -282,7 +287,9 @@ fn judged(id: &str, findings: &[&Collision], not_compared: &[&NotCompared]) -> C
 
 /// Whether `now` is what `was` before, or less of it.
 fn no_worse(now: &Collision, was: &Collision) -> bool {
-    let sides = |c: &Collision| [&c.a, &c.b].map(|side| (side.place.clone(), side.item.clone()));
+    let sides = |c: &Collision| {
+        [&c.a, &c.b].map(|side| (side.place.clone(), side.item.clone(), side.body.clone()))
+    };
     sides(now) == sides(was)
         && match (&now.how, &was.how) {
             (
@@ -332,13 +339,15 @@ fn sentence(found: &Collision) -> String {
         Meets::Overlap {
             volume_mm3,
             size_mm,
+            deep_mm,
             at_mm,
             ..
         } => {
             let [l, w, h] = size_mm.map(round);
             format!(
-                "{a} and {b} overlap by {} mm³, {l} x {w} x {h} mm, {}",
+                "{a} and {b} overlap by {} mm³, {} mm deep, {l} x {w} x {h} mm, {}",
                 round(*volume_mm3),
+                round(*deep_mm),
                 at(*at_mm)
             )
         }

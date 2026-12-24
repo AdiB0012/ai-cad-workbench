@@ -43,8 +43,8 @@ function itemsOf(places: PlaceView[], boxes: Map<string, MockBox>): Item[] {
     if (!box || !pose) return [];
     const names = boxFaceNames(box.feature).map(([name]) => name!);
     return [
-      { side: { place, part, item: null }, ...placed(box, pose), faces: names, rotation: pose.rotation },
-      ...(box.bought ?? []).map(({ item, faces, ...region }) => ({ side: { place, part, item }, ...placed(region, pose), faces, rotation: pose.rotation })),
+      { side: { place, part, item: null, body: 'main' }, ...placed(box, pose), faces: names, rotation: pose.rotation },
+      ...(box.bought ?? []).map(({ item, faces, ...region }) => ({ side: { place, part, item, body: null }, ...placed(region, pose), faces, rotation: pose.rotation })),
     ];
   });
 }
@@ -71,7 +71,8 @@ export function mockCollisions(places: PlaceView[], boxes: Map<string, MockBox>,
         const mesh = mockHandle(`overlap ${low.join()} ${high.join()}`);
         if (!files.has(mesh)) files.set(mesh, boxMesh(low, high));
         const pose = { rotation: [[1, 0, 0], [0, 1, 0], [0, 0, 1]] as [Vec3, Vec3, Vec3], move_mm: [0, 0, 0] as Vec3 };
-        findings.push({ a, b, kind: 'overlap', volume_mm3: rounded(size[0] * size[1] * size[2]), size_mm: [...size].sort((x, y) => y - x) as Vec3, at_mm: middle, shape: { mesh, pose } });
+        const size_mm = [...size].sort((x, y) => y - x) as Vec3;
+        findings.push({ a, b, kind: 'overlap', volume_mm3: rounded(size[0] * size[1] * size[2]), size_mm, deep_mm: size_mm[2], at_mm: middle, shape: { mesh, pose } });
       } else if (gap <= TOUCH_MM) {
         touching.push({ a, b });
       } else {

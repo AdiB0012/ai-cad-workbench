@@ -132,7 +132,7 @@
           "$ref": "#/$defs/CollisionSide"
         },
         "at_mm": {
-          "description": "Where, in the project's space: the middle of the overlap or the gap.",
+          "description": "Where, in the project's space: the middle of the gap, or of the\noverlap's largest piece.",
           "items": {
             "format": "double",
             "type": "number"
@@ -143,6 +143,11 @@
         },
         "b": {
           "$ref": "#/$defs/CollisionSide"
+        },
+        "deep_mm": {
+          "description": "How deep the one is in the other there.",
+          "format": "double",
+          "type": "number"
         },
         "gap_mm": {
           "format": "double",
@@ -164,7 +169,7 @@
           ]
         },
         "size_mm": {
-          "description": "Length, width and height of the overlap, the longest first: the last\nis about how far the parts have to come apart.",
+          "description": "Length, width and height of that piece, the longest first.",
           "items": {
             "format": "double",
             "type": "number"
@@ -5971,6 +5976,7 @@
                 "part": "wheel",
                 "place": "wheel_fl"
               },
+              "deep_mm": 1.0,
               "kind": "overlap",
               "size_mm": [
                 57.4,

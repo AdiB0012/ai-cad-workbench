@@ -1160,7 +1160,7 @@
                 },
                 "at_mm": {
                   "type": "array",
-                  "description": "Where, in the project's space: the middle of the overlap or the gap.",
+                  "description": "Where, in the project's space: the middle of the gap, or of the overlap's largest piece.",
                   "items": {
                     "type": "number"
                   },
@@ -1196,6 +1196,10 @@
                     }
                   }
                 },
+                "deep_mm": {
+                  "type": "number",
+                  "description": "How deep the one is in the other there."
+                },
                 "gap_mm": {
                   "type": "number"
                 },
@@ -1216,7 +1220,7 @@
                 },
                 "size_mm": {
                   "type": "array",
-                  "description": "Length, width and height of the overlap, the longest first: the last is about how far the parts have to come apart.",
+                  "description": "Length, width and height of that piece, the longest first.",
                   "items": {
                     "type": "number"
                   },
@@ -1311,6 +1315,7 @@
                 "part": "wheel",
                 "place": "wheel_fl"
               },
+              "deep_mm": 1.0,
               "kind": "overlap",
               "size_mm": [
                 57.4,

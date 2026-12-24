@@ -53,6 +53,9 @@ pub struct Side {
     pub part: String,
     /// The bought part, such as `screws[a]`; none for the part's body.
     pub item: Option<String>,
+    /// The body, by its id: a part may hold several, and each may be in the
+    /// way of the other thing. None for a bought part.
+    pub body: Option<String>,
     /// Its faces there, the one with the most to do with it first.
     pub faces: Vec<String>,
 }
@@ -69,10 +72,12 @@ pub struct Shape {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Meets {
     Overlap {
+        /// How much they share in all, which may be several pieces.
         volume_mm3: f64,
-        /// The length, width and height of what they share, the longest
-        /// first: the last says how deep the one is in the other.
+        /// The length, width and height of the largest piece, the longest
+        /// first, how deep the one is in the other there, and its middle.
         size_mm: [f64; 3],
+        deep_mm: f64,
         at_mm: [f64; 3],
         shape: Option<Shape>,
     },
@@ -528,10 +533,11 @@ impl Gate {
         };
         for (i, j, asked) in &wanted.pairs {
             let (one, other) = (&wanted.standing[*i], &wanted.standing[*j]);
-            let side = |at: &Standing, item: &Option<String>, faces: &[String]| Side {
+            let side = |at: &Standing, item: &Item, faces: &[String]| Side {
                 place: at.place.clone(),
                 part: wanted.solids[&at.solid].part.clone(),
-                item: item.clone(),
+                item: item.0.clone(),
+                body: item.1.clone(),
                 faces: faces.to_vec(),
             };
             let mut places = vec![one.place.clone(), other.place.clone()];
@@ -554,9 +560,11 @@ impl Gate {
                     for met in &compared.found {
                         place_met(met, one, other, &side, &mut out);
                     }
+                    // The two places are listed once, whatever the kernel
+                    // could not do with how many of their screws.
                     out.not_compared
-                        .extend(compared.failed.iter().map(|failed| NotCompared {
-                            places: places.clone(),
+                        .extend(compared.failed.first().map(|failed| NotCompared {
+                            places,
                             message: failed.message.clone(),
                         }));
                 }
@@ -577,30 +585,37 @@ impl Gate {
     }
 }
 
-/// Names one of the two items of a finding: where it stands, the bought part
-/// it is, if it is one, and its faces there.
-type NameSide<'a> = &'a dyn Fn(&Standing, &Option<String>, &[String]) -> Side;
+/// The bought part an item is, or the body.
+type Item = (Option<String>, Option<String>);
+
+/// Names one of the two items of a finding: where it stands, what it is, and
+/// its faces there.
+type NameSide<'a> = &'a dyn Fn(&Standing, &Item, &[String]) -> Side;
 
 /// Lists what two items come to, in the project's space.
 fn place_met(met: &Met, one: &Standing, other: &Standing, side: NameSide, out: &mut Collisions) {
     let counts = met.counts();
     let pose = &one.pose;
+    let a = (met.a.clone(), met.a_body.clone());
+    let b = (met.b.clone(), met.b_body.clone());
     match &met.how {
         _ if counts == Counts::Meant => {}
         How::Overlap {
             volume_mm3,
             at_mm,
             size_mm,
+            deep_mm,
             a_faces,
             b_faces,
             mesh,
             ..
         } => out.findings.push(Collision {
-            a: side(one, &met.a, a_faces),
-            b: side(other, &met.b, b_faces),
+            a: side(one, &a, a_faces),
+            b: side(other, &b, b_faces),
             how: Meets::Overlap {
                 volume_mm3: *volume_mm3,
                 size_mm: *size_mm,
+                deep_mm: *deep_mm,
                 at_mm: pose.apply(*at_mm),
                 shape: mesh.clone().map(|mesh| Shape { mesh, pose: *pose }),
             },
@@ -613,8 +628,8 @@ fn place_met(met: &Met, one: &Standing, other: &Standing, side: NameSide, out: &
             b_faces,
             ..
         } if counts == Counts::Close => out.findings.push(Collision {
-            a: side(one, &met.a, a_faces),
-            b: side(other, &met.b, b_faces),
+            a: side(one, &a, a_faces),
+            b: side(other, &b, b_faces),
             how: Meets::Close {
                 gap_mm: *gap_mm,
                 from_mm: pose.apply(*from),
@@ -622,8 +637,8 @@ fn place_met(met: &Met, one: &Standing, other: &Standing, side: NameSide, out: &
             },
         }),
         How::Gap { .. } => out.touching.push(Touch {
-            a: side(one, &met.a, &[]),
-            b: side(other, &met.b, &[]),
+            a: side(one, &a, &[]),
+            b: side(other, &b, &[]),
         }),
     }
 }
