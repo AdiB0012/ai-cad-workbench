@@ -13,7 +13,7 @@ from acw_geometry import frame
 from acw_geometry.errors import RebuildError
 from acw_geometry.query import QueryError, Ref, _angle, check, query
 from acw_geometry.server import INVALID_PARAMS, REBUILD_FAILED, Kernel, serve
-from test_holes_patterns import hole
+from test_holes_patterns import circle, hole, linear
 from acw_geometry.rebuild import replay
 from test_rebuild import extrude, part, plate, rect, sketch
 
@@ -330,23 +330,55 @@ def test_the_server_lists_faces_and_refuses_a_bad_point() -> None:
     assert _ask("query", params)["error"]["code"] == INVALID_PARAMS
 
 
-def beside(features: list[dict[str, Any]], feature: str) -> list[str]:
+def beside(features: list[dict[str, Any]], feature: str) -> dict[str, tuple[list[str], int]]:
     params = part(*features)
     params["measure"] = {"what": "beside", "feature": feature}
     assert check(params["measure"]) is None
-    return query(params)["beside"]
+    answer = query(params)["beside"]
+    assert list(answer) == sorted(answer)
+    return {piece: (meets["faces"], meets["borders"]) for piece, meets in answer.items()}
 
 
-def test_the_faces_beside_a_feature_share_an_edge_with_it() -> None:
+def test_beside_says_what_each_hole_and_each_copy_of_it_meets() -> None:
     # The hole runs from the top to the underside and touches no side.
-    assert beside(drilled(), "h") == ["plate.end", "plate.start"]
+    through = (["plate.end", "plate.start"], 2)
+    assert beside(drilled(), "h") == {"h[a]": through}
+    row = [*drilled(), linear("row", ["h"], 2, 8.0)]
+    assert beside(row, "h") == {"h[a]": through, "row[1]/h[a]": through}
+    # A counterbore's wall and floor are one piece. The hole it stands on
+    # meets it and the underside.
+    bore = [*drilled(), hole("bore", [("b", -10.0, 0.0)], 9.0, 2.0, on="plate.end")]
+    assert beside(bore, "bore") == {"bore[b]": (["h[a]", "plate.end"], 2)}
+    assert beside(bore, "h") == {"h[a]": (["bore[b]", "plate.start"], 2)}
+
+
+def test_beside_takes_the_faces_of_a_profile_one_by_one() -> None:
     # A pocket in from the edge x = -20 opens there and in the top.
     pocket = [*plate(),
               sketch("p", rect("p", -20, -4, -10, 4), face="plate.end"),
               extrude("cut", "p", 2.0, "cut", "reverse")]
-    assert beside(pocket, "cut") == ["plate.end", "plate.side[e_left]"]
+    found = beside(pocket, "cut")
+    assert found["cut.end"] == (["cut.side[p_back]", "cut.side[p_front]", "cut.side[p_right]",
+                                 "plate.side[e_left]"], 1)
     # A feature whose id only starts alike is another one.
-    assert beside(pocket, "cu") == []
+    assert beside(pocket, "cu") == {}
+    # A shell's inner faces hold the names of others in theirs.
+    hollow = [*drilled(), {"id": "tub", "type": "shell", "body": "main",
+                           "open": [{"face": "plate.end"}], "thickness_mm": 1.0}]
+    assert all(name.startswith("h[a]") for name in beside(hollow, "h"))
+
+
+def test_a_hole_that_breaks_out_through_a_face_it_ran_through_has_other_borders() -> None:
+    """A round knob, drilled across near its top: the hole leaves through the
+    face it came in by. One that is too high cuts that face open."""
+    def drilled_at(height: float) -> dict[str, tuple[list[str], int]]:
+        knob = [sketch("s", [circle("rim", 0.0, 0.0, 40.0)], plane="XZ"),
+                extrude("knob", "s", 20.0),
+                sketch("c", [circle("across", -10.0, height, 8.0)], plane="YZ"),
+                {**extrude("cut", "c", 80.0, "cut"), "direction": "symmetric"}]
+        return beside(knob, "cut")
+    assert drilled_at(10.0) == {"cut.side[across]": (["knob.side[rim]"], 2)}
+    assert drilled_at(17.0) == {"cut.side[across]": (["knob.side[rim]"], 1)}
 
 
 @pytest.mark.parametrize("spec", [{"what": "beside"}, {"what": "beside", "feature": 1},

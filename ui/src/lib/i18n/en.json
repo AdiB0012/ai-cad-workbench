@@ -561,6 +561,8 @@
   "fix.left": "Still there then: {finding}",
   "fix.triedFinding": "Each fix was tried: the part rebuilds, and no check finds anything new.",
   "fix.noneFinding": "No fix was found that helps and brings nothing new.",
+  "fix.stoppedFinding": "Something went wrong while the app tried the fixes, so there may be more than the ones here.",
+  "fix.stoppedNone": "Something went wrong while the app looked for fixes. Close this and try again.",
   "fix.finding": "Fix…",
   "fix.findingTitle": "Look for fixes of what the {check} check finds at {part}",
   "viewport.label": "3D view",

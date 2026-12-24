@@ -118,18 +118,30 @@ fn radius(path: &mut CommandPath, part: &str, face: &str) -> f64 {
 
 /// Adds a part of a plate of 40 x 20 x 8 mm, and `features` of it.
 fn plate(path: &mut CommandPath, part: &str, features: &[(&str, Value)]) {
+    let outline =
+        json!({ "id": "r", "rect": { "centre_mm": [20, 10], "length_mm": 40, "width_mm": 20 } });
+    body(path, part, ("plate", "XY", 8, outline), features);
+}
+
+/// Adds a part with a body `(id, plane, distance_mm, outline)`, and
+/// `features` of it.
+fn body(
+    path: &mut CommandPath,
+    part: &str,
+    (id, plane, distance_mm, outline): (&str, &str, u32, Value),
+    features: &[(&str, Value)],
+) {
     let mut calls = vec![
         ("create_part", json!({})),
         (
             "add_sketch",
-            json!({ "id": "outline", "intent": "The plate", "on": { "plane": "XY" }, "entities": [
-                { "id": "r", "rect": { "centre_mm": [20, 10], "length_mm": 40, "width_mm": 20 } }
-            ] }),
+            json!({ "id": "outline", "intent": "The body", "on": { "plane": plane },
+                    "entities": [outline] }),
         ),
         (
             "add_extrude",
-            json!({ "id": "plate", "intent": "The plate", "profile": "outline",
-                    "distance_mm": 8, "operation": "new" }),
+            json!({ "id": id, "intent": "The body", "profile": "outline",
+                    "distance_mm": distance_mm, "operation": "new" }),
         ),
     ];
     calls.extend(features.iter().cloned());
@@ -398,6 +410,170 @@ fn a_fix_that_harms_the_part_is_not_offered() {
     let teardrop = "Give bore a teardrop top";
     let all = [teardrop, flat, turn];
     offers(&mut path, "hole_over", "horizontal_hole", &all);
+}
+
+/// A roof that comes out at a copy of the hole, or runs into another hole of
+/// the same feature, leaves a slit that no print check sees.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn a_roof_that_comes_out_at_any_place_of_a_hole_is_not_offered() {
+    let scratch = tempfile::tempdir().unwrap();
+    let mut path = printing(scratch.path());
+    // A block of 40 x 20 x 40 mm whose front has X and Z for its frame.
+    let square =
+        json!({ "id": "r", "rect": { "centre_mm": [20, 20], "length_mm": 40, "width_mm": 40 } });
+    let block = |path: &mut CommandPath, part: &str, features: &[(&str, Value)]| {
+        body(path, part, ("block", "XZ", 20, square.clone()), features);
+    };
+    let bore = |heights: &[f64]| {
+        let points: Vec<Value> = ["a", "b"]
+            .iter()
+            .zip(heights)
+            .map(|(id, z)| json!({ "id": id, "at_mm": [20, z] }))
+            .collect();
+        let bore = json!({ "id": "bore", "intent": "A pin sits here", "on": { "face": "block.end" },
+                           "kind": "plain", "diameter_mm": 8, "at": points });
+        ("add_hole", bore)
+    };
+    let row = |spacing_mm: f64| {
+        let row = json!({ "id": "row", "intent": "A second pin", "features": ["bore"],
+                          "linear": { "direction": { "axis": "Z" }, "spacing_mm": spacing_mm,
+                                      "count": 2 } });
+        ("add_pattern", row)
+    };
+    let turn = &format!("{TURN}block.end");
+    let teardrop = "Give bore a teardrop top";
+    let flat = "Give bore a flat top";
+    let asked = "horizontal_hole";
+
+    // The copy ends 1 mm under the top, where a teardrop's tip needs 1.66 mm.
+    block(&mut path, "copy_out", &[bore(&[15.0]), row(20.0)]);
+    offers(&mut path, "copy_out", asked, &[flat, turn]);
+    block(&mut path, "copy_in", &[bore(&[15.0]), row(18.0)]);
+    offers(&mut path, "copy_in", asked, &[teardrop, flat, turn]);
+
+    // The lower of two holes would run into the one above it, as one of the
+    // feature's own points and as a copy.
+    block(&mut path, "two_points", &[bore(&[15.0, 24.5])]);
+    offers(&mut path, "two_points", asked, &[flat, turn]);
+    block(&mut path, "two_copies", &[bore(&[15.0]), row(9.5)]);
+    offers(&mut path, "two_copies", asked, &[flat, turn]);
+
+    // A round knob on its side, drilled across near its top: the tip would
+    // cut the round face open that the hole goes in and out by.
+    let round = json!({ "id": "rim", "circle": { "centre_mm": [0, 20], "d_mm": 40 } });
+    let across = |z: f64| {
+        [
+            (
+                "add_sketch",
+                json!({ "id": "pin", "intent": "The pin", "on": { "plane": "YZ" }, "entities": [
+                    { "id": "c", "circle": { "centre_mm": [-10, z], "d_mm": 8 } }
+                ] }),
+            ),
+            (
+                "add_extrude",
+                json!({ "id": "bore", "intent": "The pin", "profile": "pin", "distance_mm": 60,
+                        "direction": "symmetric", "operation": "cut" }),
+            ),
+        ]
+    };
+    for (part, z, offered) in [
+        ("knob_out", 35.0, &[flat][..]),
+        ("knob_in", 30.0, &[teardrop, flat][..]),
+    ] {
+        body(
+            &mut path,
+            part,
+            ("knob", "XZ", 20, round.clone()),
+            &across(z),
+        );
+        let all = fixes(&mut path, part, asked);
+        let roofs: Vec<&str> = labels(&all)
+            .into_iter()
+            .filter(|l| l.starts_with("Give"))
+            .collect();
+        assert_eq!(roofs, offered, "{part}");
+    }
+}
+
+/// A wall that would grow over the gap beside it is left as it is, though
+/// every check would pass then.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn a_wall_does_not_grow_into_the_next_one() {
+    let scratch = tempfile::tempdir().unwrap();
+    let mut path = printing(scratch.path());
+    let wall = |id: &str, y: f64, width_mm: f64| {
+        let sketch = format!("{id}_sketch");
+        [
+            (
+                "add_sketch",
+                json!({ "id": sketch, "intent": "A wall", "on": { "face": "plate.end" }, "entities": [
+                    { "id": "r", "rect": { "centre_mm": [20, y], "length_mm": 30, "width_mm": width_mm } }
+                ] }),
+            ),
+            (
+                "add_extrude",
+                json!({ "id": id, "intent": "A wall", "profile": sketch, "distance_mm": 6,
+                        "operation": "add" }),
+            ),
+        ]
+    };
+    let thicker = "Set rib_sketch's width to 0.84 mm instead of 0.6 mm";
+    // The rib grows by 0.12 mm to each side; the gap is 0.1 mm, or 1 mm.
+    for (part, y, offered) in [("near", 11.4, &[][..]), ("far", 12.3, &[thicker][..])] {
+        let [a, b] = wall("rib", 10.0, 0.6);
+        let [c, d] = wall("rail", y, 2.0);
+        plate(&mut path, part, &[a, b, c, d]);
+        offers(&mut path, part, "min_wall", offered);
+    }
+}
+
+/// An alias of a rounding points at the chamfer that takes its place.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn a_chamfer_keeps_the_fillet_s_aliases() {
+    let scratch = tempfile::tempdir().unwrap();
+    let mut path = printing(scratch.path());
+    let aliases = |path: &CommandPath, part: &str| {
+        path.transactions().state().part(part).unwrap()["aliases"].clone()
+    };
+    let named = |path: &mut CommandPath, part: &str, alias: &str, face: &str| {
+        let made = hand(
+            path,
+            "set_alias",
+            &json!({ "part": part, "alias": alias, "face": face }),
+        );
+        assert!(made.ok, "{:?}", made.error);
+    };
+    let overhang = "overhang";
+
+    // Of two edges one becomes a chamfer of its own.
+    named(&mut path, "fillet_over", "lower", "round.face[bottom]");
+    named(&mut path, "fillet_over", "upper", "round.face[top]");
+    let all = fixes(&mut path, "fillet_over", overhang);
+    let tools: Vec<&str> = all[0].calls.iter().map(|call| call.tool.as_str()).collect();
+    let moved = ["set_alias", "set_feature", "add_chamfer", "set_alias"];
+    assert_eq!(tools, moved);
+    assert_eq!(take(&mut path, "fillet_over", &all[0]), []);
+    assert_eq!(
+        aliases(&path, "fillet_over"),
+        json!({ "lower": "round_chamfer.face[bottom]", "upper": "round.face[top]" })
+    );
+
+    // A fillet of that one edge becomes one, with its id.
+    let round = json!({ "id": "round", "intent": "Kind to the hand", "radius_mm": 2,
+                        "edges": [{ "id": "bottom", "edge": ["plate.start", "plate.side[r.south]"] }] });
+    plate(&mut path, "one_edge", &[("add_fillet", round)]);
+    named(&mut path, "one_edge", "lower", "round.face[bottom]");
+    let all = fixes(&mut path, "one_edge", overhang);
+    let tools: Vec<&str> = all[0].calls.iter().map(|call| call.tool.as_str()).collect();
+    assert_eq!(tools, ["delete_feature", "add_chamfer", "set_alias"]);
+    assert_eq!(take(&mut path, "one_edge", &all[0]), []);
+    assert_eq!(
+        aliases(&path, "one_edge"),
+        json!({ "lower": "round.face[bottom]" })
+    );
 }
 
 /// Waits until `done` says so of the window's slices.

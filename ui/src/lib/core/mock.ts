@@ -926,6 +926,8 @@ export interface MockCore extends Core {
   failReads(failure: Failure | null): void;
   /** Makes the slicer's 3MF of every part come with `DOES_NOT_FIT` and `reason`, or fit again with `null` (F-802). */
   misfit(reason: string | null): void;
+  /** Breaks the search for the fixes of a finding off after what it finds, for `reason`, or lets it end again with `null` (F-505). */
+  breakSearch(reason: string | null): void;
   /** Connects the model the assistant talks to, or none with `null` (F-300). */
   connectModel(model: string | null): void;
   /** The next reply: its pieces, then how it ends. Without a script, a reply repeats the message. */
@@ -2024,6 +2026,8 @@ export function createMockCore(
   let drawn: BuildPictures | Failure | null = null;
   /** Why the slicer's 3MF does not fit the plate, as the core says it; `null` when it fits (F-802). */
   let misfitReason: string | null = null;
+  /** Why the search for the fixes of a finding breaks off; `null` when it ends by itself. */
+  let brokenOff: string | null = null;
   /** The turn that waits for the user's click on one of its calls (F-209). */
   let waitingCall: { turn: number; said: string; script: MockReply; calls: ChatCall[]; at: number } | null = null;
   /** The reply under way. */
@@ -2439,6 +2443,7 @@ export function createMockCore(
       change: failed.change,
       fixes: failed.found.slice(0, failed.shown).map((f) => f.fix),
       searching: failed.searching,
+      ...(failed.finding && !failed.searching && brokenOff !== null ? { stopped: brokenOff } : {}),
       previewing: failed.previewing,
     };
     // F-205: a change, a build's or a fix's, waits with its ghost and what it alters.
@@ -3700,6 +3705,9 @@ export function createMockCore(
     dropConnections(count) {
       privacy = { ...privacy, dropped: privacy.dropped + count };
       publish();
+    },
+    breakSearch(reason) {
+      brokenOff = reason;
     },
     misfit(reason) {
       misfitReason = reason;

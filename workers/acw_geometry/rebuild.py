@@ -387,7 +387,11 @@ def combine(replay: Replay, feature: str, body_name: str, operation: str,
         raise RebuildError("INVALID_INPUT", feature, f"unknown operation {operation!r}")
     builder = makers[operation]()
     builder.SetArguments(_shapes([body.shape]))
-    builder.SetTools(_shapes([tool]))
+    # The solids of a tool may overlap, as two holes of one feature do whose
+    # roofs meet. The kernel takes each argument to be sound in itself: in one
+    # compound it would drop one of the two without a word.
+    solids = subshapes(tool, TopAbs_SOLID)
+    builder.SetTools(_shapes(solids if len(solids) > 1 else [tool]))
     builder.Build()
     if not builder.IsDone():
         raise RebuildError("KERNEL_FAILED", feature, f"the {operation} failed in the kernel")
@@ -1354,6 +1358,7 @@ def _close_over(replay: Replay, fid: str, kind: str, body_name: str, frame: Fram
     """The layer over the floor of a blind hole, which closes what other
     holes cut out there."""
     depth, thickness, radius, outline = over
+    _closed_round(replay.body(body_name, fid), fid, [f"{fid}[{pid}]" for pid, _ in points])
     outward = gp_Dir(*frame.normal)
     names = Names()
     tools: list[TopoDS_Shape] = []
@@ -1365,6 +1370,23 @@ def _close_over(replay: Replay, fid: str, kind: str, body_name: str, frame: Fram
         tools.append(layer.shape)
         anchors.append(Anchor(f"{fid}[{pid}]", point, outward, kind=kind, follows=True))
     combine(replay, fid, body_name, "add", _compound(tools), names, anchors=anchors)
+
+
+def _closed_round(body: Body, fid: str, holes: list[str]) -> None:
+    """Stop where a counterbore's floor runs out at the side, over the part's
+    edge or into another cut: a layer over it would stand out there, held on
+    nothing."""
+    walls = ShapeSet(edge for hole in holes for role in ("wall", "roof")
+                     for face in body.names.faces.get(f"{hole}.{role}", [])
+                     for edge in edges_of(face))
+    for hole in holes:
+        for floor in body.names.faces.get(f"{hole}.floor", []):
+            border = edges_of(BRepTools.OuterWire_s(floor))
+            if any(walls.find(edge) is None for edge in border):
+                raise RebuildError(
+                    "INVALID_INPUT", fid,
+                    f"hole {hole} is open at its side, so its bridge has nothing to hold on to "
+                    "there; move the hole further into the part, or leave the bridge out")
 
 
 def _bridged(body: Body, fid: str, kind: str, points: list[str], through: bool) -> None:
@@ -1631,6 +1653,8 @@ def _place(replay: Replay, fid: str, body_name: str, items: list[Copyable],
                     f"copy {anchor.label} lands at {_at(anchor.point)}, outside every face "
                     f"of body {body_name!r} that faces its way")
             covers = covers and landed == "around"
+        if item.operation == "add" and any(name.endswith(".bridge") for name in item.names):
+            _closed_round(body, fid, [anchor.label for anchor in anchors])
         solids, volume = len(subshapes(body.shape, TopAbs_SOLID)), _volume(body.shape)
         combine(replay, fid, body_name, item.operation, mover.Shape(), names, anchors=anchors)
         body = replay.body(body_name, fid)

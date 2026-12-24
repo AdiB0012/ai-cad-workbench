@@ -561,6 +561,8 @@
   "fix.left": "Dann noch da: {finding}",
   "fix.triedFinding": "Jede Lösung wurde geprüft: Das Teil lässt sich aufbauen, und keine Prüfung findet etwas Neues.",
   "fix.noneFinding": "Es wurde keine Lösung gefunden, die hilft und nichts Neues mitbringt.",
+  "fix.stoppedFinding": "Beim Ausprobieren der Lösungen ist etwas schiefgegangen, es kann also mehr geben als diese.",
+  "fix.stoppedNone": "Bei der Suche nach Lösungen ist etwas schiefgegangen. Schließe dies und versuche es noch einmal.",
   "fix.finding": "Beheben…",
   "fix.findingTitle": "Lösungen für das suchen, was die Prüfung {check} an {part} findet",
   "viewport.label": "3D-Ansicht",

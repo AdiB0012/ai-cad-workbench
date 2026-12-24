@@ -38,6 +38,8 @@ pub(crate) struct Failed {
     /// When the user asked for the fixes of a finding, until the first of
     /// them shows: "Fix…" and "Apply" are then all it takes.
     opening: Option<String>,
+    /// Why the preview of the first fix did not come, in the core's words.
+    unopened: Option<String>,
 }
 
 /// The `fixes` slice.
@@ -55,6 +57,10 @@ pub struct FixesView {
     pub fixes: Vec<FixView>,
     /// Whether the core still looks for more.
     pub searching: bool,
+    /// Why not every fix of a finding was tried or shown, in the core's
+    /// words: the geometry worker crashed, or took too long.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stopped: Option<String>,
     /// The fix whose preview the viewport shows, by its place in `fixes`.
     pub previewing: Option<usize>,
 }
@@ -88,6 +94,7 @@ impl Failed {
             revision,
             previewing: None,
             opening: None,
+            unopened: None,
         }
     }
 
@@ -99,6 +106,7 @@ impl Failed {
             revision,
             previewing: None,
             opening: Some(at.to_string()),
+            unopened: None,
         }
     }
 
@@ -146,17 +154,24 @@ impl Failed {
     pub(crate) fn preview(&mut self, index: Option<usize>) {
         self.previewing = index;
         self.opening = None;
+        self.unopened = None;
+    }
+
+    /// The first fix was to show by itself and did not, for `reason`.
+    pub(crate) fn not_opened(&mut self, reason: String) {
+        self.unopened = Some(reason);
     }
 
     pub(crate) fn view(&self) -> FixesView {
-        let (error, finding) = match &self.search {
-            For::Failure(search) => (Some(search.error().clone()), None),
+        let (error, finding, stopped) = match &self.search {
+            For::Failure(search) => (Some(search.error().clone()), None, None),
             For::Finding(search) => (
                 None,
                 Some(FindingView {
                     part: search.part().to_string(),
                     result: search.finding().clone(),
                 }),
+                search.stopped().map(ToString::to_string),
             ),
         };
         FixesView {
@@ -165,6 +180,7 @@ impl Failed {
             change: self.change.clone(),
             fixes: self.fixes().into_iter().map(FixView::from).collect(),
             searching: self.is_searching(),
+            stopped: stopped.or_else(|| self.unopened.clone()),
             previewing: self.previewing,
         }
     }

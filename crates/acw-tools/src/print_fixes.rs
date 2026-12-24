@@ -12,6 +12,8 @@
 //!   check of the part finds anything it did not find before
 //!   ([`acw_checks::acceptance`]). So every fix has been through the rebuild
 //!   and through all the print checks before anybody sees it.
+//! - **A fix takes nothing away** that no check misses: every face of the
+//!   part is still there, but for those of a fillet that became a chamfer.
 //! - **One fix of each kind**, in the order of [`Kind`]. Where a finding has
 //!   several places, one fix for all of them is tried first, then one for
 //!   each.
@@ -22,7 +24,8 @@
 //!
 //! - A wide hole on its side gets a roof: a teardrop, or the same with a
 //!   level top ([`acw_rules::hole::ROOF_LEAN_DEG`]). Its fit stays. A roof
-//!   that would come out of the part is not offered.
+//!   that would come out of the part, or run into another hole, is not
+//!   offered, whether it is the hole's own or a copy's.
 //! - A fillet that hangs over the plate becomes a chamfer of the same size,
 //!   which leans at 45 degrees and prints without support.
 //! - A wall that is too thin grows to what the material and the nozzle need,
@@ -32,7 +35,7 @@
 //! - The part is turned: the best-scored way to lie that has no such finding
 //!   (F-506).
 
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use acw_checks::acceptance::{SAME_DEG, SAME_MM, helps, is_new};
 use acw_checks::orientation::{Lying, Way};
@@ -40,6 +43,7 @@ use acw_checks::{Check, CheckResult, Status};
 use acw_core::graph::RoofShape;
 use acw_core::names::{FaceName, Role, Tail};
 use acw_core::{Dimension, ProjectState};
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::core_executor::{features_using, layout_using};
@@ -116,6 +120,17 @@ pub struct FindingSearch {
     waiting: VecDeque<Next>,
     trial: Option<Trial>,
     found: Vec<(Kind, Fix)>,
+    /// Why it ended before it had tried everything.
+    stopped: Option<ToolError>,
+}
+
+/// How a hole meets the rest of the part, as the worker's `beside` says it.
+#[derive(Deserialize)]
+struct Meets {
+    /// What shares an edge with it.
+    faces: BTreeSet<String>,
+    /// How many closed borders it has with the rest.
+    borders: usize,
 }
 
 /// Whether the app looks for fixes of what `result` finds. A pass has
@@ -128,7 +143,8 @@ pub fn fixable(result: &CheckResult) -> bool {
 /// `answer`, that of `check_printability` on `input`'s part of `model`, with
 /// the fixes for every finding the user did not accept. Each search runs to
 /// its end: the caller waits for the answer, and a turn that stops ends the
-/// search with the worker (F-209).
+/// search with the worker (F-209). A search the worker did not let finish is
+/// an error: a short list would say that nothing else helps.
 pub(crate) fn listed(
     bench: &mut dyn Bench,
     model: &ProjectState,
@@ -162,6 +178,9 @@ pub(crate) fn listed(
             while search.is_searching() {
                 search.step(bench);
             }
+            if let Some(err) = search.stopped {
+                return Err(err);
+            }
             fixes.extend(search.fixes().into_iter().map(|fix| PrintFix {
                 check,
                 label: fix.label,
@@ -194,6 +213,7 @@ impl FindingSearch {
             waiting: VecDeque::from([Next::Look]),
             trial: None,
             found: Vec::new(),
+            stopped: None,
         })
     }
 
@@ -209,6 +229,12 @@ impl FindingSearch {
     /// The fixes found so far, in the order they are offered.
     pub fn fixes(&self) -> Vec<Fix> {
         self.found.iter().map(|(_, fix)| fix.clone()).collect()
+    }
+
+    /// Why the search ended before it had tried everything: the worker
+    /// crashed, or took too long.
+    pub fn stopped(&self) -> Option<&ToolError> {
+        self.stopped.as_ref()
     }
 
     /// Whether there is something left to try.
@@ -230,6 +256,7 @@ impl FindingSearch {
             && !about_the_part(&err)
         {
             self.waiting.clear();
+            self.stopped = Some(err);
         }
     }
 
@@ -269,6 +296,7 @@ impl FindingSearch {
         }
         let after = bench.checks(&trial.state, &self.part)?;
         if let Some(result) = self.judged(trial.candidate.kind, &after)
+            && self.takes_nothing(bench, &trial)?
             && self.stays_inside(bench, &trial)?
         {
             self.keep(trial.candidate, result);
@@ -292,22 +320,57 @@ impl FindingSearch {
         works.then(|| now.clone())
     }
 
-    /// Whether the roofs of a fix stay inside the part. One that comes out
-    /// at the top, or runs into another hole, meets a face its hole did not
-    /// meet before. The checks see nothing wrong with the slit it leaves.
+    /// Whether the part has every face it had, but for those of the fillets
+    /// the fix replaces. A wall that grows over a gap, or a hole that another
+    /// one swallows, is nothing a print check would miss.
+    fn takes_nothing(&self, bench: &mut dyn Bench, trial: &Trial) -> Result<bool, ToolError> {
+        let replaced: &[String] = match &trial.candidate.action {
+            FixAction::Chamfer { fillets } => fillets,
+            _ => &[],
+        };
+        let mut names = |state: &ProjectState| -> Result<BTreeSet<String>, ToolError> {
+            Ok(named(bench.rebuilt(state, &self.part)?.as_ref()))
+        };
+        let after = names(&trial.state)?;
+        Ok(names(&self.base)?
+            .difference(&after)
+            // A shell's inner face holds the name of the one it lies behind.
+            .all(|name| {
+                name.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                    .any(|word| replaced.iter().any(|fillet| fillet == word))
+            }))
+    }
+
+    /// Whether the roofs of a fix stay inside the part, at every hole and at
+    /// every copy of it. One that comes out at the top, or runs into another
+    /// hole, meets something its hole did not meet before, or cuts open the
+    /// face its hole runs through. The checks see nothing wrong with the slit
+    /// it leaves.
     fn stays_inside(&self, bench: &mut dyn Bench, trial: &Trial) -> Result<bool, ToolError> {
         let FixAction::Roof { holes, .. } = &trial.candidate.action else {
             return Ok(true);
         };
         for hole in holes {
-            let mut beside = |state: &ProjectState| -> Result<BTreeSet<String>, ToolError> {
+            let mut meets = |state: &ProjectState| -> Result<BTreeMap<String, Meets>, ToolError> {
                 let asked = json!({ "what": "beside", "feature": hole });
-                let answer = bench.query(state, &self.part, asked)?;
-                let names = answer.get("beside").and_then(Value::as_array);
-                let names = names.into_iter().flatten().filter_map(Value::as_str);
-                Ok(names.map(str::to_string).collect())
+                let mut answer = bench.query(state, &self.part, asked)?;
+                let beside = answer.get_mut("beside").map(Value::take);
+                serde_json::from_value(beside.unwrap_or_default()).map_err(|err| {
+                    ToolError::new(
+                        ErrorCode::KernelFailed,
+                        format!("what the hole meets does not read: {err}"),
+                    )
+                    .in_part(&self.part)
+                })
             };
-            if !beside(&trial.state)?.is_subset(&beside(&self.base)?) {
+            let (before, after) = (meets(&self.base)?, meets(&trial.state)?);
+            let stays = before.len() == after.len()
+                && before.iter().all(|(piece, was)| {
+                    after.get(piece).is_some_and(|now| {
+                        now.faces.is_subset(&was.faces) && now.borders == was.borders
+                    })
+                });
+            if !stays {
                 return Ok(false);
             }
         }
@@ -581,8 +644,9 @@ impl FindingSearch {
     }
 
     /// The calls that make a chamfer of the same size out of a fillet's
-    /// edges. A chamfer that takes the whole fillet's place takes its id too,
-    /// so what refers to its faces still does (F-106).
+    /// edges. A chamfer that takes the whole fillet's place takes its id too
+    /// (F-106), and its aliases stay. A fillet that a later feature refers to
+    /// cannot be deleted, so it gets no such fix.
     fn chamfer_calls(&self, blend: &Blend) -> Option<Vec<FixCall>> {
         let features = self.features();
         let index = position(features, &blend.fillet)?;
@@ -607,6 +671,9 @@ impl FindingSearch {
             };
             (blend.fillet.clone(), after)
         } else {
+            // No alias may point at a face that is gone, not even between two
+            // calls. A deleted fillet takes its aliases with it.
+            calls.extend(self.aliases(blend, None));
             let mut call = FixCall::set_feature(&self.part, &blend.fillet);
             call.set("edges", json!(kept));
             calls.push(call);
@@ -629,6 +696,7 @@ impl FindingSearch {
             tool: "add_chamfer".into(),
             input: chamfer,
         });
+        calls.extend(self.aliases(blend, Some(&id)));
         // A new feature comes last, and what came after the fillet may need
         // the edge as it was cut.
         if index + 1 < features.len() {
@@ -637,6 +705,35 @@ impl FindingSearch {
             calls.push(call);
         }
         Some(calls)
+    }
+
+    /// The calls that point the aliases of the edges' faces at those of the
+    /// chamfer `id`, or that take them away without one.
+    fn aliases(&self, blend: &Blend, id: Option<&str>) -> Vec<FixCall> {
+        let graph = self.base.part(&self.part);
+        let aliases = graph.and_then(|graph| graph.get("aliases")?.as_object());
+        aliases
+            .into_iter()
+            .flatten()
+            .filter_map(|(alias, face)| {
+                let mut face = FaceName::parse(face.as_str()?).ok()?;
+                let moves = match &face.tail {
+                    Tail::Role(Role::FaceOf(edge)) => blend.edges.contains(edge),
+                    _ => blend.edges == blend.all,
+                };
+                (face.feature == blend.fillet && moves).then(|| {
+                    let mut input = json!({ "part": self.part, "alias": alias });
+                    if let Some(id) = id {
+                        face.feature = id.to_string();
+                        input["face"] = json!(face.to_string());
+                    }
+                    FixCall {
+                        tool: "set_alias".into(),
+                        input,
+                    }
+                })
+            })
+            .collect()
     }
 
     /// Why the chamfer is there: for what the fillet was, in the words of
@@ -1110,6 +1207,17 @@ fn ids<'a>(names: impl Iterator<Item = &'a String>) -> Vec<String> {
     out
 }
 
+/// The names of the faces of a part's bodies.
+fn named(rebuilt: Option<&Value>) -> BTreeSet<String> {
+    let bodies = rebuilt.and_then(|part| part.get("bodies")?.as_object());
+    bodies
+        .into_iter()
+        .flat_map(|bodies| bodies.values())
+        .filter_map(|body| body.get("names")?.as_object())
+        .flat_map(|names| names.keys().cloned())
+        .collect()
+}
+
 /// The face a copy was made of: `row[1]/bore[a].wall` is `bore[a].wall`.
 fn copied(name: FaceName) -> FaceName {
     match name.tail {
@@ -1191,4 +1299,73 @@ fn toward(normal: [f64; 3], up: [f64; 3]) -> Option<f64> {
     } else {
         degrees + 0.0
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A worker that crashes at the first question.
+    struct Crashes;
+
+    fn crashed<T>() -> Result<T, ToolError> {
+        Err(ToolError::new(ErrorCode::WorkerCrashed, "the worker died"))
+    }
+
+    impl Bench for Crashes {
+        fn run(
+            &mut self,
+            _: &Context,
+            _: &ProjectState,
+            _: &FixCall,
+        ) -> Result<ProjectState, ToolError> {
+            crashed()
+        }
+        fn rebuilt(&mut self, _: &ProjectState, _: &str) -> Result<Option<Value>, ToolError> {
+            crashed()
+        }
+        fn query(&mut self, _: &ProjectState, _: &str, _: Value) -> Result<Value, ToolError> {
+            crashed()
+        }
+        fn checks(&mut self, _: &ProjectState, _: &str) -> Result<Vec<CheckResult>, ToolError> {
+            Ok(vec![wide_hole()])
+        }
+        fn ways(&mut self, _: &ProjectState, _: &str) -> Result<Vec<Way>, ToolError> {
+            crashed()
+        }
+    }
+
+    fn wide_hole() -> CheckResult {
+        serde_json::from_value(json!({
+            "check": "horizontal_hole", "status": "warn", "value_mm": 13.0, "limit_mm": 6.35,
+            "faces": ["bore[a].wall"]
+        }))
+        .unwrap()
+    }
+
+    /// "Nothing helps" and "the search broke off" are two answers.
+    #[test]
+    fn a_search_the_worker_does_not_let_finish_says_so() {
+        let model = ProjectState::default();
+        let check = Check::HorizontalHole;
+        let mut search =
+            FindingSearch::new(model.clone(), "bracket", check, vec![wide_hole()]).unwrap();
+        assert!(search.stopped().is_none());
+        search.step(&mut Crashes);
+        assert!(!search.is_searching() && search.fixes().is_empty());
+        assert_eq!(search.stopped().unwrap().code, ErrorCode::WorkerCrashed);
+
+        let input: CheckPrintabilityInput =
+            serde_json::from_value(json!({ "part": "bracket", "fixes": true })).unwrap();
+        let answer = Outcome::measured(&Printability {
+            target: "p1s-pla".into(),
+            version: "0".into(),
+            results: vec![wide_hole()],
+            accepted: Vec::new(),
+            not_checked: Vec::new(),
+            fixes: None,
+        });
+        let refused = listed(&mut Crashes, &model, &input, answer).unwrap_err();
+        assert_eq!(refused.code, ErrorCode::WorkerCrashed);
+    }
 }

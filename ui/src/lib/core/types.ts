@@ -764,6 +764,8 @@ export interface FixesView {
   fixes: Fix[];
   /** Whether the core still looks for more. */
   searching: boolean;
+  /** Why not every fix of a finding was tried or shown, in the core's words; left out when all was well. */
+  stopped?: string;
   /** The fix whose preview the viewport shows, by its place in `fixes`. */
   previewing: number | null;
 }

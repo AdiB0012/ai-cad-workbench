@@ -48,9 +48,13 @@ on the surface does not. It may take `onward_mm` too, and `onward` then says
 for each of those points whether the body has material anywhere on the line
 from it straight away from the face, into the piece.
 
-`beside` names the faces that share an edge with a face of one `feature` of
-the part. After a hole got a roof, a face it did not touch before says that
-the roof comes out of the part there (F-505).
+`beside` says how each hole one `feature` made, and each copy of it, meets
+the rest of the part: what shares an edge with it (`faces`), and how many
+closed borders it has with the rest (`borders`). After a hole got a roof, a
+face it did not touch before, or another number of borders, says that the roof
+comes out of the part there; a hole that is gone ran into another (F-505). A
+hole counts whole, with its wall, its roof and its floor, and so does a circle
+of a profile with its roof. Any other face stands for itself.
 
 The core asks for these three itself; no tool's input names them.
 
@@ -63,6 +67,7 @@ whole part leaves them out.
 from __future__ import annotations
 
 import math
+import re
 from typing import Any
 
 from OCP.Bnd import Bnd_Box
@@ -81,7 +86,7 @@ from OCP.GeomAbs import GeomAbs_Circle, GeomAbs_Cylinder, GeomAbs_Line, GeomAbs_
 from OCP.gp import gp_Dir, gp_Lin, gp_Pnt, gp_Vec
 from OCP.GProp import GProp_GProps
 from OCP.IntCurvesFace import IntCurvesFace_ShapeIntersector
-from OCP.TopAbs import TopAbs_IN, TopAbs_REVERSED, TopAbs_WIRE
+from OCP.TopAbs import TopAbs_IN, TopAbs_REVERSED, TopAbs_VERTEX, TopAbs_WIRE
 from OCP.TopLoc import TopLoc_Location
 from OCP.TopoDS import TopoDS, TopoDS_Compound, TopoDS_Edge, TopoDS_Face, TopoDS_Shape
 
@@ -103,7 +108,7 @@ ORIENTATIONS = "orientations"
 OUTLINE, INSIDE = "outline", "inside"
 # The most points one `inside` takes, of each kind.
 MAX_POINTS = 100_000
-# The faces around a feature.
+# How the holes of a feature meet the rest of the part.
 BESIDE = "beside"
 # How far a face's border may lie from the lines `outline` gives for it, in
 # mm, and how far each line may turn, in radians.
@@ -281,18 +286,57 @@ def _faces(state: Replay, near: list[float] | None) -> list[dict[str, Any]]:
     return listed
 
 
-def _beside(state: Replay, feature: str) -> list[str]:
-    """The names of the faces that share an edge with a face of `feature`,
-    without its own, sorted."""
-    beside: set[str] = set()
+def _beside(state: Replay, feature: str) -> dict[str, dict[str, Any]]:
+    """How each piece `feature` made, and each copy of one, meets the rest of
+    the part: the other pieces that share an edge with it, sorted, and how
+    many closed borders it has with the rest."""
+    answer: dict[str, dict[str, Any]] = {}
     for body in state.bodies.values():
-        own = {name: faces for name, faces in body.names.faces.items()
-               if name.startswith((f"{feature}.", f"{feature}["))}
-        border = ShapeSet(e for faces in own.values() for f in faces for e in edges_of(f))
-        beside.update(name for name, faces in body.names.faces.items()
-                      if name not in own
-                      and any(border.find(e) is not None for f in faces for e in edges_of(f)))
-    return sorted(beside)
+        pieces: dict[str, ShapeSet] = {}
+        for name, faces in body.names.faces.items():
+            piece = pieces.setdefault(_piece(name), ShapeSet())
+            for face in faces:
+                piece.add(face)
+        edges = {piece: ShapeSet(e for face in faces.items for e in edges_of(face))
+                 for piece, faces in pieces.items()}
+        whole = faces_of(body.shape)
+        for piece, faces in pieces.items():
+            made_by = re.match(r"(?:\w+\[\w+\]/)*(\w+)", piece)
+            if made_by is None or made_by[1] != feature:
+                continue
+            others = ShapeSet(e for face in whole if faces.find(face) is None
+                              for e in edges_of(face))
+            border = [e for e in edges[piece].items if others.find(e) is not None]
+            answer[piece] = {
+                "faces": sorted(name for name, theirs in edges.items() if name != piece
+                                and any(theirs.find(e) is not None for e in border)),
+                "borders": _loops(border),
+            }
+    return dict(sorted(answer.items()))
+
+
+def _piece(name: str) -> str:
+    """What a face name's face belongs to: a hole at a point with all its
+    faces, `bore[a]`; the line of a profile it follows, `slab.side[rim]`, with
+    the roof's flat sides, `slab.side[rim.left]`; or the face itself. A copy's
+    keeps the copy in front."""
+    if hole := re.match(r"((?:\w+\[\w+\]/)*\w+\[\w+\])\.", name):
+        return hole[1]
+    if side := re.fullmatch(r"(.*\.side\[\w+)\.(?:left|right|flat)\]", name):
+        return f"{side[1]}]"
+    return name
+
+
+def _loops(edges: list[TopoDS_Edge]) -> int:
+    """How many groups the edges form that hang together by their corners."""
+    groups: list[ShapeSet] = []
+    for edge in edges:
+        corners = subshapes(edge, TopAbs_VERTEX)
+        met = [g for g in groups if any(g.find(corner) is not None for corner in corners)]
+        joined = ShapeSet([*corners, *(corner for group in met for corner in group.items)])
+        groups = [g for g in groups if g not in met]
+        groups.append(joined)
+    return len(groups)
 
 
 def _face_frame(ref: Ref) -> Frame:

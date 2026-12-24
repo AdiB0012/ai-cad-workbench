@@ -129,6 +129,26 @@ def test_copies_of_a_hole_have_its_roof() -> None:
     assert findings(*twin) == {}
 
 
+def test_holes_of_one_feature_whose_roofs_meet_are_both_there() -> None:
+    """Two holes with 1.5 mm between them, one above the other: the lower
+    one's roof runs into the upper one."""
+    two = hole("bore", [("a", 0.0, 15.0), ("b", 0.0, 24.5)], 8.0, on="block.end")
+    round_ = main(rebuild_part(part(*block(), two)))
+    assert round_["volume_mm3"] == pytest.approx(32000 - 2 * drilled(4.0, 20.0))
+    body = main(rebuild_part(part(*block(), roofed(two))))
+    names = {n: c for n, c in body["names"].items() if n.startswith("bore")}
+    assert names == {"bore[a].wall": 1, "bore[a].roof": 2, "bore[b].roof": 2, "bore[b].wall": 2}
+    assert body["volume_mm3"] < round_["volume_mm3"]
+    # Round holes that overlap are both there too.
+    near = hole("bore", [("a", 0.0, 15.0), ("b", 0.0, 20.0)], 8.0, on="block.end")
+    body = main(rebuild_part(part(*block(), near)))
+    assert body["names"]["bore[b].wall"] == 1
+    # Two circles of 8 mm whose centres lie 5 mm apart share this much.
+    lens = 2 * 16 * math.acos(5 / 8) - 2.5 * math.sqrt(64 - 25)
+    assert body["volume_mm3"] == pytest.approx(
+        32000 - 2 * drilled(4.0, 20.0) + lens * 20, rel=1e-9)
+
+
 # ---- Sacrificial bridges --------------------------------------------------
 
 
@@ -204,6 +224,28 @@ def test_a_bridge_that_closes_nothing_is_refused() -> None:
     thin = {**nut(LAYER_MM), "nut_depth_mm": 5.9}
     stopped = stops(part(*plate(), thin))
     assert "the part ends within that layer" in stopped.detail
+
+
+def test_a_counterbore_that_is_open_at_its_side_takes_no_bridge() -> None:
+    """The layer would stand out of the plate there."""
+    def at(x: float, *more: dict[str, Any], bridge: bool = True) -> dict[str, Any]:
+        bore = hole("bore", [("a", x, 0.0)], 6.5, 3.0, on="plate.start")
+        return part(*plate(), hole("screw", [("a", x, 0.0)], 3.8, on="plate.start"), *more,
+                    {**bore, "bridge_mm": LAYER_MM} if bridge else bore)
+    assert main(rebuild_part(at(16.0)))["bbox_mm"]["max"][0] == 20.0
+    main(rebuild_part(at(18.0, bridge=False)))
+    stopped = stops(at(18.0))
+    assert (stopped.code, stopped.feature) == ("INVALID_INPUT", "bore")
+    assert "hole bore[a] is open at its side" in stopped.detail
+    # So is one that a slot inside the plate runs into.
+    slot = [{**sketch("t", rect("t", -20, 2, 20, 3)), "on": {"plane": "XY", "offset_mm": 2.0}},
+            extrude("slot", "t", 3.0, "cut")]
+    assert "is open at its side" in stops(at(0.0, *slot)).detail
+    # And a copy that lands at the edge.
+    params = at(0.0)
+    params["features"].append(linear("row", ["screw", "bore"], 2, 18.0))
+    stopped = stops(params)
+    assert stopped.feature == "row" and "hole row[1]/bore[a] is open" in stopped.detail
 
 
 def test_copies_of_a_counterbore_have_its_bridge() -> None:

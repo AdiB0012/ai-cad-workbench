@@ -114,6 +114,9 @@
   <p class="state" role="status">
     {#if view.searching}
       {t('fix.searching')}
+    {:else if view.stopped}
+      {t(count === 0 ? 'fix.stoppedNone' : 'fix.stoppedFinding')}
+      <span class="reason">{view.stopped}</span>
     {:else if count === 0}
       {t(finding ? 'fix.noneFinding' : broken ? 'fix.noneBroken' : 'fix.none')}
     {:else}
@@ -128,8 +131,8 @@
     </div>
   {:else}
     <div class="foot">
-      <!-- A finding is no fault of the app, so there is nothing to report. -->
-      {#if !finding}<ActionButton id="problem.open" variant="text" />{/if}
+      <!-- A finding is no fault of the app, so there is nothing to report but a search that broke off. -->
+      {#if !finding || view.stopped}<ActionButton id="problem.open" variant="text" />{/if}
       <ActionButton id="fix.dismiss" variant="text" tone="secondary" />
     </div>
   {/if}
@@ -232,6 +235,9 @@
   }
   .state {
     padding: 8px 12px;
+  }
+  .reason {
+    display: block;
   }
   .foot {
     display: flex;

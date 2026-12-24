@@ -531,7 +531,7 @@ test('a finding can be left as it is, or fixed by turning the part (F-505, F-506
   // Looking at the part again opens no fix by itself.
   await expect(card(page).getByRole('region', { name: 'Preview' })).toHaveCount(0);
   await expect(fixes(page)).toHaveCount(2);
-  await expect(page.getByRole('button', { name: 'Report this problem' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Save a problem report…' })).toHaveCount(0);
   await card(page).locator('.foot').getByRole('button', { name: 'Leave it as it is' }).click();
   await expect(card(page)).toHaveCount(0);
   await expect(hole).toBeFocused();
@@ -569,5 +569,30 @@ test('a finding can be left as it is, or fixed by turning the part (F-505, F-506
     .fill('Look for fixes of what the Floating islands check finds at motor_mount');
   await page.keyboard.press('Enter');
   await expect(card(page).getByRole('status')).toHaveText('No fix was found that helps and brings nothing new.');
+  expect(errors).toEqual([]);
+});
+
+test('a search for fixes that breaks off says so (F-505, NF-16)', async ({ page }) => {
+  const { errors } = await open(page);
+  await openGearbox(page);
+  await withWideHoles(page);
+  const reason = 'WORKER_CRASHED: the geometry worker <b>stopped</b>';
+  await page.evaluate((why) => window.__acwMockCore?.breakSearch(why), reason);
+  const fix = part(page, 'motor_mount').getByRole('button', { name: 'Fix…' });
+  await fix.click();
+  // What it found so far is on offer.
+  await expect(fixes(page)).toHaveCount(2);
+  await expect(card(page).getByRole('status')).toContainText('there may be more than the ones here');
+  await expect(card(page).getByRole('status')).toContainText(reason);
+  await card(page).getByRole('button', { name: 'Back to the part' }).click();
+  await expect(card(page).getByRole('button', { name: 'Save a problem report…' })).toBeVisible();
+  await card(page).locator('.foot').getByRole('button', { name: 'Leave it as it is' }).click();
+
+  // Without any, it is not said that nothing helps.
+  await page.evaluate(() =>
+    window.__acwMockCore?.checkAs('motor_mount', [{ check: 'island', status: 'fail', count: 1, faces: ['base.start'] }]),
+  );
+  await fix.click();
+  await expect(card(page).getByRole('status')).toContainText('Close this and try again.');
   expect(errors).toEqual([]);
 });

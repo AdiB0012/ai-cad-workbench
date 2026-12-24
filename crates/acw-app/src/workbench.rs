@@ -3535,10 +3535,14 @@ impl Workbench {
         {
             // The search tries variants, none of which is the model.
             let opens = self.meter.unless(|_| true, || failed.step(&mut open.path));
-            // F-505: a finding's first fix shows by itself. When the
-            // assistant started a turn meanwhile, the user picks one later.
-            if let Some(at) = opens {
-                let _ = self.fix_preview(0, &at);
+            // F-505: a finding's first fix shows by itself. It was tried, so
+            // only the worker's own trouble keeps it away, and the card says
+            // so. The user can still pick it.
+            if let Some(at) = opens
+                && let Err(err) = self.fix_preview(0, &at)
+                && let Some(failed) = &mut self.failed
+            {
+                failed.not_opened(err.detail);
             }
         } else {
             return false;
@@ -5168,6 +5172,46 @@ mod tests {
         wb.undo(shown_revision(&wb), AT).unwrap();
         wb.publish();
         assert_eq!(stands(&wb), (Status::PrintReady, 0, 1));
+    }
+
+    /// F-505: the first fix that works shows by itself. When the worker dies
+    /// on the way, the card says that the search broke off, not that nothing
+    /// helps.
+    #[test]
+    fn a_search_for_the_fixes_of_a_finding_that_breaks_off_says_so() {
+        let dir = TempDir::new().unwrap();
+        let geometry = Meshes::default();
+        let mut wb = meshed(&dir, geometry.clone());
+        run_checks(&mut wb);
+        let overhang = acw_checks::Check::Overhang;
+        wb.fix_finding("plate", overhang, AT).unwrap();
+        settle(&mut wb);
+        let shown = fixes(&wb);
+        // Upside down the plate has no ledge.
+        assert_eq!((shown.fixes.len(), shown.previewing), (1, Some(0)));
+        assert_eq!(shown.stopped, None);
+
+        // The first fix may be there and its preview not: the card says so
+        // until the user looks at one.
+        wb.fix_back(AT).unwrap();
+        let failed = wb.failed.as_mut().unwrap();
+        failed.not_opened("the worker died".into());
+        assert_eq!(failed.view().stopped.as_deref(), Some("the worker died"));
+        wb.fix_preview(0, AT).unwrap();
+        wb.publish();
+        assert_eq!(fixes(&wb).stopped, None);
+        wb.fix_dismiss(AT).unwrap();
+
+        // An edit, so that nothing is kept from the first search.
+        assert!(wb.set_parameter("base_t", "5 mm", AT));
+        run_checks(&mut wb);
+        let died = ToolError::new(acw_tools::ErrorCode::WorkerCrashed, "the worker died");
+        *geometry.fail.lock().unwrap() = Some(died);
+        wb.fix_finding("plate", overhang, AT).unwrap();
+        settle(&mut wb);
+        let shown = fixes(&wb);
+        assert!(!shown.searching && shown.fixes.is_empty());
+        assert!(shown.stopped.unwrap().contains("the worker died"));
     }
 
     /// AD-17: a failure is no warning, so nothing accepts it.

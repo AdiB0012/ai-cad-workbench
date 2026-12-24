@@ -387,7 +387,7 @@ A hole's **`roof`** is the one of section 4.2, in the frame of its face. Its siz
 - A blind hole closes what other holes cut out over its floor, so it comes after them in the list.
 - A captive nut closes its screw hole over the pocket, and a bearing seat its opening over the shoulder.
 - A hole that runs through is closed at the face it starts from, such as the floor of a counterbore an earlier feature cut.
-- A bridge that closes nothing is refused with `INVALID_INPUT`: nobody would drill it out.
+- A bridge that closes nothing is refused with `INVALID_INPUT`: nobody would drill it out. So is one over a counterbore that is open at its side, where it cuts the part's edge or another cut: the layer would stand out there, held on nothing.
 
 **Standard parts** are screws, nuts, heat inserts, ball bearings and shafts (F-401). They are references that stand beside the part's bodies, so a clearance or a seat can be measured against them. They are in no body: no feature cuts them or joins them, and volume, mass, bounding box, checks and exports leave them out. They cut nothing either: a screw needs its own `hole`.
 
