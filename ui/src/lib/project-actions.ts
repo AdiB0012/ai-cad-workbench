@@ -154,6 +154,14 @@ export function registerProjectActions(actions: Actions, state: CoreState): void
     pressed: () => state.privacy.local_only,
     run: () => void state.setLocalOnly(!state.privacy.local_only),
   });
+  // F-206: a toggle in Settings, AI providers.
+  actions.register({
+    id: 'assistant.looks',
+    label: () => 'looks.switch',
+    title: () => 'looks.switchTitle',
+    pressed: () => state.chat.looks,
+    run: () => void state.setLooks(!state.chat.looks),
+  });
   // F-313: whether Claude Code is on this computer and signed in. It runs
   // no program in local-only mode, so it cannot run then (F-304).
   actions.register({

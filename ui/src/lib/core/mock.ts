@@ -1,4 +1,5 @@
 import type {
+  BuildPictures,
   FoundModels,
   AppInfo,
   Applied,
@@ -63,6 +64,7 @@ import type {
   ToolError,
   Verdict,
 } from './types';
+import { mockPictures } from './mock-pictures';
 import { mockMeasure, mockSelect, mockSide, partMeshes, refreshSelected, type MockBox } from './mock-mesh';
 import { mockAdded, mockJointFeatures, mockSuggested, mockWhyNot } from './mock-joints';
 import {
@@ -929,6 +931,8 @@ export interface MockCore extends Core {
   scriptReply(script: MockReply): void;
   /** The image the next image picker returns; `null` cancels it. */
   pickImage(image: MockImage | null): void;
+  /** The pictures the next builds have, or why they cannot be drawn; `null` for a plate's in place of each part's (F-206). */
+  drawPictures(pictures: BuildPictures | Failure | null): void;
   /** Adds a connection to the log, as a request through the guard would (NF-17). */
   logConnection(connection: Omit<ConnectionView, 'open'> & { open?: boolean }): void;
   /** Ends the connections under way, as when their replies are read to the end. */
@@ -1051,6 +1055,13 @@ export interface MockReply {
    * up to 3 rounds in all, as the core does (F-204, AD-18).
    */
   verdict?: Verdict;
+  /**
+   * The parts the assistant gets pictures of once Verify has passed the
+   * build at this reply, when the switch is on and the model reads images
+   * (F-206): the next scripted reply answers them. Default: none, so a
+   * script needs no reply for them.
+   */
+  looks?: string[];
 }
 
 /** A file the mocked image picker returns. */
@@ -1609,6 +1620,7 @@ export function emptyChat(model: string | null, abilities: ChatAbilities = mockA
     waiting: null,
     confirming: null,
     limits: { ...DEFAULT_LIMITS },
+    looks: true,
     priced: false,
     spent: { tokens: 0, cost_usd: null },
     session: noCost(),
@@ -2003,6 +2015,10 @@ export function createMockCore(
   } | null = null;
   /** The limits of the next turn (F-209). */
   let limits: Limits = { ...DEFAULT_LIMITS };
+  /** Whether the assistant looks at pictures of what it built (F-206). */
+  let looks = true;
+  /** The pictures of a build that a test set, or why there are none. */
+  let drawn: BuildPictures | Failure | null = null;
   /** Why the slicer's 3MF does not fit the plate, as the core says it; `null` when it fits (F-802). */
   let misfitReason: string | null = null;
   /** The turn that waits for the user's click on one of its calls (F-209). */
@@ -2071,6 +2087,8 @@ export function createMockCore(
       verdict: null,
       limit: null,
       thought: false,
+      looked: [],
+      taken_back: false,
       model,
     };
   }
@@ -2190,7 +2208,11 @@ export function createMockCore(
         if (changed) staged = changed;
       }
     }
-    let plans: ChatPlan[] = currentPlans();
+    // F-206: what it changes after it looked, it has not seen.
+    const changes = ended === 'done' && calls.some((c) => c.state === 'ok' && EDITS.includes(c.tool));
+    let plans: ChatPlan[] = currentPlans().map((p) => (p === plan && changes && p.seen ? { ...p, seen: false } : p));
+    const built = plans.find((p) => p.state === 'building');
+    let looked: string[] = [];
     let waiting: Slices['chat']['waiting'] = asked ? 'answers' : null;
     let verdict: Verdict | null = null;
     let next: number | null = null;
@@ -2206,23 +2228,30 @@ export function createMockCore(
           verdict: null,
           rounds: 0,
           ended: null,
+          seen: null,
         },
       ];
       waiting = asked ? 'answers' : 'approval';
     } else if (plan && ended !== 'done') {
       // A build that ends before Verify keeps nothing.
       staged = null;
-      plans = plans.map((p) => (p === plan ? { ...p, state: 'stopped', ended: turn } : p));
-    } else if (plan && calls.length === 0) {
+      plans = plans.map((p) => (p === built ? { ...p, state: 'stopped', ended: turn } : p));
+    } else if (built?.seen && calls.length === 0) {
+      // F-206: it looked and left the build as it is, so the verdict stands.
+      waiting = 'review';
+      plans = plans.map((p) => (p === built ? { ...p, state: 'review', ended: turn } : p));
+    } else if (built && calls.length === 0) {
       // Verify: the core measures, not the model (AD-18).
-      verdict = script?.verdict ?? defaultVerdict(plan.approved ?? plan.proposed);
-      const rounds = plan.rounds + 1;
+      verdict = script?.verdict ?? defaultVerdict(built.approved ?? built.proposed);
+      const rounds = built.rounds + 1;
       const failed = verdict.checks.some((c) => c.status === 'failed');
       const retry = failed && rounds < 3;
-      if (retry) next = chatIds++;
+      if (!failed && looks && abilitiesNow().images) looked = script?.looks ?? [];
+      if (retry || looked.length > 0) next = chatIds++;
       else waiting = 'review';
+      const seen = looked.length > 0 || built.seen;
       plans = plans.map((p) =>
-        p === plan ? { ...p, verdict, rounds, ...(retry ? {} : { state: 'review', ended: turn }) } : p,
+        p === built ? { ...p, verdict, rounds, seen, ...(next === null ? { state: 'review', ended: turn } : {}) } : p,
       );
     }
     if (ended === 'done' && calls.length > 0 && !asked && !submitted) next = chatIds++;
@@ -2235,7 +2264,7 @@ export function createMockCore(
       messages: [
         ...chat.messages.map((m) =>
           m.id === turn
-            ? { ...m, text: said, state: ended, error, calls, verdict, limit, thought: script?.thinking === true }
+            ? { ...m, text: said, state: ended, error, calls, verdict, limit, thought: script?.thinking === true, looked }
             : m,
         ),
         ...(next === null ? [] : [streaming(next)]),
@@ -2410,6 +2439,7 @@ export function createMockCore(
       ...state.chat,
       model,
       limits: { ...limits },
+      looks,
       priced,
       spent: costs.spent(),
       session: { ...costs.session },
@@ -2749,6 +2779,8 @@ export function createMockCore(
         verdict: null,
         limit: null,
         thought: false,
+        looked: [],
+        taken_back: false,
         model: null,
       };
       state.chat = {
@@ -2801,6 +2833,8 @@ export function createMockCore(
         verdict: null,
         limit: null,
         thought: false,
+        looked: [],
+        taken_back: false,
         model: null,
       };
       state.chat = {
@@ -2849,6 +2883,8 @@ export function createMockCore(
         verdict: null,
         limit: null,
         thought: false,
+        looked: [],
+        taken_back: false,
         model: null,
       };
       staged = modelNow();
@@ -3016,6 +3052,18 @@ export function createMockCore(
         plans: chat.plans.map((p) => (p.state === 'proposed' ? { ...p, raises: raisesOf(p.proposed) } : p)),
       }));
       return savedSettings();
+    },
+    looks_set: ({ on }) => {
+      // As the limits: it holds even when the file cannot be written.
+      looks = on;
+      return savedSettings();
+    },
+    build_pictures: () => {
+      if (!state.project) return fail('no_project', 'no project is open');
+      if (state.chat.waiting !== 'review') {
+        return fail('no_review', 'no change of the assistant waits for a decision');
+      }
+      return drawn && 'code' in drawn ? Promise.reject(drawn) : Promise.resolve(drawn ?? mockPictures(state.preview));
     },
     chat_attach_image: () => {
       if (!state.project) return fail('no_project', 'no project is open');
@@ -3495,6 +3543,9 @@ export function createMockCore(
     },
     pickImage(image) {
       nextImage = image;
+    },
+    drawPictures(pictures) {
+      drawn = pictures;
     },
     logConnection(connection) {
       privacy = { ...privacy, connections: [...privacy.connections, { open: false, ...connection }] };

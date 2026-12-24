@@ -167,6 +167,10 @@ pub struct RunResult {
     /// The context window the turns went by, in tokens (F-307); `None`
     /// while it was unknown, which turns sizing off.
     pub window_tokens: Option<u32>,
+    /// Whether the model got pictures of what it built (F-206); no run
+    /// before them did.
+    #[serde(default)]
+    pub pictures: bool,
     /// The git commit the run was built from, when known.
     pub commit: Option<String>,
     /// Why the run is not whole, if it is not: it ended before its last
@@ -185,6 +189,7 @@ impl RunResult {
         model: String,
         started: String,
         window_tokens: Option<u32>,
+        pictures: bool,
         commit: Option<String>,
         tasks: Vec<TaskResult>,
     ) -> Self {
@@ -217,6 +222,7 @@ impl RunResult {
             model,
             started,
             window_tokens,
+            pictures,
             commit,
             stopped: None,
             tasks,
@@ -363,14 +369,15 @@ pub fn summary(run: &RunResult, comparison: Option<&Comparison>, min_pass: Optio
     let _ = writeln!(out);
     let _ = writeln!(
         out,
-        "Started {}{}. Context window: {}.",
+        "Started {}{}. Context window: {}. Pictures of the result: {}.",
         run.started,
         run.commit
             .as_ref()
             .map(|c| format!(" on commit {c}"))
             .unwrap_or_default(),
         run.window_tokens
-            .map_or_else(|| "unknown, no sizing".into(), |w| format!("{w} tokens"))
+            .map_or_else(|| "unknown, no sizing".into(), |w| format!("{w} tokens")),
+        if run.pictures { "on" } else { "off" }
     );
     let _ = writeln!(out);
     let _ = writeln!(
@@ -544,7 +551,14 @@ mod tests {
     }
 
     fn run(tasks: Vec<TaskResult>) -> RunResult {
-        RunResult::new("m".into(), "2026-12-22T00:00:00Z".into(), None, None, tasks)
+        RunResult::new(
+            "m".into(),
+            "2026-12-22T00:00:00Z".into(),
+            None,
+            true,
+            None,
+            tasks,
+        )
     }
 
     #[test]

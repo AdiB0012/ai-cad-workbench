@@ -2,13 +2,17 @@
 //! connects it from the settings (F-300), with the key in a keychain that
 //! lives in memory for the run (F-306), or the reference solutions.
 
+use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use acw_agent::look::LOOK;
+use acw_gateway::testing::{Script, Scripted};
 use acw_gateway::{Chat, ChatRequest, Detect, GatewayError, Part, Provider, Reply, Sink, Usage};
 use acw_net::keychain::KeyStore;
 use acw_net::{NetError, Secret};
 
 use crate::Error;
+use crate::task::ReferenceReply;
 
 /// The variable that holds the Anthropic key: the same secret as the
 /// weekly live check (`crates/acw-app/tests/live.rs`).
@@ -262,24 +266,88 @@ impl<P: Provider> Provider for Estimating<P> {
     }
 }
 
-/// Shares a provider behind an `Arc` as a provider.
-pub struct Shared(pub Arc<dyn Provider>);
+/// What a reference says to pictures of a build it leaves as it is.
+const AS_ASKED: &str = "The pictures show what was asked for.";
 
-impl Provider for Shared {
+/// Plays the replies of a reference solution, one for each request.
+///
+/// Whether a build brings pictures is the app's to say (F-206): the switch,
+/// the window and the changed parts decide. So a reference holds no reply to
+/// pictures that show nothing wrong, and this gives [`AS_ASKED`]. The
+/// replies marked `looks` are for pictures that do; without the pictures
+/// they are left out.
+pub struct Playing {
+    model: Scripted,
+    left: Mutex<Left>,
+}
+
+struct Left {
+    replies: VecDeque<ReferenceReply>,
+    /// The replies marked `looks` are due: pictures came, and no reply to
+    /// something else since.
+    looking: bool,
+}
+
+impl Playing {
+    pub fn new(replies: &[ReferenceReply]) -> Self {
+        Self {
+            model: Scripted::new("reference", []),
+            left: Mutex::new(Left {
+                replies: replies.iter().cloned().collect(),
+                looking: false,
+            }),
+        }
+    }
+
+    /// The reply to `request`; `None` when there is none left.
+    fn next(&self, request: &ChatRequest) -> Option<ReferenceReply> {
+        let shown = request.messages.last().is_some_and(|m| {
+            m.parts
+                .iter()
+                .any(|part| matches!(part, Part::Text(text) if text.starts_with(LOOK)))
+        });
+        let mut left = self.left.lock().unwrap_or_else(PoisonError::into_inner);
+        left.looking |= shown;
+        if left.looking && left.replies.front().is_some_and(|r| r.looks) {
+            return left.replies.pop_front();
+        }
+        left.looking = false;
+        if shown {
+            return Some(ReferenceReply {
+                text: AS_ASKED.into(),
+                calls: Vec::new(),
+                looks: true,
+            });
+        }
+        while left.replies.front().is_some_and(|r| r.looks) {
+            left.replies.pop_front();
+        }
+        left.replies.pop_front()
+    }
+}
+
+impl Provider for Playing {
     fn model(&self) -> &str {
-        self.0.model()
+        self.model.model()
     }
 
     fn chat<'a>(&'a self, request: &'a ChatRequest, sink: &'a mut Sink<'_>) -> Chat<'a> {
-        self.0.chat(request, sink)
+        if let Some(reply) = self.next(request) {
+            let script = Script::reply(&[reply.text.as_str()]);
+            self.model
+                .push(reply.calls.iter().fold(script, |script, call| {
+                    script.calling(&call.tool, call.input.clone())
+                }));
+        }
+        self.model.chat(request, sink)
     }
 
     fn end_turn(&self) {
-        self.0.end_turn();
+        self.model.end_turn();
     }
 
     fn capabilities(&self) -> Detect<'_> {
-        self.0.capabilities()
+        self.model.capabilities()
     }
 }
 
@@ -321,6 +389,57 @@ mod tests {
             ..first
         };
         assert_eq!(cache.read(&act), 0);
+    }
+
+    #[test]
+    fn a_reference_answers_pictures_when_they_come() {
+        let reply = |text: &str, looks| ReferenceReply {
+            text: text.into(),
+            calls: Vec::new(),
+            looks,
+        };
+        let play = || {
+            Playing::new(&[
+                reply("Built.", false),
+                reply("It is on the wrong side.", true),
+                reply("Moved.", true),
+                reply("Thicker.", false),
+            ])
+        };
+        let said = |playing: &Playing, text: &str| {
+            let request = ChatRequest {
+                system: String::new(),
+                messages: vec![Message {
+                    role: Role::User,
+                    parts: vec![Part::Text(text.into())],
+                }],
+                max_tokens: 10,
+                tools: vec![],
+            };
+            playing.next(&request).map(|r| r.text)
+        };
+        let shown = format!("{LOOK} The build also changed a lid.");
+        // Pictures bring the repair, and those of the repaired part nothing.
+        let with = play();
+        let asked = ["go", &shown, "its results", &shown, "thicker", &shown];
+        assert_eq!(
+            asked.map(|text| said(&with, text).unwrap()),
+            [
+                "Built.",
+                "It is on the wrong side.",
+                "Moved.",
+                AS_ASKED,
+                "Thicker.",
+                AS_ASKED
+            ]
+        );
+        assert_eq!(said(&with, "more"), None);
+        // Without pictures the mistake stays.
+        let without = play();
+        assert_eq!(
+            ["go", "thicker"].map(|text| said(&without, text).unwrap()),
+            ["Built.", "Thicker."]
+        );
     }
 
     #[test]

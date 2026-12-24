@@ -13,8 +13,8 @@
 #![allow(clippy::unwrap_used)]
 
 use acw_agent::{
-    Answered, Cause, Confirm, Conversation, Depth, Finished, Host, Outcome, PlanInput, SYSTEM,
-    USE_TOOL, Verdict, Waiting,
+    Answered, Cause, Confirm, Conversation, Depth, Finished, Host, Look, Outcome, PlanInput,
+    SYSTEM, USE_TOOL, Verdict, Waiting,
 };
 use acw_gateway::{ChatRequest, Part, Reply, Stop, ToolCall, Usage};
 use acw_tools::spec::{Effect, Risk};
@@ -119,6 +119,18 @@ impl Host for App {
 
     fn stopped(&self) -> Option<Cause> {
         None
+    }
+
+    fn look(&mut self) -> Option<Look> {
+        None
+    }
+
+    fn mark(&self) -> usize {
+        0
+    }
+
+    fn back_to(&mut self, _: &Context, _: usize) -> bool {
+        true
     }
 }
 

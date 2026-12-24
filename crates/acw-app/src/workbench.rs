@@ -388,25 +388,42 @@ struct Viewed {
 }
 
 /// The parts of the staged model whose rebuild differs from the committed
-/// model's, `committed` as the viewport shows it: the parts the ghost of a
-/// waiting change draws (F-205). A part the change adds is in it; a part
+/// model's, `committed` as the key of each part's request: the parts the
+/// ghost of a waiting change draws (F-205), and the assistant looks at
+/// (F-206). A part the change adds is in it; a part
 /// it removes is not, as the staged model has none. A part that the core
 /// cannot rebuild in either model is left out, and one that it can rebuild
 /// in only one of them is in it, so the preview says why it shows nothing.
-fn altered(committed: &[Viewed], staged: Vec<(String, Shown)>) -> Vec<(String, Shown)> {
-    let committed: BTreeMap<&str, Option<&str>> = committed
-        .iter()
-        .map(|v| (v.mesh.part.as_str(), v.key.as_deref()))
-        .collect();
+fn altered(
+    committed: &BTreeMap<&str, Option<&str>>,
+    staged: Vec<(String, Shown)>,
+) -> Vec<(String, Shown)> {
     staged
         .into_iter()
-        .filter(|(part, shown)| {
-            let key = match shown {
-                Shown::Refused(_) => None,
-                Shown::Request { key, .. } => Some(key.as_str()),
-            };
-            committed.get(part.as_str()) != Some(&key)
-        })
+        .filter(|(part, shown)| committed.get(part.as_str()) != Some(&key_of(shown)))
+        .collect()
+}
+
+/// The key of the request a part shows; `None` when the core refused it.
+fn key_of(shown: &Shown) -> Option<&str> {
+    match shown {
+        Shown::Refused(_) => None,
+        Shown::Request { key, .. } => Some(key),
+    }
+}
+
+/// The key of each part's request, as the viewport shows it.
+fn viewed_keys(view: &[Viewed]) -> BTreeMap<&str, Option<&str>> {
+    view.iter()
+        .map(|v| (v.mesh.part.as_str(), v.key.as_deref()))
+        .collect()
+}
+
+/// The key of each part's request.
+fn keys(shown: &[(String, Shown)]) -> BTreeMap<&str, Option<&str>> {
+    shown
+        .iter()
+        .map(|(part, shown)| (part.as_str(), key_of(shown)))
         .collect()
 }
 
@@ -697,6 +714,24 @@ impl Open {
     fn root(&self) -> &Path {
         self.session.project().root()
     }
+
+    /// What a turn's calls run on, at the time `at`, under the turn's stop,
+    /// with `meter` to time what they rebuild.
+    fn turn_host<'a>(
+        &'a mut self,
+        at: &'a str,
+        control: Option<&'a TurnControl>,
+        meter: &'a Meter,
+    ) -> TurnHost<'a> {
+        TurnHost {
+            path: &mut self.path,
+            log: &mut self.log,
+            project: self.session.project().root(),
+            at,
+            control,
+            meter,
+        }
+    }
 }
 
 enum Phase {
@@ -965,6 +1000,7 @@ impl Workbench {
         self.net = net;
         self.settings_folder = folder;
         self.chat.set_limits(settings.limits.into());
+        self.chat.set_looks(settings.looks_at_pictures);
         self.programs.choose(settings.slicer.clone());
         self.settings = settings;
         self.settings_unreadable = unreadable.is_some();
@@ -984,6 +1020,22 @@ impl Workbench {
         self.settings = settings;
         self.settings_error = saved.as_ref().err().map(|f| f.detail.clone());
         self.chat.set_limits(limits.into());
+        saved
+    }
+
+    /// Says whether the assistant looks at pictures of what it built, from
+    /// the next turn on, and keeps it in the settings file (F-206). As for
+    /// [`Workbench::set_limits`], it holds even when the file cannot be
+    /// written.
+    pub fn set_looks(&mut self, looks: bool) -> Result<(), Failure> {
+        let settings = AppSettings {
+            looks_at_pictures: looks,
+            ..self.settings.clone()
+        };
+        let saved = self.save_settings(&settings);
+        self.settings = settings;
+        self.settings_error = saved.as_ref().err().map(|f| f.detail.clone());
+        self.chat.set_looks(looks);
         saved
     }
 
@@ -1701,6 +1753,7 @@ impl Workbench {
     /// finds no turn to end.
     fn show_conversation(&mut self, mut chat: Conversation) {
         chat.set_limits(self.chat.limits());
+        chat.set_looks(self.chat.looks());
         chat.set_price(self.price);
         self.chat = chat;
     }
@@ -2378,6 +2431,20 @@ impl Workbench {
         self.target_changes.dismiss();
     }
 
+    /// What the pictures on the preview card are drawn from, while a build
+    /// waits for the user (F-205, F-206): the project's folder, and the
+    /// parts the build changes as it leaves them.
+    pub fn build_meshes(&self) -> Result<(PathBuf, Vec<PartMesh>), Failure> {
+        let Phase::Open(open) = &self.phase else {
+            return Err(Failure::new("no_project", "no project is open"));
+        };
+        if self.chat.waiting() != Some(Waiting::Review) {
+            return Err(agent_failure(AgentError::NoReview));
+        }
+        let meshes = self.ghost.iter().map(|v| v.mesh.clone()).collect();
+        Ok((open.root().to_path_buf(), meshes))
+    }
+
     /// Whether the staged workspace holds a change that waits for the user:
     /// a build's, or a fix's (F-205, F-214).
     fn reviewing(&self) -> bool {
@@ -2462,7 +2529,7 @@ impl Workbench {
         );
         let committed = path.transactions().state().clone();
         let preview = previewed.map(|after| {
-            let ghost: Vec<Viewed> = altered(&self.view, after.shown)
+            let ghost: Vec<Viewed> = altered(&viewed_keys(&self.view), after.shown)
                 .into_iter()
                 .map(|(part, shown)| viewed(part, shown, None))
                 .collect();
@@ -2794,14 +2861,7 @@ impl Workbench {
             // A turn ends with its project.
             return None;
         };
-        let Open { path, log, .. } = &mut **open;
-        let mut host = TurnHost {
-            path,
-            log,
-            at,
-            control: control.as_deref(),
-            meter: &self.meter,
-        };
+        let mut host = open.turn_host(at, control.as_deref(), &self.meter);
         let finished = self.chat.finish(turn, text, outcome, &mut host);
         self.settle(finished, &ctx, at)
     }
@@ -2824,14 +2884,7 @@ impl Workbench {
         let Phase::Open(open) = &mut self.phase else {
             return Err(Failure::new("no_project", "no project is open"));
         };
-        let Open { path, log, .. } = &mut **open;
-        let mut host = TurnHost {
-            path,
-            log,
-            at,
-            control: Some(&turn.control),
-            meter: &self.meter,
-        };
+        let mut host = open.turn_host(at, Some(&turn.control), &self.meter);
         let finished = self.chat.confirm(allow, &mut host).map_err(agent_failure)?;
         Ok(self.settle(finished, &ctx, at).map(|next| ChatTurn {
             id: next.id,
@@ -2909,7 +2962,11 @@ impl Workbench {
     pub fn chat_stop_idle(&mut self, cause: Cause, at: &str) {
         if let Some(turn) = self.chat.turn() {
             self.chat_finish(turn, String::new(), Outcome::Stopped(cause), at);
-        } else if self.chat.stop_waiting(cause) {
+        } else if let Phase::Open(open) = &mut self.phase
+            && self
+                .chat
+                .stop_waiting(cause, &mut open.turn_host(at, None, &self.meter))
+        {
             let ctx = self.chat.context();
             self.settle(Finished::Idle, &ctx, at);
         }
@@ -3300,7 +3357,7 @@ impl Workbench {
             .map(|v| (v.mesh.part.clone(), v))
             .collect();
         if let Some(staged) = open.path.staged_shown(ghost).filter(|_| reviewing) {
-            self.ghost = altered(&self.view, staged)
+            self.ghost = altered(&viewed_keys(&self.view), staged)
                 .into_iter()
                 .map(|(part, shown)| {
                     let before = was.remove(&part);
@@ -3536,6 +3593,8 @@ fn an_export(path: &CommandPath, tool: &str) -> Result<(), Failure> {
 struct TurnHost<'a> {
     path: &'a mut CommandPath,
     log: &'a mut dyn ActionLog,
+    /// The project's folder: its cache holds the meshes.
+    project: &'a Path,
     at: &'a str,
     /// The turn's stop: a stop cancels the call or Verify that runs.
     control: Option<&'a TurnControl>,
@@ -3614,6 +3673,48 @@ impl Host for TurnHost<'_> {
     fn stopped(&self) -> Option<Cause> {
         self.control.and_then(TurnControl::stopped)
     }
+
+    fn look(&mut self) -> Option<acw_agent::Look> {
+        let (path, project) = (&mut *self.path, self.project);
+        // What is built again for its pictures is no change of the model.
+        self.meter
+            .unless(
+                |_| true,
+                || Self::work(self.control, || pictured(path, project)),
+            )
+            .flatten()
+    }
+
+    fn mark(&self) -> usize {
+        self.path.changes()
+    }
+
+    fn back_to(&mut self, ctx: &Context, mark: usize) -> bool {
+        while self.path.changes() > mark {
+            if self.path.step_back(ctx, self.at, self.log).is_err() {
+                return false;
+            }
+        }
+        true
+    }
+}
+
+/// The pictures of the parts the turn changed, in the model's order (F-206).
+/// A part whose rebuild the gate let go of is built again. One without a
+/// rebuild has no picture, and is named.
+fn pictured(path: &mut CommandPath, project: &Path) -> Option<acw_agent::Look> {
+    let committed = path.shown(None);
+    let changed: Vec<String> = altered(&keys(&committed), path.staged_shown(None)?)
+        .into_iter()
+        .map(|(part, _)| part)
+        .collect();
+    let mut meshes = Vec::new();
+    for part in changed {
+        let shown = path.staged_shown(Some(&part))?;
+        let of_part = shown.into_iter().find(|(id, _)| *id == part);
+        meshes.extend(of_part.map(|(id, shown)| viewed(id, shown, None).mesh));
+    }
+    Some(crate::pictures::of_build(project, &meshes))
 }
 
 /// The model summary as the turn's first message carries it (F-307),
@@ -6083,7 +6184,7 @@ mod tests {
             request("new", "n1"),
             refused("new_broken"),
         ];
-        let ghost: Vec<String> = altered(&committed, staged)
+        let ghost: Vec<String> = altered(&viewed_keys(&committed), staged)
             .into_iter()
             .map(|(part, _)| part)
             .collect();

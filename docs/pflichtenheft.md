@@ -9,7 +9,7 @@ The AI CAD Workbench is a desktop app where an AI agent builds parametric CAD mo
 | Item | Value |
 | --- | --- |
 | Product | AI CAD Workbench (working title) |
-| Document | Pflichtenheft, version 0.25, draft |
+| Document | Pflichtenheft, version 0.26, draft |
 | Architecture and specification | Drafted by Claude as senior architect and developer |
 | Basis | No separate Lastenheft exists. This document covers both the owner's wishes and the technical answer to them. |
 
@@ -18,6 +18,14 @@ The AI CAD Workbench is a desktop app where an AI agent builds parametric CAD mo
 **Priority.** Must, Should or Could. Anything the product will not do is listed under non-goals in section 1.
 
 **Releases.** R0 spike, R1 MVP (one part that prints and fits), R2 build-around, R3 optimize, R4 later. Section 9 has the plan and the effort.
+
+### Changes in version 0.26
+
+Version 0.26 moves F-206, the assistant's look at pictures of what it built, from R2 to R1 (ACW-110). The owner asked on 2026-12-23 for what the app is missing to be built now. Which requirements that pulls forward is an agent's reading of it, and the owner can put F-206 back.
+
+| Area | Change |
+| --- | --- |
+| AI agent and tools | F-206 is R1. It also says that the pictures come before the assistant says that it is done, that they cannot turn a failed check into a pass, that the user sees the same ones, and that a setting turns the look off. |
 
 ### Changes in version 0.25
 
@@ -421,7 +429,7 @@ The agent never edits geometry directly. It calls typed tools, and each tool ret
 | F-203 | Clarify first: before modeling, the AI checks the request for missing or conflicting dimensions. It asks at most 3 focused questions, each with a proposed default. | Must | R1 |
 | F-204 | Plan, act, verify: the AI shows a short plan with parts, key dimensions and components. The user edits or approves it. The AI then builds and checks each step against the plan with measurements. Work that spans sessions is held in the project plan (F-901). | Must | R1 |
 | F-205 | Preview before apply: AI changes show as an overlay with a list of changed parameters. The user accepts or rejects them. | Must | R1 |
-| F-206 | Visual self-check: the app renders standard views and a section and sends them to models that can read images. | Should | R2 |
+| F-206 | Visual self-check: after a build, the app renders standard views and a section of each changed part and sends them to a model that can read images, before it says that it is done. The model may repair what looks wrong, but cannot turn a failed check into a pass. The preview shows the user the same pictures. A setting turns the look off. | Should | R1 |
 | F-207 | Design intent record: each feature stores why it exists, for example "M3 heat insert for the top cover screw". | Must | R1 |
 | F-208 | Explain: the user can ask why a value is what it is. The answer comes from the intent record and the rules engine. | Should | R2 |
 | F-209 | Guardrails per AI turn: limits on tool calls, time, tokens and cost, plus a stop button. Deleting parts or overwriting versions needs confirmation. | Must | R1 |
