@@ -84,7 +84,6 @@
     min-height: 48px;
     display: flex;
     align-items: center;
-    flex-wrap: wrap;
     gap: 8px 16px;
     padding: 6px 10px 6px 12px;
     box-sizing: border-box;
@@ -167,6 +166,7 @@
     background: var(--sunken);
   }
   .modes {
+    flex: none;
     display: flex;
     gap: 2px;
     padding: 2px;
@@ -175,6 +175,7 @@
   }
   .modes :global(.tb) {
     padding: 5px 12px;
+    white-space: nowrap;
     font-weight: 500;
     color: var(--muted);
   }
@@ -197,7 +198,8 @@
     margin: 0 6px;
     flex: none;
   }
-  /* One row down to the smallest window, in German and with a wide font too. */
+  /* One row down to the smallest window: where the words of the modes need
+     more room, in German or in a wide font, the names at the left give way. */
   @media (max-width: 1200px) {
     .start,
     .end {
@@ -243,6 +245,12 @@
       height: 1px;
       overflow: hidden;
       clip-path: inset(50%);
+    }
+  }
+  /* Below that, as on a page that is zoomed in a lot, a second row. */
+  @media (max-width: 860px) {
+    .header {
+      flex-wrap: wrap;
     }
   }
 </style>
