@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { open } from './app';
+import { called, open } from './app';
 
 // Fit feedback (F-904, UI interaction 7, AC-17): each hole, seat and joint
 // of a part's print gets Fits, Too tight or Too loose, and what does not
@@ -10,7 +10,7 @@ import { open } from './app';
 
 const panel = (page: Page) => page.getByRole('complementary', { name: 'Project', exact: true });
 const prints = (page: Page) => panel(page).getByRole('region', { name: 'Prints' });
-const report = (page: Page, part: string) => prints(page).getByRole('group', { name: `How the print of ${part} fits` });
+const report = (page: Page, part: string) => prints(page).getByRole('group', { name: `How the print of ${called(part)} fits` });
 const row = (page: Page, feature: string) => prints(page).locator(`li[data-feature="${feature}"]`);
 const answer = (page: Page, feature: string, fit: string) =>
   prints(page).getByRole('radiogroup', { name: `How ${feature} fits` }).getByRole('radio', { name: fit });
@@ -19,7 +19,7 @@ const say = (page: Page, feature: string, fit: string) => row(page, feature).loc
 const correction = (page: Page) => prints(page).getByRole('region', { name: 'Correct the fit', exact: true });
 const option = (page: Page, place: 'this_part' | 'fit_table') => correction(page).locator(`[data-place="${place}"]`);
 const corrected = (page: Page) => prints(page).getByTestId('fit-corrected');
-const status = (page: Page, part: string) => panel(page).getByRole('listitem').filter({ has: page.getByRole('button', { name: part, exact: true }) }).locator('.status');
+const status = (page: Page, part: string) => panel(page).getByRole('listitem').filter({ has: page.getByRole('button', { name: called(part), exact: true }) }).locator('.status');
 const undo = (page: Page) => page.getByRole('banner').getByRole('button', { name: 'Undo' });
 
 async function openHinges(page: Page, part = 'mount') {
@@ -27,7 +27,7 @@ async function openHinges(page: Page, part = 'mount') {
   await page.evaluate(() => window.__acwMockCore?.pickFolder('/projects/hinges'));
   await panel(page).getByRole('button', { name: 'Open project…' }).click();
   await expect(page.getByRole('banner')).toContainText('hinges');
-  await panel(page).getByRole('button', { name: part, exact: true }).click();
+  await panel(page).getByRole('button', { name: called(part), exact: true }).click();
   return opened;
 }
 
@@ -64,28 +64,28 @@ test('a hole reported too tight is corrected in the part, and the reprint confir
   await expect(measured).toHaveAttribute('aria-invalid', 'false');
   const said = { record: 1, fits: [{ feature: 'inserts', fit: 'too_tight' }] };
   expect(await sent(page, 'edit_call')).toEqual([
-    { tool: 'report_fit', input: said, label: 'Report inserts in mount: Too tight', based_on: expect.any(Number) },
+    { tool: 'report_fit', input: said, label: 'Report Inserts in Mount: Too tight', based_on: expect.any(Number) },
     {
       tool: 'report_fit',
       input: { record: 1, fits: [{ feature: 'inserts', fit: 'too_tight', measured_mm: 3.9 }] },
-      label: 'Report inserts in mount: Too tight',
+      label: 'Report Inserts in Mount: Too tight',
       based_on: expect.any(Number),
     },
   ]);
 
   // One hole is off, so the part is the better place; the table is offered too.
   await expect(option(page, 'this_part')).toContainText('Recommended');
-  await expect(option(page, 'this_part')).toContainText('inserts: Ø 4.404 → 4.504 mm');
-  await expect(option(page, 'fit_table')).toContainText('It also changes lid, and new projects start with it.');
-  await expect(option(page, 'fit_table')).toContainText('knob in lid: Ø');
+  await expect(option(page, 'this_part')).toContainText('Inserts: Ø 4.404 → 4.504 mm');
+  await expect(option(page, 'fit_table')).toContainText('It also changes Lid, and new projects start with it.');
+  await expect(option(page, 'fit_table')).toContainText('Knob in Lid: Ø');
   await option(page, 'this_part').getByRole('button', { name: 'Correct this part' }).click();
-  await expect(corrected(page)).toContainText('Corrected. Print mount again, then report how it fits.');
+  await expect(corrected(page)).toContainText('Corrected. Print Mount again, then report how it fits.');
   await expect(correction(page)).toHaveCount(0);
 
   // The old print is outdated and keeps what was said of the changed hole.
   const old = prints(page).locator('li[data-print="1"]');
   await expect(old).toContainText('Outdated');
-  await expect(old).toContainText('inserts: too tight, measured 3.90 mm');
+  await expect(old).toContainText('Inserts: too tight, measured 3.90 mm');
 
   // The reprint fits: one click reports all that is still open.
   await printAgain(page);
@@ -107,14 +107,14 @@ test('two holes too tight correct the fit table, which names the parts to print 
   await expect(option(page, 'fit_table')).toContainText('The fit table of PLA on the Bambu Lab P1S');
   await option(page, 'fit_table').getByRole('button', { name: 'Correct the fit table' }).click();
 
-  await expect(corrected(page)).toContainText('Corrected. Print mount and lid again, then report how it fits.');
-  await expect(corrected(page)).toContainText('knob in lid: Ø');
+  await expect(corrected(page)).toContainText('Corrected. Print Mount and Lid again, then report how it fits.');
+  await expect(corrected(page)).toContainText('Knob in Lid: Ø');
   // The window sends which part; the core works the numbers out (AD-04).
   expect(await sent(page, 'fit_table_correct')).toEqual([
     { part: 'mount', label: 'Correct the fit table', based_on: expect.any(Number) },
   ]);
   for (const part of ['mount', 'lid']) {
-    await panel(page).getByRole('button', { name: part, exact: true }).click();
+    await panel(page).getByRole('button', { name: called(part), exact: true }).click();
     await expect(prints(page).locator('li[data-print]').first()).toContainText('Outdated');
     // What to print again stays with the part that was corrected.
     await expect(corrected(page)).toHaveCount(part === 'mount' ? 1 : 0);
@@ -122,7 +122,7 @@ test('two holes too tight correct the fit table, which names the parts to print 
 
   // The library keeps the table: Settings says where it comes from, and an
   // undo in the project leaves it there, ready to use again.
-  const checks = page.getByRole('region', { name: 'Checks and history' }).getByRole('region', { name: 'mount', exact: true });
+  const checks = page.getByRole('region', { name: 'Checks and history' }).getByRole('region', { name: 'Mount', exact: true });
   await expect(checks.locator('li[data-check="fits"]')).toContainText('Corrected fits');
   await undo(page).click();
   await expect(checks.locator('li[data-check="fits"]')).toContainText('The table that your prints corrected is ready to use.');
@@ -138,14 +138,14 @@ test('two holes too tight correct the fit table, which names the parts to print 
 test('a click on a hole in the view finds its row, and the next step leads to the form (F-906)', async ({ page }) => {
   const { errors } = await openHinges(page);
   // The row's name shows the hole in the view, and so selects its faces.
-  await row(page, 'seat').getByRole('button', { name: 'seat' }).click();
+  await row(page, 'seat').getByRole('button', { name: 'Seat' }).click();
   await expect(row(page, 'seat')).toHaveAttribute('aria-current', 'true');
   await expect(row(page, 'inserts')).toHaveAttribute('aria-current', 'false');
   // The view frames the seat, so a click in its middle hits it.
-  await panel(page).getByRole('button', { name: 'mount', exact: true }).click();
+  await panel(page).getByRole('button', { name: 'Mount', exact: true }).click();
   await expect(row(page, 'seat')).toHaveAttribute('aria-current', 'false');
   await page.getByRole('main').locator('canvas').click();
-  await expect(page.getByRole('region', { name: 'Selection' })).toContainText('mount: seat[c].wall');
+  await expect(page.getByRole('region', { name: 'Selection' })).toContainText('Mount: seat[c].wall');
   await expect(row(page, 'seat')).toHaveAttribute('aria-current', 'true');
 
   await page.keyboard.press('Control+K');
@@ -170,7 +170,7 @@ test('a print in another material cannot be reported on, and says so', async ({ 
     await core!.invoke('edit_call', { ...call, based_on: project!.revision });
   });
   const print = prints(page).locator('li[data-print="1"]');
-  await expect(print).toContainText('Made on another printer or in another material than mount is made for now.');
+  await expect(print).toContainText('Made on another printer or in another material than Mount is made for now.');
   // The holes are drawn the same in both, so the print is not outdated.
   await expect(print).not.toContainText('Outdated');
   await expect(report(page, 'mount')).toHaveCount(0);
@@ -184,14 +184,14 @@ test('a part without holes by kind is confirmed as a whole, and a failed print a
   const { errors } = await open(page);
   await page.evaluate(() => window.__acwMockCore?.pickFolder('/projects/workshop'));
   await panel(page).getByRole('button', { name: 'Open project…' }).click();
-  await panel(page).getByRole('button', { name: 'spur_gear', exact: true }).click();
+  await panel(page).getByRole('button', { name: 'Spur gear', exact: true }).click();
   await report(page, 'spur_gear').getByRole('button', { name: 'The part fits' }).click();
   await expect(report(page, 'spur_gear')).toContainText('Fit confirmed');
   expect(await sent(page, 'edit_call')).toEqual([
-    { tool: 'report_fit', input: { record: 1, fits: [] }, label: 'Report that spur_gear fits', based_on: expect.any(Number) },
+    { tool: 'report_fit', input: { record: 1, fits: [] }, label: 'Report that Spur gear fits', based_on: expect.any(Number) },
   ]);
 
-  await panel(page).getByRole('button', { name: 'motor_mount', exact: true }).click();
+  await panel(page).getByRole('button', { name: 'Motor mount', exact: true }).click();
   await prints(page).getByRole('button', { name: 'Mark as printed…' }).click();
   await prints(page).getByRole('radio', { name: 'Failed' }).check();
   await prints(page).getByRole('button', { name: 'Record' }).click();

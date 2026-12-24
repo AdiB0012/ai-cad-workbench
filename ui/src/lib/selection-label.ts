@@ -2,12 +2,12 @@
 // and on the messages that carried it (F-110).
 import type { Selected } from './core';
 import { t } from './i18n/index.svelte';
-import { partName } from './names.svelte';
+import { placeName } from './names.svelte';
 
-/** A selected thing as the window names it. */
-export function selectionLabel(selected: Selected): string {
+/** A selected thing as the window names it, with the place its part stands at where that matters (F-119). */
+export function selectionLabel(selected: Selected, place: string | null = null): string {
   const reference = selected.reference;
-  const part = partName(selected.part);
+  const part = placeName(place ?? selected.part, selected.part);
   if (!reference) return t('selection.part', { part });
   if ('face' in reference) {
     return t(reference.expect ? 'selection.faceAll' : 'selection.face', { part, name: reference.face });

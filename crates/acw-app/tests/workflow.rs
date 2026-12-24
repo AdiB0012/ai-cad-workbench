@@ -231,10 +231,36 @@ fn a_single_part_goes_from_words_to_a_print_and_a_fit_report() {
     let data = std::fs::read(&file).unwrap();
     assert!(data.starts_with(b"PK\x03\x04"), "a 3MF is a zip");
     assert_eq!(run.status("mount"), "print_ready");
+    // Another name is no other version, so the file made before it still
+    // counts (D-03, AD-14). The next one is named after the part.
+    assert_eq!(run.part("mount")["name"], "Mount");
+    run.edit(
+        "set_name",
+        json!({ "part": "mount", "name": "Halter für den Motor" }),
+    );
+    assert_eq!(run.status("mount"), "print_ready");
+    let renamed = run.export_slicer("mount");
+    let named = |file: &std::path::Path| file.file_name().unwrap().to_str().unwrap().to_owned();
+    assert_eq!(
+        named(&renamed),
+        named(&file).replace("Mount-", "Halter für den Motor-")
+    );
     // The user marks the part as printed: the record keeps its version and
     // target, and the part is Printed (F-903, F-900).
     let printed = run.edit("record_print", json!({ "part": "mount", "result": "ok" }));
     assert_eq!(run.status("mount"), "printed");
+    // Renamed again, and a feature too: the print is still the part's, and
+    // its record says what the part was called then.
+    run.edit("set_name", json!({ "part": "mount", "name": "Motorhalter" }));
+    run.edit(
+        "set_name",
+        json!({ "part": "mount", "id": "screws", "name": "Schraubenlöcher" }),
+    );
+    assert_eq!(run.status("mount"), "printed");
+    let mount = run.part("mount");
+    assert_eq!(mount["name"], "Motorhalter", "{mount}");
+    assert_eq!(mount["prints"][0]["name"], "Halter für den Motor", "{mount}");
+    assert_eq!(mount["prints"][0]["outdated"], false, "{mount}");
 
     // Report the fit: the screws pass through, so the part is Fit confirmed
     // (F-904, F-900). The shaft's boss is a plain hole, which needs no word.
@@ -322,6 +348,8 @@ fn a_single_part_goes_from_words_to_a_print_and_a_fit_report() {
         .map(|f| f["id"].as_str().unwrap())
         .collect();
     assert_eq!(features, ["outline", "plate", "boss", "screws"], "{mount}");
+    assert_eq!(mount["name"], "Motorhalter", "{mount}");
+    assert_eq!(mount["features"][3]["name"], "Schraubenlöcher", "{mount}");
     let prints = mount["prints"].as_array().unwrap();
     assert_eq!(prints.len(), 1, "{mount}");
     assert_eq!(prints[0]["outdated"], false, "{mount}");

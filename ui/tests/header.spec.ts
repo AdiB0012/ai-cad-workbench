@@ -61,20 +61,20 @@ test("typing a part's name in the search field selects it and turns the view to 
   const { errors, outside } = await openProject(page, 'car');
   await expect(inView(page)).toHaveCount(0);
   // Hidden, and with another part near the middle: the search brings it back.
-  await project(page).getByRole('button', { name: 'Hide side_pod' }).click();
-  await project(page).getByRole('button', { name: 'wheel_rear', exact: true }).click();
-  await expect(inView(page)).toHaveText(/Selected part:\s*wheel_rear/);
+  await project(page).getByRole('button', { name: 'Hide Side pod' }).click();
+  await project(page).getByRole('button', { name: 'Wheel rear', exact: true }).click();
+  await expect(inView(page)).toHaveText(/Selected part:\s*Wheel rear/);
   await page.keyboard.press('f');
   expect(await offCentre(page, POD)).toBeGreaterThan(20);
 
   await find(page, 'side pod');
-  await expect(options(page).first()).toHaveText(/^side_pod\s*Part\s*$/);
+  await expect(options(page).first()).toHaveText(/^Side pod\s*Part\s*$/);
   await expect(options(page).first()).toHaveAttribute('aria-selected', 'true');
   await page.keyboard.press('Enter');
   await expect(palette(page)).toBeHidden();
-  await expect(selection(page).getByRole('listitem')).toHaveText(['side_pod (the whole part)']);
-  await expect(inView(page)).toHaveText(/side_pod/);
-  await expect(project(page).getByRole('button', { name: 'Hide side_pod' })).toBeVisible();
+  await expect(selection(page).getByRole('listitem')).toHaveText(['Side pod (the whole part)']);
+  await expect(inView(page)).toHaveText(/Side pod/);
+  await expect(project(page).getByRole('button', { name: 'Hide Side pod' })).toBeVisible();
   await expect.poll(() => offCentre(page, POD)).toBeLessThan(2);
   expect(errors).toEqual([]);
   expect(outside).toEqual([]);
@@ -90,7 +90,7 @@ test('a part found before its first rebuild is framed once it is there', async (
   await expect(canvas(page)).toHaveAttribute('data-bodies', '0');
   await find(page, 'side_pod');
   await page.keyboard.press('Enter');
-  await expect(inView(page)).toHaveText(/side_pod/);
+  await expect(inView(page)).toHaveText(/Side pod/);
   // The nose cone comes first, then the side pod.
   await next.evaluate((build) => build());
   await expect(canvas(page)).toHaveAttribute('data-bodies', '1');
@@ -108,12 +108,12 @@ test('the search finds features and parameters, and opens the project panel at t
   await page.keyboard.press('Control+B');
   await expect(project(page)).toBeHidden();
   await find(page, 'extrude spur');
-  await options(page).filter({ hasText: 'extrude in spur_gear' }).click();
+  await options(page).filter({ hasText: 'extrude in Spur gear' }).click();
   await expect(project(page)).toBeVisible();
   const focused = page.locator('[data-feature^="spur_gear."]:focus');
   await expect(focused).toHaveAttribute('aria-selected', 'true');
   await expect(focused).toContainText('extrude');
-  await expect(inView(page)).toHaveText(/spur_gear/);
+  await expect(inView(page)).toHaveText(/Spur gear/);
 
   await page.keyboard.press('Control+K');
   await palette(page).getByRole('combobox').fill('plate h');
@@ -124,11 +124,11 @@ test('the search finds features and parameters, and opens the project panel at t
 
 test('a feature of another part than the selected one brings its own part into view', async ({ page }) => {
   await openProject(page, 'car');
-  await project(page).getByRole('button', { name: 'nose_cone', exact: true }).click();
-  await expect(inView(page)).toHaveText(/nose_cone/);
+  await project(page).getByRole('button', { name: 'Nose cone', exact: true }).click();
+  await expect(inView(page)).toHaveText(/Nose cone/);
   await find(page, 'extrude side_pod');
-  await options(page).filter({ hasText: 'extrude in side_pod' }).click();
-  await expect(inView(page)).toHaveText(/side_pod/);
+  await options(page).filter({ hasText: 'extrude in Side pod' }).click();
+  await expect(inView(page)).toHaveText(/Side pod/);
   await expect(selection(page)).toHaveCount(0);
   await expect.poll(() => offCentre(page, POD)).toBeLessThan(2);
 });
@@ -143,7 +143,7 @@ test('several selected parts are counted, and in Print prep the header names the
   await page.keyboard.press('Control+3');
   await find(page, 'wheel_front');
   await page.keyboard.press('Enter');
-  await expect(inView(page)).toHaveText(/wheel_front/);
+  await expect(inView(page)).toHaveText(/Wheel front/);
   // Its plate stays as Print prep shows it.
   await expect(page.getByRole('button', { name: 'Print prep' })).toHaveAttribute('aria-pressed', 'true');
 
@@ -256,8 +256,8 @@ test('the status bar counts the open connections and opens their log (F-304, NF-
 test('in the smallest window the header keeps one row, and in a narrower one the search field is an icon', async ({ page }) => {
   await page.setViewportSize({ width: 1024, height: 640 });
   await openProject(page, 'car');
-  await project(page).getByRole('button', { name: 'wheel_front', exact: true }).click();
-  await expect(inView(page)).toHaveText(/wheel_front/);
+  await project(page).getByRole('button', { name: 'Wheel front', exact: true }).click();
+  await expect(inView(page)).toHaveText(/Wheel front/);
   expect((await header(page).boundingBox())!.height).toBeLessThan(56);
   expect((await status(page).boundingBox())!.height).toBeLessThan(36);
   expect((await search(page).boundingBox())!.width).toBeGreaterThan(120);
@@ -277,5 +277,5 @@ test('the search and the status bar speak German', async ({ page }) => {
   await expect(status(page)).toContainText('Keine offenen Verbindungen');
   await header(page).getByRole('button', { name: 'Suchen', exact: true }).click();
   await page.getByRole('combobox', { name: 'Befehlspalette' }).fill('nose');
-  await expect(page.getByRole('dialog', { name: 'Befehlspalette' }).getByRole('option').first()).toHaveText(/^nose_cone\s*Teil\s*$/);
+  await expect(page.getByRole('dialog', { name: 'Befehlspalette' }).getByRole('option').first()).toHaveText(/^Nose cone\s*Teil\s*$/);
 });

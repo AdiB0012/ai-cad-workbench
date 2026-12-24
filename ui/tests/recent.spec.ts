@@ -51,7 +51,7 @@ test('one click on the start page goes on with the last project', async ({ page 
   await cards(page).first().getByRole('button', { name: 'Open gearbox' }).click();
   await expect(start(page)).toHaveCount(0);
   await expect(banner(page)).toContainText('gearbox');
-  await expect(panel(page)).toContainText('motor_mount');
+  await expect(panel(page)).toContainText('Motor mount');
   expect(await argsOf(page, 'recent_open')).toEqual([{ folder: '/projects/gearbox' }]);
   expect(await argsOf(page, 'project_pick_folder')).toEqual([]);
 
@@ -182,7 +182,7 @@ test('the project name in the header goes to another project without a dialog', 
   await trigger(page).click();
   await menu(page).getByRole('menuitemradio', { name: 'gearbox' }).click();
   await expect(trigger(page)).toHaveText('gearbox');
-  await expect(panel(page)).toContainText('motor_mount');
+  await expect(panel(page)).toContainText('Motor mount');
   expect((await argsOf(page, 'project_pick_folder'))?.length).toBe(1);
 
   // The missing one opens the picker instead.

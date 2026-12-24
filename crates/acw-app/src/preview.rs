@@ -757,6 +757,50 @@ mod tests {
         );
     }
 
+    /// D-03: another name lists as one field, for the part and for the
+    /// feature, and a name nobody gave is the one the id reads as.
+    #[test]
+    fn a_renamed_part_and_feature_list_what_they_were_called() {
+        let committed = state(ChangeSet::default().set_part("plate", plate("4 mm", None)));
+        let mut graph = plate("4 mm", None);
+        graph["name"] = json!("Deckel");
+        graph["features"][1]["name"] = json!("Dicke Platte");
+        let staged = state(ChangeSet::default().set_part("plate", graph));
+        let listed = |was: &ProjectState, now: &ProjectState| {
+            let none = BTreeMap::new();
+            let preview = view(was, now, Vec::new(), &none, &none);
+            assert_eq!(preview.parts.len(), 1);
+            assert!(preview.sizes.is_empty());
+            preview.parts[0].clone()
+        };
+        let named = |fields: &[FieldChange]| -> Vec<(String, Value, Value)> {
+            fields
+                .iter()
+                .map(|f| {
+                    let side = |v: &Option<Value>| v.clone().unwrap();
+                    (f.field.clone(), side(&f.before), side(&f.after))
+                })
+                .collect()
+        };
+        let part = listed(&committed, &staged);
+        assert_eq!((part.name.as_str(), part.features.len()), ("Deckel", 1));
+        assert_eq!(
+            named(&part.fields),
+            [("name".into(), json!("Plate"), json!("Deckel"))]
+        );
+        assert_eq!(
+            named(&part.features[0].fields),
+            [("name".into(), json!("Body"), json!("Dicke Platte"))]
+        );
+        // Taken back, the names of the ids are the ones after.
+        let back = listed(&staged, &committed);
+        assert_eq!(back.name, "Plate");
+        assert_eq!(
+            named(&back.fields),
+            [("name".into(), json!("Deckel"), json!("Plate"))]
+        );
+    }
+
     /// An added feature, a changed input, a suppressed feature and a new
     /// alias are each listed with their values before and after.
     #[test]

@@ -562,7 +562,7 @@
         <div class="attached">
           {#if core.selectedRefs.length > 0}
             <div class="chip selection" title={t('chat.withSelectionTitle')}>
-              <span class="label">{t('chat.withSelection')}: {core.selectedRefs.map(selectionLabel).join(', ')}</span>
+              <span class="label">{t('chat.withSelection')}: {core.selectedRefs.map((selected) => selectionLabel(selected)).join(', ')}</span>
               <ActionButton id="selection.clear"><Icon name="close" size={12} /></ActionButton>
             </div>
           {/if}

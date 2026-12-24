@@ -990,7 +990,7 @@
           <ul class="picked">
             {#each picks as { picked }, i (i)}
               {#if picked.ref}
-                <li>{selectionLabel({ part: picked.place ?? picked.part, kind: 'face' in picked.ref ? 'face' : 'edge', reference: picked.ref })}</li>
+                <li>{selectionLabel({ part: picked.part, kind: 'face' in picked.ref ? 'face' : 'edge', reference: picked.ref }, picked.place)}</li>
               {/if}
             {/each}
           </ul>

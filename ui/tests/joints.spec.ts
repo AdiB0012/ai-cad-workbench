@@ -43,7 +43,7 @@ const REAR = { part: 'floor_rear', face: 'body.side[left]' };
 /** Opens the picker for the floor's cut: hides the rear half to reach the front one's cut face. */
 async function openOnTheCut(page: Page) {
   await openProject(page, 'floor', 2);
-  await page.getByRole('button', { name: 'Hide floor_rear' }).click();
+  await page.getByRole('button', { name: 'Hide Floor rear' }).click();
   await expect(canvas(page)).toHaveAttribute('data-bodies', '1');
   await page.keyboard.press('3');
   await clickAt(page, [60, 40, 2.5], { button: 'right' });
@@ -56,8 +56,8 @@ test('the picker finds the other half, recommends a joint and builds both sides 
   await openOnTheCut(page);
 
   // The face that lies against the picked one is taken without a click, also while its part is hidden.
-  await expect(picker(page)).toContainText('floor_front: body.side[right]');
-  await expect(picker(page)).toContainText('floor_rear: body.side[left]');
+  await expect(picker(page)).toContainText('Floor front: body.side[right]');
+  await expect(picker(page)).toContainText('Floor rear: body.side[left]');
   await expect(picker(page)).toContainText('The cut is 80 mm long and 5 mm thick.');
   expect(await sent(page, 'read_call', 'suggest_joints')).toEqual([{ tool: 'suggest_joints', input: { a: FRONT, b: REAR } }]);
 
@@ -72,7 +72,7 @@ test('the picker finds the other half, recommends a joint and builds both sides 
   await expect(kinds(page).locator('label').last()).toContainText('The cut is 5 mm thick. This joint needs 8 mm.');
   const about = picker(page).getByRole('region', { name: 'Screw flange' });
   await expect(about).toContainText('screws and heat inserts');
-  await expect(about).toContainText('floor_front gets 4.5 mm longer.');
+  await expect(about).toContainText('Floor front gets 4.5 mm longer.');
 
   await about.getByLabel('How many').fill('3');
   await about.getByLabel('Fit').selectOption('loose');
@@ -87,8 +87,8 @@ test('the picker finds the other half, recommends a joint and builds both sides 
   expect(await sent(page, 'edit_call', 'add_joint')).toEqual([
     {
       tool: 'add_joint',
-      input: { id: 'joint_1', intent: 'Connects floor_front and floor_rear', a: FRONT, b: REAR, kind: 'screw_flange', count: 3, fit: 'loose' },
-      label: 'Screw flange between floor_front and floor_rear',
+      input: { id: 'joint_1', intent: 'Connects Floor front and Floor rear', a: FRONT, b: REAR, kind: 'screw_flange', count: 3, fit: 'loose' },
+      label: 'Screw flange between Floor front and Floor rear',
       based_on: 0,
     },
   ]);
@@ -133,7 +133,7 @@ test('what the user needs changes the list and the recommendation, and the piece
   await scarf.getByLabel('Other side').check();
 
   await picker(page).getByRole('button', { name: 'Swap the pieces' }).click();
-  await expect(scarf).toContainText('floor_rear gets 11.2 mm longer.');
+  await expect(scarf).toContainText('Floor rear gets 11.2 mm longer.');
   await picker(page).getByRole('button', { name: 'Add the joint' }).click();
   await expect(page.getByRole('dialog', { name: 'Scarf joint added' })).toContainText('Glue the pieces');
   expect(await sent(page, 'edit_call', 'add_joint')).toMatchObject([{ input: { a: REAR, b: FRONT, kind: 'scarf', flip: true } }]);
@@ -147,11 +147,11 @@ test('the kinds are picked with the arrow keys, and Enter adds the joint', async
   await expect(kinds(page).getByRole('radio', { name: /Bow-tie key/ })).toBeChecked();
   await picker(page).getByLabel('How many').press('Enter');
   const after = page.getByRole('dialog', { name: 'Bow-tie key added' });
-  await expect(after).toContainText('To print as well: 2 × joint_1_key.');
+  await expect(after).toContainText('To print as well: 2 × Joint 1 key.');
   await expect(after).toContainText('It holds without glue.');
   await page.keyboard.press('Enter');
   await expect(page.getByRole('dialog')).toHaveCount(0);
-  await expect(panel(page)).toContainText('joint_1_key');
+  await expect(panel(page)).toContainText('Joint 1 key');
 });
 
 test('two faces picked on two parts open the picker, and a refusal shows in it', async ({ page }) => {
@@ -163,8 +163,8 @@ test('two faces picked on two parts open the picker, and a refusal shows in it',
   await expect(page.getByRole('region', { name: 'Selection' }).getByRole('listitem')).toHaveCount(2);
   await clickAt(page, [30, 0, 4], { button: 'right' });
   await entry(page, 'Connect with a joint…').click();
-  await expect(picker(page)).toContainText('motor_mount: base.end');
-  await expect(picker(page)).toContainText('spur_gear: ');
+  await expect(picker(page)).toContainText('Motor mount: base.end');
+  await expect(picker(page)).toContainText('Spur gear: ');
 
   // What the tool refuses, it says in the dialog, and nothing is lost.
   await picker(page).getByLabel('Name').fill('Joint 1');
@@ -181,10 +181,10 @@ test('two faces picked on two parts open the picker, and a refusal shows in it',
 test('a part picked whole is joined where it touches another one', async ({ page }) => {
   const { errors } = await open(page);
   await openProject(page, 'floor', 2);
-  await panel(page).getByRole('button', { name: 'floor_rear', exact: true }).click({ button: 'right' });
+  await panel(page).getByRole('button', { name: 'Floor rear', exact: true }).click({ button: 'right' });
   await entry(page, 'Connect with a joint…').click();
-  await expect(picker(page)).toContainText('floor_rear: body.side[left]');
-  await expect(picker(page)).toContainText('floor_front: body.side[right]');
+  await expect(picker(page)).toContainText('Floor rear: body.side[left]');
+  await expect(picker(page)).toContainText('Floor front: body.side[right]');
   await expect(kinds(page).getByRole('radio', { name: /Screw flange/ })).toBeChecked();
   expect(errors).toEqual([]);
 });
@@ -192,21 +192,21 @@ test('a part picked whole is joined where it touches another one', async ({ page
 test('for a part that touches nothing, the viewport asks for both faces', async ({ page }) => {
   const { errors } = await open(page);
   await openProject(page, 'gearbox', 2);
-  await panel(page).getByRole('button', { name: 'motor_mount', exact: true }).click({ button: 'right' });
+  await panel(page).getByRole('button', { name: 'Motor mount', exact: true }).click({ button: 'right' });
   await entry(page, 'Connect with a joint…').click();
   await expect(page.getByText('Click the flat face of one piece, where the joint goes.')).toBeVisible();
   await clickAt(page, [30, 0, 4]);
-  await expect(page.getByText('Now click the flat face where the other piece meets motor_mount.')).toBeVisible();
+  await expect(page.getByText('Now click the flat face where the other piece meets Motor mount.')).toBeVisible();
   await clickAt(page, [90, 0, 8]);
-  await expect(picker(page)).toContainText('motor_mount: base.end');
-  await expect(picker(page)).toContainText('spur_gear: ');
+  await expect(picker(page)).toContainText('Motor mount: base.end');
+  await expect(picker(page)).toContainText('Spur gear: ');
   expect(errors).toEqual([]);
 });
 
 test('without a face against it, the viewport asks for the other piece', async ({ page }) => {
   const { errors } = await open(page);
   await openProject(page, 'gearbox', 2);
-  const hint = page.getByText('Now click the flat face where the other piece meets motor_mount.');
+  const hint = page.getByText('Now click the flat face where the other piece meets Motor mount.');
 
   await clickAt(page, [30, 0, 4], { button: 'right' });
   await entry(page, 'Connect with a joint…').click();
@@ -215,7 +215,7 @@ test('without a face against it, the viewport asks for the other piece', async (
   // Escape ends it, and the selection stays.
   await page.keyboard.press('Escape');
   await expect(hint).toHaveCount(0);
-  await expect(page.getByRole('region', { name: 'Selection' }).getByRole('listitem')).toHaveText(['motor_mount: base.end']);
+  await expect(page.getByRole('region', { name: 'Selection' }).getByRole('listitem')).toHaveText(['Motor mount: base.end']);
 
   await clickAt(page, [30, 0, 4], { button: 'right' });
   await entry(page, 'Connect with a joint…').click();
@@ -223,7 +223,7 @@ test('without a face against it, the viewport asks for the other piece', async (
   await clickAt(page, [30, -20, 2]);
   await expect(page.getByText('That face is on the same piece. Click one on the other piece.')).toBeVisible();
   await clickAt(page, [90, 0, 8]);
-  await expect(picker(page)).toContainText('spur_gear: ');
+  await expect(picker(page)).toContainText('Spur gear: ');
 
   // Another face can be picked from the dialog, and the wait can be cancelled.
   await picker(page).getByRole('button', { name: 'Pick another face…' }).click();
@@ -239,7 +239,7 @@ test('a joint that waits for a click ends with a measurement, a form of the tool
   await openProject(page, 'gearbox', 2);
   const hint = page.getByText('Click the flat face of one piece, where the joint goes.');
   const wait = async () => {
-    await panel(page).getByRole('button', { name: 'motor_mount', exact: true }).click({ button: 'right' });
+    await panel(page).getByRole('button', { name: 'Motor mount', exact: true }).click({ button: 'right' });
     await entry(page, 'Connect with a joint…').click();
     await expect(hint).toBeVisible();
   };
@@ -267,7 +267,7 @@ test('a joint that waits for a click ends with a measurement, a form of the tool
   await wait();
   await page.evaluate(() => window.__acwMockCore?.pickFolder('/projects/floor'));
   await page.keyboard.press('Control+o');
-  await expect(panel(page)).toContainText('floor_front');
+  await expect(panel(page)).toContainText('Floor front');
   await expect(hint).toHaveCount(0);
 });
 
@@ -276,30 +276,30 @@ test('in Assemble mode, the faces are picked where the parts stand', async ({ pa
   await openProject(page, 'racer', 4);
   await page.getByRole('navigation', { name: 'Mode' }).getByRole('button', { name: 'Assemble' }).click();
   await expect(canvas(page)).toHaveAttribute('data-bodies', '7');
-  await panel(page).getByRole('button', { name: 'chassis', exact: true }).last().click({ button: 'right' });
+  await panel(page).getByRole('button', { name: 'Chassis', exact: true }).last().click({ button: 'right' });
   await entry(page, 'Connect with a joint…').click();
   // The plate stands 20 mm up and is 6 mm thick; the nose starts at its end and is 40 mm high.
   await clickAt(page, [-100, 0, 26]);
   await expect(page.getByText('Now click the flat face where the other piece meets chassis.')).toBeVisible();
   await clickAt(page, [260, 0, 60]);
-  await expect(picker(page)).toContainText('chassis: body.end');
-  await expect(picker(page)).toContainText('nose: body.end');
+  await expect(picker(page)).toContainText('Chassis: body.end');
+  await expect(picker(page)).toContainText('Nose: body.end');
   expect(errors).toEqual([]);
 });
 
 test('a hidden part is joined at its selected face', async ({ page }) => {
   await open(page);
   await openProject(page, 'floor', 2);
-  await page.getByRole('button', { name: 'Hide floor_rear' }).click();
+  await page.getByRole('button', { name: 'Hide Floor rear' }).click();
   await page.keyboard.press('3');
   await clickAt(page, [60, 40, 2.5]);
-  await expect(page.getByRole('region', { name: 'Selection' }).getByRole('listitem')).toHaveText(['floor_front: body.side[right]']);
-  await page.getByRole('button', { name: 'Hide floor_front' }).click();
+  await expect(page.getByRole('region', { name: 'Selection' }).getByRole('listitem')).toHaveText(['Floor front: body.side[right]']);
+  await page.getByRole('button', { name: 'Hide Floor front' }).click();
   await expect(canvas(page)).toHaveAttribute('data-bodies', '0');
   await page.keyboard.press('Control+k');
   await page.getByRole('combobox').fill('two pieces');
   await page.keyboard.press('Enter');
-  await expect(picker(page)).toContainText('floor_rear: body.side[left]');
+  await expect(picker(page)).toContainText('Floor rear: body.side[left]');
 });
 
 test('the picker says why the core has no answer, and asks again', async ({ page }) => {

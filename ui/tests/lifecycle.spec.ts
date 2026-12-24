@@ -19,9 +19,9 @@ async function openProject(page: Page, folder: string) {
 test('each part shows its lifecycle status beside its name', async ({ page }) => {
   const { errors } = await openProject(page, '/projects/workshop');
   await expect(panel(page).getByRole('region', { name: 'Parts' }).locator('.part')).toHaveText([
-    'motor_mount',
-    'spur_gear',
-    'cover',
+    'Motor mount',
+    'Spur gear',
+    'Cover',
   ]);
   await expect(statuses(page)).toHaveText(['Modeled · 1 warning', 'Printed', 'Planned']);
   // The tooltip says what the status means, and why a part is held (AD-17).
@@ -35,10 +35,10 @@ test('each part shows its lifecycle status beside its name', async ({ page }) =>
 
 test('a geometry edit outdates a print, an edit elsewhere leaves it, undo brings it back', async ({ page }) => {
   await openProject(page, '/projects/workshop');
-  const features = panel(page).getByRole('listbox', { name: 'Features of spur_gear' });
-  await features.getByRole('option', { name: /^blank/ }).click();
+  const features = panel(page).getByRole('listbox', { name: 'Features of Spur gear' });
+  await features.getByRole('option', { name: /^Blank/ }).click();
   const properties = panel(page).getByRole('region', { name: 'Properties' });
-  const distance = properties.getByRole('textbox', { name: 'distance_mm of spur_gear.blank' });
+  const distance = properties.getByRole('textbox', { name: 'distance_mm of Spur gear · Blank' });
   await distance.fill('10');
   await distance.press('Enter');
   // The gear's print is of the version before (F-903). Its checks pass, so
@@ -64,24 +64,24 @@ test('passing checks make a part Checked, its slicer file Print-ready, and a fin
   await expect(statuses(page).first()).toHaveAttribute('data-status', 'checked');
 
   // F-509: a file for the slicer holds this version of the motor mount.
-  await panel(page).getByRole('button', { name: 'Export motor_mount' }).click();
-  await page.getByRole('menu', { name: 'Export motor_mount' }).getByRole('menuitem', { name: /^For the slicer/ }).click();
+  await panel(page).getByRole('button', { name: 'Export Motor mount' }).click();
+  await page.getByRole('menu', { name: 'Export Motor mount' }).getByRole('menuitem', { name: /^For the slicer/ }).click();
   await expect(statuses(page)).toHaveText(['Print-ready', 'Checked']);
   await expect(statuses(page).first()).toHaveAttribute('title', 'Checked, and placed in a 3MF for the slicer.');
   // The status stays beside the export button, and the lines that name the
   // file keep the row's whole width.
   const status = await statuses(page).first().boundingBox();
-  const button = await panel(page).getByRole('button', { name: 'Export motor_mount' }).boundingBox();
-  const saved = await panel(page).getByText(/^Saved exports\/motor_mount-/).boundingBox();
+  const button = await panel(page).getByRole('button', { name: 'Export Motor mount' }).boundingBox();
+  const saved = await panel(page).getByText(/^Saved exports\/Motor mount-/).boundingBox();
   const parts = await panel(page).getByRole('region', { name: 'Parts' }).boundingBox();
   if (!status || !button || !saved || !parts) throw new Error('a box is missing');
   expect(Math.abs(status.y + status.height / 2 - (button.y + button.height / 2))).toBeLessThan(4);
   expect(saved.width).toBeGreaterThan(parts.width * 0.8);
   // A click on the status is a click beside the menu: it closes.
-  await panel(page).getByRole('button', { name: 'Export motor_mount' }).click();
-  await expect(page.getByRole('menu', { name: 'Export motor_mount' })).toBeVisible();
+  await panel(page).getByRole('button', { name: 'Export Motor mount' }).click();
+  await expect(page.getByRole('menu', { name: 'Export Motor mount' })).toBeVisible();
   await statuses(page).first().click();
-  await expect(page.getByRole('menu', { name: 'Export motor_mount' })).toBeHidden();
+  await expect(page.getByRole('menu', { name: 'Export Motor mount' })).toBeHidden();
 
   // A geometry edit makes the file an earlier version's; undo brings it back.
   const base = panel(page).getByRole('list', { name: 'Parameters' }).getByRole('textbox', { name: 'Expression of base_t' });

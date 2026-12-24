@@ -34,13 +34,13 @@ test('each part says what it is made for, and the line over the model follows th
   await expect(treeLine(page, 'motor_mount')).toHaveText(PLA);
   await expect(treeLine(page, 'spur_gear')).toHaveText(PLA);
   await expect(modelLine(page)).toHaveText(`Made for ${PLA}`);
-  await panel(page).getByRole('button', { name: 'motor_mount', exact: true }).click();
-  await expect(modelLine(page)).toHaveText(`motor_mount: made for ${PLA}`);
+  await panel(page).getByRole('button', { name: 'Motor mount', exact: true }).click();
+  await expect(modelLine(page)).toHaveText(`Motor mount: made for ${PLA}`);
   // A pick in the tree counts where nothing is selected in the model.
   await page.getByRole('region', { name: 'Selection' }).getByRole('button', { name: 'Clear the selection' }).click();
   await expect(modelLine(page)).toHaveText(`Made for ${PLA}`);
   await panel(page).getByRole('option', { name: 'blank extrude' }).click();
-  await expect(modelLine(page)).toHaveText(`spur_gear: made for ${PLA}`);
+  await expect(modelLine(page)).toHaveText(`Spur gear: made for ${PLA}`);
   expect(errors).toEqual([]);
   expect(outside).toEqual([]);
 });
@@ -65,7 +65,7 @@ test('each part shows its estimated mass for its target, and another material ch
 test('a part gets a target of its own, as one undo step, and follows the project again', async ({ page }) => {
   const { errors } = await openProject(page);
   await treeLine(page, 'motor_mount').click();
-  await expect(picker(page)).toContainText('What motor_mount is made for');
+  await expect(picker(page)).toContainText('What Motor mount is made for');
   const follows = picker(page).getByRole('checkbox', { name: /Same as the project/ });
   await expect(follows).toBeChecked();
   await expect(follows).toBeFocused();
@@ -91,7 +91,7 @@ test('a part gets a target of its own, as one undo step, and follows the project
         plate: 'textured_pei',
         material: 'petg',
       },
-      label: `Target of motor_mount: ${PETG}`,
+      label: `Target of Motor mount: ${PETG}`,
       confirmed: true,
       based_on: 0,
     },
@@ -124,8 +124,8 @@ test("the project's target changes every part that follows it", async ({ page })
 
   await modelLine(page).click();
   await expect(picker(page)).toContainText('What the project is made for');
-  await expect(picker(page)).toContainText('Also changes the parts that follow the project: motor_mount');
-  await expect(picker(page)).not.toContainText('spur_gear');
+  await expect(picker(page)).toContainText('Also changes the parts that follow the project: Motor mount');
+  await expect(picker(page)).not.toContainText('Spur gear');
   // Another printer keeps the nozzle and the plate it takes too.
   await picker(page).getByLabel('Nozzle').selectOption('0.4 mm hardened steel nozzle');
   await picker(page).getByLabel('Plate').selectOption('Bambu Cool Plate');
@@ -144,7 +144,7 @@ test('the picker opens from the palette, and Escape or a click beside it closes 
   await page.keyboard.press('Control+K');
   await page.getByRole('combobox').fill('target of spur_gear');
   await page.keyboard.press('Enter');
-  await expect(picker(page)).toContainText('What spur_gear is made for');
+  await expect(picker(page)).toContainText('What Spur gear is made for');
   // From a part's picker, a button goes on to the project's.
   await picker(page).getByRole('button', { name: "Project's target…" }).click();
   await expect(picker(page)).toContainText('What the project is made for');
@@ -237,7 +237,7 @@ test('an answer that comes late leaves the picker that is open by then alone', a
   await treeLine(page, 'spur_gear').click();
   await picker(page).getByLabel('Material').selectOption('ABS');
   await expect(treeLine(page, 'motor_mount')).toHaveText(PETG);
-  await expect(picker(page)).toContainText('What spur_gear is made for');
+  await expect(picker(page)).toContainText('What Spur gear is made for');
   await expect(picker(page).getByLabel('Material')).toHaveValue('abs');
   await expect(change(page)).toBeEnabled();
 });
@@ -273,7 +273,7 @@ test("the assistant's target shows in the preview, and the picker says why it mu
   await page.keyboard.press('Enter');
   await page.getByRole('button', { name: 'Approve and build' }).click();
   const preview = page.getByRole('region', { name: 'Preview' });
-  await expect(preview).toContainText(`motor_mount: made for`);
+  await expect(preview).toContainText(`Motor mount: made for`);
   await expect(preview).toContainText(PETG);
   await expect(treeLine(page, 'motor_mount')).toHaveText(PLA);
 
@@ -300,7 +300,7 @@ test("the preview weighs each part for the assistant's new material (F-600)", as
   await page.keyboard.press('Enter');
   await page.getByRole('button', { name: 'Approve and build' }).click();
   const preview = page.getByRole('region', { name: 'Preview' });
-  await expect(preview).toContainText('motor_mount: estimated mass');
+  await expect(preview).toContainText('Motor mount: estimated mass');
   await expect(preview.getByText(/^\d+(\.\d+)? g, PLA$/).first()).toBeVisible();
   await expect(preview.getByText(/^\d+(\.\d+)? g, ASA$/).first()).toBeVisible();
 });

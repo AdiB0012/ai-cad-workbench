@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { open } from './app';
+import { called, open } from './app';
 
 // Opening a part in the user's slicer with one click (F-509, spec section
 // 4.8): the button in the part's row and in the next-step bar, what the row
@@ -11,7 +11,7 @@ const bottom = (page: Page) => page.getByRole('region', { name: 'Checks and hist
 const settings = (page: Page) => page.getByRole('dialog', { name: 'Settings' });
 const slicers = (page: Page) => settings(page).getByRole('region', { name: 'Slicer' });
 const row = (page: Page, name: string | RegExp) => slicers(page).getByRole('listitem').filter({ hasText: name });
-const select = (page: Page, part: string) => project(page).getByRole('button', { name: part, exact: true }).click();
+const select = (page: Page, part: string) => project(page).getByRole('button', { name: called(part), exact: true }).click();
 const status = (page: Page) => project(page).locator('.status').first();
 
 async function openGearbox(page: Page) {
@@ -38,9 +38,9 @@ function calls(page: Page, command: string) {
 test('one click in the part’s row opens it in the slicer, and it is Print-ready', async ({ page }) => {
   const { errors, outside } = await openGearbox(page);
   await expect(status(page)).toHaveText('Checked');
-  await project(page).getByRole('button', { name: 'Open motor_mount in Bambu Studio' }).click();
+  await project(page).getByRole('button', { name: 'Open Motor mount in Bambu Studio' }).click();
   await expect(
-    project(page).getByText(/^Opened exports\/motor_mount-[0-9a-f]{8}-print\.3mf in Bambu Studio$/),
+    project(page).getByText(/^Opened exports\/Motor mount-[0-9a-f]{8}-print\.3mf in Bambu Studio$/),
   ).toBeVisible();
   await expect(status(page)).toHaveText('Print-ready');
   // The file carries no slicer project: the row still says what to pick.
@@ -53,7 +53,7 @@ test('one click in the part’s row opens it in the slicer, and it is Print-read
     {
       tool: 'open_in_slicer',
       input: { part: 'motor_mount' },
-      label: 'Open motor_mount in Bambu Studio',
+      label: 'Open Motor mount in Bambu Studio',
       confirmed: true,
     },
   ]);
@@ -70,7 +70,7 @@ test('the next step opens the part, to export it and to print it', async ({ page
   // The project panel is closed: the click opens it, since the row answers.
   await project(page).getByRole('button', { name: 'Minimize the project panel' }).click();
   await button.click();
-  await expect(project(page).getByText(/^Opened exports\/motor_mount/)).toBeVisible();
+  await expect(project(page).getByText(/^Opened exports\/Motor mount/)).toBeVisible();
   await expect(step).toHaveText('Next step: print it and mark it as printed');
   await expect(button).toBeVisible();
   // A finding blocks the step, so the bar names that instead.
@@ -87,8 +87,8 @@ test('the next step opens the part, to export it and to print it', async ({ page
 test('without a slicer the file is there, and the user picks the program', async ({ page }) => {
   const { errors } = await openGearbox(page);
   await page.evaluate(() => window.__acwMockCore?.installApps([]));
-  await project(page).getByRole('button', { name: 'Open motor_mount in Bambu Studio' }).click();
-  await expect(project(page).getByText(/^Saved exports\/motor_mount-.*-print\.3mf/)).toBeVisible();
+  await project(page).getByRole('button', { name: 'Open Motor mount in Bambu Studio' }).click();
+  await expect(project(page).getByText(/^Saved exports\/Motor mount-.*-print\.3mf/)).toBeVisible();
   await expect(
     project(page).getByText(
       "No slicer was found on this computer. Choose your slicer's program, or open the file from its folder.",
@@ -99,7 +99,7 @@ test('without a slicer the file is there, and the user picks the program', async
   await expect(status(page)).toHaveText('Print-ready');
   await expect(project(page).getByRole('button', { name: 'Show in folder' })).toBeVisible();
   // The buttons name no slicer any more.
-  await expect(project(page).getByRole('button', { name: 'Open motor_mount in the slicer' })).toBeVisible();
+  await expect(project(page).getByRole('button', { name: 'Open Motor mount in the slicer' })).toBeVisible();
 
   // The user closes the picker: nothing changes, and nothing opens.
   const pick = project(page).getByRole('button', { name: 'Choose the program…' });
@@ -118,8 +118,8 @@ test('without a slicer the file is there, and the user picks the program', async
     window.__acwMockCore?.pickProgram({ path: '/opt/My Slicer/slicer', name: 'My Slicer', problem: null }),
   );
   await pick.click();
-  await expect(project(page).getByText(/^Opened exports\/motor_mount.* in My Slicer$/)).toBeVisible();
-  await expect(project(page).getByRole('button', { name: 'Open motor_mount in My Slicer' })).toBeVisible();
+  await expect(project(page).getByText(/^Opened exports\/Motor mount.* in My Slicer$/)).toBeVisible();
+  await expect(project(page).getByRole('button', { name: 'Open Motor mount in My Slicer' })).toBeVisible();
   // The window never names the program: the core's picker does.
   expect(await calls(page, 'slicer_pick')).toEqual(
     Array(3).fill({ title: "Choose your slicer's program", filter: 'Programs' }),
@@ -130,14 +130,14 @@ test('without a slicer the file is there, and the user picks the program', async
 test('a slicer that does not start says so beside the file', async ({ page }) => {
   await openGearbox(page);
   await page.evaluate(() => window.__acwMockCore?.startSlicer(false));
-  await project(page).getByRole('button', { name: 'Open motor_mount in Bambu Studio' }).click();
+  await project(page).getByRole('button', { name: 'Open Motor mount in Bambu Studio' }).click();
   const said = project(page).getByText(
     "No slicer opened the file. Choose your slicer's program, or open the file from its folder.",
   );
   await expect(said).toBeVisible();
   // The core's reason, in English, is its tooltip.
   await expect(said).toHaveAttribute('title', /Bambu Studio did not start: permission denied$/);
-  await expect(project(page).getByText(/^Saved exports\/motor_mount/)).toBeVisible();
+  await expect(project(page).getByText(/^Saved exports\/Motor mount/)).toBeVisible();
 });
 
 test('the settings show the slicers found and keep the user’s pick', async ({ page }) => {
@@ -170,7 +170,7 @@ test('the settings show the slicers found and keep the user’s pick', async ({ 
   await expect(row(page, 'My Slicer')).toContainText('Opens your parts');
 
   await page.keyboard.press('Escape');
-  await expect(project(page).getByRole('button', { name: 'Open motor_mount in My Slicer' })).toBeVisible();
+  await expect(project(page).getByRole('button', { name: 'Open Motor mount in My Slicer' })).toBeVisible();
   expect(errors).toEqual([]);
   expect(outside).toEqual([]);
 });
@@ -221,7 +221,7 @@ test('the assistant’s call says that it starts a program, and with which versi
   };
 
   await ask('motor_mount');
-  await expect(card).toContainText('The assistant wants to open motor_mount in Bambu Studio.');
+  await expect(card).toContainText('The assistant wants to open Motor mount in Bambu Studio.');
   await expect(card).toContainText('starts a program on your computer');
   await expect(card).toContainText('does not follow if you reject the build or the part changes later');
   await card.getByRole('button', { name: "Don't allow" }).click();

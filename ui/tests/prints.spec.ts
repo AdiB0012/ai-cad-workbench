@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { open } from './app';
+import { called, open } from './app';
 
 // Print records (F-903, AD-14): the Prints section of the part in view,
 // "Mark as printed…" as one undo step, and a record that turns outdated
@@ -11,8 +11,8 @@ const PLA = 'Bambu Lab P1S · 0.4 mm nozzle · PLA · Bambu Textured PEI Plate';
 const panel = (page: Page) => page.getByRole('complementary', { name: 'Project', exact: true });
 const prints = (page: Page) => panel(page).getByRole('region', { name: 'Prints' });
 const records = (page: Page, part: string) =>
-  prints(page).getByRole('list', { name: `Prints of ${part}, newest first` }).locator('li[data-print]');
-const form = (page: Page, part: string) => prints(page).getByRole('group', { name: `Record a print of ${part}` });
+  prints(page).getByRole('list', { name: `Prints of ${called(part)}, newest first` }).locator('li[data-print]');
+const form = (page: Page, part: string) => prints(page).getByRole('group', { name: `Record a print of ${called(part)}` });
 const steps = (page: Page) => page.getByRole('list', { name: 'Steps, newest first' }).getByRole('listitem');
 
 async function openProject(page: Page, name = 'gearbox') {
@@ -29,8 +29,8 @@ const sent = (page: Page) =>
 test('a print is recorded as one undo step, and an edit makes it outdated (F-903)', async ({ page }) => {
   const { errors, outside } = await openProject(page);
   await expect(prints(page)).toContainText('Select a part to see its prints and mark it as printed.');
-  await panel(page).getByRole('button', { name: 'motor_mount', exact: true }).click();
-  await expect(prints(page)).toContainText('No print of motor_mount is recorded yet.');
+  await panel(page).getByRole('button', { name: 'Motor mount', exact: true }).click();
+  await expect(prints(page)).toContainText('No print of Motor mount is recorded yet.');
 
   await prints(page).getByRole('button', { name: 'Mark as printed…' }).click();
   const printed = form(page, 'motor_mount').getByRole('radio', { name: 'Printed' });
@@ -50,12 +50,12 @@ test('a print is recorded as one undo step, and an edit makes it outdated (F-903
     {
       tool: 'record_print',
       input: { part: 'motor_mount', result: 'ok', note: 'Slight stringing between the screw bosses' },
-      label: 'Mark motor_mount as printed',
+      label: 'Mark Motor mount as printed',
       based_on: expect.any(Number),
     },
   ]);
   await page.getByRole('tab', { name: 'History' }).click();
-  await expect(steps(page).first()).toHaveText('Mark motor_mount as printed');
+  await expect(steps(page).first()).toHaveText('Mark Motor mount as printed');
 
   // A thicker plate is another version: the record stays, outdated (AD-14).
   const expression = panel(page).getByRole('group', { name: 'base_t' }).getByRole('textbox', { name: 'Expression of base_t' });
@@ -69,7 +69,7 @@ test('a print is recorded as one undo step, and an edit makes it outdated (F-903
   await undo.click();
   await expect(record).not.toContainText('Outdated');
   await undo.click();
-  await expect(prints(page)).toContainText('No print of motor_mount is recorded yet.');
+  await expect(prints(page)).toContainText('No print of Motor mount is recorded yet.');
   expect(errors).toEqual([]);
   expect(outside).toEqual([]);
 });
@@ -81,7 +81,7 @@ test('the palette marks a part, a failed print is kept, and the form closes with
   await palette.getByRole('combobox').fill('Mark spur_gear as printed');
   await page.keyboard.press('Enter');
   // The palette selects the part, so the section shows it, with its form open.
-  await expect(page.getByRole('region', { name: 'Selection' }).getByRole('listitem')).toHaveText(['spur_gear (the whole part)']);
+  await expect(page.getByRole('region', { name: 'Selection' }).getByRole('listitem')).toHaveText(['Spur gear (the whole part)']);
   await form(page, 'spur_gear').getByRole('radio', { name: 'Failed' }).check();
   await form(page, 'spur_gear').getByRole('button', { name: 'Record' }).click();
   await expect(records(page, 'spur_gear')).toHaveCount(1);
@@ -92,9 +92,9 @@ test('the palette marks a part, a failed print is kept, and the form closes with
   await prints(page).getByRole('button', { name: 'Mark as printed…' }).click();
   await form(page, 'spur_gear').getByRole('textbox', { name: /Note/ }).fill('Not for the mount');
   await expect(form(page, 'spur_gear')).toContainText('This records the part as it is now');
-  await panel(page).getByRole('button', { name: 'motor_mount', exact: true }).click();
+  await panel(page).getByRole('button', { name: 'Motor mount', exact: true }).click();
   await expect(prints(page).getByRole('group')).toHaveCount(0);
-  await panel(page).getByRole('button', { name: 'spur_gear', exact: true }).click();
+  await panel(page).getByRole('button', { name: 'Spur gear', exact: true }).click();
   await expect(form(page, 'spur_gear')).toHaveCount(0);
   await prints(page).getByRole('button', { name: 'Mark as printed…' }).click();
   await expect(form(page, 'spur_gear').getByRole('textbox', { name: /Note/ })).toHaveValue('');
@@ -118,12 +118,12 @@ test('the palette marks a part, a failed print is kept, and the form closes with
 
 test('a part made for no printer is refused, and the form says why', async ({ page }) => {
   const { errors } = await openProject(page, 'no-target');
-  await panel(page).getByRole('button', { name: 'motor_mount', exact: true }).click();
+  await panel(page).getByRole('button', { name: 'Motor mount', exact: true }).click();
   await prints(page).getByRole('button', { name: 'Mark as printed…' }).click();
   await form(page, 'motor_mount').getByRole('button', { name: 'Record' }).click();
   await expect(form(page, 'motor_mount').getByRole('status')).toContainText(
     'the part is made for no printer and material yet; set a target first (F-800)',
   );
-  await expect(prints(page)).toContainText('No print of motor_mount is recorded yet.');
+  await expect(prints(page)).toContainText('No print of Motor mount is recorded yet.');
   expect(errors).toEqual([]);
 });
