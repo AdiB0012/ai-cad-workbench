@@ -3,7 +3,7 @@
   // a new one. A new parameter is a set_parameter call like any other, so
   // the form refuses a name that is taken: the call would change that
   // parameter instead.
-  import { getContext, tick } from 'svelte';
+  import { getContext, tick, untrack } from 'svelte';
   import type { Actions } from '../lib/actions';
   import type { CoreState } from '../lib/core-state.svelte';
   import { nameProblem } from '../lib/edit/parameters';
@@ -50,6 +50,16 @@
     await tick();
     section?.querySelector<HTMLElement>(`[data-parameter="${CSS.escape(parameter)}"] [data-action]`)?.focus();
   }
+
+  // The parameter the search found (NF-20).
+  $effect(() => {
+    const want = view.reveal;
+    if (want === null || typeof want === 'string' || !('parameter' in want)) return;
+    untrack(() => {
+      view.reveal = null;
+      void focus(want.parameter);
+    });
+  });
 
   /** The row that follows a deleted one, else the one before it, else the button that adds one. */
   function focusBeside(gone: string): void {

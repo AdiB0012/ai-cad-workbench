@@ -36,7 +36,6 @@ test('a project opens from the folder picker and fills the project panel', async
 
   await openProject(page, '/projects/gearbox');
   await expect(header(page)).toContainText('gearbox');
-  await expect(status(page)).toContainText('gearbox');
   await expect(status(page)).toContainText('Saved');
 
   const parts = panel(page).getByRole('region', { name: 'Parts' });

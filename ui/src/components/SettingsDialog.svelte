@@ -519,7 +519,7 @@
                     <td>{c.host}:{c.port}</td>
                     <td>{c.purpose}</td>
                     <td>{t(c.local_only ? 'privacy.modeLocal' : 'privacy.modeOpen')}</td>
-                    <td class={c.allowed ? '' : 'bad'}>{t(c.allowed ? 'privacy.sent' : 'privacy.refused')}</td>
+                    <td class={c.allowed ? '' : 'bad'}>{t(!c.allowed ? 'privacy.refused' : c.open ? 'privacy.open' : 'privacy.sent')}</td>
                   </tr>
                 {/each}
               </tbody>

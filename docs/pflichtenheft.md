@@ -1,6 +1,6 @@
 # Pflichtenheft – AI CAD Workbench
 
-Dec 23, 2026
+Dec 24, 2026
 
 The AI CAD Workbench is a desktop app where an AI agent builds parametric CAD models from plain language. The agent works only through real, validated modeling tools, so every result can be manufactured. Release 1 targets FDM 3D printing. The reference project is a 1:7 RC Formula 1 car built around off-the-shelf motors, wheels and electronics.
 
@@ -9,7 +9,7 @@ The AI CAD Workbench is a desktop app where an AI agent builds parametric CAD mo
 | Item | Value |
 | --- | --- |
 | Product | AI CAD Workbench (working title) |
-| Document | Pflichtenheft, version 0.23, draft |
+| Document | Pflichtenheft, version 0.25, draft |
 | Architecture and specification | Drafted by Claude as senior architect and developer |
 | Basis | No separate Lastenheft exists. This document covers both the owner's wishes and the technical answer to them. |
 
@@ -18,6 +18,22 @@ The AI CAD Workbench is a desktop app where an AI agent builds parametric CAD mo
 **Priority.** Must, Should or Could. Anything the product will not do is listed under non-goals in section 1.
 
 **Releases.** R0 spike, R1 MVP (one part that prints and fits), R2 build-around, R3 optimize, R4 later. Section 9 has the plan and the effort.
+
+### Changes in version 0.25
+
+Version 0.25 describes the header and the status bar, as the UI mockups draw them (ACW-119). It adds no requirement ID.
+
+| Area | Change |
+| --- | --- |
+| User interface | New in section 7: what the header and the status bar show. The command palette also finds parts, features and parameters. Each reply of the assistant names its model. |
+
+### Changes in version 0.24
+
+Version 0.24 says when the view moves by itself (ACW-190). In the app, the first preview of a large part was cut off until the user fitted the view.
+
+| Area | Change |
+| --- | --- |
+| Modeling | F-109: the view shows all of a new part, and of a project that opens, by itself. It stays where the user put it. |
 
 ### Changes in version 0.23
 
@@ -380,7 +396,7 @@ The app has 117 functional requirements in nine areas. Each table gives every re
 | F-106 | Stable references: features point at named faces and edges such as `motor_mount.top`, not raw indices, so upstream edits do not break them. References between parts follow F-119. | Must | R1 |
 | F-107 | Edit by hand: parameter values, feature properties, suppressing and reordering features. Hand edits use the same tools as the AI (F-902). | Must | R1 |
 | F-108 | Sketch editor with constraints: coincident, tangent, distance, angle. | Should | R2 |
-| F-109 | 3D viewport with orbit, pan, zoom, section view, measuring and transparency. Seven standard views, front, back, left, right, top, bottom and isometric, from a menu and from keys. Each part can be hidden, or shown alone; what is hidden belongs to the window, not to the model. A line between two faces that meet without a crease is lighter than a sharp edge; a setting of the view draws it like one or hides it. Exploded view follows in R2 with assemblies. | Must | R1 |
+| F-109 | 3D viewport with orbit, pan, zoom, section view, measuring and transparency. Seven standard views, front, back, left, right, top, bottom and isometric, from a menu and from keys. Each part can be hidden, or shown alone; what is hidden belongs to the window, not to the model. The view frames a new part, and a project that opens, by itself, and stays where the user put it. A line between two faces that meet without a crease is lighter than a sharp edge; a setting of the view draws it like one or hides it. Exploded view follows in R2 with assemblies. | Must | R1 |
 | F-110 | Selection as context: a clicked face, edge or part goes to the AI as a stable reference, so "make this face 2 mm thicker" works. | Must | R1 |
 | F-111 | Assemblies with placements and joints: fixed, revolute, slider, ball. | Must | R2 |
 | F-112 | Interference and clearance check across the whole assembly. | Must | R2 |
@@ -716,10 +732,12 @@ One window with four areas. The chat sits beside the model, never on top of it, 
 
 ### Layout
 
+- **Top, header:** the project and the selected part, the modes, a search field, the panels' buttons, undo and redo, and the settings.
 - **Left, project tree:** parts, components, features, parameters. Each part shows its lifecycle status (F-900). Click to select, double-click to edit.
 - **Centre, 3D viewport:** the model, the selection, section view, measuring, and a ghost preview of pending AI changes.
-- **Right, AI panel:** chat, the current plan as an editable card, the tool-call trace (collapsed by default) and the session cost. A model menu beside Send names the model in use and where it runs, and switches both (F-300, F-313).
+- **Right, AI panel:** chat, the current plan as an editable card, the tool-call trace (collapsed by default) and the session cost. A model menu beside Send names the model in use and where it runs, and switches both (F-300, F-313). Each reply names the model that gave it, since the user can switch in the middle of a conversation (UC-08).
 - **Bottom, issues and history:** check results with green, yellow and red badges, and a timeline of features, versions and print records.
+- **Status bar, below everything:** whether the project is saved, its revision, the time of the last rebuild (NF-02), the model in use and whether it runs on this computer or in the cloud, local-only mode while it is on, and the open connections, with a click to the connection log (F-304).
 - The user resizes the side panels and the bottom panel by dragging their edge toward the viewport. The viewport keeps the rest.
 - **Without an open project, a start page:** the projects opened last, each with its name, its folder, when it was opened and a small picture of its model. One click goes on with one. A project whose folder is gone is marked, and the user can look for it or take it off the list; its folder is never touched. The project's name at the top opens the same list. The list stays on the user's computer.
 - **Start page, from R2:** the project plan with all parts by lifecycle status, open questions and the proposed next step (F-901).
@@ -740,7 +758,7 @@ In the left panel, a mode puts its own items above the project tree: the skeleto
 3. Accept or reject the preview of each AI change.
 4. Drag a parameter slider; the model and the checks update live.
 5. Click a warning to jump to the face that causes it, with a suggested fix.
-6. Press Ctrl+K for a command palette with every action.
+6. Press Ctrl+K, or click the search field in the header, for a command palette with every action. It also finds parts, features and parameters by name. Picking a part selects it and turns the view to it.
 7. After a print, click a hole, seat or joint and report "fits", "too tight" or "too loose". The app proposes the correction (F-904).
 8. When a change fails, pick one of the offered fixes or return to the last good state (F-214).
 9. Right-click a face, an edge, a feature or a part to pick an action for it by hand, such as a fillet on the selected edges (F-120).

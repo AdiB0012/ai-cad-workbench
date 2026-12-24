@@ -31,6 +31,7 @@ const EMPTY: Slices = {
   materials: { materials: [], editable: false, error: null },
   targets: { printers: [], materials: [] },
   checks: [],
+  rebuild: null,
   target_change: null,
   first_run: { open: false, printer_picked: false, printable_s: null },
   slicer: { looked: false, found: [], chosen: null, in_use: null },
@@ -382,6 +383,7 @@ describe('core state', () => {
       verdict: null,
       limit: null,
       thought: false,
+      model: 'm',
     };
     const abilities = { images: true, tools: true, thinking: true };
     state.apply({ base: 0, revision: 1, set: { chat: { ...emptyChat('m', abilities), messages: [reply], turn: 7 } } });

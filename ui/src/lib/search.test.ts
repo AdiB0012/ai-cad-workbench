@@ -1,0 +1,123 @@
+import { describe, expect, it } from 'vitest';
+import { Actions } from './actions';
+import type { ParameterView, PartView } from './core';
+import en from './i18n/en.json';
+import type { MessageKey } from './i18n/index.svelte';
+import { MOST_FOUND, searchEntries } from './search';
+
+const t = (key: MessageKey, params: Record<string, string> = {}) =>
+  en[key].replace(/\{(\w+)\}/g, (whole, name: string) => params[name] ?? whole);
+
+const part = (id: string, features: [string, string][] = []) =>
+  ({ id, features: features.map(([name, kind]) => ({ id: name, kind })) }) as unknown as PartView;
+const parameter = (name: string, value: string | null, expression = value ?? '') =>
+  ({ name, value, expression }) as unknown as ParameterView;
+
+const MODEL = {
+  parts: [
+    part('front_wing', [
+      ['body_1', 'extrude'],
+      ['fold_edge', 'fillet'],
+    ]),
+    part('wheel', [['body_1', 'extrude']]),
+  ],
+  parameters: [parameter('wheel_width', '32 mm'), parameter('gap', null, 'missing * 2')],
+};
+
+function actions(): Actions {
+  const all = new Actions();
+  const add = (id: string, title: MessageKey, enabled = true) =>
+    all.register({ id, label: () => title, run: () => {}, enabled: () => enabled });
+  add('edit.undo', 'action.undo');
+  add('edit.redo', 'action.redo', false);
+  add('settings.open', 'settings.open');
+  return all;
+}
+
+const find = (query: string, model = MODEL) => searchEntries(actions(), model, query, t, 'en');
+const ids = (query: string) => find(query).entries.map((e) => e.id);
+
+describe('search', () => {
+  it('lists only the actions until something is typed (NF-20)', () => {
+    expect(ids('').sort()).toEqual(['edit.redo', 'edit.undo', 'settings.open']);
+    expect(ids('  ')).toHaveLength(3);
+  });
+
+  it('finds parts, features and parameters, and says what each is', () => {
+    expect(find('wheel').entries.map((e) => [e.id, 'note' in e ? e.note : null])).toEqual([
+      ['find.part.wheel', 'Part'],
+      ['find.parameter.wheel_width', 'Parameter, 32 mm'],
+      ['find.feature.wheel.body_1', 'extrude in wheel'],
+    ]);
+    expect(find('fillet').entries).toMatchObject([
+      { id: 'find.feature.front_wing.fold_edge', note: 'fillet in front_wing', place: { part: 'front_wing', feature: 'fold_edge' } },
+    ]);
+    // A parameter without a value shows what was written.
+    expect(find('gap').entries).toMatchObject([{ note: 'Parameter, missing * 2', place: { parameter: 'gap' } }]);
+  });
+
+  it('takes a name as written or as spoken', () => {
+    for (const query of ['front_wing', 'front wing', 'Front  Wing', 'FRONT_WING']) {
+      expect(ids(query)[0], query).toBe('find.part.front_wing');
+    }
+  });
+
+  it('puts an exact name first, then a command that starts so, then the other names', () => {
+    const all = actions();
+    for (const [id, title] of [
+      ['a.wheelie', 'action.undo'],
+      ['b.wheel', 'action.redo'],
+    ] as const) {
+      all.register({ id, label: () => title, run: () => {} });
+    }
+    const words = (key: MessageKey, params?: Record<string, string>) =>
+      key === 'action.undo' ? 'Wheel alignment' : key === 'action.redo' ? 'Turn the wheel' : t(key, params);
+    const listed = (query: string) =>
+      searchEntries(all, MODEL, query, words, 'en')
+        .entries.map((e) => e.id)
+        .filter((id) => !id.startsWith('edit.'));
+    expect(listed('wheel')).toEqual([
+      'find.part.wheel',
+      'a.wheelie',
+      'find.parameter.wheel_width',
+      'b.wheel',
+      'find.feature.wheel.body_1',
+    ]);
+    expect(listed('whee')[0]).toBe('a.wheelie');
+  });
+
+  it('puts a part before the commands that start with its name, as German ones do', () => {
+    const all = actions();
+    all.register({ id: 'export.step.wheel', label: () => 'action.redo', params: () => ({ part: 'wheel' }), run: () => {} });
+    const words = (key: MessageKey, params?: Record<string, string>) =>
+      key === 'action.redo' ? `${params?.part ?? '{part}'} als STEP exportieren` : t(key, params);
+    const listed = searchEntries(all, MODEL, 'whe', words, 'de').entries.map((e) => e.id);
+    expect(listed.indexOf('find.part.wheel')).toBe(0);
+    expect(listed).toContain('export.step.wheel');
+  });
+
+  it('lists a part once: as itself, or as the command that selects it', () => {
+    const all = actions();
+    all.register({ id: 'selection.part.wheel', label: () => 'selection.selectPart', params: () => ({ part: 'wheel' }), run: () => {} });
+    const listed = (query: string) => searchEntries(all, MODEL, query, t, 'en').entries.map((e) => e.id);
+    expect(listed('wheel')).not.toContain('selection.part.wheel');
+    expect(listed('select wheel')).toEqual(['selection.part.wheel']);
+    expect(listed('')).toContain('selection.part.wheel');
+  });
+
+  it('puts what cannot run now last', () => {
+    const model = { parts: [part('redo_plate')], parameters: [] };
+    expect(find('redo', model).entries.map((e) => [e.id, e.enabled])).toEqual([
+      ['find.part.redo_plate', true],
+      ['edit.redo', false],
+    ]);
+  });
+
+  it('shows the best of many and says how many more there are', () => {
+    const parts = Array.from({ length: MOST_FOUND + 7 }, (_, n) => part(`rib_${n}`));
+    const { entries, more } = find('rib', { parts: [...parts, part('rib')], parameters: [] });
+    expect(entries).toHaveLength(MOST_FOUND);
+    expect(entries[0]?.id).toBe('find.part.rib');
+    expect(more).toBe(8);
+  });
+});

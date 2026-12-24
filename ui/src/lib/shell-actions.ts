@@ -100,6 +100,7 @@ export function registerShellActions(actions: Actions, view: View): void {
   actions.register({
     id: 'palette.toggle',
     label: () => 'palette.open',
+    title: () => 'palette.openTitle',
     shortcut: 'Ctrl+K',
     palette: false,
     run: () => view.togglePalette(),

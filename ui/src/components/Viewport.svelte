@@ -6,6 +6,7 @@
   import type { EditMenu } from '../lib/menu/edit-menu.svelte';
   import { facesNamed } from '../lib/checks';
   import type { Theme, View } from '../lib/view.svelte';
+  import { Framing } from '../lib/viewport/framing';
   import { MeshLoader, type LoadedBody } from '../lib/viewport/loader';
   import { measure, refFor, type FaceRef, type Line, type Picked } from '../lib/viewport/measure';
   import { SMOOTH_LINES, type SmoothLines } from '../lib/viewport/mesh';
@@ -346,7 +347,40 @@
   function look(current: ViewportScene, standard: StandardView): void {
     const picked = sceneMode === 'print' ? [] : pickedParts(core);
     current.lookFrom(standard, shownStands().filter((s) => picked.includes(s.part)).map((s) => s.key));
+    framing.move();
   }
+
+  /** Says when the view frames a part by itself: when its shape shows for the first time (F-109). */
+  const framing = new Framing();
+  /** The project the scene shows. */
+  let shownFolder: string | null = null;
+  const folder = $derived(core.project?.folder ?? null);
+
+  /** The bodies in the scene, of the model and of the ghost, of the parts `parts`. */
+  const keysOf = (parts: string[]) => new Set([...inScene, ...inGhost].filter((s) => parts.includes(s.part)).map((s) => s.key));
+
+  /** Frames the parts `which` picks, given whether the picture holds some parts. In Print prep the plate is what shows, not the parts. */
+  function frame(current: ViewportScene, which: (whole: (parts: string[]) => boolean) => string[]): void {
+    const plated = sceneMode === 'print';
+    const parts = which((some) => plated || current.holds(keysOf(some)));
+    if (parts.length > 0 && !plated) current.frameBodies(keysOf(parts));
+  }
+
+  // What the user did with the view counts from the start of whatever may
+  // show a new part: a build, a form of the tool bar, a previewed fix.
+  const buildOf = $derived(core.chat.plans.find((plan) => plan.state === 'building')?.reply ?? null);
+  const previewedFix = $derived(core.fixes?.previewing ?? null);
+  $effect.pre(() => {
+    if (buildOf !== null) framing.begin();
+  });
+  $effect.pre(() => {
+    // An open form that is asked for again starts anew, such as for another part.
+    void menu.opened;
+    if (menu.bar !== null) framing.begin();
+  });
+  $effect.pre(() => {
+    if (previewedFix !== null) framing.begin();
+  });
 
   /**
    * The ghost's meshes have a loader of their own, as each loader keeps one
@@ -454,7 +488,10 @@
     menu.touching = (start) => contactOf(start, core.meshes, loadedBodies);
     menu.flat = (piece) => isFlat(piece, core.meshes, loadedBodies);
     shownView = current.view;
-    current.onmove = () => (shownView = current.view);
+    current.onmove = (byUser) => {
+      shownView = current.view;
+      if (byUser) framing.move();
+    };
     // Browser tests click on faces where the scene shows them.
     if (window.__acwMockCore) {
       window.__acwScene = current;
@@ -464,7 +501,10 @@
         id: 'viewport.fit',
         label: () => 'viewport.fit',
         shortcut: 'F',
-        run: () => current.fitView(),
+        run: () => {
+          current.fitView();
+          framing.fitted();
+        },
       }),
       ...STANDARD_VIEWS.map((standard) =>
         actions.register({
@@ -556,6 +596,8 @@
     const observer = new ResizeObserver(([entry]) => {
       if (entry) {
         current.resize(entry.contentRect.width, entry.contentRect.height);
+        // Such as when the assistant's panel opens beside a preview.
+        frame(current, (whole) => framing.resized(whole));
       }
     });
     observer.observe(canvas);
@@ -580,7 +622,8 @@
   // on it (F-506).
   $effect(() => {
     const current = scene;
-    const [now, mode, plate, asks] = [stands, view.mode, drawnPlate, asking?.id ?? null];
+    const [now, mode, plate, asks, project] = [stands, view.mode, drawnPlate, asking?.id ?? null, folder];
+    const building = core.meshes.some((m) => m.state === 'building');
     if (!current) {
       return;
     }
@@ -596,6 +639,9 @@
       const goes = plate === null && current.plated;
       const reports = asks !== null && asks !== framed;
       framed = asks;
+      const opens = project !== shownFolder;
+      shownFolder = project;
+      if (opens) framing.open();
       current.setPlate(plate);
       current.setBodies(sceneBodies(now, loaded.bodies));
       loadedBodies = loaded.bodies;
@@ -604,9 +650,16 @@
       sceneMode = mode;
       unloaded = loaded.failed;
       followShown(current, switched || mode === 'print');
-      // One part and a whole assembly differ in size: the view fits the new mode's.
-      if (reports || (!appears && (switched || goes))) current.fitView();
-      else if (appears) current.fitPlate();
+      // Another project starts from the standard corner, wherever the last
+      // one was looked at. One part and a whole assembly differ in size: the
+      // view fits the new mode's.
+      if (opens) {
+        current.lookFrom('iso');
+      } else if (reports || (!appears && (switched || goes))) {
+        current.fitView();
+        framing.fitted();
+      } else if (appears) current.fitPlate();
+      frame(current, (whole) => framing.showModel(loaded.bodies.map((body) => body.part), building, whole));
     });
   });
 
@@ -672,6 +725,7 @@
       inGhost = now.stands;
       ghostUnloaded = loaded.failed;
       followShown(current);
+      frame(current, (whole) => framing.showGhost(loaded.bodies.map((body) => body.part), whole));
     });
   });
 
@@ -708,6 +762,8 @@
   });
 
   // F-504: a click on a check's finding frames its faces, once they are drawn.
+  // The search frames the part it found. Print prep shows the picked part
+  // whole on its plate already, so there the request is met at once.
   $effect(() => {
     void drawn;
     const focus = view.focus;
@@ -716,8 +772,22 @@
       return;
     }
     untrack(() => {
-      if (current.frameFaces(facesNamed(shownStands(), focus.part, focus.faces))) {
+      if (focus.faces === null) {
+        if (view.mode === 'print') {
+          view.focus = null;
+          return;
+        }
+        const keys = keysOf([focus.part]);
+        // A part whose first rebuild or mesh is still on its way is framed once it is there.
+        const coming = core.meshes.some((m) => m.part === focus.part && (m.state === 'building' || m.bodies.length > 0));
+        if (keys.size === 0 && coming) return;
         view.focus = null;
+        if (keys.size === 0) return;
+        current.frameBodies(keys);
+        framing.move();
+      } else if (current.frameFaces(facesNamed(shownStands(), focus.part, focus.faces))) {
+        view.focus = null;
+        framing.move();
       }
     });
   });

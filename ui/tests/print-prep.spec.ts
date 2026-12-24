@@ -457,8 +457,8 @@ test('the project tree is folded below the list, and every button is in the pale
     .getByRole('dialog', { name: 'Command palette' })
     .getByRole('option')
     .evaluateAll((nodes) => nodes.map((n) => n.getAttribute('data-action-id') ?? ''));
-  // These have another entry in the palette that does the same.
-  const twins = new Set(['language.toggle', 'prep.target', 'prep.coupon', 'prep.showAssistant']);
+  // The search field opens the palette itself; the others have another entry in it that does the same.
+  const twins = new Set(['palette.toggle', 'language.toggle', 'prep.target', 'prep.coupon', 'prep.showAssistant']);
   expect(shown.filter((id) => !listed.includes(id) && !twins.has(id))).toEqual([]);
   expect(errors).toEqual([]);
 });
@@ -493,7 +493,7 @@ test('fits a small window, and speaks German (NF-19)', async ({ page }) => {
     expect(box.x).toBeGreaterThanOrEqual(view.x);
     expect(box.x + box.width <= menu.x || box.y >= menu.y + menu.height).toBe(true);
   }
-  await page.getByRole('contentinfo', { name: 'Status' }).getByRole('button', { name: 'EN' }).click();
+  await page.getByRole('contentinfo', { name: 'Status' }).getByRole('button', { name: 'EN', exact: true }).click();
   const panel = page.getByRole('complementary', { name: 'Projekt', exact: true });
   await expect(panel.getByRole('region', { name: 'Passung melden' })).toContainText('mount');
   await expect(page.getByRole('toolbar', { name: 'Werkzeuge der Druckvorbereitung' })).toContainText('Ausrichten');

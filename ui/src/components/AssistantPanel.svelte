@@ -24,6 +24,7 @@
   import { failureMessage, locale, t } from '../lib/i18n/index.svelte';
   import { costWarnings } from '../lib/costs';
   import { textBlocks } from '../lib/reply-text';
+  import { modelLabel } from '../lib/project-actions';
   import { selectionLabel } from '../lib/selection-label';
   import type { View } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
@@ -345,7 +346,17 @@
   <ol class="messages" bind:this={list} {onscroll} aria-label={t('chat.conversation')}>
     {#each chat.messages as message (message.id)}
       <li class="message {message.role}" data-state={message.state}>
-        <span class="who">{t(message.role === 'user' ? 'chat.fromUser' : 'chat.fromAssistant')}</span>
+        {#if message.role === 'assistant' && message.model !== null}
+          <!-- UC-08: the model can change in mid-conversation, so each reply names its own. -->
+          <p class="from" title={message.model}>
+            <span class="who">{t('chat.fromAssistant')}</span>
+            <span class="by" aria-hidden="true"></span>{modelLabel(core.models, message.model)}
+          </p>
+        {:else if message.role === 'assistant'}
+          <p class="from"><span class="by" aria-hidden="true"></span>{t('chat.assistant')}</p>
+        {:else}
+          <span class="who">{t('chat.fromUser')}</span>
+        {/if}
         {#if message.selection.length > 0}
           <ul class="chips" aria-label={t('chat.withSelection')}>
             {#each message.selection as selected, i (i)}<li class="chip">{selectionLabel(selected)}</li>{/each}
@@ -621,6 +632,24 @@
     border: 1px solid var(--card-line);
     border-radius: 4px 12px 12px 12px;
     box-shadow: var(--elev-1);
+  }
+  /* The model that gave the reply. */
+  .from {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: 0;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--muted);
+    overflow-wrap: anywhere;
+  }
+  .by {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--accent);
+    flex: none;
   }
   .who {
     position: absolute;

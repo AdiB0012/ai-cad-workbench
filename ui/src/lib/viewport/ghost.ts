@@ -196,10 +196,12 @@ export class GhostLayer {
     return this.edges.dashSize;
   }
 
-  /** Grows `box` around what the ghost shows, and returns it. */
-  expand(box: Box3): Box3 {
-    for (const { group } of this.shown()) {
-      box.expandByObject(group);
+  /** Grows `box` around what the ghost shows, or around those of its bodies that `keys` names, and returns it. */
+  expand(box: Box3, keys?: ReadonlySet<string>): Box3 {
+    for (const [key, { group }] of this.bodies) {
+      if (group.visible && (keys?.has(key) ?? true)) {
+        box.expandByObject(group);
+      }
     }
     return box;
   }

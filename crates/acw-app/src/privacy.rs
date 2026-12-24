@@ -29,6 +29,8 @@ pub struct ConnectionView {
     /// Whether the guard let it go.
     pub allowed: bool,
     pub local_only: bool,
+    /// Whether it is under way; the status bar counts these.
+    pub open: bool,
 }
 
 impl From<Connection> for ConnectionView {
@@ -40,6 +42,7 @@ impl From<Connection> for ConnectionView {
             port: c.port,
             allowed: c.allowed,
             local_only: c.local_only,
+            open: c.open,
         }
     }
 }
