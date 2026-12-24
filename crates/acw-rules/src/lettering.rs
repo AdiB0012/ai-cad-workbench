@@ -464,6 +464,30 @@ mod tests {
         );
     }
 
+    /// An accent reaches out of its letter on both sides, as in "ÎÎ". Two
+    /// letters that met would be one solid with a wrong size, so each letter
+    /// stays within its own room, whatever stands beside it, with the gap
+    /// that all letters keep.
+    #[test]
+    fn no_two_letters_meet() {
+        let lettering = lettering();
+        for (char, glyph) in &lettering.glyphs {
+            assert!(glyph.left >= 0.0, "{char:?} starts at {}", glyph.left);
+            let gap = glyph.advance - glyph.right;
+            assert!(
+                gap >= 0.1 * lettering.capital,
+                "{char:?} ends {gap} before the next"
+            );
+            // The box holds what is drawn, so the rooms are the outlines'.
+            for piece in &glyph.pieces {
+                for curve in &piece.outline.curves {
+                    let [x, _] = curve.end();
+                    assert!((glyph.left..=glyph.right).contains(&x), "{char:?} at {x}");
+                }
+            }
+        }
+    }
+
     /// The smallest hole or the thinnest stroke of any letter counts.
     #[test]
     fn the_thinnest_letter_gives_the_detail() {

@@ -72,7 +72,6 @@ fn the_limits_come_from_the_rules_the_material_and_the_nozzle() {
     assert_eq!(limits.corner_max_turn_deg, 45.0);
     // One and a half nozzles, and five.
     assert!((limits.text_detail_mm - 0.6).abs() < 1e-12);
-    assert_eq!(limits.text_height_mm, 2.0);
 }
 
 /// A request with a text of each id, height and thinnest detail.
@@ -116,9 +115,9 @@ fn a_text_too_small_for_the_nozzle_warns_with_the_height_it_needs() {
     assert_eq!((enough.status, enough.count), (Status::Pass, Some(0)));
     assert_eq!(enough.limit_mm, Some(3.79));
     assert_eq!(enough.faces, Some(vec![]));
-    // Capitals are never lower than five nozzles, however bold they are.
-    let bold = text_size(&labelled(&[("label", 1.9, 1.0)]), &rebuilt);
-    assert_eq!((bold.status, bold.limit_mm), (Status::Warn, Some(2.0)));
+    // A bold sign needs less, since it has no thin stroke: a "•" of 1.9 mm.
+    let bold = text_size(&labelled(&[("label", 1.9, 0.695)]), &rebuilt);
+    assert_eq!((bold.status, bold.limit_mm), (Status::Pass, Some(1.65)));
 }
 
 #[test]
@@ -162,6 +161,7 @@ fn a_text_size_concerns_only_a_part_with_text() {
     // Asked for by name it passes, with nothing measured.
     let none = text_size(&without, &carrying(&["plate.end"]));
     assert_eq!((none.status, none.value_mm), (Status::Pass, None));
+    assert_eq!((none.limit_mm, none.count), (None, Some(0)));
     // The worker measures nothing for it.
     assert_eq!(limits.for_worker(Check::TextSize), None);
     let broken = json!({ "features": [{ "type": "text", "id": "label", "height_mm": 5.0 }] });

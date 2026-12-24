@@ -425,7 +425,7 @@ Each part stands on the plane `on` names, seen from the side its normal points t
 **Text** is a label, a number or an arrow on a flat face, cut into it (`engraved`) or standing out of it (`raised`). The graph holds the text as typed; how the letters look comes from the rules engine (architecture, "Rules engine"), so a part rebuilds the same on every system.
 
 - **Where it is.** `at` holds the end of the text that `align` names, and up and down half a capital's height. `angle` turns the text about that point, counter-clockwise as it is read.
-- **Which way is up.** At an `angle` of 0 the text runs along the frame's first axis. On some walls, such as a back wall, the frame's second axis points down the part, and there the text is turned halfway round. So text on a wall always stands upright. `at` itself stays in the face's frame.
+- **Which way is up.** On a wall, a text with an `angle` of 0 stands upright: its line runs level, and up is as far up the part as the wall allows. A wall is a face within 45 degrees of the vertical, so a leaning side and a 45 degree chamfer count. On any other face, such as a top that slopes a little, the text runs along the first axis of the face's frame. `at` is in the face's frame on both.
 - **All of it lies on the face**, and an engraved text keeps its floor (section 5.4).
 - **Copies.** A pattern copies a text. A mirror refuses it, also as part of a pattern, since a mirror image cannot be read.
 

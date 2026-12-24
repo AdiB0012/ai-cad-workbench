@@ -19,7 +19,8 @@ https://github.com/google/fonts/blob/main/ofl/mplusrounded1c/MPLUSRounded1c-Bold
 
 What it changes: the curves become arcs, at most `OFF` away from the font's
 own; each letter gets `TRACKING` more room, since a nozzle needs a wider gap
-than a page does.
+than a page does; and a letter whose accent reaches out of its room, such as
+"î", gets so much more that no two letters meet, whichever they are.
 
 Units: 10,000 to the height of a capital letter.
 """
@@ -50,7 +51,8 @@ UNIT = 10_000
 # 0.01 mm on a letter 5 mm high.
 OFF = 20.0
 # Room added after each letter, so the gap between two letters is about as
-# wide as their thinnest stroke: a printer needs both.
+# wide as their thinnest stroke: a printer needs both. No gap is smaller than
+# this.
 TRACKING = 1000
 # Two pieces of an outline meet smoothly when they turn by less than this, in
 # degrees; otherwise there is a corner.
@@ -472,8 +474,8 @@ def letter(char: str, font: TTFont, glyphs: object, scale: float) -> dict[str, o
             continue
         inner = [j for j in range(len(loops)) if i in around[j] and len(around[j]) == len(around[i]) + 1]
         shapes.append(Polygon(rings[i].exterior, [rings[j].exterior for j in inner]))
-        pieces.append([path(loop, ring_is_ccw(rings[i]))]
-                      + [path(loops[j], not ring_is_ccw(rings[j])) for j in inner])
+        pieces.append([(loop, ring_is_ccw(rings[i]))]
+                      + [(loops[j], not ring_is_ccw(rings[j])) for j in inner])
     whole = unary_union(shapes)
     if abs(whole.area - sum(s.area for s in shapes)) > 1.0:
         raise SystemExit(f"{char!r}: two outlines overlap")
@@ -484,19 +486,26 @@ def letter(char: str, font: TTFont, glyphs: object, scale: float) -> dict[str, o
               for line, one in zip(lines, rings, strict=True))
     if off > 2 * OFF:
         raise SystemExit(f"{char!r}: an outline strays {off:.0f} from the font's")
-    advance = round(glyphs[name].width * scale) + TRACKING  # type: ignore[index]
     detail = min(w for w in (stroke(whole), opening(whole)) if w is not None)
-    return {"advance": advance, "box": extent(loops), "detail": int(detail), "pieces": pieces}
+    # An accent may reach out of the letter's room, on the page over the letter
+    # beside it. Here the room grows to hold it.
+    left, bottom, right, top = extent(loops)
+    by = max(0, -left)
+    width = round(glyphs[name].width * scale)  # type: ignore[index]
+    return {"advance": by + max(width, right) + TRACKING,
+            "box": [left + by, bottom, right + by, top], "detail": int(detail),
+            "pieces": [[path(loop, forward, by) for loop, forward in piece] for piece in pieces]}
 
 
 def ring_is_ccw(polygon: Polygon) -> bool:
     return bool(polygon.exterior.is_ccw)
 
 
-def path(loop: list[tuple[tuple[int, int], ...]], forward: bool) -> str:
-    """An outline in words: `M x y`, then `L x y` for a line and
-    `A mx my x y` for an arc through a point. Outer ones run
+def path(loop: list[tuple[tuple[int, int], ...]], forward: bool, by: int) -> str:
+    """An outline in words, moved right `by`: `M x y`, then `L x y` for a line
+    and `A mx my x y` for an arc through a point. Outer ones run
     counter-clockwise, holes clockwise."""
+    loop = [tuple((x + by, y) for x, y in piece) for piece in loop]
     if not forward:
         starts = [loop[-1][-1], *(p[-1] for p in loop[:-1])]
         loop = [(*piece[:-1], start) for piece, start in zip(loop, starts, strict=True)][::-1]

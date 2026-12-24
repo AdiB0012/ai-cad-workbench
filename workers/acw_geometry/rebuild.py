@@ -2139,6 +2139,10 @@ TEXT_STYLES = ("engraved", "raised")
 # How much of a letter's area may lie off its face, or its floor be missing,
 # before it counts: a thousandth of it, far above what the kernel loses.
 LETTER_SHARE = 1e-3
+# A text stands upright on a face within 45 degrees of the vertical, a 45
+# degree chamfer included: what the wall checks call a wall. This is how far
+# up or down the normal of such a face points at most.
+WALL_NORMAL_UP = math.sin(math.radians(45.0)) + 1e-9
 
 
 def _area(shapes: Sequence[TopoDS_Shape]) -> float:
@@ -2208,13 +2212,19 @@ def do_text(replay: Replay, f: dict[str, Any]) -> None:
 
 def _upright(frame: Frame, at: list[float]) -> Frame:
     """The frame a text is drawn in, round its point `at` of the face's
-    `frame`. The second axis of some walls points down the part, such as
-    that of a back wall, and there the text is turned halfway round, so that
-    no text stands on its head (Appendix B, 4.3)."""
+    `frame`. On a wall it stands upright: its lines run level, and up is as
+    far up the part as the wall allows, however the wall leans. On any other
+    face, such as a top that slopes a little, it runs along the frame's first
+    axis (Appendix B, 4.3)."""
     point = frame.point(at)
-    sense = -1.0 if frame.y[2] < -1e-9 else 1.0
-    x, y = ((sense * a[0], sense * a[1], sense * a[2]) for a in (frame.x, frame.y))
-    return Frame((point.X(), point.Y(), point.Z()), x, y, frame.normal)
+    origin = (point.X(), point.Y(), point.Z())
+    n = frame.normal
+    if abs(n[2]) > WALL_NORMAL_UP:
+        return Frame(origin, frame.x, frame.y, n)
+    level = math.hypot(n[0], n[1])
+    x = (-n[1] / level, n[0] / level, 0.0)
+    y = (-n[2] * x[1], n[2] * x[0], level)
+    return Frame(origin, x, y, n)
 
 
 def _no_letter(fid: str, char: str) -> RebuildError:

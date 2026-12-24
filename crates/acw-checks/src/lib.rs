@@ -372,9 +372,6 @@ pub struct Limits {
     /// How wide the thinnest stroke or hole of a text must be to be read
     /// once printed, in mm, from the nozzle.
     pub text_detail_mm: f64,
-    /// How high the capitals of a text must be for that, in mm, from the
-    /// nozzle.
-    pub text_height_mm: f64,
 }
 
 impl Limits {
@@ -413,7 +410,6 @@ impl Limits {
             min_wall_mm,
             smallest_feature_mm: rules.smallest_feature.nozzles * nozzle_mm,
             text_detail_mm: rules.text.detail_nozzles * nozzle_mm,
-            text_height_mm: rules.text.height_nozzles * nozzle_mm,
         }
     }
 
@@ -704,10 +700,10 @@ fn texts(request: &Value) -> impl Iterator<Item = &Value> {
 }
 
 /// Whether the texts of the part can be read once printed (ACW-99). The
-/// thinnest stroke or hole of a text must be as wide as `limits` say, and its
-/// capitals as high, so each text has a smallest height of its own: a text
-/// with an "e" needs a larger one than an "L". The result gives the height of
-/// the text that misses it by most, and that smallest height.
+/// thinnest stroke or hole of a text must be as wide as `limits` say, so each
+/// text has a smallest height of its own: a text with an "e" needs a larger
+/// one than an "L". The result gives the height of the text that misses it by
+/// most, and that smallest height.
 ///
 /// The faces come from the rebuild result, so the copies of a text are named
 /// with it, and a text that a later feature cut away does not count.
@@ -732,9 +728,7 @@ fn text_size(limits: &Limits, request: &Value, rebuilt: &Value) -> Result<CheckR
         }
         // The next hundredth up, so a text made as high as the window says
         // passes.
-        let needed = limits
-            .text_height_mm
-            .max(limits.text_detail_mm * height / detail);
+        let needed = limits.text_detail_mm * height / detail;
         let needed = ((needed * 100.0 - LENGTH_SLACK_MM).ceil() / 100.0).max(0.0);
         if height < needed - LENGTH_SLACK_MM {
             small += 1;
@@ -753,7 +747,7 @@ fn text_size(limits: &Limits, request: &Value, rebuilt: &Value) -> Result<CheckR
     };
     Ok(CheckResult {
         value_mm: worst.map(|(height, _)| height),
-        limit_mm: Some(worst.map_or(limits.text_height_mm, |(_, needed)| needed)),
+        limit_mm: worst.map(|(_, needed)| needed),
         count: Some(small),
         faces: Some(faces),
         ..CheckResult::new(Check::TextSize, status)

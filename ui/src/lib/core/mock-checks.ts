@@ -29,8 +29,8 @@ function wallResult(check: 'min_wall' | 'smallest_feature', mm: number, limit: n
   return { check, status: thin ? past : 'pass', value_mm: mm, limit_mm: limit, faces: thin && side ? [side] : [] };
 }
 
-/** The smallest capital height that prints, in nozzles, from the same data. A text of thin letters needs more on the real core. */
-const TEXT_NOZZLES = 5;
+/** The smallest capital height that prints, in nozzles, for letters whose thinnest stroke is 15 % of it. The real core reads each letter's own. */
+const TEXT_NOZZLES = 1.5 / 0.15;
 
 /** The check on small letters, for a part with a text: its lowest capitals against the smallest that print (ACW-99). */
 function textResult(part: PartView | undefined, nozzle: number): CheckResult[] {

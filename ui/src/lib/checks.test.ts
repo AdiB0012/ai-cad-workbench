@@ -175,7 +175,7 @@ describe('the words for a check result (F-504)', () => {
     expect(resultLabel(pass)).toBe('Letter size');
     expect(resultDetail(pass)).toBe('The letters are 6.00 mm high; from 2.00 mm they print clearly.');
     // Asked for by name on a part without a text.
-    expect(resultDetail({ check: 'text_size', status: 'pass', limit_mm: 2, count: 0, faces: [] })).toBe('The part has no text.');
+    expect(resultDetail({ check: 'text_size', status: 'pass', count: 0, faces: [] })).toBe('The part has no text.');
     expect(t(reasonExample('text_size'))).toBe('Such as: nobody has to read it');
   });
 

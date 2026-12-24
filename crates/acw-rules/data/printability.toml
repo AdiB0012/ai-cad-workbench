@@ -75,17 +75,20 @@ cite = ["prusa-modeling"]
 nozzles = 1.0
 cite = ["prusa-thin-walls"]
 
-# The smallest text that prints so it can be read (ACW-99), in nozzle
-# diameters: how wide its thinnest detail must be, a stroke or the hole of
-# an "e", and how high its capitals. Protolabs Network's table of design
-# rules gives 0.6 mm wide and 2 mm high for embossed and engraved details in
-# FDM, and Xometry asks 0.6 mm of a text's strokes too. Both speak of the
-# usual 0.4 mm nozzle, so the limits here are one and a half and five
-# nozzles, and a finer nozzle draws finer text.
+# The smallest text that prints so it can be read (ACW-99): how wide its
+# thinnest detail must be, a stroke or the hole of an "e", in nozzle
+# diameters. Protolabs Network's table of design rules asks 0.6 mm of an
+# embossed or engraved detail in FDM, and Xometry 0.6 mm of a text's walls
+# and gaps. Both speak of the usual 0.4 mm nozzle, so the limit here is one
+# and a half nozzles, and a finer nozzle draws finer text.
+#
+# How high a text must be follows from the letters: 3.8 mm for an "L" and
+# 5 mm for an "e" with a 0.4 mm nozzle. No source gives a height in mm. The
+# University of Zurich's guide asks for a font of at least 14 points, whose
+# capitals are about 3.5 mm high in most fonts, which agrees.
 [text]
 detail_nozzles = 1.5
-height_nozzles = 5.0
-cite = ["protolabs-network-rules", "xometry-text"]
+cite = ["protolabs-network-rules", "xometry-text", "uzh-fdm"]
 
 # How the ways to lay a part on the plate are scored (F-506): four points
 # from 0 to 1, added up by their weights. The sources say what each point
@@ -156,13 +159,18 @@ url = "https://www.efunda.com/designstandards/plastic_design/radius.cfm"
 checked = "2026-12-23"
 
 [sources.protolabs-network-rules]
-title = "Design rules for 3D printing, row Embossed and engraved details: 0.6 mm wide and 2 mm high for FDM (Protolabs Network, formerly 3D Hubs)"
+title = "Design rules for 3D printing, row Embossed and engraved details: at least 0.6 mm wide for FDM (Protolabs Network, formerly 3D Hubs)"
 url = "https://storytelling.robotics.umich.edu/assets/images/designrulesfor3dprinting.pdf"
 checked = "2026-12-24"
 
 [sources.xometry-text]
-title = "The ultimate guide to 3D printed text, on strokes and gaps in FDM (Xometry)"
+title = "The ultimate guide to 3D printed text: walls and gaps of 0.6 mm in every process (Xometry)"
 url = "https://www.xometry.com/resources/3d-printing/ultimate-guide-to-3d-printed-text/"
+checked = "2026-12-24"
+
+[sources.uzh-fdm]
+title = "Design guideline FDM, on legibility: a font of at least 14 points (University of Zurich)"
+url = "https://www.amf.uzh.ch/dam/jcr:fd1ee024-1a98-488b-89ec-ffd85befa786/Design-Guideline-FDM.pdf"
 checked = "2026-12-24"
 
 [sources.livesu-2017]

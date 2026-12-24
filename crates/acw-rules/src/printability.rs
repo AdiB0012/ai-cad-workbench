@@ -118,8 +118,6 @@ pub struct TextRules {
     /// How wide the text's thinnest detail must be, a stroke or a hole, in
     /// diameters of the target's nozzle.
     pub detail_nozzles: f64,
-    /// How high its capitals must be, in diameters of the target's nozzle.
-    pub height_nozzles: f64,
     pub cite: Vec<String>,
 }
 
@@ -195,10 +193,9 @@ impl Printability {
         }
         // No detail under half a nozzle can print, and one of ten nozzles
         // is no detail.
-        for (name, value, least, most) in [
-            ("text.detail_nozzles", self.text.detail_nozzles, 0.5, 10.0),
-            ("text.height_nozzles", self.text.height_nozzles, 1.0, 50.0),
-        ] {
+        for (name, value, least, most) in
+            [("text.detail_nozzles", self.text.detail_nozzles, 0.5, 10.0)]
+        {
             if !(value.is_finite() && (least..=most).contains(&value)) {
                 return Err(invalid(format!(
                     "{name} must lie from {least} to {most}, not {value}"
@@ -307,24 +304,16 @@ mod tests {
     #[test]
     fn a_text_goes_by_published_limits() {
         let rules = builtin().unwrap();
-        // 0.6 mm wide and 2 mm high with the usual nozzle of 0.4 mm.
+        // 0.6 mm wide with the usual nozzle of 0.4 mm.
         assert!((rules.text.detail_nozzles * 0.4 - 0.6).abs() < 1e-12);
-        assert!((rules.text.height_nozzles * 0.4 - 2.0).abs() < 1e-12);
-        assert_eq!(rules.text.cite.len(), 2);
-        for (was, bad, name) in [
-            (
-                "detail_nozzles = 1.5",
-                "detail_nozzles = 0.0",
-                "text.detail_nozzles must lie from 0.5 to 10",
-            ),
-            (
-                "height_nozzles = 5.0",
-                "height_nozzles = nan",
-                "text.height_nozzles must lie from 1 to 50",
-            ),
-        ] {
-            let err = with(was, bad).unwrap_err().to_string();
-            assert!(err.contains(name), "{bad}: {err}");
+        assert_eq!(rules.text.cite.len(), 3);
+        for bad in ["0.0", "nan", "11.0"] {
+            let bad = format!("detail_nozzles = {bad}");
+            let err = with("detail_nozzles = 1.5", &bad).unwrap_err().to_string();
+            assert!(
+                err.contains("text.detail_nozzles must lie from 0.5 to 10"),
+                "{bad}: {err}"
+            );
         }
     }
 

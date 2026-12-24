@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import json
 import math
+from collections.abc import Sequence
+from operator import mul
 from pathlib import Path
 from typing import Any
 
@@ -21,7 +23,8 @@ from test_rebuild import centre, extrude, main, part, plate, rect, sketch, stops
 from acw_geometry.checks import check
 from acw_geometry.export import export_part
 from acw_geometry.query import query
-from acw_geometry.rebuild import rebuild_part, replay
+from acw_geometry.rebuild import _upright, planar_frame, rebuild_part, replay
+from acw_geometry.sketch import Frame
 
 __all__ = ["no_app_cache"]
 
@@ -114,6 +117,68 @@ def test_a_text_stands_round_its_point_and_upright_on_every_wall() -> None:
     # On the top, up is the second axis.
     _, stem, dot = sorted(floors(part(*plate(), text(word, at=(5.0, 1.0)))))
     assert stem == pytest.approx((6.5, 0.0, 5.4)) and dot == pytest.approx((6.5, 2.6, 5.4))
+
+
+def leaning(side: str, lean_deg: float, turned: bool) -> dict[str, Any]:
+    """A block 40 mm across and 20 mm high. A chamfer 10 mm high along the top
+    of its `side`, or along the bottom, leans in or out by `lean_deg`: the
+    face `slope.face[a]`. Turned, the block faces between the axes."""
+    outline = rect("e", -20, -20, 20, 20)
+    if turned:
+        for line in outline:
+            line["line"] = {end: [(x - y) * math.sqrt(0.5), (x + y) * math.sqrt(0.5)]
+                            for end, (x, y) in line["line"].items()}
+    cap = "block.end" if lean_deg > 0 else "block.start"
+    wall = f"block.side[e_{side}]"
+    slope = {"id": "slope", "type": "chamfer", "body": "main", "distance_mm": 10.0,
+             "distance2_mm": 10.0 * math.tan(math.radians(abs(lean_deg))),
+             "edges": [{"id": "a", "edge": [wall, cap], "expect": "one"}]}
+    return part(sketch("s", outline), extrude("block", "s", 20.0), slope)
+
+
+@pytest.mark.parametrize("turned", [False, True])
+@pytest.mark.parametrize("lean_deg", [-45.0, -20.0, 0.06, 11.0, 45.0])
+def test_a_text_stands_upright_on_a_wall_that_leans(lean_deg: float, turned: bool) -> None:
+    word = [letter_l(-3.0), letter_i(1.0)]
+    small = [{**w, "pieces": [scaled(p, 0.5) for p in w["pieces"]]} for w in word]
+    lean = math.radians(lean_deg)
+    for i, side in enumerate(("front", "right", "back", "left")):
+        block = leaning(side, lean_deg, turned)
+        state, _ = replay(block)
+        walls = state.bodies["main"].names.resolve("slope.face[a]", "one", "t")
+        frame, middle = planar_frame(walls, "t", "slope.face[a]"), centre(walls[0])
+        off = [m - o for m, o in zip(middle, frame.origin, strict=True)]
+        at = (dot(off, frame.x), dot(off, frame.y))
+        # Along the wall as a reader in front of it sees it, and up it.
+        way = math.radians(90 * i + 45 * turned)
+        along = (math.cos(way), math.sin(way), 0.0)
+        up = (-math.sin(way) * math.sin(lean), math.cos(way) * math.sin(lean), math.cos(lean))
+        label = text(small, face="slope.face[a]", at=at)
+        spots = floors({**block, "features": [*block["features"], label]})
+        seen = sorted((dot(spot, along) - dot(middle, along), dot(spot, up) - dot(middle, up))
+                      for spot in spots)
+        # The L lies left of the i, whose dot stands above its stem.
+        assert seen[0] == pytest.approx((-7.25 / 7, -2 / 7), abs=2e-3), (side, seen)
+        stem, point = sorted(seen[1:], key=lambda p: p[1])
+        assert stem == pytest.approx((0.75, -0.5), abs=2e-3), (side, seen)
+        assert point == pytest.approx((0.75, 0.8), abs=2e-3), (side, seen)
+
+
+def dot(a: Sequence[float], b: Sequence[float]) -> float:
+    return sum(map(mul, a, b))
+
+
+def test_a_text_on_a_top_that_slopes_a_little_reads_as_on_a_level_one() -> None:
+    # A top that slopes by 3 degrees toward any side is no wall: the text runs
+    # along X on it, as it does before somebody tilts the top.
+    for slope in ((0.0, 0.0), (3.0, 0.0), (-3.0, 0.0), (0.0, 3.0), (0.0, -3.0)):
+        a, b = (math.tan(math.radians(s)) for s in slope)
+        n = [v / math.sqrt(1 + a * a + b * b) for v in (a, b, 1.0)]
+        x = [v / math.hypot(1.0, a) for v in (1.0, 0.0, -a)]
+        y = [n[1] * x[2] - n[2] * x[1], n[2] * x[0] - n[0] * x[2], n[0] * x[1] - n[1] * x[0]]
+        frame = Frame((0.0, 0.0, 5.0), tuple(x), tuple(y), tuple(n))  # type: ignore[arg-type]
+        drawn = _upright(frame, [0.0, 0.0])
+        assert (drawn.x, drawn.y, drawn.normal) == (frame.x, frame.y, frame.normal), slope
 
 
 def scaled(piece: dict[str, Any], by: float) -> dict[str, Any]:
