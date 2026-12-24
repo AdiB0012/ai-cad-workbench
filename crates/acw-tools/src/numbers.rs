@@ -1,0 +1,229 @@
+//! The numbers that decide where a face lies: a feature's own, such as an
+//! extrusion's distance, or those of the shape its sketch draws, such as a
+//! rectangle's width. The searches for fixes change them: a wall that is too
+//! thin ([`crate::print_fixes`], F-505), and two sides of a part that meet
+//! only along an edge ([`crate::recovery`], F-214).
+
+use std::collections::BTreeSet;
+
+use acw_core::names::{FaceName, Tail};
+use acw_core::{Dimension, ProjectState};
+use serde_json::Value;
+
+use crate::core_executor::{features_using, layout_using};
+use crate::edit::to_input;
+use crate::recovery::{Size, expression, features_of, position, text};
+
+/// A number that decides where a face lies.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Number {
+    /// The feature, or the sketch, that holds it.
+    pub(crate) owner: String,
+    /// The entity of the sketch and its shape.
+    pub(crate) entity: Option<(String, String)>,
+    pub(crate) field: &'static str,
+    /// The expression it is.
+    pub(crate) source: String,
+}
+
+impl Number {
+    /// `field` of `feature`, or of a shape in it: an entity's id, its shape
+    /// and the entity.
+    pub(crate) fn of(
+        feature: &Value,
+        at: Option<(&str, &str, &Value)>,
+        field: &'static str,
+    ) -> Option<Self> {
+        let holder = match at {
+            Some((_, shape, entity)) => entity.get(shape)?,
+            None => feature,
+        };
+        Some(Self {
+            owner: text(feature, "id")?.to_string(),
+            entity: at.map(|(id, shape, _)| (id.to_string(), shape.to_string())),
+            field,
+            source: text(holder, field)?.to_string(),
+        })
+    }
+}
+
+/// Where the numbers of a part are looked up: in its features, as `state`
+/// holds them.
+#[derive(Clone, Copy)]
+pub(crate) struct Numbers<'s> {
+    pub(crate) state: &'s ProjectState,
+    pub(crate) part: &'s str,
+}
+
+impl<'s> Numbers<'s> {
+    pub(crate) fn features(&self) -> &'s [Value] {
+        features_of(self.state, self.part)
+    }
+
+    /// The feature `id`, when it is of type `kind`.
+    pub(crate) fn feature(&self, id: &str, kind: &str) -> Option<&'s Value> {
+        let features = self.features();
+        let feature = &features[position(features, id)?];
+        (text(feature, "type") == Some(kind)).then_some(feature)
+    }
+
+    /// The sketch `feature` alone draws its profile from: a change of a
+    /// sketch that others use too would change them.
+    pub(crate) fn own_sketch(&self, feature: &Value) -> Option<&'s Value> {
+        let sketch = self.feature(text(feature, "profile")?, "sketch")?;
+        let (id, user) = (text(sketch, "id")?, text(feature, "id")?);
+        let shared = self
+            .features()
+            .iter()
+            .any(|f| text(f, "id") != Some(user) && draws_from(f, id));
+        (!shared).then_some(sketch)
+    }
+
+    /// The numbers of `sketch` that may be the width of what `side`, an
+    /// entity or a side of a shape, bounds.
+    pub(crate) fn drawn(&self, sketch: &Value, side: &str) -> Vec<Number> {
+        let (id, side) = side.split_once('.').unwrap_or((side, ""));
+        let entities = sketch.get("entities").and_then(Value::as_array);
+        let Some(entity) = entities.and_then(|list| Some(&list[position(list, id)?])) else {
+            return Vec::new();
+        };
+        let across: &[&'static str] = match side {
+            "south" | "north" => &["width"],
+            "east" | "west" => &["length"],
+            _ => &["width", "length"],
+        };
+        let of = |shape: &str, fields: &[&'static str]| -> Vec<Number> {
+            fields
+                .iter()
+                .filter_map(|&field| Number::of(sketch, Some((id, shape, entity)), field))
+                .collect()
+        };
+        for (shape, fields) in [
+            ("rect", across),
+            ("slot", &["width"][..]),
+            ("circle", &["d"][..]),
+            ("polygon", &["across_flats"][..]),
+        ] {
+            if entity.get(shape).is_some() {
+                return of(shape, fields);
+            }
+        }
+        // Lines have no width of their own. A parameter in their points may
+        // be it.
+        let mut names = BTreeSet::new();
+        crate::core_executor::rewrite_quantities(&mut entity.clone(), &mut |source| {
+            if let Ok(parsed) = acw_core::expr::parse(source) {
+                names.extend(parsed.names());
+            }
+            None
+        });
+        let owner = text(sketch, "id").unwrap_or_default();
+        names
+            .into_iter()
+            .map(|name| Number {
+                owner: owner.to_string(),
+                entity: None,
+                field: "value",
+                source: name,
+            })
+            .collect()
+    }
+
+    /// The length an expression of the part gives, in mm.
+    pub(crate) fn length(&self, source: &str) -> Option<f64> {
+        let values = self.state.params().evaluate();
+        values.resolve(source, Dimension::LENGTH).ok()
+    }
+
+    /// `number` as a size to set: the parameter it is, when nothing but
+    /// `owners`, the features to change, uses it, so they stay tied to it
+    /// (F-102); else the number itself.
+    pub(crate) fn sized(
+        &self,
+        number: &Number,
+        owners: &BTreeSet<String>,
+        was_mm: f64,
+        value_mm: f64,
+    ) -> Option<Size> {
+        match self.parameter(number, owners) {
+            Some(name) => Some(Size {
+                part: None,
+                feature: None,
+                parameter: Some(name.to_string()),
+                field: "value",
+                was_mm,
+                value_mm,
+                expression: expression(self.state.params().source(name)?),
+            }),
+            None => self.own_size(number, was_mm, value_mm),
+        }
+    }
+
+    /// The parameter `number` is, when nothing but `owners` uses it.
+    pub(crate) fn parameter<'n>(
+        &self,
+        number: &'n Number,
+        owners: &BTreeSet<String>,
+    ) -> Option<&'n str> {
+        let params = self.state.params();
+        let name = number.source.trim();
+        params.source(name)?;
+        let used = params.dependents(name);
+        let (elements, places) = layout_using(self.state, &used);
+        let users = features_using(self.state, &used);
+        let free = used == BTreeSet::from([name.to_string()])
+            && elements.is_empty()
+            && places.is_empty()
+            && users.iter().all(|user| owners.contains(user));
+        free.then_some(name)
+    }
+
+    /// `number` itself as a size to set. Lines have none to set in a
+    /// parameter's place.
+    pub(crate) fn own_size(&self, number: &Number, was_mm: f64, value_mm: f64) -> Option<Size> {
+        (number.field != "value").then(|| Size {
+            part: Some(self.part.to_string()),
+            feature: Some(number.owner.clone()),
+            parameter: None,
+            field: number.field,
+            was_mm,
+            value_mm,
+            expression: expression(&number.source),
+        })
+    }
+
+    /// `entity` of `sketch` as `edit_sketch` takes it.
+    pub(crate) fn entity_input(&self, sketch: &str, entity: &str) -> Option<Value> {
+        let input = to_input(self.feature(sketch, "sketch")?);
+        let entities = input.get("entities")?.as_array()?;
+        Some(entities[position(entities, entity)?].clone())
+    }
+}
+
+/// The face a copy was made of: `row[1]/bore[a].wall` is `bore[a].wall`.
+pub(crate) fn copied(name: FaceName) -> FaceName {
+    match name.tail {
+        Tail::Copy(inner) => copied(*inner),
+        _ => name,
+    }
+}
+
+/// Whether `value`, a feature or a piece of one, uses the sketch `id`.
+fn draws_from(value: &Value, id: &str) -> bool {
+    match value {
+        Value::Object(fields) => fields.iter().any(|(key, value)| match key.as_str() {
+            "profile" | "path" | "sketch" => value.as_str() == Some(id),
+            "profiles" => value.as_array().is_some_and(|all| {
+                all.iter()
+                    .any(|one| one.as_str() == Some(id) || draws_from(one, id))
+            }),
+            "sketch_line" => value
+                .as_str()
+                .and_then(|line| line.split_once('.'))
+                .is_some_and(|(sketch, _)| sketch == id),
+            _ => draws_from(value, id),
+        }),
+        Value::Array(items) => items.iter().any(|item| draws_from(item, id)),
+        _ => false,
+    }
+}

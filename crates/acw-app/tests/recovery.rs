@@ -38,8 +38,12 @@ fn request<'a>(tool: &'a str, input: &'a Value) -> Request<'a> {
 
 fn hand(path: &mut CommandPath, tool: &str, input: &Value) -> Envelope {
     let based_on = path.transactions().revision();
+    let click = path.user_clicked(&Context::user(), tool, input);
     path.hand(
-        request(tool, input),
+        Request {
+            confirmation: click.as_ref(),
+            ..request(tool, input)
+        },
         "edit",
         based_on,
         &mut Sinks {
@@ -208,6 +212,44 @@ fn neck() -> Vec<(&'static str, Value)> {
     ]
 }
 
+/// A project's target, and a new part `block` in it: `length` along the
+/// first axis from the origin, 20 mm the other way and 10 mm high.
+fn block(length: Value, middle: Value) -> Vec<(&'static str, Value)> {
+    let mut made = vec![
+        (
+            "set_target",
+            json!({ "printer": "bambu-lab-p1s", "material": "pla" }),
+        ),
+        ("create_part", json!({ "part": "block" })),
+    ];
+    made.extend(drawn("base", json!([middle, 10]), json!([length, 20]), 0));
+    made.push(("add_extrude", extruded("base", "new")));
+    made
+}
+
+/// The sketch of a rectangle `size` large at `centre`, `high` above the XY
+/// plane, for [`extruded`].
+fn drawn(id: &str, centre: Value, size: Value, high: i32) -> Vec<(&'static str, Value)> {
+    vec![(
+        "add_sketch",
+        json!({ "part": "block", "id": format!("{id}_s"), "intent": "An outline",
+                "on": { "plane": "XY", "offset_mm": high },
+                "entities": [{ "id": "r", "rect": { "centre_mm": centre,
+                               "length_mm": size[0], "width_mm": size[1] } }] }),
+    )]
+}
+
+/// The outline of [`drawn`] pulled up by 10 mm.
+fn extruded(id: &str, operation: &str) -> Value {
+    json!({ "part": "block", "id": id, "intent": "Moves the outline up",
+            "profile": format!("{id}_s"), "distance_mm": 10, "operation": operation })
+}
+
+/// `calls` one after another.
+fn all(calls: Vec<Vec<(&'static str, Value)>>) -> Vec<(&'static str, Value)> {
+    calls.into_iter().flatten().collect()
+}
+
 /// A drum as a helper body of its own in the `grooved` plate, `depth` deep
 /// from below. The plate is 60 x 40 mm, so the drum covers all of it.
 fn drum(depth: f64) -> Vec<(&'static str, Value)> {
@@ -368,6 +410,154 @@ fn a_failed_boolean_gets_a_fix_that_rebuilds() {
             feature: "gone",
             fixes: &["Set gone's distance to 5 mm instead of 20 mm"],
         },
+    ];
+    for case in cases {
+        check(case, scratch.path());
+    }
+}
+
+/// ACW-197: two sides of a part that meet only along an edge are refused
+/// where they are made, and hold together after the fix. PLA on a P1S needs
+/// a wall of 0.84 mm: two lines of 0.42 mm.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn a_joint_along_an_edge_gets_a_fix_that_rebuilds() {
+    let scratch = tempfile::tempdir().unwrap();
+    let touches = |name, before, tool, input, feature, fixes| Case {
+        name,
+        project: "blends",
+        before,
+        tool,
+        input,
+        code: ErrorCode::KernelFailed,
+        part: "block",
+        feature,
+        fixes,
+    };
+    let square = || block(json!(20), json!(10));
+    let first_cut = |centre: Value, size: Value| {
+        let mut made = drawn("one", centre, size, 0);
+        made.push(("add_extrude", extruded("one", "cut")));
+        made
+    };
+    let cases = [
+        touches(
+            "a block diagonally beside a block",
+            all(vec![
+                square(),
+                drawn("two", json!([25, 25]), json!([10, 10]), 0),
+            ]),
+            "add_extrude",
+            extruded("two", "add"),
+            "two",
+            &[
+                "Add 0.84 mm of material at two.side[r.south], so that the two sides hold together, \
+              and make the change",
+            ],
+        ),
+        touches(
+            "two opposite quarters cut away",
+            all(vec![
+                square(),
+                first_cut(json!([5, 5]), json!([10, 10])),
+                drawn("two", json!([15, 15]), json!([10, 10]), 0),
+            ]),
+            "add_extrude",
+            extruded("two", "cut"),
+            "two",
+            &[
+                "Add 0.84 mm of material at two.side[r.south], so that the two sides hold together, \
+              and make the change",
+            ],
+        ),
+        touches(
+            "two pockets that meet at one upright edge",
+            all(vec![
+                square(),
+                first_cut(json!([7, 7]), json!([6, 6])),
+                drawn("two", json!([13, 13]), json!([6, 6]), 0),
+            ]),
+            "add_extrude",
+            extruded("two", "cut"),
+            "two",
+            &[
+                "Add 0.84 mm of material at two.side[r.south], so that the two sides hold together, \
+              and make the change",
+            ],
+        ),
+        touches(
+            "a block lifted until it meets the other along an edge",
+            all(vec![
+                square(),
+                drawn("two", json!([25, 10]), json!([10, 20]), 8),
+                vec![("add_extrude", extruded("two", "add"))],
+            ]),
+            "set_feature",
+            json!({ "part": "block", "id": "two_s",
+                    "set": { "on": { "plane": "XY", "offset_mm": 10 } } }),
+            "two",
+            &[
+                "Add 0.84 mm of material at two.side[r.west], so that the two sides hold together, \
+              and make the change",
+                "Remove two, and make the change",
+            ],
+        ),
+        touches(
+            "a length that ends at the other block's edge",
+            all(vec![
+                vec![(
+                    "set_parameter",
+                    json!({ "name": "base_l", "value": "24 mm" }),
+                )],
+                block(json!({ "expr": "base_l" }), json!({ "expr": "base_l / 2" })),
+                drawn("two", json!([25, 25]), json!([10, 10]), 0),
+                vec![("add_extrude", extruded("two", "add"))],
+            ]),
+            "set_parameter",
+            json!({ "name": "base_l", "value": "20 mm" }),
+            "two",
+            &[
+                "Set base_l to 20.84 mm instead of 20 mm, so that the two sides hold together",
+                "Remove two, and make the change",
+            ],
+        ),
+        touches(
+            "a block moved to the other's edge",
+            all(vec![
+                square(),
+                drawn("two", json!([24, 24]), json!([10, 10]), 0),
+                vec![("add_extrude", extruded("two", "add"))],
+            ]),
+            "edit_sketch",
+            json!({ "part": "block", "id": "two_s",
+                    "upsert": [{ "id": "r", "rect": { "centre_mm": [25, 25],
+                                 "length_mm": 10, "width_mm": 10 } }] }),
+            "two",
+            &[
+                "Add 0.84 mm of material at two.side[r.south], so that the two sides hold together",
+                "Remove two, and make the change",
+            ],
+        ),
+        touches(
+            "a hole that reaches the outside",
+            all(vec![
+                square(),
+                vec![(
+                    "add_sketch",
+                    json!({ "part": "block", "id": "two_s", "intent": "A hole",
+                            "on": { "plane": "XY" },
+                            "entities": [{ "id": "c", "circle": { "centre_mm": [10, 4],
+                                           "d_mm": 8 } }] }),
+                )],
+            ]),
+            "add_extrude",
+            extruded("two", "cut"),
+            "two",
+            &[
+                "Set two_s's d to 6.32 mm instead of 8 mm, so that the two sides hold together, \
+              and make the change",
+            ],
+        ),
     ];
     for case in cases {
         check(case, scratch.path());

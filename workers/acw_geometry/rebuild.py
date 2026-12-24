@@ -21,7 +21,7 @@ from __future__ import annotations
 import json
 import math
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -138,6 +138,7 @@ from acw_geometry.sketch import (
     profile,
 )
 from acw_geometry.standard import generate
+from acw_geometry.touch import edge_at, middle, place, reference, touching
 from acw_geometry.wall import crosses, normal_at
 from acw_geometry.wall import fault as wall_fault
 
@@ -3045,6 +3046,55 @@ def replay(params: dict[str, Any]) -> tuple[Replay, list[dict[str, Any]]]:
     return state, state.features
 
 
+def _states(features: list[dict[str, Any]]) -> Iterator[tuple[str, Replay]]:
+    """The part as each feature but a sketch left it, with that feature. What
+    the last `replay` kept is not built again."""
+    after = keys(features)
+    state = Replay()
+    for i, f in enumerate(features):
+        kept = KEPT.get(after[i]) if f["type"] != "sketch" else None
+        if kept is None:
+            _build(state, i, f)
+        else:
+            state = Replay.resumed(kept, features[:i + 1])
+        if f["type"] != "sketch":
+            yield f["id"], state
+
+
+def _refuse_touching(finished: Replay, features: list[dict[str, Any]]) -> None:
+    """Refuse the feature that left two sides of a body with nothing but an
+    edge in common (F-101, ACW-197; `acw_geometry.touch`). The kernel calls
+    such a body valid, so the part would rebuild and fail only when it is
+    exported.
+
+    The finished bodies are asked: two sides may touch for a moment, until a
+    later feature joins them or cuts one away. The feature at fault is the
+    first one after which they touch there all the way to the end."""
+    left = [middle(edge) for body in finished.bodies.values() for edge in touching(body.shape)]
+    if not left:
+        return
+    # For each point, the feature it goes back to, with its place among the
+    # features, and what the error says of the edge.
+    since: dict[int, tuple[int, str, str, str | None]] = {}
+    for i, (fid, state) in enumerate(_states(features)):
+        now = [(body, touching(body.shape)) for body in state.bodies.values()]
+        for k, point in enumerate(left):
+            at = next(((body, edge) for body, edges in now
+                       if (edge := edge_at(edges, point)) is not None), None)
+            if at is None:
+                since.pop(k, None)
+            elif k not in since:
+                body, edge = at
+                since[k] = (i, fid, place(edge), reference(body.shape, body.names, edge, fid))
+    first, fid, where, named = since[min(since, key=lambda k: (since[k][0], k))]
+    count = sum(i == first for i, *_ in since.values())
+    along = f"an edge, {where}" if count == 1 else f"{count} edges, one of them {where}"
+    raise RebuildError(
+        "KERNEL_FAILED", fid,
+        f"two sides of the part meet only along {along}, a joint without a width: let them "
+        "overlap, or keep them apart", reference=named)
+
+
 def _build(state: Replay, i: int, f: Any) -> None:
     """Build feature `i` of the part, `f`, on what `state` holds."""
     if not isinstance(f, dict):
@@ -3109,8 +3159,9 @@ def rebuild_part(params: dict[str, Any]) -> dict[str, Any]:
     `frames` says beside a body's `names` which plane or axis each named
     face lies on, by which the core places the part (F-111).
 
-    A fillet or a chamfer that left a face the export could not mesh stops
-    the rebuild too, although the kernel calls it valid.
+    A feature that left two sides of a body touching along an edge stops the
+    rebuild, and so does a fillet or a chamfer that left a face the export
+    could not mesh, although the kernel calls both valid.
 
     A smooth loft's entry in `features` has its `swing`: how far its surface
     swings out where it does so most for the loft's thickness, and between
@@ -3121,6 +3172,7 @@ def rebuild_part(params: dict[str, Any]) -> dict[str, Any]:
     it cannot lie that way, which stops no rebuild (F-506)."""
     folder = mesh_folder(params["mesh_dir"]) if params.get("mesh_dir") is not None else None
     state, features = replay(params)
+    _refuse_touching(state, params["features"])
     _refuse_open_blends(state)
 
     def described(solids: dict[str, Body]) -> dict[str, Any]:

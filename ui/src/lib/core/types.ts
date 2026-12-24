@@ -1000,6 +1000,9 @@ export type FixAction =
   | { kind: 'all_pieces'; feature: string; reference: string }
   | { kind: 'order'; feature: string; place: 'before' | 'after'; other: string }
   | { kind: 'remove'; features: FeaturePlace[] }
+  // For two sides of a part that meet only along an edge (F-101): other sizes, or more material at one side of a drawn rectangle.
+  | { kind: 'join'; sizes: FixSize[] }
+  | { kind: 'grow'; face: string; by_mm: number }
   // For what a print check finds (F-505).
   | { kind: 'roof'; holes: string[]; shape: 'teardrop' | 'flat' }
   | { kind: 'chamfer'; fillets: string[] }
