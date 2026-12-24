@@ -1,0 +1,431 @@
+{
+  "components": [
+    {
+      "id": "hobbywing-quicrun-3652sl-g2",
+      "origin": "built_in",
+      "spec": {
+        "schema_version": 1,
+        "id": "hobbywing-quicrun-3652sl-g2",
+        "maker": "Hobbywing",
+        "model": "QuicRun 3652SL G2 4000KV",
+        "category": "motor_brushless",
+        "note": "The manual gives no size for the boss round the shaft: measure it before you make the mount.",
+        "license": "Sizes only. The app holds no file of the maker.",
+        "unknown": [
+          "boss"
+        ],
+        "envelope": {
+          "shape": "cylinder",
+          "diameter_mm": 36.0,
+          "length_mm": 52.0,
+          "cite": [
+            "manual"
+          ]
+        },
+        "shaft": {
+          "diameter_mm": 3.175,
+          "length_mm": 15.0,
+          "side": "mount",
+          "flat_mm": 2.8,
+          "flat_length_mm": 12.0,
+          "cite": [
+            "manual"
+          ]
+        },
+        "mount": {
+          "holes": [
+            {
+              "thread": "M3",
+              "pitch_circle_mm": 25.4,
+              "count": 6,
+              "depth_mm": 5.5
+            }
+          ],
+          "cite": [
+            "manual"
+          ]
+        },
+        "mass": {
+          "g": 224.0,
+          "cite": [
+            "manual"
+          ]
+        },
+        "electrical": {
+          "kv": 4000.0,
+          "min_voltage_v": 7.4,
+          "max_voltage_v": 12.6,
+          "cite": [
+            "manual"
+          ]
+        },
+        "sources": {
+          "manual": {
+            "title": "User Manual, QuicRun 3652/3660 G2 sensorless brushless motor (Hobbywing)",
+            "url": "https://www.hobbywing.com/uploads/file/20250401/ec6592a6a55abaf2db2eab80d248ffbc.pdf",
+            "checked": "2026-12-24"
+          }
+        }
+      },
+      "unmeasured": [
+        {
+          "size": "envelope",
+          "basis": "published"
+        },
+        {
+          "size": "boss",
+          "basis": "unknown"
+        },
+        {
+          "size": "shaft",
+          "basis": "published"
+        },
+        {
+          "size": "mount",
+          "basis": "published"
+        }
+      ],
+      "error": null
+    },
+    {
+      "id": "mabuchi-rs-540sh",
+      "origin": "built_in",
+      "spec": {
+        "schema_version": 1,
+        "id": "mabuchi-rs-540sh",
+        "maker": "Mabuchi Motor",
+        "model": "RS-540SH",
+        "category": "motor_brushed",
+        "note": "Measure the shaft and the boss round it before you make the mount.",
+        "license": "Sizes only. The app holds no file of the maker.",
+        "unknown": [
+          "boss",
+          "shaft"
+        ],
+        "envelope": {
+          "shape": "cylinder",
+          "diameter_mm": 35.8,
+          "length_mm": 50.0,
+          "cite": [
+            "data-sheet"
+          ]
+        },
+        "mount": {
+          "holes": [
+            {
+              "thread": "M3",
+              "pitch_circle_mm": 25.0,
+              "count": 2,
+              "depth_mm": 5.0
+            }
+          ],
+          "cite": [
+            "data-sheet"
+          ]
+        },
+        "mass": {
+          "g": 160.0,
+          "cite": [
+            "data-sheet"
+          ]
+        },
+        "electrical": {
+          "min_voltage_v": 4.5,
+          "max_voltage_v": 12.0,
+          "cite": [
+            "data-sheet"
+          ]
+        },
+        "sources": {
+          "data-sheet": {
+            "title": "RS-540RH/SH carbon-brush motors, data sheet (Mabuchi Motor, copy at ChipDip)",
+            "url": "https://static.chipdip.ru/lib/068/DOC020068869.pdf",
+            "checked": "2026-12-24"
+          }
+        }
+      },
+      "unmeasured": [
+        {
+          "size": "envelope",
+          "basis": "published"
+        },
+        {
+          "size": "boss",
+          "basis": "unknown"
+        },
+        {
+          "size": "shaft",
+          "basis": "unknown"
+        },
+        {
+          "size": "mount",
+          "basis": "published"
+        }
+      ],
+      "error": null
+    },
+    {
+      "id": "hobbywing-quicrun-wp-1060",
+      "origin": "built_in",
+      "spec": {
+        "schema_version": 1,
+        "id": "hobbywing-quicrun-wp-1060",
+        "maker": "Hobbywing",
+        "model": "QuicRun WP 1060 Brushed",
+        "category": "esc",
+        "note": "The product page names no mounting holes. Such controllers are usually held by double-sided tape.",
+        "license": "Sizes only. The app holds no file of the maker.",
+        "envelope": {
+          "shape": "box",
+          "length_mm": 36.5,
+          "width_mm": 32.0,
+          "height_mm": 18.0,
+          "cite": [
+            "product-page"
+          ]
+        },
+        "mass": {
+          "g": 39.0,
+          "cite": [
+            "product-page"
+          ]
+        },
+        "electrical": {
+          "min_voltage_v": 7.4,
+          "max_voltage_v": 12.6,
+          "current_a": 60.0,
+          "cite": [
+            "product-page"
+          ]
+        },
+        "sources": {
+          "product-page": {
+            "title": "QuicRun WP 1060 Brushed, product page (Hobbywing)",
+            "url": "https://hobbywing.com/en/products/quicrun-wp-1060-brushed55",
+            "checked": "2026-12-24"
+          }
+        }
+      },
+      "unmeasured": [
+        {
+          "size": "envelope",
+          "basis": "published"
+        }
+      ],
+      "error": null
+    },
+    {
+      "id": "hitec-hs-422",
+      "origin": "built_in",
+      "spec": {
+        "schema_version": 1,
+        "id": "hitec-hs-422",
+        "maker": "Hitec",
+        "model": "HS-422",
+        "category": "servo",
+        "note": "Measure the ears, how far the body reaches below them, their holes and the shaft before you make the mount.",
+        "license": "Sizes only. The app holds no file of the maker.",
+        "unknown": [
+          "flange",
+          "shaft",
+          "mount"
+        ],
+        "envelope": {
+          "shape": "box",
+          "length_mm": 40.6,
+          "width_mm": 19.8,
+          "height_mm": 36.6,
+          "cite": [
+            "product-page"
+          ]
+        },
+        "mass": {
+          "g": 45.5,
+          "cite": [
+            "product-page"
+          ]
+        },
+        "electrical": {
+          "min_voltage_v": 4.8,
+          "max_voltage_v": 6.0,
+          "cite": [
+            "product-page"
+          ]
+        },
+        "sources": {
+          "product-page": {
+            "title": "HS-422 Deluxe Standard Servo, product page (Hitec)",
+            "url": "https://hitecrcd.com/hs-422-deluxe-standard-servo/",
+            "checked": "2026-12-24"
+          }
+        }
+      },
+      "unmeasured": [
+        {
+          "size": "envelope",
+          "basis": "published"
+        },
+        {
+          "size": "flange",
+          "basis": "unknown"
+        },
+        {
+          "size": "shaft",
+          "basis": "unknown"
+        },
+        {
+          "size": "mount",
+          "basis": "unknown"
+        }
+      ],
+      "error": null
+    },
+    {
+      "id": "flysky-fs-ia6b",
+      "origin": "built_in",
+      "spec": {
+        "schema_version": 1,
+        "id": "flysky-fs-ia6b",
+        "maker": "FlySky",
+        "model": "FS-iA6B",
+        "category": "receiver",
+        "note": "The manual names no mounting holes. Such receivers are usually held by double-sided tape.",
+        "license": "Sizes only. The app holds no file of the maker.",
+        "envelope": {
+          "shape": "box",
+          "length_mm": 47.0,
+          "width_mm": 26.2,
+          "height_mm": 15.0,
+          "cite": [
+            "manual"
+          ]
+        },
+        "mass": {
+          "g": 14.9,
+          "cite": [
+            "manual"
+          ]
+        },
+        "electrical": {
+          "min_voltage_v": 4.0,
+          "max_voltage_v": 8.4,
+          "cite": [
+            "manual"
+          ]
+        },
+        "sources": {
+          "manual": {
+            "title": "FS-iA6B User manual, 2024-03-27 (FlySky, copy at Origin Hobbies)",
+            "url": "https://originhobbies.com/wp-content/uploads/2025/11/FS-iA6B-User-manual-20240327.pdf",
+            "checked": "2026-12-24"
+          }
+        }
+      },
+      "unmeasured": [
+        {
+          "size": "envelope",
+          "basis": "published"
+        }
+      ],
+      "error": null
+    },
+    {
+      "id": "gens-ace-redline-2s-5000",
+      "origin": "built_in",
+      "spec": {
+        "schema_version": 1,
+        "id": "gens-ace-redline-2s-5000",
+        "maker": "Gens Ace",
+        "model": "Redline 2.0 2S 5000 mAh hardcase",
+        "category": "battery",
+        "note": "The maker allows 5 mm more or less on every side: measure your pack before you make its tray.",
+        "license": "Sizes only. The app holds no file of the maker.",
+        "envelope": {
+          "shape": "box",
+          "length_mm": 139.0,
+          "width_mm": 47.0,
+          "height_mm": 18.5,
+          "cite": [
+            "product-page"
+          ]
+        },
+        "mass": {
+          "g": 224.0,
+          "cite": [
+            "product-page"
+          ]
+        },
+        "electrical": {
+          "nominal_voltage_v": 7.4,
+          "capacity_mah": 5000.0,
+          "cite": [
+            "product-page"
+          ]
+        },
+        "sources": {
+          "product-page": {
+            "title": "Redline 2.0 Series 5000mAh 7.4V 140C 2S1P hardcase, product page (Gens Ace)",
+            "url": "https://www.gensace.de/gens-ace-redline-series-5000mah-7-4v-140c-2s1p-hardcase-hv-lipo-battery-pack-with-hardcase-56.html",
+            "checked": "2026-12-24"
+          }
+        }
+      },
+      "unmeasured": [
+        {
+          "size": "envelope",
+          "basis": "published"
+        }
+      ],
+      "error": null
+    },
+    {
+      "id": "panasonic-ncr18650bd",
+      "origin": "built_in",
+      "spec": {
+        "schema_version": 1,
+        "id": "panasonic-ncr18650bd",
+        "maker": "Panasonic",
+        "model": "NCR18650BD",
+        "category": "battery",
+        "license": "Sizes only. The app holds no file of the maker.",
+        "envelope": {
+          "shape": "cylinder",
+          "diameter_mm": 18.5,
+          "length_mm": 65.3,
+          "cite": [
+            "product-page"
+          ]
+        },
+        "mass": {
+          "g": 49.5,
+          "cite": [
+            "product-page"
+          ]
+        },
+        "electrical": {
+          "nominal_voltage_v": 3.6,
+          "capacity_mah": 3030.0,
+          "cite": [
+            "product-page"
+          ]
+        },
+        "sources": {
+          "product-page": {
+            "title": "NCR18650BD, lithium-ion batteries (Panasonic Energy)",
+            "url": "https://energy.panasonic.com/eu/business/products/lithium-ion/models/NCR18650BD",
+            "checked": "2026-12-24"
+          }
+        }
+      },
+      "unmeasured": [
+        {
+          "size": "envelope",
+          "basis": "published"
+        }
+      ],
+      "error": null
+    }
+  ],
+  "editable": false,
+  "error": null
+}

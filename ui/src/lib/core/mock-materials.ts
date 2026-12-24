@@ -370,7 +370,7 @@ function edited(current: Material, builtin: Material | undefined, values: Materi
 }
 
 /** Whether two values are equal, whatever the order of their keys, as the core compares materials. */
-function same(a: unknown, b: unknown): boolean {
+export function same(a: unknown, b: unknown): boolean {
   if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return a === b;
   if (Array.isArray(a) !== Array.isArray(b)) return false;
   const keys = Object.keys(a);
@@ -382,7 +382,7 @@ function same(a: unknown, b: unknown): boolean {
 }
 
 /** A new id for a material the user adds, made from its name, as the rules engine makes it. */
-function newId(name: string, taken: (id: string) => boolean): string {
+export function newId(name: string, taken: (id: string) => boolean, otherwise = 'material'): string {
   const spelled = name
     .toLowerCase()
     .replace(/ä/g, 'ae')
@@ -393,7 +393,7 @@ function newId(name: string, taken: (id: string) => boolean): string {
     .replace(/^-+/, '')
     .slice(0, 40)
     .replace(/-+$/, '');
-  const base = `${USER_ID_PREFIX}${spelled === '' ? 'material' : spelled}`;
+  const base = `${USER_ID_PREFIX}${spelled === '' ? otherwise : spelled}`;
   if (!taken(base)) return base;
   for (let n = 2; ; n += 1) {
     if (!taken(`${base}-${n}`)) return `${base}-${n}`;

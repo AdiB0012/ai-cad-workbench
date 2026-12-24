@@ -319,6 +319,8 @@ export interface Slices {
   materials: MaterialsView;
   /** The built-in printers, the ones imported from a slicer, and the one new projects start with (F-500). */
   printers: PrintersView;
+  /** The component library: the built-in components, the user's edits and added ones (F-400). */
+  components: ComponentsView;
   /** What the open project and its parts can be made for (F-800). */
   targets: TargetChoices;
   /** Each part's print checks against its target, in the model's order (F-504, F-802). */
@@ -1183,6 +1185,142 @@ export interface MaterialsView {
   editable: boolean;
   /** Why the library database could not be opened or read, until it can. */
   error: Failure | null;
+}
+
+/** What a component is (F-400). Screws, nuts, inserts, bearings and shafts are standard parts instead. */
+export type ComponentCategory =
+  | 'motor_brushless'
+  | 'motor_brushed'
+  | 'esc'
+  | 'servo'
+  | 'receiver'
+  | 'battery'
+  | 'wheel'
+  | 'gear'
+  | 'spring'
+  | 'shock'
+  | 'other';
+
+/** What a component can have beside its body. Its size may be unknown. */
+export type ComponentFeature = 'flange' | 'boss' | 'shaft' | 'bore' | 'mount';
+
+/** A group of a component's sizes. */
+export type ComponentSize = 'envelope' | ComponentFeature;
+
+/** What every group of a spec's values says of itself. */
+export interface Provenance {
+  /** The user measured it on the real component. */
+  measured?: boolean;
+  /** Keys into the spec's `sources`. The core decides them, whatever the window sends. */
+  cite?: string[];
+}
+
+/** Mounting holes on a circle (`pitch_circle_mm`, `count`) or in a rectangle (`spacing_x_mm`, `spacing_y_mm`), threaded (`depth_mm`) or plain (`diameter_mm`). */
+export interface ComponentHoles {
+  /** The screw, such as `M3`. */
+  thread: string;
+  pitch_circle_mm?: number;
+  count?: number;
+  first_deg?: number;
+  spacing_x_mm?: number;
+  spacing_y_mm?: number;
+  depth_mm?: number;
+  diameter_mm?: number;
+}
+
+/** The room next to one side of a component that other parts leave free. */
+export interface ComponentZone {
+  zone: 'cooling' | 'cables' | 'connector' | 'moving';
+  side: 'mount' | 'away' | 'around' | 'east' | 'west' | 'north' | 'south';
+  reach_mm: number;
+}
+
+/** A component's spec without its id and sources: what the user can set (F-402). Every length is in millimetres and counts from the mounting face. */
+export interface ComponentDraft {
+  maker?: string;
+  model: string;
+  category: ComponentCategory;
+  note?: string | null;
+  license?: string | null;
+  /** What it has, though nobody knows its size yet. */
+  unknown?: ComponentFeature[];
+  envelope: Provenance & {
+    shape: 'cylinder' | 'box';
+    diameter_mm?: number;
+    length_mm: number;
+    width_mm?: number;
+    height_mm?: number;
+    /** How far the body reaches below the mounting face. */
+    sinks_mm?: number;
+  };
+  flange?: (Provenance & { length_mm: number; width_mm: number; thickness_mm: number }) | null;
+  boss?: (Provenance & { diameter_mm: number; height_mm: number }) | null;
+  shaft?:
+    | (Provenance & {
+        diameter_mm: number;
+        length_mm: number;
+        side: 'mount' | 'away';
+        offset_mm?: number;
+        flat_mm?: number;
+        flat_length_mm?: number;
+      })
+    | null;
+  bore?: (Provenance & { diameter_mm: number }) | null;
+  mount?: (Provenance & { holes: ComponentHoles[] }) | null;
+  keep_out?: (Provenance & { zones: ComponentZone[] }) | null;
+  mass?: (Provenance & { g: number }) | null;
+  electrical?:
+    | (Provenance & {
+        kv?: number;
+        min_voltage_v?: number;
+        max_voltage_v?: number;
+        nominal_voltage_v?: number;
+        current_a?: number;
+        capacity_mah?: number;
+      })
+    | null;
+  price?: { amount: number; currency: string } | null;
+}
+
+/** A component's spec as the core keeps it (F-402, D-06). */
+export interface ComponentSpec extends ComponentDraft {
+  schema_version: number;
+  id: string;
+  /** Where the values come from, by the key a group cites. */
+  sources?: Record<string, Source>;
+}
+
+/** A size nobody has measured on the real component, and what it rests on: a source, the user's word, or nothing. */
+export interface Unmeasured {
+  size: ComponentSize;
+  basis: 'published' | 'typed' | 'unknown';
+}
+
+/** One component of the library (F-400). */
+export interface ComponentView {
+  id: string;
+  origin: MaterialOrigin;
+  /** `null` when the library's row cannot be read. */
+  spec: ComponentSpec | null;
+  /** The sizes nobody has measured; empty once each one is. */
+  unmeasured: Unmeasured[];
+  /** Why the library's row cannot be read. */
+  error: string | null;
+}
+
+/** The components slice (F-400, F-402). */
+export interface ComponentsView {
+  /** The built-in components, then the user's, by name. */
+  components: ComponentView[];
+  /** Whether the library database is open, so changes can be kept. */
+  editable: boolean;
+  /** Why it could not be opened or read, until it can. */
+  error: Failure | null;
+}
+
+/** What `components_save` answers: the component's id and the revision that shows it. */
+export interface ComponentSaved extends Applied {
+  id: string;
 }
 
 /** A slicer the app imports printers from (F-500). */
@@ -2095,6 +2233,10 @@ export interface Commands {
   materials_add: { args: { from: string; name: string }; result: MaterialAdded };
   /** Removes the user's edit of a built-in material, or a material the user added (F-502). */
   materials_remove: { args: { id: string }; result: Applied };
+  /** Saves the user's spec of a component, or adds one with the id `null`; the core decides which values still cite a source (F-402). */
+  components_save: { args: { id: string | null; draft: ComponentDraft }; result: ComponentSaved };
+  /** Removes the user's edit of a built-in component, or a component the user added (F-402). */
+  components_remove: { args: { id: string }; result: Applied };
   /** The installed slicers and their printer presets; it changes nothing (F-500). */
   printers_scan: { args: Record<string, never>; result: SlicerView[] };
   /** Imports a slicer's printer preset, which the core reads again; one imported before is brought up to date (F-500). */
@@ -2168,6 +2310,8 @@ export type ChangeCommand =
   | 'materials_save'
   | 'materials_add'
   | 'materials_remove'
+  | 'components_save'
+  | 'components_remove'
   | 'printers_import'
   | 'printers_remove'
   | 'printers_set_default'

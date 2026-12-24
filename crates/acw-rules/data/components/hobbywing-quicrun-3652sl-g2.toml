@@ -1,0 +1,55 @@
+# Hobbywing QuicRun 3652SL G2: a sensorless brushless motor of the 540 size,
+# 4000 KV (F-400, F-402). See src/component.rs for what each value means.
+#
+# The manual's drawing gives the body as 52 +/- 0.2 mm long and the shaft as
+# 15 +/- 0.5 mm. It gives the shaft's flat as 2.8 mm across and 12 mm long,
+# and six M3 holes, 60 degrees apart, 25.4 mm from hole to opposite hole.
+# The text says that the holes are 5.5 mm deep.
+
+schema_version = 1
+id = "hobbywing-quicrun-3652sl-g2"
+maker = "Hobbywing"
+model = "QuicRun 3652SL G2 4000KV"
+category = "motor_brushless"
+note = "The manual gives no size for the boss round the shaft: measure it before you make the mount."
+license = "Sizes only. The app holds no file of the maker."
+unknown = ["boss"]
+
+[envelope]
+shape = "cylinder"
+diameter_mm = 36.0
+length_mm = 52.0
+cite = ["manual"]
+
+[shaft]
+diameter_mm = 3.175
+length_mm = 15.0
+side = "mount"
+flat_mm = 2.8
+flat_length_mm = 12.0
+cite = ["manual"]
+
+[mount]
+cite = ["manual"]
+
+[[mount.holes]]
+thread = "M3"
+pitch_circle_mm = 25.4
+count = 6
+depth_mm = 5.5
+
+[mass]
+g = 224.0
+cite = ["manual"]
+
+# Two or three LiPo cells: 7.4 to 11.1 V, and 12.6 V when three are full.
+[electrical]
+kv = 4000.0
+min_voltage_v = 7.4
+max_voltage_v = 12.6
+cite = ["manual"]
+
+[sources.manual]
+title = "User Manual, QuicRun 3652/3660 G2 sensorless brushless motor (Hobbywing)"
+url = "https://www.hobbywing.com/uploads/file/20250401/ec6592a6a55abaf2db2eab80d248ffbc.pdf"
+checked = "2026-12-24"

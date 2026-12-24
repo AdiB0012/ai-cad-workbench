@@ -29,6 +29,7 @@ const EMPTY: Slices = {
   fits: mockFits(PRINTERS.view().printers, new Map()),
   costs: { month: null, providers: [], project: { tokens: 0, cost_usd: 0, unpriced_tokens: 0 }, error: null },
   materials: { materials: [], editable: false, error: null },
+  components: { components: [], editable: false, error: null },
   targets: { printers: [], materials: [] },
   checks: [],
   rebuild: null,

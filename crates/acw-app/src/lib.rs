@@ -12,6 +12,7 @@ pub mod chats;
 pub mod checks;
 pub mod clock;
 pub mod commands;
+pub mod components;
 pub mod costs;
 pub mod coupon;
 mod error;
@@ -216,6 +217,8 @@ pub fn builder<R: Runtime>(builder: tauri::Builder<R>, shell: Shell) -> tauri::B
             commands::materials_save,
             commands::materials_add,
             commands::materials_remove,
+            commands::components_save,
+            commands::components_remove,
             commands::printers_scan,
             commands::printers_import,
             commands::printers_remove,
