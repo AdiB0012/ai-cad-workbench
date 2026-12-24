@@ -426,7 +426,7 @@
       {/if}
       {#if hint}<p class="hint" id={`tool-${field}-hint`}>{hint}</p>{/if}
       {#if kind.kind === 'component'}
-        <button type="button" class="tb more" onclick={() => view.openSettings('components')}>{t('form.library')}</button>
+        <button type="button" class="tb more" onclick={() => view.openLibrary(text(field) || undefined)}>{t('form.library')}</button>
       {/if}
       {#if kind.kind === 'base' && text(field) === PICKED}{@render picks(field, kind)}{/if}
     </div>

@@ -1,8 +1,10 @@
-// What the command palette finds in the model (spec section 7): parts,
-// features and parameters by name or id, beside the actions (NF-20). Picking one
-// goes to it: a part is selected and the view turns to it, a feature and a
-// parameter get the focus in the project tree.
+// What the command palette finds (spec section 7): the model's parts,
+// features and parameters by name or id, and the library's components,
+// beside the actions (NF-20). Picking one goes to it: a part is selected and
+// the view turns to it, a feature and a parameter get the focus in the
+// project tree, and a component opens in the library (F-400).
 import type { Actions } from './actions';
+import { categoryOf, nameOf } from './component-list';
 import type { CoreState } from './core-state.svelte';
 import type { MessageKey } from './i18n/index.svelte';
 import { readable } from './names.svelte';
@@ -11,9 +13,9 @@ import type { View } from './view.svelte';
 import { pickedParts } from './visibility';
 
 /** Where picking a found thing leads. */
-export type Place = { part: string; feature?: string } | { parameter: string };
+export type Place = { part: string; feature?: string } | { parameter: string } | { component: string };
 
-/** A part, feature or parameter in the palette's list. */
+/** A part, feature, parameter or component in the palette's list. */
 export interface FoundEntry extends PaletteEntry {
   /** What it is, such as "extrude in Floor". */
   note: string;
@@ -31,7 +33,7 @@ export interface SearchResult {
 }
 
 type Translate = (key: MessageKey, params?: Record<string, string>) => string;
-type Model = Pick<CoreState, 'parts' | 'parameters'>;
+type Model = Pick<CoreState, 'parts' | 'parameters' | 'components'>;
 
 /** The most parts, features and parameters the list shows: a letter may match hundreds. */
 export const MOST_FOUND = 50;
@@ -42,7 +44,7 @@ const spoken = (text: string) => fold(text).replace(/_/g, ' ');
 /** What a found part or feature is, with its id where its name does not read so. */
 const about = (what: string, name: string, id: string) => (readable(id) === name ? what : `${what} · ${id}`);
 
-/** Everything in the model that has a name, parts first. */
+/** Everything in the model and the library that has a name, parts first. */
 function named(model: Model, t: Translate): FoundEntry[] {
   return [
     ...model.parts.map(({ id, name }) => ({
@@ -70,6 +72,13 @@ function named(model: Model, t: Translate): FoundEntry[] {
       note: t('palette.parameter', { value: value ?? expression }),
       enabled: true,
       place: { parameter: name },
+    })),
+    ...model.components.components.map((component) => ({
+      id: `find.component.${component.id}`,
+      title: nameOf(component),
+      note: t('palette.component', { category: t(`components.category.${categoryOf(component)}`) }),
+      enabled: true,
+      place: { component: component.id },
     })),
   ];
 }
@@ -128,6 +137,10 @@ export function searchEntries(actions: Actions, model: Model, query: string, t: 
 export function goTo(core: CoreState, view: View, place: Place): void {
   if ('parameter' in place) {
     view.show({ parameter: place.parameter });
+    return;
+  }
+  if ('component' in place) {
+    view.openLibrary(place.component);
     return;
   }
   const { part, feature } = place;

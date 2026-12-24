@@ -1,6 +1,8 @@
-// How the window names a component and says which of its sizes nobody has
-// confirmed (F-402), wherever it shows one.
-import type { ComponentDraft, ComponentHoles, Unmeasured } from './core';
+// How the window puts a component into words (F-400, F-402): its name, its
+// sizes in one line each, what they rest on, and which of them nobody has
+// confirmed.
+import { FIELDS, GROUPS, type GroupId } from './component-form';
+import type { ComponentDraft, ComponentFeature, ComponentHoles, ComponentSpec, Source, Unmeasured } from './core';
 import { locale, t } from './i18n/index.svelte';
 
 /** A component's name: its maker and model. */
@@ -8,28 +10,149 @@ export function componentTitle(spec: Pick<ComponentDraft, 'maker' | 'model'>): s
   return `${spec.maker ?? ''} ${spec.model}`.trim();
 }
 
+/** The names of sizes in one phrase, such as "body, shaft, and mounting holes". */
+const sizeNames = (of: readonly Unmeasured[]) =>
+  new Intl.ListFormat(locale(), { type: 'conjunction' }).format(of.map((u) => t(`components.size.${u.size}`)));
+
 /** Which sizes nobody has measured, and which are not known at all. Empty for a component whose sizes are all measured. */
 export function unmeasuredText(open: readonly Unmeasured[]): string {
-  const names = (of: readonly Unmeasured[]) =>
-    new Intl.ListFormat(locale(), { type: 'conjunction' }).format(of.map((u) => t(`components.size.${u.size}`)));
   const measurable = open.filter((u) => u.basis !== 'unknown');
   const unknown = open.filter((u) => u.basis === 'unknown');
   return [
-    ...(measurable.length > 0 ? [t('components.unmeasured', { sizes: names(measurable) })] : []),
-    ...(unknown.length > 0 ? [t('components.unknown', { sizes: names(unknown) })] : []),
+    ...(measurable.length > 0 ? [t('components.unmeasured', { sizes: sizeNames(measurable) })] : []),
+    ...(unknown.length > 0 ? [t('components.unknown', { sizes: sizeNames(unknown) })] : []),
   ].join(' ');
 }
+
+/** What is left to measure on the real component, for the library's page, which marks the unknown sizes itself. */
+export function toMeasureText(open: readonly Unmeasured[]): string {
+  return t('components.toMeasure', { sizes: sizeNames(open) });
+}
+
+/** A number in the user's language, with the digits a size has. */
+export function sizeNumber(value: number): string {
+  return new Intl.NumberFormat(locale(), { maximumFractionDigits: 3, useGrouping: false }).format(value);
+}
+
+/** How many holes a group has. */
+const countOf = (group: ComponentHoles) =>
+  group.count ?? (group.spacing_x_mm === undefined ? 1 : 2) * (group.spacing_y_mm === undefined ? 1 : 2);
+
+/** What screw a group of holes takes, such as "M3, up to 5.5 mm deep". */
+const screwOf = ({ thread, depth_mm }: ComponentHoles) =>
+  depth_mm === undefined ? t('component.holesPlain', { thread }) : t('component.holesThreaded', { thread, depth: sizeNumber(depth_mm) });
 
 /** The mounting holes in words, those of one kind together, such as "6 × M3, threaded 6.8 mm deep". */
 export function holesText(holes: readonly ComponentHoles[]): string {
   const kinds = new Map<string, number>();
-  for (const group of holes) {
-    const what =
-      group.depth_mm === undefined
-        ? t('component.holesPlain', { thread: group.thread })
-        : t('component.holesThreaded', { thread: group.thread, depth: group.depth_mm });
-    const count = group.count ?? (group.spacing_x_mm === undefined ? 1 : 2) * (group.spacing_y_mm === undefined ? 1 : 2);
-    kinds.set(what, (kinds.get(what) ?? 0) + count);
-  }
+  for (const group of holes) kinds.set(screwOf(group), (kinds.get(screwOf(group)) ?? 0) + countOf(group));
   return [...kinds].map(([what, count]) => t('component.holes', { count, what })).join('; ');
+}
+
+/** Lengths one after the other, such as "36.5 × 32 × 18 mm". */
+const across = (...mm: (number | undefined)[]) =>
+  `${mm.filter((v) => v !== undefined).map(sizeNumber).join(' × ')} ${t('components.unit.mm')}`;
+/** A round thing, such as "Ø36 × 52 mm". */
+const round = (...mm: (number | undefined)[]) => `Ø${across(...mm)}`;
+
+/** The body in one line, which also tells components apart in a list. */
+export function bodyText({ envelope: body }: Pick<ComponentDraft, 'envelope'>): string {
+  return body.shape === 'cylinder' ? round(body.diameter_mm, body.length_mm) : across(body.length_mm, body.width_mm, body.height_mm);
+}
+
+/** Where a group's holes sit, such as "on a 25.4 mm circle". */
+function layoutText(holes: ComponentHoles): string {
+  if (holes.pitch_circle_mm !== undefined) return t('components.holes.onCircle', { size: across(holes.pitch_circle_mm) });
+  if (holes.spacing_x_mm === undefined && holes.spacing_y_mm === undefined) return '';
+  return t('components.holes.apart', { size: across(holes.spacing_x_mm, holes.spacing_y_mm) });
+}
+
+/** One line of the page that shows a component. */
+export interface SizeLine {
+  group: GroupId;
+  /** What it measures, with what belongs to it in smaller print. None while the size is not known, or the component has none. */
+  values: { value: string; detail: string }[];
+  /** The component has it, though nobody knows its size. */
+  unknown: boolean;
+  /** The user measured it on the real component. */
+  measured: boolean;
+}
+
+/** The groups the page shows as sizes, what a mount needs first. */
+const SIZES = ['envelope', 'mount', 'shaft', 'boss', 'flange', 'bore', 'mass'] as const satisfies readonly GroupId[];
+
+function valuesOf(spec: ComponentDraft, group: (typeof SIZES)[number]): SizeLine['values'] {
+  const details = (...parts: (string | false | undefined)[]) => parts.filter(Boolean).join(', ');
+  const { envelope, flange, boss, shaft, bore, mount, mass } = spec;
+  switch (group) {
+    case 'envelope': {
+      const sinks = envelope.sinks_mm && t('components.sinksBy', { size: across(envelope.sinks_mm) });
+      return [{ value: bodyText(spec), detail: details(sinks || undefined) }];
+    }
+    case 'mount':
+      return (mount?.holes ?? []).map((holes) => ({
+        value: t('component.holes', { count: countOf(holes), what: screwOf(holes) }),
+        detail: details(layoutText(holes), holes.diameter_mm !== undefined && round(holes.diameter_mm)),
+      }));
+    case 'shaft': {
+      if (!shaft) return [];
+      const flat = shaft.flat_mm && t('components.flatOf', { size: across(shaft.flat_mm) });
+      const off = shaft.offset_mm && t('components.offBy', { size: across(shaft.offset_mm) });
+      return [{ value: round(shaft.diameter_mm, shaft.length_mm), detail: details(t(`components.shaft.${shaft.side}`), flat || undefined, off || undefined) }];
+    }
+    case 'boss':
+      return boss ? [{ value: round(boss.diameter_mm, boss.height_mm), detail: '' }] : [];
+    case 'flange':
+      return flange ? [{ value: across(flange.length_mm, flange.width_mm, flange.thickness_mm), detail: '' }] : [];
+    case 'bore':
+      return bore ? [{ value: round(bore.diameter_mm), detail: '' }] : [];
+    case 'mass':
+      return mass ? [{ value: `${sizeNumber(mass.g)} ${t('components.unit.g')}`, detail: '' }] : [];
+  }
+}
+
+/**
+ * The sizes of `spec`, one line each. What the component does not have is
+ * left out, except the mounting holes: a mount needs to know that there are
+ * none.
+ */
+export function sizeLines(spec: ComponentDraft): SizeLine[] {
+  return SIZES.map((group) => ({
+    group,
+    values: valuesOf(spec, group),
+    unknown: spec.unknown?.includes(group as ComponentFeature) ?? false,
+    measured: spec[group]?.measured ?? false,
+  })).filter((line) => line.values.length > 0 || line.unknown || line.group === 'mount');
+}
+
+/** The electrical data and the zones to keep free, each as a label with its value. */
+export function electricalLines({ electrical }: ComponentDraft): { label: string; value: string }[] {
+  if (!electrical) return [];
+  const { min_voltage_v: min, max_voltage_v: max } = electrical;
+  const range = min !== undefined && max !== undefined;
+  return [
+    ...(range ? [{ label: t('components.electrical.range'), value: `${sizeNumber(min)}–${sizeNumber(max)} ${t('components.unit.v')}` }] : []),
+    ...FIELDS.electrical.flatMap(({ key, label, unit }) => {
+      const value = electrical[key as 'kv'];
+      if (value === undefined || !unit || (range && (key === 'min_voltage_v' || key === 'max_voltage_v'))) return [];
+      return [{ label: t(label), value: `${sizeNumber(value)} ${t(unit)}` }];
+    }),
+  ];
+}
+
+export function zoneLines({ keep_out }: ComponentDraft): { label: string; value: string }[] {
+  return (keep_out?.zones ?? []).map(({ zone, side, reach_mm }) => ({
+    label: t('components.zoneFor', { what: t(`components.zone.${zone}`) }),
+    value: `${across(reach_mm)} ${t(`components.side.${side}`)}`,
+  }));
+}
+
+/** What the values rest on: each source once with the groups that cite it, and the groups that cite none. */
+export function sourcesOf(spec: ComponentSpec): { cited: { source: Source; groups: string }[]; typed: string } {
+  const names = (groups: readonly GroupId[]) => groups.map((g) => t(`components.group.${g}`)).join(', ');
+  const cited = Object.entries(spec.sources ?? {}).map(([key, source]) => ({
+    source,
+    groups: names(GROUPS.filter((g) => spec[g]?.cite?.includes(key))),
+  }));
+  return { cited, typed: names(GROUPS.filter((g) => spec[g] && !spec[g].cite?.length && !spec[g].measured)) };
 }

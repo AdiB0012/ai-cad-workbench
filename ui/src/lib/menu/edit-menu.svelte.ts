@@ -48,6 +48,8 @@ export class EditMenu {
   flat: ((piece: Piece) => boolean) | null = null;
   /** The button of the Design tool bar whose form is open beside the view. */
   bar = $state<DesignTool | null>(null);
+  /** The component the library sends to the bar's Component form, which takes it and clears it (F-404). */
+  component = $state<string | null>(null);
   /** How many times a form of the bar was asked for: an open one that is asked for again starts at what is selected. */
   opened = $state(0);
   /**

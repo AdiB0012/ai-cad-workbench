@@ -384,7 +384,7 @@ fn what_the_library_lacks_is_refused_and_never_made_up() {
         (ErrorCode::InvalidInput, "component")
     );
     assert!(why.contains("find_components"), "{why}");
-    assert!(why.contains("Settings, Component library"), "{why}");
+    assert!(why.contains("adds one in the component library"), "{why}");
     // A size in the call is no field of the tool.
     let sized = bench.hand("add_component", motor(json!({ "diameter_mm": 40 })));
     assert_eq!(refused(&sized).0, ErrorCode::InvalidInput);

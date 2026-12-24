@@ -101,7 +101,7 @@ pub fn holes_for(
         return Err(if spec.unknown.contains(&Feature::Mount) {
             format!(
                 "nobody knows where the mounting holes of {title} are; measure them on the real \
-                 one and add them in Settings, Component library"
+                 one and add them in the component library"
             )
         } else {
             format!("{title} has no mounting holes")
@@ -155,8 +155,8 @@ pub fn shaft_for(spec: &Spec) -> Result<f64, String> {
     }
     Err(if spec.unknown.contains(&Feature::Shaft) {
         format!(
-            "nobody knows the shaft of {}; measure it on the real one and add it in Settings, \
-             Component library",
+            "nobody knows the shaft of {}; measure it on the real one and add it in the \
+             component library",
             spec.id
         )
     } else {

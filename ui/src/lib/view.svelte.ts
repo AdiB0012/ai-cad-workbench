@@ -56,9 +56,10 @@ export type ChecksRow = CheckName | 'orientation' | 'fits';
  * user's answer comes before every other dialog (F-115). `tool` is the form
  * of a tool from the right-click menu, `joint` the picker of a joint between
  * two pieces (F-507), and `confirm` the question before a tool that needs
- * the user's OK (F-120, F-209).
+ * the user's OK (F-120, F-209). `library` is the component library, which
+ * takes almost the whole window (F-400).
  */
-export type Dialog = 'palette' | 'settings' | 'recovery' | 'tool' | 'joint' | 'confirm';
+export type Dialog = 'palette' | 'settings' | 'library' | 'recovery' | 'tool' | 'joint' | 'confirm';
 
 /**
  * What the forms of Assemble mode have open (F-111, F-117): an element of
@@ -93,7 +94,7 @@ export interface PrintForm {
 }
 
 /** The sections of the settings dialog (spec section 7, "Settings"). */
-export const SETTINGS_SECTIONS = ['general', 'providers', 'printers', 'materials', 'components', 'privacy'] as const;
+export const SETTINGS_SECTIONS = ['general', 'providers', 'printers', 'materials', 'privacy'] as const;
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 
 export class View {
@@ -126,6 +127,8 @@ export class View {
   /** The open target picker's part, or the project for `null` (F-800); no picker without one. */
   targetPicker = $state<{ part: string | null } | null>(null);
   settingsSection = $state<SettingsSection>('general');
+  /** The component the library shows, by its id; its first one for `null`. It stays while the library is closed. */
+  component = $state<string | null>(null);
   /** The panels' sizes in CSS pixels, while the window runs (see PANEL_SIZES). */
   sizes = $state<Record<PanelId, number>>({
     project: PANEL_SIZES.project.initial,
@@ -278,6 +281,12 @@ export class View {
       this.settingsSection = section;
     }
     this.dialog = 'settings';
+  }
+
+  /** Opens the component library (F-400), at `component` if given. */
+  openLibrary(component?: string): void {
+    if (component !== undefined) this.component = component;
+    this.dialog = 'library';
   }
 
   /** Writes `text` into the message box of the open assistant panel. Nothing is sent. */
