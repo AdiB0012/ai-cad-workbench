@@ -162,7 +162,7 @@ pub fn bought(state: &ProjectState, values: &Evaluation) -> Vec<Bought> {
 impl Item {
     /// Where it comes in the list: by kind, then the size as a number, so
     /// that M10 comes after M3.
-    fn order(&self) -> (usize, f64, &str, Option<&str>, f64, Option<(&str, &str)>) {
+    fn order(&self) -> (usize, f64, &str, &str, f64, &str, &str) {
         const KINDS: [&str; 6] = [
             "heat_insert",
             "screw",
@@ -185,9 +185,10 @@ impl Item {
                 .unwrap_or(KINDS.len()),
             number.parse().unwrap_or(0.0),
             size,
-            self.style,
+            self.style.unwrap_or_default(),
             self.length_mm.unwrap_or(0.0),
-            component.map(|c| (c.maker.as_str(), c.model.as_str())),
+            component.map_or("", |c| &c.maker),
+            component.map_or("", |c| &c.model),
         )
     }
 }

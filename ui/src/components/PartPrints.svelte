@@ -9,10 +9,9 @@
   // none a model may not (AC-23), so the form lives here. The part in view
   // is the one that is open in the project tree, and in Print prep the one on
   // the plate. There the prints stand beside the assistant, elsewhere in a
-  // section of the tree. The
-  // print the core names asks how each hole, seat and joint fits
-  // (FitReport), and where one does not, the app proposes the correction
-  // (FitCorrection, F-904).
+  // section of the tree. The print the core names asks how each hole, seat
+  // and joint fits (FitReport), and where one does not, the app proposes the
+  // correction (FitCorrection, F-904).
   import { getContext, tick, untrack } from 'svelte';
   import type { PrintView } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
