@@ -14,10 +14,12 @@ import {
   MeshStandardMaterial,
   PerspectiveCamera,
   Scene,
+  SRGBColorSpace,
   Vector3,
+  WebGLRenderTarget,
 } from 'three';
 import type { PartMesh, PlaceView } from '../core';
-import { edgeLines, LIGHTER_SHARE } from './mesh';
+import { edgeLines, LIGHTER_SHARE, type ParsedMesh } from './mesh';
 import { stand } from './pose';
 import type { SceneBody } from './scene';
 import { standsOf, type Stand } from './stands';
@@ -85,8 +87,24 @@ export function pictureEye(box: Box3, direction: Vector3, fov: number, aspect: n
     .addScaledVector(direction, away);
 }
 
-/** A scene of `bodies` alone, lit as the viewport's, and the camera that looks at them. */
-export function pictureScene(bodies: SceneBody[], colors: PictureColors): { scene: Scene; camera: PerspectiveCamera; dispose: () => void } {
+/** What the view has on the GPU of a mesh: its faces, its sharp edges and its smooth ones. */
+export interface DrawnMesh {
+  faces: BufferGeometry;
+  sharp: BufferGeometry;
+  smooth: BufferGeometry;
+}
+
+/**
+ * A scene of `bodies` alone, lit as the viewport's, and the camera that looks
+ * at them. A mesh that `drawn` has is taken from there: making a large one
+ * again and handing it to the GPU would hold the page (NF-05). `dispose`
+ * leaves those alone.
+ */
+export function pictureScene(
+  bodies: SceneBody[],
+  colors: PictureColors,
+  drawn: ReadonlyMap<ParsedMesh, DrawnMesh> = new Map(),
+): { scene: Scene; camera: PerspectiveCamera; dispose: () => void } {
   const scene = new Scene();
   const faces = new MeshStandardMaterial({
     color: colors.model,
@@ -107,18 +125,18 @@ export function pictureScene(bodies: SceneBody[], colors: PictureColors): { scen
     geometries.push(made);
     return made;
   };
+  const make = (mesh: ParsedMesh): DrawnMesh => {
+    const solid = geometry(mesh.positions);
+    solid.setAttribute('normal', new BufferAttribute(mesh.normals, 3));
+    solid.setIndex(new BufferAttribute(mesh.triangles, 1));
+    return { faces: solid, sharp: geometry(edgeLines(mesh, false).points), smooth: geometry(edgeLines(mesh, true).points) };
+  };
   const box = new Box3();
   for (const body of bodies) {
-    const solid = geometry(body.mesh.positions);
-    solid.setAttribute('normal', new BufferAttribute(body.mesh.normals, 3));
-    solid.setIndex(new BufferAttribute(body.mesh.triangles, 1));
-    const mesh = new Mesh(solid, body.standard ? standard : faces);
+    const of = drawn.get(body.mesh) ?? make(body.mesh);
+    const mesh = new Mesh(of.faces, body.standard ? standard : faces);
     const group = new Group();
-    group.add(
-      mesh,
-      new LineSegments(geometry(edgeLines(body.mesh, false).points), lines),
-      new LineSegments(geometry(edgeLines(body.mesh, true).points), lighter),
-    );
+    group.add(mesh, new LineSegments(of.sharp, lines), new LineSegments(of.smooth, lighter));
     stand(group, body.pose);
     scene.add(group);
     box.expandByObject(mesh);
@@ -146,4 +164,40 @@ export function pictureScene(bodies: SceneBody[], colors: PictureColors): { scen
       for (const material of [faces, standard, lines, lighter]) material.dispose();
     },
   };
+}
+
+/**
+ * What the picture is drawn into, off the screen: the colours of a canvas,
+ * with its smooth edges. Three.js writes a canvas's colours into a target
+ * only when the target says it is a headset's. Then the shaders the view has
+ * will do: to make others for the picture would hold the page (NF-05).
+ */
+export function pictureTarget(): WebGLRenderTarget {
+  const target = new WebGLRenderTarget(PICTURE_WIDTH, PICTURE_HEIGHT, {
+    samples: 4,
+    colorSpace: SRGBColorSpace,
+    // The bytes are those colours already: the GPU changes them no more.
+    internalFormat: 'RGBA8',
+  });
+  return Object.assign(target, { isXRRenderTarget: true });
+}
+
+/**
+ * The pixels of a picture as the GPU gives them, in the order an image has
+ * them: the top row first, and each colour whole, not dimmed by how
+ * see-through its pixel is.
+ */
+export function pictureImage(pixels: Uint8Array, width: number, height: number): Uint8ClampedArray<ArrayBuffer> {
+  const image = new Uint8ClampedArray(pixels.length);
+  for (let y = 0; y < height; y += 1) {
+    const from = (height - 1 - y) * width * 4;
+    const to = y * width * 4;
+    for (let x = 0; x < width * 4; x += 4) {
+      const alpha = pixels[from + x + 3]!;
+      if (alpha === 0) continue;
+      for (let c = 0; c < 3; c += 1) image[to + x + c] = (pixels[from + x + c]! * 255) / alpha;
+      image[to + x + 3] = alpha;
+    }
+  }
+  return image;
 }
