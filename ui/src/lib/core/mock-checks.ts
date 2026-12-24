@@ -68,6 +68,14 @@ export interface MockAccepted {
   found: CheckResult;
 }
 
+/** A finding about holes on their side, without those that got a roof since (F-505): with none left, the check passes. */
+function roofed(result: CheckResult, part: PartView | undefined): CheckResult {
+  if (result.check !== 'horizontal_hole' || result.status === 'pass') return result;
+  const holes = new Set((part?.features ?? []).filter((f) => f.inputs.roof).map((f) => f.id));
+  const faces = (result.faces ?? []).filter((face) => !holes.has(face.split(/[.[]/)[0]!));
+  return faces.length > 0 ? { ...result, faces } : { check: result.check, status: 'pass', limit_mm: result.limit_mm, faces };
+}
+
 /** The checks whose warning means "print it with supports" (`acw_checks::Check::needs_support`). */
 const SUPPORTED: CheckName[] = ['overhang', 'horizontal_hole', 'bridge'];
 
@@ -263,7 +271,8 @@ export function mockChecks(
     if (lying && usable) {
       flat.push(mockVolume(usable, lying.size));
     }
-    const { results, not_checked } = structuredClone(found.get(mesh.part) ?? { results: flat, not_checked: [] });
+    const { results: all, not_checked } = structuredClone(found.get(mesh.part) ?? { results: flat, not_checked: [] });
+    const results = all.map((result) => roofed(result, parts.find((p) => p.id === mesh.part)));
     const covered = acceptedOf(results, made_for.name, accepted[mesh.part] ?? []);
     return {
       part: mesh.part,

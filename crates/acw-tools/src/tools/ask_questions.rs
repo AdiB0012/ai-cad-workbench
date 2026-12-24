@@ -9,7 +9,7 @@ use crate::registry::{Example, Tool, Validate};
 use crate::spec::{Effect, Group, Risk, Runs, ToolSpec};
 use crate::types::*;
 
-/// One focused question.
+// No text for the model: the tool's summary says it (F-307).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(inline)]

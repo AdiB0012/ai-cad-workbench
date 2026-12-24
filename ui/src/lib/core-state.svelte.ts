@@ -7,6 +7,7 @@ import type {
   CapabilityName,
   ChangeCommand,
   ChatMessage,
+  CheckName,
   ChatsView,
   ChatView,
   Commands,
@@ -164,7 +165,7 @@ export class CoreState {
   pendingChange = $state<PreviewView | null>(null);
   /** How long the last rebuild took: the core's rebuild slice. */
   rebuild = $state<RebuildView | null>(null);
-  /** The last failure and the fixes the core found for it (F-214): the core's fixes slice. */
+  /** The last failure, or the finding the user wants fixed, and the fixes the core found for it (F-214, F-505): the core's fixes slice. */
   fixes = $state<FixesView | null>(null);
   /** A fix is under preview: it holds the staged workspace, so no turn and no edit starts until the user applies it or goes back. */
   get fixPreviewed(): boolean {
@@ -729,6 +730,11 @@ export class CoreState {
   /** Looks for the fixes of a part that does not rebuild (F-214). */
   searchFixes(part: string): Promise<boolean> {
     return this.run('fix_search', { part });
+  }
+
+  /** Looks for the fixes of what `check` finds at `part`, and previews the first (F-505). */
+  fixFinding(part: string, check: CheckName): Promise<boolean> {
+    return this.run('fix_finding', { part, check });
   }
 
   /** Shows the fix at `index` as a preview (F-214). */

@@ -115,6 +115,8 @@ export function rulesOf(schema: Schema, input: Record<string, unknown>): Rules {
     // "Not these together" refuses a field only where it names one.
     if (not.length === 1) refused.add(not[0]!);
     for (const [field, own] of Object.entries(propertiesOf(branch))) {
+      // A switch that has to stay off, as the bridge of a tapped hole does.
+      if (isObject(own) && own.const === false) refused.add(field);
       const left = isObject(own) ? wordsOf(own) : null;
       if (left) words[field] = left.filter((word) => words[field]?.includes(word) ?? true);
     }

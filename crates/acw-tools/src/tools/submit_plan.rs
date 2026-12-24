@@ -45,7 +45,7 @@ impl AssertionKind {
 // names may be ones the plan's own steps will make, is in the tool's summary
 // and in the assistant's instructions, so the schema does not repeat it: a
 // small local window has to hold it (F-307).
-/// One thing the result must show.
+// One thing the result must show.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(inline)]

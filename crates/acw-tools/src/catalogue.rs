@@ -171,7 +171,7 @@ pub fn menu_tools(registry: &Registry) -> Vec<Value> {
             // The tool's own example always passes its checks.
             let example = registry.find(&id)?.example();
             let checked = registry.check(&agent, &id, &example.input).ok()?;
-            if !crate::command::runs(checked.call()) {
+            if !crate::command::runs(registry, checked.call()) {
                 return None;
             }
             let input = inlined_input(&catalogue, &id)?;

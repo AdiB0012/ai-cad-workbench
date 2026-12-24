@@ -200,6 +200,11 @@ fn the_fix_commands_answer_without_a_failure() {
     let rx = patches(&app);
     let refused = [
         ("fix_search", json!({ "part": "box" }), "no_project"),
+        (
+            "fix_finding",
+            json!({ "part": "box", "check": "overhang" }),
+            "no_project",
+        ),
         ("fix_preview", json!({ "index": 0 }), "no_fix"),
         ("fix_accept", json!({ "label": "Remove rounds" }), "no_fix"),
     ];

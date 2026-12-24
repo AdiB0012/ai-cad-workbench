@@ -134,7 +134,7 @@ export class View {
    * finding asks for them (F-504). Without faces it frames the whole part,
    * which the search asks for. `seq` makes each click a new request.
    */
-  focus = $state<{ part: string; faces: string[] | null; seq: number } | null>(null);
+  focus = $state<{ part: string; faces: string[] | null; seq: number; card: number } | null>(null);
   /**
    * What a click asks to see: a blocker's cause (F-906), or what a new
    * target changed (F-805). The panel that holds it shows it and clears the
@@ -198,10 +198,14 @@ export class View {
     this.layoutForm = form;
   }
 
-  /** Asks the viewport to frame the faces `faces` of `part`, or all of the part, and shows the part if it was hidden. */
-  frame(part: string, faces: string[] | null): void {
+  /**
+   * Asks the viewport to frame the faces `faces` of `part`, or all of the
+   * part, and shows the part if it was hidden. Faces stand beside a card that
+   * covers `card` px of the view at the right.
+   */
+  frame(part: string, faces: string[] | null, card = 0): void {
     this.setHidden([part], false);
-    this.focus = { part, faces: faces && [...faces], seq: (this.focus?.seq ?? 0) + 1 };
+    this.focus = { part, faces: faces && [...faces], seq: (this.focus?.seq ?? 0) + 1, card };
   }
 
   /**

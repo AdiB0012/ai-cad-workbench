@@ -6,6 +6,10 @@
 //! finding they accepted with the one a check gives now. A new place, a
 //! worse value, another limit or a failure is a new question, and the
 //! warning is back. A finding that got better stays accepted.
+//!
+//! A fix the app offers is measured the same way (F-505): [`is_new`] says
+//! whether a check finds something after it that it did not before, and
+//! [`helps`] whether the finding it is for goes, or some of its places do.
 
 use crate::{Check, CheckResult, LENGTH_SLACK_MM, Status};
 
@@ -36,6 +40,38 @@ pub fn covers(accepted: &CheckResult, now: &CheckResult) -> bool {
         && same_limits(accepted, now)
         && no_new_place(accepted, now)
         && no_worse(accepted, now)
+}
+
+/// Whether `now` finds something that `before`, the same check on the part
+/// as it was, did not: another place, a worse value, or a finding where there
+/// was none. A note counts too.
+pub fn is_new(before: Option<&CheckResult>, now: &CheckResult) -> bool {
+    let known = |before: &CheckResult| {
+        now.status <= before.status
+            && same_limits(before, now)
+            && no_new_place(before, now)
+            && no_worse(before, now)
+            && no_larger(before, now)
+    };
+    now.status != Status::Pass && !before.is_some_and(known)
+}
+
+/// Whether the finding `before` is gone in `now`, or holds less: a milder
+/// one, or the same at fewer places.
+pub fn helps(before: &CheckResult, now: &CheckResult) -> bool {
+    let places = |r: &CheckResult| {
+        let listed = |names: &Option<Vec<String>>| names.as_ref().map_or(0, Vec::len);
+        listed(&r.faces) + listed(&r.zones) + r.unnamed_count.unwrap_or(0) as usize
+    };
+    now.status < before.status || (!is_new(Some(before), now) && places(now) < places(before))
+}
+
+/// The part reaches no further past the usable volume than it did.
+fn no_larger(before: &CheckResult, now: &CheckResult) -> bool {
+    let within = |a: &Vec<f64>, b: &Vec<f64>| {
+        a.len() == b.len() && a.iter().zip(b).all(|(a, b)| *b <= a + SAME_MM)
+    };
+    both(&before.excess_mm, &now.excess_mm, within)
 }
 
 fn same_limits(accepted: &CheckResult, now: &CheckResult) -> bool {
@@ -250,6 +286,69 @@ mod tests {
             ..seen.clone()
         };
         assert!(!covers(&seen, &hole));
+    }
+
+    /// F-505: a fix is offered when it helps and nothing new comes up.
+    #[test]
+    fn a_finding_is_new_when_it_was_not_there_before() {
+        let pass = CheckResult {
+            faces: faces(&[]),
+            ..overhang(30.0, &[])
+        };
+        let pass = CheckResult {
+            status: Status::Pass,
+            ..pass
+        };
+        let one = overhang(60.0, &["ledge.start"]);
+        let two = overhang(60.0, &["ledge.start", "nose.start"]);
+        assert!(!is_new(None, &pass) && !is_new(Some(&one), &pass));
+        assert!(is_new(None, &one) && is_new(Some(&pass), &one));
+        assert!(!is_new(Some(&two), &one) && is_new(Some(&one), &two));
+        assert!(is_new(Some(&one), &overhang(70.0, &["ledge.start"])));
+        // A note is a finding too, and a warning that fails is a new one.
+        let as_status = |status| CheckResult {
+            status,
+            ..one.clone()
+        };
+        assert!(is_new(Some(&pass), &as_status(Status::Note)));
+        assert!(!is_new(Some(&one), &as_status(Status::Note)));
+        assert!(is_new(Some(&one), &as_status(Status::Fail)));
+        // A part that is too big may not get bigger along another axis.
+        let big = |excess: [f64; 3]| CheckResult {
+            excess_mm: Some(excess.to_vec()),
+            ..CheckResult::new(Check::BuildVolume, Status::Fail)
+        };
+        assert!(!is_new(
+            Some(&big([54.0, 0.0, 0.0])),
+            &big([10.0, 0.0, 0.0])
+        ));
+        assert!(is_new(Some(&big([54.0, 0.0, 0.0])), &big([0.0, 54.0, 0.0])));
+    }
+
+    #[test]
+    fn a_fix_helps_when_the_finding_goes_or_loses_a_place() {
+        let two = overhang(60.0, &["ledge.start", "nose.start"]);
+        let gone = CheckResult {
+            status: Status::Pass,
+            faces: faces(&[]),
+            ..two.clone()
+        };
+        assert!(helps(&two, &gone));
+        assert!(helps(&two, &overhang(60.0, &["ledge.start"])));
+        assert!(!helps(&two, &two));
+        // Milder at the same places is no fix, nor is another place.
+        assert!(!helps(
+            &two,
+            &overhang(50.0, &["ledge.start", "nose.start"])
+        ));
+        assert!(!helps(&two, &overhang(60.0, &["wing.start"])));
+        assert!(!helps(&two, &overhang(80.0, &["ledge.start"])));
+        // A face no feature named is a place as well.
+        let and = |more: u32| CheckResult {
+            unnamed_count: Some(more).filter(|n| *n > 0),
+            ..overhang(60.0, &["ledge.start"])
+        };
+        assert!(helps(&and(1), &and(0)));
     }
 
     #[test]

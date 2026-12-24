@@ -3,7 +3,8 @@
   // its target, with green, yellow and red badges. A finding that names
   // faces has a Show button, which selects them and frames them in the
   // viewport. A note, such as a sharp corner, shows one too, but leaves the
-  // part green. The checks that found nothing of their kind, such as no
+  // part green. A warning and a failure have a Fix button, which looks for
+  // what helps; the card over the model shows it (F-505). The checks that found nothing of their kind, such as no
   // bridge, share one line. A check that could not run shows an empty badge
   // and why.
   // A part whose holes take their size from a default fit table, or from
@@ -33,6 +34,7 @@
   import type { CheckName, CheckResult, EditResult, FitFlag, PartChecks } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
   import { fitsDetail, fitsLabel, fitsStep } from '../lib/fits';
+  import { FIX_CARD_PX, fixable } from '../lib/fixes';
   import { t } from '../lib/i18n/index.svelte';
   import { showsOrientation } from '../lib/orientation';
   import { jumpTo } from '../lib/reveal';
@@ -147,10 +149,8 @@
   // (AC-23), so these buttons are the only way to it.
   const acceptId = (part: string, check: CheckName) => `checks.accept.${part}.${check}`;
   const withdrawId = (part: string, check: CheckName) => `checks.withdraw.${part}.${check}`;
-  const rowOf = (part: string, check: CheckName) =>
-    [...(root?.querySelectorAll<HTMLElement>('section.part') ?? [])]
-      .find((s) => s.dataset.part === part)
-      ?.querySelector<HTMLElement>(`li[data-check="${check}"]`);
+  const sectionOf = (part: string) => [...(root?.querySelectorAll<HTMLElement>('section.part') ?? [])].find((s) => s.dataset.part === part);
+  const rowOf = (part: string, check: CheckName) => sectionOf(part)?.querySelector<HTMLElement>(`li[data-check="${check}"]`);
 
   /** The open form of the warning the user is accepting. */
   let accepting = $state<Accepting | null>(null);
@@ -173,9 +173,9 @@
     if (held) void tick().then(() => focusRow(form.part, form.check));
   });
 
-  /** Moves the focus a closed form or a clicked button lost to its row. */
+  /** Moves the focus a closed form or a clicked button lost to its row, or to the part once the check found nothing of its kind. */
   function focusRow(part: string, check: CheckName): void {
-    if (document.activeElement === document.body) rowOf(part, check)?.focus();
+    if (document.activeElement === document.body) (rowOf(part, check) ?? sectionOf(part))?.focus();
   }
 
   async function openAccept(part: string, check: CheckName): Promise<void> {
@@ -217,6 +217,41 @@
     // The clicked button goes with it, so its row takes the focus.
     focusRow(part, check);
   }
+
+  // Fix… looks for what helps and previews the first of it (F-505). It
+  // waits while a change does, as the core does: a fix needs the staged model.
+  const fixId = (part: string, check: CheckName) => `checks.fix.${part}.${check}`;
+  const fixes = (part: PartChecks, result: CheckResult) => fixable(result) && !acceptedOf(part, result.check);
+  $effect.pre(() => {
+    const removes = core.checks.flatMap((part) =>
+      part.results
+        .filter((result) => fixes(part, result))
+        .map(({ check, faces }) =>
+          actions.register({
+            id: fixId(part.part, check),
+            label: () => 'fix.finding',
+            title: () => 'fix.findingTitle',
+            params: () => ({ part: part.part, check: checkName(check) }),
+            enabled: () => core.pending === 0 && core.pendingChange === null && core.chat.turn === null,
+            run: () => {
+              // The place shows beside the card, so the preview does too.
+              if (faces?.length) view.frame(part.part, faces, FIX_CARD_PX);
+              void core.fixFinding(part.part, check);
+            },
+          }),
+        ),
+    );
+    return () => removes.forEach((remove) => remove());
+  });
+
+  // The card of the fixes took the focus; when it closes, its row has it again.
+  let fixing: { part: string; check: CheckName } | null = null;
+  $effect(() => {
+    const finding = core.fixes?.finding;
+    const closed = fixing;
+    fixing = finding ? { part: finding.part, check: finding.result.check } : null;
+    if (closed && !finding) void tick().then(() => focusRow(closed.part, closed.check));
+  });
 
   $effect.pre(() => {
     const removes = core.checks.flatMap((part) =>
@@ -316,6 +351,7 @@
                   {#if accepted}<span class="accepted">{acceptedLine(accepted)}</span>{/if}
                 </span>
                 {#if shows(result)}<ActionButton id={showId(part.part, result)} variant="text" />{/if}
+                {#if fixes(part, result) && !answering}<ActionButton id={fixId(part.part, result.check)} variant="text" />{/if}
                 {#if accepted}
                   <ActionButton id={withdrawId(part.part, result.check)} variant="text" />
                 {:else if result.status === 'warn' && !answering}
@@ -452,8 +488,9 @@
     width: 170px;
     font-weight: 500;
   }
+  /* Narrow enough that three buttons in German still leave the status its place. */
   .part :global(.detail) {
-    flex: 1 1 260px;
+    flex: 1 1 200px;
     color: var(--muted);
     overflow-wrap: anywhere;
   }

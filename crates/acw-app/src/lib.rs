@@ -187,6 +187,7 @@ pub fn builder<R: Runtime>(builder: tauri::Builder<R>, shell: Shell) -> tauri::B
             commands::chat_accept,
             commands::chat_reject,
             commands::fix_search,
+            commands::fix_finding,
             commands::fix_preview,
             commands::fix_back,
             commands::fix_accept,

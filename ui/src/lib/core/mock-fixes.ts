@@ -4,13 +4,26 @@
 // removing the feature; src/lib/fixes.test.ts covers the wording of the
 // others, and crates/acw-app/tests/recovery.rs the search on the real kernel.
 import { brokenInput } from './mock-model';
-import type { FeaturePlace, FeatureView, Fix, InputValue, MadeFor, ParameterView, PartView, ToolError } from './types';
+import type { Laid } from './mock-orientation';
+import type {
+  CheckResult,
+  FeaturePlace,
+  FeatureView,
+  Fix,
+  InputValue,
+  MadeFor,
+  OrientationWay,
+  ParameterView,
+  PartView,
+  ToolError,
+} from './types';
 
 /** The parts, the parameters and the project's default target, as the mocked core keeps a model. */
 interface Model {
   parts: PartView[];
   parameters: ParameterView[];
   made_for: MadeFor | null;
+  laid?: Record<string, Laid>;
 }
 
 /** A change the mocked core refused: the call, and the model it would have made. */
@@ -92,6 +105,40 @@ export function mockFixes(error: ToolError, model: Model, refused: MockRefused |
   if (builds(without)) {
     const change = refused ? (own ? 'dropped' : 'kept') : null;
     found.push({ fix: { kind: 'remove', features: gone.map((id) => ({ part, feature: id })), change }, model: without });
+  }
+  return found;
+}
+
+/**
+ * The fixes for what a print check found at `part` of `model` (F-505). The
+ * mock knows a roof for a hole on its side and turning the part, whose
+ * `ways` the orientation gives; none of them when a test wrote the finding
+ * itself. crates/acw-app/tests/print_fixes.rs has every kind on the real
+ * kernel.
+ */
+export function mockFindingFixes(part: string, result: CheckResult, model: Model, ways: OrientationWay[]): MockFix[] {
+  const passed = { check: result.check, status: 'pass' as const, faces: [] };
+  const found: MockFix[] = [];
+  if (result.check === 'horizontal_hole') {
+    const named = new Set((result.faces ?? []).map((face) => face.split(/[.[]/)[0]!));
+    const holes = (model.parts.find((p) => p.id === part)?.features ?? [])
+      .filter((f) => f.kind === 'hole' && named.has(f.id))
+      .map((f) => f.id);
+    for (const shape of holes.length > 0 ? (['teardrop', 'flat'] as const) : []) {
+      const roof = { shape, toward_deg: 90 };
+      const closed = withFeatures(model, part, (features) =>
+        features.map((f) => (holes.includes(f.id) ? { ...f, inputs: { ...f.inputs, roof } } : f)),
+      );
+      found.push({ fix: { kind: 'roof', holes, shape, result: { ...passed, limit_mm: result.limit_mm } }, model: closed });
+    }
+  }
+  const way = ways.find((w) => !w.chosen && w.fits && w.face !== null && w.overhang_deg <= (result.limit_deg ?? 45));
+  if (way?.face) {
+    const laid = { ...model.laid, [part]: { ...model.laid?.[part], face: way.face, up: undefined } };
+    found.push({
+      fix: { kind: 'turn', face: way.face, result: { ...passed, angle_deg: way.overhang_deg, limit_deg: result.limit_deg } },
+      model: { ...model, laid },
+    });
   }
   return found;
 }

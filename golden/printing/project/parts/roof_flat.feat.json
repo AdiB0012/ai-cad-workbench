@@ -1,0 +1,112 @@
+{
+  "aliases": {},
+  "bodies": [
+    "main"
+  ],
+  "features": [
+    {
+      "entities": [
+        {
+          "id": "e0",
+          "line": {
+            "from": [
+              "0 mm",
+              "0 mm"
+            ],
+            "to": [
+              "30 mm",
+              "0 mm"
+            ]
+          }
+        },
+        {
+          "id": "e1",
+          "line": {
+            "from": [
+              "30 mm",
+              "0 mm"
+            ],
+            "to": [
+              "30 mm",
+              "30 mm"
+            ]
+          }
+        },
+        {
+          "id": "e2",
+          "line": {
+            "from": [
+              "30 mm",
+              "30 mm"
+            ],
+            "to": [
+              "0 mm",
+              "30 mm"
+            ]
+          }
+        },
+        {
+          "id": "e3",
+          "line": {
+            "from": [
+              "0 mm",
+              "30 mm"
+            ],
+            "to": [
+              "0 mm",
+              "0 mm"
+            ]
+          }
+        }
+      ],
+      "id": "section",
+      "intent": "p28",
+      "on": {
+        "plane": "XZ"
+      },
+      "type": "sketch"
+    },
+    {
+      "distance": "16 mm",
+      "id": "block",
+      "intent": "p28",
+      "operation": "new",
+      "profile": "section",
+      "type": "extrude"
+    },
+    {
+      "entities": [
+        {
+          "circle": {
+            "centre": [
+              "15 mm",
+              "14 mm"
+            ],
+            "d": "bore_d",
+            "roof": {
+              "shape": "flat",
+              "toward": "90 deg"
+            }
+          },
+          "id": "rim"
+        }
+      ],
+      "id": "bore_sketch",
+      "intent": "p29",
+      "on": {
+        "plane": "XZ"
+      },
+      "type": "sketch"
+    },
+    {
+      "distance": "16 mm",
+      "id": "bore",
+      "intent": "p29",
+      "operation": "cut",
+      "profile": "bore_sketch",
+      "type": "extrude"
+    }
+  ],
+  "part": "roof_flat",
+  "schema_version": 1
+}

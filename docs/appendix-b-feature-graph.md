@@ -4,7 +4,7 @@ Dec 24, 2026
 
 ## Document information
 
-**Version.** 0.19, draft for review. It completes Pflichtenheft version 0.3, section 5, and architecture version 0.2, "Geometry worker, feature graph and stable references". A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.20, draft for review. It completes Pflichtenheft version 0.3, section 5, and architecture version 0.2, "Geometry worker, feature graph and stable references". A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** The R0 reference tests ACW-17 (inside one part) and ACW-18 (between two parts), in `spike/references/`. Their README has the measurements behind the rules in section 5.
 
@@ -15,6 +15,17 @@ Dec 24, 2026
 - `spike/appendix-b/check_graph.py` checks a part file against the schema and the rules in section 6.
 
 From R1, the schema in `schemas/` is generated from the Rust definition, and it must accept the same files (NF-24).
+
+### Changes in version 0.20
+
+Version 0.20 gives a round hole a shape that prints without support (ACW-108, F-505).
+
+| Area | Change |
+| --- | --- |
+| 4.2 | A `circle` may hold a `roof`: a teardrop or a flat top. New: "Roofs", with the names of its sides. |
+| 4.3 | A `hole` may hold a `roof`, and `bridge`, a layer that closes a narrower hole over it. The schema version stays at 1, since no release reads version 1 yet. |
+| 5.1 | New roles: `roof` and `bridge`. |
+| 6 | Rule 14 says which holes take which. |
 
 ### Changes in version 0.19
 
@@ -295,7 +306,7 @@ Hole positions use the same frame on the face they are drilled into. Standard pa
 | --- | --- | --- |
 | `line` | `from`, `to` | A straight line |
 | `arc` | `from`, `through`, `to` | The arc through the three points |
-| `circle` | `centre`, `d` | A circle by its diameter |
+| `circle` | `centre`, `d`, optional `roof` | A circle by its diameter, or a round hole that closes over without support ("Roofs" below) |
 | `point` | `at` | A point, such as a hole's centre |
 | `rect` | `centre`, `length`, `width`, optional `corner_radius`, optional `angle` | A rectangle with sharp corners, or with round ones of `corner_radius` |
 | `slot` | `centre`, `between_centres`, `width`, optional `angle` | A straight slot with round ends, `between_centres` from the middle of one end to that of the other |
@@ -319,6 +330,17 @@ Each side of a shape has a fixed name. It stays when a size changes, so the face
 
 For example, `{"id": "plate", "rect": {"centre": ["0 mm", "0 mm"], "length": "plate_l", "width": "40 mm", "corner_radius": "5 mm"}}`, extruded as `floor`, gives the faces `floor.side[plate.south]`, `floor.side[plate.south_east]` and so on, and an edge between `floor.end` and `floor.side[plate.north]` stays rounded when the corner radius changes.
 
+**Roofs.** The top of a round hole that lies on its side hangs over as it prints. A `roof` closes it with flat sides that need no support (F-505). A `circle` and a `hole` (section 4.3) take one, with the same fields:
+
+| Field | Holds |
+| --- | --- |
+| `shape` | `teardrop`: two sides that meet in an edge. `flat`: the same sides, cut off level at the height of the circle |
+| `toward` | The way the roof points, which is up as the part prints: an angle from the frame's first axis toward the second |
+
+- Both sides lean 45 degrees from `toward`. They run on from the round wall without a corner, so the hole keeps its diameter everywhere it is round: over three quarters of the circle. Nothing of the circle is lost. The edge of a teardrop stands 1.41 times the radius from the centre, and a flat top is 0.83 times the radius wide.
+- The core works out the outline from the diameter and `toward` (AD-04). It does not know which way is up: `toward` is a number, and a part that is turned later keeps it.
+- The round side of a circle `c` keeps the name `side[c]`. Its flat sides are `side[c.left]` and `side[c.right]`, seen along `toward` with the frame's normal up, and `side[c.flat]`.
+
 ### 4.3 Feature types
 
 Every feature type of F-101 is here. "Output names" are the faces a feature names when it makes them (section 5.1). Here `f` is the feature id, and `<curve>` the name of a curve of the sketch: the id of a line, an arc or a circle, or `<shape>.<side>` for a side of a shape (section 4.2).
@@ -336,7 +358,7 @@ Every feature type of F-101 is here. "Output names" are the faces a feature name
 | `boolean` | `operation` (`add`, `cut`, `intersect`), `tool` (a body id). The tool body is used up | none; the feature's body takes the names of both bodies |
 | `pattern` | `features` (earlier feature ids), and either `linear` (`direction`, `count`, `spacing`) or `polar` (`axis`, `count`, `angle`, default 360 deg). `count` includes the original | `f[i]/<name>` for copy `i` (1 to count − 1) of every name of the patterned features; the originals keep their names |
 | `mirror` | `features`, `plane` | `f[1]/<name>` for every name of the mirrored features |
-| `hole` | `on` (a face); `at`: a list of points, each with an `id`, or a sketch whose point entities give the points and their ids and lie on the face's plane, or an interface's hole points; `kind`; `size`, or `diameter` (only for `plain`); optional `depth` | `f[<id>].wall`, `f[<id>].floor` (blind holes but a bearing seat), `f[<id>].nut` (a captive nut's pocket: its sides and its floor), `f[<id>].seat` (a bearing seat's floor, the shoulder its bearing sits on), `f[<id>].opening` (the hole through a bearing seat's shoulder) |
+| `hole` | `on` (a face); `at`: a list of points, each with an `id`, or a sketch whose point entities give the points and their ids and lie on the face's plane, or an interface's hole points; `kind`; `size`, or `diameter` (only for `plain`); optional `depth`; optional `roof`; optional `bridge` | `f[<id>].wall`, `f[<id>].roof` (the flat sides of its roof), `f[<id>].bridge` (the inner side of the layer that closes it), `f[<id>].floor` (blind holes but a bearing seat), `f[<id>].nut` (a captive nut's pocket: its sides and its floor), `f[<id>].seat` (a bearing seat's floor, the shoulder its bearing sits on), `f[<id>].opening` (the hole through a bearing seat's shoulder) |
 | `standard_part` | `on` (plane or face); `at`: a list of points, each with an `id`, or `{"sketch": id}`, whose point entities lie on the plane, or `{"hole": id}`, an earlier `hole` feature whose holes run square to the plane; `kind`; `size`; optional `style`; `length` (screws and shafts); optional `offset` along the plane's normal; optional `reverse` | `f[<id>].<role>`, with the roles in "Standard parts" below |
 | `pin` | `on` (a face); `at` as for a `hole`; `end` (`pin` or `hole`); `diameter`; `length`; `fit` (`press`, `sliding` or `loose`) | `f[<id>].outer` and `f[<id>].top` (a pin's side and tip); `f[<id>].wall` and `f[<id>].floor` (its hole's) |
 | `alignment_pin` | as for a `pin`; `diameter` is a dowel pin size (ISO 8734) | as for a `pin`, and `f[<id>].chamfer` (at the pin's tip, or at the hole's mouth) |
@@ -369,6 +391,15 @@ A hole is a cylinder drilled from its face into the part, against the face's out
 List entries that make faces carry ids: a hole's points, and a fillet's or chamfer's edge references. Names use these ids, never positions in a list. Deleting an entry therefore leaves the other names alone, and a reference to the deleted entry is `REF_NOT_FOUND`.
 
 Hole kinds follow F-503: `plain`, `clearance`, `heat_insert`, `tapped`, `captive_nut`, `bearing_seat`. Only `plain` and `clearance` take a `depth`; a missing one means through. The core takes the other kinds' depths from the standard part and the fit table of `targets.lock`, and refuses a `depth` on them. A heat insert's hole is as deep as its maker's hole, a tapped hole goes twice its thread's diameter deep, and a bearing seat is as deep as its bearing is wide. A captive nut's hole goes through, with a hexagonal pocket at its start as deep as the nut. A bearing seat leaves a shoulder under its bearing, with a smaller hole through it. A hole's centre may lie in a round hole of its face that the new hole covers, coaxial and no wider, so a part can hold a bearing seat on each side of one shoulder (section 5.4).
+
+A hole's **`roof`** is the one of section 4.2, in the frame of its face. Its size stays the one the kind and the fit table give. Only a `plain`, a `clearance` and a `captive_nut` hole take one, the last for its screw hole: an insert, a thread and a bearing hold on to the wall all round, so theirs stays round.
+
+**`bridge`**, true or absent, closes a narrower hole over a counterbore with one layer (F-505). Where the counterbore opens downward, the ceiling round the narrower hole would hang over it as a ring. With the layer across, it prints as one bridge from side to side, and the user drills the layer out after the print. The layer is as thick as one layer of the target's print settings, or half the nozzle's diameter where they name none, so a hole with a `bridge` needs a target.
+
+- A blind hole closes what other holes cut out over its floor, so it comes after them in the list.
+- A captive nut closes its screw hole over the pocket, and a bearing seat its opening over the shoulder.
+- A hole that runs through is closed at the face it starts from, such as the floor of a counterbore an earlier feature cut.
+- A bridge that closes nothing is refused with `INVALID_INPUT`: nobody would drill it out. So is one over a counterbore that is open at its side, where it cuts the part's edge or another cut: the layer would stand out there, held on nothing.
 
 **Standard parts** are screws, nuts, heat inserts, ball bearings and shafts (F-401). They are references that stand beside the part's bodies, so a clearance or a seat can be measured against them. They are in no body: no feature cuts them or joins them, and volume, mass, bounding box, checks and exports leave them out. They cut nothing either: a screw needs its own `hole`.
 
@@ -463,6 +494,7 @@ name     = feature, [ "[", key, "]" ], ( ".", role | "/", name )
 role     = "start" | "end" | "side[" identifier, [ ".", identifier ] "]"
          | "face" | "face[" identifier "]"
          | "inner[" name "]" | "wall" | "floor" | "nut" | "seat" | "opening"
+         | "roof" | "bridge"
          | "top" | "bottom" | "outer" | "bore" | "flats" | "chamfer"
          | "head" | "under" | "shank" | "socket"
 key      = index | identifier      (an index for a pattern copy, an id for a hole,
@@ -471,7 +503,7 @@ key      = index | identifier      (an index for a pattern copy, an id for a hol
 feature  = identifier              index = digit, { digit }
 ```
 
-In `side[plate.south]`, the second identifier is a side of the shape `plate`.
+In `side[plate.south]`, the second identifier is a side of the shape `plate`, or of a circle's roof.
 
 Examples from the sample: `floor.end`, `floor.side[e_nose]`, `servo_inserts[front].wall`, `strap_holes[p_left].wall`, `vents[2]/vent[a].wall`, `axles[1]/axle_boss.side[c]`, `rail_round.face[rail]`.
 
@@ -551,6 +583,7 @@ The JSON Schema checks the structure. The core then checks:
 11. **Shapes.** A shape's sizes are above zero, and a polygon has 3 to 100 sides and exactly one width. A `corner_radius` is at most half the rectangle's shorter side. A side that the largest radius takes up has no face, so a reference to it is `REF_NOT_FOUND` in the rebuild.
 12. **Accepted warnings.** `accepted` holds at most one entry for each check and target. An entry whose faces are gone covers nothing. One that does not read, such as one without its `found`, is left out. Neither stops the rebuild.
 13. **Text.** A `text` holds 1 to 60 characters that the app's lettering has, one of them no space, and its `height` and `depth` are above zero. No mirror copies one.
+14. **Holes that print on their side.** A `roof` stands on a circle, or on a hole of the kind `plain`, `clearance` or `captive_nut`. A `bridge` stands on any hole but a `heat_insert` and a `tapped` one, and needs a target.
 
 A failed check is `INVALID_INPUT` and names the feature and the field.
 

@@ -1,0 +1,124 @@
+{
+  "features": [
+    {
+      "body": "main",
+      "entities": [
+        {
+          "id": "e0",
+          "line": {
+            "from_mm": [
+              0.0,
+              0.0
+            ],
+            "to_mm": [
+              40.0,
+              0.0
+            ]
+          }
+        },
+        {
+          "id": "e1",
+          "line": {
+            "from_mm": [
+              40.0,
+              0.0
+            ],
+            "to_mm": [
+              40.0,
+              20.0
+            ]
+          }
+        },
+        {
+          "id": "e2",
+          "line": {
+            "from_mm": [
+              40.0,
+              20.0
+            ],
+            "to_mm": [
+              0.0,
+              20.0
+            ]
+          }
+        },
+        {
+          "id": "e3",
+          "line": {
+            "from_mm": [
+              0.0,
+              20.0
+            ],
+            "to_mm": [
+              0.0,
+              0.0
+            ]
+          }
+        }
+      ],
+      "hash": "808e0363edd76fd3f942ba7929b2b8ca0bafd23d25758e499bc91c6df520bfd1",
+      "id": "outline",
+      "on": {
+        "offset_mm": 0.0,
+        "plane": "XY"
+      },
+      "type": "sketch"
+    },
+    {
+      "body": "main",
+      "direction": "normal",
+      "distance_mm": 8.0,
+      "hash": "74ff1cdf270729aa1cbf214929cb9d61c905db36ce0a5747e6bb814613ef9bed",
+      "id": "plate",
+      "operation": "new",
+      "profile": "outline",
+      "type": "extrude"
+    },
+    {
+      "body": "main",
+      "diameter_mm": 3.4,
+      "hash": "5da3c4bc8bc0a6c4e7347eadacdabe0028afa0bbb1ef5c9c485d9476d07f1c42",
+      "id": "screw",
+      "kind": "plain",
+      "on": {
+        "expect": "one",
+        "face": "plate.start"
+      },
+      "points": [
+        {
+          "at_mm": [
+            10.0,
+            -10.0
+          ],
+          "id": "a"
+        }
+      ],
+      "through": true,
+      "type": "hole"
+    },
+    {
+      "body": "main",
+      "depth_mm": 3.0,
+      "diameter_mm": 6.5,
+      "hash": "f223a881eaffa9d8e1bb36ecb0e2582205fb5581087a758d26df1a60e52b23dc",
+      "id": "head",
+      "kind": "plain",
+      "on": {
+        "expect": "one",
+        "face": "plate.start"
+      },
+      "points": [
+        {
+          "at_mm": [
+            10.0,
+            -10.0
+          ],
+          "id": "a"
+        }
+      ],
+      "through": false,
+      "type": "hole"
+    }
+  ],
+  "part": "counterbore_over"
+}

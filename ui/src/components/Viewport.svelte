@@ -833,7 +833,7 @@
         if (keys.size === 0) return;
         current.frameBodies(keys);
         framing.move();
-      } else if (current.frameFaces(facesNamed(shownStands(), focus.part, focus.faces))) {
+      } else if (current.frameFaces(facesNamed(shownStands(), focus.part, focus.faces), focus.card)) {
         view.focus = null;
         framing.move();
       }

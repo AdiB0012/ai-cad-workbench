@@ -28,7 +28,7 @@ pub enum PinEnd {
     Hole,
 }
 
-/// How a joint fits: the fit table's clearance its female end takes.
+/// How the joint fits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 #[schemars(inline)]
@@ -53,12 +53,10 @@ pub struct AddPinInput {
     pub on: FaceRef,
     pub at: HoleAt,
     pub end: PinEnd,
-    /// The pin's diameter, the same for both ends; the rules engine makes
-    /// the hole wider by the fit. An alignment pin takes a dowel pin size:
-    /// 2, 2.5, 3, 4, 5, 6, 8, 10, 12, 16 or 20 mm.
+    /// The pin's diameter. An alignment pin takes a dowel pin size: 2, 2.5, 3,
+    /// 4, 5, 6, 8, 10, 12, 16 or 20 mm.
     pub diameter_mm: PositiveLength,
-    /// How far the pin stands out of its face, the same for both ends; the
-    /// rules engine makes the hole deeper by the fit.
+    /// How far the pin stands out of its face.
     pub length_mm: PositiveLength,
     pub fit: FitClass,
 }
@@ -106,7 +104,7 @@ impl Tool for AddPin {
         risk: Risk::Safe,
         executor: &[Runs::Rules, Runs::Worker],
         fit_critical: true,
-        summary: "Pin joints by size and fit class (F-503). Each end is a call on its own part, with the same diameter, length and fit: end pin builds the pins as given; end hole cuts the holes they go into, which the rules engine makes wider and deeper by the fit from the part's fit table in targets.lock (AD-04, AD-13).",
+        summary: "Pin joints by size and fit class (F-503). Each end is a call on its own part, with the same diameter, length and fit: end pin builds the pins as given; end hole cuts the holes they go into, which the rules engine makes wider and deeper by the fit from the part's fit table (AD-04, AD-13).",
         requirements: &["F-503", "F-501", "F-101"],
         errors: &FEATURE_ERRORS,
     };

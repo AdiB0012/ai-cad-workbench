@@ -1,0 +1,102 @@
+{
+  "aliases": {},
+  "bodies": [
+    "main"
+  ],
+  "features": [
+    {
+      "entities": [
+        {
+          "id": "e0",
+          "line": {
+            "from": [
+              "0 mm",
+              "0 mm"
+            ],
+            "to": [
+              "40 mm",
+              "0 mm"
+            ]
+          }
+        },
+        {
+          "id": "e1",
+          "line": {
+            "from": [
+              "40 mm",
+              "0 mm"
+            ],
+            "to": [
+              "40 mm",
+              "20 mm"
+            ]
+          }
+        },
+        {
+          "id": "e2",
+          "line": {
+            "from": [
+              "40 mm",
+              "20 mm"
+            ],
+            "to": [
+              "0 mm",
+              "20 mm"
+            ]
+          }
+        },
+        {
+          "id": "e3",
+          "line": {
+            "from": [
+              "0 mm",
+              "20 mm"
+            ],
+            "to": [
+              "0 mm",
+              "0 mm"
+            ]
+          }
+        }
+      ],
+      "id": "outline",
+      "intent": "p30",
+      "on": {
+        "plane": "XY"
+      },
+      "type": "sketch"
+    },
+    {
+      "distance": "8 mm",
+      "id": "plate",
+      "intent": "p30",
+      "operation": "new",
+      "profile": "outline",
+      "type": "extrude"
+    },
+    {
+      "edges": [
+        {
+          "edge": [
+            "plate.end",
+            "plate.side[e0]"
+          ],
+          "id": "top"
+        },
+        {
+          "edge": [
+            "plate.start",
+            "plate.side[e0]"
+          ],
+          "id": "bottom"
+        }
+      ],
+      "id": "round",
+      "intent": "p31",
+      "radius": "2 mm",
+      "type": "fillet"
+    }
+  ],
+  "part": "fillet_over",
+  "schema_version": 1
+}
