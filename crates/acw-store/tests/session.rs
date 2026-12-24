@@ -543,6 +543,35 @@ fn the_skeleton_and_the_placements_are_saved_and_read_back() {
                 .set_placement("wheel_fl", wheel.clone()),
             &mut transactions,
         );
+        // The clearance is there only while the user asks for one (F-112).
+        let clearance = || {
+            fs::read_to_string(&assembly)
+                .unwrap()
+                .contains("clearance_mm")
+        };
+        assert!(!clearance());
+        edit(
+            ChangeSet::default().set_clearance(Some(0.5)),
+            &mut transactions,
+        );
+        assert!(clearance());
+    }
+    assert_eq!(ready(&root).transactions.state().clearance_mm(), Some(0.5));
+    {
+        let mut opened = ready(&root);
+        let revision = opened.transactions.revision();
+        let none = ChangeSet::default().set_clearance(None);
+        opened
+            .transactions
+            .edit(
+                Source::Hand,
+                "Edit",
+                none,
+                revision,
+                opened.session.journal(),
+            )
+            .unwrap();
+        opened.session.autosave(&opened.transactions).unwrap();
     }
     assert_eq!(
         fs::read_to_string(&assembly).unwrap(),
@@ -659,6 +688,11 @@ fn a_broken_layout_file_names_the_file_and_the_problem() {
             layout::ASSEMBLY,
             r#"{"schema_version": 1, "placements": {"a": {"part": "a"}}}"#,
             "missing field `on`",
+        ),
+        (
+            layout::ASSEMBLY,
+            r#"{"schema_version": 1, "placements": {}, "clearance_mm": 0}"#,
+            "above 0 mm",
         ),
         (
             layout::COMPONENTS,

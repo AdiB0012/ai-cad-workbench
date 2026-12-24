@@ -183,6 +183,10 @@ impl Geometry for Timed {
         self.geometry.check(request)
     }
 
+    fn collide(&mut self, request: &Value) -> Result<Value, ToolError> {
+        self.geometry.collide(request)
+    }
+
     fn aside(&self) -> Option<Arc<dyn Aside>> {
         self.geometry.aside()
     }

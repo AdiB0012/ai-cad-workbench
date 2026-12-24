@@ -124,6 +124,97 @@
       ],
       "type": "object"
     },
+    "CollisionFinding": {
+      "additionalProperties": false,
+      "description": "Two things that do not go together. With one place on both sides, it is a\nbought part in the way of the part it is in, or of another one there.",
+      "properties": {
+        "a": {
+          "$ref": "#/$defs/CollisionSide"
+        },
+        "at_mm": {
+          "description": "Where, in the project's space: the middle of the overlap or the gap.",
+          "items": {
+            "format": "double",
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        },
+        "b": {
+          "$ref": "#/$defs/CollisionSide"
+        },
+        "gap_mm": {
+          "format": "double",
+          "type": "number"
+        },
+        "kind": {
+          "oneOf": [
+            {
+              "enum": [
+                "overlap"
+              ],
+              "type": "string"
+            },
+            {
+              "const": "too_close",
+              "description": "Apart, but nearer than the clearance.",
+              "type": "string"
+            }
+          ]
+        },
+        "size_mm": {
+          "description": "Length, width and height of the overlap, the longest first: the last\nis about how far the parts have to come apart.",
+          "items": {
+            "format": "double",
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        },
+        "volume_mm3": {
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "kind",
+        "a",
+        "b",
+        "at_mm"
+      ],
+      "type": "object"
+    },
+    "CollisionSide": {
+      "additionalProperties": false,
+      "description": "One of the two things that meet.",
+      "properties": {
+        "faces": {
+          "description": "Its faces there, the one with the most to do with it first.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "item": {
+          "description": "The bought part in it that meets the other, such as a screw; left out\nfor the printed part itself.",
+          "type": "string"
+        },
+        "part": {
+          "type": "string"
+        },
+        "place": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "place",
+        "part",
+        "faces"
+      ],
+      "type": "object"
+    },
     "FeatureCorrection": {
       "additionalProperties": false,
       "description": "The correction of one feature.",
@@ -496,6 +587,26 @@
       },
       "required": [
         "check",
+        "reason"
+      ],
+      "type": "object"
+    },
+    "PlacesNotCompared": {
+      "additionalProperties": false,
+      "description": "Places that could not be compared, with the reason.",
+      "properties": {
+        "places": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "places",
         "reason"
       ],
       "type": "object"
@@ -5818,7 +5929,183 @@
         "F-203"
       ],
       "risk": "safe",
-      "summary": "Asks the user at most 3 focused questions (F-203). The turn ends and waits for the answers.",
+      "summary": "Asks the user (F-203). The turn ends and waits for the answers.",
+      "version": 1
+    },
+    {
+      "effect": "read",
+      "errors": [
+        "INVALID_INPUT",
+        "LIMIT_EXCEEDED",
+        "WORKER_CRASHED"
+      ],
+      "example": {
+        "input": {
+          "clearance_mm": 0.5,
+          "places": [
+            "wheel_fl",
+            "wheel_fr"
+          ]
+        },
+        "measure": {
+          "clearance_mm": 0.5,
+          "finding_count": 2,
+          "findings": [
+            {
+              "a": {
+                "faces": [
+                  "floor.side[n]"
+                ],
+                "part": "chassis",
+                "place": "chassis"
+              },
+              "at_mm": [
+                215.0,
+                79.5,
+                30.0
+              ],
+              "b": {
+                "faces": [
+                  "rim.start"
+                ],
+                "part": "wheel",
+                "place": "wheel_fl"
+              },
+              "kind": "overlap",
+              "size_mm": [
+                57.4,
+                8.0,
+                1.0
+              ],
+              "volume_mm3": 412.6
+            },
+            {
+              "a": {
+                "faces": [
+                  "screws[a].head"
+                ],
+                "item": "screws[a]",
+                "part": "chassis",
+                "place": "chassis"
+              },
+              "at_mm": [
+                215.0,
+                -79.85,
+                30.0
+              ],
+              "b": {
+                "faces": [
+                  "rim.start"
+                ],
+                "part": "wheel",
+                "place": "wheel_fr"
+              },
+              "gap_mm": 0.3,
+              "kind": "too_close"
+            }
+          ],
+          "not_compared_count": 0,
+          "touching": [
+            [
+              "chassis",
+              "motor_mount"
+            ]
+          ],
+          "touching_count": 1
+        }
+      },
+      "executor": [
+        "worker",
+        "rules"
+      ],
+      "fit_critical": false,
+      "group": "analysis",
+      "id": "check_collisions@1",
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "clearance_mm": {
+            "description": "Default: the project's own.",
+            "format": "double",
+            "maximum": 100,
+            "minimum": 0,
+            "type": "number"
+          },
+          "places": {
+            "description": "Only these, against all the rest.",
+            "items": {
+              "$ref": "#/$defs/id"
+            },
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "measure": {
+        "additionalProperties": false,
+        "properties": {
+          "clearance_mm": {
+            "description": "The clearance the parts were checked with; without one, only\noverlaps are findings.",
+            "format": "double",
+            "type": "number"
+          },
+          "finding_count": {
+            "description": "The first 20 are listed.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "findings": {
+            "description": "The overlaps, the largest first, then the gaps, the smallest first.",
+            "items": {
+              "$ref": "#/$defs/CollisionFinding"
+            },
+            "type": "array"
+          },
+          "not_compared": {
+            "items": {
+              "$ref": "#/$defs/PlacesNotCompared"
+            },
+            "type": "array"
+          },
+          "not_compared_count": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "touching": {
+            "description": "The pairs of places whose parts touch. That is no finding: a wheel\nsits on its axle.",
+            "items": {
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "type": "array"
+          },
+          "touching_count": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "findings",
+          "finding_count",
+          "touching_count",
+          "not_compared_count"
+        ],
+        "type": "object"
+      },
+      "name": "check_collisions",
+      "requirements": [
+        "F-112"
+      ],
+      "risk": "safe",
+      "summary": "Which placed parts overlap, or are nearer than the clearance (F-112).",
       "version": 1
     },
     {
@@ -6835,7 +7122,7 @@
         "F-402"
       ],
       "risk": "safe",
-      "summary": "Motors, servos, batteries and other bought parts in the user's library, with their sizes (F-400).",
+      "summary": "Bought parts in the user's library, such as motors and batteries, with their sizes (F-400).",
       "version": 1
     },
     {
@@ -7104,7 +7391,7 @@
         "F-117"
       ],
       "risk": "safe",
-      "summary": "The model summary (F-307): parts, feature trees, parameters, skeleton, places, targets and open warnings.",
+      "summary": "The model summary as it is now, in the detail asked for (F-307).",
       "version": 1
     },
     {
@@ -8477,6 +8764,59 @@
       "effect": "propose",
       "errors": [
         "INVALID_INPUT",
+        "DENIED"
+      ],
+      "example": {
+        "input": {
+          "clearance_mm": 0.5
+        },
+        "measure": {
+          "clearance_mm": 0.5
+        }
+      },
+      "executor": [
+        "core"
+      ],
+      "fit_critical": false,
+      "group": "modeling",
+      "id": "set_clearance@1",
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "clearance_mm": {
+            "description": "Parts nearer to each other than this are a finding of the collision\ncheck. Left out: only parts that overlap are.",
+            "exclusiveMinimum": 0,
+            "format": "double",
+            "maximum": 100,
+            "type": "number"
+          }
+        },
+        "type": "object"
+      },
+      "measure": {
+        "additionalProperties": false,
+        "description": "What `set_clearance@1` reports.",
+        "properties": {
+          "clearance_mm": {
+            "description": "The clearance now; none when only overlaps count.",
+            "format": "double",
+            "type": "number"
+          }
+        },
+        "type": "object"
+      },
+      "name": "set_clearance",
+      "requirements": [
+        "F-112"
+      ],
+      "risk": "never_ai",
+      "summary": "The user sets how much air the project wants between any two placed parts, or that only an overlap counts.",
+      "version": 1
+    },
+    {
+      "effect": "propose",
+      "errors": [
+        "INVALID_INPUT",
         "LIMIT_EXCEEDED",
         "WORKER_CRASHED",
         "REF_NOT_FOUND",
@@ -9306,7 +9646,7 @@
               "additionalProperties": false,
               "properties": {
                 "axis": {
-                  "description": "size: the axis of the part's box.",
+                  "description": "One of the three base axes.",
                   "enum": [
                     "X",
                     "Y",
@@ -9320,7 +9660,7 @@
                   "description": "hole: the feature that makes the holes: add_hole, an add_extrude that\ncuts circles, or add_pin or add_alignment_pin with `end` hole."
                 },
                 "hole_kind": {
-                  "description": "hole: the kind of hole, as add_hole takes it. The hole of a pin has\nnone, and no size.",
+                  "description": "hole: as add_hole takes it. The hole of a pin has none, and no size.",
                   "enum": [
                     "plain",
                     "clearance",
@@ -9333,17 +9673,17 @@
                   "type": "string"
                 },
                 "id": {
-                  "$ref": "#/$defs/id",
-                  "description": "Unique in the plan."
+                  "$ref": "#/$defs/id"
                 },
                 "kind": {
-                  "description": "size: the part's extent along `axis`, within min_mm and max_mm.\nhole: every hole of `feature`, or its hole at `point`, is built,\nof `hole_kind` and `size` where given. Only a plain hole takes\nmin_mm and max_mm, for its diameter: the app's rules size every\nother hole. clearance: the shortest distance from the face\n`ref` to the face `to` is at least min_mm, and at most max_mm where\ngiven, but none to the floor of a hole whose depth the app decides.\nfits_target: the part fits its printer. checks_pass: every print\ncheck of the part passes. A warning fails it, so leave it out for a\npart whose overhang is meant, such as a snap hook's barb.",
+                  "description": "size: the part's extent along `axis`, within min_mm and max_mm.\nhole: every hole of `feature`, or its hole at `point`, is built,\nof `hole_kind` and `size` where given. Only a plain hole takes\nmin_mm and max_mm, for its diameter. clearance: the shortest\ndistance from the face `ref` to the face `to` is at least min_mm,\nand at most max_mm where given, but none to the floor of a hole\nwhose depth the app decides. fits_target: the part fits its printer.\nchecks_pass: every print check passes. A warning fails it, so leave\nit out where an overhang is meant, such as a snap hook's barb.\nno_collisions: placed parts do not overlap, nor come nearer than\nmin_mm where given; with `part`, that one alone.",
                   "enum": [
                     "size",
                     "hole",
                     "clearance",
                     "checks_pass",
-                    "fits_target"
+                    "fits_target",
+                    "no_collisions"
                   ],
                   "type": "string"
                 },
@@ -9360,20 +9700,19 @@
                 },
                 "point": {
                   "$ref": "#/$defs/id",
-                  "description": "hole: one hole, by the id of its add_hole point or of the circle it\nwas cut from."
+                  "description": "hole: one hole, by the id of its point or of the circle it was cut\nfrom."
                 },
                 "ref": {
                   "$ref": "#/$defs/face_name",
-                  "description": "clearance: the face to measure from, by its name or alias. An extrude `base`\nnames `base.start` on its sketch's plane, `base.end` at its far end\nand `base.side[e]` for each line, arc or circle `e` of the sketch. A\nrect or slot `e` has `base.side[e.south]`, east, north and west, its\nlength running east, and `e.south_east` at a round corner; a polygon\nhas `e.s1`, `e.s2` and so on. A pocket is an extrude too: its floor is\nits `.end`, or its `.start` when it is symmetric. A hole feature\n`bolt` names `bolt[a].wall` at its point `a`, and its floor\n`bolt[a].floor`, `bolt[a].seat` for a bearing seat, or `bolt[a].nut`\nfor a captive nut's pocket; a through hole has none."
+                  "description": "clearance: the face to measure from, by its name or alias. An extrude\n`base` has `base.start` on its sketch's plane, `base.end` at its far\nend and `base.side[e]` for each line, arc or circle `e`. A rect or\nslot `e` has `base.side[e.south]`, east, north and west, its length\nrunning east, and `e.south_east` at a round corner; a polygon `e.s1`,\n`e.s2` and so on. A pocket is an extrude too: its floor is its `.end`,\nor its `.start` when it is symmetric. A hole feature `bolt` has\n`bolt[a].wall` at its point `a`, and the floor `bolt[a].floor`,\n`bolt[a].seat` for a bearing seat, or `bolt[a].nut` for a captive nut;\na through hole has none."
                 },
                 "size": {
-                  "description": "hole: the screw or bearing size, as add_hole takes it.",
+                  "description": "hole: as add_hole takes it, such as M3 or 608.",
                   "pattern": "^[A-Za-z0-9][A-Za-z0-9.x-]*$",
                   "type": "string"
                 },
                 "to": {
-                  "$ref": "#/$defs/face_name",
-                  "description": "clearance: the face to measure to, named as `ref` is."
+                  "$ref": "#/$defs/face_name"
                 }
               },
               "required": [
@@ -9393,7 +9732,7 @@
             "type": "integer"
           },
           "parameters": {
-            "description": "The key sizes: parameters the user changes later with a slider, such\nas plate_length at 60 mm. Never a size the app's rules decide.",
+            "description": "The key sizes, such as plate_length at 60 mm. Never a size the app's\nrules decide.",
             "items": {
               "additionalProperties": false,
               "properties": {
@@ -9501,7 +9840,7 @@
         "F-204"
       ],
       "risk": "safe",
-      "summary": "Plan phase: the plan card with key sizes, steps and the assertions that prove success, which the core evaluates in Verify (F-204, AD-18). The user approves it.",
+      "summary": "The plan card: key sizes, steps and the assertions that prove success, which the core measures (F-204, AD-18).",
       "version": 1
     },
     {
@@ -9805,7 +10144,7 @@
         "F-503"
       ],
       "risk": "safe",
-      "summary": "The joints that fit where two pieces meet (F-507): how strong each kind is, whether it comes apart, glue or screws, and why a kind does not fit. One is recommended.",
+      "summary": "The joints that fit where two pieces meet (F-507): how strong each is, whether it comes apart and what it needs. One is recommended.",
       "version": 1
     }
   ]

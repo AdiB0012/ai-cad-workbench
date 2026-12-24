@@ -487,6 +487,9 @@ pub const QUERY: &str = "query";
 /// The worker's method that runs a part's print checks (F-504).
 pub const CHECK: &str = "check";
 
+/// The worker's method that compares placed parts (F-112).
+pub const COLLIDE: &str = "collide";
+
 /// How often a call is tried when the worker dies or runs out of time.
 #[derive(Clone, Copy)]
 enum Tries {
@@ -509,15 +512,19 @@ pub struct WorkerGeometry {
     /// While a stopped AI turn's call unwinds, calls fail at once instead of
     /// starting the worker again (F-209).
     halt: Option<Halt>,
-    /// The second worker, which answers beside the model (NF-05).
-    aside: Option<Arc<CheckWorker>>,
+    /// The supervisor has the second worker, which answers beside the model
+    /// (NF-05).
+    aside: bool,
 }
 
-/// The geometry worker [`CHECKS`]: it answers the print checks' questions
-/// while the model is free for the next command (NF-05).
+/// The geometry worker [`CHECKS`]: it answers the questions of the print
+/// checks and of the collision check while the model is free for the next
+/// command (NF-05).
 struct CheckWorker {
     supervisor: Arc<Supervisor>,
     runtime: tokio::runtime::Handle,
+    /// As [`WorkerGeometry`]'s.
+    meshes: Option<String>,
 }
 
 impl Aside for CheckWorker {
@@ -535,9 +542,13 @@ impl Aside for CheckWorker {
         let method = match question.method() {
             Method::Check => CHECK,
             Method::Query => QUERY,
+            Method::Collide => COLLIDE,
         };
         let answer = self.runtime.block_on(async {
-            let call = question.call().clone();
+            let call = match question.method() {
+                Method::Collide => with_meshes(question.call(), self.meshes.as_deref()),
+                Method::Check | Method::Query => question.call().clone(),
+            };
             let call = self.supervisor.call_with_retry(CHECKS, method, call);
             tokio::pin!(call);
             loop {
@@ -566,7 +577,7 @@ impl WorkerGeometry {
             meshes: None,
             project: None,
             halt: None,
-            aside: None,
+            aside: false,
         }
     }
 
@@ -574,10 +585,7 @@ impl WorkerGeometry {
     /// the supervisor must know, so no command waits for them (NF-05).
     #[must_use]
     pub fn with_checks_aside(mut self) -> Self {
-        self.aside = Some(Arc::new(CheckWorker {
-            supervisor: Arc::clone(&self.supervisor),
-            runtime: self.runtime.clone(),
-        }));
+        self.aside = true;
         self
     }
 
@@ -692,6 +700,14 @@ impl Geometry for WorkerGeometry {
             .map_err(|err| tool_error(&err))
     }
 
+    /// A comparison writes the shapes of the overlaps to the mesh cache. A
+    /// crash is tried once more on a fresh worker, as for a query.
+    fn collide(&mut self, request: &Value) -> Result<Value, ToolError> {
+        let with_meshes = with_meshes(request, self.meshes.as_deref());
+        self.call_method(COLLIDE, with_meshes, Tries::TwoWithin(CHECKS_LIMIT))
+            .map_err(|err| tool_error(&err))
+    }
+
     /// The worker writes the file to the project's cache, and the core
     /// copies it to `exports/`: a worker writes no project file
     /// (architecture, rule 7). A crash is tried once more, as for a query.
@@ -716,8 +732,13 @@ impl Geometry for WorkerGeometry {
     }
 
     fn aside(&self) -> Option<Arc<dyn Aside>> {
-        let aside = self.aside.clone()?;
-        Some(aside)
+        self.aside.then(|| {
+            Arc::new(CheckWorker {
+                supervisor: Arc::clone(&self.supervisor),
+                runtime: self.runtime.clone(),
+                meshes: self.meshes.clone(),
+            }) as Arc<dyn Aside>
+        })
     }
 
     fn starts(&self) -> u32 {

@@ -13,6 +13,7 @@ use crate::policy::{Context, Phase};
 use crate::registry::{Example, Problem, Registry, Tool, Validate};
 use crate::spec::{Effect, Group, Risk, Runs, ToolSpec};
 use crate::tools::add_hole::{HoleKind, Size};
+use crate::tools::set_clearance::WIDEST_MM;
 use crate::tools::set_parameter::Expression;
 use crate::types::*;
 
@@ -27,6 +28,7 @@ pub enum AssertionKind {
     Clearance,
     ChecksPass,
     FitsTarget,
+    NoCollisions,
 }
 
 impl AssertionKind {
@@ -37,6 +39,7 @@ impl AssertionKind {
             Self::Clearance => "clearance",
             Self::ChecksPass => "checks_pass",
             Self::FitsTarget => "fits_target",
+            Self::NoCollisions => "no_collisions",
         }
     }
 }
@@ -50,57 +53,57 @@ impl AssertionKind {
 #[serde(deny_unknown_fields)]
 #[schemars(inline)]
 pub struct Assertion {
-    /// Unique in the plan.
+    // Unique in the plan.
     pub id: Id,
     /// size: the part's extent along `axis`, within min_mm and max_mm.
     /// hole: every hole of `feature`, or its hole at `point`, is built,
     /// of `hole_kind` and `size` where given. Only a plain hole takes
-    /// min_mm and max_mm, for its diameter: the app's rules size every
-    /// other hole. clearance: the shortest distance from the face
-    /// `ref` to the face `to` is at least min_mm, and at most max_mm where
-    /// given, but none to the floor of a hole whose depth the app decides.
-    /// fits_target: the part fits its printer. checks_pass: every print
-    /// check of the part passes. A warning fails it, so leave it out for a
-    /// part whose overhang is meant, such as a snap hook's barb.
+    /// min_mm and max_mm, for its diameter. clearance: the shortest
+    /// distance from the face `ref` to the face `to` is at least min_mm,
+    /// and at most max_mm where given, but none to the floor of a hole
+    /// whose depth the app decides. fits_target: the part fits its printer.
+    /// checks_pass: every print check passes. A warning fails it, so leave
+    /// it out where an overhang is meant, such as a snap hook's barb.
+    /// no_collisions: placed parts do not overlap, nor come nearer than
+    /// min_mm where given; with `part`, that one alone.
     pub kind: AssertionKind,
-    // The part it is about.
+    // The part it is about. Only no_collisions does without.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub part: Option<Id>,
-    /// size: the axis of the part's box.
+    // size: the axis of the part's box.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub axis: Option<BaseAxis>,
     /// hole: the feature that makes the holes: add_hole, an add_extrude that
     /// cuts circles, or add_pin or add_alignment_pin with `end` hole.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub feature: Option<Id>,
-    /// hole: one hole, by the id of its add_hole point or of the circle it
-    /// was cut from.
+    /// hole: one hole, by the id of its point or of the circle it was cut
+    /// from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub point: Option<Id>,
-    /// clearance: the face to measure from, by its name or alias. An extrude `base`
-    /// names `base.start` on its sketch's plane, `base.end` at its far end
-    /// and `base.side[e]` for each line, arc or circle `e` of the sketch. A
-    /// rect or slot `e` has `base.side[e.south]`, east, north and west, its
-    /// length running east, and `e.south_east` at a round corner; a polygon
-    /// has `e.s1`, `e.s2` and so on. A pocket is an extrude too: its floor is
-    /// its `.end`, or its `.start` when it is symmetric. A hole feature
-    /// `bolt` names `bolt[a].wall` at its point `a`, and its floor
-    /// `bolt[a].floor`, `bolt[a].seat` for a bearing seat, or `bolt[a].nut`
-    /// for a captive nut's pocket; a through hole has none.
+    /// clearance: the face to measure from, by its name or alias. An extrude
+    /// `base` has `base.start` on its sketch's plane, `base.end` at its far
+    /// end and `base.side[e]` for each line, arc or circle `e`. A rect or
+    /// slot `e` has `base.side[e.south]`, east, north and west, its length
+    /// running east, and `e.south_east` at a round corner; a polygon `e.s1`,
+    /// `e.s2` and so on. A pocket is an extrude too: its floor is its `.end`,
+    /// or its `.start` when it is symmetric. A hole feature `bolt` has
+    /// `bolt[a].wall` at its point `a`, and the floor `bolt[a].floor`,
+    /// `bolt[a].seat` for a bearing seat, or `bolt[a].nut` for a captive nut;
+    /// a through hole has none.
     #[serde(rename = "ref", default, skip_serializing_if = "Option::is_none")]
     pub reference: Option<FaceName>,
-    /// clearance: the face to measure to, named as `ref` is.
+    // clearance: the face to measure to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub to: Option<FaceName>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min_mm: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_mm: Option<f64>,
-    /// hole: the kind of hole, as add_hole takes it. The hole of a pin has
-    /// none, and no size.
+    /// hole: as add_hole takes it. The hole of a pin has none, and no size.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hole_kind: Option<HoleKind>,
-    /// hole: the screw or bearing size, as add_hole takes it.
+    /// hole: as add_hole takes it, such as M3 or 608.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size: Option<Size>,
 }
@@ -126,9 +129,10 @@ impl Assertion {
     }
 
     /// An assertion Verify can measure, so it can fail (AD-18): every kind
-    /// names its part, the fields it is checked by, and no others.
+    /// names its part, but no_collisions may leave it out for all of them,
+    /// the fields it is checked by, and no others.
     fn measurable(&self) -> Result<(), (&'static str, String)> {
-        if self.part.is_none() {
+        if self.part.is_none() && self.kind != AssertionKind::NoCollisions {
             return Err(("part", "an assertion names the part it is about".into()));
         }
         let bound = self.min_mm.is_some() || self.max_mm.is_some();
@@ -191,6 +195,18 @@ impl Assertion {
                     return Err(("min_mm", "a clearance assertion needs min_mm".into()));
                 }
                 &["ref", "to", "min_mm", "max_mm"]
+            }
+            AssertionKind::NoCollisions => {
+                if self
+                    .min_mm
+                    .is_some_and(|mm| !(0.0..=WIDEST_MM).contains(&mm))
+                {
+                    return Err((
+                        "min_mm",
+                        format!("the clearance between parts is from 0 to {WIDEST_MM} mm"),
+                    ));
+                }
+                &["min_mm"]
             }
             AssertionKind::ChecksPass | AssertionKind::FitsTarget => &[],
         };
@@ -296,8 +312,8 @@ impl JsonSchema for BuildTool {
 pub struct SubmitPlanInput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub summary: Option<Text<0, 500>>,
-    /// The key sizes: parameters the user changes later with a slider, such
-    /// as plate_length at 60 mm. Never a size the app's rules decide.
+    /// The key sizes, such as plate_length at 60 mm. Never a size the app's
+    /// rules decide.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parameters: Option<List<PlanParameter, 0, MAX_PARAMETERS>>,
     pub steps: List<Text<3, ANY>, 1, ANY>,
@@ -477,7 +493,7 @@ impl Tool for SubmitPlan {
         risk: Risk::Safe,
         executor: &[Runs::Core],
         fit_critical: false,
-        summary: "Plan phase: the plan card with key sizes, steps and the assertions that prove success, which the core evaluates in Verify (F-204, AD-18). The user approves it.",
+        summary: "The plan card: key sizes, steps and the assertions that prove success, which the core measures (F-204, AD-18).",
         requirements: &["F-204"],
         errors: &[ErrorCode::InvalidInput],
     };

@@ -94,6 +94,9 @@ pub enum Error {
         id: String,
         reason: &'static str,
     },
+    /// The air asked for between the placed parts is no length above zero
+    /// (F-112).
+    BadClearance,
     /// There is no open workspace to stage into, accept or reject.
     NoWorkspace,
     /// The command was based on an older revision than the current one.
@@ -220,6 +223,9 @@ impl fmt::Display for Error {
             Self::BadPrint { id, reason } => write!(f, "print record {id}: {reason}"),
             Self::BadElement { name, reason } => write!(f, "skeleton element {name:?}: {reason}"),
             Self::BadPlacement { id, reason } => write!(f, "placement {id:?}: {reason}"),
+            Self::BadClearance => {
+                write!(f, "the clearance between parts is a length above 0 mm")
+            }
             Self::NoWorkspace => write!(f, "nothing is staged"),
             Self::Stale { based_on, current } => write!(
                 f,

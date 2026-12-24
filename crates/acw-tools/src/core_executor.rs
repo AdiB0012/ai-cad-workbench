@@ -91,6 +91,7 @@ impl Executor for CoreExecutor {
             // The skeleton and the placed parts (F-111, F-117).
             Call::SetSkeleton(input) => assembly::set_skeleton(input, ctx, model),
             Call::PlacePart(input) => assembly::place_part(input, ctx, model),
+            Call::SetClearance(input) => Ok(crate::collisions::set_clearance(input)),
             Call::CreatePart(input) => add::create_part(input, model),
             // How a part lies on the plate (F-506).
             Call::SetOrientation(input) => orientation::set_orientation(input, model),

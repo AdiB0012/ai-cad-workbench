@@ -1,0 +1,287 @@
+//! What two placed parts come to where they stand (F-112; architecture,
+//! "Collisions").
+//!
+//! The geometry worker compares two parts item by item: each body, and each
+//! bought part in them. It says how much space two items share or how near
+//! they come, and this module says what that means:
+//!
+//! - **An overlap** is a finding, however small, once it is more than a
+//!   touch.
+//! - **A bought part may sit in a printed one.** A thread cuts into its hole,
+//!   a heat insert melts into it, and a bearing is pressed into its seat. The
+//!   rules engine says how deep each of them may go ([`fits`], AD-04). What
+//!   lies deeper is a finding, such as a screw that is longer than its hole.
+//!   Two bought parts give way to each other nowhere.
+//! - **A gap** is a finding when it is less than the clearance the user asks
+//!   for. A bought part in a hole or a slot is that near by design, so there
+//!   it is none.
+//! - **Two items that touch** are no finding. A wheel stands on its axle and
+//!   a motor on its mount. They are listed, for the user to look over.
+//!
+//! These are findings of the assembly. They hold no part's lifecycle status:
+//! an edit elsewhere in the project leaves that alone (spec 4.9).
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
+
+use crate::Error;
+
+/// How much of a bought part may lie past its fit in a printed part before
+/// it counts (mm³), as where Verify looks at the mount of a component: the
+/// kernel's numbers carry noise, and a corner that touches is no obstacle.
+const PAST_FIT_MM3: f64 = 0.5;
+
+/// How deep a printed part gives way to each standard part that the part of
+/// `request` holds, as the worker takes it: by the feature that places it and
+/// the role of the round face, in mm.
+pub fn fits(request: &Value) -> Result<Map<String, Value>, Error> {
+    let tables = acw_rules::standard::builtin().map_err(Error::Rules)?;
+    let features = request.get("features").and_then(Value::as_array);
+    let standard = features
+        .into_iter()
+        .flatten()
+        .filter(|feature| feature["type"] == "standard_part");
+    Ok(standard
+        .filter_map(|feature| {
+            let size = |name: &str| feature["nominal"][name].as_f64();
+            let depths = match feature["kind"].as_str()? {
+                "screw" => json!({ "shank": tables.thread_depth_mm(size("d_mm")?)? }),
+                "heat_insert" => json!({
+                    "outer": tables.melted_mm(size("d_mm")?, size("outer_d_mm")?, size("length_mm")?)?
+                }),
+                "bearing" => json!({
+                    "outer": acw_rules::standard::PRESSED_MM,
+                    "bore": acw_rules::standard::PRESSED_MM,
+                }),
+                "shaft" => json!({ "outer": acw_rules::standard::PRESSED_MM }),
+                // A nut lies in its pocket.
+                _ => return None,
+            };
+            Some((feature["id"].as_str()?.to_string(), depths))
+        })
+        .collect())
+}
+
+/// What the worker found between two items.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Met {
+    /// The bought part of the first part, such as `screws[a]`; none for its
+    /// body.
+    pub a: Option<String>,
+    /// The same of the second part.
+    pub b: Option<String>,
+    #[serde(flatten)]
+    pub how: How,
+}
+
+/// How two items meet. Every point is in the space of the first part.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum How {
+    Overlap {
+        volume_mm3: f64,
+        /// The middle of what the two share.
+        at_mm: [f64; 3],
+        /// Its length, width and height, the longest first, however it lies.
+        size_mm: [f64; 3],
+        /// The faces of each that lie in the other, the largest first.
+        a_faces: Vec<String>,
+        b_faces: Vec<String>,
+        /// How much of a bought part lies deeper in a body than its fit.
+        #[serde(default)]
+        past_fit_mm3: Option<f64>,
+        /// The shape of it, in the project's mesh cache.
+        #[serde(default)]
+        mesh: Option<String>,
+    },
+    Gap {
+        /// 0 for two that touch, of which the worker says no more.
+        gap_mm: f64,
+        /// The two points that come nearest, and the faces these lie on.
+        #[serde(default)]
+        from_mm: Option<[f64; 3]>,
+        #[serde(default)]
+        to_mm: Option<[f64; 3]>,
+        #[serde(default)]
+        a_faces: Vec<String>,
+        #[serde(default)]
+        b_faces: Vec<String>,
+        /// One of them is a bought part in a hole or a slot of the other.
+        #[serde(default)]
+        held: bool,
+    },
+}
+
+/// What a meeting counts as.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Counts {
+    /// They run into each other.
+    Overlap,
+    /// They come nearer than the clearance.
+    Close,
+    /// They touch.
+    Touch,
+    /// It is as it should be: a screw in its hole.
+    Meant,
+}
+
+impl Met {
+    pub fn counts(&self) -> Counts {
+        match &self.how {
+            How::Overlap {
+                past_fit_mm3: Some(past),
+                ..
+            } if *past <= PAST_FIT_MM3 => Counts::Meant,
+            How::Overlap { .. } => Counts::Overlap,
+            How::Gap { gap_mm: 0.0, .. } => Counts::Touch,
+            How::Gap { held: true, .. } => Counts::Meant,
+            How::Gap { .. } => Counts::Close,
+        }
+    }
+
+    fn sound(&self) -> bool {
+        let length = |n: &f64| n.is_finite() && *n >= 0.0;
+        let place = |at: &[f64; 3]| at.iter().all(|c| c.is_finite());
+        match &self.how {
+            How::Overlap {
+                volume_mm3,
+                at_mm,
+                size_mm,
+                past_fit_mm3,
+                ..
+            } => {
+                length(volume_mm3) && place(at_mm) && size_mm.iter().chain(past_fit_mm3).all(length)
+            }
+            How::Gap {
+                gap_mm,
+                from_mm,
+                to_mm,
+                ..
+            } => {
+                length(gap_mm)
+                    && from_mm.iter().chain(to_mm).all(place)
+                    // One that is apart says where.
+                    && (*gap_mm == 0.0 || (from_mm.is_some() && to_mm.is_some()))
+            }
+        }
+    }
+}
+
+/// Two items the kernel could not compare.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct NotCompared {
+    pub a: Option<String>,
+    pub b: Option<String>,
+    pub message: String,
+}
+
+/// What came of one pair of parts, or of the bought parts in one part.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct Compared {
+    pub found: Vec<Met>,
+    #[serde(default)]
+    pub failed: Vec<NotCompared>,
+}
+
+/// The worker's answer about `pairs` pairs, in their order.
+pub fn read(answer: &Value, pairs: usize) -> Result<Vec<Compared>, Error> {
+    let compared = Vec::<Compared>::deserialize(&answer["pairs"])
+        .map_err(|err| Error::Answer(format!("does not say what the parts come to: {err}")))?;
+    if compared.len() != pairs || !compared.iter().flat_map(|c| &c.found).all(Met::sound) {
+        return Err(Error::Answer(
+            "leaves out a pair of parts or what was measured of it".into(),
+        ));
+    }
+    Ok(compared)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn standard(id: &str, kind: &str, nominal: Value) -> Value {
+        json!({ "id": id, "type": "standard_part", "kind": kind, "nominal": nominal })
+    }
+
+    #[test]
+    fn a_part_gives_way_to_what_goes_into_it_by_the_tables() {
+        let request = json!({ "part": "hub", "features": [
+            { "id": "base", "type": "extrude" },
+            standard("s", "screw", json!({ "d_mm": 3.0, "length_mm": 10.0 })),
+            standard("i", "heat_insert", json!({ "d_mm": 3.0, "outer_d_mm": 4.6, "length_mm": 5.7 })),
+            standard("b", "bearing", json!({ "bore_d_mm": 8.0, "outer_d_mm": 22.0 })),
+            standard("a", "shaft", json!({ "d_mm": 8.0, "length_mm": 40.0 })),
+            standard("n", "nut", json!({ "d_mm": 3.0, "flats_mm": 5.5, "height_mm": 2.4 })),
+            // A size the tables do not have gives way nowhere.
+            standard("x", "screw", json!({ "d_mm": 3.3, "length_mm": 10.0 })),
+        ] });
+        let fits = Value::Object(fits(&request).unwrap());
+        // M3 has a pitch of 0.5 mm.
+        let thread = fits["s"]["shank"].as_f64().unwrap();
+        assert!((thread - 0.306_715).abs() < 1e-9, "{thread}");
+        let melted = fits["i"]["outer"].as_f64().unwrap();
+        assert!(melted > 0.2 && melted < 0.4, "{melted}");
+        assert_eq!(fits["b"], json!({ "outer": 0.1, "bore": 0.1 }));
+        assert_eq!(fits["a"], json!({ "outer": 0.1 }));
+        assert_eq!(fits.as_object().unwrap().len(), 4);
+    }
+
+    fn one(what: Value) -> Result<Vec<Compared>, Error> {
+        read(&json!({ "pairs": [{ "found": [what] }] }), 1)
+    }
+
+    fn overlap(past_fit_mm3: Value) -> Value {
+        json!({ "a": null, "b": "s[a]", "kind": "overlap", "volume_mm3": 12.0,
+                "at_mm": [0, 0, 3], "size_mm": [5, 3, 3], "a_faces": ["h.wall"],
+                "b_faces": ["s[a].shank"], "past_fit_mm3": past_fit_mm3 })
+    }
+
+    fn gap(gap_mm: f64, held: bool) -> Value {
+        json!({ "a": null, "b": null, "kind": "gap", "gap_mm": gap_mm, "from_mm": [0, 0, 0],
+                "to_mm": [gap_mm, 0, 0], "a_faces": [], "b_faces": ["rim"], "held": held })
+    }
+
+    #[test]
+    fn what_was_found_counts_by_what_it_is() {
+        for (what, counts) in [
+            (overlap(Value::Null), Counts::Overlap),
+            (overlap(json!(3.0)), Counts::Overlap),
+            (overlap(json!(0.0)), Counts::Meant),
+            (gap(0.3, false), Counts::Close),
+            (gap(0.3, true), Counts::Meant),
+            (
+                json!({ "a": null, "b": null, "kind": "gap", "gap_mm": 0.0 }),
+                Counts::Touch,
+            ),
+        ] {
+            let read = one(what.clone()).unwrap();
+            assert_eq!(read[0].found[0].counts(), counts, "{what}");
+            assert!(read[0].failed.is_empty());
+        }
+    }
+
+    #[test]
+    fn an_answer_that_does_not_say_enough_is_refused() {
+        let mut no_volume = overlap(Value::Null);
+        no_volume["volume_mm3"] = json!(-1.0);
+        let mut no_place = gap(0.3, false);
+        no_place["to_mm"] = Value::Null;
+        for wrong in [
+            no_volume,
+            no_place,
+            json!({ "a": null, "b": null, "kind": "near" }),
+        ] {
+            assert!(one(wrong.clone()).is_err(), "{wrong}");
+        }
+        assert!(read(&json!({ "pairs": [] }), 1).is_err());
+        assert!(read(&json!({}), 0).is_err());
+        let failed = json!({ "pairs": [{ "found": [], "failed": [
+            { "a": "motor", "b": null, "message": "no common solid" }
+        ] }] });
+        assert_eq!(
+            read(&failed, 1).unwrap()[0].failed[0].message,
+            "no common solid"
+        );
+    }
+}

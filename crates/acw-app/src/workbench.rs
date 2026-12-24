@@ -25,6 +25,7 @@ use crate::assembly::{ElementView, PlaceView, Stood};
 use crate::chat::{ChatView, to_agent};
 use crate::chats::{Chats, ChatsView};
 use crate::checks::ChecksState;
+use crate::collisions::{CollisionsState, CollisionsView};
 use crate::components::{Components, ComponentsView};
 use crate::first_run::FirstRun;
 use crate::fixes::{Failed, FixesView};
@@ -132,6 +133,8 @@ pub struct Slices {
     /// Each part's print checks against its target, in the model's order
     /// (F-504, F-802).
     pub checks: Vec<crate::checks::PartChecksView>,
+    /// Which placed parts run into each other or come too near (F-112).
+    pub collisions: CollisionsView,
     /// How long the last rebuild took, for the status bar. `None` until the
     /// open project has rebuilt a part (NF-02).
     pub rebuild: Option<RebuildView>,
@@ -797,6 +800,8 @@ pub struct Workbench {
     remade: BTreeSet<String>,
     /// Each part's print checks, in the model's order (F-504).
     checks: Vec<crate::checks::PartChecksView>,
+    /// How the placed parts go together (F-112).
+    collisions: CollisionsView,
     /// What the last change of target did to the open project's parts
     /// (F-805).
     target_changes: TargetChanges,
@@ -951,6 +956,7 @@ impl Workbench {
             failed: None,
             remade: BTreeSet::new(),
             checks: Vec::new(),
+            collisions: CollisionsView::default(),
             target_changes: TargetChanges::default(),
             selection: Vec::new(),
             chat: Conversation::starting_at(1),
@@ -2031,6 +2037,7 @@ impl Workbench {
         self.stood.clear();
         self.remade.clear();
         self.checks.clear();
+        self.collisions = CollisionsView::default();
         self.target_changes = TargetChanges::default();
         self.selection.clear();
         self.failed = None;
@@ -2275,6 +2282,7 @@ impl Workbench {
         self.stood.clear();
         self.remade.clear();
         self.checks.clear();
+        self.collisions = CollisionsView::default();
         self.target_changes = TargetChanges::default();
         self.selection.clear();
         self.failed = None;
@@ -2970,13 +2978,13 @@ impl Workbench {
         // will see, in two levels of detail, with the print checks' open
         // findings as the issues panel shows them. The context builder
         // takes the detail that fits the model's window.
-        let (checks, stood) = (&self.checks, &self.stood);
+        let (checks, collisions, stood) = (&self.checks, &self.collisions, &self.stood);
         let mut summary = |detail: &str| {
             let read = path.core_read("get_model_summary", &json!({ "detail": detail }));
             read.ok.then(|| {
                 let summary =
                     with_findings(inside_only(read.measure), checks, detail == "features");
-                with_places(summary, stood)
+                with_collisions(with_places(summary, stood), collisions)
             })
         };
         self.chat
@@ -3374,6 +3382,7 @@ impl Workbench {
                         state,
                     ),
                     checks: self.checks.clone(),
+                    collisions: self.collisions.clone(),
                     rebuild: self.meter.view(),
                     // `publish` adds it: it reads the slices above.
                     target_change: None,
@@ -3528,11 +3537,11 @@ impl Workbench {
     }
 }
 
-/// The next step of the print checks: see [`Workbench::next_check`].
+/// The next step of the checks: see [`Workbench::next_check`].
 pub enum NextCheck {
-    /// No part is to be checked now.
+    /// There is nothing to check now.
     Nothing,
-    /// A part was checked. There may be more.
+    /// Something was checked. There may be more.
     Done,
     /// The second worker is to be asked.
     Ask(Arc<dyn Aside>, Box<Question>),
@@ -3650,12 +3659,10 @@ impl Workbench {
         }
     }
 
-    /// Bring the checks slice up to the model, from what the gate kept.
-    /// Only the part `run` names is checked or scored now (F-504, F-506).
-    fn update_checks(&mut self, run: Option<crate::checks::Run<'_>>) {
-        // A rebuild the worker stopped says nothing about the part (F-906).
-        let failed: BTreeMap<String, Failure> = self
-            .view
+    /// The parts of the committed model without a shape, each with why. A
+    /// rebuild the worker stopped says nothing about the part (F-906).
+    fn without_shape(&self) -> BTreeMap<String, Failure> {
+        self.view
             .iter()
             .filter(|v| v.mesh.state == MeshState::Failed)
             .map(|v| {
@@ -3667,7 +3674,18 @@ impl Workbench {
                 let why = v.mesh.error.clone().unwrap_or_default();
                 (v.mesh.part.clone(), Failure::new(code, why))
             })
-            .collect();
+            .collect()
+    }
+
+    /// Bring the checks and collisions slices up to the model, from what the
+    /// gate kept. Only the part `run` names is checked or scored now (F-504,
+    /// F-506).
+    fn update_checks(&mut self, run: Option<crate::checks::Run<'_>>) {
+        let failed = self.without_shape();
+        self.collisions = match &mut self.phase {
+            Phase::Open(open) => crate::collisions::view(&mut open.path, &failed),
+            _ => CollisionsView::default(),
+        };
         self.checks = match &mut self.phase {
             Phase::Open(open) => {
                 // A catalog is replaced whole, so one whose writer panicked
@@ -3679,24 +3697,42 @@ impl Workbench {
         };
     }
 
-    /// Whether a part of the committed model waits for its checks, or for
-    /// the scores of the ways to lay it down.
+    /// Whether two placed parts of the committed model wait to be compared,
+    /// or a part for its checks or the scores of the ways to lay it down.
     pub fn checks_waiting(&self) -> bool {
-        crate::checks::waiting(&self.checks).is_some()
+        self.pairs_waiting() || crate::checks::waiting(&self.checks).is_some()
     }
 
-    /// Whether the next check can start: a part waits for one, and none for
-    /// its rebuild, which comes first.
+    /// Whether pairs of placed parts wait to be compared.
+    fn pairs_waiting(&self) -> bool {
+        self.collisions.found.waiting_count > 0
+    }
+
+    /// Whether the next check can start: something waits for one, and no
+    /// part for its rebuild, which comes first.
     pub fn checks_ready(&self) -> bool {
         self.checks_waiting() && !self.view_waiting()
     }
 
-    /// The next step of the print checks, which come once no part waits for
-    /// its meshes. A geometry with a second worker is asked aside, while the
-    /// window's commands go on (NF-05); any other checks the part here.
+    /// The next step of the checks, which come once no part waits for its
+    /// meshes: first how the parts go together, which takes a moment for a
+    /// part that moved, then the print checks. A geometry with a second
+    /// worker is asked aside, while the window's commands go on (NF-05); any
+    /// other checks here.
     pub fn next_check(&mut self) -> NextCheck {
         if !self.checks_ready() {
             return NextCheck::Nothing;
+        }
+        if self.pairs_waiting()
+            && let Phase::Open(open) = &mut self.phase
+        {
+            if let Some(aside) = open.path.aside() {
+                if let Some(question) = open.path.collisions_question() {
+                    return NextCheck::Ask(aside, Box::new(question));
+                }
+            } else if self.compare_next() {
+                return NextCheck::Done;
+            }
         }
         let checks = std::mem::take(&mut self.checks);
         let (Phase::Open(open), Some(run)) = (&mut self.phase, crate::checks::waiting(&checks))
@@ -3743,10 +3779,27 @@ impl Workbench {
         }
     }
 
-    /// Check the first part whose checks wait, or score how it could lie on
-    /// the plate, as a command of its own (AD-16), and say whether there was
-    /// one. The worker that rebuilds does it, so the caller waits.
+    /// Compares some of the pairs of placed parts that wait, with the worker
+    /// that rebuilds, and says whether there were any.
+    fn compare_next(&mut self) -> bool {
+        let Phase::Open(open) = &mut self.phase else {
+            return false;
+        };
+        if !open.path.compare_next() {
+            return false;
+        }
+        self.update_checks(None);
+        true
+    }
+
+    /// Compare some pairs of placed parts that wait, check the first part
+    /// whose checks wait, or score how it could lie on the plate, as a
+    /// command of its own (AD-16), and say whether there was one. The worker
+    /// that rebuilds does it, so the caller waits.
     pub fn build_checks(&mut self) -> bool {
+        if self.pairs_waiting() && self.compare_next() {
+            return true;
+        }
         let checks = std::mem::take(&mut self.checks);
         let Some(run) = crate::checks::waiting(&checks) else {
             self.checks = checks;
@@ -4114,6 +4167,45 @@ fn with_places(mut summary: Value, stood: &[Stood]) -> Value {
     summary
 }
 
+/// How many collisions the summary lists.
+const TOLD_COLLISIONS: usize = 5;
+
+/// The summary with the placed parts that run into each other or come too
+/// near among its warnings, the worst first, by the names of their places
+/// (F-112). `check_collisions@1` gives the rest, and the result of a
+/// comparison that still runs (NF-05).
+fn with_collisions(mut summary: Value, collisions: &CollisionsView) -> Value {
+    use acw_tools::geometry::Meets;
+    let Some(Value::Array(warnings)) = summary.get_mut("warnings") else {
+        return summary;
+    };
+    let findings = &collisions.found.findings;
+    for finding in findings.iter().take(TOLD_COLLISIONS) {
+        let mut warning = json!({
+            "code": "PARTS_COLLIDE", "places": [finding.a.place, finding.b.place]
+        });
+        let (what, amount) = match finding.how {
+            Meets::Overlap { volume_mm3, .. } => ("overlap_mm3", volume_mm3),
+            Meets::Close { gap_mm, .. } => ("gap_mm", gap_mm),
+        };
+        warning[what] = json!((amount * 1000.0).round() / 1000.0);
+        warnings.push(warning);
+    }
+    if findings.len() > TOLD_COLLISIONS {
+        warnings.push(json!({
+            "code": "PARTS_COLLIDE", "more_count": findings.len() - TOLD_COLLISIONS,
+            "message": "check_collisions lists them"
+        }));
+    }
+    if collisions.state == CollisionsState::Checking {
+        warnings.push(json!({
+            "code": "COLLISIONS_RUNNING",
+            "message": "no result yet; if you need it, check_collisions gives it"
+        }));
+    }
+    summary
+}
+
 fn no_fix() -> Failure {
     Failure::new("no_fix", "there is no such fix")
 }
@@ -4340,6 +4432,8 @@ mod tests {
         /// the error that fails with, if any (F-506).
         measures: Arc<std::sync::Mutex<u32>>,
         measure_fails: Arc<std::sync::Mutex<Option<ToolError>>>,
+        /// How many pairs of placed plates it compared (F-112).
+        pairs: Arc<std::sync::Mutex<usize>>,
     }
 
     impl Meshes {
@@ -4449,6 +4543,29 @@ mod tests {
                 "orientations": [way(1.0, "+Z", "body.start", ledge),
                     way(-1.0, "-Z", "body.end", 0.0)] }),
             )
+        }
+
+        /// Two plates that stand square to each other share 400 mm² of
+        /// floor, as high as the one is in the other.
+        fn collide(&mut self, request: &Value) -> Result<Value, ToolError> {
+            let pairs = request["pairs"].as_array().unwrap();
+            *self.pairs.lock().unwrap() += pairs.len();
+            let compared: Vec<Value> = pairs
+                .iter()
+                .map(|pair| {
+                    let part = |key: &str| &request["parts"][pair[key].as_str().unwrap()];
+                    let t = part("a")["features"][1]["distance_mm"].as_f64().unwrap();
+                    let air = pair["at"]["move_mm"][2].as_f64().unwrap().abs() - t;
+                    if air >= 0.0 {
+                        return serde_json::json!({ "found": [] });
+                    }
+                    serde_json::json!({ "found": [{ "a": null, "b": null, "kind": "overlap",
+                        "volume_mm3": -400.0 * air, "at_mm": [0.0, 0.0, t],
+                        "size_mm": [20.0, 20.0, -air], "a_faces": ["body.end"],
+                        "b_faces": ["body.start"], "mesh": "0f" }] })
+                })
+                .collect();
+            Ok(serde_json::json!({ "pairs": compared }))
         }
 
         /// The plate's floor hangs over the plate's edge: a ledge. Its
@@ -4875,10 +4992,12 @@ mod tests {
             Arc::new(Scripted::new("scripted", [])) as Arc<dyn Provider>
         ));
         let turn = wb.chat_send("What does not print?", AT).unwrap();
-        let Part::Text(summary) = &turn.request.messages[0].parts[0] else {
-            panic!("{:?}", turn.request.messages[0]);
-        };
-        serde_json::from_str(&summary[summary.find('{').unwrap()..]).unwrap()
+        let message = turn.request.messages.last().unwrap();
+        let summary = message.parts.iter().find_map(|part| match part {
+            Part::Text(text) => text.find('{').map(|at| &text[at..]),
+            _ => None,
+        });
+        serde_json::from_str(summary.unwrap()).unwrap()
     }
 
     /// ACW-191 (NF-05): a message does not wait for the print checks, so the
@@ -8468,6 +8587,90 @@ mod tests {
             let result = clicked(wb, tool, &input);
             assert!(result.ok, "{:?}", result.error);
         }
+    }
+
+    /// F-112: two placed parts that run into each other show once they were
+    /// compared, before the slower print checks, and one undo takes the
+    /// finding back without asking the worker again. The assistant hears of
+    /// it at the next message (F-307).
+    #[test]
+    fn parts_that_run_into_each_other_show_until_the_move_is_undone() {
+        use crate::collisions::CollisionsState;
+        let dir = TempDir::new().unwrap();
+        let geometry = Meshes::default();
+        let mut wb = meshed(&dir, geometry.clone());
+        run_checks(&mut wb);
+        let none = wb.snapshot().slices.collisions;
+        assert_eq!(none.state, CollisionsState::Nothing);
+        placed(&mut wb);
+        run_checks(&mut wb);
+        let one = wb.snapshot().slices.collisions;
+        assert_eq!(one.state, CollisionsState::Checked);
+        assert_eq!(
+            (one.found.pair_count, *geometry.pairs.lock().unwrap()),
+            (0, 0)
+        );
+
+        // The second plate stands 3 mm above the first, which is 4 mm thick.
+        let second = json!({ "part": "plate", "place": "second", "on": { "skeleton": "deck" },
+                             "anchor": { "face": "body.start" }, "offset_mm": [12, 0, 3] });
+        assert!(clicked(&mut wb, "place_part", &second).ok);
+        let checks = geometry.checks();
+        let slice = wb.snapshot().slices.collisions;
+        assert_eq!(slice.state, CollisionsState::Checking);
+        assert_eq!(slice.found.waiting_count, 1);
+        let running = summary_sent(&mut wb);
+        let codes = |summary: &Value| -> Vec<Value> {
+            let warnings = summary["warnings"].as_array().unwrap().iter();
+            warnings
+                .filter(|w| w["code"].as_str().unwrap().contains("COLLI"))
+                .cloned()
+                .collect()
+        };
+        assert_eq!(codes(&running)[0]["code"], "COLLISIONS_RUNNING");
+        wb.chat_stop_idle(Cause::User, AT);
+        assert!(wb.build_checks());
+        assert_eq!(geometry.checks(), checks, "the comparison comes first");
+        let patch = wb.publish().unwrap();
+        assert!(keys(&patch).contains(&"collisions"), "{:?}", keys(&patch));
+        let hit = wb.snapshot().slices.collisions;
+        assert_eq!(hit.state, CollisionsState::Checked);
+        let shown = json!(hit);
+        assert_eq!(
+            shown["findings"],
+            json!([{
+                "a": { "place": "plate", "part": "plate", "item": null, "faces": ["body.end"] },
+                "b": { "place": "second", "part": "plate", "item": null, "faces": ["body.start"] },
+                "kind": "overlap", "volume_mm3": 400.0, "size_mm": [20.0, 20.0, 1.0],
+                "at_mm": [12.0, 0.0, 54.0],
+                "shape": { "mesh": "0f", "pose": {
+                    "rotation": [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+                    "move_mm": [12.0, 0.0, 50.0] } }
+            }])
+        );
+        assert_eq!(
+            codes(&summary_sent(&mut wb)),
+            [
+                json!({ "code": "PARTS_COLLIDE", "places": ["plate", "second"], "overlap_mm3": 400.0 })
+            ]
+        );
+        wb.chat_stop_idle(Cause::User, AT);
+
+        // The user wants 2 mm of air: the plates are compared once more.
+        assert!(clicked(&mut wb, "set_clearance", &json!({ "clearance_mm": 2 })).ok);
+        run_checks(&mut wb);
+        assert_eq!(
+            wb.snapshot().slices.collisions.found.clearance_mm,
+            Some(2.0)
+        );
+        assert_eq!(*geometry.pairs.lock().unwrap(), 2);
+        undo(&mut wb);
+        wb.publish();
+        assert_eq!(wb.snapshot().slices.collisions, hit);
+        undo(&mut wb);
+        wb.publish();
+        assert_eq!(wb.snapshot().slices.collisions, one);
+        assert_eq!(*geometry.pairs.lock().unwrap(), 2);
     }
 
     fn origin(place: &PlaceView) -> Option<[f64; 3]> {

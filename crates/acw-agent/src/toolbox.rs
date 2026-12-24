@@ -167,8 +167,9 @@ fn entities_as_added(schema: &mut Value) {
 /// - A choice between named values is an `enum`, with what each one means in
 ///   the description.
 /// - What a model does not need to know to fill in a field is left out: that
-///   no other field is allowed, a number's storage format, that a text is not
-///   empty.
+///   no other field is allowed, a number's storage format, that a text or a
+///   list is not empty, the pattern of a name whose description gives an
+///   example.
 /// - A description is one line, without the documents it points to
 ///   ([`without_references`]).
 fn shortened(schema: Value) -> Value {
@@ -185,7 +186,11 @@ fn shortened(schema: Value) -> Value {
                     .map(|(name, field)| (name, shortened(field)))
                     .collect(),
             ),
-            ("additionalProperties", Value::Bool(false)) | ("format" | "minLength", _) => continue,
+            ("additionalProperties", Value::Bool(false))
+            | ("format" | "minLength" | "pattern", _) => {
+                continue;
+            }
+            ("minItems", Value::Number(one)) if one.as_u64() == Some(1) => continue,
             ("description", Value::String(text)) => {
                 let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
                 Value::String(without_references(&line))
@@ -625,7 +630,8 @@ mod tests {
             hole["properties"]["depth_mm"]["oneOf"][0]["const"],
             "through"
         );
-        assert_eq!(hole["properties"]["at"]["oneOf"][0]["minItems"], 1);
+        let faces = tool(Phase::Clarify, "find_faces").input_schema;
+        assert_eq!(faces["properties"]["near_mm"]["minItems"], 3);
         // A field may have a keyword's name.
         let export = tool(Phase::Act, "export").input_schema;
         assert!(export["properties"]["format"].is_object(), "{export}");
@@ -636,6 +642,8 @@ mod tests {
                 ",null",
                 "\"additionalProperties\":false",
                 "\"double\"",
+                "\"pattern\"",
+                "\"minItems\":1,",
             ] {
                 assert!(
                     !text.contains(dropped),

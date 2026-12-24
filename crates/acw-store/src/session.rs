@@ -28,7 +28,7 @@ use crate::error::{Error, io};
 use crate::files::{read_text, write_atomic};
 use crate::layout;
 use crate::migrate::SCHEMA_VERSION;
-use crate::project::{Params, Project};
+use crate::project::{Assembly, Params, Project};
 
 /// How often autosave runs while there are unsaved edits (NF-10).
 pub const AUTOSAVE_EVERY: Duration = Duration::from_secs(60);
@@ -240,8 +240,9 @@ pub fn load_state(project: &Project) -> Result<ProjectState, Error> {
         skeleton = skeleton.set_element(&name, element);
     }
     layout_of(layout::SKELETON, &skeleton)?;
-    let mut assembly = ChangeSet::default();
-    for (id, placement) in project.read_placements()? {
+    let file = project.read_assembly()?;
+    let mut assembly = ChangeSet::default().set_clearance(file.clearance_mm);
+    for (id, placement) in file.placements {
         assembly = assembly.set_placement(&id, placement);
     }
     layout_of(layout::ASSEMBLY, &assembly)?;
@@ -313,12 +314,13 @@ pub fn save_state(project: &mut Project, state: &ProjectState) -> Result<(), Err
             .map(|(name, element)| (name.to_string(), element.clone()))
             .collect(),
     )?;
-    project.write_placements(
-        state
+    project.write_assembly(Assembly {
+        placements: state
             .placements()
             .map(|(id, placement)| (id.to_string(), placement.clone()))
             .collect(),
-    )?;
+        clearance_mm: state.clearance_mm(),
+    })?;
     project.save()?;
     let kept: Vec<&str> = state.part_ids().collect();
     for id in project.part_ids()? {
