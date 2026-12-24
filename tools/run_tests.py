@@ -92,6 +92,7 @@ IGNORED = {
     "eval_tasks": "kernel",
     "stop": "kernel",
     "message_after_accept": "kernel",
+    "placed_parts": "kernel",
     "problem_report": "kernel",
     "live": "live",
     # Claude Code signed in with a Claude plan, or on this computer.
@@ -160,9 +161,9 @@ LAYERS: tuple[Layer, ...] = (
     ),
     Layer(
         "golden",
-        "Golden projects rebuild to the recorded solids, in the worker and through the core",
+        "Golden projects rebuild to the recorded solids, in the worker and through the core, and placed parts are compared (F-112)",
         COMMIT,
-        rust=("golden", "rebuild", "rebuild_time", "coupon", "joint_halves", "print_checks", "print_fixes"),
+        rust=("golden", "rebuild", "rebuild_time", "coupon", "joint_halves", "print_checks", "print_fixes", "placed_parts"),
         python=("test_golden.py", "test_references.py", "test_rebuild_time.py"),
     ),
     Layer(

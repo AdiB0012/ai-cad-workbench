@@ -73,6 +73,7 @@ import type {
   ToolError,
   Verdict,
 } from './types';
+import { NO_COLLISIONS } from '../collisions';
 import { nameTaken, readable, tidied } from '../names.svelte';
 import { mockPictures } from './mock-pictures';
 import { mockHandle, mockMeasure, mockSelect, mockSide, partMeshes, refreshSelected, type MockBox } from './mock-mesh';
@@ -88,6 +89,7 @@ import {
   NO_LAYOUT,
   type MockLayout,
 } from './mock-assembly';
+import { mockCollisions } from './mock-collisions';
 import { MOCK_MODELED, mockLifecycle, mockPartVersion, mockPrint, mockVersion, noLifecycleFacts, openingPrints, prepare } from './mock-lifecycle';
 import MENU_TOOLS from './mock-tools.json';
 import { brokenInput, evaluated, namesIn, settled, valueOf, volume } from './mock-model';
@@ -262,6 +264,7 @@ const EDITS = [
   'add_joint',
   'set_skeleton',
   'place_part',
+  'set_clearance',
   'create_part',
   'set_name',
   'set_project_plan',
@@ -341,7 +344,19 @@ function layOut(tool: string, args: Record<string, unknown>, model: Model): Prop
   };
 }
 
-/** Runs a tool of `EDITS` on `model` (Appendix A, 2.1, 2.2, 2.9 and 2.22). */
+/** `set_clearance` (F-112): from above 0 to 100 mm, or none. */
+function setClearance({ clearance_mm }: Record<string, unknown>, model: Model): Proposed {
+  if (clearance_mm !== undefined && !(typeof clearance_mm === 'number' && clearance_mm > 0 && clearance_mm <= 100)) {
+    return refusal('set_clearance', 'INVALID_INPUT', 'a clearance is above 0 and at most 100 mm', { field: 'clearance_mm' });
+  }
+  const { clearance_mm: _was, ...layout } = model.layout ?? NO_LAYOUT;
+  return {
+    model: { ...model, layout: { ...layout, ...(clearance_mm !== undefined && { clearance_mm }) } },
+    result: { ok: true, measure: clearance_mm === undefined ? {} : { clearance_mm }, warnings: [], affected: [], moves: [], error: null },
+  };
+}
+
+/** Runs a tool of `EDITS` on `model` (Appendix A, 2.1, 2.2, 2.9, 2.22 and 2.32). */
 function runEdit(tool: string, input: unknown, model: Model, context: EditContext): Proposed {
   const args = (typeof input === 'object' && input !== null ? input : {}) as Record<string, unknown>;
   switch (tool) {
@@ -384,6 +399,8 @@ function runEdit(tool: string, input: unknown, model: Model, context: EditContex
     case 'set_skeleton':
     case 'place_part':
       return layOut(tool, args, model);
+    case 'set_clearance':
+      return setClearance(args, model);
     default:
       return ADDS.includes(tool) ? addFeature(tool, args, model) : setFeature(args, model);
   }
@@ -1035,6 +1052,8 @@ export interface MockCore extends Core {
   holdHistory(): () => void;
   /** Makes `count` lines of the project's logs ones that cannot be read. */
   breakHistory(count: number): void;
+  /** Leaves up to `count` pairs of placed parts uncompared, as while the core compares them, or none with 0 (F-112). */
+  comparing(count: number): void;
   /** Loses the next `count` patches on the way, so the UI sees a gap. */
   dropPatches(count: number): void;
   /** Makes the open project's autosave fail with `failure`, or work again with `null`. */
@@ -1954,6 +1973,7 @@ function emptySlices(): Slices {
     bought: [],
     skeleton: [],
     places: [],
+    collisions: NO_COLLISIONS,
     plates: [],
     analysis: noAnalysis(),
     plan: NO_PLAN,
@@ -2205,6 +2225,8 @@ export function createMockCore(
   const crashes = new Map<string, { version: string; error: string }>();
   /** The parts built so far while they build one by one; `null` when all are at once. */
   let builtParts: Set<string> | null = null;
+  /** How many pairs of placed parts still wait to be compared (F-112). */
+  let comparing = 0;
   /** The calibration of `report`, as the rules engine gives it, or the refusal. */
   function calibrate(printer: string, material: string, report: CouponReport): FitTableView | Failure {
     return mockCalibrate(printers.view().printers, printer, material, report);
@@ -2764,6 +2786,9 @@ export function createMockCore(
     state.rebuild = state.project && (rebuiltNow(sizesOf) ?? state.rebuild);
     // F-111, F-117: the elements and the places, worked out from the model.
     Object.assign(state, laidOut(modelNow()));
+    // F-112: the core compares the placed parts after a change; here at once, unless a test holds it.
+    const compared = mockCollisions(state.places, boxes, layout.clearance_mm ?? null, meshFiles);
+    state.collisions = comparing === 0 || compared.pair_count === 0 ? compared : { ...compared, state: 'checking', findings: [], waiting_count: Math.min(comparing, compared.pair_count) };
     // F-107, F-401: what each feature is in one line, and the bought parts.
     state.parts = state.parts.map((part) => ({
       ...part,
@@ -2950,6 +2975,7 @@ export function createMockCore(
       bought: [],
       skeleton: [],
       places: [],
+      collisions: NO_COLLISIONS,
       plates: [],
       analysis: noAnalysis(),
       plan: NO_PLAN,
@@ -4189,6 +4215,10 @@ export function createMockCore(
         const sizes = drawnSizes(pointsOf(part, modelNow(), editContext().defaultOf));
         crashes.set(id, { version: mockVersion(part, state.parameters, sizes), error });
       }
+      publish();
+    },
+    comparing(count) {
+      comparing = count;
       publish();
     },
     saveCouponAs(answer) {

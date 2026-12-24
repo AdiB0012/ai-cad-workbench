@@ -18,6 +18,7 @@ pub mod alias;
 pub mod assembly;
 pub mod calibration;
 pub mod catalogue;
+pub mod collisions;
 pub mod command;
 pub mod component;
 pub mod core_executor;

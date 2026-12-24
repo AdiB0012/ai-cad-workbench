@@ -13,6 +13,7 @@ pub mod chats;
 pub mod checker;
 pub mod checks;
 pub mod clock;
+pub mod collisions;
 pub mod commands;
 pub mod component_note;
 pub mod components;

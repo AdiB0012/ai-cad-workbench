@@ -42,6 +42,11 @@
 //!   holes meet the component's mounting holes and let the screws in, and
 //!   nothing is where the component stands (F-404; [`crate::mounting`]).
 //!   The model writes no assertion for it, so it cannot leave it out.
+//! - **Placed parts do not run into each other.** `no_collisions` compares
+//!   one part with everything around it, or all of them (F-112). A build that
+//!   places, moves or changes a placed part is compared without an assertion
+//!   too, as `assembly.collisions`: what it brings about fails, and what was
+//!   so before stays a note ([`crate::collisions`]).
 //! - **After each step, only what is kept.** [`Depth::Quick`] reads the
 //!   rebuilds the gate kept and asks the kernel nothing, so it is cheap
 //!   enough to run after every call of a turn. What needs the kernel, and
@@ -103,7 +108,8 @@ pub enum Status {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Check {
     /// The assertion's id in the plan, `parameters.<name>` for a key size, or
-    /// `components.<part>.<feature>` for a bought component.
+    /// `components.<part>.<feature>` for a bought component and
+    /// `assembly.collisions` for how the placed parts go together.
     pub id: String,
     pub status: Status,
     /// The length code measured, in mm: the extent for `size`, the
@@ -116,7 +122,12 @@ pub struct Check {
 }
 
 impl Check {
-    fn new(id: &str, status: Status, measured_mm: Option<f64>, detail: Option<String>) -> Self {
+    pub(crate) fn new(
+        id: &str,
+        status: Status,
+        measured_mm: Option<f64>,
+        detail: Option<String>,
+    ) -> Self {
         Self {
             id: id.to_string(),
             status,
@@ -125,17 +136,18 @@ impl Check {
         }
     }
 
-    fn passed(id: &str, measured_mm: Option<f64>) -> Self {
+    pub(crate) fn passed(id: &str, measured_mm: Option<f64>) -> Self {
         Self::new(id, Status::Passed, measured_mm, None)
     }
 
-    fn failed(id: &str, measured_mm: Option<f64>, detail: impl Into<String>) -> Self {
+    pub(crate) fn failed(id: &str, measured_mm: Option<f64>, detail: impl Into<String>) -> Self {
         Self::new(id, Status::Failed, measured_mm, Some(detail.into()))
     }
 }
 
 /// The plan's assertions as Verify found them, in the plan's order, then
-/// its key sizes and the components its parts hold.
+/// its key sizes, the components its parts hold and how its placed parts go
+/// together.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Verdict {
     pub checks: Vec<Check>,
@@ -188,6 +200,10 @@ pub fn verify(
             .filter_map(|a| a.part.as_ref().map(|part| part.as_str()))
             .collect();
         checks.extend(crate::mounting::checks(&named, before, state, gate));
+        let asserted = |a: &Assertion| a.kind == AssertionKind::NoCollisions && a.part.is_none();
+        if !plan.assertions.iter().any(asserted) {
+            checks.extend(crate::collisions::of_build(before, state, gate));
+        }
     }
     Verdict { checks }
 }
@@ -336,7 +352,10 @@ fn suppressed(state: &ProjectState, at: &str) -> bool {
 
 fn check(a: &Assertion, state: &ProjectState, gate: &mut Gate, depth: Depth) -> Check {
     let id = a.id.as_str();
-    // submit_plan made sure every assertion names its part.
+    if a.kind == AssertionKind::NoCollisions {
+        return crate::collisions::asserted(a, state, gate, depth);
+    }
+    // submit_plan made sure every other assertion names its part.
     let Some(part) = a.part.as_ref().map(|p| p.as_str()) else {
         return Check::failed(id, None, "the assertion names no part");
     };

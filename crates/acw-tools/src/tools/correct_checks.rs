@@ -66,6 +66,12 @@ impl CorrectedCheck {
     /// [`SubmitPlanInput::corrected`].
     fn on(&self, old: &Assertion) -> Result<Assertion, String> {
         let id = old.id.as_str();
+        if old.kind == AssertionKind::NoCollisions {
+            return Err(format!(
+                "{id} is a no_collisions check, and what collides does so whatever the plan \
+                 says: move the parts, or change them"
+            ));
+        }
         if !old.kind.is_measured_in_mm() {
             return Err(format!(
                 "{id} is a {} check: it has no range and no face to correct, so fix the part. \
