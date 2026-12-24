@@ -109,6 +109,7 @@
     </div>
   {:else}
     <div class="foot">
+      <ActionButton id="problem.open" variant="text" />
       <ActionButton id="fix.dismiss" variant="text" tone="secondary" />
     </div>
   {/if}

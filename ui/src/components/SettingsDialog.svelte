@@ -309,11 +309,15 @@
       <ActionButton id="settings.close"><Icon name="close" /></ActionButton>
     </header>
     <div class="body">
-      <nav aria-label={t('settings.sections')}>
-        {#each SETTINGS_SECTIONS as item (item)}
-          <ActionButton id={`settings.section.${item}`} variant="text" />
-        {/each}
-      </nav>
+      <div class="side">
+        <nav aria-label={t('settings.sections')}>
+          {#each SETTINGS_SECTIONS as item (item)}
+            <ActionButton id={`settings.section.${item}`} variant="text" />
+          {/each}
+        </nav>
+        <!-- NF-16: below the sections, so it is there for an error in any of them. -->
+        <div class="report"><ActionButton id="problem.open" variant="text" /></div>
+      </div>
       <section aria-labelledby="settings-section-title">
         <h3 id="settings-section-title">{t(`settings.${section}`)}</h3>
         {#if section === 'general'}
@@ -560,17 +564,23 @@
     display: flex;
     min-height: 0;
   }
-  nav {
+  .side {
     width: 210px;
     flex: none;
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    justify-content: space-between;
     padding: 10px;
     border-right: 1px solid var(--border);
     background: var(--sunken);
+    overflow-y: auto;
   }
-  nav :global(.tb) {
+  nav {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .side :global(.tb) {
     justify-content: flex-start;
     text-align: left;
     padding: 7px 10px;
@@ -580,6 +590,12 @@
     color: var(--text);
     background: var(--raised);
     box-shadow: var(--elev-1);
+  }
+  .report {
+    padding-top: 8px;
+    border-top: 1px solid var(--divider);
+    display: flex;
+    flex-direction: column;
   }
   /* The section is a well, so its cards stand out of it. */
   section {

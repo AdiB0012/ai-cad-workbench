@@ -240,6 +240,9 @@ fn at_depth_of(face: &FaceName, hole: &Id) -> bool {
 /// and more sliders than this help no one.
 pub const MAX_PARAMETERS: usize = 12;
 
+/// The most tool calls one plan takes: the most a turn may make (F-209).
+pub const MAX_CALLS: u32 = 1_000;
+
 // A size the user can change later: a parameter the plan's steps create or
 // change (F-102, F-107). The list's own description says so to the model.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -301,9 +304,14 @@ pub struct SubmitPlanInput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parameters: Option<List<PlanParameter, 0, MAX_PARAMETERS>>,
     pub steps: List<Text<3, ANY>, 1, ANY>,
-    /// Every tool the steps need. The build has these at hand.
+    /// Every tool the steps need.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tools: Option<List<BuildTool, 0, ANY>>,
+    /// About how many calls the build takes: one per sketch, feature,
+    /// parameter and place.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 1, max = MAX_CALLS))]
+    pub call_count: Option<u32>,
     pub assertions: List<Assertion, 1, ANY>,
 }
 
@@ -319,6 +327,28 @@ impl SubmitPlanInput {
             .iter()
             .flat_map(|list| list.iter())
             .map(BuildTool::as_str)
+    }
+
+    /// The tool calls the plan's build needs, as far as the plan says: its
+    /// count, and at least one for each step. A step may take many calls,
+    /// such as the seventeen outlines of one loft, so the steps alone say
+    /// little.
+    pub fn calls_needed(&self) -> u32 {
+        let steps = u32::try_from(self.steps.len()).unwrap_or(MAX_CALLS);
+        self.call_count.unwrap_or(0).max(steps).min(MAX_CALLS)
+    }
+
+    fn check_calls(&self) -> Result<(), Problem> {
+        match self.call_count {
+            Some(count) if !(1..=MAX_CALLS).contains(&count) => Err(Problem::new(
+                "call_count",
+                format!(
+                    "one plan takes 1 to {MAX_CALLS} tool calls, not {count}: plan a larger \
+                     build in several requests"
+                ),
+            )),
+            _ => Ok(()),
+        }
     }
 
     fn check_tools(&self) -> Result<(), Problem> {
@@ -401,6 +431,7 @@ impl Validate for SubmitPlanInput {
     fn validate(&self) -> Result<(), Problem> {
         self.check_parameters()?;
         self.check_tools()?;
+        self.check_calls()?;
         let mut seen = std::collections::BTreeSet::new();
         for (i, a) in self.assertions.iter().enumerate() {
             if !seen.insert(a.id.as_str()) {
@@ -470,6 +501,7 @@ impl Tool for SubmitPlan {
                     "Four M3 heat inserts in the rails"
                 ],
                 "tools": ["add_sketch", "add_extrude", "add_hole"],
+                "call_count": 8,
                 "assertions": [
                     {
                         "id": "length",

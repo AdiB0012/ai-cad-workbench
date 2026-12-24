@@ -280,6 +280,43 @@ def test_the_real_worker_loads_the_kernel_rebuilds_and_stops_cleanly() -> None:
         worker.wait()
 
 
+def test_a_failure_nobody_expected_leaves_its_place_in_the_log(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def broken(params: dict[str, Any]) -> dict[str, Any]:
+        raise ValueError("a bug in the worker")
+
+    monkeypatch.setattr("acw_geometry.rebuild.rebuild_part", broken)
+    ready = kernel("ready")
+    ready._ready.set()
+    reply = server.rebuild(1, PLATE, ready)
+    assert reply["error"]["data"]["message"] == "the worker failed: ValueError: a bug in the worker"
+    said = capsys.readouterr().err
+    assert "Traceback" in said
+    assert "test_server.py" in said and "in broken" in said
+
+
+def test_a_crash_of_the_kernel_leaves_its_place_in_the_log() -> None:
+    # A real segmentation fault once build123d is loaded: OpenCascade can
+    # set signal handlers of its own.
+    done = subprocess.run(
+        [sys.executable, "-c",
+         "import ctypes\n"
+         "from acw_geometry import server\n"
+         "server.claim_stdout()\n"
+         "server.start_log()\n"
+         "server.self_test()\n"
+         "def in_the_kernel():\n"
+         "    ctypes.string_at(0)\n"
+         "in_the_kernel()\n"],
+        cwd=WORKERS, capture_output=True, timeout=120, check=False,
+    )
+    assert done.returncode != 0
+    first, _, rest = done.stderr.decode().partition("\n")
+    assert first[:2] == "20" and "geometry worker" in first
+    assert "in in_the_kernel" in rest, rest
+
+
 def test_self_test_prints_versions() -> None:
     done = subprocess.run(
         [sys.executable, "-m", "acw_geometry", "--self-test"],

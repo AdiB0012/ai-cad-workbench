@@ -20,7 +20,10 @@
 //!
 //! Guardrails (F-209): every turn runs under [`Limits`] on its tool calls,
 //! its time, its tokens and their cost. A turn that reaches one stops
-//! cleanly, and its last reply says which. The user's Stop ends a turn
+//! cleanly, and its last reply says which. A plan that needs more tool
+//! calls or tokens than that raises both for its own build once the user
+//! approves it, and its card says so before ([`Limits::for_plan`]). A build
+//! that goes in circles stops all the same. The user's Stop ends a turn
 //! whichever reply streams and whichever call runs. A call that waits for
 //! the user's click, such as a tool that deletes, pauses the turn until
 //! the user allows or declines it.
@@ -66,6 +69,7 @@ use serde_json::Value;
 
 pub use acw_tools::Phase;
 pub use acw_tools::policy::Confirm;
+use acw_tools::tools::submit_plan::MAX_CALLS;
 pub use acw_tools::tools::submit_plan::SubmitPlanInput as PlanInput;
 pub use acw_tools::verify::{Check, Depth, Status, Verdict};
 pub use toolbox::{USE_TOOL, offered};
@@ -114,6 +118,44 @@ impl Limits {
         tokens: 1_000_000,
         cost_usd: 2.0,
     };
+
+    /// The limits of the build of `plan`, as the model proposed it: the
+    /// user's own, and the tool calls and tokens the plan needs where those
+    /// are more. The user sees them on the plan's card before approving it. The limits on time and
+    /// cost never move.
+    pub fn for_plan(self, plan: &PlanInput) -> Self {
+        let needed = plan.calls_needed();
+        let calls = (needed + room(needed)).min(MAX_TOOL_CALLS);
+        let count = u64::from(calls);
+        // At worst every call has a reply of its own, and each reply's
+        // request holds all the calls before it.
+        let tokens = count * REQUEST_TOKENS + count * count * CALL_TOKENS / 2;
+        Self {
+            tool_calls: self.tool_calls.max(calls),
+            tokens: self
+                .tokens
+                .max(tokens.next_multiple_of(100_000).min(MAX_TURN_TOKENS)),
+            ..self
+        }
+    }
+}
+
+/// The most tool calls and tokens a turn may take, however large its plan:
+/// also the most the user can set.
+pub const MAX_TOOL_CALLS: u32 = MAX_CALLS;
+pub const MAX_TURN_TOKENS: u64 = 100_000_000;
+
+/// The tokens of a build's first request, and what each call adds to the
+/// later ones: a build of 80 calls starts at about 20,000 estimated tokens
+/// and ends at 38,000 (`tests/budget.rs`), and Claude counts about a
+/// quarter more than the estimate.
+const REQUEST_TOKENS: u64 = 25_000;
+const CALL_TOKENS: u64 = 300;
+
+/// The calls a build of `needed` calls has for looking and for repairs:
+/// half as many again, and at least 10.
+fn room(needed: u32) -> u32 {
+    (needed / 2).max(10)
 }
 
 impl Default for Limits {
@@ -127,6 +169,9 @@ impl Default for Limits {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Limit {
     ToolCalls,
+    /// The build goes in circles: so many of its tool calls changed nothing
+    /// in the model, or repeated a change the turn had made before.
+    Stalled,
     Time,
     Tokens,
     Cost,
@@ -196,6 +241,9 @@ pub struct Reached {
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Spent {
     pub tool_calls: u32,
+    /// Those of them that changed nothing in the model, or repeated a
+    /// change the turn had made before.
+    pub idle_calls: u32,
     pub tokens: u64,
     /// `None` when the model's price is unknown.
     pub cost_usd: Option<f64>,
@@ -265,10 +313,11 @@ helps, for missing or conflicting dimensions. If one is missing or two conflict,
 once, with at most 3 focused questions, each with the default you propose. Then stop: the \
 user answers. If nothing is missing and nothing conflicts, go on to the plan.
 2. Plan. Once the request is complete, or the user has answered, call submit_plan with the \
-key sizes, the steps, the tools they need and the assertions that prove the result. Use the user's answers, and your \
-defaults for anything they left open; do not ask again. An assertion may name parts, features and \
-faces your steps will make: choose their ids now and use the same ids when you build. Then \
-stop: the user approves the plan, or edits it first.
+key sizes, the steps, the tools and number of calls they need, and the assertions that prove \
+the result. Use the user's answers, and your defaults for anything they left open; do not ask \
+again. An assertion may name parts, features and faces your steps will make: choose their ids \
+now and use the same ids when you build. Then stop: the user approves the plan, or edits it \
+first.
 3. Act. Once the user approves, build the plan they approved with the tools, step by step. \
 Each result carries measurements, and after each change the core reports how the plan's \
 assertions stand: correct deviations as you go. When the \
@@ -890,6 +939,10 @@ pub struct Conversation {
     /// The limits, the price and the budget of the turn under way, or of
     /// the last one.
     turn_limits: Limits,
+    /// The idle calls after which that turn stops ([`Spent::idle_calls`]).
+    turn_idle: u32,
+    /// The changes that turn made ([`change_key`]).
+    turn_changes: BTreeSet<String>,
     turn_price: Option<Price>,
     turn_budget: Option<Budget>,
     /// What the turn under way, or the last one, has used.
@@ -957,6 +1010,8 @@ impl Conversation {
             price: None,
             budget: None,
             turn_limits: Limits::DEFAULT,
+            turn_idle: Limits::DEFAULT.tool_calls,
+            turn_changes: BTreeSet::new(),
             turn_price: None,
             turn_budget: None,
             spent: Spent::default(),
@@ -1437,8 +1492,9 @@ impl Conversation {
     /// Adds the user's message and starts its turn in `phase`. A plan that
     /// waited for approval and was not approved is set aside. The turn
     /// takes the limits, the price and the budget that hold now (F-209,
-    /// F-305), and the summary of the model (F-307). `None` when the
-    /// model's context window cannot hold the turn's first request.
+    /// F-305), and the summary of the model (F-307). A build's limits hold
+    /// its plan ([`Limits::for_plan`]). `None` when the model's context
+    /// window cannot hold the turn's first request.
     fn start_turn(&mut self, entry: Entry, phase: Phase) -> Option<(u64, ChatRequest)> {
         for plan in &mut self.plans {
             if plan.state == PlanState::Proposed {
@@ -1452,10 +1508,27 @@ impl Conversation {
         self.pending = None;
         self.phase = phase;
         self.turn_limits = self.limits;
+        self.turn_idle = self.limits.tool_calls;
+        if self.phase == Phase::Act
+            && let Some(card) = self.building()
+        {
+            // The plan as it was proposed: its card said what the build may
+            // use, and an edit before the approval changes none of it.
+            let plan = &card.proposed;
+            let needed = plan.calls_needed();
+            self.turn_limits = self.limits.for_plan(plan);
+            // A raised limit is for the plan's own calls. So the calls that
+            // get the build no further stop it where they did before, or
+            // once they have used the plan's room: by then the rest of the
+            // plan no longer fits its limit either.
+            self.turn_idle = self.turn_idle.max(room(needed));
+        }
+        self.turn_changes.clear();
         self.turn_price = self.price;
         self.turn_budget = self.budget;
         self.spent = Spent {
             tool_calls: 0,
+            idle_calls: 0,
             tokens: 0,
             cost_usd: self.price.map(|_| 0.0),
         };
@@ -1653,10 +1726,9 @@ impl Conversation {
         while let Some(call) = calls.next() {
             // F-209: a stopped turn and its tool-call limit run no more.
             if halted.is_none() {
-                halted = host.stopped().or_else(|| {
-                    (self.spent.tool_calls >= self.turn_limits.tool_calls)
-                        .then_some(Cause::Limit(Limit::ToolCalls))
-                });
+                halted = host
+                    .stopped()
+                    .or_else(|| self.over_calls().map(Cause::Limit));
             }
             if let Some(cause) = halted {
                 let why = self.not_run_text(cause);
@@ -1732,6 +1804,12 @@ impl Conversation {
             // NF-12: the reply's later calls, too, come after outside text.
             context.read_outside_text |= quotes_outside_text;
             self.spent.tool_calls += 1;
+            // A change the turn made before is no step ahead: a build that
+            // sets a size to and fro goes in circles.
+            let ahead = changed && self.turn_changes.insert(change_key(name, &call.input));
+            if !ahead {
+                self.spent.idle_calls += 1;
+            }
             let mut called = Called {
                 ran,
                 call,
@@ -1905,13 +1983,25 @@ impl Conversation {
         }
     }
 
+    /// The limit on tool calls that keeps the turn from its next call, if
+    /// one does (F-209).
+    fn over_calls(&self) -> Option<Limit> {
+        if self.spent.tool_calls >= self.turn_limits.tool_calls {
+            Some(Limit::ToolCalls)
+        } else if self.spent.idle_calls >= self.turn_idle {
+            Some(Limit::Stalled)
+        } else {
+            None
+        }
+    }
+
     /// The limit that keeps the turn from its next reply, if one does: one
     /// of its own, or its provider's budget for the month (F-209, F-305).
     /// Cost and budget count only a model whose price is known.
     fn over_budget(&self) -> Option<Limit> {
         let (limits, spent) = (self.turn_limits, self.spent);
-        if spent.tool_calls >= limits.tool_calls {
-            Some(Limit::ToolCalls)
+        if let Some(limit) = self.over_calls() {
+            Some(limit)
         } else if spent.tokens >= limits.tokens {
             Some(Limit::Tokens)
         } else if spent.cost_usd.is_some_and(|cost| cost >= limits.cost_usd) {
@@ -1930,6 +2020,7 @@ impl Conversation {
         let (limits, spent) = (self.turn_limits, self.spent);
         let (allowed, used) = match limit {
             Limit::ToolCalls => (f64::from(limits.tool_calls), f64::from(spent.tool_calls)),
+            Limit::Stalled => (f64::from(self.turn_idle), f64::from(spent.idle_calls)),
             // The app stops the turn when its minutes are up.
             Limit::Time => (f64::from(limits.minutes), f64::from(limits.minutes)),
             Limit::Tokens => (limits.tokens as f64, spent.tokens as f64),
@@ -2494,6 +2585,16 @@ const ASK_QUESTIONS: &str = "ask_questions";
 /// The tool that submits the plan card (F-204).
 const SUBMIT_PLAN: &str = "submit_plan";
 
+/// What a call does to the model: the tool and its input, without the reason
+/// for it. The model words that anew each time, also for the same change.
+fn change_key(name: &str, input: &Value) -> String {
+    let mut input = input.clone();
+    if let Some(fields) = input.as_object_mut() {
+        fields.remove("intent");
+    }
+    format!("{name} {input}")
+}
+
 /// The tool a call names, without a version.
 fn tool_name(name: &str) -> &str {
     name.split('@').next().unwrap_or(name)
@@ -2735,6 +2836,7 @@ fn limit_text(reached: &Reached) -> String {
     let allowed = reached.allowed;
     match reached.limit {
         Limit::ToolCalls => format!("{allowed} tool calls"),
+        Limit::Stalled => format!("{allowed} tool calls that changed nothing new"),
         Limit::Time => format!("{allowed} minutes"),
         Limit::Tokens => format!("{allowed} tokens"),
         Limit::Cost => format!("{allowed:.2} US dollars"),
@@ -2750,6 +2852,11 @@ fn limit_note(reached: &Reached) -> String {
         Limit::Context => format!(
             "Your turn stopped here: the conversation no longer fit the model's context window \
              of {} tokens. Earlier messages are left out from the next message on.",
+            reached.allowed
+        ),
+        Limit::Stalled => format!(
+            "Your turn stopped here: {} of its tool calls changed nothing in the model, or \
+             repeated a change it had made before. Find another way before you go on.",
             reached.allowed
         ),
         _ => format!(
@@ -4022,27 +4129,30 @@ mod tests {
     #[test]
     fn a_failed_verify_at_a_limit_waits_for_the_user_as_it_is() {
         let (mut chat, plan) = planned();
+        // A cost limit never follows the plan.
         chat.set_limits(Limits {
-            tokens: 10,
+            cost_usd: 0.01,
             ..Limits::DEFAULT
         });
+        chat.set_price(acw_gateway::price::claude("claude-sonnet-5-5"));
         let (turn, _) = chat.approve(plan, None, vec![]).unwrap();
         let Outcome::Ended(mut reply) = replied("Done.", &[]) else {
             unreachable!()
         };
-        reply.usage.input_tokens = 10;
+        // $0.01 at Sonnet's $2 per million.
+        reply.usage.input_tokens = 5_000;
         let mut host = Builder::new(vec![verdict(&[("thick", Status::Failed)])]);
         assert_eq!(
             chat.finish(turn, "Done.".into(), Outcome::Ended(reply), &mut host),
             Finished::Idle
         );
-        // The model would fix the build, but the turn is out of tokens.
+        // The model would fix the build, but the turn is out of money.
         let card = &chat.plans()[0];
         assert_eq!(card.state, PlanState::Review);
         assert_eq!(card.rounds, 1);
         let entry = chat.entries().last().unwrap();
         assert_eq!(entry.state, State::Limit);
-        assert_eq!(entry.limit.unwrap().limit, Limit::Tokens);
+        assert_eq!(entry.limit.unwrap().limit, Limit::Cost);
         assert!(entry.verdict.is_some());
         assert_eq!(chat.waiting(), Some(Waiting::Review));
     }
@@ -4276,9 +4386,14 @@ mod tests {
         }
     }
 
-    /// A conversation whose plan, `plan_json`, waits for approval; answers
-    /// it with the id of the reply that proposed it.
+    /// A conversation whose plan, `plan_json`, waits for approval, with the
+    /// id of the reply that proposed it.
     fn planned() -> (Conversation, u64) {
+        planned_as(plan_json())
+    }
+
+    /// [`planned`], with the plan `json`.
+    fn planned_as(json: Value) -> (Conversation, u64) {
         let mut chat = Conversation::starting_at(1);
         let (turn, _) = chat.send("A plate with two holes.", vec![]).unwrap();
         let mut ran = Vec::new();
@@ -4286,7 +4401,7 @@ mod tests {
             chat.finish(
                 turn,
                 "Here is the plan.".into(),
-                replied("Here is the plan.", &[("submit_plan", plan_json())]),
+                replied("Here is the plan.", &[("submit_plan", json)]),
                 &mut answering(&mut ran),
             ),
             Finished::Idle
@@ -4297,6 +4412,121 @@ mod tests {
 
     fn last_text(request: &ChatRequest) -> String {
         texts(request.messages.last().unwrap()).join("\n")
+    }
+
+    /// The plan of [`planned`] with `steps` steps, whose build takes about
+    /// `calls` tool calls.
+    fn large(steps: usize, calls: Option<u32>) -> PlanInput {
+        serde_json::from_value(large_json(steps, calls)).unwrap()
+    }
+
+    fn large_json(steps: usize, calls: Option<u32>) -> Value {
+        let mut json = plan_json();
+        json["steps"] = (1..=steps).map(|n| format!("Step {n}")).collect();
+        json["call_count"] = calls.map_or(Value::Null, Value::from);
+        json
+    }
+
+    /// F-209, ACW-193: a plan that needs more tool calls or tokens than the
+    /// user's limits takes them, with room for repairs; time and cost stay.
+    #[test]
+    fn a_large_plan_raises_the_limits_it_needs_and_no_other() {
+        let own = Limits::DEFAULT;
+        // The motor mount, the bearing block: nothing to raise.
+        assert_eq!(own.for_plan(&large(5, Some(8))), own);
+        assert_eq!(own.for_plan(&large(8, None)), own);
+        // The watering can of 2026-12-23: 7 steps, 83 calls.
+        let can = own.for_plan(&large(7, Some(83)));
+        assert_eq!((can.tool_calls, can.tokens), (124, 5_500_000));
+        assert_eq!((can.minutes, can.cost_usd), (own.minutes, own.cost_usd));
+        // A plan that does not count its calls takes one for each step.
+        assert_eq!(own.for_plan(&large(80, None)).tool_calls, 120);
+        assert_eq!(own.for_plan(&large(80, Some(8))).tool_calls, 120);
+        // What the user allows is never lowered, and the most is the most
+        // they could set.
+        let wide = Limits {
+            tool_calls: 500,
+            tokens: 90_000_000,
+            ..own
+        };
+        assert_eq!(wide.for_plan(&large(7, Some(83))), wide);
+        let most = own.for_plan(&large(1, Some(1_000)));
+        assert_eq!((most.tool_calls, most.tokens), (1_000, 100_000_000));
+        assert_eq!(own.for_plan(&large(1_500, None)), most);
+    }
+
+    /// F-209, ACW-193: the build may use what the plan's card said, also
+    /// when the user edits the plan before approving it.
+    #[test]
+    fn an_edited_plan_keeps_the_limits_its_card_showed() {
+        let own = Limits::DEFAULT;
+        for (proposed, edited) in [
+            (large_json(20, None), large(40, None)),
+            (large_json(40, None), large(20, None)),
+            (large_json(7, Some(83)), large(7, None)),
+        ] {
+            let shown = own.for_plan(&serde_json::from_value(proposed.clone()).unwrap());
+            assert_ne!(own.for_plan(&edited), shown);
+            let (mut chat, plan) = planned_as(proposed);
+            chat.approve(plan, Some(edited), vec![]).unwrap();
+            assert_eq!(chat.turn_limits, shown);
+        }
+    }
+
+    /// What a build of a plan of 83 calls did when its turn stopped, with
+    /// one call a reply from `call`, which gets the number of the call.
+    fn built_until_it_stops(call: impl Fn(u32) -> (&'static str, Value)) -> Conversation {
+        let (mut chat, plan) = planned_as(large_json(7, Some(83)));
+        let (mut turn, _) = chat.approve(plan, None, vec![]).unwrap();
+        let mut host = Builder::new(Vec::new());
+        for n in 0.. {
+            let outcome = replied("", &[call(n)]);
+            match chat.finish(turn, String::new(), outcome, &mut host) {
+                Finished::Next { id, .. } => turn = id,
+                Finished::Idle => break,
+                Finished::Stale => panic!("stale"),
+            }
+        }
+        assert_eq!(chat.plans()[0].state, PlanState::Stopped);
+        assert_eq!(chat.entries().last().unwrap().state, State::Limit);
+        chat
+    }
+
+    /// F-209, ACW-193, "Done when": a build that repeats itself without
+    /// getting on still stops, and no later than before.
+    #[test]
+    fn a_raised_limit_does_not_feed_a_build_that_goes_in_circles() {
+        let sizes = |n: u32| {
+            let value = if n.is_multiple_of(2) { "5 mm" } else { "6 mm" };
+            // Another reason each time does not make it another change.
+            let input = json!({ "name": "wall", "value": value, "intent": format!("Try {n}") });
+            ("set_parameter", input)
+        };
+        let mut chat = built_until_it_stops(sizes);
+        // The first two calls change something; the 50 after them do not.
+        assert_eq!(chat.spent().tool_calls, 52);
+        assert_eq!(
+            chat.entries().last().unwrap().limit,
+            Some(Reached {
+                limit: Limit::Stalled,
+                allowed: 50.0,
+                used: 50.0
+            })
+        );
+        let (_, request) = chat.send("Again.", vec![]).unwrap();
+        assert!(last_text(&request).contains(
+            "Your turn stopped here: 50 of its tool calls changed nothing in the model, or \
+             repeated a change it had made before."
+        ));
+        // A build that makes something new with every call has the plan's
+        // calls and its room, and no more.
+        let chat = built_until_it_stops(|n| {
+            let value = format!("{n} mm");
+            ("set_parameter", json!({ "name": "wall", "value": value }))
+        });
+        assert_eq!(chat.spent().tool_calls, 124);
+        let reached = chat.entries().last().unwrap().limit.unwrap();
+        assert_eq!((reached.limit, reached.allowed), (Limit::ToolCalls, 124.0));
     }
 
     #[test]

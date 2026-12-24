@@ -30,6 +30,7 @@ import type {
   History,
   InputValue,
   JointKind,
+  LastRunView,
   Limits,
   MadeFor,
   MenuTool,
@@ -45,10 +46,12 @@ import type {
   PlanCheck,
   PlaceView,
   PlanInput,
+  PlanRaises,
   PreviewView,
   RecentItem,
   RecoveryView,
   SavedCoupon,
+  SavedReport,
   SliceName,
   SlicerApp,
   SlicerView,
@@ -84,6 +87,7 @@ import { mockFixes, uses, type MockFix, type MockRefused } from './mock-fixes';
 import { mockWeight } from './mock-mass';
 import { mockTargetChange, retargeted, type ShownModel } from './mock-target-change';
 import { MockPrinters } from './mock-printers';
+import { MockProblems } from './mock-problems';
 import { MockRecent } from './mock-recent';
 import { MockSlicer, type MockProgram } from './mock-slicer';
 import { mockPlates } from './mock-plate';
@@ -942,6 +946,12 @@ export interface MockCore extends Core {
   startSlicer(starts: boolean): void;
   /** The program the next pick of a slicer returns; `null` cancels it (F-509). */
   pickProgram(program: MockProgram | null): void;
+  /** The app starts after a run that did not end as it should (NF-16). */
+  startAfter(run: LastRunView): void;
+  /** What the next save of a problem report answers: its size, `null` for a cancelled dialog, or a failure (NF-16). */
+  saveReportAs(answer: SavedReport | null | Failure): void;
+  /** Whether a problem report could look for the saved keys word for word (NF-16). */
+  checkReportKeys(checked: boolean): void;
   /** Puts an imported printer in the library whose row cannot be read (F-500). */
   breakPrinter(id: string, error: string): void;
   /** Puts replies of earlier sessions in the ledger: their tokens, and their cost in US dollars, `null` when unpriced (F-305). */
@@ -1638,6 +1648,7 @@ function emptySlices(): Slices {
     // test or the user opens it (see `firstStart`).
     first_run: { open: false, printer_picked: false, printable_s: null },
     slicer: new MockSlicer().view(),
+    last_run: null,
     recent: { items: [], error: null },
   };
 }
@@ -1789,6 +1800,8 @@ export function createMockCore(
   const printers = new MockPrinters();
   /** The slicers of this mocked computer and the user's pick (F-509). They belong to the app too. */
   const slicer = new MockSlicer();
+  /** The problem report, and how the last run of the app ended (NF-16). */
+  const problems = new MockProblems();
   const recent = new MockRecent();
   /**
    * A printer's usable volume, for the fit check (F-802). The core reads
@@ -2080,7 +2093,21 @@ export function createMockCore(
 
   /** Plans that waited for approval and were not approved are set aside by a new turn. */
   function setAside(plans: ChatPlan[]): ChatPlan[] {
-    return plans.map((p) => (p.state === 'proposed' ? { ...p, state: 'set_aside' } : p));
+    return plans.map((p) => (p.state === 'proposed' ? { ...p, state: 'set_aside', raises: null } : p));
+  }
+
+  /** What the build of `plan` may use beyond the user's limits, as the core reckons it (`acw-agent`, F-209). */
+  function raisesOf(plan: PlanInput): PlanRaises | null {
+    const calls = Math.min(Math.max(plan.call_count ?? 0, plan.steps.length), 1000);
+    const allowed = Math.min(calls + Math.max(Math.floor(calls / 2), 10), 1000);
+    const needed = allowed * 25_000 + (allowed * allowed * 300) / 2;
+    const tokens = Math.min(Math.ceil(needed / 100_000) * 100_000, 100_000_000);
+    const raises: PlanRaises = {
+      calls,
+      tool_calls: allowed > limits.tool_calls ? allowed : null,
+      tokens: tokens > limits.tokens ? tokens : null,
+    };
+    return raises.tool_calls === null && raises.tokens === null ? null : raises;
   }
 
   /** `submit_plan`'s rules, as far as the card can break them (Appendix A). */
@@ -2167,6 +2194,7 @@ export function createMockCore(
           state: 'proposed',
           proposed: structuredClone(submitted.input) as PlanInput,
           approved: null,
+          raises: raisesOf(structuredClone(submitted.input) as PlanInput),
           verdict: null,
           rounds: 0,
           ended: null,
@@ -2380,6 +2408,7 @@ export function createMockCore(
     if (firstTook !== null && firstRun.printable_s === null && printable) firstRun = { ...firstRun, printable_s: firstTook };
     state.first_run = { ...firstRun };
     state.slicer = slicer.view();
+    state.last_run = problems.lastRun;
     state.recent = recent.view();
     const set: Partial<Record<SliceName, unknown>> = {};
     for (const key of Object.keys(state) as SliceName[]) {
@@ -2480,6 +2509,7 @@ export function createMockCore(
       target_change: null,
       first_run: { ...firstRun },
       slicer: slicer.view(),
+      last_run: problems.lastRun,
       recent: recent.view(),
     };
     for (const part of state.parts) {
@@ -2794,7 +2824,7 @@ export function createMockCore(
         ...state.chat,
         messages: [...state.chat.messages, user, streaming(turn)],
         turn,
-        plans: state.chat.plans.map((p) => (p === card ? { ...p, state: 'building', approved } : p)),
+        plans: state.chat.plans.map((p) => (p === card ? { ...p, state: 'building', approved, raises: null } : p)),
         waiting: null,
       };
       const result = applied();
@@ -2949,6 +2979,10 @@ export function createMockCore(
       if (wrong) return fail('limits_invalid', wrong);
       // They hold even when the file cannot be written, as in the core.
       limits = { ...next };
+      changeChat((chat) => ({
+        ...chat,
+        plans: chat.plans.map((p) => (p.state === 'proposed' ? { ...p, raises: raisesOf(p.proposed) } : p)),
+      }));
       return savedSettings();
     },
     chat_attach_image: () => {
@@ -3036,6 +3070,20 @@ export function createMockCore(
       const failure = printers.setDefault(id);
       if (!failure) firstRun = { ...firstRun, printer_picked: true };
       return failure ? Promise.reject(failure) : applied();
+    },
+    problem_note: () => Promise.resolve(null),
+    problem_report: ({ window }) => Promise.resolve(problems.report(window, state.project?.name ?? null)),
+    problem_report_save: () => {
+      const answer = problems.save();
+      return answer !== null && 'code' in answer ? Promise.reject(answer) : Promise.resolve(answer);
+    },
+    problem_report_show: () => {
+      const failure = problems.show();
+      return failure ? Promise.reject(failure) : Promise.resolve(null);
+    },
+    problem_dismiss: () => {
+      problems.lastRun = null;
+      return applied();
     },
     slicer_look: () => {
       slicer.look();
@@ -3445,6 +3493,16 @@ export function createMockCore(
     },
     pickProgram(program) {
       slicer.picks = program;
+    },
+    startAfter(run) {
+      problems.lastRun = run;
+      publish();
+    },
+    saveReportAs(answer) {
+      problems.saves = answer;
+    },
+    checkReportKeys(checked) {
+      problems.keysChecked = checked;
     },
     installSlicers(slicers) {
       printers.slicers = slicers;

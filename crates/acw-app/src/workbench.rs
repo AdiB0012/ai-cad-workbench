@@ -34,6 +34,7 @@ use crate::preview::{Measured, PreviewView, Side};
 use crate::printers::{DEFAULT_PRINTER, Printers, PrintersView};
 use crate::prints::PrintView;
 use crate::privacy::PrivacyView;
+use crate::problems::{LastRun, Problems, SessionLog};
 use crate::recent::{HasProject, Look, Recent, RecentView};
 use crate::selection::{Selected, Target};
 use crate::settings::{AppSettings, LimitSettings, ProviderKind};
@@ -125,6 +126,9 @@ pub struct Slices {
     pub first_run: crate::first_run::FirstRunView,
     /// The slicer that opens the user's parts, and what else could (F-509).
     pub slicer: SlicerView,
+    /// How the last run of the app ended, when it crashed or was ended
+    /// from outside, until the user closes the notice (NF-16).
+    pub last_run: Option<LastRun>,
     /// The projects opened last, for the start page and the project menu.
     pub recent: RecentView,
 }
@@ -654,7 +658,7 @@ impl From<acw_store::Error> for Failure {
 struct Open {
     session: Session,
     path: CommandPath,
-    log: FileActionLog,
+    log: SessionLog,
 }
 
 impl Open {
@@ -664,10 +668,14 @@ impl Open {
         geometry: Box<dyn Geometry + Send>,
         catalog: SharedCatalog,
         programs: Programs,
+        problems: Problems,
     ) -> Self {
         // One action log per session, named after the time it started.
         let root = opened.session.project().root();
-        let log = FileActionLog::create(root, &at.replace(':', "-"));
+        let log = SessionLog {
+            file: FileActionLog::create(root, &at.replace(':', "-")),
+            problems,
+        };
         let slicer = ProjectSlicer::new(root, programs);
         Self {
             path: CommandPath::new(
@@ -789,6 +797,11 @@ pub struct Workbench {
     /// The slicer and the file manager, shared with the open project's
     /// tools (F-509).
     programs: Programs,
+    /// The app's own logs: the open project's calls go there in outline
+    /// (NF-16).
+    problems: Problems,
+    /// How the last run ended, until the user closes the notice.
+    last_run: Option<LastRun>,
     /// The projects opened last; the materials' library keeps them.
     recent: Recent,
     switches: u64,
@@ -893,6 +906,8 @@ impl Workbench {
             costs: crate::costs::Costs::default(),
             catalog: SharedCatalog::default(),
             programs: Programs::default(),
+            problems: Problems::default(),
+            last_run: None,
             recent: Recent::default(),
             switches: 0,
         };
@@ -1403,6 +1418,17 @@ impl Workbench {
         }
     }
 
+    /// The app's own logs, and what they say of its last run (NF-16).
+    pub fn set_problems(&mut self, problems: Problems) {
+        self.last_run = problems.last_run();
+        self.problems = problems;
+    }
+
+    /// The user has read how the last run ended.
+    pub fn last_run_dismiss(&mut self) {
+        self.last_run = None;
+    }
+
     /// The model the assistant talks to, or none (F-300). Its price is
     /// unknown, so its turns are held to every limit but the cost.
     pub fn set_provider(&mut self, provider: Option<Arc<dyn Provider>>) {
@@ -1860,8 +1886,9 @@ impl Workbench {
                 let geometry = (self.geometry)(opened.session.project().root());
                 let catalog = Arc::clone(&self.catalog);
                 let programs = self.programs.clone();
+                let problems = self.problems.clone();
                 Phase::Open(Box::new(Open::new(
-                    *opened, at, geometry, catalog, programs,
+                    *opened, at, geometry, catalog, programs, problems,
                 )))
             }
             Opening::Recover(recovery) => Phase::Recovering(recovery),
@@ -2732,6 +2759,12 @@ impl Workbench {
         {
             self.record_usage(&live.bill, reply.usage, at);
         }
+        if let Outcome::Failed(err) = &outcome {
+            // The provider may quote the conversation in its answer.
+            let said = crate::scrub::unquoted(&err.to_string());
+            self.problems
+                .error(&format!("the model's reply failed: {said}"));
+        }
         let control = self.live.as_ref().map(|t| Arc::clone(&t.control));
         let Phase::Open(open) = &mut self.phase else {
             // A turn ends with its project.
@@ -2943,6 +2976,7 @@ impl Workbench {
             .view(&self.settings.models, self.project_folder().as_deref());
         slices.first_run = crate::first_run::view(&self.settings);
         slices.slicer = self.programs.view();
+        slices.last_run = self.last_run.clone();
         slices.recent = self.recent.view();
         slices
     }
@@ -3044,6 +3078,7 @@ impl Workbench {
                     target_change: None,
                     first_run: crate::first_run::FirstRunView::default(),
                     slicer: SlicerView::default(),
+                    last_run: None,
                     recent: RecentView::default(),
                 }
             }
@@ -9029,6 +9064,7 @@ mod tests {
             panic!("no project is open");
         };
         open.log
+            .file
             .read()
             .unwrap()
             .into_iter()

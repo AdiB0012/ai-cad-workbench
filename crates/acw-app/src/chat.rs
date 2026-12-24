@@ -113,8 +113,9 @@ impl From<Limits> for LimitsView {
 /// turn had used. Time is in minutes, cost in US dollars.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct ReachedView {
-    /// `tool_calls`, `time`, `tokens`, `cost`, or `budget`: the provider's
-    /// budget for the month (F-305).
+    /// `tool_calls`, `stalled`: so many of them got the build no further,
+    /// `time`, `tokens`, `cost`, `budget`: the provider's budget for the
+    /// month (F-305), or `context`: the model's window (F-307).
     pub limit: &'static str,
     pub allowed: f64,
     pub used: f64,
@@ -163,6 +164,10 @@ pub struct PlanView {
     /// The plan the user approved, with their edits: the one built and
     /// measured.
     pub approved: Option<Value>,
+    /// What its build may use beyond the user's limits per request, while
+    /// the plan waits for approval: the card says so before (F-209).
+    /// `None` when the plan fits them.
+    pub raises: Option<RaisesView>,
     /// The last Verify of the build: what the core measured, not what the
     /// model said (AD-18).
     pub verdict: Option<Verdict>,
@@ -170,6 +175,18 @@ pub struct PlanView {
     pub rounds: usize,
     /// The reply the build ended with.
     pub ended: Option<u64>,
+}
+
+/// The limits a plan raises for its own build, once approved (F-209).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct RaisesView {
+    /// About how many tool calls the plan takes.
+    pub calls: u32,
+    /// The tool calls the build may make, with room for repairs, where that
+    /// is more than the user's limit.
+    pub tool_calls: Option<u32>,
+    /// The tokens it may use, where that is more than the user's limit.
+    pub tokens: Option<u64>,
 }
 
 /// The questions a reply asked.
@@ -325,7 +342,11 @@ pub fn view(chat: &Conversation, model: Option<&str>, abilities: Abilities) -> C
             reply: q.reply,
             items: q.items.iter().map(question).collect(),
         }),
-        plans: chat.plans().iter().map(plan).collect(),
+        plans: chat
+            .plans()
+            .iter()
+            .map(|p| plan(p, chat.limits()))
+            .collect(),
         waiting: chat.waiting().map(|w| match w {
             Waiting::Answers => "answers",
             Waiting::Approval => "approval",
@@ -358,6 +379,7 @@ fn reached(reached: &Reached) -> ReachedView {
     ReachedView {
         limit: match reached.limit {
             Limit::ToolCalls => "tool_calls",
+            Limit::Stalled => "stalled",
             Limit::Time => "time",
             Limit::Tokens => "tokens",
             Limit::Cost => "cost",
@@ -369,7 +391,21 @@ fn reached(reached: &Reached) -> ReachedView {
     }
 }
 
-fn plan(card: &Plan) -> PlanView {
+/// What the build of `card` may use beyond `limits`, the user's own.
+fn raises(card: &Plan, limits: Limits) -> Option<RaisesView> {
+    if card.state != PlanState::Proposed {
+        return None;
+    }
+    let build = limits.for_plan(&card.proposed);
+    let raises = RaisesView {
+        calls: card.proposed.calls_needed(),
+        tool_calls: (build.tool_calls > limits.tool_calls).then_some(build.tool_calls),
+        tokens: (build.tokens > limits.tokens).then_some(build.tokens),
+    };
+    (raises.tool_calls.is_some() || raises.tokens.is_some()).then_some(raises)
+}
+
+fn plan(card: &Plan, limits: Limits) -> PlanView {
     // A plan is plain data; it serialises.
     let json = |p| serde_json::to_value(p).unwrap_or_default();
     PlanView {
@@ -386,6 +422,7 @@ fn plan(card: &Plan) -> PlanView {
         },
         proposed: json(&card.proposed),
         approved: card.approved.as_ref().map(json),
+        raises: raises(card, limits),
         verdict: card.verdict.clone(),
         rounds: card.rounds,
         ended: card.ended,

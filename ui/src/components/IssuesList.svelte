@@ -20,6 +20,7 @@
   import {
     acceptedLine,
     checkName,
+    checksBroke,
     checksError,
     foundNothing,
     notCheckedDetail,
@@ -41,6 +42,7 @@
   import ActionButton from './ActionButton.svelte';
   import EditResultLine from './EditResultLine.svelte';
   import PartOrientation from './PartOrientation.svelte';
+  import ReportLink from './ReportLink.svelte';
   import TargetChange from './TargetChange.svelte';
 
   const actions = getContext<Actions>('actions');
@@ -295,7 +297,10 @@
           {/if}
           {#if part.state === 'checking'}<span class="note" role="status">{t('checks.checking')}</span>{/if}
         </div>
-        {#if part.error}<p class="error">{checksError(part.error)}</p>{/if}
+        {#if part.error}
+          <p class="error">{checksError(part.error)}</p>
+          {#if checksBroke(part.error)}<div class="broke"><ReportLink /></div>{/if}
+        {/if}
         {#if part.results.length > 0 || part.not_checked.length > 0 || part.fits || showsOrientation(part)}
           <ul>
             <PartOrientation checks={part} bind:open={compared[part.part]} />
@@ -402,6 +407,9 @@
     margin: 0;
     padding: 0 8px 6px 25px;
     color: var(--muted);
+  }
+  .broke {
+    padding: 0 8px 6px 25px;
   }
   ul {
     list-style: none;

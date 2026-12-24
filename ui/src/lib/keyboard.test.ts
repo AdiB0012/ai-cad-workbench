@@ -74,6 +74,18 @@ describe('window shortcuts', () => {
     expect(view.dialog).toBe('settings');
   });
 
+  it('stop while the problem report is open, also over the palette (NF-16)', () => {
+    const { actions, view } = shell();
+    expect(actions.run('problem.open')).toBe(true);
+    expect(runShortcut(press('b', ctrl), window, actions, view)).toBe(false);
+    view.togglePalette();
+    expect(runShortcut(press('k', ctrl), window, actions, view)).toBe(false);
+    expect(view.dialog).toBe('palette');
+    expect(view.panels.project).toBe('open');
+    // It is open already, so its button has nothing to do.
+    expect(actions.isEnabled('problem.open')).toBe(false);
+  });
+
   it('let a disabled action pass its key on, when it says so', () => {
     const { actions, view } = shell();
     let cleared = 0;

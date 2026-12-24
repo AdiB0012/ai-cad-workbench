@@ -13,6 +13,7 @@
   import { foundAt, planStatus, serverStatus } from '../lib/model-status';
   import { cutOff, MODEL_PROVIDERS, modelLabel, sourceName } from '../lib/project-actions';
   import ActionButton from './ActionButton.svelte';
+  import ReportLink from './ReportLink.svelte';
 
   const core = getContext<CoreState>('core');
   const actions = getContext<Actions>('actions');
@@ -191,6 +192,7 @@
   <div class="row end"><ActionButton id="firstRun.connect" variant="text" tone="secondary" /></div>
   {#if refused?.way === way}
     <p class="bad" role="alert">{failureMessage(refused.failure.code)} {refused.failure.detail}</p>
+    <ReportLink />
   {/if}
 </div>
 

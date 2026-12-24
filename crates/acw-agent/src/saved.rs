@@ -296,6 +296,7 @@ struct SavedReached {
 #[serde(rename_all = "snake_case")]
 enum SavedLimit {
     ToolCalls,
+    Stalled,
     Time,
     Tokens,
     Cost,
@@ -357,7 +358,7 @@ macro_rules! pairs {
 
 pairs!(Waiting, SavedWaiting: Answers, Approval, Review, Confirmation);
 pairs!(Role, SavedRole: User, Assistant);
-pairs!(Limit, SavedLimit: ToolCalls, Time, Tokens, Cost, Budget, Context);
+pairs!(Limit, SavedLimit: ToolCalls, Stalled, Time, Tokens, Cost, Budget, Context);
 pairs!(PlanState, SavedPlanState:
     Proposed, SetAside, Building, Review, Accepted, Rejected, Stopped, Lost);
 
@@ -807,6 +808,8 @@ impl Conversation {
         chat.model = state.model;
         chat.spent = Spent {
             tool_calls: state.turn.tool_calls,
+            // Only a turn under way counts them, and none outlives the app.
+            idle_calls: 0,
             tokens: state.turn.tokens,
             cost_usd: state.turn.cost_usd,
         };
