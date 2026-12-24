@@ -4,11 +4,11 @@ Dec 24, 2026
 
 ## Document information
 
-**Version.** 0.110, draft. It implements Pflichtenheft version 0.25. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.111, draft. It implements Pflichtenheft version 0.25. A change to this document bumps the version and adds a row to the change table.
 
-### Changes in version 0.110
+### Changes in version 0.111
 
-Version 0.110 adds the search and the selected part to the header, and the rebuild time, the model and the open connections to the status bar (ACW-119; Pflichtenheft version 0.25). What counts as a rebuild and as an open connection, and the order of the search's results, are agent choices; the owner can change them.
+Version 0.111 adds the search and the selected part to the header, and the rebuild time, the model and the open connections to the status bar (ACW-119; Pflichtenheft version 0.25). What counts as a rebuild and as an open connection, and the order of the search's results, are agent choices; the owner can change them.
 
 | Area | Change |
 | --- | --- |
@@ -17,6 +17,15 @@ Version 0.110 adds the search and the selected part to the header, and the rebui
 | Viewport | The search turns the view to a part. |
 | Layout, modes and languages | New: "Header", "Search" and "Status bar". |
 | Security and privacy | When a connection counts as open. |
+
+### Changes in version 0.110
+
+Version 0.110 refuses a fillet or a chamfer that could not be exported when it is made, and exports the ones whose mesh only had triangles lying flat on each other (ACW-196, F-101, F-702, AC-04).
+
+| Area | Change |
+| --- | --- |
+| Rebuild pipeline | After the last feature, the worker asks whether the export mesh would close at the free-form faces that fillets and chamfers made or trimmed. |
+| Worker API | `rebuild_part` refuses such a fillet or chamfer with `KERNEL_FAILED`. An export leaves out pairs of triangles with nothing between them. |
 
 ### Changes in version 0.109
 
@@ -1387,8 +1396,9 @@ Each part is a JSON feature graph that the Python worker replays through build12
 3. Each feature’s resulting solid is cached under the hash of its inputs plus its parent’s hash.
 4. After each feature, the naming step names the new faces and edges and maps existing names forward. The kernel then checks each body the feature changed: it is valid, has a solid and has a volume. If not, the rebuild stops at that feature with `KERNEL_FAILED`.
 5. The reference check confirms that every name used further down resolves to as many entities as it expects. If not, the rebuild stops at that feature with `REF_NOT_FOUND` or `REF_AMBIGUOUS`. The worker notes what each reference resolved to, for the report in the result.
-6. The worker tessellates changed parts, writes the meshes to the content-addressed cache and returns handles, measurements and the name map.
-7. The core accepts or rejects the change on the rebuild result alone. The checks for the part’s manufacturing target then run off that path and never block it.
+6. After the last feature of a part with a fillet or a chamfer, the worker asks whether an export mesh of the finished bodies would close ("Worker API"). If it would not at a face that a fillet or a chamfer made or trimmed, the rebuild stops at that feature with `KERNEL_FAILED`.
+7. The worker tessellates changed parts, writes the meshes to the content-addressed cache and returns handles, measurements and the name map.
+8. The core accepts or rejects the change on the rebuild result alone. The checks for the part’s manufacturing target then run off that path and never block it.
 
 The core rebuilds before a hand edit commits, and before a call of a turn is staged, so a failure stops at the call that caused it. It rebuilds each part whose request the change alters. A change that makes such a part fail is refused with the failure, which names the part, the feature and any reference. The model stays at its last good state, and guided recovery starts from the error (F-104, F-214).
 
@@ -1540,7 +1550,7 @@ The result describes each body and the names each feature made:
 
 A smooth loft's entry in `features` also holds `"swing": {"mm": 1.846, "thickness_mm": 19.9, "between": ["s2", "s3"]}`: how far the surface leaves the calm one between these two sections. The core holds `mm` against its limit, 5 % of the thickness (AD-04), and warns with `LOFT_SWINGS` (AD-17; Appendix A, 2.2). In the trials for ACW-188, tubes bent evenly, a vase, a nose, a smoothly tapered fin and a can stayed below 4.3 %. Bellies and necks that should be straight, a section well out of line and sudden steps gave 5.5 % and more.
 
-Each body also gives what the mass estimate needs (F-600), each for a density of 1: `centre_mm` and `inertia_mm5`, the centre of its volume and the volume's inertia tensor about it, and `area_centre_mm` and `area_inertia_mm4`, the same for its surface. A tensor lists Ixx, Iyy, Izz, Ixy, Ixz and Iyz along the model's axes, with the tensor's sign, Ixy = −∫xy dV. Standard parts are not bodies, so they give none. `names` maps each face name to the number of faces that carry it. `frames` gives the one plane or axis that all faces of a name share: the outward normal of flat faces, or the axis of round ones, and its point nearest the origin. A name whose faces share none has no entry ("Skeleton and placed parts"). `references` lists each face reference once per feature, in the order the rebuild met them, with what it resolved to: the number of faces, their kind and, for planar faces that all face one way, the outward normal (Appendix B, 5.4). With `mesh_dir`, each body also holds its `mesh` (step 6):
+Each body also gives what the mass estimate needs (F-600), each for a density of 1: `centre_mm` and `inertia_mm5`, the centre of its volume and the volume's inertia tensor about it, and `area_centre_mm` and `area_inertia_mm4`, the same for its surface. A tensor lists Ixx, Iyy, Izz, Ixy, Ixz and Iyz along the model's axes, with the tensor's sign, Ixy = −∫xy dV. Standard parts are not bodies, so they give none. `names` maps each face name to the number of faces that carry it. `frames` gives the one plane or axis that all faces of a name share: the outward normal of flat faces, or the axis of round ones, and its point nearest the origin. A name whose faces share none has no entry ("Skeleton and placed parts"). `references` lists each face reference once per feature, in the order the rebuild met them, with what it resolved to: the number of faces, their kind and, for planar faces that all face one way, the outward normal (Appendix B, 5.4). With `mesh_dir`, each body also holds its `mesh` (step 7):
 
 ```json
 "mesh": {"handle": "<64 hex digits>", "triangles": 3660,
@@ -1575,6 +1585,17 @@ The worker refuses geometry the request alone cannot rule out. These are `INVALI
 A standard part's point may lie off the face it stands on, as a screw stands over its hole. A sketch's points must lie on that face's plane, and a hole must run square to it.
 
 Any body left without volume is `KERNEL_FAILED`. So is a loft whose surface runs through itself so that the kernel takes all of space for its inside; the kernel's own check passes such a solid.
+
+A fillet or a chamfer that could not be exported is `KERNEL_FAILED` too (F-101). Where one runs out between free-form faces, the kernel can leave a corner that it calls valid and that has no closed mesh. The worker finds it in two steps:
+
+1. The export's mesher first lays triangles between the points of each face's outline. They must fill every outline, and faces that share an edge must have the same points along it. The mesher would then refine the inside of the faces, which takes most of the time of an export and is left out.
+2. If the outlines are sound, the free-form faces the fillets and chamfers made are refined as well. In a corner far narrower than the export's tolerance, a refined face can lie over itself, so that one side belongs to more than two triangles. If one seems to, the mesh of the whole body decides.
+
+- The check looks at free-form faces and the faces around them. A part without any, such as a plate with holes, takes no time for it.
+- It runs once, on the finished bodies. A corner that a later cut removes harms nothing, so the fillet stays. If a later cut leaves a piece of a fillet that has no closed mesh, the fillet is refused, and the message says that a later feature left it.
+- A face belongs to the fillet that made or trimmed it, also after later features cut it: a trimmed face keeps the surface it lies on. An open face that has nothing to do with a fillet or a chamfer refuses none.
+- The message names the fillet and its edge references beside the corner. The kernel may manage another radius, larger or smaller.
+- A body that no fillet or chamfer keeps from closing still rebuilds, and its export says that it cannot be made.
 
 A malformed request is JSON-RPC error `-32602`, and so is a `mesh_dir` the worker refuses ("Caches and meshes"). A rebuild that stops is error `-32000`, whose `data` holds `code` (`INVALID_INPUT`, `REF_NOT_FOUND`, `REF_AMBIGUOUS` or `KERNEL_FAILED`), `feature`, `message` and, for a reference, `reference`. The core turns it into the tool error of the same code.
 
@@ -1625,7 +1646,7 @@ The request is a `rebuild_part` request without `mesh_dir`, plus `format` (`step
 ```
 
 - The file is named by the SHA-256 of its bytes and the format, and the core reads it from the folder it named. It never takes a path from the worker.
-- The tolerances are fixed and finer than the viewport's (NF-09): a facet strays from the surface by at most 0.01 mm, and neighbouring facets differ by at most 5°. Points that round to the same millionth of a millimetre are one vertex, so the mesh is closed. `triangles` counts the facets of a mesh, for each body and in all; a STEP file has none, so its answer leaves them out.
+- The tolerances are fixed and finer than the viewport's (NF-09): a facet strays from the surface by at most 0.01 mm, and neighbouring facets differ by at most 5°. Points that round to the same millionth of a millimetre are one vertex, so the mesh is closed. Where a fillet runs out into a point, the kernel lays pairs of triangles flat on each other. Nothing lies between them, and with them an edge would belong to four triangles, so both are left out. `triangles` counts the facets of a mesh, for each body and in all; a STEP file has none, so its answer leaves them out.
 - A 3MF holds one object per body, named after the body, in millimetres, with fixed UUIDs, so the same part gives the same bytes. A body whose mesh is not closed and oriented stops the export with `KERNEL_FAILED`. An STL is binary and holds every body.
 - A STEP file holds the exact surfaces, in millimetres, as one assembly named after the part with one product per body, named after the body. The same part gives the same bytes (NF-09): the time in the file's header is fixed at 1970-01-01, and the numbers the kernel gives the assembly's links, which it counts over the life of the process, start at 1 in every file.
 - With an `orientation`, the bodies are turned the way the part prints before they are written, in every format (F-506). The core sends it only for a file that should be turned. A part that cannot lie that way is refused at the face.
