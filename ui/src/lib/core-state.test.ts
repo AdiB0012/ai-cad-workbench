@@ -248,6 +248,31 @@ describe('core state', () => {
     expect(state.pending).toBe(0);
   });
 
+  it('says how far a message is until the core has taken it (NF-05)', async () => {
+    const core = createMockCore(undefined, undefined, undefined, 'Mock model');
+    const state = new CoreState(core);
+    await state.start();
+    await state.run('project_open', { folder: '/projects/gearbox' });
+    const letGo = { selection: core.hold('selection_set'), message: core.hold('chat_send') };
+    const selecting = state.selectTarget({ part: { part: 'motor_mount' } }, false);
+    const sending = state.sendMessage('Design a gearbox.');
+    expect(state.telling).toBe('queued');
+    letGo.selection();
+    await selecting;
+    await vi.waitFor(() => expect(core.calls.at(-1)?.command).toBe('chat_send'));
+    expect(state.telling).toBe('sent');
+    letGo.message();
+    await vi.waitFor(() => expect(state.chat.messages).toHaveLength(2));
+    expect(state.telling).toBeNull();
+    expect(await sending).toBe(true);
+
+    // A refused message waits for nothing either.
+    core.scriptReply({ pieces: ['Let me think'], end: 'hang' });
+    await state.sendMessage('And now?');
+    expect(await state.sendMessage('Too early.')).toBe(false);
+    expect(state.telling).toBeNull();
+  });
+
   it('shows a failed stop, and the user can stop again', async () => {
     let stops = 0;
     const core: Core = {

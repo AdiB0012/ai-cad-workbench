@@ -371,7 +371,11 @@ export class CoreState {
     if (set.recovery !== undefined) this.recovery = set.recovery;
     if (set.meshes !== undefined) this.meshes = set.meshes;
     if (set.selection !== undefined) this.selectedRefs = set.selection;
-    if (set.chat !== undefined) this.chat = set.chat;
+    if (set.chat !== undefined) {
+      this.chat = set.chat;
+      // The core has taken what the user said: its answer follows the patch.
+      if (this.telling === 'sent') this.telling = null;
+    }
     if (set.chats !== undefined) this.chats = set.chats;
     if (set.privacy !== undefined) this.privacy = set.privacy;
     if (set.keys !== undefined) this.keys = set.keys;
