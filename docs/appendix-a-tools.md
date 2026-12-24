@@ -4,7 +4,7 @@ Dec 24, 2026
 
 ## Document information
 
-**Version.** 0.41, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.42, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** F-201 and F-202, and the R1 requirements the tools serve. Appendix B is the feature graph the tools write. The R0 spike adds two lessons: what an untyped MCP server taught (ACW-13), and how names and references hold (ACW-17, ACW-18).
 
@@ -16,6 +16,18 @@ Dec 24, 2026
 - `spike/appendix-a/check_tools.py` checks every definition against the contract, the tool rules and Appendix B.
 
 From R1, each tool is defined once in Rust, and its schema, documentation and MCP descriptor are generated (NF-24). The generated schemas must accept the examples in this appendix.
+
+### Changes in version 0.42
+
+Version 0.42 puts the components of the library into a part (ACW-106, F-400, F-402, F-404, F-407). That a component is a reference in the part that holds it, and what Verify asks of its holes, are agent choices; the owner can change them.
+
+| Area | Change |
+| --- | --- |
+| 2.6 Finding faces | A component's faces are listed as a standard part's are. |
+| 2.8 Plans and Verify | Verify checks each component on its own, as `components.<part>.<feature>`. |
+| 2.13 Holes by kind | `at` takes a component's mounting holes or its shaft. |
+| 2.31 Components | New: finding one, placing one, which sizes nobody has measured, and the project's own copy of its sizes. |
+| 3. Catalogue | `find_components` and `add_component` are new and full: 52 full definitions. Shorter texts of other tools keep the token budget of each phase (F-307). |
 
 ### Changes in version 0.41
 
@@ -478,7 +490,7 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 - `normal` keeps planar faces whose outward normal lies within 1e-6 rad of that axis.
 - `near_mm` keeps the names nearest the point: those whose faces lie within 0.01 mm of the nearest (NF-21). A point on an edge finds the faces on both sides.
 - A name that several faces carry, such as a split face, is one entry. Its area is theirs together, and it has a normal only when they all face one way. A face that no feature named is not listed, because no reference can name it.
-- A standard part's faces are listed only when `feature` names the feature that placed it, or the pattern or mirror that copied it. A search for a face to drill or to round then never answers with a screw's.
+- The faces of a standard part or a component are listed only when `feature` names the feature that placed it, or the pattern or mirror that copied it. A search for a face to drill or to round then never answers with a screw's.
 - The list is sorted by name, and each entry carries the aliases that point at its name.
 
 ### 2.7 Removing, naming and new parts
@@ -515,6 +527,7 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 - **How long it is.** `call_count` says about how many tool calls the build takes, from 1 to 1,000: one for each sketch, feature, parameter and place. The steps do not say it, since one step may take many calls: the plan of the watering can of 2026-12-23 had 7 steps, and its build took 83 calls. The build's limits follow the count (architecture, "Guardrails"; F-209). A plan without `call_count` takes one call for each step. A count outside the range is `INVALID_INPUT` at `call_count`.
 - **Key sizes.** `parameters` names the sizes the user can change later, each with its value, at most 12: the ones the user gave or will want to change (F-102, F-107). A size the rules engine decides is never one (AD-04). A name given twice, a name no parameter may have, or a value that is no expression is `INVALID_INPUT`. The plan card lists them.
 - **A key size is a slider that works.** Verify checks each one after the assertions, as `parameters.<name>`. The parameter exists with the planned value. A feature that is not suppressed, the skeleton or a place uses it, directly or through another parameter. And the parts that use it still rebuild, and the places that use it still stand, when it is 5 % larger, or else 5 % smaller; a count goes up or down by one. A size that stands at the end of its range therefore passes. Verify only tries the other value: it changes nothing.
+- **Each component is held where it has its holes.** After the assertions, Verify checks every `component` feature of the parts they name and of those the build changed, as `components.<part>.<feature>`, against the spec the project pins (F-404). The model writes no assertion for it, so it cannot leave it out. What passes is in 2.31.
 - **After each step** of Act, the core checks the assertions about the parts the call changed, from the rebuild the gate kept, and adds the result to the call's result. Sizes, the fit in the target's usable volume, and whether a hole is built and of what kind and size, are checked then. Diameters and distances need the kernel, so they wait for Verify, and so does a hole feature that a later step makes. A failed check after a step may belong to a step still to come: Verify decides. The model reads how each assertion stands the first time and then only what the step changed, with the ids of those that failed before and still do. It reads one in full again when the result that said it was left out to fit the window.
 - **Verify** runs when a reply of Act makes no call. It measures every assertion on the staged workspace, with the kernel. A bound holds within 1e-6 mm. The model gets the verdict and cannot overrule it. A failed check sends the model back to fix the build, up to 3 rounds in all. Then the change waits for the user's decision (F-205).
 - **Done** means every check passed. A check that could not be measured, or that this version does not check, keeps the work from counting as done.
@@ -587,6 +600,7 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 `add_hole` drills holes at named points or at a sketch's points (F-503). The call names the kind and the size; the graph keeps only those, never the numbers (AD-04).
 
 - **Where the numbers come from.** The core resolves each hole when it makes the part's rebuild request. The size names a standard part of the F-401 tables, such as `M3`, `M3x5.7`, `608` or `608ZZ`. The rules engine (`acw-rules`) takes its nominal size and adds the values of the fit table of the part's target in `targets.lock`: the part's own target, or the project's default (AD-13). The worker gets finished numbers. The rules for each kind are in the architecture, "Rules engine".
+- **Holes at a component.** `at` can name a component of the part in place of points: `{"component": "motor", "item": "mount.holes"}` drills one hole at each of its mounting holes, and `"item": "shaft"` one round its shaft. The places come from the spec, so nobody types them, and the holes follow the component when it moves (Appendix B, 4.3). Clearance holes go to the mounting holes of their size alone, and a size the component has none of is refused with the sizes it has.
 - **A hole by kind needs a target.** A part with no target, or one whose target is missing from `targets.lock` or breaks a rule, refuses the hole with `INVALID_INPUT` at `kind`, and the message names `set_target`. A plain hole needs no target.
 - **Sizes the tables lack** are `INVALID_INPUT` at `size`, and the message lists the sizes there are. A bearing seat needs the bearing's shoulder: a bearing the tables give no shoulder for has no seat.
 - **The measurements** give the numbers the rebuild drilled: `hole_d_mm`, `hole_depth_mm` for a blind hole, `nut_flats_mm` and `nut_depth_mm` for a captive nut's pocket, `opening_d_mm` for a bearing seat's opening, and `holes`, the ids of the points. `fit_source` says where they came from, such as `default:bambu-lab-p1s/pla`. It is `input` for a plain hole, whose diameter the call gives.
@@ -840,17 +854,37 @@ A warning of a print check holds a part at Modeled (AD-17). Some parts are fine 
 - **`AS_MODELED`.** A call about two parts that names no place for a part that has one warns with this code and lists its places. What it measured is then not how the parts are built.
 - **Errors.** A place the part does not have is `INVALID_INPUT` at `place` or `to_place`, with the places it has. A reference that does not resolve names its part.
 
+### 2.31 Components
+
+A component is a bought part to design around: a motor, a servo, a speed controller, a battery (F-400). Its sizes are in the user's component library, and nobody else gives one (AD-04; architecture, "Rules engine").
+
+- **`find_components`** lists the components of the library whose kind, maker or model holds a word of `text`, the best match first, or all of them without `text`. It gives at most 20 and says how many more match. Each comes with the id `add_component` takes, the size of its body, its mounting holes and shaft in words, the sizes nobody has measured on the real part (`not_measured`) and those nobody knows (`not_known`). A component the library lacks cannot be made up: the user adds it in Settings.
+- **`add_component`** puts one into the part that holds it, on a plane or a flat face (Appendix B, 4.3). It is a reference like a standard part (2.11): in no volume, check or export, and it cuts nothing. The result gives its body, its mounting holes by id with their thread, and the diameters of its shaft and its boss.
+- **The project keeps the sizes** (F-402). The first use copies the whole spec into `components.lock`, so the project rebuilds the same without the library, and an edit in the library changes no project by itself. `set_feature` with `component` takes the library's sizes of now, for every part of the project that holds this component, as one undo step, and `affected` names these parts. The spec goes with the last feature that uses it.
+- **Its real size.** The spec holds plain sizes and no scale, so a component stays as it is when the project's scale changes (F-407).
+- **`COMPONENT_UNMEASURED`** warns about a component with sizes nobody has checked on the real part, or that nobody knows, and names them (F-414). It comes with `add_component` and with a `set_feature` that names the component, there once for each place whose sizes change.
+- **`COMPONENT_OUTDATED`** warns that the library holds other sizes than the project.
+- **What Verify asks** (2.8):
+  - A hole of the part near a mounting hole counts as made for it, and so does a slot that lets the screw through. It has to let the screw through, or, where the component's own hole is plain, hold it at least one diameter deep. Its axis may be off by what the two holes leave the screw to move, and 0.05 mm.
+  - Not every mounting hole needs one: a motor with two hole patterns is held by one of them. The detail says which are used. One screw alone, where the component has several holes, lets it turn, so that fails.
+  - A motor and a servo whose mounting holes are known need their screws, so none at all fails. A strap, tape or an axle may hold any other component, so there the detail only says that no hole goes with it.
+  - The part may start up to 2 mm below the mounting face, for a washer or a servo's grommet, and the detail says how much. What lies further away holds nothing.
+  - At most 0.5 mm³ of the part is where the body, the ears, the boss or the shaft goes, on both sides of the face.
+  - What was wrong in the same way before the build is noted and does not fail it. So a build that adds a rib is not asked to mend a motor the user has not screwed on yet.
+  - A component that passes with sizes nobody has measured says so in the detail.
+- **Outside text.** The name of a component that is not in the user's library came with the project, so a result that quotes it is marked as outside text (NF-12). Warnings and Verify name a component by its id.
+
 ## 3. Catalogue
 
-"Full" marks the 50 tools defined in full in `tools-v1.json`. They were chosen as the ones an R1 session calls most: reading the model, the clarify and plan steps, every F-101 feature, removing and naming, a new part, its target and removing it, the skeleton and the parts' places on it, naming the sizes, text, holes, pins, dovetails and snap fits, joints between two pieces, checks, how a part lies on the plate, standard parts, export, the file for the slicer and opening it there. `record_print` and `accept_warning` join them because the window calls them, and `apply_calibration` because the window's one click after a calibration calls it. The others have one-line entries and get full definitions in a later version.
+"Full" marks the 52 tools defined in full in `tools-v1.json`. They were chosen as the ones an R1 session calls most: reading the model, the clarify and plan steps, every F-101 feature, removing and naming, a new part, its target and removing it, the skeleton and the parts' places on it, naming the sizes, text, holes, pins, dovetails and snap fits, joints between two pieces, checks, how a part lies on the plate, standard parts, the components of the library, export, the file for the slicer and opening it there. `record_print` and `accept_warning` join them because the window calls them, and `apply_calibration` because the window's one click after a calibration calls it. The others have one-line entries and get full definitions in a later version.
 
 ### 3.1 Query
 
 | Tool | Full | Effect | Risk | Does | Requirements |
 | --- | --- | --- | --- | --- | --- |
-| `get_model_summary@1` | yes | read | safe | The model summary (F-307): parts, feature trees, parameters, the skeleton and the parts placed on it, targets, open warnings. | F-307, F-110, F-117 |
+| `get_model_summary@1` | yes | read | safe | The model summary (F-307): parts, feature trees, parameters, skeleton, places, targets and open warnings. | F-307, F-110, F-117 |
 | `measure@1` | yes | read | safe | Exact measurements of named faces and edges, a part or two parts (F-109). diameter also gives a hole's depth or a pin's length; axis_distance is between the centres of two holes, or from one to a side. | F-109, F-201 |
-| `find_faces@1` | yes | read | safe | Names of the faces that match a description (F-106): by feature, role, surface type, normal or position. A standard part's faces are listed only when feature names what added or copied it. | F-106, F-110 |
+| `find_faces@1` | yes | read | safe | The names of faces (F-106), by feature, role, surface type, normal or position. A standard part's or component's are listed only when feature names what added or copied it. | F-106, F-110 |
 
 ### 3.2 Analysis
 
@@ -879,7 +913,7 @@ A warning of a print check holds a part at Modeled (AD-17). Some parts are fine 
 | `add_loft@1` | yes | propose | safe | Loft through two or more sketches; sides are named after the first sketch's entities. | F-101 |
 | `add_sweep@1` | yes | propose | safe | Sweep a sketch along a path sketch. | F-101 |
 | `add_boolean@1` | yes | propose | safe | Add, cut or intersect a helper body into a body; the helper body is used up. | F-101 |
-| `add_text@1` | yes | propose | safe | Engraves or raises a label, a number or an arrow on a flat face (ACW-99). All of it must lie on the face. A mirror refuses text: give the other side its own. | F-101, F-902 |
+| `add_text@1` | yes | propose | safe | Engraves or raises a label, a number or an arrow on a flat face. All of it must lie on the face. A mirror refuses text: give the other side its own. | F-101, F-902 |
 | `delete_feature@1` | yes | propose | safe | Remove a feature. References to its names fail loudly and start guided recovery. | F-107 |
 | `set_alias@1` | yes | propose | safe | Give a face name a short alias, such as top. | F-106, F-110 |
 | `set_skeleton@1` | yes | propose | safe | Create or change a named plane, axis or point of the project's skeleton, or remove it when no kind is given (F-117). Its values may be expressions of parameters, such as wheelbase / 2. Parts stand on it with place_part, and move with it. | F-117, F-119, F-411 |
@@ -894,12 +928,12 @@ A warning of a print check holds a part at Modeled (AD-17). Some parts are fine 
 | `score_orientations@1` | yes | read | safe | The best ways to lay a part on the plate, with their scores (F-506). set_orientation takes a way by its face, or by its up when it has none. | F-506 |
 | `set_orientation@1` | yes | propose | safe | Lay a part on the plate for printing: on a flat face, or with a direction of the model up (F-506). It turns the finished part, not the model: the print checks, the fit in the printer and export_slicer_3mf use it. score_orientations says which way is best. | F-506 |
 | `accept_warning@1` | yes | propose | never_ai | The user accepts a warning of a print check, such as an overhang to print with supports, so it no longer holds the part back; or takes that back. It holds for this finding on this target. A failure cannot be accepted. | F-900, F-504 |
-| `add_pin@1` | yes | propose | safe | Pin joints by size and fit class (F-503). Each end is a call on its own part, with the same diameter, length and fit: end pin builds the pins as given; end hole cuts the holes they go into, which the rules engine makes wider and deeper by the fit from the part's fit table (AD-04, AD-13). | F-503, F-501, F-101 |
-| `add_snap_fit@1` | yes | propose | safe | Cantilever snap fits by size, use and fit class (F-503). Each end is a call on its own part, with the same length, width, undercut and fit: end hook builds arms with a barb, whose thickness the rules engine sizes from the part's material so the arm bends within its strain limit; end catch cuts the pockets the barbs drop into, which the rules engine makes wider, longer and deeper by the fit from the part's fit table (AD-04, AD-13). | F-503, F-501, F-101 |
+| `add_pin@1` | yes | propose | safe | Pin joints by size and fit class (F-503). Each end is a call on its own part, with the same diameter, length and fit: end pin builds the pins as given; end hole cuts the holes they go into, wider and deeper by the fit (AD-04, AD-13). | F-503, F-501, F-101 |
+| `add_snap_fit@1` | yes | propose | safe | Cantilever snap fits by size, use and fit class (F-503). Each end is a call on its own part, with the same length, width, undercut and fit: end hook builds arms with a barb, as thick as the part's material can bend; end catch cuts the pockets the barbs drop into, larger by the fit (AD-04, AD-13). | F-503, F-501, F-101 |
 | `suggest_joints@1` | yes | read | safe | The joints that fit where two pieces meet (F-507): how strong each kind is, whether it comes apart, glue or screws, and why a kind does not fit. One is recommended. | F-507, F-503 |
 | `add_joint@1` | yes | propose | safe | Joins two pieces where they meet, such as the halves of a split part (F-507): one call builds both sides. The app places the joint along the cut and sizes it, with the clearance from each part's fit table (AD-04, AD-13). Ask suggest_joints first which kinds fit. | F-507, F-503, F-501 |
-| `add_dovetail@1` | yes | propose | safe | A dovetail joint by size and fit class (F-503). Each end is a call on its own part, with the same run, depth, width and fit: end tail builds a rail standing on the face, widening along 60 degree flanks; end slot cuts the slot it slides into, which the rules engine makes wider, deeper and longer by the fit from the part's fit table (AD-04, AD-13). | F-503, F-501, F-101 |
-| `add_alignment_pin@1` | yes | propose | safe | Alignment pin and socket pair by size and fit class (F-503). Each end is a call on its own part, with the same diameter, length and fit: end pin builds the pins, end hole the sockets. The diameter is a dowel pin size (ISO 8734); the rules engine adds its chamfer at the pin's tip and the socket's mouth, and makes the socket wider and deeper by the fit from the part's fit table (AD-04, AD-13). | F-503, F-501, F-101 |
+| `add_dovetail@1` | yes | propose | safe | A dovetail joint by size and fit class (F-503). Each end is a call on its own part, with the same run, depth, width and fit: end tail builds a rail standing on the face, widening along 60 degree flanks; end slot cuts the slot it slides into, wider, deeper and longer by the fit (AD-04, AD-13). | F-503, F-501, F-101 |
+| `add_alignment_pin@1` | yes | propose | safe | Alignment pin and socket pair by size and fit class (F-503). Each end is a call on its own part, with the same diameter, length and fit: end pin builds the pins, end hole the sockets, wider and deeper by the fit. The diameter is a dowel pin size, which also gives the chamfers (AD-04, AD-13). | F-503, F-501, F-101 |
 | `get_fit@1` |  | read | safe | What a hole kind and size, or a fit class, resolves to in the part's targets.lock, with its source. | F-501, F-503 |
 | `propose_fit_correction@1` | yes | propose | safe | From the user's fit reports on a part's prints, correct this part's holes, seats and joints that do not fit, and report the same correction in the fit table with the parts it affects. | F-904, F-501 |
 
@@ -907,7 +941,9 @@ A warning of a print check holds a part at Modeled (AD-17). Some parts are fine 
 
 | Tool | Full | Effect | Risk | Does | Requirements |
 | --- | --- | --- | --- | --- | --- |
-| `add_standard_part@1` | yes | propose | safe | Screws, nuts, heat inserts, ball bearings and shafts from the built-in generators, at points, a sketch's points or earlier holes (F-401). They are references: measure clearances and seats against their faces f[<point>].<role>. They are in no volume, no check and no export, and they cut no hole. | F-401 |
+| `add_standard_part@1` | yes | propose | safe | Screws, nuts, heat inserts, ball bearings and shafts from the built-in generators, at points, a sketch's points or earlier holes (F-401). They are references, in no volume, check or export, and cut nothing: measure clearances and seats against their faces f[<point>].<role>. | F-401 |
+| `find_components@1` | yes | read | safe | Motors, servos, batteries and other bought parts in the user's library, with their sizes (F-400). | F-400, F-402 |
+| `add_component@1` | yes | propose | safe | A bought component at its real size, to design around (F-404, F-407). It is a reference: in no volume, check or export, and it cuts nothing. add_hole at its feature drills its mounting holes, and Verify checks that they meet. | F-404, F-407, F-402 |
 
 ### 3.6 Export
 
@@ -915,14 +951,14 @@ A warning of a print check holds a part at Modeled (AD-17). Some parts are fine 
 | --- | --- | --- | --- | --- | --- |
 | `export@1` | yes | io | safe | Write a part as STEP, STL or 3MF to exports/ (F-702). The file name carries the part's version hash, so an export never overwrites another version (AD-14, F-209). | F-702, F-509, F-506 |
 | `export_slicer_3mf@1` | yes | io | safe | A 3MF for OrcaSlicer, Bambu Studio or PrusaSlicer in exports/: the part as it lies on the plate (set_orientation), clear of the no-go zones of its target's plate, with the target and the suggested settings in the file and the answer (F-509). The user picks them in the slicer. | F-509, F-800, F-506 |
-| `open_in_slicer@1` | yes | io | confirm | Opens a part in the user's slicer, such as Bambu Studio: writes the 3MF of export_slicer_3mf to exports/ and starts the slicer with it (F-509). The user picks the printer, filament and settings there, slices and prints; nothing prints by itself. In a build, call it after the last change: the slicer keeps the part as it was then. | F-509, section 4.8, F-800 |
+| `open_in_slicer@1` | yes | io | confirm | Opens a part in the user's slicer, such as Bambu Studio: writes the 3MF of export_slicer_3mf to exports/ and starts the slicer with it (F-509). The user picks the printer, filament and settings there, slices and prints; nothing prints by itself. In a build, call it after the last change. | F-509, section 4.8, F-800 |
 
 ### 3.7 Project and agent flow
 
 | Tool | Full | Effect | Risk | Does | Requirements |
 | --- | --- | --- | --- | --- | --- |
-| `ask_questions@1` | yes | read | safe | Clarify phase: at most 3 focused questions, each with a proposed default. The turn ends and waits for the user (F-203). | F-203 |
-| `submit_plan@1` | yes | read | safe | Plan phase: the plan card with the key sizes, the steps and the assertions that prove success, which the core evaluates in Verify (F-204, AD-18). The turn waits for the user's approval. | F-204 |
+| `ask_questions@1` | yes | read | safe | Asks the user at most 3 focused questions (F-203). The turn ends and waits for the answers. | F-203 |
+| `submit_plan@1` | yes | read | safe | Plan phase: the plan card with key sizes, steps and the assertions that prove success, which the core evaluates in Verify (F-204, AD-18). The user approves it. | F-204 |
 | `create_part@1` | yes | propose | safe | Add an empty part file. Its own manufacturing target, if it needs one, comes from set_target. | F-100 |
 | `set_target@1` | yes | propose | confirm | Change the project's or a part's manufacturing target: printer, nozzle, plate and material. The fit table follows from the printer and the material. Lists the parts it changes and the hole and fit sizes that move. | F-800, F-805 |
 | `apply_calibration@1` | yes | propose | confirm | Move the project to the user's calibration: each target takes the library's calibrated fit table for its printer and material. Lists the parts and the numbers it changes. | F-501, AD-13 |
@@ -938,3 +974,4 @@ A warning of a print check holds a part at Modeled (AD-17). Some parts are fine 
 4. **Export file names.** A name with the version hash never overwrites another version (F-209), but it is not easy to read. A readable name would need a confirmation before it overwrites.
 5. **Standard parts in R1** (F-401). They are references inside a part (section 2.11; Appendix B, 4.3), so a hole or a seat can be checked in R1. An agent chose this for ACW-50, and the owner has not confirmed it. The other choice is to let them wait for assemblies in R2. Assemblies can still place them as parts of their own.
 6. **Joints between two pieces** (F-507). The kinds, their sizes, their strengths and the order they are recommended in are agent choices from published practice (ACW-112, section 2.23). The owner can change them.
+7. **Components inside a part** (F-400, F-404). A component is a reference in the part that holds it, as a standard part is, and not a part of the project (2.31). A component that two parts share, such as a servo on a tray under a lid, stands in one of them until interfaces come (F-118). An agent chose this for ACW-106. The owner can change it.

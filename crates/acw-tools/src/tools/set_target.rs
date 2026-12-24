@@ -65,9 +65,8 @@ pub struct SetTargetInput {
     /// default again. Takes a part and nothing else.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub follow_default: Option<bool>,
-    /// true: take the printer, material and fit table values from the
-    /// library again, for every part made for this target. Without it a
-    /// target the project has keeps the values it pinned.
+    /// true: take its printer, material and fit table values from the
+    /// library again, for every part made for it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refresh: Option<bool>,
 }

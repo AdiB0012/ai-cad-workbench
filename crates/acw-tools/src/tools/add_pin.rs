@@ -12,7 +12,7 @@ use serde_json::json;
 use crate::registry::{Example, Problem, Tool, Validate};
 use crate::spec::{Effect, Group, Risk, Runs, ToolSpec};
 use crate::tools::add_extrude::FEATURE_ERRORS;
-use crate::tools::add_hole::{HoleAt, distinct_points};
+use crate::tools::add_hole::{PointsAt, distinct_points};
 use crate::types::{BBox, FaceRef, Id, Intent, PositiveLength};
 
 pub struct AddPin;
@@ -22,9 +22,8 @@ pub struct AddPin;
 #[serde(rename_all = "snake_case")]
 #[schemars(inline)]
 pub enum PinEnd {
-    /// The pins, standing out of the face.
+    // No texts for the model: the tools' summaries say them (F-307).
     Pin,
-    /// The holes the pins go into, cut into the face.
     Hole,
 }
 
@@ -51,7 +50,7 @@ pub struct AddPinInput {
     pub body: Option<Id>,
     /// The face the pins stand on, or the holes start from.
     pub on: FaceRef,
-    pub at: HoleAt,
+    pub at: PointsAt,
     pub end: PinEnd,
     /// The pin's diameter. An alignment pin takes a dowel pin size: 2, 2.5, 3,
     /// 4, 5, 6, 8, 10, 12, 16 or 20 mm.
@@ -64,8 +63,8 @@ pub struct AddPinInput {
 impl Validate for AddPinInput {
     fn validate(&self) -> Result<(), Problem> {
         match &self.at {
-            HoleAt::Points(points) => distinct_points(points),
-            HoleAt::Sketch { .. } => Ok(()),
+            PointsAt::Points(points) => distinct_points(points),
+            PointsAt::Sketch { .. } => Ok(()),
         }
     }
 }
@@ -104,7 +103,7 @@ impl Tool for AddPin {
         risk: Risk::Safe,
         executor: &[Runs::Rules, Runs::Worker],
         fit_critical: true,
-        summary: "Pin joints by size and fit class (F-503). Each end is a call on its own part, with the same diameter, length and fit: end pin builds the pins as given; end hole cuts the holes they go into, which the rules engine makes wider and deeper by the fit from the part's fit table (AD-04, AD-13).",
+        summary: "Pin joints by size and fit class (F-503). Each end is a call on its own part, with the same diameter, length and fit: end pin builds the pins as given; end hole cuts the holes they go into, wider and deeper by the fit (AD-04, AD-13).",
         requirements: &["F-503", "F-501", "F-101"],
         errors: &FEATURE_ERRORS,
     };

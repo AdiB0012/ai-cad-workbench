@@ -8,11 +8,14 @@ import BUILT_IN_VIEW from './mock-components.json';
 import { newId, same } from './mock-materials';
 import type {
   ComponentDraft,
+  ComponentNote,
   ComponentSize,
   ComponentSpec,
   ComponentsView,
   ComponentView,
   Failure,
+  FeatureView,
+  PartView,
   Provenance,
   Unmeasured,
 } from './types';
@@ -157,4 +160,55 @@ export class MockComponents {
   private unavailable(why: Failure): Failure {
     return { code: 'library_unavailable', detail: `the library database cannot keep components: ${why.detail}` };
   }
+}
+
+/** The specs of the components a project holds, by id, as `components.lock` keeps them (F-402). */
+export type KeptComponents = Record<string, ComponentSpec>;
+
+const placed = (part: PartView): FeatureView[] => part.features.filter((f) => f.kind === 'component');
+
+/**
+ * What the project keeps once its parts are `parts`, as the core does it
+ * (crates/acw-tools/src/component.rs): the spec it has of each component a
+ * feature places, or the library's for a new one and for `taken`, which the
+ * user set again. A string is the id of a component that is in neither.
+ */
+export function keptFor(parts: PartView[], before: KeptComponents, library: ComponentView[], taken: string | null): KeptComponents | string {
+  const kept: KeptComponents = {};
+  for (const feature of parts.flatMap(placed)) {
+    const id = String(feature.inputs.component);
+    const own = library.find((c) => c.id === id)?.spec;
+    const spec = (id === taken ? own : undefined) ?? before[id] ?? own;
+    if (!spec) return id;
+    kept[id] = spec;
+  }
+  return kept;
+}
+
+/** Which sizes of `spec` nobody has measured, in the core's words, or `null` once each one is. */
+export function unmeasuredWords(spec: ComponentSpec): string | null {
+  const open = unmeasured(spec);
+  return open.length > 0 ? `nobody has measured ${open.map((u) => u.size).join(', ')} of ${spec.id} on the real part yet` : null;
+}
+
+/** The notes on the components of `part`, as crates/acw-app/src/component_note.rs gives them (F-402, F-414). */
+export function mockComponentNotes(part: PartView, kept: KeptComponents, library: ComponentView[]): ComponentNote[] {
+  const notes = new Map<string, ComponentNote>();
+  for (const { id, inputs } of placed(part).filter((f) => !f.suppressed)) {
+    const component = String(inputs.component);
+    const spec = kept[component];
+    if (!spec) continue;
+    const now = library.find((c) => c.id === component)?.spec;
+    const sizes = (of: ComponentSpec) => [...SIZES.map((size) => bare(of[size] ?? {})), unmeasured(of).map((u) => u.size)];
+    const note = notes.get(component) ?? {
+      component,
+      name: titleOf(spec),
+      features: [],
+      unmeasured: unmeasured(spec),
+      newer: !!now && !same(sizes(now), sizes(spec)),
+    };
+    note.features.push(id);
+    notes.set(component, note);
+  }
+  return [...notes.values()].filter((note) => note.newer || note.unmeasured.length > 0);
 }

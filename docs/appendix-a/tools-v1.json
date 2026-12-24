@@ -1,6 +1,6 @@
 {
   "catalogue_version": 1,
-  "description": "Appendix A, version 0.34: full definitions of the 41 most-used tools, and of record_print, apply_calibration and accept_warning, which the window calls. The envelope, effects, risks and error codes follow docs/architecture.md, 'Tool layer contract'.",
+  "description": "Appendix A, version 0.42: full definitions of the 49 most-used tools, and of record_print, apply_calibration and accept_warning, which the window calls. The envelope, effects, risks and error codes follow docs/architecture.md, 'Tool layer contract'.",
   "$defs": {
     "id": {
       "type": "string",
@@ -525,7 +525,7 @@
       "executor": [
         "core"
       ],
-      "summary": "The model summary (F-307): parts, feature trees, parameters, the skeleton and the parts placed on it, targets, open warnings.",
+      "summary": "The model summary (F-307): parts, feature trees, parameters, skeleton, places, targets and open warnings.",
       "requirements": [
         "F-307",
         "F-110",
@@ -788,7 +788,7 @@
         "core",
         "worker"
       ],
-      "summary": "Names of the faces that match a description (F-106): by feature, role, surface type, normal or position. A standard part's faces are listed only when feature names what added or copied it.",
+      "summary": "The names of faces (F-106), by feature, role, surface type, normal or position. A standard part's or component's are listed only when feature names what added or copied it.",
       "requirements": [
         "F-106",
         "F-110"
@@ -1061,7 +1061,7 @@
       "executor": [
         "core"
       ],
-      "summary": "Clarify phase: at most 3 focused questions, each with a proposed default. The turn ends and waits for the user (F-203).",
+      "summary": "Asks the user at most 3 focused questions (F-203). The turn ends and waits for the answers.",
       "requirements": [
         "F-203"
       ],
@@ -1133,7 +1133,7 @@
       "executor": [
         "core"
       ],
-      "summary": "Plan phase: the plan card with the key sizes, the steps and the assertions that prove success, which the core evaluates in Verify (F-204, AD-18). The turn waits for the user's approval.",
+      "summary": "Plan phase: the plan card with key sizes, steps and the assertions that prove success, which the core evaluates in Verify (F-204, AD-18). The user approves it.",
       "requirements": [
         "F-204"
       ],
@@ -4223,7 +4223,7 @@
         "worker"
       ],
       "feature_type": "text",
-      "summary": "Engraves or raises a label, a number or an arrow on a flat face (ACW-99). All of it must lie on the face. A mirror refuses text: give the other side its own.",
+      "summary": "Engraves or raises a label, a number or an arrow on a flat face. All of it must lie on the face. A mirror refuses text: give the other side its own.",
       "requirements": [
         "F-101",
         "F-902"
@@ -5020,8 +5020,28 @@
                     "$ref": "#/$defs/id"
                   }
                 }
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "component": {
+                    "$ref": "#/$defs/id"
+                  },
+                  "item": {
+                    "enum": [
+                      "mount.holes",
+                      "shaft"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "component"
+                ],
+                "type": "object"
               }
-            ]
+            ],
+            "description": "Points in the face's frame, a sketch's points, or an add_component feature's mount.holes, the default, or its shaft."
           },
           "kind": {
             "enum": [
@@ -5310,7 +5330,7 @@
       ],
       "feature_type": "pin",
       "fit_critical": true,
-      "summary": "Pin joints by size and fit class (F-503). Each end is a call on its own part, with the same diameter, length and fit: end pin builds the pins as given; end hole cuts the holes they go into, which the rules engine makes wider and deeper by the fit from the part's fit table (AD-04, AD-13).",
+      "summary": "Pin joints by size and fit class (F-503). Each end is a call on its own part, with the same diameter, length and fit: end pin builds the pins as given; end hole cuts the holes they go into, wider and deeper by the fit (AD-04, AD-13).",
       "requirements": [
         "F-503",
         "F-501",
@@ -5546,7 +5566,7 @@
       ],
       "feature_type": "dovetail",
       "fit_critical": true,
-      "summary": "A dovetail joint by size and fit class (F-503). Each end is a call on its own part, with the same run, depth, width and fit: end tail builds a rail standing on the face, widening along 60 degree flanks; end slot cuts the slot it slides into, which the rules engine makes wider, deeper and longer by the fit from the part's fit table (AD-04, AD-13).",
+      "summary": "A dovetail joint by size and fit class (F-503). Each end is a call on its own part, with the same run, depth, width and fit: end tail builds a rail standing on the face, widening along 60 degree flanks; end slot cuts the slot it slides into, wider, deeper and longer by the fit (AD-04, AD-13).",
       "requirements": [
         "F-503",
         "F-501",
@@ -5747,7 +5767,7 @@
       ],
       "feature_type": "alignment_pin",
       "fit_critical": true,
-      "summary": "Alignment pin and socket pair by size and fit class (F-503). Each end is a call on its own part, with the same diameter, length and fit: end pin builds the pins, end hole the sockets. The diameter is a dowel pin size (ISO 8734); the rules engine adds its chamfer at the pin's tip and the socket's mouth, and makes the socket wider and deeper by the fit from the part's fit table (AD-04, AD-13).",
+      "summary": "Alignment pin and socket pair by size and fit class (F-503). Each end is a call on its own part, with the same diameter, length and fit: end pin builds the pins, end hole the sockets, wider and deeper by the fit. The diameter is a dowel pin size, which also gives the chamfers (AD-04, AD-13).",
       "requirements": [
         "F-503",
         "F-501",
@@ -5990,7 +6010,7 @@
       ],
       "feature_type": "snap_fit",
       "fit_critical": true,
-      "summary": "Cantilever snap fits by size, use and fit class (F-503). Each end is a call on its own part, with the same length, width, undercut and fit: end hook builds arms with a barb, whose thickness the rules engine sizes from the part's material so the arm bends within its strain limit; end catch cuts the pockets the barbs drop into, which the rules engine makes wider, longer and deeper by the fit from the part's fit table (AD-04, AD-13).",
+      "summary": "Cantilever snap fits by size, use and fit class (F-503). Each end is a call on its own part, with the same length, width, undercut and fit: end hook builds arms with a barb, as thick as the part's material can bend; end catch cuts the pockets the barbs drop into, larger by the fit (AD-04, AD-13).",
       "requirements": [
         "F-503",
         "F-501",
@@ -8148,7 +8168,7 @@
         "worker"
       ],
       "feature_type": "standard_part",
-      "summary": "Screws, nuts, heat inserts, ball bearings and shafts from the built-in generators, at points, a sketch's points or earlier holes (F-401). They are references: measure clearances and seats against their faces f[<point>].<role>. They are in no volume, no check and no export, and they cut no hole.",
+      "summary": "Screws, nuts, heat inserts, ball bearings and shafts from the built-in generators, at points, a sketch's points or earlier holes (F-401). They are references, in no volume, check or export, and cut nothing: measure clearances and seats against their faces f[<point>].<role>.",
       "requirements": [
         "F-401"
       ],
@@ -8488,6 +8508,336 @@
       }
     },
     {
+      "name": "find_components",
+      "version": 1,
+      "group": "component",
+      "effect": "read",
+      "risk": "safe",
+      "executor": [
+        "core",
+        "rules"
+      ],
+      "summary": "Motors, servos, batteries and other bought parts in the user's library, with their sizes (F-400).",
+      "requirements": [
+        "F-400",
+        "F-402"
+      ],
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "text": {
+            "description": "Words of its kind, maker or model, such as servo.",
+            "maxLength": 100,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "measure": {
+        "additionalProperties": false,
+        "properties": {
+          "components": {
+            "description": "The best match first, 20 at most.",
+            "items": {
+              "additionalProperties": false,
+              "description": "One component of the library.",
+              "properties": {
+                "body": {
+                  "type": "string"
+                },
+                "category": {
+                  "enum": [
+                    "motor_brushless",
+                    "motor_brushed",
+                    "esc",
+                    "servo",
+                    "receiver",
+                    "battery",
+                    "wheel",
+                    "gear",
+                    "spring",
+                    "shock",
+                    "other"
+                  ],
+                  "type": "string"
+                },
+                "holes": {
+                  "description": "The mounting holes. None when the component has none, or nobody knows them.",
+                  "type": "string"
+                },
+                "id": {
+                  "description": "What `add_component` takes it by.",
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "not_known": {
+                  "description": "What it has though nobody knows the size.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "not_measured": {
+                  "description": "The sizes nobody has checked on the real part yet.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "shaft": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "category",
+                "body"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "more_count": {
+            "description": "How many more match.",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "components"
+        ],
+        "type": "object"
+      },
+      "errors": [
+        "INVALID_INPUT"
+      ],
+      "example": {
+        "input": {
+          "text": "brushless motor"
+        },
+        "measure": {
+          "components": [
+            {
+              "body": "36 mm round, 52 mm long",
+              "category": "motor_brushless",
+              "holes": "6 x M3, threaded, 5.5 mm deep",
+              "id": "hobbywing-quicrun-3652sl-g2",
+              "name": "Hobbywing QuicRun 3652SL G2 4000KV",
+              "not_known": [
+                "the boss round the shaft"
+              ],
+              "not_measured": [
+                "the body",
+                "the shaft",
+                "the mounting holes"
+              ],
+              "shaft": "3.175 mm round, 15 mm long"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "add_component",
+      "version": 1,
+      "group": "component",
+      "effect": "propose",
+      "risk": "safe",
+      "executor": [
+        "rules",
+        "worker"
+      ],
+      "feature_type": "component",
+      "summary": "A bought component at its real size, to design around (F-404, F-407). It is a reference: in no volume, check or export, and it cuts nothing. add_hole at its feature drills its mounting holes, and Verify checks that they meet.",
+      "requirements": [
+        "F-404",
+        "F-407",
+        "F-402"
+      ],
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "at_mm": {
+            "$ref": "#/$defs/point_mm",
+            "description": "Its middle in the plane's frame. Default: the origin."
+          },
+          "component": {
+            "description": "An id from find_components",
+            "type": "string"
+          },
+          "id": {
+            "$ref": "#/$defs/id"
+          },
+          "intent": {
+            "$ref": "#/$defs/intent"
+          },
+          "offset_mm": {
+            "$ref": "#/$defs/length_mm",
+            "description": "Along the plane's outward normal."
+          },
+          "on": {
+            "$ref": "#/$defs/plane_ref",
+            "description": "Its mounting face lies on it. It stands out of the plane; a boss and a motor's shaft go in."
+          },
+          "part": {
+            "$ref": "#/$defs/id"
+          },
+          "reverse": {
+            "description": "Its body goes in.",
+            "type": "boolean"
+          },
+          "turn_deg": {
+            "$ref": "#/$defs/angle_deg",
+            "description": "About the plane's normal."
+          }
+        },
+        "required": [
+          "part",
+          "id",
+          "intent",
+          "component",
+          "on"
+        ],
+        "type": "object"
+      },
+      "measure": {
+        "additionalProperties": false,
+        "properties": {
+          "body": {
+            "type": "string"
+          },
+          "boss_d_mm": {
+            "type": "number"
+          },
+          "faces_made": {
+            "description": "Names the feature made (Appendix B, 5.1)",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "holes": {
+            "items": {
+              "additionalProperties": false,
+              "description": "Mounting holes that take the same screw.",
+              "properties": {
+                "depth_mm": {
+                  "description": "A threaded hole: how deep a screw may go into the component",
+                  "type": "number"
+                },
+                "diameter_mm": {
+                  "description": "A plain hole through the component: how wide it is",
+                  "type": "number"
+                },
+                "ids": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "thread": {
+                  "description": "The screw, such as M3",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "ids",
+                "thread"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "name": {
+            "type": "string"
+          },
+          "shaft_d_mm": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "name",
+          "body",
+          "faces_made"
+        ],
+        "type": "object"
+      },
+      "errors": [
+        "INVALID_INPUT",
+        "LIMIT_EXCEEDED",
+        "WORKER_CRASHED",
+        "REF_NOT_FOUND",
+        "REF_AMBIGUOUS",
+        "KERNEL_FAILED"
+      ],
+      "example": {
+        "input": {
+          "at_mm": [
+            0,
+            25
+          ],
+          "component": "hobbywing-quicrun-3652sl-g2",
+          "id": "motor",
+          "intent": "The motor this mount holds",
+          "on": {
+            "face": "plate.end"
+          },
+          "part": "motor_mount",
+          "turn_deg": 30
+        },
+        "measure": {
+          "body": "36 mm round, 52 mm long",
+          "faces_made": [
+            "motor.face[shaft]",
+            "motor.outer",
+            "motor.seat",
+            "motor.side[shaft.flat]",
+            "motor.side[shaft]",
+            "motor.top",
+            "motor[m1].floor",
+            "motor[m1].wall",
+            "motor[m2].floor",
+            "motor[m2].wall",
+            "motor[m3].floor",
+            "motor[m3].wall",
+            "motor[m4].floor",
+            "motor[m4].wall",
+            "motor[m5].floor",
+            "motor[m5].wall",
+            "motor[m6].floor",
+            "motor[m6].wall"
+          ],
+          "holes": [
+            {
+              "depth_mm": 5.5,
+              "ids": [
+                "m1",
+                "m2",
+                "m3",
+                "m4",
+                "m5",
+                "m6"
+              ],
+              "thread": "M3"
+            }
+          ],
+          "name": "Hobbywing QuicRun 3652SL G2 4000KV",
+          "shaft_d_mm": 3.175
+        },
+        "warnings": [
+          {
+            "code": "COMPONENT_UNMEASURED",
+            "feature": "motor",
+            "part": "motor_mount"
+          }
+        ]
+      }
+    },
+    {
       "name": "export",
       "version": 1,
       "group": "export",
@@ -8723,7 +9073,7 @@
         "core",
         "program"
       ],
-      "summary": "Opens a part in the user's slicer, such as Bambu Studio: writes the 3MF of export_slicer_3mf to exports/ and starts the slicer with it (F-509). The user picks the printer, filament and settings there, slices and prints; nothing prints by itself. In a build, call it after the last change: the slicer keeps the part as it was then.",
+      "summary": "Opens a part in the user's slicer, such as Bambu Studio: writes the 3MF of export_slicer_3mf to exports/ and starts the slicer with it (F-509). The user picks the printer, filament and settings there, slices and prints; nothing prints by itself. In a build, call it after the last change.",
       "requirements": [
         "F-509",
         "section 4.8",

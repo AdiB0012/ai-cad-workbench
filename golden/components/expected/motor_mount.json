@@ -1,0 +1,234 @@
+{
+  "bodies": {
+    "main": {
+      "area_centre_mm": [
+        0.0,
+        0.0,
+        2.5
+      ],
+      "area_inertia_mm4": [
+        1509369.512553,
+        1509369.511554,
+        2954566.520208,
+        0.000288,
+        0.0,
+        0.0
+      ],
+      "area_mm2": 6150.230961,
+      "bbox_mm": {
+        "max": [
+          25.0,
+          25.0,
+          5.0
+        ],
+        "min": [
+          -25.0,
+          -25.0,
+          0.0
+        ],
+        "size": [
+          50.0,
+          50.0,
+          5.0
+        ]
+      },
+      "centre_mm": [
+        0.0,
+        0.0,
+        2.5
+      ],
+      "edges": 33,
+      "faces": 13,
+      "inertia_mm5": [
+        2599085.768773,
+        2599085.77006,
+        5149988.361879,
+        -0.000371,
+        0.0,
+        0.0
+      ],
+      "names": {
+        "bore[shaft].wall": 1,
+        "plate.end": 1,
+        "plate.side[r.east]": 1,
+        "plate.side[r.north]": 1,
+        "plate.side[r.south]": 1,
+        "plate.side[r.west]": 1,
+        "plate.start": 1,
+        "screws[m1].wall": 1,
+        "screws[m2].wall": 1,
+        "screws[m3].wall": 1,
+        "screws[m4].wall": 1,
+        "screws[m5].wall": 1,
+        "screws[m6].wall": 1
+      },
+      "solids": 1,
+      "volume_mm3": 11563.962469
+    }
+  },
+  "features": [
+    {
+      "faces_made": [],
+      "id": "outline"
+    },
+    {
+      "faces_made": [
+        "plate.end",
+        "plate.side[r.east]",
+        "plate.side[r.north]",
+        "plate.side[r.south]",
+        "plate.side[r.west]",
+        "plate.start"
+      ],
+      "id": "plate"
+    },
+    {
+      "faces_made": [
+        "motor.face[shaft]",
+        "motor.outer",
+        "motor.seat",
+        "motor.side[shaft.flat]",
+        "motor.side[shaft]",
+        "motor.top",
+        "motor[m1].floor",
+        "motor[m1].wall",
+        "motor[m2].floor",
+        "motor[m2].wall",
+        "motor[m3].floor",
+        "motor[m3].wall",
+        "motor[m4].floor",
+        "motor[m4].wall",
+        "motor[m5].floor",
+        "motor[m5].wall",
+        "motor[m6].floor",
+        "motor[m6].wall"
+      ],
+      "id": "motor"
+    },
+    {
+      "faces_made": [
+        "bore[shaft].wall"
+      ],
+      "id": "bore"
+    },
+    {
+      "faces_made": [
+        "screws[m1].wall",
+        "screws[m2].wall",
+        "screws[m3].wall",
+        "screws[m4].wall",
+        "screws[m5].wall",
+        "screws[m6].wall"
+      ],
+      "id": "screws"
+    }
+  ],
+  "part": "motor_mount",
+  "references": [
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "feature": "motor",
+      "kind": "plane",
+      "reference": "plate.end"
+    },
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "feature": "bore",
+      "kind": "plane",
+      "reference": "plate.end"
+    },
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "feature": "screws",
+      "kind": "plane",
+      "reference": "plate.end"
+    }
+  ],
+  "standard_parts": {
+    "motor": {
+      "area_centre_mm": [
+        -0.001064,
+        -0.000285,
+        29.561527
+      ],
+      "area_inertia_mm4": [
+        4160927.109646,
+        4160909.961239,
+        2286474.014482,
+        4.950319,
+        -307.280729,
+        -82.335623
+      ],
+      "area_mm2": 8375.309406,
+      "bbox_mm": {
+        "max": [
+          18.0,
+          18.0,
+          57.0
+        ],
+        "min": [
+          -18.0,
+          -18.0,
+          -10.0
+        ],
+        "size": [
+          36.0,
+          36.0,
+          67.0
+        ]
+      },
+      "centre_mm": [
+        -0.000157,
+        -4.2e-05,
+        31.031543
+      ],
+      "edges": 30,
+      "faces": 19,
+      "inertia_mm5": [
+        16196181.909304,
+        16196172.8709,
+        8536838.61351,
+        2.609163,
+        -291.257412,
+        -78.042188
+      ],
+      "names": {
+        "motor.face[shaft]": 1,
+        "motor.outer": 1,
+        "motor.seat": 1,
+        "motor.side[shaft.flat]": 1,
+        "motor.side[shaft]": 1,
+        "motor.top": 1,
+        "motor[m1].floor": 1,
+        "motor[m1].wall": 1,
+        "motor[m2].floor": 1,
+        "motor[m2].wall": 1,
+        "motor[m3].floor": 1,
+        "motor[m3].wall": 1,
+        "motor[m4].floor": 1,
+        "motor[m4].wall": 1,
+        "motor[m5].floor": 1,
+        "motor[m5].wall": 1,
+        "motor[m6].floor": 1,
+        "motor[m6].wall": 1
+      },
+      "solids": 1,
+      "volume_mm3": 52808.739503
+    }
+  }
+}

@@ -8,6 +8,7 @@ use std::collections::BTreeSet;
 use acw_rules::component::{
     Basis, Category, Component, Feature, Size, Unmeasured, builtin, builtin_component,
 };
+use serde_json::json;
 
 /// A box with ears, four plain holes, an offset shaft and every optional
 /// group: the shape of a servo.
@@ -390,4 +391,90 @@ fn a_built_in_spec_needs_a_source_for_every_group() {
 fn a_size_is_a_number_and_never_an_expression() {
     let err = refused("length_mm = 40.0", "length_mm = \"40 * scale\"");
     assert!(err.contains("invalid type"), "{err}");
+}
+
+/// The shape that is built (F-407), in the spec's own frame: Z leaves the
+/// mounting face into the component.
+#[test]
+fn a_solid_has_every_size_of_the_spec_and_nothing_else() {
+    let solid = serde_json::to_value(servo().solid().unwrap()).unwrap();
+    let hole = |id: &str, x: f64, y: f64| {
+        json!({ "id": id, "at_mm": [x, y], "d_mm": 4.5, "from_mm": 0.0, "to_mm": 2.5,
+                "floor": false })
+    };
+    assert_eq!(
+        solid,
+        json!({
+            // It hangs 27 mm through the mount.
+            "body": { "size_mm": [40.0, 20.0], "from_mm": -27.0, "to_mm": 10.0 },
+            "flange": { "size_mm": [54.0, 20.0], "to_mm": 2.5 },
+            "shaft": { "d_mm": 6.0, "x_mm": 10.0, "from_mm": 10.0, "to_mm": 14.0 },
+            "holes": [
+                hole("m1", -24.75, -5.0), hole("m2", 24.75, -5.0),
+                hole("m3", 24.75, 5.0), hole("m4", -24.75, 5.0),
+            ],
+        })
+    );
+    // A mass or a price builds nothing, so changing it changes no part.
+    let heavier = SERVO.replace("g = 45.0", "g = 60.0");
+    assert_eq!(
+        Component::parse_edited("servo", &heavier)
+            .unwrap()
+            .solid()
+            .unwrap(),
+        servo().solid().unwrap()
+    );
+}
+
+#[test]
+fn a_motors_shaft_reaches_into_the_mount_and_its_holes_end_inside() {
+    let motor = builtin_component("hobbywing-quicrun-3652sl-g2")
+        .unwrap()
+        .unwrap();
+    let solid = serde_json::to_value(motor.solid().unwrap()).unwrap();
+    assert_eq!(
+        solid["body"],
+        json!({ "d_mm": 36.0, "from_mm": 0.0, "to_mm": 52.0 })
+    );
+    assert_eq!(
+        solid["shaft"],
+        json!({ "d_mm": 3.175, "x_mm": 0.0, "from_mm": 0.0, "to_mm": -15.0,
+                "flat": { "across_mm": 2.8, "from_mm": -3.0 } })
+    );
+    // Six holes on a circle of 25.4 mm. The boss is not known, so none is
+    // made up.
+    let holes = solid["holes"].as_array().unwrap();
+    assert_eq!(holes.len(), 6);
+    assert_eq!(
+        holes[1],
+        json!({ "id": "m2", "at_mm": [6.35, 10.998523], "d_mm": 3.0, "from_mm": 0.0,
+                "to_mm": 5.5, "floor": true })
+    );
+    assert!(solid.get("boss").is_none());
+}
+
+#[test]
+fn every_built_in_component_can_be_built() {
+    for component in builtin().unwrap() {
+        let solid = component.solid().unwrap();
+        assert!(solid.body.to_mm > solid.body.from_mm, "{}", component.id);
+    }
+}
+
+/// A project pins the whole spec as JSON (F-402).
+#[test]
+fn a_pinned_spec_reads_back_as_it_was_and_is_checked() {
+    for component in builtin().unwrap().into_iter().chain([servo()]) {
+        let pinned = serde_json::to_value(&component).unwrap();
+        assert_eq!(
+            Component::pinned(&component.id, &pinned).unwrap(),
+            component
+        );
+    }
+    let mut thin = serde_json::to_value(servo()).unwrap();
+    thin["envelope"]["width_mm"] = json!(-20.0);
+    assert!(Component::pinned("user-servo", &thin).is_err());
+    // Its key in the lock is its own id.
+    let own = serde_json::to_value(servo()).unwrap();
+    assert!(Component::pinned("user-other", &own).is_err());
 }

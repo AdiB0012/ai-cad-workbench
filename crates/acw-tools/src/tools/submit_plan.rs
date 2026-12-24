@@ -50,7 +50,7 @@ impl AssertionKind {
 #[serde(deny_unknown_fields)]
 #[schemars(inline)]
 pub struct Assertion {
-    /// Unique in the plan, such as `length`.
+    /// Unique in the plan.
     pub id: Id,
     /// size: the part's extent along `axis`, within min_mm and max_mm.
     /// hole: every hole of `feature`, or its hole at `point`, is built,
@@ -59,28 +59,25 @@ pub struct Assertion {
     /// other hole. clearance: the shortest distance from the face
     /// `ref` to the face `to` is at least min_mm, and at most max_mm where
     /// given, but none to the floor of a hole whose depth the app decides.
-    /// fits_target: the part fits its printer, as it prints or turned a
-    /// quarter turn. checks_pass: every print check of the part passes. A
-    /// warning fails it, so leave it out for a part whose overhang is
-    /// meant, such as a snap hook's barb.
+    /// fits_target: the part fits its printer. checks_pass: every print
+    /// check of the part passes. A warning fails it, so leave it out for a
+    /// part whose overhang is meant, such as a snap hook's barb.
     pub kind: AssertionKind,
-    /// The part it is about.
+    // The part it is about.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub part: Option<Id>,
-    /// size: the axis of the part's bounding box.
+    /// size: the axis of the part's box.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub axis: Option<BaseAxis>,
-    /// hole: the feature that makes the holes, by the id its call gives
-    /// it: an add_hole feature, an add_extrude that cuts circles, or an
-    /// add_pin or add_alignment_pin feature with `end` hole.
+    /// hole: the feature that makes the holes: add_hole, an add_extrude that
+    /// cuts circles, or add_pin or add_alignment_pin with `end` hole.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub feature: Option<Id>,
     /// hole: one hole, by the id of its add_hole point or of the circle it
     /// was cut from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub point: Option<Id>,
-    /// clearance: the face the distance is measured from, named as its
-    /// feature names it, or an alias. An extrude `base`
+    /// clearance: the face to measure from, by its name or alias. An extrude `base`
     /// names `base.start` on its sketch's plane, `base.end` at its far end
     /// and `base.side[e]` for each line, arc or circle `e` of the sketch. A
     /// rect or slot `e` has `base.side[e.south]`, east, north and west, its
@@ -92,7 +89,7 @@ pub struct Assertion {
     /// for a captive nut's pocket; a through hole has none.
     #[serde(rename = "ref", default, skip_serializing_if = "Option::is_none")]
     pub reference: Option<FaceName>,
-    /// clearance: the face the distance is measured to, named as `ref` is.
+    /// clearance: the face to measure to, named as `ref` is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub to: Option<FaceName>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -480,7 +477,7 @@ impl Tool for SubmitPlan {
         risk: Risk::Safe,
         executor: &[Runs::Core],
         fit_critical: false,
-        summary: "Plan phase: the plan card with the key sizes, the steps and the assertions that prove success, which the core evaluates in Verify (F-204, AD-18). The turn waits for the user's approval.",
+        summary: "Plan phase: the plan card with key sizes, steps and the assertions that prove success, which the core evaluates in Verify (F-204, AD-18). The user approves it.",
         requirements: &["F-204"],
         errors: &[ErrorCode::InvalidInput],
     };

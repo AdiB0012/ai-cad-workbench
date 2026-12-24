@@ -73,7 +73,11 @@ of a profile with its roof. Any other face stands for itself.
 
 The core asks for these three itself; no tool's input names them.
 
-Standard parts are references beside the part's bodies (F-401). A reference
+`mounting` looks at how the part meets a component it holds, for Verify
+(F-404); see `mounting.py`. No tool's input names it either.
+
+Standard parts and components are references beside the part's bodies (F-401,
+F-407). A reference
 may name their faces, so a clearance to a screw or a bearing is a distance,
 and `faces` lists them with `"standard_part": true`. A measurement of the
 whole part leaves them out.
@@ -105,6 +109,7 @@ from OCP.TopAbs import TopAbs_IN, TopAbs_REVERSED, TopAbs_SOLID, TopAbs_VERTEX, 
 from OCP.TopLoc import TopLoc_Location
 from OCP.TopoDS import TopoDS, TopoDS_Compound, TopoDS_Edge, TopoDS_Face, TopoDS_Shape
 
+from acw_geometry import mounting
 from acw_geometry.errors import RebuildError
 from acw_geometry.naming import ShapeSet, edges_of, faces_of, subshapes, unique
 from acw_geometry.orient import Lost, Unsupported, orientations, orientations_request
@@ -122,6 +127,9 @@ BETWEEN = ("distance", "angle", "axis_distance")
 FACES = "faces"
 # The ways to lay the part down, for `score_orientations@1` (F-506).
 ORIENTATIONS = "orientations"
+
+# How the part meets a component it holds (F-404).
+MOUNTING = "mounting"
 
 # What a joint between two pieces needs to know of a face.
 OUTLINE, INSIDE = "outline", "inside"
@@ -203,6 +211,8 @@ def check(spec: Any) -> str | None:
         return orientations_request(spec)
     if isinstance(spec, dict) and spec.get("what") in (OUTLINE, INSIDE):
         return _check_face(spec)
+    if isinstance(spec, dict) and spec.get("what") == MOUNTING:
+        return _check_mounting(spec)
     if isinstance(spec, dict) and spec.get("what") == BESIDE:
         if set(spec) != {"what", "feature"} or not isinstance(spec["feature"], str):
             return "beside takes the id of one feature"
@@ -292,6 +302,27 @@ def _check_face(spec: dict[str, Any]) -> str | None:
     return None
 
 
+def _check_mounting(spec: dict[str, Any]) -> str | None:
+    """Why a `mounting` query is not one, or None."""
+    if set(spec) != {"what", "component", "pins_mm"}:
+        return "mounting takes component and pins_mm"
+    pins = spec["pins_mm"]
+    if not isinstance(spec["component"], str) or not isinstance(pins, dict) or not all(
+            isinstance(d, (int, float)) and not isinstance(d, bool) and math.isfinite(d) and d > 0
+            for d in pins.values()):
+        return "mounting takes a component feature, and a width above zero for each hole"
+    return None
+
+
+def _mounting(state: Replay, spec: dict[str, Any]) -> dict[str, Any]:
+    """How the part's bodies meet the component `spec` names."""
+    if spec["component"] not in state.components:
+        raise QueryError("INVALID_INPUT", f"no component {spec['component']!r} in this part")
+    placed = state.components[spec["component"]]
+    bodies = [body.shape for _, body in sorted(state.bodies.items())]
+    return mounting.measure(bodies, placed.axes, placed.solid, spec["pins_mm"])
+
+
 def query(params: dict[str, Any]) -> dict[str, Any]:
     """Replay the part of `params` and measure what its `measure` asks."""
     spec = params["measure"]
@@ -299,6 +330,8 @@ def query(params: dict[str, Any]) -> dict[str, Any]:
     what = spec["what"]
     if what == FACES:
         return {"faces": _faces(state, spec.get("near_mm"))}
+    if what == MOUNTING:
+        return {"mounting": _mounting(state, spec)}
     if what == BESIDE:
         return {"beside": _beside(state, spec["feature"])}
     if what == ORIENTATIONS:

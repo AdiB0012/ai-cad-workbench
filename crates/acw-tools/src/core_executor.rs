@@ -20,6 +20,7 @@ use serde_json::{Map, Value, json};
 use crate::add;
 use crate::alias;
 use crate::assembly;
+use crate::component;
 use crate::delete;
 use crate::envelope::Outcome;
 use crate::error::{ErrorCode, ToolError};
@@ -52,7 +53,9 @@ impl Executor for CoreExecutor {
             Call::RenameParameter(input) => parameter::rename_parameter(input, model),
             Call::DeleteParameter(input) => parameter::delete_parameter(input, model),
             Call::MakeParameter(input) => parameter::make_parameter(input, ctx, model),
-            Call::SetFeature(input) => crate::edit::set_feature(input, ctx, model),
+            Call::SetFeature(input) => {
+                crate::edit::set_feature(input, ctx, model, &builtin_components()?)
+            }
             // The turn ends and waits for the answers; nothing changes.
             Call::AskQuestions(_) => Ok(Outcome::measured(&json!({}))),
             Call::SubmitPlan(input) => Ok(submit_plan(input)),
@@ -77,6 +80,9 @@ impl Executor for CoreExecutor {
             Call::AddText(input) => add::text(input, ctx, model),
             // Standard parts (F-401).
             Call::AddStandardPart(input) => add::standard_part(input, ctx, model),
+            // Bought components (F-404), from the built-in ones alone.
+            Call::FindComponents(input) => Ok(component::find(input, &builtin_components()?)),
+            Call::AddComponent(input) => component::add(input, ctx, model, &builtin_components()?),
             Call::DeleteFeature(input) => delete::delete_feature(input, ctx, model),
             Call::SetAlias(input) => alias::set_alias(input, model),
             // The skeleton and the placed parts (F-111, F-117).
@@ -111,6 +117,11 @@ impl Executor for CoreExecutor {
             other => Err(no_executor(other)),
         }
     }
+}
+
+/// The components that ship with the app.
+fn builtin_components() -> Result<Vec<acw_rules::component::Component>, ToolError> {
+    acw_rules::component::builtin().map_err(|e| ToolError::denied(e.to_string()))
 }
 
 /// The refusal of a tool this build cannot run yet (architecture,
@@ -219,7 +230,7 @@ fn set_parameter(
 /// parameter names, so an operation such as `cut` or an entity id is never
 /// taken for a parameter of the same name. A test holds the list against
 /// the add tools' schemas, so a new field cannot be missed.
-pub const QUANTITY_FIELDS: [&str; 28] = [
+pub const QUANTITY_FIELDS: [&str; 29] = [
     "across_corners",
     "across_flats",
     "angle",
@@ -245,6 +256,7 @@ pub const QUANTITY_FIELDS: [&str; 28] = [
     "through",
     "to",
     "toward",
+    "turn",
     "undercut",
     "wall",
     "width",

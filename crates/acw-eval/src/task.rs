@@ -41,8 +41,8 @@ pub struct Task {
 
 /// The groups of the suite (spec section 10): the three of R1 that AC-01
 /// and AC-02 count, the parts with key sizes to change, the shapes of a
-/// sketch, the assemblies of R2, what only a picture shows, and sizes taken
-/// from a part that is there.
+/// sketch, the assemblies of R2, what only a picture shows, sizes taken from
+/// a part that is there, and mounts for bought components.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Group {
@@ -65,10 +65,13 @@ pub enum Group {
     /// A size the user does not give, since a part that is there has it
     /// (F-109).
     Measuring,
+    /// Mounts for components of the library: no size of the component is in
+    /// the request (F-404, F-407).
+    Components,
 }
 
 impl Group {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Simple,
         Self::Fits,
         Self::PrintFix,
@@ -77,6 +80,7 @@ impl Group {
         Self::Assembly,
         Self::Pictures,
         Self::Measuring,
+        Self::Components,
     ];
 
     /// Whether AC-01 and AC-02 count the group: they ask for a pass rate
@@ -95,6 +99,7 @@ impl Group {
             Self::Assembly => "assembly",
             Self::Pictures => "pictures",
             Self::Measuring => "measuring",
+            Self::Components => "components",
         }
     }
 }

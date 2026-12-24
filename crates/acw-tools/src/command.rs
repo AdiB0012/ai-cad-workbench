@@ -422,7 +422,15 @@ impl CommandPath {
         depth: crate::verify::Depth,
         parts: Option<&[String]>,
     ) -> crate::verify::Verdict {
-        crate::verify::verify(plan, self.transactions.view(), &mut self.gate, depth, parts)
+        let committed = self.transactions.state();
+        crate::verify::verify(
+            plan,
+            self.transactions.is_staging().then_some(committed),
+            self.transactions.view(),
+            &mut self.gate,
+            depth,
+            parts,
+        )
     }
 
     /// The print checks among `wanted` of `part` in the committed model,

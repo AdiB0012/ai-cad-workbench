@@ -13,6 +13,7 @@ pub mod checker;
 pub mod checks;
 pub mod clock;
 pub mod commands;
+pub mod component_note;
 pub mod components;
 pub mod costs;
 pub mod coupon;

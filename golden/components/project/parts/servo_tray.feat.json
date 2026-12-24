@@ -1,0 +1,97 @@
+{
+  "bodies": [
+    "main"
+  ],
+  "features": [
+    {
+      "at": [
+        "10 mm",
+        "0 mm"
+      ],
+      "component": "user-example-servo",
+      "id": "servo",
+      "intent": "s2",
+      "on": {
+        "offset": "3 mm",
+        "plane": "XY"
+      },
+      "turn": "180 deg",
+      "type": "component"
+    },
+    {
+      "entities": [
+        {
+          "id": "r",
+          "rect": {
+            "centre": [
+              "0 mm",
+              "0 mm"
+            ],
+            "length": "tray_l",
+            "width": "40 mm"
+          }
+        }
+      ],
+      "id": "outline",
+      "intent": "s1",
+      "on": {
+        "plane": "XY"
+      },
+      "type": "sketch"
+    },
+    {
+      "distance": "3 mm",
+      "id": "tray",
+      "intent": "s1",
+      "operation": "new",
+      "profile": "outline",
+      "type": "extrude"
+    },
+    {
+      "entities": [
+        {
+          "id": "w",
+          "rect": {
+            "centre": [
+              "10 mm",
+              "0 mm"
+            ],
+            "length": "41 mm",
+            "width": "21 mm"
+          }
+        }
+      ],
+      "id": "window_outline",
+      "intent": "s3",
+      "on": {
+        "face": "tray.end"
+      },
+      "type": "sketch"
+    },
+    {
+      "direction": "reverse",
+      "distance": "through",
+      "id": "window",
+      "intent": "s3",
+      "operation": "cut",
+      "profile": "window_outline",
+      "type": "extrude"
+    },
+    {
+      "at": {
+        "component": "servo",
+        "item": "mount.holes"
+      },
+      "diameter": "3.3 mm",
+      "id": "screws",
+      "intent": "s4",
+      "kind": "plain",
+      "on": {
+        "face": "tray.end"
+      },
+      "type": "hole"
+    }
+  ],
+  "part": "servo_tray",
+  "schema_version": 1
+}

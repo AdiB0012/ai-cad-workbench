@@ -65,7 +65,8 @@ export function isFinding(status: PrintCheckStatus): status is 'warn' | 'fail' {
  * A stand-in for a part's version (AD-14): its features as a rebuild reads
  * them, with each expression resolved. An edit to a parameter the part does
  * not use, an alias or an intent leaves it as it was, and so does a standard
- * part placed for reference, which is not made with the part (F-401).
+ * part or a component placed for reference, which is not made with the
+ * part (F-401, F-404).
  * `sizes` holds what each hole, seat and joint is drawn at: a corrected fit
  * table or feature makes another part (F-904).
  */
@@ -80,7 +81,7 @@ export function mockVersion(part: PartView, parameters: ParameterView[], sizes: 
     return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, resolve(v as InputValue)]));
   };
   const features = part.features
-    .filter((f) => !f.suppressed && f.kind !== 'standard_part')
+    .filter((f) => !f.suppressed && f.kind !== 'standard_part' && f.kind !== 'component')
     .map((f) => [f.id, f.kind, resolve(f.inputs)]);
   return JSON.stringify([part.id, features, sizes]);
 }

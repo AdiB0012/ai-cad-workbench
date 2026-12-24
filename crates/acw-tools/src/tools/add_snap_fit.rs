@@ -16,7 +16,7 @@ pub use acw_core::graph::{SnapEnd, SnapUse};
 use crate::registry::{Example, Problem, Tool, Validate};
 use crate::spec::{Effect, Group, Risk, Runs, ToolSpec};
 use crate::tools::add_extrude::FEATURE_ERRORS;
-use crate::tools::add_hole::{HoleAt, distinct_points};
+use crate::tools::add_hole::{PointsAt, distinct_points};
 use crate::tools::add_pin::FitClass;
 use crate::types::{Angle, BBox, FaceRef, Id, Intent, PositiveLength};
 
@@ -34,23 +34,21 @@ pub struct AddSnapFitInput {
     /// of the mating part that the arms slide along.
     pub on: FaceRef,
     /// Where each hook's arm stands, or where each catch's middle is.
-    pub at: HoleAt,
-    /// The hooks stand out of the face; the catches are cut into the face
-    /// of the mating part.
+    pub at: PointsAt,
+    // No text for the model: the tool's summary says it (F-307).
     #[schemars(with = "SnapEndSchema")]
     pub end: SnapEnd,
-    /// An angle in the face's frame: 0 along its x axis, 90 along its y
-    /// axis. A hook: the way its barb points. A catch: the way the arm
-    /// runs along the catch's face, from its root to its tip; the pocket
-    /// is as long as the barb's lead that way.
+    /// In the face's frame: 0 along its x axis, 90 along its y axis. A
+    /// hook: the way its barb points. A catch: the way the arm runs along
+    /// the face, from its root to its tip.
     pub toward_deg: Angle,
     /// How far the barb's square underside stands from the face: the
     /// length of arm that bends. The lead runs on past it to the arm's tip.
     pub length_mm: PositiveLength,
     /// The arm's width across its bending; 5 mm or more prints well.
     pub width_mm: PositiveLength,
-    /// How far the barb reaches past the arm: how far the arm
-    /// bends as it snaps in.
+    /// How far the barb reaches past the arm: how far the arm bends as it
+    /// snaps in.
     pub undercut_mm: PositiveLength,
     /// The arm is sized to the strain limit, for repeated use to 60 % of it.
     #[serde(rename = "use")]
@@ -86,8 +84,8 @@ enum SnapUseSchema {
 impl Validate for AddSnapFitInput {
     fn validate(&self) -> Result<(), Problem> {
         match &self.at {
-            HoleAt::Points(points) => distinct_points(points),
-            HoleAt::Sketch { .. } => Ok(()),
+            PointsAt::Points(points) => distinct_points(points),
+            PointsAt::Sketch { .. } => Ok(()),
         }
     }
 }
@@ -142,7 +140,7 @@ impl Tool for AddSnapFit {
         risk: Risk::Safe,
         executor: &[Runs::Rules, Runs::Worker],
         fit_critical: true,
-        summary: "Cantilever snap fits by size, use and fit class (F-503). Each end is a call on its own part, with the same length, width, undercut and fit: end hook builds arms with a barb, whose thickness the rules engine sizes from the part's material so the arm bends within its strain limit; end catch cuts the pockets the barbs drop into, which the rules engine makes wider, longer and deeper by the fit from the part's fit table (AD-04, AD-13).",
+        summary: "Cantilever snap fits by size, use and fit class (F-503). Each end is a call on its own part, with the same length, width, undercut and fit: end hook builds arms with a barb, as thick as the part's material can bend; end catch cuts the pockets the barbs drop into, larger by the fit (AD-04, AD-13).",
         requirements: &["F-503", "F-501", "F-101"],
         errors: &FEATURE_ERRORS,
     };

@@ -1,6 +1,6 @@
 // How the window names a component and says which of its sizes nobody has
 // confirmed (F-402), wherever it shows one.
-import type { ComponentDraft, Unmeasured } from './core';
+import type { ComponentDraft, ComponentHoles, Unmeasured } from './core';
 import { locale, t } from './i18n/index.svelte';
 
 /** A component's name: its maker and model. */
@@ -18,4 +18,18 @@ export function unmeasuredText(open: readonly Unmeasured[]): string {
     ...(measurable.length > 0 ? [t('components.unmeasured', { sizes: names(measurable) })] : []),
     ...(unknown.length > 0 ? [t('components.unknown', { sizes: names(unknown) })] : []),
   ].join(' ');
+}
+
+/** The mounting holes in words, those of one kind together, such as "6 × M3, threaded 6.8 mm deep". */
+export function holesText(holes: readonly ComponentHoles[]): string {
+  const kinds = new Map<string, number>();
+  for (const group of holes) {
+    const what =
+      group.depth_mm === undefined
+        ? t('component.holesPlain', { thread: group.thread })
+        : t('component.holesThreaded', { thread: group.thread, depth: group.depth_mm });
+    const count = group.count ?? (group.spacing_x_mm === undefined ? 1 : 2) * (group.spacing_y_mm === undefined ? 1 : 2);
+    kinds.set(what, (kinds.get(what) ?? 0) + count);
+  }
+  return [...kinds].map(([what, count]) => t('component.holes', { count, what })).join('; ');
 }

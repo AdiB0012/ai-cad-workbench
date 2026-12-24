@@ -29,14 +29,16 @@
 //! ([`catalog`]); [`edit`] decides which values still cite a source.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Display;
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::error::Error;
 use crate::source::{Source, check_citations, is_word_list};
 
 pub mod catalog;
 pub mod edit;
+pub mod solid;
 
 /// The version of the spec layout this crate reads.
 pub const SCHEMA_VERSION: u32 = 1;
@@ -265,7 +267,8 @@ impl Envelope {
     /// Where the body ends below and above the mounting face, along Z.
     pub fn span_mm(&self) -> [f64; 2] {
         let sinks = self.sinks_mm.unwrap_or(0.0);
-        [-sinks, self.tall_mm() - sinks]
+        // Not `-sinks`, which is -0 for a body that sinks nowhere.
+        [0.0 - sinks, self.tall_mm() - sinks]
     }
 }
 
@@ -577,6 +580,28 @@ impl Component {
         Ok(component)
     }
 
+    /// The component a project pins under `id` in `components.lock`, checked
+    /// as an edited one.
+    pub fn pinned<'de, D>(id: &str, spec: D) -> Result<Self, Error>
+    where
+        D: Deserializer<'de>,
+        D::Error: Display,
+    {
+        let label = format!("{id} (components.lock)");
+        let component = Self::deserialize(spec).map_err(|e| Error::ComponentParse {
+            component: label.clone(),
+            message: e.to_string(),
+        })?;
+        component.validate_edited()?;
+        if component.id != id {
+            return Err(Error::Component {
+                component: label,
+                message: format!("the entry holds the component {:?}", component.id),
+            });
+        }
+        Ok(component)
+    }
+
     fn read(label: &str, text: &str) -> Result<Self, Error> {
         toml::from_str(text).map_err(|e| Error::ComponentParse {
             component: label.to_string(),
@@ -821,10 +846,10 @@ impl Component {
                     flange.length_mm, flange.width_mm
                 ));
             }
-            if flange.thickness_mm > body.span_mm()[1] {
+            if flange.thickness_mm >= body.span_mm()[1] {
                 return Err(format!(
-                    "flange.thickness_mm {} is more than the body reaches above the mounting \
-                     face, {}",
+                    "flange.thickness_mm {} must be less than the body reaches above the \
+                     mounting face, {}",
                     flange.thickness_mm,
                     body.span_mm()[1]
                 ));
@@ -892,20 +917,20 @@ impl Component {
     /// Whether the body or the ears hold the point `x`, `y` of the mounting
     /// face.
     fn holds(&self, x: f64, y: f64) -> bool {
-        // A point on the rim counts, however its coordinates round.
-        const RIM_MM: f64 = 1e-6;
-        let within = |[wide, deep]: [f64; 2]| {
-            x.abs() <= wide / 2.0 + RIM_MM && y.abs() <= deep / 2.0 + RIM_MM
-        };
-        let in_body = match self.envelope.diameter_mm {
-            Some(diameter) => x.hypot(y) <= diameter / 2.0 + RIM_MM,
-            None => within(self.envelope.across_mm()),
-        };
-        in_body
+        self.body_holds(x, y)
             || self
                 .flange
                 .as_ref()
-                .is_some_and(|ears| within([ears.length_mm, ears.width_mm]))
+                .is_some_and(|ears| within([x, y], [ears.length_mm, ears.width_mm]))
+    }
+
+    /// Whether the body holds the point `x`, `y`, seen from the mounting
+    /// face.
+    fn body_holds(&self, x: f64, y: f64) -> bool {
+        match self.envelope.diameter_mm {
+            Some(diameter) => x.hypot(y) <= diameter / 2.0 + RIM_MM,
+            None => within([x, y], self.envelope.across_mm()),
+        }
     }
 
     /// Every group of values: its name in the TOML, whether it is
@@ -944,6 +969,15 @@ impl Component {
             message,
         }
     }
+}
+
+/// How far outside an outline a point may lie and still count as on its
+/// rim, however its coordinates round.
+const RIM_MM: f64 = 1e-6;
+
+/// Whether a rectangle of these sizes round the middle holds the point.
+fn within([x, y]: [f64; 2], [wide, deep]: [f64; 2]) -> bool {
+    x.abs() <= wide / 2.0 + RIM_MM && y.abs() <= deep / 2.0 + RIM_MM
 }
 
 impl Shaft {
@@ -1050,14 +1084,15 @@ impl Holes {
 
     /// Where the holes sit on the mounting face. The sines and cosines of
     /// the quarter turns come out exact, so opposite holes mirror each
-    /// other to the last digit.
+    /// other to the last digit. The others are rounded to a millionth of a
+    /// millimetre, so every computer gives the same places (NF-09).
     fn places(&self) -> Vec<[f64; 2]> {
         if let (Some(circle), Some(count)) = (self.pitch_circle_mm, self.count) {
             let step = 360.0 / f64::from(count.max(1));
             return (0..count)
                 .map(|i| {
                     let deg = self.first_deg.unwrap_or(0.0) + step * f64::from(i);
-                    [circle / 2.0 * cos(deg), circle / 2.0 * cos(deg - 90.0)]
+                    [cos(deg), cos(deg - 90.0)].map(|c| (circle / 2.0 * c * 1e6).round() / 1e6)
                 })
                 .collect();
         }

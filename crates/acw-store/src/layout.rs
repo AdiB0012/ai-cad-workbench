@@ -3,6 +3,8 @@
 pub const PROJECT: &str = "project.toml";
 pub const PARAMS: &str = "params.toml";
 pub const TARGETS: &str = "targets.lock";
+/// The bought components the project uses, each with its whole spec (F-402).
+pub const COMPONENTS: &str = "components.lock";
 pub const INTENT: &str = "intent.jsonl";
 pub const PRINTS: &str = "prints.jsonl";
 /// The shared planes, axes and points (F-117).

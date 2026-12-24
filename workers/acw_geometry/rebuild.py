@@ -100,6 +100,7 @@ from OCP.TopoDS import (
 
 from acw_geometry.errors import RebuildError
 from acw_geometry.cache import mesh_folder
+from acw_geometry.component import generate as build_component
 from acw_geometry.facets import free_form, open_faces
 from acw_geometry.kept import KEPT, keys
 from acw_geometry.loft import DoublesBack, LoftError, SamePlace, smooth_loft
@@ -136,8 +137,8 @@ from acw_geometry.standard import generate
 
 # Feature types this worker build replays (F-101).
 SUPPORTED = ("sketch", "extrude", "revolve", "loft", "sweep", "fillet", "chamfer", "shell",
-             "boolean", "pattern", "mirror", "hole", "standard_part", "pin", "alignment_pin",
-             "dovetail", "snap_fit", "split_joint", "text")
+             "boolean", "pattern", "mirror", "hole", "standard_part", "component", "pin",
+             "alignment_pin", "dovetail", "snap_fit", "split_joint", "text")
 
 
 packed_class(Names)
@@ -277,6 +278,24 @@ class Copyable:
 Drilled = tuple[list[tuple[str, gp_Pnt]], gp_Dir]
 
 
+@packed_class
+@dataclass(frozen=True)
+class Placed:
+    """Where a component stands (F-407): the middle of its mounting face, the
+    way that face looks out and the component's first axis. `solid` is its
+    shape in numbers, as the core gave it."""
+
+    origin: gp_Pnt
+    outward: gp_Dir
+    along: gp_Dir
+    solid: dict[str, Any]
+
+    @property
+    def axes(self) -> gp_Ax3:
+        """The component's own frame."""
+        return gp_Ax3(self.origin, self.outward, self.along)
+
+
 @dataclass
 class Replay:
     """What the features built so far.
@@ -289,10 +308,13 @@ class Replay:
     """
 
     bodies: dict[str, Body] = field(default_factory=dict)
-    # The standard parts each feature placed, a pattern's copies under the
-    # pattern. They are references: no feature changes them, and nothing
-    # that measures, checks or exports the part's bodies meets them (F-401).
+    # The standard parts and the component each feature placed, a pattern's
+    # copies under the pattern. They are references: no feature changes them,
+    # and nothing that measures, checks or exports the part's bodies meets
+    # them (F-401, F-407).
     standard: dict[str, Body] = field(default_factory=dict)
+    # Where each component stands, for the holes at its points.
+    components: dict[str, Placed] = field(default_factory=dict)
     # Where each hole feature drilled, for the parts that stand in its holes.
     holes: dict[str, Drilled] = field(default_factory=dict)
     # Each sketch's frame and its feature. `sketch` draws it.
@@ -308,8 +330,8 @@ class Replay:
     swings: dict[str, dict[str, Any]] = field(default_factory=dict)
     # Each feature's entry in the result, in order.
     features: list[dict[str, Any]] = field(default_factory=list)
-    # The bodies, standard parts and holes as they were packed last, by
-    # `<group>/<name>`, and the shape each solid had then.
+    # The bodies, standard parts, holes and components as they were packed
+    # last, by `<group>/<name>`, and the shape each solid had then.
     packed: dict[str, tuple[TopoDS_Shape | None, bytes]] = field(default_factory=dict)
 
     def body(self, name: str, feature: str) -> Body:
@@ -375,12 +397,15 @@ class Replay:
                     data = pack(body)
                     body = solids[name] = unpack(data)
                 packed[f"{group}/{name}"] = (body.shape, data)
-        for name, drilled in self.holes.items():
-            _, data = self.packed.get(f"holes/{name}", (None, b""))
-            if not data:
-                data = pack(drilled)
-                self.holes[name] = unpack(data)
-            packed[f"holes/{name}"] = (None, data)
+        places: tuple[tuple[str, dict[str, Any]], ...] = (
+            ("holes", self.holes), ("components", self.components))
+        for group, placed in places:
+            for name, place in placed.items():
+                _, data = self.packed.get(f"{group}/{name}", (None, b""))
+                if not data:
+                    data = pack(place)
+                    placed[name] = unpack(data)
+                packed[f"{group}/{name}"] = (None, data)
         self.packed = packed
 
     def kept(self) -> dict[str, bytes]:
@@ -401,7 +426,8 @@ class Replay:
         """What `kept` had packed after the last of `features`."""
         state = cls()
         groups: dict[str, dict[str, Any]] = {
-            "bodies": state.bodies, "standard": state.standard, "holes": state.holes}
+            "bodies": state.bodies, "standard": state.standard, "holes": state.holes,
+            "components": state.components}
         for name, data in kept.items():
             group, _, inner = name.partition("/")
             if group == "copied":
@@ -1420,7 +1446,10 @@ def do_hole(replay: Replay, f: dict[str, Any]) -> None:
     radius = _length(f, "diameter_mm") / 2
     outline = _corners(f) if "outline" in f else None
     bridge = _length(f, "bridge_mm") if "bridge_mm" in f else 0.0
-    points = _points(replay, f, frame, on["face"])
+    if "component" in f:
+        points = _mounting_points(replay, f, frame, on["face"])
+    else:
+        points = _points(replay, f, frame, on["face"])
     through = f.get("through", False)
     depth = _through_depth(body) if through else _length(f, "depth_mm")
     seat = kind == "bearing_seat"
@@ -1620,11 +1649,35 @@ def _hole_centres(replay: Replay, hole: str, frame: Frame, fid: str,
     if hole not in replay.holes:
         raise RebuildError("INVALID_INPUT", fid, f"no earlier hole feature {hole!r}")
     points, along = replay.holes[hole]
-    normal = gp_Dir(*frame.normal)
-    if not along.IsParallel(normal, SQUARE_RAD):
+    if not along.IsParallel(gp_Dir(*frame.normal), SQUARE_RAD):
         raise RebuildError("INVALID_INPUT", fid,
                            f"the holes of {hole!r} do not run square to the plane the part "
                            "stands on", reference=reference)
+    return _onto(frame, points)
+
+
+def _mounting_points(replay: Replay, f: dict[str, Any], frame: Frame,
+                     reference: str) -> list[tuple[str, gp_Pnt]]:
+    """The points of an earlier component's mounting interface, moved along
+    its axis onto the plane of `frame` (F-404). The core gives them in the
+    component's own frame."""
+    fid, component = f["id"], f["component"]
+    if component not in replay.components:
+        raise RebuildError("INVALID_INPUT", fid, f"no earlier component {component!r}")
+    stands = replay.components[component].axes
+    if not stands.Direction().IsParallel(gp_Dir(*frame.normal), SQUARE_RAD):
+        raise RebuildError("INVALID_INPUT", fid,
+                           f"component {component!r} is not mounted square to this face, so its "
+                           "holes cannot be drilled in it", reference=reference)
+    trsf = gp_Trsf()
+    trsf.SetDisplacement(gp_Ax3(), stands)
+    return _onto(frame, [(p["id"], gp_Pnt(*p["at_mm"], 0.0).Transformed(trsf))
+                         for p in f["points"]])
+
+
+def _onto(frame: Frame, points: list[tuple[str, gp_Pnt]]) -> list[tuple[str, gp_Pnt]]:
+    """`points` moved along the normal of `frame` onto its plane."""
+    normal = gp_Dir(*frame.normal)
     origin = gp_Pnt(*frame.origin)
     moved = []
     for pid, point in points:
@@ -1662,12 +1715,7 @@ def do_standard_part(replay: Replay, f: dict[str, Any]) -> None:
     fid = f["id"]
     on = f["on"]
     reference = on.get("face")
-    if reference is None:
-        if on["plane"] not in ("XY", "XZ", "YZ"):
-            raise RebuildError("INVALID_INPUT", fid, f"unknown base plane {on['plane']!r}")
-        frame = base_frame(on["plane"], on.get("offset_mm", 0.0))
-    else:
-        frame = planar_frame(replay.faces(reference, _expect(on, fid), fid), fid, reference)
+    frame = _standing(replay, on, fid)
     if "hole" in f:
         points = _hole_centres(replay, f["hole"], frame, fid, reference)
     else:
@@ -1686,6 +1734,49 @@ def do_standard_part(replay: Replay, f: dict[str, Any]) -> None:
         for role, faces in part.roles.faces.items():
             names.add(f"{fid}[{pid}].{role}", [mover.ModifiedShape(face) for face in faces])
     _stand(replay, fid, solids, names)
+
+
+def do_component(replay: Replay, f: dict[str, Any]) -> None:
+    """A bought component, as a reference beside the bodies (F-407).
+
+    Its mounting face lies on a base plane or a planar face, with the middle
+    at `at_mm` in the plane's frame, and it stands out of the plane, or into
+    it with `reverse`. `turn_deg` turns it about the outward normal, from the
+    plane's first axis, and `offset_mm` moves it along that normal. How it is
+    built is in `acw_geometry.component`. A face is named `f.<role>`, and a
+    mounting hole's `f[<id>].<role>`.
+    """
+    fid = f["id"]
+    on = f["on"]
+    frame = _standing(replay, on, fid)
+    normal = gp_Dir(*frame.normal)
+    along = gp_Dir(*frame.x).Rotated(gp_Ax1(gp_Pnt(*frame.origin), normal),
+                                     math.radians(f.get("turn_deg", 0.0)))
+    at = frame.point(f["at_mm"]).Translated(
+        gp_Vec(normal).Multiplied(f.get("offset_mm", 0.0)))
+    placed = Placed(at, normal.Reversed() if f.get("reverse", False) else normal, along,
+                    f["solid"])
+    trsf = gp_Trsf()
+    trsf.SetDisplacement(gp_Ax3(), placed.axes)
+    part = build_component(f)
+    mover = BRepBuilderAPI_Transform(part.shape, trsf, True)
+    names = Names()
+    for role, faces in part.roles.faces.items():
+        name = f"{fid}{role}" if role.startswith("[") else f"{fid}.{role}"
+        names.add(name, [mover.ModifiedShape(face) for face in faces])
+    replay.components[fid] = placed
+    _stand(replay, fid, [mover.Shape()], names)
+
+
+def _standing(replay: Replay, on: dict[str, Any], fid: str) -> Frame:
+    """The frame of the base plane or the planar face a reference stands
+    on."""
+    reference = on.get("face")
+    if reference is not None:
+        return planar_frame(replay.faces(reference, _expect(on, fid), fid), fid, reference)
+    if on["plane"] not in ("XY", "XZ", "YZ"):
+        raise RebuildError("INVALID_INPUT", fid, f"unknown base plane {on['plane']!r}")
+    return base_frame(on["plane"], on.get("offset_mm", 0.0))
 
 
 def _seat_openings(replay: Replay, f: dict[str, Any], body_name: str, frame: Frame,
@@ -2607,6 +2698,7 @@ HANDLERS: dict[str, Callable[[Replay, dict[str, Any]], None]] = {
     "mirror": do_mirror,
     "hole": do_hole,
     "standard_part": do_standard_part,
+    "component": do_component,
     "pin": do_pin,
     "alignment_pin": do_pin,
     "dovetail": do_dovetail,
