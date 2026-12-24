@@ -1219,7 +1219,7 @@
     position: absolute;
     right: 12px;
     bottom: 40px;
-    max-width: min(360px, calc(100% - 24px));
+    max-width: min(280px, calc(100% - 24px));
     padding: 8px 10px;
     background: var(--panel);
     border: 1px solid var(--border);

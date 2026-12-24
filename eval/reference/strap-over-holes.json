@@ -1,0 +1,116 @@
+{
+  "replies": [
+    {
+      "text": "First, how far apart the two holes are.",
+      "calls": [
+        {
+          "tool": "measure",
+          "input": {
+            "part": "plate",
+            "what": "axis_distance",
+            "refs": [{"face": "holes[front_left].wall"}, {"face": "holes[back_right].wall"}]
+          }
+        }
+      ]
+    },
+    {
+      "text": "Their centres are 44.721 mm apart, so the strap gets its holes there.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "A 70 x 16 x 3 mm strap with two 8 mm holes, 44.721 mm apart, as in the plate",
+            "steps": [
+              "Create the part strap",
+              "A 70 x 16 mm strap, 3 mm thick",
+              "Two plain 8 mm through holes, 22.361 mm left and right of the middle"
+            ],
+            "tools": ["create_part", "add_sketch", "add_extrude", "add_hole"],
+            "assertions": [
+              {
+                "id": "long",
+                "kind": "size",
+                "part": "strap",
+                "axis": "X",
+                "min_mm": 69.95,
+                "max_mm": 70.05
+              },
+              {
+                "id": "wide",
+                "kind": "size",
+                "part": "strap",
+                "axis": "Y",
+                "min_mm": 15.95,
+                "max_mm": 16.05
+              },
+              {
+                "id": "high",
+                "kind": "size",
+                "part": "strap",
+                "axis": "Z",
+                "min_mm": 2.95,
+                "max_mm": 3.05
+              },
+              {
+                "id": "holes",
+                "kind": "hole",
+                "part": "strap",
+                "feature": "holes",
+                "hole_kind": "plain",
+                "min_mm": 7.95,
+                "max_mm": 8.05
+              },
+              {"id": "checks", "kind": "checks_pass", "part": "strap"}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "The strap, then its holes.",
+      "calls": [
+        {"tool": "create_part", "input": {"part": "strap"}},
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "strap",
+            "id": "outline",
+            "intent": "The outline of the strap",
+            "on": {"plane": "XY"},
+            "entities": [
+              {"id": "edge", "rect": {"centre_mm": [0, 0], "length_mm": 70, "width_mm": 16}}
+            ]
+          }
+        },
+        {
+          "tool": "add_extrude",
+          "input": {
+            "part": "strap",
+            "id": "strap",
+            "intent": "The strap that runs across the plate",
+            "profile": "outline",
+            "distance_mm": 3,
+            "operation": "new"
+          }
+        },
+        {
+          "tool": "add_hole",
+          "input": {
+            "part": "strap",
+            "id": "holes",
+            "intent": "One hole over each of the plate's two holes",
+            "on": {"face": "strap.end"},
+            "kind": "plain",
+            "at": [
+              {"id": "front_left", "at_mm": [-22.3607, 0]},
+              {"id": "back_right", "at_mm": [22.3607, 0]}
+            ],
+            "diameter_mm": 8,
+            "depth_mm": "through"
+          }
+        }
+      ]
+    },
+    {"text": "The strap is built. Its holes lie over the plate's front left and back right ones."}
+  ]
+}
