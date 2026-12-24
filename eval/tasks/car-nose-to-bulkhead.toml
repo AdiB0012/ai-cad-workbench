@@ -1,0 +1,119 @@
+# A part that has to fit one that is there already. The message names no size
+# of the joint: the model has to read them from the bulkhead.
+id = "car-nose-to-bulkhead"
+group = "car"
+title = "Nose that fits the bulkhead, then a lower tip, then both in the car"
+covers = ["F-101", "F-107", "F-111", "F-117", "F-503"]
+setup = "bulkhead"
+
+[[round]]
+say = "The part bulkhead in this project is the front wall of the car's chassis, modelled the way it stands in the car, with the front of the car towards -Y. Make a solid nose that goes in front of it, as a part called nose, modelled the same way round. The nose's back is flat and has exactly the outline of the bulkhead, with the same rounded corners. Two screws go through the bulkhead's two holes from behind: give the nose's back a heat insert for each, right in line with them. The nose is 70 mm long from its back to its tip, and its sides run straight from one to the other. The tip is flat too, a rectangle 20 mm wide and 10 mm high with corners rounded to 3 mm. It is in the middle from left to right, and its lower edge is 10 mm higher than the nose's underside at the back. The nose prints standing on its back."
+questions = "none"
+
+  [[round.check]]
+  kind = "parts"
+  count = 2
+
+  [[round.check]]
+  kind = "box"
+  part = "nose"
+  mm = [56, 70, 40]
+
+  [[round.check]]
+  kind = "size"
+  part = "nose"
+  axis = "Y"
+  min_mm = 69.95
+  max_mm = 70.05
+
+  # 1 mm behind the tip, then half way back.
+  [[round.check]]
+  kind = "section"
+  part = "nose"
+  axis = "Y"
+  at_mm = 1
+  mm = [20.51, 10.43]
+  middle_mm = [28, 15.07]
+  area_mm2 = 205.8
+  tol_pct = 1
+
+  [[round.check]]
+  kind = "section"
+  part = "nose"
+  axis = "Y"
+  at_mm = 35
+  mm = [38, 25]
+  middle_mm = [28, 17.5]
+  area_mm2 = 924
+  tol_pct = 0.5
+
+  [[round.check]]
+  kind = "hole"
+  part = "nose"
+  hole_kind = "heat_insert"
+  size = "M3"
+  middle_mm = [10, 66.65, 20]
+
+  [[round.check]]
+  kind = "hole"
+  part = "nose"
+  hole_kind = "heat_insert"
+  size = "M3"
+  middle_mm = [46, 66.65, 20]
+
+  [[round.check]]
+  kind = "checks_pass"
+  part = "nose"
+
+[[round]]
+say = "More air has to go over the nose: lower the tip by 6 mm. Its size, the nose's length and its back stay."
+
+  [[round.check]]
+  kind = "box"
+  part = "nose"
+  mm = [56, 70, 40]
+
+  [[round.check]]
+  kind = "section"
+  part = "nose"
+  axis = "Y"
+  at_mm = 1
+  mm = [20.51, 10.43]
+  middle_mm = [28, 9.16]
+  area_mm2 = 205.8
+  tol_pct = 1
+
+  [[round.check]]
+  kind = "section"
+  part = "nose"
+  axis = "Y"
+  at_mm = 35
+  mm = [38, 25]
+  middle_mm = [28, 14.5]
+  area_mm2 = 924
+  tol_pct = 0.5
+
+  [[round.check]]
+  kind = "hole"
+  part = "nose"
+  hole_kind = "heat_insert"
+  size = "M3"
+  count = 2
+  pitch_mm = 36
+
+  [[round.check]]
+  kind = "checks_pass"
+  part = "nose"
+
+[[round]]
+say = "Now put both in their places in the car. X = 0 is the middle of the car and the ground is at Z = 0. The bulkhead's front face stands at Y = 100 mm, in the middle, with its lower edge 20 mm above the ground. The nose's back lies against that face, with the screw holes in line."
+
+  [[round.check]]
+  kind = "placed"
+  mm = [56, 5, 40]
+  middles_mm = [[0, 102.5, 40]]
+
+  [[round.check]]
+  kind = "placed"
+  mm = [56, 70, 40]
+  middles_mm = [[0, 65, 40]]

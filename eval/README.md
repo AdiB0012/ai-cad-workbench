@@ -1,6 +1,6 @@
 # The agent evaluation suite
 
-30 tasks that measure how well a model builds parts with the app (spec section 10, "Agent evaluation suite"; AC-01, AC-02): the 20 of R1, two about key sizes, four with shapes, the first assembly, one whose likely mistake only a picture shows, one that takes a size from a part that is there, and a mount for a motor from the component library. How the runner works, and what passes a task, is in `docs/architecture.md`, "Evaluation".
+30 tasks that measure how well a model builds parts with the app (spec section 10, "Agent evaluation suite"; AC-01, AC-02): the 20 of R1, two about key sizes, four with shapes, the first assembly, one whose likely mistake only a picture shows, one that takes a size from a part that is there, and a mount for a motor from the component library. A second set has ten harder tasks from the reference car. How the runner works, and what passes a task, is in `docs/architecture.md`, "Evaluation".
 
 | Folder | Holds |
 | --- | --- |
@@ -20,7 +20,18 @@ cargo run -p acw-eval -- run --model reference
 cargo run -p acw-eval -- run --model reference --task plate-two-holes
 ```
 
-The reference solutions are free and prove the tasks. A real model:
+The reference solutions are free and prove the tasks.
+
+The ten tasks of the car are a set of their own, with a result of its own. They build bodywork and longer parts, and each part is changed twice. `run` and `estimate` leave them out, so a run of the suite costs what it did. Name the set to run it:
+
+```bash
+cargo run -p acw-eval -- run --model reference --group car
+cargo run -p acw-eval -- estimate --group car
+```
+
+`--group` takes every other group as well, such as `--group fits`, and more than one. `list` shows them all.
+
+A real model:
 
 | Model | `--model` | Key | Cost |
 | --- | --- | --- | --- |
@@ -29,13 +40,13 @@ The reference solutions are free and prove the tasks. A real model:
 | A local model | `openai-compatible:<model>@http://127.0.0.1:11434/v1` | none | None |
 | Another server | `openai-compatible:<model>@<base url>` | `ACW_EVAL_OPENAI_KEY`, if it takes one | The server's |
 
-- `cargo run -p acw-eval -- estimate` says what a run costs on each Claude model, from the reference solutions.
+- `cargo run -p acw-eval -- estimate` says what a run costs on each Claude model, from the reference solutions. It plans with twice the least. That held for the 20 tasks of R1: 2.63 and 2.42 US dollars in the two runs of 2026-12-23, where it said about 2.40. The harder tasks may need more.
 - `--max-usd 5` starts no further task once the run has cost 5 US dollars. The task that runs still ends, so a run can cost a little more. A model whose price is unknown is not held.
-- `--min-pass 0.70` fails a run below that pass rate: 0.70 for AC-01, 0.40 for AC-02. It counts the 20 tasks of R1, which both name; the tasks about key sizes, the shapes, the assemblies, the pictures, the measuring and the components show in the summary only.
+- `--min-pass 0.70` fails a run below that pass rate: 0.70 for AC-01, 0.40 for AC-02. It counts the 20 tasks of R1, which both name; the tasks about key sizes, the shapes, the assemblies, the pictures, the measuring and the components show in the summary only. In a run of the car's tasks alone it counts those.
 - `--window` sets the context window the turns go by: `detected`, `unknown` (nothing is cut) or a number of tokens (F-307). With a number the reference model takes it too, so `--model reference --window 32768` shows for free that every task builds in the window of a small local model.
 - `--pictures off` gives the model no pictures of what it built (F-206); `on` is the default, as in the app. The summary says which it was, so two runs of one model show what the pictures are worth. That costs a paid model twice: ask the owner first.
 
-On GitHub, "Agent evaluation" (`.github/workflows/eval.yml`) runs it by hand, and every release runs it.
+On GitHub, "Agent evaluation" (`.github/workflows/eval.yml`) runs either set by hand, and every release runs the suite without the car's tasks.
 
 ## Read the results
 
@@ -46,7 +57,7 @@ A run writes to `target/eval/<model>/<start time>/`:
 - `transcripts/`: each conversation, with every tool call. A run by hand on GitHub also writes those of the failed tasks to its log. Read these for what no check measures: whether the model claims to be done before Verify, or argues with a failed verdict;
 - `projects/`: each project as the model left it. The app opens them.
 
-`latest.json` beside these folders is the last whole run, which the next one is compared with. A release's run on GitHub sees the runs on `main` only, not an earlier release's.
+`latest.json` beside these folders is the last whole run, which the next one is compared with. A run of some groups has its own, such as `latest-car.json`. A release's run on GitHub sees the runs on `main` only, not an earlier release's.
 
 The command ends with 0, with 1 when `--min-pass` is missed, and with 2 when there is no verdict: the run ended early, a task got no reply from the provider, or nothing started.
 
@@ -55,7 +66,7 @@ The command ends with 0, with 1 when `--min-pass` is missed, and with 2 when the
 1. Write `tasks/<id>.toml` as a user would speak: no tool names, no hint at a check. Give every size, unless the task is about a missing one.
 2. Change a part that is there, in a second round or on a project from `setup/`, so references have to hold.
 3. Measure the result, not the way: prefer a box, a volume and holes to a feature type, since a part can be built in several ways. Use `feature` only where the type is the point, such as a pin that must take the fit table's clearance.
-4. Never write a diameter that the fit table gives: a `hole` check names the kind and the size, and the runner asks the rules engine. A slot has its own check, `slot`, by its width and the distance between the centres of its ends. The round checks the part's volume as well, since two round holes can lie just as far apart. Where a hole is counts only with `middle_mm`, its middle from the lowest corner of the part's box, so ask for it only when the user's words say which end is left and which side is the front.
+4. Never write a diameter that the fit table gives: a `hole` check names the kind and the size, and the runner asks the rules engine. A slot has its own check, `slot`, by its width and the distance between the centres of its ends. The round checks the part's volume as well, since two round holes can lie just as far apart. Where a hole is counts only with `middle_mm`, its middle from the lowest corner of the part's box, so ask for it only when the user's words say which end is left and which side is the front. `section` cuts the part open, square to an axis and `at_mm` in from the low side of its box, and measures the cut face: its size, its middle and its area. Use it for a wall's thickness, a curved side and anything a box and a volume miss. Work the numbers out by hand, not from the reference solution.
 5. Write `reference/<id>.json`, a right answer, and run it: `--model reference --task <id>`. The reference answers the pictures of a build by itself. A reply with `"looks": true` says what it answers instead, or goes on with the repair that such an answer began; without pictures these replies are left out.
 6. Plant a mistake in `crates/acw-eval/tests/eval_tasks.rs` when the task measures something no other one does.
 

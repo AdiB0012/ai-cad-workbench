@@ -1,0 +1,132 @@
+# Holes on two faces that stand square to each other, and a change that must
+# move a group of them and the wall, and nothing else.
+id = "car-motor-bracket"
+group = "car"
+title = "Motor bracket with holes on two faces, then a higher motor, then ribs"
+covers = ["F-101", "F-107", "F-503", "F-504", "F-506"]
+
+[[round]]
+say = "Make an angle bracket that holds the car's motor. Its base plate lies flat: 60 mm from left to right, 40 mm from front to back and 4 mm thick. Along the plate's front edge stands a wall over the whole width, 4 mm thick, so the bracket is 50 mm high in all. The motor is screwed to the wall. In the middle of the wall's width, 26 mm above the bracket's underside, a plain 13 mm hole goes through the wall for the motor's boss. Left and right of it, 12.5 mm from its centre and at the same height, are clearance holes for M3 screws. The base plate has four clearance holes for M3 screws: 8 mm in from the left and the right side, two of them 14 mm and two of them 34 mm behind the bracket's front. It must print without supports; it may lie on any side for that."
+questions = "none"
+
+  [[round.check]]
+  kind = "box"
+  mm = [60, 40, 50]
+
+  # From the lowest corner: left to right, front to back, up.
+  [[round.check]]
+  kind = "hole"
+  hole_kind = "plain"
+  diameter_mm = 13
+  middle_mm = [30, 2, 26]
+
+  [[round.check]]
+  kind = "hole"
+  hole_kind = "clearance"
+  size = "M3"
+  middle_mm = [17.5, 2, 26]
+
+  [[round.check]]
+  kind = "hole"
+  hole_kind = "clearance"
+  size = "M3"
+  middle_mm = [42.5, 2, 26]
+
+  [[round.check]]
+  kind = "hole"
+  hole_kind = "clearance"
+  size = "M3"
+  middle_mm = [8, 14, 2]
+
+  [[round.check]]
+  kind = "hole"
+  hole_kind = "clearance"
+  size = "M3"
+  middle_mm = [52, 34, 2]
+
+  # A roof over the 13 mm hole adds 36 mm³ of air.
+  [[round.check]]
+  kind = "volume"
+  mm3 = 19840
+  tol_pct = 0.5
+
+  [[round.check]]
+  kind = "checks_pass"
+
+[[round]]
+say = "The gear on the motor needs more room below. Raise the motor by 6 mm, its two screws with it, and make the wall 6 mm higher too. The base plate and its holes stay."
+
+  [[round.check]]
+  kind = "box"
+  mm = [60, 40, 56]
+
+  [[round.check]]
+  kind = "hole"
+  hole_kind = "plain"
+  diameter_mm = 13
+  middle_mm = [30, 2, 32]
+
+  [[round.check]]
+  kind = "hole"
+  hole_kind = "clearance"
+  size = "M3"
+  middle_mm = [17.5, 2, 32]
+
+  [[round.check]]
+  kind = "hole"
+  hole_kind = "clearance"
+  size = "M3"
+  middle_mm = [42.5, 2, 32]
+
+  [[round.check]]
+  kind = "hole"
+  hole_kind = "clearance"
+  size = "M3"
+  middle_mm = [8, 34, 2]
+
+  [[round.check]]
+  kind = "volume"
+  mm3 = 21280
+  tol_pct = 0.5
+
+  [[round.check]]
+  kind = "checks_pass"
+
+[[round]]
+say = "The wall bends when the car accelerates. Add a triangular rib behind it at each end, flush with the bracket's left and right side: 4 mm thick, reaching 30 mm back along the base plate from the wall and 40 mm up the wall from the base plate. No screw hole may be covered."
+
+  [[round.check]]
+  kind = "box"
+  mm = [60, 40, 56]
+
+  # In the left rib, then in the right one: the base, the wall and the
+  # triangle between them.
+  [[round.check]]
+  kind = "section"
+  axis = "X"
+  at_mm = 2
+  mm = [40, 56]
+  area_mm2 = 968
+  tol_pct = 0.5
+
+  [[round.check]]
+  kind = "section"
+  axis = "X"
+  at_mm = 58
+  mm = [40, 56]
+  area_mm2 = 968
+  tol_pct = 0.5
+
+  [[round.check]]
+  kind = "volume"
+  mm3 = 26080
+  tol_pct = 0.5
+
+  [[round.check]]
+  kind = "hole"
+  hole_kind = "clearance"
+  size = "M3"
+  count = 6
+
+  [[round.check]]
+  kind = "checks_pass"

@@ -1,0 +1,690 @@
+{
+  "replies": [
+    {
+      "text": "Here is the plan.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "The car's floor: a 4 mm plate with a frame for the battery, strap slots, posts for the board, an opening for the servo and screw holes",
+            "steps": [
+              "The part and the two sizes that may change",
+              "The plate, narrower at the front, with round rear corners",
+              "The battery frame and the gap in its front wall",
+              "Four strap slots that hang on the frame's ends",
+              "Four posts with M3 heat inserts",
+              "The servo's opening and its four screws",
+              "Two screw holes in the rear corners"
+            ],
+            "tools": [
+              "create_part",
+              "set_parameter",
+              "add_sketch",
+              "add_extrude",
+              "add_hole"
+            ],
+            "assertions": [
+              {
+                "id": "x",
+                "kind": "size",
+                "part": "floor",
+                "axis": "X",
+                "min_mm": 89.95,
+                "max_mm": 90.05
+              },
+              {
+                "id": "y",
+                "kind": "size",
+                "part": "floor",
+                "axis": "Y",
+                "min_mm": 219.95,
+                "max_mm": 220.05
+              },
+              {
+                "id": "z",
+                "kind": "size",
+                "part": "floor",
+                "axis": "Z",
+                "min_mm": 13.95,
+                "max_mm": 14.05
+              },
+              {
+                "id": "inserts",
+                "kind": "hole",
+                "part": "floor",
+                "feature": "inserts",
+                "hole_kind": "heat_insert",
+                "size": "M3"
+              },
+              {
+                "id": "servo",
+                "kind": "hole",
+                "part": "floor",
+                "feature": "servo_screws",
+                "hole_kind": "clearance",
+                "size": "M3"
+              },
+              {
+                "id": "corners",
+                "kind": "hole",
+                "part": "floor",
+                "feature": "corner_screws",
+                "hole_kind": "clearance",
+                "size": "M3"
+              },
+              {
+                "id": "checks",
+                "kind": "checks_pass",
+                "part": "floor"
+              }
+            ],
+            "parameters": [
+              {
+                "name": "battery_length",
+                "value": "96 mm"
+              },
+              {"name": "post_height", "value": "8 mm"}
+            ],
+            "call_count": 18
+          }
+        }
+      ]
+    },
+    {
+      "text": "The plate and the battery's frame first.",
+      "calls": [
+        {"tool": "create_part", "input": {"part": "floor"}},
+        {
+          "tool": "set_parameter",
+          "input": {
+            "name": "battery_length",
+            "value": "96 mm",
+            "intent": "How long the battery is; the frame is 1 mm longer inside"
+          }
+        },
+        {
+          "tool": "set_parameter",
+          "input": {
+            "name": "post_height",
+            "value": "8 mm",
+            "intent": "How high the posts stand on the plate"
+          }
+        },
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "floor",
+            "id": "plate_outline",
+            "intent": "The floor seen from above, narrower at the front",
+            "on": {"plane": "XY"},
+            "entities": [
+              {
+                "id": "front",
+                "line": {
+                  "from_mm": [-25, 0],
+                  "to_mm": [25, 0]
+                }
+              },
+              {
+                "id": "right_taper",
+                "line": {
+                  "from_mm": [25, 0],
+                  "to_mm": [45, 50]
+                }
+              },
+              {
+                "id": "right",
+                "line": {
+                  "from_mm": [45, 50],
+                  "to_mm": [45, 212]
+                }
+              },
+              {
+                "id": "right_corner",
+                "arc": {
+                  "from_mm": [45, 212],
+                  "through_mm": [
+                    42.656854,
+                    217.656854
+                  ],
+                  "to_mm": [37, 220]
+                }
+              },
+              {
+                "id": "rear",
+                "line": {
+                  "from_mm": [37, 220],
+                  "to_mm": [-37, 220]
+                }
+              },
+              {
+                "id": "left_corner",
+                "arc": {
+                  "from_mm": [-37, 220],
+                  "through_mm": [
+                    -42.656854,
+                    217.656854
+                  ],
+                  "to_mm": [-45, 212]
+                }
+              },
+              {
+                "id": "left",
+                "line": {
+                  "from_mm": [-45, 212],
+                  "to_mm": [-45, 50]
+                }
+              },
+              {
+                "id": "left_taper",
+                "line": {
+                  "from_mm": [-45, 50],
+                  "to_mm": [-25, 0]
+                }
+              }
+            ]
+          }
+        },
+        {
+          "tool": "add_extrude",
+          "input": {
+            "part": "floor",
+            "id": "plate",
+            "intent": "The floor carries the whole car",
+            "profile": "plate_outline",
+            "distance_mm": 4,
+            "operation": "new"
+          }
+        },
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "floor",
+            "id": "servo_outline",
+            "intent": "The opening for the steering servo",
+            "on": {"face": "plate.end"},
+            "entities": [
+              {
+                "id": "opening",
+                "rect": {
+                  "centre_mm": [0, 72],
+                  "length_mm": 41,
+                  "width_mm": 21
+                }
+              }
+            ]
+          }
+        },
+        {
+          "tool": "add_extrude",
+          "input": {
+            "part": "floor",
+            "id": "servo_opening",
+            "intent": "The servo hangs in it",
+            "profile": "servo_outline",
+            "distance_mm": "through",
+            "direction": "reverse",
+            "operation": "cut"
+          }
+        },
+        {
+          "tool": "add_hole",
+          "input": {
+            "part": "floor",
+            "id": "servo_screws",
+            "intent": "Four M3 screws hold the servo",
+            "on": {"face": "plate.end"},
+            "at": [
+              {"id": "front_left", "at_mm": [-24.75, 67]},
+              {"id": "rear_left", "at_mm": [-24.75, 77]},
+              {"id": "front_right", "at_mm": [24.75, 67]},
+              {"id": "rear_right", "at_mm": [24.75, 77]}
+            ],
+            "kind": "clearance",
+            "size": "M3",
+            "depth_mm": "through"
+          }
+        },
+        {
+          "tool": "add_hole",
+          "input": {
+            "part": "floor",
+            "id": "corner_screws",
+            "intent": "Two screws hold the rear axle",
+            "on": {"face": "plate.end"},
+            "at": [
+              {"id": "left", "at_mm": [-37, 212]},
+              {"id": "right", "at_mm": [37, 212]}
+            ],
+            "kind": "clearance",
+            "size": "M3",
+            "depth_mm": "through"
+          }
+        },
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "floor",
+            "id": "strap_outline",
+            "intent": "Slots for two straps, 25 mm from the ends of the frame",
+            "on": {"face": "plate.end"},
+            "entities": [
+              {
+                "id": "left_front",
+                "slot": {
+                  "centre_mm": [
+                    -32.5,
+                    {"expr": "120 mm"}
+                  ],
+                  "between_centres_mm": 17,
+                  "width_mm": 3,
+                  "angle_deg": 90
+                }
+              },
+              {
+                "id": "left_rear",
+                "slot": {
+                  "centre_mm": [
+                    -32.5,
+                    {
+                      "expr": "95 mm + battery_length + 7 mm - 25 mm"
+                    }
+                  ],
+                  "between_centres_mm": 17,
+                  "width_mm": 3,
+                  "angle_deg": 90
+                }
+              },
+              {
+                "id": "right_front",
+                "slot": {
+                  "centre_mm": [
+                    32.5,
+                    {"expr": "120 mm"}
+                  ],
+                  "between_centres_mm": 17,
+                  "width_mm": 3,
+                  "angle_deg": 90
+                }
+              },
+              {
+                "id": "right_rear",
+                "slot": {
+                  "centre_mm": [
+                    32.5,
+                    {
+                      "expr": "95 mm + battery_length + 7 mm - 25 mm"
+                    }
+                  ],
+                  "between_centres_mm": 17,
+                  "width_mm": 3,
+                  "angle_deg": 90
+                }
+              }
+            ]
+          }
+        },
+        {
+          "tool": "add_extrude",
+          "input": {
+            "part": "floor",
+            "id": "strap_slots",
+            "intent": "The straps hold the battery down",
+            "profile": "strap_outline",
+            "distance_mm": "through",
+            "direction": "reverse",
+            "operation": "cut"
+          }
+        },
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "floor",
+            "id": "post_outline",
+            "intent": "Four posts, 30 mm apart",
+            "on": {"face": "plate.end"},
+            "entities": [
+              {
+                "id": "front_left",
+                "circle": {
+                  "centre_mm": [-15, 15],
+                  "d_mm": 8
+                }
+              },
+              {
+                "id": "rear_left",
+                "circle": {
+                  "centre_mm": [-15, 45],
+                  "d_mm": 8
+                }
+              },
+              {
+                "id": "front_right",
+                "circle": {
+                  "centre_mm": [15, 15],
+                  "d_mm": 8
+                }
+              },
+              {
+                "id": "rear_right",
+                "circle": {
+                  "centre_mm": [15, 45],
+                  "d_mm": 8
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "Then what stands on the plate.",
+      "calls": [
+        {
+          "tool": "add_extrude",
+          "input": {
+            "part": "floor",
+            "id": "posts",
+            "intent": "The electronics board stands on them",
+            "profile": "post_outline",
+            "distance_mm": {"expr": "post_height"},
+            "operation": "add"
+          }
+        },
+        {
+          "tool": "add_hole",
+          "input": {
+            "part": "floor",
+            "id": "inserts",
+            "intent": "The board's screws go into M3 heat inserts",
+            "on": {"face": "posts.end", "expect": "all"},
+            "at": [
+              {"id": "front_left", "at_mm": [-15, 15]},
+              {"id": "rear_left", "at_mm": [-15, 45]},
+              {"id": "front_right", "at_mm": [15, 15]},
+              {"id": "rear_right", "at_mm": [15, 45]}
+            ],
+            "kind": "heat_insert",
+            "size": "M3"
+          }
+        },
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "floor",
+            "id": "frame_outline",
+            "intent": "A wall of 3 mm round the battery",
+            "on": {"plane": "XY", "offset_mm": 4},
+            "entities": [
+              {
+                "id": "outside",
+                "rect": {
+                  "centre_mm": [
+                    0,
+                    {
+                      "expr": "95 mm + (battery_length + 7 mm) / 2"
+                    }
+                  ],
+                  "length_mm": 53,
+                  "width_mm": {
+                    "expr": "battery_length + 7 mm"
+                  }
+                }
+              },
+              {
+                "id": "inside",
+                "rect": {
+                  "centre_mm": [
+                    0,
+                    {
+                      "expr": "95 mm + (battery_length + 7 mm) / 2"
+                    }
+                  ],
+                  "length_mm": 47,
+                  "width_mm": {
+                    "expr": "battery_length + 1 mm"
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "tool": "add_extrude",
+          "input": {
+            "part": "floor",
+            "id": "frame",
+            "intent": "The frame keeps the battery in its place",
+            "profile": "frame_outline",
+            "distance_mm": 10,
+            "operation": "add"
+          }
+        },
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "floor",
+            "id": "cable_outline",
+            "intent": "The gap for the battery's cable",
+            "on": {"face": "frame.end"},
+            "entities": [
+              {
+                "id": "gap",
+                "rect": {
+                  "centre_mm": [0, 96.5],
+                  "length_mm": 12,
+                  "width_mm": 5
+                }
+              }
+            ]
+          }
+        },
+        {
+          "tool": "add_extrude",
+          "input": {
+            "part": "floor",
+            "id": "cable_gap",
+            "intent": "The cable leaves the frame here",
+            "profile": "cable_outline",
+            "distance_mm": 10,
+            "direction": "reverse",
+            "operation": "cut"
+          }
+        }
+      ]
+    },
+    {"text": "The floor is built."},
+    {
+      "text": "One size moves the frame's rear end and the rear straps.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "Room for a battery of 106 mm",
+            "steps": ["Set battery_length to 106 mm"],
+            "tools": ["set_parameter"],
+            "assertions": [
+              {
+                "id": "x",
+                "kind": "size",
+                "part": "floor",
+                "axis": "X",
+                "min_mm": 89.95,
+                "max_mm": 90.05
+              },
+              {
+                "id": "y",
+                "kind": "size",
+                "part": "floor",
+                "axis": "Y",
+                "min_mm": 219.95,
+                "max_mm": 220.05
+              },
+              {
+                "id": "z",
+                "kind": "size",
+                "part": "floor",
+                "axis": "Z",
+                "min_mm": 13.95,
+                "max_mm": 14.05
+              },
+              {
+                "id": "inserts",
+                "kind": "hole",
+                "part": "floor",
+                "feature": "inserts",
+                "hole_kind": "heat_insert",
+                "size": "M3"
+              },
+              {
+                "id": "servo",
+                "kind": "hole",
+                "part": "floor",
+                "feature": "servo_screws",
+                "hole_kind": "clearance",
+                "size": "M3"
+              },
+              {
+                "id": "corners",
+                "kind": "hole",
+                "part": "floor",
+                "feature": "corner_screws",
+                "hole_kind": "clearance",
+                "size": "M3"
+              },
+              {
+                "id": "checks",
+                "kind": "checks_pass",
+                "part": "floor"
+              }
+            ],
+            "parameters": [
+              {
+                "name": "battery_length",
+                "value": "106 mm"
+              }
+            ],
+            "call_count": 1
+          }
+        }
+      ]
+    },
+    {
+      "text": "One change.",
+      "calls": [
+        {
+          "tool": "set_parameter",
+          "input": {"name": "battery_length", "value": "106 mm"}
+        }
+      ]
+    },
+    {
+      "text": "The frame takes a 106 mm battery now, and the rear strap slots moved with it."
+    },
+    {
+      "text": "The gap moves, and the posts grow.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "The cable gap in the frame's rear wall, and posts of 10 mm",
+            "steps": [
+              "Move the gap to the rear wall",
+              "Set post_height to 10 mm"
+            ],
+            "tools": ["edit_sketch", "set_parameter"],
+            "assertions": [
+              {
+                "id": "x",
+                "kind": "size",
+                "part": "floor",
+                "axis": "X",
+                "min_mm": 89.95,
+                "max_mm": 90.05
+              },
+              {
+                "id": "y",
+                "kind": "size",
+                "part": "floor",
+                "axis": "Y",
+                "min_mm": 219.95,
+                "max_mm": 220.05
+              },
+              {
+                "id": "z",
+                "kind": "size",
+                "part": "floor",
+                "axis": "Z",
+                "min_mm": 13.95,
+                "max_mm": 14.05
+              },
+              {
+                "id": "inserts",
+                "kind": "hole",
+                "part": "floor",
+                "feature": "inserts",
+                "hole_kind": "heat_insert",
+                "size": "M3"
+              },
+              {
+                "id": "servo",
+                "kind": "hole",
+                "part": "floor",
+                "feature": "servo_screws",
+                "hole_kind": "clearance",
+                "size": "M3"
+              },
+              {
+                "id": "corners",
+                "kind": "hole",
+                "part": "floor",
+                "feature": "corner_screws",
+                "hole_kind": "clearance",
+                "size": "M3"
+              },
+              {
+                "id": "checks",
+                "kind": "checks_pass",
+                "part": "floor"
+              }
+            ],
+            "parameters": [{"name": "post_height", "value": "10 mm"}],
+            "call_count": 2
+          }
+        }
+      ]
+    },
+    {
+      "text": "Two changes.",
+      "calls": [
+        {
+          "tool": "edit_sketch",
+          "input": {
+            "part": "floor",
+            "id": "cable_outline",
+            "upsert": [
+              {
+                "id": "gap",
+                "rect": {
+                  "centre_mm": [
+                    0,
+                    {
+                      "expr": "95 mm + battery_length + 7 mm - 1.5 mm"
+                    }
+                  ],
+                  "length_mm": 12,
+                  "width_mm": 5
+                }
+              }
+            ]
+          }
+        },
+        {
+          "tool": "set_parameter",
+          "input": {"name": "post_height", "value": "10 mm"}
+        }
+      ]
+    },
+    {"text": "The cable leaves at the rear now, and the posts are 10 mm high."}
+  ]
+}

@@ -194,11 +194,11 @@
     margin: 0 6px;
     flex: none;
   }
-  /* One row down to the smallest window, in German too. */
+  /* One row down to the smallest window, in German and with a wide font too. */
   @media (max-width: 1200px) {
     .start,
     .end {
-      flex-basis: 200px;
+      flex-basis: 160px;
     }
     .search :global(.tb) {
       min-width: 132px;
@@ -207,10 +207,6 @@
   /* In a narrow window the names need the room: the field shrinks to its
      icon and keeps its name for a screen reader. */
   @media (max-width: 960px) {
-    .start,
-    .end {
-      flex-basis: 160px;
-    }
     .search :global(.tb) {
       min-width: 0;
       padding: 0 7px;
