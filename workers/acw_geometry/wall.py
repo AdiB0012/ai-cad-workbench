@@ -2,9 +2,11 @@
 
 The kernel can call a shell valid whose wall is missing in places, or whose
 edges lie millimetres from the faces they belong to (ACW-200). So the wall of
-every shell is measured: a line runs through it at right angles from places on
-each face that stays, and has to come out at its far side after the wall that
-was asked for.
+every shell is measured from both sides. A line runs through it at right angles
+from places on each face that stays, and has to come out after the wall that was
+asked for. And no place on the wall's far side may lie nearer to those faces:
+the far side of a boss no thicker than the wall turns inside out, and a line
+then finds it where it should be.
 """
 
 from __future__ import annotations
@@ -12,18 +14,31 @@ from __future__ import annotations
 from collections.abc import Iterator, Sequence
 
 from OCP.BRep import BRep_Builder, BRep_Tool
-from OCP.BRepAdaptor import BRepAdaptor_Surface
+from OCP.BRepAdaptor import BRepAdaptor_Curve, BRepAdaptor_Curve2d, BRepAdaptor_Surface
 from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeVertex
 from OCP.BRepClass import BRepClass_FaceClassifier
 from OCP.BRepClass3d import BRepClass3d_SolidClassifier
-from OCP.BRepExtrema import BRepExtrema_DistShapeShape
+from OCP.BRepExtrema import BRepExtrema_DistShapeShape, BRepExtrema_IsOnEdge
+from OCP.BRepGProp import BRepGProp_Face
 from OCP.BRepTools import BRepTools
+from OCP.collections import (
+    IndexedDataMap_TopoDS_Shape_List_TopoDS_Shape_TopTools_ShapeMapHasher as FacesOfEdges,
+)
 from OCP.gp import gp_Dir, gp_Lin, gp_Pnt, gp_Pnt2d, gp_Vec
 from OCP.IntCurvesFace import IntCurvesFace_ShapeIntersector
-from OCP.TopAbs import TopAbs_IN, TopAbs_OUT, TopAbs_REVERSED, TopAbs_State, TopAbs_VERTEX
-from OCP.TopoDS import TopoDS, TopoDS_Compound, TopoDS_Face, TopoDS_Shape
+from OCP.TopAbs import (
+    TopAbs_EDGE,
+    TopAbs_FACE,
+    TopAbs_IN,
+    TopAbs_OUT,
+    TopAbs_REVERSED,
+    TopAbs_State,
+    TopAbs_VERTEX,
+)
+from OCP.TopExp import TopExp
+from OCP.TopoDS import TopoDS, TopoDS_Compound, TopoDS_Edge, TopoDS_Face, TopoDS_Shape
 
-from acw_geometry.naming import edges_of, subshapes
+from acw_geometry.naming import ShapeSet, edges_of, faces_of, subshapes
 
 # How far a wall may be off: this much (mm), or this share of the wall.
 OFF_MM, OFF_SHARE = 0.02, 0.02
@@ -33,6 +48,11 @@ LOOSE_MM = 0.02
 # Places looked at along and across each face, for a body of up to so many
 # faces.
 GRIDS = ((60, 3), (240, 2))
+
+
+def slack(wall: float) -> float:
+    """How far a wall of `wall` may be off (mm)."""
+    return max(OFF_MM, OFF_SHARE * abs(wall))
 
 
 def fault(body: TopoDS_Shape, kept: Sequence[TopoDS_Face], result: TopoDS_Shape,
@@ -45,16 +65,23 @@ def fault(body: TopoDS_Shape, kept: Sequence[TopoDS_Face], result: TopoDS_Shape,
     loose = max(LOOSE_MM, 1.01 * _loosest(body))
     if _loosest(result) > loose:
         return "its faces do not meet"
-    off = max(OFF_MM, OFF_SHARE * wall)
+    off = slack(wall)
     own = BRep_Builder()
     old = TopoDS_Compound()
     own.MakeCompound(old)
     for face in kept:
         own.Add(old, face)
+    steps = next((n for most, n in GRIDS if len(kept) <= most), 1)
+    stays = ShapeSet([*kept, *rims])
+    for face in faces_of(result):
+        if stays.find(face) is None:
+            thinnest = min((_apart(p, old) for p, _ in _places(face, steps)), default=wall)
+            if thinnest < wall - off:
+                return f"it is {thinnest:.2f} mm thick in one place"
     line = IntCurvesFace_ShapeIntersector()
     line.Load(result, 1e-4)
     solid = _Solid(result)
-    steps = next((n for most, n in GRIDS if len(kept) <= most), 1)
+    corners: _Corners | None = None
     measured = False
     for face in kept:
         for p, normal in _places(face, steps):
@@ -81,7 +108,9 @@ def fault(body: TopoDS_Shape, kept: Sequence[TopoDS_Face], result: TopoDS_Shape,
             # a line run on inside them.
             if (not hits or hits[-1][0] < wall - off) and _apart(beyond, old) > wall + off - 1e-3 \
                     and solid.at(beyond) != TopAbs_OUT:
-                return "it is too thick in one place"
+                corners = corners or _Corners(body, kept, wall, outward)
+                if not corners.hold(beyond):
+                    return "it is too thick in one place"
     return None if measured else "it could not be measured"
 
 
@@ -98,6 +127,71 @@ class _Solid:
             self._asked = BRepClass3d_SolidClassifier(self._shape)
         self._asked.Perform(point, 1e-6)
         return self._asked.State()
+
+
+class _Corners:
+    """Where the walls of two faces part at the edge between them, and are run on
+    until they meet. The wall is thicker there than it is over a face: up to
+    1.4 times beside an edge of 90 degrees. A step lower than the wall lets a
+    line from another face end in such a corner."""
+
+    # The two faces may be curved, and the corner is taken from the planes that
+    # touch them at the edge: it may reach this much further than the wall.
+    LEEWAY = 1.05
+
+    def __init__(self, body: TopoDS_Shape, kept: Sequence[TopoDS_Face], wall: float,
+                 outward: bool) -> None:
+        self._reach = self.LEEWAY * wall
+        self._sign = 1.0 if outward else -1.0
+        self._edges: list[tuple[TopoDS_Edge, list[TopoDS_Face]]] = []
+        stays = ShapeSet(kept)
+        around = FacesOfEdges()
+        TopExp.MapShapesAndAncestors_s(body, TopAbs_EDGE, TopAbs_FACE, around)
+        solid = _Solid(body)
+        for i in range(1, around.Extent() + 1):
+            edge = TopoDS.Edge(around.FindKey(i))
+            faces = [TopoDS.Face(face) for face in around.FindFromIndex(i)]
+            if len(faces) != 2 or any(stays.find(face) is None for face in faces):
+                continue
+            curve = BRepAdaptor_Curve(edge)
+            t = (curve.FirstParameter() + curve.LastParameter()) / 2
+            one, other = (_unit(normal_at(edge, face, t)) for face in faces)
+            # Inward the walls part where the body is hollow beside its edge,
+            # and outward where it is not.
+            beside = curve.Value(t).Translated((one - other) * 0.01)
+            if solid.at(beside) == (TopAbs_OUT if outward else TopAbs_IN):
+                self._edges.append((edge, faces))
+
+    def hold(self, point: gp_Pnt) -> bool:
+        """Whether `point` lies in such a corner."""
+        at = BRepBuilderAPI_MakeVertex(point).Vertex()
+        for edge, faces in self._edges:
+            near = BRepExtrema_DistShapeShape(at, edge)
+            foot, curve = near.PointOnShape2(1), BRepAdaptor_Curve(edge)
+            first, last = curve.FirstParameter(), curve.LastParameter()
+            if near.SupportTypeShape2(1) == BRepExtrema_IsOnEdge:
+                t = near.ParOnEdgeS2(1)[0]
+            else:
+                t = min((first, last), key=lambda end: curve.Value(end).Distance(foot))
+            way, p, along = gp_Vec(foot, point), gp_Pnt(), gp_Vec()
+            curve.D1(t, p, along)
+            depths = [self._sign * way.Dot(_unit(normal_at(edge, face, t))) for face in faces]
+            if min(depths) > -OFF_MM and max(*depths, abs(way.Dot(_unit(along)))) <= self._reach:
+                return True
+        return False
+
+
+def _unit(way: gp_Vec) -> gp_Vec:
+    """`way` with a length of 1, or of 0 where it has no direction."""
+    return way.Normalized() if way.Magnitude() > 1e-12 else gp_Vec()
+
+
+def normal_at(edge: TopoDS_Edge, face: TopoDS_Face, t: float) -> gp_Vec:
+    """The outward normal of `face` at parameter `t` of one of its edges."""
+    uv = BRepAdaptor_Curve2d(edge, face).Value(t)
+    point, vec = gp_Pnt(), gp_Vec()
+    BRepGProp_Face(face).Normal(uv.X(), uv.Y(), point, vec)
+    return vec
 
 
 def _loosest(shape: TopoDS_Shape) -> float:

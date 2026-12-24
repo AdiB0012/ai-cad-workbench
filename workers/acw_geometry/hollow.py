@@ -34,6 +34,7 @@ from OCP.TopoDS import TopoDS, TopoDS_Edge, TopoDS_Face, TopoDS_Solid
 
 from acw_geometry import stitch
 from acw_geometry.naming import ShapeSet, faces_of, subshapes
+from acw_geometry.wall import slack
 
 Array = np.ndarray
 # A curve in the parameters of a face, by a share from 0 to 1.
@@ -93,21 +94,20 @@ class Side:
             self.surface.D1(u, v, p, a, b)
             rows.append((p.X(), p.Y(), p.Z(), a.X(), a.Y(), a.Z(), b.X(), b.Y(), b.Z()))
         found = np.array(rows)
-        normals = np.cross(found[:, 3:6], found[:, 6:])
+        # `np.cross` takes several times as long for a few rows.
+        ax, ay, az, bx, by, bz = found[:, 3:].T
+        normals = np.column_stack([ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx])
         sizes = np.linalg.norm(normals, axis=1, keepdims=True)
         if sizes.min() < 1e-12:
             raise NoWall("a side runs to a point")
         return found[:, :3], normals * (self.turn / sizes)
 
-    def laid(self, places: Array, wall: float) -> tuple[Array, Array]:
-        """The points of the wall's far side over `places`, and the normals."""
-        points, normals = self.points(places)
-        return points - wall * normals, normals
-
-    def toward(self, places: Array, targets: Array, wall: float) -> tuple[Array, float]:
+    def toward(self, places: Array, targets: Array, wall: float,
+               seen: tuple[Array, Array] | None = None) -> tuple[Array, float]:
         """The places moved by one step of Newton's method, until the far side
-        lies at `targets` over them, and the longest way it moved (mm)."""
-        here, normals = self.points(places)
+        lies at `targets` over them, and the longest way it moved (mm). `seen`
+        are the points and normals at `places`, where they are known."""
+        here, normals = seen or self.points(places)
         ahead = [self.points(places + step) for step in ((TINY, 0.0), (0.0, TINY))]
         # The ways along the side, as long as they are on its near side, so
         # that a corner whose far side shrinks to nearly nothing stands out.
@@ -228,8 +228,6 @@ def tube(shape: object, opened: Sequence[TopoDS_Face]) -> Tube:
 # half (mm). The surface through all of them follows its true place about ten
 # times as closely.
 HALF_MM = 5e-3
-# How far the wall may be off beside a corner where two steps of a loft meet (mm).
-STEP_MM = 0.05
 # The number of steps of a grid in each stretch of a side, first and at most.
 FEWEST, MOST = 8, 64
 # A rounded corner whose far side is narrower than this everywhere is left out:
@@ -243,7 +241,7 @@ FOLD_MM = 1e-3
 GENTLE = math.cos(math.radians(25))
 # How often a point is moved until it keeps the wall to all its faces, and how
 # little it moves at last (mm).
-STEPS, SETTLED_MM = 60, 1e-6
+STEPS, SETTLED_MM = 60, 1e-5
 # A step of a share, to take a slope from.
 TINY = 1e-5
 
@@ -265,22 +263,22 @@ def _settle(sides: Sequence[On], origin: Array, ends: Sequence[End], wall: float
              for end in ends]
     held = [places for _, places in sides]
     for _ in range(STEPS):
+        seen = [side.points(places) for (side, _), places in zip(sides, held, strict=True)]
         # The planes that touch the far side of each wall where it lies now.
-        planes = [(n, np.sum(n * (p - origin), axis=1)) for p, n in
-                  (side.laid(places, wall) for (side, _), places in zip(sides, held, strict=True))]
+        planes = [(n, np.sum(n * (p - origin), axis=1) - wall) for p, n in seen]
         normals, levels = zip(*planes, *fixed, strict=True)
         points = origin + np.einsum(
             "nij,nj->ni", np.linalg.pinv(np.stack(normals, axis=1), rcond=1e-5),
             np.stack(levels, axis=1))
-        moved = [side.toward(places, points, wall)
-                 for (side, _), places in zip(sides, held, strict=True)]
+        moved = [side.toward(places, points, wall, known)
+                 for (side, _), places, known in zip(sides, held, seen, strict=True)]
         held = [places for places, _ in moved]
         far = max(way for _, way in moved)
         if not far < 1e3:
             break
         if far < SETTLED_MM:
             off = np.einsum("nij,nj->ni", np.stack(normals, axis=1), points - origin)
-            if np.abs(off - np.stack(levels, axis=1)).max() > STEP_MM:
+            if np.abs(off - np.stack(levels, axis=1)).max() > slack(wall):
                 raise NoWall("the walls of two steps do not meet at a corner")
             return points, held
     raise NoWall("the wall finds no place where two sides meet")
@@ -305,7 +303,7 @@ def _slide(sides: Sequence[On], ends: Sequence[End], wall: float) -> tuple[Array
 
         for _ in range(STEPS):
             here = off(up)
-            if np.abs(here).max() < SETTLED_MM / 100:
+            if np.abs(here).max() < SETTLED_MM / 1000:
                 break
             with np.errstate(divide="ignore", invalid="ignore"):
                 up = up - here * TINY / (off(up + TINY) - here)
@@ -583,6 +581,7 @@ def hollow(shape: object, opened: Sequence[TopoDS_Face], wall: float, outward: b
     # How many steps a column or a row has in each stretch once it needed more
     # than the fewest, by its place among those that are left.
     steps: dict[tuple[str, int], int] = {}
+    before: dict[tuple[str, int], float] = {}
     while True:
         ss = [_shares(round_it[k], steps.get(("column", c), FEWEST))
               for c, k in enumerate(columns)]
@@ -597,17 +596,19 @@ def hollow(shape: object, opened: Sequence[TopoDS_Face], wall: float, outward: b
         if len(left) < min(2, len(columns)):
             raise NoWall("there is no room for a hollow")
         if len(left) < len(columns):
-            columns, steps = left, {}
+            columns, steps, before = left, {}, {}
             continue
-        rough = _rough(grids, ss, ws)
-        if rough and steps:
-            # Finer steps do not help where two steps of a loft meet at a corner.
+        strays = _strays(grids, ss, ws)
+        rough = [at for at, off in strays.items() if off > HALF_MM]
+        if any(strays[at] > before[at] / 4 for at in rough if at in before):
+            # Twice as many steps follow a smooth line about 16 times as closely,
+            # but not a step in it, as where two steps of a loft meet at a corner.
             even = [[_evened(grid, ss[c], ws[r]) for c, grid in enumerate(row)]
                     for r, row in enumerate(grids)]
             off = max(float(np.abs(np.sum((a - b) * n, axis=2)).max())
                       for row in zip(even, grids, normals, strict=True)
                       for a, b, n in zip(*row, strict=True))
-            if off < STEP_MM and not _rough(even, ss, ws):
+            if off < slack(wall) and max(_strays(even, ss, ws).values()) <= HALF_MM:
                 grids, rough = even, []
         if not rough:
             break
@@ -615,20 +616,22 @@ def hollow(shape: object, opened: Sequence[TopoDS_Face], wall: float, outward: b
         if all(steps.get(at) == n for at, n in finer.items()):
             raise NoWall("the far side of the wall is too wavy")
         steps |= finer
+        before = strays
     try:
         return _assemble(form, columns, wall, ss, ws, grids)
     except stitch.NotClosed as err:
         raise NoWall("the hollow has no closed end") from err
 
 
-def _rough(grids: list[list[Array]], ss: list[Array], ws: list[Array]) -> list[tuple[str, int]]:
-    """The columns, and the rows, whose grids are too coarse for a surface
-    that follows the wall."""
+def _strays(grids: list[list[Array]], ss: list[Array], ws: list[Array]
+            ) -> dict[tuple[str, int], float]:
+    """How far a surface through half the points of the grids strays from the
+    others, for each column round the ring and each row up the sides (mm)."""
     strays = {("column", c): max(_astray(row[c], at) for row in grids)
               for c, at in enumerate(ss)}
     strays |= {("row", r): max(_astray(grid.swapaxes(0, 1), at) for grid in grids[r])
                for r, at in enumerate(ws)}
-    return [at for at, off in strays.items() if off > HALF_MM]
+    return strays
 
 
 def _left(form: Tube, columns: list[int], ss: list[Array], ws: list[Array],

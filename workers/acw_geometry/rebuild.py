@@ -28,7 +28,7 @@ from typing import Any
 
 from OCP.Bnd import Bnd_Box
 from OCP.BRep import BRep_Builder
-from OCP.BRepAdaptor import BRepAdaptor_Curve, BRepAdaptor_Curve2d, BRepAdaptor_Surface
+from OCP.BRepAdaptor import BRepAdaptor_Curve, BRepAdaptor_Surface
 from OCP.BRepAlgoAPI import (
     BRepAlgoAPI_BooleanOperation,
     BRepAlgoAPI_Common,
@@ -47,7 +47,7 @@ from OCP.BRepCheck import BRepCheck_Analyzer
 from OCP.BRepClass import BRepClass_FaceClassifier
 from OCP.BRepClass3d import BRepClass3d_SolidClassifier
 from OCP.BRepFilletAPI import BRepFilletAPI_MakeChamfer, BRepFilletAPI_MakeFillet
-from OCP.BRepGProp import BRepGProp, BRepGProp_Face
+from OCP.BRepGProp import BRepGProp
 from OCP.BRepOffset import BRepOffset_Skin
 from OCP.BRepOffsetAPI import (
     BRepOffsetAPI_MakePipe,
@@ -139,6 +139,7 @@ from acw_geometry.sketch import (
 )
 from acw_geometry.standard import generate
 from acw_geometry.wall import fault as wall_fault
+from acw_geometry.wall import normal_at
 
 # Feature types this worker build replays (F-101).
 SUPPORTED = ("sketch", "extrude", "revolve", "loft", "sweep", "fillet", "chamfer", "shell",
@@ -747,14 +748,6 @@ def shared_edges(lookup: Callable[[str], list[TopoDS_Face]], pair: list[str], ex
     return shared, faces_a, reference
 
 
-def _normal_at(edge: TopoDS_Edge, face: TopoDS_Face, t: float) -> gp_Vec:
-    """The outward normal of `face` at parameter `t` of one of its edges."""
-    uv = BRepAdaptor_Curve2d(edge, face).Value(t)
-    point, vec = gp_Pnt(), gp_Vec()
-    BRepGProp_Face(face).Normal(uv.X(), uv.Y(), point, vec)
-    return vec
-
-
 def _edge_axis(replay: Replay, spec: dict[str, Any], fid: str) -> gp_Ax1:
     """The axis along the straight edge two named faces share.
 
@@ -782,7 +775,7 @@ def _edge_axis(replay: Replay, spec: dict[str, Any], fid: str) -> gp_Ax1:
 
     def normal(face_list: list[TopoDS_Face]) -> gp_Vec:
         face = next(f for f in face_list if any(edge.IsSame(e) for e in edges_of(f)))
-        return _normal_at(edge, face, t)
+        return normal_at(edge, face, t)
 
     sense = normal(faces_a).Crossed(normal(faces_b))
     if sense.Magnitude() < 1e-9:
@@ -1141,13 +1134,13 @@ def _smooth_join(shape: TopoDS_Shape,
         for edge in edges_of(face):
             curve = BRepAdaptor_Curve(edge, face)
             t = (curve.FirstParameter() + curve.LastParameter()) / 2
-            n_open = _normal_at(edge, face, t)
+            n_open = normal_at(edge, face, t)
             for other in faces:
                 if other.IsSame(face) or any(other.IsSame(o) for o in opened):
                     continue
                 if not any(edge.IsSame(e) for e in edges_of(other)):
                     continue
-                n_kept = _normal_at(edge, other, t)
+                n_kept = normal_at(edge, other, t)
                 if (n_open.Magnitude() > 0 and n_kept.Magnitude() > 0
                         and n_open.Angle(n_kept) < SMOOTH_RAD):
                     return face, other
@@ -1314,7 +1307,8 @@ def _hollowed(body: Body, opened: list[TopoDS_Face], thickness: float, outward: 
             f"no even wall of {thickness:g} mm came out{found}; a body with curved sides "
             f"takes one before other features cut or join it, so add the shell first{second}")
     raise RebuildError("KERNEL_FAILED", fid,
-                       f"the shell made no even wall{found}; a thinner wall may fit")
+                       f"the shell made no even wall{found}; a thinner wall may fit, or add the "
+                       "shell before bosses and holes narrower than twice the wall")
 
 
 def do_shell(replay: Replay, f: dict[str, Any]) -> None:

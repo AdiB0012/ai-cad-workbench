@@ -9,17 +9,20 @@ from typing import Any
 import pytest
 from OCP.BRep import BRep_Builder
 from OCP.BRepAdaptor import BRepAdaptor_Surface
+from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
 from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeVertex
 from OCP.BRepExtrema import BRepExtrema_DistShapeShape
+from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
 from OCP.BRepTools import BRepTools
 from OCP.GeomAbs import GeomAbs_Intersection, GeomAbs_Plane
 from OCP.gp import gp_Pnt
-from OCP.TopoDS import TopoDS_Compound, TopoDS_Face
+from OCP.TopoDS import TopoDS, TopoDS_Compound, TopoDS_Face
 from test_blends import shell
 from test_profiles import arc, line, loft
 from test_rebuild import extrude, main, part, sketch, stops
 
 from acw_geometry import rebuild
+from acw_geometry.naming import faces_of
 from acw_geometry.rebuild import rebuild_part, replay
 from acw_geometry.wall import fault
 
@@ -235,13 +238,65 @@ def test_a_curved_body_with_a_hole_is_hollowed_right_or_not_at_all() -> None:
 ])
 def test_a_wall_is_measured_on_every_face(inside: tuple[float, ...], says: str | None) -> None:
     x0, y0, x1, y1, floor = inside
-    box = [sketch("s", sharp(40, 30)), extrude("body", "s", 20)]
-    corners = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]
-    hole = sketch("h", [line(f"h{i}", a, b) for i, (a, b) in
-                        enumerate(zip(corners, corners[1:] + corners[:1], strict=True))],
-                  offset_mm=floor)
-    before = replay(part(*box))[0].bodies["main"]
-    after = replay(part(*box, hole, extrude("cut", "h", 30, "cut")))[0].bodies["main"]
-    kept = [f for n, faces in before.names.faces.items() if n != "body.end" for f in faces]
-    assert fault(before.shape, kept, after.shape, after.names.faces["body.end"], 2.0,
-                 False) == says
+    box = replay(part(sketch("s", sharp(40, 30)), extrude("body", "s", 20)))[0].bodies["main"]
+    top = box.names.faces["body.end"][0]
+    tool = BRepPrimAPI_MakeBox(gp_Pnt(x0, y0, floor), gp_Pnt(x1, y1, 40)).Shape()
+    cut = BRepAlgoAPI_Cut(box.shape, tool)
+    rims = [TopoDS.Face(rim) for rim in cut.Modified(top)]
+    kept = [face for face in faces_of(box.shape) if not face.IsSame(top)]
+    assert fault(box.shape, kept, cut.Shape(), rims, 2.0, False) == says
+
+
+BOX = [sketch("s", sharp(40, 30)), extrude("body", "s", 20)]
+
+
+def on_top(d: float, height: float) -> Features:
+    """A round boss on the box."""
+    return [*BOX, sketch("b", disc(d, 5), offset_mm=20), extrude("boss", "b", height, "add")]
+
+
+@pytest.mark.parametrize("features, opened, direction", [
+    (on_top(2, 3), "body.start", "inward"),
+    (on_top(3, 1), "body.start", "inward"),
+    ([*BOX, sketch("b", disc(2, 5)), extrude("hole", "b", 8, "cut")], "body.end", "outward"),
+], ids=["a boss as wide as the wall", "a low boss", "a blind hole outward"])
+def test_a_boss_or_hole_too_narrow_for_the_wall_is_refused(
+        features: Features, opened: str, direction: str) -> None:
+    # The kernel turns the far side of so narrow a face inside out, and calls
+    # what is left of the wall there valid.
+    stopped = stops(part(*features, shell("hollow", [opened], 2.0, direction)))
+    assert (stopped.code, stopped.feature) == ("KERNEL_FAILED", "hollow")
+    assert "mm thick in one place" in stopped.detail
+    assert "add the shell before bosses and holes narrower than twice the wall" in stopped.detail
+
+
+STEP = [sketch("s", sharp(40, 30)), extrude("body", "s", 10),
+        sketch("b", sharp(39, 29), offset_mm=10), extrude("step", "b", 10, "add")]
+
+
+@pytest.mark.parametrize("features, volume", [
+    # The hollow has the step 2 mm further in: 36 x 26 x 8 and 35 x 25 x 10 mm.
+    (STEP, 40 * 30 * 10 + 39 * 29 * 10 - 36 * 26 * 8 - 35 * 25 * 10),
+    # And here a pad of 3 mm radius on its top.
+    (on_top(10, 0.6), 40 * 30 * 20 + math.pi * 25 * 0.6 - 36 * 26 * 18 - math.pi * 9 * 0.6),
+], ids=["a low step round the side", "a low pad"])
+def test_a_step_lower_than_the_wall_is_followed(features: Features, volume: float) -> None:
+    # Beside the step the wall is thicker than asked, up to the corner where
+    # the far sides of two faces meet.
+    body = main(rebuild_part(part(*features, shell("hollow", ["body.start"], 2.0))))
+    assert body["volume_mm3"] == pytest.approx(volume, abs=1e-3)
+
+
+def test_a_turned_body_gets_an_even_wall() -> None:
+    outline = [line("low", [0, 0], [20, 0]), arc("side", [20, 0], [28, 20], [15, 40]),
+               line("top", [15, 40], [0, 40]), line("middle", [0, 40], [0, 0])]
+    turned = {"id": "body", "type": "revolve", "profile": "s", "axis": {"axis": "Z"},
+              "angle_deg": 360, "operation": "new", "body": "main"}
+    names = replay(part(sketch("s", outline, plane="XZ"), turned,
+                        shell("hollow", ["body.side[top]"], WALL)))[0].bodies["main"].names.faces
+    outer = together([f for n in ("low", "side") for f in names[f"body.side[{n}]"]])
+    surface = BRepAdaptor_Surface(names["hollow.inner[body.side[side]]"][0])
+    u0, u1, v0, v1 = BRepTools.UVBounds_s(names["hollow.inner[body.side[side]]"][0])
+    found = [apart(surface.Value(u0 + (u1 - u0) * i / 12, v0 + (v1 - v0) * j / 40), outer)
+             for i in range(13) for j in range(41)]
+    assert min(found) == pytest.approx(WALL, abs=1e-3)
