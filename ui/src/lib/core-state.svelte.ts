@@ -212,6 +212,8 @@ export class CoreState {
   stopping = $state(false);
   /** The last command that failed, until the next one works or the user dismisses it. */
   failure = $state<Failure | null>(null);
+  /** Whether a component of the library is being saved or removed. The library can close and open again meanwhile. */
+  changingComponent = $state(false);
   /** The settings file did not keep whether the assistant looks at pictures (F-206). */
   looksNotKept = $state(false);
   /**
@@ -967,12 +969,22 @@ export class CoreState {
 
   /** Saves the user's spec of the component `id`, or adds one without an id (F-402). Resolves to its id, or `null`. */
   async saveComponent(id: string | null, draft: ComponentDraft): Promise<string | null> {
-    return (await this.change('components_save', { id, draft }))?.id ?? null;
+    this.changingComponent = true;
+    try {
+      return (await this.change('components_save', { id, draft }))?.id ?? null;
+    } finally {
+      this.changingComponent = false;
+    }
   }
 
   /** Removes the user's edit of a built-in component, or a component the user added (F-402). */
-  removeComponent(id: string): Promise<boolean> {
-    return this.run('components_remove', { id });
+  async removeComponent(id: string): Promise<boolean> {
+    this.changingComponent = true;
+    try {
+      return await this.run('components_remove', { id });
+    } finally {
+      this.changingComponent = false;
+    }
   }
 
   /**

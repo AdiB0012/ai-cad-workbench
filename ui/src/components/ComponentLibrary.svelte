@@ -52,9 +52,9 @@
   /** Whether the user changed something in the open form. */
   const touched = $derived(open !== null && JSON.stringify(open.form) !== JSON.stringify(open.start));
 
-  let busy = $state(false);
-  /** Why the core refused the last command, until the next one works. */
-  let refused = $state<Failure | null>(null);
+  const busy = $derived(core.changingComponent);
+  /** Why the core refused the last command, until the next one works, and the component it was about if another one shows. */
+  let refused = $state.raw<{ failure: Failure; about?: string } | null>(null);
   /** The step that waits for the user's OK. `then` is where the user was going when typed values would be lost. */
   let asking = $state.raw<{ kind: 'restore' | 'delete' } | { kind: 'discard'; then: () => void } | null>(null);
 
@@ -121,9 +121,9 @@
     focusOn('[data-action="components.cancel"]');
   }
 
-  /** Goes on with `then`, after a question if the user would lose what they typed. A command under way ends first. */
+  /** Goes on with `then`, after a question if the user would lose what they typed. A form that is being saved stays until then. */
   function leave(then: () => void): void {
-    if (busy) return;
+    if (busy && open) return;
     if (touched) ask({ kind: 'discard', then });
     else then();
   }
@@ -168,37 +168,31 @@
   );
   const title = $derived(open ? componentTitle(open.form) || (changes ? nameOf(changes) : t('components.new')) : shown ? nameOf(shown) : '');
 
-  async function during(work: () => Promise<boolean>): Promise<void> {
-    busy = true;
-    try {
-      refused = (await work()) ? null : core.failure;
-    } finally {
-      busy = false;
+  async function save(): Promise<void> {
+    if (!open || !checked?.draft) return;
+    const from = focused();
+    const id = await core.saveComponent(open.id, checked.draft);
+    if (id !== null) {
+      show(id);
+      focusOn('[data-action="components.edit"]');
+    } else {
+      refused = core.failure && { failure: core.failure };
+      focusBack(from, '#component-model');
     }
   }
 
-  async function save(): Promise<void> {
-    const from = focused();
-    await during(async () => {
-      if (!open || !checked?.draft) return true;
-      const id = await core.saveComponent(open.id, checked.draft);
-      if (id !== null) show(id);
-      return id !== null;
-    });
-    if (open) focusBack(from, '#component-model');
-    else focusOn('[data-action="components.edit"]');
-  }
-
   async function remove(): Promise<void> {
-    await during(async () => {
-      if (!shown) return true;
-      const { id, origin } = shown;
-      asking = null;
-      const removed = await core.removeComponent(id);
-      if (removed) show(origin === 'added' ? null : id);
-      return removed;
-    });
-    focusOn('[data-action="components.edit"]');
+    if (!shown) return;
+    const { id, origin } = shown;
+    const about = nameOf(shown);
+    const picked = view.component;
+    asking = null;
+    const removed = await core.removeComponent(id);
+    // The user may have gone on to another component meanwhile.
+    const stayed = view.component === picked;
+    if (!removed) refused = core.failure && { failure: core.failure, ...(stayed ? {} : { about }) };
+    else if (stayed) show(origin === 'added' ? null : id);
+    if (!focused()) focusOn('[data-action="components.edit"]');
   }
 
   /** Closes the library and opens the tool bar's form with the shown component in it (F-404). */
@@ -332,7 +326,9 @@
 {/snippet}
 
 {#snippet refusal()}
-  {#if refused}<p class="bad" role="alert">{failureMessage(refused.code)} {refused.detail}</p>{/if}
+  {#if refused}
+    <p class="bad" role="alert">{refused.about ? `${refused.about}: ` : ''}{failureMessage(refused.failure.code)} {refused.failure.detail}</p>
+  {/if}
 {/snippet}
 
 <Modal labelledby="library-title" onclose={close} class="library">
