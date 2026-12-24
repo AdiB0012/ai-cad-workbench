@@ -860,6 +860,19 @@ export interface LoftSwing {
   between: [string, string];
 }
 
+/** A size a waiting change alters, which the viewport writes beside the model (F-109). */
+export interface SizeChange {
+  part: string;
+  feature: string;
+  /** The size as the rebuild names it, such as `distance_mm` or `outline.width_mm`. */
+  size: string;
+  /** How much larger it gets, below zero when it gets smaller. */
+  change: number;
+  unit: 'mm' | 'deg';
+  /** The names of the ghost's faces it acts at. */
+  faces: string[];
+}
+
 /** The preview slice: what a waiting change alters, and its ghost (F-205). */
 export interface PreviewView {
   /** Each named parameter whose expression or value changes, by name. */
@@ -870,6 +883,8 @@ export interface PreviewView {
   parts: PartChange[];
   /** Each loft the change makes swing out too far. */
   swings: LoftSwing[];
+  /** Each size the change alters, by part and feature. */
+  sizes: SizeChange[];
   /** The ghost: each part the change adds or alters, as the staged model builds it. */
   meshes: PartMesh[];
   /** Each element of the skeleton the change adds, removes, alters or moves. */

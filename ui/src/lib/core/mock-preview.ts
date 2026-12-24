@@ -7,7 +7,7 @@
 // ./mock-plate.
 import { mockWeight } from './mock-mass';
 import type { MockBox } from './mock-mesh';
-import { evaluated, volume } from './mock-model';
+import { evaluated, resolve, volume } from './mock-model';
 import { mockTargetChanges } from './mock-targets';
 import type {
   FeatureChange,
@@ -22,6 +22,7 @@ import type {
   PartMesh,
   PartView,
   PreviewView,
+  SizeChange,
 } from './types';
 
 /** The parts and parameters, as the mocked core keeps a model. */
@@ -81,8 +82,30 @@ export function mockPreview(
     targets: mockTargetChanges(committed, staged),
     parts,
     swings: [],
+    sizes: meshes.flatMap((mesh) => sizeChanges(mesh, committed, staged)),
     meshes,
   };
+}
+
+/** The faces a size of the mocked features acts at: a box has an end and flat marks for its holes. */
+const ACTS_AT: Record<string, (feature: string) => (face: string) => boolean> = {
+  distance_mm: (feature) => (face) => face === `${feature}.end`,
+  diameter_mm: (feature) => (face) => face.startsWith(`${feature}[`),
+};
+
+/** The lengths of a part's features that change, and where they act: a few of those the core knows. */
+function sizeChanges(mesh: PartMesh, committed: Model, staged: Model): SizeChange[] {
+  const features = (model: Model) => model.parts.find((p) => p.id === mesh.part)?.features ?? [];
+  const names = [...new Set(mesh.bodies.flatMap((body) => body.faces.flat()))];
+  return features(staged).flatMap((feature) => {
+    const old = features(committed).find((f) => f.id === feature.id && f.kind === feature.kind);
+    if (!old || old.suppressed || feature.suppressed) return [];
+    return Object.entries(ACTS_AT).flatMap(([size, at]): SizeChange[] => {
+      const [was, now] = [resolve(old.inputs[size], committed.parameters), resolve(feature.inputs[size], staged.parameters)];
+      if (was === null || now === null || Math.abs(now - was) < 0.005) return [];
+      return [{ part: mesh.part, feature: feature.id, size, change: now - was, unit: 'mm', faces: names.filter(at(feature.id)) }];
+    });
+  });
 }
 
 function measured(box: MockBox | undefined, part: PartView, parameters: ParameterView[], materials: MaterialsView): Measured | null {
