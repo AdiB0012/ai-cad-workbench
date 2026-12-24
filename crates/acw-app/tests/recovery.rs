@@ -166,6 +166,23 @@ fn outline(ids: [&str; 4], [x, y]: [f64; 2]) -> Value {
     ])
 }
 
+/// The tray with its bottom edges rounded by 2 mm before it is hollowed. The
+/// corners alone would take any wall (ACW-200).
+fn soft_sole() -> Vec<(&'static str, Value)> {
+    vec![
+        (
+            "add_fillet",
+            json!({ "part": "tray", "id": "sole", "intent": "A soft bottom edge",
+                    "edges": [{ "id": "rim", "edge": ["box.start", "box.side[e_front]"] }],
+                    "radius_mm": 2 }),
+        ),
+        (
+            "set_feature",
+            json!({ "part": "tray", "id": "sole", "move_after": "corners" }),
+        ),
+    ]
+}
+
 /// A new part `neck`: a smooth loft from a square foot of 20 mm through a
 /// circle of the same width to one of 30 mm.
 fn neck() -> Vec<(&'static str, Value)> {
@@ -258,17 +275,17 @@ fn a_failed_fillet_or_shell_gets_a_fix_that_rebuilds() {
             ],
         },
         Case {
-            name: "a shell whose wall is thicker than the rounded corners",
+            name: "a shell whose wall is thicker than the rounded sole",
             project: "blends",
-            before: vec![],
+            before: soft_sole(),
             tool: "set_parameter",
             input: json!({ "name": "wall_t", "value": "5 mm" }),
             code: ErrorCode::KernelFailed,
             part: "tray",
             feature: "tray",
             fixes: &[
-                "Set wall_t to 3.3 mm instead of 5 mm",
-                "Build tray before corners, and make the change",
+                "Set wall_t to 1.94 mm instead of 5 mm",
+                "Build tray before sole, and make the change",
                 "Remove tray, post_sketch and post, and make the change",
             ],
         },
@@ -493,10 +510,15 @@ fn a_broken_reference_gets_a_fix_that_rebuilds() {
 fn a_turn_gets_the_fixes_with_the_error_and_can_make_one() {
     let scratch = tempfile::tempdir().unwrap();
     let mut path = open("blends", scratch.path());
+    for (tool, input) in soft_sole() {
+        let made = hand(&mut path, tool, &input);
+        assert!(made.ok, "{tool}: {:?}", made.error);
+    }
     let good = path.transactions().state().clone();
     let agent = Context::agent(Phase::Act);
     let mut log = MemoryLog::default();
-    path.begin(&agent, 1, AT, &mut log).unwrap();
+    let revision = path.transactions().revision();
+    path.begin(&agent, revision, AT, &mut log).unwrap();
     let staged = json!({ "name": "post_h", "value": "3 mm" });
     assert!(
         path.call(&agent, request("set_parameter", &staged), &mut log)

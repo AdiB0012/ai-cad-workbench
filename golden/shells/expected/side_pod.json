@@ -1,0 +1,164 @@
+{
+  "bodies": {
+    "main": {
+      "area_centre_mm": [
+        -1e-06,
+        -3e-06,
+        56.751473
+      ],
+      "area_inertia_mm4": [
+        46268848.30132,
+        41818894.997296,
+        19109937.003311,
+        0.469102,
+        0.054724,
+        0.275071
+      ],
+      "area_mm2": 34784.348978,
+      "bbox_mm": {
+        "max": [
+          21.015931,
+          25.0,
+          110.0
+        ],
+        "min": [
+          -21.015931,
+          -25.0,
+          0.0
+        ],
+        "size": [
+          42.031862,
+          50.0,
+          110.0
+        ]
+      },
+      "centre_mm": [
+        -7e-06,
+        -2.6e-05,
+        56.705395
+      ],
+      "edges": 54,
+      "faces": 20,
+      "inertia_mm5": [
+        35771611.233699,
+        32315811.421411,
+        15061817.313218,
+        1.522126,
+        0.188173,
+        1.372426
+      ],
+      "names": {
+        "hollow.inner[pod.side[r.east]]": 1,
+        "hollow.inner[pod.side[r.north]]": 1,
+        "hollow.inner[pod.side[r.north_east]]": 1,
+        "hollow.inner[pod.side[r.north_west]]": 1,
+        "hollow.inner[pod.side[r.south]]": 1,
+        "hollow.inner[pod.side[r.south_east]]": 1,
+        "hollow.inner[pod.side[r.south_west]]": 1,
+        "hollow.inner[pod.side[r.west]]": 1,
+        "outlet.side[c]": 2,
+        "pod.end": 1,
+        "pod.side[r.east]": 1,
+        "pod.side[r.north]": 1,
+        "pod.side[r.north_east]": 1,
+        "pod.side[r.north_west]": 1,
+        "pod.side[r.south]": 1,
+        "pod.side[r.south_east]": 1,
+        "pod.side[r.south_west]": 1,
+        "pod.side[r.west]": 1,
+        "pod.start": 1
+      },
+      "solids": 1,
+      "volume_mm3": 27405.122573
+    }
+  },
+  "features": [
+    {
+      "faces_made": [],
+      "id": "s0"
+    },
+    {
+      "faces_made": [],
+      "id": "s1"
+    },
+    {
+      "faces_made": [],
+      "id": "s2"
+    },
+    {
+      "faces_made": [],
+      "id": "s3"
+    },
+    {
+      "faces_made": [
+        "pod.end",
+        "pod.side[r.east]",
+        "pod.side[r.north]",
+        "pod.side[r.north_east]",
+        "pod.side[r.north_west]",
+        "pod.side[r.south]",
+        "pod.side[r.south_east]",
+        "pod.side[r.south_west]",
+        "pod.side[r.west]",
+        "pod.start"
+      ],
+      "id": "pod",
+      "swing": {
+        "between": [
+          "s2",
+          "s3"
+        ],
+        "mm": 0.189,
+        "thickness_mm": 47.647746
+      }
+    },
+    {
+      "faces_made": [
+        "hollow.inner[pod.side[r.east]]",
+        "hollow.inner[pod.side[r.north]]",
+        "hollow.inner[pod.side[r.north_east]]",
+        "hollow.inner[pod.side[r.north_west]]",
+        "hollow.inner[pod.side[r.south]]",
+        "hollow.inner[pod.side[r.south_east]]",
+        "hollow.inner[pod.side[r.south_west]]",
+        "hollow.inner[pod.side[r.west]]"
+      ],
+      "id": "hollow"
+    },
+    {
+      "faces_made": [],
+      "id": "outlet_s"
+    },
+    {
+      "faces_made": [
+        "outlet.side[c]"
+      ],
+      "id": "outlet"
+    }
+  ],
+  "part": "side_pod",
+  "references": [
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "feature": "hollow",
+      "kind": "plane",
+      "reference": "pod.start"
+    },
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "feature": "hollow",
+      "kind": "plane",
+      "reference": "pod.end"
+    }
+  ]
+}

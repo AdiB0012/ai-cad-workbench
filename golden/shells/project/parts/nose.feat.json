@@ -1,0 +1,105 @@
+{
+  "aliases": {},
+  "bodies": [
+    "main"
+  ],
+  "features": [
+    {
+      "entities": [
+        {
+          "id": "r",
+          "rect": {
+            "centre": [
+              "0 mm",
+              "0 mm"
+            ],
+            "corner_radius": "10 mm",
+            "length": "nose_w",
+            "width": "nose_h"
+          }
+        }
+      ],
+      "id": "s0",
+      "intent": "n1",
+      "on": {
+        "plane": "XY"
+      },
+      "type": "sketch"
+    },
+    {
+      "entities": [
+        {
+          "id": "r",
+          "rect": {
+            "centre": [
+              "0 mm",
+              "0 mm"
+            ],
+            "corner_radius": "4 mm",
+            "length": "tip_w",
+            "width": "tip_h"
+          }
+        }
+      ],
+      "id": "s1",
+      "intent": "n1",
+      "on": {
+        "offset": "nose_l",
+        "plane": "XY"
+      },
+      "type": "sketch"
+    },
+    {
+      "id": "nose",
+      "intent": "n1",
+      "operation": "new",
+      "profiles": [
+        "s0",
+        "s1"
+      ],
+      "ruled": true,
+      "type": "loft"
+    },
+    {
+      "id": "hollow",
+      "intent": "n2",
+      "open": [
+        {
+          "face": "nose.start"
+        }
+      ],
+      "thickness": "wall_t",
+      "type": "shell"
+    },
+    {
+      "entities": [
+        {
+          "circle": {
+            "centre": [
+              "0 mm",
+              "0 mm"
+            ],
+            "d": "pin_d"
+          },
+          "id": "c"
+        }
+      ],
+      "id": "pin_s",
+      "intent": "n3",
+      "on": {
+        "face": "hollow.inner[nose.end]"
+      },
+      "type": "sketch"
+    },
+    {
+      "distance": "6 mm",
+      "id": "pin",
+      "intent": "n3",
+      "operation": "add",
+      "profile": "pin_s",
+      "type": "extrude"
+    }
+  ],
+  "part": "nose",
+  "schema_version": 1
+}
