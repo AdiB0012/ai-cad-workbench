@@ -1322,6 +1322,7 @@
   "components.license": "License of its files",
   "components.needsModel": "A component needs a model name.",
   "components.notANumber": "The marked fields need a number.",
+  "components.notWhole": "The number of holes needs to be a whole number.",
   "components.unreadable": "This component cannot be read from the library database: {detail}",
   "components.new": "New component",
   "components.newTitle": "Enter a component by hand",

@@ -70,6 +70,19 @@ describe('the form of a component', () => {
     ]);
   });
 
+  it('takes whole numbers of holes only, as the core does', () => {
+    for (const count of ['2.5', '-1', '0']) {
+      expect(draftOf(motor((f) => (f.holes[0]!.count = count))).bad).toEqual(['mount.0.count']);
+    }
+  });
+
+  it('keeps every other group while one field holds no number', () => {
+    const { draft, groups } = draftOf(motor((f) => (f.text['shaft.length_mm'] = '')));
+    expect(draft).toBeNull();
+    const { shaft: _, ...others } = draftOf(motor()).groups;
+    expect(groups).toEqual(others);
+  });
+
   it('sends only the sizes of the shape and the layout that show', () => {
     const out = draft(
       motor((f) => {

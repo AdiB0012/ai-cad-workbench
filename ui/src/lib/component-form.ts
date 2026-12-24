@@ -246,8 +246,16 @@ export function numbersOf(row: HolesRow): { key: HolesNumber; optional: boolean 
   ];
 }
 
-/** The draft the form holds, or the fields that keep it from being one. A field is named as its text is, `mount.0.count` in a row. */
-export function draftOf(form: ComponentForm): { draft: ComponentDraft | null; bad: string[] } {
+/** The groups of a draft whose fields all hold what they must; the others are missing. */
+export type GoodGroups = Partial<Pick<ComponentDraft, GroupId>>;
+
+/**
+ * The draft the form holds, or the fields that keep it from being one. A
+ * field is named as its text is, `mount.0.count` in a row. `groups` holds
+ * each group that has no such field, so a number that is being typed takes
+ * nothing away from the other groups.
+ */
+export function draftOf(form: ComponentForm): { draft: ComponentDraft | null; groups: GoodGroups; bad: string[] } {
   const bad: string[] = [];
   /** The number of one field; nothing for an empty one that may be empty. */
   const read = (name: string, text: string | undefined, optional: boolean): number | undefined => {
@@ -280,7 +288,10 @@ export function draftOf(form: ComponentForm): { draft: ComponentDraft | null; ba
           holes: form.holes.map((row, i) => {
             const hole: Record<string, unknown> = { thread: row.thread };
             for (const { key, optional } of numbersOf(row)) {
-              const value = read(`mount.${i}.${key}`, row[key], optional);
+              const name = `mount.${i}.${key}`;
+              const value = read(name, row[key], optional);
+              // The core counts holes with whole numbers.
+              if (key === 'count' && value !== undefined && !(Number.isInteger(value) && value > 0)) bad.push(name);
               if (value !== undefined) hole[key] = value;
             }
             return hole;
@@ -308,6 +319,11 @@ export function draftOf(form: ComponentForm): { draft: ComponentDraft | null; ba
     ...groups,
     price: amount === undefined ? null : { amount, currency: form.currency.trim().toUpperCase() },
   };
+  const good = Object.entries(groups).filter(([group]) => !bad.some((name) => name.startsWith(`${group}.`)));
   // Every field holds what its group's type asks for once none is bad.
-  return { draft: bad.length === 0 ? (draft as unknown as ComponentDraft) : null, bad };
+  return {
+    draft: bad.length === 0 ? (draft as unknown as ComponentDraft) : null,
+    groups: Object.fromEntries(good) as unknown as GoodGroups,
+    bad,
+  };
 }

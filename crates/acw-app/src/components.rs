@@ -7,6 +7,8 @@
 //! values still cite a source. The window sends a whole spec without its
 //! sources and gets the list back as the components slice.
 
+use std::sync::OnceLock;
+
 use acw_rules::Origin;
 use acw_rules::component::catalog::{Entry, catalog};
 use acw_rules::component::edit::{Draft, edited, new_id};
@@ -17,7 +19,7 @@ use serde::Serialize;
 use crate::workbench::Failure;
 
 /// The components slice.
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ComponentsView {
     /// The built-in components, then the user's, by name.
     pub components: Vec<ComponentView>,
@@ -26,6 +28,15 @@ pub struct ComponentsView {
     pub editable: bool,
     /// Why they are not. The built-in components show all the same.
     pub error: Option<Failure>,
+}
+
+impl Default for ComponentsView {
+    /// The built-in components before the library opens: what a new
+    /// workbench shows. They are read once.
+    fn default() -> Self {
+        static BUILT_IN: OnceLock<ComponentsView> = OnceLock::new();
+        BUILT_IN.get_or_init(|| Components::new().view()).clone()
+    }
 }
 
 /// One component.

@@ -4,6 +4,10 @@
 // from the mount. It is a drawing of the form, not of the model.
 import type { ComponentDraft, ComponentHoles } from './core';
 
+/** What the drawing shows of a component: its body, and each of the other groups that is known. */
+export type Drawn = Pick<ComponentDraft, 'envelope'> &
+  Partial<Pick<ComponentDraft, 'flange' | 'boss' | 'shaft' | 'bore' | 'mount'>>;
+
 /** What a shape of the drawing stands for; the stylesheet colours it. */
 export type Role = 'body' | 'flange' | 'boss' | 'shaft' | 'bore' | 'hole';
 
@@ -45,7 +49,7 @@ function around(shapes: Outline[]): Projection['box'] {
 const middle = (role: Role, w: number, h: number): Outline => ({ kind: 'rect', role, x: -w / 2, y: -h / 2, w, h });
 
 /** The component from above, looking at the mount. */
-export function fromAbove(spec: ComponentDraft): Projection {
+export function fromAbove(spec: Drawn): Projection {
   const { envelope: body, flange, boss, shaft, bore, mount } = spec;
   const shapes: Outline[] = [];
   if (flange) shapes.push(middle('flange', flange.length_mm, flange.width_mm));
@@ -66,7 +70,7 @@ export function fromAbove(spec: ComponentDraft): Projection {
 }
 
 /** The component from the side, with the mounting face at y = 0. */
-export function fromSide(spec: ComponentDraft): Projection {
+export function fromSide(spec: Drawn): Projection {
   const { envelope: body, flange, boss, shaft } = spec;
   const across = body.shape === 'cylinder' ? (body.diameter_mm ?? 0) : body.length_mm;
   const tall = body.shape === 'cylinder' ? body.length_mm : (body.height_mm ?? 0);

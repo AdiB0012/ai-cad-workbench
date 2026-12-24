@@ -691,10 +691,11 @@ impl Component {
     /// - every size is above zero and at most [`MAX_MM`];
     /// - the body has the sizes of its shape and does not sink below its
     ///   own height, the ears stand out from the body, a flat lies within
-    ///   its shaft, and the bore and the shaft are narrower than what they
-    ///   go through;
+    ///   its shaft, and the boss, the bore and the shaft lie within the
+    ///   body;
     /// - a group of mounting holes is a circle or a rectangle, of a known
-    ///   screw, threaded or plain, and no two holes share a place;
+    ///   screw, threaded or plain, every hole lies in the body or the
+    ///   ears, and no two holes share a place;
     /// - a size listed as unknown is not in the spec as well;
     /// - every cited source is listed, and every listed one is cited.
     pub fn validate_edited(&self) -> Result<(), Error> {
@@ -832,9 +833,16 @@ impl Component {
         if let Some(boss) = &self.boss {
             size("boss.diameter_mm", boss.diameter_mm)?;
             size("boss.height_mm", boss.height_mm)?;
+            if boss.diameter_mm > x.min(y) {
+                return Err(format!(
+                    "boss.diameter_mm {} is more than the body is wide, {}",
+                    boss.diameter_mm,
+                    x.min(y)
+                ));
+            }
         }
         if let Some(shaft) = &self.shaft {
-            shaft.check(x)?;
+            shaft.check([x, y])?;
         }
         if let Some(bore) = &self.bore {
             size("bore.diameter_mm", bore.diameter_mm)?;
@@ -867,7 +875,37 @@ impl Component {
                 return Err(format!("the mounting holes {} and {} overlap", b.id, a.id));
             }
         }
+        // Ears of an unknown size may hold any hole.
+        let outside = |hole: &&MountingHole| !self.holds(hole.x_mm, hole.y_mm);
+        if !self.unknown.contains(&Feature::Flange)
+            && let Some(hole) = holes.iter().find(outside)
+        {
+            return Err(format!(
+                "the mounting hole {} lies {} mm along the length and {} mm across from the \
+                 middle, outside the body and the ears",
+                hole.id, hole.x_mm, hole.y_mm
+            ));
+        }
         Ok(())
+    }
+
+    /// Whether the body or the ears hold the point `x`, `y` of the mounting
+    /// face.
+    fn holds(&self, x: f64, y: f64) -> bool {
+        // A point on the rim counts, however its coordinates round.
+        const RIM_MM: f64 = 1e-6;
+        let within = |[wide, deep]: [f64; 2]| {
+            x.abs() <= wide / 2.0 + RIM_MM && y.abs() <= deep / 2.0 + RIM_MM
+        };
+        let in_body = match self.envelope.diameter_mm {
+            Some(diameter) => x.hypot(y) <= diameter / 2.0 + RIM_MM,
+            None => within(self.envelope.across_mm()),
+        };
+        in_body
+            || self
+                .flange
+                .as_ref()
+                .is_some_and(|ears| within([ears.length_mm, ears.width_mm]))
     }
 
     /// Every group of values: its name in the TOML, whether it is
@@ -909,12 +947,19 @@ impl Component {
 }
 
 impl Shaft {
-    /// `across` is how long the body is along X.
-    fn check(&self, across: f64) -> Result<(), String> {
+    /// `x` and `y` are how long the body is along X and Y.
+    fn check(&self, [x, y]: [f64; 2]) -> Result<(), String> {
         size("shaft.diameter_mm", self.diameter_mm)?;
         size("shaft.length_mm", self.length_mm)?;
+        if self.diameter_mm > x.min(y) {
+            return Err(format!(
+                "shaft.diameter_mm {} is more than the body is wide, {}",
+                self.diameter_mm,
+                x.min(y)
+            ));
+        }
         if let Some(offset) = self.offset_mm
-            && !(offset.is_finite() && offset.abs() + self.diameter_mm / 2.0 <= across / 2.0)
+            && !(offset.is_finite() && offset.abs() + self.diameter_mm / 2.0 <= x / 2.0)
         {
             return Err(format!(
                 "shaft.offset_mm {offset} puts the shaft outside the body"

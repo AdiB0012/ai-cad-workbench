@@ -191,7 +191,7 @@
           ]
         },
         "electrical": {
-          "min_voltage_v": 7.4,
+          "min_voltage_v": 7.2,
           "max_voltage_v": 12.6,
           "current_a": 60.0,
           "cite": [

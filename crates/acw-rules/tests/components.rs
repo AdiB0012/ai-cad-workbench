@@ -260,6 +260,22 @@ fn a_spec_that_makes_no_sense_is_refused_with_the_reason() {
             "above the mounting face",
         ),
         ("offset_mm = 10.0", "offset_mm = 18.0", "outside the body"),
+        // A point left out: 6.0 and 49.5 typed ten times as large.
+        (
+            "diameter_mm = 6.0\nlength_mm = 4.0\nside = \"away\"\noffset_mm = 10.0",
+            "diameter_mm = 60.0\nlength_mm = 4.0\nside = \"away\"",
+            "more than the body is wide, 20",
+        ),
+        (
+            "[shaft]",
+            "[boss]\ndiameter_mm = 22.0\nheight_mm = 3.0\n\n[shaft]",
+            "more than the body is wide, 20",
+        ),
+        (
+            "spacing_x_mm = 49.5",
+            "spacing_x_mm = 495.0",
+            "outside the body and the ears",
+        ),
         (
             "offset_mm = 10.0",
             "flat_mm = 6.5",
@@ -317,6 +333,47 @@ fn a_spec_that_makes_no_sense_is_refused_with_the_reason() {
     ] {
         let err = refused(from, to);
         assert!(err.contains(why), "{to}: {err}");
+    }
+}
+
+/// The holes of a servo whose ears nobody has measured lie beside its body.
+#[test]
+fn holes_may_lie_in_ears_of_an_unknown_size() {
+    let start = SERVO.find("[flange]").unwrap();
+    let end = SERVO.find("[shaft]").unwrap();
+    let bare = format!("{}{}", &SERVO[..start], &SERVO[end..]);
+    let err = Component::parse_edited("servo", &bare).unwrap_err();
+    assert!(err.to_string().contains("outside the body"), "{err}");
+    let open = bare.replacen(
+        "category = \"servo\"",
+        "category = \"servo\"\nunknown = [\"flange\"]",
+        1,
+    );
+    assert_eq!(
+        Component::parse_edited("servo", &open)
+            .unwrap()
+            .mounting_holes()
+            .len(),
+        4
+    );
+}
+
+/// A round body has no corners to hold a hole.
+#[test]
+fn a_round_body_holds_the_holes_on_its_face() {
+    let motor = |circle: &str| {
+        let text = builtin_component("hobbywing-quicrun-3652sl-g2")
+            .unwrap()
+            .unwrap()
+            .to_toml()
+            .unwrap();
+        assert!(text.contains("pitch_circle_mm = 25.4"));
+        Component::parse("motor", &text.replacen("pitch_circle_mm = 25.4", circle, 1))
+    };
+    assert!(motor("pitch_circle_mm = 36.0").is_ok(), "on the rim");
+    for outside in ["pitch_circle_mm = 36.1", "pitch_circle_mm = 254.0"] {
+        let err = motor(outside).unwrap_err().to_string();
+        assert!(err.contains("outside the body"), "{err}");
     }
 }
 

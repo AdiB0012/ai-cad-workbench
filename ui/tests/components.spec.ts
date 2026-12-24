@@ -60,8 +60,14 @@ test('a size the user measured is confirmed, and Restore takes it back', async (
   await group(page, 'Boss round the shaft').getByLabel('This part').selectOption('known');
   await expect(settings(page).getByRole('alert')).toHaveText('The marked fields need a number.');
   await expect(button(page, 'Save')).toBeDisabled();
+  // The other groups keep their sources and the drawing stays meanwhile.
+  await expect(group(page, 'Body')).toContainText('Source: User Manual');
+  await expect(settings(page).getByRole('img', { name: 'From the side' })).toBeVisible();
+  await group(page, 'Mounting holes').getByLabel('How many').fill('2.5');
   await group(page, 'Boss round the shaft').getByLabel('Diameter').fill('11,1');
   await group(page, 'Boss round the shaft').getByLabel('Height').fill('2');
+  await expect(settings(page).getByRole('alert')).toHaveText('The number of holes needs to be a whole number.');
+  await group(page, 'Mounting holes').getByLabel('How many').fill('6');
   await group(page, 'Boss round the shaft').getByRole('checkbox').check();
   await group(page, 'Mounting holes').getByRole('checkbox').check();
   // A changed size loses its source before it is saved.

@@ -2,11 +2,10 @@
   // A component drawn to scale from its form (F-402): from above, and from
   // the side with the mounting face as a dashed line. A size typed into
   // the wrong field shows at once.
-  import type { ComponentDraft } from '../lib/core';
-  import { fromAbove, fromSide, type Projection } from '../lib/component-drawing';
+  import { fromAbove, fromSide, type Drawn, type Projection } from '../lib/component-drawing';
   import { t, type MessageKey } from '../lib/i18n/index.svelte';
 
-  const { spec }: { spec: ComponentDraft } = $props();
+  const { spec }: { spec: Drawn } = $props();
 
   const above = $derived(fromAbove(spec));
   const side = $derived(fromSide(spec));

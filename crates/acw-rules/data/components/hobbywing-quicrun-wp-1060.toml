@@ -23,9 +23,10 @@ cite = ["product-page"]
 g = 39.0
 cite = ["product-page"]
 
-# Two or three LiPo cells: 7.4 to 11.1 V, and 12.6 V when three are full.
+# Two or three LiPo cells, or six to nine NiMH cells: from 7.2 V, six NiMH
+# cells, to 12.6 V, three full LiPo cells.
 [electrical]
-min_voltage_v = 7.4
+min_voltage_v = 7.2
 max_voltage_v = 12.6
 current_a = 60.0
 cite = ["product-page"]

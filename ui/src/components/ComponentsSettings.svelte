@@ -84,6 +84,13 @@
   const checked = $derived(draftOf(form));
   /** The fields that hold no number yet. An empty form does not start out red. */
   const bad = $derived(new Set(edits === null ? [] : checked.bad));
+  const reason = $derived<MessageKey>(
+    bad.has('model')
+      ? 'components.needsModel'
+      : [...bad].every((name) => name.endsWith('.count'))
+        ? 'components.notWhole'
+        : 'components.notANumber',
+  );
   const changed = $derived(
     checked.draft !== null &&
       (shown?.spec == null || JSON.stringify(checked.draft) !== JSON.stringify(draftOf(formOf(shown.spec)).draft)),
@@ -281,9 +288,9 @@
   /** What the shown component's saved group rests on. A group the user is changing is theirs. */
   function sourceLines(group: GroupId): string[] {
     const spec = shown?.spec;
-    const now = checked.draft?.[group];
+    const now = checked.groups[group];
     if (!spec || !now) return [];
-    const saved = draftOf(formOf(spec)).draft?.[group];
+    const saved = draftOf(formOf(spec)).groups[group];
     const values = (g: object | null | undefined) => JSON.stringify({ ...g, measured: false });
     if (values(now) !== values(saved) || title !== componentTitle(spec)) return [];
     return (spec[group]?.cite ?? []).flatMap((key) => {
@@ -375,7 +382,7 @@
   </div>
   <div class="form" role="group" aria-labelledby="component-title">
     <div class="head">
-      <h4 id="component-title">{title || t('components.new')}</h4>
+      <h4 id="component-title">{title || (shown ? titleOf(shown.id) : t('components.new'))}</h4>
       {#if shown}<span class="badge">{t(ORIGINS[shown.origin])}</span>{/if}
     </div>
     {#if shown?.error}
@@ -398,7 +405,7 @@
       (v) => edit((f) => (f.category = v as ComponentForm['category'])),
     )}
 
-    {#if checked.draft}<ComponentDrawing spec={checked.draft} />{/if}
+    {#if checked.groups.envelope}<ComponentDrawing spec={{ ...checked.groups, envelope: checked.groups.envelope }} />{/if}
     <p class="note">{t('components.frame')}</p>
 
     {#each GROUPS as group (group)}
@@ -513,7 +520,7 @@
     {@render input('license', t('components.license'), form.license, (v) => edit((f) => (f.license = v)), null, false)}
 
     {#if bad.size > 0}
-      <p class="bad" role="alert">{t(bad.has('model') ? 'components.needsModel' : 'components.notANumber')}</p>
+      <p class="bad" role="alert">{t(reason)}</p>
     {/if}
     {#if refused}
       <p class="bad" role="alert">{failureMessage(refused.code)} {refused.detail}</p>

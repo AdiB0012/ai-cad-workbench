@@ -1322,6 +1322,7 @@
   "components.license": "Lizenz der Dateien",
   "components.needsModel": "Eine Komponente braucht einen Modellnamen.",
   "components.notANumber": "Die markierten Felder brauchen eine Zahl.",
+  "components.notWhole": "Die Anzahl der Löcher muss eine ganze Zahl sein.",
   "components.unreadable": "Diese Komponente lässt sich nicht aus der Bibliotheksdatenbank lesen: {detail}",
   "components.new": "Neue Komponente",
   "components.newTitle": "Eine Komponente von Hand eintragen",

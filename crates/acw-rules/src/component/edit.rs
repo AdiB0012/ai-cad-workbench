@@ -257,13 +257,13 @@ mod tests {
         let mut draft = motor().draft();
         draft.mount.as_mut().unwrap().measured = true;
         let saved = save(&motor(), draft);
-        let mount = saved.mount.unwrap();
+        let mount = saved.mount.as_ref().unwrap();
         assert!(mount.measured);
         assert_eq!(mount.cite, ["manual"]);
         // The user takes the mark back.
-        let mut draft = save(&motor(), motor().draft()).draft();
+        let mut draft = saved.draft();
         draft.mount.as_mut().unwrap().measured = false;
-        assert_eq!(save(&motor(), draft), motor());
+        assert_eq!(save(&saved, draft), motor());
     }
 
     #[test]
