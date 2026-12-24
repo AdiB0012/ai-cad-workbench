@@ -1,0 +1,47 @@
+# Mabuchi RS-540SH: the brushed motor the "540 size" is named after
+# (F-400, F-402). See src/component.rs for what each value means.
+#
+# The data sheet gives the holes as "ISO M3.0 x 0.5 tapped hole, 2 places",
+# 25.0 mm apart, and says "Usable machine screw length 5.0 max. from motor
+# mounting surface". It covers two motors and several windings, and does not
+# say in words which sizes are the shaft's and the boss's. So both are
+# listed as unknown.
+
+schema_version = 1
+id = "mabuchi-rs-540sh"
+maker = "Mabuchi Motor"
+model = "RS-540SH"
+category = "motor_brushed"
+note = "Measure the shaft and the boss round it before you make the mount."
+license = "Sizes only. The app holds no file of the maker."
+unknown = ["boss", "shaft"]
+
+[envelope]
+shape = "cylinder"
+diameter_mm = 35.8
+length_mm = 50.0
+cite = ["data-sheet"]
+
+[mount]
+cite = ["data-sheet"]
+
+[[mount.holes]]
+thread = "M3"
+pitch_circle_mm = 25.0
+count = 2
+depth_mm = 5.0
+
+[mass]
+g = 160.0
+cite = ["data-sheet"]
+
+# The operating range of the winding 5045.
+[electrical]
+min_voltage_v = 4.5
+max_voltage_v = 12.0
+cite = ["data-sheet"]
+
+[sources.data-sheet]
+title = "RS-540RH/SH carbon-brush motors, data sheet (Mabuchi Motor, copy at ChipDip)"
+url = "https://static.chipdip.ru/lib/068/DOC020068869.pdf"
+checked = "2026-12-24"

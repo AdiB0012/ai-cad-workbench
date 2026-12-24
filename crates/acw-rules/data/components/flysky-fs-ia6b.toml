@@ -1,0 +1,31 @@
+# FlySky FS-iA6B: a receiver with six channels (F-400, F-402). See
+# src/component.rs for what each value means.
+
+schema_version = 1
+id = "flysky-fs-ia6b"
+maker = "FlySky"
+model = "FS-iA6B"
+category = "receiver"
+note = "The manual names no mounting holes. Such receivers are usually held by double-sided tape."
+license = "Sizes only. The app holds no file of the maker."
+
+[envelope]
+shape = "box"
+length_mm = 47.0
+width_mm = 26.2
+height_mm = 15.0
+cite = ["manual"]
+
+[mass]
+g = 14.9
+cite = ["manual"]
+
+[electrical]
+min_voltage_v = 4.0
+max_voltage_v = 8.4
+cite = ["manual"]
+
+[sources.manual]
+title = "FS-iA6B User manual, 2024-03-27 (FlySky, copy at Origin Hobbies)"
+url = "https://originhobbies.com/wp-content/uploads/2025/11/FS-iA6B-User-manual-20240327.pdf"
+checked = "2026-12-24"

@@ -85,6 +85,7 @@ import { deleteParameter, makeParameter, NO_USERS, renameParameter, withSizes } 
 import { mockCalibrate, mockFits } from './mock-fits';
 import { MockCosts, noCost, type MockUsage } from './mock-costs';
 import { MockChats } from './mock-chats';
+import { MockComponents } from './mock-components';
 import { MockMaterials } from './mock-materials';
 import { mockFixes, uses, type MockFix, type MockRefused } from './mock-fixes';
 import { mockWeight } from './mock-mass';
@@ -1655,6 +1656,7 @@ function emptySlices(): Slices {
     costs: new MockCosts().view(defaultModels(), null, null),
     // As in the core: the built-in materials, until the library opens.
     materials: { ...new MockMaterials().view(), editable: false },
+    components: { ...new MockComponents().view(), editable: false },
     printers: { ...new MockPrinters().view(), editable: false },
     targets: { printers: [], materials: [] },
     checks: [],
@@ -1812,6 +1814,8 @@ export function createMockCore(
   let keychainFailure: Failure | null = null;
   /** The materials and the library that keeps the user's (F-502). Like the keys, they belong to the app. */
   const materials = new MockMaterials();
+  /** The components; the same library keeps the user's (F-400). */
+  const components = new MockComponents();
   /** The printers, the slicers they come from, and the default one (F-500). They belong to the app too. */
   const printers = new MockPrinters();
   /** The slicers of this mocked computer and the user's pick (F-509). They belong to the app too. */
@@ -2453,6 +2457,7 @@ export function createMockCore(
     state.privacy = structuredClone(privacy);
     state.keys = structuredClone(keys);
     state.materials = materials.view();
+    state.components = components.view();
     if (state.project) state.targets = mockTargets(printers.view(), state.materials, modelNow());
     models = withCapabilities(models);
     state.models = structuredClone(models);
@@ -2561,6 +2566,7 @@ export function createMockCore(
       fits: mockFits(printers.view().printers, calibrated, fitsLibraryError()),
       costs: costs.view(models, at, costsLibraryError()),
       materials: materials.view(),
+      components: components.view(),
       printers: printers.view(),
       targets: mockTargets(printers.view(), materials.view(), project),
       checks: [],
@@ -3130,6 +3136,16 @@ export function createMockCore(
       const failure = materials.remove(id);
       return failure ? Promise.reject(failure) : applied();
     },
+    components_save: async ({ id, draft }) => {
+      const saved = components.save(id, draft);
+      if (typeof saved !== 'string') return Promise.reject(saved);
+      const { revision } = await applied();
+      return { id: saved, revision };
+    },
+    components_remove: ({ id }) => {
+      const failure = components.remove(id);
+      return failure ? Promise.reject(failure) : applied();
+    },
     printers_scan: () => Promise.resolve(structuredClone(printers.slicers)),
     printers_import: async ({ slicer, preset }) => {
       const id = printers.import(slicer, preset);
@@ -3568,6 +3584,7 @@ export function createMockCore(
     closeLibrary(failure) {
       materials.close(failure);
       printers.close(failure);
+      components.close(failure);
       // As in the core: the same file keeps the fit calibrations.
       calibrationLibrary = failure && failure.detail;
       publish();

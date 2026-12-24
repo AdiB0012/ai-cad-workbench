@@ -56,7 +56,7 @@ pub use chats::{ChatFile, Listed};
 pub use error::Error;
 pub use library::ledger::{LedgerRow, LedgerTotal};
 pub use library::recent::RecentRow;
-pub use library::{CalibrationRow, Library, MaterialRow, PrinterRow};
+pub use library::{CalibrationRow, ComponentRow, Library, MaterialRow, PrinterRow};
 pub use logs::{RunMark, SizedLog};
 pub use project::{Manifest, Params, Project};
 pub use session::{AutosaveClock, FileJournal, Opened, Opening, Recovery, Session};
