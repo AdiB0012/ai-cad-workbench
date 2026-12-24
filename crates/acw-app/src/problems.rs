@@ -24,12 +24,13 @@ use std::time::Duration;
 
 use acw_core::Source;
 use acw_store::{RunMark, SizedLog};
-use acw_tools::log::redact;
+use acw_tools::log::{redact, to_line_from};
 use acw_tools::{ActionLog, Actor, Event, FileActionLog};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 
 use crate::clock;
+use crate::history::SharedTimeline;
 use crate::scrub::{Scrub, unquoted};
 
 /// How large `errors.log` and `calls.log` grow, each with an older file of
@@ -314,16 +315,43 @@ fn cut(text: &str, most: usize) -> String {
     format!("{} [cut]", &text[..text.floor_char_boundary(most)])
 }
 
-/// A project's action log, and beside it the outline of each event for a
-/// problem report.
+/// A project's action log, and beside it the timeline it feeds and the
+/// outline of each event for a problem report.
 pub struct SessionLog {
     pub file: FileActionLog,
+    pub timeline: SharedTimeline,
+    /// The conversation the assistant's turns come from, by its id, once it
+    /// has a file (D-11).
+    pub chat: Option<String>,
+    /// The open workspace is an assistant's turn.
+    turn: bool,
     pub problems: Problems,
+}
+
+impl SessionLog {
+    pub fn new(file: FileActionLog, timeline: SharedTimeline, problems: Problems) -> Self {
+        Self {
+            file,
+            timeline,
+            chat: None,
+            turn: false,
+            problems,
+        }
+    }
 }
 
 impl ActionLog for SessionLog {
     fn record(&mut self, event: &Event) {
-        self.file.record(event);
+        if let Event::Begin { source, .. } = event {
+            self.turn = *source == Source::AiTurn;
+        }
+        let ends = matches!(event, Event::Accept { .. } | Event::Reject { .. });
+        let chat = self.chat.as_deref().filter(|_| ends && self.turn);
+        // The timeline reads the line the file gets, so it tells the same
+        // after a restart.
+        let line = to_line_from(event, chat);
+        self.file.write(&line);
+        self.timeline.lock().line(&line);
         self.problems.call(event);
     }
 }
@@ -426,6 +454,10 @@ fn outline(event: &Event, scrub: &Scrub) -> Value {
             put("revision", json!(revision));
         }
         Event::Reject { at, by } => step(&mut put, at, name_of(*by), "reject"),
+        Event::Dropped { at, after } => {
+            step(&mut put, at, "user", "drop unsaved edits");
+            put("revision", json!(after));
+        }
         Event::Undo {
             at, by, revision, ..
         } => {

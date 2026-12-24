@@ -28,6 +28,7 @@ use crate::checks::ChecksState;
 use crate::components::{Components, ComponentsView};
 use crate::first_run::FirstRun;
 use crate::fixes::{Failed, FixesView};
+use crate::history::{SharedTimeline, Unread};
 use crate::keys::{KeyStatus, KeysView};
 use crate::materials::{Materials, MaterialsView};
 use crate::models::ModelsView;
@@ -63,7 +64,7 @@ use acw_tools::spec::{Effect, Group};
 use acw_tools::{
     ActionLog, Actor, CommandPath, Confirmation, Context, Envelope, ErrorCode, FileActionLog,
     Geometry, LibraryExecutor, Moved, NoWorker, Registry, Request, SharedCatalog, Shown, Sinks,
-    ToolError, Warning,
+    Timeline, ToolError, Warning,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -254,6 +255,11 @@ pub struct History {
     pub undo: Vec<String>,
     /// What redo would make again, next first.
     pub redo: Vec<String>,
+    /// The timeline's stamp: the window reads what changed since the one it
+    /// knows (architecture, "Timeline").
+    pub stamp: u64,
+    /// The earlier sessions are still being read.
+    pub reading: bool,
 }
 
 /// Where a part's meshes stand.
@@ -711,14 +717,11 @@ impl Open {
         geometry: Box<dyn Geometry + Send>,
         catalog: SharedCatalog,
         programs: Programs,
-        problems: Problems,
+        log: impl FnOnce(FileActionLog) -> SessionLog,
     ) -> Self {
         // One action log per session, named after the time it started.
         let root = opened.session.project().root();
-        let log = SessionLog {
-            file: FileActionLog::create(root, &at.replace(':', "-")),
-            problems,
-        };
+        let log = log(FileActionLog::create(root, &at.replace(':', "-")));
         let slicer = ProjectSlicer::new(root, programs);
         Self {
             path: CommandPath::new(
@@ -870,6 +873,10 @@ pub struct Workbench {
     /// The projects opened last; the materials' library keeps them.
     recent: Recent,
     switches: u64,
+    /// What happened in the open project, in all its sessions.
+    timeline: SharedTimeline,
+    /// Its earlier sessions, until a thread reads them.
+    unread: Option<Unread>,
 }
 
 /// How many servers' answers the models slice keeps.
@@ -977,6 +984,8 @@ impl Workbench {
             last_run: None,
             recent: Recent::default(),
             switches: 0,
+            timeline: SharedTimeline::default(),
+            unread: None,
         };
         bench.restock();
         bench
@@ -1182,6 +1191,16 @@ impl Workbench {
     /// The slicer and the file manager, as the app starts them (F-509).
     pub fn programs(&self) -> Programs {
         self.programs.clone()
+    }
+
+    /// The timeline, for the window's command that reads it.
+    pub fn timeline(&self) -> SharedTimeline {
+        self.timeline.clone()
+    }
+
+    /// The earlier sessions of a project just opened, for a thread to read.
+    pub fn take_unread(&mut self) -> Option<Unread> {
+        self.unread.take()
     }
 
     /// Makes `choice` the slicer that opens the user's parts, and keeps it
@@ -1864,8 +1883,15 @@ impl Workbench {
     /// once the window has what the command changed: a slow disk must not
     /// hold up a stop (NF-05).
     pub fn save_conversation(&mut self) -> bool {
-        self.chats
-            .save_due(&mut self.chat, self.materials.shared_library())
+        let saved = self
+            .chats
+            .save_due(&mut self.chat, self.materials.shared_library());
+        // A turn's first step gives its conversation a file: the action log
+        // says from then on where the turn came from.
+        if saved && let Phase::Open(open) = &mut self.phase {
+            open.log.chat = self.chats.current().map(str::to_string);
+        }
+        saved
     }
 
     /// Whether a new turn can start, and whether the user can go to another
@@ -2019,16 +2045,37 @@ impl Workbench {
         };
         self.recent
             .opened(self.materials.shared_library(), project, at);
+        self.forget_history();
         self.phase = match opening {
             Opening::Ready(opened) => {
-                let geometry = (self.geometry)(opened.session.project().root());
+                let root = opened.session.project().root().to_path_buf();
+                let geometry = (self.geometry)(&root);
                 let geometry = self.meter.time(geometry);
                 let catalog = Arc::clone(&self.catalog);
                 let programs = self.programs.clone();
                 let problems = self.problems.clone();
-                Phase::Open(Box::new(Open::new(
-                    *opened, at, geometry, catalog, programs, problems,
-                )))
+                let prints = opened.transactions.state().prints();
+                let prints = prints.map(|(_, print)| print.clone()).collect();
+                // The stamps of two projects never meet: the switch between
+                // them is in their upper half.
+                let from = self.switches << 32;
+                *self.timeline.lock() = Timeline::new(from);
+                let timeline = self.timeline.clone();
+                let log = |file| SessionLog::new(file, timeline, problems);
+                let open = Open::new(*opened, at, geometry, catalog, programs, log);
+                let unread = Unread {
+                    project: root,
+                    open: open.log.file.path().to_path_buf(),
+                    prints,
+                    timeline: self.timeline.clone(),
+                    from,
+                };
+                if unread.is_empty() {
+                    unread.read();
+                } else {
+                    self.unread = Some(unread);
+                }
+                Phase::Open(Box::new(open))
             }
             Opening::Recover(recovery) => Phase::Recovering(recovery),
         };
@@ -2036,6 +2083,12 @@ impl Workbench {
         self.chat.take_draft(&mut next);
         // F-305: what this project has cost so far.
         self.refresh_costs(at);
+    }
+
+    /// The timeline is the next project's, or nobody's.
+    fn forget_history(&mut self) {
+        *self.timeline.lock() = Timeline::default();
+        self.unread = None;
     }
 
     /// Whether the project `folder` of the list can be opened now, and the
@@ -2183,6 +2236,7 @@ impl Workbench {
             ));
         }
         let root = recovery.project().root().to_path_buf();
+        let left_out = recovery.leaves_out_after(restore);
         let result = if restore {
             recovery.restore()
         } else {
@@ -2191,6 +2245,10 @@ impl Workbench {
         match result {
             Ok(opened) => {
                 self.set_opening(Opening::Ready(Box::new(opened)), at);
+                if let (Some(after), Phase::Open(open)) = (left_out, &mut self.phase) {
+                    let at = at.to_string();
+                    open.log.record(&acw_tools::Event::Dropped { at, after });
+                }
                 Ok(())
             }
             Err(err) => {
@@ -2211,6 +2269,7 @@ impl Workbench {
         self.save_open()?;
         self.switches += 1;
         self.phase = Phase::Closed;
+        self.forget_history();
         self.save_error = None;
         self.view.clear();
         self.stood.clear();
@@ -2259,6 +2318,40 @@ impl Workbench {
         };
         path.undo(Actor::User, based_on, at, &mut sinks)
             .map_err(|e| Failure::new("refused", e.to_string()))?;
+        Ok(())
+    }
+
+    /// Takes the model back to before the step `entry` of the timeline: as
+    /// many undos as that takes, each a step of its own that redo makes
+    /// again (F-205).
+    pub fn undo_to(&mut self, entry: u64, based_on: u64, at: &str) -> Result<(), Failure> {
+        let steps = self.timeline.lock().undos_to(entry);
+        self.repeat(steps, based_on, |wb, revision| wb.undo(revision, at))
+    }
+
+    /// Makes the undone step `entry` of the timeline again, with those
+    /// before it.
+    pub fn redo_to(&mut self, entry: u64, based_on: u64, at: &str) -> Result<(), Failure> {
+        let steps = self.timeline.lock().redos_to(entry);
+        self.repeat(steps, based_on, |wb, revision| wb.redo(revision, at))
+    }
+
+    /// Runs `step` as often as `steps` says, each time on the revision the
+    /// one before made.
+    fn repeat(
+        &mut self,
+        steps: Option<usize>,
+        based_on: u64,
+        mut step: impl FnMut(&mut Self, u64) -> Result<(), Failure>,
+    ) -> Result<(), Failure> {
+        check_base(&self.open_mut()?.path, based_on)?;
+        let steps = steps.ok_or_else(|| {
+            Failure::new("step_gone", "undo and redo do not reach that step any more")
+        })?;
+        for _ in 0..steps {
+            let revision = self.open_mut()?.path.transactions().revision();
+            step(self, revision)?;
+        }
         Ok(())
     }
 
@@ -3254,9 +3347,14 @@ impl Workbench {
                     skeleton: crate::assembly::skeleton(state, &evaluation),
                     places: crate::assembly::places(state, &self.stood),
                     plates: on_plates(state, &self.view),
-                    history: History {
-                        undo: transactions.undo_labels().map(str::to_string).collect(),
-                        redo: transactions.redo_labels().map(str::to_string).collect(),
+                    history: {
+                        let timeline = self.timeline.lock();
+                        History {
+                            undo: transactions.undo_labels().map(str::to_string).collect(),
+                            redo: transactions.redo_labels().map(str::to_string).collect(),
+                            stamp: timeline.stamp(),
+                            reading: timeline.is_reading(),
+                        }
                     },
                     recovery: None,
                     chat: ChatView::default(),
@@ -7019,6 +7117,29 @@ mod tests {
         sent
     }
 
+    /// A step the assistant made names its conversation in the timeline, so
+    /// a click on it opens the one it came from; the user's own does not.
+    #[test]
+    fn an_accepted_build_names_its_conversation_in_the_timeline() {
+        let dir = TempDir::new().unwrap();
+        let mut wb = reviewing(&dir, Meshes::default());
+        wb.save_conversation();
+        let chat = wb.chats.current().map(str::to_string);
+        assert!(chat.is_some());
+        wb.chat_accept("Assistant: thicker", AT).unwrap();
+        assert!(wb.set_parameter("base_t", "8 mm", AT));
+        let entries = wb.timeline().page(None).entries;
+        let [.., build, edit] = &entries[..] else {
+            panic!("{entries:?}");
+        };
+        assert_eq!(
+            (&build.label[..], &build.chat),
+            ("Assistant: thicker", &chat)
+        );
+        assert_eq!(build.by, acw_core::Source::AiTurn);
+        assert_eq!((edit.by, &edit.chat), (acw_core::Source::Hand, &None));
+    }
+
     /// ACW-90, first "Done when": ask, build, accept, close the app and
     /// open the project. The conversation is there, with its plan card and
     /// the cost, and the next question goes to the model with it (D-11).
@@ -10006,7 +10127,7 @@ mod tests {
         assert_eq!((patch.base, patch.revision), (0, 1));
         // An empty project changes only the project slice, what it can be
         // made for (F-800), and the list of recent projects.
-        assert_eq!(keys(&patch), ["project", "recent", "targets"]);
+        assert_eq!(keys(&patch), ["history", "project", "recent", "targets"]);
         let shown = wb.snapshot();
         assert_eq!(shown.revision, 1);
         let info = project(&shown.slices);
@@ -10105,9 +10226,169 @@ mod tests {
         );
     }
 
+    /// What the timeline tells, oldest first: each entry's label with the
+    /// parts and the parameters it changed.
+    fn told(wb: &Workbench) -> Vec<(String, Vec<String>, Vec<String>)> {
+        let entries = wb.timeline().page(None).entries;
+        let line = |e: &acw_tools::timeline::Entry| {
+            let parts = e.parts.iter().map(|t| t.part.clone()).collect();
+            (e.label.clone(), parts, e.parameters.clone())
+        };
+        entries.iter().map(line).collect()
+    }
+
+    /// The done-when of ACW-135: a failed print, the edit after it and the
+    /// reprint read in order, also after a restart (F-213, F-903).
+    #[test]
+    fn after_a_restart_a_failed_print_its_edit_and_the_reprint_read_in_order() {
+        use acw_core::prints::PrintResult;
+        use acw_tools::timeline::What;
+
+        let dir = TempDir::new().unwrap();
+        let mut wb = meshed(&dir, Meshes::default());
+        let folder = PathBuf::from(&project(&wb.snapshot().slices).folder);
+        // The plate's first session set its thickness.
+        assert!(wb.snapshot().slices.history.reading);
+        assert!(wb.take_unread().unwrap().read());
+        wb.publish();
+        assert!(!wb.snapshot().slices.history.reading);
+        let first = told(&wb);
+        assert_eq!(first.len(), 1, "{first:?}");
+        assert_eq!(first[0].2, ["base_t"]);
+
+        let failed = serde_json::json!({ "part": "plate", "result": "failed", "note": "It bent" });
+        assert!(clicked(&mut wb, "record_print", &failed).ok);
+        let thicker = serde_json::json!({ "name": "base_t", "value": "5 mm" });
+        assert!(clicked(&mut wb, "set_parameter", &thicker).ok);
+        let good = serde_json::json!({ "part": "plate", "result": "ok" });
+        assert!(clicked(&mut wb, "record_print", &good).ok);
+        let before = told(&wb);
+
+        wb.close().unwrap();
+        assert!(wb.timeline().page(None).entries.is_empty());
+        wb.open(&folder, AT).unwrap();
+        let unread = wb.take_unread().unwrap();
+        assert!(unread.read());
+        wb.publish();
+        assert_eq!(told(&wb), before);
+        let entries = wb.timeline().page(None).entries;
+        let results: Vec<Option<PrintResult>> = entries[1..]
+            .iter()
+            .map(|e| match e.what {
+                What::Print { result, .. } => Some(result),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            results,
+            [Some(PrintResult::Failed), None, Some(PrintResult::Ok)]
+        );
+        // Undo does not reach over a restart.
+        assert!(entries.iter().all(|e| e.step.is_none()));
+        assert!(wb.snapshot().slices.history.undo.is_empty());
+    }
+
+    /// A project opened before the earlier sessions of another are read keeps
+    /// its own timeline, whether it has a past itself or not.
+    #[test]
+    fn a_reading_that_ends_late_leaves_the_next_project_alone() {
+        let (dir, elsewhere) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+        let (mut other, second) = edited(&elsewhere);
+        assert!(other.set_parameter("wall_t", "2 mm", AT));
+        other.close().unwrap();
+        let (mut wb, folder) = edited(&dir);
+        wb.close().unwrap();
+
+        wb.open(&folder, AT).unwrap();
+        let late = wb.take_unread().unwrap();
+        wb.close().unwrap();
+        wb.open(&second, AT).unwrap();
+        assert!(!late.read());
+        wb.publish();
+        assert!(wb.snapshot().slices.history.reading);
+        assert!(wb.take_unread().unwrap().read());
+        assert_eq!(told(&wb).len(), 2);
+        wb.close().unwrap();
+
+        wb.open(&folder, AT).unwrap();
+        let late = wb.take_unread().unwrap();
+        wb.close().unwrap();
+        wb.create(&dir.path().join("other"), AT).unwrap();
+        assert!(!late.read());
+        wb.publish();
+        assert!(wb.timeline().page(None).entries.is_empty());
+        // A new project has nothing to read.
+        assert!(wb.take_unread().is_none());
+        assert!(!wb.snapshot().slices.history.reading);
+    }
+
+    /// A click on a step goes back to before it in one command, and each
+    /// step can be made again (F-205).
+    #[test]
+    fn undo_goes_back_to_before_a_step_and_redo_up_to_one() {
+        let dir = TempDir::new().unwrap();
+        let (mut wb, _) = edited(&dir);
+        for value in ["5 mm", "6 mm", "7 mm"] {
+            assert!(wb.set_parameter("base_t", value, AT));
+        }
+        wb.publish();
+        let ids: Vec<u64> = wb
+            .timeline()
+            .page(None)
+            .entries
+            .iter()
+            .map(|e| e.id)
+            .collect();
+        let thickness = |wb: &Workbench| wb.snapshot().slices.parameters[0].expression.clone();
+        let now = shown_revision(&wb);
+        assert_eq!(wb.undo_to(ids[2], now - 1, AT).unwrap_err().code, "stale");
+        wb.undo_to(ids[2], now, AT).unwrap();
+        let patch = wb.publish().unwrap();
+        assert_eq!(keys(&patch), ["history", "parameters", "project"]);
+        assert_eq!(thickness(&wb), "5 mm");
+        let history = wb.snapshot().slices.history;
+        assert_eq!((history.undo.len(), history.redo.len()), (2, 2));
+
+        // It is undone now, so undo does not reach it; redo does.
+        let now = shown_revision(&wb);
+        let gone = wb.undo_to(ids[2], now, AT).unwrap_err();
+        assert_eq!(gone.code, "step_gone");
+        wb.redo_to(ids[3], now, AT).unwrap();
+        wb.publish();
+        assert_eq!(thickness(&wb), "7 mm");
+        assert_eq!(
+            wb.redo_to(9, shown_revision(&wb), AT).unwrap_err().code,
+            "step_gone"
+        );
+    }
+
+    /// What a crash took and the user did not want back stays in the
+    /// timeline, marked as lost.
+    #[test]
+    fn edits_a_discarded_crash_took_are_marked_as_lost() {
+        for (restore, lost) in [(true, false), (false, true)] {
+            let dir = TempDir::new().unwrap();
+            let (mut wb, folder) = crashed(&dir);
+            wb.recover(restore, AT).unwrap();
+            wb.take_unread().unwrap().read();
+            wb.publish();
+            let entries = wb.timeline().page(None).entries;
+            assert_eq!(entries.len(), 1, "{entries:?}");
+            assert_eq!(entries[0].lost, lost);
+            // So it reads after the next restart too.
+            wb.close().unwrap();
+            wb.open(&folder, AT).unwrap();
+            wb.take_unread().unwrap().read();
+            let again = wb.timeline().page(None).entries;
+            let read = |entries: &[_]| serde_json::to_value(entries).unwrap();
+            assert_eq!(read(&again), read(&entries));
+        }
+    }
+
     #[test]
     fn undo_without_a_project_says_so() {
         let mut wb = Workbench::new();
+        assert_eq!(wb.undo_to(0, 0, AT).unwrap_err().code, "no_project");
         assert_eq!(wb.undo(0, AT).unwrap_err().code, "no_project");
         assert_eq!(wb.redo(0, AT).unwrap_err().code, "no_project");
     }

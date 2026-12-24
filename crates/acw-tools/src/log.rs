@@ -92,6 +92,10 @@ pub enum Event {
         based_on: u64,
         revision: u64,
     },
+    /// The app had ended before it saved, and the project does not hold what
+    /// the session before did after the revision `after`: the user kept the
+    /// files as they were, or the journal was damaged (F-115).
+    Dropped { at: String, after: u64 },
     /// A reply of an AI turn ended, and its provider reported the tokens
     /// it used (F-305, D-11). It is no call and changes nothing.
     Usage {
@@ -297,14 +301,25 @@ pub fn redacted(event: &Event) -> Event {
 #[derive(Serialize, Deserialize)]
 struct LogLine {
     schema_version: u32,
+    /// The conversation an AI turn came from, by its id (D-11), on the line
+    /// that ends the turn. It is about the file next to the log and nothing
+    /// a replay needs, so no event holds it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    chat: Option<String>,
     #[serde(flatten)]
     event: Event,
 }
 
 /// One JSON line for the log file.
 pub fn to_line(event: &Event) -> String {
+    to_line_from(event, None)
+}
+
+/// As [`to_line`], for an event of the conversation `chat`.
+pub fn to_line_from(event: &Event, chat: Option<&str>) -> String {
     let line = LogLine {
         schema_version: LOG_SCHEMA_VERSION,
+        chat: chat.map(str::to_owned),
         event: redacted(event),
     };
     let mut text = serde_json::to_string(&line).unwrap_or_default();
@@ -387,6 +402,11 @@ fn file_name(session: &str) -> String {
     name
 }
 
+/// Where a project keeps the logs of its sessions.
+pub fn folder(project_root: &std::path::Path) -> std::path::PathBuf {
+    project_root.join("logs").join("agent")
+}
+
 /// The log of one session: `logs/agent/<session>.jsonl` in the project
 /// folder (architecture, "Files"). Each event is one line, with secrets
 /// replaced. A write that fails is kept as `last_error` and never stops an
@@ -402,7 +422,7 @@ impl FileActionLog {
     /// A new log for a session. A session never writes into another
     /// session's file: if the name is taken, `-2`, `-3` and so on are added.
     pub fn create(project_root: &std::path::Path, session: &str) -> Self {
-        let dir = project_root.join("logs").join("agent");
+        let dir = folder(project_root);
         let base = file_name(session);
         let mut path = dir.join(format!("{base}.jsonl"));
         let mut n = 2;
@@ -469,13 +489,17 @@ impl FileActionLog {
             .open(&self.path)?;
         file.write_all(line.as_bytes())
     }
+
+    /// Writes one line, as [`to_line`] makes it.
+    pub fn write(&mut self, line: &str) {
+        if let Err(e) = self.append(line) {
+            self.last_error = Some(format!("{}: {e}", self.path.display()));
+        }
+    }
 }
 
 impl ActionLog for FileActionLog {
     fn record(&mut self, event: &Event) {
-        let line = to_line(event);
-        if let Err(e) = self.append(&line) {
-            self.last_error = Some(format!("{}: {e}", self.path.display()));
-        }
+        self.write(&to_line(event));
     }
 }

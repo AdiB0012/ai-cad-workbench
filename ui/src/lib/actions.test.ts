@@ -273,7 +273,8 @@ describe('project actions', () => {
 
     actions.run('recovery.restore');
     await expect.poll(() => state.recovery).toBeNull();
-    expect(state.history.undo).toEqual(['Set base_t']);
+    // Undo does not reach over a restart, as in the core.
+    expect(state.history.undo).toEqual([]);
     expect(core.calls.at(-1)).toEqual({ command: 'project_recover', args: { restore: true } });
   });
 

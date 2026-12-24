@@ -1,4 +1,5 @@
 import type {
+  ChangeSource,
   BuildPictures,
   FoundModels,
   AppInfo,
@@ -90,6 +91,7 @@ import { deleteParameter, makeParameter, NO_USERS, renameParameter, withSizes } 
 import { mockCalibrate, mockFits } from './mock-fits';
 import { MockCosts, noCost, type MockUsage } from './mock-costs';
 import { MockChats } from './mock-chats';
+import { mockChanged, MockHistory, type MockPast } from './mock-history';
 import { mockBought, mockGist } from './mock-gist';
 import { keptFor, MockComponents, mockComponentNotes, unmeasuredWords, type KeptComponents } from './mock-components';
 import { MockMaterials } from './mock-materials';
@@ -149,7 +151,10 @@ export interface MockProject {
   /** The project's default target (F-800). */
   made_for: MadeFor | null;
   parameters: ParameterView[];
-  history: History;
+  /** The steps undo and redo reach as the project opens, as if the session went on. */
+  history: Pick<History, 'undo' | 'redo'>;
+  /** What the project's earlier sessions did (F-213). */
+  past?: MockPast;
   /**
    * Each parameter as it was before the history step `Set <name>`. Undo and
    * redo swap it in and out. Values are not evaluated again.
@@ -995,6 +1000,10 @@ export interface MockCore extends Core {
    * so a test can look at the wait however slow its machine is.
    */
   hold(command: CommandName): () => void;
+  /** Keeps the project's earlier sessions unread until the returned function is called (F-213). */
+  holdHistory(): () => void;
+  /** Makes `count` lines of the project's logs ones that cannot be read. */
+  breakHistory(count: number): void;
   /** Loses the next `count` patches on the way, so the UI sees a gap. */
   dropPatches(count: number): void;
   /** Makes the open project's autosave fail with `failure`, or work again with `null`. */
@@ -1611,8 +1620,30 @@ export function mockProjects(): Record<string, MockProject> {
     printed: ['nose_cone', 'front_wing'],
     checks: { battery_tray: [{ check: 'overhang', status: 'warn', angle_deg: 90, limit_deg: 45, faces: ['body.side[front]'] }] },
   };
+  // A project with a life before today (F-213): a print that failed, the
+  // changes after it and the print that fits, and a part that was deleted.
+  const whole = (part: string) => [{ part, features: [] }];
+  const slicer3mf = { kind: 'export', format: null, file: 'exports/Motor mount-1f0c55d2-print.3mf' } as const;
+  const life: MockPast = {
+    entries: [
+      { kind: 'change', at: '2026-12-18T14:02:11Z', by: 'ai_turn', label: 'Assistant: Motor mount for the gearbox', parts: whole('motor_mount') },
+      { kind: 'change', at: '2026-12-18T14:20:40Z', by: 'ai_turn', label: 'Assistant: Spur gear with a hub, and a cover', parts: [...whole('spur_gear'), ...whole('cover')] },
+      { kind: 'change', at: '2026-12-18T14:41:05Z', label: 'Set hole_n = 6', parameters: ['hole_n'], parts: [{ part: 'spur_gear', features: ['ring'] }] },
+      { ...slicer3mf, tool: 'export_slicer_3mf', slicer: null, at: '2026-12-19T09:12:30Z', parts: whole('motor_mount') },
+      { kind: 'print', result: 'failed', note: 'The corners lifted from the plate', version: '1f0c55d2', at: '2026-12-19T11:40:02Z', label: 'Mark Motor mount as printed', parts: whole('motor_mount') },
+      { kind: 'change', at: '2026-12-19T13:05:47Z', label: 'Set radius of Motor mount · Corners to 5 mm', parts: [{ part: 'motor_mount', features: ['corners'] }], undone: '2026-12-19T13:07:10Z' },
+      { kind: 'change', at: '2026-12-19T13:20:18Z', by: 'ai_turn', label: 'Assistant: A wider base so the corners hold', parts: [{ part: 'motor_mount', features: ['base', 'corners'] }] },
+      { ...slicer3mf, tool: 'open_in_slicer', file: 'exports/Motor mount-9ab4e017-print.3mf', slicer: 'Bambu Studio', at: '2026-12-19T13:31:55Z', parts: whole('motor_mount') },
+      { kind: 'print', result: 'ok', note: 'Sits flat, the motor fits', version: '9ab4e017', at: '2026-12-19T16:10:20Z', label: 'Mark Motor mount as printed', parts: whole('motor_mount') },
+      { kind: 'change', at: '2026-12-21T10:02:33Z', label: 'Delete Cover', parts: whole('cover') },
+      { kind: 'change', at: '2026-12-21T10:15:00Z', label: 'Set wall_t = 2 mm', parameters: ['wall_t'], lost: true },
+    ],
+  };
   return {
     '/projects/gearbox': gearbox,
+    '/projects/reprint': { ...gearbox, name: 'reprint', history: { undo: [], redo: [] }, past: life },
+    // Ten thousand entries and more, as after years of work (NF-05).
+    '/projects/long-life': { ...gearbox, name: 'long-life', history: { undo: [], redo: [] }, past: { ...life, times: 910 } },
     '/projects/full-car': fullCar,
     '/projects/floor': floor,
     '/projects/car': car,
@@ -1820,7 +1851,7 @@ function emptySlices(): Slices {
     skeleton: [],
     places: [],
     plates: [],
-    history: { undo: [], redo: [] },
+    history: { undo: [], redo: [], stamp: 0, reading: false },
     recovery: null,
     meshes: [],
     selection: [],
@@ -2156,6 +2187,7 @@ export function createMockCore(
   let chatIds = 1;
   /** The conversations in each project's folder (D-11). */
   const chats = new MockChats();
+  const timeline = new MockHistory();
   /** Why the user stays in the conversation, if so: it runs, or something of it waits for them. */
   function chatBusy(): Failure | null {
     if (state.recovery) return { code: 'recovery_waiting', detail: 'decide about the recovered edits first' };
@@ -2660,6 +2692,7 @@ export function createMockCore(
     if (state.project) {
       chats.keep(state.chat);
       state.chats = chats.view();
+      state.history = { ...state.history, stamp: timeline.stamp, reading: timeline.reading };
     }
     state.privacy = structuredClone(privacy);
     state.keys = structuredClone(keys);
@@ -2763,7 +2796,7 @@ export function createMockCore(
       skeleton: [],
       places: [],
       plates: [],
-      history: structuredClone(project.history),
+      history: { ...structuredClone(project.history), stamp: 0, reading: false },
       recovery: null,
       meshes: [],
       selection: [],
@@ -2792,6 +2825,21 @@ export function createMockCore(
     for (const part of state.parts) {
       for (const print of part.prints) feedback.prints[print.id] = { drawn: sizesOf(part), said: null };
     }
+    // The steps the project opens with were made in this session.
+    timeline.open(at, project.past, RECORDED_AT);
+    for (const label of [...[...project.history.undo].reverse(), ...project.history.redo]) {
+      const name = label.replace(/^Set /, '');
+      const users = withSizes(modelNow()).parameters.find((p) => p.name === name)?.used_by.features ?? [];
+      const parts = new Set(users.map((user) => user.split('/')[0]!));
+      timeline.step({
+        kind: 'change',
+        at: RECORDED_AT,
+        label,
+        parameters: [name],
+        parts: [...parts].map((part) => ({ part, features: users.filter((u) => u.startsWith(`${part}/`)).map((u) => u.split('/')[1]!) })),
+      });
+    }
+    for (const _ of project.history.redo) timeline.turn('undo', RECORDED_AT);
     // D-11: the last conversation is there again.
     chats.enter(at);
     const last = chats.last();
@@ -2839,22 +2887,31 @@ export function createMockCore(
     return recent.find(at) ? null : fail('no_recent', 'the project is not on the list');
   }
 
-  function step(from: 'undo' | 'redo', based_on: number): Promise<Applied> {
+  function step(from: 'undo' | 'redo', based_on: number, entry?: number): Promise<Applied> {
     if (state.recovery) {
       return fail('recovery_waiting', 'decide about the recovered edits first');
     }
     if (!state.project) {
       return fail('no_project', 'no project is open');
     }
-    const [label, ...rest] = state.history[from];
-    if (label === undefined) {
+    if (entry === undefined && state.history[from].length === 0) {
       return fail(from === 'undo' ? 'nothing_to_undo' : 'nothing_to_redo', `there is nothing to ${from}`);
     }
     if (based_on !== modelRevision) {
       return fail('stale', `the command was made on revision ${based_on}, but the model is at ${modelRevision} now`);
     }
+    const count = entry === undefined ? 1 : timeline.stepsTo(from, entry);
+    if (count === null) return fail('step_gone', 'undo and redo do not reach that step any more');
+    for (let i = 0; i < count; i += 1) stepOnce(from);
+    return applied();
+  }
+
+  /** Takes one step to the other side of the undo history. */
+  function stepOnce(from: 'undo' | 'redo'): void {
+    const [label = '', ...rest] = state.history[from];
     const to = from === 'undo' ? 'redo' : 'undo';
-    state.history = { ...state.history, [from]: rest, [to]: [label, ...state.history[to]] } as History;
+    state.history = { ...state.history, [from]: rest, [to]: [label, ...state.history[to]] };
+    timeline.turn(from, RECORDED_AT);
     const model = steps[from].shift() ?? null;
     if (model) {
       steps[to].unshift(modelNow());
@@ -2870,8 +2927,25 @@ export function createMockCore(
       }
     }
     modelRevision += 1;
-    state.project = { ...state.project, revision: modelRevision, saved: false };
-    return applied();
+    if (state.project) state.project = { ...state.project, revision: modelRevision, saved: false };
+  }
+
+  /** Tells the timeline of the step `label` from `was` to `now`: a record of a print, or a change (F-213). */
+  function tell(was: Model, now: Model, label: string, by: ChangeSource = 'hand', chat: string | null = null): void {
+    const known = new Set(was.parts.flatMap((part) => part.prints.map((print) => print.id)));
+    const print = now.parts.flatMap((part) => part.prints).find(({ id }) => !known.has(id));
+    const part = now.parts.find((p) => p.prints.some(({ id }) => id === print?.id));
+    if (print && part) {
+      const { result, note, version } = print;
+      const parts = [{ part: part.id, features: [] }];
+      timeline.step({ kind: 'print', result, note, version: version.slice(0, 8), at: RECORDED_AT, by, label, parts }, chat);
+    } else {
+      timeline.step({ kind: 'change', at: RECORDED_AT, by, label, ...mockChanged(was, now) }, chat);
+    }
+  }
+
+  function tellExport(tool: string, part: string, format: string | null, file: string, slicer: string | null): void {
+    timeline.exported({ kind: 'export', tool, format, file, slicer, at: RECORDED_AT, parts: [{ part, features: [] }] });
   }
 
   type Answer<C extends CommandName> = (args: Commands[C]['args']) => Promise<Commands[C]['result']>;
@@ -2908,10 +2982,11 @@ export function createMockCore(
         return fail('must_restore', 'the last save was cut off, so only restoring makes the files whole');
       }
       // Restored edits are in the files now; either way the journal is empty.
-      const history = restore ? { undo: [...recovery.edits].reverse(), redo: [] } : { undo: [], redo: [] };
+      // Undo does not reach over a restart, and the timeline has the edits either way.
+      const lost = recovery.edits.map((label) => ({ kind: 'change' as const, at: RECORDED_AT, label, lost: !restore }));
       delete open.recovery;
       delete projects[folder]?.recovery;
-      open.history = history;
+      open.past = { entries: [...(open.past?.entries ?? []), ...lost] };
       showOpen(open, folder, true);
       return applied();
     },
@@ -2923,6 +2998,7 @@ export function createMockCore(
       costs.newSession();
       staged = null;
       chats.enter(null);
+      timeline.open(null, undefined, RECORDED_AT);
       state = emptySlices();
       return applied();
     },
@@ -3140,9 +3216,10 @@ export function createMockCore(
       }
       // One AI turn is one undo step (F-205).
       steps = { undo: [modelNow(), ...steps.undo], redo: [] };
-      state.history = { undo: [label, ...state.history.undo], redo: [] };
+      state.history = { ...state.history, undo: [label, ...state.history.undo], redo: [] };
       showModel(withCauses(modelNow(), staged, label, editContext().defaultOf));
       staged = null;
+      tell(steps.undo[0]!, modelNow(), label, 'ai_turn', chats.view().current);
       modelRevision += 1;
       state.project = { ...state.project, revision: modelRevision, saved: false };
       state.chat = {
@@ -3193,8 +3270,9 @@ export function createMockCore(
       if (!state.project) return fail('no_project', 'no project is open');
       if (!failed || failed.previewing === null || !staged) return fail('no_fix', 'that fix is not on offer');
       steps = { undo: [modelNow(), ...steps.undo], redo: [] };
-      state.history = { undo: [label, ...state.history.undo], redo: [] };
+      state.history = { ...state.history, undo: [label, ...state.history.undo], redo: [] };
       showModel(withCauses(modelNow(), staged, label, editContext().defaultOf));
+      tell(steps.undo[0]!, modelNow(), label, 'recovery');
       modelRevision += 1;
       state.project = { ...state.project, revision: modelRevision, saved: false };
       dropFixes();
@@ -3536,8 +3614,9 @@ export function createMockCore(
       state.chat = { ...state.chat, draft: state.chat.draft.filter((i) => i.id !== id) };
       return applied();
     },
-    edit_undo: ({ based_on }) => step('undo', based_on),
-    edit_redo: ({ based_on }) => step('redo', based_on),
+    edit_undo: ({ based_on, to }) => step('undo', based_on, to),
+    edit_redo: ({ based_on, to }) => step('redo', based_on, to),
+    history_read: ({ since }) => Promise.resolve(timeline.page(since)),
     tools_list: () => Promise.resolve(structuredClone(MENU_TOOLS) as MenuTool[]),
     edit_call: ({ tool, input, label, confirmed, based_on }) => {
       const refused = editable(tool, based_on);
@@ -3659,6 +3738,8 @@ export function createMockCore(
       const { name } = state.parts.find((p) => p.id === part) as PartView;
       if (tool === 'export') {
         const measure = { file: `exports/${name}-${version}.${format}`, version, bytes: 48_213 };
+        tellExport(tool, part, format ?? null, measure.file, null);
+        publish();
         return Promise.resolve({ ok: true, measure, warnings: [], affected: [part], moves: [], error: null });
       }
       // F-509: the slicer's 3MF goes on the plate of the part's target, and
@@ -3696,6 +3777,7 @@ export function createMockCore(
       const exported = state.parts.find((p) => p.id === part) as PartView;
       const sizes = drawnSizes(pointsOf(exported, modelNow(), editContext().defaultOf));
       prepare(lifecycleFacts, exported, state.parameters, sizes, liesKey(laid[part]));
+      tellExport(tool, part, null, measure.file, opened && 'slicer' in opened ? opened.slicer : null);
       publish();
       return Promise.resolve({ ok: true, measure, warnings, affected: [part], moves: [], error: null });
     },
@@ -3731,8 +3813,9 @@ export function createMockCore(
   /** Makes `model` the committed one, as one undo step named `label`. */
   function commit(model: Model, label: string): void {
     steps = { undo: [modelNow(), ...steps.undo], redo: [] };
-    state.history = { undo: [label, ...state.history.undo], redo: [] };
+    state.history = { ...state.history, undo: [label, ...state.history.undo], redo: [] };
     showModel(withCauses(modelNow(), model, label, editContext().defaultOf));
+    tell(steps.undo[0]!, modelNow(), label);
     modelRevision += 1;
     if (state.project) state.project = { ...state.project, revision: modelRevision, saved: false };
     publish();
@@ -3776,6 +3859,17 @@ export function createMockCore(
         if (holds.get(command) === held) holds.delete(command);
         release();
       };
+    },
+    holdHistory() {
+      const go = timeline.hold();
+      publish();
+      return () => {
+        go();
+        publish();
+      };
+    },
+    breakHistory(count) {
+      timeline.broken = count;
     },
     dropPatches(count) {
       dropping = count;

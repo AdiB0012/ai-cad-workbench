@@ -503,12 +503,23 @@ export function mockSelect(target: SelectTarget, meshes: PartMesh[]): Selected[]
       ? shown.map(({ part, feature }) => ({ part, kind: 'feature', reference: { feature } }))
       : { code: 'nothing_shown', detail: 'the view shows nothing these features made' };
   }
+  if ('changed' in target) {
+    const selected = target.changed.flatMap(({ part, features }): Selected[] => {
+      const mesh = meshes.find((m) => m.part === part);
+      if (!mesh) return [];
+      const shown = features.filter((feature) => shows(mesh, feature));
+      return shown.length > 0
+        ? shown.map((feature) => ({ part, kind: 'feature', reference: { feature } }))
+        : [{ part, kind: 'part', reference: null }];
+    });
+    return selected.length > 0 ? selected : { code: 'part_gone', detail: 'none of the parts it changed is in the project any more' };
+  }
   const one = selectOne(target, meshes);
   return 'code' in one ? one : [one];
 }
 
 /** The one thing a click names. */
-function selectOne(target: Exclude<SelectTarget, { features: unknown }>, meshes: PartMesh[]): Selected | Failure {
+function selectOne(target: Exclude<SelectTarget, { features: unknown } | { changed: unknown }>, meshes: PartMesh[]): Selected | Failure {
   const gone: Failure = { code: 'not_shown', detail: 'the view changed before the click arrived; click again' };
   const unnamed: Failure = { code: 'no_name', detail: 'that face has no name, so it cannot be selected' };
   if ('part' in target) {

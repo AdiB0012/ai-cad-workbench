@@ -15,7 +15,7 @@ const EMPTY: Slices = {
   skeleton: [],
   places: [],
   plates: [],
-  history: { undo: [], redo: [] },
+  history: { undo: [], redo: [], stamp: 0, reading: false },
   recovery: null,
   meshes: [],
   selection: [],
@@ -95,7 +95,7 @@ describe('core state', () => {
     expect(state.revision).toBe(3);
     expect(state.project?.name).toBe('gearbox');
 
-    send({ base: 3, revision: 4, set: { history: { undo: ['Set base_t'], redo: [] } } });
+    send({ base: 3, revision: 4, set: { history: { undo: ['Set base_t'], redo: [], stamp: 1, reading: false } } });
     expect(state.revision).toBe(4);
     expect(state.history.undo).toEqual(['Set base_t']);
     // Only the slices in the patch change.
@@ -178,7 +178,7 @@ describe('core state', () => {
     const second = state.undo();
     expect(await Promise.all([first, second])).toEqual([true, true]);
     expect(state.failure).toBeNull();
-    expect(state.history).toEqual({ undo: [], redo: ['Set base_t', 'Set plate_h'] });
+    expect(state.history).toMatchObject({ undo: [], redo: ['Set base_t', 'Set plate_h'] });
     expect(core.calls.filter((c) => c.command === 'edit_undo').map((c) => c.args)).toEqual([
       { based_on: 0 },
       { based_on: 1 },

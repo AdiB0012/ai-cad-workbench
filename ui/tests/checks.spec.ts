@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { called, open } from './app';
+import { called, open, steps } from './app';
 
 // The issues panel shows each part's print checks against its target with
 // green, yellow and red badges, and a finding's Show button selects its
@@ -466,7 +466,6 @@ test('a part that grows past the printer turns red at once, with the excess per 
 /** The card with the fixes of a finding, over the model. */
 const card = (page: Page) => page.getByRole('region', { name: 'Fixes for a print check' });
 const fixes = (page: Page) => card(page).getByRole('list', { name: 'Fixes' }).getByRole('listitem');
-const steps = (page: Page) => page.getByRole('list', { name: 'Steps, newest first' }).getByRole('listitem');
 
 /** The bolt holes of the motor mount, as if they lay on their side. */
 async function withWideHoles(page: Page) {
