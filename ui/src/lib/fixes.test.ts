@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Fix, ToolError } from './core';
-import { failureText, fateText, fixText, fixable, stepText } from './fixes';
+import { failureText, fateText, fixText, fixable, stepText, touchingFaces } from './fixes';
 import { setLocale, t } from './i18n/index.svelte';
 
 afterEach(() => setLocale('en'));
@@ -12,6 +12,16 @@ const radius = { ...at, field: 'radius', was_mm: 30, value_mm: 11.5 };
 describe('what failed, in plain words (F-214)', () => {
   it.each([
     [{ ...at }, 'The geometry kernel could not build Rounds in Box.'],
+    // Two sides that meet only along an edge (F-101), also when one face is on both.
+    [
+      { ...at, reference: 'edge(rounds.side[r.south], base.side[r.east])' },
+      'With Rounds, two sides of Box meet only along an edge, at rounds.side[r.south] and base.side[r.east]. A joint without a width can be neither printed nor exported.',
+    ],
+    [
+      { ...at, reference: 'edge(rounds.side, rounds.side)' },
+      'With Rounds, two sides of Box meet only along an edge, at rounds.side. A joint without a width can be neither printed nor exported.',
+    ],
+    [{ ...at, code: 'REF_AMBIGUOUS', reference: 'edge(a.end, b.end)' }, 'Rounds in Box refers to one face or edge, but there are several.'],
     [{ ...at, code: 'REF_NOT_FOUND', reference: 'pad.end' }, 'Rounds in Box refers to a face or an edge that is not there.'],
     [{ ...at, code: 'REF_AMBIGUOUS' }, 'Rounds in Box refers to one face or edge, but there are several.'],
     // The core's own check of a reference names the field that holds it.
@@ -26,6 +36,15 @@ describe('what failed, in plain words (F-214)', () => {
     [{ part: 'box', code: 'KERNEL_FAILED' }, 'Box could not be rebuilt.'],
   ])('%j', (fields, text) => {
     expect(failureText(error(fields), t)).toBe(text);
+  });
+});
+
+describe('two sides that meet only along an edge (F-101)', () => {
+  it('are told from the other failures by the edge the kernel names', () => {
+    const edge = 'edge(row[1]/a.side[r.south], b.side[r.east])';
+    expect(touchingFaces({ code: 'KERNEL_FAILED', reference: edge })).toEqual(['row[1]/a.side[r.south]', 'b.side[r.east]']);
+    expect(touchingFaces({ code: 'KERNEL_FAILED' })).toEqual([]);
+    expect(touchingFaces({ code: 'REF_AMBIGUOUS', reference: edge })).toEqual([]);
   });
 });
 
@@ -64,6 +83,17 @@ describe('what a fix does (F-214)', () => {
       { kind: 'remove', features: [at, { part: 'box', feature: 'boss' }, { part: 'box', feature: 'rib' }] },
       'Remove Rounds, Boss, and Rib',
       'Rounds, Boss und Rib entfernen',
+    ],
+    // For two sides that meet only along an edge (F-101).
+    [
+      { kind: 'join', sizes: [{ parameter: 'base_l', field: 'value', was_mm: 20, value_mm: 20.84 }] },
+      'Set base_l to 20.84 mm instead of 20 mm, so that the two sides hold together',
+      'base_l auf 20,84 mm statt 20 mm setzen, damit die beiden Seiten zusammenhalten',
+    ],
+    [
+      { kind: 'grow', face: 'rounds.side[r.south]', by_mm: 0.84 },
+      'Add 0.84 mm of material at rounds.side[r.south], so that the two sides hold together',
+      'Bei rounds.side[r.south] 0,84 mm Material ergänzen, damit die beiden Seiten zusammenhalten',
     ],
     // For what a print check finds (F-505).
     [{ kind: 'roof', holes: ['bore'], shape: 'teardrop' }, 'Give Bore a teardrop top', 'Bore oben zur Tropfenform zuspitzen'],
