@@ -1,13 +1,13 @@
 <script lang="ts">
   // Says beside a dialog's buttons that the core still works on the call: a
-  // rebuild can take seconds, and the buttons are off meanwhile. A quick
-  // answer shows nothing.
+  // rebuild can take seconds, and the buttons are off meanwhile. `text` says
+  // more than that, when there is more to say. A quick answer shows nothing.
   import { t } from '../lib/i18n/index.svelte';
 
-  let { busy }: { busy: boolean } = $props();
+  let { busy, text = t('form.working') }: { busy: boolean; text?: string } = $props();
 </script>
 
-{#if busy}<span class="working" role="status">{t('form.working')}</span>{/if}
+{#if busy}<span class="working" role="status">{text}</span>{/if}
 
 <style>
   .working {

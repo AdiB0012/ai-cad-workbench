@@ -12,6 +12,7 @@ use acw_checks::{Check, Status};
 use acw_core::transaction::NoJournal;
 use acw_core::{Author, ChangeSet, Intent, ProjectState, Transactions};
 use acw_print::Catalog;
+use acw_tools::geometry::Method;
 use acw_tools::{
     CommandPath, Confirmation, Context, Envelope, ErrorCode, Geometry, LibraryExecutor, MemoryLog,
     Registry, Request, SharedCatalog, Sinks, ToolError,
@@ -591,6 +592,103 @@ fn a_crash_is_reported_until_a_call_runs_the_check_again() {
     assert_eq!(again.failed, None);
     assert_eq!(again.checks.results[0].status, Status::Pass);
     assert_eq!(worker.asked().len(), 2);
+}
+
+/// The model may be let go of while the worker checks (ACW-191, NF-05): the
+/// question and its answer give what a call gives that waits for the worker.
+#[test]
+fn a_question_asked_beside_the_model_gives_what_a_call_gives() {
+    let worker = Worker::new();
+    let mut path = made_for_pla(&worker);
+    let question = path.checks_question("plate", &Check::ALL).unwrap();
+    assert_eq!(question.part(), "plate");
+    assert_eq!(question.method(), Method::Check);
+    assert_eq!(worker.asked().len(), 0, "the gate asks nobody by itself");
+    assert!(path.still_asked(&question));
+    let waiting = path.part_checks("plate", &Check::ALL, false).unwrap();
+    assert_eq!(waiting.waiting, OF_THE_WORKER);
+
+    path.answered(&question, Ok(ledge(90.0))).unwrap();
+    assert!(!path.still_asked(&question), "it has its answer");
+    assert_eq!(path.checks_question("plate", &Check::ALL), None);
+    let beside = path.part_checks("plate", &Check::ALL, false).unwrap();
+    assert!(beside.waiting.is_empty());
+
+    let mut path = made_for_pla(&worker);
+    let called = path.part_checks("plate", &Check::ALL, true).unwrap();
+    assert_eq!(called, beside);
+    assert_eq!(worker.asked(), [question.call().clone()]);
+}
+
+/// ACW-191: an answer shows only for the part it is about, as it was then.
+#[test]
+fn an_answer_for_an_older_version_never_shows_for_the_newer() {
+    let worker = Worker::new();
+    let mut path = made_for_pla(&worker);
+    let set = |path: &mut CommandPath, t: &str| {
+        let set = hand(path, "set_parameter", &json!({ "name": "t", "value": t }));
+        assert!(set.ok, "{set:?}");
+    };
+    let results = |path: &mut CommandPath| {
+        let checks = path.part_checks("plate", &Check::ALL, false).unwrap();
+        (checks.waiting.len(), checks.checks.results.len())
+    };
+    let old = path.checks_question("plate", &Check::ALL).unwrap();
+    set(&mut path, "5 mm");
+    assert!(!path.still_asked(&old));
+    path.answered(&old, Ok(ledge(90.0))).unwrap();
+    assert_eq!(results(&mut path), (7, 1), "only the core's own check");
+    let new = path.checks_question("plate", &Check::ALL).unwrap();
+    assert!(path.still_asked(&new));
+
+    // The part as it was brings its answer back.
+    set(&mut path, "4 mm");
+    assert_eq!(results(&mut path), (0, 8));
+    assert!(!path.still_asked(&new));
+
+    // Nor does an answer for another target, whose walls are thicker.
+    set(&mut path, "5 mm");
+    let petg = json!({ "printer": "bambu-lab-p1s", "material": "petg", "nozzle_mm": 0.6 });
+    let target = hand(&mut path, "set_target", &petg);
+    assert!(target.ok, "{target:?}");
+    assert!(!path.still_asked(&new));
+}
+
+/// A check the assistant calls meanwhile may end first. What stops the one
+/// beside the model then says nothing about the part.
+#[test]
+fn a_failure_never_takes_the_place_of_a_result() {
+    let worker = Worker::new();
+    let mut path = made_for_pla(&worker);
+    let question = path.checks_question("plate", &Check::ALL).unwrap();
+    let called = path.part_checks("plate", &Check::ALL, true).unwrap();
+    assert!(!path.still_asked(&question));
+    let late = ToolError::new(ErrorCode::LimitExceeded, "it took too long");
+    let told = path.answered(&question, Err(late.clone())).unwrap_err();
+    assert_eq!(told.code, ErrorCode::LimitExceeded);
+    let kept = path.part_checks("plate", &Check::ALL, false).unwrap();
+    assert_eq!(kept, called);
+
+    // Without a result it is reported, and nothing waits for ever.
+    let mut path = made_for_pla(&worker);
+    let question = path.checks_question("plate", &Check::ALL).unwrap();
+    path.answered(&question, Err(late)).unwrap_err();
+    let failed = path.part_checks("plate", &Check::ALL, false).unwrap();
+    assert!(failed.waiting.is_empty());
+    assert_eq!(failed.failed.unwrap().code, ErrorCode::LimitExceeded);
+    assert_eq!(path.checks_question("plate", &Check::ALL), None);
+}
+
+/// A part that cannot be checked has no question for the worker, and
+/// [`CommandPath::part_checks`] says why.
+#[test]
+fn a_part_that_cannot_be_checked_asks_nothing() {
+    let worker = Worker::new();
+    let mut path = project(&worker);
+    assert_eq!(path.checks_question("plate", &Check::ALL), None);
+    assert_eq!(path.ways_question("plate"), None);
+    assert_eq!(path.checks_question("lid", &Check::ALL), None);
+    assert_eq!(worker.asked().len(), 0);
 }
 
 /// The plate's build_volume result as `check_printability@1` gives it.

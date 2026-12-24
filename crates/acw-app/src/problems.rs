@@ -3,8 +3,8 @@
 //! problem report is made from it, and it never leaves the computer by
 //! itself.
 //!
-//! The files are in the app's log folder, next to the geometry worker's
-//! `geometry.log`:
+//! The files are in the app's log folder, next to `geometry.log` and
+//! `geometry-checks.log` of the two geometry workers:
 //!
 //! - `errors.log`: what the app reports, each crash of the app and of the
 //!   worker with its place in the code, and each start and end.
@@ -104,7 +104,9 @@ impl Problems {
     /// before ended as it should.
     pub fn start_run(&self) {
         let Some(kept) = &self.0 else { return };
-        self.worker_log().make_room(0);
+        for log in self.worker_logs() {
+            log.make_room(0);
+        }
         let now = clock::now();
         let version = env!("CARGO_PKG_VERSION");
         let left = match RunMark::start(&kept.folder, &now) {
@@ -242,10 +244,15 @@ impl Problems {
             .map_or_else(String::new, |kept| kept.calls.tail(most))
     }
 
-    /// The end of what the geometry worker wrote, at most `most` bytes. It
-    /// is as the worker wrote it: the report takes names and paths out.
-    pub fn worker(&self, most: usize) -> String {
-        self.worker_log().tail(most)
+    /// The end of what the geometry worker wrote, then of what the worker of
+    /// the print checks wrote, each at most `most` bytes. It is as they
+    /// wrote it: the report takes names and paths out.
+    pub fn workers(&self, most: usize) -> String {
+        let [worker, checks] = self.worker_logs().map(|log| log.tail(most));
+        if checks.is_empty() {
+            return worker;
+        }
+        format!("{worker}\nThe worker of the print checks:\n{checks}")
     }
 
     /// What takes private things out of the logs: a report goes through it
@@ -256,18 +263,24 @@ impl Problems {
             .map_or_else(Scrub::system, |kept| kept.scrub.clone())
     }
 
-    fn worker_log(&self) -> SizedLog {
+    fn worker_logs(&self) -> [SizedLog; 2] {
         let folder = self.0.as_ref().map(|kept| kept.folder.as_path());
-        SizedLog::new(
-            worker_log(folder.unwrap_or(Path::new(""))),
-            WORKER_LOG_LIMIT,
-        )
+        let log = worker_log(folder.unwrap_or(Path::new("")));
+        let checks = checks_log(&log);
+        [log, checks].map(|path| SizedLog::new(path, WORKER_LOG_LIMIT))
     }
 }
 
 /// The geometry worker's log in the app's log folder.
 pub fn worker_log(folder: &Path) -> PathBuf {
     folder.join("geometry.log")
+}
+
+/// The log of the worker of the print checks, beside the geometry worker's
+/// `log`. In one file the end of what a worker wrote before it crashed could
+/// be the other's.
+pub fn checks_log(log: &Path) -> PathBuf {
+    log.with_file_name("geometry-checks.log")
 }
 
 /// The line that says how often the one above came again.

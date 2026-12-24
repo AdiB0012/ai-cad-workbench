@@ -1,0 +1,224 @@
+//! Questions for the worker that need the model only at their start and end
+//! (NF-05; architecture, "Checks and targets").
+//!
+//! On a large part the print checks, or the ways to lay it on the plate,
+//! take the worker a minute. Whoever holds the model for that long keeps
+//! every other command waiting, a chat message too. So the gate writes the
+//! question down with all it takes to answer it, the caller lets go of the
+//! model and asks through [`Aside`], and gives the gate the answer
+//! afterwards. The gate keeps an answer by the part's version, how the part
+//! lies and the limits, as those of its own calls, so one for an older
+//! version is never shown for a newer.
+
+use acw_checks::orientation::request as ways_request;
+use acw_checks::{Check, Kept, Limits};
+use acw_core::ProjectState;
+use acw_core::rebuild::{as_modeled, lies, version};
+use serde_json::Value;
+
+use super::Gate;
+use super::checks::{Failed, check_error, core_error};
+use super::orientation::{self, ways_key};
+use crate::error::{ErrorCode, ToolError};
+
+/// Asks the geometry worker beside the model: on another worker than the
+/// one that rebuilds, so neither waits for the other.
+pub trait Aside: Send + Sync {
+    /// The worker's answer to `question`. `needed` is asked again and again
+    /// while the worker is at it; once it says no, the worker is stopped and
+    /// there is no answer.
+    fn ask(
+        &self,
+        question: &Question,
+        needed: &dyn Fn() -> bool,
+    ) -> Option<Result<Value, ToolError>>;
+}
+
+/// The worker's method a [`Question`] goes to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Method {
+    /// As [`super::Geometry::check`].
+    Check,
+    /// As [`super::Geometry::query`].
+    Query,
+}
+
+/// What the worker is asked about one part, with the part as it is then.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Question {
+    part: String,
+    about: About,
+    call: Value,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum About {
+    /// These print checks of the part, against these limits (F-504).
+    Checks {
+        version: String,
+        lies: String,
+        limits: Limits,
+        checks: Vec<Check>,
+    },
+    /// The ways to lay the part on the plate, or the one on `face`, kept
+    /// under `key` (F-506).
+    Ways { key: String, face: Option<String> },
+}
+
+impl Question {
+    /// `checks` of the part `request` carries. `None` when the worker has
+    /// none of them to run.
+    pub(super) fn checks(
+        part: &str,
+        request: &Value,
+        limits: &Limits,
+        checks: &[Check],
+    ) -> Option<Self> {
+        let spec = acw_checks::worker_request(limits, checks)?;
+        let mut call = request.clone();
+        if let Some(fields) = call.as_object_mut() {
+            fields.insert("checks".into(), spec);
+        }
+        Some(Self {
+            part: part.to_string(),
+            about: About::Checks {
+                version: version(request),
+                lies: lies(request),
+                limits: limits.clone(),
+                checks: checks.to_vec(),
+            },
+            call,
+        })
+    }
+
+    /// The ways to lay the part of `request` down, or the one way on `face`.
+    pub(super) fn ways(part: &str, request: &Value, limits: &Limits, face: Option<&str>) -> Self {
+        let mut call = as_modeled(request);
+        if let Some(fields) = call.as_object_mut() {
+            fields.insert("measure".into(), ways_request(limits, face));
+        }
+        Self {
+            part: part.to_string(),
+            about: About::Ways {
+                key: ways_key(request, limits, face),
+                face: face.map(str::to_string),
+            },
+            call,
+        }
+    }
+
+    pub fn part(&self) -> &str {
+        &self.part
+    }
+
+    pub fn method(&self) -> Method {
+        match self.about {
+            About::Checks { .. } => Method::Check,
+            About::Ways { .. } => Method::Query,
+        }
+    }
+
+    /// The request the worker gets.
+    pub fn call(&self) -> &Value {
+        &self.call
+    }
+}
+
+impl Gate {
+    /// Who answers a [`Question`] while the model is let go of. `None` when
+    /// the gate's geometry has nobody for it.
+    pub fn aside(&self) -> Option<std::sync::Arc<dyn Aside>> {
+        self.geometry.aside()
+    }
+
+    /// Whether `state` would ask `question` now: its part is as it was then,
+    /// is made for the same limits, and nobody has the answer yet.
+    pub fn still_asked(&mut self, state: &ProjectState, question: &Question) -> bool {
+        let part = question.part.as_str();
+        let (Ok(request), Ok(limits)) = (self.wanted(state, part), Self::limits_now(state, part))
+        else {
+            return false;
+        };
+        match &question.about {
+            About::Checks {
+                version: asked,
+                lies: lay,
+                limits: then,
+                checks,
+            } => {
+                let (version, lies) = (version(&request), lies(&request));
+                let mut open = false;
+                for &check in checks {
+                    let key = Kept::key(&version, &lies, check, &limits);
+                    if key != Kept::key(asked, lay, check, then) {
+                        return false;
+                    }
+                    open |= !matches!(self.checks.get(&key), Some(Ok(_)));
+                }
+                open
+            }
+            About::Ways { key, face } => {
+                let lies_there =
+                    face.is_none() || orientation::face_of(&request) == face.as_deref();
+                lies_there
+                    && ways_key(&request, &limits, face.as_deref()) == *key
+                    && !matches!(self.ways.get(key), Some(Ok(_)))
+            }
+        }
+    }
+
+    /// Keeps what the worker answered to `question`, or why it could not,
+    /// which it returns. A failure never takes the place of a result.
+    pub fn answered(
+        &mut self,
+        question: &Question,
+        answer: Result<Value, ToolError>,
+    ) -> Result<(), ToolError> {
+        let part = question.part.as_str();
+        let answer = answer.map_err(|err| check_error(part, err));
+        match &question.about {
+            About::Checks {
+                version,
+                lies,
+                limits,
+                checks,
+            } => {
+                let room = acw_checks::WORKER.len() * self.room;
+                let key = |check: Check| Kept::key(version, lies, check, limits);
+                let results = answer.and_then(|answer| {
+                    acw_checks::read_answer(limits, checks, &answer).map_err(|err| {
+                        ToolError::new(ErrorCode::CheckFailed, err.to_string()).in_part(part)
+                    })
+                });
+                match results {
+                    Ok(results) => {
+                        for result in results {
+                            self.checks.put(key(result.check), Ok(result), room);
+                        }
+                        Ok(())
+                    }
+                    Err(err) => {
+                        for &check in checks {
+                            let key = key(check);
+                            if !matches!(self.checks.get(&key), Some(Ok(_))) {
+                                self.checks.put(key, Err(Failed::of(err.clone())), room);
+                            }
+                        }
+                        Err(err)
+                    }
+                }
+            }
+            About::Ways { key, .. } => {
+                let ways = answer.and_then(|answer| {
+                    acw_checks::orientation::read(&answer).map_err(|err| core_error(part, &err))
+                });
+                let failed = ways.as_ref().err().cloned();
+                if failed.is_none() || !matches!(self.ways.get(key), Some(Ok(_))) {
+                    self.ways
+                        .put(key.clone(), ways.map_err(Failed::of), self.room);
+                }
+                failed.map_or(Ok(()), Err)
+            }
+        }
+    }
+}

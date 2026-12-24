@@ -615,14 +615,19 @@ fn a_problem_report_holds_no_key_no_name_no_code_and_nothing_said() {
         );
     }
     // What a worker and another program may write.
-    std::fs::write(
-        dir.path().join("logs/geometry.log"),
-        format!(
-            "Traceback (most recent call last):\n  File \"{folder}/acw_geometry/blends.py\", \
-             line 41, in fillet\nOSError: {folder}/mesh.bin, key {PLAIN_KEY}\n"
-        ),
-    )
-    .unwrap();
+    for (log, code) in [
+        ("geometry.log", "blends.py\", line 41, in fillet"),
+        ("geometry-checks.log", "printing.py\", line 7, in check"),
+    ] {
+        std::fs::write(
+            dir.path().join("logs").join(log),
+            format!(
+                "Traceback (most recent call last):\n  File \"{folder}/acw_geometry/{code}\n\
+                 OSError: {folder}/mesh.bin, key {PLAIN_KEY}\n"
+            ),
+        )
+        .unwrap();
+    }
     std::fs::write(
         project.join("notes.md"),
         format!(
@@ -679,6 +684,14 @@ fn a_problem_report_holds_no_key_no_name_no_code_and_nothing_said() {
         (
             "geometry.txt",
             "acw_geometry/blends.py\", line 41, in fillet",
+        ),
+        (
+            "geometry.txt",
+            "\nThe worker of the print checks:\nTraceback",
+        ),
+        (
+            "geometry.txt",
+            "acw_geometry/printing.py\", line 7, in check",
         ),
         ("calls.txt", "\"did\":\"set_parameter@1\""),
         ("calls.txt", "\"value\":\"4 mm\""),
