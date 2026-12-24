@@ -274,7 +274,7 @@ for (const theme of ['light', 'dark'] as const) {
 test('the view menu lists the views with their keys, and marks the one that shows', async ({ page }) => {
   await openCar(page);
   await viewMenu(page).click();
-  const menu = page.getByRole('menu', { name: 'Standard views and lines' });
+  const menu = page.getByRole('menu', { name: 'Standard views, lines and labels' });
   const items = menu.getByRole('menuitemradio');
   const lines = menu.getByRole('group', { name: 'Lines between smooth faces' }).getByRole('menuitemradio');
   await expect(lines).toHaveText(['Like sharp edges', 'Lighter', 'Hidden']);

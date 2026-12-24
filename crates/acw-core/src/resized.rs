@@ -1,0 +1,436 @@
+//! The sizes a change alters, and the faces each one acts at (F-109, F-205).
+//!
+//! The viewport writes "+3.00 mm" beside the face a new thickness moves. The
+//! core works out both: the numbers are those of the two rebuild requests,
+//! with every parameter, fit and strength rule already in them, so a new
+//! target says the same here as in the list of what it changed (F-805), and
+//! no number comes from the window (AD-04).
+//!
+//! A size is a length or an angle that says how large something is or how
+//! far apart things stand. A position, a turn and a count are none.
+
+use std::collections::BTreeMap;
+
+use serde::Deserialize;
+use serde_json::Value;
+
+use crate::graph::{Entity, Feature, PartGraph};
+use crate::names::{FaceName, Role, Tail};
+use crate::params::Evaluation;
+use crate::rebuild::part_build;
+use crate::state::ProjectState;
+use crate::units::Dimension;
+
+/// The app shows two decimals (NF-21): a smaller change would read as none.
+const SHOWN: f64 = 0.005;
+
+/// What a size is measured in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unit {
+    Mm,
+    Deg,
+}
+
+/// One size of a feature before and after a change.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Resized {
+    pub feature: String,
+    /// The size as the rebuild request names it, such as `distance_mm` or
+    /// `linear.spacing_mm`; for a sketch's curve with the curve's id in
+    /// front, such as `plate.length_mm`.
+    pub size: String,
+    pub unit: Unit,
+    pub was: f64,
+    pub now: f64,
+    /// Where it acts, the best place first.
+    places: Vec<Place>,
+}
+
+impl Resized {
+    /// The faces of `names` it acts at: those of the best place that has
+    /// any, in the order given. A size whose places are all cut away acts at
+    /// what is left of its feature, and one without any face at none.
+    pub fn faces<'n>(&self, names: impl Iterator<Item = &'n str> + Clone) -> Vec<&'n str> {
+        let parsed: Vec<(&str, FaceName)> = names
+            .filter_map(|text| Some((text, FaceName::parse(text).ok()?)))
+            .collect();
+        let made_by = self.places.iter().map(|place| Place {
+            feature: place.feature.clone(),
+            at: At::Any,
+        });
+        let mut found = self.places.iter().cloned().chain(made_by).map(|place| {
+            let faces = parsed.iter().filter(|(_, name)| place.holds(name));
+            faces.map(|(text, _)| *text).collect::<Vec<_>>()
+        });
+        found.find(|faces| !faces.is_empty()).unwrap_or_default()
+    }
+}
+
+/// Faces one feature makes.
+#[derive(Debug, Clone, PartialEq)]
+struct Place {
+    feature: String,
+    at: At,
+}
+
+impl Place {
+    fn holds(&self, name: &FaceName) -> bool {
+        name.feature == self.feature
+            && match (&self.at, &name.tail) {
+                (At::Any, _) | (At::Copy, Tail::Copy(_)) => true,
+                (At::Role(word), Tail::Role(role)) => role.word() == *word,
+                (At::Side(curve), Tail::Role(Role::Side(id))) => id == curve,
+                _ => false,
+            }
+    }
+}
+
+/// Which of a feature's faces.
+#[derive(Debug, Clone, PartialEq)]
+enum At {
+    /// Those with this role, such as `end` or `wall`.
+    Role(&'static str),
+    /// The one swept from this curve, or on this hand.
+    Side(String),
+    /// Those of a pattern's or a mirror's copies.
+    Copy,
+    Any,
+}
+
+/// How the table below names a place: `side:left` is `f.side[left]`, `copy`
+/// any `f[1]/...`, and any other word a role.
+fn at(place: &'static str) -> At {
+    match place.strip_prefix("side:") {
+        Some(curve) => At::Side(curve.to_string()),
+        None if place == "copy" => At::Copy,
+        None => At::Role(place),
+    }
+}
+
+/// The sizes a feature's request holds, by its type: the path to the number
+/// and the faces it acts at, the best first (Appendix B, 4.3). The unit is
+/// the end of the name. A type without a row has no sizes to show.
+fn sizes_of(kind: &str) -> &'static [(&'static str, &'static [&'static str])] {
+    match kind {
+        "extrude" => &[("distance_mm", &["end", "start"])],
+        "revolve" => &[("angle_deg", &["end", "start"])],
+        "fillet" => &[("radius_mm", &["face"])],
+        "chamfer" => &[("distance_mm", &["face"]), ("distance2_mm", &["face"])],
+        "shell" => &[("thickness_mm", &["inner"])],
+        "pattern" => &[
+            ("linear.spacing_mm", &["copy"]),
+            ("polar.angle_deg", &["copy"]),
+        ],
+        "mirror" => &[("plane.offset_mm", &["copy"])],
+        "hole" => &[
+            ("diameter_mm", &["wall"]),
+            ("depth_mm", &["floor", "seat"]),
+            ("nut_flats_mm", &["nut"]),
+            ("nut_depth_mm", &["nut"]),
+            ("opening_d_mm", &["opening"]),
+        ],
+        "pin" | "alignment_pin" => &[
+            ("diameter_mm", &["outer", "wall"]),
+            ("length_mm", &["top", "floor"]),
+            ("chamfer_mm", &["chamfer"]),
+        ],
+        "dovetail" => &[
+            ("neck_mm", &["side:left", "side:right"]),
+            ("depth_mm", &["top", "floor"]),
+        ],
+        // A hook's length runs to its barb's underside, a catch's to its end.
+        "snap_fit" => &[
+            ("length_mm", &["under", "side:front"]),
+            ("width_mm", &["side:left", "side:right"]),
+            ("undercut_mm", &["side:front"]),
+            ("thickness_mm", &["side:back"]),
+            ("depth_mm", &["floor"]),
+        ],
+        "split_joint" => &[("length_mm", &["end", "start"])],
+        "standard_part" => &[
+            ("nominal.length_mm", &["bottom"]),
+            ("nominal.d_mm", &["shank", "bore", "outer"]),
+            ("nominal.outer_d_mm", &["outer"]),
+        ],
+        _ => &[],
+    }
+}
+
+/// The sizes of `part` that turning `before` into `after` changes, in the
+/// order of its features. Only a feature both sides build, as the same type,
+/// is compared: what the change adds or takes away has no size to compare.
+/// A part one side does not have, or whose graph the core refuses, has none:
+/// its rebuild says why.
+pub fn sizes(
+    part: &str,
+    (before, was): (&ProjectState, &Evaluation),
+    (after, now): (&ProjectState, &Evaluation),
+) -> Vec<Resized> {
+    let (Some(was), Some(now)) = (Side::of(before, part, was), Side::of(after, part, now)) else {
+        return Vec::new();
+    };
+    let mut changed = Vec::new();
+    for (id, feature) in &now.features {
+        let old = was.features.iter().find(|(old, _)| old == id);
+        let Some((_, old)) = old.filter(|(_, old)| old["type"] == feature["type"]) else {
+            continue;
+        };
+        let measured = now.sizes(id, feature);
+        let earlier = was.sizes(id, old);
+        changed.extend(measured.into_iter().filter_map(|size| {
+            let was = earlier.iter().find(|e| e.size == size.size)?.now;
+            ((size.now - was).abs() >= SHOWN).then_some(Resized { was, ..size })
+        }));
+    }
+    changed
+}
+
+/// One side of the change: the part's features as the rebuild gets them, and
+/// as the file holds them, for the shapes and outlines the core draws itself.
+struct Side<'a> {
+    features: Vec<(String, Value)>,
+    graph: PartGraph,
+    values: &'a Evaluation,
+}
+
+impl<'a> Side<'a> {
+    fn of(state: &ProjectState, part: &str, values: &'a Evaluation) -> Option<Self> {
+        let request = part_build(state, part, values).ok()??.request;
+        let features = request.get("features")?.as_array()?;
+        let named = |f: &Value| Some((f.get("id")?.as_str()?.to_string(), f.clone()));
+        Some(Self {
+            features: features.iter().filter_map(named).collect(),
+            graph: PartGraph::deserialize(state.part(part)?).ok()?,
+            values,
+        })
+    }
+
+    /// The sizes of feature `id`, each with `was` the same as `now`.
+    fn sizes(&self, id: &str, feature: &Value) -> Vec<Resized> {
+        let kind = feature["type"].as_str().unwrap_or_default();
+        if kind == "sketch" {
+            return self.sketch(id, feature);
+        }
+        let own = |places: &[&'static str]| -> Vec<Place> {
+            let place = |&word| Place {
+                feature: id.to_string(),
+                at: at(word),
+            };
+            places.iter().map(place).collect()
+        };
+        let mut sizes: Vec<Resized> = sizes_of(kind)
+            .iter()
+            .filter_map(|&(path, places)| {
+                let number = path.split('.').try_fold(feature, |v, key| v.get(key))?;
+                Some(size(id, path, number.as_f64()?, own(places)))
+            })
+            .collect();
+        // The request holds a joint's outline, not the sizes it is drawn from.
+        if let Some(Feature::SplitJoint(joint)) = self.written(id) {
+            let across: &[&'static str] = &["side:front", "side:back", "outer"];
+            for (name, source, places) in [
+                ("width_mm", &joint.width, across),
+                ("depth_mm", &joint.depth, &["top", "floor"]),
+            ] {
+                let mm = source.as_deref().and_then(|source| self.length(source));
+                sizes.extend(mm.map(|mm| size(id, name, mm, own(places))));
+            }
+        }
+        sizes
+    }
+
+    /// The feature as the file holds it.
+    fn written(&self, id: &str) -> Option<&Feature> {
+        self.graph.features.iter().find(|f| f.common().id == id)
+    }
+
+    fn length(&self, source: &str) -> Option<f64> {
+        self.values.resolve(source, Dimension::LENGTH).ok()
+    }
+
+    /// The sizes of a sketch: how far its plane stands off a base plane, and
+    /// its curves' own. They act at the faces the sketch's users make of it.
+    fn sketch(&self, id: &str, request: &Value) -> Vec<Resized> {
+        let users = self.users(id);
+        let mut sizes = Vec::new();
+        if let Some(offset) = request["on"]["offset_mm"].as_f64() {
+            let places = users.iter().map(|user| user.cap()).collect();
+            sizes.push(size(id, "on.offset_mm", offset, places));
+        }
+        let Some(Feature::Sketch(sketch)) = self.written(id) else {
+            return sizes;
+        };
+        let drawn = request["entities"].as_array();
+        let drawn: BTreeMap<&str, &Value> = drawn
+            .into_iter()
+            .flatten()
+            .filter_map(|e| Some((e["id"].as_str()?, e)))
+            .collect();
+        for entity in &sketch.entities {
+            let curve = entity.id();
+            for (name, mm, side) in self.curve(entity, drawn.get(curve).copied()) {
+                let swept = match side {
+                    Some(side) => format!("{curve}.{side}"),
+                    None => curve.to_string(),
+                };
+                let places = users.iter().map(|user| user.side(&swept)).collect();
+                sizes.push(size(id, &format!("{curve}.{name}"), mm, places));
+            }
+        }
+        sizes
+    }
+
+    /// A curve's sizes in mm, each with the side of a shape it moves. `drawn`
+    /// is a line, an arc or a circle as the request holds it.
+    fn curve(
+        &self,
+        entity: &Entity,
+        drawn: Option<&Value>,
+    ) -> Vec<(&'static str, f64, Option<&'static str>)> {
+        let point = |key: &str| -> Option<[f64; 2]> {
+            let (_, curve) = drawn?.as_object()?.iter().find(|(key, _)| *key != "id")?;
+            let at = curve.get(key)?.as_array()?;
+            Some([at.first()?.as_f64()?, at.get(1)?.as_f64()?])
+        };
+        let shape = |sizes: &[(&'static str, Option<&str>, &'static str)]| {
+            let length = |&(name, source, side): &(&'static str, Option<&str>, &'static str)| {
+                Some((name, self.length(source?)?, Some(side)))
+            };
+            sizes.iter().filter_map(length).collect()
+        };
+        match entity {
+            Entity::Point(_) => Vec::new(),
+            Entity::Line(_) => {
+                let length = point("from_mm").zip(point("to_mm"));
+                let length = length.map(|([ax, ay], [bx, by])| (bx - ax).hypot(by - ay));
+                length
+                    .map(|mm| ("length_mm", mm, None))
+                    .into_iter()
+                    .collect()
+            }
+            Entity::Arc(_) => {
+                let radius = point("from_mm")
+                    .zip(point("through_mm"))
+                    .zip(point("to_mm"))
+                    .and_then(|((a, b), c)| radius(a, b, c));
+                radius
+                    .map(|mm| ("radius_mm", mm, None))
+                    .into_iter()
+                    .collect()
+            }
+            Entity::Circle(e) => {
+                let d = self.length(&e.circle.d);
+                d.map(|mm| ("d_mm", mm, None)).into_iter().collect()
+            }
+            Entity::Rect(e) => shape(&[
+                ("length_mm", Some(&e.rect.length), "east"),
+                ("width_mm", Some(&e.rect.width), "north"),
+                (
+                    "corner_radius_mm",
+                    e.rect.corner_radius.as_deref(),
+                    "north_east",
+                ),
+            ]),
+            Entity::Slot(e) => shape(&[
+                ("between_centres_mm", Some(&e.slot.between_centres), "east"),
+                ("width_mm", Some(&e.slot.width), "north"),
+            ]),
+            Entity::Polygon(e) => shape(&[
+                ("across_flats_mm", e.polygon.across_flats.as_deref(), "s1"),
+                (
+                    "across_corners_mm",
+                    e.polygon.across_corners.as_deref(),
+                    "s1",
+                ),
+            ]),
+        }
+    }
+
+    /// The features built from sketch `id`'s curves.
+    fn users(&self, id: &str) -> Vec<User> {
+        let uses = |(feature, request): &(String, Value)| {
+            let profiles = request["profiles"].as_array();
+            let place = profiles.and_then(|all| {
+                let at = all.iter().position(|p| p.as_str() == Some(id))?;
+                Some(match at {
+                    0 => Section::First,
+                    at if at + 1 == all.len() => Section::Last,
+                    _ => Section::Between,
+                })
+            });
+            let whole = (request["profile"].as_str() == Some(id)).then_some(Section::First);
+            // A sweep ends where its path does, so a longer path moves its end.
+            let path = (request["path"].as_str() == Some(id)).then_some(Section::Last);
+            Some(User {
+                feature: feature.clone(),
+                section: whole.or(place).or(path)?,
+            })
+        };
+        self.features.iter().filter_map(uses).collect()
+    }
+}
+
+/// A feature that uses a sketch, and what the sketch is to it.
+struct User {
+    feature: String,
+    section: Section,
+}
+
+#[derive(Clone, Copy)]
+enum Section {
+    /// The only one, or a loft's first: it names the sides.
+    First,
+    /// Within a loft.
+    Between,
+    /// A loft's last one, or the path of a sweep.
+    Last,
+}
+
+impl User {
+    fn place(&self, at: At) -> Place {
+        Place {
+            feature: self.feature.clone(),
+            at,
+        }
+    }
+
+    /// The faces that lie in the sketch's plane.
+    fn cap(&self) -> Place {
+        self.place(At::Role(match self.section {
+            Section::First => "start",
+            Section::Between => "side",
+            Section::Last => "end",
+        }))
+    }
+
+    /// The face swept from `curve`.
+    fn side(&self, curve: &str) -> Place {
+        match self.section {
+            Section::First => self.place(At::Side(curve.to_string())),
+            Section::Between | Section::Last => self.cap(),
+        }
+    }
+}
+
+fn size(feature: &str, name: &str, value: f64, places: Vec<Place>) -> Resized {
+    Resized {
+        feature: feature.to_string(),
+        size: name.to_string(),
+        unit: if name.ends_with("_deg") {
+            Unit::Deg
+        } else {
+            Unit::Mm
+        },
+        was: value,
+        now: value,
+        places,
+    }
+}
+
+/// The radius of the circle through three points, unless they lie in line.
+fn radius(a: [f64; 2], b: [f64; 2], c: [f64; 2]) -> Option<f64> {
+    let side = |p: [f64; 2], q: [f64; 2]| (q[0] - p[0]).hypot(q[1] - p[1]);
+    let twice_area = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+    let radius = side(a, b) * side(b, c) * side(c, a) / (2.0 * twice_area.abs());
+    radius.is_finite().then_some(radius)
+}

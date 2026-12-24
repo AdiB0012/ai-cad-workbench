@@ -13,6 +13,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use acw_core::resized::{self, Unit};
 use acw_core::{Evaluation, ProjectState};
 use acw_print::Target;
 use acw_rules::mass::BodyGeometry;
@@ -47,6 +48,9 @@ pub struct PreviewView {
     /// Each loft the change makes swing out too far between two of its
     /// profiles (F-101), by part in the staged model's order.
     pub swings: Vec<LoftSwing>,
+    /// Each size the change alters, with the ghost's faces it acts at, by
+    /// part and feature in the staged model's order (F-109).
+    pub sizes: Vec<SizeChange>,
     /// The ghost: each part the change adds or alters, as the staged model
     /// builds it, in the staged model's order (F-109).
     pub meshes: Vec<PartMesh>,
@@ -93,6 +97,22 @@ pub struct LoftSwing {
     pub stray_mm: f64,
     /// The ids of the two profiles.
     pub between: [String; 2],
+}
+
+/// A size the change alters, as the viewport writes it beside the model.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct SizeChange {
+    pub part: String,
+    pub feature: String,
+    /// The size, such as `distance_mm` or `outline.width_mm`.
+    pub size: String,
+    /// How much larger it gets, below zero when it gets smaller.
+    pub change: f64,
+    /// `mm` or `deg`.
+    pub unit: &'static str,
+    /// The names of the ghost's faces it acts at. None when the ghost has
+    /// none, as while the part waits for its rebuild.
+    pub faces: Vec<String>,
 }
 
 /// A part the change adds, removes or alters.
@@ -318,9 +338,48 @@ pub fn view(was: Side<'_>, now: Side<'_>, ghost: Vec<PartMesh>) -> PreviewView {
         places,
         parts,
         swings,
+        sizes: size_changes(committed, staged, &ghost),
         meshes: ghost,
         plates: Vec::new(),
     }
+}
+
+/// Each size of the ghost's parts that the change alters.
+fn size_changes(
+    committed: &ProjectState,
+    staged: &ProjectState,
+    ghost: &[PartMesh],
+) -> Vec<SizeChange> {
+    if ghost.is_empty() {
+        return Vec::new();
+    }
+    let (was, now) = (committed.params().evaluate(), staged.params().evaluate());
+    let mut changes = Vec::new();
+    for mesh in ghost {
+        let names = mesh.bodies.iter().flat_map(|body| &body.faces).flatten();
+        let names = names.map(String::as_str);
+        for size in resized::sizes(&mesh.part, (committed, &was), (staged, &now)) {
+            let mut faces: Vec<String> = Vec::new();
+            for face in size.faces(names.clone()) {
+                // The pieces of a split face share its name.
+                if !faces.iter().any(|known| known == face) {
+                    faces.push(face.to_string());
+                }
+            }
+            changes.push(SizeChange {
+                part: mesh.part.clone(),
+                feature: size.feature,
+                size: size.size,
+                change: size.now - size.was,
+                unit: match size.unit {
+                    Unit::Mm => "mm",
+                    Unit::Deg => "deg",
+                },
+                faces,
+            });
+        }
+    }
+    changes
 }
 
 /// Each parameter whose expression changed, and each whose value changed
