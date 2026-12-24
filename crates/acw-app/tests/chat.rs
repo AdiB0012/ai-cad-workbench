@@ -827,6 +827,72 @@ fn an_approved_plan_is_built_measured_and_accepted_as_one_step() {
     assert_eq!(err["code"], "no_review");
 }
 
+/// ACW-130, "Done when" (F-901, UC-10): a brief brings a project plan on a
+/// card, and nothing changes until the user accepts it, here with an edit of
+/// their own. A second one is declined.
+#[test]
+fn a_proposed_project_plan_waits_for_the_user_and_is_their_edit() {
+    let car = json!({
+        "items": [{ "id": "floor" }, { "id": "motor_mount", "needs": ["floor"] }],
+        "questions": [{ "id": "motor", "question": "Which motor?", "proposal": "A 3650",
+                        "blocks": ["motor_mount"] }]
+    });
+    let wing = json!({ "items": [{ "id": "rear_wing", "needs": ["floor"] }] });
+    let model = Arc::new(Scripted::new(
+        "scripted model",
+        [
+            Script::reply(&["Here is a plan."]).calling("propose_project_plan", car),
+            Script::reply(&["With a wing."]).calling("propose_project_plan", wing),
+        ],
+    ));
+    let s = session(Some(Arc::clone(&model)));
+    s.invoke("chat_send", json!({ "text": "Plan a 1:7 F1 car with me." }))
+        .unwrap();
+    s.next_chat();
+    let proposed = s.next_chat();
+    assert!(proposed["turn"].is_null());
+    assert_eq!(proposed["waiting"], "project_plan");
+    let card = &proposed["proposals"][0];
+    assert_eq!(card["state"], "proposed");
+    let before = s.invoke("project_snapshot", json!({})).unwrap();
+    assert_eq!(before["slices"]["plan"]["items"], json!([]));
+
+    let mut plan = card["plan"].clone();
+    plan["questions"][0]["answer"] = json!("A 2845");
+    let accept = |plan: &Value| {
+        let args = json!({ "reply": card["reply"], "plan": plan, "label": "Project plan",
+                           "based_on": before["slices"]["project"]["revision"] });
+        s.invoke("chat_proposal_accept", args).unwrap()
+    };
+    // A plan that cannot be kept is an answer, and the card still waits.
+    let mut circle = plan.clone();
+    circle["items"][0]["needs"] = json!(["motor_mount"]);
+    let refused = accept(&circle);
+    assert_eq!(refused["result"]["ok"], false);
+    assert_eq!(refused["result"]["error"]["code"], "INVALID_INPUT");
+    assert_eq!(accept(&plan)["result"]["ok"], true);
+    let kept = s.invoke("project_snapshot", json!({})).unwrap()["slices"].clone();
+    assert_eq!(kept["chat"]["proposals"][0]["state"], "accepted");
+    assert_eq!(kept["chat"]["proposals"][0]["edited"], true);
+    assert_eq!(kept["plan"]["next"], json!(["floor"]));
+    assert_eq!(kept["plan"]["questions"][0]["answer"], "A 2845");
+    assert_eq!(kept["history"]["undo"], json!(["Project plan"]));
+
+    while s.patches.recv_timeout(Duration::from_millis(200)).is_ok() {}
+    s.invoke("chat_send", json!({ "text": "Add a rear wing." }))
+        .unwrap();
+    s.next_chat();
+    let change = s.next_chat();
+    let card = &change["proposals"][1];
+    assert_eq!(card["plan"]["items"].as_array().unwrap().len(), 3);
+    s.invoke("chat_proposal_decline", json!({ "reply": card["reply"] }))
+        .unwrap();
+    let after = s.invoke("project_snapshot", json!({})).unwrap()["slices"].clone();
+    assert_eq!(after["chat"]["proposals"][1]["state"], "declined");
+    assert_eq!(after["chat"]["waiting"], Value::Null);
+    assert_eq!(after["plan"], kept["plan"]);
+}
+
 /// ACW-37: a rejected build keeps nothing, and the next message starts
 /// afresh in Clarify (F-204, F-205).
 #[test]
