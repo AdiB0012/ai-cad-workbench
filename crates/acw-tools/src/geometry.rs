@@ -126,6 +126,13 @@ pub trait Geometry {
             "this session has no geometry worker, so nothing can be checked",
         ))
     }
+
+    /// How often the worker behind it was started; 0 without one. The first
+    /// call after a start waits for the kernel to load, which is no part of
+    /// a rebuild's own time.
+    fn starts(&self) -> u32 {
+        0
+    }
 }
 
 /// No geometry worker: every rebuild is refused. A session that cannot

@@ -40,7 +40,8 @@ describe('mocked core', () => {
       [1, 2],
     ]);
     // The first patch also says the library is open, as the core's first
-    // one does at start (F-500, F-502), and gives each part's checks (F-504).
+    // one does at start (F-500, F-502), and gives each part's checks (F-504)
+    // and what their rebuild took (NF-02).
     expect(Object.keys(patches[0]?.set ?? {}).sort()).toEqual([
       'checks',
       'history',
@@ -51,6 +52,7 @@ describe('mocked core', () => {
       'plates',
       'printers',
       'project',
+      'rebuild',
       'recent',
       'targets',
     ]);

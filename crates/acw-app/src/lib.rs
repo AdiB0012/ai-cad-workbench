@@ -34,6 +34,7 @@ pub mod prints;
 pub mod privacy;
 pub mod problem_report;
 pub mod problems;
+pub mod rebuild_time;
 pub mod recent;
 pub mod report;
 pub mod scrub;

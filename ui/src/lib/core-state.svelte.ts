@@ -50,6 +50,7 @@ import type {
   TargetChoices,
   Selected,
   ProjectInfo,
+  RebuildView,
   RecentView,
   RecoveryView,
   ReportView,
@@ -158,6 +159,8 @@ export class CoreState {
    * and the ghost the viewport draws of it (F-205). The core's preview slice.
    */
   pendingChange = $state<PreviewView | null>(null);
+  /** How long the last rebuild took: the core's rebuild slice. */
+  rebuild = $state<RebuildView | null>(null);
   /** The last failure, or the finding the user wants fixed, and the fixes the core found for it (F-214, F-505): the core's fixes slice. */
   fixes = $state<FixesView | null>(null);
   /** A fix is under preview: it holds the staged workspace, so no turn and no edit starts until the user applies it or goes back. */
@@ -366,6 +369,7 @@ export class CoreState {
     if (set.costs !== undefined) this.costs = set.costs;
     if (set.targets !== undefined) this.targets = set.targets;
     if (set.checks !== undefined) this.checks = set.checks;
+    if (set.rebuild !== undefined) this.rebuild = set.rebuild;
     if (set.target_change !== undefined) this.targetChange = set.target_change;
     if (set.first_run !== undefined) this.firstRun = set.first_run;
     if (set.slicer !== undefined) this.slicer = set.slicer;

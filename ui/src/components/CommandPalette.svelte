@@ -1,31 +1,37 @@
 <script lang="ts">
-  // The Ctrl+K command palette: every registered action, found by typing
-  // (spec section 7, key interactions; NF-20).
+  // The Ctrl+K command palette: every registered action, and the parts,
+  // features and parameters of the open project, found by typing (spec
+  // section 7, key interactions; NF-20). The header's search field opens it.
   import { getContext, onMount } from 'svelte';
   import type { Actions } from '../lib/actions';
+  import type { CoreState } from '../lib/core-state.svelte';
   import { locale, t } from '../lib/i18n/index.svelte';
-  import { paletteEntries, type PaletteEntry } from '../lib/palette';
+  import { goTo, searchEntries, type SearchResult } from '../lib/search';
   import { shortcutLabel } from '../lib/shortcuts';
   import type { View } from '../lib/view.svelte';
   import Icon from './Icon.svelte';
   import Modal from './Modal.svelte';
 
   const actions = getContext<Actions>('actions');
+  const core = getContext<CoreState>('core');
   const view = getContext<View>('view');
 
   let query = $state('');
   let active = $state(0);
   let list: HTMLUListElement | undefined = $state();
-  const entries = $derived(paletteEntries(actions, query, t, locale()));
-  const current = $derived<PaletteEntry | undefined>(entries[active]);
+  const found = $derived(searchEntries(actions, core, query, t, locale()));
+  type Entry = SearchResult['entries'][number];
+  const entries = $derived<Entry[]>(found.entries);
+  const current = $derived<Entry | undefined>(entries[active]);
 
   /** Runs an entry: the palette closes first, so the action acts on the window. */
-  function run(entry: PaletteEntry | undefined): void {
+  function run(entry: Entry | undefined): void {
     if (!entry?.enabled) {
       return;
     }
     view.closeDialog();
-    actions.run(entry.id);
+    if ('place' in entry) goTo(core, view, entry.place);
+    else actions.run(entry.id);
   }
 
   function move(to: number): void {
@@ -87,12 +93,13 @@
         tabindex="-1"
         aria-selected={index === active}
         aria-disabled={!entry.enabled}
-        data-action-id={entry.id}
+        data-action-id={'place' in entry ? undefined : entry.id}
         data-index={index}
         onclick={() => run(entry)}
         onmousemove={() => (active = index)}
       >
         <span class="title">{entry.title}</span>
+        {#if 'place' in entry}<span class="note">{entry.note}</span>{/if}
         {#if !entry.enabled}<span class="note">{t('palette.disabled')}</span>{/if}
         {#if entry.shortcut}
           <span class="keys">
@@ -102,6 +109,9 @@
       </li>
     {/each}
   </ul>
+  {#if found.more > 0}
+    <p class="none" role="status">{t('palette.more', { count: found.more })}</p>
+  {/if}
   {#if entries.length === 0}
     <p class="none" role="status">{t('palette.none')}</p>
   {/if}
@@ -161,7 +171,13 @@
     white-space: nowrap;
   }
   .note {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     font-size: 12px;
+    color: var(--muted);
   }
   .keys {
     display: flex;

@@ -12,7 +12,8 @@ import pytest
 
 from acw_geometry import cache
 from acw_geometry.checks import check
-from acw_geometry.export import export_part, triangles
+from acw_geometry.export import export_part
+from acw_geometry.facets import triangles
 from acw_geometry.orient import AXES, laid, orientation_request, orientations_request
 from acw_geometry.query import QueryError, query
 from acw_geometry.rebuild import rebuild_part, replay

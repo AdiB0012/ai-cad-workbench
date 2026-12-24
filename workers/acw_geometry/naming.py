@@ -16,9 +16,12 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Literal, Protocol
 
+from OCP.BRep import BRep_Tool
 from OCP.BRepTools import BRepTools_History
+from OCP.Geom import Geom_Surface
 from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_ShapeEnum
 from OCP.TopExp import TopExp_Explorer
+from OCP.TopLoc import TopLoc_Location
 from OCP.TopoDS import TopoDS, TopoDS_Edge, TopoDS_Face, TopoDS_Shape
 
 from acw_geometry.errors import RebuildError
@@ -94,6 +97,27 @@ class FaceIndex:
         """The result's own copy of `shape`, or None when it is no face of it."""
         match = self._faces.find(shape)
         return None if match is None else TopoDS.Face(match)
+
+
+class SurfaceSet:
+    """The surfaces that some faces lie on. A feature that trims a face gives
+    it a new identity and keeps its surface, so this finds a face again after
+    later features cut it, also one without a name."""
+
+    def __init__(self, faces: Iterable[TopoDS_Face]) -> None:
+        # Python sees one object per surface of the kernel, as long as that
+        # object is held.
+        self._held = {id(surface): surface for surface in map(self._surface, faces)}
+
+    def holds(self, face: TopoDS_Face) -> bool:
+        """Whether `face` lies on one of the surfaces."""
+        return id(self._surface(face)) in self._held
+
+    @staticmethod
+    def _surface(face: TopoDS_Face) -> Geom_Surface:
+        # With a location of its own to fill, the kernel does not move the
+        # surface, which would make a copy.
+        return BRep_Tool.Surface_s(face, TopLoc_Location())
 
 
 def bound(shapes: Iterable[TopoDS_Shape], present: FaceIndex) -> list[TopoDS_Face]:

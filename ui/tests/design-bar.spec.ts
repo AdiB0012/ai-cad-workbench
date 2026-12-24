@@ -553,7 +553,12 @@ test('the bar is Design\'s alone, and its actions are in the palette (NF-20)', a
   await page.keyboard.press('Control+K');
   const palette = page.getByRole('dialog', { name: 'Command palette' });
   await palette.getByRole('combobox').fill('extrude');
-  await expect(palette.getByRole('option')).toHaveText([/^Extrude:/, /^Sketch:/]);
+  await expect(palette.getByRole('option')).toHaveText([
+    /^Extrude:/,
+    /^Sketch:/,
+    /^base\s*extrude in motor_mount\s*$/,
+    /^blank\s*extrude in spur_gear\s*$/,
+  ]);
   await page.keyboard.press('Enter');
   await expect(bar(page)).toBeVisible();
   await expect(form(page, 'Extrude')).toBeVisible();

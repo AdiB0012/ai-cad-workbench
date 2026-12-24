@@ -40,9 +40,15 @@ export type SideTab = 'assistant' | 'fit';
  * What the window brings into view: the cause of a blocker (F-906), which
  * is a part's checks in the issues panel, one row of them with `check`, or
  * one of its print records; or the list of what the last change of target
- * did, above the checks (F-805).
+ * did, above the checks (F-805). From the search, a feature or a parameter
+ * in the project tree.
  */
-export type Reveal = { part: string; check: ChecksRow | null } | { part: string; print: number } | 'targetChange';
+export type Reveal =
+  | { part: string; check: ChecksRow | null }
+  | { part: string; print: number }
+  | { part: string; feature: string }
+  | { parameter: string }
+  | 'targetChange';
 /** A row of a part's checks: a check, how the part lies on the plate (F-506), or its fit table (F-501). */
 export type ChecksRow = CheckName | 'orientation' | 'fits';
 /**
@@ -125,9 +131,10 @@ export class View {
   readonly hidden = new SvelteSet<string>();
   /**
    * Faces the viewport frames next, by part and name: a click on a check's
-   * finding asks for them (F-504). `seq` makes each click a new request.
+   * finding asks for them (F-504). Without faces it frames the whole part,
+   * which the search asks for. `seq` makes each click a new request.
    */
-  focus = $state<{ part: string; faces: string[]; seq: number; card: number } | null>(null);
+  focus = $state<{ part: string; faces: string[] | null; seq: number; card: number } | null>(null);
   /**
    * What a click asks to see: a blocker's cause (F-906), or what a new
    * target changed (F-805). The panel that holds it shows it and clears the
@@ -192,25 +199,28 @@ export class View {
   }
 
   /**
-   * Asks the viewport to frame the faces `faces` of `part`, beside a card
-   * that covers `card` px of it at the right, and shows the part if it was
-   * hidden.
+   * Asks the viewport to frame the faces `faces` of `part`, or all of the
+   * part, and shows the part if it was hidden. Faces stand beside a card that
+   * covers `card` px of the view at the right.
    */
-  frame(part: string, faces: string[], card = 0): void {
+  frame(part: string, faces: string[] | null, card = 0): void {
     this.setHidden([part], false);
-    this.focus = { part, faces: [...faces], seq: (this.focus?.seq ?? 0) + 1, card };
+    this.focus = { part, faces: faces && [...faces], seq: (this.focus?.seq ?? 0) + 1, card };
   }
 
   /**
    * Brings a cause into view: a part's checks, or one check of it, on the
    * open Checks tab, or one of its print records (F-906).
-   * What a new target changed is on the Checks tab too (F-805). A hidden
-   * part shows again in the viewport (F-109).
+   * What a new target changed is on the Checks tab too (F-805). A feature
+   * and a parameter are in the project tree. A hidden part shows again in
+   * the viewport (F-109).
    */
   show(reveal: Reveal): void {
-    if (typeof reveal !== 'string') this.setHidden([reveal.part], false);
+    if (typeof reveal !== 'string' && 'part' in reveal) this.setHidden([reveal.part], false);
     if (typeof reveal !== 'string' && 'print' in reveal) {
       this.showPrints();
+    } else if (typeof reveal !== 'string' && !('check' in reveal)) {
+      this.showTree();
     } else {
       this.bottomTab = 'checks';
       this.expand('checks');

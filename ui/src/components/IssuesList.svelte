@@ -72,7 +72,7 @@
   // to see (F-906).
   $effect(() => {
     const want = view.reveal;
-    if (want === null || typeof want === 'string' || 'print' in want || !root) return;
+    if (want === null || typeof want === 'string' || !('check' in want) || !root) return;
     untrack(() => (view.reveal = null));
     void tick().then(async () => {
       if (want.check === 'orientation') {

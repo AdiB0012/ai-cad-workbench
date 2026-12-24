@@ -245,6 +245,9 @@ pub struct MessageView {
     /// The model reasoned for this reply. A reply cut off with no text
     /// spent its tokens on that.
     pub thought: bool,
+    /// The id of the model that gave the reply; `None` for the user's
+    /// message. The user can switch models in mid-conversation (UC-08).
+    pub model: Option<String>,
 }
 
 /// The user's approval of a plan card.
@@ -485,6 +488,11 @@ fn message(entry: &Entry) -> MessageView {
         verdict: entry.verdict.clone(),
         limit: entry.limit.as_ref().map(reached),
         thought: entry.thought,
+        // The conversation names it by its provider and id.
+        model: entry.model.as_deref().map(|named| {
+            let id = named.split_once('/').map_or(named, |(_, id)| id);
+            id.to_string()
+        }),
     }
 }
 
