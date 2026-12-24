@@ -44,7 +44,7 @@ const HOLES = { left: [22, 0, 4.2], right: [38, 0, 4.2], front: [30, -9.5, 4.2],
 
 /** Looks at the plate from above and near, so that a hole's mark is more than its edges. */
 async function lookAtHoles(page: Page) {
-  await panel(page).getByRole('button', { name: 'Show only motor_mount' }).click();
+  await panel(page).getByRole('button', { name: 'Show only Motor mount' }).click();
   await page.keyboard.press('2');
   await page.getByRole('button', { name: 'Fit view' }).click();
 }
@@ -54,7 +54,7 @@ test('an edge gives its length, and is found again after an edit', async ({ page
   // The front edge of the top.
   await clickAt(page, [30, -20, 4]);
   await expect(canvas(page)).toHaveAttribute('data-picked', '1');
-  await expect(measured(page)).toContainText('motor_mount: the edge between base.end and base.side[front]');
+  await expect(measured(page)).toContainText('Motor mount: the edge between base.end and base.side[front]');
   await expect(values(page)).toHaveText(['Length: 60.00 mm']);
   // Its name shows on the model too.
   await expect(page.locator('.label.name')).toHaveText('Edge base.end, base.side[front]');
@@ -102,8 +102,8 @@ test('two parts give the gap between them, as the view shows them', async ({ pag
   await clickAt(page, [52, 0, 4]);
   await clickAt(page, [90, 0, 8]);
   await expect(canvas(page)).toHaveAttribute('data-picked', '2');
-  await expect(measured(page)).toContainText('motor_mount: base.end');
-  await expect(measured(page)).toContainText('spur_gear: blank.end');
+  await expect(measured(page)).toContainText('Motor mount: base.end');
+  await expect(measured(page)).toContainText('Spur gear: blank.end');
   await expect(values(page)).toHaveText([
     'Between the parts as modeled. Assemble mode measures them where they stand.',
     // The tops are 10 mm apart along X and 4 mm in height.

@@ -9,7 +9,7 @@ The AI CAD Workbench is a desktop app where an AI agent builds parametric CAD mo
 | Item | Value |
 | --- | --- |
 | Product | AI CAD Workbench (working title) |
-| Document | Pflichtenheft, version 0.30, draft |
+| Document | Pflichtenheft, version 0.31, draft |
 | Architecture and specification | Drafted by Claude as senior architect and developer |
 | Basis | No separate Lastenheft exists. This document covers both the owner's wishes and the technical answer to them. |
 
@@ -18,6 +18,15 @@ The AI CAD Workbench is a desktop app where an AI agent builds parametric CAD mo
 **Priority.** Must, Should or Could. Anything the product will not do is listed under non-goals in section 1.
 
 **Releases.** R0 spike, R1 MVP (one part that prints and fits), R2 build-around, R3 optimize, R4 later. Section 9 has the plan and the effort.
+
+### Changes in version 0.31
+
+Version 0.31 gives parts and features names that read well (ACW-116). It adds no requirement ID. An agent worded it from the ticket; the owner can change it.
+
+| Area | Change |
+| --- | --- |
+| Data objects | D-03, D-04: a part and a feature have a name beside the id. |
+| User interface | Section 7: the project tree shows the names and changes them. Search finds a part and a feature by its name and its id. |
 
 ### Changes in version 0.30
 
@@ -667,8 +676,8 @@ my-f1-car/
 | --- | --- | --- | --- |
 | D-01 | Project | Units, scale, default manufacturing target, schema version | Parts, assembly, parameters |
 | D-02 | Parameter | Name, expression, unit, current value | Features that use it |
-| D-03 | Part | Name, material, ordered feature list, lifecycle status | Project, assembly, print records |
-| D-04 | Feature | Type, inputs, named references, intent | Part; faces by name |
+| D-03 | Part | Id, name, material, ordered feature list, lifecycle status | Project, assembly, print records |
+| D-04 | Feature | Id, name, type, inputs, named references, intent | Part; faces by name |
 | D-05 | Joint | Type, the two parts it links, limits | Assembly |
 | D-06 | Component | Spec, STEP file, license, price | Assembly, bill of materials |
 | D-07 | Printer profile | Build volume, usable area, nozzle, plate types, fit table (default or calibrated) | Manufacturing targets |
@@ -774,6 +783,9 @@ One window with four areas. The chat sits beside the model, never on top of it, 
 
 - **Top, header:** the project and the selected part, the modes, a search field, the panels' buttons, undo and redo, and the settings.
 - **Left, project tree:** parts, components, features, parameters. Each part shows its lifecycle status (F-900). Click to select, double-click to edit.
+  - Parts and features show by their name. Without a name of its own, a part or a feature is called after its id: `motor_mount` reads "Motor mount".
+  - A double-click on a name, F2 or the right-click menu renames it. That is one undo step and changes neither the geometry nor what refers to it. Two parts never share a name.
+  - Exported files, print records, the checks and the assistant use the name. A print record keeps the name the part had then.
 - **Centre, 3D viewport:** the model, the selection, section view, measuring, and a ghost preview of pending AI changes.
 - **Right, AI panel:** chat, the current plan as an editable card, the tool-call trace (collapsed by default) and the session cost. A model menu beside Send names the model in use and where it runs, and switches both (F-300, F-313). Each reply names the model that gave it, since the user can switch in the middle of a conversation (UC-08).
 - **Bottom, issues and history:** check results with green, yellow and red badges, and a timeline of features, versions and print records.
@@ -798,7 +810,7 @@ In the left panel, a mode puts its own items above the project tree: the skeleto
 3. Accept or reject the preview of each AI change.
 4. Drag a parameter slider; the model and the checks update live.
 5. Click a warning to jump to the face that causes it, with a suggested fix.
-6. Press Ctrl+K, or click the search field in the header, for a command palette with every action. It also finds parts, features and parameters by name. Picking a part selects it and turns the view to it.
+6. Press Ctrl+K, or click the search field in the header, for a command palette with every action. It also finds parts and features by name or id, and parameters by name. Picking a part selects it and turns the view to it.
 7. After a print, click a hole, seat or joint and report "fits", "too tight" or "too loose". The app proposes the correction (F-904).
 8. When a change fails, pick one of the offered fixes or return to the last good state (F-214).
 9. Right-click a face, an edge, a feature or a part to pick an action for it by hand, such as a fillet on the selected edges (F-120).

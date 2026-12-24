@@ -211,10 +211,10 @@ describe('the call that adds a joint', () => {
       glue: 'for_strength',
       adds_mm: 0,
     } as unknown as AddedJoint;
-    expect(afterwards(built, A, B)).toEqual(['To print as well: 2 × joint_1_key.', expect.stringContaining('without glue')]);
+    expect(afterwards(built, A, B)).toEqual(['To print as well: 2 × Joint 1 key.', expect.stringContaining('without glue')]);
     const nothing = afterwards({ ...built, print: [], glue: 'none', adds_mm: 3, adds_b_mm: 4 }, A, B);
     expect(nothing).toHaveLength(3);
-    expect(nothing[1]).toBe('front got 3 mm longer.');
-    expect(nothing[2]).toBe('rear got 4 mm longer.');
+    expect(nothing[1]).toBe('Front got 3 mm longer.');
+    expect(nothing[2]).toBe('Rear got 4 mm longer.');
   });
 });

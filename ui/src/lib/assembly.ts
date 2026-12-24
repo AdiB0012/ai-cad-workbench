@@ -5,6 +5,7 @@
 import type { EditResult, ElementView, InputValue, ParameterView, PartView, PlaceView } from './core';
 import type { CoreState } from './core-state.svelte';
 import type { MessageKey } from './i18n/index.svelte';
+import { partName } from './names.svelte';
 import type { View } from './view.svelte';
 import type { SkeletonMark } from './viewport/skeleton';
 
@@ -50,12 +51,12 @@ export function elementKind({ kind, input }: ElementView, t: Translate): string 
   return kind === 'point' ? t('layout.kind.point') : t(`layout.kind.${kind}`, { way: way ?? '' });
 }
 
-/** The parts a change moves, each with its places unless one has the part's own name: `chassis, wheel (wheel_fl, wheel_fr)`. */
+/** The parts a change moves, each with its places unless one has the part's own name: `Chassis, Wheel (wheel_fl, wheel_fr)`. */
 export function movedParts(moves: EditResult['moves']): string {
   const parts = [...new Set(moves.map((m) => m.part))].sort();
   const text = parts.map((part) => {
     const places = moves.filter((m) => m.part === part).map((m) => m.place);
-    return places.length === 1 && places[0] === part ? part : `${part} (${places.join(', ')})`;
+    return places.length === 1 && places[0] === part ? partName(part) : `${partName(part)} (${places.join(', ')})`;
   });
   return text.join(', ');
 }

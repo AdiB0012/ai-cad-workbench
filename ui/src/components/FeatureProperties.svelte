@@ -16,6 +16,7 @@
   import { fieldText, fieldValue, isScalar, type PropertyRow, propertyRows, setFor } from '../lib/edit/fields';
   import { nameProblem, sizeLabel, suggestName } from '../lib/edit/parameters';
   import { t } from '../lib/i18n/index.svelte';
+  import { fullName } from '../lib/names.svelte';
   import { byline } from '../lib/intent';
   import type { View } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
@@ -26,7 +27,9 @@
   const actions = getContext<Actions>('actions');
   const view = getContext<View>('view');
   const selection = $derived(core.selection);
-  const name = $derived(selection ? `${selection.part}.${selection.feature.id}` : '');
+  /** Tells the picked feature from the others, and what it is called. */
+  const key = $derived(selection ? `${selection.part}.${selection.feature.id}` : '');
+  const name = $derived(selection ? fullName(selection.part, selection.feature.id) : '');
   /** The inputs the panel lists, a group's fields each on a row of their own. */
   const rows = $derived(selection ? propertyRows(selection.feature.inputs) : []);
   /** Whether a row is shown as text only: lists, and anything else the panel cannot edit as one line. */
@@ -48,7 +51,7 @@
   const taken = $derived(core.parameters.map((p) => p.name));
   /** The number that is getting a name, with the name so far. */
   let naming = $state<{ feature: string; field: string; name: string } | null>(null);
-  const named = $derived(naming?.feature === name ? naming : null);
+  const named = $derived(naming?.feature === key ? naming : null);
   const problem = $derived(named ? nameProblem(named.name.trim(), taken) : null);
   let nameField = $state<HTMLInputElement>();
   /**
@@ -87,7 +90,7 @@
         title: () => (size.places > 1 ? 'parameter.makeTitleMany' : 'parameter.makeTitle'),
         params: () => ({ what: sizeLabel(size, t), feature: name, count: String(size.places), value: size.value }),
         run: () => {
-          naming = { feature: name, field: size.field, name: suggestName(sel.part, sel.feature, size, taken) };
+          naming = { feature: key, field: size.field, name: suggestName(sel.part, sel.feature, size, taken) };
           view.showTree();
           void tick().then(() => nameField?.select());
         },
@@ -166,7 +169,7 @@
   <h3 id="feature-properties">{t('properties.title')}</h3>
   {#if selection}
     <p class="which">
-      <span class="name">{name}</span>
+      <span class="name" title={key}>{name}</span>
       <span class="kind">{selection.feature.kind}</span>
       {#if selection.feature.suppressed}<span class="mark">{t('feature.suppressedMark')}</span>{/if}
     </p>
@@ -195,7 +198,7 @@
       <p class="note">{t('properties.listsShown')}</p>
     {/if}
     <dl>
-      {#each rows as row (`${name}/${row.label}`)}
+      {#each rows as row (`${key}/${row.label}`)}
         {@const shown = fieldText(row.value)}
         {@const size = sizeOf(row)}
         <dt>{row.label}</dt>

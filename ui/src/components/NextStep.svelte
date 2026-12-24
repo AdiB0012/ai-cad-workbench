@@ -17,6 +17,7 @@
   import { showFaces } from '../lib/checks';
   import type { CoreState } from '../lib/core-state.svelte';
   import { t } from '../lib/i18n/index.svelte';
+  import { partName } from '../lib/names.svelte';
   import { blockerEntries, entryText, stepText, type BlockerEntry } from '../lib/next-step';
   import { partShown } from '../lib/print-prep';
   import { openInSlicerText } from '../lib/project-actions';
@@ -75,7 +76,7 @@
           return actions.register({
             id: action,
             label: () => 'fix.searchTitle',
-            params: () => ({ part: id }),
+            params: () => ({ part: partName(id) }),
             // While a change waits as a preview, the search has no model of its own.
             enabled: () => core.pendingChange === null && core.chat.turn === null,
             run: () => {
@@ -87,7 +88,7 @@
           return actions.register({
             id: action,
             label: () => 'target.chooseOf',
-            params: () => ({ part: id }),
+            params: () => ({ part: partName(id) }),
             run: () => {
               view.setHidden([id], false);
               if (actions.has(`target.choose.${id}`)) actions.run(`target.choose.${id}`);
@@ -98,7 +99,7 @@
           return actions.register({
             id: action,
             label: () => 'next.findingTitle',
-            params: () => ({ part: id, finding: entryText(entry, core.checks.find((c) => c.part === id)?.results ?? [], t) }),
+            params: () => ({ part: partName(id), finding: entryText(entry, core.checks.find((c) => c.part === id)?.results ?? [], t) }),
             run: () => finding(id, check),
           });
         }
@@ -107,7 +108,7 @@
           return actions.register({
             id: action,
             label: () => 'next.checksTitle',
-            params: () => ({ part: id }),
+            params: () => ({ part: partName(id) }),
             run: () => view.show({ part: id, check: null }),
           });
         case 'print': {
@@ -115,7 +116,7 @@
           return actions.register({
             id: action,
             label: () => (entry.failed ? 'next.printFailedTitle' : 'next.fitTitle'),
-            params: () => ({ part: id }),
+            params: () => ({ part: partName(id) }),
             run: () => view.show({ part: id, print }),
           });
         }

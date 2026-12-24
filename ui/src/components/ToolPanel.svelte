@@ -7,6 +7,7 @@
   import { getContext } from 'svelte';
   import type { CoreState } from '../lib/core-state.svelte';
   import { t } from '../lib/i18n/index.svelte';
+  import { partName } from '../lib/names.svelte';
   import { isTextField } from '../lib/keyboard';
   import type { EditMenu } from '../lib/menu/edit-menu.svelte';
   import type { View } from '../lib/view.svelte';
@@ -71,7 +72,7 @@
         <label for="design-part">{t('design.part')}</label>
         <select id="design-part" bind:this={partSelect} value={part ?? ''} onchange={(event) => onpart(event.currentTarget.value)}>
           {#if part === null}<option value="">{t('form.choose')}</option>{/if}
-          {#each core.parts as { id } (id)}<option value={id}>{id}</option>{/each}
+          {#each core.parts as { id } (id)}<option value={id}>{partName(id)}</option>{/each}
         </select>
       </div>
     {/if}

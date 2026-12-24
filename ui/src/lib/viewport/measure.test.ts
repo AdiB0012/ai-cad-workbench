@@ -133,11 +133,11 @@ describe('measure', () => {
 
     // One of them has no place yet.
     const lines = await measure([at(top, 'base'), { ...gear, place: null, unplaced: true }], stood.read);
-    expect(lines[0]).toEqual({ key: 'viewport.measureNoPlace', params: { part: 'gear' }, tone: 'note' });
+    expect(lines[0]).toEqual({ key: 'viewport.measureNoPlace', params: { part: 'Gear' }, tone: 'note' });
     expect(stood.asked.at(-1)).toEqual({ part: 'plate', place: 'base', to_part: 'gear', what: 'distance' });
     // Or neither has, also where the view shows places.
     const none = await measure([{ ...top, place: null, unplaced: true }, { ...gear, place: null, unplaced: true }], stood.read);
-    expect(none.slice(0, 2).map((l) => [l.key, l.params.part])).toEqual([['viewport.measureNoPlace', 'plate'], ['viewport.measureNoPlace', 'gear']]);
+    expect(none.slice(0, 2).map((l) => [l.key, l.params.part])).toEqual([['viewport.measureNoPlace', 'Plate'], ['viewport.measureNoPlace', 'Gear']]);
   });
 
   it('tells two places of one part apart, and measures at one place by itself', async () => {

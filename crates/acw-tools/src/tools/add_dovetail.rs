@@ -95,7 +95,7 @@ impl Tool for AddDovetail {
         risk: Risk::Safe,
         executor: &[Runs::Rules, Runs::Worker],
         fit_critical: true,
-        summary: "A dovetail joint by size and fit class (F-503). Each end is a call on its own part, with the same run, depth, width and fit: end tail builds a rail standing on the face, widening along 60 degree flanks; end slot cuts the slot it slides into, wider, deeper and longer by the fit (AD-04, AD-13).",
+        summary: "A dovetail joint by size and fit class (F-503). Each end is a call on its own part, with the same run, depth, width and fit: end tail builds a rail standing on the face, widening along 60 degree flanks; end slot cuts the slot it slides into, larger by the fit.",
         requirements: &["F-503", "F-501", "F-101"],
         errors: &FEATURE_ERRORS,
     };

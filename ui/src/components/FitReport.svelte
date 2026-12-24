@@ -15,6 +15,7 @@
   import { quantityValue } from '../lib/edit/fields';
   import { dimension, featureOfFace, fitKind, mm } from '../lib/fits';
   import { t } from '../lib/i18n/index.svelte';
+  import { featureName, partName } from '../lib/names.svelte';
   import type { View } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
   import EditResultLine from './EditResultLine.svelte';
@@ -68,7 +69,7 @@
   }
 
   function say(row: FitRow, fit: FitVerdict, measured: number | null = row.measured_mm): void {
-    const label = t('fitReport.label', { feature: row.feature, part, fit: t(`fitReport.${fit}`) });
+    const label = t('fitReport.label', { feature: featureName(part, row.feature), part: partName(part), fit: t(`fitReport.${fit}`) });
     void report([{ feature: row.feature, fit, ...(measured === null ? {} : { measured_mm: measured }) }], label);
   }
 
@@ -96,16 +97,16 @@
         id: `fit.all.${id}`,
         label: () => (whole ? 'fitReport.whole' : 'fitReport.all'),
         title: () => (whole ? 'fitReport.wholeTitle' : 'fitReport.allTitle'),
-        params: () => ({ part }),
+        params: () => ({ part: partName(part) }),
         enabled: () => !sending && canAll,
-        run: () => void report(open.map((row) => ({ feature: row.feature, fit: 'fits' })), t('fitReport.labelAll', { part })),
+        run: () => void report(open.map((row) => ({ feature: row.feature, fit: 'fits' })), t('fitReport.labelAll', { part: partName(part) })),
       }),
       ...features.map((feature) =>
         actions.register({
           id: `fit.show.${id}.${feature}`,
           label: () => 'fitReport.name',
           title: () => 'fitReport.show',
-          params: () => ({ feature, part }),
+          params: () => ({ feature: featureName(part, feature), part: partName(part) }),
           palette: false,
           run: () => void showFaces(core, view, part, facesOf(feature)),
         }),
@@ -116,7 +117,7 @@
 </script>
 
 {#if print.fits.length > 0 || print.whole}
-  <div class="report" role="group" aria-label={t('fitReport.of', { part })}>
+  <div class="report" role="group" aria-label={t('fitReport.of', { part: partName(part) })}>
     <p class="title">
       <span>{t('fitReport.title')}</span>
       {#if print.confirmed}<span class="confirmed" role="status">{t('fitReport.confirmed')}</span>{/if}
@@ -129,7 +130,7 @@
               <ActionButton id={`fit.show.${print.id}.${row.feature}`} variant="text" />
               <span class="kind">{fitKind(row.kind)}{row.size ? ` ${row.size}` : ''} · <span class="size">{t(dimension(row.kind))} {mm(row.drawn_mm)} mm</span></span>
             </p>
-            <div class="answers" role="radiogroup" aria-label={t('fitReport.how', { feature: row.feature })}>
+            <div class="answers" role="radiogroup" aria-label={t('fitReport.how', { feature: featureName(part, row.feature) })}>
               {#each VERDICTS as fit (fit)}
                 <label class={[fit, row.fit === fit && 'on']}>
                   <input
@@ -151,7 +152,7 @@
                   type="text"
                   inputmode="decimal"
                   size="7"
-                  aria-label={t('fitReport.measuredOf', { feature: row.feature })}
+                  aria-label={t('fitReport.measuredOf', { feature: featureName(part, row.feature) })}
                   aria-invalid={unread === row.feature}
                   value={row.measured_mm === null ? '' : mm(row.measured_mm)}
                   onchange={(e) => measure(row, e.currentTarget)}

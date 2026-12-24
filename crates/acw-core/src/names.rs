@@ -139,6 +139,13 @@ const WINDOWS_RESERVED: [&str; 22] = [
     "com9", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
 ];
 
+/// Whether Windows keeps `name` for a device, whatever its capitals.
+pub(crate) fn is_device(name: &str) -> bool {
+    WINDOWS_RESERVED
+        .iter()
+        .any(|device| device.eq_ignore_ascii_case(name))
+}
+
 /// Why `id` cannot name a part, or `None` when it can. A part id is also a
 /// file name (D-02), so it is an identifier of at most [`MAX_PART_ID_LEN`]
 /// characters and not a name Windows reserves.

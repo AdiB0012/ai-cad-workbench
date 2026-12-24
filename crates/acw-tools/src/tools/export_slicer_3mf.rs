@@ -136,17 +136,17 @@ pub fn placement(target: &Target, size_mm: Option<[f64; 3]>) -> Placement {
     }
 }
 
-/// The worker's `print` field for `part` at `version`, its whole geometry
-/// hash, made for the target `name` (architecture, "Worker API"). The
-/// metadata records the target, the settings and how the part lies, each
-/// value as text: `as_modeled`, `face:` and the face on the plate, or `up:`
-/// and the direction that points up.
+/// The worker's `print` field for `part`, which the user knows as `called`,
+/// at `version`, its whole geometry hash, made for the target `name`
+/// (architecture, "Worker API"). The metadata records the target, the
+/// settings and how the part lies, each value as text: `as_modeled`, `face:`
+/// and the face on the plate, or `up:` and the direction that points up.
 pub fn layout(
     part: &str,
+    called: &str,
     version: &str,
     name: &str,
     target: &Target,
-    settings: Option<&SlicerSettings>,
     plate_center_mm: [f64; 2],
     lies: &str,
 ) -> Value {
@@ -155,6 +155,8 @@ pub fn layout(
         metadata.insert(key.to_owned(), Value::String(value));
     };
     put("part", part.to_owned());
+    // The slicer lists the part by it.
+    put("name", called.to_owned());
     put("version", version.to_owned());
     put(
         "orientation",
@@ -176,7 +178,7 @@ pub fn layout(
     put("material", target.material.id.clone());
     put("material_name", target.material.name.clone());
     put("filament", target.material.based_on.clone());
-    if let Some(s) = settings {
+    if let Some(s) = settings(target) {
         put("layer_height_mm", s.layer_height_mm.to_string());
         put("line_width_mm", s.line_width_mm.to_string());
         put("wall_count", s.wall_count.to_string());

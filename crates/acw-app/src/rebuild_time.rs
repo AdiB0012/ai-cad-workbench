@@ -14,6 +14,7 @@ use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
+use acw_tools::geometry::FileLabel;
 use acw_tools::tools::export::{Exported, Format};
 use acw_tools::{Geometry, ToolError};
 use serde::Serialize;
@@ -164,18 +165,18 @@ impl Geometry for Timed {
         &mut self,
         request: &Value,
         format: Format,
-        version: &str,
+        label: &FileLabel,
     ) -> Result<Exported, ToolError> {
-        self.geometry.export(request, format, version)
+        self.geometry.export(request, format, label)
     }
 
     fn export_for_slicer(
         &mut self,
         request: &Value,
         layout: &Value,
-        version: &str,
+        label: &FileLabel,
     ) -> Result<Exported, ToolError> {
-        self.geometry.export_for_slicer(request, layout, version)
+        self.geometry.export_for_slicer(request, layout, label)
     }
 
     fn check(&mut self, request: &Value) -> Result<Value, ToolError> {

@@ -39,9 +39,9 @@ test('a project opens from the folder picker and fills the project panel', async
   await expect(status(page)).toContainText('Saved');
 
   const parts = panel(page).getByRole('region', { name: 'Parts' });
-  await expect(parts.locator('.part')).toHaveText(['motor_mount', 'spur_gear']);
-  await expect(parts.locator('.features').first()).toContainText('base extrude');
-  await expect(parts.locator('.features').first()).toContainText('bolt_holes hole');
+  await expect(parts.locator('.part')).toHaveText(['Motor mount', 'Spur gear']);
+  await expect(parts.locator('.features').first()).toContainText('Base extrude');
+  await expect(parts.locator('.features').first()).toContainText('Bolt holes hole');
 
   const parameters = panel(page).getByRole('list', { name: 'Parameters' });
   await expect(parameters.getByRole('group')).toHaveCount(4);

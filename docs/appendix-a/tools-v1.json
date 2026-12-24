@@ -6,6 +6,11 @@
       "type": "string",
       "pattern": "^[a-z][a-z0-9_]*$"
     },
+    "display_name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 60
+    },
     "length_mm": {
       "description": "Millimetres, or an expression with units.",
       "oneOf": [
@@ -788,7 +793,7 @@
         "core",
         "worker"
       ],
-      "summary": "The names of faces (F-106), by feature, role, surface type, normal or position. A standard part's or component's are listed only when feature names what added or copied it.",
+      "summary": "The names of faces (F-106), by feature, role, surface type, normal or position. Those of a standard part or component only with the feature that added or copied it.",
       "requirements": [
         "F-106",
         "F-110"
@@ -1354,7 +1359,8 @@
       ],
       "summary": "Add an empty part file. Its own manufacturing target, if it needs one, comes from set_target.",
       "requirements": [
-        "F-100"
+        "F-100",
+        "D-03"
       ],
       "input": {
         "type": "object",
@@ -1366,6 +1372,10 @@
           "part": {
             "$ref": "#/$defs/id",
             "description": "The new part's id. It names its file, parts/<part>.feat.json."
+          },
+          "name": {
+            "$ref": "#/$defs/display_name",
+            "description": "What the user calls it, where its id does not say so."
           }
         }
       },
@@ -2824,7 +2834,7 @@
         "worker"
       ],
       "feature_type": "extrude",
-      "summary": "Extrude a sketch's closed loops: a new body, or add, cut or intersect. distance_mm is the total length (Appendix B, 4.3).",
+      "summary": "Extrude a sketch's closed loops: a new body, or add, cut or intersect.",
       "requirements": [
         "F-101"
       ],
@@ -4500,6 +4510,73 @@
       }
     },
     {
+      "name": "set_name",
+      "version": 1,
+      "group": "modeling",
+      "effect": "propose",
+      "risk": "safe",
+      "executor": [
+        "core"
+      ],
+      "summary": "Say what a part or a feature is called. Its id and its shape stay.",
+      "requirements": [
+        "D-03",
+        "F-107"
+      ],
+      "input": {
+        "type": "object",
+        "required": [
+          "part"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "part": {
+            "$ref": "#/$defs/id"
+          },
+          "id": {
+            "$ref": "#/$defs/id",
+            "description": "Left out: the part itself."
+          },
+          "name": {
+            "$ref": "#/$defs/display_name",
+            "description": "Left out: the id's words again."
+          }
+        }
+      },
+      "measure": {
+        "type": "object",
+        "required": [
+          "name",
+          "was"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "What it is called now."
+          },
+          "was": {
+            "type": "string",
+            "description": "What it was called before."
+          }
+        }
+      },
+      "errors": [
+        "INVALID_INPUT"
+      ],
+      "example": {
+        "input": {
+          "part": "chassis",
+          "id": "strap_holes",
+          "name": "Holes for the battery strap"
+        },
+        "measure": {
+          "name": "Holes for the battery strap",
+          "was": "Strap holes"
+        }
+      }
+    },
+    {
       "name": "set_alias",
       "version": 1,
       "group": "modeling",
@@ -4763,7 +4840,7 @@
         "core",
         "worker"
       ],
-      "summary": "Put a part in its place in the project, on an element of the skeleton, or take it out (F-111). It says where the part stands, not what it is: the part's geometry and version stay. A part may stand in several places, such as one wheel at four corners.",
+      "summary": "Put a part in its place in the project, on an element of the skeleton, or take it out (F-111). The part's geometry and version stay. A part may stand in several places, such as one wheel at four corners.",
       "requirements": [
         "F-111",
         "F-117",
@@ -5330,7 +5407,7 @@
       ],
       "feature_type": "pin",
       "fit_critical": true,
-      "summary": "Pin joints by size and fit class (F-503). Each end is a call on its own part, with the same diameter, length and fit: end pin builds the pins as given; end hole cuts the holes they go into, wider and deeper by the fit (AD-04, AD-13).",
+      "summary": "Pin joints by size and fit class (F-503). Each end is a call on its own part, with the same diameter, length and fit: end pin builds the pins as given; end hole cuts the holes they go into, wider and deeper by the fit.",
       "requirements": [
         "F-503",
         "F-501",
@@ -5423,7 +5500,7 @@
               "sliding",
               "loose"
             ],
-            "description": "How the joint fits: the fit table's clearance its female end takes. press goes in with force and holds; sliding moves by hand with no play; loose drops in and rattles."
+            "description": "How the joint goes together. press goes in with force and holds; sliding moves by hand with no play; loose drops in and rattles."
           }
         }
       },
@@ -5566,7 +5643,7 @@
       ],
       "feature_type": "dovetail",
       "fit_critical": true,
-      "summary": "A dovetail joint by size and fit class (F-503). Each end is a call on its own part, with the same run, depth, width and fit: end tail builds a rail standing on the face, widening along 60 degree flanks; end slot cuts the slot it slides into, wider, deeper and longer by the fit (AD-04, AD-13).",
+      "summary": "A dovetail joint by size and fit class (F-503). Each end is a call on its own part, with the same run, depth, width and fit: end tail builds a rail standing on the face, widening along 60 degree flanks; end slot cuts the slot it slides into, larger by the fit.",
       "requirements": [
         "F-503",
         "F-501",
@@ -5631,7 +5708,7 @@
               "sliding",
               "loose"
             ],
-            "description": "How the joint fits: the fit table's clearance its female end takes. press goes in with force and holds; sliding moves by hand with no play; loose drops in and rattles."
+            "description": "How the joint goes together. press goes in with force and holds; sliding moves by hand with no play; loose drops in and rattles."
           }
         }
       },
@@ -5767,7 +5844,7 @@
       ],
       "feature_type": "alignment_pin",
       "fit_critical": true,
-      "summary": "Alignment pin and socket pair by size and fit class (F-503). Each end is a call on its own part, with the same diameter, length and fit: end pin builds the pins, end hole the sockets, wider and deeper by the fit. The diameter is a dowel pin size, which also gives the chamfers (AD-04, AD-13).",
+      "summary": "Alignment pin and socket pair by size and fit class (F-503). Each end is a call on its own part, with the same diameter, length and fit: end pin builds the pins, end hole the sockets, larger by the fit, both with the chamfer of a dowel pin of that size (ISO 8734).",
       "requirements": [
         "F-503",
         "F-501",
@@ -5860,7 +5937,7 @@
               "sliding",
               "loose"
             ],
-            "description": "How the joint fits: the fit table's clearance its female end takes. press goes in with force and holds; sliding moves by hand with no play; loose drops in and rattles."
+            "description": "How the joint goes together. press goes in with force and holds; sliding moves by hand with no play; loose drops in and rattles."
           }
         }
       },
@@ -6010,7 +6087,7 @@
       ],
       "feature_type": "snap_fit",
       "fit_critical": true,
-      "summary": "Cantilever snap fits by size, use and fit class (F-503). Each end is a call on its own part, with the same length, width, undercut and fit: end hook builds arms with a barb, as thick as the part's material can bend; end catch cuts the pockets the barbs drop into, larger by the fit (AD-04, AD-13).",
+      "summary": "Cantilever snap fits by size, use and fit class (F-503). Each end is a call on its own part, with the same length, width, undercut and fit: end hook builds arms with a barb, as thick as the part's material lets them bend; end catch cuts the pockets the barbs drop into, larger by the fit.",
       "requirements": [
         "F-503",
         "F-501",
@@ -6123,7 +6200,7 @@
               "sliding",
               "loose"
             ],
-            "description": "How the joint fits: the fit table's clearance its female end takes. press goes in with force and holds; sliding moves by hand with no play; loose drops in and rattles."
+            "description": "How the joint goes together. press goes in with force and holds; sliding moves by hand with no play; loose drops in and rattles."
           }
         }
       },
@@ -6560,7 +6637,7 @@
         "worker"
       ],
       "fit_critical": true,
-      "summary": "Joins two pieces where they meet, such as the halves of a split part (F-507): one call builds both sides. The app places the joint along the cut and sizes it, with the clearance from each part's fit table (AD-04, AD-13). Ask suggest_joints first which kinds fit.",
+      "summary": "Joins two pieces where they meet, such as the halves of a split part (F-507): one call builds both sides. The app places the joint along the cut and sizes it, with its clearance. Ask suggest_joints first which kinds fit.",
       "requirements": [
         "F-507",
         "F-503",
@@ -7629,7 +7706,7 @@
         "worker",
         "rules"
       ],
-      "summary": "The best ways to lay a part on the plate, with their scores (F-506). set_orientation takes a way by its face, or by its up when it has none.",
+      "summary": "The best ways to lay a part on the plate, with their scores (F-506). set_orientation takes a way by its face, or by its up if none.",
       "requirements": [
         "F-506"
       ],

@@ -7,6 +7,7 @@ import { tick } from 'svelte';
 import type { Actions } from './actions';
 import type { CoreState } from './core-state.svelte';
 import type { View } from './view.svelte';
+import { partName } from './names.svelte';
 
 /** What the right-click menu offers for the parts of the selection, by the ids of their actions. */
 export const PART_VIEW_ENTRIES = ['parts.only', 'parts.hide'];
@@ -81,7 +82,7 @@ export function registerPartVisibility(actions: Actions, core: CoreState, view: 
     actions.register({
       id: `part.eye.${part}`,
       label: () => (view.hidden.has(part) ? 'part.show' : 'part.hide'),
-      params: () => ({ part }),
+      params: () => ({ part: partName(part) }),
       enabled: () => !onPlate(view),
       why: () => onPlate(view),
       run: () => view.setHidden([part], !view.hidden.has(part)),
@@ -90,7 +91,7 @@ export function registerPartVisibility(actions: Actions, core: CoreState, view: 
       id: `part.only.${part}`,
       label: () => 'part.only',
       title: () => 'part.onlyTitle',
-      params: () => ({ part }),
+      params: () => ({ part: partName(part) }),
       enabled: () => !onPlate(view) && core.parts.length > 1,
       why: () => onPlate(view),
       pressed: () => view.showsOnly([part], core.parts.map((p) => p.id)),

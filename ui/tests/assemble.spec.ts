@@ -75,13 +75,13 @@ test('Assemble mode shows each part at its places, and Design mode by itself', a
     /rear_axle\s*axis Y/,
   ]);
   await expect(places(page).getByRole('listitem')).toHaveText([
-    /chassis\s*on floor/,
-    /nose\s*on nose_mount/,
-    /wheel_fl\s*wheel on front_axle/,
-    /wheel_fr\s*wheel on front_axle/,
-    /wheel_rl\s*wheel on rear_axle/,
-    /wheel_rr\s*wheel on rear_axle/,
-    /rear_wing\s*not placed/,
+    /Chassis\s*on floor/,
+    /Nose\s*on nose_mount/,
+    /wheel_fl\s*Wheel on front_axle/,
+    /wheel_fr\s*Wheel on front_axle/,
+    /wheel_rl\s*Wheel on rear_axle/,
+    /wheel_rr\s*Wheel on rear_axle/,
+    /Rear wing\s*not placed/,
   ]);
 
   await page.keyboard.press('Control+1');
@@ -99,7 +99,7 @@ test('a longer wheelbase lists the wheels first, then moves them in one undo ste
   await expect(card.getByLabel('Value', { exact: true })).toBeFocused();
   await expect(card.getByRole('button', { name: 'Apply' })).toBeDisabled();
   await card.getByLabel('Value', { exact: true }).fill('500 mm');
-  await expect(card.getByRole('status')).toHaveText('Moves wheel (wheel_fl, wheel_fr, wheel_rl, wheel_rr)');
+  await expect(card.getByRole('status')).toHaveText('Moves Wheel (wheel_fl, wheel_fr, wheel_rl, wheel_rr)');
   // Nothing moved yet, and nothing is in the history.
   expect(await sent(page)).toEqual([]);
   expect(await extent(page, 'x')).toEqual([-260, 340]);
@@ -140,7 +140,7 @@ test('an element comes, changes and goes, and one that parts stand on stays', as
   await row(page, 'nose_mount').click();
   const nose = form(page, 'nose_mount');
   await nose.getByLabel('At X').fill('200');
-  await expect(nose.getByRole('status')).toHaveText('Moves nose');
+  await expect(nose.getByRole('status')).toHaveText('Moves Nose');
   // A value that does not evaluate says so and cannot be applied unseen.
   await nose.getByLabel('At X').fill('wheel_base / 2');
   await expect(nose.getByRole('status')).toContainText('Refused: point_mm[0] does not evaluate');
@@ -160,7 +160,7 @@ test('an element comes, changes and goes, and one that parts stand on stays', as
 
 test('a part gets a place by a face picked in the view, and leaves it again', async ({ page }) => {
   const { errors } = await assemble(page);
-  await row(page, 'rear_wing').click();
+  await row(page, 'Rear wing').click();
   const fresh = form(page, 'New place');
   await expect(fresh.getByLabel('Part', { exact: true })).toHaveValue('rear_wing');
   await expect(fresh.getByLabel('Place name')).toHaveValue('rear_wing');
@@ -173,7 +173,7 @@ test('a part gets a place by a face picked in the view, and leaves it again', as
   await fresh.getByLabel('Offset X').fill('-wheelbase / 2');
   await fresh.getByLabel('Offset Z').fill('80');
   await fresh.getByRole('button', { name: 'Apply' }).click();
-  await expect(row(page, 'rear_wing')).toContainText('on floor');
+  await expect(row(page, 'Rear wing')).toContainText('on floor');
   expect((await sent(page)).at(-1)).toMatchObject({
     tool: 'place_part',
     input: {
@@ -182,23 +182,23 @@ test('a part gets a place by a face picked in the view, and leaves it again', as
       on: { skeleton: 'floor' },
       offset_mm: [{ expr: '-wheelbase / 2' }, 0, 80],
     },
-    label: 'Place rear_wing',
+    label: 'Place Rear wing',
   });
   // Its top stands on the floor's height plus 80 mm, upside down.
   await expect.poll(async () => Math.round((await extent(page, 'z'))![1])).toBe(120);
 
-  await row(page, 'rear_wing').click();
-  await form(page, 'rear_wing').getByRole('button', { name: 'Take out' }).click();
-  await expect(row(page, 'rear_wing')).toContainText('not placed');
+  await row(page, 'Rear wing').click();
+  await form(page, 'Rear wing').getByRole('button', { name: 'Take out' }).click();
+  await expect(row(page, 'Rear wing')).toContainText('not placed');
   await undo(page).click();
-  await expect(row(page, 'rear_wing')).toContainText('on floor');
+  await expect(row(page, 'Rear wing')).toContainText('on floor');
   expect(errors).toEqual([]);
 });
 
 test('a click picks the part at one place and marks the face at all of them', async ({ page }) => {
   await assemble(page);
   await clickAt(page, WHEEL_FR);
-  await expect(page.getByRole('region', { name: 'Selection' })).toContainText('wheel: body.end');
+  await expect(page.getByRole('region', { name: 'Selection' })).toContainText('Wheel: body.end');
   await expect(canvas(page)).toHaveAttribute('data-marked', '4');
 
   // The menu starts another place of the part, held by that face.
@@ -249,7 +249,7 @@ test('parts are measured where they stand, also one part at two places (F-109)',
   // The wing stands nowhere yet: the panel says how it was measured.
   await clickAt(page, [0, 0, 26]);
   await clickAt(page, [0, 90, 20]);
-  await expect(values.first()).toHaveText('rear_wing has no place yet, so it is measured as modeled.');
+  await expect(values.first()).toHaveText('Rear wing has no place yet, so it is measured as modeled.');
   expect(errors).toEqual([]);
 });
 
@@ -281,7 +281,7 @@ test('a build that places parts shows them at their new places before Accept', a
     /wheelbase\s*430.00 mm\s*→\s*to\s*500.00 mm/,
     /Skeleton: front_axle\s*215.00, 0.00, 45.00 mm\s*→\s*to\s*250.00, 0.00, 45.00 mm/,
     /Skeleton: rear_axle\s*-215.00, 0.00, 45.00 mm\s*→\s*to\s*-250.00, 0.00, 45.00 mm/,
-    /Place: rear_wing\s*-250.00, 0.00, 125.00 mm\s*new/,
+    /Place: Rear wing\s*-250.00, 0.00, 125.00 mm\s*new/,
     /Place: wheel_fl\s*215.00, 100.00, 45.00 mm\s*→\s*to\s*250.00, 100.00, 45.00 mm/,
     /Place: wheel_fr/,
     /Place: wheel_rl/,
@@ -289,9 +289,9 @@ test('a build that places parts shows them at their new places before Accept', a
   ]);
   await assistant(page).getByRole('group', { name: "The assistant's change" }).getByRole('button', { name: 'Accept' }).click();
   await expect(canvas(page)).toHaveAttribute('data-ghost', '0');
-  await expect(row(page, 'rear_wing')).toContainText('on rear_axle');
+  await expect(row(page, 'Rear wing')).toContainText('on rear_axle');
   await undo(page).click();
-  await expect(row(page, 'rear_wing')).toContainText('not placed');
+  await expect(row(page, 'Rear wing')).toContainText('not placed');
   await expect(row(page, 'wheelbase')).toContainText('430.00 mm');
 });
 
@@ -333,21 +333,21 @@ test('an open form follows an undo, so Apply never writes the old value back', a
   await expect(wheelbase).not.toContainText('Moves');
 
   // A place: the undone offset does not come back with the next change.
-  await row(page, 'nose').click();
-  const nose = form(page, 'nose');
+  await row(page, 'Nose').click();
+  const nose = form(page, 'Nose');
   const [x, z] = [nose.getByLabel('Offset X'), nose.getByLabel('Offset Z')];
   const was = await x.inputValue();
   await x.fill('77');
   await nose.getByRole('button', { name: 'Apply' }).click();
   await expect(nose).toHaveCount(0);
-  await row(page, 'nose').click();
+  await row(page, 'Nose').click();
   await expect(x).toHaveValue('77');
   await undo(page).click();
   await expect(x).toHaveValue(was);
   await z.fill('5');
   await nose.getByRole('button', { name: 'Apply' }).click();
   await expect(nose).toHaveCount(0);
-  await row(page, 'nose').click();
+  await row(page, 'Nose').click();
   await expect(x).toHaveValue(was);
   await expect(z).toHaveValue('5');
 });

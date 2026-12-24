@@ -2,9 +2,10 @@
 // size that another fit table or target moved (F-805), and for fit
 // corrections (F-904). The core flags the part and sizes its holes with the
 // rules engine (AD-04); this file only words the flag and the numbers.
-// Feature ids come from the model and show as text (F-810).
+// Names come from the model and show as text (F-810).
 import type { CalibrationSize, FeatureCorrection, FeatureView, FitFlag, FitVerdict, MadeFor, PartView, PastFit } from './core';
 import { locale, t, type MessageKey } from './i18n/index.svelte';
+import { featureName, partName } from './names.svelte';
 
 /** What a feature that takes fit-table numbers is, as the tab names it: the plural and the singular. */
 const KINDS: Record<string, [MessageKey, MessageKey]> = {
@@ -54,7 +55,7 @@ function capitalised(text: string): string {
 /**
  * What the flagged features are, such as "Heat-insert holes and pin
  * holes", and whether that is one hole. A feature the part no longer
- * lists, or one the tab has no word for, goes by its id.
+ * lists, or one the tab has no word for, goes by its name.
  */
 function what(flag: FitFlag, part: PartView | undefined): { text: string; one: boolean } {
   const counts = new Map<string, number>();
@@ -63,7 +64,7 @@ function what(flag: FitFlag, part: PartView | undefined): { text: string; one: b
     const feature = part?.features.find((f) => f.id === id);
     const kind = feature ? kindOf(feature) : null;
     if (part && feature && kind) counts.set(kind, (counts.get(kind) ?? 0) + countOf(feature, part));
-    else named.push(t('checks.quote', { name: id }));
+    else named.push(t('checks.quote', { name: featureName(part?.id ?? '', id) }));
   }
   const words = [...counts].map(([kind, n]) => t((KINDS[kind] as [MessageKey, MessageKey])[n === 1 ? 1 : 0]));
   const total = [...counts.values()].reduce((a, b) => a + b, 0) + named.length;
@@ -135,17 +136,17 @@ export function mm(value: number): string {
   return new Intl.NumberFormat(locale(), { minimumFractionDigits: 2, maximumFractionDigits: 3 }).format(value);
 }
 
-function sizeWords({ feature, size, was_mm, now_mm }: CalibrationSize) {
+function sizeWords({ part, feature, size, was_mm, now_mm }: CalibrationSize) {
   const key = SIZES[size];
-  return { feature, size: key ? t(key) : size, was: mm(was_mm), now: mm(now_mm) };
+  return { feature: featureName(part, feature), size: key ? t(key) : size, was: mm(was_mm), now: mm(now_mm) };
 }
 
-/** One changed number with its part, such as "inserts in lid: Ø 4.404 → 4.217 mm". */
+/** One changed number with its part, such as "Inserts in Lid: Ø 4.404 → 4.217 mm". */
 export function sizeLine(size: CalibrationSize): string {
-  return t('fits.changed', { ...sizeWords(size), part: size.part });
+  return t('fits.changed', { ...sizeWords(size), part: partName(size.part) });
 }
 
-/** The same below the part's name, such as "inserts: Ø 4.404 → 4.217 mm". */
+/** The same below the part's name, such as "Inserts: Ø 4.404 → 4.217 mm". */
 export function partSizeLine(size: CalibrationSize): string {
   return t('fitCorrect.changed', sizeWords(size));
 }
@@ -178,14 +179,15 @@ export function featureOfFace(face: string): string {
   return face.split(/[[./]/, 1)[0] ?? face;
 }
 
-/** One hole's correction for its part alone, such as "inserts: Ø 4.404 → 4.504 mm". */
-export function featureLine(change: FeatureCorrection, kind: string): string {
+/** One hole's correction for its part alone, such as "Inserts: Ø 4.404 → 4.504 mm". */
+export function featureLine(part: string, change: FeatureCorrection, kind: string): string {
   const { feature, was_mm, now_mm } = change;
-  return t('fitCorrect.changed', { feature, size: t(dimension(kind)), was: mm(was_mm), now: mm(now_mm) });
+  return t('fitCorrect.changed', { feature: featureName(part, feature), size: t(dimension(kind)), was: mm(was_mm), now: mm(now_mm) });
 }
 
 /** What was said of a fit, in the user's words, with the size measured if there is one. */
-export function saidLine({ feature, fit, measured_mm }: Pick<PastFit, 'feature' | 'measured_mm'> & { fit: FitVerdict }): string {
+export function saidLine(part: string, { feature: id, fit, measured_mm }: Pick<PastFit, 'feature' | 'measured_mm'> & { fit: FitVerdict }): string {
+  const feature = featureName(part, id);
   const said = t(`fitReport.said.${fit}`);
   return measured_mm === null
     ? t('fitReport.saidOf', { feature, said })

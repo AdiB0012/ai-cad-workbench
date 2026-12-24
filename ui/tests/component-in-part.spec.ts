@@ -125,7 +125,7 @@ test('the holes of a mount go where the motor has its own (F-404)', async ({ pag
   await button(page, 'Hole').click();
   const hole = form(page, 'Hole');
   const where = hole.getByLabel('Where the holes go');
-  await expect(where.locator('option')).toHaveText(['Positions you type', 'Mounting holes of component_1', 'Shaft of component_1']);
+  await expect(where.locator('option')).toHaveText(['Positions you type', 'Mounting holes of Component 1', 'Shaft of Component 1']);
   await expect(where).toHaveValue('component_1/mount.holes');
   await expect(hole).toContainText('6 × M3, up to 5.5 mm deep');
   await expect(hole.getByLabel('Position X')).toHaveCount(0);
@@ -133,7 +133,7 @@ test('the holes of a mount go where the motor has its own (F-404)', async ({ pag
   // Typed positions are one choice away, and back.
   await where.selectOption({ label: 'Positions you type' });
   await expect(hole.getByLabel('Position X')).toBeVisible();
-  await where.selectOption({ label: 'Mounting holes of component_1' });
+  await where.selectOption({ label: 'Mounting holes of Component 1' });
   await clickAt(page, [55, 0, 4]);
   await expect(where).toHaveValue('component_1/mount.holes');
   await hole.getByLabel('Kind').selectOption({ label: 'Clearance for a screw' });
@@ -229,8 +229,8 @@ test('the plan card shows how the part meets the motor, with the sizes nobody me
   const card = assistant.getByRole('region', { name: 'Plan from the assistant' });
   await card.getByRole('button', { name: 'Approve and build' }).click();
   await expect(card.getByRole('list', { name: 'Done when' }).getByRole('listitem')).toHaveText([
-    /Holds\s*motor_mount: the print checks pass/,
-    new RegExp(`Holds\\s*motor_mount\\.motor: the mount fits it\\s*${said}`),
+    /Holds\s*Motor mount: the print checks pass/,
+    new RegExp(`Holds\\s*Motor mount · Motor: the mount fits it\\s*${said}`),
   ]);
   await expect(card).toContainText('2 of 2 hold');
   expect(errors).toEqual([]);

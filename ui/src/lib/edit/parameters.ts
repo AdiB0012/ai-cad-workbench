@@ -3,6 +3,7 @@
 // The core checks every name again.
 import type { FeatureView, Size, Users } from '../core/types';
 import type { MessageKey } from '../i18n/index.svelte';
+import { pathName } from '../names.svelte';
 
 const NAME = /^[a-z][a-z0-9_]*$/;
 /** The longest name the core takes. */
@@ -16,7 +17,7 @@ export function nameProblem(name: string, taken: readonly string[]): MessageKey 
 
 /** Everything that uses a parameter, the features first. */
 export function usersOf({ features, parameters, elements, places }: Users): string[] {
-  return [...features, ...parameters, ...elements, ...places];
+  return [...features.map(pathName), ...parameters, ...elements, ...places];
 }
 
 /** The word a name takes for a field, where the field's own would say too little. */
