@@ -160,6 +160,16 @@ export function resolve(value: InputValue | undefined, parameters: ParameterView
   return null;
 }
 
+/** `part` with the number in place of each input that is one expression, for who reads a feature's own sizes. */
+export function settled(part: PartView, parameters: ParameterView[]): PartView {
+  const number = (value: InputValue) => resolve(value, parameters) ?? value;
+  const features = part.features.map((feature) => {
+    if (namesIn(Object.values(feature.inputs)).length === 0) return feature;
+    return { ...feature, inputs: Object.fromEntries(Object.entries(feature.inputs).map(([field, value]) => [field, number(value)])) };
+  });
+  return { ...part, features };
+}
+
 /** The parameter names an input's expressions use, also inside lists and groups. */
 export function namesIn(value: InputValue | undefined): string[] {
   if (Array.isArray(value)) {

@@ -3,7 +3,7 @@
 // the library on each publish (crates/acw-app/src/fit_flag.rs) and sizes
 // every hole by kind and every joint's female end with the rules engine
 // (crates/acw-tools/src/calibration.rs). The mock knows the sizes of the
-// heat inserts and one bearing, and comes close for the other kinds.
+// heat inserts and a few bearings, and comes close for the other kinds.
 import type {
   CalibrationMeasure,
   CalibrationSize,
@@ -120,7 +120,7 @@ export function mockFitFlag(part: PartView, model: Calibrated, library: Library,
   const target = made?.target;
   if (!made || !target) return null;
   // A hole with a correction of its own takes nothing from another table, unless the correction waits (F-904).
-  const own = (feature: FeatureView) => corrections[`${part.id}/${feature.id}`]?.at_mm === um(basisOf(feature)?.bare ?? 0);
+  const own = (feature: FeatureView) => corrections[`${part.id}/${feature.id}`]?.at_mm === um(basisOf(feature)?.design ?? 0);
   const features = part.features.filter((f) => takesFits(f) && !own(f)).map((f) => f.id);
   if (features.length === 0) return null;
   const table = otherCalibration(made, library, pins);
@@ -138,6 +138,16 @@ export function mockFitFlag(part: PartView, model: Calibrated, library: Library,
 
 /** The hole each heat insert asks for, by thread (crates/acw-rules/data/standard/inserts.toml). */
 const INSERT_HOLE_MM: Record<string, number> = { M2: 3.2, 'M2.5': 4.0, M3: 4.0, M4: 5.6, M5: 6.4, M6: 8.0 };
+
+/** The outer diameter of a bearing, by its number without the capping (crates/acw-rules/data/standard/bearings.toml). */
+const BEARING_MM: Record<string, number> = { '623': 10, '624': 13, '625': 16, '626': 19, '608': 22, '688': 16, '6800': 19 };
+
+/** The tap drill of a thread, its diameter less its pitch, and the width across its nut's flats: what their holes are named by (`HoleSize::held_mm` in acw-rules). */
+const DRILL_MM: Record<string, number> = { M2: 1.6, 'M2.5': 2.05, M3: 2.5, M4: 3.3, M5: 4.2, M6: 5, M8: 6.75 };
+const FLATS_MM: Record<string, number> = { M2: 4, 'M2.5': 5, M3: 5.5, M4: 7, M5: 8, M6: 10, M8: 13 };
+
+/** A dovetail's width at the face for its depth, where the design gives none (crates/acw-rules/src/joint.rs). */
+const DOVETAIL_WIDTH_PER_DEPTH = 4;
 
 /** The coupon's steel pin, at which a table's hole shrink is measured (`acw-rules`, fit.rs). */
 const PEG_MM = 6;
@@ -163,6 +173,8 @@ interface Basis {
   measurable: boolean;
   /** The size before any fit value. */
   bare: number;
+  /** The size the design gives it, by which its correction is kept (F-904). */
+  design: number;
   value: 'press' | 'sliding' | 'loose' | 'hole_shrink';
 }
 
@@ -171,25 +183,32 @@ const number = (value: unknown, otherwise: number): number => (typeof value === 
 function basisOf(feature: FeatureView): Basis | null {
   const { kind, inputs } = feature;
   if (kind === 'hole' && !feature.suppressed && (inputs.kind ?? 'plain') === 'plain') {
-    return { kind: 'plain', size: null, sized: false, measurable: true, bare: number(inputs.diameter_mm, 0), value: 'hole_shrink' };
+    const bare = number(inputs.diameter_mm, 0);
+    return { kind: 'plain', size: null, sized: false, measurable: true, bare, design: bare, value: 'hole_shrink' };
   }
   if (!takesFits(feature)) return null;
   const fit = inputs.fit === 'press' || inputs.fit === 'loose' ? inputs.fit : 'sliding';
   if (kind !== 'hole') {
     const measurable = inputs.shape !== 'lap' && inputs.shape !== 'scarf';
-    return { kind, size: null, sized: true, measurable, bare: number(inputs.diameter_mm ?? inputs.width_mm, 4), value: fit };
+    const unnamed = kind === 'dovetail' ? DOVETAIL_WIDTH_PER_DEPTH * number(inputs.depth_mm, 1) : 4;
+    const bare = number(inputs.diameter_mm ?? inputs.width_mm, unnamed);
+    return { kind, size: null, sized: true, measurable, bare, design: bare, value: fit };
   }
   const size = String(inputs.size);
   const thread = Number(size.replace(/^M/, '').split('x')[0]);
+  const bearing = BEARING_MM[size.replace(/\D+$/, '')] ?? 22;
   const bare: Record<string, number> = {
     heat_insert: insertHole(size) ?? 0,
-    bearing_seat: 21.9,
+    bearing_seat: um(bearing - 0.1),
     tapped: um(thread * 0.835),
     captive_nut: um(thread * 1.835),
     clearance: thread,
   };
+  const named: Record<string, number | undefined> = { bearing_seat: bearing, tapped: DRILL_MM[size], captive_nut: FLATS_MM[size] };
   const name = String(inputs.kind);
-  return { kind: name, size, sized: true, measurable: true, bare: bare[name] ?? 0, value: name === 'clearance' ? 'loose' : 'hole_shrink' };
+  const before = bare[name] ?? 0;
+  const value = name === 'clearance' ? 'loose' : 'hole_shrink';
+  return { kind: name, size, sized: true, measurable: true, bare: before, design: named[name] ?? before, value };
 }
 
 function valueOn(table: FitTableView, basis: Basis): number {
@@ -215,7 +234,7 @@ export function mockPoints(part: PartView, table: FitTableView | undefined, corr
     const basis = basisOf(feature);
     if (!basis || (basis.sized && !table)) return [];
     const correction = corrections[`${part.id}/${feature.id}`];
-    const own = correction?.at_mm === um(basis.bare) ? correction : undefined;
+    const own = correction?.at_mm === um(basis.design) ? correction : undefined;
     const per_side = own?.per_side ?? (table ? valueOn(table, basis) : 0);
     const waits_for_mm = correction && !own ? correction.at_mm : null;
     return [{ ...basis, feature: feature.id, per_side, drawn_mm: um(basis.bare + 2 * per_side), own: own !== undefined, waits_for_mm }];

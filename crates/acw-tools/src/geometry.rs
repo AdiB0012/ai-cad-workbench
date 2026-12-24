@@ -257,6 +257,9 @@ impl Gate {
             if matches!(now, Request::Absent) {
                 continue;
             }
+            // The new size may draw the feature as the correction did, so
+            // this comes before the look at what the worker would make.
+            warnings.extend(fit_feedback::waits_now(before, after, id));
             let was = Self::request(before, id, &values_before);
             if let (Request::Made(old), Request::Made(request)) = (&was, &now)
                 && request_key(old) == request_key(request)
@@ -291,7 +294,6 @@ impl Gate {
                         let laid = old != Some(lies(request));
                         warnings.extend(orientation::lost_now(id, laid, last_good, &result)?);
                         warnings.extend(swing::too_far_now(id, last_good, &result));
-                        warnings.extend(fit_feedback::waits_now(before, after, id));
                         match &last {
                             Last::Built(last) => warnings.extend(moved(id, last, &result)),
                             // A part that failed before, or that the change

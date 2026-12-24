@@ -30,6 +30,7 @@ import type {
   PastFit,
   PrintView,
   TargetView,
+  ToolWarning,
   WaitingCorrection,
 } from './types';
 
@@ -116,11 +117,28 @@ function told(part: PartView): { record: number; row: FitRow }[] {
   return [...seen.values()];
 }
 
+/**
+ * `CORRECTION_WAITS` for each correction of `part` that held at the points
+ * `was` and waits at `points`, as `acw_tools::fit_feedback` warns of it: with
+ * what a print of the size of now showed.
+ */
+export function mockWaitsNow(part: PartView, was: MockPoint[], points: MockPoint[]): ToolWarning[] {
+  return points.flatMap(({ feature, waits_for_mm, design, sized }): ToolWarning[] => {
+    if (waits_for_mm === null || !was.some((p) => p.feature === feature && p.own)) return [];
+    const takes = sized ? 'takes its number from the fit table again' : 'is drawn as designed again';
+    const shown = told(part).find(({ row }) => row.feature === feature);
+    const words = { fits: 'it fits', too_tight: 'it is too tight', too_loose: 'it is too loose' };
+    const known = shown?.row.fit ? `print ${shown.record} showed that ${words[shown.row.fit]} there` : 'print it to see how it fits';
+    const why = `is from a print of ${waits_for_mm} mm and does not hold at ${um(design)} mm, so it ${takes}; ${known} (F-904)`;
+    return [{ code: 'CORRECTION_WAITS', part: part.id, feature, message: `the correction of ${feature} ${why}` }];
+  });
+}
+
 /** The corrections of `part` that wait for another size, as `fit_flag::waiting` lists them: not where a print at the size of now was reported on. */
 export function mockWaiting(part: PartView, points: MockPoint[]): WaitingCorrection[] {
   const known = new Set(told(part).map(({ row }) => row.feature));
-  return points.flatMap(({ feature, waits_for_mm, bare, sized }) =>
-    waits_for_mm === null || known.has(feature) ? [] : [{ feature, made_at_mm: waits_for_mm, now_mm: um(bare), from_table: sized }],
+  return points.flatMap(({ feature, waits_for_mm, design, sized }) =>
+    waits_for_mm === null || known.has(feature) ? [] : [{ feature, made_at_mm: waits_for_mm, now_mm: um(design), from_table: sized }],
   );
 }
 
@@ -210,7 +228,7 @@ export function mockCorrection(id: string, context: FeedbackContext): MockCorrec
     const point = points.find((p) => p.feature === row.feature) as MockPoint;
     const way = row.fit === 'too_tight' ? 1 : -1;
     const now = um(Math.max(0, point.per_side + way * Math.max(STEP_MM, lostMore(row, point, base))));
-    corrections[`${id}/${row.feature}`] = { per_side: now, at_mm: um(point.bare) };
+    corrections[`${id}/${row.feature}`] = { per_side: now, at_mm: um(point.design) };
     return {
       feature: row.feature,
       fit: row.fit as FitVerdict,

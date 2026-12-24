@@ -96,7 +96,14 @@ describe('fit feedback on the mocked core (F-904)', () => {
     expect(await drawn()).toBe(5.1);
     expect(await core.waiting('mount')).toEqual([]);
 
-    await vent(8);
+    const moved = await vent(8);
+    expect(moved.warnings.map((w) => [w.code, w.feature, w.message])).toEqual([
+      [
+        'CORRECTION_WAITS',
+        'vent',
+        'the correction of vent is from a print of 5 mm and does not hold at 8 mm, so it is drawn as designed again; print it to see how it fits (F-904)',
+      ],
+    ]);
     expect(await core.waiting('mount')).toEqual([{ feature: 'vent', made_at_mm: 5, now_mm: 8, from_table: false }]);
     await print();
     expect(await drawn()).toBe(8);
@@ -109,6 +116,26 @@ describe('fit feedback on the mocked core (F-904)', () => {
     expect(await core.waiting('mount')).toEqual([]);
     await print();
     expect(await drawn()).toBe(5.1);
+    // The print at 8 mm speaks for that size again.
+    expect((await vent(8)).warnings[0]?.message).toContain('showed that it fits there');
+  });
+
+  it('follows a parameter, a bearing and the kind of a hole', async () => {
+    const core = await opened();
+    const set = (id: string, change: Record<string, unknown>) => core.edit('set_feature', { part: 'mount', id, set: change });
+    await core.report({ feature: 'vent', fit: 'too_tight' }, { feature: 'seat', fit: 'too_tight' }, { feature: 'inserts', fit: 'too_tight' });
+    await core.edit('propose_fit_correction', { part: 'mount' });
+    await core.edit('make_parameter', { name: 'vent_d', part: 'mount', id: 'vent', field: 'diameter_mm' });
+    expect(await core.waiting('mount')).toEqual([]);
+    expect((await core.edit('set_parameter', { name: 'vent_d', value: '8 mm' })).warnings).toHaveLength(1);
+    await set('seat', { size: '623' });
+    expect(await core.waiting('mount')).toEqual([
+      { feature: 'seat', made_at_mm: 22, now_mm: 10, from_table: true },
+      { feature: 'vent', made_at_mm: 5, now_mm: 8, from_table: false },
+    ]);
+    // Another kind is another fit, so nothing waits.
+    expect((await set('inserts', { kind: 'clearance' })).warnings).toEqual([]);
+    expect((await core.waiting('mount')).map((w) => w.feature)).toEqual(['seat', 'vent']);
   });
 
   it('moves no value of the table that another reported hole fits with', async () => {

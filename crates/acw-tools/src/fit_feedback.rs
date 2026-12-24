@@ -15,6 +15,8 @@
 //! Every number comes from the rules engine ([`acw_rules::feedback`]); the
 //! call takes none, so no model can pick one (AD-04).
 
+use std::collections::BTreeMap;
+
 use acw_core::fits::FitPoint;
 use acw_core::prints::{self, FitReport, PrintRecord, Told};
 use acw_core::rebuild::{Build, part_build};
@@ -454,6 +456,22 @@ pub(crate) fn keep_correction(before: &Value, after: &mut Map<String, Value>) {
 /// fit table's value again (F-904). One that a print of the size it has now
 /// was reported on is left out: the user knows how that one fits.
 pub fn waiting(model: &ProjectState, part: &str) -> Vec<FitPoint> {
+    let all = all_waiting(model, part).into_iter();
+    all.filter(|waits| waits.said.is_none())
+        .map(|waits| waits.point)
+        .collect()
+}
+
+/// A feature whose correction waits.
+struct Waits {
+    point: FitPoint,
+    /// The print that shows it at the size it has now, and what the user
+    /// reported of it there.
+    said: Option<(u64, Verdict)>,
+}
+
+/// Each feature of `part` whose correction waits, in the part's order.
+fn all_waiting(model: &ProjectState, part: &str) -> Vec<Waits> {
     if !has_correction(model, part) {
         return Vec::new();
     }
@@ -462,14 +480,19 @@ pub fn waiting(model: &ProjectState, part: &str) -> Vec<FitPoint> {
     };
     let version = acw_core::rebuild::version(&build.request);
     let (printer, material) = (&target.printer.id, target.material.fit_key());
-    let told: Vec<String> = prints::told(model, part, &version, &build.points, printer, material)
-        .into_iter()
-        .map(|told| told.point.feature.clone())
-        .collect();
+    let said: BTreeMap<String, (u64, Verdict)> =
+        prints::told(model, part, &version, &build.points, printer, material)
+            .into_iter()
+            .map(|told| (told.point.feature.clone(), (told.record, told.fit.fit)))
+            .collect();
     build
         .points
         .into_iter()
-        .filter(|point| point.waits_for_mm.is_some() && !told.contains(&point.feature))
+        .filter(|point| point.waits_for_mm.is_some())
+        .map(|point| Waits {
+            said: said.get(&point.feature).copied(),
+            point,
+        })
         .collect()
 }
 
@@ -483,10 +506,10 @@ fn has_correction(model: &ProjectState, part: &str) -> bool {
 
 /// `CORRECTION_WAITS` for each feature of `part` whose correction held in
 /// `before` and waits in `after`, since the feature has another size now
-/// (F-904). The change goes through: the feature is as good as one that no
-/// print has shown yet.
+/// (F-904). The change goes through: the feature is as good as one without a
+/// correction, and the warning says what a print of the size showed, if any.
 pub(crate) fn waits_now(before: &ProjectState, after: &ProjectState, part: &str) -> Vec<Warning> {
-    let waiting = waiting(after, part);
+    let waiting = all_waiting(after, part);
     if waiting.is_empty() {
         return Vec::new();
     }
@@ -494,17 +517,21 @@ pub(crate) fn waits_now(before: &ProjectState, after: &ProjectState, part: &str)
     let held = |feature: &str| was.iter().any(|p| p.feature == feature && p.own);
     waiting
         .iter()
-        .filter(|point| held(&point.feature))
-        .filter_map(|point| {
+        .filter(|waits| held(&waits.point.feature))
+        .filter_map(|Waits { point, said }| {
             let (made_at, size) = (point.waits_for_mm?, point.design_mm?);
             let takes = if point.basis.from_table {
                 "takes its number from the fit table again"
             } else {
                 "is drawn as designed again"
             };
+            let known = said.map_or_else(
+                || "print it to see how it fits".to_string(),
+                |(record, fit)| format!("print {record} showed that {} there", words(fit)),
+            );
             let message = format!(
                 "the correction of {} is from a print of {made_at} mm and does not hold at \
-                 {size} mm, so it {takes}; print it to see how it fits (F-904)",
+                 {size} mm, so it {takes}; {known} (F-904)",
                 point.feature
             );
             Some(
@@ -517,14 +544,19 @@ pub(crate) fn waits_now(before: &ProjectState, after: &ProjectState, part: &str)
         .collect()
 }
 
-/// Why a feature is corrected, for its intent record (F-207).
-fn reason(told: &Told<'_>, per_side_mm: f64) -> String {
-    let basis = &told.point.basis;
-    let said = match told.fit.fit {
+/// What the user reported of a feature.
+fn words(fit: Verdict) -> &'static str {
+    match fit {
         Verdict::Fits => "it fits",
         Verdict::TooTight => "it is too tight",
         Verdict::TooLoose => "it is too loose",
-    };
+    }
+}
+
+/// Why a feature is corrected, for its intent record (F-207).
+fn reason(told: &Told<'_>, per_side_mm: f64) -> String {
+    let basis = &told.point.basis;
+    let said = words(told.fit.fit);
     let measured = told.fit.measured_mm.map_or_else(String::new, |mm| {
         format!(", measured {mm} mm where {} mm is drawn", basis.drawn_mm)
     });

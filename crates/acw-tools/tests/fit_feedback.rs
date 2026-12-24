@@ -689,10 +689,21 @@ fn a_correction_holds_only_at_the_size_that_was_printed() {
     );
     ok(&mut path, "propose_fit_correction", mount.clone());
     assert_eq!(drawn(&path, "mount", "vent"), (7.9, true));
-    bore(&mut path, "5 mm");
+    let back = waits(&bore(&mut path, "5 mm"));
     assert_eq!(drawn(&path, "mount", "vent"), (5.0, false));
+    // The hole is too tight again. The warning says so, though the row in
+    // the Checks tab does not come: the window offers the correction.
+    let said = "is drawn as designed again; print 1 showed that it is too tight there (F-904)";
+    assert!(back[0].1.ends_with(said), "{back:?}");
+    assert_eq!(waiting(&path), []);
     ok(&mut path, "propose_fit_correction", mount);
     assert_eq!(drawn(&path, "mount", "vent"), (5.3, true));
+
+    // The size the correction gave the hole is another size too, though the
+    // part is drawn the same.
+    let same = bore(&mut path, "5.3 mm");
+    assert_eq!(drawn(&path, "mount", "vent"), (5.3, false));
+    assert_eq!(waits(&same).len(), 1, "{same:?}");
 }
 
 /// An edit by hand keeps the correction as a slider does: another size of
