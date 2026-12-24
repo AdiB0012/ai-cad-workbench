@@ -402,11 +402,6 @@ export class ViewportScene {
     this.requestRender();
   }
 
-  /** How many lines lead back to where the parts came off, for tests. */
-  get trailed(): number {
-    return this.trails.size;
-  }
-
   /**
    * The faces of standard parts. They are pushed back less than a body's, so
    * a screw head flush with the body's top shows, and still less than the

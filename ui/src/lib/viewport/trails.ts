@@ -33,11 +33,6 @@ export class TrailLayer {
     if (points.length > 0) this.lines.computeLineDistances();
   }
 
-  /** How many lines it draws. */
-  get size(): number {
-    return this.lines.visible ? this.lines.geometry.getAttribute('position').count / 2 : 0;
-  }
-
   setColor(color: string): void {
     this.material.color.set(color);
   }
