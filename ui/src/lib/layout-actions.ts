@@ -6,6 +6,7 @@ import type { Actions } from './actions';
 import { layoutParameters, unplaced } from './assembly';
 import type { CoreState } from './core-state.svelte';
 import type { LayoutForm, View } from './view.svelte';
+import { partName, placeName } from './names.svelte';
 
 /** Whether `form` is the one open. */
 function isOpen(view: View, form: LayoutForm): boolean {
@@ -51,9 +52,9 @@ export function registerLayoutRows(actions: Actions, core: CoreState, view: View
       row(`layout.parameter.${name}`, 'layout.parameter', name, { kind: 'parameter', name }),
     ),
     ...core.skeleton.map(({ name }) => row(`layout.element.${name}`, 'layout.elementTitle', name, { kind: 'element', name })),
-    ...core.places.map(({ place, part }) => row(`layout.place.${place}`, 'layout.place', place, { kind: 'place', place, part, face: null })),
+    ...core.places.map(({ place, part }) => row(`layout.place.${place}`, 'layout.place', placeName(place, part), { kind: 'place', place, part, face: null })),
     ...unplaced(core.parts, core.places).map(({ id }) =>
-      row(`layout.part.${id}`, 'layout.placePart', id, { kind: 'place', place: null, part: id, face: null }),
+      row(`layout.part.${id}`, 'layout.placePart', partName(id), { kind: 'place', place: null, part: id, face: null }),
     ),
   ];
   return () => removes.forEach((remove) => remove());

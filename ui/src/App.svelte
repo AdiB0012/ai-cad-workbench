@@ -41,6 +41,7 @@
   import { partShown } from './lib/print-prep';
   import { registerExportActions, registerLastRunAction, registerProjectActions } from './lib/project-actions';
   import { registerRecentActions, showsStart } from './lib/recent';
+  import { registerRename } from './lib/rename';
   import { registerShellActions } from './lib/shell-actions';
   import { partsPointedAt, registerPartVisibility, registerVisibilityActions } from './lib/visibility';
   import { View, systemTheme } from './lib/view.svelte';
@@ -54,6 +55,7 @@
   registerProjectActions(actions, coreState);
   registerFirstRunActions(actions, coreState, view);
   registerVisibilityActions(actions, coreState, view);
+  registerRename(actions, coreState, view);
   registerDesignActions(actions, coreState, view, menu);
   registerLayoutActions(actions, coreState, view);
   registerPrintActions(actions, coreState, view);

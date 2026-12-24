@@ -71,6 +71,13 @@ export type LayoutForm =
   | { kind: 'place'; place: string | null; part: string | null; face: string | null }
   | { kind: 'parameter'; name: string };
 
+/** A part, or a feature of it, by their ids. */
+export interface Named {
+  part: string;
+  /** `null` for the part itself. */
+  feature: string | null;
+}
+
 /** The open form that records a print (F-903). It outlasts a change of tab or mode, so a note half written stays. */
 export interface PrintForm {
   part: string;
@@ -108,6 +115,8 @@ export class View {
   problem = $state(false);
   /** The form Assemble mode has open in the project panel, or `null`. */
   layoutForm = $state<LayoutForm | null>(null);
+  /** The part or the feature that is getting another name in the project tree, or `null` (D-03). */
+  renaming = $state<Named | null>(null);
   /** The form that records a print, or `null` (F-903). */
   recording = $state<PrintForm | null>(null);
   /** The part last in view, which stays on Print prep's plate when the selection is cleared. */

@@ -93,7 +93,7 @@ test('a mesh that does not load is named with why, and the rest still shows', as
   await openGearbox(page);
   await expect(canvas(page)).toHaveAttribute('data-bodies', '1');
   await expect(page.getByRole('status', { name: 'View status' })).toHaveText(
-    'Not shown, motor_mount: 404 no such mesh',
+    'Not shown, Motor mount: 404 no such mesh',
   );
 });
 
@@ -126,7 +126,7 @@ test('the borders of a rounding are lighter than sharp edges, and the view menu 
     mock.mesh = () => Promise.resolve(Uint8Array.from(atob(bytes), (c) => c.charCodeAt(0)).buffer);
   }, plate);
   await openGearbox(page);
-  await panel(page).getByRole('button', { name: 'Show only motor_mount' }).click();
+  await panel(page).getByRole('button', { name: 'Show only Motor mount' }).click();
   await expect(canvas(page)).toHaveAttribute('data-bodies', '1');
 
   // Where the front runs into its round corner, and the foot of that corner.
@@ -271,7 +271,7 @@ test('measure picks faces and shows what the core measured on them', async ({ pa
   // The motor mount is 60 × 40 × 4 mm, at x 0 to 60; the gear 40 × 40 × 8 mm, at x 70 to 110.
   await clickAt(page, [30, 0, 4]);
   await expect(canvas(page)).toHaveAttribute('data-picked', '1');
-  await expect(panel).toContainText('motor_mount: base.end');
+  await expect(panel).toContainText('Motor mount: base.end');
   await expect(panel.getByRole('status')).toHaveText('Area: 2400.00 mm²');
   const asked = await page.evaluate(
     () => window.__acwMockCore?.calls.filter((c) => c.command === 'read_call').map((c) => c.args) ?? [],
@@ -296,7 +296,7 @@ test('measure picks faces and shows what the core measured on them', async ({ pa
 
   // A second face of the part: the distance and angle between them.
   await clickAt(page, [30, -20, 2]);
-  await expect(panel).toContainText('motor_mount: base.side[front]');
+  await expect(panel).toContainText('Motor mount: base.side[front]');
   await expect(panel.getByRole('status').getByRole('listitem')).toHaveText(['Shortest distance: 0.00 mm', 'Angle: 90.00°']);
 
   // A third pick starts again.
@@ -316,7 +316,7 @@ test('measure picks faces and shows what the core measured on them', async ({ pa
   await expression.press('Enter');
   await expect.poll(() => handles(page)).not.toEqual(before);
   await expect(canvas(page)).toHaveAttribute('data-picked', '1');
-  await expect(panel).toContainText('motor_mount: base.end');
+  await expect(panel).toContainText('Motor mount: base.end');
 
   // M leaves measuring, and the picks go with it.
   await page.getByRole('main').click({ position: { x: 600, y: 120 } });
@@ -339,7 +339,7 @@ test('standard parts show beside the body in their own colour, and a click names
   // The plate is 60 × 40 × 8 mm; the mocked bearing is a box 6 mm high in its middle.
   await clickAt(page, [30, 0, 14]);
   const selection = page.getByRole('region', { name: 'Selection' });
-  await expect(selection.getByRole('listitem')).toHaveText(['axle_plate: wheel_bearing[c].top']);
+  await expect(selection.getByRole('listitem')).toHaveText(['Axle plate: wheel_bearing[c].top']);
   await expect(canvas(page)).toHaveAttribute('data-marked', '1');
   expect(errors).toEqual([]);
 });
@@ -364,7 +364,7 @@ test('a click selects a face or an edge as a named reference, and a part from th
 
   // The motor mount is 60 × 40 × 4 mm, at x 0 to 60.
   await clickAt(page, [30, 0, 4]);
-  await expect(selection.getByRole('listitem')).toHaveText(['motor_mount: base.end']);
+  await expect(selection.getByRole('listitem')).toHaveText(['Motor mount: base.end']);
   await expect(canvas(page)).toHaveAttribute('data-marked', '1');
   const sent = await page.evaluate(
     () => window.__acwMockCore?.calls.filter((c) => c.command === 'selection_set').map((c) => c.args) ?? [],
@@ -379,13 +379,13 @@ test('a click selects a face or an edge as a named reference, and a part from th
     }),
     modifiers: ['Shift'],
   });
-  await expect(selection.getByRole('listitem')).toHaveText(['motor_mount: base.end', 'motor_mount: base.side[front]']);
+  await expect(selection.getByRole('listitem')).toHaveText(['Motor mount: base.end', 'Motor mount: base.side[front]']);
   await expect(canvas(page)).toHaveAttribute('data-marked', '2');
 
   // On an edge, the edge: it lies between the top and the front.
   await clickAt(page, [30, -20, 4]);
   await expect(selection.getByRole('listitem')).toHaveText([
-    'motor_mount: the edge between base.end and base.side[front]',
+    'Motor mount: the edge between base.end and base.side[front]',
   ]);
 
   // The names outlive an edit of the part.
@@ -397,19 +397,19 @@ test('a click selects a face or an edge as a named reference, and a part from th
   await expression.press('Enter');
   await expect.poll(() => handles(page)).not.toEqual(before);
   await expect(selection.getByRole('listitem')).toHaveText([
-    'motor_mount: the edge between base.end and base.side[front]',
+    'Motor mount: the edge between base.end and base.side[front]',
   ]);
   await expect(canvas(page)).toHaveAttribute('data-marked', '1');
 
   // A part from the tree; Escape clears; a click beside the model too.
-  const partButton = page.getByRole('button', { name: 'spur_gear', exact: true });
+  const partButton = page.getByRole('button', { name: 'Spur gear', exact: true });
   await partButton.click();
-  await expect(selection.getByRole('listitem')).toHaveText(['spur_gear (the whole part)']);
+  await expect(selection.getByRole('listitem')).toHaveText(['Spur gear (the whole part)']);
   await expect(partButton).toHaveAttribute('aria-pressed', 'true');
   await page.getByRole('main').click({ position: { x: 600, y: 120 } });
   await expect(selection).toHaveCount(0);
   await clickAt(page, [30, 0, 6]);
-  await expect(selection.getByRole('listitem')).toHaveText(['motor_mount: base.end']);
+  await expect(selection.getByRole('listitem')).toHaveText(['Motor mount: base.end']);
   await page.keyboard.press('Escape');
   await expect(selection).toHaveCount(0);
   await expect(canvas(page)).toHaveAttribute('data-marked', '0');
@@ -423,7 +423,7 @@ test('a click selects a face or an edge as a named reference, and a part from th
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'Select', exact: true }).click();
   await expect(canvas(page)).toHaveAttribute('data-marked', '1');
-  await expect(selection.getByRole('listitem')).toHaveText(['motor_mount: base.end']);
+  await expect(selection.getByRole('listitem')).toHaveText(['Motor mount: base.end']);
 
   // Escape in a text field, or with a dialog open, is theirs.
   await expression.focus();
@@ -432,7 +432,7 @@ test('a click selects a face or an edge as a named reference, and a part from th
   await expect(page.getByRole('dialog')).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(page.getByRole('dialog')).toHaveCount(0);
-  await expect(selection.getByRole('listitem')).toHaveText(['motor_mount: base.end']);
+  await expect(selection.getByRole('listitem')).toHaveText(['Motor mount: base.end']);
   expect(errors).toEqual([]);
 });
 

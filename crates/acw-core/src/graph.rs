@@ -37,6 +37,15 @@ pub type Point = [Quantity; 2];
 pub struct PartGraph {
     pub schema_version: u32,
     pub part: String,
+    /// What the user calls the part (D-03). Absent: it is called after its
+    /// id ([`crate::display`]). No geometry comes from it, so one that is no
+    /// text counts as absent rather than stopping the rebuild.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "text_or_none"
+    )]
+    pub name: Option<String>,
     /// A manufacturing target that overrides the project default (F-800).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target: Option<String>,
@@ -113,6 +122,14 @@ fn those_that_read<'de, D: Deserializer<'de>>(listed: D) -> Result<Vec<Accepted>
     Ok(Accepted::those_in(&Value::deserialize(listed)?))
 }
 
+/// Reads a name, or none where the file holds something else.
+fn text_or_none<'de, D: Deserializer<'de>>(name: D) -> Result<Option<String>, D::Error> {
+    Ok(match Value::deserialize(name)? {
+        Value::String(name) => Some(name),
+        _ => None,
+    })
+}
+
 /// The fields every feature has (Appendix B, 4.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Common<'a> {
@@ -132,6 +149,13 @@ macro_rules! feature_type {
             pub id: String,
             /// The id of the feature's record in `intent.jsonl` (F-207).
             pub intent: String,
+            /// What the user calls the feature (D-03), as for a part.
+            #[serde(
+                default,
+                skip_serializing_if = "Option::is_none",
+                deserialize_with = "text_or_none"
+            )]
+            pub name: Option<String>,
             /// `true` leaves the feature out of the rebuild (F-107).
             #[serde(default, skip_serializing_if = "is_false")]
             pub suppressed: bool,
@@ -1076,6 +1100,27 @@ mod tests {
             (first.id, first.body, first.suppressed),
             ("outline", MAIN_BODY, false)
         );
+    }
+
+    /// Appendix B, section 6, rule 16: a name that is no text stops nothing.
+    #[test]
+    fn a_name_that_is_no_text_counts_as_absent() {
+        for (name, read) in [
+            (serde_json::json!(5), None),
+            (serde_json::json!(null), None),
+            (serde_json::json!("Floor"), Some("Floor".to_owned())),
+        ] {
+            let mut file: serde_json::Value = serde_json::from_str(SAMPLE).unwrap();
+            file["name"] = name.clone();
+            file["features"][0]["name"] = name;
+            let graph: PartGraph = serde_json::from_value(file).unwrap();
+            assert_eq!(graph.name, read);
+            let feature = serde_json::to_value(&graph.features[0]).unwrap();
+            assert_eq!(
+                feature.get("name").and_then(|n| n.as_str()),
+                read.as_deref()
+            );
+        }
     }
 
     /// Appendix B, section 6, rule 12: what the user accepted is no

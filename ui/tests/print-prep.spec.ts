@@ -73,7 +73,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
 
     test('takes a checked part to "Fit confirmed" without another mode', async ({ page }, info) => {
       const { errors, outside } = await openPrep(page, 'enclosure');
-      await expect(group(page, 'Ready to export')).toContainText('lid');
+      await expect(group(page, 'Ready to export')).toContainText('Lid');
       await pick(page, 'lid');
       // The part alone on its plate, with the plate's size and its one zone.
       await expect(canvas(page)).toHaveAttribute('data-plate', '256x256');
@@ -90,14 +90,14 @@ for (const colorScheme of ['light', 'dark'] as const) {
 
       // To the slicer. The file's name shows below the part.
       await tool(page, 'Open in Bambu Studio').click();
-      await expect(group(page, 'To print')).toContainText('lid');
-      await expect(line(page, 'lid')).toContainText(/Opened exports\/lid-[0-9a-f]{8}-print\.3mf in Bambu Studio/);
+      await expect(group(page, 'To print')).toContainText('Lid');
+      await expect(line(page, 'lid')).toContainText(/Opened exports\/Lid-[0-9a-f]{8}-print\.3mf in Bambu Studio/);
 
       // Printed.
       await tool(page, 'Mark as printed…').click();
       await expect(tab(page, 'Fit report')).toHaveAttribute('aria-selected', 'true');
       await right(page).getByRole('button', { name: 'Record' }).click();
-      await expect(group(page, 'Report the fit')).toContainText('lid');
+      await expect(group(page, 'Report the fit')).toContainText('Lid');
       await expect(page.getByText(/^Printed version [0-9a-f]{8}\. Click a hole, seat or joint to report it\.$/)).toBeVisible();
       await page.screenshot({ path: info.outputPath(`print-prep-${colorScheme}.png`) });
 
@@ -105,7 +105,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
       await tab(page, 'Assistant').click();
       await tool(page, 'Report fit').click();
       await right(page).getByRole('button', { name: 'Everything else fits' }).click();
-      await expect(group(page, 'Fit confirmed')).toContainText('lid');
+      await expect(group(page, 'Fit confirmed')).toContainText('Lid');
       await expect(bottom(page)).toContainText('Next step:');
       await tab(page, 'Print records').click();
       await expect(records(page).first()).toContainText('Fit confirmed');
@@ -123,25 +123,25 @@ test('an edit puts a printed part under Reprint with its name, and undo takes it
   await pick(page, 'motor_mount');
   await tool(page, 'Mark as printed…').click();
   await right(page).getByRole('button', { name: 'Record' }).click();
-  await expect(group(page, 'Report the fit')).toContainText('motor_mount');
+  await expect(group(page, 'Report the fit')).toContainText('Motor mount');
 
   await setParameter(page, 'base_t', '5 mm', 'Thicker <b>base</b>');
   await setParameter(page, 'base_t', '6 mm', 'Thicker still');
-  await expect(group(page, 'Reprint')).toContainText('motor_mount');
+  await expect(group(page, 'Reprint')).toContainText('Motor mount');
   // Each part shows once, and the edit's name is text (F-810).
   await expect(line(page, 'motor_mount')).toHaveCount(1);
   await expect(line(page, 'motor_mount')).toContainText('Changed since the print: Thicker <b>base</b>');
   await tab(page, 'Print records').click();
-  const record = records(page).filter({ hasText: 'motor_mount' });
+  const record = records(page).filter({ hasText: 'Motor mount' });
   await expect(record).toHaveAttribute('data-standing', 'outdated');
   await expect(record).toContainText('Outdated · Thicker <b>base</b>');
   await expect(right(page)).toContainText('Thicker <b>base</b>');
 
   await undo(page).click();
-  await expect(group(page, 'Reprint')).toContainText('motor_mount');
+  await expect(group(page, 'Reprint')).toContainText('Motor mount');
   await undo(page).click();
   await expect(group(page, 'Reprint')).toHaveCount(0);
-  await expect(group(page, 'Report the fit')).toContainText('motor_mount');
+  await expect(group(page, 'Report the fit')).toContainText('Motor mount');
   await expect(record).toHaveAttribute('data-standing', 'pending');
   expect(errors).toEqual([]);
 });
@@ -150,7 +150,7 @@ test('the plate shows one part, also a hidden one, as it lies there, and the oth
   const { errors } = await openProject(page, 'car');
   await expect(canvas(page)).toHaveAttribute('data-bodies', '3');
   await expect(canvas(page)).not.toHaveAttribute('data-plate');
-  await left(page).getByRole('button', { name: 'Hide side_pod' }).click();
+  await left(page).getByRole('button', { name: 'Hide Side pod' }).click();
   await mode(page, 'Print prep').click();
   // Without a pick it is the first of the list, and nothing is selected for the user.
   await expect(line(page, 'nose_cone').getByRole('button').first()).toHaveAttribute('aria-pressed', 'true');
@@ -163,7 +163,7 @@ test('the plate shows one part, also a hidden one, as it lies there, and the oth
   await expect(page.getByText('Hidden parts')).toHaveCount(0);
   // In the middle of the plate: a click there names the part's top.
   await clickOnPlate(page, [128, 128, 40]);
-  await expect(page.getByRole('region', { name: 'Selection' })).toContainText('side_pod: body.end');
+  await expect(page.getByRole('region', { name: 'Selection' })).toContainText('Side pod: body.end');
 
   await page.keyboard.press('Control+1');
   await expect(canvas(page)).not.toHaveAttribute('data-plate');
@@ -211,7 +211,7 @@ test('a hole clicked on the plate is found in the fit report (F-904)', async ({ 
   const hint = page.getByText(/^Printed version [0-9a-f]{8}\. Click a hole, seat or joint to report it\.$/);
   await expect(hint).toBeVisible();
   await clickOnPlate(page, [128, 128, 8]);
-  await expect(page.getByRole('region', { name: 'Selection' })).toContainText('mount: seat[c]');
+  await expect(page.getByRole('region', { name: 'Selection' })).toContainText('Mount: seat[c]');
   await expect(hint).toHaveCount(0);
   await expect(seat).toHaveAttribute('aria-current', 'true');
   // The camera stays while the user reports.
@@ -247,11 +247,11 @@ test('what cannot run is grey and says why, and an empty plate says so', async (
   await page.evaluate(() => window.__acwMockCore?.pickFolder('/projects/no-target'));
   await page.keyboard.press('Control+O');
   await expect(page.getByRole('banner')).toContainText('no-target');
-  await expect(offPlate(page)).toHaveText(/^motor_mount is made for no printer yet, so it has no plate\./);
+  await expect(offPlate(page)).toHaveText(/^Motor mount is made for no printer yet, so it has no plate\./);
   await expect(canvas(page)).not.toHaveAttribute('data-plate');
   await expect(card(page)).toContainText('No target yet');
   await offPlate(page).getByRole('button', { name: 'Change…' }).click();
-  await expect(page.getByRole('dialog', { name: 'What motor_mount is made for' })).toBeVisible();
+  await expect(page.getByRole('dialog', { name: 'What Motor mount is made for' })).toBeVisible();
   expect(errors).toEqual([]);
 });
 
@@ -281,8 +281,8 @@ test('the print records list every print, and a click shows one on its plate (F-
   const { errors } = await openPrep(page, 'hinges');
   await tab(page, 'Print records').click();
   await expect(records(page)).toHaveCount(2);
-  await expect(records(page).first()).toContainText(/lid\s*[0-9a-f]{8}\s*Dec 22, 2026\s*PLA\s*Report pending/);
-  await records(page).first().getByRole('button', { name: 'lid' }).click();
+  await expect(records(page).first()).toContainText(/Lid\s*[0-9a-f]{8}\s*Dec 22, 2026\s*PLA\s*Report pending/);
+  await records(page).first().getByRole('button', { name: 'Lid' }).click();
   await expect(line(page, 'lid').getByRole('button').first()).toHaveAttribute('aria-pressed', 'true');
   await expect(right(page).getByRole('group', { name: 'How the print of lid fits' })).toBeVisible();
 
@@ -495,7 +495,7 @@ test('fits a small window, and speaks German (NF-19)', async ({ page }) => {
   }
   await page.getByRole('contentinfo', { name: 'Status' }).getByRole('button', { name: 'EN', exact: true }).click();
   const panel = page.getByRole('complementary', { name: 'Projekt', exact: true });
-  await expect(panel.getByRole('region', { name: 'Passung melden' })).toContainText('mount');
+  await expect(panel.getByRole('region', { name: 'Passung melden' })).toContainText('Mount');
   await expect(page.getByRole('toolbar', { name: 'Werkzeuge der Druckvorbereitung' })).toContainText('Ausrichten');
   await expect(page.getByRole('tab', { name: 'Passung', exact: true })).toBeVisible();
   expect(errors).toEqual([]);

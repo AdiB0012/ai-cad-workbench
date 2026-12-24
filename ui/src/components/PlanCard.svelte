@@ -18,6 +18,7 @@
   import type { CoreState } from '../lib/core-state.svelte';
   import { count } from '../lib/costs';
   import { t } from '../lib/i18n/index.svelte';
+  import { featureName, fullName, partName } from '../lib/names.svelte';
   import ActionButton from './ActionButton.svelte';
   import BuildPictures from './BuildPictures.svelte';
   import Icon from './Icon.svelte';
@@ -194,14 +195,15 @@
 
   /** What an assertion asks for, in words. */
   function describe(a: PlanAssertion): string {
-    const part = a.part ?? '';
+    const part = partName(a.part ?? '');
+    const feature = featureName(a.part ?? '', a.feature ?? '');
     switch (a.kind) {
       case 'size':
         return t('plan.size', { part, axis: a.axis ?? '', range: range(a) });
       case 'hole': {
         const head = a.point
-          ? t('plan.holeAt', { part, point: a.point, feature: a.feature ?? '' })
-          : t('plan.hole', { part, feature: a.feature ?? '' });
+          ? t('plan.holeAt', { part, point: a.point, feature })
+          : t('plan.hole', { part, feature });
         const more = [
           a.hole_kind ? t('plan.holeKind', { kind: a.hole_kind }) : '',
           a.size ? t('plan.holeSize', { size: a.size }) : '',
@@ -244,6 +246,11 @@
   /** Verify's own checks of the bought components in the plan's parts (F-404), named with the part and the feature. */
   const COMPONENT = 'components.';
   const mounted = $derived(checks.filter((c) => c.id.startsWith(COMPONENT)));
+
+  function mountedName(id: string): string {
+    const [part = '', feature = ''] = id.slice(COMPONENT.length).split('.');
+    return fullName(part, feature);
+  }
 
   function marked(check: PlanCheck | undefined): { mark: Mark; check: PlanCheck | undefined } {
     return { mark: check?.status ?? 'waiting', check };
@@ -345,7 +352,7 @@
       <ul class="checks" aria-label={t('plan.doneWhen')}>
         {#each shown.assertions as a, i (i)}{@render checked(describe(a), markOf(a, i))}{/each}
         <!-- F-414: a mount that holds still says which sizes nobody has measured. -->
-        {#each mounted as c (c.id)}{@render checked(t('plan.component', { component: c.id.slice(COMPONENT.length) }), marked(c), true)}{/each}
+        {#each mounted as c (c.id)}{@render checked(t('plan.component', { component: mountedName(c.id) }), marked(c), true)}{/each}
       </ul>
       {#if plan.verdict && plan.rounds > 1}<p class="note">{t('plan.rounds', { rounds: String(plan.rounds) })}</p>{/if}
       {#if edited}<p class="note">{t('plan.edited')}</p>{/if}

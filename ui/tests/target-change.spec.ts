@@ -44,7 +44,7 @@ test('a new nozzle checks the parts again and lists the status it changed (F-805
   await expect(list(page)).toContainText('0.4 mm nozzle → 0.6 mm hardened steel nozzle');
   await expect(row(page, 'lid')).toContainText('Checked → Modeled · 1 warning');
   await expect(row(page, 'lid')).toContainText('Wall 1.00 mm: Pass → Warning');
-  await expect(list(page)).toContainText('Unchanged: cover');
+  await expect(list(page)).toContainText('Unchanged: Cover');
   // The line that opened the picker keeps the focus.
   await expect(page.locator(OF_PROJECT)).toBeFocused();
 
@@ -67,15 +67,15 @@ test('one part with a target of its own is the only one listed', async ({ page }
   await retarget(page, '[data-action="target.choose.cover"]', { Material: 'PLA' });
   await expect(list(page)).toContainText('1 part checked again: nothing changed.');
   await expect(list(page)).toContainText('PETG → PLA');
-  await expect(list(page)).toContainText('Unchanged: cover');
-  await expect(list(page)).not.toContainText('lid');
+  await expect(list(page)).toContainText('Unchanged: Cover');
+  await expect(list(page)).not.toContainText('Lid');
   expect(errors).toEqual([]);
 });
 
 test('a rebuild that a crash stopped runs again for a new target', async ({ page }) => {
   const { errors } = await openEnclosure(page);
   await page.evaluate(() => window.__acwMockCore?.crashOn('lid', 'the geometry worker crashed'));
-  const lid = panel(page).getByRole('region', { name: 'lid', exact: true });
+  const lid = panel(page).getByRole('region', { name: 'Lid', exact: true });
   await expect(lid).toContainText('It runs again once the part or its target changes.');
   await retarget(page, OF_PROJECT, { Plate: 'Bambu Engineering Plate' });
   await expect(lid).not.toContainText('Not checked');

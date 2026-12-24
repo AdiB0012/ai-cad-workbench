@@ -3,6 +3,7 @@
   import type { Actions } from '../lib/actions';
   import type { CoreState } from '../lib/core-state.svelte';
   import { locale, t } from '../lib/i18n/index.svelte';
+  import { partName } from '../lib/names.svelte';
   import type { EditMenu } from '../lib/menu/edit-menu.svelte';
   import { checkName, facesNamed } from '../lib/checks';
   import { findingAction, nameLabels, openFindings, signLabels, sizeLabels, type ViewLabel } from '../lib/labels';
@@ -454,7 +455,7 @@
         id: `fix.search.${part}`,
         label: () => 'fix.search',
         title: () => 'fix.searchTitle',
-        params: () => ({ part }),
+        params: () => ({ part: partName(part) }),
         // While a change waits as a preview, the search has no model of its own.
         enabled: () => core.pendingChange === null && core.chat.turn === null,
         run: () => void core.searchFixes(part),
@@ -866,7 +867,7 @@
       actions.register({
         id: findingAction(finding),
         label: () => 'labels.openFinding',
-        params: () => ({ part: finding.part, check: checkName(finding.check) }),
+        params: () => ({ part: partName(finding.part), check: checkName(finding.check) }),
         run: () => view.show({ part: finding.part, check: finding.check }),
       }),
     );
@@ -989,7 +990,7 @@
           <ul class="picked">
             {#each picks as { picked }, i (i)}
               {#if picked.ref}
-                <li>{selectionLabel({ part: picked.place ?? picked.part, kind: 'face' in picked.ref ? 'face' : 'edge', reference: picked.ref })}</li>
+                <li>{selectionLabel({ part: picked.part, kind: 'face' in picked.ref ? 'face' : 'edge', reference: picked.ref }, picked.place)}</li>
               {/if}
             {/each}
           </ul>
@@ -1013,7 +1014,7 @@
       <ul class="status" role="status" aria-label={t('viewport.status')}>
         {#if offPlate && shownPart}
           <li class="hidden" data-off-plate={offPlate}>
-            <span>{t(`prep.off.${offPlate}`, { part: shownPart.id })}</span>
+            <span>{t(`prep.off.${offPlate}`, { part: partName(shownPart.id) })}</span>
             {#if offPlate === 'target' || offPlate === 'unreadable'}
               <ActionButton id="prep.target" variant="text" tone="secondary" />
             {:else if offPlate === 'lost'}
@@ -1035,12 +1036,12 @@
         {/if}
         {#each notShown as [part, why], i (i)}
           <li class="not-shown">
-            <span>{t('viewport.notShown', { part, reason: why })}</span>
+            <span>{t('viewport.notShown', { part: partName(part), reason: why })}</span>
             {#if broken.has(part)}<ActionButton id={`fix.search.${part}`} variant="text" tone="secondary" />{/if}
           </li>
         {/each}
         {#each ghostNotShown as [part, why], i (i)}
-          <li class="not-shown">{t('viewport.notShownPreview', { part, reason: why })}</li>
+          <li class="not-shown">{t('viewport.notShownPreview', { part: partName(part), reason: why })}</li>
         {/each}
       </ul>
     {/if}
@@ -1068,7 +1069,7 @@
     {#if !menu.bar}{@render legend()}{/if}
     {#if joining && menu.joint}
       <div class="joining">
-        <p role="status">{#if refusedFace}{t(`joint.refused.${refusedFace}`)}{:else if !menu.joint.a}{t('joint.pickFirst')}{:else}{t('joint.pickOther', { part: menu.joint.a.part })}{/if}</p>
+        <p role="status">{#if refusedFace}{t(`joint.refused.${refusedFace}`)}{:else if !menu.joint.a}{t('joint.pickFirst')}{:else}{t('joint.pickOther', { part: partName(menu.joint.a.part) })}{/if}</p>
         <ActionButton id="joint.cancel" variant="text" tone="secondary" />
       </div>
     {/if}

@@ -4,7 +4,7 @@ Dec 24, 2026
 
 ## Document information
 
-**Version.** 0.22, draft for review. It completes Pflichtenheft version 0.3, section 5, and architecture version 0.2, "Geometry worker, feature graph and stable references". A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.23, draft for review. It completes Pflichtenheft version 0.3, section 5, and architecture version 0.2, "Geometry worker, feature graph and stable references". A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** The R0 reference tests ACW-17 (inside one part) and ACW-18 (between two parts), in `spike/references/`. Their README has the measurements behind the rules in section 5.
 
@@ -16,14 +16,24 @@ Dec 24, 2026
 
 From R1, the schema in `schemas/` is generated from the Rust definition, and it must accept the same files (NF-24).
 
-### Changes in version 0.22
+### Changes in version 0.23
 
-Version 0.22 ties a fit correction to the size it was made at (ACW-194, F-904).
+Version 0.23 ties a fit correction to the size it was made at (ACW-194, F-904).
 
 | Area | Change |
 | --- | --- |
 | 4.3 | "Fit corrections": a `fit_correction` may hold `at_size`. At another size the correction waits, and the feature is sized as if it had none. An edit of the size keeps such a correction. The schema version stays at 1, since no release reads version 1 yet. |
 | 6 | Rule 9: `at_size` is a length above zero. |
+
+### Changes in version 0.22
+
+Version 0.22 gives a part and a feature a name beside the id (ACW-116, D-03, F-107).
+
+| Area | Change |
+| --- | --- |
+| 2, 4.1 | New optional field: `name`. The schema version stays at 1, since no release reads version 1 yet. |
+| 3 | What a name may hold, and what stands for one that is missing. |
+| 6 | Rule 16 says which names two parts cannot share. |
 
 ### Changes in version 0.21
 
@@ -247,6 +257,7 @@ It never holds:
 | --- | --- | --- |
 | `schema_version` | The version of this schema the file follows. Version 0.1 of this appendix defines `1` | Yes |
 | `part` | The part's id | Yes |
+| `name` | What the part is called, such as `"Halter für den Motor"` (D-03). Absent, its id says so | No |
 | `target` | A manufacturing target from `targets.lock` that overrides the project default for this part (F-800) | No |
 | `orientation` | How the part lies on the plate when it prints (F-506). Absent, it prints as modeled, its +Z up | No |
 | `accepted` | The print warnings the user accepted (F-900). Absent, there are none | No |
@@ -279,6 +290,7 @@ The file is pretty-printed with stable key order, so a git diff shows only what 
 ## 3. Values
 
 - **Identifiers** match `[a-z][a-z0-9_]*`. Feature ids, body ids and aliases are unique within the part. Sketch entity ids are unique within their sketch. The sides of a shape have fixed names (section 4.2), which the file never lists.
+- **Names** say what a part or a feature is called. A name is one line of plain text with 1 to 60 characters, in any language, with single spaces between its words and no character that nobody sees. Without one, the thing is called after its id: its words with spaces, the first with a capital, so `motor_mount` reads "Motor mount". Everything that points at a part or a feature uses the id: a reference, a file's name in `parts/`, an intent record, the undo history. So a new name breaks nothing. A name changes no geometry, so it does not count in the part's version (AD-14).
 - **Quantities** are expression strings with units, such as `"6 mm"`, `"floor_t + 2 mm"` or `"90 deg"`. The core parses them, checks their units and resolves them to millimetres or degrees in double precision (F-102, NF-21). A length or angle without a unit is `INVALID_INPUT`. The expression grammar belongs to F-102 (ACW-25).
 - **Counts** are positive integers or expressions without a unit. A polygon's `sides` is one, from 3 to 100.
 - **Points** are `[x, y]` pairs of quantities in a sketch frame (section 4.2).
@@ -291,6 +303,7 @@ The file is pretty-printed with stable key order, so a git diff shows only what 
 | Field | Holds | Required |
 | --- | --- | --- |
 | `id` | The feature's id. It never changes once the feature exists | Yes |
+| `name` | What the feature is called, such as `"Holes for the battery strap"` (D-03). Absent, its id says so | No |
 | `type` | One of the types in section 4.3 | Yes |
 | `intent` | The id of the feature's intent record in `intent.jsonl` (F-207) | Yes |
 | `suppressed` | `true` leaves the feature out of the rebuild (F-107). Its names then do not exist | No |
@@ -507,7 +520,7 @@ Each part stands on the plane `on` names, seen from the side its normal points t
 - **`printer` and `material`** are the printer's id and the material's fit key of the print. A part made for another pair is sized from that pair's table, and takes the correction again when it is made for this one.
 - **`at_size`** is the size the design gave the feature when it was corrected: the `diameter` of a plain hole, of a pin's hole or of an alignment pin's hole; for a hole by kind, the size its fit rests on before any fit value, which is the screw's thread, the hole the heat insert's maker asks for, the tap drill, the nut's width across flats or the bearing's outer diameter (3, 4, 2.5 and 5.5 mm for M3, and 22 mm for a 608 seat); a slot's width at the face; and the `width` of a snap fit's catch or of a split joint's socket. It is a size of the design, not the one drawn, so another fit table does not touch it.
 - **A correction holds at that size alone**, since the print showed no other. At another size the feature takes the fit table's value, and a plain hole is drawn as designed, so the part has the version it would have without the correction (AD-14). Back at the size, by an edit, a parameter or an undo, the correction holds again. Sizes are compared to the micrometre. The snap catch of a split joint comes in one size and has no `width`, so its correction has no `at_size`.
-- **Without `at_size`**, as files from before version 0.22 have it, a correction holds at every size. An edit of the feature's `size` or `diameter` then removes it.
+- **Without `at_size`**, as files from before version 0.23 have it, a correction holds at every size. An edit of the feature's `size` or `diameter` then removes it.
 - **Only `propose_fit_correction` writes one**, with numbers from the rules engine, so no fit-critical number comes from a model (AD-04). A feature keeps its newest correction, for one size. An edit of its `kind`, `shape`, `end` or `fit` removes it, since that is another fit; an edit of its size, its place or its length keeps it.
 
 Section 8 lists the feature types that are not defined yet.
@@ -629,13 +642,14 @@ The JSON Schema checks the structure. The core then checks:
 13. **Text.** A `text` holds 1 to 60 characters that the app's lettering has, one of them no space, and its `height` and `depth` are above zero. No mirror copies one.
 14. **Holes that print on their side.** A `roof` stands on a circle, or on a hole of the kind `plain`, `clearance` or `captive_nut`. A `bridge` stands on any hole but a `heat_insert` and a `tapped` one, and needs a target.
 15. **Components.** `components.lock` holds the spec that a `component` names, and the spec can be read. It has the mounting holes or the shaft that a hole's `at` asks for, and mounting holes of the hole's thread. Holes for a heat insert, a thread or a nut do not go where the component itself is threaded: its screws pass through the part, so those holes are clearance holes.
+16. **Names.** No two parts have the same name, whether the file gives it or the id does; capitals do not tell two names apart. Two features may share one. The tools refuse a name that is taken or breaks a rule of section 3. A file edited by hand stops nothing: a name that breaks a rule counts as absent, and two parts with one name show their ids behind it.
 
 A failed check is `INVALID_INPUT` and names the feature and the field.
 
 ## 7. Versions and migration
 
 - `schema_version` names this schema's version. A change to a feature type, a name or a reference form is a new schema version.
-- A new feature type that is only added, as `standard_part`, `pin`, `alignment_pin`, `dovetail`, `snap_fit`, `split_joint`, `text` and `component` were, changes none of the files written before it. It kept version 1, because no release reads version 1 yet. After the first release, an app that does not know the type could not read the file, so a new type is then a new version too. The same holds for an optional field that is only added, such as `fit_correction` or a part's `orientation` and `accepted`, and for a new sketch entity such as `rect`, `slot` and `polygon`.
+- A new feature type that is only added, as `standard_part`, `pin`, `alignment_pin`, `dovetail`, `snap_fit`, `split_joint`, `text` and `component` were, changes none of the files written before it. It kept version 1, because no release reads version 1 yet. After the first release, an app that does not know the type could not read the file, so a new type is then a new version too. The same holds for an optional field that is only added, such as `fit_correction`, a `name` or a part's `orientation` and `accepted`, and for a new sketch entity such as `rect`, `slot` and `polygon`.
 - On open, the core backs the project up and migrates the file through every version in order (NF-22).
 - The project's other files, such as `skeleton.json` and `assembly.json`, carry versions of their own (architecture, "Files").
 - A feature type's meaning never changes under one schema version. Tools may get new versions (`add_hole@2`) that write the same feature types.

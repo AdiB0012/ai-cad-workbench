@@ -46,7 +46,7 @@ test('a fillet, a chamfer and an insert hole made from the menu are tool calls i
   await menuAt(page, FRONT_EDGE);
   await expect(entries(page)).toHaveText(['Fillet…', 'Chamfer…', 'Revolve…', 'Measure', 'Ask the AI', ...VIEW_ENTRIES]);
   await expect(page.getByRole('region', { name: 'Selection' }).getByRole('listitem')).toHaveText([
-    'motor_mount: the edge between base.end and base.side[front]',
+    'Motor mount: the edge between base.end and base.side[front]',
   ]);
   await page.keyboard.press('Escape');
   await expect(menu(page)).toHaveCount(0);
@@ -131,7 +131,7 @@ test('a fillet, a chamfer and an insert hole made from the menu are tool calls i
         ],
         radius_mm: 1.5,
       },
-      label: 'Add motor_mount.fillet_1',
+      label: 'Add Motor mount · Fillet 1',
       based_on: 0,
     },
     {
@@ -143,7 +143,7 @@ test('a fillet, a chamfer and an insert hole made from the menu are tool calls i
         edges: [{ id: 'e1', edge: front }],
         distance_mm: { expr: 'base_t / 4' },
       },
-      label: 'Add motor_mount.chamfer_1',
+      label: 'Add Motor mount · Chamfer 1',
       based_on: 1,
     },
     {
@@ -157,14 +157,14 @@ test('a fillet, a chamfer and an insert hole made from the menu are tool calls i
         size: 'M3',
         at: [{ id: 'p1', at_mm: [10, -5.5] }],
       },
-      label: 'Add motor_mount.hole_1',
+      label: 'Add Motor mount · Hole 1',
       based_on: 2,
     },
   ]);
 
   // Each is one step of the history, and undo takes the last one back.
   await page.getByRole('tab', { name: 'History' }).click();
-  await expect(page.getByRole('tabpanel')).toContainText('Add motor_mount.fillet_1');
+  await expect(page.getByRole('tabpanel')).toContainText('Add Motor mount · Fillet 1');
   await header(page).getByRole('button', { name: 'Undo' }).click();
   await expect(feature(page, 'motor_mount.hole_1')).toHaveCount(0);
   await expect(feature(page, 'motor_mount.chamfer_1')).toHaveCount(1);
@@ -224,9 +224,9 @@ test('a form waits for its answer: Cancel and Escape take back no call under way
   await expect(feature(page, 'motor_mount.fillet_1')).toHaveCount(1);
 
   // So does the question before a deletion.
-  await panel(page).getByRole('button', { name: 'spur_gear', exact: true }).click({ button: 'right' });
+  await panel(page).getByRole('button', { name: 'Spur gear', exact: true }).click({ button: 'right' });
   await entries(page).filter({ hasText: 'Delete part…' }).click();
-  const question = page.getByRole('dialog', { name: 'Delete part spur_gear?' });
+  const question = page.getByRole('dialog', { name: 'Delete part Spur gear?' });
   await question.getByRole('button', { name: 'Delete' }).click();
   await expect(question.getByRole('button', { name: 'Cancel' })).toBeDisabled();
   await page.keyboard.press('Escape');
@@ -243,7 +243,7 @@ test('a form offers only what its tool can use', async ({ page }) => {
   await entries(page).filter({ hasText: 'Mirror…' }).click();
   const mirror = page.getByRole('dialog', { name: 'Mirror' });
   await expect(mirror.getByRole('checkbox')).toHaveCount(2);
-  await expect(mirror.getByRole('group', { name: 'Features' })).toContainText(/base\s+bolt_holes/);
+  await expect(mirror.getByRole('group', { name: 'Features' })).toContainText(/Base\s+Bolt holes/);
   await page.keyboard.press('Escape');
 
   // The selected edge lies on a body, so a revolve makes no new one.
@@ -475,9 +475,9 @@ test('a menu that waits for the core gives way to the next click or key', async 
   await expect(selection).toBeVisible();
   await expect(menu(page)).toHaveCount(0);
   await expect(message).toBeFocused();
-  await panel(page).getByRole('button', { name: 'spur_gear', exact: true }).click({ button: 'right' });
+  await panel(page).getByRole('button', { name: 'Spur gear', exact: true }).click({ button: 'right' });
   await page.keyboard.press('Shift');
-  await expect(selection).toContainText('spur_gear');
+  await expect(selection).toContainText('Spur gear');
   await expect(menu(page)).toHaveCount(0);
   // Left alone, it opens as soon as the core has answered.
   await menuAt(page, FRONT_EDGE);
@@ -489,17 +489,17 @@ test('a feature opens its own menu, which edits, suppresses and deletes it', asy
   await openGearbox(page);
   await feature(page, 'motor_mount.corners').click({ button: 'right' });
   await expect(feature(page, 'motor_mount.corners')).toHaveAttribute('aria-selected', 'true');
-  await expect(menu(page)).toHaveAccessibleName('Actions for motor_mount.corners · fillet');
-  await expect(entries(page)).toHaveText(['Edit', 'Suppress', 'Delete']);
+  await expect(menu(page)).toHaveAccessibleName('Actions for Motor mount · Corners · fillet');
+  await expect(entries(page)).toHaveText(['Edit', 'Rename… F2', 'Suppress', 'Delete']);
 
   // The keys move through the menu; Enter runs an entry.
   await expect(entries(page).nth(0)).toBeFocused();
   await page.keyboard.press('ArrowUp');
-  await expect(entries(page).nth(2)).toBeFocused();
+  await expect(entries(page).nth(3)).toBeFocused();
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('Enter');
   await expect(menu(page)).toHaveCount(0);
-  await expect(panel(page).getByRole('textbox', { name: 'radius_mm of motor_mount.corners' })).toBeFocused();
+  await expect(panel(page).getByRole('textbox', { name: 'radius_mm of Motor mount · Corners' })).toBeFocused();
 
   await feature(page, 'motor_mount.corners').click({ button: 'right' });
   await menu(page).getByRole('menuitemcheckbox', { name: 'Suppress' }).click();
@@ -515,9 +515,9 @@ test('a feature opens its own menu, which edits, suppresses and deletes it', asy
   await expect(panel(page).getByRole('region', { name: 'Properties' })).toContainText('base uses outline');
   await expect(feature(page, 'motor_mount.outline')).toHaveCount(1);
   expect((await sent(page, 'edit_call')).map((c) => (c as { tool: string; label: string }).label)).toEqual([
-    'Suppress motor_mount.corners',
-    'Delete motor_mount.corners',
-    'Delete motor_mount.outline',
+    'Suppress Motor mount · Corners',
+    'Delete Motor mount · Corners',
+    'Delete Motor mount · Outline',
   ]);
   await header(page).getByRole('button', { name: 'Undo' }).click();
   await expect(feature(page, 'motor_mount.corners')).toHaveCount(1);
@@ -529,23 +529,23 @@ test('the keyboard opens a feature\'s and a part\'s menu', async ({ page }) => {
   await openGearbox(page);
   await feature(page, 'motor_mount.base').click();
   await feature(page, 'motor_mount.base').press('ContextMenu');
-  await expect(entries(page)).toHaveText(['Edit', 'Suppress', 'Delete']);
+  await expect(entries(page)).toHaveText(['Edit', 'Rename… F2', 'Suppress', 'Delete']);
   await page.keyboard.press('Escape');
   await expect(feature(page, 'motor_mount.base')).toBeFocused();
-  const part = panel(page).getByRole('button', { name: 'motor_mount', exact: true });
+  const part = panel(page).getByRole('button', { name: 'Motor mount', exact: true });
   await part.press('ContextMenu');
-  await expect(entries(page)).toHaveText(['Add a shape…', 'Connect with a joint…', 'Place…', 'Ask the AI', ...VIEW_ENTRIES, 'Delete part…']);
+  await expect(entries(page)).toHaveText(['Add a shape…', 'Connect with a joint…', 'Place…', 'Ask the AI', ...VIEW_ENTRIES, 'Rename… F2', 'Delete part…']);
   await expect(part).toHaveAttribute('aria-pressed', 'true');
 });
 
 test('deleting a part asks first, and only the click sends it as confirmed (F-209)', async ({ page }) => {
   const { errors } = await open(page);
   await openGearbox(page);
-  const part = panel(page).getByRole('button', { name: 'spur_gear', exact: true });
+  const part = panel(page).getByRole('button', { name: 'Spur gear', exact: true });
   await part.click({ button: 'right' });
   await expect(part).toHaveAttribute('aria-pressed', 'true');
   await menu(page).getByRole('menuitem', { name: 'Delete part…' }).click();
-  const question = page.getByRole('dialog', { name: 'Delete part spur_gear?' });
+  const question = page.getByRole('dialog', { name: 'Delete part Spur gear?' });
   await expect(question).toContainText('The part goes with its features (5). Undo brings it back.');
   await question.getByRole('button', { name: 'Cancel' }).click();
   await expect(question).toHaveCount(0);
@@ -553,14 +553,14 @@ test('deleting a part asks first, and only the click sends it as confirmed (F-20
 
   // A face of a part that is selected whole opens the part's menu.
   await menuAt(page, [90, 0, 8]);
-  await expect(entries(page)).toHaveText(['Add a shape…', 'Connect with a joint…', 'Place…', 'Ask the AI', ...VIEW_ENTRIES, 'Delete part…']);
+  await expect(entries(page)).toHaveText(['Add a shape…', 'Connect with a joint…', 'Place…', 'Ask the AI', ...VIEW_ENTRIES, 'Rename… F2', 'Delete part…']);
   await entries(page).filter({ hasText: 'Delete part…' }).click();
   await question.getByRole('button', { name: 'Delete' }).click();
   await expect(question).toHaveCount(0);
   await expect(part).toHaveCount(0);
   await expect(canvas(page)).toHaveAttribute('data-bodies', '1');
   expect(await sent(page, 'edit_call')).toEqual([
-    { tool: 'delete_part', input: { part: 'spur_gear' }, label: 'Delete part spur_gear', confirmed: true, based_on: 0 },
+    { tool: 'delete_part', input: { part: 'spur_gear' }, label: 'Delete part Spur gear', confirmed: true, based_on: 0 },
   ]);
   await header(page).getByRole('button', { name: 'Undo' }).click();
   await expect(part).toHaveCount(1);

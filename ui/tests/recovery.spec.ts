@@ -32,11 +32,11 @@ async function history(page: Page) {
 }
 
 const radius = (page: Page) =>
-  panel(page).getByRole('region', { name: 'Properties' }).getByRole('textbox', { name: 'radius_mm of motor_mount.corners' });
+  panel(page).getByRole('region', { name: 'Properties' }).getByRole('textbox', { name: 'radius_mm of Motor mount · Corners' });
 
 /** Rounds the corners with 30 mm, which the kernel cannot do. */
 async function breakCorners(page: Page) {
-  await panel(page).getByRole('option', { name: /corners/ }).click();
+  await panel(page).getByRole('option', { name: /Corners/ }).click();
   await radius(page).fill('30');
   await radius(page).press('Enter');
   await expect(card(page)).toBeVisible();
@@ -47,19 +47,19 @@ test('a change that fails offers its fixes, and an accepted one is one undo step
   await breakCorners(page);
 
   // What failed and where, in plain words, and what was not made.
-  await expect(card(page).getByRole('alert')).toHaveText('The geometry kernel could not build corners in motor_mount.');
-  await expect(card(page)).toContainText(/Not made: .*corners/);
+  await expect(card(page).getByRole('alert')).toHaveText('The geometry kernel could not build Corners in Motor mount.');
+  await expect(card(page)).toContainText(/Not made: .*Corners/);
   await expect(fixes(page)).toHaveCount(2);
-  await expect(fixes(page).nth(0)).toContainText('Set the radius of corners to 16 mm instead of 30 mm');
+  await expect(fixes(page).nth(0)).toContainText('Set the radius of Corners to 16 mm instead of 30 mm');
   await expect(fixes(page).nth(0)).toContainText('Your change, corrected');
-  await expect(fixes(page).nth(1)).toContainText('Remove corners');
+  await expect(fixes(page).nth(1)).toContainText('Remove Corners');
   await expect(card(page).getByRole('status')).toContainText('The model is in its last good state.');
   // Nothing changed so far.
   await expect(await history(page)).toHaveText(['Set plate_h', 'Set base_t']);
 
   // A fix shows first as a preview, and another can take its place.
   await page.getByRole('button', { name: 'Preview fix' }).nth(1).click();
-  await expect(card(page).getByRole('region', { name: 'Preview' })).toContainText('corners');
+  await expect(card(page).getByRole('region', { name: 'Preview' })).toContainText('Corners');
   await page.getByRole('button', { name: 'Preview fix' }).click();
   await expect(fixes(page).nth(0)).toHaveAttribute('aria-current', 'true');
   const preview = card(page).getByRole('region', { name: 'Preview' });
@@ -70,14 +70,14 @@ test('a change that fails offers its fixes, and an accepted one is one undo step
   await card(page).getByRole('button', { name: 'Apply fix' }).click();
   await expect(card(page)).toHaveCount(0);
   await expect(page.getByRole('list', { name: 'Steps, newest first' }).getByRole('listitem')).toHaveText([
-    'Set the radius of corners to 16 mm instead of 30 mm',
+    'Set the radius of Corners to 16 mm instead of 30 mm',
     'Set plate_h',
     'Set base_t',
   ]);
-  expect(await sent(page, 'fix_accept')).toEqual([{ label: 'Set the radius of corners to 16 mm instead of 30 mm' }]);
+  expect(await sent(page, 'fix_accept')).toEqual([{ label: 'Set the radius of Corners to 16 mm instead of 30 mm' }]);
   await page.keyboard.press('Control+z');
   await expect(page.getByRole('list', { name: 'Steps, newest first' }).getByRole('listitem')).toHaveCount(3);
-  await panel(page).getByRole('option', { name: /corners/ }).click();
+  await panel(page).getByRole('option', { name: /Corners/ }).click();
   await expect(radius(page)).toHaveValue('2');
   expect(errors).toEqual([]);
 });
@@ -118,12 +118,12 @@ test('the next change that works ends the failure', async ({ page }) => {
 test('a part broken when its project opened gets fixes on request, in German too', async ({ page }) => {
   const { errors } = await openProject(page, '/projects/broken');
   const status = page.getByRole('status', { name: 'View status' });
-  await expect(status).toContainText('motor_mount');
+  await expect(status).toContainText('Motor mount');
   await expect(card(page)).toHaveCount(0);
   await status.getByRole('button', { name: 'Show fixes' }).click();
-  await expect(card(page)).toContainText('motor_mount does not rebuild');
+  await expect(card(page)).toContainText('Motor mount does not rebuild');
   await expect(fixes(page)).toHaveCount(2);
-  await expect(fixes(page).nth(0)).toContainText('Set the radius of corners to 15 mm instead of 30 mm');
+  await expect(fixes(page).nth(0)).toContainText('Set the radius of Corners to 15 mm instead of 30 mm');
   // There was no change, so nothing becomes of one, and there is no last good state to go back to.
   await expect(card(page)).not.toContainText('Your change');
   await expect(card(page)).not.toContainText('last good state');
@@ -131,7 +131,7 @@ test('a part broken when its project opened gets fixes on request, in German too
   const language = page.getByRole('contentinfo', { name: 'Status' });
   await language.getByRole('button', { name: 'EN', exact: true }).click();
   await expect(page.getByRole('region', { name: 'Geführte Wiederherstellung' })).toContainText(
-    'Radius von corners auf 15 mm statt 30 mm setzen',
+    'Radius von Corners auf 15 mm statt 30 mm setzen',
   );
   await language.getByRole('button', { name: 'DE' }).click();
   await page.getByRole('button', { name: 'Preview fix' }).first().click();
@@ -172,10 +172,10 @@ test('a failed call of the assistant shows where it failed and the fixes it was 
   await box.fill('Round the corners with 30 mm');
   await box.press('Enter');
   const calls = page.getByRole('list', { name: 'Tools the assistant used' });
-  await expect(calls).toContainText('motor_mount · corners');
+  await expect(calls).toContainText('Motor mount · Corners');
   await expect(calls.getByRole('list', { name: 'Fixes offered to the assistant' }).getByRole('listitem')).toHaveText([
-    'Set the radius of corners to 16 mm instead of 30 mm',
-    'Remove corners',
+    'Set the radius of Corners to 16 mm instead of 30 mm',
+    'Remove Corners',
   ]);
   // The assistant's own failure opens no card: the model gets the fixes.
   await expect(card(page)).toHaveCount(0);

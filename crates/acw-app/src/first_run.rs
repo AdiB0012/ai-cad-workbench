@@ -10,7 +10,9 @@
 use std::path::Path;
 use std::time::UNIX_EPOCH;
 
+use acw_core::ProjectState;
 use acw_core::lifecycle::Status;
+use acw_core::rebuild::part_version;
 use acw_store::layout;
 use serde::{Deserialize, Serialize};
 
@@ -89,16 +91,20 @@ pub fn view(settings: &AppSettings) -> FirstRunView {
 /// file for the slicer written since `started`: the part passed its checks
 /// and lies on the plate of its target (F-900, F-509). A project from
 /// before the first start, opened again, does not count by its old files.
-pub fn printable(root: &Path, parts: &[PartView], started: u64) -> bool {
+pub fn printable(root: &Path, state: &ProjectState, parts: &[PartView], started: u64) -> bool {
     let ready = |part: &PartView| part.lifecycle.status >= Status::PrintReady;
     if !parts.iter().any(ready) {
         return false;
     }
     let exports = root.join(layout::EXPORTS);
     let files = crate::lifecycle::exports(root);
+    let values = state.params().evaluate();
     parts.iter().filter(|part| ready(part)).any(|part| {
+        let version = part_version(state, &part.id, &values).ok().flatten();
         files.iter().any(|name| {
-            crate::lifecycle::slicer_file(&part.id, name).is_some()
+            crate::lifecycle::slicer_file(name)
+                .zip(version.as_deref())
+                .is_some_and(|((digits, _), version)| version.starts_with(digits))
                 && written(&exports.join(name)).is_some_and(|at| at >= started)
         })
     })

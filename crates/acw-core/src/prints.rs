@@ -42,6 +42,7 @@ pub use acw_rules::feedback::Verdict;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::display;
 use crate::fits::FitPoint;
 use crate::names::is_identifier;
 use crate::params::Evaluation;
@@ -130,6 +131,10 @@ impl FitReport {
 #[serde(deny_unknown_fields)]
 pub struct PrintRecord {
     pub part: String,
+    /// What the part was called when it was printed (D-03). A record older
+    /// than this field has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     /// The part's version when it was printed: its whole geometry hash
     /// (AD-14), as `rebuild::version` gives it.
     pub version: String,
@@ -163,6 +168,13 @@ pub struct PrintRecord {
 }
 
 impl PrintRecord {
+    /// What the part was called when it was printed. A later name changes
+    /// nothing here; a record without one goes by the part's id.
+    pub fn called(&self) -> String {
+        let name = self.name.as_deref().and_then(|n| display::tidy(n).ok());
+        name.unwrap_or_else(|| display::from_id(&self.part))
+    }
+
     /// Whether the record no longer matches its part: the part's version
     /// is another, or the part is gone (`current` is `None`). Derived each
     /// time, never stored (AD-14).
@@ -396,6 +408,7 @@ mod tests {
     fn record(part: &str, version: char, result: PrintResult) -> PrintRecord {
         PrintRecord {
             part: part.into(),
+            name: None,
             version: version.to_string().repeat(VERSION_LEN),
             target: "p1s_pla".into(),
             pinned: json!({"material": {"id": "pla"}}),

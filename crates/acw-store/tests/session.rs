@@ -427,6 +427,7 @@ fn a_session_without_edits_writes_nothing() {
 fn print(part: &str, result: PrintResult) -> PrintRecord {
     PrintRecord {
         part: part.into(),
+        name: Some("Motor mount".into()),
         version: "0123456789abcdef".repeat(4),
         target: "p1s_pla".into(),
         pinned: json!({"material": {"id": "pla", "name": "PLA"}}),

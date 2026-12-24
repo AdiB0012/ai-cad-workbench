@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { open } from './app';
+import { called, open } from './app';
 
 // The next step of the part in view and what blocks it, in the bottom
 // panel's bar (F-906). The mocked core derives both with the lifecycle,
@@ -11,7 +11,7 @@ const project = (page: Page) => page.getByRole('complementary', { name: 'Project
 const bottom = (page: Page) => page.getByRole('region', { name: 'Checks and history' });
 const next = (page: Page) => bottom(page).locator('[data-next-step]');
 const blocker = (page: Page, name: string | RegExp) => next(page).getByRole('button', { name });
-const checksOf = (page: Page, part: string) => bottom(page).getByRole('region', { name: part, exact: true });
+const checksOf = (page: Page, part: string) => bottom(page).getByRole('region', { name: called(part), exact: true });
 const prints = (page: Page) => project(page).getByRole('region', { name: 'Prints' });
 
 async function openProject(page: Page, name: string) {
@@ -25,7 +25,7 @@ async function openProject(page: Page, name: string) {
 /** How many flashes play on `row` now: one right after a jump to it, none when it is only drawn again. */
 const flashes = (row: Locator) => row.evaluate((element) => element.getAnimations().length);
 
-const select = (page: Page, part: string) => project(page).getByRole('button', { name: part, exact: true }).click();
+const select = (page: Page, part: string) => project(page).getByRole('button', { name: called(part), exact: true }).click();
 
 test('a finding blocks the checks, and a click shows its row and selects its faces', async ({ page }) => {
   const { errors, outside } = await openProject(page, 'gearbox');
@@ -60,7 +60,7 @@ test('a finding blocks the checks, and a click shows its row and selects its fac
   expect(await flashes(row)).toBe(1);
   await expect(page.getByRole('tab', { name: 'Checks' })).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByRole('region', { name: 'Selection' }).getByRole('listitem')).toHaveText([
-    'motor_mount: base.side[front]',
+    'Motor mount: base.side[front]',
   ]);
   // The selected face is the motor mount's: its next step stays in view.
   await expect(next(page)).toHaveText('Next step: pass the print checks, blocked by Overhang 90°');
@@ -77,7 +77,7 @@ test('a finding blocks the checks, and a click shows its row and selects its fac
     .fill('Go to the finding Overhang 90° of motor_mount');
   await page.keyboard.press('Enter');
   await expect(page.getByRole('region', { name: 'Selection' }).getByRole('listitem')).toHaveText([
-    'motor_mount: base.side[front]',
+    'Motor mount: base.side[front]',
   ]);
 
   // Fixed, the checks pass: the next step is the slicer's file, with no blocker.
@@ -108,13 +108,13 @@ test('from the slicer file to the fit: a failed print and an open fit link to th
   const { errors } = await openProject(page, 'gearbox');
   await select(page, 'motor_mount');
   await expect(next(page)).toHaveText('Next step: export it for the slicer');
-  await project(page).getByRole('button', { name: 'Export motor_mount' }).click();
-  await page.getByRole('menu', { name: 'Export motor_mount' }).getByRole('menuitem', { name: /^For the slicer/ }).click();
+  await project(page).getByRole('button', { name: 'Export Motor mount' }).click();
+  await page.getByRole('menu', { name: 'Export Motor mount' }).getByRole('menuitem', { name: /^For the slicer/ }).click();
   await expect(next(page)).toHaveText('Next step: print it and mark it as printed');
 
   // A failed print is why it is not Printed.
   await prints(page).getByRole('button', { name: 'Mark as printed…' }).click();
-  const form = prints(page).getByRole('group', { name: 'Record a print of motor_mount' });
+  const form = prints(page).getByRole('group', { name: 'Record a print of Motor mount' });
   await form.getByRole('radio', { name: 'Failed' }).check();
   await form.getByRole('button', { name: 'Record' }).click();
   await expect(next(page)).toHaveText('Next step: print it and mark it as printed, blocked by the failed print');
@@ -155,7 +155,7 @@ test('a part that does not rebuild links to its fixes, and one without a target 
   await select(page, 'motor_mount');
   await expect(next(page)).toHaveText('Next step: model the part, blocked by the failed rebuild');
   await blocker(page, 'the failed rebuild').click();
-  await expect(page.getByRole('region', { name: 'Guided recovery' })).toContainText('motor_mount does not rebuild');
+  await expect(page.getByRole('region', { name: 'Guided recovery' })).toContainText('Motor mount does not rebuild');
 
   await page.evaluate(() => window.__acwMockCore?.pickFolder('/projects/no-target'));
   await page.keyboard.press('Control+k');
@@ -165,7 +165,7 @@ test('a part that does not rebuild links to its fixes, and one without a target 
   await select(page, 'spur_gear');
   await expect(next(page)).toHaveText('Next step: pass the print checks, blocked by no usable target');
   await blocker(page, 'no usable target').click();
-  await expect(page.getByRole('dialog', { name: 'What spur_gear is made for' })).toBeVisible();
+  await expect(page.getByRole('dialog', { name: 'What Spur gear is made for' })).toBeVisible();
 });
 
 test('a rebuild that stopped is named as stopped, and links to the reason in the checks', async ({ page }) => {

@@ -33,6 +33,8 @@ export type InputValue = string | number | boolean | null | { expr: string } | I
 
 export interface FeatureView {
   id: string;
+  /** What the feature is called: the name the user or the assistant gave it, or one made from the id (D-03). */
+  name: string;
   /** The feature type from the feature graph, such as `extrude`. */
   kind: string;
   /** Left out of the rebuild (F-107). */
@@ -127,6 +129,8 @@ export type Blocker =
 
 export interface PartView {
   id: string;
+  /** What the part is called: the name the user or the assistant gave it, or one made from the id (D-03). */
+  name: string;
   /** What the part is made for: its own target, or the project's default (F-800). */
   made_for: MadeFor | null;
   /** The saved model's estimated mass for that target (F-600); `null` until the rebuild is known, and without a target or a body. */
@@ -145,6 +149,8 @@ export interface PartView {
 /** A print of a part version that the user recorded (F-903). */
 export interface PrintView {
   id: number;
+  /** What the part was called when the print was recorded (D-03). */
+  name: string;
   /** The part version it was printed from, by its first 8 digits, as exported file names show it. */
   version: string;
   /** When the user recorded it, in UTC as the core stamped it. */
@@ -833,6 +839,8 @@ export interface FieldChange {
 /** A feature the change adds, removes, alters or moves. */
 export interface FeatureChange {
   id: string;
+  /** What the feature is called: in the change, or before one that removes it. */
+  name: string;
   kind: string;
   change: ChangeKind;
   /** It stands elsewhere among the part's other features than before. */
@@ -872,6 +880,8 @@ export interface Weight {
 /** A part the change adds, removes or alters. */
 export interface PartChange {
   part: string;
+  /** What the part is called: in the change, or before one that removes it. */
+  name: string;
   change: ChangeKind;
   /** The part file's own fields that changed, such as `aliases.top`. */
   fields: FieldChange[];

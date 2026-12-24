@@ -39,6 +39,7 @@
   import { fitsDetail, fitsLabel, fitsStep, waitingDetail } from '../lib/fits';
   import { FIX_CARD_PX, fixable } from '../lib/fixes';
   import { t } from '../lib/i18n/index.svelte';
+  import { partName } from '../lib/names.svelte';
   import { showsOrientation } from '../lib/orientation';
   import { jumpTo } from '../lib/reveal';
   import { madeForLine } from '../lib/target';
@@ -234,7 +235,7 @@
     const { part, check } = form;
     const reason = form.reason.trim();
     form.sending = true;
-    const label = t('edit.accept', { part, check: checkName(check) });
+    const label = t('edit.accept', { part: partName(part), check: checkName(check) });
     const done = await core.edit('accept_warning', { part, check, ...(reason ? { reason } : {}) }, label);
     form.sending = false;
     // The answer is for the form that sent it, not one opened since.
@@ -244,7 +245,7 @@
   }
 
   async function withdraw(part: string, check: CheckName): Promise<void> {
-    const result = await core.edit('accept_warning', { part, check, withdraw: true }, t('edit.withdraw', { part, check: checkName(check) }));
+    const result = await core.edit('accept_warning', { part, check, withdraw: true }, t('edit.withdraw', { part: partName(part), check: checkName(check) }));
     kept = result && !result.ok ? { part, check, result, revision: core.project?.revision } : null;
     await tick();
     // The clicked button goes with it, so its row takes the focus.
@@ -264,7 +265,7 @@
             id: fixId(part.part, check),
             label: () => 'fix.finding',
             title: () => 'fix.findingTitle',
-            params: () => ({ part: part.part, check: checkName(check) }),
+            params: () => ({ part: partName(part.part), check: checkName(check) }),
             enabled: () => core.pending === 0 && core.pendingChange === null && core.chat.turn === null,
             run: () => {
               // The place shows beside the card, so the preview does too.
@@ -291,7 +292,7 @@
       part.results
         .filter((result) => result.status === 'warn')
         .map(({ check }) => {
-          const params = () => ({ part: part.part, check: checkName(check) });
+          const params = () => ({ part: partName(part.part), check: checkName(check) });
           return acceptedOf(part, check)
             ? actions.register({
                 id: withdrawId(part.part, check),
@@ -337,7 +338,7 @@
           id: showId(part.part, result),
           label: () => 'checks.showFaces',
           title: () => 'checks.showFacesTitle',
-          params: () => ({ part: part.part, check: checkName(result.check) }),
+          params: () => ({ part: partName(part.part), check: checkName(result.check) }),
           run: () => void showFaces(core, view, part.part, faces),
         });
       }),
@@ -356,10 +357,10 @@
     {/if}
     {#each core.checks as part (part.part)}
       {@const nothing = part.results.filter(foundNothing)}
-      <section class="part" aria-label={part.part} data-part={part.part} data-state={part.state} tabindex="-1">
+      <section class="part" aria-label={partName(part.part)} data-part={part.part} data-state={part.state} tabindex="-1">
         <div class="head">
           <span class={['badge', partBadge(part)]} aria-hidden="true"></span>
-          <span class="name">{part.part}</span>
+          <span class="name">{partName(part.part)}</span>
           {#if part.made_for}
             <span class="against">{t('checks.against', { target: madeForLine(part.made_for, t) })}</span>
           {/if}
@@ -429,7 +430,7 @@
               <li data-check="correction" data-status="note" tabindex="-1">
                 <span class="badge none" aria-hidden="true"></span>
                 <span class="label">{t('fits.label.waiting')}</span>
-                <span class="detail">{waitingDetail(waiting)}</span>
+                <span class="detail">{waitingDetail(part.part, waiting)}</span>
                 <span class="status">{t('fits.status')}</span>
               </li>
             {/each}

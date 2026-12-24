@@ -83,7 +83,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
       await panel(page).getByRole('button', { name: 'New part' }).click();
       await expect(panel(page).getByLabel('Name')).toBeFocused();
       await page.keyboard.type('Plate');
-      await expect(panel(page)).toContainText('Its name becomes plate.');
+      await expect(panel(page)).toContainText('Its id is plate, which stays when you rename the part.');
       await page.keyboard.press('Enter');
       // The new part is selected, and its first shape is the next step.
       await expect(panel(page).locator('[data-action="selection.part.plate"]')).toHaveAttribute('aria-pressed', 'true');
@@ -131,7 +131,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
       await clickAt(page, [20, 0, 5], { button: 'right' });
       await page.getByRole('menu').getByRole('menuitem', { name: 'Add a shape…' }).click();
       await expect(shape(page).getByLabel('On', { exact: true })).toHaveValue('face');
-      await expect(shape(page)).toContainText('plate: body_1.end');
+      await expect(shape(page)).toContainText('Plate: body_1.end');
       await shape(page).getByRole('radio', { name: 'Rounded rectangle' }).check();
       await shape(page).getByRole('radio', { name: 'Cut' }).check();
       await expect(shape(page).getByLabel('Name')).toHaveValue('pocket_1');
@@ -145,7 +145,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
       // Each is one undo step, with the calls the assistant makes for it.
       const made = await steps(page);
       expect(made.map(({ calls }) => calls)).toEqual(plateByHand.steps);
-      expect(made.map(({ label }) => label)).toEqual(['Add part plate', 'Add plate.body_1', 'Add plate.hole_1', 'Add plate.pocket_1']);
+      expect(made.map(({ label }) => label)).toEqual(['Add part Plate', 'Add Plate · Body 1', 'Add Plate · Hole 1', 'Add Plate · Pocket 1']);
       const undo = page.getByRole('button', { name: 'Undo' });
       const features = panel(page).getByRole('option');
       for (const left of [3, 2, 0]) {
@@ -239,13 +239,13 @@ test('a click on another face takes the shape there, and a base plane needs no f
   await expect(shape(page).getByRole('status')).toHaveText('Pick a part: here, in the project tree or in the view.');
   await clickAt(page, [55, 0, 4]);
   await expect(shape(page).getByLabel('Part')).toHaveValue('motor_mount');
-  await expect(shape(page)).toContainText('motor_mount: base.end');
+  await expect(shape(page)).toContainText('Motor mount: base.end');
   await fill(page, { Length: '5', Width: '4', Height: '3' });
   await shape(page).getByLabel('On', { exact: true }).selectOption('YZ');
   await shape(page).getByLabel('Direction').selectOption('symmetric');
   await shape(page).getByLabel(/^Offset/).fill('-2');
   await clickAt(page, [58, -20, 2]);
-  await expect(shape(page)).toContainText('motor_mount: base.side[front]');
+  await expect(shape(page)).toContainText('Motor mount: base.side[front]');
   await expect(shape(page).getByLabel('Direction')).toHaveCount(0);
   await expect(shape(page).getByLabel('Length')).toHaveValue('5');
 
@@ -280,8 +280,8 @@ test('a shape asked for again starts on what is selected', async ({ page }) => {
 
 test('the preview keeps its legend while the fixes of an earlier edit show (F-214)', async ({ page }) => {
   await openGearbox(page);
-  await panel(page).getByRole('option', { name: /corners/ }).click();
-  const radius = panel(page).getByRole('textbox', { name: 'radius_mm of motor_mount.corners' });
+  await panel(page).getByRole('option', { name: /Corners/ }).click();
+  const radius = panel(page).getByRole('textbox', { name: 'radius_mm of Motor mount · Corners' });
   await radius.fill('30');
   await radius.press('Enter');
   await expect(page.getByRole('region', { name: 'Guided recovery' })).toBeVisible();
@@ -311,7 +311,7 @@ test('a sketch alone is one call, for a revolve or a loft later', async ({ page 
   await add(page).click();
   await expect(feature(page, 'motor_mount.sketch_1')).toHaveAttribute('aria-selected', 'true');
   const made = await steps(page);
-  expect(made).toMatchObject([{ calls: [{ tool: 'add_sketch', input: { id: 'sketch_1', entities: [{ polygon: { sides: 6, across_corners_mm: 6 } }] } }], label: 'Add motor_mount.sketch_1' }]);
+  expect(made).toMatchObject([{ calls: [{ tool: 'add_sketch', input: { id: 'sketch_1', entities: [{ polygon: { sides: 6, across_corners_mm: 6 } }] } }], label: 'Add Motor mount · Sketch 1' }]);
   await button(page, 'Extrude').click();
   await expect(page.getByRole('dialog', { name: 'Extrude' }).getByLabel('Sketch')).toHaveValue('sketch_1');
 });
@@ -323,10 +323,12 @@ test('a new part needs a name no other part has, and Escape leaves it', async ({
   const create = panel(page).getByRole('button', { name: 'Create' });
   await expect(create).toBeDisabled();
   await name.fill('Motor Mount');
-  await expect(panel(page)).toContainText('There is a part motor_mount already.');
+  await expect(panel(page)).toContainText('There is a part called Motor Mount already.');
   await expect(create).toBeDisabled();
-  await name.fill('???');
-  await expect(panel(page)).toContainText('A name needs a letter or a digit.');
+  // An id takes Latin letters alone; the part is called what was typed all the same.
+  await name.fill('Крышка');
+  await expect(panel(page)).toContainText('Its id is part, which stays when you rename the part.');
+  await expect(create).toBeEnabled();
   await name.press('Escape');
   await expect(name).toHaveCount(0);
   await expect(panel(page).getByRole('button', { name: 'New part' })).toBeFocused();

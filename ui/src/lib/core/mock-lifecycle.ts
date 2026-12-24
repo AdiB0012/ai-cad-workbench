@@ -99,6 +99,7 @@ function add(by: Map<string, Set<string>>, part: string, version: string): void 
 export function mockPrint(part: PartView, made: MadeFor, parameters: ParameterView[], id: number, at: string, sizes: Sizes = {}): PrintView {
   return {
     id,
+    name: part.name,
     version: mockPartVersion(part, parameters, sizes),
     at,
     result: 'ok',

@@ -25,6 +25,13 @@ use crate::checks::PartChecksView;
 /// (architecture, "Manufacturing, printer and part lifecycle").
 const NAME_DIGITS: usize = acw_tools::tools::export::VERSION_DIGITS;
 
+/// How the name of a slicer 3MF ends, before its extension.
+const PRINT: &str = "-print";
+
+/// How [`laid_tag`] starts, and how long it is.
+const LAID: &str = "-laid";
+const LAID_LEN: usize = LAID.len() + 4;
+
 /// The names of the files in the project's `exports/`. A project without
 /// the folder, or one the app cannot read, has none: the parts then show
 /// no Print-ready.
@@ -40,40 +47,41 @@ pub fn exports(root: &Path) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// The version digits in `name` when it is a slicer 3MF of `part`, and how
-/// the part lies in it, as [`laid_tag`] words it: the names
-/// `export_slicer_3mf` gives, `<part>-<digits>-print.3mf`, with the tag
-/// before `-print` for a part that was turned (F-506), and with `-<n>` after
-/// it when a slicer saved over the first. A part id has no hyphen, so
-/// `export`'s plain `<part>-<digits>.3mf`, and the files of a part whose id
-/// starts the same, never match.
-pub fn slicer_file<'a>(part: &str, name: &'a str) -> Option<(&'a str, &'a str)> {
+/// The version digits in `file` when it is a slicer 3MF, and how the part
+/// lies in it, as [`laid_tag`] words it: the names `export_slicer_3mf`
+/// gives, `<name>-<digits>-print.3mf`, with the tag before `-print` for a
+/// part that was turned (F-506), and with `-<n>` after it when a slicer
+/// saved over the first. What the part was called then says nothing: it may
+/// have another name by now (D-03), and a version is of one part alone
+/// (AD-14). So the name is read from its end, which `export`'s plain
+/// `<name>-<digits>.3mf` does not match.
+pub fn slicer_file(file: &str) -> Option<(&str, &str)> {
     let hex = |text: &str| {
         text.bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
     };
-    let rest = name.strip_prefix(part)?.strip_prefix('-')?;
-    let rest = rest.strip_suffix(".3mf")?;
-    let (digits, tail) = rest.split_at_checked(NAME_DIGITS)?;
-    let (laid, copy) = tail.split_once("-print")?;
-    let numbered = copy.is_empty()
-        || copy
-            .strip_prefix('-')
-            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
-    let tagged = laid.is_empty()
-        || laid
-            .strip_prefix("-laid")
-            .is_some_and(|tag| tag.len() == 4 && hex(tag));
-    (numbered && tagged && hex(digits)).then_some((digits, laid))
+    let rest = file.strip_suffix(".3mf")?;
+    let rest = match rest.rsplit_once('-') {
+        Some((first, n)) if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => first,
+        _ => rest,
+    };
+    let rest = rest.strip_suffix(PRINT)?;
+    let at = rest.len().checked_sub(LAID_LEN);
+    let (rest, laid) = match at.and_then(|at| rest.split_at_checked(at)) {
+        Some((first, tag)) if tag.strip_prefix(LAID).is_some_and(hex) => (first, tag),
+        _ => (rest, ""),
+    };
+    let (name, digits) = rest.rsplit_once('-')?;
+    (!name.is_empty() && digits.len() == NAME_DIGITS && hex(digits)).then_some((digits, laid))
 }
 
-/// The version digits of `part`'s slicer 3MFs among `files` that hold the
-/// part as it lies now, `laid` as [`laid_tag`] words it: a file of the part
+/// The version digits of the slicer 3MFs among `files` that hold their part
+/// as it lies now, `laid` as [`laid_tag`] words it: a file of the part
 /// another way up is not the one to print (F-506).
-pub fn prepared<'a>(part: &str, laid: &str, files: &'a [String]) -> Vec<&'a str> {
+pub fn prepared<'a>(laid: &str, files: &'a [String]) -> Vec<&'a str> {
     files
         .iter()
-        .filter_map(|name| slicer_file(part, name))
+        .filter_map(|file| slicer_file(file))
         .filter(|(_, tag)| *tag == laid)
         .map(|(digits, _)| digits)
         .collect()
@@ -138,7 +146,7 @@ pub fn of(
             fit_confirmed: fit_feedback::fit_confirmed(state, record, &points),
         })
         .collect();
-    let prepared = prepared(part, &laid, files);
+    let prepared = prepared(&laid, files);
     lifecycle::derive(&Facts {
         version: version.as_deref(),
         target,
@@ -191,14 +199,20 @@ mod tests {
     }
 
     #[test]
-    fn only_the_slicer_3mfs_of_the_part_count() {
+    fn only_slicer_3mfs_count() {
         let files = names(&[
-            "bracket-0123abcd-print.3mf",
-            "bracket-89abcdef-print-2.3mf",
+            // Before parts had names, a file took the part's id.
+            "bracket_left-fedcba98-print.3mf",
+            "Bracket-0123abcd-print.3mf",
+            "Bracket-89abcdef-print-2.3mf",
+            "Träger - links-print-00000001-print.3mf",
+            "-0123abcd-print.3mf",
+            "0123abcd-print.3mf",
+            "print.3mf",
+            "ä-print.3mf",
             "bracket-0123abcd.3mf",
             "bracket-0123abcd-2.3mf",
             "bracket-0123abcd.step",
-            "bracket_left-fedcba98-print.3mf",
             "bracket-0123ABCD-print.3mf",
             "bracket-0123abc-print.3mf",
             "bracket-0123abcd-print-.3mf",
@@ -206,9 +220,10 @@ mod tests {
             "bracket-0123abcd-printed.3mf",
             "bracket-0123abcd-print.3mf.tmp",
         ]);
-        assert_eq!(prepared("bracket", "", &files), ["0123abcd", "89abcdef"]);
-        assert_eq!(prepared("bracket_left", "", &files), ["fedcba98"]);
-        assert!(prepared("brack", "", &files).is_empty());
+        assert_eq!(
+            prepared("", &files),
+            ["fedcba98", "0123abcd", "89abcdef", "00000001"]
+        );
     }
 
     /// F-506: a file of the part another way up does not make it
@@ -227,10 +242,10 @@ mod tests {
             "wing-fedcba98-laidxyz1-print.3mf".to_string(),
             "wing-fedcba98-laid01234-print.3mf".to_string(),
         ];
-        assert_eq!(prepared("wing", &on_end, &files), ["0123abcd"]);
-        assert_eq!(prepared("wing", &on_side, &files), ["89abcdef"]);
-        assert_eq!(prepared("wing", "", &files), ["fedcba98"]);
-        assert!(prepared("wing", &laid_tag("up:-Z"), &files).is_empty());
+        assert_eq!(prepared(&on_end, &files), ["0123abcd"]);
+        assert_eq!(prepared(&on_side, &files), ["89abcdef"]);
+        assert_eq!(prepared("", &files), ["fedcba98"]);
+        assert!(prepared(&laid_tag("up:-Z"), &files).is_empty());
     }
 
     #[test]

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { open } from './app';
+import { called, open } from './app';
 
 // The issues panel shows each part's print checks against its target with
 // green, yellow and red badges, and a finding's Show button selects its
@@ -8,7 +8,7 @@ import { open } from './app';
 // 4 mm thick.
 
 const panel = (page: Page) => page.getByRole('region', { name: 'Checks and history' });
-const part = (page: Page, id: string) => panel(page).getByRole('region', { name: id, exact: true });
+const part = (page: Page, id: string) => panel(page).getByRole('region', { name: called(id), exact: true });
 const canvas = (page: Page) => page.getByRole('main').locator('canvas');
 
 async function openGearbox(page: Page) {
@@ -85,7 +85,7 @@ test('a warning shows yellow, and Show selects its face and frames it (F-504)', 
   const before = await page.evaluate((at) => window.__acwScene?.screenPoint(at), centre);
   await row.getByRole('button', { name: 'Show' }).click();
   const selection = page.getByRole('region', { name: 'Selection' });
-  await expect(selection.getByRole('listitem')).toHaveText(['motor_mount: base.side[front]']);
+  await expect(selection.getByRole('listitem')).toHaveText(['Motor mount: base.side[front]']);
   const sent = await page.evaluate(
     () => window.__acwMockCore?.calls.filter((c) => c.command === 'selection_set').map((c) => c.args) ?? [],
   );
@@ -106,7 +106,7 @@ test('a warning shows yellow, and Show selects its face and frames it (F-504)', 
     .getByRole('combobox')
     .fill('Show the faces of motor_mount that the Overhangs check names');
   await page.keyboard.press('Enter');
-  await expect(selection.getByRole('listitem')).toHaveText(['motor_mount: base.side[front]']);
+  await expect(selection.getByRole('listitem')).toHaveText(['Motor mount: base.side[front]']);
   expect(errors).toEqual([]);
 });
 
@@ -145,14 +145,14 @@ test('holes, bridges and islands name their faces, and what a part has none of s
 
   await hole.getByRole('button', { name: 'Show' }).click();
   const selected = page.getByRole('region', { name: 'Selection' }).getByRole('listitem');
-  await expect(selected).toHaveText(['motor_mount: base.side[front]']);
+  await expect(selected).toHaveText(['Motor mount: base.side[front]']);
   // An underside shows from nowhere above, so the view goes below it: a click in the middle picks it.
   await island.getByRole('button', { name: 'Show' }).click();
-  await expect(selected).toHaveText(['motor_mount: base.start']);
+  await expect(selected).toHaveText(['Motor mount: base.start']);
   await page.evaluate(() => window.__acwMockCore?.invoke('selection_clear'));
   await expect(selected).toHaveCount(0);
   await canvas(page).click();
-  await expect(selected).toHaveText(['motor_mount: base.start']);
+  await expect(selected).toHaveText(['Motor mount: base.start']);
   expect(errors).toEqual([]);
 });
 
@@ -234,7 +234,7 @@ test('a warning can be accepted with a reason, and the part goes on to the slice
 
   const row = part(page, 'motor_mount').locator('li[data-check="overhang"]');
   await row.getByRole('button', { name: 'Accept…' }).click();
-  const form = row.getByRole('group', { name: 'Accept a warning of motor_mount' });
+  const form = row.getByRole('group', { name: 'Accept a warning of Motor mount' });
   const reason = form.getByRole('textbox', { name: 'Why it is fine (optional)' });
   await expect(reason).toBeFocused();
   await expect(reason).toHaveAttribute('placeholder', 'Such as: print it with supports');
@@ -264,14 +264,14 @@ test('a warning can be accepted with a reason, and the part goes on to the slice
     {
       tool: 'accept_warning',
       input: { part: 'motor_mount', check: 'overhang', reason: 'print it with supports' },
-      label: 'Accept a warning of motor_mount: Overhangs',
+      label: 'Accept a warning of Motor mount: Overhangs',
       based_on: expect.any(Number),
     },
   ]);
 
   // The file for the slicer makes it Print-ready, and says to turn supports on.
-  await project.getByRole('button', { name: 'Export motor_mount' }).click();
-  await page.getByRole('menu', { name: 'Export motor_mount' }).getByRole('menuitem', { name: /^For the slicer/ }).click();
+  await project.getByRole('button', { name: 'Export Motor mount' }).click();
+  await page.getByRole('menu', { name: 'Export Motor mount' }).getByRole('menuitem', { name: /^For the slicer/ }).click();
   await expect(status).toHaveText('Print-ready · 1 accepted');
   await expect(project.getByText('Turn supports on in the slicer.')).toBeVisible();
   await page.screenshot({ path: info.outputPath('accepted.png') });
@@ -300,7 +300,7 @@ test('an open Accept form closes once the model changes', async ({ page }) => {
   await openGearbox(page);
   await hangOver(page, 60);
   const row = part(page, 'motor_mount').locator('li[data-check="overhang"]');
-  const form = row.getByRole('group', { name: 'Accept a warning of motor_mount' });
+  const form = row.getByRole('group', { name: 'Accept a warning of Motor mount' });
   await row.getByRole('button', { name: 'Accept…' }).click();
   await form.getByRole('textbox').fill('print it with supports');
   const project = page.getByRole('complementary', { name: 'Project', exact: true });
@@ -384,7 +384,7 @@ test('a detail thinner than the nozzle shows red, and Show selects it (F-504)', 
 
   await fail.getByRole('button', { name: 'Show' }).click();
   await expect(page.getByRole('region', { name: 'Selection' }).getByRole('listitem')).toHaveText([
-    'motor_mount: base.side[front]',
+    'Motor mount: base.side[front]',
   ]);
   expect(errors).toEqual([]);
 });
@@ -490,16 +490,16 @@ test('two clicks fix a finding: Fix… previews the first fix, and Apply takes i
 
   // What was found, the fixes, and what the check says after each.
   await expect(card(page)).toBeFocused();
-  await expect(card(page).getByRole('heading', { level: 3 })).toHaveText('motor_mount: Horizontal hole 13.00 mm');
+  await expect(card(page).getByRole('heading', { level: 3 })).toHaveText('Motor mount: Horizontal hole 13.00 mm');
   await expect(card(page)).toContainText('Above 6.35 mm the top sags without support.');
   await expect(fixes(page)).toHaveCount(2);
-  await expect(fixes(page).nth(0)).toContainText('Give bolt_holes a teardrop top');
+  await expect(fixes(page).nth(0)).toContainText('Give Bolt holes a teardrop top');
   await expect(fixes(page).nth(0)).toContainText('The check passes then');
-  await expect(fixes(page).nth(1)).toContainText('Give bolt_holes a flat top');
+  await expect(fixes(page).nth(1)).toContainText('Give Bolt holes a flat top');
   await expect(card(page).getByRole('status')).toContainText('no check finds anything new');
   // The first one is in the preview already, and nothing is kept yet.
   await expect(fixes(page).nth(0)).toHaveAttribute('aria-current', 'true');
-  await expect(card(page).getByRole('region', { name: 'Preview' })).toContainText('bolt_holes');
+  await expect(card(page).getByRole('region', { name: 'Preview' })).toContainText('Bolt holes');
   await expect(canvas(page)).toHaveAttribute('data-ghost', '1');
   await expect(row).toHaveAttribute('data-status', 'warn');
   await expect(row.getByRole('button', { name: 'Fix…' })).toBeDisabled();
@@ -511,7 +511,7 @@ test('two clicks fix a finding: Fix… previews the first fix, and Apply takes i
   // The card had the focus; the part's checks have it now.
   await expect(part(page, 'motor_mount')).toBeFocused();
   await page.getByRole('tab', { name: 'History' }).click();
-  await expect(steps(page)).toHaveText(['Give bolt_holes a teardrop top', 'Set plate_h', 'Set base_t']);
+  await expect(steps(page)).toHaveText(['Give Bolt holes a teardrop top', 'Set plate_h', 'Set base_t']);
   // One undo takes all of it back.
   await page.getByRole('button', { name: 'Undo' }).click();
   await page.getByRole('tab', { name: 'Checks' }).click();

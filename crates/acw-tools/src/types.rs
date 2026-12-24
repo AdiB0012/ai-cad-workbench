@@ -9,6 +9,7 @@
 use std::borrow::Cow;
 use std::fmt;
 
+use acw_core::display;
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::de::{self, Deserializer, MapAccess, Visitor};
 use serde::{Deserialize, Serialize, Serializer};
@@ -64,6 +65,34 @@ impl JsonSchema for Id {
     }
     fn json_schema(_: &mut SchemaGenerator) -> Schema {
         json_schema!({ "type": "string", "pattern": "^[a-z][a-z0-9_]*$" })
+    }
+}
+
+/// What the user reads instead of an id (D-03): one line of plain text,
+/// kept with single spaces between its words.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(transparent)]
+pub struct DisplayName(String);
+
+impl DisplayName {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl<'de> Deserialize<'de> for DisplayName {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        display::tidy(&text).map(Self).map_err(de::Error::custom)
+    }
+}
+
+impl JsonSchema for DisplayName {
+    fn schema_name() -> Cow<'static, str> {
+        "display_name".into()
+    }
+    fn json_schema(_: &mut SchemaGenerator) -> Schema {
+        json_schema!({ "type": "string", "minLength": 1, "maxLength": display::MAX_NAME_CHARS })
     }
 }
 

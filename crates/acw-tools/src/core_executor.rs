@@ -4,7 +4,8 @@
 //!
 //! The modeling tools run here too: those that add a feature, change a
 //! sketch or create a part ([`crate::add`]), delete a feature or a part
-//! ([`crate::delete`]) or set an alias ([`crate::alias`]). The core
+//! ([`crate::delete`]), or set a name ([`crate::naming`]) or an alias
+//! ([`crate::alias`]). The core
 //! proposes the change, and the rebuild gate builds it on the geometry
 //! worker and measures it. The tools that read the kernel's shapes,
 //! `measure`, `find_faces` and `export`, go to the worker from the command
@@ -14,7 +15,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use acw_core::error::Fault;
-use acw_core::{Author, ChangeSet, Intent, ProjectState};
+use acw_core::{Author, ChangeSet, Intent, ProjectState, display};
 use serde_json::{Map, Value, json};
 
 use crate::add;
@@ -24,6 +25,7 @@ use crate::component;
 use crate::delete;
 use crate::envelope::Outcome;
 use crate::error::{ErrorCode, ToolError};
+use crate::naming;
 use crate::orientation;
 use crate::parameter;
 use crate::policy::{Actor, Context};
@@ -84,6 +86,7 @@ impl Executor for CoreExecutor {
             Call::FindComponents(input) => Ok(component::find(input, &builtin_components()?)),
             Call::AddComponent(input) => component::add(input, ctx, model, &builtin_components()?),
             Call::DeleteFeature(input) => delete::delete_feature(input, ctx, model),
+            Call::SetName(input) => naming::set_name(input, model),
             Call::SetAlias(input) => alias::set_alias(input, model),
             // The skeleton and the placed parts (F-111, F-117).
             Call::SetSkeleton(input) => assembly::set_skeleton(input, ctx, model),
@@ -426,6 +429,10 @@ fn summary(input: &GetModelSummaryInput, model: &ProjectState) -> Result<Outcome
     for part in parts {
         let mut entry = Map::new();
         entry.insert("part".into(), json!(part));
+        // What the user calls it, where the id does not say so (D-03).
+        if let Some(name) = model.part(part).and_then(display::given) {
+            entry.insert("name".into(), json!(name));
+        }
         if let Some(made_for) = model.own_target(part).and_then(&mut line) {
             entry.insert("made_for".into(), json!(made_for));
         }
@@ -434,13 +441,19 @@ fn summary(input: &GetModelSummaryInput, model: &ProjectState) -> Result<Outcome
             entry.insert("orientation".into(), orientation.clone());
         }
         if detail != Detail::Outline {
-            let features: Vec<Value> = model
-                .part(part)
-                .and_then(|g| g.get("features"))
-                .and_then(Value::as_array)
-                .map(|fs| fs.iter().filter_map(|f| f.get("id").cloned()).collect())
-                .unwrap_or_default();
-            entry.insert("features".into(), Value::Array(features));
+            let features = model.part(part).and_then(|g| g.get("features"));
+            let features = features.and_then(Value::as_array).into_iter().flatten();
+            let ids: Vec<Value> = features
+                .clone()
+                .filter_map(|f| f.get("id").cloned())
+                .collect();
+            entry.insert("features".into(), Value::Array(ids));
+            let names: BTreeMap<&str, String> = features
+                .filter_map(|f| Some((f.get("id")?.as_str()?, display::given(f)?)))
+                .collect();
+            if !names.is_empty() {
+                entry.insert("feature_names".into(), json!(names));
+            }
         }
         if detail == Detail::Inputs {
             entry.insert(

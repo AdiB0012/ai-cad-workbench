@@ -67,6 +67,7 @@ import type {
   ToolError,
   Verdict,
 } from './types';
+import { nameTaken, readable, tidied } from '../names.svelte';
 import { mockPictures } from './mock-pictures';
 import { mockMeasure, mockSelect, mockSide, partMeshes, refreshSelected, type MockBox } from './mock-mesh';
 import { mockAdded, mockJointFeatures, mockSuggested, mockWhyNot } from './mock-joints';
@@ -244,6 +245,7 @@ const EDITS = [
   'set_skeleton',
   'place_part',
   'create_part',
+  'set_name',
   ...ADDS,
 ];
 
@@ -354,6 +356,8 @@ function runEdit(tool: string, input: unknown, model: Model, context: EditContex
       return correctPart(args, model, context);
     case 'create_part':
       return createPart(args, model);
+    case 'set_name':
+      return setName(args, model);
     case 'add_joint':
       return addJoint(args, model);
     case 'set_skeleton':
@@ -422,6 +426,7 @@ function addFeature(tool: string, args: Record<string, unknown>, model: Model): 
   }
   const added: FeatureView = {
     id,
+    name: readable(id),
     kind: tool.replace(/^add_/, ''),
     suppressed: false,
     inputs: { id, ...rest },
@@ -432,14 +437,41 @@ function addFeature(tool: string, args: Record<string, unknown>, model: Model): 
   return withFeatures(tool, part, [...part.features, added], model);
 }
 
+/** Why a part cannot be called `name`, in the core's words: another one is (D-03). */
+function nameRefusal(tool: string, model: Model, id: string, name: string): Proposed | null {
+  const other = nameTaken(model.parts, id, name);
+  return other && refusal(tool, 'INVALID_INPUT', `part "${other.id}" has this name already; pick another one`, { field: 'name' });
+}
+
+/** `set_name`: what a part or a feature is called. Without a name it is called after its id again (D-03). */
+function setName(args: Record<string, unknown>, model: Model): Proposed {
+  const tool = 'set_name';
+  const { part: partId, id } = args as { part?: string; id?: string };
+  const part = model.parts.find((p) => p.id === partId);
+  if (!part) return refusal(tool, 'INVALID_INPUT', `there is no part "${String(partId)}"`, { field: 'part' });
+  const feature = part.features.find((f) => f.id === id);
+  if (id !== undefined && !feature) return refusal(tool, 'INVALID_INPUT', `part "${part.id}" has no feature "${id}"`, { field: 'id' });
+  const name = args.name === undefined ? readable(id ?? part.id) : tidied(String(args.name));
+  const refused = feature ? null : nameRefusal(tool, model, part.id, name);
+  if (refused) return refused;
+  const renamed = feature ? { ...part, features: part.features.map((f) => (f === feature ? { ...f, name } : f)) } : { ...part, name };
+  return {
+    model: { ...model, parts: model.parts.map((p) => (p === part ? renamed : p)) },
+    result: { ok: true, measure: { name, was: (feature ?? part).name }, warnings: [], affected: [part.id], moves: [], error: null },
+  };
+}
+
 /** `create_part`: a part without features, made for the project's target. */
 function createPart(args: Record<string, unknown>, model: Model): Proposed {
   const id = String(args.part);
   if (model.parts.some((p) => p.id === id)) {
     return refusal('create_part', 'INVALID_INPUT', `there is a part "${id}" already`, { field: 'part' });
   }
+  const name = args.name === undefined ? readable(id) : tidied(String(args.name));
+  const taken = nameRefusal('create_part', model, id, name);
+  if (taken) return taken;
   const { made_for } = model;
-  const part: PartView = { id, made_for, weight: null, lifecycle: MOCK_MODELED, aliases: {}, features: [], prints: [], fits_off: [] };
+  const part: PartView = { id, name, made_for, weight: null, lifecycle: MOCK_MODELED, aliases: {}, features: [], prints: [], fits_off: [] };
   return {
     model: { ...model, parts: [...model.parts, part] },
     result: { ok: true, measure: { part: id }, warnings: [], affected: [id], moves: [], error: null },
@@ -507,7 +539,7 @@ function addJoint(args: Record<string, unknown>, model: Model): Proposed {
   const keyPart: PartView[] =
     key === null
       ? []
-      : [{ id: key, made_for: pieces.a.made_for, weight: null, lifecycle: MOCK_MODELED, aliases: {}, features: [], prints: [], fits_off: [] }];
+      : [{ id: key, name: readable(key), made_for: pieces.a.made_for, weight: null, lifecycle: MOCK_MODELED, aliases: {}, features: [], prints: [], fits_off: [] }];
   const count = typeof args.count === 'number' ? args.count : undefined;
   const calibrated = pieces.a.made_for?.target?.calibrated ?? false;
   return {
@@ -1157,6 +1189,7 @@ export function mockProjects(): Record<string, MockProject> {
     parts: [
       {
         id: 'motor_mount',
+        name: 'Motor mount',
         made_for,
         weight: null,
         lifecycle: MOCK_MODELED,
@@ -1196,6 +1229,7 @@ export function mockProjects(): Record<string, MockProject> {
       },
       {
         id: 'spur_gear',
+        name: 'Spur gear',
         made_for,
         weight: null,
         lifecycle: MOCK_MODELED,
@@ -1251,6 +1285,7 @@ export function mockProjects(): Record<string, MockProject> {
     parts: [
       {
         id: 'axle_plate',
+        name: 'Axle plate',
         made_for,
         weight: null,
         lifecycle: MOCK_MODELED,
@@ -1297,6 +1332,7 @@ export function mockProjects(): Record<string, MockProject> {
     parts: [
       {
         id: 'lid',
+        name: 'Lid',
         made_for: petg,
         lifecycle: MOCK_MODELED,
         weight: null,
@@ -1310,6 +1346,7 @@ export function mockProjects(): Record<string, MockProject> {
       },
       {
         id: 'cover',
+        name: 'Cover',
         made_for: petg,
         lifecycle: MOCK_MODELED,
         weight: null,
@@ -1333,6 +1370,7 @@ export function mockProjects(): Record<string, MockProject> {
     parts: [
       {
         id: 'mount',
+        name: 'Mount',
         made_for,
         lifecycle: MOCK_MODELED,
         weight: null,
@@ -1348,6 +1386,7 @@ export function mockProjects(): Record<string, MockProject> {
       },
       {
         id: 'lid',
+        name: 'Lid',
         made_for,
         lifecycle: MOCK_MODELED,
         weight: null,
@@ -1370,6 +1409,7 @@ export function mockProjects(): Record<string, MockProject> {
   // stand in one place, so they share a mesh.
   const sketched = (id: string, centre_mm: [number, number], [length_mm, width_mm, depth]: [number, number, number], why: string): PartView => ({
     id,
+    name: readable(id),
     made_for,
     lifecycle: MOCK_MODELED,
     weight: null,
@@ -1415,6 +1455,7 @@ export function mockProjects(): Record<string, MockProject> {
   // parameters. The rear wing stands nowhere yet.
   const plain = (id: string, outline: InputValue, depth: number, why: string): PartView => ({
     id,
+    name: readable(id),
     made_for,
     lifecycle: MOCK_MODELED,
     weight: null,
@@ -1538,6 +1579,7 @@ export function mockProjects(): Record<string, MockProject> {
         ...gearbox.parts,
         {
           id: 'cover',
+          name: 'Cover',
           made_for,
           lifecycle: MOCK_MODELED,
           weight: null,
@@ -1568,6 +1610,7 @@ export function mockProjects(): Record<string, MockProject> {
         ...gearbox.parts,
         {
           id: 'clip',
+          name: 'Clip',
           made_for,
           lifecycle: MOCK_MODELED,
           weight: null,
@@ -1617,7 +1660,7 @@ function feature(
   author: IntentView['author'] = 'ai',
 ): FeatureView {
   const intent = { text: why, author, at: WRITTEN_AT };
-  return { id, kind, suppressed: false, inputs: { id, ...inputs }, settable: true, sizes: [], intent };
+  return { id, name: readable(id), kind, suppressed: false, inputs: { id, ...inputs }, settable: true, sizes: [], intent };
 }
 
 /** The settings the mock's `export_slicer_3mf` suggests: Bambu Studio's for a 0.4 mm nozzle (F-509). */
@@ -3507,8 +3550,10 @@ export function createMockCore(
       }
       // The core's version is a hash; the model's revision stands in for it.
       const version = modelRevision.toString(16).padStart(8, '0');
+      // D-03: the file is called as the part is.
+      const { name } = state.parts.find((p) => p.id === part) as PartView;
       if (tool === 'export') {
-        const measure = { file: `exports/${part}-${version}.${format}`, version, bytes: 48_213 };
+        const measure = { file: `exports/${name}-${version}.${format}`, version, bytes: 48_213 };
         return Promise.resolve({ ok: true, measure, warnings: [], affected: [part], moves: [], error: null });
       }
       // F-509: the slicer's 3MF goes on the plate of the part's target, and
@@ -3527,7 +3572,7 @@ export function createMockCore(
       const opened = opens ? slicer.open() : null;
       const measure = {
         ...(opened && 'slicer' in opened ? { slicer: opened.slicer } : {}),
-        file: `exports/${part}-${version}-print.3mf`,
+        file: `exports/${name}-${version}-print.3mf`,
         version,
         bytes: 48_213,
         target: made.name,

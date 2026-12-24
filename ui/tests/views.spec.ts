@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { open } from './app';
+import { called, open } from './app';
 
 // Which parts the viewport shows and where it looks from (F-109): the eye
 // of each part, "Show only this part", the standard views with their keys,
@@ -14,9 +14,9 @@ const canvas = (page: Page) => page.getByRole('main', { includeHidden: true }).l
 const selection = (page: Page) => page.getByRole('region', { name: 'Selection' });
 const hiddenParts = (page: Page) => page.getByRole('status', { name: 'View status' });
 const viewMenu = (page: Page) => page.getByRole('button', { name: /^View: / });
-const part = (page: Page, id: string) => project(page).getByRole('button', { name: id, exact: true });
-const eye = (page: Page, id: string) => project(page).getByRole('button', { name: new RegExp(`^(Hide|Show) ${id}$`) });
-const only = (page: Page, id: string) => project(page).getByRole('button', { name: `Show only ${id}` });
+const part = (page: Page, id: string) => project(page).getByRole('button', { name: called(id), exact: true });
+const eye = (page: Page, id: string) => project(page).getByRole('button', { name: new RegExp(`^(Hide|Show) ${called(id)}$`) });
+const only = (page: Page, id: string) => project(page).getByRole('button', { name: `Show only ${called(id)}` });
 
 /** The middle of the wheels' tops, where the bearing seat of their hub is; the nose cone's top is at 50 mm. */
 const HUB: [number, number, number] = [60, 0, 25];
@@ -40,7 +40,7 @@ const wheel = (id: string) => id.startsWith('wheel');
 /** Waits until the viewport shows `parts` and no other, and each eye says so. */
 async function shows(page: Page, parts: string[]) {
   for (const id of PARTS) {
-    await expect(eye(page, id)).toHaveAccessibleName(`${parts.includes(id) ? 'Hide' : 'Show'} ${id}`);
+    await expect(eye(page, id)).toHaveAccessibleName(`${parts.includes(id) ? 'Hide' : 'Show'} ${called(id)}`);
   }
   // The two wheels share one mesh.
   const meshes = parts.filter((id) => !wheel(id)).length + (parts.some(wheel) ? 1 : 0);
@@ -120,7 +120,7 @@ test('among four overlapping parts, two clicks leave only the wheel, and its hub
   const { errors, outside } = await openCar(page);
   // The nose cone stands over the wheels.
   await clickAt(page, HUB);
-  await expect(selection(page).getByRole('listitem')).toHaveText(['nose_cone: body.end']);
+  await expect(selection(page).getByRole('listitem')).toHaveText(['Nose cone: body.end']);
   const before = await commands(page);
   const saved = await page.evaluate(() => window.__acwMockCore?.invoke('project_snapshot'));
 
@@ -131,7 +131,7 @@ test('among four overlapping parts, two clicks leave only the wheel, and its hub
   await expect(hiddenParts(page)).toContainText('Hidden parts: 3');
   await clickAt(page, HUB);
   // The front wheel has the same mesh in the same place: the click is on the one that shows.
-  await expect(selection(page).getByRole('listitem')).toHaveText([/^wheel_rear: hub\[c\]\.wall/]);
+  await expect(selection(page).getByRole('listitem')).toHaveText([/^Wheel rear: hub\[c\]\.wall/]);
 
   // The core heard of the two clicks on a part and a face, and of nothing else.
   expect((await commands(page)).slice(before.length)).toEqual(['project_snapshot', 'selection_set', 'selection_set']);
@@ -149,18 +149,18 @@ test('among four overlapping parts, two clicks leave only the wheel, and its hub
 
 test('the eye hides and shows a part, and a hidden part takes no click, no measure and no section cut', async ({ page }) => {
   const { errors } = await openCar(page);
-  await expect(eye(page, 'nose_cone')).toHaveAccessibleName('Hide nose_cone');
+  await expect(eye(page, 'nose_cone')).toHaveAccessibleName('Hide Nose cone');
   await eye(page, 'nose_cone').click();
-  await expect(eye(page, 'nose_cone')).toHaveAccessibleName('Show nose_cone');
+  await expect(eye(page, 'nose_cone')).toHaveAccessibleName('Show Nose cone');
   await shows(page, ['side_pod', 'wheel_front', 'wheel_rear']);
 
   // The click goes through to the wheel below. Both wheels are there; the first takes it.
   await clickAt(page, WHEEL_TOP);
-  await expect(selection(page).getByRole('listitem')).toHaveText(['wheel_front: body.end']);
+  await expect(selection(page).getByRole('listitem')).toHaveText(['Wheel front: body.end']);
   // An edge too: the nose cone in front of it hides it no more.
   await clickAt(page, [60, -20, 25]);
   await expect(selection(page).getByRole('listitem')).toHaveText([
-    'wheel_front: the edge between body.end and body.side[front]',
+    'Wheel front: the edge between body.end and body.side[front]',
   ]);
   // Where only the nose cone was, a click meets nothing.
   await clickAt(page, NOSE_ALONE);
@@ -195,7 +195,7 @@ test('keys, the palette and the right-click menu hide the selected parts and sho
   await shows(page, PARTS);
 
   await clickAt(page, NOSE_TOP);
-  await expect(selection(page).getByRole('listitem')).toHaveText(['nose_cone: body.end']);
+  await expect(selection(page).getByRole('listitem')).toHaveText(['Nose cone: body.end']);
   await page.keyboard.press('h');
   await shows(page, ['side_pod', 'wheel_front', 'wheel_rear']);
   await page.keyboard.press('h');
@@ -315,7 +315,7 @@ test('a view keeps the selected part in the middle', async ({ page }) => {
   await page.keyboard.press('2');
   await expect.poll(() => offset([90, 10, 25])).toBeLessThan(2);
   await part(page, 'side_pod').click();
-  await expect(selection(page).getByRole('listitem')).toHaveText(['side_pod (the whole part)']);
+  await expect(selection(page).getByRole('listitem')).toHaveText(['Side pod (the whole part)']);
   for (const key of ['2', '1', '3', '0']) {
     await page.keyboard.press(key);
     // The middle of the side pod: 120 x 30 x 40 mm around [60, 40].
@@ -334,10 +334,10 @@ test('a finding on a hidden part shows the part again', async ({ page }) => {
   await shows(page, ['side_pod']);
   const row = page
     .getByRole('region', { name: 'Checks and history' })
-    .getByRole('region', { name: 'wheel_rear', exact: true })
+    .getByRole('region', { name: 'Wheel rear', exact: true })
     .locator('li[data-check="overhang"]');
   await row.getByRole('button', { name: 'Show' }).click();
-  await expect(selection(page).getByRole('listitem')).toHaveText(['wheel_rear: body.start']);
+  await expect(selection(page).getByRole('listitem')).toHaveText(['Wheel rear: body.start']);
   await shows(page, ['side_pod', 'wheel_rear']);
   await expect(canvas(page)).toHaveAttribute('data-marked', '1');
 
@@ -359,7 +359,7 @@ test('a plan and a change that waits show the hidden parts they point at', async
   await eye(page, 'wheel_rear').click();
   await shows(page, ['side_pod']);
   await approve(page);
-  await expect(eye(page, 'wheel_rear')).toHaveAccessibleName('Hide wheel_rear');
+  await expect(eye(page, 'wheel_rear')).toHaveAccessibleName('Hide Wheel rear');
   expect(errors).toEqual([]);
 });
 
@@ -431,19 +431,19 @@ test('the ghost of a hidden part takes no room in the cut or the view', async ({
 
 test('another fix for a hidden part shows it again (F-214)', async ({ page }) => {
   await openProject(page, 'gearbox');
-  await project(page).getByRole('option', { name: /corners/ }).click();
-  const radius = project(page).getByRole('textbox', { name: 'radius_mm of motor_mount.corners' });
+  await project(page).getByRole('option', { name: /Corners/ }).click();
+  const radius = project(page).getByRole('textbox', { name: 'radius_mm of Motor mount · Corners' });
   await radius.fill('30');
   await radius.press('Enter');
   const previews = page.getByRole('region', { name: 'Guided recovery' }).getByRole('button', { name: 'Preview fix' });
   await expect(previews).toHaveCount(2);
   await eye(page, 'motor_mount').click();
   await previews.nth(1).click();
-  await expect(eye(page, 'motor_mount')).toHaveAccessibleName('Hide motor_mount');
+  await expect(eye(page, 'motor_mount')).toHaveAccessibleName('Hide Motor mount');
   await eye(page, 'motor_mount').click();
-  await expect(eye(page, 'motor_mount')).toHaveAccessibleName('Show motor_mount');
+  await expect(eye(page, 'motor_mount')).toHaveAccessibleName('Show Motor mount');
   await previews.first().click();
-  await expect(eye(page, 'motor_mount')).toHaveAccessibleName('Hide motor_mount');
+  await expect(eye(page, 'motor_mount')).toHaveAccessibleName('Hide Motor mount');
 });
 
 test('the eye and "Show only" cover nothing of a part\'s row in the narrowest panel', async ({ page }) => {
@@ -487,7 +487,7 @@ test('hiding and the views speak German', async ({ page }) => {
   await page.keyboard.press('Enter');
   await expect(page.getByRole('button', { name: 'Ansicht: Iso' })).toBeVisible();
   const tree = page.getByRole('complementary', { name: 'Projekt', exact: true });
-  await tree.getByRole('button', { name: 'nose_cone ausblenden' }).click();
-  await expect(tree.getByRole('button', { name: 'nose_cone einblenden' })).toBeVisible();
+  await tree.getByRole('button', { name: 'Nose cone ausblenden' }).click();
+  await expect(tree.getByRole('button', { name: 'Nose cone einblenden' })).toBeVisible();
   await expect(page.getByRole('status', { name: 'Ansichtsstatus' })).toContainText('Ausgeblendete Teile: 1');
 });

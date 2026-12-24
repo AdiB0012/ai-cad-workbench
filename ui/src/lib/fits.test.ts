@@ -18,6 +18,7 @@ import {
   waitingDetail,
 } from './fits';
 import { setLocale } from './i18n/index.svelte';
+import { readable } from './names.svelte';
 
 const PETG: MadeFor = {
   name: 'bambu_lab_p1s_0_4_stainless_steel_textured_pei_petg',
@@ -35,7 +36,7 @@ const PETG: MadeFor = {
 };
 
 function feature(id: string, kind: string, inputs: FeatureView['inputs'], suppressed = false): FeatureView {
-  return { id, kind, suppressed, inputs: { id, ...inputs }, settable: true, sizes: [], intent: null };
+  return { id, name: readable(id), kind, suppressed, inputs: { id, ...inputs }, settable: true, sizes: [], intent: null };
 }
 
 const CORNERS = [
@@ -44,7 +45,7 @@ const CORNERS = [
 ];
 
 function part(id: string, features: FeatureView[], made_for: MadeFor | null = PETG): PartView {
-  return { id, made_for, lifecycle: MOCK_MODELED, aliases: {}, features, prints: [], fits_off: [], weight: null };
+  return { id, name: readable(id), made_for, lifecycle: MOCK_MODELED, aliases: {}, features, prints: [], fits_off: [], weight: null };
 }
 
 const LID = part('lid', [
@@ -219,7 +220,7 @@ describe('the flag on default fits (F-501)', () => {
     expect(fitsLabel(other)).toBe('Different calibration');
     // A feature the part no longer lists goes by its id.
     expect(fitsDetail({ ...other, features: ['inserts', 'gone'] }, LID, PETG)).toBe(
-      'Heat-insert holes and “gone” use another PETG calibration than the one in Settings. You can move to the one in Settings.',
+      'Heat-insert holes and “Gone” use another PETG calibration than the one in Settings. You can move to the one in Settings.',
     );
     // A coupon does not help a target that cannot be used.
     const broken: MadeFor = { ...PETG, target: null, error: 'the plate is unknown' };
@@ -236,14 +237,14 @@ describe('the flag on default fits (F-501)', () => {
 
   it('lists each changed number to the micrometre', () => {
     const size = { part: 'lid', feature: 'inserts', size: 'diameter_mm', was_mm: 4.404, now_mm: 4.2 };
-    expect(sizeLine(size)).toBe('inserts in lid: Ø 4.404 → 4.20 mm');
-    expect(sizeLine({ ...size, size: 'neck_mm' })).toBe('inserts in lid: neck 4.404 → 4.20 mm');
+    expect(sizeLine(size)).toBe('Inserts in Lid: Ø 4.404 → 4.20 mm');
+    expect(sizeLine({ ...size, size: 'neck_mm' })).toBe('Inserts in Lid: neck 4.404 → 4.20 mm');
     // Below the part's name, the line leaves it out.
-    expect(partSizeLine(size)).toBe('inserts: Ø 4.404 → 4.20 mm');
+    expect(partSizeLine(size)).toBe('Inserts: Ø 4.404 → 4.20 mm');
     // A snap-fit hook's arm follows the material (F-503).
-    expect(partSizeLine({ ...size, size: 'thickness_mm' })).toBe('inserts: arm thickness 4.404 → 4.20 mm');
+    expect(partSizeLine({ ...size, size: 'thickness_mm' })).toBe('Inserts: arm thickness 4.404 → 4.20 mm');
     setLocale('de');
-    expect(sizeLine(size)).toBe('inserts in lid: Ø 4,404 → 4,20 mm');
+    expect(sizeLine(size)).toBe('Inserts in Lid: Ø 4,404 → 4,20 mm');
   });
 });
 
@@ -299,17 +300,17 @@ describe('fit feedback in words (F-904)', () => {
 
   it('words a correction that was made at another size', () => {
     const vent = { feature: 'vent', made_at_mm: 5, now_mm: 8, from_table: false };
-    expect(waitingDetail(vent)).toBe('vent was corrected from a print at 5.00 mm. At 8.00 mm it is drawn as designed. Print it to see how it fits.');
-    expect(waitingDetail({ feature: 'inserts', made_at_mm: 4, now_mm: 5.6, from_table: true })).toBe(
-      "inserts was corrected from a print at 4.00 mm. At 5.60 mm it takes the fit table's value. Print it to see how it fits.",
+    expect(waitingDetail('lid', vent)).toBe('Vent was corrected from a print at 5.00 mm. At 8.00 mm it is drawn as designed. Print it to see how it fits.');
+    expect(waitingDetail('lid', { feature: 'inserts', made_at_mm: 4, now_mm: 5.6, from_table: true })).toBe(
+      "Inserts was corrected from a print at 4.00 mm. At 5.60 mm it takes the fit table's value. Print it to see how it fits.",
     );
     setLocale('de');
-    expect(waitingDetail(vent)).toBe('vent wurde nach einem Druck mit 5,00 mm korrigiert. Mit 8,00 mm gilt das Maß aus dem Entwurf. Ein Druck zeigt, wie es passt.');
+    expect(waitingDetail('lid', vent)).toBe('Vent wurde nach einem Druck mit 5,00 mm korrigiert. Mit 8,00 mm gilt das Maß aus dem Entwurf. Ein Druck zeigt, wie es passt.');
   });
 
   it('words a report and a correction', () => {
-    expect(saidLine({ feature: 'inserts', fit: 'too_tight', measured_mm: null })).toBe('inserts: too tight');
-    expect(saidLine({ feature: 'inserts', fit: 'too_loose', measured_mm: 4.5 })).toBe('inserts: too loose, measured 4.50 mm');
+    expect(saidLine('lid', { feature: 'inserts', fit: 'too_tight', measured_mm: null })).toBe('Inserts: too tight');
+    expect(saidLine('lid', { feature: 'inserts', fit: 'too_loose', measured_mm: 4.5 })).toBe('Inserts: too loose, measured 4.50 mm');
     const change = {
       feature: 'nuts',
       fit: 'too_tight' as const,
@@ -320,8 +321,8 @@ describe('fit feedback in words (F-904)', () => {
       was_mm: 5.88,
       now_mm: 5.98,
     };
-    expect(featureLine(change, 'captive_nut')).toBe('nuts: nut across flats 5.88 → 5.98 mm');
+    expect(featureLine('lid', change, 'captive_nut')).toBe('Nuts: nut across flats 5.88 → 5.98 mm');
     setLocale('de');
-    expect(saidLine({ feature: 'inserts', fit: 'too_tight', measured_mm: 3.9 })).toBe('inserts: zu eng, gemessen 3,90 mm');
+    expect(saidLine('lid', { feature: 'inserts', fit: 'too_tight', measured_mm: 3.9 })).toBe('Inserts: zu eng, gemessen 3,90 mm');
   });
 });

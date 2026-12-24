@@ -7,6 +7,7 @@
   import type { EditResult } from '../lib/core';
   import { movedParts } from '../lib/assembly';
   import { t } from '../lib/i18n/index.svelte';
+  import { featureName, pathName, readable } from '../lib/names.svelte';
   import ReportLink from './ReportLink.svelte';
 
   let {
@@ -24,7 +25,9 @@
   const lines = $derived.by(() => {
     const out: { text: string; bad: boolean }[] = [];
     if (result.error) {
-      const where = [result.error.feature, result.error.field].filter(Boolean).join(' · ');
+      const { part, feature, field } = result.error;
+      const called = feature && (part ? featureName(part, feature) : readable(feature));
+      const where = [called, field].filter(Boolean).join(' · ');
       const message = where ? `${result.error.message} (${where})` : result.error.message;
       out.push({ text: t('edit.refused', { message }), bad: true });
       return out;
@@ -40,7 +43,7 @@
       });
     }
     if (Array.isArray(m.used_by)) {
-      const used = m.used_by.map(String);
+      const used = m.used_by.map((user) => pathName(String(user)));
       // The layout may use it alone: then the line below says what it does.
       if (used.length > 0) out.push({ text: t('edit.usedBy', { features: used.join(', ') }), bad: false });
       else if (result.moves.length === 0) out.push({ text: t('edit.unused'), bad: false });

@@ -14,7 +14,6 @@ use crate::types::*;
 #[serde(deny_unknown_fields)]
 pub struct SetAliasInput {
     pub part: Id,
-    /// The alias, such as top.
     pub alias: Id,
     /// The face name the alias points at, never another alias. Leave it out
     /// to remove the alias.

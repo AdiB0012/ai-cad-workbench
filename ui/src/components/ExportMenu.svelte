@@ -16,6 +16,7 @@
   import type { Actions } from '../lib/actions';
   import type { CoreState } from '../lib/core-state.svelte';
   import { t } from '../lib/i18n/index.svelte';
+  import { partName } from '../lib/names.svelte';
   import { EXPORT_KINDS, openInSlicerText } from '../lib/project-actions';
   import ActionButton from './ActionButton.svelte';
   import ExportAnswer from './ExportAnswer.svelte';
@@ -82,7 +83,7 @@
     actions.register({
       id: menuId,
       label: () => 'export.menu',
-      params: () => ({ part }),
+      params: () => ({ part: partName(part) }),
       // From the palette, after it has closed and given its focus back.
       run: () => void tick().then(toggle),
     }),
@@ -141,7 +142,7 @@
         class="menu"
         role="menu"
         tabindex="-1"
-        aria-label={t('export.menu', { part })}
+        aria-label={t('export.menu', { part: partName(part) })}
         style:left={`${place.left}px`}
         style:top={`${place.top}px`}
         {onkeydown}

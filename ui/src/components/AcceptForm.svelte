@@ -7,6 +7,7 @@
   import type { Actions } from '../lib/actions';
   import { reasonExample, type Accepting } from '../lib/checks';
   import { t } from '../lib/i18n/index.svelte';
+  import { partName } from '../lib/names.svelte';
   import ActionButton from './ActionButton.svelte';
   import EditResultLine from './EditResultLine.svelte';
 
@@ -31,7 +32,7 @@
 
 <!-- Escape closes the form from any field inside it. -->
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-<div class="form" role="group" aria-label={t('checks.acceptForm', { part: form.part })} {onkeydown}>
+<div class="form" role="group" aria-label={t('checks.acceptForm', { part: partName(form.part) })} {onkeydown}>
   <label for={`${id}-reason`}>{t('checks.acceptReason')} ({t('form.optional')})</label>
   <div class="line">
     <input id={`${id}-reason`} type="text" maxlength={REASON_MAX} placeholder={t(reasonExample(form.check))} bind:value={form.reason} />

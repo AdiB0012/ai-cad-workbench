@@ -6,6 +6,7 @@ import type { CheckChange, PrintCheckStatus, RetargetedPart, TargetChangeView, T
 import { checkName, checksError, resultLabel, statusName } from './checks';
 import { fitOrigin, listed, partSizeLine } from './fits';
 import { t, type MessageKey } from './i18n/index.svelte';
+import { partName } from './names.svelte';
 import { lifecycleLabel } from './lifecycle';
 import { wayText } from './orientation';
 import { madeForLine, nozzleLabel } from './target';
@@ -62,7 +63,7 @@ export function isChanged(part: RetargetedPart): boolean {
 /** The parts whose checks ended and came out as before. */
 export function unchangedLine(change: TargetChangeView): string | null {
   const same = partsOf(change).filter((part) => part.after !== null && !isChanged(part));
-  return same.length > 0 ? t('change.unchanged', { parts: listed(same.map((part) => part.part)) }) : null;
+  return same.length > 0 ? t('change.unchanged', { parts: listed(same.map((part) => partName(part.part))) }) : null;
 }
 
 function counted(count: number, none: MessageKey, one: MessageKey, many: MessageKey): string {

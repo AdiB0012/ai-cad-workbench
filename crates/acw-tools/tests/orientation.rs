@@ -13,6 +13,7 @@ use acw_checks::Check;
 use acw_core::transaction::NoJournal;
 use acw_core::{Author, ChangeSet, Intent, ProjectState, Transactions};
 use acw_print::Catalog;
+use acw_tools::geometry::FileLabel;
 use acw_tools::tools::export::{Exported, Format};
 use acw_tools::{
     Actor, CommandPath, Confirmation, Context, Envelope, ErrorCode, Geometry, LibraryExecutor,
@@ -162,22 +163,27 @@ impl Geometry for Wing {
         }))
     }
 
-    fn export(&mut self, request: &Value, _: Format, version: &str) -> Result<Exported, ToolError> {
+    fn export(
+        &mut self,
+        request: &Value,
+        _: Format,
+        label: &FileLabel,
+    ) -> Result<Exported, ToolError> {
         self.note("export", request);
-        Ok(exported(version))
+        Ok(exported(&label.version))
     }
 
     fn export_for_slicer(
         &mut self,
         request: &Value,
         layout: &Value,
-        version: &str,
+        label: &FileLabel,
     ) -> Result<Exported, ToolError> {
         self.note(
             "slicer",
             &json!({ "request": request.clone(), "layout": layout.clone() }),
         );
-        Ok(exported(version))
+        Ok(exported(&label.version))
     }
 }
 
