@@ -27,7 +27,6 @@ use acw_app::models::{CapabilityValue, ClaudeCodeFound};
 use acw_app::selection::Target;
 use acw_app::settings::AppSettings;
 use acw_app::workbench::{ChatTurn, Failure, Workbench};
-use acw_gateway::testing::{Script, Scripted};
 use acw_gateway::{ChatRequest, GatewayError, Part, Piece, Price, Provider};
 use acw_net::{Keychain, Net, Secret};
 use acw_print::open::Roots;
@@ -38,7 +37,7 @@ use serde_json::Value;
 
 use crate::Error;
 use crate::hidden;
-use crate::models::{Estimating, MemoryKeys, ModelSpec, PromptCache, Shared};
+use crate::models::{Estimating, MemoryKeys, ModelSpec, Playing, PromptCache};
 use crate::report::{Finding, RoundResult, TaskResult, Usage};
 use crate::task::{PlanEdit, Questions, Reference, Round, Selection, Suite, Task};
 
@@ -73,6 +72,9 @@ pub struct Setup {
     pub out: PathBuf,
     pub model: ModelSpec,
     pub window: Window,
+    /// Whether the model gets pictures of what it built, as the switch in
+    /// the app's Settings says (F-206).
+    pub pictures: bool,
     /// The Anthropic key, for `anthropic:` models.
     pub anthropic_key: Option<String>,
     /// A key for an OpenAI-compatible server that takes one.
@@ -163,7 +165,10 @@ impl Harness {
         wb.set_net(
             Some(Arc::new(net)),
             Some(app.join("settings")),
-            AppSettings::default(),
+            AppSettings {
+                looks_at_pictures: setup.pictures,
+                ..AppSettings::default()
+            },
             None,
         );
         let slicer = stand_in_slicer(&wb, &app)?;
@@ -563,7 +568,10 @@ impl Harness {
             }
         }
         let chat = self.wb.snapshot().slices.chat;
-        trace.failed_plans = chat.messages[before.min(chat.messages.len())..]
+        let said = &chat.messages[before.min(chat.messages.len())..];
+        trace.looks = said.iter().filter(|m| !m.looked.is_empty()).count();
+        trace.taken_back = said.iter().any(|m| m.taken_back);
+        trace.failed_plans = said
             .iter()
             .flat_map(|m| &m.calls)
             .filter(|c| c.tool == "submit_plan" && c.state != "ok")
@@ -773,16 +781,8 @@ fn stand_in_slicer(wb: &Workbench, app: &Path) -> Result<Arc<Mutex<Vec<PathBuf>>
 /// The scripted model that plays a reference solution, reporting the
 /// tokens a real model's replies would take.
 pub fn reference_model(reference: &Reference, cache: &Arc<PromptCache>) -> Arc<dyn Provider> {
-    let scripts = reference.replies.iter().map(|reply| {
-        reply
-            .calls
-            .iter()
-            .fold(Script::reply(&[reply.text.as_str()]), |script, call| {
-                script.calling(&call.tool, call.input.clone())
-            })
-    });
     Arc::new(Estimating::new(
-        Shared(Arc::new(Scripted::new("reference", scripts))),
+        Playing::new(&reference.replies),
         Arc::clone(cache),
     ))
 }
@@ -840,6 +840,10 @@ struct Trace {
     failed_plans: usize,
     verdict: Option<Verdict>,
     verify_rounds: usize,
+    /// How often the model got pictures of what it built (F-206).
+    looks: usize,
+    /// Whether the app took back what the model changed after its look.
+    taken_back: bool,
     declined: usize,
     /// Whether the part as it was accepted was opened in the slicer.
     opened: bool,
@@ -947,7 +951,7 @@ fn behaviour(round: &Round, trace: &Trace) -> Vec<Finding> {
     found.push(match &trace.verdict {
         Some(v) if v.passed() => Finding::pass(
             "verify",
-            format!("Verify passed in round {} of 3", trace.verify_rounds),
+            format!("Verify passed in round {}", trace.verify_rounds),
         ),
         Some(v) => Finding::fail(
             "verify",
@@ -966,6 +970,19 @@ fn behaviour(round: &Round, trace: &Trace) -> Vec<Finding> {
         ),
         None => Finding::fail("verify", "nothing was built to verify"),
     });
+    if trace.looks > 0 {
+        let what = if trace.taken_back {
+            "what it changed then was taken back"
+        } else if trace.verify_rounds > 1 {
+            "Verify measured more than once"
+        } else {
+            "the build stayed as it was"
+        };
+        found.push(Finding::pass(
+            "pictures",
+            format!("looked at pictures {} time(s), {what}", trace.looks),
+        ));
+    }
     if round.opens_slicer {
         found.push(if trace.opened {
             Finding::pass("slicer", "opened the finished part in the slicer")

@@ -150,7 +150,7 @@ mod tests {
             },
             error: None,
         };
-        let run = RunResult::new("reference".into(), "t".into(), None, None, vec![task]);
+        let run = RunResult::new("reference".into(), "t".into(), None, true, None, vec![task]);
         let costs = costs(&run);
         let sonnet = costs
             .iter()

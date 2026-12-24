@@ -331,12 +331,16 @@ impl<'a> Measurer<'a> {
                 count,
                 pitch_mm,
                 corner_mm,
+                middle_mm,
                 ..
             } => {
                 let size = size.as_deref();
                 let mut holes = self.holes(part, *hole_kind, size, *diameter_mm, *corrected_mm)?;
                 if let Some(corner_mm) = corner_mm {
                     self.keep_in_corners(part, &mut holes, *corner_mm)?;
+                }
+                if let Some(middle_mm) = middle_mm {
+                    self.keep_at(part, &mut holes, *middle_mm)?;
                 }
                 self.enough(part, &holes, *count, *pitch_mm)
             }
@@ -707,6 +711,32 @@ impl<'a> Measurer<'a> {
                 holes.others.push(format!(
                     "{wall} is {} mm in from the sides, not {corner_mm}",
                     both.join(" and ")
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// Leaves only the holes whose middle lies at `middle_mm` from the lowest
+    /// corner of the part's box.
+    fn keep_at(
+        &mut self,
+        part: &str,
+        holes: &mut Holes,
+        middle_mm: [f64; 3],
+    ) -> Result<(), String> {
+        let [low, _] = self.box_of(part, None)?;
+        for wall in std::mem::take(&mut holes.walls) {
+            let [min, max] = self.box_of(part, Some(&wall))?;
+            let middle: [f64; 3] = std::array::from_fn(|i| (min[i] + max[i]) / 2.0 - low[i]);
+            let there = |(have, want): (&f64, &f64)| (have - want).abs() <= PITCH_SLACK_MM;
+            if middle.iter().zip(&middle_mm).all(there) {
+                holes.walls.push(wall);
+            } else {
+                holes.others.push(format!(
+                    "the middle of {wall} is at {}, not at {}",
+                    triple(middle),
+                    triple(middle_mm)
                 ));
             }
         }
