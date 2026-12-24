@@ -31,7 +31,7 @@ pub struct CheckPrintabilityInput {
     /// Every check when left out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checks: Option<Vec<PrintCheck>>,
-    /// Default: as set_orientation laid the part down, or as modeled.
+    /// Default: as laid down, or as modeled.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub orientation: Option<Orientation>,
 }

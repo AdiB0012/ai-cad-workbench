@@ -1034,6 +1034,112 @@ fn a_part_is_measured_on_the_worker_from_its_named_faces() {
     assert_eq!(err.tool.as_deref(), Some("measure@1"));
 }
 
+/// ACW-109, "Done when" (F-109, F-902): on the mount the first-run guide
+/// asks for, the hole spacings of 16 and 19 mm and the 50 mm edge read
+/// exactly, and the window and the assistant get the same answer.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn the_guide_s_mount_measures_as_it_was_asked_for() {
+    let scratch = tempfile::tempdir().unwrap();
+    let mut path = bracket_for_pla(scratch.path());
+    let mut hand = |tool: &str, input: &Value| {
+        let based_on = path.transactions().revision();
+        let mut sinks = Sinks {
+            journal: &mut NoJournal,
+            log: &mut MemoryLog::default(),
+        };
+        let request = Request {
+            tool,
+            input,
+            confirmation: None,
+            at: "2026-12-24T10:00:00Z",
+        };
+        let envelope = path.hand(request, tool, based_on, &mut sinks);
+        assert!(envelope.ok, "{tool} {input}: {envelope:?}");
+    };
+    // The evaluation suite's own solution builds the mount.
+    let written = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../eval/reference");
+    let solution = std::fs::read_to_string(written.join("first-mount.json")).unwrap();
+    let solution: Value = serde_json::from_str(&solution).unwrap();
+    let calls = solution["replies"][1]["calls"].as_array().unwrap();
+    for call in calls {
+        hand(call["tool"].as_str().unwrap(), &call["input"]);
+    }
+    // A second mount beside the first, with a gap of 0.4 mm, and one on top.
+    hand(
+        "set_skeleton",
+        &json!({ "name": "bench", "plane": { "plane": "XY", "offset_mm": 0 } }),
+    );
+    for (place, offset) in [
+        ("mount", [0.0, 0.0, 0.0]),
+        ("beside", [50.4, 0.0, 0.0]),
+        ("on_top", [0.0, 0.0, 4.0]),
+    ] {
+        hand(
+            "place_part",
+            &json!({ "part": "mount", "place": place, "on": { "skeleton": "bench" },
+                     "offset_mm": offset }),
+        );
+    }
+
+    let agent = Context::agent(acw_tools::Phase::Plan);
+    let mut log = MemoryLog::default();
+    let mut measure = |mut input: Value| {
+        input["part"] = json!("mount");
+        let request = || Request {
+            tool: "measure",
+            input: &input,
+            confirmation: None,
+            at: "2026-12-24T10:00:00Z",
+        };
+        let window = path.read(request(), &mut log);
+        let now = path.transactions().revision();
+        path.begin(&agent, now, "2026-12-24T10:00:00Z", &mut log)
+            .unwrap();
+        let assistant = path.call(&agent, request(), &mut log);
+        path.reject(&agent, "2026-12-24T10:00:00Z", &mut log)
+            .unwrap();
+        assert!(window.ok, "{input}: {window:?}");
+        assert_eq!(window, assistant, "{input}");
+        assert_eq!(window.warnings, [], "{input}");
+        Value::Object(window.measure)
+    };
+    let screw = |point: &str| json!({ "face": format!("motor_screws[{point}].wall") });
+    let rim = |point: &str| json!({ "edge": ["plate.end", format!("motor_screws[{point}].wall")] });
+    // Exactly: not a digit off, so nothing is rounded for show.
+    for (refs, along) in [
+        (json!([screw("left"), screw("right")]), [16.0, 0.0, 0.0]),
+        (json!([rim("front"), rim("back")]), [0.0, 19.0, 0.0]),
+    ] {
+        assert_eq!(
+            measure(json!({ "what": "axis_distance", "refs": refs })),
+            json!({ "distance_mm": along[0] + along[1], "along_mm": along })
+        );
+    }
+    assert_eq!(
+        measure(json!({ "what": "length",
+            "refs": [{ "edge": ["plate.end", "plate.side[front]"] }] })),
+        json!({ "length_mm": 50.0 })
+    );
+    assert_eq!(
+        measure(json!({ "what": "diameter", "refs": [{ "face": "shaft[shaft].wall" }] })),
+        json!({ "diameter_mm": 7.0, "depth_mm": 4.0 })
+    );
+    // Between two places of the part.
+    for (place, gap) in [("beside", 0.4), ("on_top", 0.0)] {
+        let apart = measure(json!({ "what": "distance", "place": "mount", "to_place": place }));
+        let mm = apart["distance_mm"].as_f64().unwrap();
+        assert!((mm - gap).abs() < 1e-9, "{place}: {mm} is not {gap}");
+    }
+    assert_eq!(
+        measure(
+            json!({ "what": "axis_distance", "place": "mount", "to_place": "beside",
+            "refs": [screw("right"), screw("left")] })
+        ),
+        json!({ "distance_mm": 34.4, "along_mm": [34.4, 0.0, 0.0] })
+    );
+}
+
 #[test]
 #[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
 fn standard_parts_give_the_clearances_of_their_holes_and_seats() {

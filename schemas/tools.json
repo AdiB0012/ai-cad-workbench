@@ -5568,7 +5568,7 @@
             "type": "array"
           },
           "orientation": {
-            "description": "Default: as set_orientation laid the part down, or as modeled.",
+            "description": "Default: as laid down, or as modeled.",
             "oneOf": [
               {
                 "enum": [
@@ -6383,7 +6383,7 @@
             "$ref": "#/$defs/id"
           },
           "near_mm": {
-            "description": "Faces near this point of the part, in millimetres.",
+            "description": "Faces near this point of the part.",
             "items": {
               "$ref": "#/$defs/length_mm"
             },
@@ -6392,7 +6392,7 @@
             "type": "array"
           },
           "normal": {
-            "description": "A face's outward normal, along a base axis.",
+            "description": "Which way a face faces.",
             "enum": [
               "+X",
               "-X",
@@ -6413,7 +6413,6 @@
             "type": "string"
           },
           "surface": {
-            "description": "A face's surface type.",
             "enum": [
               "plane",
               "cylinder",
@@ -6452,7 +6451,7 @@
         "F-110"
       ],
       "risk": "safe",
-      "summary": "Names of the faces that match a description: by feature, role, surface type, normal or position. The agent picks references from the answer, never by index (F-106). A standard part's faces are listed only when feature names the add_standard_part feature, or the pattern or mirror that copied it.",
+      "summary": "Names of the faces that match a description (F-106): by feature, role, surface type, normal or position. A standard part's faces are listed only when feature names what added or copied it.",
       "version": 1
     },
     {
@@ -6502,7 +6501,6 @@
         "additionalProperties": false,
         "properties": {
           "detail": {
-            "description": "How much the summary holds.",
             "oneOf": [
               {
                 "const": "outline",
@@ -6595,7 +6593,7 @@
         "F-117"
       ],
       "risk": "safe",
-      "summary": "The compact model summary the agent works from: parts, feature trees with names, parameters, the skeleton and the parts placed on it, targets, open warnings (F-307).",
+      "summary": "The model summary (F-307): parts, feature trees, parameters, the skeleton and the parts placed on it, targets, open warnings.",
       "version": 1
     },
     {
@@ -6839,7 +6837,7 @@
         "F-502"
       ],
       "risk": "safe",
-      "summary": "Volume, and an estimate of mass, centre of mass and inertia for the part's material, walls and infill (F-600). Density comes from the material in targets.lock.",
+      "summary": "Volume, and an estimate of mass, centre of mass and inertia for the part's material, walls and infill (F-600).",
       "version": 1
     },
     {
@@ -6853,19 +6851,24 @@
       ],
       "example": {
         "input": {
-          "part": "chassis",
+          "part": "motor_mount",
           "refs": [
             {
-              "face": "floor.start"
+              "face": "motor_screws[a].wall"
             },
             {
-              "face": "floor.end"
+              "face": "motor_screws[b].wall"
             }
           ],
-          "what": "distance"
+          "what": "axis_distance"
         },
         "measure": {
-          "distance_mm": 3.0
+          "along_mm": [
+            16.0,
+            0.0,
+            0.0
+          ],
+          "distance_mm": 16.0
         }
       },
       "executor": [
@@ -6880,8 +6883,12 @@
           "part": {
             "$ref": "#/$defs/id"
           },
+          "place": {
+            "$ref": "#/$defs/id",
+            "description": "Where the part stands; as modeled when left out."
+          },
           "refs": {
-            "description": "The faces or edges to measure; none for the whole part.",
+            "description": "Faces or edges; none for the whole part.",
             "items": {
               "oneOf": [
                 {
@@ -6905,15 +6912,25 @@
             "maxItems": 2,
             "type": "array"
           },
+          "to_part": {
+            "$ref": "#/$defs/id",
+            "description": "The second reference's part, when another. No refs: the gap between\nthe two."
+          },
+          "to_place": {
+            "$ref": "#/$defs/id",
+            "description": "Its place, or another place of the same part."
+          },
           "what": {
-            "description": "What to measure.",
             "enum": [
               "bbox",
               "distance",
               "angle",
               "radius",
               "area",
-              "thickness"
+              "thickness",
+              "length",
+              "diameter",
+              "axis_distance"
             ],
             "type": "string"
           }
@@ -6928,6 +6945,16 @@
         "additionalProperties": false,
         "description": "One measurement, in the field its quantity names.",
         "properties": {
+          "along_mm": {
+            "description": "An axis_distance along X, Y and Z.",
+            "items": {
+              "format": "double",
+              "type": "number"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          },
           "angle_deg": {
             "format": "double",
             "type": "number"
@@ -6939,7 +6966,21 @@
           "bbox_mm": {
             "$ref": "#/$defs/bbox_mm"
           },
+          "depth_mm": {
+            "description": "How deep the hole whose diameter was asked for goes.",
+            "format": "double",
+            "type": "number"
+          },
+          "diameter_mm": {
+            "format": "double",
+            "type": "number"
+          },
           "distance_mm": {
+            "format": "double",
+            "type": "number"
+          },
+          "length_mm": {
+            "description": "Of an edge, or of the pin whose diameter was asked for.",
             "format": "double",
             "type": "number"
           },
@@ -6960,7 +7001,7 @@
         "F-201"
       ],
       "risk": "safe",
-      "summary": "Exact measurements of named faces, edges or a whole part from the kernel, never from the mesh (F-109): size, distance, angle, radius, area.",
+      "summary": "Exact measurements of named faces and edges, a part or two parts, from the kernel, never from the mesh (F-109). diameter also gives a hole's depth or a pin's length; axis_distance is between the centres of two holes, or from one to a side.",
       "version": 1
     },
     {
@@ -9002,7 +9043,7 @@
             "type": "object"
           },
           "comes_apart": {
-            "description": "true: they must come apart again. false: they may be glued.",
+            "description": "true: must come apart again. false: may be glued.",
             "type": "boolean"
           }
         },
@@ -9191,7 +9232,7 @@
         "F-503"
       ],
       "risk": "safe",
-      "summary": "The joints that fit where two pieces meet, such as the halves of a split part (F-507): how strong each kind is, whether it comes apart, glue or screws, and why a kind does not fit. One is recommended; add_joint builds it.",
+      "summary": "The joints that fit where two pieces meet (F-507): how strong each kind is, whether it comes apart, glue or screws, and why a kind does not fit. One is recommended.",
       "version": 1
     }
   ]

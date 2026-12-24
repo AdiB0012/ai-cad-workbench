@@ -38,15 +38,15 @@ pub enum Placed {
 }
 
 /// One state of the model, with what its places are worked out from.
-struct Layout<'s> {
-    state: &'s ProjectState,
-    values: Evaluation,
+pub(super) struct Layout<'s> {
+    pub(super) state: &'s ProjectState,
+    pub(super) values: Evaluation,
     /// The rebuild request of each part asked for, by its key.
     keys: BTreeMap<String, Option<String>>,
 }
 
 impl<'s> Layout<'s> {
-    fn of(state: &'s ProjectState) -> Self {
+    pub(super) fn of(state: &'s ProjectState) -> Self {
         Self {
             state,
             values: state.params().evaluate(),
@@ -156,7 +156,9 @@ impl Gate {
         placed
     }
 
-    fn pose_of(
+    /// Where `placement` puts its part, which is rebuilt for it when a face
+    /// holds the part.
+    pub(super) fn pose_of(
         &mut self,
         layout: &Layout<'_>,
         id: &str,
