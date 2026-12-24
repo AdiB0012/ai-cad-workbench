@@ -641,7 +641,6 @@ impl Gate {
             &version(&request),
             &name,
             &target,
-            settings.as_ref(),
             placed.plate_center_mm,
             &lies(&request),
         );
