@@ -448,7 +448,7 @@ test('a text is added from the menu, with arrows few keyboards have, and small l
   const row = page.locator('li[data-check="text_size"]');
   await expect(row).toHaveAttribute('data-status', 'warn');
   await expect(row).toContainText('Letters 1.50 mm');
-  await expect(row).toContainText('Make them 2.00 mm high or more.');
+  await expect(row).toContainText('Make them 4.00 mm high or more.');
   expect(errors).toEqual([]);
 });
 
