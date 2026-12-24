@@ -4,7 +4,7 @@ import { setLocale } from './i18n/index.svelte';
 import { findingAction, nameLabels, openFindings, signLabels, sizeLabels } from './labels';
 import type { Stand } from './viewport/stands';
 
-const stand = (key: string, part: string, faces: string[][]): Stand => ({ key, handle: key, part, place: null, pose: null, faces });
+const stand = (key: string, part: string, faces: string[][]): Stand => ({ key, handle: key, part, place: null, pose: null, faces, standard: false });
 const MOUNT = stand('a', 'mount', [['base.start'], ['base.end', 'top.start'], ['bore[m].wall'], ['bore[n].wall']]);
 const GEAR = stand('b', 'gear', [['base.end']]);
 

@@ -11,7 +11,7 @@ const project = (page: Page) => page.getByRole('complementary', { name: 'Project
 const assistant = (page: Page) => page.getByRole('complementary', { name: 'Assistant', exact: true });
 const canvas = (page: Page) => page.getByRole('main').locator('canvas');
 const skeleton = (page: Page) => project(page).getByRole('region', { name: 'Skeleton' });
-const places = (page: Page) => project(page).getByRole('region', { name: 'Places' });
+const places = (page: Page) => project(page).getByRole('region', { name: 'Parts' });
 const row = (page: Page, name: string) => project(page).locator(`:is([data-layout-parameter], [data-element], [data-place], [data-unplaced])`).getByRole('button', { name: new RegExp(`^${name} `) });
 const form = (page: Page, title: string) => project(page).locator('.layout').getByRole('group', { name: title, exact: true });
 const bar = (page: Page) => page.getByRole('toolbar', { name: 'Assemble tools' });
@@ -217,7 +217,7 @@ test('a click picks the part at one place and marks the face at all of them', as
   await expect(canvas(page)).toHaveAttribute('data-marked', '6');
   // It shows the place as written, and a hidden part hides at every place.
   await expect(form(page, 'wheel_rl').getByLabel('Offset Y')).toHaveValue('track_width / 2');
-  await project(page).getByRole('button', { name: 'Hide wheel' }).click();
+  await assistant(page).getByRole('button', { name: 'Hide wheel' }).click();
   await expect(canvas(page)).toHaveAttribute('data-bodies', '3');
 });
 

@@ -35,8 +35,10 @@ export const THEMES = ['light', 'dark'] as const;
 export type Theme = (typeof THEMES)[number];
 /** The bottom panel's tabs. The print records are Print prep's (F-903). */
 export type BottomTab = 'checks' | 'history' | 'prints';
-/** The tabs of the panel on the right in Print prep; the other modes have the assistant alone (F-904). */
+/** The tabs of the panel on the right in Print prep (F-904). */
 export type SideTab = 'assistant' | 'fit';
+/** The tabs of the panel on the right in Assemble mode (F-111). Design has the assistant alone. */
+export type AssembleTab = 'inspector' | 'assistant';
 /**
  * What the window brings into view: the cause of a blocker (F-906), which
  * is a part's checks in the issues panel, one row of them with `check`, or
@@ -106,6 +108,8 @@ export class View {
   historyFilter = $state<HistoryFilter>({ part: null, by: 'all' });
   /** The tab Print prep shows on the right. */
   sideTab = $state<SideTab>('assistant');
+  /** The tab Assemble mode shows on the right. */
+  assembleTab = $state<AssembleTab>('inspector');
   panels = $state<Record<PanelId, PanelState>>({
     project: 'open',
     assistant: 'open',
@@ -119,13 +123,23 @@ export class View {
   problem = $state(false);
   /** The form Assemble mode has open in the project panel, or `null`. */
   layoutForm = $state<LayoutForm | null>(null);
+  /**
+   * How far the parts are apart in Assemble mode's exploded view: a share of
+   * their whole way from 0 to 1, or `null` while it is off (F-109). It
+   * belongs to the window: no part of the model moves.
+   */
+  apart = $state<number | null>(null);
+  /** The place of the body clicked last in the view, as a part may stand at several (F-111). */
+  pickedPlace = $state<string | null>(null);
+  /** Whether the user turned to a form of Assemble mode after the last selection: the inspector shows what came last. */
+  formLast = $state(false);
   /** The part or the feature that is getting another name in the project tree, or `null` (D-03). */
   renaming = $state<Named | null>(null);
   /** The form that records a print, or `null` (F-903). */
   recording = $state<PrintForm | null>(null);
   /** The part last in view: it stays open in the project tree, and on Print prep's plate, when the selection is cleared. */
   lastPart = $state<string | null>(null);
-  /** Whether Print prep shows the project tree below its list. The other modes always show it. */
+  /** Whether Assemble mode and Print prep show the project tree below their own lists. Design always shows it. */
   treeOpen = $state(false);
   /**
    * The sections of the project tree the user folded away. The window
@@ -188,6 +202,16 @@ export class View {
     return this.mode === 'print' && this.sideTab === 'fit';
   }
 
+  /** Whether the panel on the right shows what is selected in the assistant's place. */
+  get showsInspector(): boolean {
+    return this.mode === 'assemble' && this.assembleTab === 'inspector';
+  }
+
+  /** Whether the project tree is folded away below the mode's own lists. */
+  get treeFolded(): boolean {
+    return (this.mode === 'print' || this.mode === 'assemble') && !this.treeOpen;
+  }
+
   /** Hides `parts` in the viewport, or shows them again (F-109). */
   setHidden(parts: Iterable<string>, hidden: boolean): void {
     for (const part of parts) {
@@ -217,6 +241,7 @@ export class View {
     this.mode = 'assemble';
     this.expand('project');
     this.layoutForm = form;
+    this.formLast = true;
   }
 
   /**
@@ -260,9 +285,10 @@ export class View {
     }
   }
 
-  /** Opens the project panel with the project tree, which Print prep folds away, and with `section` of it. */
+  /** Opens the project panel with the project tree, which two modes fold away, and with `section` of it. */
   showTree(section: TreeSection): void {
-    this.treeOpen = true;
+    // Assemble mode lists the bought parts above the tree.
+    if (this.mode !== 'assemble' || section !== 'components') this.treeOpen = true;
     this.expand('project');
     this.fold(section, false);
   }
@@ -273,9 +299,22 @@ export class View {
     else this.closed.delete(section);
   }
 
-  /** Opens the assistant panel with the conversation, also where the fit report stood in its place. */
-  showAssistant(): void {
+  /** Brings the conversation to the front of its panel, where the fit report or the inspector stood in its place. */
+  frontAssistant(): void {
     this.sideTab = 'assistant';
+    this.assembleTab = 'assistant';
+  }
+
+  /** Opens the assistant panel with the conversation. */
+  showAssistant(): void {
+    this.frontAssistant();
+    this.expand('assistant');
+  }
+
+  /** Opens the inspector of Assemble mode, in that mode. */
+  showInspector(): void {
+    this.mode = 'assemble';
+    this.assembleTab = 'inspector';
     this.expand('assistant');
   }
 
