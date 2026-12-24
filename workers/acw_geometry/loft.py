@@ -20,47 +20,30 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from OCP.BRep import BRep_Builder, BRep_Tool
+from OCP.BRep import BRep_Tool
 from OCP.BRepAdaptor import BRepAdaptor_Curve
-from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace, BRepBuilderAPI_MakeWire
 from OCP.BRepFill import BRepFill_CompatibleWires
 from OCP.BRepGProp import BRepGProp
 from OCP.BRepTools import BRepTools_WireExplorer
-from OCP.collections import (
-    Array1_double,
-    Array1_gp_Pnt,
-    Array1_int,
-    Array2_gp_Pnt,
-    Sequence_TopoDS_Shape,
-)
+from OCP.collections import Sequence_TopoDS_Shape
 from OCP.Geom import (
     Geom_BSplineCurve,
     Geom_BSplineSurface,
     Geom_Conic,
     Geom_TrimmedCurve,
 )
-from OCP.Geom2d import Geom2d_Line
 from OCP.GeomAbs import GeomAbs_C1
 from OCP.GeomConvert import GeomConvert, GeomConvert_ApproxCurve
 from OCP.GeomFill import GeomFill_Profiler
-from OCP.gp import gp_Dir2d, gp_Pln, gp_Pnt, gp_Pnt2d, gp_Vec
+from OCP.gp import gp_Pln, gp_Pnt, gp_Vec
 from OCP.GProp import GProp_GProps
-from OCP.TopAbs import TopAbs_EDGE, TopAbs_FORWARD, TopAbs_Orientation, TopAbs_REVERSED
-from OCP.TopoDS import (
-    TopoDS,
-    TopoDS_Edge,
-    TopoDS_Face,
-    TopoDS_Shell,
-    TopoDS_Solid,
-    TopoDS_Vertex,
-    TopoDS_Wire,
-)
+from OCP.TopAbs import TopAbs_FORWARD, TopAbs_REVERSED
+from OCP.TopoDS import TopoDS, TopoDS_Edge, TopoDS_Face, TopoDS_Solid, TopoDS_Wire
 
-from acw_geometry.naming import subshapes
+from acw_geometry import stitch
+from acw_geometry.stitch import TOLERANCE_MM
 from acw_geometry.swing import Swing, worst_swing
 
-# The kernel's confusion tolerance (mm).
-TOLERANCE_MM = 1e-7
 # How many points on each curve of a section say how far apart two sections lie.
 SPREAD = 16
 
@@ -286,108 +269,6 @@ def _blend(rows: list[list[float]], track: Sequence[gp_Pnt]) -> list[gp_Pnt]:
                    sum(w * p.Z() for w, p in zip(row, track, strict=True))) for row in rows]
 
 
-def _doubles(values: Sequence[float]) -> Array1_double:
-    out = Array1_double(1, len(values))
-    for i, value in enumerate(values, 1):
-        out.SetValue(i, value)
-    return out
-
-
-def _row(points: Sequence[gp_Pnt]) -> Array1_gp_Pnt:
-    out = Array1_gp_Pnt(1, len(points))
-    for i, point in enumerate(points, 1):
-        out.SetValue(i, point)
-    return out
-
-
-def _net(lines: Sequence[Sequence[gp_Pnt]]) -> Array2_gp_Pnt:
-    out = Array2_gp_Pnt(1, len(lines), 1, len(lines[0]))
-    for i, line in enumerate(lines, 1):
-        for j, point in enumerate(line, 1):
-            out.SetValue(i, j, point)
-    return out
-
-
-def _ints(values: Sequence[int]) -> Array1_int:
-    out = Array1_int(1, len(values))
-    for i, value in enumerate(values, 1):
-        out.SetValue(i, value)
-    return out
-
-
-def _straight(u: float, v: float, du: float, dv: float) -> Geom2d_Line:
-    return Geom2d_Line(gp_Pnt2d(u, v), gp_Dir2d(du, dv))
-
-
-def _corner(point: gp_Pnt) -> TopoDS_Vertex:
-    vertex = TopoDS_Vertex()
-    BRep_Builder().MakeVertex(vertex, point, TOLERANCE_MM)
-    return vertex
-
-
-def _edge(curve: Geom_BSplineCurve, a: TopoDS_Vertex, b: TopoDS_Vertex) -> TopoDS_Edge:
-    build, edge = BRep_Builder(), TopoDS_Edge()
-    build.MakeEdge(edge, curve, TOLERANCE_MM)
-    build.Add(edge, a.Oriented(TopAbs_FORWARD))
-    build.Add(edge, b.Oriented(TopAbs_REVERSED))
-    build.Range(edge, curve.FirstParameter(), curve.LastParameter())
-    return edge
-
-
-def _side(surface: Geom_BSplineSurface, low: TopoDS_Edge, high: TopoDS_Edge,
-          near: TopoDS_Edge, far: TopoDS_Edge) -> TopoDS_Face:
-    """The whole of `surface` as a face. `low` and `high` run along the first
-    and the last section, `near` and `far` along the loft from one to the
-    other. On a surface closed on itself, `near` and `far` are one edge."""
-    build, face = BRep_Builder(), TopoDS_Face()
-    build.MakeFace(face, surface, TOLERANCE_MM)
-    first, last = (surface.UKnot(i) for i in (1, surface.NbUKnots()))
-    build.UpdateEdge(low, _straight(0, 0, 1, 0), face, TOLERANCE_MM)
-    build.UpdateEdge(high, _straight(0, 1, 1, 0), face, TOLERANCE_MM)
-    if near.IsSame(far):
-        build.UpdateEdge(near, _straight(last, 0, 0, 1), _straight(first, 0, 0, 1), face,
-                         TOLERANCE_MM)
-    else:
-        build.UpdateEdge(near, _straight(first, 0, 0, 1), face, TOLERANCE_MM)
-        build.UpdateEdge(far, _straight(last, 0, 0, 1), face, TOLERANCE_MM)
-    wire = TopoDS_Wire()
-    build.MakeWire(wire)
-    for edge, sense in ((low, TopAbs_FORWARD), (far, TopAbs_FORWARD),
-                        (high, TopAbs_REVERSED), (near, TopAbs_REVERSED)):
-        build.Add(wire, edge.Oriented(sense))
-    wire.Closed(True)
-    build.Add(face, wire)
-    return face
-
-
-def _cap(plane: gp_Pln, ring: Sequence[TopoDS_Edge], sense: TopAbs_Orientation) -> TopoDS_Face:
-    """The flat face inside `ring`, turned so that it uses the edges in
-    `sense`: the other way than their side faces do."""
-    wire = BRepBuilderAPI_MakeWire()
-    for edge in ring:
-        wire.Add(edge)
-    if not wire.IsDone():
-        raise LoftError("an end could not be closed")
-    made = BRepBuilderAPI_MakeFace(plane, wire.Wire(), True)
-    if not made.IsDone():
-        raise LoftError("an end could not be closed")
-    face = made.Face()
-    used = next(e for e in subshapes(face, TopAbs_EDGE) if e.IsSame(ring[0]))
-    return face if used.Orientation() == sense else TopoDS.Face(face.Reversed())
-
-
-def _solid(faces: Sequence[TopoDS_Face]) -> TopoDS_Solid:
-    build = BRep_Builder()
-    shell, solid = TopoDS_Shell(), TopoDS_Solid()
-    build.MakeShell(shell)
-    for face in faces:
-        build.Add(shell, face)
-    shell.Closed(True)
-    build.MakeSolid(solid)
-    build.Add(solid, shell)
-    return solid
-
-
 def _volume(solid: TopoDS_Solid) -> float:
     """The volume the faces enclose, negative when they face inward."""
     props = GProp_GProps()
@@ -437,37 +318,40 @@ def smooth_loft(wires: Sequence[TopoDS_Wire], start: gp_Pln, end: gp_Pln,
     at = _parameters([[p for strip in strips for p in _spread(strip[i])]
                       for i in range(len(wires))])
     rows = spline_rows(at)
-    knots, mults = _doubles(at), _ints([4] + [1] * (len(at) - 2) + [4])
+    knots, mults = stitch.doubles(at), stitch.ints([4] + [1] * (len(at) - 2) + [4])
 
     # `nets[k][i]` holds the control points along the loft that start at
     # control point i of strip k's section curve.
     nets = [[_blend(rows, track) for track in zip(*map(_points, strip), strict=True)]
             for strip in strips]
-    low = [_corner(net[0][0]) for net in nets]
-    high = [_corner(net[0][-1]) for net in nets]
-    rails = [_edge(Geom_BSplineCurve(_row(net[0]), knots, mults, 3), a, b)
+    low = [stitch.corner(net[0][0]) for net in nets]
+    high = [stitch.corner(net[0][-1]) for net in nets]
+    rails = [stitch.edge(Geom_BSplineCurve(stitch.row(net[0]), knots, mults, 3), a, b)
              for net, a, b in zip(nets, low, high, strict=True)]
-    firsts = [_edge(strip[0], low[k], low[(k + 1) % count]) for k, strip in enumerate(strips)]
-    lasts = [_edge(strip[-1], high[k], high[(k + 1) % count]) for k, strip in enumerate(strips)]
+    firsts, lasts = ([stitch.edge(strip[i], ring[k], ring[(k + 1) % count])
+                      for k, strip in enumerate(strips)] for i, ring in ((0, low), (-1, high)))
     faces, surfaces = [], []
     for k, (strip, net) in enumerate(zip(strips, nets, strict=True)):
         section = strip[0]
         across = range(1, section.NbKnots() + 1)
         surface = Geom_BSplineSurface(
-            _net(net), _doubles([section.Knot(i) for i in across]), knots,
-            _ints([section.Multiplicity(i) for i in across]), mults, section.Degree(), 3)
+            stitch.net(net), stitch.doubles([section.Knot(i) for i in across]), knots,
+            stitch.ints([section.Multiplicity(i) for i in across]), mults, section.Degree(), 3)
         surfaces.append(surface)
-        faces.append(_side(surface, firsts[k], lasts[k], rails[k], rails[(k + 1) % count]))
+        faces.append(stitch.side(surface, firsts[k], lasts[k], rails[k], rails[(k + 1) % count]))
 
-    caps = [_cap(start, firsts, TopAbs_REVERSED), _cap(end, lasts, TopAbs_FORWARD)]
-    solid = _solid([*faces, *caps])
+    try:
+        caps = [stitch.cap(start, firsts, TopAbs_REVERSED), stitch.cap(end, lasts, TopAbs_FORWARD)]
+    except stitch.NotClosed as err:
+        raise LoftError(str(err)) from err
+    solid = stitch.solid([*faces, *caps])
     if _volume(solid) < 0:
         # Inside out, as when the loft runs against the first section's
         # normal. Each face is turned, not the shell: the kernel's fillet
         # makes invalid shapes from a solid with a reversed shell.
         faces = [TopoDS.Face(face.Reversed()) for face in faces]
         caps = [TopoDS.Face(face.Reversed()) for face in caps]
-        solid = _solid([*faces, *caps])
+        solid = stitch.solid([*faces, *caps])
 
     sides = []
     for edge in asked:

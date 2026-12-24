@@ -1,0 +1,152 @@
+{
+  "bodies": {
+    "main": {
+      "area_centre_mm": [
+        0.0,
+        0.0,
+        36.475038
+      ],
+      "area_inertia_mm4": [
+        17765393.430261,
+        20022752.31896,
+        9447492.031047,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "area_mm2": 22156.281528,
+      "bbox_mm": {
+        "max": [
+          30.0,
+          22.0,
+          90.0
+        ],
+        "min": [
+          -30.0,
+          -22.0,
+          0.0
+        ],
+        "size": [
+          60.0,
+          44.0,
+          90.0
+        ]
+      },
+      "centre_mm": [
+        0.0,
+        0.0,
+        37.008959
+      ],
+      "edges": 51,
+      "faces": 21,
+      "inertia_mm5": [
+        13820583.080222,
+        15580113.830194,
+        7340043.055987,
+        0.0,
+        -0.00014,
+        0.0
+      ],
+      "names": {
+        "hollow.inner[nose.end]": 1,
+        "hollow.inner[nose.side[r.east]]": 1,
+        "hollow.inner[nose.side[r.north]]": 1,
+        "hollow.inner[nose.side[r.north_east]]": 1,
+        "hollow.inner[nose.side[r.north_west]]": 1,
+        "hollow.inner[nose.side[r.south]]": 1,
+        "hollow.inner[nose.side[r.south_east]]": 1,
+        "hollow.inner[nose.side[r.south_west]]": 1,
+        "hollow.inner[nose.side[r.west]]": 1,
+        "nose.end": 1,
+        "nose.side[r.east]": 1,
+        "nose.side[r.north]": 1,
+        "nose.side[r.north_east]": 1,
+        "nose.side[r.north_west]": 1,
+        "nose.side[r.south]": 1,
+        "nose.side[r.south_east]": 1,
+        "nose.side[r.south_west]": 1,
+        "nose.side[r.west]": 1,
+        "nose.start": 1,
+        "pin.end": 1,
+        "pin.side[c]": 1
+      },
+      "solids": 1,
+      "volume_mm3": 17491.70343
+    }
+  },
+  "features": [
+    {
+      "faces_made": [],
+      "id": "s0"
+    },
+    {
+      "faces_made": [],
+      "id": "s1"
+    },
+    {
+      "faces_made": [
+        "nose.end",
+        "nose.side[r.east]",
+        "nose.side[r.north]",
+        "nose.side[r.north_east]",
+        "nose.side[r.north_west]",
+        "nose.side[r.south]",
+        "nose.side[r.south_east]",
+        "nose.side[r.south_west]",
+        "nose.side[r.west]",
+        "nose.start"
+      ],
+      "id": "nose"
+    },
+    {
+      "faces_made": [
+        "hollow.inner[nose.end]",
+        "hollow.inner[nose.side[r.east]]",
+        "hollow.inner[nose.side[r.north]]",
+        "hollow.inner[nose.side[r.north_east]]",
+        "hollow.inner[nose.side[r.north_west]]",
+        "hollow.inner[nose.side[r.south]]",
+        "hollow.inner[nose.side[r.south_east]]",
+        "hollow.inner[nose.side[r.south_west]]",
+        "hollow.inner[nose.side[r.west]]"
+      ],
+      "id": "hollow"
+    },
+    {
+      "faces_made": [],
+      "id": "pin_s"
+    },
+    {
+      "faces_made": [
+        "pin.end",
+        "pin.side[c]"
+      ],
+      "id": "pin"
+    }
+  ],
+  "part": "nose",
+  "references": [
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "feature": "hollow",
+      "kind": "plane",
+      "reference": "nose.start"
+    },
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "feature": "pin_s",
+      "kind": "plane",
+      "reference": "hollow.inner[nose.end]"
+    }
+  ]
+}
