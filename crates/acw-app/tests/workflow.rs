@@ -351,15 +351,17 @@ fn pictures(request: &ChatRequest) -> Vec<(String, Vec<u8>)> {
     pictures
 }
 
-/// The assistant looks at what it built before it says done (F-206): the
-/// plan's assertions all hold, but the rib stands at the front edge and not
-/// at the back, which only the pictures show. It gets five of the part,
-/// moves the rib, and Verify measures again (AD-18). The card shows the user
-/// the same pictures. A turn that changed nothing brings none, and neither
-/// does one with the switch off. Answers every picture the model got.
-fn a_rib_on_the_wrong_side() -> Vec<(String, Vec<u8>)> {
-    let part = "shelf";
-    let rect = |y: f64, width: f64| json!([{ "id": "r", "rect": { "centre_mm": [0, y], "length_mm": 50, "width_mm": width } }]);
+const SHELF: &str = "shelf";
+
+/// A rectangle 50 mm long, `y` mm from the middle of the shelf.
+fn shelf_rect(y: f64, width: f64) -> Value {
+    json!([{ "id": "r", "rect": { "centre_mm": [0, y], "length_mm": 50, "width_mm": width } }])
+}
+
+/// The replies that plan and build a shelf whose rib stands at the front
+/// edge and not at the back. The plan's assertions all hold.
+fn shelf() -> [Script; 3] {
+    let part = SHELF;
     let plan = json!({
         "summary": "A 50 x 40 x 4 mm shelf with a rib along its back edge",
         "steps": ["The plate", "The rib along the back edge"],
@@ -369,6 +371,42 @@ fn a_rib_on_the_wrong_side() -> Vec<(String, Vec<u8>)> {
             { "id": "checks", "kind": "checks_pass", "part": part },
         ]
     });
+    [
+        Script::reply(&["Here is the plan."]).calling("submit_plan", plan),
+        Script::reply(&["Building."])
+            .calling("create_part", json!({ "part": part }))
+            .calling(
+                "add_sketch",
+                json!({ "part": part, "id": "outline", "intent": "The shelf's outline",
+                        "on": { "plane": "XY" }, "entities": shelf_rect(0.0, 40.0) }),
+            )
+            .calling(
+                "add_extrude",
+                json!({ "part": part, "id": "plate", "intent": "The shelf",
+                        "profile": "outline", "distance_mm": 4, "operation": "new" }),
+            )
+            .calling(
+                "add_sketch",
+                json!({ "part": part, "id": "rib_outline", "intent": "Along the back edge",
+                        "on": { "face": "plate.end" }, "entities": shelf_rect(-18.0, 4.0) }),
+            )
+            .calling(
+                "add_extrude",
+                json!({ "part": part, "id": "rib", "intent": "Things do not slide off the back",
+                        "profile": "rib_outline", "distance_mm": 8, "operation": "add" }),
+            ),
+        Script::reply(&["The shelf is built."]),
+    ]
+}
+
+/// The assistant looks at what it built before it says done (F-206): the
+/// plan's assertions all hold, but the rib stands at the front edge and not
+/// at the back, which only the pictures show. It gets five of the part,
+/// moves the rib, and Verify measures again (AD-18). The card shows the user
+/// the same pictures. A turn that changed nothing brings none, and neither
+/// does one with the switch off. Answers every picture the model got.
+fn a_rib_on_the_wrong_side() -> Vec<(String, Vec<u8>)> {
+    let part = SHELF;
     let again = json!({
         "summary": "Nothing to change",
         "steps": ["Leave the shelf as it is"],
@@ -376,34 +414,10 @@ fn a_rib_on_the_wrong_side() -> Vec<(String, Vec<u8>)> {
     });
     let model = Arc::new(Scripted::new(
         "scripted model",
-        [
-            Script::reply(&["Here is the plan."]).calling("submit_plan", plan),
-            Script::reply(&["Building."])
-                .calling("create_part", json!({ "part": part }))
-                .calling(
-                    "add_sketch",
-                    json!({ "part": part, "id": "outline", "intent": "The shelf's outline",
-                        "on": { "plane": "XY" }, "entities": rect(0.0, 40.0) }),
-                )
-                .calling(
-                    "add_extrude",
-                    json!({ "part": part, "id": "plate", "intent": "The shelf",
-                        "profile": "outline", "distance_mm": 4, "operation": "new" }),
-                )
-                .calling(
-                    "add_sketch",
-                    json!({ "part": part, "id": "rib_outline", "intent": "Along the back edge",
-                        "on": { "face": "plate.end" }, "entities": rect(-18.0, 4.0) }),
-                )
-                .calling(
-                    "add_extrude",
-                    json!({ "part": part, "id": "rib", "intent": "Things do not slide off the back",
-                        "profile": "rib_outline", "distance_mm": 8, "operation": "add" }),
-                ),
-            Script::reply(&["The shelf is built."]),
+        shelf().into_iter().chain([
             Script::reply(&["The rib stands at the front. It belongs at the back."]).calling(
                 "edit_sketch",
-                json!({ "part": part, "id": "rib_outline", "upsert": rect(18.0, 4.0) }),
+                json!({ "part": part, "id": "rib_outline", "upsert": shelf_rect(18.0, 4.0) }),
             ),
             Script::reply(&["It is at the back now."]),
             Script::reply(&["A shelf with its rib along the back edge."]),
@@ -411,7 +425,7 @@ fn a_rib_on_the_wrong_side() -> Vec<(String, Vec<u8>)> {
             Script::reply(&["It is 4 mm thick."]),
             Script::reply(&["There is nothing to do."]).calling("submit_plan", again.clone()),
             Script::reply(&["Left as it was."]),
-        ],
+        ]),
     ));
     let dir = tempfile::TempDir::new().unwrap();
     let run = window::start(dir.path(), Some(model.clone()));
@@ -512,6 +526,74 @@ fn the_assistant_sees_a_mistake_in_the_pictures_and_repairs_it() {
     let first = a_rib_on_the_wrong_side();
     assert_eq!(first.len(), 10);
     assert!(first == a_rib_on_the_wrong_side(), "the pictures differ");
+}
+
+/// A look costs no build that Verify passed (F-206): the repair changes the
+/// model twice, then a reply is cut off. The core steps back through its
+/// own savepoints to the shelf the assistant saw, and that is what the user
+/// accepts, as one undo step (F-105, AD-18).
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn a_repair_that_ends_halfway_gives_back_the_build_that_passed() {
+    let model = Arc::new(Scripted::new(
+        "scripted model",
+        shelf().into_iter().chain([
+            Script::reply(&["The rib is on the wrong side."])
+                .calling(
+                    "edit_sketch",
+                    json!({ "part": SHELF, "id": "rib_outline", "upsert": shelf_rect(18.0, 4.0) }),
+                )
+                .calling(
+                    "set_feature",
+                    json!({ "part": SHELF, "id": "plate", "set": { "distance_mm": 9 } }),
+                ),
+            Script::reply(&["Now I"]).cut_off(),
+        ]),
+    ));
+    let dir = tempfile::TempDir::new().unwrap();
+    let run = window::start(dir.path(), Some(model.clone()));
+    let chats = Chats::listen(&run);
+    let planned = chats.turn(
+        &run,
+        "chat_send",
+        json!({ "text": "A shelf with a rib along the back edge." }),
+    );
+    let reply = planned["plans"][0]["reply"].clone();
+    let built = chats.turn(
+        &run,
+        "chat_approve",
+        json!({ "plan": reply, "edited": null }),
+    );
+    assert_eq!(built["waiting"], "review", "{built}");
+    let last = built["messages"].as_array().unwrap().last().unwrap();
+    assert_eq!(last["state"], "cut_off", "{built}");
+    assert_eq!(last["taken_back"], true, "{built}");
+    assert_eq!(built["plans"][0]["seen"], true, "{built}");
+    let passed = verdict(&built);
+    assert!(passed.iter().all(|(_, s)| s == "passed"), "{built}");
+
+    // What waits is what the assistant saw, to the last pixel.
+    let requests = model.requests();
+    let saw = pictures(&requests[3]);
+    assert_eq!(saw.len(), 5);
+    let card = run.invoke("build_pictures", json!({})).unwrap();
+    let shown = card["parts"][0]["pictures"].as_array().unwrap();
+    for (shown, (_, bytes)) in shown.iter().zip(&saw) {
+        assert_eq!(shown["png"], BASE64.encode(bytes));
+    }
+
+    // And so is what is saved: neither of the two changes is in it.
+    run.invoke("chat_accept", json!({ "label": "Assistant: shelf" }))
+        .unwrap();
+    let saved = run.slices()["parts"][0]["features"].clone();
+    assert_eq!(saved[1]["inputs"]["distance_mm"], 4.0, "{saved}");
+    let rib = &saved[2]["inputs"]["entities"][0]["rect"];
+    assert_eq!(rib["centre_mm"], json!([0.0, -18.0]), "{saved}");
+    let revision = run.slices()["project"]["revision"].clone();
+    run.invoke("edit_undo", json!({ "based_on": revision }))
+        .unwrap();
+    assert_eq!(run.slices()["parts"], json!([]), "one undo takes it all");
+    run.stop();
 }
 
 /// The first run (spec section 7; NF-18, AC-16): from the first start,

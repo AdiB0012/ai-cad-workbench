@@ -571,6 +571,11 @@ impl Harness {
         let said = &chat.messages[before.min(chat.messages.len())..];
         trace.looks = said.iter().filter(|m| !m.looked.is_empty()).count();
         trace.taken_back = said.iter().any(|m| m.taken_back);
+        trace.repaired = said
+            .iter()
+            .skip_while(|m| m.looked.is_empty())
+            .skip(1)
+            .any(|m| m.verdict.is_some());
         trace.failed_plans = said
             .iter()
             .flat_map(|m| &m.calls)
@@ -842,6 +847,9 @@ struct Trace {
     verify_rounds: usize,
     /// How often the model got pictures of what it built (F-206).
     looks: usize,
+    /// Whether the model changed the build after a look, so that Verify
+    /// measured again.
+    repaired: bool,
     /// Whether the app took back what the model changed after its look.
     taken_back: bool,
     declined: usize,
@@ -973,8 +981,8 @@ fn behaviour(round: &Round, trace: &Trace) -> Vec<Finding> {
     if trace.looks > 0 {
         let what = if trace.taken_back {
             "what it changed then was taken back"
-        } else if trace.verify_rounds > 1 {
-            "Verify measured more than once"
+        } else if trace.repaired {
+            "it changed the build, and Verify measured again"
         } else {
             "the build stayed as it was"
         };

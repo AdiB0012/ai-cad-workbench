@@ -279,6 +279,19 @@ mod tests {
     }
 
     #[test]
+    fn an_edge_that_runs_far_away_is_left_out() {
+        // A damaged file: such a line would take for ever to draw.
+        let part = joined(&[block([0.0, 0.0, 0.0], [40.0, 20.0, 5.0])]);
+        let mut damaged = joined(&[block([0.0, 0.0, 0.0], [40.0, 20.0, 5.0])]);
+        let mut astray = damaged.edges[0].clone();
+        astray.points[1] = [1e30; 3];
+        damaged.edges.push(astray);
+        for view in ["front", "isometric", "section"] {
+            assert!(seen(&[own(&part)], view) == seen(&[own(&damaged)], view));
+        }
+    }
+
+    #[test]
     fn each_view_shows_the_part_from_its_side() {
         // A plate with a rib on its right end, at the front.
         let part = joined(&[

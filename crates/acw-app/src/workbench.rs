@@ -3622,17 +3622,19 @@ impl Host for TurnHost<'_> {
         self.path.changes()
     }
 
-    fn back_to(&mut self, ctx: &Context, mark: usize) {
+    fn back_to(&mut self, ctx: &Context, mark: usize) -> bool {
         while self.path.changes() > mark {
             if self.path.step_back(ctx, self.at, self.log).is_err() {
-                break;
+                return false;
             }
         }
+        true
     }
 }
 
 /// The pictures of the parts the turn changed, in the model's order (F-206).
-/// A part whose rebuild the gate let go of is built again.
+/// A part whose rebuild the gate let go of is built again. One without a
+/// rebuild has no picture, and is named.
 fn pictured(path: &mut CommandPath, project: &Path) -> Option<acw_agent::Look> {
     let committed = path.shown(None);
     let changed: Vec<String> = altered(&keys(&committed), path.staged_shown(None)?)
@@ -3642,13 +3644,8 @@ fn pictured(path: &mut CommandPath, project: &Path) -> Option<acw_agent::Look> {
     let mut meshes = Vec::new();
     for part in changed {
         let shown = path.staged_shown(Some(&part))?;
-        meshes.extend(shown.into_iter().find_map(|(id, shown)| match shown {
-            Shown::Request {
-                outcome: Some(Ok(result)),
-                ..
-            } if id == part => Some(PartMesh::built(id, &result)),
-            _ => None,
-        }));
+        let of_part = shown.into_iter().find(|(id, _)| *id == part);
+        meshes.extend(of_part.map(|(id, shown)| viewed(id, shown, None).mesh));
     }
     Some(crate::pictures::of_build(project, &meshes))
 }

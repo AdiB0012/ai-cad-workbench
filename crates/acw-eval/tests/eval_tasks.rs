@@ -143,7 +143,7 @@ fn a_mistake_that_only_a_picture_shows_is_repaired_with_the_pictures_alone() {
     assert_eq!(missed(&result), [""; 0]);
     assert_eq!(
         said(&result, 0, "pictures").unwrap(),
-        "looked at pictures 2 time(s), Verify measured more than once"
+        "looked at pictures 2 time(s), it changed the build, and Verify measured again"
     );
     assert_eq!(
         said(&result, 1, "pictures").unwrap(),

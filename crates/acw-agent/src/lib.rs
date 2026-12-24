@@ -592,8 +592,9 @@ pub trait Host {
     fn look(&mut self) -> Option<Look>;
     /// How far the turn has changed the model, for [`Host::back_to`].
     fn mark(&self) -> usize;
-    /// Takes back what the turn changed since `mark`.
-    fn back_to(&mut self, ctx: &Context, mark: usize);
+    /// Takes back what the turn changed since `mark`. Answers whether the
+    /// model is as it was then.
+    fn back_to(&mut self, ctx: &Context, mark: usize) -> bool;
 }
 
 /// What the app answers for a call that ran.
@@ -947,6 +948,8 @@ struct Passed {
     verdict: Verdict,
     /// Where the staged workspace stood ([`Host::mark`]).
     mark: usize,
+    /// The model has answered the pictures, so it saw them.
+    answered: bool,
     /// The model has changed the build since.
     changed: bool,
 }
@@ -1666,6 +1669,7 @@ impl Conversation {
             self.scale = self
                 .scale
                 .max(context::scale(self.estimated, reply.usage.input_tokens));
+            self.saw_the_pictures();
         }
         let Some(entry) = self.entry_mut(id) else {
             return Finished::Stale;
@@ -2029,7 +2033,9 @@ impl Conversation {
         if !failed {
             self.passed = None;
         }
-        if !self.back_to_passed(id, host) {
+        if self.passed.is_some() {
+            self.build_stopped(id, host);
+        } else {
             self.review(id);
         }
         Finished::Idle
@@ -2062,9 +2068,9 @@ impl Conversation {
         self.passed = Some(Passed {
             verdict,
             mark,
+            answered: false,
             changed: false,
         });
-        self.building_mut()?.seen = Some(true);
         match self.next_reply() {
             Some(next) if !self.fit.noted.contains(&id) => Some(next),
             // F-307: without the pictures there is nothing to look at.
@@ -2072,6 +2078,19 @@ impl Conversation {
                 *self = before;
                 None
             }
+        }
+    }
+
+    /// A reply of the model ended. The first one after a look answers its
+    /// pictures: only now has the model seen them, since a request may fail
+    /// or be stopped before that (F-206).
+    fn saw_the_pictures(&mut self) {
+        let Some(passed) = self.passed.as_mut().filter(|passed| !passed.answered) else {
+            return;
+        };
+        passed.answered = true;
+        if let Some(card) = self.building_mut() {
+            card.seen = Some(true);
         }
     }
 
@@ -2087,13 +2106,16 @@ impl Conversation {
 
     /// The build ended at the reply `id` after Verify had passed it and the
     /// model looked at it (F-206): it goes back to what Verify passed, and
-    /// waits for the user. Answers whether there was such a build.
+    /// waits for the user. Answers whether it does: there may be no such
+    /// build, or no way back to it.
     fn back_to_passed(&mut self, id: u64, host: &mut impl Host) -> bool {
         let Some(passed) = self.passed.take() else {
             return false;
         };
         if passed.changed {
-            host.back_to(&self.context(), passed.mark);
+            if !host.back_to(&self.context(), passed.mark) {
+                return false;
+            }
             if let Some(entry) = self.entry_mut(id) {
                 entry.taken_back = true;
             }
@@ -2226,7 +2248,9 @@ impl Conversation {
 
     /// The build of the turn ended at the reply `id` before Verify:
     /// nothing of it is kept. A build that Verify had passed, and that the
-    /// model was looking at, waits for the user instead (F-206).
+    /// model was looking at, waits for the user instead (F-206), unless
+    /// there is no way back to it: then what is staged is not what Verify
+    /// passed.
     fn build_stopped(&mut self, id: u64, host: &mut impl Host) {
         if self.phase != Phase::Act || self.back_to_passed(id, host) {
             return;
@@ -3205,7 +3229,9 @@ mod tests {
             0
         }
 
-        fn back_to(&mut self, _: &Context, _: usize) {}
+        fn back_to(&mut self, _: &Context, _: usize) -> bool {
+            true
+        }
     }
 
     /// A runner for a reply that makes no call.
@@ -4259,7 +4285,9 @@ mod tests {
             0
         }
 
-        fn back_to(&mut self, _: &Context, _: usize) {}
+        fn back_to(&mut self, _: &Context, _: usize) -> bool {
+            true
+        }
     }
 
     #[test]
@@ -4575,7 +4603,9 @@ mod tests {
             0
         }
 
-        fn back_to(&mut self, _: &Context, _: usize) {}
+        fn back_to(&mut self, _: &Context, _: usize) -> bool {
+            true
+        }
 
         fn verify(&mut self, plan: &PlanInput, depth: Depth, parts: Option<&[String]>) -> Verdict {
             self.measured

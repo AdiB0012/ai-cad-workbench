@@ -321,6 +321,12 @@ impl Drawing {
             };
             for ends in edge.points.windows(2) {
                 let (from, to) = (frame.place(ends[0]), frame.place(ends[1]));
+                // An edge lies on its faces, so near the picture. One of a
+                // damaged file that runs far away would take for ever.
+                let far = |at: [f64; 3]| at[0].abs().max(at[1].abs()) > 4.0 * end;
+                if far(from) || far(to) {
+                    continue;
+                }
                 let steps = (to[0] - from[0])
                     .abs()
                     .max((to[1] - from[1]).abs())

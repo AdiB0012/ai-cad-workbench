@@ -107,6 +107,13 @@ test('a build it repaired after its look, and one whose pictures fail, say so (F
   await build(page, [thicker('5 mm'), { pieces: ['Built.'] }]);
   await expect(card(page)).toContainText('The app could not draw pictures of this change.');
   await expect(card(page).getByRole('button', { name: 'Accept' })).toBeEnabled();
+  await card(page).getByRole('button', { name: 'Reject' }).click();
+
+  // The parts of which none could be drawn have names too.
+  await page.evaluate(() => window.__acwMockCore?.drawPictures({ parts: [], others: ['wing', 'nose'] }));
+  await build(page, [thicker('5 mm'), { pieces: ['Built.'] }]);
+  await expect(card(page)).toContainText('The app could not draw pictures of this change.');
+  await expect(card(page)).toContainText('Also changed, without pictures: wing, nose');
 });
 
 test('Settings turns the look off, and the card still shows the pictures (F-206)', async ({ page }) => {

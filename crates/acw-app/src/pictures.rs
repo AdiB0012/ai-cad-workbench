@@ -13,7 +13,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use serde::Serialize;
 
-use crate::workbench::PartMesh;
+use crate::workbench::{MeshState, PartMesh};
 
 /// The pictures of a build, for the preview card.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -73,12 +73,13 @@ impl From<Look> for LookView {
 }
 
 /// The pictures of the parts a build changed, as it leaves them: the first
-/// [`MAX_LOOK_PARTS`] of `parts`, and the names of the others. A part of
-/// sketches alone has nothing to see yet.
+/// [`MAX_LOOK_PARTS`] of `parts`, and the names of the others, such as one
+/// that has no mesh. A part of sketches alone has nothing to see yet.
 pub fn of_build(project: &Path, parts: &[PartMesh]) -> Look {
     let mut look = Look::default();
     for part in parts {
-        if part.bodies.iter().all(|body| body.standard_part) {
+        let whole = part.state == MeshState::Ready && part.error.is_none();
+        if whole && part.bodies.iter().all(|body| body.standard_part) {
             continue;
         }
         let room = look.parts.len() < MAX_LOOK_PARTS;
@@ -129,4 +130,49 @@ fn of_part(project: &Path, part: &PartMesh) -> Option<Pictured> {
             })
             .collect(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::workbench::BodyMesh;
+
+    /// A part whose meshes are not in any cache.
+    fn part(name: &str, state: MeshState, bought: &[bool], error: Option<&str>) -> PartMesh {
+        PartMesh {
+            part: name.into(),
+            state,
+            bodies: bought
+                .iter()
+                .map(|bought| BodyMesh {
+                    body: "body".into(),
+                    standard_part: *bought,
+                    handle: "0".repeat(64),
+                    triangles: 12,
+                    faces: Vec::new(),
+                    edges: Vec::new(),
+                })
+                .collect(),
+            error: error.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn a_changed_part_that_cannot_be_drawn_is_named() {
+        use MeshState::{Building, Failed, Ready};
+        let dir = tempfile::TempDir::new().unwrap();
+        let look = of_build(
+            dir.path(),
+            &[
+                part("sketches", Ready, &[], None),
+                part("screws", Ready, &[true], None),
+                part("no_mesh", Ready, &[], Some("body: the mesher failed")),
+                part("waits", Building, &[], None),
+                part("broken", Failed, &[], Some("the fillet is too large")),
+                part("lost_file", Ready, &[false], None),
+            ],
+        );
+        assert!(look.parts.is_empty());
+        assert_eq!(look.others, ["no_mesh", "waits", "broken", "lost_file"]);
+    }
 }

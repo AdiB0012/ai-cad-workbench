@@ -1312,7 +1312,7 @@
   "looks.title": "Bilder vom Ergebnis",
   "looks.switch": "Bilder ansehen",
   "looks.switchTitle": "Der Assistent sieht sich Bilder von dem an, was er gebaut hat, bevor er fertig meldet",
-  "looks.about": "Bevor der Assistent fertig meldet, sieht er jedes geänderte Teil von vorne, von rechts, von oben, schräg und aufgeschnitten. Dann kann er reparieren, was falsch aussieht. Das braucht etwa 2.000 Tokens je Teil, bei höchstens drei Teilen und bis zu zwei Blicken je Bau.",
+  "looks.about": "Bevor der Assistent fertig meldet, sieht er jedes geänderte Teil von vorne, von rechts, von oben, schräg und aufgeschnitten. Dann kann er reparieren, was falsch aussieht. Das braucht etwa 2.000 Tokens je Teil, bei höchstens drei Teilen und bis zu zwei Blicken je Bau. Mit jeder weiteren Antwort auf dieselbe Anfrage gehen die Bilder noch einmal mit.",
   "looks.noImages": "{model} liest keine Bilder und bekommt deshalb keine.",
   "looks.notKept": "Die Einstellungsdatei hat diese Wahl nicht behalten. Die App verwendet sie, bis sie geschlossen wird.",
   "cost.menu": "Kosten des Gesprächs",

@@ -50,8 +50,11 @@
 
 {#if drawn === undefined}
   <p class="pictures drawing" role="status">{t('pictures.drawing')}</p>
-{:else if drawn === null}
-  <p class="pictures none">{t('pictures.failed')}</p>
+{:else if drawn === null || (!large && drawn.others.length > 0)}
+  <div class="pictures">
+    <p class="note">{t('pictures.failed')}</p>
+    {#if drawn}<p class="note">{t('pictures.others', { parts: drawn.others.join(', ') })}</p>{/if}
+  </div>
 {:else if large}
   <section class="pictures" aria-label={t('pictures.title')}>
     <figure>
@@ -97,7 +100,6 @@
     justify-content: center;
   }
   .drawing,
-  .none,
   .note {
     font-size: 12px;
     color: var(--muted);

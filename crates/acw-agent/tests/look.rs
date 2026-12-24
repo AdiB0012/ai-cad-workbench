@@ -32,6 +32,8 @@ struct App {
     verdicts: Vec<Status>,
     /// The build changed no part's shape.
     nothing_to_see: bool,
+    /// Stepping back fails.
+    no_way_back: bool,
     /// The parts the pictures leave out.
     others: Vec<String>,
     stopped: Option<Cause>,
@@ -115,9 +117,12 @@ impl Host for App {
         self.changes.len()
     }
 
-    fn back_to(&mut self, _: &Context, mark: usize) {
+    fn back_to(&mut self, _: &Context, mark: usize) -> bool {
         self.went_back.push(self.changes.len());
-        self.changes.truncate(mark);
+        if !self.no_way_back {
+            self.changes.truncate(mark);
+        }
+        !self.no_way_back
     }
 }
 
@@ -411,7 +416,9 @@ fn a_build_that_verify_passed_is_never_lost_to_a_look() {
         // It ends while the model looks.
         let mut build = Build::looking(App::new(&[Status::Passed]));
         assert!(!build.reply(ending.clone()));
-        build.waits_with(1, Some(true));
+        // Only a reply says that the model saw the pictures.
+        let seen = matches!(ending, Outcome::Ended(_)).then_some(true);
+        build.waits_with(1, seen);
         assert!(build.app.went_back.is_empty());
         let last = build.chat.entries().last().unwrap();
         assert!(!last.taken_back && last.state != State::Done, "{ending:?}");
@@ -424,12 +431,50 @@ fn a_build_that_verify_passed_is_never_lost_to_a_look() {
         assert_eq!(build.app.went_back, [2]);
         assert!(build.chat.entries().last().unwrap().taken_back);
     }
+    // A second look that fails: the model saw the build before its repair.
+    let mut build = Build::looking(App::new(&[Status::Passed; 2]));
+    assert!(build.reply(step("a repair")));
+    assert!(build.reply(done()));
+    assert_eq!(pictures(&build.request), 10);
+    assert!(!build.reply(Outcome::Failed(GatewayError::Network("gone".into()))));
+    build.waits_with(2, Some(false));
+
     // Before Verify passed it, a build that stops keeps nothing, as before.
     let mut build = Build::start(App::new(&[]));
     assert!(build.reply(step("rib")));
     assert!(!build.reply(Outcome::Stopped(Cause::User)));
     assert_eq!(build.chat.waiting(), None);
     assert_eq!(build.card().state, PlanState::Stopped);
+}
+
+/// What is staged after a failed step back is not what Verify passed, so
+/// nothing of the build is kept (AD-18).
+#[test]
+fn a_build_with_no_way_back_is_not_shown_as_passed() {
+    let stopped = |verdicts: &[Status], replies: Vec<Outcome>| {
+        let mut build = Build::looking(App {
+            no_way_back: true,
+            ..App::new(verdicts)
+        });
+        for reply in replies {
+            build.reply(reply);
+        }
+        assert_eq!(build.app.went_back.len(), 1);
+        assert_eq!(build.chat.waiting(), None);
+        assert_eq!(build.card().state, PlanState::Stopped);
+        assert!(!build.chat.entries().last().unwrap().taken_back);
+    };
+    stopped(
+        &[Status::Passed],
+        vec![step("a repair"), Outcome::Stopped(Cause::User)],
+    );
+    let never = [
+        Status::Passed,
+        Status::Failed,
+        Status::Failed,
+        Status::Failed,
+    ];
+    stopped(&never, vec![step("a repair"), done(), done(), done()]);
 }
 
 #[test]

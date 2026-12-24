@@ -56,7 +56,9 @@ impl Host for App {
         0
     }
 
-    fn back_to(&mut self, _: &Context, _: usize) {}
+    fn back_to(&mut self, _: &Context, _: usize) -> bool {
+        true
+    }
 }
 
 fn verdict(status: Status) -> Verdict {
