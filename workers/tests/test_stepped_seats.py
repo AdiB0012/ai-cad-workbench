@@ -180,6 +180,10 @@ def test_the_reference_report_counts_the_seat_as_one_face() -> None:
     assert plain == [{"feature": "b", "reference": "low[a].seat", "faces": 1, "kind": "plane",
                       "facing": [0.0, 0.0, -1.0]}]
     assert report([4, 8]) == plain
+    # So does the list of faces, which the model takes its references from.
+    listed = query({**part(*hub(), seat("low", "hub.start", steps=[4, 8])),
+                    "measure": {"what": "faces"}})
+    assert [f["faces"] for f in listed["faces"] if f["name"] == "low[a].seat"] == [1]
     # Split further by a later cut, it is more than the one face it was.
     split = report([4, 8], sketch("s", [circle("e", 7.5, 0.0, 1.6)]),
                    extrude("slot", "s", 16.0, "cut"))

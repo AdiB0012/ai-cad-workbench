@@ -512,7 +512,7 @@ def _angle(a: Sequence[float], b: Sequence[float]) -> float:
                       sum(x * y for x, y in zip(a, b, strict=True)))
 
 
-def _resolved(faces: list[TopoDS_Face], pieces: int) -> dict[str, Any]:
+def _resolved(faces: list[TopoDS_Face], pieces: int = 1) -> dict[str, Any]:
     """What a reference resolved to: how many faces, their kind and, when
     they are planar and all face one way, that way. A face its feature made in
     `pieces` is one until a later feature splits it further, as for `resolve`.
