@@ -16,6 +16,7 @@ use tauri_plugin_dialog::DialogExt;
 
 use acw_agent::{Cause, Limit, MAX_IMAGE_BYTES, Outcome};
 use acw_gateway::Provider;
+use acw_tools::timeline::Page;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 
@@ -23,6 +24,7 @@ use crate::Shell;
 use crate::chat::{AGENT_STREAM, Piece};
 use crate::checker::{Checker, LAST_CHECK_WAIT};
 use crate::clock;
+use crate::history::Unread;
 use crate::pictures::LookView;
 use crate::problem_report::{ReportView, Reports, SavedReport, WindowInfo};
 use crate::recent::Look;
@@ -114,6 +116,9 @@ pub struct Bench {
     /// a problem report never waits for a command that hangs (NF-16).
     keychain: Arc<Mutex<Option<acw_net::Keychain>>>,
     programs: crate::outside::Programs,
+    /// The timeline, kept apart so that reading it never waits for a
+    /// rebuild (NF-05).
+    timeline: crate::history::SharedTimeline,
     /// The folders of the recent projects a thread looks at now, so a drive
     /// that does not answer keeps one thread and not one for each look.
     looking: Arc<Mutex<BTreeSet<String>>>,
@@ -180,6 +185,7 @@ impl Default for Bench {
         let workbench = Workbench::new();
         let shown = workbench.snapshot();
         let programs = workbench.programs();
+        let timeline = workbench.timeline();
         Self {
             workbench: Arc::new(Mutex::new(workbench)),
             shown: Arc::new(Mutex::new(shown)),
@@ -191,6 +197,7 @@ impl Default for Bench {
             control: Arc::new(Mutex::new(None)),
             keychain: Arc::new(Mutex::new(None)),
             programs,
+            timeline,
             looking: Arc::default(),
         }
     }
@@ -714,12 +721,16 @@ impl Bench {
         let building = bench.view_waiting();
         let checking = bench.checks_ready();
         let revision = bench.revision();
+        let unread = bench.take_unread();
         drop(bench);
         if building {
             self.build_view(app);
         }
         if checking {
             self.check(app);
+        }
+        if let Some(unread) = unread {
+            self.read_history(app, unread);
         }
         result.map(|answer| (answer, Applied { revision }))
     }
@@ -735,6 +746,18 @@ impl Bench {
         if let Err(err) = app.emit(STATE_PATCH, &patch) {
             crate::report!("state:patch {} not sent: {err}", patch.revision);
         }
+    }
+
+    /// Reads the earlier sessions of a project just opened off the command
+    /// queue: a long log must not hold up the project (F-213, NF-05). The
+    /// window hears of it once they are in the timeline.
+    fn read_history<R: Runtime>(&self, app: &AppHandle<R>, unread: Unread) {
+        let (bench, app) = (self.clone(), app.clone());
+        tauri::async_runtime::spawn_blocking(move || {
+            if unread.read() {
+                let _ = bench.change(&app, |_, _| Ok(()));
+            }
+        });
     }
 
     /// Build the parts that wait for their meshes on a thread of their
@@ -1401,25 +1424,45 @@ pub async fn recent_picture(
     Ok(png.map(|png| BASE64.encode(png)))
 }
 
-/// Takes back the last step (F-205). `based_on` is the model revision the
-/// UI showed; a newer model refuses with `stale`.
+/// Takes back the last step (F-205), or, with `to`, each step down to that
+/// entry of the timeline. `based_on` is the model revision the UI showed; a
+/// newer model refuses with `stale`.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn edit_undo<R: Runtime>(
     app: AppHandle<R>,
     bench: State<'_, Bench>,
     based_on: u64,
+    to: Option<u64>,
 ) -> Result<Applied, Failure> {
-    in_background(app, bench, move |wb, at| wb.undo(based_on, at)).await
+    in_background(app, bench, move |wb, at| match to {
+        Some(entry) => wb.undo_to(entry, based_on, at),
+        None => wb.undo(based_on, at),
+    })
+    .await
 }
 
-/// Makes the last undone step again.
+/// Makes the last undone step again, or, with `to`, each up to that entry
+/// of the timeline.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn edit_redo<R: Runtime>(
     app: AppHandle<R>,
     bench: State<'_, Bench>,
     based_on: u64,
+    to: Option<u64>,
 ) -> Result<Applied, Failure> {
-    in_background(app, bench, move |wb, at| wb.redo(based_on, at)).await
+    in_background(app, bench, move |wb, at| match to {
+        Some(entry) => wb.redo_to(entry, based_on, at),
+        None => wb.redo(based_on, at),
+    })
+    .await
+}
+
+/// The entries of the timeline that changed since the stamp `since`, or all
+/// of them (F-213). It waits for no edit and no build.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn history_read(bench: State<'_, Bench>, since: Option<u64>) -> Result<Page, Failure> {
+    let timeline = bench.timeline.clone();
+    blocking(move || timeline.page(since)).await
 }
 
 /// What a hand edit answers: the view revision its change reached, as

@@ -7,6 +7,7 @@
 use std::collections::BTreeMap;
 
 use acw_core::names::{FaceName, Tail};
+use acw_tools::timeline::Touched;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -61,6 +62,8 @@ pub enum Target {
     /// Features by their ids, together: those that place one kind of bought
     /// part, which may stand in several parts (F-401).
     Features(Vec<FeatureId>),
+    /// What an entry of the history changed, in each of its parts.
+    Changed(Vec<Touched>),
 }
 
 /// A feature of a part.
@@ -182,8 +185,41 @@ fn named(features: &[FeatureId], meshes: &[PartMesh]) -> Result<Vec<Selected>, F
     Ok(selected)
 }
 
+/// What selecting `changed` selects: in each part the features the viewport
+/// shows a face of, or the whole part when it shows none, as after a change
+/// of its target or once the features are gone.
+fn changed(changed: &[Touched], meshes: &[PartMesh]) -> Result<Vec<Selected>, Failure> {
+    let mut selected = Vec::new();
+    for touched in changed {
+        let Some(part) = meshes.iter().find(|m| m.part == touched.part) else {
+            continue;
+        };
+        let shown = touched.features.iter().filter(|f| shows(part, f));
+        let before = selected.len();
+        selected.extend(shown.map(|feature| Selected {
+            part: part.part.clone(),
+            kind: Kind::Feature,
+            reference: Some(json!({ "feature": feature })),
+        }));
+        if selected.len() == before {
+            selected.push(Selected {
+                part: part.part.clone(),
+                kind: Kind::Part,
+                reference: None,
+            });
+        }
+    }
+    if selected.is_empty() {
+        return Err(Failure::new(
+            "part_gone",
+            "none of the parts it changed is in the project any more",
+        ));
+    }
+    Ok(selected)
+}
+
 /// What `target` selects, in the parts the viewport shows. A click selects
-/// one thing; only features come several at once.
+/// one thing; only features and what a step changed come several at once.
 pub fn resolve(target: &Target, meshes: &[PartMesh]) -> Result<Vec<Selected>, Failure> {
     let gone = || {
         Failure::new(
@@ -194,6 +230,7 @@ pub fn resolve(target: &Target, meshes: &[PartMesh]) -> Result<Vec<Selected>, Fa
     let unnamed = || Failure::new("no_name", "that face has no name, so it cannot be selected");
     let selected = match target {
         Target::Features(features) => return named(features, meshes),
+        Target::Changed(parts) => return changed(parts, meshes),
         Target::Part { part } => meshes
             .iter()
             .find(|m| &m.part == part)
@@ -584,6 +621,56 @@ mod tests {
         assert_eq!(
             refreshed(bolts("nose"), &without(MeshState::Building)),
             Some(bolts("nose"))
+        );
+    }
+
+    /// A click on an entry of the history selects what it changed, in each
+    /// part that is still there.
+    #[test]
+    fn what_a_step_changed_is_selected_by_its_features_or_as_a_whole_part() {
+        let part = |part: &str, names: &[&[&str]]| {
+            let mut mesh = plate(MeshState::Ready, names, &[]).remove(0);
+            mesh.part = part.into();
+            mesh
+        };
+        let meshes = [
+            part("floor", &[&["main.end"], &["rib.end"]]),
+            part("nose", &[&["shell.end"]]),
+        ];
+        let at = |parts: &[(&str, &[&str])]| {
+            let touched = |(part, features): &(&str, &[&str])| Touched {
+                part: part.to_string(),
+                features: features.iter().map(|f| f.to_string()).collect(),
+            };
+            Target::Changed(parts.iter().map(touched).collect())
+        };
+        let one = |part: &str, feature: Option<&str>| Selected {
+            part: part.into(),
+            kind: feature.map_or(Kind::Part, |_| Kind::Feature),
+            reference: feature.map(|feature| json!({ "feature": feature })),
+        };
+        // A feature that shows nothing, such as a sketch or one that is gone,
+        // leaves the others; a part whose features show nothing is selected.
+        let step = at(&[
+            ("floor", &["outline", "rib"]),
+            ("nose", &["gone"]),
+            ("deleted", &["body"]),
+        ]);
+        assert_eq!(
+            super::resolve(&step, &meshes).unwrap(),
+            [one("floor", Some("rib")), one("nose", None)]
+        );
+        assert_eq!(
+            super::resolve(&at(&[("floor", &[])]), &meshes).unwrap(),
+            [one("floor", None)]
+        );
+        let failure = super::resolve(&at(&[("deleted", &["body"])]), &meshes).unwrap_err();
+        assert_eq!(failure.code, "part_gone");
+        // As the window sends it.
+        let sent = json!({ "changed": [{ "part": "floor", "features": ["rib"] }] });
+        assert_eq!(
+            serde_json::from_value::<Target>(sent).unwrap(),
+            at(&[("floor", &["rib"])])
         );
     }
 }

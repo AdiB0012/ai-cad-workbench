@@ -1406,8 +1406,9 @@ impl CommandPath {
                     }
                 }
                 // F-305: what a reply cost changes no model; the replay
-                // keeps the record and spends nothing.
-                Event::Usage { .. } => sinks.log.record(event),
+                // keeps the record and spends nothing. What the session
+                // before lost is not in the state this one started from.
+                Event::Usage { .. } | Event::Dropped { .. } => sinks.log.record(event),
             }
         }
         Ok(())

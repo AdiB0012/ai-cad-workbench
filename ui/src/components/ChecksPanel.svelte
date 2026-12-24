@@ -5,6 +5,7 @@
   import type { BottomTab, PanelState, View } from '../lib/view.svelte';
   import { panelRoom } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
+  import HistoryFilter from './HistoryFilter.svelte';
   import HistoryList from './HistoryList.svelte';
   import Icon from './Icon.svelte';
   import IssuesList from './IssuesList.svelte';
@@ -30,6 +31,7 @@
           <ActionButton id="checks.showChecks" variant="text" role="tab" />
           <ActionButton id="checks.showHistory" variant="text" role="tab" />
         </div>
+        {#if state === 'open' && tab === 'history'}<HistoryFilter />{/if}
         <span class="fill"></span>
         <!-- The next step of the part in view, also while the panel is minimized (F-906). -->
         <NextStep />
@@ -41,7 +43,7 @@
       {/if}
     </div>
     {#if state === 'open'}
-      <div class="list" role="tabpanel" style:height={`${height}px`}>
+      <div class={['list', { history: tab === 'history' }]} role="tabpanel" style:height={`${height}px`}>
         {#if tab === 'checks'}
           <IssuesList />
         {:else if tab === 'prints'}
@@ -101,5 +103,12 @@
     border-top: 1px solid var(--input-border);
     padding: 2px 8px 8px;
     overflow: auto;
+  }
+  /* The timeline scrolls by itself, below what it has to say. */
+  .history {
+    display: flex;
+    flex-direction: column;
+    padding: 0 4px;
+    overflow: hidden;
   }
 </style>

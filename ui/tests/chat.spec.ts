@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { open } from './app';
+import { open, steps } from './app';
 
 // The assistant panel (F-200, F-309): the conversation the core keeps, the
 // reply as it streams, images and the selection on a message. The mocked
@@ -409,7 +409,7 @@ test('a plan waits as a card, the user edits and approves it, and the app checks
   await expect(page.getByText("Assistant's change, not applied")).toHaveCount(0);
   expect(await sent(page, 'chat_accept')).toEqual([{ label: 'Assistant: A thicker base plate' }]);
   await page.getByRole('tab', { name: 'History' }).click();
-  await expect(page.getByRole('list', { name: 'Steps, newest first' }).getByRole('listitem').first()).toHaveText(
+  await expect(steps(page).first()).toHaveText(
     'Assistant: A thicker base plate',
   );
   expect(errors).toEqual([]);
@@ -476,7 +476,7 @@ test('a plan is approved from the palette, and a rejected build keeps nothing (F
   await expect(page.locator('canvas')).toHaveAttribute('data-ghost', '0');
   await expect(card.getByRole('button', { name: 'Accept' })).toHaveCount(0);
   await page.getByRole('tab', { name: 'History' }).click();
-  await expect(page.getByRole('list', { name: 'Steps, newest first' }).getByRole('listitem')).toHaveText([
+  await expect(steps(page)).toHaveText([
     'Set plate_h',
     'Set base_t',
   ]);

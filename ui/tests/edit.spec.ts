@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { CommandName } from '../src/lib/core/types';
-import { open } from './app';
+import { open, steps } from './app';
 
 // Hand edits (F-107, spec section 7, key interaction 4): a parameter's
 // slider and expression, a feature's properties, suppressing and moving
@@ -27,7 +27,7 @@ function sent(page: Page, command: CommandName) {
 
 async function history(page: Page) {
   await page.getByRole('tab', { name: 'History' }).click();
-  return page.getByRole('list', { name: 'Steps, newest first' }).getByRole('listitem');
+  return steps(page);
 }
 
 test('a slider drag previews the values and commits once on release', async ({ page }) => {
@@ -291,13 +291,13 @@ test('a feature its tool cannot change yet is read-only, but can be suppressed',
 test('a held arrow key keeps its drag going while the step before it commits', async ({ page }) => {
   await openGearbox(page);
   await page.evaluate(() => window.__acwMockCore?.slow('edit_call', 1500));
-  const steps = await history(page);
+  const made = await history(page);
   const base = panel(page).getByRole('group', { name: 'base_t' });
   await base.getByRole('slider').focus();
   await page.keyboard.press('ArrowRight');
   await page.keyboard.press('ArrowRight');
   // The first step has committed; the second is still on its way and shows.
-  await expect(steps.first()).toHaveText('Set base_t = 4.1 mm');
+  await expect(made.first()).toHaveText('Set base_t = 4.1 mm');
   await expect(base.getByText('Preview: 4.2 mm')).toBeVisible();
   await expect(base.getByRole('textbox', { name: 'Expression of base_t' })).toHaveValue('4.2 mm');
   await expect(base.getByText(/^Preview:/)).toHaveCount(0);

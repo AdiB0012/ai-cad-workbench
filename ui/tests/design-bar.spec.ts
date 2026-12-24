@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { CommandName } from '../src/lib/core/types';
-import { open } from './app';
+import { open, steps } from './app';
 
 // The Design tool bar (F-101, F-902, AC-23; docs/architecture.md, "Design
 // tool bar"): each button's form with and without a selection, in both
@@ -192,7 +192,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
       ]);
       // Each is one step, and one undo takes one back.
       await page.getByRole('tab', { name: 'History' }).click();
-      await expect(page.getByRole('list', { name: 'Steps, newest first' }).getByRole('listitem')).toHaveText([
+      await expect(steps(page)).toHaveText([
         'Add Motor mount · Hole 1',
         'Add Motor mount · Chamfer 1',
         'Add Motor mount · Fillet 1',
