@@ -8,7 +8,7 @@
 use std::path::PathBuf;
 
 use acw_tools::catalogue::{self, inlined_input, input_document, measure_document};
-use acw_tools::{Context, Registry};
+use acw_tools::{Context, Phase, Registry};
 use serde_json::Value;
 
 fn repo_root() -> PathBuf {
@@ -124,7 +124,12 @@ fn appendix_a_examples_pass_the_schema_and_the_registry() {
             let input = &example["input"];
             let errors: Vec<String> = inputs.iter_errors(input).map(|e| e.to_string()).collect();
             assert!(errors.is_empty(), "{id} input schema: {errors:?}");
-            let checked = registry.check(&Context::user(), id, input);
+            // Only a build under way has a plan whose checks to correct.
+            let ctx = match name {
+                "correct_checks" => Context::agent(Phase::Act),
+                _ => Context::user(),
+            };
+            let checked = registry.check(&ctx, id, input);
             assert!(checked.is_ok(), "{id} registry: {checked:?}");
             let errors: Vec<String> = measures
                 .iter_errors(&example["measure"])

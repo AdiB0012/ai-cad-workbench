@@ -294,15 +294,15 @@ fn plan_and_clarify_offer_only_read_tools() {
     assert_eq!(err.tool.as_deref(), Some("add_extrude@1"));
 
     // An agent without a phase fails closed; an MCP client has no phases
-    // and gets the full list but those four, its changes staged like the
-    // agent's (F-902).
+    // and gets the full list but those four and `correct_checks`, which
+    // needs a plan under way, its changes staged like the agent's (F-902).
     let no_phase = Context {
         actor: Actor::Agent,
         phase: None,
         read_outside_text: false,
     };
     assert_eq!(ids(&no_phase), read);
-    assert_eq!(ids(&Context::mcp_client()).len(), all - 4);
+    assert_eq!(ids(&Context::mcp_client()).len(), all - 5);
 }
 
 /// A change from a tool that does not propose is dropped, and measurements
@@ -470,9 +470,14 @@ fn every_checked_input_reads_back_the_same() {
     inputs.push(hole(json!({ "depth_mm": { "expr": "t" } })));
     inputs.push(hole(json!({ "at": { "sketch": "hole_points" } })));
     for (tool, input) in inputs {
-        let first = registry.check(&Context::user(), &tool, &input).unwrap();
+        // Only a build under way has a plan whose checks to correct.
+        let ctx = match tool.as_str() {
+            "correct_checks@1" => Context::agent(Phase::Act),
+            _ => Context::user(),
+        };
+        let first = registry.check(&ctx, &tool, &input).unwrap();
         let stored = first.call().input();
-        let again = registry.check(&Context::user(), &tool, &stored);
+        let again = registry.check(&ctx, &tool, &stored);
         assert!(again.is_ok(), "{tool}: {stored} -> {again:?}");
         assert_eq!(again.unwrap().call(), first.call(), "{tool}");
     }

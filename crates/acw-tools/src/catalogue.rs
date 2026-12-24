@@ -154,7 +154,8 @@ fn inline(schema: &Value, defs: &Map<String, Value>, inside: &mut Vec<String>) -
 /// builds, in name order, the latest version of each. A `never_ai` tool is
 /// the user's alone, an `io` tool acts outside the model, and the act phase
 /// offers neither `ask_questions` nor `submit_plan`, which only a turn can
-/// use; nor is `correct_checks` one, which needs a build. So every entry is a tool the AI can call with the same input
+/// use. `correct_checks` needs a plan whose build is under way, and a menu
+/// has none. So every entry is a tool the AI can call with the same input
 /// (AC-23). A tool this build has no executor for is left out until it has
 /// one, since the menu would only offer a refusal. Each comes with its definition's fields and its input schema
 /// with the definitions in place ([`inlined_input`]), as a model's tool

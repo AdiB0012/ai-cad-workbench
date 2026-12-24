@@ -108,8 +108,8 @@ pub struct Check {
     pub status: Status,
     /// The length code measured, in mm: the extent for `size`, the
     /// diameter for `hole`, the distance for `clearance` and
-    /// `axis_distance`. `fits_target`
-    /// has none: its detail gives the excess along each axis.
+    /// `axis_distance`. `fits_target` has none: its detail gives the excess
+    /// along each axis.
     pub measured_mm: Option<f64>,
     /// Why it failed, waits or was not checked, in the core's words.
     pub detail: Option<String>,

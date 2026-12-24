@@ -39,22 +39,21 @@ impl From<DistanceKind> for AssertionKind {
 #[serde(deny_unknown_fields)]
 #[schemars(inline)]
 pub struct CorrectedCheck {
-    /// The check's id in the plan. What you leave out stays as planned.
+    /// The check's id. What you leave out stays as planned.
     pub id: Id,
-    /// The new range whole: a bound you leave out is gone.
+    /// The new range whole: a bound left out is gone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min_mm: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_mm: Option<f64>,
-    /// axis_distance turns a clearance to a hole's wall into the distance to
-    /// its middle.
+    /// axis_distance measures a clearance from the hole's middle instead.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<DistanceKind>,
     #[serde(rename = "ref", default, skip_serializing_if = "Option::is_none")]
     pub reference: Option<FaceName>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub to: Option<FaceName>,
-    /// The part `to` is of, when another.
+    // The part `to` is of, when another: as in the plan.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub to_part: Option<Id>,
     /// What was wrong with the check, for the user.
@@ -167,7 +166,7 @@ impl Tool for CorrectChecks {
         risk: Risk::Safe,
         executor: &[Runs::Core],
         fit_critical: false,
-        summary: "Another range or face for a check of the plan that fails because the check is wrong, not the part (F-204, AD-18). It must hold on the build as it is. The user decides at the end.",
+        summary: "Another range or face for a check of the plan that fails though the part is right (F-204, AD-18). It has to hold on the build as it is, and the user decides.",
         requirements: &["F-204"],
         errors: &[ErrorCode::InvalidInput],
     };

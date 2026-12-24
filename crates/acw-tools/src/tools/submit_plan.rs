@@ -69,10 +69,9 @@ pub struct Assertion {
     /// of `hole_kind` and `size` where given. Only a plain hole takes
     /// min_mm and max_mm, for its diameter: the app sizes every other.
     /// clearance: the shortest distance from the face `ref` to the face
-    /// `to`, at least min_mm, at most max_mm where given. No max_mm to the
-    /// wall or the floor of a hole the app sizes: measure to its middle.
-    /// axis_distance: from the middle of the hole whose wall is `ref` to
-    /// the flat face `to`, or to the middle of the hole whose wall it is.
+    /// `to`, at least min_mm, at most max_mm where given, but no max_mm to
+    /// the wall or floor of a hole the app sizes. axis_distance: as
+    /// measure does, from the middle of the hole whose wall is `ref`.
     /// fits_target: the part fits its printer. checks_pass: every print
     /// check of the part passes. A warning fails it, so leave it out where
     /// an overhang is meant, such as a snap hook's barb.
@@ -106,7 +105,7 @@ pub struct Assertion {
     /// clearance: the face to measure to, named as `ref` is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub to: Option<FaceName>,
-    /// The part `to` is of, when another: measured where the two stand.
+    /// The part `to` is of, when another.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub to_part: Option<Id>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
