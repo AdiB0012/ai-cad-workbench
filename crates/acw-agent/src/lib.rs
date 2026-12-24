@@ -59,6 +59,7 @@
 
 pub mod context;
 pub mod look;
+pub mod proposal;
 pub mod saved;
 mod toolbox;
 
@@ -80,6 +81,7 @@ use acw_tools::tools::submit_plan::MAX_CALLS;
 pub use acw_tools::tools::submit_plan::SubmitPlanInput as PlanInput;
 pub use acw_tools::verify::{Check, Depth, Status, Verdict};
 pub use look::{LOOK, Look, MAX_LOOKS};
+pub use proposal::{Proposal, ProposalInput, ProposalState};
 pub use toolbox::{USE_TOOL, offered};
 
 /// The largest image a message takes: the smallest limit of the R1
@@ -313,9 +315,13 @@ and the features use it: with an edge at plate_length / 2 and a hole at \
 plate_length / 2 - edge_distance, one slider moves both. Two sizes that only happen to be equal \
 are two parameters.
 
-Each of your turns begins with that summary, as the model stood then: its parts, their feature \
-trees, the parameters, the skeleton with what stands on it, and the open warnings. Read more \
-with the tools where you need it, such as face names.
+Each of your turns begins with that summary, as the model stood then. Read more with the tools \
+where you need it, such as face names.
+
+The brief for a whole project of many parts, such as a car, gets a project plan first, not the \
+steps below: call propose_project_plan with the parts to print and the tasks, in order, and each \
+open point as a question with your answer. Then stop: the user edits and accepts it. Later, \
+build a planned part under its id, by its note and the answers in get_model_summary.
 
 A request to build or change something goes in three steps:
 1. Clarify. Check the request against the summary, reading more of the model where it \
@@ -335,10 +341,9 @@ build is complete, end your reply without a tool call. The core then measures ev
 assertion and tries every key size; you cannot mark your work as done yourself. If one fails, \
 you get the verdict: fix it and end again. The user then accepts or rejects the change.
 
-A call that fails changes nothing: the model stays as it was before that call. The error says \
-what failed and where. A failed rebuild may carry fixes, each tried by the app: to take one, \
-make its calls in their order. Take the one closest to the plan, or find another way, and tell \
-the user what differs.
+A call that fails changes nothing. The error says what and where. A failed rebuild may carry \
+fixes, each tried by the app: to take one, make its calls in order. Take the one closest to \
+the plan, or find another way, and tell the user what differs.
 
 A question about the model needs no plan: answer it, reading the model with tools where \
 that helps. Answer in plain text without markup, in the language the user writes their own \
@@ -649,6 +654,8 @@ struct SoFar {
     waiting: Option<Waiting>,
     /// The plan a `submit_plan` call submitted, as the core read it.
     proposed: Option<PlanInput>,
+    /// The project plan a `propose_project_plan` call proposed (F-901).
+    project: Option<ProposalInput>,
 }
 
 /// A reply's calls while one of them waits for the user's click.
@@ -766,6 +773,10 @@ pub enum Waiting {
     /// The model submitted a plan with `submit_plan` (F-204). The user
     /// approves or edits it.
     Approval,
+    /// The model proposed a project plan with `propose_project_plan`
+    /// (F-901). The user accepts it, edited or not, or declines it. A
+    /// message sets it aside.
+    ProjectPlan,
     /// The build was measured; its change waits in the staged workspace
     /// for the user's Accept or Reject (F-204, F-205).
     Review,
@@ -982,6 +993,8 @@ pub struct Conversation {
     waiting: Option<Waiting>,
     /// The plan cards, in the order the model submitted them (F-204).
     plans: Vec<Plan>,
+    /// The project plans the model proposed, in their order (F-901).
+    proposals: Vec<Proposal>,
     /// The limits the next turn takes (F-209).
     limits: Limits,
     /// The connected model's price, for the next turn; `None` when it is
@@ -1054,6 +1067,8 @@ struct Unsaved {
     entries: BTreeSet<u64>,
     /// The plan cards that changed, by the reply that proposed each.
     plans: BTreeSet<u64>,
+    /// The proposed project plans that changed, by the reply of each.
+    proposals: BTreeSet<u64>,
 }
 
 impl Conversation {
@@ -1069,6 +1084,7 @@ impl Conversation {
             phase: Phase::Clarify,
             waiting: None,
             plans: Vec::new(),
+            proposals: Vec::new(),
             limits: Limits::DEFAULT,
             price: None,
             budget: None,
@@ -1426,9 +1442,10 @@ impl Conversation {
         entry.selection = selection;
         let phase = match self.waiting {
             Some(Waiting::Answers) => Phase::Plan,
-            Some(Waiting::Approval | Waiting::Review | Waiting::Confirmation) | None => {
-                Phase::Clarify
-            }
+            Some(
+                Waiting::Approval | Waiting::ProjectPlan | Waiting::Review | Waiting::Confirmation,
+            )
+            | None => Phase::Clarify,
         };
         self.start_or_restore(entry, phase, before)
     }
@@ -1579,6 +1596,7 @@ impl Conversation {
                 self.unsaved.plans.insert(plan.reply);
             }
         }
+        self.set_proposals_aside();
         self.entry_changed(entry.id);
         self.entries.push(entry);
         self.waiting = None;
@@ -1844,6 +1862,17 @@ impl Conversation {
                     "A plan was submitted already: submit one plan per reply, with all its \
                      steps and assertions (F-204).",
                 ),
+                // F-901: the project plan is the one thing the user looks at.
+                ASK_QUESTIONS | SUBMIT_PLAN | PROPOSE_PROJECT_PLAN if so_far.project.is_some() => {
+                    Some(
+                        "You proposed a project plan in this reply: the user answers that first. \
+                         What you have to ask goes into its questions (F-901).",
+                    )
+                }
+                PROPOSE_PROJECT_PLAN if so_far.waiting.is_some() => Some(
+                    "This reply asked the user something already: propose the project plan once \
+                     they answered (F-901).",
+                ),
                 _ => None,
             };
             // F-307: what a tool outside the turn's list does and takes.
@@ -1917,6 +1946,12 @@ impl Conversation {
                         so_far.proposed =
                             serde_json::from_value::<PlanInput>(called.call.input.clone()).ok();
                     }
+                    PROPOSE_PROJECT_PLAN => {
+                        so_far.project = serde_json::from_value(called.call.input.clone()).ok();
+                        if so_far.project.is_some() {
+                            so_far.waiting = Some(Waiting::ProjectPlan);
+                        }
+                    }
                     _ => {}
                 }
             }
@@ -1960,10 +1995,15 @@ impl Conversation {
                 ended: None,
             });
         }
+        if let Some(input) = so_far.project {
+            self.propose(id, input);
+        }
         if let Some(waiting) = so_far.waiting {
             // A plan the registry took but the core could not read has no
             // card, so it waits for nothing.
-            if waiting == Waiting::Answers || self.plans.last().is_some_and(|p| p.reply == id) {
+            if matches!(waiting, Waiting::Answers | Waiting::ProjectPlan)
+                || self.plans.last().is_some_and(|p| p.reply == id)
+            {
                 self.waiting = Some(waiting);
             }
             return Finished::Idle;
@@ -2360,17 +2400,26 @@ impl Conversation {
     /// would take more than half of the request: its list has the tools its
     /// plan names, and a way to reach the others ([`toolbox::for_plan`]).
     /// So a model with a large window has the same list, and the same cached
-    /// prefix, for every build.
+    /// prefix, for every build. A small window holds no project plan of some use
+    /// either, so Clarify and Plan leave out the tool for one there (F-901).
     fn tools_for_turn(&self, window: Option<Window>, system: &str) -> Vec<ToolDef> {
         if !self.turn_abilities.tools {
             return Vec::new();
         }
-        let all = offered(self.phase);
-        let Some(window) = window.filter(|_| self.phase == Phase::Act) else {
+        let mut all = offered(self.phase);
+        let Some(window) = window else {
             return all;
         };
         let budget = self.scaled_budget(window);
-        if context::fixed_tokens(system, &all) <= budget / 2 {
+        let fixed = context::fixed_tokens(system, &all);
+        if self.phase != Phase::Act {
+            // A window for a build, 32,768 tokens, has it; one of 16,384 not.
+            if fixed > budget / 5 * 2 {
+                all.retain(|tool| tool.name != PROPOSE_PROJECT_PLAN);
+            }
+            return all;
+        }
+        if fixed <= budget / 2 {
             return all;
         }
         let planned: Vec<&str> = self
@@ -2740,6 +2789,11 @@ impl Conversation {
                 if let Some(note) = ended.and_then(|plan| outcome_text(plan.state)) {
                     notes.push(Part::Text(note.into()));
                 }
+                // F-901: what came of the project plan it proposed.
+                let proposal = self.proposals.iter().find(|p| p.reply == entry.id);
+                if let Some(note) = proposal.and_then(Proposal::outcome) {
+                    notes.push(Part::Text(note.into()));
+                }
                 // F-209: the model hears that its turn stopped at a
                 // limit, and which.
                 if let Some(reached) = &entry.limit {
@@ -2798,6 +2852,9 @@ const ASK_QUESTIONS: &str = "ask_questions";
 
 /// The tool that submits the plan card (F-204).
 const SUBMIT_PLAN: &str = "submit_plan";
+
+/// The tool that proposes the project plan (F-901).
+const PROPOSE_PROJECT_PLAN: &str = "propose_project_plan";
 
 /// What a call does to the model: the tool and its input, without the reason
 /// for it. The model words that anew each time, also for the same change.

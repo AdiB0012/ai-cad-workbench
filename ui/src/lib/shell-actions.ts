@@ -20,8 +20,12 @@ export function registerShellActions(actions: Actions, view: View): void {
       title: () => mode.title,
       // Numbered by the tab's place on screen, as browsers number tabs.
       shortcut: `Ctrl+${index + 1}`,
-      run: () => (view.mode = mode.id),
-      pressed: () => view.mode === mode.id,
+      // A mode shows the model, so the project plan gives way to it (F-901).
+      run: () => {
+        view.mode = mode.id;
+        view.planOpen = false;
+      },
+      pressed: () => view.mode === mode.id && !view.planOpen,
     });
   });
   for (const [panel, shortcut] of PANELS) {
@@ -57,14 +61,20 @@ export function registerShellActions(actions: Actions, view: View): void {
     id: 'checks.showChecks',
     label: () => 'checks.tab',
     title: () => 'checks.show',
-    run: () => (view.bottomTab = 'checks'),
+    run: () => {
+      view.bottomTab = 'checks';
+      view.planOpen = false;
+    },
     pressed: () => view.shownTab === 'checks',
   });
   actions.register({
     id: 'checks.showHistory',
     label: () => 'history.tab',
     title: () => 'history.show',
-    run: () => (view.bottomTab = 'history'),
+    run: () => {
+      view.bottomTab = 'history';
+      view.planOpen = false;
+    },
     pressed: () => view.shownTab === 'history',
   });
   // The language button in the status bar switches between the two

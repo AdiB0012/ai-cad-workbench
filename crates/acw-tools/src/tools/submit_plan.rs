@@ -55,13 +55,13 @@ pub struct Assertion {
     /// size: the part's extent along `axis`, within min_mm and max_mm.
     /// hole: every hole of `feature`, or its hole at `point`, is built,
     /// of `hole_kind` and `size` where given. Only a plain hole takes
-    /// min_mm and max_mm, for its diameter: the app's rules size every
-    /// other hole. clearance: the shortest distance from the face
-    /// `ref` to the face `to` is at least min_mm, and at most max_mm where
-    /// given, but none to the floor of a hole whose depth the app decides.
-    /// fits_target: the part fits its printer. checks_pass: every print
-    /// check of the part passes. A warning fails it, so leave it out for a
-    /// part whose overhang is meant, such as a snap hook's barb.
+    /// min_mm and max_mm, for its diameter: the app sizes every other.
+    /// clearance: the shortest distance from the face `ref` to the face
+    /// `to` is at least min_mm, at most max_mm where given, but none to
+    /// the floor of a hole whose depth the app decides. fits_target: the
+    /// part fits its printer. checks_pass: every print check of the part
+    /// passes. A warning fails it, so leave it out where an overhang is
+    /// meant, such as a snap hook's barb.
     pub kind: AssertionKind,
     // The part it is about.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -477,7 +477,7 @@ impl Tool for SubmitPlan {
         risk: Risk::Safe,
         executor: &[Runs::Core],
         fit_critical: false,
-        summary: "Plan phase: the plan card with key sizes, steps and the assertions that prove success, which the core evaluates in Verify (F-204, AD-18). The user approves it.",
+        summary: "The plan card: key sizes, steps and the assertions that prove success, which the core measures in Verify (F-204, AD-18). The user approves it.",
         requirements: &["F-204"],
         errors: &[ErrorCode::InvalidInput],
     };

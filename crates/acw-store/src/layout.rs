@@ -11,6 +11,8 @@ pub const PRINTS: &str = "prints.jsonl";
 pub const SKELETON: &str = "skeleton.json";
 /// Where each part stands (F-111).
 pub const ASSEMBLY: &str = "assembly.json";
+/// The project plan: parts, tasks, their order and open questions (F-901).
+pub const PLAN: &str = "plan.json";
 pub const GITIGNORE: &str = ".gitignore";
 
 pub const PARTS: &str = "parts";

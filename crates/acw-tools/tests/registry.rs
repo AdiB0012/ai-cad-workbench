@@ -254,9 +254,9 @@ fn plan_and_clarify_offer_only_read_tools() {
     let registry = Registry::new();
     let ids =
         |ctx: &Context| -> Vec<String> { registry.offered(ctx).iter().map(|s| s.id()).collect() };
-    // Appendix A, 2.3: Clarify offers only read tools, ask_questions and
-    // submit_plan among them. Plan follows the answers and asks no more
-    // (F-203).
+    // Appendix A, 2.3: Clarify offers only read tools, ask_questions,
+    // submit_plan and propose_project_plan among them. Plan follows the
+    // answers and asks no more (F-203).
     let read = [
         "ask_questions@1",
         "check_printability@1",
@@ -265,6 +265,7 @@ fn plan_and_clarify_offer_only_read_tools() {
         "get_model_summary@1",
         "mass_properties@1",
         "measure@1",
+        "propose_project_plan@1",
         "score_orientations@1",
         "submit_plan@1",
         "suggest_joints@1",
@@ -273,14 +274,16 @@ fn plan_and_clarify_offer_only_read_tools() {
     assert_eq!(ids(&Context::agent(Phase::Plan)), read[1..]);
     // Act adds the propose and io tools, and builds the approved plan
     // without asking or planning again (F-204): every other tool but
-    // record_print, report_fit and accept_warning, which no model sees
-    // (never_ai, F-903, F-904, F-900).
+    // record_print, report_fit, accept_warning and set_project_plan, which
+    // no model sees (never_ai, F-903, F-904, F-900, F-901).
     let all = registry.entries().count();
-    assert_eq!(all, 53);
+    assert_eq!(all, 55);
     let act = ids(&Context::agent(Phase::Act));
-    assert_eq!(act.len(), all - 5);
+    assert_eq!(act.len(), all - 7);
     assert!(!act.contains(&"ask_questions@1".to_string()));
     assert!(!act.contains(&"submit_plan@1".to_string()));
+    assert!(!act.contains(&"propose_project_plan@1".to_string()));
+    assert!(!act.contains(&"set_project_plan@1".to_string()));
     assert!(!act.contains(&"record_print@1".to_string()));
     assert!(!act.contains(&"report_fit@1".to_string()));
     assert!(!act.contains(&"accept_warning@1".to_string()));
@@ -289,7 +292,7 @@ fn plan_and_clarify_offer_only_read_tools() {
     assert_eq!(err.tool.as_deref(), Some("add_extrude@1"));
 
     // An agent without a phase fails closed; an MCP client has no phases
-    // and gets the full list but those three, its changes staged like the
+    // and gets the full list but those four, its changes staged like the
     // agent's (F-902).
     let no_phase = Context {
         actor: Actor::Agent,
@@ -297,7 +300,7 @@ fn plan_and_clarify_offer_only_read_tools() {
         read_outside_text: false,
     };
     assert_eq!(ids(&no_phase), read);
-    assert_eq!(ids(&Context::mcp_client()).len(), all - 3);
+    assert_eq!(ids(&Context::mcp_client()).len(), all - 4);
 }
 
 /// A change from a tool that does not propose is dropped, and measurements

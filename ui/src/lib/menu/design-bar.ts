@@ -69,6 +69,7 @@ export function whyNot(core: CoreState): MessageKey | null {
  */
 export function openTool({ actions, view, menu }: { actions: Actions; view: View; menu: EditMenu }, id: DesignTool): void {
   view.mode = 'design';
+  view.planOpen = false;
   if (actions.has('viewport.select')) actions.run('viewport.select');
   menu.joint = null;
   menu.bar = id;

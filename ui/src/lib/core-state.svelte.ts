@@ -16,6 +16,7 @@ import type {
   CouponReport,
   EditCall,
   EditDraft,
+  Edited,
   EditResult,
   ElementView,
   ExportKind,
@@ -50,6 +51,8 @@ import type {
   PlanInput,
   PreviewView,
   Price,
+  ProjectPlan,
+  ProjectPlanView,
   PrintersView,
   SelectTarget,
   TargetChoices,
@@ -71,6 +74,7 @@ import type {
   WindowInfo,
 } from './core';
 import { learnNames } from './names.svelte';
+import { planOf, samePlan, tidy, type PlanChange } from './project-plan';
 import { Timeline } from './timeline.svelte';
 
 /** How often a resync asks again while patches keep overtaking it. */
@@ -106,6 +110,8 @@ export class CoreState {
   places = $state<PlaceView[]>([]);
   /** How each part lies on the plate it is made for (F-506, F-801): the core's plates slice. */
   plates = $state<OnPlate[]>([]);
+  /** The project plan, with where each entry stands and what comes next (F-901): the core's plan slice. */
+  plan = $state<ProjectPlanView>({ items: [], questions: [], next: [], unplanned: [] });
   history = $state<History>({ undo: [], redo: [], stamp: 0, reading: false });
   /** Every change, print and export of the project, in all its sessions (F-213). The History tab brings it up to date. */
   readonly timeline = new Timeline((since) => this.core.invoke('history_read', { since }));
@@ -126,6 +132,7 @@ export class CoreState {
     turn: null,
     questions: null,
     plans: [],
+    proposals: [],
     waiting: null,
     confirming: null,
     // Until the first snapshot brings the core's.
@@ -387,6 +394,7 @@ export class CoreState {
     if (set.skeleton !== undefined) this.skeleton = set.skeleton;
     if (set.places !== undefined) this.places = set.places;
     if (set.plates !== undefined) this.plates = set.plates;
+    if (set.plan !== undefined) this.plan = set.plan;
     if (set.history !== undefined) this.history = set.history;
     if (set.recovery !== undefined) this.recovery = set.recovery;
     if (set.meshes !== undefined) this.meshes = set.meshes;
@@ -649,25 +657,61 @@ export class CoreState {
    * (F-209).
    */
   edit(tool: string, input: unknown, label: string, confirmed = false): Promise<EditResult | null> {
+    return this.send(() =>
+      this.editNow({ tool, input }, () =>
+        this.core.invoke('edit_call', { tool, input, label, ...(confirmed ? { confirmed } : {}), based_on: this.project?.revision ?? 0 }),
+      ),
+    );
+  }
+
+  /** Sends a hand edit whose turn it is, takes its patch and keeps its answer as the one to `call`. */
+  private async editNow(call: EditCall | undefined, sent: () => Promise<Edited>): Promise<EditResult | null> {
+    try {
+      const edited = await sent();
+      this.failure = null;
+      await this.caughtUp(edited.revision);
+      this.answer = call ? { ...call, result: edited.result } : null;
+      return edited.result;
+    } catch (err) {
+      this.answer = null;
+      this.failed(err);
+      return null;
+    }
+  }
+
+  /**
+   * Changes the project plan by hand (F-901). `change` is made on the plan
+   * as the edits before it left it, so two quick ones both count. One that
+   * changes nothing is not sent, and resolves to `null`.
+   */
+  editPlan(change: PlanChange, label: string): Promise<EditResult | null> {
     return this.send(async () => {
-      try {
-        const edited = await this.core.invoke('edit_call', {
-          tool,
-          input,
-          label,
-          ...(confirmed ? { confirmed } : {}),
-          based_on: this.project?.revision ?? 0,
-        });
-        this.failure = null;
-        await this.caughtUp(edited.revision);
-        this.answer = { tool, input, result: edited.result };
-        return edited.result;
-      } catch (err) {
-        this.answer = null;
-        this.failed(err);
-        return null;
-      }
+      const before = planOf(this.plan);
+      const input = tidy(change(before));
+      if (samePlan(before, input)) return null;
+      const tool = 'set_project_plan';
+      return this.editNow({ tool, input }, () =>
+        this.core.invoke('edit_call', { tool, input, label, based_on: this.project?.revision ?? 0 }),
+      );
     });
+  }
+
+  /**
+   * Accepts the project plan the reply `reply` proposed, as one undo step
+   * named `label` (F-901). `plan` is the user's version; `null` takes it as
+   * proposed. Answered as {@link edit}: a refused one leaves the card waiting.
+   */
+  acceptProposal(reply: number, plan: ProjectPlan | null, label: string): Promise<EditResult | null> {
+    return this.send(() =>
+      this.editNow({ tool: 'chat_proposal_accept', input: { reply } }, () =>
+        this.core.invoke('chat_proposal_accept', { reply, plan, label, based_on: this.project?.revision ?? 0 }),
+      ),
+    );
+  }
+
+  /** Declines the project plan the reply `reply` proposed: nothing of it is kept. */
+  declineProposal(reply: number): Promise<boolean> {
+    return this.run('chat_proposal_decline', { reply });
   }
 
   /**
@@ -676,19 +720,11 @@ export class CoreState {
    * as {@link edit}. The core works the numbers out again (AD-04).
    */
   correctFitTable(part: string, label: string): Promise<EditResult | null> {
-    return this.send(async () => {
-      try {
-        const edited = await this.core.invoke('fit_table_correct', { part, label, based_on: this.project?.revision ?? 0 });
-        this.failure = null;
-        await this.caughtUp(edited.revision);
-        this.answer = { tool: 'fit_table_correct', input: { part }, result: edited.result };
-        return edited.result;
-      } catch (err) {
-        this.answer = null;
-        this.failed(err);
-        return null;
-      }
-    });
+    return this.send(() =>
+      this.editNow({ tool: 'fit_table_correct', input: { part } }, () =>
+        this.core.invoke('fit_table_correct', { part, label, based_on: this.project?.revision ?? 0 }),
+      ),
+    );
   }
 
   /**
@@ -713,20 +749,9 @@ export class CoreState {
    * sent and answered as {@link edit}.
    */
   editAll(calls: EditCall[], label: string): Promise<EditResult | null> {
-    return this.send(async () => {
-      try {
-        const edited = await this.core.invoke('edit_calls', { calls, label, based_on: this.project?.revision ?? 0 });
-        this.failure = null;
-        await this.caughtUp(edited.revision);
-        const last = calls.at(-1);
-        this.answer = last ? { ...last, result: edited.result } : null;
-        return edited.result;
-      } catch (err) {
-        this.answer = null;
-        this.failed(err);
-        return null;
-      }
-    });
+    return this.send(() =>
+      this.editNow(calls.at(-1), () => this.core.invoke('edit_calls', { calls, label, based_on: this.project?.revision ?? 0 })),
+    );
   }
 
   /**

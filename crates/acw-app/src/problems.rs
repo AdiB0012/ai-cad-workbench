@@ -359,15 +359,21 @@ impl ActionLog for SessionLog {
 /// The fields of the tools that hold what somebody wrote, in words. A test
 /// goes through every tool: a new field without a pattern goes here, or
 /// into [`PLAIN`] when it holds an id, a number or an expression.
-const WRITTEN: [&str; 9] = [
-    "default", "intent", "note", "options", "question", "reason", "steps", "summary", "text",
+const WRITTEN: [&str; 11] = [
+    "answer", "default", "intent", "note", "options", "proposal", "question", "reason", "steps",
+    "summary", "text",
 ];
 
-/// The tools whose `name` is what the user calls a part or a feature
-/// (D-03). In every other tool it is an id, which stays. One word in small
+/// The tools whose `name` is what the user calls a part, a feature or an
+/// entry of the project plan (D-03, D-16). In every other tool it is an id, which stays. One word in small
 /// letters could be either, so the tool decides. A test goes through every
 /// tool for it.
-const CALLED: [&str; 2] = ["create_part", "set_name"];
+const CALLED: [&str; 4] = [
+    "create_part",
+    "propose_project_plan",
+    "set_name",
+    "set_project_plan",
+];
 
 /// The other fields of the tools that take any text: ids, sizes and
 /// expressions. A sentence in one of them is left out all the same.
@@ -537,13 +543,31 @@ fn answered(put: &mut dyn FnMut(&str, Value), result: &Value, scrub: &Scrub) {
 /// user calls a part or a feature.
 fn given(tool: &str, input: &Value, scrub: &Scrub) -> Value {
     let mut kept = clean(None, input, scrub);
-    if CALLED.contains(&tool.split('@').next().unwrap_or(tool))
-        && let Some(name) = kept.get_mut("name")
-        && let Some(text) = input.get("name").and_then(Value::as_str)
-    {
-        *name = left_out(text);
+    if CALLED.contains(&tool.split('@').next().unwrap_or(tool)) {
+        leave_out_names(&mut kept, input);
     }
     kept
+}
+
+/// Leaves out every `name` in `kept`, which was made from `input`.
+fn leave_out_names(kept: &mut Value, input: &Value) {
+    match (kept, input) {
+        (Value::Object(kept), Value::Object(input)) => {
+            for (key, value) in kept {
+                match input.get(key) {
+                    Some(Value::String(text)) if key == "name" => *value = left_out(text),
+                    Some(input) => leave_out_names(value, input),
+                    None => {}
+                }
+            }
+        }
+        (Value::Array(kept), Value::Array(input)) => {
+            for (kept, input) in kept.iter_mut().zip(input) {
+                leave_out_names(kept, input);
+            }
+        }
+        _ => {}
+    }
 }
 
 /// A call's input with its numbers, ids and expressions, and without its

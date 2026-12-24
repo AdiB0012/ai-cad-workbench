@@ -94,6 +94,10 @@ pub enum Error {
         id: String,
         reason: &'static str,
     },
+    /// The project plan of `plan.json` is not allowed (F-901).
+    BadPlan {
+        reason: String,
+    },
     /// There is no open workspace to stage into, accept or reject.
     NoWorkspace,
     /// The command was based on an older revision than the current one.
@@ -220,6 +224,7 @@ impl fmt::Display for Error {
             Self::BadPrint { id, reason } => write!(f, "print record {id}: {reason}"),
             Self::BadElement { name, reason } => write!(f, "skeleton element {name:?}: {reason}"),
             Self::BadPlacement { id, reason } => write!(f, "placement {id:?}: {reason}"),
+            Self::BadPlan { reason } => write!(f, "the project plan cannot be kept: {reason}"),
             Self::NoWorkspace => write!(f, "nothing is staged"),
             Self::Stale { based_on, current } => write!(
                 f,

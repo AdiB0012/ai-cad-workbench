@@ -11,7 +11,7 @@ interface Kept {
 function readBack(chat: ChatView): ChatView {
   const live = chat.turn !== null || chat.waiting === 'confirmation';
   const last = chat.messages.at(-1);
-  const waiting = chat.waiting === 'answers' || chat.waiting === 'approval' ? chat.waiting : null;
+  const waiting = chat.waiting === 'answers' || chat.waiting === 'approval' || chat.waiting === 'project_plan' ? chat.waiting : null;
   const reply = [...chat.messages].reverse().find((m) => m.role === 'assistant')?.id ?? null;
   return {
     ...chat,
@@ -31,6 +31,9 @@ function readBack(chat: ChatView): ChatView {
     ),
   };
 }
+
+/** What of a conversation goes into its file. */
+const said = ({ messages, plans, proposals }: ChatView) => [messages, plans, proposals.map(({ reply, state }) => [reply, state])];
 
 export class MockChats {
   /** The files of each project folder, by id. */
@@ -69,7 +72,7 @@ export class MockChats {
     if (this.folder === null || !first || this.saveError !== null) return;
     const files = this.files();
     const before = this.current === null ? undefined : files.get(this.current);
-    if (before && JSON.stringify([before.chat.messages, before.chat.plans]) === JSON.stringify([chat.messages, chat.plans])) return;
+    if (before && JSON.stringify(said(before.chat)) === JSON.stringify(said(chat))) return;
     this.current ??= `chat-${++this.count}`;
     const item: ChatItem = {
       id: this.current,

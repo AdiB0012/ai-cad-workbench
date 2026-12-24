@@ -245,7 +245,13 @@ pub fn load_state(project: &Project) -> Result<ProjectState, Error> {
         assembly = assembly.set_placement(&id, placement);
     }
     layout_of(layout::ASSEMBLY, &assembly)?;
-    change = change.then(&components).then(&skeleton).then(&assembly);
+    let plan = ChangeSet::default().set_plan(project.read_plan()?);
+    layout_of(layout::PLAN, &plan)?;
+    change = change
+        .then(&components)
+        .then(&skeleton)
+        .then(&assembly)
+        .then(&plan);
     let intents = project.root().join(layout::INTENT);
     if intents.is_file() {
         for (i, line) in read_text(&intents)?.lines().enumerate() {
@@ -319,6 +325,7 @@ pub fn save_state(project: &mut Project, state: &ProjectState) -> Result<(), Err
             .map(|(id, placement)| (id.to_string(), placement.clone()))
             .collect(),
     )?;
+    project.write_plan(state.plan().clone())?;
     project.save()?;
     let kept: Vec<&str> = state.part_ids().collect();
     for id in project.part_ids()? {

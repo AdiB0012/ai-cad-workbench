@@ -4,7 +4,7 @@ Dec 24, 2026
 
 ## Document information
 
-**Version.** 0.44, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.45, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** F-201 and F-202, and the R1 requirements the tools serve. Appendix B is the feature graph the tools write. The R0 spike adds two lessons: what an untyped MCP server taught (ACW-13), and how names and references hold (ACW-17, ACW-18).
 
@@ -16,6 +16,18 @@ Dec 24, 2026
 - `spike/appendix-a/check_tools.py` checks every definition against the contract, the tool rules and Appendix B.
 
 From R1, each tool is defined once in Rust, and its schema, documentation and MCP descriptor are generated (NF-24). The generated schemas must accept the examples in this appendix.
+
+### Changes in version 0.45
+
+Version 0.45 plans a whole project (ACW-130, F-901, D-16).
+
+| Area | Change |
+| --- | --- |
+| 2.3 Phases and risk | Clarify and Plan offer `propose_project_plan`, but in a small window. `set_project_plan` is the user's own. |
+| 2.7 Removing, naming and new parts | `create_part` takes the name the plan has for the part. `delete_part` leaves the part's entry in the plan. |
+| 2.27 Reading what a feature was made with | The summary gives the project plan. |
+| 2.32 The project plan | New: what it holds, how the assistant proposes it, and how the user sets it. |
+| 3. Catalogue | `propose_project_plan` and `set_project_plan` are new and full: 55 full definitions. Shorter texts of `submit_plan` and `find_faces`, to make room for the first (F-307). |
 
 ### Changes in version 0.44
 
@@ -482,10 +494,10 @@ This appendix adds the rules in section 2 and fills the catalogue in section 3.
 
 ### 2.3 Phases and risk
 
-- **By phase.** Clarify offers only `read` tools, `ask_questions` and `submit_plan` among them. Plan offers the same tools but `ask_questions`: the user has answered, so a request gets one round of questions (F-203). Act adds the `propose` and `io` tools, and offers neither `ask_questions` nor `submit_plan`: the user approved the plan, so Act builds it (F-204; architecture, "Agent phases").
-- **In a small window.** A build whose model has too little room for every tool of Act gets the ones that read, `set_feature`, `edit_sketch`, `set_parameter`, `delete_feature`, `create_part`, `add_sketch`, `add_extrude` and those its plan names (F-307; architecture, "Context builder"). It has `use_tool` for the others. `use_tool` is the assistant's own and not in this catalogue: with a tool's name it answers what that tool does and takes, and with an input too it is that tool's call, held to the same gate, click and log.
+- **By phase.** Clarify offers only `read` tools, `ask_questions`, `submit_plan` and `propose_project_plan` among them. Plan offers the same tools but `ask_questions`: the user has answered, so a request gets one round of questions (F-203). Act adds the `propose` and `io` tools, and offers none of those three: the user approved the plan, so Act builds it (F-204; architecture, "Agent phases").
+- **In a small window.** A build whose model has too little room for every tool of Act gets the ones that read, `set_feature`, `edit_sketch`, `set_parameter`, `delete_feature`, `create_part`, `add_sketch`, `add_extrude` and those its plan names (F-307; architecture, "Context builder"). It has `use_tool` for the others. `use_tool` is the assistant's own and not in this catalogue: with a tool's name it answers what that tool does and takes, and with an input too it is that tool's call, held to the same gate, click and log. Clarify and Plan leave out `propose_project_plan` when their instructions and tools take more than two fifths of the room: such a window holds no plan of a whole project.
 - **`confirm`** tools wait for the user's click.
-- **`never_ai`** tools are in no model's list. `record_print` and `report_fit` are the user's own statements about a print (F-900, F-904). `start_print` (R2) stays out of reach (F-810).
+- **`never_ai`** tools are in no model's list. `record_print` and `report_fit` are the user's own statements about a print (F-900, F-904), and `set_project_plan` is their word on the plan (F-901). `start_print` (R2) stays out of reach (F-810).
 - **After outside text.** Once a turn has read text from outside, every `io` tool and every settings change needs a click. The tool gate enforces this, not the catalogue (NF-12).
 
 ### 2.4 Not tools
@@ -526,6 +538,7 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 - **`delete_part`** removes a part and its file. It is `confirm`, so it waits for the user's click, whoever calls it: the AI's turn asks with an Allow card, and the right-click menu asks in a dialog first (F-209). The call fails with `DENIED` without that click, and with `INVALID_INPUT` for a part that does not exist.
   - Parts meet only through the skeleton and named interfaces, never through each other's faces (architecture rule 9), so no other part stops the deletion.
   - The part's places go with it, and the result lists them (2.22).
+  - Its entry in the project plan stays, with the name the part had, and is Planned again (2.32).
   - The intent records of its features stay, as a deleted feature's record does (F-207). The call's `intent`, when given, is a record of its own, `delete.<part>.<n>`, numbered from 1, since a part of the same id may be made and deleted again.
   - It reports the part and the ids of the features it held, in their order. One undo brings the part back whole.
 - **`set_alias`** adds an alias, points it at another face name, or removes it when `face` is left out. It reports the face it points at and the one it pointed at before (`was`). An alias points at a face name some feature makes, never at another alias (Appendix B, 5.1). A reference that uses the alias follows it to its new face, so the part rebuilds. An alias a reference still uses cannot be removed (`INVALID_INPUT`).
@@ -534,7 +547,7 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
   - A name is one line of plain text with 1 to 60 characters. Spaces beside each other become one. A character that nobody sees is `INVALID_INPUT`.
   - Two parts never share a name, whether it was given or comes from the id, and capitals do not tell two apart. A name that is taken is `INVALID_INPUT`, and the message names the part that has it. The same holds for the name an id reads as: the call that would bring back a taken one is refused. Two features may share a name.
   - The tools that add a feature take no name, only an id that reads well. A `name` on each of them would cost more of a small window than it is worth (F-307).
-- **`create_part`** adds a part with no body and no feature. Its first feature declares its body. A part that exists already refuses the call, and so does a name its file cannot have: one longer than 64 characters, or one Windows keeps for a device, such as `con`. A part gets its own manufacturing target from `set_target`, as every part does (F-800). `create_part` is `safe` and `set_target` is `confirm`, so a new part cannot change a target without the user's click. `name` says what the user calls the part where the id does not say so, by the rules of `set_name`. A part whose id reads as a name that is taken needs another id or a name.
+- **`create_part`** adds a part with no body and no feature. Its first feature declares its body. A part that exists already refuses the call, and so does a name its file cannot have: one longer than 64 characters, or one Windows keeps for a device, such as `con`. A part gets its own manufacturing target from `set_target`, as every part does (F-800). `create_part` is `safe` and `set_target` is `confirm`, so a new part cannot change a target without the user's click. `name` says what the user calls the part where the id does not say so, by the rules of `set_name`. A part whose id reads as a name that is taken needs another id or a name. Without `name`, the part is called as the project plan calls it (2.32).
 - **`add_boolean`** never makes a body, so its `operation` has no `new`, and its `tool` is another body than the one it changes. It names no faces, so `faces_made` is empty.
 - **`add_loft`** lists each profile once. Each profile is one loop without holes; the rebuild refuses others. **`add_sweep`** takes another sketch as its path than its profile. A path is open lines and arcs, so a path with a circle or a shape is `INVALID_INPUT`.
 
@@ -829,6 +842,7 @@ A call's result says what the call made. What the part holds is read when it is 
 - **`detail` `inputs`** adds `inputs` to each part: every feature by its id, with its type and its inputs in the form `set_feature` takes them (2.1), and `suppressed` where it is set.
 - **Names** (D-03). A part whose name is not the one its id reads as has `name` beside it, and `feature_names` holds those of its features, by their ids. The user speaks of a part by its name, and the calls take the id.
 - **`feature`** limits that to one feature. It needs `part`, and a part without that feature is `INVALID_INPUT`. A call that names a feature reads its inputs, so it leaves `detail` out.
+- **`plan`** is the project plan, as `plan.json` holds it (2.32). `outline` gives the ids of its entries only, and the summary of one part leaves it out.
 - **The summary a turn starts with** stays at `features`: ids and parameters, without inputs.
 
 ### 2.28 Accepting a warning
@@ -905,15 +919,31 @@ A component is a bought part to design around: a motor, a servo, a speed control
   - A component that passes with sizes nobody has measured says so in the detail.
 - **Outside text.** The name of a component that is not in the user's library came with the project, so a result that quotes it is marked as outside text (NF-12). Warnings and Verify name a component by its id.
 
+### 2.32 The project plan
+
+The project plan lists what a whole project needs: its parts, the tasks between them, their order, and the questions that are still open (F-901, D-16). It is in `plan.json` (architecture, "Project plan"). It is not the plan of one build, which is `submit_plan`'s (2.8).
+
+- **An entry** is a part or a task. A part's `id` is the one it is built under, so the entry and the part find each other, whichever comes first. `needs` names the entries that come before it, and `note` says what to know when it is built. A task, such as a test print, is `done` when the user says so.
+- **No status goes in.** A part's status is derived from the model, as everywhere (AD-14, F-900), so no field takes one. A part that does not exist yet is Planned. `done` on a part is `INVALID_INPUT`.
+- **A question** has the answer proposed for it, and `blocks` names the entries that wait for it. It is open until it has an `answer`.
+- **What a plan cannot be.** At most 200 entries and 50 questions, with ids of their own. `needs` and `blocks` name entries of the plan. Entries that need each other in a circle are refused, with the circle in the message. Each is `INVALID_INPUT`.
+- **`propose_project_plan`** is the assistant's. It changes nothing: the proposal waits on a card in the conversation, and the turn ends (UC-10).
+  - It proposes a plan or a change to the one there is. It adds an entry or a question whose id is new, and changes the one that has its id. What it does not name stays as it is, and so does a field it leaves out, so a change to one of thirty parts names one part. `after` puts an entry behind another, and `remove` drops entries and questions by their ids.
+  - A new entry without `after` goes to the end, in the order of the call. An entry whose id is there already keeps its place, and a task that was done stays done.
+  - An answer the user gave stays, unless the question itself changes.
+  - One reply shows the user one thing to answer: a second proposal, or questions or a build plan in the same reply, do not run, and the model hears why.
+- **`set_project_plan`** is the user's, and `never_ai`. It gives the whole plan as it is to be, so adding, moving, renaming and removing an entry, answering a question and accepting the assistant's card are one call each and one undo step each. A plan without entries and questions takes it away.
+- **Names.** An entry's `name` counts until the part exists. `create_part` without a `name` takes it over, and from then on the part's own name counts (`set_name`).
+
 ## 3. Catalogue
 
-"Full" marks the 53 tools defined in full in `tools-v1.json`. They were chosen as the ones an R1 session calls most: reading the model, the clarify and plan steps, every F-101 feature, removing and naming, a new part, its target and removing it, the skeleton and the parts' places on it, naming the sizes, text, holes, pins, dovetails and snap fits, joints between two pieces, checks, how a part lies on the plate, standard parts, the components of the library, export, the file for the slicer and opening it there. `record_print` and `accept_warning` join them because the window calls them, and `apply_calibration` because the window's one click after a calibration calls it. The others have one-line entries and get full definitions in a later version.
+"Full" marks the 55 tools defined in full in `tools-v1.json`. They were chosen as the ones an R1 session calls most: reading the model, the clarify and plan steps, every F-101 feature, removing and naming, a new part, its target and removing it, the skeleton and the parts' places on it, naming the sizes, text, holes, pins, dovetails and snap fits, joints between two pieces, checks, how a part lies on the plate, standard parts, the components of the library, export, the file for the slicer and opening it there. The plan of a project is among them too. `record_print`, `accept_warning` and `set_project_plan` join them because the window calls them, and `apply_calibration` because the window's one click after a calibration calls it. The others have one-line entries and get full definitions in a later version.
 
 ### 3.1 Query
 
 | Tool | Full | Effect | Risk | Does | Requirements |
 | --- | --- | --- | --- | --- | --- |
-| `get_model_summary@1` | yes | read | safe | The model summary (F-307): parts, feature trees, parameters, skeleton, places, targets and open warnings. | F-307, F-110, F-117 |
+| `get_model_summary@1` | yes | read | safe | The model summary (F-307): parts, feature trees, parameters, skeleton, places, targets, the project plan and open warnings. | F-307, F-110, F-117, F-901 |
 | `measure@1` | yes | read | safe | Exact measurements of named faces and edges, a part or two parts (F-109). diameter also gives a hole's depth or a pin's length; axis_distance is between the centres of two holes, or from one to a side. | F-109, F-201 |
 | `find_faces@1` | yes | read | safe | The names of faces (F-106), by feature, role, surface type, normal or position. Those of a standard part or component only with the feature that added or copied it. | F-106, F-110 |
 
@@ -990,7 +1020,9 @@ A component is a bought part to design around: a motor, a servo, a speed control
 | Tool | Full | Effect | Risk | Does | Requirements |
 | --- | --- | --- | --- | --- | --- |
 | `ask_questions@1` | yes | read | safe | Asks the user at most 3 focused questions (F-203). The turn ends and waits for the answers. | F-203 |
-| `submit_plan@1` | yes | read | safe | Plan phase: the plan card with key sizes, steps and the assertions that prove success, which the core evaluates in Verify (F-204, AD-18). The user approves it. | F-204 |
+| `submit_plan@1` | yes | read | safe | The plan card: key sizes, steps and the assertions that prove success, which the core measures in Verify (F-204, AD-18). The user approves it. | F-204 |
+| `propose_project_plan@1` | yes | read | safe | Proposes the plan of a whole project to the user, or a change to it (F-901): what you leave out stays as it is. The turn ends and waits for the user. | F-901, UC-10 |
+| `set_project_plan@1` | yes | propose | never_ai | Sets the project plan: parts, tasks, their order and open questions. The user's edit, or the plan card they accepted. | F-901, D-16 |
 | `create_part@1` | yes | propose | safe | Add an empty part file. Its own manufacturing target, if it needs one, comes from set_target. | F-100, D-03 |
 | `set_target@1` | yes | propose | confirm | Change the project's or a part's manufacturing target: printer, nozzle, plate and material. The fit table follows from the printer and the material. Lists the parts it changes and the hole and fit sizes that move. | F-800, F-805 |
 | `apply_calibration@1` | yes | propose | confirm | Move the project to the user's calibration: each target takes the library's calibrated fit table for its printer and material. Lists the parts and the numbers it changes. | F-501, AD-13 |

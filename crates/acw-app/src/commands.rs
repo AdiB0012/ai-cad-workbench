@@ -1888,6 +1888,47 @@ pub async fn chat_reject<R: Runtime>(
     in_background(app, bench, |wb, at| wb.chat_reject(at)).await
 }
 
+/// Accepts the project plan the reply `reply` proposed (F-901): the project
+/// has it from then on, as one undo step named `label`. `plan` is the user's
+/// version of it, as `set_project_plan` takes it. A plan that cannot be kept
+/// answers with its error, and the card still waits.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn chat_proposal_accept<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    reply: u64,
+    plan: Option<Value>,
+    label: String,
+    based_on: u64,
+) -> Result<Edited, Failure> {
+    let bench = bench.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        bench.change_with(&app, |wb, at| {
+            wb.chat_proposal_accept(reply, plan.as_ref(), &label, based_on, at)
+        })
+    })
+    .await
+    .map_err(|err| Failure::new("io", err.to_string()))?
+    .map(|(result, applied)| Edited {
+        revision: applied.revision,
+        result,
+    })
+}
+
+/// Declines the project plan the reply `reply` proposed: nothing of it is
+/// kept.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn chat_proposal_decline<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    reply: u64,
+) -> Result<Applied, Failure> {
+    in_background(app, bench, move |wb, at| {
+        wb.chat_proposal_decline(reply, at)
+    })
+    .await
+}
+
 /// Looks for the fixes of a part that does not rebuild, such as one that
 /// was broken when its project opened; the fixes slice shows them as they
 /// are found (F-104, F-214).

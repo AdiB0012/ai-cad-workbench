@@ -3,10 +3,12 @@
 //! conversation (AD-01): the window sends a message, and gets the
 //! conversation back in a patch and each piece of the reply as an event.
 
+use acw_agent::proposal::{Proposal, ProposalInput, ProposalState};
 use acw_agent::{
     Attached, Called, Confirm, Conversation, Entry, Limit, Limits, Plan, PlanState, Question, Ran,
     Reached, State, Verdict, Waiting,
 };
+use acw_core::project_plan::ProjectPlan;
 use acw_gateway::{Abilities, Role};
 use serde::Serialize;
 use serde_json::Value;
@@ -35,8 +37,11 @@ pub struct ChatView {
     /// The plan cards, oldest first, each under the reply that proposed
     /// it (F-204).
     pub plans: Vec<PlanView>,
+    /// The project plans the model proposed, oldest first, each under its
+    /// reply (F-901).
+    pub proposals: Vec<ProposalView>,
     /// What the conversation waits for from the user: `answers`,
-    /// `approval`, `review` or `confirmation`.
+    /// `approval`, `review`, `confirmation` or `project_plan`.
     pub waiting: Option<&'static str>,
     /// The tool call that waits for the user's click, while it waits
     /// (F-209, NF-12).
@@ -71,6 +76,7 @@ impl Default for ChatView {
             turn: None,
             questions: None,
             plans: Vec::new(),
+            proposals: Vec::new(),
             waiting: None,
             confirming: None,
             limits: LimitsView::default(),
@@ -205,6 +211,24 @@ pub struct PlanView {
     pub seen: Option<bool>,
     /// The reply the build ended with.
     pub ended: Option<u64>,
+}
+
+/// A project plan the model proposed, or a change to the one there is
+/// (F-901, UC-10).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ProposalView {
+    /// The reply that proposed it.
+    pub reply: u64,
+    /// `proposed`, `set_aside`, `accepted` or `declined`.
+    pub state: &'static str,
+    /// The user changed it before they accepted it.
+    pub edited: bool,
+    /// How many entries and questions it names.
+    pub entries: usize,
+    pub questions: usize,
+    /// The whole project plan as it would be, while the proposal waits:
+    /// what the user edits and accepts.
+    pub plan: Option<ProjectPlan>,
 }
 
 /// The limits a plan raises for its own build, once approved (F-209).
@@ -370,8 +394,13 @@ pub fn to_agent(selected: &Selected) -> acw_agent::Selected {
 }
 
 /// The slice for `chat`, with the connected model's name and what it can
-/// do.
-pub fn view(chat: &Conversation, model: Option<&str>, abilities: Abilities) -> ChatView {
+/// do. `planned` is the open project's plan, which a proposal adds to.
+pub fn view(
+    chat: &Conversation,
+    model: Option<&str>,
+    abilities: Abilities,
+    planned: Option<&ProjectPlan>,
+) -> ChatView {
     ChatView {
         model: model.map(str::to_string),
         messages: chat.entries().iter().map(message).collect(),
@@ -386,11 +415,17 @@ pub fn view(chat: &Conversation, model: Option<&str>, abilities: Abilities) -> C
             .iter()
             .map(|p| plan(p, chat.limits()))
             .collect(),
+        proposals: chat
+            .proposals()
+            .iter()
+            .map(|p| proposal(p, planned))
+            .collect(),
         waiting: chat.waiting().map(|w| match w {
             Waiting::Answers => "answers",
             Waiting::Approval => "approval",
             Waiting::Review => "review",
             Waiting::Confirmation => "confirmation",
+            Waiting::ProjectPlan => "project_plan",
         }),
         confirming: chat.confirming().map(|c| ConfirmingView {
             reply: c.reply,
@@ -467,6 +502,34 @@ fn plan(card: &Plan, limits: Limits) -> PlanView {
         rounds: card.rounds,
         seen: card.seen,
         ended: card.ended,
+    }
+}
+
+/// The project plan `planned` with what `input` proposes, as the card shows
+/// it and as accepting it unchanged keeps it. The plan may have changed
+/// since: what the proposal names and is gone by now is left out.
+pub fn proposed(planned: &ProjectPlan, input: &ProposalInput) -> ProjectPlan {
+    let mut plan = acw_tools::project_plan::merged(planned, input);
+    plan.prune();
+    plan
+}
+
+fn proposal(card: &Proposal, planned: Option<&ProjectPlan>) -> ProposalView {
+    let waits = card.state == ProposalState::Proposed;
+    ProposalView {
+        reply: card.reply,
+        state: match card.state {
+            ProposalState::Proposed => "proposed",
+            ProposalState::SetAside => "set_aside",
+            ProposalState::Accepted => "accepted",
+            ProposalState::Declined => "declined",
+        },
+        edited: card.edited,
+        entries: card.input.items.as_ref().map_or(0, |items| items.len()),
+        questions: card.input.questions.as_ref().map_or(0, |list| list.len()),
+        plan: planned
+            .filter(|_| waits)
+            .map(|planned| proposed(planned, &card.input)),
     }
 }
 
