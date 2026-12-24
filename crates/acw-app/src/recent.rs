@@ -161,9 +161,12 @@ impl Recent {
     fn read(&mut self, library: &Library) -> Result<Vec<Entry>, acw_store::Error> {
         // Writing a project opened meanwhile takes the place of its last opening.
         let last = library.recent_projects()?;
-        for entry in self.entries.iter_mut().filter(|e| e.before.is_none()) {
+        for entry in self.entries.iter_mut().filter(|e| e.unwritten) {
             let known = last.iter().find(|row| row.key == entry.row.key);
-            entry.before = known.map(|row| row.opened_at.clone());
+            entry.before = entry
+                .before
+                .take()
+                .or(known.map(|row| row.opened_at.clone()));
         }
         self.write(library)?;
         let rows = library.recent_projects()?.into_iter().take(MOST);
@@ -250,8 +253,9 @@ impl Recent {
     /// The user looked for the project of `from` and opened the one in
     /// `root`. If it has the same name it is the same project: the entry of
     /// `from` goes, and its picture and the time of its last session stay
-    /// with the project. Another one leaves `from` on the list, still missing. The project is open, so a
-    /// list that cannot be written is no failure: the slice says why.
+    /// with the project. Another one leaves `from` on the list, still
+    /// missing. The project is open, so a list that cannot be written is no
+    /// failure: the slice says why.
     pub fn moved(&mut self, library: Result<&Library, &str>, from: &str, root: &Path) {
         let key = key_of(root);
         let (Ok(old), Some(new)) = (

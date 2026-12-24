@@ -251,7 +251,7 @@
   .bar {
     height: 6px;
     border-radius: 3px;
-    background: var(--sunken);
+    background: var(--input-border);
     overflow: hidden;
   }
   .bar span {

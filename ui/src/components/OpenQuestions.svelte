@@ -38,6 +38,15 @@
     field?.focus();
   }
 
+  /** Escape puts the field away, wherever in its row the focus is, and leads back to the button that opened it. */
+  function leave(event: KeyboardEvent & { currentTarget: HTMLElement }): void {
+    if (event.key !== 'Escape') return;
+    event.stopPropagation();
+    const button = event.currentTarget.previousElementSibling?.querySelector<HTMLElement>('[aria-pressed]');
+    writing = null;
+    button?.focus();
+  }
+
   const ids = $derived(open.map((q) => q.id).join(' '));
   $effect.pre(() => {
     const removes = (ids === '' ? [] : ids.split(' ')).flatMap((id) => {
@@ -88,9 +97,8 @@
           <ActionButton id={`project.questions.other.${q.id}`} variant="text" />
         </div>
         {#if writing?.id === q.id}
-          <!-- Escape puts the field away, wherever in the row the focus is. -->
           <!-- svelte-ignore a11y_no_static_element_interactions -->
-          <div class="row" onkeydown={(event) => event.key === 'Escape' && (event.stopPropagation(), (writing = null))}>
+          <div class="row" onkeydown={leave}>
             <input
               bind:this={field}
               type="text"
