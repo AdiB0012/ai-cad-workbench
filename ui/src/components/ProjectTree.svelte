@@ -4,9 +4,10 @@
   // each; the bought parts of the whole project; then the features and the
   // prints (F-903) of the part that is open, which is the one last in view;
   // and the parameters (F-102). It shows the core's slices as they are, and
-  // the window remembers what is folded away. Print prep has the prints
-  // beside the assistant and folds the tree away below its own list;
-  // folded, its actions stay in the palette.
+  // the window remembers what is folded away. Assemble mode and Print prep
+  // fold the tree away below their own lists; folded, its actions stay in
+  // the palette. Assemble mode has the bought parts in its list, and Print
+  // prep the prints beside the assistant.
   import { getContext, untrack } from 'svelte';
   import type { CoreState } from '../lib/core-state.svelte';
   import { t } from '../lib/i18n/index.svelte';
@@ -27,7 +28,7 @@
     prints: boolean;
   } = $props();
 
-  const folds = $derived(view.mode === 'print');
+  const folds = $derived(view.mode !== 'design');
 
   // The field for another name belongs to a row that shows: one that is
   // gone, or in a project that closed, is not waited for.
@@ -49,9 +50,9 @@
       </button>
     </h3>
   {/if}
-  <div id="project-tree" class="tree" hidden={folds && !view.treeOpen}>
+  <div id="project-tree" class="tree" hidden={view.treeFolded}>
     <PartList />
-    <BoughtList />
+    {#if view.mode !== 'assemble'}<BoughtList />{/if}
     <FeatureList />
     {#if prints}<PartPrints section />{/if}
     <ParameterList />

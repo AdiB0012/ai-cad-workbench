@@ -38,6 +38,14 @@ export function menuPoint(event: MouseEvent): [number, number] {
   return [row.left + 12, row.bottom];
 }
 
+/** Opens the menu of a part's row. It is about the selection the part belongs to; a part that is not selected is selected first. */
+export async function showPartMenu(core: CoreState, menu: EditMenu, event: MouseEvent, part: string): Promise<void> {
+  event.preventDefault();
+  const at = menuPoint(event);
+  const selected = core.selectedRefs.some((s) => s.kind === 'part' && s.part === part);
+  await menu.showOnce(selected ? Promise.resolve(true) : core.selectTarget({ part: { part } }, false), 'selection', ...at);
+}
+
 export class EditMenu {
   open = $state.raw<OpenMenu | null>(null);
   form = $state.raw<ToolForm | null>(null);

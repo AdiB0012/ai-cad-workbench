@@ -1,7 +1,8 @@
 <script lang="ts">
   // Assemble mode's part of the project panel, above the project tree
   // (F-111, F-117; spec section 7): the skeleton with the parameters it
-  // hangs on, and where each part stands. A click on a row opens its form
+  // hangs on, the interfaces, the bought parts, and where each part stands,
+  // in the mockup's order, each with its count. A click on a row opens its form
   // below it; something new has its form at the top of its section. What an
   // undo or a build changes under an open form starts that form again, so
   // Apply never writes the old values back.
@@ -9,9 +10,11 @@
   import { elementKind, layoutParameters, unplaced } from '../lib/assembly';
   import type { CoreState } from '../lib/core-state.svelte';
   import { t } from '../lib/i18n/index.svelte';
+  import { showPartMenu, type EditMenu } from '../lib/menu/edit-menu.svelte';
   import { partName, placeName } from '../lib/names.svelte';
   import type { View } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
+  import BoughtList from './BoughtList.svelte';
   import ElementForm from './ElementForm.svelte';
   import LayoutParameterForm from './LayoutParameterForm.svelte';
   import PanelSection from './PanelSection.svelte';
@@ -19,12 +22,13 @@
 
   const core = getContext<CoreState>('core');
   const view = getContext<View>('view');
+  const menu = getContext<EditMenu>('menu');
 
   const form = $derived(view.layoutForm);
   const parameters = $derived(layoutParameters(core.parameters, core.skeleton, core.places));
   const nowhere = $derived(unplaced(core.parts, core.places));
   /** The sections the user folded away. A form that opens in one shows it again. */
-  let folded = $state({ skeleton: false, places: false });
+  let folded = $state({ skeleton: false, interfaces: true, places: false });
   const open = $derived({
     skeleton: !folded.skeleton || form?.kind === 'element' || form?.kind === 'parameter',
     places: !folded.places || form?.kind === 'place',
@@ -34,6 +38,12 @@
   function toggle(section: 'skeleton' | 'places'): void {
     folded[section] = open[section];
     if (folded[section] && form && (form.kind === 'place') === (section === 'places')) view.layoutForm = null;
+  }
+
+  /** The menu of a row's part (F-120); the inspector then shows the part at that place. */
+  function onmenu(event: MouseEvent, part: string, place: string | null): void {
+    view.pickedPlace = place;
+    void showPartMenu(core, menu, event, part);
   }
 </script>
 
@@ -79,10 +89,21 @@
       </div>
     </PanelSection>
     <PanelSection
+      id="layout-interfaces"
+      title={t('layout.interfaces')}
+      hint={t('layout.interfacesTitle')}
+      count={0}
+      open={!folded.interfaces}
+      ontoggle={() => (folded.interfaces = !folded.interfaces)}
+    >
+      <div class="rows"><p class="empty">{t('layout.interfaceLater')}</p></div>
+    </PanelSection>
+    <BoughtList />
+    <PanelSection
       id="layout-places"
-      title={t('layout.places')}
+      title={t('project.parts')}
       hint={t('layout.placesTitle')}
-      count={core.places.length}
+      count={core.places.length + nowhere.length}
       open={open.places}
       ontoggle={() => toggle('places')}
     >
@@ -95,16 +116,18 @@
           {#each core.places as place (place.place)}
             {@const element = String((place.input.on as { skeleton?: string } | undefined)?.skeleton)}
             <li data-place={place.place} class:away={view.hidden.has(place.part)}>
-              <ActionButton id={`layout.place.${place.place}`} variant="text">
-                <span class="name">{placeName(place.place, place.part)}</span>
-                <span class="value">
-                  {place.waits
-                    ? t('layout.waits')
-                    : place.part === place.place
-                      ? t('layout.placeOn', { element })
-                      : t('layout.placeOf', { part: partName(place.part), element })}
-                </span>
-              </ActionButton>
+              <div class="line" role="presentation" oncontextmenu={(event) => onmenu(event, place.part, place.place)}>
+                <ActionButton id={`layout.place.${place.place}`} variant="text">
+                  <span class="name">{placeName(place.place, place.part)}</span>
+                  <span class="value">
+                    {place.waits
+                      ? t('layout.waits')
+                      : place.part === place.place
+                        ? t('layout.placeOn', { element })
+                        : t('layout.placeOf', { part: partName(place.part), element })}
+                  </span>
+                </ActionButton>
+              </div>
               {#if place.error}<p class="why">{place.error.detail}</p>{/if}
               {#if form?.kind === 'place' && form.place === place.place}
                 {#key JSON.stringify(place.input)}<PlaceForm {place} part={place.part} face={null} />{/key}
@@ -113,10 +136,12 @@
           {/each}
           {#each nowhere as part (part.id)}
             <li data-unplaced={part.id} class:away={view.hidden.has(part.id)}>
-              <ActionButton id={`layout.part.${part.id}`} variant="text">
-                <span class="name">{partName(part.id)}</span>
-                <span class="value none">{t('layout.notPlaced')}</span>
-              </ActionButton>
+              <div class="line" role="presentation" oncontextmenu={(event) => onmenu(event, part.id, null)}>
+                <ActionButton id={`layout.part.${part.id}`} variant="text">
+                  <span class="name">{partName(part.id)}</span>
+                  <span class="value none">{t('layout.notPlaced')}</span>
+                </ActionButton>
+              </div>
             </li>
           {/each}
         </ul>
@@ -133,7 +158,9 @@
     display: flex;
     flex-direction: column;
     gap: 10px;
-    margin: 0 -6px 10px;
+    margin: 0 -6px 12px;
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--divider);
   }
   .rows {
     padding: 0 8px 0 22px;
@@ -144,7 +171,7 @@
     padding: 0;
   }
   /* As the mockups draw a row: its name, and what it is at the right. */
-  li > :global(.tb) {
+  :is(li, .line) > :global(.tb) {
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -155,7 +182,7 @@
     padding: 3px 8px 3px 22px;
     text-align: left;
   }
-  li > :global(.tb[aria-pressed='true']) {
+  :is(li, .line) > :global(.tb[aria-pressed='true']) {
     background: var(--accent-soft);
   }
   .name {
@@ -169,6 +196,19 @@
     color: var(--muted);
     text-align: right;
     overflow-wrap: anywhere;
+  }
+  /* A place's name says more than where it stands, which the inspector says in full. */
+  :is([data-place], [data-unplaced]) .name {
+    flex: none;
+    max-width: 70%;
+  }
+  :is([data-place], [data-unplaced]) .value {
+    flex: 0 1 auto;
+    max-width: none;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .value.none {
     font-style: italic;

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { OnPlate, PartMesh, PlaceChange, PlaceView, Pose } from '../core';
 import type { LoadedBody } from './loader';
-import { ghostOf, hiddenKeys, plateGhost, plateStands, replacedBy, sceneBodies, standsOf } from './stands';
+import { ghostOf, hiddenKeys, piecesOf, plateGhost, plateStands, replacedBy, sceneBodies, standsOf } from './stands';
 
 const at = (x: number): Pose => ({ rotation: [[1, 0, 0], [0, 1, 0], [0, 0, 1]], move_mm: [x, 0, 0] });
 
@@ -115,5 +115,20 @@ describe('one part on its plate, in Print prep (F-506)', () => {
     expect(turned.meshes.map((m) => m.part)).toEqual(['wheel']);
     expect(plateGhost([mesh('nose', 'n2')], MESHES, now, on('wheel', at(3))).stands).toEqual([]);
     expect(plateGhost([], MESHES, now, null).stands).toEqual([]);
+  });
+});
+
+describe('what an assembly comes apart into (F-109)', () => {
+  it('is each part at each place, with what is bought for it by itself', () => {
+    const wheel = mesh('wheel', 'w');
+    const screws = { ...wheel.bodies[0]!, body: 'screws', standard_part: true, handle: 's' };
+    const rim = { ...wheel.bodies[0]!, body: 'rim', handle: 'r' };
+    const stands = standsOf('assemble', [{ ...wheel, bodies: [...wheel.bodies, rim, screws] }, mesh('wing', 'g')], PLACES);
+    expect(piecesOf(stands).map(({ bodies }) => keys(bodies))).toEqual([['wheel_l|w', 'wheel_l|r'], ['wheel_l|s'], ['wheel_r|w', 'wheel_r|r'], ['wheel_r|s'], ['g']]);
+  });
+
+  it('is one piece for two parts that share a body as modeled', () => {
+    const pieces = piecesOf(standsOf('assemble', [mesh('left', 'x'), mesh('right', 'x')], []));
+    expect(pieces.map(({ bodies }) => keys(bodies))).toEqual([['x']]);
   });
 });

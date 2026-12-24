@@ -1,5 +1,5 @@
 // Puts a drawn part where the core says it stands (F-111, F-117).
-import { Matrix4, type Object3D } from 'three';
+import { Matrix4, type Object3D, type Vector3 } from 'three';
 import type { Pose } from '../core';
 
 /** A pose as a matrix; `null` is the part as modeled. */
@@ -13,9 +13,10 @@ export function matrixOf(pose: Pose | null): Matrix4 {
   return matrix;
 }
 
-/** Stands `object` at `pose`, with everything in it. */
-export function stand(object: Object3D, pose: Pose | null): void {
+/** Stands `object` at `pose`, with everything in it, or `by` away from there. */
+export function stand(object: Object3D, pose: Pose | null, by?: Vector3): void {
   object.matrixAutoUpdate = false;
   object.matrix.copy(matrixOf(pose));
+  if (by) object.matrix.premultiply(new Matrix4().makeTranslation(by));
   object.updateMatrixWorld(true);
 }

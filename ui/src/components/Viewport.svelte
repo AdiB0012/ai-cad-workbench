@@ -9,6 +9,7 @@
   import { madeBy } from '../lib/fits';
   import { findingAction, nameLabels, openFindings, signLabels, sizeLabels, type ViewLabel } from '../lib/labels';
   import type { Theme, View } from '../lib/view.svelte';
+  import { Apart } from '../lib/viewport/apart.svelte';
   import { Framing } from '../lib/viewport/framing';
   import { MeshLoader, type LoadedBody } from '../lib/viewport/loader';
   import { measure, refFor, refForEdge, type Line, type Picked } from '../lib/viewport/measure';
@@ -28,7 +29,7 @@
   } from '../lib/viewport/scene';
   import { pictureKey, pictureStands } from '../lib/viewport/picture';
   import { STANDARD_VIEWS, VIEW_KEYS, type StandardView } from '../lib/viewport/views';
-  import { ghostOf, hiddenKeys, plateGhost, plateStands, replacedBy, sceneBodies, standsOf, type Ghost, type Stand } from '../lib/viewport/stands';
+  import { ghostOf, hiddenKeys, piecesOf, plateGhost, plateStands, replacedBy, sceneBodies, standsOf, type Ghost, type Stand } from '../lib/viewport/stands';
   import type { SelectTarget, Selected } from '../lib/core';
   import { skeletonMarks } from '../lib/assembly';
   import { selectionLabel } from '../lib/selection-label';
@@ -154,7 +155,8 @@
   function selectAt(x: number, y: number, add: boolean): void {
     const at = scene?.pickEdgeOrFace(x, y);
     const target = at && targetAt(at);
-    if (target) {
+    if (at && target) {
+      view.pickedPlace = bodyOf(at.body)?.place ?? null;
       void core.selectTarget(target, add);
     } else if (!add && core.selectedRefs.length > 0) {
       void core.clearSelection();
@@ -386,6 +388,34 @@
     }
   }
 
+  /** The exploded view (F-109): the parts apart, each along the way it comes off. */
+  const apart = new Apart(() => {
+    if (scene) followShown(scene);
+  });
+  $effect(() => {
+    // Hidden parts, and others in their place, change what comes apart.
+    void drawn;
+    const current = scene;
+    const share = view.apart;
+    // Another mode, and a change that waits for the user, show the parts where they stand at once.
+    const atOnce = view.mode !== 'assemble' || drafted !== null;
+    if (!current) return;
+    untrack(() => {
+      if (share === null) apart.close(current, atOnce);
+      else apart.open(current, share, piecesOf(shownStands()), loadedBodies);
+    });
+  });
+  $effect(() => {
+    void apart.share;
+    void apart.spreads;
+    const current = scene;
+    if (!current) return;
+    untrack(() => {
+      apart.step(current);
+      keepSection(current, false);
+    });
+  });
+
   /** Looks from `standard` at all in view, with the selected parts in the middle (F-109), or at the whole plate. */
   function look(current: ViewportScene, standard: StandardView): void {
     const picked = sceneMode === 'print' ? [] : pickedParts(core);
@@ -559,7 +589,10 @@
     shownView = current.view;
     current.onmove = (byUser) => {
       shownView = current.view;
-      if (byUser) framing.move();
+      if (byUser) {
+        framing.move();
+        apart.moved();
+      }
     };
     // Browser tests click on faces where the scene shows them.
     if (window.__acwMockCore) {
@@ -817,7 +850,8 @@
   $effect(() => {
     void drawn;
     void ghosted;
-    scene?.setSkeleton(view.mode === 'assemble' ? skeletonMarks(core, view) : []);
+    // Parts that are apart stand on it no more.
+    scene?.setSkeleton(view.mode === 'assemble' && apart.spreads === null ? skeletonMarks(core, view) : []);
     elements = scene?.elements ?? 0;
   });
 
@@ -972,6 +1006,7 @@
     data-marked={marked}
     data-ghost={ghosted}
     data-skeleton={elements}
+    data-apart={apart.spreads ? apart.share.toFixed(2) : undefined}
     data-plate={drawnPlate ? drawnPlate.area.size_mm.join('x') : undefined}
     data-zones={drawnPlate?.area.zones.length}
     class:measuring={measuring || joining}
@@ -1026,12 +1061,13 @@
             {/each}
           </ul>
           <Measurements {lines} />
+          {#if view.apart !== null}<p>{t('layout.apartMeasure')}</p>{/if}
           <ActionButton id="measure.clear" variant="text" />
         {/if}
       </section>
     {/if}
     {#if !measuring && !joining && core.selectedRefs.length > 0}
-      <section class="selection" class:beside={menu.bar !== null} aria-label={t('selection.panel')}>
+      <section class="selection" class:beside={menu.bar !== null} class:below={view.apart !== null} aria-label={t('selection.panel')}>
         <ul>
           {#each core.selectedRefs as selected, i (i)}
             <li>{selectionLabel(selected)}</li>
@@ -1104,6 +1140,25 @@
         <ActionButton id="joint.cancel" variant="text" tone="secondary" />
       </div>
     {/if}
+    {#if view.apart !== null}
+      <div class="section apart" role="group" aria-label={t('layout.apart')}>
+        <label class="at">
+          <span class="name">{t('layout.apart')}</span>
+          <input
+            type="range"
+            min="0"
+            max="100"
+            step="1"
+            value={Math.round(view.apart * 100)}
+            aria-label={t('layout.apart')}
+            aria-valuetext={t('layout.apartValue', { share: Math.round(view.apart * 100) })}
+            oninput={(event) => (view.apart = Number(event.currentTarget.value) / 100)}
+          />
+          <span class="num share">{t('layout.apartValue', { share: Math.round(view.apart * 100) })}</span>
+        </label>
+        <ActionButton id="layout.together" variant="text" tone="secondary" />
+      </div>
+    {/if}
     {#if section && extent}
       {@const [low, high] = extent}
       <div class="section" role="group" aria-label={t('viewport.sectionPanel')}>
@@ -1146,6 +1201,15 @@
       </div>
     {/if}
   </div>
+  {#if view.mode === 'assemble' && drawn.bodies > 0}
+    <div class="foot">
+      <ul class="key" aria-label={t('viewport.key')}>
+        {#if drawn.bodies > drawn.standardParts}<li><span class="swatch" aria-hidden="true"></span>{t('viewport.keyPart')}</li>{/if}
+        {#if drawn.standardParts > 0}<li><span class="swatch bought" aria-hidden="true"></span>{t('viewport.keyBought')}</li>{/if}
+        {#if elements > 0}<li><span class="swatch line" aria-hidden="true"></span>{t('viewport.keySkeleton')}</li>{/if}
+      </ul>
+    </div>
+  {/if}
   {#if core.project}
     <TargetLine part={shownPart?.id ?? null} made={(shownPart ?? core.project).made_for} place="viewport" />
   {/if}
@@ -1213,6 +1277,17 @@
     font-size: 12px;
     box-shadow: var(--elev-2);
   }
+  .section.apart {
+    align-self: center;
+    max-width: 100%;
+    padding: 5px 6px 5px 12px;
+  }
+  /* The slider and its button stay on one line; the pressed button above says what they belong to. */
+  @container (max-width: 480px) {
+    .section.apart .name {
+      display: none;
+    }
+  }
   .axes {
     display: flex;
     gap: 8px;
@@ -1231,6 +1306,9 @@
     font-variant-numeric: tabular-nums;
     min-width: 64px;
     text-align: right;
+  }
+  .num.share {
+    min-width: 40px;
   }
   canvas.measuring {
     cursor: crosshair;
@@ -1251,6 +1329,11 @@
   /* Room for the tool bar's form at the left. */
   .selection.beside {
     max-width: min(360px, calc(100% - 384px));
+  }
+  /* The exploded view's slider takes the room at the top. */
+  .selection.below {
+    top: auto;
+    bottom: 40px;
   }
   .selection ul {
     margin: 0 0 6px;
@@ -1384,6 +1467,52 @@
   }
   .joining :global(.btn) {
     flex: none;
+  }
+  /* What the colours mean, at the foot of the assembly as the mockup draws it. */
+  .foot {
+    position: absolute;
+    inset: auto 0 8px;
+    container-type: inline-size;
+    pointer-events: none;
+  }
+  .key {
+    display: flex;
+    justify-content: flex-end;
+    gap: 14px;
+    margin: 0;
+    padding: 2px 14px;
+    list-style: none;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .key li {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    white-space: nowrap;
+  }
+  /* The "made for" line needs the room. */
+  @container (max-width: 700px) {
+    .key {
+      display: none;
+    }
+  }
+  .swatch {
+    box-sizing: border-box;
+    width: 12px;
+    height: 10px;
+    border: 1px solid var(--model-edge);
+    background: var(--model);
+  }
+  .swatch.bought {
+    background: var(--standard-part);
+  }
+  .swatch.line {
+    width: 16px;
+    height: 0;
+    border: 0;
+    border-top: 1.5px dashed var(--muted);
+    background: none;
   }
   .dash {
     width: 16px;

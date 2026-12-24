@@ -68,7 +68,9 @@ export function sectionTitle(section: TreeSection): string {
  * comes into view.
  */
 export function registerTreeActions(actions: Actions, core: CoreState, view: View): void {
-  const inSight = () => view.panels.project === 'open' && (view.mode !== 'print' || view.treeOpen);
+  // Assemble mode lists the bought parts above the tree it folds away.
+  const inSight = (section: TreeSection) =>
+    view.panels.project === 'open' && (!view.treeFolded || (view.mode === 'assemble' && section === 'components'));
   for (const section of TREE_SECTIONS) {
     actions.register({
       id: `tree.section.${section}`,
@@ -76,7 +78,7 @@ export function registerTreeActions(actions: Actions, core: CoreState, view: Vie
       params: () => ({ section: sectionTitle(section) }),
       // Print prep has the prints beside the assistant.
       enabled: () => core.project !== null && (section !== 'prints' || view.mode !== 'print'),
-      run: () => (view.closed.has(section) || !inSight() ? view.showTree(section) : view.fold(section, true)),
+      run: () => (view.closed.has(section) || !inSight(section) ? view.showTree(section) : view.fold(section, true)),
     });
   }
 }

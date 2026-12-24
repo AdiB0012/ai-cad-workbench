@@ -12,6 +12,7 @@
   import FirstRun from './components/FirstRun.svelte';
   import FixCard from './components/FixCard.svelte';
   import Header from './components/Header.svelte';
+  import Inspector from './components/Inspector.svelte';
   import JointPicker from './components/JointPicker.svelte';
   import LastRunNotice from './components/LastRunNotice.svelte';
   import Notice from './components/Notice.svelte';
@@ -118,6 +119,27 @@
     printsIn = printing ? 'side' : 'tree';
   });
 
+  // Assemble mode has an inspector beside the assistant. While the assistant
+  // works or waits for the user, the mode opens with the conversation.
+  const inspecting = $derived(view.showsInspector && coreState.project !== null);
+  const sideTabbed = $derived(coreState.project !== null && (printing || view.mode === 'assemble'));
+  $effect.pre(() => {
+    if (view.mode !== 'assemble') return;
+    untrack(() => {
+      if (coreState.chat.turn !== null || coreState.chat.waiting !== null) view.assembleTab = 'assistant';
+    });
+  });
+  // What is selected after a form was opened is what the user turned to last.
+  $effect.pre(() => {
+    if (coreState.selectedRefs.length > 0) view.formLast = false;
+  });
+
+  // The exploded view is Assemble's, and a change that waits for the user
+  // shows against the parts where they stand (F-109, F-205).
+  $effect.pre(() => {
+    if (view.mode !== 'assemble' || coreState.pendingChange !== null) view.apart = null;
+  });
+
   // A form of Assemble mode closes with what it is about, such as after an
   // undo, and with the mode.
   $effect.pre(() => {
@@ -145,6 +167,8 @@
       menu.bar = null;
       menu.naming = false;
       view.layoutForm = null;
+      view.apart = null;
+      view.pickedPlace = null;
       view.lastPart = null;
       view.recording = null;
       menu.joint = null;
@@ -252,16 +276,16 @@
   // When an AI turn shows a preview, the assistant panel comes to the front
   // (spec section 7, F-205), with the Accept and Reject the preview needs. A
   // fix's preview has its own card over the model (F-214). Whatever else the
-  // assistant waits for, such as an answer, takes the fit report's place in
-  // Print prep. A user who is writing there keeps the report: the
-  // assistant's tab says that it waits.
+  // assistant waits for, such as an answer, takes the place of the fit
+  // report in Print prep and of the inspector in Assemble mode. A user who
+  // is writing keeps what is there: the assistant's tab says that it waits.
   const waitsFor = $derived(coreState.chat.waiting === 'review' && coreState.pendingChange === null ? null : coreState.chat.waiting);
   $effect(() => {
     const now = waitsFor;
     untrack(() => {
-      if (now === null || (view.showsFit && isTextField(document.activeElement))) return;
+      if (now === null || ((view.showsFit || inspecting) && isTextField(document.activeElement))) return;
       if (now === 'review') view.showAssistant();
-      else view.sideTab = 'assistant';
+      else view.frontAssistant();
     });
   });
 
@@ -279,9 +303,9 @@
 <svelte:window {onkeydown} />
 
 {#snippet sideTabs()}
-  <div class="tabs" role="tablist" aria-label={t('prep.tabs')}>
-    <ActionButton id="prep.showFit" variant="text" role="tab" />
-    <ActionButton id="prep.showAssistant" variant="text" role="tab" />
+  <div class="tabs" role="tablist" aria-label={t(printing ? 'prep.tabs' : 'inspector.tabs')}>
+    <ActionButton id={printing ? 'prep.showFit' : 'layout.showInspector'} variant="text" role="tab" />
+    <ActionButton id={printing ? 'prep.showAssistant' : 'layout.showAssistant'} variant="text" role="tab" />
   </div>
 {/snippet}
 
@@ -328,12 +352,13 @@
       minimizedLabel="panel.assistant.minimized"
       icon="chat"
       flush
-      tabs={printing && coreState.project ? sideTabs : undefined}
+      tabs={sideTabbed ? sideTabs : undefined}
     >
-      {#snippet extra()}{#if coreState.project && !view.showsFit}<SessionCost /><ChatMenu />{/if}{/snippet}
-      <!-- The conversation stays while the fit report stands in its place, with what the user typed. -->
-      <div class="chat" hidden={view.showsFit}><AssistantPanel /></div>
+      {#snippet extra()}{#if coreState.project && !view.showsFit && !inspecting}<SessionCost /><ChatMenu />{/if}{/snippet}
+      <!-- The conversation stays while another tab shows, with what the user typed. -->
+      <div class="chat" hidden={view.showsFit || inspecting}><AssistantPanel /></div>
       {#if view.showsFit && printsIn === 'side'}<div class="fit" role="tabpanel"><PartPrints /></div>{/if}
+      {#if inspecting}<div class="fit" role="tabpanel"><Inspector /></div>{/if}
     </SidePanel>
   </div>
   <StatusBar {info} />

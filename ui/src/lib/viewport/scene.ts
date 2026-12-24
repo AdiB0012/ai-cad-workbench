@@ -28,6 +28,7 @@ import {
 } from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import type { Pose } from '../core';
+import type { Spread } from './apart.svelte';
 import { Cover } from './cover';
 import { GhostLayer } from './ghost';
 import type { Point } from './label-places';
@@ -37,6 +38,7 @@ import { PlateLayer, type PlateDrawing } from './plate';
 import { stand } from './pose';
 import { SkeletonLayer, type SkeletonMark } from './skeleton';
 import { edgeSpots, faceSpots, type Spot } from './spots';
+import { TrailLayer } from './trails';
 import { directionOf, showing, viewOf, type StandardView } from './views';
 
 /** Colours the scene takes from the theme's CSS variables. */
@@ -117,6 +119,13 @@ export interface Section {
 
 const AXES: Record<Axis, Vector3> = { x: new Vector3(1, 0, 0), y: new Vector3(0, 1, 0), z: new Vector3(0, 0, 1) };
 
+/** Where the camera is: what it looks at, the way from there to it, of length 1, and how far away it is, in mm. */
+export interface Viewpoint {
+  target: Vector3;
+  direction: Vector3;
+  distance: number;
+}
+
 /** One body to draw. */
 export interface SceneBody {
   /** Names the body: the same key is the same mesh, here or elsewhere (see `Stand`). */
@@ -146,6 +155,8 @@ interface Drawn {
   smooth: DrawnEdges;
   cut: Mesh;
   parsed: ParsedMesh;
+  /** Where it stands while the parts are not apart. */
+  pose: Pose | null;
   /** Its part waits for a rebuild. */
   waiting: boolean;
   /** It shows standard parts. */
@@ -280,6 +291,10 @@ export class ViewportScene {
   private readonly skeleton = new SkeletonLayer();
   /** The plate the part prints on, in Print prep (F-801). It takes the grid's place. */
   private readonly plate = new PlateLayer();
+  /** The parts of an assembly that is apart, each with its way, and how much of it is drawn (F-109). */
+  private spreads: Spread[] = [];
+  private share = 0;
+  private readonly trails = new TrailLayer();
   /** The bodies a waiting change replaces: drawn see-through, like a part that waits. */
   private replaced = new Set<string>();
   /** The bodies of hidden parts: kept, but neither drawn nor picked, cut or fitted (F-109). */
@@ -315,7 +330,7 @@ export class ViewportScene {
     headlight.position.set(0.3, 0.5, 1);
     this.camera.add(headlight);
     this.scene.add(this.camera);
-    this.scene.add(this.ghost.group, this.skeleton.group, this.plate.group);
+    this.scene.add(this.ghost.group, this.skeleton.group, this.plate.group, this.trails.lines);
 
     // Cuts apply to the model only, not to the build plane.
     this.renderer.localClippingEnabled = true;
@@ -355,12 +370,41 @@ export class ViewportScene {
         this.bodies.set(body.key, drawn);
         this.scene.add(drawn.group);
       }
-      stand(drawn.group, body.pose);
+      drawn.pose = body.pose;
       drawn.waiting = body.waiting;
       drawn.standard = body.standard;
       this.dress(body.key, drawn);
     }
+    this.settle();
+  }
+
+  /**
+   * Draws the parts apart: each of `spreads` at `share` of its way, from 0,
+   * where it stands, to 1, where every one is free. An empty list puts all of
+   * them back. Only the picture changes: a body keeps its pose, and with a
+   * share of 0 it is drawn at that very pose.
+   */
+  setApart(spreads: Spread[], share: number): void {
+    this.spreads = spreads;
+    this.share = share;
+    this.settle();
+  }
+
+  /** Puts each body where it stands, or on its way from there while the parts are apart. */
+  private settle(): void {
+    const ways = new Map(this.share > 0 ? this.spreads.flatMap(({ keys, by }) => keys.map((key) => [key, by] as const)) : []);
+    for (const [key, drawn] of this.bodies) {
+      const by = ways.get(key);
+      stand(drawn.group, drawn.pose, by && new Vector3(...by).multiplyScalar(this.share));
+    }
+    this.trails.set(this.spreads, this.share, this.spreads.length > 0 ? this.box().getSize(new Vector3()).length() : 0);
+    this.showGrid();
     this.requestRender();
+  }
+
+  /** How many lines lead back to where the parts came off, for tests. */
+  get trailed(): number {
+    return this.trails.size;
   }
 
   /**
@@ -446,7 +490,7 @@ export class ViewportScene {
   /** Draws the plate a part prints on in the grid's place, or the grid again with `null` (F-801). */
   setPlate(drawing: PlateDrawing | null): void {
     this.plate.set(drawing);
-    if (this.grid) this.grid.visible = drawing === null;
+    this.showGrid();
     this.requestRender();
   }
 
@@ -523,6 +567,14 @@ export class ViewportScene {
   extent(axis: Axis): [number, number] | null {
     const box = this.box();
     return box.isEmpty() ? null : [box.min[axis], box.max[axis]];
+  }
+
+  /** Where each body in view is drawn: the box around it, in mm. Tests look whether two of them are apart. */
+  boxes(): { key: string; min: number[]; max: number[] }[] {
+    return this.shown().map(([key, { mesh }]) => {
+      const { min, max } = new Box3().setFromObject(mesh, true);
+      return { key, min: min.toArray(), max: max.toArray() };
+    });
   }
 
   /**
@@ -869,14 +921,16 @@ export class ViewportScene {
     const cut = new Mesh(geometry, this.cut);
     cut.visible = this.showsCut();
     group.add(mesh, cut, sharp.lines, smooth.lines);
-    return { group, mesh, sharp, smooth, cut, parsed, waiting: false, standard: false };
+    return { group, mesh, sharp, smooth, cut, parsed, pose: null, waiting: false, standard: false };
   }
 
   /**
    * Draws the build plane of a printer, or with `on` the ground of the
-   * whole assembly, which reaches past everything in view (F-111).
+   * whole assembly, which reaches past everything in view (F-111). While the
+   * parts are apart, it stays as it was.
    */
   setGround(on: boolean): void {
+    if (on && this.share > 0) return;
     let across = GRID_SIZE_MM;
     const box = this.box();
     if (on && !box.isEmpty()) {
@@ -900,9 +954,14 @@ export class ViewportScene {
     const grid = new GridHelper(this.across, this.across / GRID_STEP_MM, new Color(gridMajor), new Color(lines));
     // GridHelper lies in XZ; turn it into the XY build plane.
     grid.rotation.x = Math.PI / 2;
-    grid.visible = !this.plate.shown;
     this.grid = grid;
+    this.showGrid();
     this.scene.add(grid);
+  }
+
+  /** The ground shows unless a plate takes its place, or the parts are apart: some then stand below it. */
+  private showGrid(): void {
+    if (this.grid) this.grid.visible = !this.plate.shown && this.share === 0;
   }
 
   /** Redraws the scene in the theme's colours. */
@@ -925,6 +984,7 @@ export class ViewportScene {
     this.waitingCut.color.set(colors.modelCut);
     this.ghost.setColor(colors.ghost);
     this.skeleton.setColors(colors.skeleton, colors.picked, colors.label);
+    this.trails.setColor(colors.skeleton);
     this.plate.setColors({
       sheet: colors.plate,
       grid: colors.grid,
@@ -942,6 +1002,26 @@ export class ViewportScene {
    */
   fitView(): void {
     this.aim(this.direction());
+  }
+
+  /** Where the camera is now. */
+  get viewpoint(): Viewpoint {
+    const target = this.controls.target.clone();
+    return { target, direction: this.direction(), distance: this.camera.position.distanceTo(target) };
+  }
+
+  /** Where {@link fitView} would put the camera with the parts of `spreads` all the way apart. */
+  viewpointApart(spreads: Spread[]): Viewpoint {
+    const [now, share] = [this.spreads, this.share];
+    this.setApart(spreads, 1);
+    const seen = this.aimed(this.direction());
+    this.setApart(now, share);
+    return seen;
+  }
+
+  /** Puts the camera at `viewpoint`. */
+  goTo({ target, direction, distance }: Viewpoint): void {
+    this.place(target, direction, distance);
   }
 
   /** Looks at the part and its whole plate from where the camera looks now. */
@@ -1015,18 +1095,22 @@ export class ViewportScene {
 
   /** Looks at all in view from `direction`, with `middle` in the middle unless it is empty; with `plate`, at the plate too. */
   private aim(direction: Vector3, middle: Box3 = new Box3(), plate = false): void {
+    this.goTo(this.aimed(direction, middle, plate));
+  }
+
+  /** Where the camera is for that. */
+  private aimed(direction: Vector3, middle: Box3 = new Box3(), plate = false): Viewpoint {
     const parts = this.box();
     // Without a part in view, the skeleton or the plate is all there is to look at.
     const box = parts.isEmpty() ? this.skeleton.box : parts;
     if (plate || box.isEmpty()) box.union(this.plate.box);
     if (box.isEmpty()) {
-      this.place(new Vector3(), direction, HOME_DISTANCE_MM);
-      return;
+      return { target: new Vector3(), direction, distance: HOME_DISTANCE_MM };
     }
     const centre = (middle.isEmpty() ? box : middle).getCenter(new Vector3());
     // The farthest corner of all in view decides how far the camera stays, so none of it is cut off.
     const farthest = new Vector3().subVectors(box.max, centre).max(new Vector3().subVectors(centre, box.min));
-    this.place(centre, direction, this.distanceFor(Math.max(farthest.length(), 1)));
+    return { target: centre, direction, distance: this.distanceFor(Math.max(farthest.length(), 1)) };
   }
 
   /** How far the camera stays from a sphere of `radius` that fills the view, in mm. */
@@ -1176,6 +1260,7 @@ export class ViewportScene {
     this.setBodies([]);
     this.ghost.dispose();
     this.skeleton.dispose();
+    this.trails.dispose();
     this.plate.dispose();
     this.setPicked([]);
     this.setSelected([], []);
