@@ -27,6 +27,10 @@ pub struct OnPlate {
     /// until the part is rebuilt, and for one that has no body or cannot
     /// lie as it was laid.
     pub pose: Option<Pose>,
+    /// The steepest overhang that prints there without support, from the
+    /// vertical (F-504): Analyze mode's overhang map ends its calm colours
+    /// at it. `None` when the shipped rules cannot be read.
+    pub overhang_max_deg: Option<f64>,
 }
 
 /// The printable area of a target's plate (F-801).
@@ -87,6 +91,7 @@ pub fn of_parts<'a>(
     lying: impl Iterator<Item = (&'a str, Option<&'a Lying>)>,
 ) -> Vec<OnPlate> {
     let mut targets: BTreeMap<&str, Option<Target>> = BTreeMap::new();
+    let overhang_max_deg = acw_checks::rules().ok().map(|rules| rules.overhang.max_deg);
     lying
         .filter_map(|(part, lying)| {
             let name = model.target_of(part)?;
@@ -98,6 +103,7 @@ pub fn of_parts<'a>(
                 part: part.to_string(),
                 plate: Plate::of(&target.printer.usable),
                 pose: lying.map(|lying| pose(target, lying)),
+                overhang_max_deg,
             })
         })
         .collect()
@@ -144,6 +150,7 @@ mod tests {
         };
         let shown = on_plate(&state, Some(&lying));
         assert_eq!(shown.plate.size_mm, [256.0, 256.0]);
+        assert_eq!(shown.overhang_max_deg, Some(45.0));
         let zones: Vec<&str> = shown.plate.zones.iter().map(|z| z.name.as_str()).collect();
         assert_eq!(zones, ["Filament cutter stopper"]);
         assert_eq!(shown.plate.zones[0].max_mm, [18.0, 28.0]);

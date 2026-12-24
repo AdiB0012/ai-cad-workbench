@@ -1,5 +1,6 @@
 import type {
   ChangeSource,
+  BodyMesh,
   BuildPictures,
   FoundModels,
   AppInfo,
@@ -73,7 +74,7 @@ import type {
 } from './types';
 import { nameTaken, readable, tidied } from '../names.svelte';
 import { mockPictures } from './mock-pictures';
-import { mockMeasure, mockSelect, mockSide, partMeshes, refreshSelected, type MockBox } from './mock-mesh';
+import { mockHandle, mockMeasure, mockSelect, mockSide, partMeshes, refreshSelected, type MockBox } from './mock-mesh';
 import { mockAdded, mockJointFeatures, mockSuggested, mockWhyNot } from './mock-joints';
 import {
   mockElementChanges,
@@ -105,6 +106,7 @@ import { MockProblems } from './mock-problems';
 import { MockRecent } from './mock-recent';
 import { MockSlicer, type MockProgram } from './mock-slicer';
 import { mockPlates } from './mock-plate';
+import { mockAnalysis, noAnalysis } from './mock-analysis';
 import { mockPreview } from './mock-preview';
 import { mockDefaultTarget, mockSetTarget, mockTargets } from './mock-targets';
 import { mockChecks, type Found, type MockAccepted } from './mock-checks';
@@ -1098,6 +1100,12 @@ export interface MockCore extends Core {
   checkAs(part: string, results: CheckResult[] | null, notChecked?: NotChecked[]): void;
   /** The thinnest wall of `part`, in mm, which the wall checks measure from now on; 4 without one. */
   wallAs(part: string, mm: number): void;
+  /**
+   * The mesh the worker answers for `part` from now on, in the layout of its
+   * mesh files, and the names of its faces: for a shape a box cannot be,
+   * such as one with leaning faces (F-600).
+   */
+  drawAs(part: string, bytes: ArrayBuffer, faces: string[]): void;
   /** What the ways to lay `part` on the plate come to from now on, by the face that lies there (F-506). */
   waysAs(part: string, ways: Record<string, WayChange>): void;
   /**
@@ -1940,6 +1948,7 @@ function emptySlices(): Slices {
     skeleton: [],
     places: [],
     plates: [],
+    analysis: noAnalysis(),
     plan: NO_PLAN,
     history: { undo: [], redo: [], stamp: 0, reading: false },
     recovery: null,
@@ -2174,6 +2183,8 @@ export function createMockCore(
   let calibrationLibrary: string | null = null;
   /** What a test made each part's checks find (F-504). */
   const found = new Map<string, Found>();
+  /** The bodies a test draws parts with, by part. */
+  const drawnAs = new Map<string, BodyMesh>();
   /** The thinnest wall a test gave each part, in mm. */
   const walls = new Map<string, number>();
   /** What a test made of the ways a part can lie, by part and face (F-506). */
@@ -2679,8 +2690,14 @@ export function createMockCore(
   function previewOf(change: Model): PreviewView {
     const stagedBoxes = new Map<string, MockBox>();
     const ghost = partMeshes(change.parts, change.parameters, meshFiles, stagedBoxes, asSketched, change.kept);
+    const compared = mockPreview({ ...modelNow(), meshes: state.meshes }, change, ghost, boxes, stagedBoxes, materials.view());
+    const checks = mockChecks(ghost, change.parts, stagedBoxes, usableOf, new Map(), new Set(), walls, change.laid ?? {}, wayChanges, accepted);
     return {
-      ...mockPreview({ ...modelNow(), meshes: state.meshes }, change, ghost, boxes, stagedBoxes, materials.view()),
+      ...compared,
+      // F-504: how each part the change adds or alters comes out of the checks.
+      checks: checks
+        .filter(({ part }) => compared.parts.some((p) => p.part === part))
+        .map((own) => ({ ...own, fits: null, waiting_corrections: [], components: [] })),
       skeleton: mockElementChanges(state.skeleton, laidOut(change).skeleton),
       places: mockPlaceChanges(state.places, laidOut(change).places),
       plates: mockPlates(change.parts, ghost, stagedBoxes, change.laid ?? {}, usableOf),
@@ -2725,6 +2742,8 @@ export function createMockCore(
     );
     state.meshes = partMeshes(state.parts, state.parameters, meshFiles, boxes, asSketched, kept).map((mesh) => {
       if (stopped.has(mesh.part)) return { part: mesh.part, state: 'failed', bodies: [], error: crashes.get(mesh.part)!.error };
+      const drawn = drawnAs.get(mesh.part);
+      if (drawn) return { part: mesh.part, state: 'ready', bodies: [structuredClone(drawn)], error: null };
       return builtParts && !builtParts.has(mesh.part) ? { part: mesh.part, state: 'building', bodies: [], error: null } : mesh;
     });
     state.rebuild = state.project && (rebuiltNow(sizesOf) ?? state.rebuild);
@@ -2765,6 +2784,8 @@ export function createMockCore(
         liesKey(laid[part.id]),
       ),
     }));
+    // F-600: the masses together, and where the parts balance.
+    state.analysis = mockAnalysis(state.parts, state.meshes, boxes, state.places, (part) => volume(part, state.parameters));
     // F-805: what a new target did to the parts. A project just opened has
     // nothing to compare with.
     const now = state.project ? structuredClone({ revision: modelRevision, model: modelNow(), checks: state.checks }) : null;
@@ -2915,6 +2936,7 @@ export function createMockCore(
       skeleton: [],
       places: [],
       plates: [],
+      analysis: noAnalysis(),
       plan: NO_PLAN,
       history: { ...structuredClone(project.history), stamp: 0, reading: false },
       recovery: null,
@@ -4103,6 +4125,12 @@ export function createMockCore(
       } else {
         found.set(part, structuredClone({ results, not_checked: notChecked }));
       }
+      publish();
+    },
+    drawAs(part, bytes, faces) {
+      const handle = mockHandle(`${part} ${faces.join()}`);
+      meshFiles.set(handle, bytes);
+      drawnAs.set(part, { body: 'main', standard_part: false, handle, triangles: 2 * faces.length, faces: faces.map((name) => [name]), edges: [] });
       publish();
     },
     wallAs(part, mm) {

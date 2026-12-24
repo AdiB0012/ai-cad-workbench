@@ -43,6 +43,8 @@ pub struct Weight {
     pub inertia_g_mm2: [f64; 6],
     /// The material's name, such as `PETG`.
     pub material: String,
+    /// The density the estimate took, in g/cm³.
+    pub density_g_per_cm3: f64,
     /// Where the density came from: `default:<material id>` for a
     /// published value, `edited:<material id>` for one the user entered.
     pub material_source: String,
@@ -52,6 +54,9 @@ pub struct Weight {
     pub line_width_mm: f64,
     /// How much of the inside the infill fills, from 0 to 100.
     pub infill_pct: f64,
+    /// How far a slicer's answer may lie from `mass_g`, to each side, in %
+    /// (F-608).
+    pub accuracy_pct: f64,
 }
 
 /// Why a part cannot be weighed.
@@ -189,11 +194,21 @@ pub fn weigh_bodies(
         centre_of_mass_mm,
         inertia_g_mm2,
         material: target.material.name.clone(),
+        density_g_per_cm3: printed.density_g_per_cm3,
         material_source: material_source(target),
         wall_count: settings.wall_loops,
         line_width_mm: settings.line_width_mm,
         infill_pct,
+        accuracy_pct: accuracy(&settings),
     })
+}
+
+/// How exact the estimate is with `settings`: their top and bottom skins
+/// against their walls ([`mass::accuracy_pct`]).
+fn accuracy(settings: &PrintDefaults) -> f64 {
+    let walls = f64::from(settings.wall_loops) * settings.line_width_mm;
+    let layers = f64::from(settings.top_shell_layers + settings.bottom_shell_layers);
+    mass::accuracy_pct(walls, layers * settings.layer_height_mm / 2.0)
 }
 
 #[cfg(test)]
@@ -237,6 +252,8 @@ mod tests {
         assert_eq!(weight.infill_pct, 15.0);
         assert_eq!(weight.material, "PETG");
         assert_eq!(weight.material_source, "default:petg");
+        // Its skins of 0.8 mm are about as thick as its walls (F-608).
+        assert_eq!(weight.accuracy_pct, 15.0);
         let rho = target.material.density.g_per_cm3 * 1e-3;
         let want = rho * (0.15 * 4800.0 + 0.85 * 0.84 * 2320.0);
         assert!((weight.mass_g - want).abs() < 1e-9, "{}", weight.mass_g);

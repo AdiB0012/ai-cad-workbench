@@ -10,6 +10,8 @@ import type { MaterialsView, PartView, Weight } from './types';
 const WALL_LOOPS = 2;
 const LINE_WIDTH_MM = 0.42;
 const INFILL_PCT = 15;
+/** The core's answer for these settings (F-608). */
+const ACCURACY_PCT = 15;
 
 /** The estimate for `part`, built as `box`, of the material its target names; `null` without a box or a target. */
 export function mockWeight(part: PartView, volume: number, box: MockBox | undefined, materials: MaterialsView): Weight | null {
@@ -29,9 +31,11 @@ export function mockWeight(part: PartView, volume: number, box: MockBox | undefi
     centre_of_mass_mm: centre,
     inertia_g_mm2: [(mass * (b * b + c * c)) / 12, (mass * (a * a + c * c)) / 12, (mass * (a * a + b * b)) / 12, 0, 0, 0],
     material: material.name,
+    density_g_per_cm3: values.density_g_per_cm3,
     material_source: `default:${material.id}`,
     wall_count: WALL_LOOPS,
     line_width_mm: LINE_WIDTH_MM,
     infill_pct: INFILL_PCT,
+    accuracy_pct: ACCURACY_PCT,
   };
 }
