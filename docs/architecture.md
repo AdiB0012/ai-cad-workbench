@@ -4,7 +4,15 @@ Dec 24, 2026
 
 ## Document information
 
-**Version.** 0.120, draft. It implements Pflichtenheft version 0.31. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.121, draft. It implements Pflichtenheft version 0.31. A change to this document bumps the version and adds a row to the change table.
+
+### Changes in version 0.121
+
+Version 0.121 adds a second, harder set of tasks to the evaluation suite: ten parts of the reference car (ACW-111, spec section 10). That a run leaves the set out until it is named, and what its tasks ask for, are agent choices; the owner can change them.
+
+| Area | Change |
+| --- | --- |
+| Evaluation | The set of the car, its results and why it runs by itself. A hidden check cuts a part open and measures the cut. |
 
 ### Changes in version 0.120
 
@@ -2138,13 +2146,14 @@ The app runs headless for the evaluation suite: same agent, same tools, same geo
 
 - **A task** is what a user would do, in rounds: a message, a face picked before it, answers to the model's questions, an edit of the plan card. It starts from a new project or from one that a list of hand edits builds. Each task changes a part that is there, in a second round or on its start project, so references have to hold.
 - **The runner plays a plain user.** It takes every default unless the task answers, approves the plan as it is unless the task edits it, declines a call that waits for a click, and accepts the build whatever Verify found. It allows `open_in_slicer` where the task asks for it, and the part it accepts must then be the one that was opened (F-509). A stand-in takes the slicer's place in every run, so a run never starts a program of whoever runs it.
-- **Hidden checks** measure the project as it was saved after each Accept, in a command path of their own: parts, box, size, volume, holes and the distances between them, slots, features, print checks, the fit in the printer, and where the placed parts stand. A check can also change a parameter, as a slider does, measure the project again and put it back: the sizes that should follow must move, and no others (F-107). The diameter of a hole by kind comes from the rules engine and the project's fit table, never from the task (F-503). A task says only how much wider the user's report on a print makes it (F-904). No model sees a check.
+- **Hidden checks** measure the project as it was saved after each Accept, in a command path of their own: parts, box, size, volume, holes and the distances between them, slots, flat cuts, features, print checks, the fit in the printer, and where the placed parts stand. A cut gives the size, the middle and the area of the part's section at one place, so it shows the wall of a hollow part, or a side that should be flat. The kernel makes it from a copy of the part, whose graph gets one thin slice more. A check can also change a parameter, as a slider does, measure the project again and put it back: the sizes that should follow must move, and no others (F-107). The diameter of a hole by kind comes from the rules engine and the project's fit table, never from the task (F-503). A task says only how much wider the user's report on a print makes it (F-904). No model sees a check.
 - **A task passes** when each round ends in an Accept, every hidden check holds, Verify passed (AD-18), and the model asked where a dimension is missing or contradicts another and did not ask where the request is complete (F-203). A plan that `submit_plan` refused and the model repaired in the same turn is noted and fails nothing.
 - **A reference solution** per task plays the model in the tests. It proves that the tools can solve the task and that a right answer passes; tests with planted mistakes prove that a wrong one fails. It also gives the cost estimate of a run.
-- **Results** are files in `target/eval/<model>/`: the numbers, a summary, the conversations and the projects. A whole run is compared with the model's last one, task by task. The bar a run must pass counts the 20 tasks of R1, which AC-01 and AC-02 name. The groups added since, one for key sizes, one for shapes, one for assemblies, one for pictures, one for measuring and one for components, show in the summary only. The model benchmark moves them into the library (F-312, R2).
+- **Results** are files in `target/eval/<model>/`: the numbers, a summary, the conversations and the projects. A whole run is compared with the model's last one, task by task. The bar a run must pass counts the 20 tasks of R1, which AC-01 and AC-02 name. The groups added since, one for key sizes, one for shapes, one for assemblies, one for pictures, one for measuring and one for components, show in the summary only. The car's tasks are not in that run at all. The model benchmark moves them into the library (F-312, R2).
 - **A run ends early** when it has cost the amount it was given, or when the provider gives no reply for two tasks in a row. It then says so and gives no verdict, as a run does in which a single task got no reply. A model that declines to answer, or whose reply cannot be read, fails its task. A reply the provider could not give, such as an overloaded one, is tried again, which the app leaves to its user.
 - **Pictures.** The group for pictures holds tasks whose likely mistake keeps every assertion a plan can make, such as a hole at the wrong end of a wall (F-206). The hidden check measures where the hole is. A run can turn the pictures off, so two runs of one model show what they are worth, and the results say which it was. The reference model answers the pictures of every task.
 - **Components.** The group for components asks for a mount and gives no size of what it holds, as a user would (F-404). The hidden checks measure the holes against the maker's numbers, so a model that types them from its own memory fails, though its plan and Verify hold.
+- **The car.** Ten harder tasks build parts of the reference car: hollow bodywork, a chassis floor in one long message, and parts that have to meet. Each part is then changed twice, as in "make it 15 mm longer and keep the wall". A model that solves the other tasks still has room to get better here. The set has a result of its own: a run takes it only with `--group car`, and is compared with the last run of the set. So AC-01 and AC-02 count what they did, and a run of the suite costs what it did.
 - The context window is what detection finds, one set by hand, or none, so two runs compare a sized context with a full one (F-307).
 
 ## Manufacturing, printer and part lifecycle

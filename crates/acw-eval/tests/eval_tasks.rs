@@ -629,6 +629,17 @@ fn a_change_that_reaches_half_of_a_car_part_fails() {
     let mut second = |task: &str, tool: &str, id: &str, from: &str, to: &str| {
         let result = planted.run_rounds(&mut h, task, 2, |a| {
             rewrite(input(a, tool, Some(id)), from, to);
+            // A model that builds so does not see it: its first plan names
+            // no key size, which Verify would move a little, and no plan
+            // asserts the wall at the tip.
+            let calls = a.replies.iter_mut().flat_map(|r| &mut r.calls);
+            for (n, plan) in calls.filter(|c| c.tool == "submit_plan").enumerate() {
+                let checks = plan.input["assertions"].as_array_mut().unwrap();
+                checks.retain(|c| c["id"] != "tip_wall");
+                if n == 0 {
+                    plan.input.as_object_mut().unwrap().remove("parameters");
+                }
+            }
         });
         failed(&result).join(", ")
     };
@@ -713,7 +724,11 @@ fn a_wrong_part_of_the_car_fails_the_check_that_names_the_mistake() {
             rewrite(end, "outlet_width / 2", "16 mm");
         }
     });
-    assert_eq!(failed(&result), ["section Z at 109.5 mm"]);
+    // Its low side is the top end's now, 2 mm further left.
+    assert_eq!(
+        failed(&result),
+        ["section Z at 40 mm", "section Z at 75 mm"]
+    );
 
     // The larger bearing goes into the hub as it was.
     let result = planted.run_rounds(&mut h, "car-wheel", 3, |a| {

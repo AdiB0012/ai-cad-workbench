@@ -80,7 +80,7 @@ jobs:
       # sees the runs on main only, not those on other tags.
       - uses: actions/cache@v6
         with:
-          path: target/eval/*/latest.json
+          path: target/eval/*/latest*.json
           key: eval-results-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: eval-results-
       - name: Model suites

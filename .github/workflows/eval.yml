@@ -19,9 +19,16 @@ on:
           - claude-opus-5-5
         default: claude-sonnet-5-5
       tasks:
-        description: Only these tasks, by id, with spaces between them (all when empty)
+        description: Only these tasks, by id, with spaces between them (all of the choice below when empty)
         type: string
         default: ""
+      group:
+        description: The suite, or the harder tasks from the reference car
+        type: choice
+        options:
+          - suite
+          - car
+        default: suite
       max_usd:
         description: Start no further task once the run has cost this many US dollars
         type: string
@@ -67,7 +74,7 @@ jobs:
       # never matches, so the newest run with this prefix is restored.
       - uses: actions/cache@v6
         with:
-          path: target/eval/*/latest.json
+          path: target/eval/*/latest*.json
           key: eval-results-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: eval-results-
       - name: Run the suite
@@ -77,12 +84,14 @@ jobs:
           # The inputs reach the shell as variables, never as script text.
           MODEL: ${{ inputs.model }}
           TASKS: ${{ inputs.tasks }}
+          GROUP: ${{ inputs.group }}
           MAX_USD: ${{ inputs.max_usd }}
         run: |
           set -eu
           args=(--model "anthropic:$MODEL" --max-usd "$MAX_USD")
           read -ra tasks <<< "$TASKS"
           for task in "${tasks[@]}"; do args+=(--task "$task"); done
+          if [ "$GROUP" != suite ] && [ "${#tasks[@]}" -eq 0 ]; then args+=(--group "$GROUP"); fi
           target/release/acw-eval run "${args[@]}"
       - name: Summary
         if: always()
