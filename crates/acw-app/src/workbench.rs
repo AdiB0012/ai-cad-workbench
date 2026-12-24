@@ -2936,9 +2936,9 @@ impl Workbench {
             .map(|proposal| crate::chat::proposed(&planned, &proposal.input))
             .ok_or_else(|| agent_failure(AgentError::NoPlan))?;
         // The tool wants the entries, also when the plan has none yet.
-        let input = edited.cloned().unwrap_or_else(
-            || json!({ "items": proposed.items, "questions": proposed.questions }),
-        );
+        let input = edited
+            .cloned()
+            .unwrap_or_else(|| json!({ "items": proposed.items, "questions": proposed.questions }));
         let result = self.edit("set_project_plan", &input, label, false, based_on, at)?;
         if result.ok {
             let kept = self.open_mut()?.path.transactions().state().plan();

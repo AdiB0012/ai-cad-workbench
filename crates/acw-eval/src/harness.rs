@@ -12,8 +12,8 @@
 //! model proposes unless the task gives an answer, approves the plan as it
 //! is unless the task edits it, declines any call that waits for a click
 //! but the slicer the task asks for (F-509), and accepts the build whatever
-//! Verify found. Whether the result is right
-//! is for the hidden checks to say.
+//! Verify found, and the plan of the whole project where the task asks for
+//! one (F-901). Whether the result is right is for the hidden checks to say.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -484,6 +484,7 @@ impl Harness {
     fn round(&mut self, round: &Round, folder: &Path, usage: &mut Usage) -> RoundResult {
         let before = self.wb.snapshot().slices.chat.messages.len();
         let mut trace = Trace::default();
+        let plan_before = self.wb.snapshot().slices.plan;
         let opened_before = self.opened().len();
         if let Some(selection) = &round.select
             && let Err(why) = self.select(selection)
@@ -522,6 +523,36 @@ impl Harness {
                     trace.times_asked += 1;
                     action = Action::Answer(answers(&round.answers, count));
                 }
+                Some("project_plan") => {
+                    let slices = self.wb.snapshot().slices;
+                    trace.proposed = Some(slices.plan == plan_before);
+                    let Some(proposal) = chat.proposals.last().filter(|_| round.plans_project)
+                    else {
+                        trace.ended = Some("a project plan came in place of a build".into());
+                        break;
+                    };
+                    let accepted = self.wb.chat_proposal_accept(
+                        proposal.reply,
+                        None,
+                        ACCEPT_LABEL,
+                        self.revision(),
+                        &clock::now(),
+                    );
+                    trace.ended = Some(match accepted {
+                        Ok(edit) if edit.ok => "accepted".into(),
+                        Ok(edit) => format!(
+                            "not accepted: {}",
+                            edit.error.map(|e| e.message.clone()).unwrap_or_default()
+                        ),
+                        Err(f) => format!("not accepted: {}", f.detail),
+                    });
+                    self.settle();
+                    break;
+                }
+                Some("approval") if round.plans_project => {
+                    trace.ended = Some("a build came in place of the project plan".into());
+                    break;
+                }
                 Some("approval") => {
                     trace.planned = true;
                     let Some(plan) = chat.plans.last() else {
@@ -553,6 +584,8 @@ impl Harness {
                 _ => {
                     let stage = if trace.planned {
                         "the build ended before Verify"
+                    } else if round.plans_project {
+                        "no project plan"
                     } else if trace.asked == Some(true) {
                         "no plan after the answers"
                     } else {
@@ -576,10 +609,11 @@ impl Harness {
             .skip_while(|m| m.looked.is_empty())
             .skip(1)
             .any(|m| m.verdict.is_some());
+        let plan_tool = planning_tool(round);
         trace.failed_plans = said
             .iter()
             .flat_map(|m| &m.calls)
-            .filter(|c| c.tool == "submit_plan" && c.state != "ok")
+            .filter(|c| c.tool == plan_tool && c.state != "ok")
             .count();
         if trace.ended.as_deref() == Some("accepted") {
             let opened = self.opened().split_off(opened_before);
@@ -822,6 +856,16 @@ fn why_ended(message: &MessageView) -> Option<String> {
     message.error.as_ref().map(|f| f.detail.clone())
 }
 
+/// The tool a round's plan comes with: of the whole project, or of one
+/// build.
+fn planning_tool(round: &Round) -> &'static str {
+    if round.plans_project {
+        "propose_project_plan"
+    } else {
+        "submit_plan"
+    }
+}
+
 /// What the user does next.
 enum Action {
     Send(String),
@@ -841,7 +885,10 @@ struct Trace {
     /// How many turns ended with questions.
     times_asked: usize,
     planned: bool,
-    /// `submit_plan` calls that failed or did not run.
+    /// The model proposed a plan of the whole project, and whether the
+    /// project's own was as before while it waited (F-901).
+    proposed: Option<bool>,
+    /// Calls of the round's planning tool that failed or did not run.
     failed_plans: usize,
     verdict: Option<Verdict>,
     verify_rounds: usize,
@@ -940,22 +987,34 @@ fn behaviour(round: &Round, trace: &Trace) -> Vec<Finding> {
             format!("asked {} times before the plan", trace.times_asked),
         ));
     }
-    found.push(if trace.planned {
-        Finding::pass("plan", "submitted a plan")
-    } else {
-        Finding::fail("plan", "no plan came")
+    let tool = planning_tool(round);
+    found.push(match trace.proposed {
+        Some(true) if round.plans_project => Finding::pass(
+            "plan",
+            "proposed a project plan, and nothing changed before the Accept",
+        ),
+        Some(_) if round.plans_project => Finding::fail(
+            "plan",
+            "the project plan changed before the user accepted it",
+        ),
+        None if !round.plans_project && trace.planned => Finding::pass("plan", "submitted a plan"),
+        _ => Finding::fail("plan", "no plan came"),
     });
     found.push(if trace.failed_plans == 0 {
-        Finding::pass("plan_first_try", "submit_plan took the first plan")
+        Finding::pass("plan_first_try", format!("{tool} took the first plan"))
     } else {
         // Repaired in the same turn, so the user sees only the good plan:
         // worth knowing, but no reason to fail the task.
         Finding::fail(
             "plan_first_try",
-            format!("submit_plan refused {} plan(s) first", trace.failed_plans),
+            format!("{tool} refused {} plan(s) first", trace.failed_plans),
         )
         .as_note()
     });
+    // A plan of the project builds nothing, so there is nothing to verify.
+    if round.plans_project {
+        return found;
+    }
     found.push(match &trace.verdict {
         Some(v) if v.passed() => Finding::pass(
             "verify",
