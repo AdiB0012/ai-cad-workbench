@@ -1130,12 +1130,15 @@ export class ViewportScene {
     );
     const { scene, camera, dispose } = pictureScene(bodies, this.colors, drawn);
     const target = pictureTarget();
-    const pixels = new Uint8Array(PICTURE_WIDTH * PICTURE_HEIGHT * 4);
     try {
       this.renderer.setRenderTarget(target);
       this.renderer.render(scene, camera);
+    } finally {
       this.renderer.setRenderTarget(null);
       dispose();
+    }
+    const pixels = new Uint8Array(PICTURE_WIDTH * PICTURE_HEIGHT * 4);
+    try {
       await this.renderer.readRenderTargetPixelsAsync(target, 0, 0, PICTURE_WIDTH, PICTURE_HEIGHT, pixels);
     } finally {
       target.dispose();
