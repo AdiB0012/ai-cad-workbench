@@ -13,7 +13,8 @@ loaded. `preview_change` follows; until then it answers "method not found".
 
 The core may name the app's own cache folder with `--app-cache`. Work
 outside a project, such as the calibration coupon (F-501), writes to the
-`.cache/` inside it.
+`.cache/` inside it, and so do the solids it keeps for the next rebuild
+(`acw_geometry.kept`).
 """
 
 from __future__ import annotations
@@ -32,7 +33,8 @@ from typing import Any, BinaryIO
 
 from acw_geometry import __version__, frame
 from acw_geometry import cache
-from acw_geometry.cache import EXPORT_FORMATS, export_folder, mesh_folder
+from acw_geometry.cache import EXPORT_FORMATS, brep_folder, export_folder, mesh_folder
+from acw_geometry.kept import KEPT, OCP_DISTRIBUTION
 from acw_geometry.slicer import print_layout
 
 # JSON-RPC 2.0 error codes.
@@ -46,9 +48,6 @@ REBUILD_FAILED = -32000
 
 # Windows' STD_OUTPUT_HANDLE, (DWORD)-11.
 STD_OUTPUT_HANDLE = 0xFFFFFFF5
-
-# The OpenCascade bindings; their version goes into every cache key (AD-15).
-OCP_DISTRIBUTION = "cadquery-ocp-novtk"
 
 
 class Kernel:
@@ -395,6 +394,9 @@ def main(argv: list[str] | None = None) -> int:
 
     protocol = claim_stdout()
     start_log()
+    solids = brep_folder()
+    if solids is not None:
+        KEPT.open(solids)
     kernel = Kernel()
     kernel.start()
     return serve(sys.stdin.buffer, protocol, kernel)

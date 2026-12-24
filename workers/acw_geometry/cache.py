@@ -8,17 +8,24 @@ before the kernel has loaded.
 
 from __future__ import annotations
 
+import sys
+import time
 from pathlib import Path
 
 # The cache folder of each kind of file, under the project (architecture,
-# "Files"): display meshes and exported files.
+# "Files"): display meshes and exported files. Solids are kept in the app's
+# own cache folder only.
 MESH = "mesh"
 EXPORT = "export"
+BREP = "brep"
 CACHE = ".cache"
 # The formats `export` writes, by their file extension.
 EXPORT_FORMATS = ("step", "3mf", "stl")
 # The file every project folder holds (spec section 5).
 PROJECT_FILE = "project.toml"
+# A temporary file older than this was left by a worker that was killed
+# while it wrote: a write takes milliseconds.
+STALE_PART_S = 600.0
 
 # The app's own cache folder, which the core names when it starts the
 # worker. Work outside a project, such as the calibration coupon (F-501),
@@ -74,3 +81,28 @@ def mesh_folder(value: object) -> Path:
 def export_folder(value: object) -> Path:
     """The folder a request's `out_dir` names (see `cache_folder`)."""
     return cache_folder(value, EXPORT, "out_dir")
+
+
+def brep_folder() -> Path | None:
+    """The folder for kept solids, `.cache/brep` in the app's own cache
+    folder. None when the core named no such folder, or when a link leads
+    out of it."""
+    if _app_cache is None:
+        return None
+    try:
+        return cache_folder(str(_app_cache / CACHE / BREP), BREP, "--app-cache")
+    except ValueError as err:
+        print(f"no solids are kept on the disk: {err}", file=sys.stderr, flush=True)
+        return None
+
+
+def sweep(folder: Path, now: float | None = None) -> None:
+    """Delete temporary files a killed worker left in `folder`. Files
+    younger than `STALE_PART_S` may still be written by another worker."""
+    now = time.time() if now is None else now
+    for leftover in folder.glob(".*.part"):
+        try:
+            if now - leftover.stat().st_mtime > STALE_PART_S:
+                leftover.unlink()
+        except OSError:
+            pass  # Gone already, or still open on Windows: the next sweep.

@@ -17,9 +17,9 @@ import numpy as np
 import pytest
 
 from acw_geometry import server
-from acw_geometry.cache import mesh_folder
+from acw_geometry.cache import STALE_PART_S, mesh_folder, sweep
 from acw_geometry.mesh import (
-    FILE_MODE, LINEAR_FLOOR_MM, LINEAR_SHARE, STALE_PART_S, deflection, sweep, tessellate, write,
+    FILE_MODE, LINEAR_FLOOR_MM, LINEAR_SHARE, deflection, tessellate, write,
 )
 from acw_geometry.rebuild import rebuild_part, replay
 from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeEdge, BRepBuilderAPI_Sewing

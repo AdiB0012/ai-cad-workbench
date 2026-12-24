@@ -35,7 +35,6 @@ import math
 import os
 import struct
 import tempfile
-import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -54,6 +53,7 @@ from OCP.TopExp import TopExp_Explorer
 from OCP.TopLoc import TopLoc_Location
 from OCP.TopoDS import TopoDS, TopoDS_Edge, TopoDS_Face, TopoDS_Shape
 
+from acw_geometry.cache import sweep
 from acw_geometry.naming import faces_of
 
 MAGIC = b"ACWM"
@@ -75,9 +75,6 @@ CREASE_RAD = math.radians(1.0)
 # How many points along an edge the crease is measured at.
 CREASE_POINTS = 48
 
-# A temporary file older than this was left by a worker that was killed
-# while it wrote: a write takes milliseconds.
-STALE_PART_S = 600.0
 # The mode of a mesh file, so every user of a shared project can read it.
 FILE_MODE = 0o644
 
@@ -243,18 +240,6 @@ def tessellate(shape: TopoDS_Shape) -> Mesh:
 
 
 _swept: set[Path] = set()
-
-
-def sweep(folder: Path, now: float | None = None) -> None:
-    """Delete temporary files a killed worker left in `folder`. Files
-    younger than `STALE_PART_S` may still be written by another worker."""
-    now = time.time() if now is None else now
-    for leftover in folder.glob(".*.part"):
-        try:
-            if now - leftover.stat().st_mtime > STALE_PART_S:
-                leftover.unlink()
-        except OSError:
-            pass  # Gone already, or still open on Windows: the next sweep.
 
 
 def write(mesh: Mesh, folder: Path) -> str:

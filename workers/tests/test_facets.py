@@ -159,6 +159,20 @@ def test_the_first_blend_with_an_open_face_is_named() -> None:
     assert stops(part(*neck(bad, good))).feature == "rim"
 
 
+def test_a_blend_of_a_helper_body_is_checked_after_the_body_is_used_up() -> None:
+    def helper(*blends: dict[str, Any]) -> list[dict[str, Any]]:
+        return [{**f, "body": "tool"} if f["type"] == "loft" else f for f in neck(*blends)]
+
+    # The neck stands on a plate, whose top is at 0.
+    base = [sketch("p", square(60), offset_mm=-5.0), extrude("base", "p", 5.0)]
+    join = {"id": "join", "type": "boolean", "body": "main", "operation": "add", "tool": "tool"}
+    rebuild_part(part(*helper(), *base, join))
+    bad = fillet("rim", [edge("top", ["l.end", "l.side[e_front]"], "all")], 1.0)
+    bad["body"] = "tool"
+    stopped = stops(part(*helper(bad), *base, join))
+    assert (stopped.code, stopped.feature) == ("KERNEL_FAILED", "rim")
+
+
 # ---- What is not ---------------------------------------------------------
 
 
