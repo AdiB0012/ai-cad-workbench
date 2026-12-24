@@ -1,5 +1,5 @@
 //! Which placed parts run into each other, or come too near (F-112;
-//! architecture, "Collisions").
+//! architecture, "Collisions between placed parts").
 //!
 //! The parts stand where the skeleton puts them ([`Gate::places`]). Two of
 //! them are compared by the geometry worker, once, and the answer is kept by

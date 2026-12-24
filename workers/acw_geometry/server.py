@@ -1,5 +1,5 @@
-"""The worker's message loop: `rebuild_part`, `query`, `check`, `export`,
-`health` and `shutdown` (Worker API).
+"""The worker's message loop: `rebuild_part`, `query`, `check`, `collide`,
+`export`, `health` and `shutdown` (Worker API).
 
 The protocol has the pipe to itself. At start the worker keeps a private copy
 of standard output for messages and points file descriptor 1, and on Windows
@@ -8,8 +8,8 @@ supervisor sends to the worker's log file. A `print` in
 Python or in the kernel's C++ code then lands in the log and can never
 corrupt a reply.
 
-`rebuild_part`, `query`, `check` and `export` wait until the kernel has
-loaded. `preview_change` follows; until then it answers "method not found".
+`rebuild_part`, `query`, `check`, `collide` and `export` wait until the kernel
+has loaded. `preview_change` follows; until then it answers "method not found".
 
 The core may name the app's own cache folder with `--app-cache`. Work
 outside a project, such as the calibration coupon (F-501), writes to the

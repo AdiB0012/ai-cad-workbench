@@ -1,5 +1,6 @@
 //! The collisions slice: which placed parts run into each other or come too
-//! near, as the issues panel shows them (F-112; architecture, "Collisions").
+//! near, as the issues panel shows them (F-112; architecture, "Collisions
+//! between placed parts").
 //!
 //! Like the print checks ([`crate::checks`]), it shows after each committed
 //! change what the rebuild gate kept, and the rest waits: the second worker

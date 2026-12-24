@@ -1,5 +1,5 @@
 //! What two placed parts come to where they stand (F-112; architecture,
-//! "Collisions").
+//! "Collisions between placed parts").
 //!
 //! The geometry worker compares two parts item by item: each body, and each
 //! bought part in them. It says how much space two items share or how near
