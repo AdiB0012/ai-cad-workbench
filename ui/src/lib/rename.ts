@@ -6,6 +6,7 @@ import type { Actions } from './actions';
 import type { CoreState } from './core-state.svelte';
 import { lockedBy } from './menu/design-bar';
 import { featureName, partName } from './names.svelte';
+import { openPart } from './project-tree';
 import type { Named, View } from './view.svelte';
 
 /**
@@ -32,7 +33,13 @@ export function canRename(core: CoreState): boolean {
 /** Opens the field for another name of `target`, in the project tree. */
 export function openRename(core: CoreState, view: View, target: Named): void {
   if (!canRename(core)) return;
-  view.showTree();
+  if (target.feature === null) {
+    view.showTree('parts');
+  } else {
+    // A feature has its row while its part is open.
+    openPart(core, view, target.part);
+    view.showTree('features');
+  }
   view.renaming = target;
 }
 

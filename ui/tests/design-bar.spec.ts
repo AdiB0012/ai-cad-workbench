@@ -472,6 +472,8 @@ test('an open form follows the model and the part it works on (F-107, F-214)', a
   await expect(add(page, 'Extrude')).toBeEnabled();
 
   // A refusal on one part is not about a feature of that name on another.
+  await page.locator('[data-action="selection.part.spur_gear"]').click();
+  await expect(feature(page, 'spur_gear.lightening')).toHaveCount(1);
   await clickAt(page, RIGHT_EDGE);
   await button(page, 'Fillet').click();
   const fillet = form(page, 'Fillet');
@@ -479,7 +481,6 @@ test('an open form follows the model and the part it works on (F-107, F-214)', a
   await fillet.getByLabel('Radius').fill('2 +');
   await add(page, 'Fillet').click();
   await expect(fillet.getByRole('status').filter({ hasText: 'radius_mm does not evaluate' })).toBeVisible();
-  await expect(feature(page, 'spur_gear.lightening')).toHaveCount(1);
   await fillet.getByLabel('Part').selectOption('spur_gear');
   await expect(fillet.getByRole('status').filter({ hasText: 'radius_mm does not evaluate' })).toHaveCount(0);
   await expect(fillet.getByLabel('Radius')).toHaveValue('2 +');

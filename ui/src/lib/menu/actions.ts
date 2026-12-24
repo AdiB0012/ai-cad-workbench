@@ -7,6 +7,7 @@ import type { Action, Actions } from '../actions';
 import type { CoreState } from '../core-state.svelte';
 import { isMessageKey, t } from '../i18n/index.svelte';
 import { fullName, partName } from '../names.svelte';
+import { openPart } from '../project-tree';
 import type { View } from '../view.svelte';
 import type { EditMenu } from './edit-menu.svelte';
 import { lockedBy, openTool } from './design-bar';
@@ -42,7 +43,11 @@ export function registerFeatureEntries({ actions, core, view }: MenuContext): ()
       title: () => 'feature.edit.title',
       enabled: () => picked() !== null,
       run: () => {
-        view.showTree();
+        const sel = picked();
+        if (!sel) return;
+        // The fields show with the open part's features.
+        openPart(core, view, sel.part);
+        view.showTree('features');
         // Once the panel shows, and the menu or palette has given its focus back.
         void tick().then(() => actions.has('properties.focus') && actions.run('properties.focus'));
       },

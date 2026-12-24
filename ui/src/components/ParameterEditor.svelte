@@ -150,7 +150,7 @@
         params: () => ({ name }),
         run: () => {
           renaming = name;
-          view.showTree();
+          view.showTree('parameters');
           void tick().then(() => nameField?.select());
         },
       }),

@@ -9,7 +9,7 @@ import { quantityValue } from '../edit/fields';
 import { deciding, fieldKind, fieldsWithin, holds, namesField, pickKind, rulesOf, wayWith, type FieldKind, type Schema } from './schema';
 
 /** A face or an edge by name, as tools take it (Appendix B, 5). */
-export type Reference = NonNullable<Selected['reference']>;
+export type Reference = Exclude<NonNullable<Selected['reference']>, { feature: string }>;
 
 /** What a menu's tools work on: the selected faces and edges, all of one part. */
 export interface Target {
@@ -28,12 +28,12 @@ function namesOf(reference: Reference): string[] {
 
 /**
  * The selected faces and edges, when they are all the selection holds and
- * lie on one part. A part is no reference, so a selection with a whole part
- * in it gives none.
+ * lie on one part. No tool takes a whole part or all that a feature made
+ * for one of them, so a selection that holds such a thing gives none.
  */
 export function targetOf(selection: Selected[], meshes: PartMesh[]): Target | null {
   const part = selection[0]?.part;
-  const references = selection.flatMap((s) => (s.part === part && s.reference ? [s.reference] : []));
+  const references = selection.flatMap((s) => (s.part === part && s.reference && !('feature' in s.reference) ? [s.reference] : []));
   if (part === undefined || references.length !== selection.length) {
     return null;
   }

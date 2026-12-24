@@ -27,7 +27,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use acw_app::geometry::{WorkerGeometry, worker_spec};
-use acw_app::selection::{Target, resolve};
+use acw_app::selection::{FeatureId, Target, resolve};
 use acw_app::workbench::{MeshState, PartMesh, Workbench};
 use acw_core::Transactions;
 use acw_core::transaction::NoJournal;
@@ -990,9 +990,16 @@ fn standard_parts_show_beside_the_bodies() {
     )
     .unwrap();
     assert_eq!(
-        picked.reference,
+        picked[0].reference,
         Some(json!({ "face": "bearing[c].outer" }))
     );
+    // The project panel's list selects all that a feature placed.
+    let bolts = Target::Features(vec![FeatureId {
+        part: "axle_plate".into(),
+        feature: "bolts".into(),
+    }]);
+    let picked = resolve(&bolts, &meshes).unwrap();
+    assert_eq!(picked[0].reference, Some(json!({ "feature": "bolts" })));
 }
 
 #[test]
@@ -1025,7 +1032,7 @@ fn components_show_beside_the_bodies() {
     )
     .unwrap();
     assert_eq!(
-        picked.reference,
+        picked[0].reference,
         Some(json!({ "face": "motor.side[shaft]" }))
     );
 }

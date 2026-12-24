@@ -9,8 +9,8 @@ import type { CoreState } from './core-state.svelte';
 import type { MessageKey } from './i18n/index.svelte';
 import { readable } from './names.svelte';
 import { fold, paletteEntries, type PaletteEntry } from './palette';
+import { openPart } from './project-tree';
 import type { View } from './view.svelte';
-import { pickedParts } from './visibility';
 
 /** Where picking a found thing leads. */
 export type Place = { part: string; feature?: string } | { parameter: string } | { component: string };
@@ -147,8 +147,7 @@ export function goTo(core: CoreState, view: View, place: Place): void {
   if (feature === undefined) {
     void core.selectTarget({ part: { part } }, false);
   } else {
-    // Another part's selection would keep the window's panels on that part.
-    if (core.selectedRefs.length > 0 && pickedParts(core).some((id) => id !== part)) void core.clearSelection();
+    openPart(core, view, part);
     core.select(part, feature);
     view.show({ part, feature });
   }
