@@ -40,7 +40,7 @@ pub struct MeasureInput {
     /// Faces or edges; none for the whole part.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refs: Option<List<FaceOrEdge, 0, 2>>,
-    /// Where the part stands; as modeled when left out.
+    /// Where the part stands. Default: as modeled.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub place: Option<Id>,
     /// The second reference's part, when another. No refs: the gap between

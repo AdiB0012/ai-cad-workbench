@@ -585,7 +585,7 @@ pub fn edit_sketch(
 
 /// The outcome of a change whose measurements the rebuild gives. With
 /// `whole_part`, `faces_made` counts every name new to the part.
-fn rebuilt(added: Added, whole_part: bool) -> Outcome {
+pub(crate) fn rebuilt(added: Added, whole_part: bool) -> Outcome {
     Outcome {
         change: serde_json::to_value(&added.change).ok(),
         affected: vec![added.part.clone()],

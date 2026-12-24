@@ -297,6 +297,66 @@
       ],
       "type": "object"
     },
+    "FoundComponent": {
+      "additionalProperties": false,
+      "description": "One component of the library.",
+      "properties": {
+        "body": {
+          "type": "string"
+        },
+        "category": {
+          "enum": [
+            "motor_brushless",
+            "motor_brushed",
+            "esc",
+            "servo",
+            "receiver",
+            "battery",
+            "wheel",
+            "gear",
+            "spring",
+            "shock",
+            "other"
+          ],
+          "type": "string"
+        },
+        "holes": {
+          "description": "The mounting holes. None when the component has none, or nobody\nknows them.",
+          "type": "string"
+        },
+        "id": {
+          "description": "What `add_component` takes it by.",
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "not_known": {
+          "description": "What it has though nobody knows the size.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "not_measured": {
+          "description": "The sizes nobody has checked on the real part yet.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "shaft": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "category",
+        "body"
+      ],
+      "type": "object"
+    },
     "FoundFace": {
       "description": "A face that matched.",
       "properties": {
@@ -348,6 +408,37 @@
       "required": [
         "feature",
         "why"
+      ],
+      "type": "object"
+    },
+    "MountHoles": {
+      "additionalProperties": false,
+      "description": "Mounting holes that take the same screw.",
+      "properties": {
+        "depth_mm": {
+          "description": "A threaded hole: how deep a screw may go into the component",
+          "format": "double",
+          "type": "number"
+        },
+        "diameter_mm": {
+          "description": "A plain hole through the component: how wide it is",
+          "format": "double",
+          "type": "number"
+        },
+        "ids": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "thread": {
+          "description": "The screw, such as M3",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ids",
+        "thread"
       ],
       "type": "object"
     },
@@ -1503,18 +1594,11 @@
           },
           "end": {
             "description": "Which end of the joint the call builds.",
-            "oneOf": [
-              {
-                "const": "pin",
-                "description": "The pins, standing out of the face.",
-                "type": "string"
-              },
-              {
-                "const": "hole",
-                "description": "The holes the pins go into, cut into the face.",
-                "type": "string"
-              }
-            ]
+            "enum": [
+              "pin",
+              "hole"
+            ],
+            "type": "string"
           },
           "fit": {
             "description": "How the joint fits.",
@@ -1634,7 +1718,7 @@
         "F-101"
       ],
       "risk": "safe",
-      "summary": "Alignment pin and socket pair by size and fit class (F-503). Each end is a call on its own part, with the same diameter, length and fit: end pin builds the pins, end hole the sockets. The diameter is a dowel pin size (ISO 8734); the rules engine adds its chamfer at the pin's tip and the socket's mouth, and makes the socket wider and deeper by the fit from the part's fit table (AD-04, AD-13).",
+      "summary": "Alignment pin and socket pair by size and fit class (F-503). Each end is a call on its own part, with the same diameter, length and fit: end pin builds the pins, end hole the sockets, wider and deeper by the fit. The diameter is a dowel pin size, which also gives the chamfers (AD-04, AD-13).",
       "version": 1
     },
     {
@@ -1699,7 +1783,7 @@
             "$ref": "#/$defs/intent"
           },
           "operation": {
-            "description": "How the helper body meets the feature's body. A boolean never makes a\nbody, so it has no `new`.",
+            "description": "How the helper body meets the feature's body.",
             "enum": [
               "add",
               "cut",
@@ -1915,6 +1999,179 @@
       ],
       "example": {
         "input": {
+          "at_mm": [
+            0,
+            25
+          ],
+          "component": "hobbywing-quicrun-3652sl-g2",
+          "id": "motor",
+          "intent": "The motor this mount holds",
+          "on": {
+            "face": "plate.end"
+          },
+          "part": "motor_mount",
+          "turn_deg": 30
+        },
+        "measure": {
+          "body": "36 mm round, 52 mm long",
+          "faces_made": [
+            "motor.face[shaft]",
+            "motor.outer",
+            "motor.seat",
+            "motor.side[shaft.flat]",
+            "motor.side[shaft]",
+            "motor.top",
+            "motor[m1].floor",
+            "motor[m1].wall",
+            "motor[m2].floor",
+            "motor[m2].wall",
+            "motor[m3].floor",
+            "motor[m3].wall",
+            "motor[m4].floor",
+            "motor[m4].wall",
+            "motor[m5].floor",
+            "motor[m5].wall",
+            "motor[m6].floor",
+            "motor[m6].wall"
+          ],
+          "holes": [
+            {
+              "depth_mm": 5.5,
+              "ids": [
+                "m1",
+                "m2",
+                "m3",
+                "m4",
+                "m5",
+                "m6"
+              ],
+              "thread": "M3"
+            }
+          ],
+          "name": "Hobbywing QuicRun 3652SL G2 4000KV",
+          "shaft_d_mm": 3.175
+        },
+        "warnings": [
+          {
+            "code": "COMPONENT_UNMEASURED",
+            "feature": "motor",
+            "part": "motor_mount"
+          }
+        ]
+      },
+      "executor": [
+        "rules",
+        "worker"
+      ],
+      "fit_critical": false,
+      "group": "component",
+      "id": "add_component@1",
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "at_mm": {
+            "$ref": "#/$defs/point_mm",
+            "description": "Its middle in the plane's frame. Default: the origin."
+          },
+          "component": {
+            "description": "An id from find_components",
+            "type": "string"
+          },
+          "id": {
+            "$ref": "#/$defs/id"
+          },
+          "intent": {
+            "$ref": "#/$defs/intent"
+          },
+          "offset_mm": {
+            "$ref": "#/$defs/length_mm",
+            "description": "Along the plane's outward normal."
+          },
+          "on": {
+            "$ref": "#/$defs/plane_ref",
+            "description": "Its mounting face lies on it. It stands out of the plane; a boss and\na motor's shaft go in."
+          },
+          "part": {
+            "$ref": "#/$defs/id"
+          },
+          "reverse": {
+            "description": "Its body goes in.",
+            "type": "boolean"
+          },
+          "turn_deg": {
+            "$ref": "#/$defs/angle_deg",
+            "description": "About the plane's normal."
+          }
+        },
+        "required": [
+          "part",
+          "id",
+          "intent",
+          "component",
+          "on"
+        ],
+        "type": "object"
+      },
+      "measure": {
+        "additionalProperties": false,
+        "properties": {
+          "body": {
+            "type": "string"
+          },
+          "boss_d_mm": {
+            "format": "double",
+            "type": "number"
+          },
+          "faces_made": {
+            "description": "Names the feature made (Appendix B, 5.1)",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "holes": {
+            "items": {
+              "$ref": "#/$defs/MountHoles"
+            },
+            "type": "array"
+          },
+          "name": {
+            "type": "string"
+          },
+          "shaft_d_mm": {
+            "format": "double",
+            "type": "number"
+          }
+        },
+        "required": [
+          "name",
+          "body",
+          "faces_made"
+        ],
+        "type": "object"
+      },
+      "name": "add_component",
+      "requirements": [
+        "F-404",
+        "F-407",
+        "F-402"
+      ],
+      "risk": "safe",
+      "summary": "A bought component at its real size, to design around (F-404, F-407). It is a reference: in no volume, check or export, and it cuts nothing. add_hole at its feature drills its mounting holes, and Verify checks that they meet.",
+      "version": 1
+    },
+    {
+      "effect": "propose",
+      "errors": [
+        "INVALID_INPUT",
+        "LIMIT_EXCEEDED",
+        "WORKER_CRASHED",
+        "REF_NOT_FOUND",
+        "REF_AMBIGUOUS",
+        "KERNEL_FAILED"
+      ],
+      "example": {
+        "input": {
           "depth_mm": 2,
           "end": "tail",
           "fit": "sliding",
@@ -1986,18 +2243,11 @@
           },
           "end": {
             "description": "Which end of the dovetail the call builds.",
-            "oneOf": [
-              {
-                "const": "tail",
-                "description": "The tail, a rail standing on the face, widest at its top.",
-                "type": "string"
-              },
-              {
-                "const": "slot",
-                "description": "The slot the tail slides into, cut into the face.",
-                "type": "string"
-              }
-            ]
+            "enum": [
+              "tail",
+              "slot"
+            ],
+            "type": "string"
           },
           "fit": {
             "description": "How the joint fits.",
@@ -2038,7 +2288,7 @@
           },
           "to_mm": {
             "$ref": "#/$defs/point_mm",
-            "description": "Where the run ends, in the face's frame. A slot runs on past both\nends by the fit, so the tail fits its whole length."
+            "description": "Where the run ends, in the face's frame."
           },
           "width_mm": {
             "$ref": "#/$defs/positive_length_mm",
@@ -2125,7 +2375,7 @@
         "F-101"
       ],
       "risk": "safe",
-      "summary": "A dovetail joint by size and fit class (F-503). Each end is a call on its own part, with the same run, depth, width and fit: end tail builds a rail standing on the face, widening along 60 degree flanks; end slot cuts the slot it slides into, which the rules engine makes wider, deeper and longer by the fit from the part's fit table (AD-04, AD-13).",
+      "summary": "A dovetail joint by size and fit class (F-503). Each end is a call on its own part, with the same run, depth, width and fit: end tail builds a rail standing on the face, widening along 60 degree flanks; end slot cuts the slot it slides into, wider, deeper and longer by the fit (AD-04, AD-13).",
       "version": 1
     },
     {
@@ -2628,6 +2878,7 @@
         ],
         "properties": {
           "at": {
+            "description": "Points in the face's frame, a sketch's points, or an add_component\nfeature's mount.holes, the default, or its shaft.",
             "oneOf": [
               {
                 "items": {
@@ -2659,6 +2910,25 @@
                 },
                 "required": [
                   "sketch"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "component": {
+                    "$ref": "#/$defs/id"
+                  },
+                  "item": {
+                    "enum": [
+                      "mount.holes",
+                      "shaft"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "component"
                 ],
                 "type": "object"
               }
@@ -2921,7 +3191,7 @@
         "properties": {
           "a": {
             "additionalProperties": false,
-            "description": "The piece that carries the pins, tails or tabs.",
+            "description": "The piece with the pins, tails or tabs.",
             "properties": {
               "face": {
                 "$ref": "#/$defs/face_name",
@@ -3800,18 +4070,11 @@
           },
           "end": {
             "description": "Which end of the joint the call builds.",
-            "oneOf": [
-              {
-                "const": "pin",
-                "description": "The pins, standing out of the face.",
-                "type": "string"
-              },
-              {
-                "const": "hole",
-                "description": "The holes the pins go into, cut into the face.",
-                "type": "string"
-              }
-            ]
+            "enum": [
+              "pin",
+              "hole"
+            ],
+            "type": "string"
           },
           "fit": {
             "description": "How the joint fits.",
@@ -3931,7 +4194,7 @@
         "F-101"
       ],
       "risk": "safe",
-      "summary": "Pin joints by size and fit class (F-503). Each end is a call on its own part, with the same diameter, length and fit: end pin builds the pins as given; end hole cuts the holes they go into, which the rules engine makes wider and deeper by the fit from the part's fit table (AD-04, AD-13).",
+      "summary": "Pin joints by size and fit class (F-503). Each end is a call on its own part, with the same diameter, length and fit: end pin builds the pins as given; end hole cuts the holes they go into, wider and deeper by the fit (AD-04, AD-13).",
       "version": 1
     },
     {
@@ -4512,7 +4775,7 @@
             "$ref": "#/$defs/id"
           },
           "end": {
-            "description": "The hooks stand out of the face; the catches are cut into the face\nof the mating part.",
+            "description": "The schema of [`SnapEnd`], which the core defines.",
             "oneOf": [
               {
                 "const": "hook",
@@ -4565,11 +4828,11 @@
           },
           "toward_deg": {
             "$ref": "#/$defs/angle_deg",
-            "description": "An angle in the face's frame: 0 along its x axis, 90 along its y\naxis. A hook: the way its barb points. A catch: the way the arm\nruns along the catch's face, from its root to its tip; the pocket\nis as long as the barb's lead that way."
+            "description": "In the face's frame: 0 along its x axis, 90 along its y axis. A\nhook: the way its barb points. A catch: the way the arm runs along\nthe face, from its root to its tip."
           },
           "undercut_mm": {
             "$ref": "#/$defs/positive_length_mm",
-            "description": "How far the barb reaches past the arm: how far the arm\nbends as it snaps in."
+            "description": "How far the barb reaches past the arm: how far the arm bends as it\nsnaps in."
           },
           "use": {
             "description": "The arm is sized to the strain limit, for repeated use to 60 % of it.",
@@ -4692,7 +4955,7 @@
         "F-101"
       ],
       "risk": "safe",
-      "summary": "Cantilever snap fits by size, use and fit class (F-503). Each end is a call on its own part, with the same length, width, undercut and fit: end hook builds arms with a barb, whose thickness the rules engine sizes from the part's material so the arm bends within its strain limit; end catch cuts the pockets the barbs drop into, which the rules engine makes wider, longer and deeper by the fit from the part's fit table (AD-04, AD-13).",
+      "summary": "Cantilever snap fits by size, use and fit class (F-503). Each end is a call on its own part, with the same length, width, undercut and fit: end hook builds arms with a barb, as thick as the part's material can bend; end catch cuts the pockets the barbs drop into, larger by the fit (AD-04, AD-13).",
       "version": 1
     },
     {
@@ -5060,7 +5323,7 @@
         "F-401"
       ],
       "risk": "safe",
-      "summary": "Screws, nuts, heat inserts, ball bearings and shafts from the built-in generators, at points, a sketch's points or earlier holes (F-401). They are references: measure clearances and seats against their faces f[<point>].<role>. They are in no volume, no check and no export, and they cut no hole.",
+      "summary": "Screws, nuts, heat inserts, ball bearings and shafts from the built-in generators, at points, a sketch's points or earlier holes (F-401). They are references, in no volume, check or export, and cut nothing: measure clearances and seats against their faces f[<point>].<role>.",
       "version": 1
     },
     {
@@ -5375,7 +5638,7 @@
         "F-902"
       ],
       "risk": "safe",
-      "summary": "Engraves or raises a label, a number or an arrow on a flat face (ACW-99). All of it must lie on the face. A mirror refuses text: give the other side its own.",
+      "summary": "Engraves or raises a label, a number or an arrow on a flat face. All of it must lie on the face. A mirror refuses text: give the other side its own.",
       "version": 1
     },
     {
@@ -5424,7 +5687,7 @@
         "additionalProperties": false,
         "properties": {
           "targets": {
-            "description": "The targets to move, by their names in targets.lock, each once.\nLeave it out to move every target the project uses whose printer and\nmaterial the library holds another calibration for.",
+            "description": "The targets to move, by name. Default: every one the project uses\nwhose printer and material the library holds another calibration\nfor.",
             "items": {
               "minLength": 1,
               "type": "string"
@@ -5507,7 +5770,7 @@
               "additionalProperties": false,
               "properties": {
                 "default": {
-                  "description": "The answer the app proposes; the user can take it with one click.",
+                  "description": "The answer you propose; the user takes it with one click.",
                   "minLength": 1,
                   "type": "string"
                 },
@@ -5550,7 +5813,7 @@
         "F-203"
       ],
       "risk": "safe",
-      "summary": "Clarify phase: at most 3 focused questions, each with a proposed default. The turn ends and waits for the user (F-203).",
+      "summary": "Asks the user at most 3 focused questions (F-203). The turn ends and waits for the answers.",
       "version": 1
     },
     {
@@ -5676,7 +5939,7 @@
               },
               {
                 "const": "best",
-                "description": "As laid down; if it was not, the way score_orientations puts first.",
+                "description": "As laid down, else the way score_orientations puts first.",
                 "type": "string"
               }
             ]
@@ -6302,7 +6565,7 @@
               },
               {
                 "const": "best",
-                "description": "As laid down; if it was not, the way score_orientations puts first.",
+                "description": "As laid down, else the way score_orientations puts first.",
                 "type": "string"
               }
             ]
@@ -6411,7 +6674,7 @@
               },
               {
                 "const": "best",
-                "description": "As laid down; if it was not, the way score_orientations puts first.",
+                "description": "As laid down, else the way score_orientations puts first.",
                 "type": "string"
               }
             ]
@@ -6489,6 +6752,86 @@
     {
       "effect": "read",
       "errors": [
+        "INVALID_INPUT"
+      ],
+      "example": {
+        "input": {
+          "text": "brushless motor"
+        },
+        "measure": {
+          "components": [
+            {
+              "body": "36 mm round, 52 mm long",
+              "category": "motor_brushless",
+              "holes": "6 x M3, threaded, 5.5 mm deep",
+              "id": "hobbywing-quicrun-3652sl-g2",
+              "name": "Hobbywing QuicRun 3652SL G2 4000KV",
+              "not_known": [
+                "the boss round the shaft"
+              ],
+              "not_measured": [
+                "the body",
+                "the shaft",
+                "the mounting holes"
+              ],
+              "shaft": "3.175 mm round, 15 mm long"
+            }
+          ]
+        }
+      },
+      "executor": [
+        "core",
+        "rules"
+      ],
+      "fit_critical": false,
+      "group": "component",
+      "id": "find_components@1",
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "text": {
+            "description": "Words of its kind, maker or model, such as servo.",
+            "maxLength": 100,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "measure": {
+        "additionalProperties": false,
+        "properties": {
+          "components": {
+            "description": "The best match first, 20 at most.",
+            "items": {
+              "$ref": "#/$defs/FoundComponent"
+            },
+            "type": "array"
+          },
+          "more_count": {
+            "description": "How many more match.",
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "components"
+        ],
+        "type": "object"
+      },
+      "name": "find_components",
+      "requirements": [
+        "F-400",
+        "F-402"
+      ],
+      "risk": "safe",
+      "summary": "Motors, servos, batteries and other bought parts in the user's library, with their sizes (F-400).",
+      "version": 1
+    },
+    {
+      "effect": "read",
+      "errors": [
         "INVALID_INPUT",
         "LIMIT_EXCEEDED",
         "WORKER_CRASHED"
@@ -6542,7 +6885,7 @@
             "$ref": "#/$defs/id"
           },
           "near_mm": {
-            "description": "Faces near this point of the part.",
+            "description": "Near this point of the part.",
             "items": {
               "$ref": "#/$defs/length_mm"
             },
@@ -6551,7 +6894,7 @@
             "type": "array"
           },
           "normal": {
-            "description": "Which way a face faces.",
+            "description": "Its outward normal.",
             "enum": [
               "+X",
               "-X",
@@ -6610,7 +6953,7 @@
         "F-110"
       ],
       "risk": "safe",
-      "summary": "Names of the faces that match a description (F-106): by feature, role, surface type, normal or position. A standard part's faces are listed only when feature names what added or copied it.",
+      "summary": "The names of faces (F-106), by feature, role, surface type, normal or position. A standard part's or component's are listed only when feature names what added or copied it.",
       "version": 1
     },
     {
@@ -6689,7 +7032,7 @@
           },
           "part": {
             "$ref": "#/$defs/id",
-            "description": "Only this part; every part when left out."
+            "description": "Only this part."
           }
         },
         "type": "object"
@@ -6752,7 +7095,7 @@
         "F-117"
       ],
       "risk": "safe",
-      "summary": "The model summary (F-307): parts, feature trees, parameters, the skeleton and the parts placed on it, targets, open warnings.",
+      "summary": "The model summary (F-307): parts, feature trees, parameters, skeleton, places, targets and open warnings.",
       "version": 1
     },
     {
@@ -7044,7 +7387,7 @@
           },
           "place": {
             "$ref": "#/$defs/id",
-            "description": "Where the part stands; as modeled when left out."
+            "description": "Where the part stands. Default: as modeled."
           },
           "refs": {
             "description": "Faces or edges; none for the whole part.",
@@ -7277,7 +7620,7 @@
         "F-800"
       ],
       "risk": "confirm",
-      "summary": "Opens a part in the user's slicer, such as Bambu Studio: writes the 3MF of export_slicer_3mf to exports/ and starts the slicer with it (F-509). The user picks the printer, filament and settings there, slices and prints; nothing prints by itself. In a build, call it after the last change: the slicer keeps the part as it was then.",
+      "summary": "Opens a part in the user's slicer, such as Bambu Studio: writes the 3MF of export_slicer_3mf to exports/ and starts the slicer with it (F-509). The user picks the printer, filament and settings there, slices and prints; nothing prints by itself. In a build, call it after the last change.",
       "version": 1
     },
     {
@@ -8304,22 +8647,15 @@
             "description": "The flat face to lay on the plate. Nothing of the part may reach\npast it."
           },
           "load": {
-            "description": "The axis of the model the part is mainly loaded along, for the\nscores of score_orientations and the check of sharp corners. auto,\nas at the start: the longer a side of the part, the more load along\nit, and no corner check.",
-            "oneOf": [
-              {
-                "enum": [
-                  "X",
-                  "Y",
-                  "Z"
-                ],
-                "type": "string"
-              },
-              {
-                "const": "auto",
-                "description": "The part's own shape says it: its long side.",
-                "type": "string"
-              }
-            ]
+            "description": "The axis of the model the part is mainly loaded along, for\nscore_orientations and the check of sharp corners. auto, as at the\nstart: the longer a side, the more load along it, and no such check.",
+            "enum": [
+              "X",
+              "Y",
+              "Z",
+              "auto",
+              null
+            ],
+            "type": "string"
           },
           "part": {
             "$ref": "#/$defs/id"
@@ -8758,7 +9094,7 @@
             "type": "string"
           },
           "refresh": {
-            "description": "true: take the printer, material and fit table values from the\nlibrary again, for every part made for this target. Without it a\ntarget the project has keeps the values it pinned.",
+            "description": "true: take its printer, material and fit table values from the\nlibrary again, for every part made for it.",
             "type": "boolean"
           }
         },
@@ -8892,7 +9228,7 @@
               "additionalProperties": false,
               "properties": {
                 "axis": {
-                  "description": "size: the axis of the part's bounding box.",
+                  "description": "size: the axis of the part's box.",
                   "enum": [
                     "X",
                     "Y",
@@ -8903,7 +9239,7 @@
                 },
                 "feature": {
                   "$ref": "#/$defs/id",
-                  "description": "hole: the feature that makes the holes, by the id its call gives\nit: an add_hole feature, an add_extrude that cuts circles, or an\nadd_pin or add_alignment_pin feature with `end` hole."
+                  "description": "hole: the feature that makes the holes: add_hole, an add_extrude that\ncuts circles, or add_pin or add_alignment_pin with `end` hole."
                 },
                 "hole_kind": {
                   "description": "hole: the kind of hole, as add_hole takes it. The hole of a pin has\nnone, and no size.",
@@ -8920,10 +9256,10 @@
                 },
                 "id": {
                   "$ref": "#/$defs/id",
-                  "description": "Unique in the plan, such as `length`."
+                  "description": "Unique in the plan."
                 },
                 "kind": {
-                  "description": "size: the part's extent along `axis`, within min_mm and max_mm.\nhole: every hole of `feature`, or its hole at `point`, is built,\nof `hole_kind` and `size` where given. Only a plain hole takes\nmin_mm and max_mm, for its diameter: the app's rules size every\nother hole. clearance: the shortest distance from the face\n`ref` to the face `to` is at least min_mm, and at most max_mm where\ngiven, but none to the floor of a hole whose depth the app decides.\nfits_target: the part fits its printer, as it prints or turned a\nquarter turn. checks_pass: every print check of the part passes. A\nwarning fails it, so leave it out for a part whose overhang is\nmeant, such as a snap hook's barb.",
+                  "description": "size: the part's extent along `axis`, within min_mm and max_mm.\nhole: every hole of `feature`, or its hole at `point`, is built,\nof `hole_kind` and `size` where given. Only a plain hole takes\nmin_mm and max_mm, for its diameter: the app's rules size every\nother hole. clearance: the shortest distance from the face\n`ref` to the face `to` is at least min_mm, and at most max_mm where\ngiven, but none to the floor of a hole whose depth the app decides.\nfits_target: the part fits its printer. checks_pass: every print\ncheck of the part passes. A warning fails it, so leave it out for a\npart whose overhang is meant, such as a snap hook's barb.",
                   "enum": [
                     "size",
                     "hole",
@@ -8942,8 +9278,7 @@
                   "type": "number"
                 },
                 "part": {
-                  "$ref": "#/$defs/id",
-                  "description": "The part it is about."
+                  "$ref": "#/$defs/id"
                 },
                 "point": {
                   "$ref": "#/$defs/id",
@@ -8951,7 +9286,7 @@
                 },
                 "ref": {
                   "$ref": "#/$defs/face_name",
-                  "description": "clearance: the face the distance is measured from, named as its\nfeature names it, or an alias. An extrude `base`\nnames `base.start` on its sketch's plane, `base.end` at its far end\nand `base.side[e]` for each line, arc or circle `e` of the sketch. A\nrect or slot `e` has `base.side[e.south]`, east, north and west, its\nlength running east, and `e.south_east` at a round corner; a polygon\nhas `e.s1`, `e.s2` and so on. A pocket is an extrude too: its floor is\nits `.end`, or its `.start` when it is symmetric. A hole feature\n`bolt` names `bolt[a].wall` at its point `a`, and its floor\n`bolt[a].floor`, `bolt[a].seat` for a bearing seat, or `bolt[a].nut`\nfor a captive nut's pocket; a through hole has none."
+                  "description": "clearance: the face to measure from, by its name or alias. An extrude `base`\nnames `base.start` on its sketch's plane, `base.end` at its far end\nand `base.side[e]` for each line, arc or circle `e` of the sketch. A\nrect or slot `e` has `base.side[e.south]`, east, north and west, its\nlength running east, and `e.south_east` at a round corner; a polygon\nhas `e.s1`, `e.s2` and so on. A pocket is an extrude too: its floor is\nits `.end`, or its `.start` when it is symmetric. A hole feature\n`bolt` names `bolt[a].wall` at its point `a`, and its floor\n`bolt[a].floor`, `bolt[a].seat` for a bearing seat, or `bolt[a].nut`\nfor a captive nut's pocket; a through hole has none."
                 },
                 "size": {
                   "description": "hole: the screw or bearing size, as add_hole takes it.",
@@ -8960,7 +9295,7 @@
                 },
                 "to": {
                   "$ref": "#/$defs/face_name",
-                  "description": "clearance: the face the distance is measured to, named as `ref` is."
+                  "description": "clearance: the face to measure to, named as `ref` is."
                 }
               },
               "required": [
@@ -9021,6 +9356,7 @@
                 "add_alignment_pin",
                 "add_boolean",
                 "add_chamfer",
+                "add_component",
                 "add_dovetail",
                 "add_extrude",
                 "add_fillet",
@@ -9086,7 +9422,7 @@
         "F-204"
       ],
       "risk": "safe",
-      "summary": "Plan phase: the plan card with the key sizes, the steps and the assertions that prove success, which the core evaluates in Verify (F-204, AD-18). The turn waits for the user's approval.",
+      "summary": "Plan phase: the plan card with key sizes, steps and the assertions that prove success, which the core evaluates in Verify (F-204, AD-18). The user approves it.",
       "version": 1
     },
     {
@@ -9166,7 +9502,7 @@
         "properties": {
           "a": {
             "additionalProperties": false,
-            "description": "The piece that carries the pins, tails or tabs.",
+            "description": "The piece with the pins, tails or tabs.",
             "properties": {
               "face": {
                 "$ref": "#/$defs/face_name",

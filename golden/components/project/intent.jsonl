@@ -1,0 +1,8 @@
+{"at":"2026-12-24T00:00:00Z","author":"user","feature":"plate","id":"m1","part":"motor_mount","schema_version":1,"text":"A square plate that holds the motor"}
+{"at":"2026-12-24T00:00:00Z","author":"user","feature":"motor","id":"m2","part":"motor_mount","schema_version":1,"text":"The motor the mount is made for, turned so its cables come out at the side"}
+{"at":"2026-12-24T00:00:00Z","author":"user","feature":"bore","id":"m3","part":"motor_mount","schema_version":1,"text":"The shaft and the boss round it run through here"}
+{"at":"2026-12-24T00:00:00Z","author":"user","feature":"screws","id":"m4","part":"motor_mount","schema_version":1,"text":"The screws go through the plate into the motor"}
+{"at":"2026-12-24T00:00:00Z","author":"user","feature":"tray","id":"s1","part":"servo_tray","schema_version":1,"text":"A tray across the car"}
+{"at":"2026-12-24T00:00:00Z","author":"user","feature":"servo","id":"s2","part":"servo_tray","schema_version":1,"text":"The steering servo hangs through the tray"}
+{"at":"2026-12-24T00:00:00Z","author":"user","feature":"window","id":"s3","part":"servo_tray","schema_version":1,"text":"The servo's body goes through here"}
+{"at":"2026-12-24T00:00:00Z","author":"user","feature":"screws","id":"s4","part":"servo_tray","schema_version":1,"text":"Screws through the servo's ears hold it"}

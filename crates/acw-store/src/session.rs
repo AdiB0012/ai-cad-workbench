@@ -220,7 +220,7 @@ pub fn load_state(project: &Project) -> Result<ProjectState, Error> {
         change = change.set_target(&name, target);
     }
     change = change.set_default_target(project.manifest.target.as_deref());
-    // Each of the two files is applied by itself, so an error names it.
+    // Each of these files is applied by itself, so an error names it.
     let layout_of = |file: &str, change: &ChangeSet| {
         ProjectState::new()
             .apply(change)
@@ -230,6 +230,11 @@ pub fn load_state(project: &Project) -> Result<ProjectState, Error> {
                 message: e.to_string(),
             })
     };
+    let mut components = ChangeSet::default();
+    for (id, spec) in project.read_components()? {
+        components = components.set_component(&id, spec);
+    }
+    layout_of(layout::COMPONENTS, &components)?;
     let mut skeleton = ChangeSet::default();
     for (name, element) in project.read_skeleton()? {
         skeleton = skeleton.set_element(&name, element);
@@ -240,7 +245,7 @@ pub fn load_state(project: &Project) -> Result<ProjectState, Error> {
         assembly = assembly.set_placement(&id, placement);
     }
     layout_of(layout::ASSEMBLY, &assembly)?;
-    change = change.then(&skeleton).then(&assembly);
+    change = change.then(&components).then(&skeleton).then(&assembly);
     let intents = project.root().join(layout::INTENT);
     if intents.is_file() {
         for (i, line) in read_text(&intents)?.lines().enumerate() {
@@ -294,6 +299,12 @@ pub fn save_state(project: &mut Project, state: &ProjectState) -> Result<(), Err
         state
             .targets()
             .map(|(name, target)| (name.to_string(), target.clone()))
+            .collect(),
+    )?;
+    project.write_components(
+        state
+            .components()
+            .map(|(id, spec)| (id.to_string(), spec.clone()))
             .collect(),
     )?;
     project.write_skeleton(

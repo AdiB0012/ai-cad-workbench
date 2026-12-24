@@ -91,7 +91,7 @@ impl Tool for AddText {
         risk: Risk::Safe,
         executor: &[Runs::Rules, Runs::Worker],
         fit_critical: false,
-        summary: "Engraves or raises a label, a number or an arrow on a flat face (ACW-99). All of it must lie on the face. A mirror refuses text: give the other side its own.",
+        summary: "Engraves or raises a label, a number or an arrow on a flat face. All of it must lie on the face. A mirror refuses text: give the other side its own.",
         requirements: &["F-101", "F-902"],
         errors: &FEATURE_ERRORS,
     };

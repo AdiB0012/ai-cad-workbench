@@ -1,5 +1,5 @@
 // The Design tool bar above the model (spec section 7, "Modes"; F-101,
-// F-902; docs/architecture.md, "Design tool bar"): its eight buttons as
+// F-902; docs/architecture.md, "Design tool bar"): its nine buttons as
 // registered actions, so the palette lists them too (NF-20), and the tools
 // each one offers. A button opens a form beside the view, which makes the
 // same calls as the right-click menu and the AI (AC-23). "New part" is here
@@ -17,7 +17,7 @@ export interface Way {
   label: MessageKey;
 }
 
-/** The buttons, in the order of the mockup, with what each makes. */
+/** The buttons, in the order of the mockup and then the components, with what each makes. */
 export const DESIGN_TOOLS = {
   // Its form is ShapeForm, as no schema can ask for a sketch's shapes.
   sketch: [
@@ -37,6 +37,8 @@ export const DESIGN_TOOLS = {
     { tool: 'add_pattern', group: 'polar', label: 'design.polar' },
   ],
   mirror: [{ tool: 'add_mirror', group: null, label: 'tool.add_mirror' }],
+  // F-400, F-404: what the user buys, from the component library.
+  component: [{ tool: 'add_component', group: null, label: 'tool.add_component' }],
 } as const satisfies Record<string, readonly Way[]>;
 
 export type DesignTool = keyof typeof DESIGN_TOOLS;

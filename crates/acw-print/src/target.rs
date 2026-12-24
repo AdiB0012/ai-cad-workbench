@@ -24,6 +24,7 @@
 use serde::{Deserialize, Serialize};
 
 use acw_rules::Material;
+use acw_rules::component::Component;
 use acw_rules::fit::{self, FitTable};
 
 use crate::error::Error;
@@ -273,6 +274,7 @@ pub struct Catalog {
     printers: Vec<PrinterProfile>,
     materials: Vec<Material>,
     calibrated: Vec<FitTable>,
+    components: Vec<Component>,
 }
 
 impl Catalog {
@@ -286,18 +288,26 @@ impl Catalog {
             printers,
             materials,
             calibrated,
+            components: Vec::new(),
         }
     }
 
-    /// The built-in printers and materials, with no calibration: what the
-    /// app pins from before the library opens. An error means broken
-    /// built-in data, which the tests rule out.
+    /// This catalog with the bought components a project can be built around
+    /// (F-400), in the order of the library.
+    pub fn with_components(self, components: Vec<Component>) -> Self {
+        Self { components, ..self }
+    }
+
+    /// The built-in printers, materials and components, with no calibration:
+    /// what the app pins from before the library opens. An error means
+    /// broken built-in data, which the tests rule out.
     pub fn builtin() -> Result<Self, Error> {
         Ok(Self::new(
             crate::builtin()?,
             acw_rules::builtin().map_err(Error::Rules)?,
             Vec::new(),
-        ))
+        )
+        .with_components(acw_rules::component::builtin().map_err(Error::Rules)?))
     }
 
     /// This catalog with the printers and materials that `targets` pin and
@@ -322,6 +332,10 @@ impl Catalog {
 
     pub fn materials(&self) -> &[Material] {
         &self.materials
+    }
+
+    pub fn components(&self) -> &[Component] {
+        &self.components
     }
 
     pub fn printer(&self, id: &str) -> Option<&PrinterProfile> {

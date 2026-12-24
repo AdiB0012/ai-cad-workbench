@@ -364,31 +364,46 @@ fn the_menu_and_the_ai_make_the_same_fillet_and_chamfer() {
 /// slots a few millimetres deep have a floor.
 fn bracket_for_pla(scratch: &Path) -> CommandPath {
     let mut path = open("bracket", scratch);
+    made_for_pla(&mut path);
+    let thicker = set(&mut path, "plate_t", "8 mm");
+    assert!(thicker.ok, "{thicker:?}");
+    path
+}
+
+/// Makes the project's parts for PLA on a P1S.
+fn made_for_pla(path: &mut CommandPath) {
     let target = json!({ "printer": "bambu-lab-p1s", "material": "pla" });
     let confirmation = path
         .registry()
         .check(&acw_tools::Context::user(), "set_target", &target)
         .ok()
         .map(|checked| acw_tools::Confirmation::user_clicked(&checked));
+    let targeted = by_hand(path, "set_target", &target, confirmation.as_ref());
+    assert!(targeted.ok, "{targeted:?}");
+}
+
+/// Calls `tool` as the window does, as one undo step.
+fn by_hand(
+    path: &mut CommandPath,
+    tool: &str,
+    input: &Value,
+    confirmation: Option<&acw_tools::Confirmation>,
+) -> Envelope {
     let based_on = path.transactions().revision();
-    let targeted = path.hand(
+    path.hand(
         Request {
-            tool: "set_target",
-            input: &target,
-            confirmation: confirmation.as_ref(),
+            tool,
+            input,
+            confirmation,
             at: "2026-12-22T10:00:00Z",
         },
-        "Target",
+        tool,
         based_on,
         &mut Sinks {
             journal: &mut NoJournal,
             log: &mut MemoryLog::default(),
         },
-    );
-    assert!(targeted.ok, "{targeted:?}");
-    let thicker = set(&mut path, "plate_t", "8 mm");
-    assert!(thicker.ok, "{thicker:?}");
-    path
+    )
 }
 
 #[test]
@@ -978,6 +993,147 @@ fn standard_parts_show_beside_the_bodies() {
         picked.reference,
         Some(json!({ "face": "bearing[c].outer" }))
     );
+}
+
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn components_show_beside_the_bodies() {
+    // ACW-106: a motor under its mount shows as what it is, bought.
+    let scratch = tempfile::tempdir().unwrap();
+    let (_, meshes) = viewed("components", scratch.path());
+    let mount = meshes.iter().find(|m| m.part == "motor_mount").unwrap();
+    let shown: Vec<(&str, bool)> = mount
+        .bodies
+        .iter()
+        .map(|b| (b.body.as_str(), b.standard_part))
+        .collect();
+    assert_eq!(shown, [("main", false), ("motor", true)]);
+    // A click on the motor names the feature that holds it (F-110).
+    let motor = &mount.bodies[1];
+    let shaft = motor
+        .faces
+        .iter()
+        .position(|names| names.iter().any(|n| n == "motor.side[shaft]"))
+        .unwrap();
+    let picked = resolve(
+        &Target::Face {
+            handle: motor.handle.clone(),
+            face: shaft,
+            part: None,
+        },
+        &meshes,
+    )
+    .unwrap();
+    assert_eq!(
+        picked.reference,
+        Some(json!({ "face": "motor.side[shaft]" }))
+    );
+}
+
+/// The motor of these tests: 36 mm round, with six M3 holes on a 25.4 mm
+/// circle, 60 degrees apart, and a 3.175 mm shaft.
+const MOTOR: &str = "hobbywing-quicrun-3652sl-g2";
+
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn the_window_and_the_ai_put_a_motor_s_holes_where_the_motor_has_them() {
+    // ACW-106, "Done when": a mount for my motor takes its holes from the
+    // library. The plate of the golden mount, plain again, gets the motor
+    // on its top and then the holes for the motor's screws.
+    let scratch = tempfile::tempdir().unwrap();
+    let mut path = open("components", scratch.path());
+    made_for_pla(&mut path);
+    for id in ["screws", "bore", "motor"] {
+        let gone = json!({ "part": "motor_mount", "id": id });
+        let gone = by_hand(&mut path, "delete_feature", &gone, None);
+        assert!(gone.ok, "{id}: {gone:?}");
+    }
+    let motor = json!({ "part": "motor_mount", "id": "motor", "intent": "The motor to hold",
+        "component": MOTOR, "on": { "face": "plate.end" } });
+    let done = by_hand(&mut path, "add_component", &motor, None);
+    assert!(done.ok, "{done:?}");
+    // It is bought: nothing of the part changes, and the sizes nobody has
+    // measured are said.
+    assert_eq!(done.measure.get("volume_change_mm3"), None, "{done:?}");
+    assert!(
+        done.warnings
+            .iter()
+            .any(|w| w.code == "COMPONENT_UNMEASURED"),
+        "{:?}",
+        done.warnings
+    );
+    let holes = done.measure["holes"].as_array().unwrap();
+    assert_eq!(holes.len(), 1);
+    assert_eq!(holes[0]["ids"].as_array().unwrap().len(), 6);
+
+    let input = |id: &str, why: &str| {
+        json!({ "part": "motor_mount", "id": id, "intent": why,
+                "on": { "face": "plate.end" }, "kind": "clearance", "size": "M3",
+                "at": { "component": "motor", "item": "mount.holes" } })
+    };
+    let measure = same_by_hand_and_by_ai(&mut path, "add_hole", &input, "[m1].wall");
+    assert_eq!(measure["faces_made"].as_array().unwrap().len(), 6);
+}
+
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn verify_holds_a_mount_s_holes_against_the_motor_s_own() {
+    // ACW-106, "Done when": Verify checks the hole pattern against the spec,
+    // without a word of it in the plan.
+    use acw_agent::{Depth, PlanInput, Status};
+    use acw_tools::Phase;
+
+    let scratch = tempfile::tempdir().unwrap();
+    let mut path = open("components", scratch.path());
+    let plan: PlanInput = serde_json::from_value(json!({
+        "steps": ["A mount for the motor"],
+        "assertions": [{ "id": "thick", "kind": "size", "part": "motor_mount", "axis": "Z",
+            "min_mm": 4.99, "max_mm": 5.01 }]
+    }))
+    .unwrap();
+    let agent = Context::agent(Phase::Act);
+    let mut log = MemoryLog::default();
+    let revision = path.transactions().revision();
+    path.begin(&agent, revision, "2026-12-24T10:00:00Z", &mut log)
+        .unwrap();
+    let mut change = |path: &mut CommandPath, set: Value| {
+        let done = path.call(
+            &agent,
+            Request {
+                tool: "set_feature",
+                input: &json!({ "part": "motor_mount", "id": "screws", "set": set }),
+                confirmation: None,
+                at: "2026-12-24T10:00:00Z",
+            },
+            &mut log,
+        );
+        assert!(done.ok, "{done:?}");
+        let checks = path.verify(&plan, Depth::Full, None).checks;
+        assert_eq!(checks[0].status, Status::Passed, "{checks:?}");
+        let found = checks
+            .iter()
+            .find(|c| c.id == "components.motor_mount.motor")
+            .unwrap_or_else(|| panic!("no check of the motor: {checks:?}"));
+        (found.status, found.detail.clone().unwrap_or_default())
+    };
+
+    let (status, said) = change(&mut path, json!({ "diameter_mm": 3.5 }));
+    assert_eq!(status, Status::Passed, "{said}");
+    // It passes, and still says that nobody has measured the motor.
+    assert!(said.contains("measured"), "{said}");
+
+    // Too narrow for an M3 screw.
+    let (status, said) = change(&mut path, json!({ "diameter_mm": 2.9 }));
+    assert_eq!(status, Status::Failed, "{said}");
+
+    // Typed positions a millimetre further out than the motor has them.
+    let round = |k: f64| {
+        let (sin, cos) = (k * PI / 3.0).sin_cos();
+        json!({ "id": format!("t{k}"), "at_mm": [13.7 * cos, 13.7 * sin] })
+    };
+    let typed: Vec<Value> = (0..6).map(|k| round(f64::from(k))).collect();
+    let (status, said) = change(&mut path, json!({ "diameter_mm": 3.4, "at": typed }));
+    assert_eq!(status, Status::Failed, "{said}");
 }
 
 #[test]

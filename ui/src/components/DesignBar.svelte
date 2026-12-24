@@ -42,7 +42,7 @@
     display: flex;
     align-items: center;
     gap: 5px;
-    padding: 5px 9px;
+    padding: 5px 6px;
   }
   .bar :global(.tb[aria-pressed='true']) {
     background: var(--accent-soft);
@@ -56,7 +56,7 @@
     color: inherit;
   }
   /* A narrow view keeps the names, as the mockup shows them. The German ones are longer. */
-  @container (min-width: 780px) {
+  @container (min-width: 800px) {
     .icon {
       display: flex;
     }
@@ -64,9 +64,19 @@
       display: none;
     }
   }
-  @container (min-width: 940px) {
+  @container (min-width: 865px) {
+    .bar:not(:lang(de)) :global(.tb) {
+      padding: 5px 9px;
+    }
+  }
+  @container (min-width: 910px) {
     .icon:lang(de) {
       display: flex;
+    }
+  }
+  @container (min-width: 965px) {
+    .bar :global(.tb) {
+      padding: 5px 9px;
     }
   }
 </style>

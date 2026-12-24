@@ -413,12 +413,13 @@
           "additionalProperties": false,
           "properties": {
             "component": {
-              "type": "string",
-              "pattern": "^[a-z0-9][a-z0-9_.-]*$"
+              "$ref": "#/$defs/id"
             },
             "item": {
-              "type": "string",
-              "pattern": "^[a-z][a-z0-9_.]*$"
+              "enum": [
+                "mount.holes",
+                "shaft"
+              ]
             }
           }
         }
@@ -707,6 +708,7 @@
             "mirror",
             "hole",
             "standard_part",
+            "component",
             "pin",
             "alignment_pin",
             "dovetail",
@@ -871,6 +873,18 @@
           },
           "then": {
             "$ref": "#/$defs/standard_part"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "component"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/component"
           }
         },
         {
@@ -1657,6 +1671,45 @@
         }
       },
       "unevaluatedProperties": false
+    },
+    "component": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/common"
+        }
+      ],
+      "required": [
+        "component",
+        "on"
+      ],
+      "properties": {
+        "component": {
+          "description": "The component's id in components.lock, which is its id in the library.",
+          "type": "string",
+          "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+        },
+        "on": {
+          "$ref": "#/$defs/plane_ref"
+        },
+        "at": {
+          "$ref": "#/$defs/point"
+        },
+        "turn": {
+          "$ref": "#/$defs/quantity"
+        },
+        "offset": {
+          "$ref": "#/$defs/quantity"
+        },
+        "reverse": {
+          "type": "boolean"
+        }
+      },
+      "unevaluatedProperties": false,
+      "not": {
+        "required": [
+          "body"
+        ]
+      }
     },
     "pin": {
       "description": "Pin joints (F-503): pins standing out of a planar face, or the holes they go into. The core sizes a hole from the fit table (AD-04).",

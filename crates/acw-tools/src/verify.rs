@@ -33,6 +33,12 @@
 //!   parts still rebuild when it moves a little one way or the other. Its
 //!   check comes after the assertions, as `parameters.<name>`; an
 //!   assertion's id holds no period, so the two cannot meet.
+//! - **A component is held where its spec says.** In each part the plan's
+//!   assertions name, code checks every bought component on its own, as
+//!   `components.<part>.<feature>`: the part's holes meet the component's
+//!   mounting holes and let the screws in, and nothing is where its shaft
+//!   or its body goes (F-404; [`crate::mounting`]). The model writes no
+//!   assertion for it, so it cannot leave it out.
 //! - **After each step, only what is kept.** [`Depth::Quick`] reads the
 //!   rebuilds the gate kept and asks the kernel nothing, so it is cheap
 //!   enough to run after every call of a turn. What needs the kernel, and
@@ -92,7 +98,8 @@ pub enum Status {
 /// One assertion as Verify found it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Check {
-    /// The assertion's id in the plan, or `parameters.<name>` for a key size.
+    /// The assertion's id in the plan, `parameters.<name>` for a key size, or
+    /// `components.<part>.<feature>` for a bought component.
     pub id: String,
     pub status: Status,
     /// The length code measured, in mm: the extent for `size`, the
@@ -123,7 +130,7 @@ impl Check {
 }
 
 /// The plan's assertions as Verify found them, in the plan's order, then
-/// its key sizes.
+/// its key sizes and the components its parts hold.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Verdict {
     pub checks: Vec<Check>,
@@ -169,6 +176,12 @@ pub fn verify(
         .collect();
     if depth == Depth::Full && parts.is_none() {
         checks.extend(plan.key_sizes().map(|p| key_size(p, state, gate)));
+        let named: BTreeSet<&str> = plan
+            .assertions
+            .iter()
+            .filter_map(|a| a.part.as_ref().map(|part| part.as_str()))
+            .collect();
+        checks.extend(crate::mounting::checks(&named, state, gate));
     }
     Verdict { checks }
 }
@@ -857,7 +870,7 @@ fn bounded(id: &str, measured: f64, a: &Assertion, what: &str) -> Check {
 }
 
 /// A length as people read it: to the thousandth of a millimetre.
-fn round(mm: f64) -> String {
+pub(crate) fn round(mm: f64) -> String {
     let text = format!("{mm:.3}");
     let text = text.trim_end_matches('0').trim_end_matches('.');
     if text == "-0" {

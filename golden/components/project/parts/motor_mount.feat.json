@@ -1,0 +1,79 @@
+{
+  "aliases": {
+    "can": "motor.outer"
+  },
+  "bodies": [
+    "main"
+  ],
+  "features": [
+    {
+      "entities": [
+        {
+          "id": "r",
+          "rect": {
+            "centre": [
+              "0 mm",
+              "0 mm"
+            ],
+            "length": "mount_w",
+            "width": "mount_w"
+          }
+        }
+      ],
+      "id": "outline",
+      "intent": "m1",
+      "on": {
+        "plane": "XY"
+      },
+      "type": "sketch"
+    },
+    {
+      "distance": "mount_t",
+      "id": "plate",
+      "intent": "m1",
+      "operation": "new",
+      "profile": "outline",
+      "type": "extrude"
+    },
+    {
+      "component": "hobbywing-quicrun-3652sl-g2",
+      "id": "motor",
+      "intent": "m2",
+      "on": {
+        "face": "plate.end"
+      },
+      "turn": "motor_turn",
+      "type": "component"
+    },
+    {
+      "at": {
+        "component": "motor",
+        "item": "shaft"
+      },
+      "diameter": "13 mm",
+      "id": "bore",
+      "intent": "m3",
+      "kind": "plain",
+      "on": {
+        "face": "plate.end"
+      },
+      "type": "hole"
+    },
+    {
+      "at": {
+        "component": "motor",
+        "item": "mount.holes"
+      },
+      "diameter": "3.4 mm",
+      "id": "screws",
+      "intent": "m4",
+      "kind": "plain",
+      "on": {
+        "face": "plate.end"
+      },
+      "type": "hole"
+    }
+  ],
+  "part": "motor_mount",
+  "schema_version": 1
+}

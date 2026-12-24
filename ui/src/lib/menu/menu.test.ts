@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import LIBRARY from '../core/mock-components.json';
 import MENU_TOOLS from '../core/mock-tools.json';
-import type { FeatureView, MenuTool, PartMesh, PartView, Selected } from '../core/types';
+import type { ComponentView, FeatureView, MenuTool, PartMesh, PartView, Selected } from '../core/types';
 import { MOCK_MODELED as MODELED } from '../core/mock-lifecycle';
 import { optionName } from './actions';
 import { DESIGN_BUTTONS, DESIGN_TOOLS, type Way } from './design-bar';
@@ -8,6 +9,7 @@ import {
   barForm,
   bodyAfter,
   choicesOf,
+  componentPoints,
   cutsAway,
   formFor,
   formsFor,
@@ -35,6 +37,10 @@ const tool = (name: string): MenuTool => {
   if (!found) throw new Error(`no tool ${name}`);
   return found;
 };
+
+const library = LIBRARY.components as unknown as ComponentView[];
+const MOTOR = 'hobbywing-quicrun-3652sl-g2';
+const SERVO = 'hitec-hs-422';
 
 const face = (name: string, part = 'plate'): Selected => ({ part, kind: 'face', reference: { face: name } });
 const edge = (a: string, b: string, part = 'plate'): Selected => ({ part, kind: 'edge', reference: { edge: [a, b] } });
@@ -155,7 +161,7 @@ describe('schema', () => {
       size: { kind: 'text' },
       diameter_mm: { kind: 'quantity', words: [] },
       depth_mm: { kind: 'quantity', words: ['through'] },
-      at: { kind: 'position' },
+      at: { kind: 'position', component: true },
     });
     // An optional choice lists null; the form leaves the field out instead.
     expect(kinds('add_shell').direction).toEqual({ kind: 'choice', options: ['inward', 'outward'] });
@@ -183,7 +189,7 @@ describe('the menu for a selection', () => {
   it('offers the tools that take every selected thing', () => {
     expect(names(edge('base.end', 'base.side[a]'))).toEqual(['add_fillet', 'add_chamfer', 'add_revolve']);
     expect(names(edge('base.end', 'base.side[a]'), edge('base.end', 'base.side[b]'))).toEqual(['add_fillet', 'add_chamfer']);
-    expect(names(face('base.end'))).toEqual(['add_hole', 'add_pin', 'add_alignment_pin', 'add_snap_fit', 'add_standard_part', 'add_text', 'add_shell', 'add_mirror', 'set_alias', 'set_orientation']);
+    expect(names(face('base.end'))).toEqual(['add_hole', 'add_pin', 'add_alignment_pin', 'add_snap_fit', 'add_standard_part', 'add_component', 'add_text', 'add_shell', 'add_mirror', 'set_alias', 'set_orientation']);
     expect(names(face('base.end'), face('base.side[a]'))).toEqual(['add_shell']);
     // A sketch needs entities, and a dovetail two points, which a short form cannot ask for.
     expect(names(face('base.end'))).not.toContain('add_sketch');
@@ -215,7 +221,7 @@ describe('the menu for a selection', () => {
     // A standard part is no body, so nothing changes it, but the next part may stand on it.
     expect(target(face('axle_bearing[c].end')).body).toBeNull();
     // It is not printed either, so the part cannot lie on it.
-    expect(names(face('axle_bearing[c].end'))).toEqual(['add_standard_part', 'set_alias']);
+    expect(names(face('axle_bearing[c].end'))).toEqual(['add_standard_part', 'add_component', 'set_alias']);
     expect(targetOf([face('axle_bearing[c].end')], [mesh({}, { axle_bearing: ['axle_bearing[c].end'] })])?.body).toBeNull();
     const form = formFor(tool('add_fillet'), target(edge('pin.end', 'pin.side[c]')))!;
     expect(inputOf(form, { ...startValues(form, PART, 'Fillet'), radius_mm: '1' }, [])).toMatchObject({ body: 'cutter' });
@@ -371,6 +377,7 @@ describe('a tool form', () => {
       alias: 'top',
       text: 'L',
       height_mm: '5',
+      component: SERVO,
     };
     for (const selection of [[edge('base.end', 'base.side[a]')], [face('base.end')]]) {
       for (const form of formsFor(TOOLS, target(...selection))) {
@@ -604,6 +611,39 @@ describe("the tool bar's forms", () => {
     });
   });
 
+  it('put a component on a base plane or a face, with one offset (F-404)', () => {
+    const empty: PartView = { ...PART, features: [] };
+    const form = formOn('add_component', empty, []);
+    expect(form.asks.map((ask) => ask.name)).toEqual(['component', 'on', 'offset_mm', 'reverse', 'turn_deg', 'at_mm']);
+    expect(send(form, empty, { on: 'XY' })).toBeNull();
+    const alone = send(form, empty, { component: SERVO, on: 'XY' });
+    expect(alone).toEqual({ part: 'plate', id: 'component_1', intent: 'By hand', component: SERVO, on: { plane: 'XY' }, at_mm: [0, 0] });
+    expect(holds(tool('add_component').input, alone)).toBe(true);
+    const onTop = formOn('add_component', PART, [face('base.end')]);
+    expect(send(onTop, PART, { component: SERVO, turn_deg: '90', reverse: true })).toMatchObject({ on: { face: 'base.end' }, turn_deg: 90, reverse: true });
+  });
+
+  it('drill at the mounting holes or the shaft of a component in the part (F-404)', () => {
+    const at = (part: PartView) => componentPoints(part, library).map((points) => points.word);
+    const placed = (id: string, component: string, suppressed = false) => ({ ...feature(id, 'component', { component }), suppressed });
+    const part = plate(placed('motor', MOTOR), placed('spare', MOTOR, true), placed('steering', SERVO));
+    // Nobody knows where the servo's holes and shaft are, so it offers none.
+    expect(at(part)).toEqual(['motor/mount.holes', 'motor/shaft']);
+    // One the library does not hold came with the project: the core says what it has.
+    expect(at(plate(placed('pack', 'my-battery')))).toEqual(['pack/mount.holes', 'pack/shaft']);
+    expect(at(PART)).toEqual([]);
+
+    const form = formOn('add_hole', part, [face('base.end')]);
+    const screws = send(form, part, { kind: 'clearance', size: 'M3', at: 'motor/mount.holes' });
+    expect(screws).toMatchObject({ on: { face: 'base.end' }, at: { component: 'motor', item: 'mount.holes' } });
+    expect(holds(tool('add_hole').input, screws)).toBe(true);
+    // An undo that takes the motor away leaves the form asking for positions.
+    expect(stillOffered(form, PART, { at: 'motor/shaft' }).at).toEqual(['', '']);
+    expect(stillOffered(form, part, { at: 'motor/shaft' }).at).toBe('motor/shaft');
+    // A pin takes no component: it has no holes to be at.
+    expect(formOn('add_pin', part, [face('base.end')]).asks.find((ask) => ask.name === 'at')?.kind).toEqual({ kind: 'position', component: false });
+  });
+
   it('say when a cut from a sketch on a face would miss the part', () => {
     const part = plate(feature('pocket', 'sketch', { on: { face: 'base.end' } }));
     const cut = { profile: 'pocket', operation: 'cut', direction: '' };
@@ -633,6 +673,8 @@ describe("the tool bar's forms", () => {
       'linear.spacing_mm': '5',
       'polar.axis': 'Z',
       'polar.count': '3',
+      component: SERVO,
+      on: 'XY',
     };
     for (const button of DESIGN_BUTTONS) {
       const ways: readonly Way[] = DESIGN_TOOLS[button];

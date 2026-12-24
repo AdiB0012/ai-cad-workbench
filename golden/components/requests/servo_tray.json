@@ -1,0 +1,282 @@
+{
+  "features": [
+    {
+      "at_mm": [
+        10.0,
+        0.0
+      ],
+      "hash": "a0964100c3355bf058521119e46c0a4dacfa2c952f1500acc2fd40d823ced9f9",
+      "id": "servo",
+      "offset_mm": 0.0,
+      "on": {
+        "offset_mm": 3.0,
+        "plane": "XY"
+      },
+      "reverse": false,
+      "solid": {
+        "body": {
+          "from_mm": -27.0,
+          "size_mm": [
+            40.0,
+            20.0
+          ],
+          "to_mm": 10.0
+        },
+        "flange": {
+          "size_mm": [
+            54.0,
+            20.0
+          ],
+          "to_mm": 2.5
+        },
+        "holes": [
+          {
+            "at_mm": [
+              -24.75,
+              -5.0
+            ],
+            "d_mm": 4.5,
+            "floor": false,
+            "from_mm": 0.0,
+            "id": "m1",
+            "to_mm": 2.5
+          },
+          {
+            "at_mm": [
+              24.75,
+              -5.0
+            ],
+            "d_mm": 4.5,
+            "floor": false,
+            "from_mm": 0.0,
+            "id": "m2",
+            "to_mm": 2.5
+          },
+          {
+            "at_mm": [
+              24.75,
+              5.0
+            ],
+            "d_mm": 4.5,
+            "floor": false,
+            "from_mm": 0.0,
+            "id": "m3",
+            "to_mm": 2.5
+          },
+          {
+            "at_mm": [
+              -24.75,
+              5.0
+            ],
+            "d_mm": 4.5,
+            "floor": false,
+            "from_mm": 0.0,
+            "id": "m4",
+            "to_mm": 2.5
+          }
+        ],
+        "shaft": {
+          "d_mm": 6.0,
+          "from_mm": 10.0,
+          "to_mm": 14.0,
+          "x_mm": 10.0
+        }
+      },
+      "turn_deg": 180.0,
+      "type": "component"
+    },
+    {
+      "body": "main",
+      "entities": [
+        {
+          "id": "r.south",
+          "line": {
+            "from_mm": [
+              -40.0,
+              -20.0
+            ],
+            "to_mm": [
+              40.0,
+              -20.0
+            ]
+          }
+        },
+        {
+          "id": "r.east",
+          "line": {
+            "from_mm": [
+              40.0,
+              -20.0
+            ],
+            "to_mm": [
+              40.0,
+              20.0
+            ]
+          }
+        },
+        {
+          "id": "r.north",
+          "line": {
+            "from_mm": [
+              40.0,
+              20.0
+            ],
+            "to_mm": [
+              -40.0,
+              20.0
+            ]
+          }
+        },
+        {
+          "id": "r.west",
+          "line": {
+            "from_mm": [
+              -40.0,
+              20.0
+            ],
+            "to_mm": [
+              -40.0,
+              -20.0
+            ]
+          }
+        }
+      ],
+      "hash": "84db1b32784cba2a0be53c9f36d05d42bc2b3b95eb5d8d4bc966c55d42bdd42e",
+      "id": "outline",
+      "on": {
+        "offset_mm": 0.0,
+        "plane": "XY"
+      },
+      "type": "sketch"
+    },
+    {
+      "body": "main",
+      "direction": "normal",
+      "distance_mm": 3.0,
+      "hash": "9fd8ecfc41326b2b96b98d7f975b48bb53cc45c630e316d19795a3a481dafb30",
+      "id": "tray",
+      "operation": "new",
+      "profile": "outline",
+      "type": "extrude"
+    },
+    {
+      "body": "main",
+      "entities": [
+        {
+          "id": "w.south",
+          "line": {
+            "from_mm": [
+              -10.5,
+              -10.5
+            ],
+            "to_mm": [
+              30.5,
+              -10.5
+            ]
+          }
+        },
+        {
+          "id": "w.east",
+          "line": {
+            "from_mm": [
+              30.5,
+              -10.5
+            ],
+            "to_mm": [
+              30.5,
+              10.5
+            ]
+          }
+        },
+        {
+          "id": "w.north",
+          "line": {
+            "from_mm": [
+              30.5,
+              10.5
+            ],
+            "to_mm": [
+              -10.5,
+              10.5
+            ]
+          }
+        },
+        {
+          "id": "w.west",
+          "line": {
+            "from_mm": [
+              -10.5,
+              10.5
+            ],
+            "to_mm": [
+              -10.5,
+              -10.5
+            ]
+          }
+        }
+      ],
+      "hash": "d86631ae2d14400008062aa0d117f16e3b7eb5adb31ed1606c92b1eb99ab3353",
+      "id": "window_outline",
+      "on": {
+        "expect": "one",
+        "face": "tray.end"
+      },
+      "type": "sketch"
+    },
+    {
+      "body": "main",
+      "direction": "reverse",
+      "hash": "41472997b9197c747778e3092f4e0e0845ae242e0986cb676d054ea323b58ad2",
+      "id": "window",
+      "operation": "cut",
+      "profile": "window_outline",
+      "through": true,
+      "type": "extrude"
+    },
+    {
+      "body": "main",
+      "component": "servo",
+      "diameter_mm": 3.3,
+      "hash": "5709cad798bc1d63aed685d63e9d7438a5e2e82ef2f0962a33fdeecabe6165bb",
+      "id": "screws",
+      "kind": "plain",
+      "on": {
+        "expect": "one",
+        "face": "tray.end"
+      },
+      "points": [
+        {
+          "at_mm": [
+            -24.75,
+            -5.0
+          ],
+          "id": "m1"
+        },
+        {
+          "at_mm": [
+            24.75,
+            -5.0
+          ],
+          "id": "m2"
+        },
+        {
+          "at_mm": [
+            24.75,
+            5.0
+          ],
+          "id": "m3"
+        },
+        {
+          "at_mm": [
+            -24.75,
+            5.0
+          ],
+          "id": "m4"
+        }
+      ],
+      "through": true,
+      "type": "hole"
+    }
+  ],
+  "part": "servo_tray"
+}

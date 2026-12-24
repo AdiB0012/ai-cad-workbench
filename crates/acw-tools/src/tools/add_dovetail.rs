@@ -22,9 +22,8 @@ pub struct AddDovetail;
 #[serde(rename_all = "snake_case")]
 #[schemars(inline)]
 pub enum DovetailEnd {
-    /// The tail, a rail standing on the face, widest at its top.
+    // No texts for the model: the tool's summary says them (F-307).
     Tail,
-    /// The slot the tail slides into, cut into the face.
     Slot,
 }
 
@@ -40,8 +39,7 @@ pub struct AddDovetailInput {
     pub on: FaceRef,
     /// Where the run starts, in the face's frame.
     pub from_mm: Point,
-    /// Where the run ends, in the face's frame. A slot runs on past both
-    /// ends by the fit, so the tail fits its whole length.
+    /// Where the run ends, in the face's frame.
     pub to_mm: Point,
     pub end: DovetailEnd,
     /// The tail's height.
@@ -97,7 +95,7 @@ impl Tool for AddDovetail {
         risk: Risk::Safe,
         executor: &[Runs::Rules, Runs::Worker],
         fit_critical: true,
-        summary: "A dovetail joint by size and fit class (F-503). Each end is a call on its own part, with the same run, depth, width and fit: end tail builds a rail standing on the face, widening along 60 degree flanks; end slot cuts the slot it slides into, which the rules engine makes wider, deeper and longer by the fit from the part's fit table (AD-04, AD-13).",
+        summary: "A dovetail joint by size and fit class (F-503). Each end is a call on its own part, with the same run, depth, width and fit: end tail builds a rail standing on the face, widening along 60 degree flanks; end slot cuts the slot it slides into, wider, deeper and longer by the fit (AD-04, AD-13).",
         requirements: &["F-503", "F-501", "F-101"],
         errors: &FEATURE_ERRORS,
     };

@@ -1,0 +1,261 @@
+{
+  "features": [
+    {
+      "body": "main",
+      "entities": [
+        {
+          "id": "r.south",
+          "line": {
+            "from_mm": [
+              -25.0,
+              -25.0
+            ],
+            "to_mm": [
+              25.0,
+              -25.0
+            ]
+          }
+        },
+        {
+          "id": "r.east",
+          "line": {
+            "from_mm": [
+              25.0,
+              -25.0
+            ],
+            "to_mm": [
+              25.0,
+              25.0
+            ]
+          }
+        },
+        {
+          "id": "r.north",
+          "line": {
+            "from_mm": [
+              25.0,
+              25.0
+            ],
+            "to_mm": [
+              -25.0,
+              25.0
+            ]
+          }
+        },
+        {
+          "id": "r.west",
+          "line": {
+            "from_mm": [
+              -25.0,
+              25.0
+            ],
+            "to_mm": [
+              -25.0,
+              -25.0
+            ]
+          }
+        }
+      ],
+      "hash": "95c166a32f2f86c7606e10561be7cb9547494412b6de0baefe627b3b742192c7",
+      "id": "outline",
+      "on": {
+        "offset_mm": 0.0,
+        "plane": "XY"
+      },
+      "type": "sketch"
+    },
+    {
+      "body": "main",
+      "direction": "normal",
+      "distance_mm": 5.0,
+      "hash": "dde459095f3d0770abb92203bb9a58271f9bfde3bcd3ac34f69d2d86620cbf1c",
+      "id": "plate",
+      "operation": "new",
+      "profile": "outline",
+      "type": "extrude"
+    },
+    {
+      "at_mm": [
+        0.0,
+        0.0
+      ],
+      "hash": "aa4aedc3cdcd26408b6673304ebb21ab2666986af88c6a169c625e6c7e896742",
+      "id": "motor",
+      "offset_mm": 0.0,
+      "on": {
+        "expect": "one",
+        "face": "plate.end"
+      },
+      "reverse": false,
+      "solid": {
+        "body": {
+          "d_mm": 36.0,
+          "from_mm": 0.0,
+          "to_mm": 52.0
+        },
+        "holes": [
+          {
+            "at_mm": [
+              12.7,
+              0.0
+            ],
+            "d_mm": 3.0,
+            "floor": true,
+            "from_mm": 0.0,
+            "id": "m1",
+            "to_mm": 5.5
+          },
+          {
+            "at_mm": [
+              6.35,
+              10.998523
+            ],
+            "d_mm": 3.0,
+            "floor": true,
+            "from_mm": 0.0,
+            "id": "m2",
+            "to_mm": 5.5
+          },
+          {
+            "at_mm": [
+              -6.35,
+              10.998523
+            ],
+            "d_mm": 3.0,
+            "floor": true,
+            "from_mm": 0.0,
+            "id": "m3",
+            "to_mm": 5.5
+          },
+          {
+            "at_mm": [
+              -12.7,
+              0.0
+            ],
+            "d_mm": 3.0,
+            "floor": true,
+            "from_mm": 0.0,
+            "id": "m4",
+            "to_mm": 5.5
+          },
+          {
+            "at_mm": [
+              -6.35,
+              -10.998523
+            ],
+            "d_mm": 3.0,
+            "floor": true,
+            "from_mm": 0.0,
+            "id": "m5",
+            "to_mm": 5.5
+          },
+          {
+            "at_mm": [
+              6.35,
+              -10.998523
+            ],
+            "d_mm": 3.0,
+            "floor": true,
+            "from_mm": 0.0,
+            "id": "m6",
+            "to_mm": 5.5
+          }
+        ],
+        "shaft": {
+          "d_mm": 3.175,
+          "flat": {
+            "across_mm": 2.8,
+            "from_mm": -3.0
+          },
+          "from_mm": 0.0,
+          "to_mm": -15.0,
+          "x_mm": 0.0
+        }
+      },
+      "turn_deg": 15.0,
+      "type": "component"
+    },
+    {
+      "body": "main",
+      "component": "motor",
+      "diameter_mm": 13.0,
+      "hash": "41cd6023731739e31aa277f5ff62ce6fc11769542d96f02c4ab7d525b330351a",
+      "id": "bore",
+      "kind": "plain",
+      "on": {
+        "expect": "one",
+        "face": "plate.end"
+      },
+      "points": [
+        {
+          "at_mm": [
+            0.0,
+            0.0
+          ],
+          "id": "shaft"
+        }
+      ],
+      "through": true,
+      "type": "hole"
+    },
+    {
+      "body": "main",
+      "component": "motor",
+      "diameter_mm": 3.4,
+      "hash": "b2d620d27993d52beecaf3b3bf7eb3a7c200ad3cd2785a4e2c53830d551a9bf6",
+      "id": "screws",
+      "kind": "plain",
+      "on": {
+        "expect": "one",
+        "face": "plate.end"
+      },
+      "points": [
+        {
+          "at_mm": [
+            12.7,
+            0.0
+          ],
+          "id": "m1"
+        },
+        {
+          "at_mm": [
+            6.35,
+            10.998523
+          ],
+          "id": "m2"
+        },
+        {
+          "at_mm": [
+            -6.35,
+            10.998523
+          ],
+          "id": "m3"
+        },
+        {
+          "at_mm": [
+            -12.7,
+            0.0
+          ],
+          "id": "m4"
+        },
+        {
+          "at_mm": [
+            -6.35,
+            -10.998523
+          ],
+          "id": "m5"
+        },
+        {
+          "at_mm": [
+            6.35,
+            -10.998523
+          ],
+          "id": "m6"
+        }
+      ],
+      "through": true,
+      "type": "hole"
+    }
+  ],
+  "part": "motor_mount"
+}

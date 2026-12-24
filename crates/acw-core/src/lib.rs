@@ -22,6 +22,7 @@
 //!   (F-401).
 //! - [`skeleton`]: the project's named planes, axes and points (F-117).
 //! - [`assembly`]: placed parts, and where each one stands (F-111).
+//! - [`component`]: a bought component in a part, by its spec (F-407).
 //! - [`state`]: the project state in memory, and change sets with exact
 //!   inverses.
 //! - [`prints`]: print records, and whether a part is printed in its
@@ -32,6 +33,7 @@
 //!   undo and redo (F-105).
 
 pub mod assembly;
+pub mod component;
 pub mod error;
 pub mod expr;
 pub mod fits;

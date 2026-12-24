@@ -14,8 +14,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use acw_core::graph::PartGraph;
-use acw_core::rebuild::request;
+use acw_core::rebuild::part_request;
 use acw_store::Project;
 use acw_store::session::load_state;
 
@@ -65,10 +64,9 @@ fn golden_projects_give_the_checked_in_requests() {
         let requests = golden.join("requests");
         let mut parts = Vec::new();
         for id in project.part_ids().unwrap() {
-            let graph: PartGraph = serde_json::from_value(state.part(&id).unwrap().clone())
-                .unwrap_or_else(|e| panic!("{}: part {id}: {e}", golden.display()));
-            let made =
-                request(&graph, &values).unwrap_or_else(|e| panic!("{}: {e}", golden.display()));
+            let made = part_request(&state, &id, &values)
+                .unwrap_or_else(|e| panic!("{}: part {id}: {e}", golden.display()))
+                .unwrap();
             let mut text = serde_json::to_string_pretty(&made).unwrap();
             text.push('\n');
             let path = requests.join(format!("{id}.json"));

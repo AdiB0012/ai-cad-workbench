@@ -1,0 +1,292 @@
+{
+  "replies": [
+    {
+      "text": "I look the motor up in the library first.",
+      "calls": [
+        {
+          "tool": "find_components",
+          "input": {
+            "text": "Hobbywing QuicRun 3652SL G2"
+          }
+        }
+      ]
+    },
+    {
+      "text": "The library has it, so here is the plan.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "A 50 x 50 x 5 mm plate with the motor in the middle, a 13 mm hole for its shaft and six M3 clearance holes at its own",
+            "steps": [
+              "A square plate, 50 x 50 mm and 5 mm thick",
+              "The motor from the library on its top, in the middle",
+              "A plain 13 mm hole at the motor's shaft",
+              "M3 clearance holes at the motor's mounting holes"
+            ],
+            "tools": [
+              "create_part",
+              "add_sketch",
+              "add_extrude",
+              "add_component",
+              "add_hole"
+            ],
+            "assertions": [
+              {
+                "id": "long",
+                "kind": "size",
+                "part": "motor_mount",
+                "axis": "X",
+                "min_mm": 49.95,
+                "max_mm": 50.05
+              },
+              {
+                "id": "wide",
+                "kind": "size",
+                "part": "motor_mount",
+                "axis": "Y",
+                "min_mm": 49.95,
+                "max_mm": 50.05
+              },
+              {
+                "id": "high",
+                "kind": "size",
+                "part": "motor_mount",
+                "axis": "Z",
+                "min_mm": 4.95,
+                "max_mm": 5.05
+              },
+              {
+                "id": "screws",
+                "kind": "hole",
+                "part": "motor_mount",
+                "feature": "screws",
+                "hole_kind": "clearance",
+                "size": "M3"
+              },
+              {
+                "id": "bore",
+                "kind": "hole",
+                "part": "motor_mount",
+                "feature": "bore",
+                "hole_kind": "plain",
+                "min_mm": 12.95,
+                "max_mm": 13.05
+              },
+              {
+                "id": "checks",
+                "kind": "checks_pass",
+                "part": "motor_mount"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "The plate, the motor, and the holes where the motor has them.",
+      "calls": [
+        {
+          "tool": "create_part",
+          "input": {
+            "part": "motor_mount"
+          }
+        },
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "motor_mount",
+            "id": "outline",
+            "intent": "The plate that holds the motor",
+            "on": {
+              "plane": "XY"
+            },
+            "entities": [
+              {
+                "id": "plate",
+                "rect": {
+                  "centre_mm": [
+                    0,
+                    0
+                  ],
+                  "length_mm": 50,
+                  "width_mm": 50
+                }
+              }
+            ]
+          }
+        },
+        {
+          "tool": "add_extrude",
+          "input": {
+            "part": "motor_mount",
+            "id": "plate",
+            "intent": "The plate that holds the motor",
+            "profile": "outline",
+            "distance_mm": 5,
+            "operation": "new"
+          }
+        },
+        {
+          "tool": "add_component",
+          "input": {
+            "part": "motor_mount",
+            "id": "motor",
+            "intent": "The user's motor, which the plate holds",
+            "component": "hobbywing-quicrun-3652sl-g2",
+            "on": {
+              "face": "plate.end"
+            }
+          }
+        },
+        {
+          "tool": "add_hole",
+          "input": {
+            "part": "motor_mount",
+            "id": "bore",
+            "intent": "The motor's shaft goes through",
+            "on": {
+              "face": "plate.end"
+            },
+            "kind": "plain",
+            "diameter_mm": 13,
+            "depth_mm": "through",
+            "at": {
+              "component": "motor",
+              "item": "shaft"
+            }
+          }
+        },
+        {
+          "tool": "add_hole",
+          "input": {
+            "part": "motor_mount",
+            "id": "screws",
+            "intent": "The motor's own screws hold it",
+            "on": {
+              "face": "plate.end"
+            },
+            "kind": "clearance",
+            "size": "M3",
+            "at": {
+              "component": "motor",
+              "item": "mount.holes"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "text": "The mount is built, with its holes where the motor has them. Nobody has measured the motor on the real part yet, and the library does not know the boss round its shaft: check that the 13 mm hole clears it."
+    },
+    {
+      "text": "Here is the plan.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "The plate 80 mm long, with the motor and its holes 25 mm from the left end",
+            "steps": [
+              "The outline 80 mm long",
+              "The motor 15 mm to the left of the middle; its holes follow"
+            ],
+            "tools": [
+              "set_feature"
+            ],
+            "assertions": [
+              {
+                "id": "long",
+                "kind": "size",
+                "part": "motor_mount",
+                "axis": "X",
+                "min_mm": 79.95,
+                "max_mm": 80.05
+              },
+              {
+                "id": "wide",
+                "kind": "size",
+                "part": "motor_mount",
+                "axis": "Y",
+                "min_mm": 49.95,
+                "max_mm": 50.05
+              },
+              {
+                "id": "high",
+                "kind": "size",
+                "part": "motor_mount",
+                "axis": "Z",
+                "min_mm": 4.95,
+                "max_mm": 5.05
+              },
+              {
+                "id": "screws",
+                "kind": "hole",
+                "part": "motor_mount",
+                "feature": "screws",
+                "hole_kind": "clearance",
+                "size": "M3"
+              },
+              {
+                "id": "bore",
+                "kind": "hole",
+                "part": "motor_mount",
+                "feature": "bore",
+                "hole_kind": "plain",
+                "min_mm": 12.95,
+                "max_mm": 13.05
+              },
+              {
+                "id": "checks",
+                "kind": "checks_pass",
+                "part": "motor_mount"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "The outline, then the motor. The holes stand at the motor, so they need no change.",
+      "calls": [
+        {
+          "tool": "set_feature",
+          "input": {
+            "part": "motor_mount",
+            "id": "outline",
+            "set": {
+              "entities": [
+                {
+                  "id": "plate",
+                  "rect": {
+                    "centre_mm": [
+                      0,
+                      0
+                    ],
+                    "length_mm": 80,
+                    "width_mm": 50
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "tool": "set_feature",
+          "input": {
+            "part": "motor_mount",
+            "id": "motor",
+            "set": {
+              "at_mm": [
+                -15,
+                0
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "text": "The plate is 80 mm long now, and the motor stands 25 mm from its left end with all its holes."
+    }
+  ]
+}

@@ -4,7 +4,7 @@
 // references, and the form asks for the rest. The form invents no numbers.
 // The Design tool bar's forms are the same ones, but they open without a
 // selection and ask for the picks too (F-902; "Design tool bar" there).
-import type { FeatureView, InputValue, MenuTool, PartMesh, PartView, Selected } from '../core/types';
+import type { ComponentView, FeatureView, InputValue, MenuTool, PartMesh, PartView, Selected } from '../core/types';
 import { quantityValue } from '../edit/fields';
 import { deciding, fieldKind, fieldsWithin, holds, namesField, pickKind, rulesOf, wayWith, type FieldKind, type Schema } from './schema';
 
@@ -240,7 +240,8 @@ export function barForm(tool: MenuTool, target: Target, group: string | null = n
       if (kind.kind === 'base') {
         // What the base axis or plane takes beside its word: which way round, or an offset.
         for (const [beside, schemaBeside] of Object.entries(fieldsOf(wayWith(own, kind.key)!))) {
-          const kindBeside = beside === kind.key ? null : fieldKind(beside, schemaBeside);
+          // A tool with an offset of its own, such as a component's, needs no second one.
+          const kindBeside = beside === kind.key || beside in fields ? null : fieldKind(beside, schemaBeside);
           if (kindBeside) asks.push({ name: `${path}.${beside}`, kind: kindBeside });
         }
       }
@@ -268,6 +269,7 @@ const ORDER = [
   'add_snap_fit',
   'add_joint',
   'add_standard_part',
+  'add_component',
   'add_text',
   'add_shell',
   'add_mirror',
@@ -289,7 +291,7 @@ export function formsFor(tools: MenuTool[], target: Target | null): ToolForm[] {
     .sort((a, b) => rank(a) - rank(b) || a.tool.name.localeCompare(b.tool.name));
 }
 
-/** What the user has typed, by field. Positions are the X and Y of each, one after the other, and a point its own two; `features` and `profiles` the ticked ids. */
+/** What the user has typed, by field. Positions are the X and Y of each, one after the other, or the word of a component's points, and a point its own two; `features` and `profiles` the ticked ids. */
 export type Values = Record<string, string | boolean | string[]>;
 
 /** The feature types a pattern or a mirror copies from its body (Appendix B, 4.3). It also copies a standard part, which has no body. */
@@ -309,6 +311,36 @@ export function choicesOf(kind: 'sketch' | 'sketches' | 'features', form: ToolFo
   return (part?.features ?? [])
     .filter((f) => !f.suppressed && (kind === 'features' ? copied(f) : f.kind === 'sketch'))
     .map((f) => f.id);
+}
+
+/** The points of a component in the part that a hole can go to (Appendix B, 5.3). */
+export interface ComponentPoints {
+  /** The word a field of positions holds for them. */
+  word: string;
+  feature: string;
+  item: 'mount.holes' | 'shaft';
+}
+
+/**
+ * The points of the components in `part` that a field of positions offers.
+ * What the library knows a component to lack is left out; the core has the
+ * last word, since it goes by the sizes the project keeps (F-402).
+ */
+export function componentPoints(part: PartView | undefined, library: ComponentView[]): ComponentPoints[] {
+  return (part?.features ?? [])
+    .filter((f) => f.kind === 'component' && !f.suppressed)
+    .flatMap(({ id, inputs }) => {
+      const spec = library.find((component) => component.id === inputs.component)?.spec;
+      const has = { 'mount.holes': !spec || !!spec.mount, shaft: !spec || !!(spec.shaft ?? spec.boss ?? spec.bore) };
+      return (['mount.holes', 'shaft'] as const).filter((item) => has[item]).map((item) => ({ word: `${id}/${item}`, feature: id, item }));
+    });
+}
+
+/** The component's points a field of positions holds, or `null` when it holds typed ones. */
+function pointsAt(typed: Values[string] | undefined): { component: string; item: string } | null {
+  if (typeof typed !== 'string' || typed === '') return null;
+  const cut = typed.indexOf('/');
+  return { component: typed.slice(0, cut), item: typed.slice(cut + 1) };
 }
 
 /**
@@ -366,7 +398,7 @@ export function startValues(form: ToolForm, part: PartView | undefined, reason: 
 }
 
 /**
- * `typed` without the sketches and features the form no longer offers. The
+ * `typed` without the sketches, components and features the form no longer offers. The
  * tool bar's form stays open while the model changes, so an undo can take
  * away what was picked. The form then asks again, and never puts another
  * sketch in its place. A redo brings back what was picked.
@@ -374,6 +406,10 @@ export function startValues(form: ToolForm, part: PartView | undefined, reason: 
 export function stillOffered(form: ToolForm, part: PartView | undefined, typed: Values): Values {
   const values = { ...typed };
   for (const { name, kind } of form.asks) {
+    if (kind.kind === 'position') {
+      const at = pointsAt(values[name]);
+      if (at && !part?.features.some((f) => f.id === at.component && f.kind === 'component' && !f.suppressed)) values[name] = ['', ''];
+    }
     if (kind.kind !== 'sketch' && kind.kind !== 'sketches' && kind.kind !== 'features') continue;
     const value = values[name];
     const offered = choicesOf(kind.kind, form, part);
@@ -406,6 +442,9 @@ function given(form: ToolForm, { name, kind }: AskedField, values: Values, param
     if (typed.some((text) => text.trim() === '')) return undefined;
     const points = pairsOf(typed).map((at) => at.map((text) => quantityValue(text, parameters)));
     return kind.kind === 'point' ? points[0] : points.map((at_mm, i) => ({ id: `p${i + 1}`, at_mm }));
+  }
+  if (kind.kind === 'position') {
+    return pointsAt(typed) as InputValue | null ?? undefined;
   }
   const text = typed.trim();
   // A word picked while the field still offered it is not sent.

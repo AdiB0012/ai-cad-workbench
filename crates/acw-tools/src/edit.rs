@@ -25,8 +25,9 @@ use acw_core::{ChangeSet, Intent, ProjectState};
 use serde::Serialize;
 use serde_json::{Map, Value};
 
+use crate::component;
 use crate::core_executor::author;
-use crate::envelope::{FeatureAt, Outcome};
+use crate::envelope::{FeatureAt, Outcome, Warning};
 use crate::error::ToolError;
 use crate::fit_feedback::FIT_CORRECTION;
 use crate::policy::Context;
@@ -34,9 +35,9 @@ use crate::registry::{Tool, read_fields, read_input};
 use crate::tools::set_feature::SetFeatureInput;
 use crate::tools::split_joint::SplitJointInput;
 use crate::tools::{
-    AddExtrude, AddHole, add_alignment_pin, add_boolean, add_chamfer, add_dovetail, add_fillet,
-    add_loft, add_mirror, add_pattern, add_pin, add_revolve, add_shell, add_sketch, add_snap_fit,
-    add_standard_part, add_sweep, add_text,
+    AddExtrude, AddHole, add_alignment_pin, add_boolean, add_chamfer, add_component, add_dovetail,
+    add_fillet, add_loft, add_mirror, add_pattern, add_pin, add_revolve, add_shell, add_sketch,
+    add_snap_fit, add_standard_part, add_sweep, add_text,
 };
 
 /// `move_after` this, and the feature moves to the start of the part.
@@ -52,10 +53,12 @@ fn invalid(field: impl Into<String>, message: impl Into<String>) -> ToolError {
 
 /// Run `set_feature`: the change set and the feature to measure after the
 /// rebuild. The caller's actor is the author of the edit's intent record.
+/// `library` holds the components a feature can be set to (F-400).
 pub fn set_feature(
     input: &SetFeatureInput,
     ctx: &Context,
     model: &ProjectState,
+    library: &[component::Spec],
 ) -> Result<Outcome, ToolError> {
     let part = input.part.as_str();
     let id = input.id.as_str();
@@ -101,7 +104,14 @@ pub fn set_feature(
         features.insert(to, feature);
     }
 
+    // A component named again is taken from the library as it is now.
+    let named = input.set.as_ref().and_then(|set| set.get("component"));
+    let named = named.and_then(Value::as_str);
     let mut change = ChangeSet::default().set_part(part, graph);
+    if let Some(named) = named {
+        change = component::taken(change, model, library, named)?;
+    }
+    change = component::without_unused(change, model);
     if let Some(intent) = &input.intent {
         change = change.add_intent(
             &edit_record(model, part, id),
@@ -118,9 +128,17 @@ pub fn set_feature(
     }
     // F-501: a hole by kind, a pin's hole or a dovetail's slot the edit
     // sizes from a default fit table is flagged, as when it was added.
-    let warnings = crate::add::fit_warning(model, part, id, &change, &[id])
+    let mut warnings: Vec<Warning> = crate::add::fit_warning(model, part, id, &change, &[id])
         .into_iter()
         .collect();
+    if let Some(named) = named {
+        let mut after = model.clone();
+        if after.apply(&change).is_ok()
+            && let Some(spec) = component::pinned(&after, named)?
+        {
+            warnings.extend(component::warnings(&spec, library, part, id));
+        }
+    }
     Ok(Outcome {
         change: serde_json::to_value(&change).ok(),
         affected: vec![part.to_string()],
@@ -250,7 +268,7 @@ pub(crate) fn apply_set(
 /// The feature types whose inputs `set` can change: every type of Appendix
 /// B, 4.3. Each has an add tool, but a split part's joint, whose two ends
 /// `add_joint` writes.
-pub const SETTABLE: [&str; 19] = [
+pub const SETTABLE: [&str; 20] = [
     "sketch",
     "extrude",
     "revolve",
@@ -264,6 +282,7 @@ pub const SETTABLE: [&str; 19] = [
     "mirror",
     "hole",
     "standard_part",
+    "component",
     "pin",
     "alignment_pin",
     "dovetail",
@@ -297,6 +316,7 @@ fn read_as(kind: &str, input: &Value) -> Result<Value, ToolError> {
         "mirror" => read::<add_mirror::AddMirror>(input),
         "hole" => read::<AddHole>(input),
         "standard_part" => read::<add_standard_part::AddStandardPart>(input),
+        "component" => read::<add_component::AddComponent>(input),
         "pin" => read::<add_pin::AddPin>(input),
         "alignment_pin" => read::<add_alignment_pin::AddAlignmentPin>(input),
         "dovetail" => read::<add_dovetail::AddDovetail>(input),
@@ -377,7 +397,7 @@ fn input_field(key: &str, value: &Value) -> (String, Value) {
     if LENGTHS.contains(&key) || (key == "at" && point(value)) {
         return (format!("{key}_mm"), input_quantity(value, "mm"));
     }
-    if matches!(key, "angle" | "toward") {
+    if matches!(key, "angle" | "toward" | "turn") {
         return (format!("{key}_deg"), input_quantity(value, "deg"));
     }
     if COUNTS.contains(&key) {
