@@ -223,6 +223,9 @@ class Anchor:
     # A hole's radius: a hole may start over a round hole of the face that
     # is no wider, centred on its point (see `_around`).
     radius: float | None = None
+    # How deep a bearing's seat is and how high the steps of its shoulder are,
+    # in mm: that much must be left of the shoulder (F-505).
+    steps_mm: tuple[float, float] | None = None
 
 
 @packed_class
@@ -367,7 +370,8 @@ class Replay:
         """The faces named `name` in `body`, noted in the reference report."""
         faces = body.names.resolve(name, expect, feature)
         self.references.setdefault(
-            (feature, name), {"feature": feature, "reference": name, **_resolved(faces)})
+            (feature, name), {"feature": feature, "reference": name,
+                              **_resolved(faces, body.names.pieces.get(name, 1))})
         return faces
 
     def sketch(self, sid: str, feature: str) -> tuple[Sketch, dict[str, Any]]:
@@ -508,9 +512,10 @@ def _angle(a: Sequence[float], b: Sequence[float]) -> float:
                       sum(x * y for x, y in zip(a, b, strict=True)))
 
 
-def _resolved(faces: list[TopoDS_Face]) -> dict[str, Any]:
+def _resolved(faces: list[TopoDS_Face], pieces: int) -> dict[str, Any]:
     """What a reference resolved to: how many faces, their kind and, when
-    they are planar and all face one way, that way.
+    they are planar and all face one way, that way. A face its feature made in
+    `pieces` is one until a later feature splits it further, as for `resolve`.
 
     Pieces face one way when every two of their outward normals lie within
     `SAME_FACING_RAD` of each other. The way reported is the first of the
@@ -522,7 +527,7 @@ def _resolved(faces: list[TopoDS_Face]) -> dict[str, Any]:
     """
     kinds = {SURFACE_KINDS.get(BRepAdaptor_Surface(f).GetType(), "other") for f in faces}
     kind = kinds.pop() if len(kinds) == 1 else "mixed"
-    report: dict[str, Any] = {"faces": len(faces), "kind": kind}
+    report: dict[str, Any] = {"faces": 1 if len(faces) <= pieces else len(faces), "kind": kind}
     if kind == "plane":
         normals = sorted(tuple(outward_normal(f, BRepAdaptor_Surface(f).Plane())) for f in faces)
         if all(_angle(a, b) < SAME_FACING_RAD
@@ -1494,8 +1499,9 @@ def do_hole(replay: Replay, f: dict[str, Any]) -> None:
             # The first one, a square, leaves four pieces of the seat.
             names.pieces[f"{fid}[{pid}].seat"] = steps.sides[0]
             tools += shapes
-        anchors.append(Anchor(f"{fid}[{pid}]", point, outward, floor, kind=kind,
-                              radius=radius))
+        anchors.append(Anchor(
+            f"{fid}[{pid}]", point, outward, floor, kind=kind, radius=radius,
+            steps_mm=None if steps is None else (depth, steps.height_mm)))
     combine(replay, fid, body_name, "cut", _compound(tools), names, anchors=anchors)
     _floors_kept(replay.body(body_name, fid), anchors, fid)
     if kind == "captive_nut":
@@ -1505,7 +1511,7 @@ def do_hole(replay: Replay, f: dict[str, Any]) -> None:
     elif bridge and not through:
         _close_over(replay, fid, kind, body_name, frame, points, (depth, bridge, radius, outline))
     if steps is not None:
-        _steps_kept(replay.body(body_name, fid), fid, frame, points, depth, steps)
+        _steps_kept(replay.body(body_name, fid), anchors, fid)
     elif bridge:
         _bridged(replay.body(body_name, fid), fid, kind, [pid for pid, _ in points], through)
     replay.holes[fid] = (points, outward)
@@ -1644,23 +1650,24 @@ def _step_outline(half: float, sides: int, reach: float,
     return out
 
 
-def _steps_kept(body: Body, fid: str, frame: Frame, points: list[tuple[str, gp_Pnt]],
-                depth: float, steps: _Steps) -> None:
+def _steps_kept(body: Body, anchors: Sequence[Anchor], fid: str) -> None:
     """Stop where a seat's shoulder is no thicker than its steps, or cut away
     behind them: the last one would run out into what lies there."""
-    normal = gp_Dir(*frame.normal)
-    for pid, point in points:
-        end = point.Translated(gp_Vec(normal).Multiplied(-depth - steps.height_mm))
+    for anchor in anchors:
+        if anchor.steps_mm is None:
+            continue
+        depth, height = anchor.steps_mm
+        end = anchor.point.Translated(gp_Vec(anchor.normal).Multiplied(-depth - height))
         planes = [BRepAdaptor_Surface(face)
-                  for face in body.names.faces.get(f"{fid}[{pid}].bridge", [])]
+                  for face in body.names.faces.get(f"{anchor.label}.bridge", [])]
         if not any(plane.GetType() == GeomAbs_Plane
-                   and plane.Plane().Axis().Direction().IsParallel(normal, SQUARE_RAD)
+                   and plane.Plane().Axis().Direction().IsParallel(anchor.normal, SQUARE_RAD)
                    and plane.Plane().Distance(end) <= PLACE_MM for plane in planes):
             raise RebuildError(
                 "INVALID_INPUT", fid,
-                f"the shoulder of hole {fid}[{pid}] has no room for its steps, which are "
-                f"{steps.height_mm:.2f} mm high; make the part thicker there, or leave the "
-                "bridge out")
+                f"the shoulder of hole {anchor.label} has no room for its steps, which are "
+                f"{height:.2f} mm high, or twice that where a seat on its other side has steps "
+                "too; make the part thicker there, or leave the bridge out")
 
 
 def _close_over(replay: Replay, fid: str, kind: str, body_name: str, frame: Frame,
@@ -1994,6 +2001,7 @@ def _place(replay: Replay, fid: str, body_name: str, items: list[Copyable],
            trsf: gp_Trsf, prefix: str) -> None:
     """Add or cut a moved copy of each item, named `<prefix>/<name>`. A copy
     of a standard part stands beside the bodies as its original does."""
+    placed: list[Anchor] = []
     for item in items:
         mover = BRepBuilderAPI_Transform(item.shape, trsf, True)
         names = Names()
@@ -2007,8 +2015,9 @@ def _place(replay: Replay, fid: str, body_name: str, items: list[Copyable],
                           a.normal.Transformed(trsf),
                           None if a.floor is None else f"{prefix}/{a.floor}",
                           None if a.pocket is None else f"{prefix}/{a.pocket}", a.kind,
-                          a.follows, a.radius)
+                          a.follows, a.radius, a.steps_mm)
                    for a in item.anchors]
+        placed += anchors
         body = replay.body(body_name, fid)
         letters = None
         if item.letters is not None:
@@ -2055,6 +2064,8 @@ def _place(replay: Replay, fid: str, body_name: str, items: list[Copyable],
         if letters is not None:
             replay.copies[-1].letters = letters
             _letters_kept(body, letters, fid, f"copy {prefix} of the text {letters.text!r}")
+    if placed:
+        _steps_kept(replay.body(body_name, fid), placed, fid)
 
 
 def do_pattern(replay: Replay, f: dict[str, Any]) -> None:

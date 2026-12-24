@@ -166,6 +166,26 @@ def test_a_bearing_stands_on_the_seat_as_one_face(steps: list[int] | None) -> No
     assert (box["min"][2], box["max"][2]) == pytest.approx((0.0, 5.0), abs=1e-6)
 
 
+def test_the_reference_report_counts_the_seat_as_one_face() -> None:
+    """The core compares the report with that of the last rebuild, and would
+    say that the bearing's seat moved when only the steps are new (F-106)."""
+    bearing = standard("b", "bearing", M5, {"hole": "low"},
+                       {"face": "low[a].seat", "expect": "all"})
+
+    def report(steps: list[int] | None, *later: dict[str, Any]) -> list[dict[str, Any]]:
+        params = part(*hub(), seat("low", "hub.start", steps=steps), *later, bearing)
+        return [r for r in rebuild_part(params)["references"] if r["reference"] == "low[a].seat"]
+
+    plain = report(None)
+    assert plain == [{"feature": "b", "reference": "low[a].seat", "faces": 1, "kind": "plane",
+                      "facing": [0.0, 0.0, -1.0]}]
+    assert report([4, 8]) == plain
+    # Split further by a later cut, it is more than the one face it was.
+    split = report([4, 8], sketch("s", [circle("e", 7.5, 0.0, 1.6)]),
+                   extrude("slot", "s", 16.0, "cut"))
+    assert split == [{**plain[0], "faces": 5}]
+
+
 def test_a_seat_that_a_later_cut_splits_further_is_ambiguous() -> None:
     slot = [sketch("s", [{"id": "e", "circle": {"centre_mm": [7.5, 0.0], "d_mm": 0.6}}]),
             {**extrude("slot", "s", 16.0, "cut")}]
@@ -195,6 +215,33 @@ def test_a_shoulder_thinner_than_its_steps_is_refused() -> None:
                          seat("low", "hub.start", steps=[4, 8])))
     assert refused.code == "INVALID_INPUT"
     assert "hole low[a] has no room for its steps, which are 0.40 mm high" in refused.detail
+
+
+def test_two_seats_with_steps_need_room_for_both() -> None:
+    """Each takes 0.4 mm, and 0.6 mm are left between them."""
+    refused = stops(part(*hub(high_mm=2 * WIDE_MM + 0.6), seat("top", "hub.end", steps=[4, 8]),
+                         seat("low", "hub.start", steps=[4, 8])))
+    assert "hole low[a] has no room for its steps, which are 0.40 mm high, or twice that where " \
+        "a seat on its other side has steps too" in refused.detail
+
+
+def test_a_copy_of_a_seat_needs_room_for_its_steps() -> None:
+    """The plate is 16 mm thick where the seat is made and leaves 0.2 mm over
+    the seat where the pattern puts its copy. The same for a mirror."""
+    block = [sketch("s", [{"id": "e", "circle": {"centre_mm": [15.0, 0.0], "d_mm": 80.0}}]),
+             extrude("hub", "s", 16.0),
+             sketch("p", [circle("c", 30.0, 0.0, 24.0)], face="hub.end"),
+             extrude("pocket", "p", 16.0 - WIDE_MM - 0.2, "cut", "reverse")]
+    low = seat("low", "hub.start", steps=[4, 8])
+    refused = stops(part(*block, low, linear("again", ["low"], 2, 30.0)))
+    assert (refused.code, refused.feature) == ("INVALID_INPUT", "again")
+    assert "hole again[1]/low[a] has no room for its steps" in refused.detail
+
+    thin = hub(high_mm=2 * WIDE_MM + 0.5)
+    middle = {"plane": "XY", "offset_mm": WIDE_MM + 0.25}
+    refused = stops(part(*thin, low, mirror("m", ["low"], middle)))
+    assert (refused.code, refused.feature) == ("INVALID_INPUT", "m")
+    assert "hole m[1]/low[a] has no room for its steps" in refused.detail
 
 
 @pytest.mark.parametrize(("steps", "says"), [

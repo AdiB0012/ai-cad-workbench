@@ -658,5 +658,11 @@ fn a_hole_that_cannot_have_a_roof_or_a_bridge_says_why() {
                         "bridge": true });
     let (_, field, msg) = refused(&state(graph(plain), None));
     assert_eq!(field, "bridge");
-    assert!(msg.contains("one layer thick, and"), "{msg}");
+    assert!(
+        msg.contains("a sacrificial bridge is one layer thick, and"),
+        "{msg}"
+    );
+    let seat = json!({ "kind": "bearing_seat", "size": "625", "bridge": true });
+    let (_, field, msg) = refused(&state(graph(seat), None));
+    assert_eq!(field, "kind", "{msg}");
 }

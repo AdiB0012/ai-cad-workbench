@@ -351,6 +351,11 @@ fn a_hub_with_a_bearing_in_each_end_passes_with_its_fix() {
     ];
     hub(&mut path, "with_bearings", 24.0, 16, &seats);
     offers(&mut path, "with_bearings", "overhang", &[&steps("low")]);
+    let stepped = json!({ "part": "with_bearings", "feature": "low", "set": { "bridge": true } });
+    let made = hand(&mut path, "set_feature", &stepped);
+    assert!(made.ok, "{:?}", made.error);
+    let warned: Vec<_> = made.warnings.iter().map(|w| w.code.as_str()).collect();
+    assert!(!warned.contains(&"REF_MOVED"), "{warned:?}");
 
     // A mirrored seat gets its steps where it was made.
     let mirrored = [

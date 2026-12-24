@@ -1400,11 +1400,11 @@ pub(crate) fn label(action: &FixAction, change: Option<ChangeFate>) -> String {
                 "Close {} with one layer, to be drilled out after the print",
                 joined(holes.clone())
             );
-            let stepped = format!("uild the shoulder of {} in steps", joined(seats.clone()));
+            let seat = joined(seats.clone());
             match (holes.is_empty(), seats.is_empty()) {
                 (_, true) => closed,
-                (true, false) => format!("B{stepped}"),
-                (false, false) => format!("{closed}, and b{stepped}"),
+                (true, false) => format!("Build the shoulder of {seat} in steps"),
+                (false, false) => format!("{closed}, and build the shoulder of {seat} in steps"),
             }
         }
         FixAction::Turn { face, up } => match (face, up) {

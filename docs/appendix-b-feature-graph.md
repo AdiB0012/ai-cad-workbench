@@ -446,9 +446,9 @@ A hole's **`roof`** is the one of section 4.2, in the frame of its face. Its siz
 
 **The steps of a bearing's shoulder** are one layer high each, and nothing has to be drilled out. The first layer leaves a square open that is as wide as the opening and whose corners reach the seat's wall. So it prints as four straight bridges from wall to wall, and the bearing sits flat on them. The next layers leave an octagon open and then a polygon of 16 sides, as far as the nozzle needs them: what is left of the round opening's edge hangs over by no more than prints.
 
-- They are cut out of the shoulder, so the order of two seats does not matter, nor whether the opening of one runs through the other. A wheel's hub with a seat in each end prints with steps in the lower one.
+- They are cut out of the shoulder, so they are built in either order of two seats, and also where the opening of one runs through the other. A wheel's hub with a seat in each end prints with steps in the lower one.
 - The seat, its depth and its opening keep their sizes. `.seat` is four pieces of one flat face, which a reference takes as one (section 5.2). The sides and the undersides of the steps are `.bridge`.
-- A shoulder no thicker than its steps is refused with `INVALID_INPUT`.
+- A shoulder no thicker than its steps is refused with `INVALID_INPUT`, also where a pattern or a mirror puts a copy of the seat. Two seats with steps, back to back, need room for the steps of both. As for every hole, the material there at that place in the list counts: a feature further down may still cut into the steps.
 - The seat of a bearing 26 mm wide or more still spans over 10 mm, so the bridge check goes on to warn.
 
 **Standard parts** are screws, nuts, heat inserts, ball bearings and shafts (F-401). They are references that stand beside the part's bodies, so a clearance or a seat can be measured against them. They are in no body: no feature cuts them or joins them, and volume, mass, bounding box, checks and exports leave them out. They cut nothing either: a screw needs its own `hole`.
@@ -590,7 +590,7 @@ Examples from the sample: `floor.end`, `floor.side[e_nose]`, `servo_inserts[fron
 
 A reference may only name a feature that comes earlier in the list.
 
-A face that its feature makes in several pieces counts as one face: the `.seat` of a bearing whose shoulder is built in steps (section 4.3). `"expect": "all"` is not needed for it, so what stands on the seat stays when the steps are added. Once a later feature splits it further, it is several.
+A face that its feature makes in several pieces counts as one face: the `.seat` of a bearing whose shoulder is built in steps (section 4.3). `"expect": "all"` is not needed for it, so what stands on the seat stays when the steps are added, and the reference check (section 5.4) reports one face. Once a later feature splits it further, it is several. Its edges are not taken as one. A fillet or a chamfer between the seat and its opening then needs `"expect": "all"`, and one along the seat's wall fails, since the steps cross it. So "Fix…" offers no steps for a seat with a fillet or a chamfer on its edge.
 
 An axis has a sense, so a pattern or a revolve never depends on how the kernel orients an edge:
 
