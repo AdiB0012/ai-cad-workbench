@@ -7,7 +7,7 @@ import { previewRows } from './preview';
 const t = (key: MessageKey, params: Record<string, string | number> = {}) =>
   Object.keys(params).length === 0 ? key : `${key}(${Object.values(params).join(',')})`;
 
-const EMPTY: PreviewView = { parameters: [], targets: [], parts: [], swings: [], sizes: [], meshes: [], skeleton: [], places: [], plates: [] };
+const EMPTY: PreviewView = { parameters: [], targets: [], parts: [], swings: [], sizes: [], meshes: [], skeleton: [], places: [], plates: [], checks: [] };
 
 function weight(mass_g: number, material = 'PETG'): Weight {
   return {
@@ -17,9 +17,11 @@ function weight(mass_g: number, material = 'PETG'): Weight {
     inertia_g_mm2: [1, 2, 3, 0, 0, 0],
     material,
     material_source: `default:${material.toLowerCase()}`,
+    density_g_per_cm3: 1.24,
     wall_count: 2,
     line_width_mm: 0.42,
     infill_pct: 15,
+    accuracy_pct: 15,
   };
 }
 
@@ -102,7 +104,7 @@ describe('the preview list (F-205)', () => {
   it('says what a part and a feature were called, and that nothing else about them changed (D-03)', () => {
     const called = (before: string, after: string) => [{ field: 'name', before, after }];
     const seat = { id: 'holes', name: 'Bearing seat', kind: 'hole', change: 'changed' as const, moved: false, fields: called('Holes', 'Bearing seat') };
-    const box = { size_mm: [60, 40, 4] as [number, number, number], volume_mm3: 9600, weight: null };
+    const box = { size_mm: [60, 40, 4] as [number, number, number], min_mm: [0, 0, 0] as [number, number, number], volume_mm3: 9600, weight: null };
     const part = { part: 'mount', name: 'Mount', change: 'changed' as const, fields: called('Mount', 'Motorhalter'), features: [seat], before: box, after: box };
     expect(previewRows({ ...EMPTY, parts: [part] }, t)).toEqual([
       { label: 'preview.name(Mount)', before: 'Mount', after: 'Motorhalter', note: null },
@@ -121,8 +123,8 @@ describe('the preview list (F-205)', () => {
             change: 'changed',
             fields: [],
             features: [],
-            before: { size_mm: [60, 40, 4], volume_mm3: 9600, weight: null },
-            after: { size_mm: [60, 40.001, 7], volume_mm3: 16800, weight: null },
+            before: { size_mm: [60, 40, 4], min_mm: [0, 0, 0] as [number, number, number], volume_mm3: 9600, weight: null },
+            after: { size_mm: [60, 40.001, 7], min_mm: [0, 0, 0] as [number, number, number], volume_mm3: 16800, weight: null },
           },
           // The volume alone changes: a hole.
           {
@@ -131,8 +133,8 @@ describe('the preview list (F-205)', () => {
             change: 'changed',
             fields: [],
             features: [],
-            before: { size_mm: [40, 40, 8], volume_mm3: 10000, weight: null },
-            after: { size_mm: [40, 40, 8], volume_mm3: 9900, weight: null },
+            before: { size_mm: [40, 40, 8], min_mm: [0, 0, 0] as [number, number, number], volume_mm3: 10000, weight: null },
+            after: { size_mm: [40, 40, 8], min_mm: [0, 0, 0] as [number, number, number], volume_mm3: 9900, weight: null },
           },
         ],
       },
@@ -223,7 +225,7 @@ describe('the preview list (F-205)', () => {
             fields: [],
             features: [{ id: 'lid', name: 'Lid', kind: 'extrude', change: 'added', moved: false, fields: [] }],
             before: null,
-            after: { size_mm: [20, 10, 2], volume_mm3: 400, weight: null },
+            after: { size_mm: [20, 10, 2], min_mm: [0, 0, 0] as [number, number, number], volume_mm3: 400, weight: null },
           },
           {
             part: 'old',
@@ -231,7 +233,7 @@ describe('the preview list (F-205)', () => {
             change: 'removed',
             fields: [],
             features: [],
-            before: { size_mm: [1, 1, 1], volume_mm3: 1, weight: null },
+            before: { size_mm: [1, 1, 1], min_mm: [0, 0, 0] as [number, number, number], volume_mm3: 1, weight: null },
             after: null,
           },
         ],
@@ -247,7 +249,7 @@ describe('the preview list (F-205)', () => {
     ]);
   });
   it('shows the estimated mass where it changes to 0.1 g, with the material (F-600)', () => {
-    const box = { size_mm: [60, 40, 4] as [number, number, number], volume_mm3: 9600 };
+    const box = { size_mm: [60, 40, 4] as [number, number, number], min_mm: [0, 0, 0] as [number, number, number], volume_mm3: 9600 };
     const rows = previewRows(
       {
         ...EMPTY,

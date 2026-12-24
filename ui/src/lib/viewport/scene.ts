@@ -33,7 +33,9 @@ import { ClashLayer, type ClashDrawing } from './clash';
 import { Cover } from './cover';
 import { GhostLayer } from './ghost';
 import type { Point } from './label-places';
+import { MarkLayer, type Marks } from './marks';
 import { edgeLines, LIGHTER_SHARE, type ParsedMesh, type SmoothLines } from './mesh';
+import { OverhangMap, type PrintWay } from './overhang';
 import { PICTURE_HEIGHT, PICTURE_WIDTH, pictureImage, pictureScene, pictureTarget } from './picture';
 import { PlateLayer, type PlateDrawing } from './plate';
 import { stand } from './pose';
@@ -68,6 +70,10 @@ export interface SceneColors {
   /** What two parts share, and a gap between them that is too narrow (F-112). */
   overlap: string;
   close: string;
+  /** The words and symbols over the model. */
+  ink: string;
+  /** The overhang map: what does not lean out, then each step up to a ceiling (F-600). */
+  overhang: string[];
 }
 
 /** One face of one body: the body's key in the scene and the face's number in its mesh. */
@@ -305,6 +311,10 @@ export class ViewportScene {
   private readonly skeleton = new SkeletonLayer();
   /** The plate the part prints on, in Print prep (F-801). It takes the grid's place. */
   private readonly plate = new PlateLayer();
+  /** Where the model balances, how it prints and which part is which, in Analyze mode (F-600). */
+  private readonly marks = new MarkLayer();
+  /** The faces in steps of colour by how far they lean out, in Analyze mode (F-600). */
+  private readonly overhang = new OverhangMap();
   /** The parts of an assembly that is apart, each with its way, and how much of it is drawn (F-109). */
   private spreads: Spread[] = [];
   private share = 0;
@@ -356,7 +366,7 @@ export class ViewportScene {
     headlight.position.set(0.3, 0.5, 1);
     this.camera.add(headlight);
     this.scene.add(this.camera);
-    this.scene.add(this.ghost.group, this.skeleton.group, this.plate.group, this.trails.lines, this.clash.group);
+    this.scene.add(this.ghost.group, this.skeleton.group, this.plate.group, this.trails.lines, this.marks.group, this.clash.group);
 
     // Cuts apply to the model only, not to the build plane.
     this.renderer.localClippingEnabled = true;
@@ -455,11 +465,14 @@ export class ViewportScene {
       drawn.group.visible = !this.hidden.has(key);
       return;
     }
-    const dim = drawn.waiting || this.replaced.has(key) || clash !== null;
+    const away = drawn.waiting || this.replaced.has(key) || clash !== null;
+    const map = drawn.standard ? null : this.overhang.material(key, away);
+    // On the overhang map a part nobody knows the print direction of has no colour: it steps back.
+    const dim = away || (this.overhang.shown && !drawn.standard && map === null);
     if (drawn.standard) {
       drawn.mesh.material = dim ? this.waitingStandardFaces : this.standardFaces;
     } else {
-      drawn.mesh.material = dim ? this.waitingFaces : this.faces;
+      drawn.mesh.material = map ?? (dim ? this.waitingFaces : this.faces);
     }
     drawn.sharp.lines.material = dim ? this.waitingEdges : this.edges;
     if (this.smoothLines === 'lighter') {
@@ -566,6 +579,31 @@ export class ViewportScene {
   setPlate(drawing: PlateDrawing | null): void {
     this.plate.set(drawing);
     this.showGrid();
+    this.requestRender();
+  }
+
+  /** Draws `marks` of Analyze mode over the model, and nothing else of it (F-600). */
+  setMarks(marks: Marks): void {
+    this.marks.set(marks);
+    this.requestRender();
+  }
+
+  /** What Analyze mode has drawn over the model, for tests. */
+  get marksShown(): Marks {
+    return this.marks.shown;
+  }
+
+  /**
+   * Draws the faces of the bodies in steps of colour by how far they lean
+   * out over nothing, with the limit at `limit` degrees (F-600). `ways` says
+   * how each body prints, by its key, or `null` where nobody knows. With
+   * `null` for all of them the faces are plain again.
+   */
+  setOverhang(limit: number, ways: ReadonlyMap<string, PrintWay | null> | null): void {
+    this.overhang.set(limit, ways);
+    for (const [key, drawn] of this.bodies) {
+      this.dress(key, drawn);
+    }
     this.requestRender();
   }
 
@@ -977,6 +1015,7 @@ export class ViewportScene {
     }
     this.ghost.setClipping(planes);
     this.clash.setClipping(planes);
+    this.overhang.setLook(planes, (waiting) => faceLook(this.transparent, waiting));
     for (const [key, drawn] of this.bodies) {
       this.dress(key, drawn);
     }
@@ -1068,6 +1107,8 @@ export class ViewportScene {
     this.trails.setColor(colors.skeleton);
     this.clash.setColors(colors.overlap, colors.close, colors.label);
     this.clashFaces.color.set(colors[this.clash.shown?.kind ?? 'close']);
+    this.marks.setColors(colors.ink, colors.skeleton, colors.label);
+    this.overhang.setColors(colors.overhang);
     this.plate.setColors({
       sheet: colors.plate,
       grid: colors.grid,
@@ -1276,6 +1317,7 @@ export class ViewportScene {
     this.skeleton.setScreen(height, this.camera.fov);
     this.clash.setScreen(height, this.camera.fov);
     this.plate.setScreen(height, this.camera.fov);
+    this.marks.setScreen(height, this.camera.fov);
     this.requestRender();
   }
 
@@ -1347,6 +1389,8 @@ export class ViewportScene {
     this.clash.dispose();
     this.trails.dispose();
     this.plate.dispose();
+    this.marks.dispose();
+    this.overhang.dispose();
     this.setPicked([]);
     this.setSelected([], []);
     for (const material of [

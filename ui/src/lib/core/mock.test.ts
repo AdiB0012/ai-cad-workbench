@@ -43,6 +43,7 @@ describe('mocked core', () => {
     // one does at start (F-400, F-500, F-502), and gives each part's checks (F-504)
     // and what their rebuild took (NF-02).
     expect(Object.keys(patches[0]?.set ?? {}).sort()).toEqual([
+      'analysis',
       'checks',
       'components',
       'history',

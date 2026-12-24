@@ -3,10 +3,12 @@
 // each of its places, so one part may show several times; a part in no
 // place shows as modeled until it gets one, and a place the core could not
 // work out shows nothing (F-111). In Print prep one part shows alone, as it
-// lies on the plate it prints on (F-506). The core works the poses out: the
-// window only draws there.
+// lies on the plate it prints on (F-506). In Analyze mode one part shows
+// alone, two stand side by side, or all of them stand in their places
+// (F-600). The core works the poses out: the window only draws there.
+import type { Subject } from '../analyze';
 import type { Mode } from '../modes';
-import type { OnPlate, PartMesh, PlaceChange, PlaceView, Pose } from '../core';
+import type { OnPlate, PartMesh, PlaceChange, PlaceView, Pose, Vec3 } from '../core';
 import type { LoadedBody } from './loader';
 import type { SceneBody } from './scene';
 
@@ -97,6 +99,40 @@ export function plateStands(meshes: PartMesh[], on: OnPlate | null): Stand[] {
   const mesh = meshes.find((m) => m.part === on?.part);
   if (!mesh || !on?.pose) return [];
   return at({ ...mesh, bodies: mesh.bodies.filter((body) => !body.standard_part) }, null, on.pose);
+}
+
+/** `stands` moved by `by`, as bodies of their own: beside the part, or its other state, that shows as modeled. */
+function moved(stands: Stand[], by: Vec3): Stand[] {
+  const pose: Pose = { rotation: [[1, 0, 0], [0, 1, 0], [0, 0, 1]], move_mm: by };
+  return stands.map((stand) => ({ ...stand, key: `beside|${stand.key}`, pose }));
+}
+
+/**
+ * The bodies Analyze mode shows of `subject` (F-600): one part as modeled,
+ * two parts with the second `beside` the first, a part before the change
+ * that waits, or all parts, where they stand once one of them has a place.
+ */
+export function analyzeStands(subject: Subject | null, meshes: PartMesh[], places: PlaceView[], beside: Vec3 | null): Stand[] {
+  const own = (part: string) => meshes.filter((mesh) => mesh.part === part).flatMap((mesh) => at(mesh, null, null));
+  switch (subject?.kind) {
+    case 'part':
+    case 'change':
+      return own(subject.part);
+    case 'pair':
+      return [...own(subject.a), ...(subject.b !== null && beside ? moved(own(subject.b), beside) : [])];
+    case 'all':
+      return standsOf(places.length > 0 ? 'assemble' : 'design', meshes, places);
+    default:
+      return [];
+  }
+}
+
+/** The ghost of a waiting change in Analyze mode: the part it speaks of as the change makes it, `beside` the part as it is. */
+export function analyzeGhost(subject: Subject | null, staged: PartMesh[], meshes: PartMesh[], beside: Vec3 | null): Ghost {
+  if (subject?.kind !== 'change' || !beside) return { meshes: [], stands: [] };
+  // Where the change leaves the shape alone, as with another material, there is no staged mesh.
+  const mesh = [...staged, ...meshes].find((m) => m.part === subject.part);
+  return mesh ? { meshes: [mesh], stands: moved(at(mesh, null, null), beside) } : { meshes: [], stands: [] };
 }
 
 /**
