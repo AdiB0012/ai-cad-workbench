@@ -1,0 +1,404 @@
+{
+  "replies": [
+    {
+      "text": "Here is the plan.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "A flat front wishbone: two arms from the inner eyes to one outer eye",
+            "steps": [
+              "Create the part wishbone, with the place of the outer eye as two parameters",
+              "An arm from each inner eye to the outer eye, 6 mm wide",
+              "The three eyes",
+              "A plain hole in each eye"
+            ],
+            "tools": [
+              "create_part",
+              "set_parameter",
+              "add_sketch",
+              "add_extrude",
+              "add_hole"
+            ],
+            "assertions": [
+              {
+                "id": "x",
+                "kind": "size",
+                "part": "wishbone",
+                "axis": "X",
+                "min_mm": 80.95,
+                "max_mm": 81.05
+              },
+              {
+                "id": "y",
+                "kind": "size",
+                "part": "wishbone",
+                "axis": "Y",
+                "min_mm": 58.95,
+                "max_mm": 59.05
+              },
+              {
+                "id": "z",
+                "kind": "size",
+                "part": "wishbone",
+                "axis": "Z",
+                "min_mm": 4.95,
+                "max_mm": 5.05
+              },
+              {
+                "id": "inner",
+                "kind": "hole",
+                "part": "wishbone",
+                "feature": "inner_holes",
+                "hole_kind": "plain",
+                "min_mm": 3.15,
+                "max_mm": 3.25
+              },
+              {
+                "id": "outer",
+                "kind": "hole",
+                "part": "wishbone",
+                "feature": "outer_hole",
+                "hole_kind": "plain",
+                "min_mm": 3.95,
+                "max_mm": 4.05
+              },
+              {
+                "id": "checks",
+                "kind": "checks_pass",
+                "part": "wishbone"
+              }
+            ],
+            "parameters": [{"name": "reach", "value": "70 mm"}],
+            "call_count": 11
+          }
+        }
+      ]
+    },
+    {
+      "text": "The arms, the eyes, the holes.",
+      "calls": [
+        {"tool": "create_part", "input": {"part": "wishbone"}},
+        {
+          "tool": "set_parameter",
+          "input": {
+            "name": "reach",
+            "value": "70 mm",
+            "intent": "How far the outer eye is from the chassis side"
+          }
+        },
+        {
+          "tool": "set_parameter",
+          "input": {
+            "name": "sweep",
+            "value": "0 mm",
+            "intent": "How far the outer eye sits behind the middle"
+          }
+        },
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "wishbone",
+            "id": "rear_line",
+            "intent": "The rear arm, from eye to eye",
+            "on": {"plane": "XY"},
+            "entities": [
+              {
+                "id": "arm",
+                "slot": {
+                  "centre_mm": [
+                    {
+                      "expr": "reach / 2"
+                    },
+                    {
+                      "expr": "(sweep + 25 mm) / 2"
+                    }
+                  ],
+                  "between_centres_mm": {
+                    "expr": "sqrt(reach * reach + (sweep - 25 mm) * (sweep - 25 mm))"
+                  },
+                  "width_mm": 6,
+                  "angle_deg": {
+                    "expr": "atan2(sweep - 25 mm, reach)"
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "tool": "add_extrude",
+          "input": {
+            "part": "wishbone",
+            "id": "rear_arm",
+            "intent": "The rear arm carries the wheel",
+            "profile": "rear_line",
+            "distance_mm": 5,
+            "operation": "new"
+          }
+        },
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "wishbone",
+            "id": "front_line",
+            "intent": "The front arm, from eye to eye",
+            "on": {"plane": "XY"},
+            "entities": [
+              {
+                "id": "arm",
+                "slot": {
+                  "centre_mm": [
+                    {
+                      "expr": "reach / 2"
+                    },
+                    {
+                      "expr": "(sweep - 25 mm) / 2"
+                    }
+                  ],
+                  "between_centres_mm": {
+                    "expr": "sqrt(reach * reach + (sweep + 25 mm) * (sweep + 25 mm))"
+                  },
+                  "width_mm": 6,
+                  "angle_deg": {
+                    "expr": "atan2(sweep + 25 mm, reach)"
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "tool": "add_extrude",
+          "input": {
+            "part": "wishbone",
+            "id": "front_arm",
+            "intent": "The front arm carries the wheel",
+            "profile": "front_line",
+            "distance_mm": 5,
+            "operation": "add"
+          }
+        },
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "wishbone",
+            "id": "eye_outline",
+            "intent": "The three eyes",
+            "on": {"plane": "XY"},
+            "entities": [
+              {
+                "id": "front",
+                "circle": {
+                  "centre_mm": [0, -25],
+                  "d_mm": 9
+                }
+              },
+              {
+                "id": "rear",
+                "circle": {"centre_mm": [0, 25], "d_mm": 9}
+              },
+              {
+                "id": "outer",
+                "circle": {
+                  "centre_mm": [
+                    {
+                      "expr": "reach"
+                    },
+                    {
+                      "expr": "sweep"
+                    }
+                  ],
+                  "d_mm": 13
+                }
+              }
+            ]
+          }
+        },
+        {
+          "tool": "add_extrude",
+          "input": {
+            "part": "wishbone",
+            "id": "eyes",
+            "intent": "The eyes hold the pins",
+            "profile": "eye_outline",
+            "distance_mm": 5,
+            "operation": "add"
+          }
+        },
+        {
+          "tool": "add_hole",
+          "input": {
+            "part": "wishbone",
+            "id": "inner_holes",
+            "intent": "The pins on the chassis side",
+            "on": {"face": "eyes.end"},
+            "at": [
+              {"id": "front", "at_mm": [0, -25]},
+              {"id": "rear", "at_mm": [0, 25]}
+            ],
+            "kind": "plain",
+            "diameter_mm": 3.2,
+            "depth_mm": "through"
+          }
+        },
+        {
+          "tool": "add_hole",
+          "input": {
+            "part": "wishbone",
+            "id": "outer_hole",
+            "intent": "The pin of the upright",
+            "on": {"face": "eyes.end"},
+            "at": [
+              {
+                "id": "pin",
+                "at_mm": [{"expr": "reach"}, {"expr": "sweep"}]
+              }
+            ],
+            "kind": "plain",
+            "diameter_mm": 4,
+            "depth_mm": "through"
+          }
+        }
+      ]
+    },
+    {"text": "The wishbone is built."},
+    {
+      "text": "One size moves the eye, its hole and both arms.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "The outer eye 8 mm further out",
+            "steps": ["Set reach to 78 mm"],
+            "tools": ["set_parameter"],
+            "assertions": [
+              {
+                "id": "x",
+                "kind": "size",
+                "part": "wishbone",
+                "axis": "X",
+                "min_mm": 88.95,
+                "max_mm": 89.05
+              },
+              {
+                "id": "y",
+                "kind": "size",
+                "part": "wishbone",
+                "axis": "Y",
+                "min_mm": 58.95,
+                "max_mm": 59.05
+              },
+              {
+                "id": "z",
+                "kind": "size",
+                "part": "wishbone",
+                "axis": "Z",
+                "min_mm": 4.95,
+                "max_mm": 5.05
+              },
+              {
+                "id": "inner",
+                "kind": "hole",
+                "part": "wishbone",
+                "feature": "inner_holes",
+                "hole_kind": "plain",
+                "min_mm": 3.15,
+                "max_mm": 3.25
+              },
+              {
+                "id": "outer",
+                "kind": "hole",
+                "part": "wishbone",
+                "feature": "outer_hole",
+                "hole_kind": "plain",
+                "min_mm": 3.95,
+                "max_mm": 4.05
+              },
+              {
+                "id": "checks",
+                "kind": "checks_pass",
+                "part": "wishbone"
+              }
+            ],
+            "parameters": [{"name": "reach", "value": "78 mm"}],
+            "call_count": 1
+          }
+        }
+      ]
+    },
+    {
+      "text": "One change.",
+      "calls": [{"tool": "set_parameter", "input": {"name": "reach", "value": "78 mm"}}]
+    },
+    {"text": "The outer eye is 78 mm out now, and the arms follow it."},
+    {
+      "text": "The sweep is a size too.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "The outer eye 12 mm further back",
+            "steps": ["Set sweep to 12 mm"],
+            "tools": ["set_parameter"],
+            "assertions": [
+              {
+                "id": "x",
+                "kind": "size",
+                "part": "wishbone",
+                "axis": "X",
+                "min_mm": 88.95,
+                "max_mm": 89.05
+              },
+              {
+                "id": "y",
+                "kind": "size",
+                "part": "wishbone",
+                "axis": "Y",
+                "min_mm": 58.95,
+                "max_mm": 59.05
+              },
+              {
+                "id": "z",
+                "kind": "size",
+                "part": "wishbone",
+                "axis": "Z",
+                "min_mm": 4.95,
+                "max_mm": 5.05
+              },
+              {
+                "id": "inner",
+                "kind": "hole",
+                "part": "wishbone",
+                "feature": "inner_holes",
+                "hole_kind": "plain",
+                "min_mm": 3.15,
+                "max_mm": 3.25
+              },
+              {
+                "id": "outer",
+                "kind": "hole",
+                "part": "wishbone",
+                "feature": "outer_hole",
+                "hole_kind": "plain",
+                "min_mm": 3.95,
+                "max_mm": 4.05
+              },
+              {
+                "id": "checks",
+                "kind": "checks_pass",
+                "part": "wishbone"
+              }
+            ],
+            "call_count": 1
+          }
+        }
+      ]
+    },
+    {
+      "text": "One change.",
+      "calls": [{"tool": "set_parameter", "input": {"name": "sweep", "value": "12 mm"}}]
+    },
+    {"text": "The wishbone is swept back by 12 mm."}
+  ]
+}

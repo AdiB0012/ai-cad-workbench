@@ -28,7 +28,7 @@ use serde_json::{Value, json};
 use acw_app::geometry::WorkerGeometry;
 
 use crate::report::Finding;
-use crate::task::{Check, HoleKind, PartName};
+use crate::task::{Axis, Check, HoleKind, PartName};
 
 /// How far a measured hole's diameter may be from the one it should have:
 /// the kernel's rounding, far below what a print shows (NF-21).
@@ -40,6 +40,10 @@ const PITCH_SLACK_MM: f64 = 0.05;
 /// How far a feature's length may be from the one a check names: rounding
 /// in an expression.
 const LENGTH_SLACK_MM: f64 = 1e-6;
+
+/// How thick a slice of the part stands for a flat cut through it: thin
+/// enough that a sloped or round side is as good as straight across it.
+const SLICE_MM: f64 = 0.01;
 
 /// A check's name in the report, such as `hole clearance M3`.
 pub fn name(check: &Check) -> String {
@@ -72,6 +76,7 @@ pub fn name(check: &Check) -> String {
             count,
             ..
         } => format!("slot {between_mm} x {width_mm} mm x{count}"),
+        Check::Section { axis, at_mm, .. } => format!("section {} at {at_mm} mm", axis.name()),
         Check::Feature { feature, count, .. } => format!("feature {feature} x{count}"),
         Check::ChecksPass { .. } => "checks_pass".into(),
         Check::FitsTarget { .. } => "fits_target".into(),
@@ -216,6 +221,7 @@ impl<'a> Measurer<'a> {
             | Check::ChecksPass { part }
             | Check::FitsTarget { part }
             | Check::PrintCheck { part, .. }
+            | Check::Section { part, .. }
             | Check::Slot { part, .. } => part,
         };
         let parts = match self.resolve(which) {
@@ -362,6 +368,38 @@ impl<'a> Measurer<'a> {
                 pitch_mm,
                 ..
             } => self.slots(part, *width_mm, *between_mm, *count, *pitch_mm),
+            Check::Section {
+                axis,
+                at_mm,
+                mm,
+                middle_mm,
+                area_mm2,
+                tol_mm,
+                tol_pct,
+                ..
+            } => {
+                let (cut, area) = self.section(part, *axis, *at_mm)?;
+                let have: [f64; 2] = std::array::from_fn(|i| cut[1][i] - cut[0][i]);
+                let middle: [f64; 2] = std::array::from_fn(|i| (cut[0][i] + cut[1][i]) / 2.0);
+                let shown = format!(
+                    "{} x {} mm with its middle at ({}, {}), {} mm²",
+                    round(have[0]),
+                    round(have[1]),
+                    round(middle[0]),
+                    round(middle[1]),
+                    round(area)
+                );
+                let near = |have: [f64; 2], want: &Option<[f64; 2]>| {
+                    want.is_none_or(|w| have.iter().zip(w).all(|(h, w)| (h - w).abs() <= *tol_mm))
+                };
+                let as_large =
+                    area_mm2.is_none_or(|a| (area - a).abs() <= a.abs() * tol_pct / 100.0);
+                if near(have, mm) && near(middle, middle_mm) && as_large {
+                    Ok(shown)
+                } else {
+                    Err(format!("the cut is {shown}"))
+                }
+            }
             Check::Feature {
                 feature,
                 count,
@@ -539,6 +577,68 @@ impl<'a> Measurer<'a> {
         } else {
             Err(format!("the volume is {shown}"))
         }
+    }
+
+    /// The box and the area of the face a flat cut through the part makes,
+    /// square to `axis` and `at_mm` in from the low side of the part's box.
+    /// The box is along the other two axes, from the box's lowest corner.
+    ///
+    /// The kernel cuts: on a copy of the model, the part keeps only a slice
+    /// [`SLICE_MM`] thick there, so the slice's volume over its thickness is
+    /// the area.
+    fn section(
+        &mut self,
+        part: &str,
+        axis: Axis,
+        at_mm: f64,
+    ) -> Result<([[f64; 2]; 2], f64), String> {
+        let [low, high] = self.box_of(part, None)?;
+        // The sketch's plane, its two axes, and which way its normal looks
+        // (Appendix B, 4.2).
+        let (along, across, plane, sense) = match axis {
+            Axis::X => (0, [1, 2], "YZ", 1.0),
+            Axis::Y => (1, [0, 2], "XZ", -1.0),
+            Axis::Z => (2, [0, 1], "XY", 1.0),
+        };
+        let mm = |value: f64| format!("{value} mm");
+        let size = across.map(|i| mm(high[i] - low[i] + 2.0));
+        let centre = across.map(|i| mm((low[i] + high[i]) / 2.0));
+        let mut graph = self
+            .state
+            .part(part)
+            .cloned()
+            .ok_or_else(|| format!("there is no part {part:?}"))?;
+        let bodies = bodies_of(&graph);
+        let features = graph["features"]
+            .as_array_mut()
+            .ok_or("the part has no feature")?;
+        // The slice needs no reason of its own: it borrows the last one.
+        let intent = features.last().map(|f| f["intent"].clone());
+        features.push(json!({
+            "id": "hidden_cut", "type": "sketch", "intent": intent,
+            "on": { "plane": plane, "offset": mm(sense * (low[along] + at_mm)) },
+            "entities": [{ "id": "all", "rect": {
+                "centre": centre, "length": size[0], "width": size[1] } }],
+        }));
+        for (n, body) in bodies.iter().enumerate() {
+            features.push(json!({
+                "id": format!("hidden_slice_{n}"), "type": "extrude", "intent": intent,
+                "body": body, "profile": "hidden_cut", "distance": mm(SLICE_MM),
+                "direction": "symmetric", "operation": "intersect",
+            }));
+        }
+        let mut sliced = self.state.clone();
+        sliced
+            .apply(&ChangeSet::default().set_part(part, graph))
+            .map_err(|e| e.to_string())?;
+        let mut slice = Measurer::new(self.path_of, sliced);
+        let [from, to] = slice.box_of(part, None)?;
+        let read = slice.read("mass_properties", json!({ "part": part }))?;
+        let volume = read["volume_mm3"]
+            .as_f64()
+            .ok_or_else(|| format!("mass_properties gave no volume: {read}"))?;
+        let flat = |corner: [f64; 3]| across.map(|i| corner[i] - low[i]);
+        Ok(([flat(from), flat(to)], volume / SLICE_MM))
     }
 
     /// The part's features, as its graph holds them.
@@ -837,6 +937,24 @@ impl<'a> Measurer<'a> {
             .map(|h| h.diameter_mm)
             .map_err(|e| e.to_string())
     }
+}
+
+/// The bodies a part ends with: those its features make, without the
+/// helpers a boolean uses up (Appendix B, 4.3).
+fn bodies_of(graph: &Value) -> Vec<String> {
+    let mut bodies = Vec::new();
+    for feature in graph["features"].as_array().into_iter().flatten() {
+        if feature["suppressed"] == true {
+            continue;
+        }
+        if feature["operation"] == "new" {
+            bodies.push(feature["body"].as_str().unwrap_or("main").to_string());
+        }
+        if feature["type"] == "boolean" {
+            bodies.retain(|b| feature["tool"] != b.as_str());
+        }
+    }
+    bodies
 }
 
 /// Passes with what was shown when two holes lie as far apart as wanted.

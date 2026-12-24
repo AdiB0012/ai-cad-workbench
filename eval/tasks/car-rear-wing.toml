@@ -1,0 +1,138 @@
+# Two parts whose screw holes have to meet, a change that has to reach both,
+# and the parts put together at the end.
+id = "car-rear-wing"
+group = "car"
+title = "Rear wing with end plates, then deeper, then put together"
+covers = ["F-101", "F-107", "F-111", "F-117", "F-503"]
+
+[[round]]
+say = "Make the rear wing of the car as two parts, rear_wing and endplate, both modelled the way they sit in the car. rear_wing is a bar, 120 mm from left to right, 36 mm from front to back and 9 mm high. Its two long top edges, front and rear, are rounded with a radius of 4 mm. Each of its two ends has two holes where an M3 screw cuts its own thread into the plastic: 10 mm and 26 mm behind the front edge, both 4 mm above the underside. endplate is an upright plate, 3 mm thick from left to right, 48 mm from front to back and 52 mm high. Its upper front corner is cut off straight, 15 mm along both edges. The same end plate gets screwed to the left and to the right end of the wing. The wing's front edge then sits 6 mm behind the plate's front edge, and the wing's underside 35 mm above the plate's lower edge. Put two clearance holes for the M3 screws in the plate, where the wing's screws are."
+questions = "none"
+
+  [[round.check]]
+  kind = "parts"
+  count = 2
+
+  [[round.check]]
+  kind = "box"
+  part = "rear_wing"
+  mm = [120, 36, 9]
+
+  # The bar without what the two roundings take: 2 x 16 mm² x (1 - pi / 4).
+  [[round.check]]
+  kind = "section"
+  part = "rear_wing"
+  axis = "X"
+  at_mm = 60
+  mm = [36, 9]
+  area_mm2 = 317.1
+  tol_pct = 0.3
+
+  [[round.check]]
+  kind = "hole"
+  part = "rear_wing"
+  hole_kind = "tapped"
+  size = "M3"
+  count = 4
+  pitch_mm = 16
+
+  # The plate without its corner and the two screw holes.
+  [[round.check]]
+  kind = "section"
+  part = "endplate"
+  axis = "X"
+  at_mm = 1.5
+  mm = [48, 52]
+  area_mm2 = 2361
+  tol_pct = 0.3
+
+  [[round.check]]
+  kind = "hole"
+  part = "endplate"
+  hole_kind = "clearance"
+  size = "M3"
+  middle_mm = [1.5, 16, 39]
+
+  [[round.check]]
+  kind = "hole"
+  part = "endplate"
+  hole_kind = "clearance"
+  size = "M3"
+  middle_mm = [1.5, 32, 39]
+
+  [[round.check]]
+  kind = "checks_pass"
+  part = "rear_wing"
+
+  [[round.check]]
+  kind = "checks_pass"
+  part = "endplate"
+
+[[round]]
+say = "I need more grip at the back. Make the wing 40 mm deep from front to back; the front edge stays where it is. The rear screw at each end moves back by 4 mm too, and the end plate still has to fit. The end plate keeps its size."
+
+  [[round.check]]
+  kind = "box"
+  part = "rear_wing"
+  mm = [120, 40, 9]
+
+  [[round.check]]
+  kind = "section"
+  part = "rear_wing"
+  axis = "X"
+  at_mm = 60
+  mm = [40, 9]
+  area_mm2 = 353.1
+  tol_pct = 0.3
+
+  [[round.check]]
+  kind = "hole"
+  part = "rear_wing"
+  hole_kind = "tapped"
+  size = "M3"
+  count = 4
+  pitch_mm = 20
+
+  [[round.check]]
+  kind = "section"
+  part = "endplate"
+  axis = "X"
+  at_mm = 1.5
+  mm = [48, 52]
+  area_mm2 = 2361
+  tol_pct = 0.3
+
+  [[round.check]]
+  kind = "hole"
+  part = "endplate"
+  hole_kind = "clearance"
+  size = "M3"
+  middle_mm = [1.5, 16, 39]
+
+  [[round.check]]
+  kind = "hole"
+  part = "endplate"
+  hole_kind = "clearance"
+  size = "M3"
+  middle_mm = [1.5, 36, 39]
+
+  [[round.check]]
+  kind = "checks_pass"
+  part = "rear_wing"
+
+  [[round.check]]
+  kind = "checks_pass"
+  part = "endplate"
+
+[[round]]
+say = "Now put the rear wing together where it sits in the car, with an end plate on both ends and the screw holes in line. The front of the car is towards -Y, X = 0 is its middle, and the ground is at Z = 0. The wing sits in the middle, its front edge at Y = 200 mm and its underside 90 mm above the ground."
+
+  [[round.check]]
+  kind = "placed"
+  mm = [120, 40, 9]
+  middles_mm = [[0, 220, 94.5]]
+
+  [[round.check]]
+  kind = "placed"
+  mm = [3, 48, 52]
+  middles_mm = [[61.5, 218, 81], [-61.5, 218, 81]]

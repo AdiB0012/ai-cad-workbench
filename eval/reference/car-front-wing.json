@@ -1,0 +1,343 @@
+{
+  "replies": [
+    {
+      "text": "Here is the plan.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "A front wing of one section, 150 mm wide, with a mount in the middle for two M3 screws",
+            "steps": [
+              "Create the part front_wing",
+              "The section seen from the side: flat below, one arc above",
+              "Pull it over the width",
+              "The mount, a block 16 x 24 mm up to 22 mm",
+              "Two M3 holes through the mount from left to right"
+            ],
+            "tools": [
+              "create_part",
+              "set_parameter",
+              "add_sketch",
+              "add_extrude",
+              "add_hole"
+            ],
+            "assertions": [
+              {
+                "id": "x",
+                "kind": "size",
+                "part": "front_wing",
+                "axis": "X",
+                "min_mm": 149.95,
+                "max_mm": 150.05
+              },
+              {
+                "id": "y",
+                "kind": "size",
+                "part": "front_wing",
+                "axis": "Y",
+                "min_mm": 44.95,
+                "max_mm": 45.05
+              },
+              {
+                "id": "z",
+                "kind": "size",
+                "part": "front_wing",
+                "axis": "Z",
+                "min_mm": 21.95,
+                "max_mm": 22.05
+              },
+              {
+                "id": "mount",
+                "kind": "hole",
+                "part": "front_wing",
+                "feature": "mount_screws",
+                "hole_kind": "clearance",
+                "size": "M3"
+              },
+              {
+                "id": "checks",
+                "kind": "checks_pass",
+                "part": "front_wing"
+              }
+            ],
+            "parameters": [{"name": "span", "value": "150 mm"}],
+            "call_count": 7
+          }
+        }
+      ]
+    },
+    {
+      "text": "The wing first, then its mount.",
+      "calls": [
+        {"tool": "create_part", "input": {"part": "front_wing"}},
+        {
+          "tool": "set_parameter",
+          "input": {
+            "name": "span",
+            "value": "150 mm",
+            "intent": "How wide the wing is"
+          }
+        },
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "front_wing",
+            "id": "section",
+            "intent": "The wing seen from the right: flat below, one arc above",
+            "on": {"plane": "YZ", "offset_mm": {"expr": "-span / 2"}},
+            "entities": [
+              {
+                "id": "underside",
+                "line": {
+                  "from_mm": [0, 0],
+                  "to_mm": [45, 0]
+                }
+              },
+              {
+                "id": "rear",
+                "line": {
+                  "from_mm": [45, 0],
+                  "to_mm": [45, 1.6]
+                }
+              },
+              {
+                "id": "top",
+                "arc": {
+                  "from_mm": [45, 1.6],
+                  "through_mm": [18, 8],
+                  "to_mm": [0, 5]
+                }
+              },
+              {
+                "id": "front",
+                "line": {
+                  "from_mm": [0, 5],
+                  "to_mm": [0, 0]
+                }
+              }
+            ]
+          }
+        },
+        {
+          "tool": "add_extrude",
+          "input": {
+            "part": "front_wing",
+            "id": "wing",
+            "intent": "The wing presses the nose down",
+            "profile": "section",
+            "distance_mm": {"expr": "span"},
+            "operation": "new"
+          }
+        },
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "front_wing",
+            "id": "mount_outline",
+            "intent": "The mount in the middle of the wing",
+            "on": {"plane": "XY"},
+            "entities": [
+              {
+                "id": "block",
+                "rect": {
+                  "centre_mm": [0, 20],
+                  "length_mm": 16,
+                  "width_mm": 24
+                }
+              }
+            ]
+          }
+        },
+        {
+          "tool": "add_extrude",
+          "input": {
+            "part": "front_wing",
+            "id": "mount",
+            "intent": "The mount carries the wing",
+            "profile": "mount_outline",
+            "distance_mm": 22,
+            "operation": "add"
+          }
+        },
+        {
+          "tool": "add_hole",
+          "input": {
+            "part": "front_wing",
+            "id": "mount_screws",
+            "intent": "Two M3 screws hold the wing",
+            "on": {"face": "mount.side[block.east]"},
+            "at": [
+              {"id": "front", "at_mm": [14, 16]},
+              {"id": "rear", "at_mm": [26, 16]}
+            ],
+            "kind": "clearance",
+            "size": "M3",
+            "depth_mm": "through"
+          }
+        }
+      ]
+    },
+    {"text": "The wing is built."},
+    {
+      "text": "Only the span changes.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "The wing 170 mm wide",
+            "steps": ["Set span to 170 mm"],
+            "tools": ["set_parameter"],
+            "assertions": [
+              {
+                "id": "x",
+                "kind": "size",
+                "part": "front_wing",
+                "axis": "X",
+                "min_mm": 169.95,
+                "max_mm": 170.05
+              },
+              {
+                "id": "y",
+                "kind": "size",
+                "part": "front_wing",
+                "axis": "Y",
+                "min_mm": 44.95,
+                "max_mm": 45.05
+              },
+              {
+                "id": "z",
+                "kind": "size",
+                "part": "front_wing",
+                "axis": "Z",
+                "min_mm": 21.95,
+                "max_mm": 22.05
+              },
+              {
+                "id": "mount",
+                "kind": "hole",
+                "part": "front_wing",
+                "feature": "mount_screws",
+                "hole_kind": "clearance",
+                "size": "M3"
+              },
+              {
+                "id": "checks",
+                "kind": "checks_pass",
+                "part": "front_wing"
+              }
+            ],
+            "parameters": [{"name": "span", "value": "170 mm"}],
+            "call_count": 1
+          }
+        }
+      ]
+    },
+    {
+      "text": "One change.",
+      "calls": [{"tool": "set_parameter", "input": {"name": "span", "value": "170 mm"}}]
+    },
+    {"text": "The wing is 170 mm wide, with the mount still in the middle."},
+    {
+      "text": "Two plates against the ends.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "A 2 mm end plate, 55 x 30 mm, at each end of the wing",
+            "steps": [
+              "The right end plate against the wing's right end",
+              "Mirror it to the left"
+            ],
+            "tools": ["add_sketch", "add_extrude", "add_mirror"],
+            "assertions": [
+              {
+                "id": "x",
+                "kind": "size",
+                "part": "front_wing",
+                "axis": "X",
+                "min_mm": 173.95,
+                "max_mm": 174.05
+              },
+              {
+                "id": "y",
+                "kind": "size",
+                "part": "front_wing",
+                "axis": "Y",
+                "min_mm": 54.95,
+                "max_mm": 55.05
+              },
+              {
+                "id": "z",
+                "kind": "size",
+                "part": "front_wing",
+                "axis": "Z",
+                "min_mm": 29.95,
+                "max_mm": 30.05
+              },
+              {
+                "id": "mount",
+                "kind": "hole",
+                "part": "front_wing",
+                "feature": "mount_screws",
+                "hole_kind": "clearance",
+                "size": "M3"
+              },
+              {
+                "id": "checks",
+                "kind": "checks_pass",
+                "part": "front_wing"
+              }
+            ],
+            "call_count": 3
+          }
+        }
+      ]
+    },
+    {
+      "text": "The end plates.",
+      "calls": [
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "front_wing",
+            "id": "plate_outline",
+            "intent": "An end plate seen from the right",
+            "on": {"plane": "YZ", "offset_mm": {"expr": "span / 2"}},
+            "entities": [
+              {
+                "id": "plate",
+                "rect": {
+                  "centre_mm": [23.5, 15],
+                  "length_mm": 55,
+                  "width_mm": 30
+                }
+              }
+            ]
+          }
+        },
+        {
+          "tool": "add_extrude",
+          "input": {
+            "part": "front_wing",
+            "id": "plate_right",
+            "intent": "The end plate keeps the air on the wing",
+            "profile": "plate_outline",
+            "distance_mm": 2,
+            "operation": "add"
+          }
+        },
+        {
+          "tool": "add_mirror",
+          "input": {
+            "part": "front_wing",
+            "id": "plate_left",
+            "intent": "The same end plate on the left",
+            "features": ["plate_right"],
+            "plane": {"plane": "YZ"}
+          }
+        }
+      ]
+    },
+    {"text": "Both end plates are on."}
+  ]
+}

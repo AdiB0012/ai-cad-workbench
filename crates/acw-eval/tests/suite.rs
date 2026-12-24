@@ -13,7 +13,7 @@ fn suite() -> Suite {
 }
 
 #[test]
-fn the_suite_has_the_20_tasks_of_r1_in_three_groups_and_six_groups_beside_them() {
+fn the_suite_has_the_20_tasks_of_r1_six_groups_beside_them_and_the_car_apart() {
     let suite = suite();
     let tasks = |group: Group| suite.tasks.iter().filter(|t| t.group == group).count();
     for group in [Group::Simple, Group::Fits, Group::PrintFix] {
@@ -28,7 +28,41 @@ fn the_suite_has_the_20_tasks_of_r1_in_three_groups_and_six_groups_beside_them()
     assert_eq!(tasks(Group::Pictures), 1);
     assert_eq!(tasks(Group::Measuring), 1);
     assert_eq!(tasks(Group::Components), 1);
-    assert_eq!(suite.tasks.len(), 30);
+    // The car's tasks are a second set: a run takes them only by name.
+    assert_eq!(tasks(Group::Car), 10);
+    assert_eq!(suite.tasks.len(), 40);
+    let run = |groups: &[Group]| suite.of_groups(groups).len();
+    assert_eq!(run(&[]), 30);
+    assert_eq!(run(&[Group::Car]), 10);
+    assert_eq!(run(&Group::ALL), 40);
+}
+
+/// ACW-111: each part of the car is built and changed twice, and measured
+/// where a box and a volume say too little.
+#[test]
+fn every_part_of_the_car_is_changed_twice_and_cut_open() {
+    let suite = suite();
+    for task in suite.of_groups(&[Group::Car]) {
+        assert_eq!(task.rounds.len(), 3, "{}", task.id);
+        for (n, round) in task.rounds.iter().enumerate() {
+            let has = |of: fn(&Check) -> bool| round.checks.iter().any(of);
+            // Verify's print checks, or the places of parts put together.
+            assert!(
+                has(|c| matches!(c, Check::ChecksPass { .. } | Check::Placed { .. })),
+                "{}, round {}",
+                task.id,
+                n + 1
+            );
+        }
+        assert!(
+            task.rounds
+                .iter()
+                .flat_map(|r| &r.checks)
+                .any(|c| matches!(c, Check::Section { .. })),
+            "{}",
+            task.id
+        );
+    }
 }
 
 /// The first part of the guide is measured as the guide asks for it

@@ -1,0 +1,199 @@
+# A long build from one long message: seven groups of features on one plate.
+# The battery's length has to stay a size that moves all that hangs on it.
+id = "car-floor"
+group = "car"
+title = "Chassis floor in one go, then a longer battery, then two late changes"
+covers = ["F-101", "F-102", "F-107", "F-503"]
+
+[[round]]
+say = """
+Make the chassis floor of the car. It lies flat, the way it prints, and all of this is one part:
+- The plate is 90 mm from left to right, 220 mm from front to back and 4 mm thick. Over its first 50 mm it gets narrower towards the front, evenly on both sides, down to 50 mm at the front edge. Its two rear corners are rounded with a radius of 8 mm.
+- On the plate stands a frame for the battery, in the middle from left to right: four walls, 3 mm thick and 10 mm high. Inside, the frame is 47 mm wide from left to right and 1 mm longer than the battery, which lies lengthwise and is 96 mm long. The outside of the frame's front wall is 95 mm behind the plate's front edge.
+- In the middle of the frame's front wall is a gap for the cable, 12 mm wide, down to the plate.
+- Two straps hold the battery. Each needs a slot left and right of the frame, through the plate: 20 mm long from front to back, 3 mm wide, with round ends, its middle 32.5 mm from the plate's centre line. The middles of the front slots are 25 mm behind the outside of the frame's front wall, those of the rear slots 25 mm in front of the outside of its rear wall.
+- Four round posts for the electronics, 8 mm in diameter and 8 mm high, stand on the plate at 15 mm and 45 mm behind the front edge, 15 mm left and right of the centre line. Each has a hole for an M3 heat insert in its top.
+- The steering servo hangs in a rectangular opening through the plate, 41 mm from left to right and 21 mm from front to back. Its middle is on the centre line, 72 mm behind the front edge. Four clearance holes for M3 screws sit around it: 24.75 mm left and right of the centre line, 67 mm and 77 mm behind the front edge.
+- In each rear corner, a clearance hole for an M3 screw sits 8 mm in from the side and from the rear edge.
+I may buy another battery, so its length has to be a size that I can change later: the frame's front wall stays, and its rear wall and the rear slots move.
+"""
+questions = "none"
+
+  [[round.check]]
+  kind = "box"
+  mm = [90, 220, 14]
+
+  # The plate with all its openings: 17611 mm² with six M3 holes of 3.8 mm.
+  [[round.check]]
+  kind = "section"
+  axis = "Z"
+  at_mm = 2
+  mm = [90, 220]
+  area_mm2 = 17611
+  tol_pct = 0.3
+
+  # Above the posts there is only the frame: its ring without the gap.
+  [[round.check]]
+  kind = "section"
+  axis = "Z"
+  at_mm = 13
+  mm = [53, 103]
+  middle_mm = [45, 146.5]
+  area_mm2 = 864
+  tol_pct = 0.5
+
+  # Along the front wall: the plate, and the wall without the gap.
+  [[round.check]]
+  kind = "section"
+  axis = "Y"
+  at_mm = 96.5
+  mm = [90, 14]
+  area_mm2 = 770
+
+  # Through the front posts, where the plate is 62 mm wide.
+  [[round.check]]
+  kind = "section"
+  axis = "Y"
+  at_mm = 15
+  mm = [62, 12]
+
+  [[round.check]]
+  kind = "hole"
+  hole_kind = "heat_insert"
+  size = "M3"
+  count = 4
+  pitch_mm = 30
+
+  [[round.check]]
+  kind = "slot"
+  width_mm = 3
+  between_mm = 17
+  count = 4
+
+  [[round.check]]
+  kind = "hole"
+  hole_kind = "clearance"
+  size = "M3"
+  middle_mm = [69.75, 77, 2]
+
+  [[round.check]]
+  kind = "hole"
+  hole_kind = "clearance"
+  size = "M3"
+  count = 6
+  pitch_mm = 10
+
+  [[round.check]]
+  kind = "hole"
+  hole_kind = "clearance"
+  size = "M3"
+  middle_mm = [8, 212, 2]
+
+  # The frame's rear wall and the rear slots follow the battery's length. The
+  # cut along X runs through the two left slots, the one along Y across both
+  # rear ones.
+  [[round.check]]
+  kind = "parameter"
+  value_mm = 96
+  to_mm = 110
+  then = [
+    { kind = "box", mm = [90, 220, 14] },
+    { kind = "section", axis = "Z", at_mm = 13, mm = [53, 117], middle_mm = [45, 153.5], area_mm2 = 948, tol_pct = 0.5 },
+    { kind = "section", axis = "X", at_mm = 12.5, middle_mm = [119.38, 2], area_mm2 = 645, tol_pct = 0.3 },
+    { kind = "section", axis = "Y", at_mm = 187, mm = [90, 14], area_mm2 = 396, tol_pct = 0.5 },
+  ]
+
+  [[round.check]]
+  kind = "checks_pass"
+
+[[round]]
+say = "I found a battery with more capacity. It is 106 mm long, as wide and as high as the old one. Change the floor for it."
+
+  [[round.check]]
+  kind = "box"
+  mm = [90, 220, 14]
+
+  [[round.check]]
+  kind = "section"
+  axis = "Z"
+  at_mm = 13
+  mm = [53, 113]
+  middle_mm = [45, 151.5]
+  area_mm2 = 924
+  tol_pct = 0.5
+
+  # Across the middle of the front slots, then of the rear ones: the plate
+  # without two slots, and the frame's two side walls.
+  [[round.check]]
+  kind = "section"
+  axis = "Y"
+  at_mm = 120
+  mm = [90, 14]
+  area_mm2 = 396
+  tol_pct = 0.5
+
+  [[round.check]]
+  kind = "section"
+  axis = "Y"
+  at_mm = 183
+  mm = [90, 14]
+  area_mm2 = 396
+  tol_pct = 0.5
+
+  [[round.check]]
+  kind = "slot"
+  width_mm = 3
+  between_mm = 17
+  count = 4
+
+  [[round.check]]
+  kind = "section"
+  axis = "Z"
+  at_mm = 2
+  mm = [90, 220]
+  area_mm2 = 17611
+  tol_pct = 0.3
+
+  [[round.check]]
+  kind = "checks_pass"
+
+[[round]]
+say = "Two more things. The new battery has its cable at the other end: close the gap in the frame's front wall and make the same one in the middle of its rear wall. And make the posts for the electronics 10 mm high, with their heat inserts still in the top."
+
+  [[round.check]]
+  kind = "section"
+  axis = "Y"
+  at_mm = 96.5
+  mm = [90, 14]
+  area_mm2 = 890
+
+  [[round.check]]
+  kind = "section"
+  axis = "Y"
+  at_mm = 206.5
+  mm = [90, 14]
+  area_mm2 = 770
+
+  [[round.check]]
+  kind = "section"
+  axis = "Y"
+  at_mm = 15
+  mm = [62, 14]
+
+  # A post without an insert would fill its circle: 201 mm² for the four.
+  [[round.check]]
+  kind = "section"
+  axis = "Z"
+  at_mm = 13
+  area_mm2 = 1064
+  tol_pct = 1
+
+  [[round.check]]
+  kind = "hole"
+  hole_kind = "heat_insert"
+  size = "M3"
+  count = 4
+  pitch_mm = 30
+
+  [[round.check]]
+  kind = "checks_pass"

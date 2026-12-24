@@ -5,7 +5,7 @@
 //! acw-eval list
 //! acw-eval run --model anthropic:claude-sonnet-5-5 --min-pass 0.70
 //! acw-eval run --model reference --task plate-two-holes
-//! acw-eval estimate
+//! acw-eval estimate --group car
 //! ```
 //!
 //! Exit codes: 0 when the run worked and met `--min-pass`, 1 when it
@@ -21,7 +21,7 @@ use acw_eval::Error;
 use acw_eval::harness::{Harness, Setup, Window};
 use acw_eval::models::{ANTHROPIC_KEY_VAR, ModelSpec, OPENAI_KEY_VAR};
 use acw_eval::report::{Comparison, RunResult, TaskResult, summary};
-use acw_eval::task::Suite;
+use acw_eval::task::{Group, Suite, Task};
 
 const USAGE: &str = "\
 acw-eval: the agent evaluation suite (spec section 10)
@@ -34,6 +34,8 @@ Options:
   --model M         reference (default), anthropic:<model>, claude-code:<model>,
                     or openai-compatible:<model>@<base url>
   --task ID         only this task; give it again for more
+  --group NAME      only the tasks of this group; give it again for more. The
+                    tasks of the reference car run only with --group car
   --suite DIR       the suite's folder (default: eval)
   --out DIR         where runs go (default: target/eval)
   --python FILE     the geometry worker's Python (default: ACW_PYTHON, or
@@ -55,6 +57,7 @@ struct Args {
     command: String,
     model: Option<String>,
     tasks: Vec<String>,
+    groups: Vec<Group>,
     suite: Option<PathBuf>,
     out: Option<PathBuf>,
     python: Option<PathBuf>,
@@ -78,6 +81,14 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Args, Error> {
         match flag.as_str() {
             "--model" => parsed.model = Some(value()?),
             "--task" => parsed.tasks.push(value()?),
+            "--group" => {
+                let name = value()?;
+                let group = Group::named(&name).ok_or_else(|| {
+                    let all = Group::ALL.map(Group::name).join(", ");
+                    Error::Usage(format!("--group {name}: the groups are {all}"))
+                })?;
+                parsed.groups.push(group);
+            }
             "--suite" => parsed.suite = Some(value()?.into()),
             "--out" => parsed.out = Some(value()?.into()),
             "--python" => parsed.python = Some(value()?.into()),
@@ -117,6 +128,11 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Args, Error> {
             other => return Err(Error::Usage(format!("{other}: no such option\n\n{USAGE}"))),
         }
     }
+    if !parsed.tasks.is_empty() && !parsed.groups.is_empty() {
+        return Err(Error::Usage("give --task or --group, not both".into()));
+    }
+    parsed.groups.sort_unstable();
+    parsed.groups.dedup();
     Ok(parsed)
 }
 
@@ -144,7 +160,12 @@ fn suite(args: &Args) -> Result<Suite, Error> {
 
 fn list(args: &Args) -> Result<u8, Error> {
     let suite = suite(args)?;
-    for task in &suite.tasks {
+    let tasks = if args.tasks.is_empty() && args.groups.is_empty() {
+        suite.tasks.iter().collect()
+    } else {
+        chosen(&suite, args)?
+    };
+    for task in &tasks {
         say(&format!(
             "{:<10} {:<28} {} ({} round(s))",
             task.group.name(),
@@ -153,8 +174,41 @@ fn list(args: &Args) -> Result<u8, Error> {
             task.rounds.len()
         ));
     }
-    say(&format!("{} tasks", suite.tasks.len()));
+    let apart = tasks.iter().filter(|t| t.group.apart()).count();
+    say(&if apart == 0 || apart == tasks.len() {
+        format!("{} tasks", tasks.len())
+    } else {
+        format!(
+            "{} tasks, {apart} of them a set of its own that runs only when --group names it",
+            tasks.len()
+        )
+    });
     Ok(0)
+}
+
+/// The tasks a run takes: those of `--task` or `--group`, or the suite
+/// without the sets of their own.
+fn chosen<'a>(suite: &'a Suite, args: &Args) -> Result<Vec<&'a Task>, Error> {
+    if args.tasks.is_empty() {
+        Ok(suite.of_groups(&args.groups))
+    } else {
+        suite.select(&args.tasks)
+    }
+}
+
+/// The file the next run of the same choice is compared with. A run of some
+/// groups has its own, so the car's tasks compare with the car's, and a run
+/// of them never stands for the suite. A run of single tasks leaves none.
+fn latest_name(args: &Args) -> Option<String> {
+    if !args.tasks.is_empty() {
+        return None;
+    }
+    let groups: Vec<_> = args.groups.iter().map(|g| g.name()).collect();
+    Some(if groups.is_empty() {
+        "latest.json".into()
+    } else {
+        format!("latest-{}.json", groups.join("-"))
+    })
 }
 
 /// The worker's Python: `--python`, `ACW_PYTHON`, or the runtime that
@@ -244,7 +298,7 @@ fn not_run(results: &[TaskResult]) -> Option<String> {
 /// own under `out`.
 fn run_suite(args: &Args, model: ModelSpec) -> Result<(RunResult, PathBuf), Error> {
     let suite = suite(args)?;
-    let tasks = suite.select(&args.tasks)?;
+    let tasks = chosen(&suite, args)?;
     let started = clock::now();
     let out = args
         .out
@@ -305,8 +359,14 @@ fn run_suite(args: &Args, model: ModelSpec) -> Result<(RunResult, PathBuf), Erro
 fn run(args: &Args) -> Result<u8, Error> {
     let model = ModelSpec::parse(args.model.as_deref().unwrap_or("reference"))?;
     let (run, folder) = run_suite(args, model)?;
-    let latest = folder.join("latest.json");
-    let before = args.compare.clone().unwrap_or_else(|| latest.clone());
+    let latest = latest_name(args).map(|name| folder.join(name));
+    // The first run of a group finds its tasks in the last whole run.
+    let before = args.compare.clone().unwrap_or_else(|| {
+        latest
+            .clone()
+            .filter(|own| own.exists())
+            .unwrap_or_else(|| folder.join("latest.json"))
+    });
     let comparison = if before.exists() {
         match RunResult::read(&before) {
             Ok(earlier) => Comparison::of(&earlier, &run),
@@ -323,7 +383,7 @@ fn run(args: &Args) -> Result<u8, Error> {
     let summary_path = folder.join(&stamp).join("summary.md");
     std::fs::write(&summary_path, &text).map_err(|e| Error::io(&summary_path, &e))?;
     // The next run compares with this one, so only a whole run counts.
-    if args.tasks.is_empty() && run.stopped.is_none() {
+    if let Some(latest) = latest.filter(|_| run.stopped.is_none()) {
         run.write(&latest)?;
     }
     say(&text);
@@ -420,5 +480,23 @@ mod tests {
         assert!(pictures(&args("run").unwrap()).unwrap());
         assert!(!pictures(&args("run --pictures off").unwrap()).unwrap());
         assert!(pictures(&args("run --pictures few").unwrap()).is_err());
+    }
+
+    #[test]
+    fn a_run_of_a_group_compares_with_the_last_one_of_that_group() {
+        let latest = |text: &str| latest_name(&args(text).unwrap());
+        assert_eq!(latest("run").unwrap(), "latest.json");
+        assert_eq!(latest("run --group car").unwrap(), "latest-car.json");
+        let either = [
+            "run --group car --group fits",
+            "run --group fits --group car",
+        ];
+        assert_eq!(
+            either.map(latest),
+            [(); 2].map(|()| Some("latest-fits-car.json".into()))
+        );
+        assert_eq!(latest("run --task a"), None);
+        assert!(args("run --group cars").is_err());
+        assert!(args("run --group car --task a").is_err());
     }
 }

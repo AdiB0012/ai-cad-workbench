@@ -1,0 +1,47 @@
+[
+  {"tool": "create_part", "input": {"part": "bulkhead"}},
+  {
+    "tool": "add_sketch",
+    "input": {
+      "part": "bulkhead",
+      "id": "outline",
+      "intent": "The front wall of the chassis, seen from the front",
+      "on": {"plane": "XZ", "offset_mm": -5},
+      "entities": [
+        {
+          "id": "wall",
+          "rect": {
+            "centre_mm": [0, 20],
+            "length_mm": 56,
+            "width_mm": 40,
+            "corner_radius_mm": 8
+          }
+        }
+      ]
+    }
+  },
+  {
+    "tool": "add_extrude",
+    "input": {
+      "part": "bulkhead",
+      "id": "wall",
+      "intent": "The nose is screwed to it",
+      "profile": "outline",
+      "distance_mm": 5,
+      "operation": "new"
+    }
+  },
+  {
+    "tool": "add_hole",
+    "input": {
+      "part": "bulkhead",
+      "id": "screws",
+      "intent": "The nose's screws",
+      "on": {"face": "wall.end"},
+      "at": [{"id": "left", "at_mm": [-18, 20]}, {"id": "right", "at_mm": [18, 20]}],
+      "kind": "clearance",
+      "size": "M3",
+      "depth_mm": "through"
+    }
+  }
+]

@@ -42,7 +42,8 @@ pub struct Task {
 /// The groups of the suite (spec section 10): the three of R1 that AC-01
 /// and AC-02 count, the parts with key sizes to change, the shapes of a
 /// sketch, the assemblies of R2, what only a picture shows, sizes taken from
-/// a part that is there, and mounts for bought components.
+/// a part that is there, mounts for bought components, and the harder tasks
+/// from the reference car.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Group {
@@ -68,10 +69,14 @@ pub enum Group {
     /// Mounts for components of the library: no size of the component is in
     /// the request (F-404, F-407).
     Components,
+    /// Parts of the reference car (spec section 2): bodywork, longer builds
+    /// and two changes each. A second set, harder than the others, so that a
+    /// better model or a better prompt still has room to show.
+    Car,
 }
 
 impl Group {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Simple,
         Self::Fits,
         Self::PrintFix,
@@ -81,6 +86,7 @@ impl Group {
         Self::Pictures,
         Self::Measuring,
         Self::Components,
+        Self::Car,
     ];
 
     /// Whether AC-01 and AC-02 count the group: they ask for a pass rate
@@ -100,7 +106,19 @@ impl Group {
             Self::Pictures => "pictures",
             Self::Measuring => "measuring",
             Self::Components => "components",
+            Self::Car => "car",
         }
+    }
+
+    /// Whether the group is a set of its own: it runs only when it is named,
+    /// so its result stands apart and a run of the suite costs what it did.
+    pub fn apart(self) -> bool {
+        self == Self::Car
+    }
+
+    /// The group of that name, as the command line takes it.
+    pub fn named(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|g| g.name() == name)
     }
 }
 
@@ -275,7 +293,7 @@ pub enum Check {
     /// they were made. With `pitch_mm`, the nearest ends of two such slots
     /// lie that far apart, centre to centre. Two round holes of the width
     /// have the same walls as a slot's ends, so a round with this check
-    /// also checks the part's volume.
+    /// also checks the part's volume, or the area of a cut through it.
     Slot {
         #[serde(default)]
         part: PartName,
@@ -285,6 +303,30 @@ pub enum Check {
         count: usize,
         #[serde(default)]
         pitch_mm: Option<f64>,
+    },
+    /// What a flat cut through the part shows, square to `axis` and `at_mm`
+    /// in from the low side of the part's box. It measures inside a hollow
+    /// or curved part, where a box and a volume say too little: with the
+    /// outside given, the area is the wall's thickness. `mm` is the size of
+    /// the cut face's box along the other two axes, in the order X, Y, Z,
+    /// and `middle_mm` where that box has its middle, from the lowest corner
+    /// of the part's box, so a side that should be flat or a tip that hangs
+    /// low shows too.
+    Section {
+        #[serde(default)]
+        part: PartName,
+        axis: Axis,
+        at_mm: f64,
+        #[serde(default)]
+        mm: Option<[f64; 2]>,
+        #[serde(default)]
+        middle_mm: Option<[f64; 2]>,
+        #[serde(default)]
+        area_mm2: Option<f64>,
+        #[serde(default = "default_tol_mm")]
+        tol_mm: f64,
+        #[serde(default = "default_tol_pct")]
+        tol_pct: f64,
     },
     /// At least `count` features of a type that are not suppressed, each
     /// with the inputs `with` names, as the feature graph holds them
@@ -419,6 +461,7 @@ impl Check {
             Self::Hole { .. } => "hole",
             Self::Spacing { .. } => "spacing",
             Self::Slot { .. } => "slot",
+            Self::Section { .. } => "section",
             Self::Feature { .. } => "feature",
             Self::ChecksPass { .. } => "checks_pass",
             Self::FitsTarget { .. } => "fits_target",
@@ -458,6 +501,12 @@ impl Check {
             }
             .wrong(),
             Self::Spacing { holes, .. } => holes.iter().find_map(HoleSort::wrong),
+            Self::Section {
+                mm: None,
+                middle_mm: None,
+                area_mm2: None,
+                ..
+            } => Some("a section needs a size, a middle or an area to hold it against"),
             Self::Parameter { then, .. } if then.is_empty() => {
                 Some("a parameter check needs a check of what it changes")
             }
@@ -564,17 +613,21 @@ impl Suite {
             }
             for check in &round.checks {
                 // Two round holes the slot's length apart have the same walls
-                // and the same gap: the volume tells them apart.
+                // and the same gap: the volume tells them apart, or the area of
+                // a cut.
                 let alone = |part: &PartName| {
-                    !round
-                        .checks
-                        .iter()
-                        .any(|c| matches!(c, Check::Volume { part: p, .. } if p == part))
+                    !round.checks.iter().any(|c| match c {
+                        Check::Volume { part: p, .. } => p == part,
+                        Check::Section {
+                            part: p, area_mm2, ..
+                        } => p == part && area_mm2.is_some(),
+                        _ => false,
+                    })
                 };
                 let wrong = match check {
-                    Check::Slot { part, .. } if alone(part) => {
-                        Some("a slot needs a volume check of its part beside it")
-                    }
+                    Check::Slot { part, .. } if alone(part) => Some(
+                        "a slot needs a check of its part's volume, or of the area of a cut, beside it",
+                    ),
                     _ => check.wrong(),
                 };
                 if let Some(why) = wrong {
@@ -610,6 +663,18 @@ impl Suite {
                     .iter()
                     .find(|t| &t.id == id)
                     .ok_or_else(|| Error::Usage(format!("there is no task {id:?}")))
+            })
+            .collect()
+    }
+
+    /// The tasks of `groups`. When it is empty, every task but those of a
+    /// set of its own ([`Group::apart`]).
+    pub fn of_groups(&self, groups: &[Group]) -> Vec<&Task> {
+        self.tasks
+            .iter()
+            .filter(|t| match groups {
+                [] => !t.group.apart(),
+                named => named.contains(&t.group),
             })
             .collect()
     }
@@ -707,9 +772,9 @@ mod tests {
                 .unwrap_err()
                 .to_string()
         };
-        assert!(validated("").contains("needs a volume check"));
+        assert!(validated("").contains("needs a check of its part's volume"));
         let of_another = "[[round.check]]\nkind = \"volume\"\npart = \"lid\"\nmm3 = 9\n";
-        assert!(validated(of_another).contains("needs a volume check"));
+        assert!(validated(of_another).contains("needs a check of its part's volume"));
         // With it, the next thing missing is the reference solution.
         let beside = "[[round.check]]\nkind = \"volume\"\nmm3 = 9\n";
         assert!(!validated(beside).contains("volume"));
