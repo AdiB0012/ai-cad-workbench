@@ -810,9 +810,10 @@ feature_type!(
         /// Only for a hole that nothing holds on to ([`Roof`]).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub roof: Option<Roof>,
-        /// One layer closes the narrower hole over a counterbore, so that
-        /// the counterbore prints without support; it is drilled out after
-        /// the print (F-505).
+        /// The hole prints without support where it gets narrower (F-505):
+        /// one layer closes the narrower hole over a counterbore, to be
+        /// drilled out after the print, or the shoulder of a bearing's seat
+        /// is built in steps.
         #[serde(default, skip_serializing_if = "is_false")]
         pub bridge: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]

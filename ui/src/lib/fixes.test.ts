@@ -79,6 +79,16 @@ describe('what a fix does (F-214)', () => {
       'Head mit einer Schicht schließen, die nach dem Druck aufgebohrt wird',
     ],
     [
+      { kind: 'bridge', seats: ['outer', 'inner'] },
+      'Build the shoulder of Outer and Inner in steps that print without support',
+      'Die Schulter von Outer und Inner in Stufen bauen, die ohne Stützen drucken',
+    ],
+    [
+      { kind: 'bridge', holes: ['nut'], seats: ['seat'] },
+      'Close Nut with one layer, to drill out after the print, and build the shoulder of Seat in steps',
+      'Nut mit einer Schicht schließen, die nach dem Druck aufgebohrt wird, und die Schulter von Seat in Stufen bauen',
+    ],
+    [
       { kind: 'thicker', sizes: [{ part: 'box', feature: 'rib_sketch', field: 'width', was_mm: 0.6, value_mm: 0.84 }] },
       'Set the width of Rib sketch to 0.84 mm instead of 0.6 mm',
       'Breite von Rib sketch auf 0,84 mm statt 0,6 mm setzen',

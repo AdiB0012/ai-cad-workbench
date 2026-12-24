@@ -203,6 +203,7 @@ def turned(body: Body, up: Vec) -> Body:
     names.faces = {name: [TopoDS.Face(face.Moved(location)) for face in faces]
                    for name, faces in body.names.faces.items()}
     names.lost = dict(body.names.lost)
+    names.pieces = dict(body.names.pieces)
     names.bind(shape)
     return Body(shape, names, letter_sides=body.letter_sides)
 

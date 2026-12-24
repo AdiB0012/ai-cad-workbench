@@ -287,6 +287,48 @@ fn a_sacrificial_bridge_is_one_layer_thick() {
     assert_eq!(sacrificial_mm(None, 0.6), 0.3);
 }
 
+/// F-505: the first step of a seat's shoulder holds on to the seat's wall, at
+/// every bearing and every nozzle of the P1S, and what the last one leaves
+/// hanging over prints.
+#[test]
+fn a_seat_s_shoulder_closes_in_steps_that_print() {
+    let parts = builtin().unwrap();
+    let ledge = crate::printability::builtin().unwrap().bridge.ledge_nozzles;
+    assert!(STEP_LEDGE_NOZZLES <= ledge);
+    let mut seats = 0;
+    for (name, bearing) in parts.bearings() {
+        if bearing.shoulder_mm.is_none() {
+            continue;
+        }
+        let size = hole(parts, HoleKind::BearingSeat, name, &pla()).unwrap();
+        let opening = size.opening_d_mm.unwrap();
+        for nozzle in [0.2, 0.4, 0.6, 0.8] {
+            let steps = shoulder_steps(opening, nozzle);
+            assert_eq!(steps.sides[0], 4, "{name}");
+            assert!(steps.across_mm < opening, "{name}");
+            assert!(
+                steps.across_mm / 2f64.sqrt() > size.diameter_mm / 2.0,
+                "{name}: the square's corners stay inside the seat"
+            );
+            let last = f64::from(*steps.sides.last().unwrap());
+            let left = opening / 2.0 * (1.0 - (std::f64::consts::PI / last).cos());
+            assert!(left <= ledge * nozzle, "{name} with {nozzle}: {left}");
+        }
+        seats += 1;
+    }
+    assert_eq!(seats, 20);
+}
+
+#[test]
+fn a_wide_opening_and_a_fine_nozzle_take_more_steps() {
+    let steps = |opening, nozzle| shoulder_steps(opening, nozzle).sides;
+    assert_eq!(steps(13.697, 0.4), [4, 8]);
+    assert_eq!(steps(13.697, 0.2), [4, 8, 16]);
+    assert_eq!(steps(23.4, 0.4), [4, 8, 16]);
+    assert_eq!(steps(3.0, 0.4), [4]);
+    assert_eq!(shoulder_steps(13.697, 0.4).across_mm, 13.657);
+}
+
 #[test]
 fn only_a_hole_a_screw_passes_has_a_roof() {
     let all = [

@@ -1292,7 +1292,8 @@ impl<'g> Resolver<'g> {
 
     /// A hole's names: `f[<point>].wall` for every hole, `.floor` for a
     /// blind one, `.nut` and `.seat` for the kinds that make them, and
-    /// `.roof` and `.bridge` for a hole that has one (Appendix B, 4.3).
+    /// `.roof` and `.bridge` for a hole that has one: a bearing seat's are
+    /// the steps of its shoulder (Appendix B, 4.3).
     fn hole_faces(&self, f: &Hole, name: &FaceName) -> Result<(), String> {
         let roles = "a hole makes [<point id>].wall, .floor when it is blind, .nut for a \
                      captive nut, .seat and .opening for a bearing seat, .roof with a roof, and \
@@ -2207,7 +2208,11 @@ impl<'g> Resolver<'g> {
             out["outline"] = self.roof(f, roof, &out["diameter_mm"])?;
         }
         if f.bridge {
-            out["bridge_mm"] = json!(self.bridge(f)?);
+            let (layer_mm, nozzle_mm) = self.bridge(f)?;
+            out["bridge_mm"] = json!(layer_mm);
+            if let Some(opening) = out["opening_d_mm"].as_f64() {
+                out["bridge_steps"] = json!(hole::shoulder_steps(opening, nozzle_mm));
+            }
         }
         self.faces_on.insert(id, body);
         Ok(out)
@@ -2245,9 +2250,10 @@ impl<'g> Resolver<'g> {
         Ok(sides.iter().map(corner).collect())
     }
 
-    /// How thick the layer is that closes a hole over a counterbore, from
-    /// the layer height of the part's target (F-505).
-    fn bridge(&self, f: &Hole) -> Result<f64, Error> {
+    /// How thick the layer is that closes a hole over a counterbore, or each
+    /// step of a bearing seat's shoulder, from the layer height of the part's
+    /// target, and the diameter of the target's nozzle (F-505).
+    fn bridge(&self, f: &Hole) -> Result<(f64, f64), Error> {
         let id = f.id.as_str();
         if !rules_kind(f.kind).is_none_or(hole::HoleKind::takes_bridge) {
             return Err(self.error(
@@ -2261,7 +2267,11 @@ impl<'g> Resolver<'g> {
             ));
         }
         match self.fits {
-            Fits::Table { layer_mm, .. } => Ok(*layer_mm),
+            Fits::Table {
+                layer_mm,
+                nozzle_mm,
+                ..
+            } => Ok((*layer_mm, *nozzle_mm)),
             Fits::Missing(reason) => Err(self.error(
                 id,
                 "bridge",

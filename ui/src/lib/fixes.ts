@@ -79,8 +79,12 @@ export function fixText(part: string, fix: Fix, t: Translate): string {
       return t(fix.shape === 'flat' ? 'fix.roofFlat' : 'fix.roofTeardrop', { holes: listed(fix.holes.map(name)) });
     case 'chamfer':
       return t('fix.chamfer', { fillets: listed(fix.fillets.map(name)) });
-    case 'bridge':
-      return t('fix.bridge', { holes: listed(fix.holes.map(name)) });
+    case 'bridge': {
+      const holes = listed((fix.holes ?? []).map(name));
+      const seats = listed((fix.seats ?? []).map(name));
+      if (!seats) return t('fix.bridge', { holes });
+      return holes ? t('fix.bridgeAndSteps', { holes, seats }) : t('fix.steps', { seats });
+    }
     case 'turn':
       return fix.face ? t('fix.turnFace', { face: fix.face }) : t('fix.turnUp', { up: fix.up ?? '' });
   }

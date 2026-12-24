@@ -133,8 +133,16 @@ pub enum FixAction {
     Chamfer { fillets: Vec<String> },
     /// Thin walls as thick as they print (F-505).
     Thicker { sizes: Vec<Size> },
-    /// A layer closes the narrower hole over a counterbore (F-505).
-    Bridge { holes: Vec<String> },
+    /// A layer closes the narrower hole over a counterbore, and a bearing
+    /// seat's shoulder is built in steps (F-505).
+    Bridge {
+        /// The holes that a layer closes.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        holes: Vec<String>,
+        /// The bearing seats that get steps: nobody has to drill them out.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        seats: Vec<String>,
+    },
     /// The part lies on another face, or with another direction up (F-505,
     /// F-506).
     Turn {
@@ -1387,10 +1395,18 @@ pub(crate) fn label(action: &FixAction, change: Option<ChangeFate>) -> String {
             "Make {} a chamfer of the same size instead of a fillet",
             joined(fillets.clone())
         ),
-        FixAction::Bridge { holes } => format!(
-            "Close {} with one layer, to be drilled out after the print",
-            joined(holes.clone())
-        ),
+        FixAction::Bridge { holes, seats } => {
+            let closed = format!(
+                "Close {} with one layer, to be drilled out after the print",
+                joined(holes.clone())
+            );
+            let stepped = format!("uild the shoulder of {} in steps", joined(seats.clone()));
+            match (holes.is_empty(), seats.is_empty()) {
+                (_, true) => closed,
+                (true, false) => format!("B{stepped}"),
+                (false, false) => format!("{closed}, and b{stepped}"),
+            }
+        }
         FixAction::Turn { face, up } => match (face, up) {
             (Some(face), _) => format!("Turn the part: lay it on {face}"),
             (None, up) => format!(

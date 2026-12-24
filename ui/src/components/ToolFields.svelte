@@ -107,6 +107,13 @@
     return typeof value === 'string' ? value : '';
   }
 
+  /** The name of a field that means something else in this form, if it does. */
+  function ownName(field: string, kind: FieldKind): string | undefined {
+    if (kind.kind === 'base' && field === 'on') return t('field.on.base');
+    // A bearing's seat takes no layer that has to be drilled out (F-505).
+    return field === 'bridge' && values.kind === 'bearing_seat' ? t('field.bridge.seat') : undefined;
+  }
+
   /** The picked word of a choice, or none when the field does not offer it now. */
   function picked(field: string, options: string[]): string {
     return options.includes(text(field)) ? text(field) : '';
@@ -367,7 +374,7 @@
   {:else}
     {@const hint = hintFor(field, kind)}
     <div class="field">
-      {@render label(field, !required, kind.kind === 'base' && field === 'on' ? t('field.on.base') : undefined)}
+      {@render label(field, !required, ownName(field, kind))}
       <div class="value">
         {#if kind.kind === 'component'}
           <select

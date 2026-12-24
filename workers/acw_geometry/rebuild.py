@@ -271,6 +271,8 @@ class Copyable:
     # A text's letters where they meet the face, which a copy of them must
     # lie on as well, and the name of their floors when they are cut in.
     letters: Letters | None = None
+    # The names of faces the feature made in several pieces (`Names.pieces`).
+    pieces: dict[str, int] = field(default_factory=dict)
 
 
 # A hole feature's points, with their ids, and the outward normal of the face
@@ -555,7 +557,8 @@ def combine(replay: Replay, feature: str, body_name: str, operation: str,
     if copyable and operation in ("new", "add", "cut"):
         replay.copies.append(Copyable(
             feature, tool, {name: list(faces) for name, faces in tool_names.faces.items()},
-            "cut" if operation == "cut" else "add", list(anchors)))
+            "cut" if operation == "cut" else "add", list(anchors),
+            pieces=dict(tool_names.pieces)))
     if operation == "new":
         if body_name in replay.bodies:
             raise RebuildError("INVALID_INPUT", feature, f"body {body_name!r} exists already")
@@ -1428,10 +1431,11 @@ def do_hole(replay: Replay, f: dict[str, Any]) -> None:
 
     With `bridge_mm` a layer that thick closes the narrower hole over a
     counterbore, so that its ceiling prints as one bridge (F-505): between a
-    nut's pocket and its screw hole, between a bearing's seat and its
-    opening, over a blind hole's floor where another hole runs on, and at
-    the mouth of a hole that runs through. The layer's inner side is
-    `f[<id>].bridge`.
+    nut's pocket and its screw hole, over a blind hole's floor where another
+    hole runs on, and at the mouth of a hole that runs through. The layer's
+    inner side is `f[<id>].bridge`. A bearing seat's shoulder is not closed:
+    it is built in steps of that height, `bridge_steps` (`_stepped`),
+    whose faces are `f[<id>].bridge`.
     """
     fid = f["id"]
     kind = f.get("kind")
@@ -1446,6 +1450,7 @@ def do_hole(replay: Replay, f: dict[str, Any]) -> None:
     radius = _length(f, "diameter_mm") / 2
     outline = _corners(f) if "outline" in f else None
     bridge = _length(f, "bridge_mm") if "bridge_mm" in f else 0.0
+    steps = _steps(f) if kind == "bearing_seat" and bridge else None
     if "component" in f:
         points = _mounting_points(replay, f, frame, on["face"])
     else:
@@ -1483,6 +1488,12 @@ def do_hole(replay: Replay, f: dict[str, Any]) -> None:
             floor = f"{fid}[{pid}].{'seat' if seat else 'floor'}"
             names.add(floor, drilled.far)
         tools.append(drilled.shape)
+        if steps is not None:
+            shapes, bounds = _stepped(fid, pid, frame, point, depth, radius, steps)
+            names.add(f"{fid}[{pid}].bridge", bounds)
+            # The first one, a square, leaves four pieces of the seat.
+            names.pieces[f"{fid}[{pid}].seat"] = steps.sides[0]
+            tools += shapes
         anchors.append(Anchor(f"{fid}[{pid}]", point, outward, floor, kind=kind,
                               radius=radius))
     combine(replay, fid, body_name, "cut", _compound(tools), names, anchors=anchors)
@@ -1490,10 +1501,12 @@ def do_hole(replay: Replay, f: dict[str, Any]) -> None:
     if kind == "captive_nut":
         _nut_pockets(replay, f, body_name, frame, points)
     elif seat:
-        _seat_openings(replay, f, body_name, frame, points, bridge)
+        _seat_openings(replay, f, body_name, frame, points)
     elif bridge and not through:
         _close_over(replay, fid, kind, body_name, frame, points, (depth, bridge, radius, outline))
-    if bridge:
+    if steps is not None:
+        _steps_kept(replay.body(body_name, fid), fid, frame, points, depth, steps)
+    elif bridge:
         _bridged(replay.body(body_name, fid), fid, kind, [pid for pid, _ in points], through)
     replay.holes[fid] = (points, outward)
 
@@ -1536,6 +1549,118 @@ def _drill(fid: str, pid: str, frame: Frame, point: gp_Pnt, start: float, depth:
         [(at(place), None if via is None else at(via), role) for place, via, role in outline],
         gp_Vec(inward).Multiplied(depth))
     return _Drilled(shape, made.get("wall", []), made.get("roof", []), made["start"], made["end"])
+
+
+# How far the corners of a step over a bearing's seat go past the seat's wall,
+# in mm. On the wall itself they would share its surface, and the kernel would
+# take the seat to be as deep as its first step.
+PAST_WALL_MM = 0.02
+
+
+@dataclass(frozen=True)
+class _Steps:
+    """The steps a bearing seat's shoulder is built in, from the rules
+    engine (F-505). Each is one layer, open in the middle as a regular
+    polygon, so the next layer's edge is a row of short, straight bridges."""
+
+    layer_mm: float
+    # Each polygon's width across flats, a little less than the opening's
+    # diameter: its sides cross the opening instead of only touching it.
+    across_mm: float
+    # How many sides the opening of each step has, from the seat on.
+    sides: list[int]
+
+    @property
+    def height_mm(self) -> float:
+        return self.layer_mm * len(self.sides)
+
+
+def _steps(f: dict[str, Any]) -> _Steps:
+    """The steps the core sent for a bearing's seat."""
+    fid = f["id"]
+    spec = f.get("bridge_steps")
+    sides = spec.get("sides") if isinstance(spec, dict) else None
+    if (not isinstance(sides, list) or not sides
+            or not all(type(n) is int and n >= 4 and n % 4 == 0 for n in sides)):
+        raise RebuildError("INVALID_INPUT", fid,
+                           "bridge_steps gives each step's sides: 4, or a multiple of it")
+    across = _length({"id": fid, **spec}, "across_mm")
+    if across >= _length(f, "opening_d_mm"):
+        raise RebuildError("INVALID_INPUT", fid, "a step must be narrower than the opening")
+    # A square's corners lie across / sqrt(2) from its centre.
+    if sides[0] != 4 or across / math.sqrt(2) <= f["diameter_mm"] / 2 + PAST_WALL_MM:
+        raise RebuildError("INVALID_INPUT", fid,
+                           "the first step must be a square that reaches the seat's wall, or "
+                           "its layer would hold on to nothing")
+    return _Steps(_length(f, "bridge_mm"), across, sides)
+
+
+def _stepped(fid: str, pid: str, frame: Frame, point: gp_Pnt, depth: float,
+             radius: float, steps: _Steps) -> tuple[list[TopoDS_Shape], list[TopoDS_Face]]:
+    """The steps over a bearing's seat at `point`, `depth` deep, so that its
+    shoulder prints without support when it faces down (F-505), and the faces
+    that bound them. The shoulder's first layer leaves a square open, whose
+    corners reach the seat's wall: four straight bridges from wall to wall,
+    on which the bearing sits. The next one leaves an octagon open, and so on,
+    until the round opening hangs over by less than prints."""
+    inward = gp_Vec(gp_Dir(*frame.normal).Reversed())
+    x, y = gp_Vec(gp_Dir(*frame.x)), gp_Vec(gp_Dir(*frame.y))
+    shapes: list[TopoDS_Shape] = []
+    faces: list[TopoDS_Face] = []
+    for i, sides in enumerate(steps.sides):
+        middle = point.Translated(inward.Multiplied(depth + i * steps.layer_mm))
+
+        def at(corner: tuple[float, float], middle: gp_Pnt = middle) -> gp_Pnt:
+            away, angle = corner
+            return middle.Translated(x.Multiplied(away * math.cos(angle)).Added(
+                y.Multiplied(away * math.sin(angle))))
+
+        shape, made = _prism(
+            fid, f"step at {pid!r}",
+            [(at(corner), None if via is None else at(via), "side")
+             for corner, via in _step_outline(steps.across_mm / 2, sides, radius + PAST_WALL_MM)],
+            inward.Multiplied(steps.layer_mm))
+        shapes.append(shape)
+        faces += [*made["start"], *made["side"], *made["end"]]
+    return shapes, faces
+
+
+def _step_outline(half: float, sides: int, reach: float,
+                  ) -> list[tuple[tuple[float, float], tuple[float, float] | None]]:
+    """A regular polygon whose sides lie `half` from its middle, cut off by a
+    circle of radius `reach` where its corners are further out: each corner,
+    and the middle of the arc from there to the next one, as a distance from
+    the middle and an angle."""
+    turn = 2 * math.pi / sides
+    corner = half / math.cos(turn / 2)
+    if corner <= reach + PAST_WALL_MM / 2:
+        return [((corner, (i + 0.5) * turn), None) for i in range(sides)]
+    # How far each side goes from its middle until it meets the circle.
+    along = math.acos(half / reach)
+    out: list[tuple[tuple[float, float], tuple[float, float] | None]] = []
+    for i in range(sides):
+        out.append(((reach, i * turn - along), None))
+        out.append(((reach, i * turn + along), (reach, (i + 0.5) * turn)))
+    return out
+
+
+def _steps_kept(body: Body, fid: str, frame: Frame, points: list[tuple[str, gp_Pnt]],
+                depth: float, steps: _Steps) -> None:
+    """Stop where a seat's shoulder is no thicker than its steps, or cut away
+    behind them: the last one would run out into what lies there."""
+    normal = gp_Dir(*frame.normal)
+    for pid, point in points:
+        end = point.Translated(gp_Vec(normal).Multiplied(-depth - steps.height_mm))
+        planes = [BRepAdaptor_Surface(face)
+                  for face in body.names.faces.get(f"{fid}[{pid}].bridge", [])]
+        if not any(plane.GetType() == GeomAbs_Plane
+                   and plane.Plane().Axis().Direction().IsParallel(normal, SQUARE_RAD)
+                   and plane.Plane().Distance(end) <= PLACE_MM for plane in planes):
+            raise RebuildError(
+                "INVALID_INPUT", fid,
+                f"the shoulder of hole {fid}[{pid}] has no room for its steps, which are "
+                f"{steps.height_mm:.2f} mm high; make the part thicker there, or leave the "
+                "bridge out")
 
 
 def _close_over(replay: Replay, fid: str, kind: str, body_name: str, frame: Frame,
@@ -1585,7 +1710,7 @@ def _bridged(body: Body, fid: str, kind: str, points: list[str], through: bool) 
         if counts.get(f"{fid}[{pid}].bridge", 0):
             continue
         where = f"hole {fid}[{pid}] has a bridge that closes nothing"
-        if through or kind in ("captive_nut", "bearing_seat"):
+        if through or kind == "captive_nut":
             raise RebuildError("INVALID_INPUT", fid,
                                f"{where}: the part ends within that layer; make it thicker "
                                "there, or leave the bridge out")
@@ -1780,26 +1905,22 @@ def _standing(replay: Replay, on: dict[str, Any], fid: str) -> Frame:
 
 
 def _seat_openings(replay: Replay, f: dict[str, Any], body_name: str, frame: Frame,
-                   points: list[tuple[str, gp_Pnt]], bridge: float) -> None:
-    """A bearing seat's opening through its shoulder at each point, from
-    `bridge` over the seat on."""
+                   points: list[tuple[str, gp_Pnt]]) -> None:
+    """A bearing seat's opening through its shoulder at each point."""
     fid = f["id"]
     radius = _length(f, "opening_d_mm") / 2
     if radius >= f["diameter_mm"] / 2:
         raise RebuildError("INVALID_INPUT", fid,
                            "the opening must be narrower than the seat, or the bearing has "
                            "no shoulder to sit on")
-    start = f["depth_mm"] + bridge if bridge else 0.0
     length = _through_depth(replay.body(body_name, fid))
     outward = gp_Dir(*frame.normal)
     names = Names()
     tools: list[TopoDS_Shape] = []
     anchors: list[Anchor] = []
     for pid, point in points:
-        drilled = _drill(fid, pid, frame, point, start, length, radius, None)
+        drilled = _drill(fid, pid, frame, point, 0.0, length, radius, None)
         names.add(f"{fid}[{pid}].opening", drilled.wall)
-        if bridge:
-            names.add(f"{fid}[{pid}].bridge", drilled.near)
         tools.append(drilled.shape)
         anchors.append(Anchor(f"{fid}[{pid}]", point, outward, kind="bearing_seat",
                               follows=True))
@@ -1878,6 +1999,7 @@ def _place(replay: Replay, fid: str, body_name: str, items: list[Copyable],
         names = Names()
         for name, faces in item.names.items():
             names.add(f"{prefix}/{name}", [mover.ModifiedShape(face) for face in faces])
+        names.pieces = {f"{prefix}/{name}": count for name, count in item.pieces.items()}
         if item.operation == "reference":
             _stand(replay, fid, [mover.Shape()], names)
             continue
