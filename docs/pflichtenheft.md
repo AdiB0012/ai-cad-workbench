@@ -9,7 +9,7 @@ The AI CAD Workbench is a desktop app where an AI agent builds parametric CAD mo
 | Item | Value |
 | --- | --- |
 | Product | AI CAD Workbench (working title) |
-| Document | Pflichtenheft, version 0.28, draft |
+| Document | Pflichtenheft, version 0.29, draft |
 | Architecture and specification | Drafted by Claude as senior architect and developer |
 | Basis | No separate Lastenheft exists. This document covers both the owner's wishes and the technical answer to them. |
 
@@ -18,6 +18,14 @@ The AI CAD Workbench is a desktop app where an AI agent builds parametric CAD mo
 **Priority.** Must, Should or Could. Anything the product will not do is listed under non-goals in section 1.
 
 **Releases.** R0 spike, R1 MVP (one part that prints and fits), R2 build-around, R3 optimize, R4 later. Section 9 has the plan and the effort.
+
+### Changes in version 0.29
+
+Version 0.29 takes the kept solids out of the project folder (ACW-115). It adds no requirement ID. An agent chose this, since a project from somewhere else could otherwise bring solids that its features do not make; the owner can change it.
+
+| Area | Change |
+| --- | --- |
+| Project folder | `.cache/` holds meshes and renders. The solids kept for the next rebuild lie in the app's own cache folder. |
 
 ### Changes in version 0.28
 
@@ -642,7 +650,7 @@ my-f1-car/
   logs/agent/           # tool-call log per session
   exports/              # STEP, STL, 3MF, bill of materials
   .acw/                 # journal and project lock, not versioned
-  .cache/               # meshes, solids and renders; safe to delete, not versioned
+  .cache/               # meshes and renders; safe to delete, not versioned
 ```
 
 ### Data entities

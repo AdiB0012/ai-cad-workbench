@@ -4,11 +4,11 @@ Dec 24, 2026
 
 ## Document information
 
-**Version.** 0.117, draft. It implements Pflichtenheft version 0.28. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.117, draft. It implements Pflichtenheft version 0.29. A change to this document bumps the version and adds a row to the change table.
 
 ### Changes in version 0.117
 
-Version 0.117 builds only what an edit changed (ACW-115, NF-02, NF-09). The kept solids lie in the app's own cache folder instead of the project's, so a project from elsewhere cannot bring solids its features do not make. That place, the limits of memory and disk, and which solids reach the disk are agent choices; the owner can change them.
+Version 0.117 builds only what an edit changed (ACW-115, NF-02, NF-09; Pflichtenheft version 0.29). The kept solids lie in the app's own cache folder instead of the project's, so a project from elsewhere cannot bring solids its features do not make. That place, the limits of memory and disk, and which solids reach the disk are agent choices; the owner can change them.
 
 | Area | Change |
 | --- | --- |
@@ -1802,8 +1802,8 @@ An edit rebuilds a part from the first feature it changes (NF-02). For that the 
 - **In memory** the worker holds up to 128 MB. Every state of a part with 50 features takes 2 MB together, since states share what a feature did not change.
 - **On disk** it holds up to 256 MB, in `.cache/brep/` in the app's own cache folder, one file for each state. So a worker that was stopped and an app that was closed go on where they were. A state is written once the features since the last written one took 0.2 s to build; what is faster is built again. How fast the computer is decides only which states are written, never what is built.
 - **Never in a project.** A state comes back without its features being built, so a state in a project folder could bring a solid that the feature list does not describe. The worker without `--app-cache` keeps states in memory only.
-- **The states used longest ago go first**, in memory and on disk.
-- **A damaged file costs the rebuild it would have saved, and nothing else.** Each file starts with a checksum of its key and its content. A file that is missing, cut short or changed counts as not kept and is deleted. The checksum guards against damage, not against somebody who can write to the app's cache folder: they can also write to the app's settings. The folder may be deleted at any time. A disk that is full or that cannot be written is a line in the worker's log, and the rebuild goes on.
+- **The states used longest ago go first**, in memory and on disk. Two windows of the app share the folder and its limit.
+- **A damaged file costs the rebuild it would have saved, and nothing else.** Each file starts with a checksum of its key and its content. A file that is missing, cut short or changed counts as not kept and is deleted. The checksum guards against damage, not against somebody who can write to the app's cache folder: they can also write to the app's settings. The folder may be deleted at any time, also while the app runs; the next solid makes it again. A disk that is full or that cannot be written is a line in the worker's log, and the rebuild goes on.
 
 ### Caches and meshes
 
@@ -2616,7 +2616,7 @@ ai-cad-workbench/
 | --- | --- | --- | --- |
 | Unit | Fit and material math, expressions, schemas, migrations | cargo test, pytest | Every commit |
 | Geometry golden | Reference projects rebuild with equal volume, size, face count and reference report. `golden/text` holds letters cut in and raised on four faces, turned and in a pattern, and a left and a right part told apart by an L and an R, which are in their 3MF files too (ACW-99). `golden/references` also checks, at hand-worked positions, that holes stay on their faces after upstream edits (F-106). The requests the core makes from each project are recorded, so a change to either side shows | pytest on `golden/`; cargo test for the requests | Every commit |
-| Kept solids | Each golden project gives the same result, its hashes, names and meshes included, with no cache, with every feature kept, with only the last one built, and from the files alone after a restart. A file that is missing, cut short, changed or another's costs a rebuild and is deleted. Both limits drop the states used longest ago (NF-02, NF-09). `workers/tests/test_kept.py` | pytest | Every commit |
+| Kept solids | Each golden project gives the same result, its hashes, names and meshes included, with no cache, with every feature kept, with only the last one built, and from the files alone after a restart. A file that is missing, cut short, changed or another's costs a rebuild and is deleted. A change to any source file of the worker, or to the kernel's version, makes every key new. Both limits drop the states used longest ago (NF-02, NF-09). `workers/tests/test_kept.py` | pytest | Every commit |
 | Joints of split parts | On cuts of six forms, a plate, a sheet, a block, a closed shell, an open one and a wing: each kind the app offers is built, its two halves overlap nowhere, and each piece stays one solid. Pieces drawn apart and two bodies of one part too (F-507). `crates/acw-app/tests/joint_halves.rs` | cargo test with the geometry worker | Every commit, in the golden layer |
 | Print checks | `golden/printing`, made for PLA on a P1S: for each limit a part that keeps it passes, and one just past it has that finding alone, by the names of its faces. The motor bracket of the app's review gets one finding, for its bore (F-504). `crates/acw-app/tests/print_checks.rs` | cargo test with the geometry worker | Every commit, in the golden layer |
 | Recovery set | Changes that break a part of the golden projects: failed fillets, chamfers, shells and booleans, and lost or split references, and a text that does not fit. Each gets a fix that rebuilds, and the last good state stays (F-214, AC-18). `crates/acw-app/tests/recovery.rs` | cargo test with the geometry worker | Every commit |

@@ -6,9 +6,11 @@ from __future__ import annotations
 import copy
 import json
 import os
+import shutil
 import subprocess
 import sys
 from collections.abc import Iterator
+from importlib import metadata
 from pathlib import Path
 from typing import Any
 
@@ -185,6 +187,30 @@ def test_a_key_is_made_of_the_features_and_the_build_not_of_the_hash_sent(
     assert not set(first) & set(keys(features))
 
 
+def test_the_build_is_made_of_every_source_file_and_the_kernels_version(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An update of the app must not take solids the old one made."""
+    copied = tmp_path / "acw_geometry"
+    sources = WORKERS / "acw_geometry"
+    shutil.copytree(sources, copied, ignore=shutil.ignore_patterns("__pycache__"))
+    same = kept.build_of(copied)
+    assert same == kept.build()
+    for source in sorted(copied.iterdir()):
+        text = source.read_bytes()
+        source.write_bytes(text + b"\n")
+        assert kept.build_of(copied) != same, source.name
+        source.write_bytes(text)
+    (copied / "new.py").touch()
+    assert kept.build_of(copied) != same
+    (copied / "new.py").unlink()
+    assert kept.build_of(copied) == same
+    version = metadata.version
+    for name in (kept.OCP_DISTRIBUTION, "build123d", "numpy"):
+        monkeypatch.setattr(metadata, "version",
+                            lambda asked, name=name: version(asked) + "x" * (asked == name))
+        assert kept.build_of(copied) != same, name
+
+
 # ---- Files -------------------------------------------------------------------
 
 
@@ -227,14 +253,17 @@ def test_a_file_under_the_name_of_another_is_not_taken(folder: Path) -> None:
     assert rebuild_part(request) == good
 
 
-def test_files_deleted_while_the_worker_runs_are_only_missed(folder: Path) -> None:
+def test_the_folder_may_be_deleted_while_the_worker_runs(folder: Path) -> None:
     request = part(*bosses(4.0, 5.0))
     good = rebuild_part(request)
+    files = sorted(folder.iterdir())
     KEPT.forget()
     KEPT.open(folder)
-    for file in folder.iterdir():
-        file.unlink()
+    # The whole `.cache`, as a user would.
+    shutil.rmtree(folder.parent)
     assert rebuild_part(request) == good
+    # What is built from now on is kept there again.
+    assert sorted(folder.iterdir()) == files
 
 
 def test_a_folder_that_takes_no_files_stops_no_rebuild(
@@ -248,10 +277,11 @@ def test_a_folder_that_takes_no_files_stops_no_rebuild(
     KEPT.forget()
     KEPT.open(tmp_path / "file")
     assert rebuild_part(request) == good
-    # The folder goes away after the start.
+    # A file takes its place after the start.
     KEPT.forget()
     KEPT.open(tmp_path / "gone")
     (tmp_path / "gone").rmdir()
+    (tmp_path / "gone").touch()
     assert rebuild_part(request) == good
     said = capsys.readouterr().err
     assert "cannot be used" in said and "was not kept" in said
@@ -296,10 +326,11 @@ def test_the_memory_drops_the_state_used_longest_ago() -> None:
     assert held.get("b") is None
     assert held.get("a") is not None and held.get("c") is not None
     assert held._held_bytes == 191
-    # A state larger than all of it is not held.
+    # A state larger than all of it is not held, and pushes no other out.
     held.put("d", {"own": b"d" * 251}, save=False)
     assert held.get("d") is None
-    assert held._held_bytes == 0
+    assert held.get("a") is not None and held.get("c") is not None
+    assert held._held_bytes == 191
 
 
 def test_the_folder_drops_the_file_used_longest_ago_also_after_a_start(tmp_path: Path) -> None:
@@ -324,6 +355,19 @@ def test_the_folder_drops_the_file_used_longest_ago_also_after_a_start(tmp_path:
     # A state larger than all of it is not written.
     less.put("e", {"block": b"e" * 2500}, save=True)
     assert not (tmp_path / f"e{SUFFIX}").exists()
+
+
+def test_two_workers_on_one_folder_keep_its_limit_together(tmp_path: Path) -> None:
+    one, other = Kept(disk_bytes=3500), Kept(disk_bytes=3500)
+    one.open(tmp_path)
+    other.open(tmp_path)
+    for i, (held, key) in enumerate([(one, "a"), (other, "b"), (one, "c"), (other, "d")]):
+        held.put(key, {"block": key.encode() * 1000}, save=True)
+        if key != "d":
+            os.utime(tmp_path / f"{key}{SUFFIX}", (1000 + i, 1000 + i))
+    assert sorted(p.name for p in tmp_path.iterdir()) == [f"{key}{SUFFIX}" for key in "bcd"]
+    # What one wrote, the other finds.
+    assert one.get("b") == {"block": b"b" * 1000}
 
 
 # ---- Packing ---------------------------------------------------------------------

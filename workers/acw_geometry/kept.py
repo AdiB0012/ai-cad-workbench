@@ -62,11 +62,16 @@ State = Mapping[str, bytes]
 def build() -> bytes:
     """What a state depends on beside the features: this worker's own code,
     the kernel and the Python that runs them (AD-15)."""
+    return build_of(Path(__file__).parent)
+
+
+def build_of(sources: Path) -> bytes:
+    """`build` for a worker whose code is in the folder `sources`."""
     digest = hashlib.sha256()
     for name in (OCP_DISTRIBUTION, "build123d", "numpy"):
         digest.update(f"{name} {metadata.version(name)}\n".encode())
     digest.update(f"{platform.python_version()} {sys.platform} {platform.machine()}\n".encode())
-    for source in sorted(Path(__file__).parent.glob("*.py")):
+    for source in sorted(sources.glob("*.py")):
         digest.update(f"{source.name}\n".encode())
         digest.update(hashlib.sha256(source.read_bytes()).digest())
     return digest.digest()
@@ -104,27 +109,17 @@ class Kept:
         self._holders: Counter[int] = Counter()
         self._held_bytes = 0
         self._folder: Path | None = None
-        # The files in the folder and their sizes, the one used last at the
-        # end.
-        self._files: OrderedDict[str, int] = OrderedDict()
 
     def open(self, folder: Path) -> None:
-        """Keep states in `folder` too, and find the ones already there."""
+        """Keep states in `folder` too, and use the ones already there."""
         try:
             folder.mkdir(parents=True, exist_ok=True)
             sweep(folder)
-            found = []
-            for entry in os.scandir(folder):
-                if entry.name.endswith(SUFFIX) and entry.is_file(follow_symlinks=False):
-                    about = entry.stat(follow_symlinks=False)
-                    found.append((about.st_mtime_ns, entry.name, about.st_size))
+            self._trim(folder)
         except OSError as err:
             _say("the folder for kept solids cannot be used", err)
             return
         self._folder = folder
-        self._files = OrderedDict((name.removesuffix(SUFFIX), size)
-                                  for _, name, size in sorted(found))
-        self._trim_disk()
 
     def get(self, key: str) -> State | None:
         """The state kept under `key`."""
@@ -132,24 +127,24 @@ class Kept:
         if state is not None:
             self._states.move_to_end(key)
             return state
-        if key not in self._files:
-            return None
-        state = self._read(key)
-        if state is None:
-            return None
-        self._hold(key, state)
+        if self._folder is not None:
+            state = self._read(self._folder / f"{key}{SUFFIX}", key)
+        if state is not None:
+            self._hold(key, state)
         return state
 
     def put(self, key: str, state: State, *, save: bool) -> None:
         """Keep `state` in memory, and with `save` in the folder."""
         self._hold(key, state)
-        if save and self._folder is not None and key not in self._files:
+        if save and self._folder is not None:
             self._write(self._folder, key, state)
 
     # ---- Memory ----------------------------------------------------------
 
     def _hold(self, key: str, state: State) -> None:
         self._drop(key)
+        if sum(map(len, state.values())) > self.memory_bytes:
+            return  # It would push out every other state, and then itself.
         self._states[key] = state
         for block in state.values():
             if not self._holders[id(block)]:
@@ -166,22 +161,23 @@ class Kept:
                 self._held_bytes -= len(block)
 
     # ---- The folder --------------------------------------------------------
+    #
+    # The worker keeps no list of what lies there: another worker may use the
+    # folder too, and anybody may delete it.
 
-    def _read(self, key: str) -> State | None:
-        """The state in the file of `key`. A file that is gone, cut short or
+    def _read(self, path: Path, key: str) -> State | None:
+        """The state in the file at `path`. A file that is gone, cut short or
         changed is no state, and is deleted."""
-        path = self._path(key)
         try:
             data = path.read_bytes()
         except OSError:
-            data = b""
-        state = _state(key, data)
-        if state is None:
-            self._delete(key)
             return None
-        self._files.move_to_end(key)
+        state = _state(key, data)
         with contextlib.suppress(OSError):
-            os.utime(path)  # Used now: the next start finds it so.
+            if state is None:
+                path.unlink()
+            else:
+                os.utime(path)  # Used now: it goes later than the others.
         return state
 
     def _write(self, folder: Path, key: str, state: State) -> None:
@@ -193,34 +189,36 @@ class Kept:
             return
         temporary = None
         try:
+            folder.mkdir(parents=True, exist_ok=True)  # It may be deleted at any time.
             fd, temporary = tempfile.mkstemp(dir=folder, prefix=".", suffix=".part")
             with os.fdopen(fd, "wb") as out:
                 out.write(data)
-            os.replace(temporary, self._path(key))
+            os.replace(temporary, folder / f"{key}{SUFFIX}")
+            temporary = None
+            self._trim(folder)
         except OSError as err:
             _say("a solid was not kept on the disk", err)
+        finally:
             if temporary is not None:
                 with contextlib.suppress(OSError):
                     os.unlink(temporary)
-            return
-        self._files[key] = len(data)
-        self._trim_disk()
 
-    def _trim_disk(self) -> None:
-        total = sum(self._files.values())
-        while total > self.disk_bytes:
-            oldest, size = next(iter(self._files.items()))
-            self._delete(oldest)
+    def _trim(self, folder: Path) -> None:
+        """Delete the files used longest ago until the rest is within the
+        limit. A file's time is when it was written or read last."""
+        found = []
+        for entry in os.scandir(folder):
+            with contextlib.suppress(OSError):  # Another worker deleted it.
+                if entry.name.endswith(SUFFIX) and entry.is_file(follow_symlinks=False):
+                    about = entry.stat(follow_symlinks=False)
+                    found.append((about.st_mtime_ns, entry.path, about.st_size))
+        total = sum(size for _, _, size in found)
+        for _, path, size in sorted(found):
+            if total <= self.disk_bytes:
+                break
+            with contextlib.suppress(OSError):
+                os.unlink(path)
             total -= size
-
-    def _delete(self, key: str) -> None:
-        self._files.pop(key, None)
-        with contextlib.suppress(OSError):
-            self._path(key).unlink()
-
-    def _path(self, key: str) -> Path:
-        assert self._folder is not None
-        return self._folder / f"{key}{SUFFIX}"
 
 
 def _checksum(key: str, body: bytes | memoryview) -> bytes:
