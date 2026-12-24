@@ -53,18 +53,23 @@ fn hand(path: &mut CommandPath, tool: &str, input: &Value) -> Envelope {
     )
 }
 
-/// Whether `part` of the committed model rebuilds.
-fn rebuilds(path: &mut CommandPath, part: &str) -> bool {
-    path.shown(Some(part)).iter().any(|(id, shown)| {
-        id == part
-            && matches!(
-                shown,
-                Shown::Request {
-                    outcome: Some(Ok(_)),
-                    ..
-                }
-            )
+/// The solids of `part` as the committed model rebuilds it, or None when it
+/// does not.
+fn solids(path: &mut CommandPath, part: &str) -> Option<u64> {
+    path.shown(Some(part)).into_iter().find_map(|(id, shown)| {
+        let Shown::Request {
+            outcome: Some(Ok(built)),
+            ..
+        } = shown
+        else {
+            return None;
+        };
+        (id == part).then(|| built["bodies"]["main"]["solids"].as_u64())?
     })
+}
+
+fn rebuilds(path: &mut CommandPath, part: &str) -> bool {
+    solids(path, part).is_some()
 }
 
 /// A change that fails, and what the core has to offer for it.
@@ -129,7 +134,8 @@ fn check(case: Case, scratch: &std::path::Path) {
         .accept(&Context::user(), &fixes[0].label, AT, &mut sinks)
         .unwrap();
     let accepted = accepted.expect(name);
-    assert!(rebuilds(&mut path, case.part), "{name}");
+    // In one piece: two sides that touched hold together (ACW-197).
+    assert_eq!(solids(&mut path, case.part), Some(1), "{name}");
     // One undo step takes the fix back, whatever it was made of.
     path.undo(acw_tools::Actor::User, accepted, AT, &mut sinks)
         .unwrap();
@@ -522,6 +528,25 @@ fn a_joint_along_an_edge_gets_a_fix_that_rebuilds() {
             ],
         ),
         touches(
+            "a block slid along the other's edge to its corner",
+            all(vec![
+                vec![(
+                    "set_parameter",
+                    json!({ "name": "along", "value": "20 mm" }),
+                )],
+                square(),
+                drawn("two", json!([{ "expr": "along" }, 25]), json!([10, 10]), 0),
+                vec![("add_extrude", extruded("two", "add"))],
+            ]),
+            "set_parameter",
+            json!({ "name": "along", "value": "25 mm" }),
+            "two",
+            &[
+                "Set along to 24.16 mm instead of 25 mm, so that the two sides hold together",
+                "Remove two, and make the change",
+            ],
+        ),
+        touches(
             "a block moved to the other's edge",
             all(vec![
                 square(),
@@ -556,6 +581,120 @@ fn a_joint_along_an_edge_gets_a_fix_that_rebuilds() {
             &[
                 "Set two_s's d to 6.32 mm instead of 8 mm, so that the two sides hold together, \
               and make the change",
+            ],
+        ),
+    ];
+    for case in cases {
+        check(case, scratch.path());
+    }
+}
+
+/// The sketch `<id>_s` of `entities`, `high` above the XY plane, for
+/// [`extruded`].
+fn sketched(id: &str, entities: Value, high: i32) -> Vec<(&'static str, Value)> {
+    vec![(
+        "add_sketch",
+        json!({ "part": "block", "id": format!("{id}_s"), "intent": "An outline",
+                "on": { "plane": "XY", "offset_mm": high }, "entities": entities }),
+    )]
+}
+
+/// ACW-197: the side of a joint moves into the gap also where the part lies
+/// round a shape instead of in it: a ring's inside, or a hole in a body that
+/// is cut away itself. The other way would leave the part in two pieces.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn a_joint_inside_a_ring_or_a_cutter_fills_the_gap() {
+    let scratch = tempfile::tempdir().unwrap();
+    let circle = |id: &str, centre: Value, d: Value| json!({ "id": id, "circle": { "centre_mm": centre, "d_mm": d } });
+    let rect = |id: &str, centre: Value, size: Value| {
+        json!({ "id": id, "rect": { "centre_mm": centre,
+                                    "length_mm": size[0], "width_mm": size[1] } })
+    };
+    let first = |entities: Value| {
+        let mut made = block(json!(40), json!(20));
+        made.truncate(2);
+        made.extend(sketched("one", entities, 0));
+        made.push(("add_extrude", extruded("one", "new")));
+        made
+    };
+    let in_body = |mut input: Value, body: &str| {
+        input["body"] = json!(body);
+        input
+    };
+    let case = |name, before, tool, input, feature, fixes| Case {
+        name,
+        project: "blends",
+        before,
+        tool,
+        input,
+        code: ErrorCode::KernelFailed,
+        part: "block",
+        feature,
+        fixes,
+    };
+    let rod = || first(json!([circle("c", json!([0, 0]), json!(10))]));
+    let cases = [
+        case(
+            "a tube on a disc as wide as its hole",
+            all(vec![
+                rod(),
+                sketched(
+                    "two",
+                    json!([
+                        circle("o", json!([0, 0]), json!(16)),
+                        circle("i", json!([0, 0]), json!(10)),
+                    ]),
+                    10,
+                ),
+            ]),
+            "add_extrude",
+            extruded("two", "add"),
+            "two",
+            &[
+                "Set two_s's d to 8.32 mm instead of 10 mm, so that the two sides hold together, \
+                 and make the change",
+            ],
+        ),
+        case(
+            "a frame whose window ends at a rod",
+            all(vec![
+                rod(),
+                sketched(
+                    "two",
+                    json!([
+                        rect("o", json!([0, 5]), json!([40, 40])),
+                        rect("i", json!([0, 5]), json!([20, 20])),
+                    ]),
+                    0,
+                ),
+            ]),
+            "add_extrude",
+            extruded("two", "add"),
+            "two",
+            &[
+                "Add 0.84 mm of material at two.side[i.south], so that the two sides hold \
+                 together, and make the change",
+            ],
+        ),
+        case(
+            "an island that a cutter with a hole leaves at the wall",
+            all(vec![
+                first(json!([rect("r", json!([10, 10]), json!([20, 20]))])),
+                // Lines hold no size, so the hole is what can change.
+                sketched("cutter", outline(["a", "b", "c", "d"], [10.0, 20.0]), 0),
+                vec![("add_extrude", in_body(extruded("cutter", "new"), "tool"))],
+                sketched("two", json!([circle("c", json!([7, 10]), json!(6))]), 0),
+                vec![("add_extrude", in_body(extruded("two", "cut"), "tool"))],
+            ]),
+            "add_boolean",
+            json!({ "part": "block", "id": "away", "intent": "Leaves an island",
+                    "operation": "cut", "tool": "tool" }),
+            "two",
+            &[
+                "Set two_s's d to 7.68 mm instead of 6 mm, so that the two sides hold together, \
+                 and make the change",
+                "Remove two, and make the change",
             ],
         ),
     ];

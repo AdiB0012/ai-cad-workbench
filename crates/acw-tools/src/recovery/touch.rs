@@ -4,7 +4,9 @@
 //! pipeline"). Each fix here moves the face of one side out of the material
 //! until the two hold together over the thinnest wall that prints.
 
+use acw_core::graph::MAIN_BODY;
 use acw_core::names::{FaceName, Role, Tail};
+use acw_core::rebuild::part_request;
 use acw_core::{Dimension, Evaluation, ProjectState};
 use serde_json::{Value, json};
 
@@ -12,6 +14,10 @@ use super::{FixAction, Place, Search, Size, Way, expression, position, suppresse
 use crate::error::ErrorCode;
 use crate::geometry::Gate;
 use crate::numbers::{Number, Numbers, copied};
+use crate::sketch::is_hole;
+
+/// Two corners this close are one (mm), as in the worker's `touch.py`.
+const SAME_MM: f64 = 1e-4;
 
 impl Search {
     /// The two faces of the edge along which alone two sides of the part
@@ -40,14 +46,19 @@ impl Search {
         };
         let wall_mm = limits.min_wall_mm.unwrap_or(0.0);
         let width_mm = hundredths_up(wall_mm.max(limits.smallest_feature_mm));
+        let values = self.after.params().evaluate();
+        let Ok(Some(request)) = part_request(&self.after, &at.part, &values) else {
+            return Vec::new();
+        };
         let numbers = Numbers {
             state: &self.after,
             part: &at.part,
         };
-        let movers: Vec<Mover> = faces
-            .iter()
-            .filter_map(|face| Mover::of(&numbers, face))
-            .collect();
+        let movers_of = |faces: &[FaceName]| -> Vec<Mover> {
+            let mover = |face| Mover::of(&numbers, &request, face);
+            faces.iter().filter_map(mover).collect()
+        };
+        let movers = movers_of(&faces);
         let owners = movers
             .iter()
             .map(|mover| format!("{}/{}", at.part, mover.number.owner))
@@ -59,7 +70,13 @@ impl Search {
                 ways.push(way);
             }
         };
-        add(changed.and_then(|name| by_parameter(&self.after, name, &movers, width_mm)));
+        add(changed.and_then(|name| {
+            by_parameter(&self.after, name, &movers, width_mm).or_else(|| {
+                // It may slide the two along the faces the worker names.
+                let beside = movers_of(&round_the_corner(&request, &faces));
+                by_parameter(&self.after, name, &beside, width_mm)
+            })
+        }));
         for mover in &movers {
             // A side of a rectangle grows without a change of its parameters.
             if mover.side.is_none() {
@@ -70,6 +87,79 @@ impl Search {
         }
         ways
     }
+}
+
+/// The sketch in `request` that the extrusion or the turned body of `face`
+/// draws, and the entity of it that `face` is swept from.
+fn swept<'r, 'f>(request: &'r Value, face: &'f FaceName) -> Option<(&'r Value, &'f str)> {
+    let Tail::Role(Role::Side(name)) = &face.tail else {
+        return None;
+    };
+    let features = request.get("features")?.as_array()?;
+    let feature = &features[position(features, &face.feature)?];
+    let sketch = &features[position(features, text(feature, "profile")?)?];
+    Some((sketch, name))
+}
+
+/// Where the corners of two shapes meet, the other side of each at that
+/// corner: `b.side[r.west]` for `b.side[r.south]`. Empty for two sketches on
+/// different planes, or a face without a straight side of a shape beside it.
+fn round_the_corner(request: &Value, faces: &[FaceName; 2]) -> Vec<FaceName> {
+    let [Some(one), Some(other)] = faces.each_ref().map(|face| swept(request, face)) else {
+        return Vec::new();
+    };
+    // Parallel planes have the same axes.
+    let plane = |(sketch, _): (&Value, &str)| {
+        let mut on = sketch.get("on").cloned().unwrap_or_default();
+        on.as_object_mut().map(|on| on.remove("offset_mm"));
+        on
+    };
+    let ends = |(sketch, side)| line_ends(sketch, side).into_iter();
+    let corner = ends(one).find(|a| ends(other).any(|b| same_place(*a, b)));
+    let Some(corner) = corner.filter(|_| plane(one) == plane(other)) else {
+        return Vec::new();
+    };
+    let beside = |face: &FaceName, (sketch, side): (&Value, &str)| {
+        let (shape, _) = side.split_once('.')?;
+        let next = |id: &&str| {
+            *id != side
+                && id.split_once('.').is_some_and(|(of, _)| of == shape)
+                && line_ends(sketch, id)
+                    .iter()
+                    .any(|end| same_place(*end, corner))
+        };
+        let entities = sketch.get("entities")?.as_array()?;
+        let next = entities.iter().filter_map(|e| text(e, "id")).find(next)?;
+        Some(FaceName {
+            tail: Tail::Role(Role::Side(next.to_string())),
+            ..face.clone()
+        })
+    };
+    let sides = faces.iter().zip([one, other]);
+    sides
+        .filter_map(|(face, side)| beside(face, side))
+        .collect()
+}
+
+/// The two ends of the line `id` of a sketch in a request. Empty for any
+/// other entity.
+fn line_ends(sketch: &Value, id: &str) -> Vec<[f64; 2]> {
+    let line = || {
+        let entities = sketch.get("entities")?.as_array()?;
+        entities[position(entities, id)?].get("line")
+    };
+    let end = |line: &Value, field: &str| {
+        let point = line.get(field)?.as_array()?;
+        Some([point.first()?.as_f64()?, point.get(1)?.as_f64()?])
+    };
+    line().map_or_else(Vec::new, |line| {
+        let ends = ["from_mm", "to_mm"];
+        ends.iter().filter_map(|field| end(line, field)).collect()
+    })
+}
+
+fn same_place(a: [f64; 2], b: [f64; 2]) -> bool {
+    (a[0] - b[0]).hypot(a[1] - b[1]) <= SAME_MM
 }
 
 /// What decides where a face lies whose side of the part meets another only
@@ -83,8 +173,9 @@ struct Mover {
     shape: String,
     /// Which side of a rectangle the face is, with the sketch's shape.
     side: Option<(RectSide, Value)>,
-    /// The face bounds a cut, so the material grows when the shape shrinks.
-    cuts: bool,
+    /// The part lies outside the shape there, as round a hole, so it grows
+    /// when the shape shrinks.
+    outside: bool,
 }
 
 /// A side of a rectangle: the way it looks, before the rectangle is turned,
@@ -119,7 +210,7 @@ impl RectSide {
 }
 
 impl Mover {
-    fn of(numbers: &Numbers<'_>, face: &FaceName) -> Option<Self> {
+    fn of(numbers: &Numbers<'_>, request: &Value, face: &FaceName) -> Option<Self> {
         let face = copied(face.clone());
         let Tail::Role(Role::Side(name)) = &face.tail else {
             return None;
@@ -140,23 +231,15 @@ impl Mover {
             }
             _ => None,
         };
-        // A helper body is cut away with the feature that cuts with it.
-        let cuts = |f: &Value| text(f, "operation") == Some("cut") && !suppressed(f);
-        let body = text(feature, "body");
-        let taken = numbers.features().iter().any(|f| {
-            text(f, "type") == Some("boolean")
-                && cuts(f)
-                && body.is_some()
-                && text(f, "tool") == body
-        });
-        let cuts = cuts(feature) || taken;
+        let (drawn, _) = swept(request, &face)?;
+        let outside = is_hole(drawn, name)? != is_cut_away(numbers.features(), feature);
         Some(Self {
             face,
             number,
             entity,
             shape,
             side,
-            cuts,
+            outside,
         })
     }
 
@@ -171,14 +254,14 @@ impl Mover {
                 reach += length(rect.get("centre")?.get(axis)?.as_str()?)? * along;
             }
         }
-        Some(if self.cuts { -reach } else { reach })
+        Some(if self.outside { -reach } else { reach })
     }
 
     /// The way to move the face out by `width_mm` with no parameter: a
     /// rectangle's side alone, or else the number, which may move what lies
     /// opposite as well.
     fn by_itself(&self, numbers: &Numbers<'_>, width_mm: f64) -> Option<Way> {
-        let grows_mm = if self.cuts { -width_mm } else { width_mm };
+        let grows_mm = if self.outside { -width_mm } else { width_mm };
         let (set, action) = match &self.side {
             Some((side, rect)) => {
                 let values = numbers.state.params().evaluate();
@@ -217,6 +300,23 @@ impl Mover {
             action,
         })
     }
+}
+
+/// Whether the part loses what `feature` draws: it cuts, or a `boolean` cuts
+/// the helper body it belongs to. Both together leave it in the part.
+fn is_cut_away(features: &[Value], feature: &Value) -> bool {
+    let cuts = |f: &Value| text(f, "operation") == Some("cut");
+    let body_of = |f| text(f, "body").unwrap_or(MAIN_BODY);
+    let (mut away, mut body) = (cuts(feature), body_of(feature));
+    let at = text(feature, "id").and_then(|id| position(features, id));
+    for later in &features[at.unwrap_or(features.len())..] {
+        let takes = text(later, "type") == Some("boolean") && text(later, "tool") == Some(body);
+        if takes && !suppressed(later) {
+            away ^= cuts(later);
+            body = body_of(later);
+        }
+    }
+    away
 }
 
 /// The parameter `name` as the size that moves the faces of `movers` out by

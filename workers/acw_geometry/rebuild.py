@@ -138,7 +138,7 @@ from acw_geometry.sketch import (
     profile,
 )
 from acw_geometry.standard import generate
-from acw_geometry.touch import edge_at, middle, place, reference, touching
+from acw_geometry.touch import Point, Touches, place, reference
 from acw_geometry.wall import crosses, normal_at
 from acw_geometry.wall import fault as wall_fault
 
@@ -3061,33 +3061,47 @@ def _states(features: list[dict[str, Any]]) -> Iterator[tuple[str, Replay]]:
             yield f["id"], state
 
 
+def _touches(state: Replay) -> Touches:
+    return Touches(body.shape for body in state.bodies.values())
+
+
 def _refuse_touching(finished: Replay, features: list[dict[str, Any]]) -> None:
     """Refuse the feature that left two sides of a body with nothing but an
     edge in common (F-101, ACW-197; `acw_geometry.touch`). The kernel calls
     such a body valid, so the part would rebuild and fail only when it is
     exported.
 
-    The finished bodies are asked: two sides may touch for a moment, until a
-    later feature joins them or cuts one away. The feature at fault is the
+    The finished part is asked: two sides may touch for a moment, until a
+    later feature joins them or cuts one away. The same goes for a helper
+    body, which a `boolean` has yet to use up. The feature at fault is the
     first one after which they touch there all the way to the end."""
-    left = [middle(edge) for body in finished.bodies.values() for edge in touching(body.shape)]
+    part = finished.bodies.get("main")
+    left = Touches(body.shape for body in ([part] if part else finished.bodies.values()))
     if not left:
         return
-    # For each point, the feature it goes back to, with its place among the
-    # features, and what the error says of the edge.
-    since: dict[int, tuple[int, str, str, str | None]] = {}
-    for i, (fid, state) in enumerate(_states(features)):
-        now = [(body, touching(body.shape)) for body in state.bodies.values()]
-        for k, point in enumerate(left):
-            at = next(((body, edge) for body, edges in now
-                       if (edge := edge_at(edges, point)) is not None), None)
-            if at is None:
-                since.pop(k, None)
-            elif k not in since:
-                body, edge = at
-                since[k] = (i, fid, place(edge), reference(body.shape, body.names, edge, fid))
-    first, fid, where, named = since[min(since, key=lambda k: (since[k][0], k))]
-    count = sum(i == first for i, *_ in since.values())
+    # Points on those edges, with the feature each goes back to. An edge that
+    # a later feature made longer has its middle on what came later, so the
+    # middles of the edges on the way count as well.
+    since: dict[Point, str] = {}
+    for fid, state in _states(features):
+        now = _touches(state)
+        points = dict.fromkeys([*since, *left.middles, *now.middles]) if now else {}
+        since = {point: since.get(point, fid) for point in points if now.hold(point)}
+    since = {point: fid for point, fid in since.items() if left.hold(point)}
+    made = set(since.values())
+    first = next(i for i, f in enumerate(features) if f["id"] in made)
+    fid = features[first]["id"]
+    # That feature's own state again, for what the error says of the edge.
+    state, _ = replay({"features": features[:first + 1]})
+    from_it = [point for point, feature in since.items() if feature == fid]
+    where, named, count = "", None, 0
+    for body in state.bodies.values():
+        now = Touches([body.shape])
+        for i in sorted({i for point in from_it if (i := now.at(point)) is not None}):
+            if not count:
+                where = place(now.edges[i])
+                named = reference(body.shape, body.names, now.edges[i], fid)
+            count += 1
     along = f"an edge, {where}" if count == 1 else f"{count} edges, one of them {where}"
     raise RebuildError(
         "KERNEL_FAILED", fid,

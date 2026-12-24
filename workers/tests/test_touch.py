@@ -8,6 +8,7 @@ import random
 from typing import Any
 
 import pytest
+from test_holes_patterns import linear
 from test_profiles import circle
 from test_rebuild import extrude, part, rect, sketch, stops
 
@@ -35,6 +36,9 @@ def rod(fid: str, x_mm: float, y_mm: float, d_mm: float, operation: str) -> Feat
 CUBE = block("a", (0, 0), (10, 10), "new")
 PLATE = block("a", (0, 0), (20, 20), "new")
 BESIDE = block("b", (10, 10), (20, 20))
+# Two blocks as one cutter, for the plate: they share an edge above it.
+CUTTER = [*block("t", (5, 5), (10, 10), "new", z_mm=5, height_mm=20, body="tool"),
+          *block("u", (10, 10), (15, 15), z_mm=10, height_mm=15, body="tool")]
 
 
 def exports(features: Features) -> bool:
@@ -102,14 +106,30 @@ def test_the_edges_of_one_feature_are_counted() -> None:
     assert "only along 2 edges, one of them from (" in stopped.detail
 
 
+def test_a_pattern_of_pockets_that_meet_at_their_corners_is_refused() -> None:
+    # A chessboard of 6 x 6 fields. The first pocket of the second pattern
+    # meets one of the first pattern at each of its corners.
+    def fields(fid: str, x_mm: float) -> Features:
+        return [*block(fid, (x_mm, x_mm), (x_mm + 5, x_mm + 5), "cut", z_mm=5),
+                linear(f"{fid}_row", [fid], 3, 10.0),
+                linear(f"{fid}_all", [fid, f"{fid}_row"], 3, 10.0,
+                       {"axis": "Y", "reverse": False})]
+
+    stopped = stops(part(*block("a", (0, 0), (30, 30), "new"), *fields("p", 0),
+                         *fields("q", 5)))
+    assert (stopped.code, stopped.feature) == ("KERNEL_FAILED", "q")
+    assert "only along 4 edges" in stopped.detail
+
+
 # ---- Which feature is named ----------------------------------------------
 
 
 @pytest.mark.parametrize("later", [
-    # A later feature that has nothing to do with it, one that makes the edge
-    # longer, and one that cuts a piece of it away.
+    # A later feature that has nothing to do with it, two that make the edge
+    # four times as long, and one that cuts a piece of it away.
     block("top", (2, 2), (5, 5), z_mm=10),
-    [*block("a2", (0, 0), (10, 10), z_mm=10), *block("b2", (10, 10), (20, 20), z_mm=10)],
+    [*block("a2", (0, 0), (10, 10), z_mm=10, height_mm=30),
+     *block("b2", (10, 10), (20, 20), z_mm=10, height_mm=30)],
     block("low", (-1, -1), (21, 21), "cut", height_mm=4),
 ])
 def test_the_first_feature_that_left_the_edge_is_named(later: Features) -> None:
@@ -150,10 +170,24 @@ def test_the_error_does_not_depend_on_what_was_kept(monkeypatch: pytest.MonkeyPa
     [*PLATE, *block("p", (2, 2), (10.4, 10.4), "cut"), *block("q", (10, 10), (18, 18), "cut")],
     # Two bodies are two things to print, also where they touch.
     [*CUBE, *block("b", (10, 10), (20, 20), "new", body="other")],
+    # A cutter of two blocks that share an edge above the plate.
+    [*PLATE, *CUTTER, {"id": "away", "type": "boolean", "operation": "cut", "tool": "tool",
+                       "body": "main"}],
 ])
 def test_a_part_that_can_be_exported_still_builds(features: Features) -> None:
     rebuild_part(part(*features))
     assert exports(features)
+
+
+def test_a_helper_body_may_touch_itself_until_it_is_part_of_the_part() -> None:
+    # The cutter alone is no part yet. Deeper, it leaves its edge in the plate.
+    rebuild_part(part(*PLATE, *CUTTER))
+    deeper = [*block("t", (5, 5), (10, 10), "new", z_mm=5, body="tool"),
+              *block("u", (10, 10), (15, 15), z_mm=5, body="tool")]
+    rebuild_part(part(*PLATE, *deeper))
+    away = {"id": "away", "type": "boolean", "operation": "cut", "tool": "tool", "body": "main"}
+    stopped = stops(part(*PLATE, *deeper, away))
+    assert (stopped.feature, stopped.reference) == ("u", "edge(u.side[u_front], t.side[t_back])")
 
 
 def test_the_verdict_is_the_export_s_on_random_parts() -> None:

@@ -13,8 +13,12 @@ itself has more. So counting the sides of every edge finds it without a mesh.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
+
+from OCP.Bnd import Bnd_Box
 from OCP.BRep import BRep_Tool
 from OCP.BRepAdaptor import BRepAdaptor_Curve
+from OCP.BRepBndLib import BRepBndLib
 from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeVertex
 from OCP.BRepExtrema import BRepExtrema_DistShapeShape
 from OCP.GeomAbs import GeomAbs_Line
@@ -65,19 +69,50 @@ def touching(shape: TopoDS_Shape) -> list[TopoDS_Edge]:
     return found
 
 
-def middle(edge: TopoDS_Edge) -> gp_Pnt:
-    """The point in the middle of `edge`."""
+Point = tuple[float, float, float]
+
+
+class Touches:
+    """The edges along which some bodies touch themselves, to look up points
+    on them. A pattern of pockets can leave hundreds."""
+
+    def __init__(self, shapes: Iterable[TopoDS_Shape]) -> None:
+        self.edges = [edge for shape in shapes for edge in touching(shape)]
+        self.middles = [middle(edge) for edge in self.edges]
+        self._middles = set(self.middles)
+        self._boxes = [_box(edge) for edge in self.edges]
+
+    def __bool__(self) -> bool:
+        return bool(self.edges)
+
+    def hold(self, point: Point) -> bool:
+        """Whether `point` lies on one of the edges."""
+        return point in self._middles or self.at(point) is not None
+
+    def at(self, point: Point) -> int | None:
+        """Which of the edges `point` lies on, if any."""
+        p = gp_Pnt(*point)
+        near = [i for i, box in enumerate(self._boxes) if not box.IsOut(p)]
+        if not near:
+            return None
+        vertex = BRepBuilderAPI_MakeVertex(p).Vertex()
+        return next((i for i in near if BRepExtrema_DistShapeShape(
+            vertex, self.edges[i]).Value() <= ON_EDGE_MM), None)
+
+
+def _box(edge: TopoDS_Edge) -> Bnd_Box:
+    box = Bnd_Box()
+    BRepBndLib.Add_s(edge, box)
+    box.Enlarge(ON_EDGE_MM)
+    return box
+
+
+def middle(edge: TopoDS_Edge) -> Point:
+    """The point in the middle of `edge`, to a millionth of a millimetre, so
+    that an edge a later feature leaves alone keeps it."""
     curve = BRepAdaptor_Curve(edge)
-    return curve.Value((curve.FirstParameter() + curve.LastParameter()) / 2)
-
-
-def edge_at(edges: list[TopoDS_Edge], point: gp_Pnt) -> TopoDS_Edge | None:
-    """The one of `edges` that `point` lies on, if any."""
-    vertex = BRepBuilderAPI_MakeVertex(point).Vertex()
-    for edge in edges:
-        if BRepExtrema_DistShapeShape(vertex, edge).Value() <= ON_EDGE_MM:
-            return edge
-    return None
+    p = curve.Value((curve.FirstParameter() + curve.LastParameter()) / 2)
+    return (round(p.X(), 6), round(p.Y(), 6), round(p.Z(), 6))
 
 
 def place(edge: TopoDS_Edge) -> str:
@@ -87,13 +122,13 @@ def place(edge: TopoDS_Edge) -> str:
     if curve.GetType() != GeomAbs_Line:
         return f"through {_point(middle(edge))} mm"
     ends = (curve.Value(curve.FirstParameter()), curve.Value(curve.LastParameter()))
-    first, last = sorted(ends, key=lambda p: (p.Z(), p.Y(), p.X()))
+    first, last = sorted(((p.X(), p.Y(), p.Z()) for p in ends), key=lambda p: p[::-1])
     return f"from {_point(first)} to {_point(last)} mm"
 
 
-def _point(p: gp_Pnt) -> str:
+def _point(p: Point) -> str:
     # Whole hundredths, as values show (NF-21), and no negative zero.
-    return f"({', '.join(f'{round(c, 2) + 0.0:g}' for c in (p.X(), p.Y(), p.Z()))})"
+    return f"({', '.join(f'{round(c, 2) + 0.0:g}' for c in p)})"
 
 
 def reference(shape: TopoDS_Shape, names: Names, edge: TopoDS_Edge, feature: str) -> str | None:
