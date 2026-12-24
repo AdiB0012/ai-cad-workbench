@@ -4,7 +4,7 @@ Dec 24, 2026
 
 ## Document information
 
-**Version.** 0.40, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.41, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** F-201 and F-202, and the R1 requirements the tools serve. Appendix B is the feature graph the tools write. The R0 spike adds two lessons: what an untyped MCP server taught (ACW-13), and how names and references hold (ACW-17, ACW-18).
 
@@ -17,16 +17,25 @@ Dec 24, 2026
 
 From R1, each tool is defined once in Rust, and its schema, documentation and MCP descriptor are generated (NF-24). The generated schemas must accept the examples in this appendix.
 
-### Changes in version 0.40
+### Changes in version 0.41
 
-Version 0.40 lets a round hole print on its side, and lists fixes for what the print checks find (ACW-108, F-505).
+Version 0.41 lets a round hole print on its side, and lists fixes for what the print checks find (ACW-108, F-505).
 
 | Area | Change |
 | --- | --- |
 | 2.12 Print checks | `check_printability` takes `fixes`. New: "Fixes". |
 | 2.13 Holes by kind | `add_hole` takes `roof` and `bridge`, and reports `bridge_mm`. New: "Roofs and bridges". |
 | 2.26 Shapes in a sketch | A `circle` takes a `roof`. |
-| 3. Catalogue | Shorter texts for `measure`, `find_faces` and `mass_properties`, to make room for the longer one. |
+| 3. Catalogue | Shorter summaries of `measure`, `add_hole`, the pins, `add_dovetail` and `add_snap_fit`, and shorter texts for the fields of the joints and of `set_feature`, to make room for the roofs and bridges (F-307). |
+
+### Changes in version 0.40
+
+Version 0.40 measures edges, holes and what lies between two parts (ACW-109, F-109, F-902).
+
+| Area | Change |
+| --- | --- |
+| 2.30 Measuring | New: `measure` gives a `length`, a `diameter` with the depth of a hole or the length of a pin, and an `axis_distance`. `place`, `to_part` and `to_place` measure parts where they stand, and the gap between two of them. The warning `AS_MODELED`. |
+| 3. Catalogue | Shorter summaries of `get_model_summary`, `find_faces`, `mass_properties` and `suggest_joints`, so that the longer `measure` keeps the token budget of each phase (F-307). |
 
 ### Changes in version 0.39
 
@@ -809,6 +818,28 @@ A warning of a print check holds a part at Modeled (AD-17). Some parts are fine 
 - **The measurements** add `width_mm`, from the left edge of the first letter to the right edge of the last, and `detail_mm`, the thinnest stroke or hole of the letters.
 - **Faces.** An engraved text names `<id>.wall`, the sides of all its letters, and `<id>.floor`. A raised one names `<id>.outer` and `<id>.top`. A letter with a hole in it, such as an `O`, leaves a piece of the face inside, so later references to that face need `expect` `all` (Appendix B, 5.2).
 
+### 2.30 Measuring
+
+`measure` gives the kernel's exact numbers, never the mesh's (F-109). The window and a model call the same tool, so they get the same ones (F-902).
+
+| `what` | References | Gives |
+| --- | --- | --- |
+| `bbox`, `area`, `thickness` | none for the whole part, or one | `bbox_mm`, `area_mm2`, `thickness_mm` |
+| `radius` | one round face or edge | `radius_mm` |
+| `length` | one edge | `length_mm`, along the curve |
+| `diameter` | one round face or edge | `diameter_mm`, with `depth_mm` for a hole or `length_mm` for a pin |
+| `distance` | two, or none between two parts | `distance_mm`, the shortest one |
+| `angle` | two flat faces or straight edges | `angle_deg` |
+| `axis_distance` | two, one of them round at least | `distance_mm`, and `along_mm`, the same way along X, Y and Z, never below 0 |
+
+- **A diameter** belongs to what goes round by more than half. A fillet or the end of a slot has a radius only, and `diameter` is `INVALID_INPUT`.
+- **The depth of a hole** counts the chamfers, the countersinks and the roundings on its axis, at its mouth and round its floor. The cone that a drill leaves at the bottom does not count, nor does one down to a narrower hole. The length of a pin counts its chamfered or rounded tip and foot the same way. The rim of a hole gives the depth of the hole it ends.
+- **An axis distance** lies square to the axes. A straight edge counts by its line and a flat face by its plane, so a hole can be measured from its centre to a side of the part. Two axes that slant or cross have no one distance: `INVALID_INPUT`.
+- **Where a part stands.** With `place`, the part is measured at that place, along the project's axes (2.22). Without it, it is measured as modeled, along its own.
+- **Two parts.** `to_part` says which part the second reference is of, and `to_place` where it stands. `to_place` alone means another place of the same part. `distance` without references is the gap between the two whole parts; it is 0 when they touch or overlap. Only `distance`, `angle` and `axis_distance` take two parts.
+- **`AS_MODELED`.** A call about two parts that names no place for a part that has one warns with this code and lists its places. What it measured is then not how the parts are built.
+- **Errors.** A place the part does not have is `INVALID_INPUT` at `place` or `to_place`, with the places it has. A reference that does not resolve names its part.
+
 ## 3. Catalogue
 
 "Full" marks the 50 tools defined in full in `tools-v1.json`. They were chosen as the ones an R1 session calls most: reading the model, the clarify and plan steps, every F-101 feature, removing and naming, a new part, its target and removing it, the skeleton and the parts' places on it, naming the sizes, text, holes, pins, dovetails and snap fits, joints between two pieces, checks, how a part lies on the plate, standard parts, export, the file for the slicer and opening it there. `record_print` and `accept_warning` join them because the window calls them, and `apply_calibration` because the window's one click after a calibration calls it. The others have one-line entries and get full definitions in a later version.
@@ -817,9 +848,9 @@ A warning of a print check holds a part at Modeled (AD-17). Some parts are fine 
 
 | Tool | Full | Effect | Risk | Does | Requirements |
 | --- | --- | --- | --- | --- | --- |
-| `get_model_summary@1` | yes | read | safe | The compact model summary the agent works from: parts, feature trees with names, parameters, the skeleton and the parts placed on it, targets, open warnings (F-307). | F-307, F-110, F-117 |
-| `measure@1` | yes | read | safe | Exact measurements of named faces, edges or a whole part (F-109): size, distance, angle, radius, area. | F-109, F-201 |
-| `find_faces@1` | yes | read | safe | Names of the faces that match a description: by feature, role, surface type, normal or position. Take references from the answer (F-106). A standard part's faces come only with feature naming its add_standard_part, or the pattern or mirror that copied it. | F-106, F-110 |
+| `get_model_summary@1` | yes | read | safe | The model summary (F-307): parts, feature trees, parameters, the skeleton and the parts placed on it, targets, open warnings. | F-307, F-110, F-117 |
+| `measure@1` | yes | read | safe | Exact measurements of named faces and edges, a part or two parts (F-109). diameter also gives a hole's depth or a pin's length; axis_distance is between the centres of two holes, or from one to a side. | F-109, F-201 |
+| `find_faces@1` | yes | read | safe | Names of the faces that match a description (F-106): by feature, role, surface type, normal or position. A standard part's faces are listed only when feature names what added or copied it. | F-106, F-110 |
 
 ### 3.2 Analysis
 
@@ -859,13 +890,13 @@ A warning of a print check holds a part at Modeled (AD-17). Some parts are fine 
 | Tool | Full | Effect | Risk | Does | Requirements |
 | --- | --- | --- | --- | --- | --- |
 | `add_hole@1` | yes | propose | safe | Holes by kind (F-503). The rules engine takes the diameter from the part's fit table, and for inserts, tapped holes, captive nuts and bearing seats the depth too (AD-04, AD-13). Only a plain hole takes a diameter. | F-503, F-501, F-101, F-505 |
-| `check_printability@1` | yes | read | safe | Print checks of a part against its target, as it lies on the plate, and fixes for what they find (F-504, F-505, F-802). | F-504, F-802, F-801, F-506, F-505 |
+| `check_printability@1` | yes | read | safe | Print checks of a part against its target, as it lies on the plate (F-504, F-505, F-802). | F-504, F-802, F-801, F-506, F-505 |
 | `score_orientations@1` | yes | read | safe | The best ways to lay a part on the plate, with their scores (F-506). set_orientation takes a way by its face, or by its up when it has none. | F-506 |
 | `set_orientation@1` | yes | propose | safe | Lay a part on the plate for printing: on a flat face, or with a direction of the model up (F-506). It turns the finished part, not the model: the print checks, the fit in the printer and export_slicer_3mf use it. score_orientations says which way is best. | F-506 |
 | `accept_warning@1` | yes | propose | never_ai | The user accepts a warning of a print check, such as an overhang to print with supports, so it no longer holds the part back; or takes that back. It holds for this finding on this target. A failure cannot be accepted. | F-900, F-504 |
 | `add_pin@1` | yes | propose | safe | Pin joints by size and fit class (F-503). Each end is a call on its own part, with the same diameter, length and fit: end pin builds the pins as given; end hole cuts the holes they go into, which the rules engine makes wider and deeper by the fit from the part's fit table (AD-04, AD-13). | F-503, F-501, F-101 |
 | `add_snap_fit@1` | yes | propose | safe | Cantilever snap fits by size, use and fit class (F-503). Each end is a call on its own part, with the same length, width, undercut and fit: end hook builds arms with a barb, whose thickness the rules engine sizes from the part's material so the arm bends within its strain limit; end catch cuts the pockets the barbs drop into, which the rules engine makes wider, longer and deeper by the fit from the part's fit table (AD-04, AD-13). | F-503, F-501, F-101 |
-| `suggest_joints@1` | yes | read | safe | The joints that fit where two pieces meet, such as the halves of a split part (F-507): how strong each kind is, whether it comes apart, glue or screws, and why a kind does not fit. One is recommended; add_joint builds it. | F-507, F-503 |
+| `suggest_joints@1` | yes | read | safe | The joints that fit where two pieces meet (F-507): how strong each kind is, whether it comes apart, glue or screws, and why a kind does not fit. One is recommended. | F-507, F-503 |
 | `add_joint@1` | yes | propose | safe | Joins two pieces where they meet, such as the halves of a split part (F-507): one call builds both sides. The app places the joint along the cut and sizes it, with the clearance from each part's fit table (AD-04, AD-13). Ask suggest_joints first which kinds fit. | F-507, F-503, F-501 |
 | `add_dovetail@1` | yes | propose | safe | A dovetail joint by size and fit class (F-503). Each end is a call on its own part, with the same run, depth, width and fit: end tail builds a rail standing on the face, widening along 60 degree flanks; end slot cuts the slot it slides into, which the rules engine makes wider, deeper and longer by the fit from the part's fit table (AD-04, AD-13). | F-503, F-501, F-101 |
 | `add_alignment_pin@1` | yes | propose | safe | Alignment pin and socket pair by size and fit class (F-503). Each end is a call on its own part, with the same diameter, length and fit: end pin builds the pins, end hole the sockets. The diameter is a dowel pin size (ISO 8734); the rules engine adds its chamfer at the pin's tip and the socket's mouth, and makes the socket wider and deeper by the fit from the part's fit table (AD-04, AD-13). | F-503, F-501, F-101 |

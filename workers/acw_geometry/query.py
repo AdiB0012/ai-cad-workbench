@@ -13,7 +13,14 @@ Each measurement is a number in mm, mm² or degrees:
   normals, 0 to 180 degrees; between two straight edges, or a straight edge
   and a planar face, the smaller angle between their lines or planes, 0 to
   90 degrees.
+- `length`: of one edge, along it.
 - `radius`: of a cylindrical or spherical face, or of a circular edge.
+- `diameter`: of a round face or edge that goes round by more than half, with
+  the depth of the hole or the length of the pin it is the wall of; see
+  `rounds.py`.
+- `axis_distance`: how far apart the axes of two references are, square to
+  them, and that way along X, Y and Z. A straight edge counts by its line, a
+  flat face by its plane.
 - `thickness`: from a planar face straight into its body, the distance to
   the body's other side. With no reference, the smallest such distance over
   the part's planar faces.
@@ -25,6 +32,14 @@ that needs one direction or one radius needs them to share it. An edge
 reference takes no `expect`, as the tool's input type says: two faces that
 share more than one edge are `REF_AMBIGUOUS`; name a face of each edge
 instead.
+
+A measurement is made on the part as it was modeled. With `at`, a pose the
+core worked out, the part stands there first, so that a box and what lies
+along X, Y and Z follow the project's axes. With `to`, the second reference
+is of another part, whose request it carries as `part`, or without one of the
+same part again; it has an `at` of its own. A distance `to` another part
+that takes no references is the gap between the two: the shortest distance
+between their bodies, and 0 when they touch or overlap (F-109).
 
 A reference that does not resolve is reported with the reference and no
 feature: the query is no feature of the part (F-214).
@@ -81,24 +96,28 @@ from OCP.BRepClass3d import BRepClass3d_SolidClassifier
 from OCP.BRepExtrema import BRepExtrema_DistShapeShape
 from OCP.BRepGProp import BRepGProp
 from OCP.BRepTools import BRepTools_WireExplorer
-from OCP.GCPnts import GCPnts_TangentialDeflection
+from OCP.GCPnts import GCPnts_AbscissaPoint, GCPnts_TangentialDeflection
 from OCP.GeomAbs import GeomAbs_Circle, GeomAbs_Cylinder, GeomAbs_Line, GeomAbs_Plane, GeomAbs_Sphere
-from OCP.gp import gp_Dir, gp_Lin, gp_Pnt, gp_Vec
+from OCP.gp import gp_Dir, gp_Lin, gp_Pnt, gp_Trsf, gp_Vec
 from OCP.GProp import GProp_GProps
 from OCP.IntCurvesFace import IntCurvesFace_ShapeIntersector
-from OCP.TopAbs import TopAbs_IN, TopAbs_REVERSED, TopAbs_VERTEX, TopAbs_WIRE
+from OCP.TopAbs import TopAbs_IN, TopAbs_REVERSED, TopAbs_SOLID, TopAbs_VERTEX, TopAbs_WIRE
 from OCP.TopLoc import TopLoc_Location
 from OCP.TopoDS import TopoDS, TopoDS_Compound, TopoDS_Edge, TopoDS_Face, TopoDS_Shape
 
 from acw_geometry.errors import RebuildError
-from acw_geometry.naming import ShapeSet, edges_of, faces_of, subshapes
+from acw_geometry.naming import ShapeSet, edges_of, faces_of, subshapes, unique
 from acw_geometry.orient import Lost, Unsupported, orientations, orientations_request
 from acw_geometry.rebuild import Replay, planar_frame, replay, shared_edges
 from acw_geometry.rebuild import _resolved as _report
+from acw_geometry.rounds import NotRound, across, across_edge, between_axes
 from acw_geometry.sketch import Frame, outward_normal
 
 # What `measure@1` can measure (Appendix A, `tools-v1.json`).
-QUANTITIES = ("bbox", "distance", "angle", "radius", "area", "thickness")
+QUANTITIES = ("bbox", "distance", "angle", "radius", "area", "thickness", "length", "diameter",
+              "axis_distance")
+# What lies between two references, which may be of two parts.
+BETWEEN = ("distance", "angle", "axis_distance")
 # The face list of `find_faces@1`.
 FACES = "faces"
 # The ways to lay the part down, for `score_orientations@1` (F-506).
@@ -117,7 +136,7 @@ OUTLINE_TURN = 0.2
 
 # How many references each measurement takes.
 REFS = {"distance": (2,), "angle": (2,), "radius": (1,), "bbox": (0, 1), "area": (0, 1),
-        "thickness": (0, 1)}
+        "thickness": (0, 1), "length": (1,), "diameter": (1,), "axis_distance": (2,)}
 
 # Two directions closer than this, in radians, count as the same.
 SAME_DIRECTION = 1e-9
@@ -128,29 +147,47 @@ SELF_HIT_MM = 1e-6
 class QueryError(Exception):
     """The measurement cannot be made: `code` is a tool error code."""
 
-    def __init__(self, code: str, detail: str, reference: str | None = None) -> None:
+    def __init__(self, code: str, detail: str, reference: str | None = None,
+                 feature: str | None = None, part: str | None = None) -> None:
         super().__init__(detail)
         self.code = code
         self.reference = reference
         self.detail = detail
+        self.feature = feature
+        self.part = part
 
     def data(self) -> dict[str, Any]:
-        out: dict[str, Any] = {"code": self.code, "feature": None, "message": self.detail}
+        """The JSON-RPC error's `data`. It names the part only when that is
+        the other one of two."""
+        out: dict[str, Any] = {"code": self.code, "feature": self.feature, "message": self.detail}
         if self.reference is not None:
             out["reference"] = self.reference
+        if self.part is not None:
+            out["part"] = self.part
         return out
 
 
 class Ref:
     """One resolved reference: its shapes, all faces or all edges, and for
-    each face the body it lies in."""
+    each face the body it lies in. An edge comes with the faces `beside` it,
+    and `bodies` are theirs."""
 
     def __init__(self, label: str, faces: list[TopoDS_Face], edges: list[TopoDS_Edge],
-                 bodies: list[TopoDS_Shape]) -> None:
+                 bodies: list[TopoDS_Shape], beside: list[TopoDS_Face] | None = None) -> None:
         self.label = label
         self.faces = faces
         self.edges = edges
         self.bodies = bodies
+        self.beside = beside or []
+
+    def standing(self, at: TopLoc_Location) -> Ref:
+        """The same faces and edges with their part standing at `at`."""
+        def moved(faces: list[TopoDS_Face]) -> list[TopoDS_Face]:
+            return [TopoDS.Face(face.Moved(at)) for face in faces]
+
+        return Ref(self.label, moved(self.faces),
+                   [TopoDS.Edge(edge.Moved(at)) for edge in self.edges],
+                   [body.Moved(at) for body in self.bodies], moved(self.beside))
 
     @property
     def shapes(self) -> list[TopoDS_Shape]:
@@ -172,8 +209,12 @@ def check(spec: Any) -> str | None:
         return None
     if not isinstance(spec, dict) or spec.get("what") not in QUANTITIES:
         return f"measure takes {{\"what\": one of {', '.join((*QUANTITIES, FACES, ORIENTATIONS))}}}"
+    if refused := _check_places(spec):
+        return refused
     refs = spec.get("refs") or []
-    if not isinstance(refs, list) or len(refs) not in REFS[spec["what"]]:
+    whole_parts = spec["what"] == "distance" and "to" in spec
+    if not isinstance(refs, list) or (
+            len(refs) not in REFS[spec["what"]] and not (whole_parts and not refs)):
         counts = " or ".join(str(n) for n in REFS[spec["what"]])
         return f"{spec['what']} takes {counts} references"
     for ref in refs:
@@ -183,6 +224,37 @@ def check(spec: Any) -> str | None:
                 and all(isinstance(name, str) for name in edge)):
             return "a reference is {\"face\": name} or {\"edge\": [face, face]}"
     return None
+
+
+def _check_places(spec: dict[str, Any]) -> str | None:
+    """Why the `at` or the `to` of a measurement is not one, or None."""
+    to = spec.get("to", {})
+    if "to" in spec and spec["what"] not in BETWEEN:
+        return f"{spec['what']} is of one part and takes no to"
+    if not isinstance(to, dict) or set(to) - {"part", "at"}:
+        return "to takes the other part's request as part, and at"
+    part = to.get("part")
+    if part is not None and not (isinstance(part, dict) and isinstance(part.get("part"), str)
+                                 and isinstance(part.get("features"), list)):
+        return "to.part is a part id and a feature list"
+    if not all(at is None or _is_pose(at) for at in (spec.get("at"), to.get("at"))):
+        return "at is a pose: three rows of a rotation, and move_mm"
+    return None
+
+
+def _is_pose(at: Any) -> bool:
+    """Whether `at` turns and moves a part without stretching or mirroring it."""
+    if not isinstance(at, dict) or not isinstance(at.get("rotation"), list):
+        return False
+    rows = [*at["rotation"], at.get("move_mm")]
+    if len(rows) != 4 or not all(
+            isinstance(row, list) and len(row) == 3
+            and all(isinstance(c, (int, float)) and not isinstance(c, bool) and math.isfinite(c)
+                    for c in row) for row in rows):
+        return False
+    x, y, z = (gp_Vec(*row) for row in rows[:3])
+    return (all(abs(a.Dot(b) - (a is b)) <= 1e-9 for a in (x, y, z) for b in (x, y, z))
+            and x.Crossed(y).Dot(z) > 0)
 
 
 def _check_faces(spec: dict[str, Any]) -> str | None:
@@ -236,6 +308,8 @@ def query(params: dict[str, Any]) -> dict[str, Any]:
             return orientations(state, Unsupported.of(spec), spec.get("face"))
         except Lost as lost:
             raise QueryError(lost.code, lost.detail, lost.reference) from lost
+    if "to" in spec:
+        return _to_another(state, spec)
     refs = [_resolve(state, ref) for ref in spec.get("refs") or []]
     if what in (OUTLINE, INSIDE):
         frame = _face_frame(refs[0])
@@ -245,21 +319,96 @@ def query(params: dict[str, Any]) -> dict[str, Any]:
         if "onward_mm" in spec:
             answer["onward"] = _onward(refs[0], frame, spec["onward_mm"])
         return answer
-    whole = [body.shape for _, body in sorted(state.bodies.items())]
+    whole = _bodies(state)
     if not whole and not refs:
         raise QueryError("INVALID_INPUT", "the part has no body to measure")
+    if "at" in spec:
+        at = _location(spec["at"])
+        refs = [ref.standing(at) for ref in refs]
+        whole = [body.Moved(at) for body in whole]
     if what == "bbox":
         return {"bbox_mm": _bbox(refs[0].shapes if refs else whole)}
     if what == "area":
         return {"area_mm2": _area(refs[0].faces if refs else [f for s in whole for f in faces_of(s)],
                                   refs[0] if refs else None)}
-    if what == "distance":
-        return {"distance_mm": _distance(refs[0], refs[1])}
-    if what == "angle":
-        return {"angle_deg": _angle(refs[0], refs[1])}
+    if what in BETWEEN:
+        return _between(what, refs[0], refs[1])
     if what == "radius":
         return {"radius_mm": _radius(refs[0])}
+    if what == "length":
+        return {"length_mm": _length(refs[0])}
+    if what == "diameter":
+        return _diameter(refs[0])
     return {"thickness_mm": _thickness(refs[0] if refs else None, whole)}
+
+
+def _bodies(state: Replay) -> list[TopoDS_Shape]:
+    return [body.shape for _, body in sorted(state.bodies.items())]
+
+
+def _location(at: dict[str, Any] | None) -> TopLoc_Location:
+    """The pose `at` of the core's as the kernel takes it; none leaves the
+    part as it was modeled."""
+    if at is None:
+        return TopLoc_Location()
+    pose = gp_Trsf()
+    pose.SetValues(*(float(c) for row, move in zip(at["rotation"], at["move_mm"], strict=True)
+                     for c in (*row, move)))
+    return TopLoc_Location(pose)
+
+
+def _between(what: str, a: Ref, b: Ref) -> dict[str, Any]:
+    if what == "distance":
+        return {"distance_mm": _distance(a, b)}
+    if what == "angle":
+        return {"angle_deg": _angle(a, b)}
+    try:
+        distance, along = between_axes((a.faces, a.edges), (b.faces, b.edges))
+    except NotRound as err:
+        raise QueryError("INVALID_INPUT", str(err), a.label) from err
+    return {"distance_mm": distance, "along_mm": list(along)}
+
+
+def _to_another(state: Replay, spec: dict[str, Any]) -> dict[str, Any]:
+    """What lies between a reference of the part `state` holds and one of the
+    part of `to`, each part where its `at` puts it; without references, the
+    gap between the two parts."""
+    to, refs = spec["to"], spec.get("refs") or []
+    here, there = _location(spec.get("at")), _location(to.get("at"))
+    a = _resolve(state, refs[0]).standing(here) if refs else None
+    other = to.get("part")
+    try:
+        second = state if other is None else replay(other)[0]
+        b = _resolve(second, refs[1]).standing(there) if refs else None
+        if b is None and not second.bodies:
+            raise QueryError("INVALID_INPUT", "the part has no body to measure")
+    except (RebuildError, QueryError) as err:
+        if other is None:
+            raise
+        # The call is about two parts, so the error says which one it is.
+        raise QueryError(err.code, err.detail, err.reference, err.feature, other["part"]) from err
+    if a is not None and b is not None:
+        return _between(spec["what"], a, b)
+    if not state.bodies:
+        raise QueryError("INVALID_INPUT", "the part has no body to measure")
+    return {"distance_mm": _gap([body.Moved(here) for body in _bodies(state)],
+                                [body.Moved(there) for body in _bodies(second)])}
+
+
+def _gap(ones: list[TopoDS_Shape], others: list[TopoDS_Shape]) -> float:
+    """The shortest distance between two parts' bodies, 0 when they touch or
+    overlap. Solid by solid: only then does the kernel see that one lies
+    inside the other."""
+    gap = math.inf
+    for one in (solid for body in ones for solid in subshapes(body, TopAbs_SOLID)):
+        for other in (solid for body in others for solid in subshapes(body, TopAbs_SOLID)):
+            dist = BRepExtrema_DistShapeShape(one, other)
+            if not dist.IsDone():
+                raise QueryError("KERNEL_FAILED", "the gap between the parts could not be found")
+            gap = min(gap, dist.Value())
+            if gap <= 0.0:
+                return 0.0
+    return gap
 
 
 def _faces(state: Replay, near: list[float] | None) -> list[dict[str, Any]]:
@@ -440,7 +589,10 @@ def _resolved(state: Replay, ref: dict[str, Any]) -> Ref:
         return Ref(name, faces, [], [_body_of(state, face) for face in faces])
     edges, _, label = shared_edges(lambda n: state.faces(n, "all", "measure"), ref["edge"],
                                    "one", "measure")
-    return Ref(label, [], edges, [])
+    beside = [TopoDS.Face(face) for face in unique(
+        face for name in ref["edge"] for face in state.faces(name, "all", "measure")
+        if any(edge.IsSame(edges[0]) for edge in edges_of(face)))]
+    return Ref(label, [], edges, [_body_of(state, face) for face in beside], beside)
 
 
 def _body_of(state: Replay, face: TopoDS_Face) -> TopoDS_Shape:
@@ -526,6 +678,26 @@ def _angle(a: Ref, b: Ref) -> float:
     folded = min(between, 180.0 - between)
     # A line and a plane: the angle to the plane, not to its normal.
     return folded if line_a and line_b else 90.0 - folded
+
+
+def _length(ref: Ref) -> float:
+    if not ref.edges:
+        raise QueryError("INVALID_INPUT", "a length is of an edge; name the two faces it lies "
+                         "between", ref.label)
+    return sum(GCPnts_AbscissaPoint.Length_s(BRepAdaptor_Curve(edge)) for edge in ref.edges)
+
+
+def _diameter(ref: Ref) -> dict[str, float]:
+    """The diameter of a hole, a pin or a round edge, with the hole's depth
+    or the pin's length."""
+    if any(not body.IsSame(ref.bodies[0]) for body in ref.bodies):
+        raise QueryError("INVALID_INPUT", "its faces lie in several bodies", ref.label)
+    try:
+        if ref.edges:
+            return across_edge(ref.edges[0], ref.beside, ref.bodies[0])
+        return across(ref.faces, ref.bodies[0])
+    except NotRound as err:
+        raise QueryError("INVALID_INPUT", str(err), ref.label) from err
 
 
 def _radius(ref: Ref) -> float:

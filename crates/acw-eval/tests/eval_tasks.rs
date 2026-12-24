@@ -119,6 +119,24 @@ fn the_right_answers_to_the_print_fixes_pass() {
     right_answers_pass(Group::PrintFix);
 }
 
+/// The strap's right answer passes. One whose holes are as far apart as the
+/// plate is long between them, not across it, fails on the distance alone.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn a_size_taken_from_another_part_is_the_one_measured_there() {
+    right_answers_pass(Group::Measuring);
+    let planted = Planted::new();
+    let dir = TempDir::new().unwrap();
+    let mut h = harness(dir.path());
+    let result = planted.run(&mut h, "strap-over-holes", |a| {
+        let holes = &mut input(a, "add_hole", None)["at"];
+        holes[0]["at_mm"] = json!([-20, 0]);
+        holes[1]["at_mm"] = json!([20, 0]);
+    });
+    assert_eq!(failed(&result), ["hole plain 8 mm x2"]);
+    h.shutdown();
+}
+
 /// The bracket's reference drills the cable's hole at the wrong end of the
 /// wall. Its own Verify passes, and it sees the mistake in the pictures and
 /// moves the hole (F-206). With the pictures off, the same model says that

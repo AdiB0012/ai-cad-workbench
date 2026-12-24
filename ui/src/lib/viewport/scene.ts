@@ -83,6 +83,11 @@ export interface EdgesBetween {
   b: number[];
 }
 
+/** The one edge `at`, as edges between two sets of faces. */
+export function betweenFaces({ body, faces: [a, b] }: EdgeAt): EdgesBetween {
+  return { body, a: [a], b: [b] };
+}
+
 /** What a label speaks of: a face or an edge of a body of the model, or of the ghost. */
 export type LabelPlace = { ghost: boolean } & ({ face: FaceAt } | { edge: EdgesBetween });
 
@@ -160,6 +165,9 @@ const TRANSPARENT_OPACITY = 0.3;
  */
 const LIGHTER_ORDER = -2;
 const MARK_ORDER = -1;
+
+/** A face, or edges, drawn over their body. */
+type Mark = Mesh | LineSegments;
 
 /** "Fit view" leaves this share of the view around the model. */
 const FIT_MARGIN = 1.15;
@@ -243,13 +251,13 @@ export class ViewportScene {
   private readonly plane = new Plane();
   private section: Section | null = null;
   private transparent = false;
-  /** Picked faces, drawn over their bodies. */
+  /** What is picked to be measured, drawn over its bodies. */
   private readonly pickedFaces = new MeshBasicMaterial({
     polygonOffset: true,
     polygonOffsetFactor: -1,
     polygonOffsetUnits: -1,
   });
-  private highlights: Mesh[] = [];
+  private highlights: Mark[] = [];
   /** The selection, drawn over its bodies (F-110). */
   private readonly selectedFaces = new MeshBasicMaterial({
     polygonOffset: true,
@@ -258,9 +266,9 @@ export class ViewportScene {
     transparent: true,
     opacity: 0.55,
   });
-  /** Solid, but drawn with the see-through lines: a lighter line lies under the mark, not over it. */
+  /** Selected and picked edges. Solid, but drawn with the see-through lines: a lighter line lies under the mark, not over it. */
   private readonly selectedEdges = new LineBasicMaterial({ transparent: true });
-  private selectionMarks: (Mesh | LineSegments)[] = [];
+  private selectionMarks: Mark[] = [];
   private readonly raycaster = new Raycaster();
   /**
    * The ghost of a change that waits for the user's decision (F-205): the
@@ -325,24 +333,13 @@ export class ViewportScene {
     const listed = new Set(bodies.map((b) => b.key));
     for (const [key, drawn] of this.bodies) {
       if (!listed.has(key)) {
-        this.highlights = this.highlights.filter((mesh) => {
-          if (mesh.parent === drawn.group) {
-            dropHighlight(mesh);
-            return false;
-          }
-          return true;
-        });
-        this.selectionMarks = this.selectionMarks.filter((mark) => {
-          if (mark.parent !== drawn.group) {
-            return true;
-          }
-          if (mark instanceof LineSegments) {
-            mark.geometry.dispose();
-          } else {
-            dropHighlight(mark);
-          }
+        const elsewhere = (mark: Mark) => {
+          if (mark.parent !== drawn.group) return true;
+          dropMark(mark);
           return false;
-        });
+        };
+        this.highlights = this.highlights.filter(elsewhere);
+        this.selectionMarks = this.selectionMarks.filter(elsewhere);
         this.scene.remove(drawn.group);
         drawn.mesh.geometry.dispose();
         drawn.sharp.lines.geometry.dispose();
@@ -638,57 +635,57 @@ export class ViewportScene {
     return nearest !== undefined && nearest.distance < depth - 1.5 * pixel;
   }
 
+  /** A face drawn over its body in `material`, or `null` when the view does not have it. */
+  private faceMark({ body, face }: FaceAt, material: MeshBasicMaterial): Mark | null {
+    const drawn = this.bodies.get(body);
+    const from = drawn?.parsed.faceStart[face];
+    const to = drawn?.parsed.faceStart[face + 1];
+    if (!drawn || from === undefined || to === undefined) {
+      return null;
+    }
+    const geometry = new BufferGeometry();
+    geometry.setAttribute('position', drawn.mesh.geometry.getAttribute('position'));
+    geometry.setIndex(new BufferAttribute(drawn.parsed.triangles.slice(from * 3, to * 3), 1));
+    const mark = new Mesh(geometry, material);
+    drawn.group.add(mark);
+    return mark;
+  }
+
+  /** The edges between two sets of faces, drawn over their body in `material`, or `null` when it has none. */
+  private edgeMark({ body, a, b }: EdgesBetween, material: LineBasicMaterial): Mark | null {
+    const drawn = this.bodies.get(body);
+    if (!drawn) {
+      return null;
+    }
+    const { edgeFaces, edgeStart, edgePoints } = drawn.parsed;
+    const points: number[] = [];
+    for (let e = 0; e + 1 < edgeStart.length; e += 1) {
+      const [f, g] = [edgeFaces[2 * e]!, edgeFaces[2 * e + 1]!];
+      if (!((a.includes(f) && b.includes(g)) || (a.includes(g) && b.includes(f)))) {
+        continue;
+      }
+      for (let k = edgeStart[e]!; k + 1 < edgeStart[e + 1]!; k += 1) {
+        points.push(...edgePoints.subarray(3 * k, 3 * k + 6));
+      }
+    }
+    if (points.length === 0) {
+      return null;
+    }
+    const geometry = new BufferGeometry();
+    geometry.setAttribute('position', new BufferAttribute(Float32Array.from(points), 3));
+    const mark = new LineSegments(geometry, material);
+    mark.renderOrder = MARK_ORDER;
+    drawn.group.add(mark);
+    return mark;
+  }
+
   /** Draws the selection: faces, and the edges between two sets of faces. */
   setSelected(faces: FaceAt[], edges: EdgesBetween[]): void {
-    for (const mark of this.selectionMarks) {
-      mark.removeFromParent();
-      if (mark instanceof LineSegments) {
-        mark.geometry.dispose();
-      } else {
-        dropHighlight(mark);
-      }
-    }
-    this.selectionMarks = [];
-    for (const { body, face } of faces) {
-      const drawn = this.bodies.get(body);
-      const from = drawn?.parsed.faceStart[face];
-      const to = drawn?.parsed.faceStart[face + 1];
-      if (!drawn || from === undefined || to === undefined) {
-        continue;
-      }
-      const geometry = new BufferGeometry();
-      geometry.setAttribute('position', drawn.mesh.geometry.getAttribute('position'));
-      geometry.setIndex(new BufferAttribute(drawn.parsed.triangles.slice(from * 3, to * 3), 1));
-      const mark = new Mesh(geometry, this.selectedFaces);
-      drawn.group.add(mark);
-      this.selectionMarks.push(mark);
-    }
-    for (const { body, a, b } of edges) {
-      const drawn = this.bodies.get(body);
-      if (!drawn) {
-        continue;
-      }
-      const { edgeFaces, edgeStart, edgePoints } = drawn.parsed;
-      const points: number[] = [];
-      for (let e = 0; e + 1 < edgeStart.length; e += 1) {
-        const [f, g] = [edgeFaces[2 * e]!, edgeFaces[2 * e + 1]!];
-        if (!((a.includes(f) && b.includes(g)) || (a.includes(g) && b.includes(f)))) {
-          continue;
-        }
-        for (let k = edgeStart[e]!; k + 1 < edgeStart[e + 1]!; k += 1) {
-          points.push(...edgePoints.subarray(3 * k, 3 * k + 6));
-        }
-      }
-      if (points.length === 0) {
-        continue;
-      }
-      const geometry = new BufferGeometry();
-      geometry.setAttribute('position', new BufferAttribute(Float32Array.from(points), 3));
-      const mark = new LineSegments(geometry, this.selectedEdges);
-      mark.renderOrder = MARK_ORDER;
-      drawn.group.add(mark);
-      this.selectionMarks.push(mark);
-    }
+    this.selectionMarks.forEach(dropMark);
+    this.selectionMarks = [
+      ...faces.map((at) => this.faceMark(at, this.selectedFaces)),
+      ...edges.map((at) => this.edgeMark(at, this.selectedEdges)),
+    ].filter((mark) => mark !== null);
     this.requestRender();
   }
 
@@ -697,36 +694,17 @@ export class ViewportScene {
     return this.selectionMarks.length;
   }
 
-  /** How many picked faces the view draws, for tests. */
+  /** How many picked faces and edges the view draws, for tests. */
   get picked(): number {
     return this.highlights.length;
   }
 
-  /** Draws the faces in `picked` over their bodies, in the picked colour. */
-  setPicked(picked: FaceAt[]): void {
-    for (const mesh of this.highlights) {
-      mesh.removeFromParent();
-      dropHighlight(mesh);
-    }
-    this.highlights = [];
-    for (const { body, face } of picked) {
-      const drawn = this.bodies.get(body);
-      if (!drawn) {
-        continue;
-      }
-      const { faceStart, triangles } = drawn.parsed;
-      const from = faceStart[face];
-      const to = faceStart[face + 1];
-      if (from === undefined || to === undefined) {
-        continue;
-      }
-      const geometry = new BufferGeometry();
-      geometry.setAttribute('position', drawn.mesh.geometry.getAttribute('position'));
-      geometry.setIndex(new BufferAttribute(triangles.slice(from * 3, to * 3), 1));
-      const mesh = new Mesh(geometry, this.pickedFaces);
-      drawn.group.add(mesh);
-      this.highlights.push(mesh);
-    }
+  /** Draws the faces and edges in `picked` over their bodies, in the picked colour. */
+  setPicked(picked: (FaceAt | EdgeAt)[]): void {
+    this.highlights.forEach(dropMark);
+    this.highlights = picked
+      .map((at) => ('face' in at ? this.faceMark(at, this.pickedFaces) : this.edgeMark(betweenFaces(at), this.selectedEdges)))
+      .filter((mark) => mark !== null);
     this.requestRender();
   }
 
@@ -1224,12 +1202,16 @@ export function faceOf(faceStart: Uint32Array, triangle: number): number {
 }
 
 /**
- * Frees a highlight's own index. Its positions are its body's: they are
- * detached first, so freeing the highlight leaves the body's on the GPU.
+ * Takes a mark out of the view and frees what it owns. A face's positions
+ * are its body's: they are detached first, so freeing the mark leaves the
+ * body's on the GPU.
  */
-function dropHighlight(mesh: Mesh): void {
-  mesh.geometry.deleteAttribute('position');
-  mesh.geometry.dispose();
+function dropMark(mark: Mark): void {
+  mark.removeFromParent();
+  if (mark instanceof Mesh) {
+    mark.geometry.deleteAttribute('position');
+  }
+  mark.geometry.dispose();
 }
 
 /** The clipping plane of `section`: Three.js hides what lies on its negative side, above the cut. */

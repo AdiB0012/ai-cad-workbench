@@ -32,10 +32,10 @@ pub struct CheckPrintabilityInput {
     /// Every check when left out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checks: Option<Vec<PrintCheck>>,
-    /// Default: as set_orientation laid the part down, or as modeled.
+    /// Default: as laid down, or as modeled.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub orientation: Option<Orientation>,
-    /// Also list the fixes that work for each finding (F-505).
+    /// Also list the fixes that work (F-505).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub fixes: bool,
 }
@@ -120,7 +120,7 @@ impl Tool for CheckPrintability {
         risk: Risk::Safe,
         executor: &[Runs::Worker, Runs::Rules],
         fit_critical: false,
-        summary: "Print checks of a part against its target, as it lies on the plate, and fixes for what they find (F-504, F-505, F-802).",
+        summary: "Print checks of a part against its target, as it lies on the plate (F-504, F-505, F-802).",
         requirements: &["F-504", "F-802", "F-801", "F-506", "F-505"],
         errors: &[
             ErrorCode::InvalidInput,

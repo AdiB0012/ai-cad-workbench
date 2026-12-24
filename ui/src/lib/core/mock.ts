@@ -3430,7 +3430,7 @@ export function createMockCore(
           error: { code: 'DENIED', message: `${tool} is not a read`, tool, fixes: [] },
         });
       }
-      return Promise.resolve(mockMeasure(input, boxes));
+      return Promise.resolve(mockMeasure(input, boxes, state.places));
     },
     export_show: ({ file }) => {
       if (!state.project) return fail('no_project', 'no project is open');

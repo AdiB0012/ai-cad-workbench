@@ -2,7 +2,7 @@
 // worker uses (docs/architecture.md, "Caches and meshes"). The app never
 // runs this; the real meshes come from the worker.
 import { brokenInput, outlineOf, resolve } from './mock-model';
-import type { BodyMesh, EditResult, Failure, InputValue, ParameterView, PartMesh, PartView, SelectTarget, Selected } from './types';
+import type { BodyMesh, EditResult, Failure, InputValue, ParameterView, PartMesh, PartView, PlaceView, Pose, SelectTarget, Selected } from './types';
 
 type Vec3 = [number, number, number];
 
@@ -161,7 +161,8 @@ export function partMeshes(
     const min: Vec3 = placed ? [cx - w / 2, cy - h / 2, 0] : [x, -h / 2, 0];
     const max: Vec3 = [min[0] + w, min[1] + h, depth];
     if (!placed) x += w + GAP_MM;
-    boxes.set(part.id, { feature: extrude.id, min, max });
+    const marked = holeMarks(part, extrude.id, min, max, parameters);
+    boxes.set(part.id, { feature: extrude.id, min, max, holes: new Map(marked.map(({ name, hole }) => [name, hole])) });
     const box = (body: string, low: Vec3, high: Vec3, faces: string[][], standard_part: boolean, shape?: unknown, more: Mark[] = []): BodyMesh => {
       const marks = more.map(({ low, high }): [Vec3, Vec3] => [low, high]);
       const handle = mockHandle(JSON.stringify([low, high, shape, ...marks]));
@@ -184,7 +185,7 @@ export function partMeshes(
       .map((f) => resolve(f.inputs.radius_mm, parameters));
     const bodies = [box('main', min, max, boxFaceNames(extrude.id), false, rounding, [
       ...extrudeMarks(part, extrude.id, min, max, parameters),
-      ...holeMarks(part, extrude.id, min, max, parameters),
+      ...marked,
     ])];
     for (const placed of part.features.filter((f) => f.kind === 'standard_part' && !f.suppressed)) {
       const at = firstPoint(placed.inputs.at, parameters);
@@ -224,17 +225,30 @@ function extrudeMarks(part: PartView, extrude: string, min: Vec3, max: Vec3, par
     });
 }
 
-/** The marks of the holes by kind on top of the box that `extrude` makes from `min` to `max`. */
-function holeMarks(part: PartView, extrude: string, min: Vec3, max: Vec3, parameters: ParameterView[]): Mark[] {
+/** A hole as the mocked core measures it: its middle, how high its floor is, and how wide it is. */
+interface MockHole {
+  at: [number, number];
+  from: number;
+  d_mm: number;
+}
+
+/** The marks of the holes by kind on top of the box that `extrude` makes from `min` to `max`, with the holes they stand for. */
+function holeMarks(part: PartView, extrude: string, min: Vec3, max: Vec3, parameters: ParameterView[]): (Mark & { name: string; hole: MockHole })[] {
   const [across, high] = MARK_MM;
   return part.features
     .filter((f) => f.kind === 'hole' && (f.inputs.kind ?? 'plain') !== 'plain' && !f.suppressed && f.inputs.face === `${extrude}.end` && Array.isArray(f.inputs.at))
     .flatMap((hole) =>
-      (hole.inputs.at as { id?: string; at_mm?: InputValue[] }[]).flatMap(({ id, at_mm }): Mark[] => {
+      (hole.inputs.at as { id?: string; at_mm?: InputValue[] }[]).flatMap(({ id, at_mm }) => {
         const [dx, dy] = [resolve(at_mm?.[0], parameters) ?? 0, resolve(at_mm?.[1], parameters) ?? 0];
         const [x, y] = [(min[0] + max[0]) / 2 + dx, (min[1] + max[1]) / 2 + dy];
         const low: Vec3 = [x - across / 2, y - across / 2, max[2]];
-        return id === undefined ? [] : [{ faces: Array<string[]>(6).fill([`${hole.id}[${id}].wall`]), low, high: [low[0] + across, low[1] + across, max[2] + high] }];
+        if (id === undefined) return [];
+        const name = `${hole.id}[${id}].wall`;
+        const top: Vec3 = [low[0] + across, low[1] + across, max[2] + high];
+        // A screw passes with 0.2 mm on each side, as on the default table of PLA.
+        const d_mm = Number(String(hole.inputs.size).replace(/^M/, '')) + 0.4 || across;
+        const depth = resolve(hole.inputs.depth_mm, parameters);
+        return [{ faces: Array<string[]>(6).fill([name]), low, high: top, name, hole: { at: [x, y] as [number, number], from: depth === null ? min[2] : max[2] - depth, d_mm } }];
       }),
     );
 }
@@ -251,6 +265,8 @@ export interface MockBox {
   feature: string;
   min: Vec3;
   max: Vec3;
+  /** The holes marked on it, by the names of their walls. */
+  holes?: ReadonlyMap<string, MockHole>;
 }
 
 /** The faces of a box by name: the axis it faces along, and which way. */
@@ -283,56 +299,143 @@ export function mockSide(box: MockBox, name: string): [0 | 1 | 2, 1 | -1] | unde
   return name.startsWith(`${box.feature}.`) ? SIDES[name.slice(box.feature.length + 1)] : undefined;
 }
 
-/** The box around an edge of `box`, which runs along the axis neither of its faces looks along. */
-function edgeBox(box: MockBox, faces: [0 | 1 | 2, 1 | -1][]): { min: number[]; max: number[]; size: number[] } {
-  const [min, max] = [[...box.min], [...box.max]];
-  for (const [axis, side] of faces) {
-    if (side === 1) min[axis] = max[axis]!;
-    else max[axis] = min[axis]!;
+/** A box in space, from `min` to `max`. */
+interface Region {
+  min: Vec3;
+  max: Vec3;
+}
+
+/** What a reference names in the mocked model, where its part stands: where it is, and what it is measured by. */
+interface Named extends Region {
+  /** The way a flat face looks. */
+  normal?: Vec3;
+  /** The axis of a hole, and its sizes. */
+  hole?: { axis: 0 | 1 | 2; d_mm: number; depth_mm: number };
+}
+
+/** `region` where a part that stands at `pose` has it. The mocked parts turn by quarter turns, so a box stays one. */
+function placed({ min, max }: Region, pose: Pose | null): Region {
+  if (!pose) return { min, max };
+  const ends = [min, max].map((v) => pose.rotation.map((row, i) => row.reduce((sum, c, j) => sum + c * v[j]!, pose.move_mm[i]!)));
+  const side = (pick: (a: number, b: number) => number) => [0, 1, 2].map((i) => rounded(pick(ends[0]![i]!, ends[1]![i]!))) as Vec3;
+  return { min: side(Math.min), max: side(Math.max) };
+}
+
+/** Without the noise of the arithmetic, as the worker answers. */
+const rounded = (mm: number) => Math.round(mm * 1e9) / 1e9;
+
+/** How far two boxes are apart, 0 where they touch or overlap. */
+function apart(a: Region, b: Region): number {
+  return rounded(Math.hypot(...[0, 1, 2].map((i) => Math.max(a.min[i]! - b.max[i]!, b.min[i]! - a.max[i]!, 0))));
+}
+
+const sizeOf = ({ min, max }: Region) => max.map((v, i) => rounded(v - min[i]!));
+/** The one axis along which `values` differ from zero most. */
+const main = (values: number[]) => values.map(Math.abs).reduce((best, v, i, all) => (v > all[best]! ? i : best), 0) as 0 | 1 | 2;
+
+/** What `name` names on `box` standing at `pose`, or `undefined` when the box has no such face. */
+function namedOn(box: MockBox, name: string, pose: Pose | null): Named | undefined {
+  const turned = (v: number[]) => (pose ? pose.rotation.map((row) => row.reduce((sum, c, j) => sum + c * v[j]!, 0)) : v) as Vec3;
+  const hole = box.holes?.get(name);
+  if (hole) {
+    const [x, y] = hole.at;
+    const line: Region = { min: [x, y, hole.from], max: [x, y, box.max[2]] };
+    return { ...placed(line, pose), hole: { axis: main(turned([0, 0, 1])), d_mm: hole.d_mm, depth_mm: box.max[2] - hole.from } };
   }
-  return { min, max, size: max.map((v, i) => v - min[i]!) };
+  const side = mockSide(box, name);
+  if (!side) return undefined;
+  const [axis, way] = side;
+  const [min, max]: [Vec3, Vec3] = [[...box.min], [...box.max]];
+  if (way === 1) min[axis] = max[axis];
+  else max[axis] = min[axis];
+  return { ...placed({ min, max }, pose), normal: turned([0, 1, 2].map((i) => (i === axis ? way : 0))) };
+}
+
+/** What two faces share: the edge between them. */
+function edgeOf(a: Named, b: Named): Region {
+  const side = (one: Vec3, other: Vec3, pick: (a: number, b: number) => number) => one.map((v, i) => pick(v, other[i]!)) as Vec3;
+  return { min: side(a.min, b.min, Math.max), max: side(a.max, b.max, Math.min) };
 }
 
 /**
  * `measure@1` as the mocked core answers it, on the boxes {@link partMeshes}
- * made: the area of a face, the box around an edge, the distance and angle
- * between two faces, and a refusal for a radius, since a box has nothing
- * round.
+ * made and the holes marked on them: what the kernel would measure on such
+ * parts, as modeled or at their places, alone or between two. A box has no
+ * other round thing, so nothing else has a radius.
  */
-export function mockMeasure(input: unknown, boxes: Map<string, MockBox>): EditResult {
+export function mockMeasure(input: unknown, boxes: Map<string, MockBox>, places: PlaceView[] = []): EditResult {
   const args = (typeof input === 'object' && input !== null ? input : {}) as {
     part?: string;
+    place?: string;
+    to_part?: string;
+    to_place?: string;
     what?: string;
     refs?: { face?: string; edge?: [string, string] }[];
   };
-  const box = boxes.get(args.part ?? '');
-  if (!box || !args.part) {
-    return refuse('INVALID_INPUT', `there is no part ${JSON.stringify(args.part)}`);
-  }
-  const size = [0, 1, 2].map((i) => box.max[i]! - box.min[i]!);
-  const faces: [0 | 1 | 2, 1 | -1][] = [];
-  for (const name of (args.refs ?? []).flatMap((ref) => ref.edge ?? [ref.face ?? ''])) {
-    const side = mockSide(box, name);
-    if (!side) {
-      return refuse('REF_NOT_FOUND', 'no feature made a face with this name', name);
+  const about = (part: string | undefined, place: string | undefined) => {
+    const box = boxes.get(part ?? '');
+    const pose = place === undefined ? null : places.find((p) => p.place === place && p.part === part)?.pose;
+    if (!box || !part) return refuse('INVALID_INPUT', `there is no part ${JSON.stringify(part)}`);
+    return pose === undefined ? refuse('INVALID_INPUT', `${part} has no place ${JSON.stringify(place)}`) : { part, box, pose };
+  };
+  const ofTwo = args.to_part !== undefined || args.to_place !== undefined;
+  const one = about(args.part, args.place);
+  const other = ofTwo ? about(args.to_part ?? args.part, args.to_place) : one;
+  if ('ok' in one) return one;
+  if ('ok' in other) return other;
+  const said = (measure: Record<string, unknown>) => ({ ...answer(one.part, measure), affected: [...new Set([one.part, other.part])].sort() });
+  const [whole, second] = [placed(one.box, one.pose), placed(other.box, other.pose)];
+
+  const refs: Named[] = [];
+  for (const [i, ref] of (args.refs ?? []).entries()) {
+    const { box, pose } = i === 0 ? one : other;
+    const faces: Named[] = [];
+    for (const name of ref.edge ?? [ref.face ?? '']) {
+      const face = namedOn(box, name, pose);
+      if (!face) return refuse('REF_NOT_FOUND', 'no feature made a face with this name', name);
+      faces.push(face);
     }
-    faces.push(side);
+    const [a, b] = faces;
+    refs.push(a && b ? edgeOf(a, b) : a!);
   }
-  const [a, b] = faces;
-  const area = ([axis]: [number, number]) => size.filter((_, i) => i !== axis).reduce((p, n) => p * n, 1);
+  const [a, b] = refs;
+  const isEdge = args.refs?.[0]?.edge !== undefined;
+  const label = args.refs?.[0]?.face;
+  const areaOf = (size: number[]) => 2 * (size[0]! * size[1]! + size[1]! * size[2]! + size[0]! * size[2]!);
   switch (args.what) {
     case 'area':
-      return answer(args.part, { area_mm2: a ? area(a) : 2 * (size[0]! * size[1]! + size[1]! * size[2]! + size[0]! * size[2]!) });
+      if (!a) return said({ area_mm2: areaOf(sizeOf(whole)) });
+      if (a.hole) return said({ area_mm2: Math.PI * a.hole.d_mm * a.hole.depth_mm });
+      return said({ area_mm2: sizeOf(a).filter((_, i) => i !== main(a.normal ?? [])).reduce((p, n) => p * n, 1) });
     case 'distance':
+      if (!a && ofTwo) return said({ distance_mm: apart(whole, second) });
       if (!a || !b) return refuse('INVALID_INPUT', 'a distance takes two references');
-      return answer(args.part, { distance_mm: a[0] === b[0] && a[1] !== b[1] ? size[a[0]]! : 0 });
-    case 'angle':
-      if (!a || !b) return refuse('INVALID_INPUT', 'an angle takes two references');
-      return answer(args.part, { angle_deg: a[0] !== b[0] ? 90 : a[1] === b[1] ? 0 : 180 });
+      return said({ distance_mm: rounded(Math.max(0, apart(a, b) - ((a.hole?.d_mm ?? 0) + (b.hole?.d_mm ?? 0)) / 2)) });
+    case 'angle': {
+      if (!a?.normal || !b?.normal) return refuse('INVALID_INPUT', 'an angle takes two flat faces');
+      const cos = a.normal.reduce((sum, c, i) => sum + c * b.normal![i]!, 0);
+      return said({ angle_deg: rounded((Math.acos(Math.min(1, Math.max(-1, cos))) * 180) / Math.PI) });
+    }
+    case 'axis_distance': {
+      if (!a || !b || !(a.hole || b.hole)) return refuse('INVALID_INPUT', 'neither has an axis', label);
+      const axis = (a.hole ?? b.hole)!.axis;
+      const flat = (a.normal ?? b.normal) && main((a.normal ?? b.normal)!);
+      if ((a.hole && b.hole && a.hole.axis !== b.hole.axis) || flat === axis) return refuse('INVALID_INPUT', 'the two axes are not parallel', label);
+      const middle = ({ min, max }: Region, i: number) => (min[i]! + max[i]!) / 2;
+      const along = [0, 1, 2].map((i) => (i === axis || (flat !== undefined && i !== flat) ? 0 : rounded(Math.abs(middle(a, i) - middle(b, i)))));
+      return said({ distance_mm: rounded(Math.hypot(...along)), along_mm: along });
+    }
     case 'bbox':
-      return answer(args.part, { bbox_mm: edgeBox(box, faces) });
+      return said({ bbox_mm: { ...(a ? { min: a.min, max: a.max } : whole), size: sizeOf(a ?? whole) } });
+    case 'length':
+      if (!a || !isEdge) return refuse('INVALID_INPUT', 'a length is of an edge', label);
+      return said({ length_mm: Math.max(...sizeOf(a)) });
     case 'radius':
-      return refuse('INVALID_INPUT', 'a radius needs a cylindrical or spherical face, or a circular edge', args.refs?.[0]?.face);
+      if (a?.hole) return said({ radius_mm: a.hole.d_mm / 2 });
+      return refuse('INVALID_INPUT', 'a radius needs a cylindrical or spherical face, or a circular edge', label);
+    case 'diameter':
+      if (a?.hole) return said({ diameter_mm: a.hole.d_mm, depth_mm: a.hole.depth_mm });
+      return refuse('INVALID_INPUT', 'a diameter needs a hole, a pin or a round edge', label);
     default:
       return refuse('INVALID_INPUT', `the mocked core does not measure ${String(args.what)}`);
   }

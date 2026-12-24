@@ -55,9 +55,9 @@ use crate::tools::export::{ExportInput, Exported, Format, VERSION_DIGITS};
 use crate::tools::export_slicer_3mf::{self, ExportSlicer3mfInput, ExportedForSlicer};
 use crate::tools::find_faces::{FindFacesInput, FoundFace, FoundFaces, Normal};
 use crate::tools::mass_properties::{MassMeasure, MassPropertiesInput};
-use crate::tools::measure::MeasureInput;
 
 mod checks;
+mod measuring;
 mod orientation;
 mod places;
 pub mod swing;
@@ -412,43 +412,6 @@ impl Gate {
             Ok(None) => Request::Absent,
             Err(err) => Request::Refused(from_core(err)),
         }
-    }
-
-    /// `measure@1` on the worker, on `input`'s part of `state` (F-109). The
-    /// numbers come from the kernel, never from the mesh. Its error list has
-    /// no kernel failure, so one is reported as invalid input (see
-    /// [`kernel_as_input`]).
-    pub fn measure_part(
-        &mut self,
-        state: &ProjectState,
-        input: &MeasureInput,
-    ) -> Result<Envelope, ToolError> {
-        let part = input.part.as_str();
-        let values = state.params().evaluate();
-        let mut request = match Self::request(state, part, &values) {
-            Request::Made(request) => request,
-            Request::Absent => {
-                return Err(ToolError::invalid(
-                    "part",
-                    format!("there is no part {part:?}"),
-                ));
-            }
-            Request::Refused(err) => return Err(err),
-        };
-        let mut what = json!({ "what": input.what });
-        if let Some(refs) = &input.refs {
-            what["refs"] = json!(refs);
-        }
-        if let Some(fields) = request.as_object_mut() {
-            fields.insert("measure".into(), what);
-        }
-        let measured = self
-            .geometry
-            .query(&request)
-            .map_err(|err| kernel_as_input(part, err))?;
-        let mut outcome = Envelope::measured(&measured);
-        outcome.affected = vec![part.to_string()];
-        Ok(outcome)
     }
 
     /// `mass_properties@1` on `input`'s part of `state` (F-600): the

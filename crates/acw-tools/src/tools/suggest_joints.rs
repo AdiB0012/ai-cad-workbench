@@ -144,7 +144,7 @@ pub struct SuggestJointsInput {
     pub a: Piece,
     /// The piece they go into.
     pub b: Piece,
-    /// true: they must come apart again. false: they may be glued.
+    /// true: must come apart again. false: may be glued.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub comes_apart: Option<bool>,
 }
@@ -217,7 +217,7 @@ impl Tool for SuggestJoints {
         risk: Risk::Safe,
         executor: &[Runs::Worker, Runs::Rules],
         fit_critical: true,
-        summary: "The joints that fit where two pieces meet, such as the halves of a split part (F-507): how strong each kind is, whether it comes apart, glue or screws, and why a kind does not fit. One is recommended; add_joint builds it.",
+        summary: "The joints that fit where two pieces meet (F-507): how strong each kind is, whether it comes apart, glue or screws, and why a kind does not fit. One is recommended.",
         requirements: &["F-507", "F-503"],
         errors: &[
             ErrorCode::InvalidInput,

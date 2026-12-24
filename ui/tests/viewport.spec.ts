@@ -266,7 +266,7 @@ test('measure picks faces and shows what the core measured on them', async ({ pa
   await tool.click();
   await expect(tool).toHaveAttribute('aria-pressed', 'true');
   const panel = page.getByRole('region', { name: 'Measurements' });
-  await expect(panel).toContainText('Click a face to measure it');
+  await expect(panel).toContainText('Click a face or an edge to measure it');
 
   // The motor mount is 60 × 40 × 4 mm, at x 0 to 60; the gear 40 × 40 × 8 mm, at x 70 to 110.
   await clickAt(page, [30, 0, 4]);
@@ -277,8 +277,8 @@ test('measure picks faces and shows what the core measured on them', async ({ pa
     () => window.__acwMockCore?.calls.filter((c) => c.command === 'read_call').map((c) => c.args) ?? [],
   );
   expect(asked).toEqual([
-    { tool: 'measure', input: { part: 'motor_mount', what: 'area', refs: [{ face: 'base.end' }] } },
     { tool: 'measure', input: { part: 'motor_mount', what: 'radius', refs: [{ face: 'base.end' }] } },
+    { tool: 'measure', input: { part: 'motor_mount', what: 'area', refs: [{ face: 'base.end' }] } },
   ]);
 
   // Turning the view, or another button, picks nothing.
@@ -297,14 +297,12 @@ test('measure picks faces and shows what the core measured on them', async ({ pa
   // A second face of the part: the distance and angle between them.
   await clickAt(page, [30, -20, 2]);
   await expect(panel).toContainText('motor_mount: base.side[front]');
-  await expect(panel.getByRole('status').getByRole('listitem')).toHaveText(['Distance: 0.00 mm', 'Angle: 90.00°']);
+  await expect(panel.getByRole('status').getByRole('listitem')).toHaveText(['Shortest distance: 0.00 mm', 'Angle: 90.00°']);
 
-  // A third pick starts again; a face of another part cannot pair with it.
+  // A third pick starts again.
   await clickAt(page, [90, 0, 8]);
   await expect(canvas(page)).toHaveAttribute('data-picked', '1');
   await expect(panel.getByRole('status')).toHaveText('Area: 1600.00 mm²');
-  await clickAt(page, [30, 0, 4]);
-  await expect(panel.getByRole('status')).toHaveText('Pick two faces of one part: a measurement takes one part.');
 
   // A pick follows its face through an edit of the part.
   await panel.getByRole('button', { name: 'Clear' }).click();
