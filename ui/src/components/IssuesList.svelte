@@ -152,6 +152,7 @@
   // (F-402): the click sets it again, which takes the library's for every
   // part that holds it. Undo gives the old ones back.
   const takeId = (note: ComponentNote) => `component.take.${note.component}`;
+  const openId = (note: ComponentNote) => `component.library.${note.component}`;
   $effect.pre(() => {
     const newer = new Map(
       core.checks.flatMap(({ part, components }) => components.filter((note) => note.newer).map((note) => [takeId(note), { part, note }] as const)),
@@ -166,15 +167,19 @@
         run: () => void core.edit('set_feature', { part, id: features[0]!, set: { component } }, t('edit.takeComponent', { name })),
       });
     });
-    removes.push(
-      actions.register({
-        id: 'component.library',
-        label: () => 'component.library',
-        title: () => 'component.libraryTitle',
-        palette: false,
-        run: () => view.openSettings('components'),
-      }),
-    );
+    const known = new Map(core.checks.flatMap(({ components }) => components.map((note) => [openId(note), note] as const)));
+    for (const [id, { component, name }] of known) {
+      removes.push(
+        actions.register({
+          id,
+          label: () => 'component.library',
+          title: () => 'component.libraryTitle',
+          params: () => ({ name }),
+          palette: false,
+          run: () => view.openLibrary(component),
+        }),
+      );
+    }
     return () => removes.forEach((remove) => remove());
   });
 
@@ -446,7 +451,7 @@
                 {#if note.newer}
                   <ActionButton id={takeId(note)} variant="text" />
                 {:else}
-                  <ActionButton id="component.library" variant="text" />
+                  <ActionButton id={openId(note)} variant="text" />
                 {/if}
                 <span class="status">{t('fits.status')}</span>
               </li>

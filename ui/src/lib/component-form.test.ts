@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { fromAbove, fromSide, holePlaces } from './component-drawing';
+import { fromAbove, fromSide, holePlaces, sheet } from './component-drawing';
 import { copyOf, draftOf, formOf, type ComponentForm } from './component-form';
-import { componentTitle, unmeasuredText } from './component-text';
+import { byCategory } from './component-list';
+import { bodyText, componentTitle, electricalLines, holesText, sizeLines, sourcesOf, toMeasureText, unmeasuredText, zoneLines } from './component-text';
 import BUILT_IN from './core/mock-components.json';
 import { MockComponents } from './core/mock-components';
 import type { ComponentDraft, ComponentSpec, ComponentsView } from './core';
+import { setLocale } from './i18n/index.svelte';
 
 const all = (BUILT_IN as unknown as ComponentsView).components;
 const spec = (id: string): ComponentSpec => {
@@ -124,6 +126,16 @@ describe('the form of a component', () => {
   });
 });
 
+/** A servo as its user measured it: the built-in ones lack what a mount needs. */
+const SERVO: ComponentDraft = {
+  model: 'Servo',
+  category: 'servo',
+  envelope: { shape: 'box', length_mm: 40, width_mm: 20, height_mm: 37, sinks_mm: 27 },
+  flange: { length_mm: 54, width_mm: 20, thickness_mm: 2.5 },
+  shaft: { diameter_mm: 6, length_mm: 4, side: 'away', offset_mm: 10 },
+  mount: { holes: [{ thread: 'M4', spacing_x_mm: 49.5, spacing_y_mm: 10, diameter_mm: 4.4 }] },
+};
+
 describe('the drawing of a component', () => {
   it('puts a motor on the mount with its shaft through it', () => {
     const { shapes, box } = fromSide(spec(MOTOR));
@@ -133,21 +145,74 @@ describe('the drawing of a component', () => {
   });
 
   it('hangs a servo below its ears, with the shaft at the far end', () => {
-    const servo: ComponentDraft = {
-      model: 'Servo',
-      category: 'servo',
-      envelope: { shape: 'box', length_mm: 40, width_mm: 20, height_mm: 37, sinks_mm: 27 },
-      flange: { length_mm: 54, width_mm: 20, thickness_mm: 2.5 },
-      shaft: { diameter_mm: 6, length_mm: 4, side: 'away', offset_mm: 10 },
-    };
-    const { shapes, box } = fromSide(servo);
+    const { shapes, box } = fromSide(SERVO);
     expect(shapes.map((s) => [s.role, s.y])).toEqual([
       ['body', -27],
       ['flange', 0],
       ['shaft', 10],
     ]);
     expect(box).toEqual({ x: -27, y: -27, w: 54, h: 41 });
-    expect(fromAbove(servo).shapes.at(-1)).toEqual({ kind: 'circle', role: 'shaft', x: 10, y: 0, r: 3 });
+    expect(fromAbove(SERVO).shapes.find((s) => s.role === 'shaft')).toEqual({ kind: 'circle', role: 'shaft', x: 10, y: 0, r: 3 });
+  });
+
+  it('names the main sizes beside each view, the smaller of two nearer', () => {
+    const said = (view: ReturnType<typeof fromAbove>) => view.sizes.map((d) => [d.at, d.level, d.round ? `Ø${d.mm}` : d.mm]);
+    expect(said(fromAbove(spec(MOTOR)))).toEqual([
+      ['below', 0, 'Ø36'],
+      ['above', 0, 'Ø25.4'],
+    ]);
+    expect(said(fromSide(spec(MOTOR)))).toEqual([
+      ['right', 0, 52],
+      ['left', 0, 15],
+    ]);
+    expect(said(fromAbove(SERVO))).toEqual([
+      ['below', 0, 40],
+      ['right', 0, 20],
+      ['above', 0, 49.5],
+      ['left', 0, 10],
+      ['above', 1, 54],
+    ]);
+    // The part below the ears and the shaft at the far end stand in one row.
+    expect(said(fromSide(SERVO))).toEqual([
+      ['right', 0, 37],
+      ['left', 0, 27],
+      ['left', 0, 4],
+    ]);
+    // An outrunner's two pairs of holes; a pair on the same circle shows once.
+    const holes = [16, 19, 19].map((pitch_circle_mm, i) => ({ thread: 'M3', pitch_circle_mm, count: 2, first_deg: i * 60 }));
+    expect(said(fromAbove({ envelope: spec(MOTOR).envelope, mount: { holes } })).slice(1)).toEqual([
+      ['above', 0, 'Ø16'],
+      ['above', 1, 'Ø19'],
+    ]);
+  });
+
+  it('draws both views at one scale, the way they come out larger, and inside the sheet', () => {
+    const on = (of: ComponentDraft, width: number, height: number) => sheet([fromAbove(of), fromSide(of)], width, height);
+    // A motor's views stand beside each other, a flat battery's one below the other.
+    const beside = on(spec(MOTOR), 600, 360).placed;
+    expect(beside[1]!.x).toBeGreaterThan(beside[0]!.x + 100);
+    const flat = on(spec('gens-ace-redline-2s-5000'), 600, 360).placed;
+    expect([flat[1]!.x - flat[0]!.x, flat[1]!.y > flat[0]!.y + 100]).toEqual([0, true]);
+    for (const of of [...all.map((c) => c.spec!), SERVO]) {
+      for (const [width, height] of [
+        [600, 360],
+        [280, 210],
+      ] as const) {
+        const { scale, placed } = on(of, width, height);
+        for (const { view, x, y } of placed) {
+          const [w, h] = [(view.box.w * scale) / 2, (view.box.h * scale) / 2];
+          expect(Math.min(x - w, y - h), of.model).toBeGreaterThanOrEqual(0);
+          expect(x + w, of.model).toBeLessThanOrEqual(width);
+          expect(y + h, of.model).toBeLessThanOrEqual(height);
+        }
+      }
+    }
+  });
+
+  it('draws nothing out of its place for sizes that make no sense yet', () => {
+    const { scale, placed } = sheet([fromAbove({ envelope: { shape: 'box', length_mm: 0, width_mm: 0, height_mm: 0 } }), fromSide(SERVO)], 300, 200);
+    expect(scale).toBeGreaterThan(0);
+    expect(placed.every(({ x, y }) => Number.isFinite(x) && Number.isFinite(y))).toBe(true);
   });
 
   it('places the holes as the core does', () => {
@@ -173,5 +238,89 @@ describe('what the window says of a component', () => {
       'Not measured on the real part: body, shaft, and mounting holes. Size not known yet: boss round the shaft.',
     );
     expect(unmeasuredText([])).toBe('');
+    expect(toMeasureText(view.unmeasured)).toBe(
+      'Still to measure on your own part: body, boss round the shaft, shaft, and mounting holes. Confirm each size under Edit.',
+    );
+  });
+
+  it('gives each size one line, and leaves out what the component does not have', () => {
+    const said = (of: ComponentDraft) =>
+      sizeLines(of).map((line) => [line.group, line.unknown ? '?' : line.values.map((v) => [v.value, v.detail].filter(Boolean).join(' | ')).join('; ')]);
+    expect(said(spec(MOTOR))).toEqual([
+      ['envelope', 'Ø36 × 52 mm'],
+      ['mount', '6 × M3, up to 5.5 mm deep | on a circle of 25.4 mm'],
+      ['shaft', 'Ø3.175 × 15 mm | through the mount, 2.8 mm across the flat'],
+      ['boss', '?'],
+      ['mass', '224 g'],
+    ]);
+    // A mount has to know that there are no holes.
+    expect(said(spec('gens-ace-redline-2s-5000'))).toEqual([
+      ['envelope', '139 × 47 × 18.5 mm'],
+      ['mount', ''],
+      ['mass', '224 g'],
+    ]);
+    expect(said(SERVO)).toEqual([
+      ['envelope', '40 × 20 × 37 mm | 27 mm below the mounting face'],
+      ['mount', '4 × M4, the screw goes through | 49.5 × 10 mm apart, Ø4.4 mm'],
+      ['shaft', 'Ø6 × 4 mm | at the far end, 10 mm off the middle'],
+      ['flange', '54 × 20 × 2.5 mm'],
+    ]);
+    expect(sizeLines({ ...SERVO, flange: { ...SERVO.flange!, measured: true } }).map((line) => line.measured)).toEqual([false, false, false, true]);
+  });
+
+  it('puts the holes of one kind together, and the voltage in one line', () => {
+    const pair = { thread: 'M3', pitch_circle_mm: 16, count: 2, depth_mm: 4 };
+    expect(holesText([pair, { ...pair, pitch_circle_mm: 19 }])).toBe('4 × M3, up to 4 mm deep');
+    expect(electricalLines(spec(MOTOR))).toEqual([
+      { label: 'Voltage', value: '7.4–12.6 V' },
+      { label: 'Speed per volt', value: '4000 rpm/V' },
+    ]);
+    expect(electricalLines({ ...SERVO, electrical: { max_voltage_v: 6 } })).toEqual([{ label: 'Highest voltage', value: '6 V' }]);
+    expect(zoneLines({ ...SERVO, keep_out: { zones: [{ zone: 'cables', side: 'away', reach_mm: 20 }] } })).toEqual([
+      { label: 'For cables', value: '20 mm at the far end' },
+    ]);
+  });
+
+  it('names each source once, with what rests on it, and what rests on none', () => {
+    const { cited, typed } = sourcesOf(spec(MOTOR));
+    expect(cited.map(({ groups }) => groups)).toEqual(['Body, Shaft, Mounting holes, Weight, Electrical data']);
+    expect(typed).toBe('');
+    const mine: ComponentSpec = { ...SERVO, schema_version: 1, id: 'mine', flange: { ...SERVO.flange!, measured: true } };
+    expect(sourcesOf(mine)).toEqual({ cited: [], typed: 'Body, Shaft, Mounting holes' });
+  });
+
+  it('writes sizes in the language of the window', () => {
+    setLocale('de');
+    try {
+      expect(bodyText(spec('mabuchi-rs-540sh'))).toBe('Ø35,8 × 50 mm');
+      expect(sizeLines(spec(MOTOR))[1]!.values).toEqual([{ value: '6 × M3, bis 5,5 mm tief', detail: 'auf einem Kreis von 25,4 mm' }]);
+    } finally {
+      setLocale('en');
+    }
+  });
+});
+
+describe('the list of the library', () => {
+  const found = (query: string) => byCategory(all, query).map(({ category, members }) => [category, members.map((c) => c.id).length]);
+
+  it('has the components by category, without the empty ones', () => {
+    expect(found('')).toEqual([
+      ['motor_brushless', 1],
+      ['motor_brushed', 1],
+      ['esc', 1],
+      ['servo', 1],
+      ['receiver', 1],
+      ['battery', 2],
+    ]);
+  });
+
+  it('finds a component by words of its name and its category', () => {
+    expect(found('hobbywing')).toEqual([
+      ['motor_brushless', 1],
+      ['esc', 1],
+    ]);
+    expect(found('  QUICRUN motor ')).toEqual([['motor_brushless', 1]]);
+    expect(found('batteries')).toEqual([['battery', 2]]);
+    expect(found('turbine')).toEqual([]);
   });
 });

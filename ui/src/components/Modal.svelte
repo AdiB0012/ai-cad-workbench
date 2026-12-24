@@ -96,4 +96,11 @@
     width: min(760px, calc(100vw - 32px));
     height: min(520px, calc(100vh - 64px));
   }
+  /* The library is a view of its own: it takes the window but for an edge. */
+  :global(.modal.library) {
+    width: min(1480px, calc(100vw - 48px));
+    height: min(1000px, calc(100vh - 48px));
+    max-width: none;
+    max-height: none;
+  }
 </style>

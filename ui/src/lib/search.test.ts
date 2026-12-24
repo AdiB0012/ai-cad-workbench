@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Actions } from './actions';
-import type { ParameterView, PartView } from './core';
+import type { ComponentView, ParameterView, PartView } from './core';
+import LIBRARY from './core/mock-components.json';
 import en from './i18n/en.json';
 import type { MessageKey } from './i18n/index.svelte';
 import { readable } from './names.svelte';
@@ -14,6 +15,8 @@ const part = (id: string, features: [string, string][] = [], name = readable(id)
 const parameter = (name: string, value: string | null, expression = value ?? '') =>
   ({ name, value, expression }) as unknown as ParameterView;
 
+const library = (components: ComponentView[]) => ({ components, editable: true, error: null });
+
 const MODEL = {
   parts: [
     part('front_wing', [
@@ -23,6 +26,7 @@ const MODEL = {
     part('wheel', [['body_1', 'extrude']]),
   ],
   parameters: [parameter('wheel_width', '32 mm'), parameter('gap', null, 'missing * 2')],
+  components: library([]),
 };
 
 function actions(): Actions {
@@ -35,7 +39,7 @@ function actions(): Actions {
   return all;
 }
 
-const find = (query: string, model = MODEL) => searchEntries(actions(), model, query, t, 'en');
+const find = (query: string, model: Partial<typeof MODEL> = {}) => searchEntries(actions(), { ...MODEL, ...model }, query, t, 'en');
 const ids = (query: string) => find(query).entries.map((e) => e.id);
 
 describe('search', () => {
@@ -122,6 +126,23 @@ describe('search', () => {
     expect(listed('wheel')).not.toContain('selection.part.wheel');
     expect(listed('select wheel')).toEqual(['selection.part.wheel']);
     expect(listed('')).toContain('selection.part.wheel');
+  });
+
+  it('finds a component of the library by its name and its category (F-400)', () => {
+    const model = { components: library(LIBRARY.components as unknown as ComponentView[]) };
+    expect(find('3652sl', model).entries).toMatchObject([
+      {
+        title: 'Hobbywing QuicRun 3652SL G2 4000KV',
+        note: 'Component library, Brushless motors',
+        place: { component: 'hobbywing-quicrun-3652sl-g2' },
+      },
+    ]);
+    expect(find('servos', model).entries.map((e) => e.title)).toEqual(['Hitec HS-422']);
+    // The model's own part comes first.
+    expect(find('servo', { ...model, parts: [part('servo_mount')] }).entries.map((e) => e.id)).toEqual([
+      'find.part.servo_mount',
+      'find.component.hitec-hs-422',
+    ]);
   });
 
   it('puts what cannot run now last', () => {

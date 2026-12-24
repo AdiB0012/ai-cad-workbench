@@ -9,7 +9,7 @@ The AI CAD Workbench is a desktop app where an AI agent builds parametric CAD mo
 | Item | Value |
 | --- | --- |
 | Product | AI CAD Workbench (working title) |
-| Document | Pflichtenheft, version 0.31, draft |
+| Document | Pflichtenheft, version 0.32, draft |
 | Architecture and specification | Drafted by Claude as senior architect and developer |
 | Basis | No separate Lastenheft exists. This document covers both the owner's wishes and the technical answer to them. |
 
@@ -18,6 +18,14 @@ The AI CAD Workbench is a desktop app where an AI agent builds parametric CAD mo
 **Priority.** Must, Should or Could. Anything the product will not do is listed under non-goals in section 1.
 
 **Releases.** R0 spike, R1 MVP (one part that prints and fits), R2 build-around, R3 optimize, R4 later. Section 9 has the plan and the effort.
+
+### Changes in version 0.32
+
+Version 0.32 takes the component library out of the settings (ACW-199). The owner said on 2026-12-24 that the settings are far too small for it, or that it needs another structure. It adds no requirement ID. The large view and the button in the header are an agent's answer to that; the owner can change them.
+
+| Area | Change |
+| --- | --- |
+| User interface | Section 7: the component library has a view of its own, opened from the header, and is no longer among the settings. Search finds a component. |
 
 ### Changes in version 0.31
 
@@ -781,7 +789,7 @@ One window with four areas. The chat sits beside the model, never on top of it, 
 
 ### Layout
 
-- **Top, header:** the project and the selected part, the modes, a search field, the panels' buttons, undo and redo, and the settings.
+- **Top, header:** the project and the selected part, the modes, a search field, the panels' buttons, undo and redo, the component library, and the settings.
 - **Left, project tree:** parts, components, features, parameters. Each part shows its lifecycle status (F-900). Click to select, double-click to edit.
   - Parts and features show by their name. Without a name of its own, a part or a feature is called after its id: `motor_mount` reads "Motor mount".
   - A double-click on a name, F2 or the right-click menu renames it. That is one undo step and changes neither the geometry nor what refers to it. Two parts never share a name.
@@ -810,15 +818,19 @@ In the left panel, a mode puts its own items above the project tree: the skeleto
 3. Accept or reject the preview of each AI change.
 4. Drag a parameter slider; the model and the checks update live.
 5. Click a warning to jump to the face that causes it, with a suggested fix.
-6. Press Ctrl+K, or click the search field in the header, for a command palette with every action. It also finds parts and features by name or id, and parameters by name. Picking a part selects it and turns the view to it.
+6. Press Ctrl+K, or click the search field in the header, for a command palette with every action. It also finds parts and features by name or id, and parameters by name. Picking a part selects it and turns the view to it. It finds the components of the library too.
 7. After a print, click a hole, seat or joint and report "fits", "too tight" or "too loose". The app proposes the correction (F-904).
 8. When a change fails, pick one of the offered fixes or return to the last good state (F-214).
 9. Right-click a face, an edge, a feature or a part to pick an action for it by hand, such as a fillet on the selected edges (F-120).
 10. Switch the model from the small menu above the button beside Send: Claude on the user's plan, Claude with an API key, or a local model. The conversation goes on with the new model (UC-08).
 
+### Component library
+
+A view of its own that takes almost the whole window (F-400, F-402). On the left stands the list by category, with a search. Beside it the picked component shows to be read: a large drawing with its main sizes, the sizes in words, what the user still has to measure, and where the values come from. The form with every value opens only when the user edits a component or adds one. One click puts the component into a part.
+
 ### Settings
 
-General, with the theme and the language (NF-19); AI providers, with one card for each way to reach a model, and routing; printers and calibration; materials; component library; privacy, with the local-only switch and the connection log.
+General, with the theme and the language (NF-19); AI providers, with one card for each way to reach a model, and routing; printers and calibration; materials; privacy, with the local-only switch and the connection log.
 
 ### First run
 
