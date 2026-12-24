@@ -48,7 +48,7 @@ pub struct AddDovetailInput {
     /// the slot deeper by the fit.
     pub depth_mm: PositiveLength,
     /// The width at the face, the same for both ends; 4 times the depth
-    /// when left out. The tail widens from there along 60 degree flanks.
+    /// when left out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub width_mm: Option<PositiveLength>,
     pub fit: FitClass,

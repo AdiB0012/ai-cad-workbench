@@ -59,9 +59,12 @@ fn no_new_place(accepted: &CheckResult, now: &CheckResult) -> bool {
 }
 
 fn no_worse(accepted: &CheckResult, now: &CheckResult) -> bool {
-    // A wall gets worse as it gets thinner, a hole or a bridge as it gets
-    // wider.
-    let thin = matches!(now.check, Check::MinWall | Check::SmallestFeature);
+    // A wall gets worse as it gets thinner and a text as it gets smaller, a
+    // hole or a bridge as it gets wider.
+    let thin = matches!(
+        now.check,
+        Check::MinWall | Check::SmallestFeature | Check::TextSize
+    );
     let length = |seen: &f64, now: &f64| {
         if thin {
             *now >= seen - SAME_MM
@@ -142,6 +145,19 @@ mod tests {
         // A wall gets worse as it gets thinner.
         assert!(covers(&wall(0.6), &wall(0.7)));
         assert!(!covers(&wall(0.6), &wall(0.55)));
+
+        // And a text as it gets smaller. One that needs another height is
+        // another question.
+        let text = |height: f64, needed: f64| CheckResult {
+            value_mm: Some(height),
+            limit_mm: Some(needed),
+            count: Some(1),
+            faces: faces(&["label.floor", "label.wall"]),
+            ..CheckResult::new(Check::TextSize, Status::Warn)
+        };
+        assert!(covers(&text(3.0, 3.78), &text(3.5, 3.78)));
+        assert!(!covers(&text(3.0, 3.78), &text(2.5, 3.78)));
+        assert!(!covers(&text(3.0, 3.78), &text(3.0, 5.04)));
 
         // A bridge gets worse as it gets longer, hollows as they get more.
         let bridge = |mm: f64| CheckResult {

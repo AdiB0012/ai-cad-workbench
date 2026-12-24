@@ -14,6 +14,7 @@ use serde_json::{Map, Value};
 pub use acw_rules::fit::FitClass;
 pub use acw_rules::hole::FitValue;
 pub use acw_rules::joint::{DovetailEnd, PinEnd};
+pub use acw_rules::lettering::{TextAlign, TextStyle};
 pub use acw_rules::orientation::{Axis, Up};
 pub use acw_rules::snap::{SnapEnd, SnapUse};
 pub use acw_rules::split::{End as SplitEnd, Shape as SplitShape};
@@ -168,6 +169,7 @@ pub enum Feature {
     Dovetail(Dovetail),
     SnapFit(SnapFit),
     SplitJoint(SplitJoint),
+    Text(Text),
 }
 
 impl Feature {
@@ -192,6 +194,7 @@ impl Feature {
             Self::Dovetail(_) => "dovetail",
             Self::SnapFit(_) => "snap_fit",
             Self::SplitJoint(_) => "split_joint",
+            Self::Text(_) => "text",
         }
     }
 
@@ -226,6 +229,7 @@ impl Feature {
             Self::Dovetail(f) => common!(f),
             Self::SnapFit(f) => common!(f),
             Self::SplitJoint(f) => common!(f),
+            Self::Text(f) => common!(f),
         }
     }
 }
@@ -942,6 +946,32 @@ feature_type!(
         /// Only on a socket.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub fit_correction: Option<FitCorrection>,
+    }
+);
+
+feature_type!(
+    /// Text on a planar face, cut into it or raised on it (ACW-99). The
+    /// rules engine draws the letters, from the lettering that comes with
+    /// the app, so they are the same on every system (AD-04, NF-09).
+    Text {
+        pub on: FaceRef,
+        /// One line of characters the lettering has.
+        pub text: String,
+        pub style: TextStyle,
+        /// The height of a capital letter.
+        pub height: Quantity,
+        /// How deep the letters are cut, or how far they stand out.
+        pub depth: Quantity,
+        /// The point the text is held by, in the face's frame: half a
+        /// capital's height up, at the end `align` names.
+        pub at: Point,
+        /// The end of the text that `at` holds; its middle when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub align: Option<TextAlign>,
+        /// How far the text is turned about `at`, counter-clockwise as it is
+        /// read; not at all when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub angle: Option<Quantity>,
     }
 );
 

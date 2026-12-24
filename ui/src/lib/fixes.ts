@@ -35,6 +35,8 @@ function sizeText(size: FixSize, t: Translate): string {
   const names: Record<string, MessageKey> = {
     radius: 'fix.size.radius',
     thickness: 'fix.size.thickness',
+    height: 'fix.size.height',
+    depth: 'fix.size.depth',
   };
   const name = size.parameter ?? t(names[size.field] ?? 'fix.size.distance', { feature: size.feature ?? '' });
   const mm = new Intl.NumberFormat(locale(), { maximumFractionDigits: 3, useGrouping: false });

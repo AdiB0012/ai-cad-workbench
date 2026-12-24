@@ -1,0 +1,14 @@
+{"at":"2026-12-24T00:00:00Z","author":"user","feature":"outline","id":"t1","part":"skid_left","schema_version":1,"text":"The left skid's outline"}
+{"at":"2026-12-24T00:00:00Z","author":"user","feature":"plate","id":"t2","part":"skid_left","schema_version":1,"text":"The skid itself"}
+{"at":"2026-12-24T00:00:00Z","author":"user","feature":"side","id":"t3","part":"skid_left","schema_version":1,"text":"Tells the left skid from the right one"}
+{"at":"2026-12-24T00:00:00Z","author":"user","feature":"outline","id":"t4","part":"skid_right","schema_version":1,"text":"The right skid's outline"}
+{"at":"2026-12-24T00:00:00Z","author":"user","feature":"plate","id":"t5","part":"skid_right","schema_version":1,"text":"The skid itself"}
+{"at":"2026-12-24T00:00:00Z","author":"user","feature":"side","id":"t6","part":"skid_right","schema_version":1,"text":"Tells the left skid from the right one"}
+{"at":"2026-12-24T00:00:00Z","author":"user","feature":"outline","id":"t7","part":"signs","schema_version":1,"text":"The block's outline"}
+{"at":"2026-12-24T00:00:00Z","author":"user","feature":"block","id":"t8","part":"signs","schema_version":1,"text":"A block to write on"}
+{"at":"2026-12-24T00:00:00Z","author":"user","feature":"title","id":"t9","part":"signs","schema_version":1,"text":"Raised letters with umlauts, small letters and figures"}
+{"at":"2026-12-24T00:00:00Z","author":"user","feature":"front","id":"t10","part":"signs","schema_version":1,"text":"Says which way is the front"}
+{"at":"2026-12-24T00:00:00Z","author":"user","feature":"back","id":"t11","part":"signs","schema_version":1,"text":"Stands upright on the back wall too"}
+{"at":"2026-12-24T00:00:00Z","author":"user","feature":"up","id":"t12","part":"signs","schema_version":1,"text":"Runs up the face"}
+{"at":"2026-12-24T00:00:00Z","author":"user","feature":"number","id":"t13","part":"signs","schema_version":1,"text":"One number for each slot"}
+{"at":"2026-12-24T00:00:00Z","author":"user","feature":"numbers","id":"t14","part":"signs","schema_version":1,"text":"The same number three times"}

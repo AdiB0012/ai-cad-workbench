@@ -9,10 +9,10 @@ has no such edge, and a 45 degree chamfer turns by 45 degrees twice.
 A load that runs along an edge does not turn there, so only the edges that
 lie across the main load count, those more than `ALONG_DEG` from its axis.
 
-Two kinds of corner are left out, since rounding them would spoil what they
-are for: the bottom of a round hole, where the edge runs round its wall, and
-any corner of a feature whose size is a fit, such as a captive nut's pocket
-or a dovetail.
+Three kinds of corner are left out, since rounding them would spoil what they
+are for: the bottom of a round hole, where the edge runs round its wall, any
+corner of a feature whose size is a fit, such as a captive nut's pocket or a
+dovetail, and the corners of a text's letters.
 """
 
 from __future__ import annotations

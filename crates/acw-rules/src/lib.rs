@@ -33,6 +33,8 @@
 //! - [`split`]: the joints that connect the pieces of a split part (F-507):
 //!   the profile and the numbers of each end, and what each kind of joint
 //!   is good for and how it is sized for a cut.
+//! - [`lettering`]: the letters of a text on a part, as lines and arcs, and
+//!   how a line of them is laid out.
 //! - [`feedback`]: fit corrections from a print (F-904), for one feature
 //!   or for the whole fit table.
 //! - [`printability`]: the limits of the printability checks (F-504),
@@ -56,6 +58,7 @@ pub mod feedback;
 pub mod fit;
 pub mod hole;
 pub mod joint;
+pub mod lettering;
 pub mod mass;
 pub mod material;
 pub mod orientation;

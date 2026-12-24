@@ -1,0 +1,109 @@
+{
+  "aliases": {},
+  "bodies": [
+    "main"
+  ],
+  "features": [
+    {
+      "entities": [
+        {
+          "id": "inner",
+          "line": {
+            "from": [
+              "0 mm",
+              "0 mm"
+            ],
+            "to": [
+              "60 mm",
+              "0 mm"
+            ]
+          }
+        },
+        {
+          "id": "tail",
+          "line": {
+            "from": [
+              "60 mm",
+              "0 mm"
+            ],
+            "to": [
+              "60 mm",
+              "14 mm"
+            ]
+          }
+        },
+        {
+          "id": "slant",
+          "line": {
+            "from": [
+              "60 mm",
+              "14 mm"
+            ],
+            "to": [
+              "48 mm",
+              "30 mm"
+            ]
+          }
+        },
+        {
+          "id": "outer",
+          "line": {
+            "from": [
+              "48 mm",
+              "30 mm"
+            ],
+            "to": [
+              "0 mm",
+              "30 mm"
+            ]
+          }
+        },
+        {
+          "id": "nose",
+          "line": {
+            "from": [
+              "0 mm",
+              "30 mm"
+            ],
+            "to": [
+              "0 mm",
+              "0 mm"
+            ]
+          }
+        }
+      ],
+      "id": "outline",
+      "intent": "t1",
+      "on": {
+        "plane": "XY"
+      },
+      "type": "sketch"
+    },
+    {
+      "distance": "plate_t",
+      "id": "plate",
+      "intent": "t2",
+      "operation": "new",
+      "profile": "outline",
+      "type": "extrude"
+    },
+    {
+      "at": [
+        "20 mm",
+        "15 mm"
+      ],
+      "depth": "mark_depth",
+      "height": "label_h",
+      "id": "side",
+      "intent": "t3",
+      "on": {
+        "face": "plate.end"
+      },
+      "style": "engraved",
+      "text": "L",
+      "type": "text"
+    }
+  ],
+  "part": "skid_left",
+  "schema_version": 1
+}

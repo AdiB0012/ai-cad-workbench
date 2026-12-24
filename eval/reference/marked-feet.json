@@ -1,0 +1,298 @@
+{
+  "replies": [
+    {
+      "text": "Here is the plan.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "Two feet for a case, 50 x 20 x 5 mm, with a hole at their outer ends and an L and an R cut into the top",
+            "steps": [
+              "The left foot: a plate with a 5 mm hole near its left end",
+              "An L, 0.6 mm deep, in the middle of its top",
+              "The right foot: the same plate with the hole near its right end",
+              "An R, 0.6 mm deep, in the middle of its top"
+            ],
+            "tools": ["create_part", "add_sketch", "add_extrude", "add_hole", "add_text"],
+            "assertions": [
+              {
+                "id": "left_long",
+                "kind": "size",
+                "part": "foot_left",
+                "axis": "X",
+                "min_mm": 49.95,
+                "max_mm": 50.05
+              },
+              {
+                "id": "left_wide",
+                "kind": "size",
+                "part": "foot_left",
+                "axis": "Y",
+                "min_mm": 19.95,
+                "max_mm": 20.05
+              },
+              {
+                "id": "left_high",
+                "kind": "size",
+                "part": "foot_left",
+                "axis": "Z",
+                "min_mm": 4.95,
+                "max_mm": 5.05
+              },
+              {
+                "id": "left_hole",
+                "kind": "hole",
+                "part": "foot_left",
+                "feature": "hole",
+                "hole_kind": "plain",
+                "min_mm": 4.95,
+                "max_mm": 5.05
+              },
+              {"id": "left_checks", "kind": "checks_pass", "part": "foot_left"},
+              {
+                "id": "right_long",
+                "kind": "size",
+                "part": "foot_right",
+                "axis": "X",
+                "min_mm": 49.95,
+                "max_mm": 50.05
+              },
+              {
+                "id": "right_wide",
+                "kind": "size",
+                "part": "foot_right",
+                "axis": "Y",
+                "min_mm": 19.95,
+                "max_mm": 20.05
+              },
+              {
+                "id": "right_high",
+                "kind": "size",
+                "part": "foot_right",
+                "axis": "Z",
+                "min_mm": 4.95,
+                "max_mm": 5.05
+              },
+              {
+                "id": "right_hole",
+                "kind": "hole",
+                "part": "foot_right",
+                "feature": "hole",
+                "hole_kind": "plain",
+                "min_mm": 4.95,
+                "max_mm": 5.05
+              },
+              {"id": "right_checks", "kind": "checks_pass", "part": "foot_right"}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "The left foot first.",
+      "calls": [
+        {"tool": "create_part", "input": {"part": "foot_left"}},
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "foot_left",
+            "id": "outline",
+            "intent": "The left foot",
+            "on": {"plane": "XY"},
+            "entities": [{"id": "plate", "rect": {"centre_mm": [0, 0], "length_mm": 50, "width_mm": 20}}]
+          }
+        },
+        {
+          "tool": "add_extrude",
+          "input": {
+            "part": "foot_left",
+            "id": "plate",
+            "intent": "The left foot",
+            "profile": "outline",
+            "distance_mm": 5,
+            "operation": "new"
+          }
+        },
+        {
+          "tool": "add_hole",
+          "input": {
+            "part": "foot_left",
+            "id": "hole",
+            "intent": "The screw at the left end",
+            "on": {"face": "plate.end"},
+            "kind": "plain",
+            "at": [{"id": "end", "at_mm": [-17, 0]}],
+            "diameter_mm": 5,
+            "depth_mm": "through"
+          }
+        },
+        {
+          "tool": "add_text",
+          "input": {
+            "part": "foot_left",
+            "id": "side",
+            "intent": "Says that this is the left foot",
+            "on": {"face": "plate.end"},
+            "text": "L",
+            "style": "engraved",
+            "height_mm": 8,
+            "depth_mm": 0.6,
+            "at_mm": [0, 0]
+          }
+        }
+      ]
+    },
+    {
+      "text": "Now the right one.",
+      "calls": [
+        {"tool": "create_part", "input": {"part": "foot_right"}},
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "foot_right",
+            "id": "outline",
+            "intent": "The right foot",
+            "on": {"plane": "XY"},
+            "entities": [{"id": "plate", "rect": {"centre_mm": [0, 0], "length_mm": 50, "width_mm": 20}}]
+          }
+        },
+        {
+          "tool": "add_extrude",
+          "input": {
+            "part": "foot_right",
+            "id": "plate",
+            "intent": "The right foot",
+            "profile": "outline",
+            "distance_mm": 5,
+            "operation": "new"
+          }
+        },
+        {
+          "tool": "add_hole",
+          "input": {
+            "part": "foot_right",
+            "id": "hole",
+            "intent": "The screw at the right end",
+            "on": {"face": "plate.end"},
+            "kind": "plain",
+            "at": [{"id": "end", "at_mm": [17, 0]}],
+            "diameter_mm": 5,
+            "depth_mm": "through"
+          }
+        },
+        {
+          "tool": "add_text",
+          "input": {
+            "part": "foot_right",
+            "id": "side",
+            "intent": "Says that this is the right foot",
+            "on": {"face": "plate.end"},
+            "text": "R",
+            "style": "engraved",
+            "height_mm": 8,
+            "depth_mm": 0.6,
+            "at_mm": [0, 0]
+          }
+        }
+      ]
+    },
+    {"text": "Both feet are built, with an L and an R in their tops."},
+    {
+      "text": "Here is the plan.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "The letters 12 mm high, standing 0.6 mm out of the top",
+            "steps": ["Raise the L of the left foot and the R of the right one, 12 mm high"],
+            "tools": ["set_feature"],
+            "assertions": [
+              {
+                "id": "left_long",
+                "kind": "size",
+                "part": "foot_left",
+                "axis": "X",
+                "min_mm": 49.95,
+                "max_mm": 50.05
+              },
+              {
+                "id": "left_wide",
+                "kind": "size",
+                "part": "foot_left",
+                "axis": "Y",
+                "min_mm": 19.95,
+                "max_mm": 20.05
+              },
+              {
+                "id": "left_high",
+                "kind": "size",
+                "part": "foot_left",
+                "axis": "Z",
+                "min_mm": 5.55,
+                "max_mm": 5.65
+              },
+              {
+                "id": "left_hole",
+                "kind": "hole",
+                "part": "foot_left",
+                "feature": "hole",
+                "hole_kind": "plain",
+                "min_mm": 4.95,
+                "max_mm": 5.05
+              },
+              {"id": "left_checks", "kind": "checks_pass", "part": "foot_left"},
+              {
+                "id": "right_long",
+                "kind": "size",
+                "part": "foot_right",
+                "axis": "X",
+                "min_mm": 49.95,
+                "max_mm": 50.05
+              },
+              {
+                "id": "right_wide",
+                "kind": "size",
+                "part": "foot_right",
+                "axis": "Y",
+                "min_mm": 19.95,
+                "max_mm": 20.05
+              },
+              {
+                "id": "right_high",
+                "kind": "size",
+                "part": "foot_right",
+                "axis": "Z",
+                "min_mm": 5.55,
+                "max_mm": 5.65
+              },
+              {
+                "id": "right_hole",
+                "kind": "hole",
+                "part": "foot_right",
+                "feature": "hole",
+                "hole_kind": "plain",
+                "min_mm": 4.95,
+                "max_mm": 5.05
+              },
+              {"id": "right_checks", "kind": "checks_pass", "part": "foot_right"}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "One change to each.",
+      "calls": [
+        {
+          "tool": "set_feature",
+          "input": {"part": "foot_left", "id": "side", "set": {"style": "raised", "height_mm": 12}}
+        },
+        {
+          "tool": "set_feature",
+          "input": {"part": "foot_right", "id": "side", "set": {"style": "raised", "height_mm": 12}}
+        }
+      ]
+    },
+    {"text": "The letters stand 0.6 mm out of the top now and are 12 mm high."}
+  ]
+}

@@ -164,6 +164,9 @@ describe('schema', () => {
     expect(kinds('add_loft').ruled).toEqual({ kind: 'switch' });
     expect(kinds('add_sketch').entities).toBeNull();
     expect(kinds('add_loft').profiles).toEqual({ kind: 'sketches' });
+    // A text stands at one point; a dovetail runs from one to another.
+    expect(kinds('add_text')).toMatchObject({ text: { kind: 'text' }, at_mm: { kind: 'point' }, angle_deg: { kind: 'quantity' } });
+    expect(kinds('add_dovetail').from_mm).toBeNull();
   });
 
   it('tells what a form beside the view takes from a pick', () => {
@@ -180,7 +183,7 @@ describe('the menu for a selection', () => {
   it('offers the tools that take every selected thing', () => {
     expect(names(edge('base.end', 'base.side[a]'))).toEqual(['add_fillet', 'add_chamfer', 'add_revolve']);
     expect(names(edge('base.end', 'base.side[a]'), edge('base.end', 'base.side[b]'))).toEqual(['add_fillet', 'add_chamfer']);
-    expect(names(face('base.end'))).toEqual(['add_hole', 'add_pin', 'add_alignment_pin', 'add_snap_fit', 'add_standard_part', 'add_shell', 'add_mirror', 'set_alias', 'set_orientation']);
+    expect(names(face('base.end'))).toEqual(['add_hole', 'add_pin', 'add_alignment_pin', 'add_snap_fit', 'add_standard_part', 'add_text', 'add_shell', 'add_mirror', 'set_alias', 'set_orientation']);
     expect(names(face('base.end'), face('base.side[a]'))).toEqual(['add_shell']);
     // A sketch needs entities, and a dovetail two points, which a short form cannot ask for.
     expect(names(face('base.end'))).not.toContain('add_sketch');
@@ -291,6 +294,34 @@ describe('a tool form', () => {
     expect(inputOf(form, { ...values, at: ['10', '-5.5', '', ''] }, [])).toBeNull();
   });
 
+  it('asks for a text, its size and one point, which starts at the origin (ACW-99)', () => {
+    const form = formFor(tool('add_text'), target(face('base.end')))!;
+    const start = startValues(form, PART, 'Text');
+    expect(shownFields(form, start).map((f) => `${f.name}${f.required ? '*' : ''}`)).toEqual([
+      'text*', 'style*', 'height_mm*', 'depth_mm*', 'align', 'angle_deg', 'at_mm*',
+    ]);
+    expect(start.at_mm).toEqual(['0', '0']);
+    expect(inputOf(form, start, [])).toBeNull();
+    // The words are data: a parameter's name in them is no expression.
+    const values = { ...start, text: ' width ← 2,5 ', style: 'raised', height_mm: 'width / 8', depth_mm: '0,6', at_mm: ['-10', 'width / 4'] };
+    const input = inputOf(form, values, ['width']);
+    expect(input).toEqual({
+      part: 'plate',
+      id: 'text_1',
+      intent: 'Text',
+      on: { face: 'base.end' },
+      text: 'width ← 2,5',
+      style: 'raised',
+      height_mm: { expr: 'width / 8' },
+      depth_mm: 0.6,
+      at_mm: [-10, { expr: 'width / 4' }],
+    });
+    expect(holds(tool('add_text').input, input)).toBe(true);
+    expect(inputOf(form, { ...values, text: '  ' }, [])).toBeNull();
+    expect(inputOf(form, { ...values, at_mm: ['', '0'] }, [])).toBeNull();
+    expect(inputOf(form, { ...values, align: 'left', angle_deg: '90' }, [])).toMatchObject({ align: 'left', angle_deg: 90 });
+  });
+
   it('follows the kind of a standard part', () => {
     const form = formFor(tool('add_standard_part'), target(face('base.end')))!;
     const start = startValues(form, PART, 'Standard part');
@@ -339,13 +370,17 @@ describe('a tool form', () => {
       profile: 'outline',
       operation: 'cut',
       alias: 'top',
+      text: 'L',
+      height_mm: '5',
     };
     for (const selection of [[edge('base.end', 'base.side[a]')], [face('base.end')]]) {
       for (const form of formsFor(TOOLS, target(...selection))) {
         const start = startValues(form, PART, 'By hand');
         // A snap fit's ends are a hook and a catch, a pin's a pin and a hole.
         const end = form.tool.name === 'add_snap_fit' ? 'catch' : typed.end;
-        const values = Object.fromEntries(Object.entries({ ...start, ...typed, end }).filter(([name]) => name in start));
+        // A text is cut in or raised, and never goes through.
+        const own = form.tool.name === 'add_text' ? { style: 'engraved', depth_mm: '0.6' } : {};
+        const values = Object.fromEntries(Object.entries({ ...start, ...typed, end, ...own }).filter(([name]) => name in start));
         const input = inputOf(form, values, []);
         expect(holds(form.tool.input, input), `${form.tool.name}: ${JSON.stringify(input)}`).toBe(true);
       }
@@ -383,10 +418,14 @@ describe('a tool form', () => {
         feature('corners', 'fillet'),
         feature('hollow', 'shell'),
         feature('bolts', 'standard_part'),
+        feature('label', 'text'),
       ],
     };
     const mirror = formFor(tool('add_mirror'), target(face('base.end')))!;
+    // Nobody reads a mirrored text, so only a pattern copies one.
     expect(choicesOf('features', mirror, part)).toEqual(['base', 'screws', 'row', 'bolts']);
+    const pattern = barForm(tool('add_pattern'), target(face('base.end')), 'linear')!;
+    expect(choicesOf('features', pattern, part)).toEqual(['base', 'screws', 'row', 'bolts', 'label']);
     const onCutter = formFor(tool('add_mirror'), target(face('pin.end')))!;
     // A standard part has no body, so a mirror on any body copies it.
     expect(choicesOf('features', onCutter, part)).toEqual(['pin', 'bolts']);

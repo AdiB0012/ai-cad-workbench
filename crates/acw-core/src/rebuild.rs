@@ -31,7 +31,7 @@ use crate::graph::{
     FitClass, FitCorrection, Hole, HoleAt, HoleKind, HolePoint, Loft, MAIN_BODY, Mirror,
     NamedEdgeRef, Operation, PartGraph, Pattern, Pin, PinEnd, PlaneRef, Point, Polygon, Rect,
     Revolve, SCHEMA_VERSION, Shell, ShellDirection, Sketch, Slot, SnapEnd, SnapFit, SplitEnd,
-    SplitJoint, SplitShape, StandardAt, StandardPart, Sweep, Up,
+    SplitJoint, SplitShape, StandardAt, StandardPart, Sweep, Text, TextStyle, Up,
 };
 use crate::names::{FaceName, Key, Role, Tail, is_identifier};
 use crate::params::Evaluation;
@@ -43,6 +43,7 @@ use acw_rules::feedback::FitBasis;
 use acw_rules::fit::FitTable;
 use acw_rules::hole;
 use acw_rules::joint::{self, PinKind};
+use acw_rules::lettering;
 use acw_rules::snap;
 use acw_rules::split;
 
@@ -136,6 +137,7 @@ pub fn build(graph: &PartGraph, values: &Evaluation, fits: &Fits) -> Result<Buil
             Feature::Dovetail(f) => r.dovetail(f)?,
             Feature::SnapFit(f) => r.snap_fit(f)?,
             Feature::SplitJoint(f) => r.split_joint(f)?,
+            Feature::Text(f) => r.text(f)?,
         };
         let hash = hash(&resolved);
         if let Value::Object(map) = &mut resolved {
@@ -536,6 +538,20 @@ fn boolean_operation(op: BooleanOperation) -> &'static str {
     }
 }
 
+fn text_style(style: TextStyle) -> &'static str {
+    match style {
+        TextStyle::Engraved => "engraved",
+        TextStyle::Raised => "raised",
+    }
+}
+
+/// `mm` to the nearest nanometre, far below what the kernel tells apart, so
+/// a request with many letters stays short.
+fn to_nm(mm: f64) -> f64 {
+    // Adding zero makes a negative zero a plain one.
+    (mm * 1e6).round() / 1e6 + 0.0
+}
+
 fn hole_kind(kind: HoleKind) -> &'static str {
     match kind {
         HoleKind::Plain => "plain",
@@ -921,6 +937,7 @@ impl<'g> Resolver<'g> {
             Feature::Dovetail(f) => return Self::dovetail_faces(f, name),
             Feature::SnapFit(f) => return self.snap_faces(f, name),
             Feature::SplitJoint(f) => return Self::split_faces(f, name),
+            Feature::Text(f) => return Self::text_faces(f, name),
         };
         let role = match (&name.key, &name.tail) {
             (None, Tail::Role(role)) => role,
@@ -1328,6 +1345,28 @@ impl<'g> Resolver<'g> {
             _ => false,
         };
         if made { Ok(()) } else { Err(roles.into()) }
+    }
+
+    /// A text's names, each for the faces of all its letters: `f.wall` and
+    /// `f.floor` of one cut in, `f.outer` and `f.top` of a raised one
+    /// (Appendix B, 4.3).
+    fn text_faces(f: &Text, name: &FaceName) -> Result<(), String> {
+        let made = matches!(
+            (&name.key, &name.tail, f.style),
+            (
+                None,
+                Tail::Role(Role::Wall | Role::Floor),
+                TextStyle::Engraved
+            ) | (None, Tail::Role(Role::Outer | Role::Top), TextStyle::Raised)
+        );
+        if made {
+            Ok(())
+        } else {
+            Err(match f.style {
+                TextStyle::Engraved => "an engraved text makes wall and floor".into(),
+                TextStyle::Raised => "a raised text makes outer and top".into(),
+            })
+        }
     }
 
     /// A snap fit's names, each with its point's id as key. A hook's arm
@@ -1941,6 +1980,16 @@ impl<'g> Resolver<'g> {
         let id = f.id.as_str();
         let body = self.copied_on(id, f.body.as_deref(), &f.features)?;
         self.copied(id, "a mirror", &f.features, body)?;
+        if let Some((i, text)) = self.text_among(&f.features) {
+            return Err(self.error(
+                id,
+                &format!("features[{i}]"),
+                format!(
+                    "nobody could read the mirror image of the text {text:?}; leave it out of \
+                     the mirror and give the other side a text of its own"
+                ),
+            ));
+        }
         let plane = match &f.plane {
             PlaneRef::Base(base) => self.base_plane(id, "plane", base)?,
             PlaneRef::Face(face) => {
@@ -2437,6 +2486,79 @@ impl<'g> Resolver<'g> {
         Ok(out)
     }
 
+    /// Text on a planar face (ACW-99). The rules engine lays its letters
+    /// out as lines and arcs (AD-04); here they are turned by the text's
+    /// angle. The worker lays them on the face at `at_mm`.
+    ///
+    /// `height_mm` and `detail_mm`, the text's thinnest detail, are for the
+    /// check of its size, which reads the request.
+    fn text(&mut self, f: &'g Text) -> Result<Value, Error> {
+        let id = f.id.as_str();
+        let on = self.face(id, "on.face", &f.on)?;
+        let body = self.worked_on(id, f.body.as_deref())?;
+        self.lies_on(id, "on.face", &on["face"], body)?;
+        let at = self.point(id, "at", &f.at)?;
+        let height = self.positive(id, "height", &f.height)?;
+        let depth = self.positive(id, "depth", &f.depth)?;
+        let angle = match &f.angle {
+            Some(angle) => self
+                .quantity(id, "angle", angle, Dimension::ANGLE)?
+                .rem_euclid(FULL_TURN_DEG),
+            None => 0.0,
+        };
+        let layout = lettering::builtin()
+            .and_then(|l| l.lay_out(&f.text, height, f.align.unwrap_or_default()))
+            .map_err(|e| self.error(id, "text", e.to_string()))?;
+        let [cos, sin] = shape::direction(angle);
+        let turned = |[x, y]: [f64; 2]| [to_nm(x * cos - y * sin), to_nm(x * sin + y * cos)];
+        let outline = |outline: &lettering::Outline| {
+            let outline = outline.moved(turned);
+            let curves: Vec<Value> = outline
+                .curves
+                .iter()
+                .map(|curve| match curve {
+                    lettering::Curve::Line(to) => json!(to),
+                    lettering::Curve::Arc([mx, my], [x, y]) => json!([mx, my, x, y]),
+                })
+                .collect();
+            json!({ "from_mm": outline.from, "curves": curves })
+        };
+        let letters: Vec<Value> = layout
+            .letters
+            .iter()
+            .map(|letter| {
+                let pieces: Vec<Value> = letter
+                    .pieces
+                    .iter()
+                    .map(|piece| {
+                        let holes: Vec<Value> = piece.holes.iter().map(outline).collect();
+                        json!({ "outline": outline(&piece.outline), "holes": holes })
+                    })
+                    .collect();
+                json!({ "char": letter.char, "pieces": pieces })
+            })
+            .collect();
+        self.faces_on.insert(id, body);
+        Ok(json!({
+            "id": id, "type": "text", "body": body, "on": on, "style": text_style(f.style),
+            "at_mm": at, "angle_deg": angle, "depth_mm": depth, "height_mm": height,
+            "width_mm": to_nm(layout.width_mm), "detail_mm": to_nm(layout.detail_mm),
+            "letters": letters,
+        }))
+    }
+
+    /// The first text a copy of `features` would hold, itself or in a
+    /// pattern of it, with the place of its entry in the list.
+    fn text_among(&self, features: &'g [String]) -> Option<(usize, &'g str)> {
+        features.iter().enumerate().find_map(|(i, target)| {
+            match self.index.get(target.as_str()).map(|(_, f)| *f) {
+                Some(Feature::Text(f)) => Some((i, f.id.as_str())),
+                Some(Feature::Pattern(f)) => self.text_among(&f.features).map(|(_, id)| (i, id)),
+                _ => None,
+            }
+        })
+    }
+
     /// One end of a joint between the pieces of a split part (F-507). The
     /// rules engine draws the profile's outline and grows a socket by the
     /// fit's clearance (AD-04, AD-13); the worker gets the outline and
@@ -2678,7 +2800,7 @@ impl<'g> Resolver<'g> {
                 Feature::Hole(_) | Feature::Pattern(_) | Feature::Mirror(_) => None,
                 Feature::Pin(_) | Feature::AlignmentPin(_) | Feature::Dovetail(_) => None,
                 Feature::SnapFit(_) | Feature::SplitJoint(_) => None,
-                Feature::StandardPart(_) => None,
+                Feature::StandardPart(_) | Feature::Text(_) => None,
                 other => {
                     return Err(self.error(
                         id,
@@ -2686,7 +2808,7 @@ impl<'g> Resolver<'g> {
                         format!(
                             "{target:?} is {}; {what} copies extrudes, revolves, lofts, sweeps, \
                              holes, standard parts, pins, dovetails, snap fits, split joints, \
-                             patterns and mirrors",
+                             patterns, mirrors and, in a pattern, text",
                             kind(other)
                         ),
                     ));

@@ -357,6 +357,50 @@ fn a_failed_boolean_gets_a_fix_that_rebuilds() {
     }
 }
 
+/// ACW-99: a text that runs off its face, or through the part, is refused
+/// with its size and gets one that fits.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn a_text_that_does_not_fit_gets_a_fix_that_rebuilds() {
+    let scratch = tempfile::tempdir().unwrap();
+    // On the right side of the 60 x 40 mm plate, which is 6 mm high.
+    let text = json!({ "part": "grooved", "id": "label", "intent": "Says which way is the front",
+                       "on": { "face": "base.side[e_right]" }, "text": "← front",
+                       "style": "engraved", "height_mm": 3, "depth_mm": 0.6, "at_mm": [20, 3] });
+    let mut large = text.clone();
+    large["height_mm"] = json!(9);
+    let cases = [
+        Case {
+            name: "a text higher than its face",
+            project: "split",
+            before: vec![],
+            tool: "add_text",
+            input: large,
+            code: ErrorCode::InvalidInput,
+            part: "grooved",
+            feature: "label",
+            fixes: &["Set label's height to 4.5 mm instead of 9 mm"],
+        },
+        Case {
+            name: "a text cut deeper than the part",
+            project: "split",
+            before: vec![("add_text", text)],
+            tool: "set_feature",
+            input: json!({ "part": "grooved", "id": "label", "set": { "depth_mm": 70 } }),
+            code: ErrorCode::InvalidInput,
+            part: "grooved",
+            feature: "label",
+            fixes: &[
+                "Set label's depth to 35.3 mm instead of 70 mm",
+                "Remove label, and leave the change out",
+            ],
+        },
+    ];
+    for case in cases {
+        check(case, scratch.path());
+    }
+}
+
 #[test]
 #[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
 fn a_broken_reference_gets_a_fix_that_rebuilds() {

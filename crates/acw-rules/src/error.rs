@@ -46,6 +46,10 @@ pub enum Error {
     /// A joint's or a snap fit's layout cannot be built: the message says
     /// why.
     Joint { message: String },
+    /// The app's letters do not read: a broken build (ACW-99).
+    Lettering { message: String },
+    /// A text cannot be drawn: the message says why.
+    Text { message: String },
     /// The user's report of how a printed part fits cannot give a
     /// correction: the message says why (F-904).
     Feedback { message: String },
@@ -85,7 +89,10 @@ impl fmt::Display for Error {
                 "the tables give no shoulder for bearing {bearing}, so it has no seat; \
                  the bearings with a seat are {seated}"
             ),
-            Self::Joint { message } | Self::Feedback { message } => f.write_str(message),
+            Self::Lettering { message } => write!(f, "lettering: {message}"),
+            Self::Joint { message } | Self::Text { message } | Self::Feedback { message } => {
+                f.write_str(message)
+            }
             Self::NoFitTable { what } => {
                 write!(
                     f,

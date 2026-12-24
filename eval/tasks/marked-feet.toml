@@ -1,0 +1,135 @@
+# Two parts that differ only in the side their hole is on, told apart by a
+# letter cut into each. The letters come from the app's own tool (ACW-99),
+# not from lines a model draws, and changing them keeps the text.
+id = "marked-feet"
+group = "shapes"
+title = "A left and a right foot with an L and an R on top, then raised letters"
+covers = ["F-101", "F-107"]
+
+[[round]]
+say = "I need two feet for a case, a left one and a right one. Call the parts foot_left and foot_right. Each is a plate 50 mm long from left to right, 20 mm wide and 5 mm thick, with one round 5 mm hole straight through it, in the middle of its width. On the left foot the hole's middle is 8 mm from the left end, on the right foot it is 8 mm from the right end. So that I don't mix them up, cut a capital L into the top of the left foot and a capital R into the top of the right one, in the middle of the plate, 8 mm high and 0.6 mm deep."
+questions = "none"
+
+  [[round.check]]
+  kind = "parts"
+  count = 2
+
+  [[round.check]]
+  kind = "box"
+  part = "foot_left"
+  mm = [50, 20, 5]
+
+  [[round.check]]
+  kind = "box"
+  part = "foot_right"
+  mm = [50, 20, 5]
+
+  # From the lowest corner: left to right, front to back, up.
+  [[round.check]]
+  kind = "hole"
+  part = "foot_left"
+  hole_kind = "plain"
+  diameter_mm = 5
+  middle_mm = [8, 10, 2.5]
+
+  [[round.check]]
+  kind = "hole"
+  part = "foot_right"
+  hole_kind = "plain"
+  diameter_mm = 5
+  middle_mm = [42, 10, 2.5]
+
+  [[round.check]]
+  kind = "feature"
+  part = "foot_left"
+  feature = "text"
+  with = { text = "L", style = "engraved", height = 8, depth = 0.6 }
+
+  [[round.check]]
+  kind = "feature"
+  part = "foot_right"
+  feature = "text"
+  with = { text = "R", style = "engraved", height = 8, depth = 0.6 }
+
+  [[round.check]]
+  kind = "volume"
+  part = "foot_left"
+  mm3 = 4891.8
+  tol_pct = 0.02
+
+  [[round.check]]
+  kind = "volume"
+  part = "foot_right"
+  mm3 = 4884.8
+  tol_pct = 0.02
+
+  [[round.check]]
+  kind = "checks_pass"
+  part = "foot_left"
+
+  [[round.check]]
+  kind = "checks_pass"
+  part = "foot_right"
+
+[[round]]
+say = "The letters are hard to see. Let them stand out of the top by 0.6 mm instead of being cut in, and make them 12 mm high. Everything else stays as it is."
+
+  [[round.check]]
+  kind = "size"
+  part = "foot_left"
+  axis = "Z"
+  min_mm = 5.55
+  max_mm = 5.65
+
+  [[round.check]]
+  kind = "size"
+  part = "foot_right"
+  axis = "Z"
+  min_mm = 5.55
+  max_mm = 5.65
+
+  [[round.check]]
+  kind = "hole"
+  part = "foot_left"
+  hole_kind = "plain"
+  diameter_mm = 5
+  middle_mm = [8, 10, 2.5]
+
+  [[round.check]]
+  kind = "hole"
+  part = "foot_right"
+  hole_kind = "plain"
+  diameter_mm = 5
+  middle_mm = [42, 10, 2.5]
+
+  [[round.check]]
+  kind = "feature"
+  part = "foot_left"
+  feature = "text"
+  with = { text = "L", style = "raised", height = 12, depth = 0.6 }
+
+  [[round.check]]
+  kind = "feature"
+  part = "foot_right"
+  feature = "text"
+  with = { text = "R", style = "raised", height = 12, depth = 0.6 }
+
+  [[round.check]]
+  kind = "volume"
+  part = "foot_left"
+  mm3 = 4924.5
+  tol_pct = 0.02
+
+  [[round.check]]
+  kind = "volume"
+  part = "foot_right"
+  mm3 = 4940.1
+  tol_pct = 0.02
+
+  [[round.check]]
+  kind = "checks_pass"
+  part = "foot_left"
+
+  [[round.check]]
+  kind = "checks_pass"
+  part = "foot_right"

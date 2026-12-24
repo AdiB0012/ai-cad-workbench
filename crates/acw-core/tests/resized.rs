@@ -218,6 +218,42 @@ fn holes_roundings_and_copies_act_at_their_own_faces() {
     assert_eq!(at(3), ["rim.face[top]"]);
 }
 
+/// The height of a text shows at the letters' sides and its depth at their
+/// ends, cut in or raised. Other words, another place and a turn are no sizes.
+#[test]
+fn a_texts_height_and_depth_act_at_its_letters() {
+    let label = |style: &str, height: &str, depth: &str, words: &str| {
+        let text = json!({ "type": "text", "id": "label", "intent": "i",
+            "on": { "face": "floor.end" }, "text": words, "style": style,
+            "height": height, "depth": depth, "at": ["0 mm", "0 mm"] });
+        state(with(plate("4 mm"), &[text]))
+    };
+    let names = [
+        "floor.end",
+        "label.wall",
+        "label.floor",
+        "label.outer",
+        "label.top",
+    ];
+    for (style, across, end) in [
+        ("engraved", "label.wall", "label.floor"),
+        ("raised", "label.outer", "label.top"),
+    ] {
+        // A mesh holds the faces of one style only.
+        let own = names.iter().copied().filter(|n| [across, end].contains(n));
+        let before = label(style, "6 mm", "0.6 mm", "L");
+        let changed = changed(&before, &label(style, "8 mm", "1 mm", "R"));
+        assert_eq!(
+            listed(&changed),
+            ["label height_mm 6.00 8.00", "label depth_mm 0.60 1.00"]
+        );
+        assert_eq!(changed[0].faces(own.clone()), [across]);
+        assert_eq!(changed[1].faces(own), [end]);
+    }
+    let words = label("engraved", "6 mm", "0.6 mm", "R");
+    assert!(changed(&label("engraved", "6 mm", "0.6 mm", "L"), &words).is_empty());
+}
+
 /// A loft's first profile names its sides, its last one its end, and one in
 /// between shows on the sides. A plane that moves takes its cap along.
 #[test]

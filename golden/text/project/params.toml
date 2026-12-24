@@ -1,0 +1,6 @@
+schema_version = 1
+
+[parameters]
+label_h = "6 mm"
+mark_depth = "0.6 mm"
+plate_t = "5 mm"
