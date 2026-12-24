@@ -1,0 +1,156 @@
+{
+  "aliases": {},
+  "bodies": [
+    "main"
+  ],
+  "features": [
+    {
+      "entities": [
+        {
+          "id": "r",
+          "rect": {
+            "centre": [
+              "0 mm",
+              "0 mm"
+            ],
+            "corner_radius": "pod_r",
+            "length": "20 mm",
+            "width": "pod_d"
+          }
+        }
+      ],
+      "id": "s0",
+      "intent": "s1",
+      "on": {
+        "plane": "XY"
+      },
+      "type": "sketch"
+    },
+    {
+      "entities": [
+        {
+          "id": "r",
+          "rect": {
+            "centre": [
+              "0 mm",
+              "0 mm"
+            ],
+            "corner_radius": "pod_r",
+            "length": "36 mm",
+            "width": "pod_d"
+          }
+        }
+      ],
+      "id": "s1",
+      "intent": "s1",
+      "on": {
+        "offset": "40 mm",
+        "plane": "XY"
+      },
+      "type": "sketch"
+    },
+    {
+      "entities": [
+        {
+          "id": "r",
+          "rect": {
+            "centre": [
+              "0 mm",
+              "0 mm"
+            ],
+            "corner_radius": "pod_r",
+            "length": "42 mm",
+            "width": "pod_d"
+          }
+        }
+      ],
+      "id": "s2",
+      "intent": "s1",
+      "on": {
+        "offset": "75 mm",
+        "plane": "XY"
+      },
+      "type": "sketch"
+    },
+    {
+      "entities": [
+        {
+          "id": "r",
+          "rect": {
+            "centre": [
+              "0 mm",
+              "0 mm"
+            ],
+            "corner_radius": "pod_r",
+            "length": "32 mm",
+            "width": "pod_d"
+          }
+        }
+      ],
+      "id": "s3",
+      "intent": "s1",
+      "on": {
+        "offset": "pod_l",
+        "plane": "XY"
+      },
+      "type": "sketch"
+    },
+    {
+      "id": "pod",
+      "intent": "s1",
+      "operation": "new",
+      "profiles": [
+        "s0",
+        "s1",
+        "s2",
+        "s3"
+      ],
+      "type": "loft"
+    },
+    {
+      "id": "hollow",
+      "intent": "s2",
+      "open": [
+        {
+          "face": "pod.start"
+        },
+        {
+          "face": "pod.end"
+        }
+      ],
+      "thickness": "wall_t",
+      "type": "shell"
+    },
+    {
+      "entities": [
+        {
+          "circle": {
+            "centre": [
+              "0 mm",
+              "60 mm"
+            ],
+            "d": "outlet_d"
+          },
+          "id": "c"
+        }
+      ],
+      "id": "outlet_s",
+      "intent": "s3",
+      "on": {
+        "offset": "-40 mm",
+        "plane": "XZ"
+      },
+      "type": "sketch"
+    },
+    {
+      "distance": "80 mm",
+      "id": "outlet",
+      "intent": "s3",
+      "operation": "cut",
+      "profile": "outlet_s",
+      "type": "extrude"
+    }
+  ],
+  "part": "side_pod",
+  "schema_version": 1
+}

@@ -27,7 +27,8 @@
 //! reason for the deletion, when given, is a record of its own,
 //! `delete.<part>.<n>`. The places the part stood at go with it (F-111).
 //! The part's own manufacturing target leaves `targets.lock` when nothing
-//! else is made for it (F-800).
+//! else is made for it (F-800). Its entry in the project plan stays, under
+//! the name the part had: it is planned again (F-901).
 
 use acw_core::rebuild::standard_features;
 use acw_core::{ChangeSet, Intent, ProjectState};
@@ -185,6 +186,10 @@ pub fn delete_part(
         .apply(&change)
         .map_err(|e| ToolError::invalid("part", e.to_string()))?;
     change = component::without_unused(without_unused(change, model, &after), model);
+    // F-901: its entry in the project plan stays, Planned again.
+    if let Some(plan) = crate::project_plan::without_part(model, part) {
+        change = change.set_plan(plan);
+    }
     if let Some(intent) = &input.intent {
         change = change.add_intent(
             &delete_record(model, part),

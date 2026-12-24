@@ -149,6 +149,10 @@ fn say_once(catalogue: &mut Value) {
     }
 }
 
+/// How long a text or a list may be before its limit is left out of what the
+/// model reads.
+const FAR: u64 = 50;
+
 /// `edit_sketch` takes an entity as `add_sketch` does, and every list with
 /// one holds the other, so its shapes are not listed twice.
 fn entities_as_added(schema: &mut Value) {
@@ -168,8 +172,8 @@ fn entities_as_added(schema: &mut Value) {
 ///   the description.
 /// - What a model does not need to know to fill in a field is left out: that
 ///   no other field is allowed, a number's storage format, that a text or a
-///   list is not empty, the pattern of a name whose description gives an
-///   example.
+///   list is not empty, the pattern of a word its description shows, and a
+///   limit so high ([`FAR`]) that a call seldom gets there.
 /// - A description is one line, without the documents it points to
 ///   ([`without_references`]).
 fn shortened(schema: Value) -> Value {
@@ -187,10 +191,13 @@ fn shortened(schema: Value) -> Value {
                     .collect(),
             ),
             ("additionalProperties", Value::Bool(false))
-            | ("format" | "minLength" | "pattern", _) => {
+            | ("format" | "minLength" | "pattern", _) => continue,
+            ("minItems", Value::Number(one)) if one.as_u64() == Some(1) => continue,
+            ("maxLength" | "maxItems", Value::Number(most))
+                if most.as_u64().is_some_and(|most| most >= FAR) =>
+            {
                 continue;
             }
-            ("minItems", Value::Number(one)) if one.as_u64() == Some(1) => continue,
             ("description", Value::String(text)) => {
                 let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
                 Value::String(without_references(&line))

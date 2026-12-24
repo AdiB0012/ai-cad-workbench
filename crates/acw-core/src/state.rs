@@ -4,9 +4,9 @@
 //! A [`ChangeSet`] says what each touched item becomes: a parameter's
 //! expression, a part's feature graph, an intent record, a manufacturing
 //! target, a bought component, a print record, an element of the skeleton,
-//! a placement, or nothing when it goes away. Applying one returns its
-//! exact inverse, so undo restores the state before it, item by item
-//! (F-105).
+//! a placement, or nothing when it goes away. The project plan is one item,
+//! replaced whole. Applying a change set returns its exact inverse, so undo
+//! restores the state before it, item by item (F-105).
 //!
 //! The core keeps a manufacturing target as `targets.lock` holds it: a
 //! name and the values it pins (F-800, AD-13). What the values mean is
@@ -24,6 +24,7 @@ use crate::error::Error;
 use crate::names::is_identifier;
 use crate::params::ParameterSet;
 use crate::prints::PrintRecord;
+use crate::project_plan::ProjectPlan;
 use crate::skeleton::Element;
 
 /// Who wrote an intent record (D-09).
@@ -95,6 +96,10 @@ pub struct ChangeSet {
         deserialize_with = "present"
     )]
     pub clearance_mm: Option<Option<f64>>,
+    /// The project plan of `plan.json`, whole, when the change sets it
+    /// (F-901). An empty one takes it away.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan: Option<ProjectPlan>,
 }
 
 /// Print record ids as the keys of a JSON object. They are written as
@@ -150,6 +155,7 @@ impl ChangeSet {
             && self.skeleton.is_empty()
             && self.placements.is_empty()
             && self.clearance_mm.is_none()
+            && self.plan.is_none()
     }
 
     pub fn set_parameter(mut self, name: &str, expression: &str) -> Self {
@@ -238,6 +244,12 @@ impl ChangeSet {
         self
     }
 
+    /// Make `plan` the project's plan (F-901).
+    pub fn set_plan(mut self, plan: ProjectPlan) -> Self {
+        self.plan = Some(plan);
+        self
+    }
+
     /// `later` applied after `self`, as one change set: for each item, the
     /// last word wins.
     pub fn then(mut self, later: &ChangeSet) -> Self {
@@ -271,6 +283,9 @@ impl ChangeSet {
         if later.clearance_mm.is_some() {
             self.clearance_mm = later.clearance_mm;
         }
+        if later.plan.is_some() {
+            self.plan.clone_from(&later.plan);
+        }
         self
     }
 }
@@ -289,6 +304,7 @@ pub struct ProjectState {
     skeleton: BTreeMap<String, Element>,
     placements: BTreeMap<String, Placement>,
     clearance_mm: Option<f64>,
+    plan: ProjectPlan,
 }
 
 impl ProjectState {
@@ -416,6 +432,11 @@ impl ProjectState {
     /// no two parts overlap.
     pub fn clearance_mm(&self) -> Option<f64> {
         self.clearance_mm
+    }
+
+    /// The project plan (F-901). A project without one has an empty plan.
+    pub fn plan(&self) -> &ProjectPlan {
+        &self.plan
     }
 
     /// Apply a change set and return its inverse. Items already as the
@@ -567,6 +588,14 @@ impl ProjectState {
                 inverse.clearance_mm = Some(self.clearance_mm);
             }
         }
+        if let Some(plan) = &change.plan {
+            if let Some(reason) = plan.problem() {
+                return Err(Error::BadPlan { reason });
+            }
+            if *plan != self.plan {
+                inverse.plan = Some(self.plan.clone());
+            }
+        }
         self.params = params;
         for (id, graph) in &change.parts {
             match graph {
@@ -616,6 +645,9 @@ impl ProjectState {
         if let Some(clearance) = change.clearance_mm {
             self.clearance_mm = clearance;
         }
+        if let Some(plan) = &change.plan {
+            self.plan.clone_from(plan);
+        }
         Ok(inverse)
     }
 
@@ -645,6 +677,9 @@ impl ProjectState {
         diff_maps(&self.placements, &after.placements, &mut change.placements);
         if self.clearance_mm != after.clearance_mm {
             change.clearance_mm = Some(after.clearance_mm);
+        }
+        if self.plan != after.plan {
+            change.plan = Some(after.plan.clone());
         }
         change
     }
@@ -782,6 +817,50 @@ mod tests {
             let wrong = ChangeSet::default().set_clearance(Some(clearance));
             assert_eq!(state.apply(&wrong), Err(Error::BadClearance));
         }
+    }
+
+    #[test]
+    fn a_change_of_the_plan_has_an_exact_inverse_and_journals_as_it_is() {
+        let plan = |v: Value| serde_json::from_value::<ProjectPlan>(v).unwrap();
+        let mut state = ProjectState::new();
+        assert!(state.plan().is_empty());
+        let first = ChangeSet::default().set_plan(plan(json!({"items": [{"id": "floor"}]})));
+        state.apply(&first).unwrap();
+        let before = state.clone();
+        let change = ChangeSet::default().set_plan(plan(json!({
+            "items": [{"id": "wing", "needs": ["floor"]}, {"id": "floor"}],
+            "questions": [{"id": "q", "question": "Which motor?", "proposal": "A 3650"}]
+        })));
+        let gone = ChangeSet::default().set_plan(ProjectPlan::default());
+        let mut after = state.clone();
+        let inverse = after.apply(&change).unwrap();
+        assert_eq!(before.diff(&after), change);
+        for set in [&first, &change, &inverse, &gone] {
+            assert!(!set.is_empty());
+            let text = serde_json::to_string(set).unwrap();
+            let back: ChangeSet = serde_json::from_str(&text).unwrap();
+            assert_eq!(&back, set, "{text}");
+        }
+        assert_eq!(first.clone().then(&change).plan, change.plan);
+        assert_eq!(first.clone().then(&ChangeSet::default()).plan, first.plan);
+        after.apply(&inverse).unwrap();
+        assert_eq!(after, before);
+        assert!(state.apply(&first).unwrap().is_empty());
+        // A plan that cannot be kept is refused, with everything beside it.
+        let wrong = ChangeSet::default()
+            .set_parameter("a", "1 mm")
+            .set_plan(plan(json!({"items": [{"id": "wing", "needs": ["floor"]}]})));
+        assert_eq!(
+            state.apply(&wrong).unwrap_err().to_string(),
+            "the project plan cannot be kept: what \"wing\" needs names \"floor\", which is not \
+             in the plan"
+        );
+        assert_eq!(state, before);
+        // Taking it away leaves no plan, and undo brings it back.
+        let undo = state.apply(&gone).unwrap();
+        assert!(state.plan().is_empty());
+        state.apply(&undo).unwrap();
+        assert_eq!(state, before);
     }
 
     #[test]

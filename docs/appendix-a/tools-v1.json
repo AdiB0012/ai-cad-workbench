@@ -1,6 +1,6 @@
 {
   "catalogue_version": 1,
-  "description": "Appendix A, version 0.46: full definitions of the 50 most-used tools, and of record_print, report_fit, apply_calibration, accept_warning and set_clearance, which the window calls. The envelope, effects, risks and error codes follow docs/architecture.md, 'Tool layer contract'.",
+  "description": "Appendix A, version 0.47: full definitions of the 51 most-used tools, and of record_print, report_fit, apply_calibration, accept_warning, set_clearance and set_project_plan, which the window calls. The envelope, effects, risks and error codes follow docs/architecture.md, 'Tool layer contract'.",
   "$defs": {
     "id": {
       "type": "string",
@@ -534,7 +534,8 @@
       "requirements": [
         "F-307",
         "F-110",
-        "F-117"
+        "F-117",
+        "F-901"
       ],
       "input": {
         "type": "object",
@@ -588,6 +589,10 @@
           "places": {
             "type": "object",
             "description": "Where the parts stand (F-111): each place by name, in one line. A part without one is not placed."
+          },
+          "plan": {
+            "type": "object",
+            "description": "The project plan (F-901): its entries in order, and its questions. None while there is none, and in the summary of one part."
           },
           "warnings": {
             "type": "array",
@@ -1514,11 +1519,11 @@
                 },
                 "feature": {
                   "$ref": "#/$defs/id",
-                  "description": "hole: the feature that makes the holes: add_hole, an add_extrude that cuts circles, or add_pin or add_alignment_pin with `end` hole."
+                  "description": "hole: what makes the holes: add_hole, an add_extrude that cuts circles, add_pin or add_alignment_pin with `end` hole."
                 },
                 "hole_kind": {
                   "type": "string",
-                  "description": "hole: as add_hole takes it. The hole of a pin has none, and no size.",
+                  "description": "hole: as in add_hole. The hole of a pin has none, and no size.",
                   "enum": [
                     "plain",
                     "clearance",
@@ -1534,7 +1539,7 @@
                 },
                 "kind": {
                   "type": "string",
-                  "description": "size: the part's extent along `axis`, within min_mm and max_mm. hole: every hole of `feature`, or its hole at `point`, is built, of `hole_kind` and `size` where given. Only a plain hole takes min_mm and max_mm, for its diameter. clearance: the shortest distance from the face `ref` to the face `to` is at least min_mm, and at most max_mm where given, but none to the floor of a hole whose depth the app decides. fits_target: the part fits its printer. checks_pass: every print check passes. A warning fails it, so leave it out where an overhang is meant, such as a snap hook's barb. no_collisions: placed parts do not overlap, nor come nearer than min_mm where given; with `part`, that one alone.",
+                  "description": "size: the part's extent along `axis`, within min_mm and max_mm. hole: every hole of `feature`, or its hole at `point`, is built, of `hole_kind` and `size` where given. Only a plain hole takes min_mm and max_mm, for its diameter. clearance: the shortest distance from the face `ref` to the face `to`, from min_mm up to max_mm where given, but none to the floor of a hole whose depth the app decides. fits_target: the part fits its printer. checks_pass: every print check passes, without a warning: leave it out where an overhang is meant, such as a snap hook's barb. no_collisions: no placed part, or not `part`, overlaps another, or comes nearer than min_mm.",
                   "enum": [
                     "size",
                     "hole",
@@ -1555,15 +1560,15 @@
                 },
                 "point": {
                   "$ref": "#/$defs/id",
-                  "description": "hole: one hole, by the id of its point or of the circle it was cut from."
+                  "description": "hole: one hole, by the id of its point or its circle."
                 },
                 "ref": {
                   "$ref": "#/$defs/face_name",
-                  "description": "clearance: the face to measure from, by its name or alias. An extrude `base` has `base.start` on its sketch's plane, `base.end` at its far end and `base.side[e]` for each line, arc or circle `e`. A rect or slot `e` has `base.side[e.south]`, east, north and west, its length running east, and `e.south_east` at a round corner; a polygon `e.s1`, `e.s2` and so on. A pocket is an extrude too: its floor is its `.end`, or its `.start` when it is symmetric. A hole feature `bolt` has `bolt[a].wall` at its point `a`, and the floor `bolt[a].floor`, `bolt[a].seat` for a bearing seat, or `bolt[a].nut` for a captive nut; a through hole has none."
+                  "description": "clearance: the face to measure from, by its name or alias. An extrude `base` has `base.start` on its sketch's plane, `base.end` at its far end and `base.side[e]` for each line, arc or circle `e`. A rect or slot `e` has `base.side[e.south]`, east, north and west, its length running east, and `e.south_east` at a round corner; a polygon `e.s1`, `e.s2` and so on. A pocket is an extrude: its floor is its `.end`, or `.start` when symmetric. A hole feature `bolt` has `bolt[a].wall` at its point `a`, and the floor `bolt[a].floor`, `bolt[a].seat` of a bearing seat or `bolt[a].nut` of a captive nut; a through hole none."
                 },
                 "size": {
                   "type": "string",
-                  "description": "hole: as add_hole takes it, such as M3 or 608.",
+                  "description": "hole: as in add_hole, such as M3 or 608.",
                   "pattern": "^[A-Za-z0-9][A-Za-z0-9.x-]*$"
                 },
                 "to": {
@@ -1645,6 +1650,360 @@
         },
         "measure": {
           "plan": "plan-0003"
+        }
+      }
+    },
+    {
+      "name": "propose_project_plan",
+      "version": 1,
+      "group": "project",
+      "effect": "read",
+      "risk": "safe",
+      "executor": [
+        "core"
+      ],
+      "summary": "Proposes the plan of a whole project to the user, or a change to it (F-901): what you leave out stays as it is. The turn ends and waits for the user.",
+      "requirements": [
+        "F-901",
+        "UC-10"
+      ],
+      "input": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "type": "array",
+            "maxItems": 200,
+            "description": "In the order to work in.",
+            "items": {
+              "type": "object",
+              "required": [
+                "id"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "$ref": "#/$defs/id",
+                  "description": "The id to build the part with."
+                },
+                "name": {
+                  "$ref": "#/$defs/display_name"
+                },
+                "task": {
+                  "type": "boolean",
+                  "description": "No part, but something to do, such as a test print."
+                },
+                "needs": {
+                  "type": "array",
+                  "maxItems": 200,
+                  "items": {
+                    "$ref": "#/$defs/id"
+                  },
+                  "description": "Entries that come first."
+                },
+                "note": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 500
+                },
+                "after": {
+                  "$ref": "#/$defs/id",
+                  "description": "Puts it behind this entry."
+                }
+              }
+            }
+          },
+          "questions": {
+            "type": "array",
+            "maxItems": 50,
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "question",
+                "proposal"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "$ref": "#/$defs/id"
+                },
+                "question": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 500
+                },
+                "proposal": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 500,
+                  "description": "The answer you propose."
+                },
+                "blocks": {
+                  "type": "array",
+                  "maxItems": 200,
+                  "items": {
+                    "$ref": "#/$defs/id"
+                  },
+                  "description": "Entries that wait for it."
+                },
+                "answer": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 500,
+                  "description": "The user's answer."
+                }
+              }
+            }
+          },
+          "remove": {
+            "type": "array",
+            "maxItems": 200,
+            "items": {
+              "$ref": "#/$defs/id"
+            },
+            "description": "Entries to drop."
+          },
+          "remove_questions": {
+            "type": "array",
+            "maxItems": 50,
+            "items": {
+              "$ref": "#/$defs/id"
+            }
+          }
+        }
+      },
+      "measure": {
+        "type": "object",
+        "required": [
+          "part_count",
+          "task_count",
+          "open_question_count"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "part_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "task_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "open_question_count": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The questions without an answer."
+          }
+        }
+      },
+      "errors": [
+        "INVALID_INPUT"
+      ],
+      "example": {
+        "input": {
+          "items": [
+            {
+              "id": "chassis_floor",
+              "note": "Two pieces: longer than the printer"
+            },
+            {
+              "id": "motor_mount",
+              "needs": [
+                "chassis_floor"
+              ]
+            }
+          ],
+          "questions": [
+            {
+              "id": "motor",
+              "question": "Which motor drives the rear axle?",
+              "proposal": "A 3650 brushless motor",
+              "blocks": [
+                "motor_mount"
+              ]
+            }
+          ]
+        },
+        "measure": {
+          "part_count": 2,
+          "task_count": 0,
+          "open_question_count": 1
+        }
+      }
+    },
+    {
+      "name": "set_project_plan",
+      "version": 1,
+      "group": "project",
+      "effect": "propose",
+      "risk": "never_ai",
+      "executor": [
+        "core"
+      ],
+      "summary": "Sets the project plan: parts, tasks, their order and open questions. The user's edit, or the plan card they accepted.",
+      "requirements": [
+        "F-901",
+        "D-16"
+      ],
+      "input": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "type": "array",
+            "maxItems": 200,
+            "description": "Every entry, in the order to work in.",
+            "items": {
+              "type": "object",
+              "required": [
+                "id"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "$ref": "#/$defs/id",
+                  "description": "The id of the part, also while it does not exist yet. A task has one of its own."
+                },
+                "name": {
+                  "$ref": "#/$defs/display_name",
+                  "description": "Left out: the id's words. A part that exists has its own name."
+                },
+                "task": {
+                  "type": "boolean",
+                  "description": "It is a task, such as a test print, and not a part."
+                },
+                "needs": {
+                  "type": "array",
+                  "maxItems": 200,
+                  "items": {
+                    "$ref": "#/$defs/id"
+                  },
+                  "description": "The entries it needs first."
+                },
+                "note": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 500,
+                  "description": "What to know when it is built."
+                },
+                "done": {
+                  "type": "boolean",
+                  "description": "The task is done. A part's status comes from the model instead."
+                }
+              }
+            }
+          },
+          "questions": {
+            "type": "array",
+            "maxItems": 50,
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "question",
+                "proposal"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "$ref": "#/$defs/id"
+                },
+                "question": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 500
+                },
+                "proposal": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 500
+                },
+                "blocks": {
+                  "type": "array",
+                  "maxItems": 200,
+                  "items": {
+                    "$ref": "#/$defs/id"
+                  },
+                  "description": "The entries that wait for the answer."
+                },
+                "answer": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 500,
+                  "description": "The user's answer. Left out: the question is open."
+                }
+              }
+            }
+          }
+        }
+      },
+      "measure": {
+        "type": "object",
+        "required": [
+          "part_count",
+          "task_count",
+          "open_question_count"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "part_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "task_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "open_question_count": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The questions without an answer."
+          }
+        }
+      },
+      "errors": [
+        "INVALID_INPUT"
+      ],
+      "example": {
+        "input": {
+          "items": [
+            {
+              "id": "fit_coupon",
+              "name": "Print the fit coupon",
+              "task": true,
+              "done": true
+            },
+            {
+              "id": "chassis_floor",
+              "note": "Two pieces: longer than the printer"
+            },
+            {
+              "id": "motor_mount",
+              "needs": [
+                "chassis_floor",
+                "fit_coupon"
+              ]
+            }
+          ],
+          "questions": [
+            {
+              "id": "motor",
+              "question": "Which motor drives the rear axle?",
+              "proposal": "A 3650 brushless motor",
+              "blocks": [
+                "motor_mount"
+              ]
+            }
+          ]
+        },
+        "measure": {
+          "part_count": 2,
+          "task_count": 1,
+          "open_question_count": 1
         }
       }
     },

@@ -46,6 +46,7 @@ pub mod measure;
 pub mod open_in_slicer;
 pub mod place_part;
 pub mod propose_fit_correction;
+pub mod propose_project_plan;
 pub mod record_print;
 pub mod rename_parameter;
 pub mod report_fit;
@@ -56,6 +57,7 @@ pub mod set_feature;
 pub mod set_name;
 pub mod set_orientation;
 mod set_parameter;
+pub mod set_project_plan;
 pub mod set_skeleton;
 pub mod set_target;
 pub mod split_joint;
@@ -143,6 +145,8 @@ catalogue! {
     // Project and agent flow
     AskQuestions => ask_questions::AskQuestions,
     SubmitPlan => submit_plan::SubmitPlan,
+    ProposeProjectPlan => propose_project_plan::ProposeProjectPlan,
+    SetProjectPlan => set_project_plan::SetProjectPlan,
     CreatePart => create_part::CreatePart,
     SetTarget => set_target::SetTarget,
     ApplyCalibration => apply_calibration::ApplyCalibration,

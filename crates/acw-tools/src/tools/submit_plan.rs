@@ -59,13 +59,13 @@ pub struct Assertion {
     /// hole: every hole of `feature`, or its hole at `point`, is built,
     /// of `hole_kind` and `size` where given. Only a plain hole takes
     /// min_mm and max_mm, for its diameter. clearance: the shortest
-    /// distance from the face `ref` to the face `to` is at least min_mm,
-    /// and at most max_mm where given, but none to the floor of a hole
-    /// whose depth the app decides. fits_target: the part fits its printer.
-    /// checks_pass: every print check passes. A warning fails it, so leave
-    /// it out where an overhang is meant, such as a snap hook's barb.
-    /// no_collisions: placed parts do not overlap, nor come nearer than
-    /// min_mm where given; with `part`, that one alone.
+    /// distance from the face `ref` to the face `to`, from min_mm up to
+    /// max_mm where given, but none to the floor of a hole whose depth the
+    /// app decides. fits_target: the part fits its printer.
+    /// checks_pass: every print check passes, without a warning: leave it
+    /// out where an overhang is meant, such as a snap hook's barb.
+    /// no_collisions: no placed part, or not `part`, overlaps another, or
+    /// comes nearer than min_mm.
     pub kind: AssertionKind,
     // The part it is about. Only no_collisions does without.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -73,12 +73,11 @@ pub struct Assertion {
     // size: the axis of the part's box.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub axis: Option<BaseAxis>,
-    /// hole: the feature that makes the holes: add_hole, an add_extrude that
-    /// cuts circles, or add_pin or add_alignment_pin with `end` hole.
+    /// hole: what makes the holes: add_hole, an add_extrude that cuts
+    /// circles, add_pin or add_alignment_pin with `end` hole.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub feature: Option<Id>,
-    /// hole: one hole, by the id of its point or of the circle it was cut
-    /// from.
+    /// hole: one hole, by the id of its point or its circle.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub point: Option<Id>,
     /// clearance: the face to measure from, by its name or alias. An extrude
@@ -86,11 +85,10 @@ pub struct Assertion {
     /// end and `base.side[e]` for each line, arc or circle `e`. A rect or
     /// slot `e` has `base.side[e.south]`, east, north and west, its length
     /// running east, and `e.south_east` at a round corner; a polygon `e.s1`,
-    /// `e.s2` and so on. A pocket is an extrude too: its floor is its `.end`,
-    /// or its `.start` when it is symmetric. A hole feature `bolt` has
-    /// `bolt[a].wall` at its point `a`, and the floor `bolt[a].floor`,
-    /// `bolt[a].seat` for a bearing seat, or `bolt[a].nut` for a captive nut;
-    /// a through hole has none.
+    /// `e.s2` and so on. A pocket is an extrude: its floor is its `.end`, or
+    /// `.start` when symmetric. A hole feature `bolt` has `bolt[a].wall` at
+    /// its point `a`, and the floor `bolt[a].floor`, `bolt[a].seat` of a
+    /// bearing seat or `bolt[a].nut` of a captive nut; a through hole none.
     #[serde(rename = "ref", default, skip_serializing_if = "Option::is_none")]
     pub reference: Option<FaceName>,
     // clearance: the face to measure to.
@@ -100,10 +98,10 @@ pub struct Assertion {
     pub min_mm: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_mm: Option<f64>,
-    /// hole: as add_hole takes it. The hole of a pin has none, and no size.
+    /// hole: as in add_hole. The hole of a pin has none, and no size.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hole_kind: Option<HoleKind>,
-    /// hole: as add_hole takes it, such as M3 or 608.
+    /// hole: as in add_hole, such as M3 or 608.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size: Option<Size>,
 }

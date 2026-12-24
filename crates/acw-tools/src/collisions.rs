@@ -53,7 +53,7 @@ pub(crate) fn check_collisions(
         let place = place.as_str();
         if model.placement(place).is_none() {
             return Err(ToolError::invalid(
-                &format!("places[{n}]"),
+                format!("places[{n}]"),
                 format!("no part stands at a place {place:?}"),
             ));
         }
@@ -214,9 +214,7 @@ pub(crate) fn of_build(
     gate: &mut Gate,
 ) -> Option<Check> {
     let before = before?;
-    if state.placements().next().is_none() {
-        return None;
-    }
+    state.placements().next()?;
     let stood: BTreeMap<String, Placed> = gate.places(before).into_iter().collect();
     let mut changed: BTreeMap<&str, bool> = BTreeMap::new();
     let mut places = BTreeSet::new();

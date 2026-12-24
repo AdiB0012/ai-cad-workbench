@@ -1,0 +1,597 @@
+{
+  "features": [
+    {
+      "body": "main",
+      "entities": [
+        {
+          "id": "r.south",
+          "line": {
+            "from_mm": [
+              -4.0,
+              -25.0
+            ],
+            "to_mm": [
+              4.0,
+              -25.0
+            ]
+          }
+        },
+        {
+          "arc": {
+            "from_mm": [
+              4.0,
+              -25.0
+            ],
+            "through_mm": [
+              8.242640687119286,
+              -23.242640687119284
+            ],
+            "to_mm": [
+              10.0,
+              -19.0
+            ]
+          },
+          "id": "r.south_east"
+        },
+        {
+          "id": "r.east",
+          "line": {
+            "from_mm": [
+              10.0,
+              -19.0
+            ],
+            "to_mm": [
+              10.0,
+              19.0
+            ]
+          }
+        },
+        {
+          "arc": {
+            "from_mm": [
+              10.0,
+              19.0
+            ],
+            "through_mm": [
+              8.242640687119286,
+              23.242640687119284
+            ],
+            "to_mm": [
+              4.0,
+              25.0
+            ]
+          },
+          "id": "r.north_east"
+        },
+        {
+          "id": "r.north",
+          "line": {
+            "from_mm": [
+              4.0,
+              25.0
+            ],
+            "to_mm": [
+              -4.0,
+              25.0
+            ]
+          }
+        },
+        {
+          "arc": {
+            "from_mm": [
+              -4.0,
+              25.0
+            ],
+            "through_mm": [
+              -8.242640687119286,
+              23.242640687119284
+            ],
+            "to_mm": [
+              -10.0,
+              19.0
+            ]
+          },
+          "id": "r.north_west"
+        },
+        {
+          "id": "r.west",
+          "line": {
+            "from_mm": [
+              -10.0,
+              19.0
+            ],
+            "to_mm": [
+              -10.0,
+              -19.0
+            ]
+          }
+        },
+        {
+          "arc": {
+            "from_mm": [
+              -10.0,
+              -19.0
+            ],
+            "through_mm": [
+              -8.242640687119286,
+              -23.242640687119284
+            ],
+            "to_mm": [
+              -4.0,
+              -25.0
+            ]
+          },
+          "id": "r.south_west"
+        }
+      ],
+      "hash": "99b71b3c84dd3b945dba14869bdeedd8a342500546284424eb9e389f85b6436b",
+      "id": "s0",
+      "on": {
+        "offset_mm": 0.0,
+        "plane": "XY"
+      },
+      "type": "sketch"
+    },
+    {
+      "body": "main",
+      "entities": [
+        {
+          "id": "r.south",
+          "line": {
+            "from_mm": [
+              -12.0,
+              -25.0
+            ],
+            "to_mm": [
+              12.0,
+              -25.0
+            ]
+          }
+        },
+        {
+          "arc": {
+            "from_mm": [
+              12.0,
+              -25.0
+            ],
+            "through_mm": [
+              16.242640687119284,
+              -23.242640687119284
+            ],
+            "to_mm": [
+              18.0,
+              -19.0
+            ]
+          },
+          "id": "r.south_east"
+        },
+        {
+          "id": "r.east",
+          "line": {
+            "from_mm": [
+              18.0,
+              -19.0
+            ],
+            "to_mm": [
+              18.0,
+              19.0
+            ]
+          }
+        },
+        {
+          "arc": {
+            "from_mm": [
+              18.0,
+              19.0
+            ],
+            "through_mm": [
+              16.242640687119284,
+              23.242640687119284
+            ],
+            "to_mm": [
+              12.0,
+              25.0
+            ]
+          },
+          "id": "r.north_east"
+        },
+        {
+          "id": "r.north",
+          "line": {
+            "from_mm": [
+              12.0,
+              25.0
+            ],
+            "to_mm": [
+              -12.0,
+              25.0
+            ]
+          }
+        },
+        {
+          "arc": {
+            "from_mm": [
+              -12.0,
+              25.0
+            ],
+            "through_mm": [
+              -16.242640687119284,
+              23.242640687119284
+            ],
+            "to_mm": [
+              -18.0,
+              19.0
+            ]
+          },
+          "id": "r.north_west"
+        },
+        {
+          "id": "r.west",
+          "line": {
+            "from_mm": [
+              -18.0,
+              19.0
+            ],
+            "to_mm": [
+              -18.0,
+              -19.0
+            ]
+          }
+        },
+        {
+          "arc": {
+            "from_mm": [
+              -18.0,
+              -19.0
+            ],
+            "through_mm": [
+              -16.242640687119284,
+              -23.242640687119284
+            ],
+            "to_mm": [
+              -12.0,
+              -25.0
+            ]
+          },
+          "id": "r.south_west"
+        }
+      ],
+      "hash": "898646b5bb2acc82b447a48b2ca2183203012155daaea644180564a88e86484b",
+      "id": "s1",
+      "on": {
+        "offset_mm": 40.0,
+        "plane": "XY"
+      },
+      "type": "sketch"
+    },
+    {
+      "body": "main",
+      "entities": [
+        {
+          "id": "r.south",
+          "line": {
+            "from_mm": [
+              -15.0,
+              -25.0
+            ],
+            "to_mm": [
+              15.0,
+              -25.0
+            ]
+          }
+        },
+        {
+          "arc": {
+            "from_mm": [
+              15.0,
+              -25.0
+            ],
+            "through_mm": [
+              19.242640687119284,
+              -23.242640687119284
+            ],
+            "to_mm": [
+              21.0,
+              -19.0
+            ]
+          },
+          "id": "r.south_east"
+        },
+        {
+          "id": "r.east",
+          "line": {
+            "from_mm": [
+              21.0,
+              -19.0
+            ],
+            "to_mm": [
+              21.0,
+              19.0
+            ]
+          }
+        },
+        {
+          "arc": {
+            "from_mm": [
+              21.0,
+              19.0
+            ],
+            "through_mm": [
+              19.242640687119284,
+              23.242640687119284
+            ],
+            "to_mm": [
+              15.0,
+              25.0
+            ]
+          },
+          "id": "r.north_east"
+        },
+        {
+          "id": "r.north",
+          "line": {
+            "from_mm": [
+              15.0,
+              25.0
+            ],
+            "to_mm": [
+              -15.0,
+              25.0
+            ]
+          }
+        },
+        {
+          "arc": {
+            "from_mm": [
+              -15.0,
+              25.0
+            ],
+            "through_mm": [
+              -19.242640687119284,
+              23.242640687119284
+            ],
+            "to_mm": [
+              -21.0,
+              19.0
+            ]
+          },
+          "id": "r.north_west"
+        },
+        {
+          "id": "r.west",
+          "line": {
+            "from_mm": [
+              -21.0,
+              19.0
+            ],
+            "to_mm": [
+              -21.0,
+              -19.0
+            ]
+          }
+        },
+        {
+          "arc": {
+            "from_mm": [
+              -21.0,
+              -19.0
+            ],
+            "through_mm": [
+              -19.242640687119284,
+              -23.242640687119284
+            ],
+            "to_mm": [
+              -15.0,
+              -25.0
+            ]
+          },
+          "id": "r.south_west"
+        }
+      ],
+      "hash": "f3f68fca0bcdb15ebcd38b2fa7a87d6a10c42abad70965a69f25719e6804661a",
+      "id": "s2",
+      "on": {
+        "offset_mm": 75.0,
+        "plane": "XY"
+      },
+      "type": "sketch"
+    },
+    {
+      "body": "main",
+      "entities": [
+        {
+          "id": "r.south",
+          "line": {
+            "from_mm": [
+              -10.0,
+              -25.0
+            ],
+            "to_mm": [
+              10.0,
+              -25.0
+            ]
+          }
+        },
+        {
+          "arc": {
+            "from_mm": [
+              10.0,
+              -25.0
+            ],
+            "through_mm": [
+              14.242640687119286,
+              -23.242640687119284
+            ],
+            "to_mm": [
+              16.0,
+              -19.0
+            ]
+          },
+          "id": "r.south_east"
+        },
+        {
+          "id": "r.east",
+          "line": {
+            "from_mm": [
+              16.0,
+              -19.0
+            ],
+            "to_mm": [
+              16.0,
+              19.0
+            ]
+          }
+        },
+        {
+          "arc": {
+            "from_mm": [
+              16.0,
+              19.0
+            ],
+            "through_mm": [
+              14.242640687119286,
+              23.242640687119284
+            ],
+            "to_mm": [
+              10.0,
+              25.0
+            ]
+          },
+          "id": "r.north_east"
+        },
+        {
+          "id": "r.north",
+          "line": {
+            "from_mm": [
+              10.0,
+              25.0
+            ],
+            "to_mm": [
+              -10.0,
+              25.0
+            ]
+          }
+        },
+        {
+          "arc": {
+            "from_mm": [
+              -10.0,
+              25.0
+            ],
+            "through_mm": [
+              -14.242640687119286,
+              23.242640687119284
+            ],
+            "to_mm": [
+              -16.0,
+              19.0
+            ]
+          },
+          "id": "r.north_west"
+        },
+        {
+          "id": "r.west",
+          "line": {
+            "from_mm": [
+              -16.0,
+              19.0
+            ],
+            "to_mm": [
+              -16.0,
+              -19.0
+            ]
+          }
+        },
+        {
+          "arc": {
+            "from_mm": [
+              -16.0,
+              -19.0
+            ],
+            "through_mm": [
+              -14.242640687119286,
+              -23.242640687119284
+            ],
+            "to_mm": [
+              -10.0,
+              -25.0
+            ]
+          },
+          "id": "r.south_west"
+        }
+      ],
+      "hash": "1c6a4ff15e9239651b931c337f36d583cd015b9c283fbb07ce7f0e302898a101",
+      "id": "s3",
+      "on": {
+        "offset_mm": 110.0,
+        "plane": "XY"
+      },
+      "type": "sketch"
+    },
+    {
+      "body": "main",
+      "hash": "74ceef316f6ee648be52e259315248ddd6ad417ce463df73837ff6a68c5ef845",
+      "id": "pod",
+      "operation": "new",
+      "profiles": [
+        "s0",
+        "s1",
+        "s2",
+        "s3"
+      ],
+      "ruled": false,
+      "type": "loft"
+    },
+    {
+      "body": "main",
+      "direction": "inward",
+      "hash": "991518fb3084d61460e613f61afc28dc64316c03682a38b4175a0874071a6043",
+      "id": "hollow",
+      "open": [
+        {
+          "expect": "one",
+          "face": "pod.start"
+        },
+        {
+          "expect": "one",
+          "face": "pod.end"
+        }
+      ],
+      "thickness_mm": 1.6,
+      "type": "shell"
+    },
+    {
+      "body": "main",
+      "entities": [
+        {
+          "circle": {
+            "centre_mm": [
+              0.0,
+              60.0
+            ],
+            "d_mm": 8.0
+          },
+          "id": "c"
+        }
+      ],
+      "hash": "641630b5eab11c4c87ec1805e8ddbff387f22e5505ca114cffd4550d12663dc3",
+      "id": "outlet_s",
+      "on": {
+        "offset_mm": -40.0,
+        "plane": "XZ"
+      },
+      "type": "sketch"
+    },
+    {
+      "body": "main",
+      "direction": "normal",
+      "distance_mm": 80.0,
+      "hash": "8812237969abe8795c49202d8de5e3e9a1e5d24c402b47bac2ed79c60514b6d3",
+      "id": "outlet",
+      "operation": "cut",
+      "profile": "outlet_s",
+      "type": "extrude"
+    }
+  ],
+  "part": "side_pod"
+}

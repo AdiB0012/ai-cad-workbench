@@ -440,6 +440,8 @@ export interface Slices {
   collisions: CollisionsView;
   /** How each part lies on its target's plate (F-506, F-801). A part without a target that can be used is not in it. */
   plates: OnPlate[];
+  /** The project plan: what is to be built, in which order, and what to work on next (F-901). */
+  plan: ProjectPlanView;
   history: History;
   recovery: RecoveryView | null;
   /** Each part in the model's order, as the viewport shows it. */
@@ -488,6 +490,76 @@ export interface Slices {
   recent: RecentView;
   /** How the user left the project panel, for the next start. */
   panel: PanelView;
+}
+
+/** The project plan as `plan.json` keeps it and `set_project_plan` takes it: every entry, in the order to work in (F-901). */
+export interface ProjectPlan {
+  items?: PlannedItem[];
+  questions?: PlannedQuestion[];
+}
+
+/** A part to build, or a task such as a test print. */
+export interface PlannedItem {
+  /** The part's id, also while the part does not exist. A task has one of its own. */
+  id: string;
+  /** What it is called, while no part with this id says so. */
+  name?: string;
+  task?: boolean;
+  /** The entries it needs first. */
+  needs?: string[];
+  note?: string;
+  /** The user ticked the task off. */
+  done?: boolean;
+}
+
+/** A question the build has to answer, with the answer proposed for it. It is open while it has no answer. */
+export interface PlannedQuestion {
+  id: string;
+  question: string;
+  proposal: string;
+  /** The entries that wait for the answer. */
+  blocks?: string[];
+  answer?: string;
+}
+
+/** The project plan with where each entry stands, worked out by the core (F-901, F-906, AD-14). Empty while there is none. */
+export interface ProjectPlanView {
+  items: PlanItemView[];
+  questions: PlanQuestionView[];
+  /** The entries to work on now, the first one first: not finished, and nothing holds them. */
+  next: string[];
+  /** The project's parts that the plan does not name. */
+  unplanned: string[];
+}
+
+export interface PlanItemView {
+  id: string;
+  /** What it is called: a part of the project by its own name (D-03). */
+  name: string;
+  /** The name the plan holds, as `set_project_plan` takes it back. */
+  planned_name: string | null;
+  task: boolean;
+  needs: string[];
+  note: string | null;
+  done: boolean;
+  /** The part's status, `planned` while it does not exist; `null` for a task (F-900). */
+  status: LifecycleStatus | null;
+  /** The part exists in the project. */
+  exists: boolean;
+  /** Nothing is left to do. */
+  finished: boolean;
+  /** The entries it waits for. */
+  waits_for: string[];
+  /** The open questions it waits for. */
+  asks: string[];
+}
+
+export interface PlanQuestionView {
+  id: string;
+  question: string;
+  proposal: string;
+  blocks: string[];
+  answer: string | null;
 }
 
 /** The sections of the project tree that fold (spec section 7, "Layout"), in their order. */
@@ -1998,6 +2070,22 @@ export interface ChatPlan {
   seen: boolean | null;
 }
 
+/** Where a proposed project plan stands: it waits for the user, a message set it aside, or they decided. */
+export type ProposalState = 'proposed' | 'set_aside' | 'accepted' | 'declined';
+
+/** A project plan the assistant proposed, under the reply that did (F-901, UC-10). Nothing of it is in the project until the user accepts it. */
+export interface ChatProposal {
+  reply: number;
+  state: ProposalState;
+  /** The user changed it before they accepted it. */
+  edited: boolean;
+  /** How many entries and questions it names. */
+  entries: number;
+  questions: number;
+  /** The whole project plan as it would be, while the proposal waits. */
+  plan: ProjectPlan | null;
+}
+
 /** The pictures of the build that waits for the user's decision, as the assistant gets them (F-205, F-206). */
 export interface BuildPictures {
   parts: PicturedPart[];
@@ -2054,8 +2142,10 @@ export interface ChatView {
   questions: ChatQuestions | null;
   /** The plan cards, oldest first (F-204). */
   plans: ChatPlan[];
+  /** The project plans the assistant proposed, oldest first (F-901). */
+  proposals: ChatProposal[];
   /** What the conversation waits for from the user. */
-  waiting: 'answers' | 'approval' | 'review' | 'confirmation' | null;
+  waiting: 'answers' | 'approval' | 'review' | 'confirmation' | 'project_plan' | null;
   /** The tool call that waits for the user's click, while it waits (F-209, NF-12). */
   confirming: ChatConfirming | null;
   /** The limits the next turn takes (F-209). */
@@ -2446,6 +2536,13 @@ export interface Commands {
   chat_accept: { args: { label: string }; result: Applied };
   /** Rejects the build's change: nothing of it is kept (F-205). */
   chat_reject: { args: NoArgs; result: Applied };
+  /**
+   * Accepts the project plan the reply `reply` proposed: it is the user's edit, one undo step named `label` (F-901).
+   * `plan` is their version of it, or `null` as proposed. A refused one is an answer, as for `edit_call`, and the card waits.
+   */
+  chat_proposal_accept: { args: { reply: number; plan: ProjectPlan | null; label: string; based_on: number }; result: Edited };
+  /** Declines the project plan the reply `reply` proposed: nothing of it is kept. */
+  chat_proposal_decline: { args: { reply: number }; result: Applied };
   /** Looks for the fixes of a part that does not rebuild; the fixes slice shows them as they are found (F-214). */
   fix_search: { args: { part: string }; result: Applied };
   /** Looks for the fixes of what a print check finds at a part; the first one found shows as a preview by itself (F-505). */
@@ -2561,6 +2658,7 @@ export type ChangeCommand =
   | 'chat_open'
   | 'chat_accept'
   | 'chat_reject'
+  | 'chat_proposal_decline'
   | 'fix_search'
   | 'fix_finding'
   | 'fix_preview'

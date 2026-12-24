@@ -29,13 +29,14 @@ use crate::naming;
 use crate::orientation;
 use crate::parameter;
 use crate::policy::{Actor, Context};
+use crate::project_plan;
 use crate::registry::Executor;
 use crate::target;
 use crate::tools::submit_plan::SubmitPlanInput;
 use crate::tools::{Call, Detail, GetModelSummaryInput, SetParameterInput};
 
 /// Runs `get_model_summary`, `set_parameter`, `set_feature`, `record_print`,
-/// `ask_questions`, `submit_plan`, the modeling tools of Appendix A, 3.3
+/// `ask_questions`, `submit_plan`, the project plan's two tools, the modeling tools of Appendix A, 3.3
 /// that have full definitions, `set_skeleton`, `place_part`, and the
 /// manufacturing tools that add a
 /// feature. The measurements of `set_feature` and
@@ -61,6 +62,10 @@ impl Executor for CoreExecutor {
             // The turn ends and waits for the answers; nothing changes.
             Call::AskQuestions(_) => Ok(Outcome::measured(&json!({}))),
             Call::SubmitPlan(input) => Ok(submit_plan(input)),
+            // The project plan (F-901): what is proposed waits on a card, and
+            // what the user says is kept.
+            Call::ProposeProjectPlan(input) => project_plan::propose(input, model),
+            Call::SetProjectPlan(input) => project_plan::set(input),
             // Modeling (F-101, F-107).
             Call::AddSketch(input) => add::add_sketch(input, ctx, model),
             Call::EditSketch(input) => add::edit_sketch(input, ctx, model),
@@ -534,6 +539,17 @@ fn summary(input: &GetModelSummaryInput, model: &ProjectState) -> Result<Outcome
         if !places.is_empty() {
             measure["places"] = json!(places);
         }
+    }
+    // F-901: what is to be built, also what does not exist yet. An entry
+    // whose part is not among `parts` is planned.
+    let plan = model.plan();
+    if input.part.is_none() && !plan.is_empty() {
+        measure["plan"] = if detail == Detail::Outline {
+            let ids: Vec<&str> = plan.items.iter().map(|item| item.id.as_str()).collect();
+            json!({ "items": ids })
+        } else {
+            json!(plan)
+        };
     }
     Ok(Outcome {
         quotes_outside_text,

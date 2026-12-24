@@ -32,6 +32,8 @@
 //!   version (F-903).
 //! - [`lifecycle`]: each part's lifecycle status, derived from its version,
 //!   its checks and its prints (F-900).
+//! - [`project_plan`]: the plan of a whole build, where its entries stand
+//!   and what comes next (F-901).
 //! - [`transaction`]: the one writer: the staged workspace, commits, and
 //!   undo and redo (F-105).
 
@@ -47,6 +49,7 @@ pub mod lifecycle;
 pub mod names;
 pub mod params;
 pub mod prints;
+pub mod project_plan;
 pub mod rebuild;
 pub mod resized;
 pub mod shape;
@@ -61,6 +64,7 @@ pub use error::Error;
 pub use expr::Expr;
 pub use params::{Evaluation, FeatureUses, ParameterSet};
 pub use prints::{FeatureFit, FitReport, PrintRecord, PrintResult};
+pub use project_plan::ProjectPlan;
 pub use skeleton::{Element, Frame};
 pub use state::{Author, ChangeSet, Intent, ProjectState};
 pub use transaction::{Journal, JournalEntry, Source, Transactions};

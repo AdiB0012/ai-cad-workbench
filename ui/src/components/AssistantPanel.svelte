@@ -8,6 +8,8 @@
   // proposed answer (F-203). A plan waits in a card under the reply that
   // submitted it; once it is built and checked, its change waits there for
   // the user's Accept or Reject, and the composer is locked (F-204, F-205).
+  // A proposed project plan waits in a card of its own, to be edited and
+  // accepted (F-901).
   // A tool call that needs the user's click waits in a card under its reply,
   // with Allow and Don't allow; Stop still ends the turn (F-209, NF-12). A
   // turn that reached one of its limits says which (F-209).
@@ -33,6 +35,7 @@
   import Icon from './Icon.svelte';
   import ModelMenu from './ModelMenu.svelte';
   import PlanCard from './PlanCard.svelte';
+  import ProposalCard from './ProposalCard.svelte';
   import ReportLink from './ReportLink.svelte';
   import Working from './Working.svelte';
 
@@ -450,6 +453,9 @@
         {#if message.taken_back}<p class="note taken-back">{t('chat.takenBack')}</p>{/if}
         {#each chat.plans.filter((p) => p.reply === message.id) as plan (plan.reply)}
           <PlanCard {plan} onstart={() => (following = true)} />
+        {/each}
+        {#each chat.proposals.filter((p) => p.reply === message.id) as proposal (proposal.reply)}
+          <ProposalCard {proposal} />
         {/each}
         {#if confirming && confirming.reply === message.id}
           <div class="confirm card" role="group" aria-label={t('chat.confirm')}>

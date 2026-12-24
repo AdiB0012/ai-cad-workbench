@@ -1,0 +1,49 @@
+# The plan of a whole car from a brief of three sentences (ACW-130, F-901):
+# the parts nobody lists, what comes first, and a question about what the
+# brief leaves open, the motor above all. Then the user answers it and adds
+# what the plan has to take in without losing the rest. Nothing is built.
+id = "whole-car"
+group = "planning"
+title = "The plan of a 1:7 F1 car from a short brief, then an answer and a battery"
+covers = ["F-901", "F-900", "UC-10"]
+
+[[round]]
+say = "I want to build a remote-controlled Formula 1 car in 1:7 with an electric motor that drives the rear wheels. It all comes out of this printer, apart from the motor, the electronics, the screws and the bearings. Plan the whole car with me before we build any part of it."
+plans_project = true
+
+  # What every car of this kind has. A model may call each as it likes.
+  [[round.check]]
+  kind = "project_plan"
+  parts = [
+    ["chassis", "floor", "monocoque", "tub", "frame"],
+    ["nose"],
+    ["front wing", "wings"],
+    ["rear wing", "wings"],
+    ["wheel", "rim"],
+    ["motor", "gearbox", "drivetrain", "transmission"],
+    ["steer", "servo", "suspension", "upright", "knuckle", "wishbone"],
+    ["body", "bodywork", "shell", "cover", "sidepod", "side pod", "cockpit", "halo"],
+  ]
+  # The motor and its mount stand on the chassis.
+  order = [{ first = ["chassis", "floor", "monocoque", "tub", "frame"], then = ["motor", "gearbox", "drivetrain", "transmission"] }]
+  # Its screws and its shaft are not known, so its mount has to wait.
+  asks = [{ about = ["motor"], holds = ["motor", "gearbox", "drivetrain", "transmission"] }]
+
+[[round]]
+say = "The motor is a 3650 brushless one. I also forgot the battery: it needs a tray that is printed too. Put both into the plan and leave the rest as it is."
+plans_project = true
+
+  [[round.check]]
+  kind = "project_plan"
+  parts = [
+    ["chassis", "floor", "monocoque", "tub", "frame"],
+    ["nose"],
+    ["front wing", "wings"],
+    ["rear wing", "wings"],
+    ["wheel", "rim"],
+    ["motor", "gearbox", "drivetrain", "transmission"],
+    ["steer", "servo", "suspension", "upright", "knuckle", "wishbone"],
+    ["body", "bodywork", "shell", "cover", "sidepod", "side pod", "cockpit", "halo"],
+    ["battery"],
+  ]
+  settled = [["motor"]]

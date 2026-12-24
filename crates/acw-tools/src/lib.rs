@@ -38,6 +38,7 @@ pub mod parameter;
 pub mod policy;
 pub mod print_fixes;
 pub mod print_record;
+pub mod project_plan;
 pub mod recovery;
 pub mod registry;
 pub mod sketch;

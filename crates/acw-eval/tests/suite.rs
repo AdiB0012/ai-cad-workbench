@@ -13,7 +13,7 @@ fn suite() -> Suite {
 }
 
 #[test]
-fn the_suite_has_the_20_tasks_of_r1_six_groups_beside_them_and_the_car_apart() {
+fn the_suite_has_the_20_tasks_of_r1_seven_groups_beside_them_and_the_car_apart() {
     let suite = suite();
     let tasks = |group: Group| suite.tasks.iter().filter(|t| t.group == group).count();
     for group in [Group::Simple, Group::Fits, Group::PrintFix] {
@@ -28,13 +28,14 @@ fn the_suite_has_the_20_tasks_of_r1_six_groups_beside_them_and_the_car_apart() {
     assert_eq!(tasks(Group::Pictures), 1);
     assert_eq!(tasks(Group::Measuring), 1);
     assert_eq!(tasks(Group::Components), 1);
+    assert_eq!(tasks(Group::Planning), 1);
     // The car's tasks are a second set: a run takes them only by name.
     assert_eq!(tasks(Group::Car), 10);
-    assert_eq!(suite.tasks.len(), 40);
+    assert_eq!(suite.tasks.len(), 41);
     let run = |groups: &[Group]| suite.of_groups(groups).len();
-    assert_eq!(run(&[]), 30);
+    assert_eq!(run(&[]), 31);
     assert_eq!(run(&[Group::Car]), 10);
-    assert_eq!(run(&Group::ALL), 40);
+    assert_eq!(run(&Group::ALL), 41);
 }
 
 /// ACW-111: each part of the car is built and changed twice, and measured
@@ -148,6 +149,8 @@ fn the_suite_covers_what_other_tickets_left_to_it() {
     });
     let ids: Vec<&str> = looks.map(|t| t.id.as_str()).collect();
     assert_eq!(ids, ["sensor-bracket"]);
+    // F-901: the plan of a whole project, proposed and then changed.
+    assert_eq!(rounds().filter(|r| r.plans_project).count(), 2);
     // F-102: a key size is a parameter, and changing it changes what
     // belongs to it.
     assert!(

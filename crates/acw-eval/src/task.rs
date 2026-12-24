@@ -42,8 +42,8 @@ pub struct Task {
 /// The groups of the suite (spec section 10): the three of R1 that AC-01
 /// and AC-02 count, the parts with key sizes to change, the shapes of a
 /// sketch, the assemblies of R2, what only a picture shows, sizes taken from
-/// a part that is there, mounts for bought components, and the harder tasks
-/// from the reference car.
+/// a part that is there, mounts for bought components, the plan of a whole
+/// project, and the harder tasks from the reference car.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Group {
@@ -69,6 +69,9 @@ pub enum Group {
     /// Mounts for components of the library: no size of the component is in
     /// the request (F-404, F-407).
     Components,
+    /// The plan of a whole project: its parts, their order and what is still
+    /// open (F-901). Nothing is built.
+    Planning,
     /// Parts of the reference car (spec section 2): bodywork, longer builds
     /// and two changes each. A second set, harder than the others, so that a
     /// better model or a better prompt still has room to show.
@@ -76,7 +79,7 @@ pub enum Group {
 }
 
 impl Group {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::Simple,
         Self::Fits,
         Self::PrintFix,
@@ -86,6 +89,7 @@ impl Group {
         Self::Pictures,
         Self::Measuring,
         Self::Components,
+        Self::Planning,
         Self::Car,
     ];
 
@@ -106,6 +110,7 @@ impl Group {
             Self::Pictures => "pictures",
             Self::Measuring => "measuring",
             Self::Components => "components",
+            Self::Planning => "planning",
             Self::Car => "car",
         }
     }
@@ -146,6 +151,11 @@ pub struct Round {
     /// one that was opened.
     #[serde(default)]
     pub opens_slicer: bool,
+    /// Whether the user asks for the plan of the whole project, or a change
+    /// to it (F-901): the round ends when they accept the card the model
+    /// proposed, and nothing is built.
+    #[serde(default)]
+    pub plans_project: bool,
     /// The hidden checks of the saved project after the round.
     #[serde(default, rename = "check")]
     pub checks: Vec<Check>,
@@ -368,6 +378,22 @@ pub enum Check {
         #[serde(default = "default_tol_mm")]
         tol_mm: f64,
     },
+    /// What the project plan the user accepted says (F-901, D-16). The model
+    /// names its entries as it likes, so each is given by [`Wordings`].
+    ProjectPlan {
+        /// The main parts: the plan has an entry for each, and not as a task.
+        parts: Vec<Wordings>,
+        /// Which part comes before which, and that some entry needs another
+        /// one first.
+        #[serde(default)]
+        order: Vec<Before>,
+        /// What the brief leaves open: a question about each, still open.
+        #[serde(default)]
+        asks: Vec<Asks>,
+        /// What the user has answered: no open question is about it.
+        #[serde(default)]
+        settled: Vec<Wordings>,
+    },
     /// A parameter of `value_mm` changes the right sizes and no others
     /// (F-102): written as `to_mm`, as its slider would, every check of
     /// `then` holds. The model names its parameters as it likes, so any
@@ -378,6 +404,27 @@ pub enum Check {
         to_mm: f64,
         then: Vec<Check>,
     },
+}
+
+/// The ways to name one thing, such as `["rear wing", "spoiler"]`. One of
+/// them fits a text that has each of its words, in any order and with any
+/// ending: "steer" is in "steering_servo_mount".
+pub type Wordings = Vec<String>;
+
+/// The first of two parts of a project plan stands before the second.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Before {
+    pub first: Wordings,
+    pub then: Wordings,
+}
+
+/// An open question of a project plan, and the part that waits for it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Asks {
+    pub about: Wordings,
+    pub holds: Wordings,
 }
 
 /// One sort of hole: a plain one by its diameter, any other by its size.
@@ -467,6 +514,7 @@ impl Check {
             Self::FitsTarget { .. } => "fits_target",
             Self::PrintCheck { .. } => "print_check",
             Self::Placed { .. } => "placed",
+            Self::ProjectPlan { .. } => "project_plan",
             Self::Parameter { .. } => "parameter",
         }
     }
@@ -507,6 +555,22 @@ impl Check {
                 area_mm2: None,
                 ..
             } => Some("a section needs a size, a middle or an area to hold it against"),
+            Self::ProjectPlan {
+                parts,
+                order,
+                asks,
+                settled,
+            } => {
+                let lists = parts
+                    .iter()
+                    .chain(settled)
+                    .chain(order.iter().flat_map(|o| [&o.first, &o.then]))
+                    .chain(asks.iter().flat_map(|a| [&a.about, &a.holds]));
+                let names_nothing =
+                    |list: &Wordings| list.is_empty() || list.iter().any(|w| w.trim().is_empty());
+                (parts.is_empty() || lists.into_iter().any(names_nothing))
+                    .then_some("a project plan check names its parts, each in a word or more")
+            }
             Self::Parameter { then, .. } if then.is_empty() => {
                 Some("a parameter check needs a check of what it changes")
             }
@@ -610,6 +674,14 @@ impl Suite {
             }
             if round.checks.is_empty() {
                 return Err(bad(format!("round {} has no hidden check", n + 1)));
+            }
+            // A round either plans the project or builds something.
+            let of_plan = |c: &Check| matches!(c, Check::ProjectPlan { .. });
+            if round.plans_project != round.checks.iter().any(of_plan) {
+                return Err(bad(format!(
+                    "round {}: plans_project and a project_plan check go together",
+                    n + 1
+                )));
             }
             for check in &round.checks {
                 // Two round holes the slot's length apart have the same walls
@@ -774,6 +846,32 @@ mod tests {
         // With it, the next thing missing is the reference solution.
         let beside = "[[round.check]]\nkind = \"volume\"\nmm3 = 9\n";
         assert!(!validated(beside).contains("volume"));
+    }
+
+    #[test]
+    fn a_project_plan_check_goes_with_a_round_that_plans() {
+        let suite = Suite {
+            root: PathBuf::from("no_such_suite"),
+            tasks: Vec::new(),
+        };
+        let said = |round: &str| {
+            let task: Task = toml::from_str(&format!(
+                "id = \"t\"\ngroup = \"planning\"\ntitle = \"t\"\n[[round]]\nsay = \"x\"\n{round}"
+            ))
+            .unwrap();
+            let wrong = suite.validate(&task, Path::new("t.toml")).unwrap_err();
+            wrong.to_string()
+        };
+        let check = "[[round.check]]\nkind = \"project_plan\"\nparts = [[\"nose\"]]\n";
+        assert!(said(check).contains("go together"));
+        let parts = "[[round.check]]\nkind = \"parts\"\ncount = 1\n";
+        assert!(said(&format!("plans_project = true\n{parts}")).contains("go together"));
+        let empty = "plans_project = true\n[[round.check]]\nkind = \"project_plan\"\n";
+        for parts in ["parts = []", "parts = [[]]", "parts = [[\" \"]]"] {
+            assert!(said(&format!("{empty}{parts}\n")).contains("names its parts"));
+        }
+        // With both, the next thing missing is the reference solution.
+        assert!(said(&format!("plans_project = true\n{check}")).contains("no_such_suite"));
     }
 
     #[test]

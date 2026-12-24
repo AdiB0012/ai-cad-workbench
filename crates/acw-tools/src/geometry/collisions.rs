@@ -577,14 +577,12 @@ impl Gate {
     }
 }
 
+/// Names one of the two items of a finding: where it stands, the bought part
+/// it is, if it is one, and its faces there.
+type NameSide<'a> = &'a dyn Fn(&Standing, &Option<String>, &[String]) -> Side;
+
 /// Lists what two items come to, in the project's space.
-fn place_met(
-    met: &Met,
-    one: &Standing,
-    other: &Standing,
-    side: &dyn Fn(&Standing, &Option<String>, &[String]) -> Side,
-    out: &mut Collisions,
-) {
+fn place_met(met: &Met, one: &Standing, other: &Standing, side: NameSide, out: &mut Collisions) {
     let counts = met.counts();
     let pose = &one.pose;
     match &met.how {

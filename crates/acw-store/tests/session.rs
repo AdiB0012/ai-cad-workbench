@@ -654,6 +654,64 @@ fn the_components_are_saved_and_read_back() {
     );
 }
 
+/// F-901: the project plan is kept with the project, also through a crash.
+#[test]
+fn the_project_plan_is_saved_and_read_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = new_project(&dir);
+    let file = root.join(layout::PLAN);
+    let plan: acw_core::ProjectPlan = serde_json::from_value(json!({
+        "items": [
+            { "id": "floor", "note": "3 mm thick" },
+            { "id": "wing", "name": "Front wing", "needs": ["floor"] }
+        ],
+        "questions": [
+            { "id": "motor", "question": "Which motor?", "proposal": "A 3650", "blocks": ["wing"] }
+        ]
+    }))
+    .unwrap();
+    let edit = |change: ChangeSet, opened: &mut Opened| {
+        let revision = opened.transactions.revision();
+        let journal = opened.session.journal();
+        opened
+            .transactions
+            .edit(Source::Hand, "Edit", change, revision, journal)
+            .unwrap();
+    };
+    let mut opened = ready(&root);
+    // A project without a plan has no file for one (NF-22): this is what
+    // every project from before them looks like.
+    edit(
+        ChangeSet::default().set_parameter("track", "160 mm"),
+        &mut opened,
+    );
+    opened.session.autosave(&opened.transactions).unwrap();
+    assert!(!file.exists());
+    edit(ChangeSet::default().set_plan(plan.clone()), &mut opened);
+    drop(opened);
+    let opened = recover(&root).restore().unwrap();
+    assert_eq!(opened.transactions.state().plan(), &plan);
+    drop(opened);
+    let text = fs::read_to_string(&file).unwrap();
+    let expected = json!({ "schema_version": 1, "plan": plan });
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&text).unwrap(),
+        expected
+    );
+    let mut opened = ready(&root);
+    assert_eq!(opened.transactions.state().plan(), &plan);
+    // The last entry gone leaves an empty file, not the old one.
+    edit(
+        ChangeSet::default().set_plan(acw_core::ProjectPlan::default()),
+        &mut opened,
+    );
+    opened.session.autosave(&opened.transactions).unwrap();
+    assert_eq!(
+        fs::read_to_string(&file).unwrap(),
+        "{\n  \"plan\": {},\n  \"schema_version\": 1\n}\n"
+    );
+}
+
 #[test]
 fn a_broken_layout_file_names_the_file_and_the_problem() {
     let dir = tempfile::tempdir().unwrap();
@@ -713,6 +771,17 @@ fn a_broken_layout_file_names_the_file_and_the_problem() {
             layout::COMPONENTS,
             r#"{"schema_version": 1, "components": {}, "from": "a shop"}"#,
             "from",
+        ),
+        (layout::PLAN, r#"{"plan": {}}"#, "schema_version is missing"),
+        (
+            layout::PLAN,
+            r#"{"schema_version": 1, "plan": {"items": [{"id": "a", "status": "printed"}]}}"#,
+            "status",
+        ),
+        (
+            layout::PLAN,
+            r#"{"schema_version": 1, "plan": {"items": [{"id": "a", "needs": ["b"]}]}}"#,
+            "\"b\", which is not in the plan",
         ),
     ] {
         fs::write(root.join(file), text).unwrap();
