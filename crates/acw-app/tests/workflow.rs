@@ -24,7 +24,10 @@ use acw_app::calibration::Coupons;
 use acw_app::commands::Bench;
 use acw_app::workbench::Workbench;
 use acw_gateway::testing::{Script, Scripted};
+use acw_gateway::{ChatRequest, Part};
 use acw_print::open::Roots;
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD as BASE64;
 use serde_json::{Value, json};
 use tauri::{Listener, Manager};
 use window::Run;
@@ -176,6 +179,8 @@ fn a_single_part_goes_from_words_to_a_print_and_a_fit_report() {
                 .calling("add_hole", boss)
                 .calling("add_hole", screws),
             Script::reply(&["The mount is built."]),
+            // It looks at the pictures and leaves the mount as it is (F-206).
+            Script::reply(&["A 4 mm plate with five holes, ready to print."]),
         ],
     ));
     let dir = tempfile::TempDir::new().unwrap();
@@ -324,10 +329,189 @@ fn a_single_part_goes_from_words_to_a_print_and_a_fit_report() {
 
     assert_eq!(
         model.requests().len(),
-        5,
+        6,
         "one request for each scripted reply"
     );
     run.stop();
+}
+
+/// The pictures a request gives the model last, each after the line that
+/// says what it shows.
+fn pictures(request: &ChatRequest) -> Vec<(String, Vec<u8>)> {
+    let parts = &request.messages.last().unwrap().parts;
+    let mut said = String::new();
+    let mut pictures = Vec::new();
+    for part in parts {
+        match part {
+            Part::Text(text) => said = text.clone(),
+            Part::Image(image) => pictures.push((said.clone(), image.bytes.to_vec())),
+            _ => {}
+        }
+    }
+    pictures
+}
+
+/// The assistant looks at what it built before it says done (F-206): the
+/// plan's assertions all hold, but the rib stands at the front edge and not
+/// at the back, which only the pictures show. It gets five of the part,
+/// moves the rib, and Verify measures again (AD-18). The card shows the user
+/// the same pictures. A turn that changed nothing brings none, and neither
+/// does one with the switch off. Answers every picture the model got.
+fn a_rib_on_the_wrong_side() -> Vec<(String, Vec<u8>)> {
+    let part = "shelf";
+    let rect = |y: f64, width: f64| json!([{ "id": "r", "rect": { "centre_mm": [0, y], "length_mm": 50, "width_mm": width } }]);
+    let plan = json!({
+        "summary": "A 50 x 40 x 4 mm shelf with a rib along its back edge",
+        "steps": ["The plate", "The rib along the back edge"],
+        "assertions": [
+            { "id": "wide", "kind": "size", "part": part, "axis": "Y", "min_mm": 39.9, "max_mm": 40.1 },
+            { "id": "high", "kind": "size", "part": part, "axis": "Z", "min_mm": 11.9, "max_mm": 12.1 },
+            { "id": "checks", "kind": "checks_pass", "part": part },
+        ]
+    });
+    let again = json!({
+        "summary": "Nothing to change",
+        "steps": ["Leave the shelf as it is"],
+        "assertions": [{ "id": "checks", "kind": "checks_pass", "part": part }]
+    });
+    let model = Arc::new(Scripted::new(
+        "scripted model",
+        [
+            Script::reply(&["Here is the plan."]).calling("submit_plan", plan),
+            Script::reply(&["Building."])
+                .calling("create_part", json!({ "part": part }))
+                .calling(
+                    "add_sketch",
+                    json!({ "part": part, "id": "outline", "intent": "The shelf's outline",
+                        "on": { "plane": "XY" }, "entities": rect(0.0, 40.0) }),
+                )
+                .calling(
+                    "add_extrude",
+                    json!({ "part": part, "id": "plate", "intent": "The shelf",
+                        "profile": "outline", "distance_mm": 4, "operation": "new" }),
+                )
+                .calling(
+                    "add_sketch",
+                    json!({ "part": part, "id": "rib_outline", "intent": "Along the back edge",
+                        "on": { "face": "plate.end" }, "entities": rect(-18.0, 4.0) }),
+                )
+                .calling(
+                    "add_extrude",
+                    json!({ "part": part, "id": "rib", "intent": "Things do not slide off the back",
+                        "profile": "rib_outline", "distance_mm": 8, "operation": "add" }),
+                ),
+            Script::reply(&["The shelf is built."]),
+            Script::reply(&["The rib stands at the front. It belongs at the back."]).calling(
+                "edit_sketch",
+                json!({ "part": part, "id": "rib_outline", "upsert": rect(18.0, 4.0) }),
+            ),
+            Script::reply(&["It is at the back now."]),
+            Script::reply(&["A shelf with its rib along the back edge."]),
+            // A question changes nothing, and neither does this build.
+            Script::reply(&["It is 4 mm thick."]),
+            Script::reply(&["There is nothing to do."]).calling("submit_plan", again.clone()),
+            Script::reply(&["Left as it was."]),
+        ],
+    ));
+    let dir = tempfile::TempDir::new().unwrap();
+    let run = window::start(dir.path(), Some(model.clone()));
+    let chats = Chats::listen(&run);
+    let approve = |planned: Value| {
+        assert_eq!(planned["waiting"], "approval", "{planned}");
+        let reply = planned["plans"].as_array().unwrap().last().unwrap()["reply"].clone();
+        chats.turn(
+            &run,
+            "chat_approve",
+            json!({ "plan": reply, "edited": null }),
+        )
+    };
+
+    assert_eq!(
+        run.invoke("build_pictures", json!({})).unwrap_err()["code"],
+        "no_review"
+    );
+    let planned = chats.turn(
+        &run,
+        "chat_send",
+        json!({ "text": "A shelf with a rib along the back edge." }),
+    );
+    let built = approve(planned);
+    assert_eq!(built["waiting"], "review", "{built}");
+    assert!(
+        verdict(&built).iter().all(|(_, status)| status == "passed"),
+        "{built}"
+    );
+    assert_eq!(built["plans"][0]["rounds"], 2, "{built}");
+    assert_eq!(built["plans"][0]["seen"], true, "{built}");
+    let looked = |chat: &Value| -> Vec<Value> {
+        let messages = chat["messages"].as_array().unwrap().iter();
+        messages
+            .filter(|m| m["looked"] != json!([]))
+            .map(|m| m["looked"].clone())
+            .collect()
+    };
+    assert_eq!(looked(&built), [json!([part]), json!([part])], "{built}");
+
+    // Five pictures after each Verify, and none with any other reply.
+    let requests = model.requests();
+    let seen: Vec<_> = requests.iter().map(pictures).collect();
+    let counts: Vec<usize> = seen.iter().map(Vec::len).collect();
+    assert_eq!(counts, [0, 0, 0, 5, 0, 5]);
+    for (line, view) in seen[3]
+        .iter()
+        .zip(["front", "right", "above", "corner", "cut at Y = 0 mm"])
+    {
+        assert!(
+            line.0.starts_with("Part shelf, 50 x 40 x 12 mm, "),
+            "{line:?}"
+        );
+        assert!(line.0.contains(view), "{view}: {}", line.0);
+    }
+    // Every one shows on which side the rib stands.
+    for (front, back) in seen[3].iter().zip(&seen[5]) {
+        assert_eq!(front.0, back.0);
+        assert!(front.1 != back.1, "{}", front.0);
+    }
+
+    // The card's pictures are the ones the assistant saw last (F-205).
+    let card = run.invoke("build_pictures", json!({})).unwrap();
+    assert_eq!(card["others"], json!([]));
+    assert_eq!(card["parts"][0]["part"], part);
+    let shown = card["parts"][0]["pictures"].as_array().unwrap();
+    let views: Vec<&Value> = shown.iter().map(|p| &p["view"]).collect();
+    assert_eq!(views, ["front", "right", "top", "isometric", "section"]);
+    assert_eq!(shown[4]["cut"], json!({ "axis": "Y", "at_mm": 0.0 }));
+    for (shown, (_, bytes)) in shown.iter().zip(&seen[5]) {
+        assert_eq!(shown["png"], BASE64.encode(bytes));
+    }
+    run.invoke("chat_accept", json!({ "label": "Assistant: shelf" }))
+        .unwrap();
+
+    chats.turn(&run, "chat_send", json!({ "text": "How thick is it?" }));
+    let planned = chats.turn(&run, "chat_send", json!({ "text": "Check it again." }));
+    let left = approve(planned);
+    assert_eq!(left["waiting"], "review", "{left}");
+    assert_eq!(left["plans"][1]["seen"], Value::Null, "{left}");
+    assert_eq!(looked(&left).len(), 2, "{left}");
+    let after: Vec<usize> = model.requests()[6..]
+        .iter()
+        .map(|r| pictures(r).len())
+        .collect();
+    assert_eq!(after, [0, 0, 0]);
+    let none = run.invoke("build_pictures", json!({})).unwrap();
+    assert_eq!(none, json!({ "parts": [], "others": [] }));
+    run.stop();
+    seen.into_iter().flatten().collect()
+}
+
+/// See [`a_rib_on_the_wrong_side`]: the same part gives the same pictures,
+/// byte for byte, in another project and another worker (NF-09).
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn the_assistant_sees_a_mistake_in_the_pictures_and_repairs_it() {
+    let first = a_rib_on_the_wrong_side();
+    assert_eq!(first.len(), 10);
+    assert!(first == a_rib_on_the_wrong_side(), "the pictures differ");
 }
 
 /// The first run (spec section 7; NF-18, AC-16): from the first start,
@@ -395,6 +579,7 @@ fn a_first_start_leads_to_a_motor_mount_for_the_slicer_on_default_fits() {
                 .calling("add_hole", motor)
                 .calling("add_hole", corners),
             Script::reply(&["The mount is built."]),
+            Script::reply(&["It looks as the guide asks for."]),
         ],
     ));
     let dir = tempfile::TempDir::new().unwrap();
@@ -568,6 +753,7 @@ fn a_part_made_by_hand_is_the_one_the_assistant_makes() {
             Script::reply(&["Here is the plan."]).calling("submit_plan", plan),
             building,
             Script::reply(&["The plate is built."]),
+            Script::reply(&["It looks as asked."]),
         ],
     ));
     let dir = tempfile::TempDir::new().unwrap();

@@ -158,7 +158,7 @@ export function registerProjectActions(actions: Actions, state: CoreState): void
   actions.register({
     id: 'assistant.looks',
     label: () => 'looks.switch',
-    title: () => 'looks.title',
+    title: () => 'looks.switchTitle',
     pressed: () => state.chat.looks,
     run: () => void state.setLooks(!state.chat.looks),
   });

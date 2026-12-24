@@ -487,15 +487,17 @@
             </div>
           </div>
           <!-- F-206: the assistant looks at what it built; the switch is for who counts tokens. -->
-          <div class="choice" role="group" aria-labelledby="settings-looks" aria-describedby="settings-looks-about">
-            <span id="settings-looks">{t('looks.title')}</span>
-            <div class="options"><ActionButton id="assistant.looks" variant="text" /></div>
+          <div class="card limits" role="group" aria-labelledby="settings-looks">
+            <h4 id="settings-looks">{t('looks.title')}</h4>
+            <p class="note">{t('looks.about')}</p>
+            {#if core.chat.model && !core.chat.abilities.images}
+              <p class="note">{t('looks.noImages', { model: core.chat.model })}</p>
+            {/if}
+            {#if core.looksNotKept}<p class="bad" role="alert">{t('looks.notKept')}</p>{/if}
+            <div class="field">
+              <div class="options"><ActionButton id="assistant.looks" variant="text" /></div>
+            </div>
           </div>
-          <p class="note" id="settings-looks-about">{t('looks.about')}</p>
-          {#if core.chat.model && !core.chat.abilities.images}
-            <p class="note">{t('looks.noImages', { model: core.chat.model })}</p>
-          {/if}
-          {#if core.looksNotKept}<p class="bad" role="alert">{t('looks.notKept')}</p>{/if}
         {:else if section === 'materials'}
           <MaterialsSettings />
         {:else if section === 'privacy'}
