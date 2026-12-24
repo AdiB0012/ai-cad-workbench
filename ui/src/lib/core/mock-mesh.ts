@@ -1,6 +1,7 @@
 // Mesh files for the mocked core: a box, written in the layout the geometry
 // worker uses (docs/architecture.md, "Caches and meshes"). The app never
 // runs this; the real meshes come from the worker.
+import { madeBy } from '../fits';
 import type { KeptComponents } from './mock-components';
 import { brokenInput, outlineOf, resolve } from './mock-model';
 import type { BodyMesh, EditResult, Failure, InputValue, ParameterView, PartMesh, PartView, PlaceView, Pose, SelectTarget, Selected } from './types';
@@ -489,8 +490,25 @@ function nameOf(names: string[][], face: number): { name: string; own: boolean }
 const meet = (edges: [number, number][], a: number, b: number) =>
   edges.some(([f, g]) => (f === a && g === b) || (f === b && g === a));
 
+/** Whether `part` shows a face that `feature` made, or a copy of one. */
+function shows(part: PartMesh, feature: string): boolean {
+  return part.bodies.some((body) => body.faces.flat().some((name) => madeBy(feature, name)));
+}
+
 /** What `target` selects, named as the core names it (F-110), or the failure the core answers. */
-export function mockSelect(target: SelectTarget, meshes: PartMesh[]): Selected | Failure {
+export function mockSelect(target: SelectTarget, meshes: PartMesh[]): Selected[] | Failure {
+  if ('features' in target) {
+    const shown = target.features.filter((at) => meshes.some((m) => m.part === at.part && shows(m, at.feature)));
+    return shown.length > 0
+      ? shown.map(({ part, feature }) => ({ part, kind: 'feature', reference: { feature } }))
+      : { code: 'nothing_shown', detail: 'the view shows nothing these features made' };
+  }
+  const one = selectOne(target, meshes);
+  return 'code' in one ? one : [one];
+}
+
+/** The one thing a click names. */
+function selectOne(target: Exclude<SelectTarget, { features: unknown }>, meshes: PartMesh[]): Selected | Failure {
   const gone: Failure = { code: 'not_shown', detail: 'the view changed before the click arrived; click again' };
   const unnamed: Failure = { code: 'no_name', detail: 'that face has no name, so it cannot be selected' };
   if ('part' in target) {
@@ -531,6 +549,7 @@ export function refreshSelected(selected: Selected, meshes: PartMesh[]): Selecte
   if (selected.kind === 'part' || part.state !== 'ready' || !selected.reference) return selected;
   const carrying = (name: string) =>
     part.bodies.flatMap((b) => b.faces.flatMap((names, i) => (names.includes(name) ? [{ body: b, face: i }] : [])));
+  if ('feature' in selected.reference) return shows(part, selected.reference.feature) ? selected : null;
   if ('face' in selected.reference) {
     const count = carrying(selected.reference.face).length;
     if (count === 0) return null;

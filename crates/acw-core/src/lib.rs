@@ -17,6 +17,8 @@
 //! - [`rebuild`]: the `rebuild_part` request, with every quantity resolved.
 //! - [`resized`]: the sizes a change alters, and the faces each acts at
 //!   (F-109, F-205).
+//! - [`gist`]: what a feature is in one line, and the bought parts a project
+//!   holds (F-107, F-401).
 //! - [`fits`]: the fit table a part's holes by kind take their numbers
 //!   from, and what each hole took (F-503).
 //! - [`standard`]: standard parts, from a size's name to finished numbers
@@ -39,6 +41,7 @@ pub mod display;
 pub mod error;
 pub mod expr;
 pub mod fits;
+pub mod gist;
 pub mod graph;
 pub mod lifecycle;
 pub mod names;

@@ -316,7 +316,10 @@ pub fn view(was: Side<'_>, now: Side<'_>, ghost: Vec<PartMesh>) -> PreviewView {
             Change::Removed => (Vec::new(), Vec::new()),
             _ => (
                 part_fields(was, now),
-                feature_changes(features_of(was, committed), features_of(now, staged)),
+                feature_changes(
+                    features_of(was, committed, Vec::new()),
+                    features_of(now, staged, Vec::new()),
+                ),
             ),
         };
         let (name_before, name_after) = (called(&called_before, id), called(&called_after, id));

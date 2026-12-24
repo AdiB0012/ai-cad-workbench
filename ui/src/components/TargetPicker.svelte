@@ -97,7 +97,12 @@
     box?.querySelector<HTMLElement>('input:not(:disabled), select:not(:disabled)')?.focus({ preventScroll: true });
   }
 
-  /** The line the picker opens at: the one just pressed, or Print prep's button for it, else one that shows. */
+  /**
+   * The line the picker opens at: the one just pressed, or Print prep's
+   * button for it, else its own line where that shows. The project tree has
+   * a line for the open part only: any other part's picker opens at the
+   * line over the model.
+   */
   function lineFor(next: string | null): HTMLElement | null {
     const id = next === null ? 'target.choose' : `target.choose.${next}`;
     const focused = document.activeElement;
@@ -105,8 +110,13 @@
       const { action, targetLine } = focused.dataset;
       if ((targetLine && action === id) || action === 'prep.target') return focused;
     }
-    const lines = [...document.querySelectorAll<HTMLElement>('[data-target-line]')];
-    return lines.find((line) => line.dataset.action === id) ?? lines[0] ?? null;
+    const lines = [...document.querySelectorAll<HTMLElement>('[data-target-line]')].filter(shows);
+    return lines.find((line) => line.dataset.action === id) ?? lines.find((line) => line.dataset.targetLine === 'viewport') ?? null;
+  }
+
+  /** Whether an element has a place in the window: one in a folded section has none. */
+  function shows(element: HTMLElement): boolean {
+    return element.getClientRects().length > 0;
   }
 
   /**
@@ -116,7 +126,7 @@
    */
   function put(): void {
     if (!box) return;
-    if (!anchor?.isConnected) anchor = lineFor(part);
+    if (!anchor || !shows(anchor)) anchor = lineFor(part);
     const edge = 4;
     const at = anchor?.getBoundingClientRect() ?? { left: edge, top: edge, bottom: edge };
     const [width, height] = [box.offsetWidth, box.offsetHeight];
