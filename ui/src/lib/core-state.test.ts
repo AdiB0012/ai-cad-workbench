@@ -382,6 +382,8 @@ describe('core state', () => {
       verdict: null,
       limit: null,
       thought: false,
+      looked: [],
+      taken_back: false,
     };
     const abilities = { images: true, tools: true, thinking: true };
     state.apply({ base: 0, revision: 1, set: { chat: { ...emptyChat('m', abilities), messages: [reply], turn: 7 } } });

@@ -5,16 +5,95 @@
 
 use std::path::Path;
 
-use acw_agent::look::{Picture, Pictured};
+use acw_agent::Look;
+use acw_agent::look::{MAX_LOOK_PARTS, Picture, Pictured, View};
 use acw_gateway::{Image, MediaType};
 use acw_picture::Body;
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD as BASE64;
+use serde::Serialize;
 
 use crate::workbench::PartMesh;
+
+/// The pictures of a build, for the preview card.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct LookView {
+    pub parts: Vec<PicturedView>,
+    /// The other parts the build changed.
+    pub others: Vec<String>,
+}
+
+/// The pictures of one part.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct PicturedView {
+    pub part: String,
+    pub pictures: Vec<PictureView>,
+}
+
+/// One picture.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct PictureView {
+    /// `front`, `right`, `top`, `isometric` or `section`.
+    pub view: &'static str,
+    /// Where a section cuts: the axis it is square to, and the place on it.
+    pub cut: Option<CutView>,
+    /// The PNG file in base64.
+    pub png: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct CutView {
+    pub axis: &'static str,
+    pub at_mm: f64,
+}
+
+impl From<Look> for LookView {
+    fn from(look: Look) -> Self {
+        let picture = |picture: Picture| PictureView {
+            view: picture.view.name(),
+            cut: match picture.view {
+                View::SectionX(at_mm) => Some(CutView { axis: "X", at_mm }),
+                View::SectionY(at_mm) => Some(CutView { axis: "Y", at_mm }),
+                View::Front | View::Right | View::Top | View::Isometric => None,
+            },
+            png: BASE64.encode(&picture.image.bytes),
+        };
+        Self {
+            parts: look
+                .parts
+                .into_iter()
+                .map(|pictured| PicturedView {
+                    part: pictured.part,
+                    pictures: pictured.pictures.into_iter().map(picture).collect(),
+                })
+                .collect(),
+            others: look.others,
+        }
+    }
+}
+
+/// The pictures of the parts a build changed, as it leaves them: the first
+/// [`MAX_LOOK_PARTS`] of `parts`, and the names of the others. A part of
+/// sketches alone has nothing to see yet.
+pub fn of_build(project: &Path, parts: &[PartMesh]) -> Look {
+    let mut look = Look::default();
+    for part in parts {
+        if part.bodies.iter().all(|body| body.standard_part) {
+            continue;
+        }
+        let room = look.parts.len() < MAX_LOOK_PARTS;
+        match room.then(|| of_part(project, part)).flatten() {
+            Some(pictured) => look.parts.push(pictured),
+            None => look.others.push(part.part.clone()),
+        }
+    }
+    look
+}
 
 /// The pictures of `part`, as modeled, from the cache of the project at
 /// `project`. `None` for a part without a body, and when one of its meshes
 /// is missing or cannot be read.
-pub fn of_part(project: &Path, part: &PartMesh) -> Option<Pictured> {
+fn of_part(project: &Path, part: &PartMesh) -> Option<Pictured> {
     if part.error.is_some() {
         return None;
     }

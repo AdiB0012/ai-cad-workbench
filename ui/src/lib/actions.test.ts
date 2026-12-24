@@ -166,6 +166,7 @@ describe('project actions', () => {
   it('cover new, open, close, undo, redo, the picked feature and the recovery answer', () => {
     const { actions } = project();
     expect(actions.all().map((a) => a.id)).toEqual([
+      'assistant.looks',
       'edit.redo',
       'edit.undo',
       'feature.moveDown',

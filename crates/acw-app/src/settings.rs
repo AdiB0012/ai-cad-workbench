@@ -2,7 +2,8 @@
 //! app's config folder (docs/architecture.md, "Files"). Local-only mode
 //! (F-304), the model the assistant uses (F-300, F-313), what the user
 //! set by hand of what each model can do (F-302), the limits of an AI turn
-//! (F-209), the prices and monthly budgets the user set (F-305), the
+//! (F-209), whether the assistant looks at pictures of what it built
+//! (F-206), the prices and monthly budgets the user set (F-305), the
 //! printer new projects start with (F-500), the first-run guide (NF-18)
 //! and the slicer that opens the user's parts (F-509) live here. No secret
 //! does: keys stay in the OS keychain (F-306).
@@ -28,9 +29,10 @@ pub const SET_ASIDE: &str = "settings.unreadable.json";
 /// The version of the file's layout. Version 1 had no models, version 2
 /// no Claude subscription, version 3 no capabilities set by hand, version
 /// 4 no turn limits, version 5 no prices or budgets, version 6 no printer,
-/// version 7 no first-run guide and version 8 no slicer; each reads as
-/// version 9 with the defaults of what it lacked.
-const SCHEMA_VERSION: u32 = 9;
+/// version 7 no first-run guide, version 8 no slicer and version 9 no
+/// switch for the assistant's pictures; each reads as version 10 with the
+/// defaults of what it lacked.
+const SCHEMA_VERSION: u32 = 10;
 
 /// The app's own settings.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -46,6 +48,10 @@ pub struct AppSettings {
     /// version 5, which read with the defaults.
     #[serde(default)]
     pub limits: LimitSettings,
+    /// Whether the assistant looks at pictures of what it built before it
+    /// says done (F-206). Missing from files before version 10: it does.
+    #[serde(default = "yes")]
+    pub looks_at_pictures: bool,
     /// The id of the printer new projects start with (F-500). `None` until
     /// the user picks one, and in files before version 7.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -60,6 +66,10 @@ pub struct AppSettings {
     pub slicer: Option<SlicerChoice>,
 }
 
+fn yes() -> bool {
+    true
+}
+
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
@@ -67,6 +77,7 @@ impl Default for AppSettings {
             local_only: false,
             models: ModelSettings::default(),
             limits: LimitSettings::default(),
+            looks_at_pictures: true,
             printer: None,
             first_run: None,
             slicer: None,
@@ -90,6 +101,7 @@ impl AppSettings {
             && (v >= 7 || self.printer.is_none())
             && (v >= 8 || self.first_run.is_none())
             && (v >= 9 || self.slicer.is_none())
+            && (v >= 10 || self.looks_at_pictures)
     }
 }
 
@@ -674,7 +686,7 @@ mod tests {
         assert_eq!(
             text,
             r#"{
-  "schema_version": 9,
+  "schema_version": 10,
   "local_only": true,
   "models": {
     "provider": null,
@@ -694,7 +706,8 @@ mod tests {
     "minutes": 15,
     "tokens": 1000000,
     "cost_usd": 2.0
-  }
+  },
+  "looks_at_pictures": true
 }
 "#
         );
@@ -780,6 +793,29 @@ mod tests {
     }
 
     #[test]
+    fn the_assistant_looks_at_its_work_unless_the_user_turned_it_off() {
+        let dir = TempDir::new().unwrap();
+        let read = |text: &str| {
+            fs::write(dir.path().join(FILE), text).unwrap();
+            load(dir.path())
+        };
+        // A file from before the switch.
+        let loaded = read(r#"{"schema_version": 9, "local_only": false}"#);
+        assert_eq!(loaded.unreadable, None);
+        assert!(loaded.settings.looks_at_pictures);
+        let off = AppSettings {
+            looks_at_pictures: false,
+            ..loaded.settings
+        };
+        save(dir.path(), &off).unwrap();
+        assert_eq!(load(dir.path()).settings, off);
+        // A version 9 file cannot say what only version 10 knows.
+        let loaded =
+            read(r#"{"schema_version": 9, "local_only": false, "looks_at_pictures": false}"#);
+        assert!(loaded.unreadable.is_some());
+    }
+
+    #[test]
     fn the_picked_slicer_is_kept_and_a_version_8_file_has_none() {
         let dir = TempDir::new().unwrap();
         fs::write(
@@ -812,7 +848,7 @@ mod tests {
         for text in [
             // A version 8 file cannot name what only version 9 knows.
             r#"{"schema_version": 8, "local_only": false, "slicer": {"app": "orcaslicer"}}"#,
-            r#"{"schema_version": 9, "local_only": false, "slicer": {"app": "cura"}}"#,
+            r#"{"schema_version": 10, "local_only": false, "slicer": {"app": "cura"}}"#,
         ] {
             fs::write(dir.path().join(FILE), text).unwrap();
             assert!(load(dir.path()).unreadable.is_some(), "{text}");
@@ -978,7 +1014,7 @@ mod tests {
         // A version 3 file cannot name what only a later version knows.
         fs::write(
             dir.path().join(FILE),
-            text.replace("\"schema_version\": 9", "\"schema_version\": 3"),
+            text.replace("\"schema_version\": 10", "\"schema_version\": 3"),
         )
         .unwrap();
         assert!(load(dir.path()).unreadable.is_some());
@@ -1125,7 +1161,7 @@ mod tests {
             "{ not json",
             "{\"schema_version\": 1}",
             "{\"schema_version\": 0, \"local_only\": false}",
-            "{\"schema_version\": 10, \"local_only\": false}",
+            "{\"schema_version\": 11, \"local_only\": false}",
             "{\"schema_version\": 6, \"local_only\": false, \"printer\": \"bambu-lab-p1s\"}",
             "{\"schema_version\": 1, \"local_only\": false, \"extra\": 1}",
             "{\"schema_version\": 2, \"local_only\": false, \"models\": {\"provider\": \"ollama\"}}",

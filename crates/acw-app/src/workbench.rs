@@ -41,7 +41,6 @@ use crate::settings::{AppSettings, LimitSettings, ProviderKind};
 use crate::target::{MadeFor, TargetChoices};
 use crate::target_change::{TargetChangeView, TargetChanges};
 use crate::turn::{Halt, TurnControl};
-use acw_agent::look::MAX_LOOK_PARTS;
 use acw_agent::{
     AgentError, Answered, Cause, Confirm, Conversation, Depth, Finished, Host, Limits, Outcome,
     PlanInput, Summary, Verdict, Waiting,
@@ -987,6 +986,7 @@ impl Workbench {
         self.net = net;
         self.settings_folder = folder;
         self.chat.set_limits(settings.limits.into());
+        self.chat.set_looks(settings.looks_at_pictures);
         self.programs.choose(settings.slicer.clone());
         self.settings = settings;
         self.settings_unreadable = unreadable.is_some();
@@ -1006,6 +1006,22 @@ impl Workbench {
         self.settings = settings;
         self.settings_error = saved.as_ref().err().map(|f| f.detail.clone());
         self.chat.set_limits(limits.into());
+        saved
+    }
+
+    /// Says whether the assistant looks at pictures of what it built, from
+    /// the next turn on, and keeps it in the settings file (F-206). As for
+    /// [`Workbench::set_limits`], it holds even when the file cannot be
+    /// written.
+    pub fn set_looks(&mut self, looks: bool) -> Result<(), Failure> {
+        let settings = AppSettings {
+            looks_at_pictures: looks,
+            ..self.settings.clone()
+        };
+        let saved = self.save_settings(&settings);
+        self.settings = settings;
+        self.settings_error = saved.as_ref().err().map(|f| f.detail.clone());
+        self.chat.set_looks(looks);
         saved
     }
 
@@ -1723,6 +1739,7 @@ impl Workbench {
     /// finds no turn to end.
     fn show_conversation(&mut self, mut chat: Conversation) {
         chat.set_limits(self.chat.limits());
+        chat.set_looks(self.chat.looks());
         chat.set_price(self.price);
         self.chat = chat;
     }
@@ -2391,6 +2408,20 @@ impl Workbench {
     /// is always a way to close the list, also when there is none.
     pub fn target_change_dismiss(&mut self) {
         self.target_changes.dismiss();
+    }
+
+    /// What the pictures on the preview card are drawn from, while a build
+    /// waits for the user (F-205, F-206): the project's folder, and the
+    /// parts the build changes as it leaves them.
+    pub fn build_meshes(&self) -> Result<(PathBuf, Vec<PartMesh>), Failure> {
+        let Phase::Open(open) = &self.phase else {
+            return Err(Failure::new("no_project", "no project is open"));
+        };
+        if self.chat.waiting() != Some(Waiting::Review) {
+            return Err(agent_failure(AgentError::NoReview));
+        }
+        let meshes = self.ghost.iter().map(|v| v.mesh.clone()).collect();
+        Ok((open.root().to_path_buf(), meshes))
     }
 
     /// Whether the staged workspace holds a change that waits for the user:
@@ -3608,27 +3639,18 @@ fn pictured(path: &mut CommandPath, project: &Path) -> Option<acw_agent::Look> {
         .into_iter()
         .map(|(part, _)| part)
         .collect();
-    let mut look = acw_agent::Look::default();
+    let mut meshes = Vec::new();
     for part in changed {
         let shown = path.staged_shown(Some(&part))?;
-        let built = shown.into_iter().find_map(|(id, shown)| match shown {
+        meshes.extend(shown.into_iter().find_map(|(id, shown)| match shown {
             Shown::Request {
                 outcome: Some(Ok(result)),
                 ..
             } if id == part => Some(PartMesh::built(id, &result)),
             _ => None,
-        });
-        // A part of sketches alone has nothing to see yet.
-        let Some(mesh) = built.filter(|m| m.bodies.iter().any(|b| !b.standard_part)) else {
-            continue;
-        };
-        let room = look.parts.len() < MAX_LOOK_PARTS;
-        match room.then(|| crate::pictures::of_part(project, &mesh)) {
-            Some(Some(pictured)) => look.parts.push(pictured),
-            _ => look.others.push(part),
-        }
+        }));
     }
-    Some(look)
+    Some(crate::pictures::of_build(project, &meshes))
 }
 
 /// The model summary as the turn's first message carries it (F-307),
