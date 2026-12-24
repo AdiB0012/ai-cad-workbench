@@ -118,6 +118,8 @@ export class CoreState {
    * which only says what the properties panel shows.
    */
   selectedRefs = $state<Selected[]>([]);
+  /** Another object each time something is picked, also when it is selected already and the core has nothing new to say. */
+  pickedLast = $state.raw<object>({});
   /** The assistant panel's conversation (F-200): the core's chat slice. */
   chat = $state<ChatView>({
     model: null,
@@ -747,6 +749,7 @@ export class CoreState {
   /** Selects what the window clicked; with `add`, it joins the selection or leaves it (F-110). */
   selectTarget(target: SelectTarget, add: boolean): Promise<boolean> {
     this.latest = 'selection';
+    this.pickedLast = {};
     return this.run('selection_set', { target, add });
   }
 

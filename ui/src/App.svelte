@@ -129,9 +129,10 @@
       if (coreState.chat.turn !== null || coreState.chat.waiting !== null) view.assembleTab = 'assistant';
     });
   });
-  // What is selected after a form was opened is what the user turned to last.
+  // What is picked after a form was opened is what the user turned to last.
   $effect.pre(() => {
-    if (coreState.selectedRefs.length > 0) view.formLast = false;
+    void coreState.pickedLast;
+    view.formLast = false;
   });
 
   // The exploded view is Assemble's, and a change that waits for the user

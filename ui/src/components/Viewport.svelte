@@ -151,12 +151,18 @@
     return 'face' in at ? { face: { handle, face: at.face, part } } : { edge: { handle, faces: at.faces, part } };
   }
 
+  /** The inspector shows the part at the place that was clicked, also when its selection stays the same (F-111). */
+  function turnTo(at: Hit): void {
+    view.pickedPlace = bodyOf(at.body)?.place ?? null;
+    view.formLast = false;
+  }
+
   /** Selects the edge or face under the canvas point `x`, `y`; nothing there clears the selection (F-110). */
   function selectAt(x: number, y: number, add: boolean): void {
     const at = scene?.pickEdgeOrFace(x, y);
     const target = at && targetAt(at);
     if (at && target) {
-      view.pickedPlace = bodyOf(at.body)?.place ?? null;
+      turnTo(at);
       void core.selectTarget(target, add);
     } else if (!add && core.selectedRefs.length > 0) {
       void core.clearSelection();
@@ -190,6 +196,7 @@
     const { clientX, clientY } = event;
     const target = at && targetAt(at);
     if (target) {
+      turnTo(at);
       const ready = isSelected(at) ? Promise.resolve(true) : core.selectTarget(target, false);
       await menu.showOnce(ready, 'selection', clientX, clientY);
     }
@@ -391,6 +398,12 @@
   /** The exploded view (F-109): the parts apart, each along the way it comes off. */
   const apart = new Apart(() => {
     if (scene) followShown(scene);
+  });
+  // Another project is framed by itself: neither its parts nor the camera go on where the last one was left.
+  $effect(() => {
+    void folder;
+    const current = scene;
+    if (current) untrack(() => apart.drop(current));
   });
   $effect(() => {
     // Hidden parts, and others in their place, change what comes apart.

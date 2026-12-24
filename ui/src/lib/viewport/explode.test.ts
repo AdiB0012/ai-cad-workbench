@@ -168,6 +168,14 @@ describe('how an assembly comes apart (F-109)', () => {
     expect(run(units)).toEqual(steps);
   });
 
+  it('hands back control often, also with few large faces (NF-05)', () => {
+    // Twelve triangles each, and 160,000 lines through a pair of them.
+    const work = comeApart([unit('floor', [[[0, 0, 0], [200, 200, 2]]]), unit('lid', [[[0, 0, 2.1], [200, 200, 4]]])]);
+    let times = 0;
+    while (!work.next().done) times += 1;
+    expect(times).toBeGreaterThan(40);
+  });
+
   it('hands over what it worked out in slices, and stops when nobody waits any more', async () => {
     const units = [unit('battery', [[[-37, -17, 2], [37, 17, 38]]]), unit('tub', tub(40, 20, 40))];
     expect(await comeApartInSlices(units, () => false)).toEqual(run(units));

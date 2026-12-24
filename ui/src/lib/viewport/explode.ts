@@ -1,4 +1,4 @@
-// How an assembly comes apart (F-109, F-118): for each part the way it comes
+// How an assembly comes apart (F-109): for each part the way it comes
 // off and how far, so that at the end each one stands free. Only the view
 // moves, never the model (AD-01, AD-04): no number from here reaches the core.
 //
@@ -80,13 +80,15 @@ interface Lines {
   hit: number;
 }
 
-function placed({ key, bodies }: Unit): Placed {
+function* placed({ key, bodies }: Unit): Generator<void, Placed> {
   const box: Box = { min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity] };
-  const stand = bodies.map(({ mesh, pose }) => {
+  const stand: Placed['bodies'] = [];
+  for (const { mesh, pose } of bodies) {
     const { positions, triangles } = mesh;
     const points = new Float64Array(positions.length);
     const rows = pose?.rotation;
     for (let i = 0; i < positions.length; i += 3) {
+      if (i > 0 && i % (12 * BATCH) === 0) yield;
       const [x, y, z] = [positions[i]!, positions[i + 1]!, positions[i + 2]!];
       for (const a of AXES) {
         const row = rows?.[a];
@@ -96,8 +98,8 @@ function placed({ key, bodies }: Unit): Placed {
         if (at > box.max[a]) box.max[a] = at;
       }
     }
-    return { points, triangles };
-  });
+    stand.push({ points, triangles });
+  }
   return { key, box, bodies: stand };
 }
 
@@ -107,7 +109,7 @@ function* crossings(unit: Placed, axis: Axis, from: Vec3, step: number, cross: (
   let done = 0;
   for (const { points, triangles } of unit.bodies) {
     for (let t = 0; t + 2 < triangles.length; t += 3) {
-      if ((done += 1) % BATCH === 0) yield;
+      done += 1;
       const [a, b, c] = [3 * triangles[t]!, 3 * triangles[t + 1]!, 3 * triangles[t + 2]!];
       const [ua, va, wa] = [points[a + U]!, points[a + V]!, points[a + axis]!];
       const [ub, vb, wb] = [points[b + U]!, points[b + V]!, points[b + axis]!];
@@ -118,6 +120,11 @@ function* crossings(unit: Placed, axis: Axis, from: Vec3, step: number, cross: (
       const first = Math.ceil((Math.min(va, vb, vc) - from[V]) / step);
       const last = Math.ceil((Math.max(va, vb, vc) - from[V]) / step);
       for (let row = first; row < last; row += 1) {
+        // Few large triangles are as much work as many small ones: what counts is the lines.
+        if (done >= BATCH) {
+          done = 0;
+          yield;
+        }
         const v = from[V] + row * step;
         // Where the row goes in and out of the triangle. An edge is always
         // worked out from its lower end, so two triangles beside each other
@@ -253,7 +260,7 @@ const sizeOf = ({ min, max }: Box, axis: Axis) => max[axis] - min[axis];
 export function* comeApart(units: Unit[]): Generator<void, Step[]> {
   const all: Placed[] = [];
   for (const unit of units) {
-    const own = placed(unit);
+    const own = yield* placed(unit);
     if (own.box.min[0] <= own.box.max[0]) all.push(own);
     yield;
   }

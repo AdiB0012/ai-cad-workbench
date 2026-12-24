@@ -1,4 +1,4 @@
-// The exploded view of Assemble mode (F-109, F-118): the parts of the
+// The exploded view of Assemble mode (F-109): the parts of the
 // assembly move apart in the view, each along the way it comes off, and back
 // to where they stand. How far is the window's own state (`View.apart`), so
 // nothing of it reaches the model (AD-01). `explode.ts` works out the ways;
@@ -59,12 +59,15 @@ export class Apart {
   open(scene: ViewportScene, share: number, pieces: Piece[], loaded: LoadedBody[]): void {
     const key = JSON.stringify(pieces.map((piece) => [piece.key, piece.bodies.map((body) => [body.key, body.pose])]));
     this.asked = share;
+    if (this.closing) {
+      // Asked for again on the way back: the parts turn round where they are. The camera
+      // comes along, unless the user has taken it meanwhile.
+      this.closing = false;
+      this.go(scene, share, (this.journey && this.there) ?? scene.viewpoint);
+    }
     if (key !== this.wanted) {
       this.wanted = key;
       void this.workOut(scene, key, pieces, loaded);
-    } else if (this.closing && this.there) {
-      this.closing = false;
-      this.go(scene, share, this.there);
     } else if (this.spreads && share !== this.drawn.target) {
       // The user moves the slider: the parts follow at once, and the camera is where it was going.
       if (this.journey) scene.goTo(this.journey.to);
@@ -87,14 +90,15 @@ export class Apart {
     const spreads = steps.map(({ key: piece, by, from, middle }) => ({ keys: keysOf.get(piece) ?? [], by, from, middle }));
     const first = this.spreads === null;
     // What shows changed, as with a hidden part: a camera that is where it was put follows, one the user moved stays.
-    const follows = first || (this.there !== null && same(scene.viewpoint, this.there));
+    const follows = first || (this.there !== null && same(this.journey?.to ?? scene.viewpoint, this.there));
     if (first) this.before = scene.viewpoint;
     this.spreads = spreads;
     const goal = scene.viewpointApart(spreads);
     if (first) {
       this.go(scene, this.asked, goal);
+    } else if (follows && this.journey) {
+      this.journey.to = goal;
     } else if (follows) {
-      this.journey = null;
       scene.goTo(goal);
     }
     if (follows) this.there = goal;
@@ -102,13 +106,17 @@ export class Apart {
 
   /** Puts every part back, at its own pace or `atOnce`, and the camera with them. */
   close(scene: ViewportScene, atOnce: boolean): void {
-    this.wanted = '';
-    if (this.spreads === null) return;
-    if (this.closing && !atOnce) return;
-    // The camera goes back to where it was. One the user moved meanwhile
-    // keeps its direction and sees the whole assembly.
-    const left = this.journey?.to ?? scene.viewpoint;
-    const goal = this.closing ? this.journey?.to : this.before && this.there && same(left, this.there) ? this.before : scene.viewpointApart([]);
+    // Ways that are still being worked out are not waited for.
+    if (this.spreads === null) this.wanted = '';
+    if (this.spreads === null || (this.closing && !atOnce)) return;
+    if (!this.closing) {
+      // The camera goes back to where it was. One the user moved meanwhile
+      // keeps its direction and sees the whole assembly.
+      const left = this.journey?.to ?? scene.viewpoint;
+      if (!this.there || !same(left, this.there)) this.before = scene.viewpointApart([]);
+      this.there = left;
+    }
+    const goal = this.closing ? this.journey?.to : this.before;
     if (atOnce) {
       this.end(scene);
       if (goal) scene.goTo(goal);
@@ -116,6 +124,12 @@ export class Apart {
     }
     this.closing = true;
     this.go(scene, 0, goal ?? scene.viewpoint);
+  }
+
+  /** Forgets the parts and where the camera was, as with another project: the camera stays. */
+  drop(scene: ViewportScene): void {
+    this.wanted = '';
+    if (this.spreads !== null) this.reset(scene);
   }
 
   /** The user turned, moved or zoomed the view: it is theirs from here on. */
@@ -146,12 +160,17 @@ export class Apart {
   }
 
   private end(scene: ViewportScene): void {
+    this.reset(scene);
+    this.onend();
+  }
+
+  private reset(scene: ViewportScene): void {
     void this.drawn.set(0, { duration: 0 });
+    this.wanted = '';
     this.spreads = null;
     this.before = this.there = this.journey = null;
     this.closing = false;
     scene.setApart([], 0);
-    this.onend();
   }
 }
 

@@ -43,6 +43,7 @@
   /** The menu of a row's part (F-120); the inspector then shows the part at that place. */
   function onmenu(event: MouseEvent, part: string, place: string | null): void {
     view.pickedPlace = place;
+    view.formLast = false;
     void showPartMenu(core, menu, event, part);
   }
 </script>

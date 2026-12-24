@@ -185,6 +185,55 @@ test('the user turns the exploded view, picks in it and measures the car as it s
   expect(errors).toEqual([]);
 });
 
+test('Explode turned off and on again on the way ends with every part apart, and off with every part in place', async ({ page }) => {
+  await openCar(page);
+  const stood = await picture(page);
+  await tool(page, 'Explode').click();
+  await expect(canvas(page)).toHaveAttribute('data-apart', '1.00');
+  const whole = await picture(page);
+  // Both clicks fall into the way back, which takes 600 ms.
+  await page.evaluate(async () => {
+    const press = () => document.querySelector<HTMLElement>('[data-action="layout.explode"]')?.click();
+    press();
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    press();
+  });
+  await expect.poll(async () => Number(await canvas(page).getAttribute('data-apart'))).toBeLessThan(1);
+  await expect(canvas(page)).toHaveAttribute('data-apart', '1.00');
+  await expect(slider(page)).toHaveValue('100');
+  const again = await picture(page);
+  expect(again.boxes).toEqual(whole.boxes);
+  again.camera.forEach((x, i) => expect(x).toBeCloseTo(whole.camera[i]!, 6));
+  await tool(page, 'Explode').click();
+  await expect(canvas(page)).not.toHaveAttribute('data-apart', /./);
+  const back = await picture(page);
+  expect(back.boxes).toEqual(stood.boxes);
+  back.camera.forEach((x, i) => expect(x).toBeCloseTo(stood.camera[i]!, 6));
+});
+
+test('another project opened from the exploded view is framed as if it had been opened by itself', async ({ page }) => {
+  await openCar(page);
+  const openRacer = async () => {
+    await page.evaluate(() => window.__acwMockCore?.pickFolder('/projects/racer'));
+    await page.keyboard.press('Control+o');
+    await expect(page.getByRole('banner')).toContainText('racer');
+    await expect(canvas(page)).toHaveAttribute('data-bodies', '7');
+  };
+  await openRacer();
+  // The way back of the parts would take 600 ms.
+  await page.waitForTimeout(800);
+  const alone = await picture(page);
+  await page.evaluate(() => window.__acwMockCore?.pickFolder('/projects/buggy'));
+  await page.keyboard.press('Control+o');
+  await expect(canvas(page)).toHaveAttribute('data-bodies', String(BODIES));
+  await tool(page, 'Explode').click();
+  await expect(canvas(page)).toHaveAttribute('data-apart', '1.00');
+  await openRacer();
+  await page.waitForTimeout(800);
+  expect(await picture(page)).toEqual(alone);
+  await expect(apart(page)).toHaveCount(0);
+});
+
 test('a hidden part leaves the exploded view, and another mode or a waiting change ends it', async ({ page }) => {
   const { errors } = await openCar(page);
   await tool(page, 'Explode').click();
@@ -193,6 +242,16 @@ test('a hidden part leaves the exploded view, and another mode or a waiting chan
   await page.getByRole('menuitem', { name: 'Hide this part' }).click();
   await expect(canvas(page)).toHaveAttribute('data-bodies', String(BODIES - 1));
   await expect.poll(() => together(page)).toEqual([]);
+  // With one part left there is nothing to take apart, but the way out stays.
+  await page.keyboard.press('i');
+  await expect(canvas(page)).toHaveAttribute('data-bodies', '1');
+  await expect(tool(page, 'Explode')).toBeEnabled();
+  await tool(page, 'Explode').click();
+  await expect(apart(page)).toHaveCount(0);
+  await expect(tool(page, 'Explode')).toBeDisabled();
+  await page.keyboard.press('Shift+H');
+  await tool(page, 'Explode').click();
+  await expect(canvas(page)).toHaveAttribute('data-apart', '1.00');
 
   await mode(page, 'Design').click();
   await expect(apart(page)).toHaveCount(0);
@@ -252,6 +311,11 @@ test('the inspector shows a place, an element, a parameter and what is bought', 
   await expect(card(page, 'Inputs').locator('dl > div')).toHaveText([/Along\s*Y/, /Through X\s*wheelbase \/ 2/, /Through Y\s*0 mm/, /Through Z\s*axle_h/]);
   await expect(card(page, 'Result')).toContainText('215.00, 0.00, 45.00 mm');
   await expect(card(page, 'What stands on it').getByRole('row')).toHaveText([/Place\s*Part/, /wheel_fl\s*Wheel/, /wheel_fr\s*Wheel/]);
+  // Also when what is clicked was selected all along.
+  await clickAt(page, [215, -140, 45]);
+  await expect(inspector(page).getByRole('heading', { level: 2 })).toHaveText('wheel_fr');
+  await clickAt(page, [-215, -140, 45]);
+  await expect(inspector(page).getByRole('heading', { level: 2 })).toHaveText('wheel_rr');
   await row(page, 'wheelbase').click();
   await expect(inspector(page)).toContainText('Parameter of the layout');
   await expect(card(page, 'Used by').getByRole('row')).toHaveText([/Name\s*Kind/, /front_axle\s*Skeleton/, /rear_axle\s*Skeleton/]);
@@ -265,6 +329,18 @@ test('the inspector shows a place, an element, a parameter and what is bought', 
   await clickAt(page, [215, -140, 45]);
   await expect(inspector(page).getByRole('heading', { level: 2 })).toHaveText('wheel_fr');
   expect(errors).toEqual([]);
+});
+
+test('a right-click shows the part at the place it was clicked at', async ({ page }) => {
+  await openCar(page);
+  const [x, y] = await page.evaluate(() => window.__acwScene!.screenPoint([215, -140, 45]));
+  await canvas(page).click({ position: { x, y }, button: 'right' });
+  await expect(page.getByRole('menuitem', { name: 'Place by this face…' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(inspector(page).getByRole('heading', { level: 2 })).toHaveText('wheel_fr');
+  await row(page, 'wheel_rl').click({ button: 'right' });
+  await page.keyboard.press('Escape');
+  await expect(inspector(page).getByRole('heading', { level: 2 })).toHaveText('wheel_rl');
 });
 
 test('the assistant keeps its place beside the inspector, and comes forward when it waits', async ({ page }) => {

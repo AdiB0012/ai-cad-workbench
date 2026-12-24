@@ -56,7 +56,8 @@ export function registerLayoutActions(actions: Actions, core: CoreState, view: V
     id: 'layout.explode',
     label: () => 'layout.explode',
     title: () => 'layout.explodeTitle',
-    enabled: () => ready() && whyNotApart(core, view) === null,
+    // It also ends the exploded view, whatever is left in view.
+    enabled: () => ready() && (view.apart !== null || whyNotApart(core, view) === null),
     why: () => (core.project ? whyNotApart(core, view) : null),
     pressed: () => view.apart !== null,
     run: () => {
