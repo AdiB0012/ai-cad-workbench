@@ -1,10 +1,10 @@
 # Appendix A – Tool catalogue
 
-Dec 23, 2026
+Dec 24, 2026
 
 ## Document information
 
-**Version.** 0.38, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.39, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** F-201 and F-202, and the R1 requirements the tools serve. Appendix B is the feature graph the tools write. The R0 spike adds two lessons: what an untyped MCP server taught (ACW-13), and how names and references hold (ACW-17, ACW-18).
 
@@ -16,6 +16,16 @@ Dec 23, 2026
 - `spike/appendix-a/check_tools.py` checks every definition against the contract, the tool rules and Appendix B.
 
 From R1, each tool is defined once in Rust, and its schema, documentation and MCP descriptor are generated (NF-24). The generated schemas must accept the examples in this appendix.
+
+### Changes in version 0.39
+
+Version 0.39 puts text on a part (ACW-99, F-101, F-902). The spec has no requirement for it yet. The letters, what they are held by, the smallest size and that a mirror refuses text are agent choices; the owner can change them.
+
+| Area | Change |
+| --- | --- |
+| 2.12 Print checks | New check `text_size`, for a part with text. The sides of letters on a wall, and the corners and strokes of letters, are left out of the checks they do not concern. |
+| 2.29 Text on a face | New: the letters there are, how a text is placed and what is refused. |
+| 3. Catalogue | `add_text` is new and full: 50 full definitions. |
 
 ### Changes in version 0.38
 
@@ -531,7 +541,7 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 
 `check_printability` checks a part against the target it is made for (F-504, F-802). The limits come from the target and the rules engine, never from the model (AD-04). A finding is a warning or a failure; it never stops a change (AD-17). A note is no finding: the part prints as it is, but could be stronger.
 
-- **Which checks.** Without `checks`, every check that concerns the part. This version runs all nine that `checks` takes: `overhang`, `horizontal_hole`, `bridge`, `island`, `trapped_volume`, `min_wall`, `smallest_feature`, `sharp_corner` and `build_volume`. `sharp_corner` concerns a part once its main load is named, with `load` of `set_orientation` (2.24).
+- **Which checks.** Without `checks`, every check that concerns the part. This version runs all ten that `checks` takes: `overhang`, `horizontal_hole`, `bridge`, `island`, `trapped_volume`, `min_wall`, `smallest_feature`, `text_size`, `sharp_corner` and `build_volume`. `sharp_corner` concerns a part once its main load is named, with `load` of `set_orientation` (2.24), and `text_size` a part with text (2.29).
 - **The answer.** `target` names the target, and `version` the version of the part that was checked, its geometry hash (AD-14). `results` holds one result for each check, in the order of the check list above. A result says `pass`, `note`, `warn` or `fail`, with what was measured and its limit, and `faces` lists by name, sorted, the faces a finding is about. `unnamed_count` counts those that no feature named, and is left out when there are none. `accepted` names the checks whose warning the user accepted, and is left out when there is none (2.28). Their results still say `warn`.
 - **What hangs over.** The part is checked as it lies on the plate, standing on it at its lowest point. Each connected piece of surface that hangs over past the limit is a roof, and only one of these checks judges it:
   - `island`: it starts in mid-air, with nothing of the part under it. `count` says how many there are. One is a failure, since its first layer has nothing to lie on.
@@ -544,6 +554,8 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 - **Walls.** `min_wall` and `smallest_feature` measure how thick the part is across faces that stand within 45 degrees of the vertical as the part lies, level, as a nozzle draws a layer. They measure at points at most 0.5 mm apart, along each face's edges too; a large part spreads its points to stay within 20,000. A corner blunter than 45 degrees is not a thin wall, since the part of it under a limit is shorter than the limit; a sharper corner or a gentle taper is. `value_mm` is the thinnest wall found, left out when nothing was measured, such as on a part with no wall, and `limit_mm` the limit. `faces` lists by name, sorted, the faces on both sides of a wall under the limit. A wall exactly at the limit passes.
   - `min_wall` is the material's minimum wall in perimeters times the line width of the target's print settings, such as 2 × 0.42 = 0.84 mm for PLA on a P1S with a 0.4 mm nozzle. A thinner wall is a warning: it prints, but weak.
   - `smallest_feature` is one nozzle diameter. A thinner detail is a failure: the nozzle cannot draw it.
+- **Text.** `text_size` checks that the text on a part can be read once printed (2.29). `value_mm` is the height of a capital of the text that misses its smallest height by most, and `limit_mm` that smallest height. `count` says how many texts are too small, and `faces` names the faces they made. That is a warning. The smallest height is the larger of two: five nozzle diameters, and the height at which the thinnest stroke or hole of the text's letters is one and a half nozzle diameters wide. So an `e` needs larger text than an `L`. It is rounded up to a hundredth of a millimetre. Asked for by name on a part without text, it passes. The check reads the kept rebuild, so it needs no worker.
+- **What of a text the other checks leave out.** The sides of letters on a wall up to two nozzle diameters deep count as no overhang and no bridge, since a ledge that short prints by itself. The strokes of a text's letters, and the gaps between them, are no walls. The corners of letters are no sharp corners.
 - **Build volume.** The box around the part's bodies, as the part lies or turned a quarter turn about the vertical, against the usable volume of the target's printer (architecture, "Checks and targets"). `size_mm` is the box and `usable_mm` the usable volume, along X and Y of the plate and Z up. A box past a limit fails, and `excess_mm` gives the excess along each axis as the part lies, 0 where it fits. A box that fits but finds no place on the plate clear of the exclusion zones warns, and `zones` names them: the part fits only if its outline clears them. `turned` is true when the box fits only turned. The check reads the kept rebuild, so it needs no worker.
 - **Not checked.** A check the target cannot measure gives no result. `not_checked` names it with the reason, such as a printer imported from a slicer, which holds no line width. It is left out when every check ran.
 - **Orientation.** Without `orientation`, the part is checked as it lies: as `set_orientation` laid it down, or as modeled. `as_modeled` checks it as modeled whatever was chosen, and `best` as 2.24 says (F-506). A part that cannot lie on its face is `INVALID_INPUT` at `orientation`.
@@ -769,9 +781,23 @@ A warning of a print check holds a part at Modeled (AD-17). Some parts are fine 
 - **What it changes.** The part can become Checked and Print-ready. `checks_pass` of Verify holds (2.8). An accepted `overhang`, `horizontal_hole` or `bridge` means that the part prints with support, so the export for the slicer says to turn it on (2.14). An accepted `build_volume` does not make `fits_target` hold: the box still cannot say whether the part clears the zone (2.8).
 - **The reason** is the user's own text, up to 300 characters. The window shows it as text. No tool gives it to a model.
 
+### 2.29 Text on a face
+
+`add_text` engraves a label, a number or an arrow into a flat face, or raises it on one (ACW-99, F-101). The letters come from the app, so a project rebuilds the same on every computer, whatever fonts it has (AD-04, NF-09).
+
+- **The text** is one line of 1 to 60 characters. The app has the letters of western, central and northern European languages, with umlauts and accents, digits, common signs, and arrows: ← ↑ → ↓ and those to the corners. A character it does not have is `INVALID_INPUT` at `text`, and the message names it; nothing takes its place. There is one lettering, a rounded bold one, whose strokes are about as wide everywhere.
+- **It is data.** The text goes into the feature as typed, never into an expression, an id or a file name. An export is named after the part, not after what stands on it.
+- **Sizes.** `height_mm` is the height of a capital. `depth_mm` is how deep an `engraved` text is cut, or how far a `raised` one stands out.
+- **Where.** `at_mm` is a point in the face's frame (Appendix B, 4.2). `align` says which end of the text it holds, `left`, `center` or `right`, by default the center; up and down it is always at half a capital's height. `angle_deg` turns the text round the point, counter-clockwise as it is read. At 0, text on a wall stands upright, whichever way the wall faces, and on a floor or a roof it runs along the frame's first axis.
+- **All of it on the face.** A text that is wider or higher than its face is `INVALID_INPUT` and the message gives both sizes. One that fits but reaches past an edge or over a hole is refused too, with the letters that do. So is an engraved text cut through the part. Guided recovery offers a smaller height or depth.
+- **Too small to print** is a finding, not a refusal: `text_size` warns, and the user may accept it (2.12, 2.28).
+- **Copies.** A pattern copies text; each copy must lie on a face in the same plane. A mirror refuses it, also inside a pattern, since nobody can read the mirror image: leave it out of the mirror and give the other side a text of its own, such as `R` for `L`.
+- **The measurements** add `width_mm`, from the left edge of the first letter to the right edge of the last, and `detail_mm`, the thinnest stroke or hole of the letters.
+- **Faces.** An engraved text names `<id>.wall`, the sides of all its letters, and `<id>.floor`. A raised one names `<id>.outer` and `<id>.top`. A letter with a hole in it, such as an `O`, leaves a piece of the face inside, so later references to that face need `expect` `all` (Appendix B, 5.2).
+
 ## 3. Catalogue
 
-"Full" marks the 49 tools defined in full in `tools-v1.json`. They were chosen as the ones an R1 session calls most: reading the model, the clarify and plan steps, every F-101 feature, removing and naming, a new part, its target and removing it, the skeleton and the parts' places on it, naming the sizes, holes, pins, dovetails and snap fits, joints between two pieces, checks, how a part lies on the plate, standard parts, export, the file for the slicer and opening it there. `record_print` and `accept_warning` join them because the window calls them, and `apply_calibration` because the window's one click after a calibration calls it. The others have one-line entries and get full definitions in a later version.
+"Full" marks the 50 tools defined in full in `tools-v1.json`. They were chosen as the ones an R1 session calls most: reading the model, the clarify and plan steps, every F-101 feature, removing and naming, a new part, its target and removing it, the skeleton and the parts' places on it, naming the sizes, text, holes, pins, dovetails and snap fits, joints between two pieces, checks, how a part lies on the plate, standard parts, export, the file for the slicer and opening it there. `record_print` and `accept_warning` join them because the window calls them, and `apply_calibration` because the window's one click after a calibration calls it. The others have one-line entries and get full definitions in a later version.
 
 ### 3.1 Query
 
@@ -808,6 +834,7 @@ A warning of a print check holds a part at Modeled (AD-17). Some parts are fine 
 | `add_loft@1` | yes | propose | safe | Loft through two or more sketches; sides are named after the first sketch's entities. | F-101 |
 | `add_sweep@1` | yes | propose | safe | Sweep a sketch along a path sketch. | F-101 |
 | `add_boolean@1` | yes | propose | safe | Add, cut or intersect a helper body into a body; the helper body is used up. | F-101 |
+| `add_text@1` | yes | propose | safe | Engraves or raises a label, a number or an arrow on a flat face (ACW-99). All of it must lie on the face. A mirror refuses text: give the other side its own. | F-101, F-902 |
 | `delete_feature@1` | yes | propose | safe | Remove a feature. References to its names fail loudly and start guided recovery. | F-107 |
 | `set_alias@1` | yes | propose | safe | Give a face name a short alias, such as top. | F-106, F-110 |
 | `set_skeleton@1` | yes | propose | safe | Create or change a named plane, axis or point of the project's skeleton, or remove it when no kind is given (F-117). Its values may be expressions of parameters, such as wheelbase / 2. Parts stand on it with place_part, and move with it. | F-117, F-119, F-411 |

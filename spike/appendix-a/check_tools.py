@@ -80,6 +80,7 @@ FEATURE_TYPES = [
     "alignment_pin",
     "dovetail",
     "snap_fit",
+    "text",
 ]
 # A score runs from 0 to 100, 100 the best (Appendix A, 2.2).
 UNIT_SUFFIX = re.compile(r"_(mm|mm2|mm3|deg|g|g_mm2|pct|unit)$|(^|_)score$")
@@ -105,7 +106,7 @@ WHOLE_JOINTS = {"add_joint"}
 # Sizes that must be greater than zero.
 SIZE_FIELD = re.compile(
     r"^(radius|thickness|distance|distance2|spacing|diameter|depth|d|length|corner_radius"
-    r"|between_centres|across_flats|across_corners)_mm$"
+    r"|between_centres|across_flats|across_corners|height)_mm$"
 )
 REFERENCE_DEFS = {"face_ref", "face_name", "edge_pair", "named_edge_ref"}
 # Tools whose names resolve later, not when they are called: a plan names
@@ -117,7 +118,7 @@ LATER_REFERENCES = {"submit_plan"}
 NO_SIZES = {"set_orientation", "accept_warning"}
 TABLE_KINDS = ["heat_insert", "tapped", "captive_nut", "bearing_seat"]
 REQ_ID = re.compile(r"^(F|NF|D|UC|AC)-\d+$|^AD-\d+$")
-FULL_COUNT = 49
+FULL_COUNT = 50
 
 
 def load() -> dict[str, Any]:

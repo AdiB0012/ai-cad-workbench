@@ -8,8 +8,8 @@ file LICENSE beside this one holds both texts.
 This license covers the app's own code, data and documents. An installer also
 carries software by others. Each part keeps its own license, and the Commons
 Clause does not apply to it. Most are under permissive licenses, such as MIT,
-BSD and Apache 2.0. These ask for more. None of them was changed, and the
-folder licenses beside this file holds the texts it names.
+BSD and Apache 2.0. These ask for more. Only the font below was changed, and
+the folder licenses beside this file holds the texts it names.
 
 In the geometry kernel, the package cadquery-ocp-novtk of the bundled Python.
 Its libraries are separate files that can be replaced, in the folder
@@ -31,6 +31,16 @@ cadquery_ocp_novtk.libs and, in the AppImage, also in usr/lib:
   copyright The FreeType Project (https://freetype.org). All rights reserved.
 - libjpeg-turbo. This software is based in part on the work of the Independent
   JPEG Group.
+
+In the app itself, the letters it puts on parts
+(crates/acw-rules/data/lettering/letters.json):
+
+- Rounded Mplus 1c Bold 1.060. Copyright 2016 The Rounded M+ Project Authors.
+  SIL Open Font License 1.1 (licenses/OFL-1.1-Rounded-Mplus.txt), which the
+  changed letters stay under. Changed: the outlines are drawn as lines and
+  arcs, the letters stand further apart, and only some of them are kept
+  (tools/make_lettering.py).
+  Source: https://github.com/google/fonts/tree/main/ofl/mplusrounded1c
 
 Elsewhere:
 
