@@ -33,12 +33,13 @@ test('arrow keys pick a command, and a disabled one does not run', async ({ page
   await open(page);
   await page.keyboard.press('Control+K');
   await page.keyboard.type('switch mode');
-  await expect(titles(page)).toHaveText(['Switch to Assemble mode', 'Switch to Design mode', 'Switch to Print prep mode']);
-  await expect(options(page).nth(2).locator('kbd')).toHaveText(['Ctrl', '3']);
+  await expect(titles(page)).toHaveText(['Switch to Analyze mode', 'Switch to Assemble mode', 'Switch to Design mode', 'Switch to Print prep mode']);
+  await expect(options(page).nth(3).locator('kbd')).toHaveText(['Ctrl', '3']);
   await expect(options(page).nth(0)).toHaveAttribute('aria-selected', 'true');
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('ArrowDown');
-  await expect(options(page).nth(2)).toHaveAttribute('aria-selected', 'true');
+  await page.keyboard.press('ArrowDown');
+  await expect(options(page).nth(3)).toHaveAttribute('aria-selected', 'true');
   await page.keyboard.press('Enter');
   await expect(palette(page)).toBeHidden();
   await expect(page.getByRole('button', { name: 'Print prep' })).toHaveAttribute('aria-pressed', 'true');

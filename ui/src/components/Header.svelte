@@ -216,9 +216,22 @@
       min-width: 132px;
     }
   }
+  /* Four modes in German leave no room for the field's keys as well: its
+     tooltip names them. */
+  @media (max-width: 1100px) {
+    .start {
+      flex-basis: 140px;
+    }
+    .search :global(.tb) {
+      min-width: 122px;
+    }
+    .keys {
+      display: none;
+    }
+  }
   /* In a narrow window the names need the room: the field shrinks to its
      icon and keeps its name for a screen reader. */
-  @media (max-width: 960px) {
+  @media (max-width: 1020px) {
     .search :global(.tb) {
       min-width: 0;
       padding: 0 7px;
@@ -230,9 +243,6 @@
       height: 1px;
       overflow: hidden;
       clip-path: inset(50%);
-    }
-    .keys {
-      display: none;
     }
   }
 </style>
