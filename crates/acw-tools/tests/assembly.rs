@@ -27,6 +27,10 @@ struct Kernel {
     rebuilds: Arc<Mutex<Vec<String>>>,
     /// How many of the next rebuilds crash.
     crashes: Arc<Mutex<u32>>,
+    /// The measurements it was asked for (F-109).
+    queries: Arc<Mutex<Vec<Value>>>,
+    /// The error the next measurement stops with.
+    refuses: Arc<Mutex<Option<ToolError>>>,
 }
 
 impl Kernel {
@@ -77,6 +81,15 @@ impl Geometry for Kernel {
             json!({})
         };
         Ok(json!({ "part": part, "bodies": bodies, "references": [] }))
+    }
+
+    /// Every measurement is 6 mm.
+    fn query(&mut self, request: &Value) -> Result<Value, ToolError> {
+        self.queries.lock().unwrap().push(request.clone());
+        match self.refuses.lock().unwrap().take() {
+            Some(err) => Err(err),
+            None => Ok(json!({ "distance_mm": 6.0 })),
+        }
     }
 }
 
@@ -834,4 +847,195 @@ fn the_summary_names_a_broken_element_and_a_broken_place() {
         warnings,
         [("SKELETON_ERROR", "axle"), ("PLACE_ERROR", "nose")]
     );
+}
+
+/// `measure@1` from the window, and what the worker was asked.
+fn measure(path: &mut CommandPath, kernel: &Kernel, input: Value) -> (Envelope, Value) {
+    let request = Request {
+        tool: "measure",
+        input: &input,
+        confirmation: None,
+        at: AT,
+    };
+    let envelope = path.read(request, &mut MemoryLog::default());
+    path.registry().conforms("measure", &envelope).unwrap();
+    let asked = std::mem::take(&mut *kernel.queries.lock().unwrap());
+    assert!(asked.len() <= 1, "one measurement is one question");
+    (envelope, asked.into_iter().next().unwrap_or_default())
+}
+
+/// F-109: a part is measured where it stands when the call names its place,
+/// alone or against another part, and the worker gets finished places.
+#[test]
+fn parts_are_measured_where_they_stand() {
+    let kernel = Kernel::default();
+    let mut path = car(&kernel);
+    let at = |path: &mut CommandPath, place: &str| {
+        let pose = pose(path, place);
+        json!({ "rotation": pose.rotation, "move_mm": pose.move_mm })
+    };
+    let (front, rear) = (at(&mut path, "wheel_fl"), at(&mut path, "wheel_rl"));
+    let chassis = at(&mut path, "chassis");
+    let bore = json!({ "face": "bore[a].wall" });
+
+    // One part, in the project's axes.
+    let (alone, asked) = measure(
+        &mut path,
+        &kernel,
+        json!({ "part": "wheel", "place": "wheel_fl", "what": "bbox" }),
+    );
+    assert!(alone.ok && alone.warnings.is_empty(), "{alone:?}");
+    assert_eq!(asked["part"], "wheel");
+    assert_eq!(asked["measure"], json!({ "what": "bbox", "at": front }));
+
+    // The wheelbase, as the car has it: one part at two places.
+    let (wheelbase, asked) = measure(
+        &mut path,
+        &kernel,
+        json!({ "part": "wheel", "place": "wheel_fl", "to_place": "wheel_rl",
+                "what": "axis_distance", "refs": [bore, bore] }),
+    );
+    assert!(wheelbase.warnings.is_empty(), "{wheelbase:?}");
+    assert_eq!(wheelbase.affected, ["wheel"]);
+    assert_eq!(
+        asked["measure"],
+        json!({ "what": "axis_distance", "refs": [bore, bore], "at": front, "to": { "at": rear } })
+    );
+
+    // The gap between two parts: the worker gets both feature lists.
+    let (gap, asked) = measure(
+        &mut path,
+        &kernel,
+        json!({ "part": "wheel", "place": "wheel_fl", "to_part": "chassis",
+                "to_place": "chassis", "what": "distance" }),
+    );
+    assert!(gap.ok && gap.warnings.is_empty(), "{gap:?}");
+    assert_eq!(gap.affected, ["chassis", "wheel"]);
+    let other = &asked["measure"]["to"];
+    assert_eq!(asked["measure"]["at"], front);
+    assert_eq!(other["at"], chassis);
+    assert_eq!(other["part"]["part"], "chassis");
+    assert_eq!(other["part"]["features"][1]["id"], "floor");
+}
+
+/// A call about two parts that names no place measures them as modeled, and
+/// says so where a part stands somewhere: a number never hides that it is
+/// not the car's.
+#[test]
+fn two_parts_without_their_places_are_measured_as_modeled_and_it_says_so() {
+    let kernel = Kernel::default();
+    let mut path = car(&kernel);
+    let gap = json!({ "part": "wheel", "to_part": "chassis", "what": "distance" });
+    let (measured, asked) = measure(&mut path, &kernel, gap.clone());
+    assert!(measured.ok);
+    assert!(asked["measure"].get("at").is_none());
+    assert!(asked["measure"]["to"].get("at").is_none());
+    let said: Vec<_> = measured
+        .warnings
+        .iter()
+        .map(|w| (w.code.as_str(), w.part.as_deref().unwrap()))
+        .collect();
+    assert_eq!(said, [("AS_MODELED", "wheel"), ("AS_MODELED", "chassis")]);
+    let why = measured.warnings[0].message.as_deref().unwrap();
+    assert!(
+        why.ends_with("in place: wheel_fl, wheel_fr, wheel_rl, wheel_rr"),
+        "{why}"
+    );
+    let why = measured.warnings[1].message.as_deref().unwrap();
+    assert!(why.ends_with("in to_place: chassis"), "{why}");
+    // Parts that stand nowhere have no other way to be measured.
+    let mut apart = open(&parts(), &kernel);
+    assert_eq!(measure(&mut apart, &kernel, gap).0.warnings, []);
+}
+
+#[test]
+fn a_measurement_that_names_a_wrong_part_or_place_says_which() {
+    let kernel = Kernel::default();
+    let mut path = car(&kernel);
+    let face = json!({ "face": "floor.end" });
+    for (input, field, says) in [
+        (
+            json!({ "part": "chassis", "place": "wheel_fl", "what": "bbox" }),
+            "place",
+            "It stands at chassis",
+        ),
+        (
+            json!({ "part": "chassis", "to_part": "wheel", "to_place": "chassis", "what": "distance" }),
+            "to_place",
+            "It stands at wheel_fl, wheel_fr, wheel_rl, wheel_rr",
+        ),
+        (
+            json!({ "part": "chassis", "to_part": "wing", "what": "distance" }),
+            "to_part",
+            "there is no part",
+        ),
+        // What is of one part names no second one.
+        (
+            json!({ "part": "chassis", "to_part": "wheel", "what": "bbox" }),
+            "to_part",
+            "only a distance",
+        ),
+        (
+            json!({ "part": "wheel", "to_place": "wheel_fl", "what": "radius", "refs": [face] }),
+            "to_place",
+            "only a distance",
+        ),
+        (
+            json!({ "part": "chassis", "what": "distance" }),
+            "refs",
+            "two references, not 0",
+        ),
+        (
+            json!({ "part": "chassis", "to_part": "wheel", "what": "distance", "refs": [face] }),
+            "refs",
+            "none for the gap",
+        ),
+        (
+            json!({ "part": "chassis", "to_part": "wheel", "what": "angle" }),
+            "refs",
+            "two references, not 0",
+        ),
+        (
+            json!({ "part": "chassis", "what": "diameter" }),
+            "refs",
+            "one reference, not 0",
+        ),
+        (
+            json!({ "part": "chassis", "to_part": "chassis", "what": "distance" }),
+            "to_part",
+            "to itself",
+        ),
+    ] {
+        let (refused, asked) = measure(&mut path, &kernel, input.clone());
+        let err = refused
+            .error
+            .unwrap_or_else(|| panic!("{input} was measured"));
+        assert_eq!(err.code, ErrorCode::InvalidInput, "{input}: {err}");
+        assert_eq!(err.field.as_deref(), Some(field), "{input}: {err}");
+        assert!(err.message.contains(says), "{input}: {err}");
+        assert!(asked.is_null(), "{input} reached the worker");
+    }
+    let mut apart = open(&parts(), &kernel);
+    let input = json!({ "part": "nose", "place": "nose", "what": "bbox" });
+    let err = measure(&mut apart, &kernel, input).0.error.unwrap();
+    assert!(err.message.contains("nose has no place yet"), "{err}");
+}
+
+/// The worker says which of two parts an error is about.
+#[test]
+fn an_error_of_the_second_part_names_it() {
+    let kernel = Kernel::default();
+    let mut path = car(&kernel);
+    let gap = json!({ "part": "wheel", "place": "wheel_fl", "to_part": "chassis",
+                      "to_place": "chassis", "what": "distance" });
+    let stopped = |code| ToolError::new(code, "it stopped").at_feature("floor");
+    *kernel.refuses.lock().unwrap() = Some(stopped(ErrorCode::KernelFailed).in_part("chassis"));
+    let err = measure(&mut path, &kernel, gap.clone()).0.error.unwrap();
+    // `measure@1` has no kernel failure: the part cannot be measured.
+    assert_eq!(err.code, ErrorCode::InvalidInput);
+    assert_eq!(err.part.as_deref(), Some("chassis"));
+    assert!(err.message.starts_with("chassis does not rebuild"), "{err}");
+    *kernel.refuses.lock().unwrap() = Some(stopped(ErrorCode::KernelFailed));
+    let err = measure(&mut path, &kernel, gap).0.error.unwrap();
+    assert_eq!(err.part.as_deref(), Some("wheel"));
 }

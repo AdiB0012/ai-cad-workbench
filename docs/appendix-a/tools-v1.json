@@ -501,7 +501,7 @@
       "executor": [
         "core"
       ],
-      "summary": "The compact model summary the agent works from: parts, feature trees with names, parameters, the skeleton and the parts placed on it, targets, open warnings (F-307).",
+      "summary": "The model summary (F-307): parts, feature trees, parameters, the skeleton and the parts placed on it, targets, open warnings.",
       "requirements": [
         "F-307",
         "F-110",
@@ -620,7 +620,7 @@
       "executor": [
         "worker"
       ],
-      "summary": "Exact measurements of named faces, edges or a whole part from the kernel, never from the mesh (F-109): size, distance, angle, radius, area.",
+      "summary": "Exact measurements of named faces and edges, a part or two parts, from the kernel, never from the mesh (F-109). diameter also gives a hole's depth or a pin's length; axis_distance is between the centres of two holes, or from one to a side.",
       "requirements": [
         "F-109",
         "F-201"
@@ -643,7 +643,10 @@
               "angle",
               "radius",
               "area",
-              "thickness"
+              "thickness",
+              "length",
+              "diameter",
+              "axis_distance"
             ]
           },
           "refs": {
@@ -668,6 +671,15 @@
               ]
             },
             "maxItems": 2
+          },
+          "place": {
+            "$ref": "#/$defs/id"
+          },
+          "to_part": {
+            "$ref": "#/$defs/id"
+          },
+          "to_place": {
+            "$ref": "#/$defs/id"
           }
         }
       },
@@ -692,6 +704,23 @@
           },
           "thickness_mm": {
             "type": "number"
+          },
+          "length_mm": {
+            "type": "number"
+          },
+          "diameter_mm": {
+            "type": "number"
+          },
+          "depth_mm": {
+            "type": "number"
+          },
+          "along_mm": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 3,
+            "maxItems": 3
           }
         }
       },
@@ -704,19 +733,24 @@
       ],
       "example": {
         "input": {
-          "part": "chassis",
-          "what": "distance",
+          "part": "motor_mount",
+          "what": "axis_distance",
           "refs": [
             {
-              "face": "floor.start"
+              "face": "motor_screws[a].wall"
             },
             {
-              "face": "floor.end"
+              "face": "motor_screws[b].wall"
             }
           ]
         },
         "measure": {
-          "distance_mm": 3.0
+          "distance_mm": 16.0,
+          "along_mm": [
+            16.0,
+            0.0,
+            0.0
+          ]
         }
       }
     },
@@ -730,7 +764,7 @@
         "core",
         "worker"
       ],
-      "summary": "Names of the faces that match a description: by feature, role, surface type, normal or position. The agent picks references from the answer, never by index (F-106). A standard part's faces are listed only when feature names the add_standard_part feature, or the pattern or mirror that copied it.",
+      "summary": "Names of the faces that match a description (F-106): by feature, role, surface type, normal or position. A standard part's faces are listed only when feature names what added or copied it.",
       "requirements": [
         "F-106",
         "F-110"
@@ -880,7 +914,7 @@
         "worker",
         "rules"
       ],
-      "summary": "Volume, and an estimate of mass, centre of mass and inertia for the part's material, walls and infill (F-600). Density comes from the material in targets.lock.",
+      "summary": "Volume, and an estimate of mass, centre of mass and inertia for the part's material, walls and infill (F-600).",
       "requirements": [
         "F-600",
         "F-502"
@@ -5993,7 +6027,7 @@
         "rules"
       ],
       "fit_critical": true,
-      "summary": "The joints that fit where two pieces meet, such as the halves of a split part (F-507): how strong each kind is, whether it comes apart, glue or screws, and why a kind does not fit. One is recommended; add_joint builds it.",
+      "summary": "The joints that fit where two pieces meet (F-507): how strong each kind is, whether it comes apart, glue or screws, and why a kind does not fit. One is recommended.",
       "requirements": [
         "F-507",
         "F-503"

@@ -9,13 +9,15 @@
   import type { Theme, View } from '../lib/view.svelte';
   import { Framing } from '../lib/viewport/framing';
   import { MeshLoader, type LoadedBody } from '../lib/viewport/loader';
-  import { measure, refFor, type FaceRef, type Line, type Picked } from '../lib/viewport/measure';
+  import { measure, refFor, refForEdge, type Line, type Picked } from '../lib/viewport/measure';
   import { SMOOTH_LINES, type SmoothLines } from '../lib/viewport/mesh';
   import { at, share, snapped, stepFor } from '../lib/viewport/section';
   import {
     ViewportScene,
+    betweenFaces,
     hasWebGL2,
     type Axis,
+    type EdgeAt,
     type EdgesBetween,
     type FaceAt,
     type SceneColors,
@@ -35,6 +37,7 @@
   import AssembleBar from './AssembleBar.svelte';
   import DesignBar from './DesignBar.svelte';
   import DesignForm from './DesignForm.svelte';
+  import Measurements from './Measurements.svelte';
   import ShapeForm from './ShapeForm.svelte';
   import Icon from './Icon.svelte';
   import PrintBar from './PrintBar.svelte';
@@ -70,9 +73,9 @@
   let shownView = $state<StandardView | null>(null);
   /** Where the model begins and ends along the section's axis, in mm. */
   let extent = $state<[number, number] | null>(null);
-  /** Measuring: up to two picked faces, and what the core measured on them (F-109). */
+  /** Measuring: up to two picked faces or edges, and what the core measured on them (F-109). */
   let measuring = $state(false);
-  let picks = $state<{ at: FaceAt; picked: Picked<FaceRef> & { place: string | null } }[]>([]);
+  let picks = $state<{ at: Hit; picked: Picked & { place: string | null }; stamp: string }[]>([]);
   /** How many of them the scene draws, for tests. */
   let highlighted = $state(0);
   let lines = $state<Line[]>([]);
@@ -94,7 +97,7 @@
   let elements = $state(0);
 
   /** What the scene shows under a canvas point: a face, or an edge by the two faces it lies between. */
-  type Hit = NonNullable<ReturnType<ViewportScene['pickEdgeOrFace']>>;
+  type Hit = FaceAt | EdgeAt;
 
   /** In Print prep, how the part lies on its plate (F-506, F-801). */
   const onPlate = $derived(view.mode === 'print' ? plateOf(core.plates, shownPart?.id) : null);
@@ -207,15 +210,25 @@
     return { faces, edges };
   }
 
-  /** Picks the face under the canvas point `x`, `y`; a third pick starts again. */
+  /** Whether the view shows `body` turned but has no place to measure it at: on its plate (F-506). */
+  const turnedIn = ({ place, pose }: Stand) =>
+    place === null && (pose?.rotation.some((row, i) => row.some((c, j) => Math.abs(c - (i === j ? 1 : 0)) > 1e-9)) ?? false);
+
+  /** Picks the edge or face under the canvas point `x`, `y` to be measured; a third pick starts again. */
   function pickAt(x: number, y: number): void {
-    const at = scene?.pick(x, y);
+    const at = scene?.pickEdgeOrFace(x, y);
     const body = at ? bodyOf(at.body) : null;
     if (!at || !body) {
       return;
     }
-    const picked = { part: body.part, place: body.place, ref: refFor(body.faces, at.face) };
-    picks = [...(picks.length >= 2 ? [] : picks), { at, picked }];
+    const ref = 'face' in at ? refFor(body.faces, at.face) : refForEdge(body.faces, at.faces);
+    const picked = { part: body.part, place: body.place, turned: turnedIn(body), ref };
+    picks = [...(picks.length >= 2 ? [] : picks), { at, picked, stamp: stampOf(body) }];
+  }
+
+  /** What the values measured on `body` rest on: the shape of its whole part, and where that stands. */
+  function stampOf({ part, pose }: Stand): string {
+    return JSON.stringify([core.meshes.find((m) => m.part === part)?.bodies.map((b) => b.handle), pose]);
   }
 
   /** Whether the viewport waits for a click on a piece of a joint (F-507). */
@@ -258,10 +271,23 @@
     if (!there || core.recovery) menu.joint = null;
   });
 
+  /** Where the face or edge that `ref` names is in the body `key`, or `null` when it is not there. */
+  function found(ref: Picked['ref'], { key, handle, faces }: Stand): Hit | null {
+    const carrying = (name: string) => faces.findIndex((names) => names.includes(name));
+    if (!ref) return null;
+    if ('face' in ref) {
+      const face = carrying(ref.face);
+      return face >= 0 ? { body: key, face } : null;
+    }
+    const [a, b] = [carrying(ref.edge[0]), carrying(ref.edge[1])];
+    const edges = core.meshes.flatMap((mesh) => mesh.bodies).find((body) => body.handle === handle)?.edges ?? [];
+    return edges.some(([f, g]) => (f === a && g === b) || (f === b && g === a)) ? { body: key, faces: [a, b] } : null;
+  }
+
   /**
    * After the model or what shows of it changed: each pick finds its face
-   * again by name in its part's new mesh, at the same place, or is dropped,
-   * also with a part the user hid. The measurements follow.
+   * or edge again by name in its part's new mesh, at the same place, or is
+   * dropped, also with a part the user hid. The measurements follow.
    */
   function keepPicks(): void {
     if (picks.length === 0) {
@@ -269,19 +295,18 @@
     }
     const shown = shownStands();
     const kept = picks.flatMap(({ at, picked }) => {
-      const name = picked.ref?.face;
-      for (const { key, faces } of shown.filter((s) => s.part === picked.part && s.place === picked.place)) {
-        if (key === at.body) {
-          return [{ at, picked }];
+      for (const body of shown.filter((s) => s.part === picked.part && s.place === picked.place)) {
+        if (body.key === at.body) {
+          return [{ at, picked, stamp: stampOf(body) }];
         }
-        const face = name ? faces.findIndex((names) => names.includes(name)) : -1;
-        if (face >= 0) {
-          return [{ at: { body: key, face }, picked }];
+        const now = found(picked.ref, body);
+        if (now) {
+          return [{ at: now, picked: { ...picked, turned: turnedIn(body) }, stamp: stampOf(body) }];
         }
       }
       return [];
     });
-    if (kept.some((k, i) => k.at.body !== picks[i]?.at.body) || kept.length !== picks.length) {
+    if (kept.some((k, i) => k.stamp !== picks[i]?.stamp) || kept.length !== picks.length) {
       picks = kept;
     }
   }
@@ -813,7 +838,10 @@
     if (!labelled) return [];
     const names = nameLabels(
       measuring
-        ? picks.flatMap(({ at, picked: { ref } }) => (ref ? [{ reference: ref, faces: [at], edges: [] }] : []))
+        ? picks.flatMap(({ at, picked: { ref } }) => {
+            const where = 'face' in at ? { faces: [at], edges: [] } : { faces: [], edges: [betweenFaces(at)] };
+            return ref ? [{ reference: ref, ...where }] : [];
+          })
         : // A picked part has no name beside it: its whole body is marked.
           pickedRefs.flatMap((selected) => (selected.reference ? [{ reference: selected.reference, ...marks([selected]) }] : [])),
     );
@@ -835,7 +863,7 @@
     return () => removes.forEach((remove) => remove());
   });
 
-  // The picked faces show over their bodies, and the core measures them.
+  // The picked faces and edges show over their bodies, and the core measures them.
   $effect(() => {
     scene?.setPicked(picks.map((p) => p.at));
     highlighted = scene?.picked ?? 0;
@@ -851,11 +879,13 @@
         lines = [];
         return;
       }
-      void measure(chosen, (input) => core.read('measure', input)).then((result) => {
-        if (ticket === asked) {
-          lines = result;
-        }
-      });
+      // What was measured on other picks goes at once: the next values may take a moment.
+      lines = [];
+      const show = (now: Line[]) => {
+        if (ticket === asked) lines = now;
+        return ticket === asked;
+      };
+      void measure(chosen, (input) => core.read('measure', input), show).then(show);
     });
   });
 
@@ -884,16 +914,6 @@
     scene?.setColors(colors());
   });
 </script>
-
-{#snippet measurements(shown: Line[])}
-  <ul class="lines" role="status">
-    {#each shown as line, i (i)}
-      <li class:failed={line.key === 'viewport.measureFailed' || line.key === 'viewport.measureOnePart' || line.key === 'viewport.measureNoName' || line.key === 'viewport.measureNoAnswer'}>
-        {t(line.key, line.params)}
-      </li>
-    {/each}
-  </ul>
-{/snippet}
 
 <div class="viewport" bind:this={host}>
   <canvas
@@ -958,16 +978,11 @@
           <ul class="picked">
             {#each picks as { picked }, i (i)}
               {#if picked.ref}
-                <li>
-                  {t(picked.ref.expect ? 'viewport.measurePickedAll' : 'viewport.measurePicked', {
-                    part: picked.part,
-                    name: picked.ref.face,
-                  })}
-                </li>
+                <li>{selectionLabel({ part: picked.place ?? picked.part, kind: 'face' in picked.ref ? 'face' : 'edge', reference: picked.ref })}</li>
               {/if}
             {/each}
           </ul>
-          {@render measurements(lines)}
+          <Measurements {lines} />
           <ActionButton id="measure.clear" variant="text" />
         {/if}
       </section>
@@ -979,7 +994,7 @@
             <li>{selectionLabel(selected)}</li>
           {/each}
         </ul>
-        {#if menu.measured.length > 0}{@render measurements(menu.measured)}{/if}
+        {#if menu.measured.length > 0}<Measurements lines={menu.measured} />{/if}
         <ActionButton id="selection.clear" variant="text" />
       </section>
     {/if}
@@ -1223,13 +1238,6 @@
   }
   .picked {
     color: var(--muted);
-    overflow-wrap: anywhere;
-  }
-  .lines li {
-    font-variant-numeric: tabular-nums;
-  }
-  .lines .failed {
-    color: var(--bad);
     overflow-wrap: anywhere;
   }
   /* Above the "made for" line. */

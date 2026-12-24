@@ -221,15 +221,36 @@ test('a click picks the part at one place and marks the face at all of them', as
   await expect(canvas(page)).toHaveAttribute('data-bodies', '3');
 });
 
-test('two places of one part are not measured as one part', async ({ page }) => {
-  await assemble(page);
+test('parts are measured where they stand, also one part at two places (F-109)', async ({ page }) => {
+  const { errors } = await assemble(page);
   await page.getByRole('button', { name: 'Measure', exact: true }).click();
-  const measured = page.getByRole('region', { name: 'Measurement' });
+  const measured = page.getByRole('region', { name: 'Measurements' });
+  const values = measured.getByRole('status').getByRole('listitem');
   await clickAt(page, WHEEL_FR);
-  await expect(measured).toContainText('Area');
+  await expect(values).toHaveText(['Area: 8100.00 mm²']);
+  await expect(measured).toContainText('wheel_fr: body.end');
+  // The other right wheel: its outside is in line with this one's, and 340 mm lie between them.
   await clickAt(page, [-215, -140, 45]);
-  await expect(measured).toContainText('Pick both faces at one place of the part');
   await expect(canvas(page)).toHaveAttribute('data-picked', '2');
+  await expect(values).toHaveText(['Shortest distance: 340.00 mm', 'Angle: 0.00°', 'Gap between the parts: 340.00 mm']);
+
+  // An edit that moves only the wheels measures again.
+  await row(page, 'wheelbase').click();
+  await form(page, 'wheelbase').getByLabel('Value', { exact: true }).fill('500 mm');
+  await page.keyboard.press('Enter');
+  await expect(values.last()).toHaveText('Gap between the parts: 410.00 mm');
+  await undo(page).click();
+  await expect(values.last()).toHaveText('Gap between the parts: 340.00 mm');
+
+  // The nose starts where the chassis ends, 180 mm before the middle.
+  await clickAt(page, [0, 0, 26]);
+  await clickAt(page, [280, 0, 60]);
+  await expect(values.last()).toHaveText('Gap between the parts: 0.00 mm, they touch or overlap');
+  // The wing stands nowhere yet: the panel says how it was measured.
+  await clickAt(page, [0, 0, 26]);
+  await clickAt(page, [0, 90, 20]);
+  await expect(values.first()).toHaveText('rear_wing has no place yet, so it is measured as modeled.');
+  expect(errors).toEqual([]);
 });
 
 test('a build that places parts shows them at their new places before Accept', async ({ page }) => {

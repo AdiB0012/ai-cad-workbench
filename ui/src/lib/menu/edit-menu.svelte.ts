@@ -117,10 +117,11 @@ export class EditMenu {
   async measure(core: CoreState, target: Target): Promise<void> {
     const ticket = (this.asked += 1);
     const picks: Picked[] = target.references.map((ref) => ({ part: target.part, ref }));
-    const lines = await measure(picks, (input) => core.read('measure', input));
-    if (ticket === this.asked) {
-      this.measured = lines;
-    }
+    const show = (lines: Line[]) => {
+      if (ticket === this.asked) this.measured = lines;
+      return ticket === this.asked;
+    };
+    show(await measure(picks, (input) => core.read('measure', input), show));
   }
 
   /** Drops what was measured: it was about another selection or model. */

@@ -9,7 +9,6 @@ use crate::registry::{Example, Tool, Validate};
 use crate::spec::{Effect, Group, Risk, Runs, ToolSpec};
 use crate::types::*;
 
-/// A face's surface type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 #[schemars(inline)]
@@ -22,7 +21,7 @@ pub enum Surface {
     Other,
 }
 
-/// A face's outward normal, along a base axis.
+/// Which way a face faces.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[schemars(inline)]
 pub enum Normal {
@@ -96,7 +95,7 @@ pub struct FindFacesInput {
     pub surface: Option<Surface>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub normal: Option<Normal>,
-    /// Faces near this point of the part, in millimetres.
+    /// Faces near this point of the part.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub near_mm: Option<[Length; 3]>,
 }
@@ -133,7 +132,7 @@ impl Tool for FindFaces {
         risk: Risk::Safe,
         executor: &[Runs::Core, Runs::Worker],
         fit_critical: false,
-        summary: "Names of the faces that match a description: by feature, role, surface type, normal or position. The agent picks references from the answer, never by index (F-106). A standard part's faces are listed only when feature names the add_standard_part feature, or the pattern or mirror that copied it.",
+        summary: "Names of the faces that match a description (F-106): by feature, role, surface type, normal or position. A standard part's faces are listed only when feature names what added or copied it.",
         requirements: &["F-106", "F-110"],
         errors: &[
             ErrorCode::InvalidInput,

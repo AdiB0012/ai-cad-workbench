@@ -517,7 +517,7 @@ test('measuring and asking the AI work on the selection', async ({ page }) => {
   await expect(selection.getByRole('status')).toHaveCount(0);
   await menuAt(page, FRONT_EDGE);
   await entries(page).filter({ hasText: 'Measure' }).click();
-  await expect(selection.getByRole('status')).toHaveText('Size along X, Y and Z: 60.00 × 0.00 × 0.00 mm');
+  await expect(selection.getByRole('status')).toHaveText('Length: 60.00 mm');
 
   // Faces and edges together: only what takes both.
   await clickAt(page, TOP, { modifiers: ['Shift'] });

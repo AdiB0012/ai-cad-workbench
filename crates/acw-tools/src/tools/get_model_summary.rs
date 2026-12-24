@@ -11,7 +11,6 @@ use crate::types::Id;
 
 pub struct GetModelSummary;
 
-/// How much the summary holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 #[schemars(inline)]
@@ -105,7 +104,7 @@ impl Tool for GetModelSummary {
         risk: Risk::Safe,
         executor: &[Runs::Core],
         fit_critical: false,
-        summary: "The compact model summary the agent works from: parts, feature trees with names, parameters, the skeleton and the parts placed on it, targets, open warnings (F-307).",
+        summary: "The model summary (F-307): parts, feature trees, parameters, the skeleton and the parts placed on it, targets, open warnings.",
         requirements: &["F-307", "F-110", "F-117"],
         errors: &[ErrorCode::InvalidInput],
     };
