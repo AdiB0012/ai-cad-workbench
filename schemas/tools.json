@@ -1462,7 +1462,7 @@
               {
                 "items": {
                   "additionalProperties": false,
-                  "description": "One point in the plane's frame, such as a hole's centre. Its id names the\nfaces made there (Appendix B, 5.1).",
+                  "description": "A point in the plane's frame. Its id names the faces made there\n(Appendix B, 5.1).",
                   "properties": {
                     "at_mm": {
                       "$ref": "#/$defs/point_mm"
@@ -1499,7 +1499,7 @@
           },
           "diameter_mm": {
             "$ref": "#/$defs/positive_length_mm",
-            "description": "The pin's diameter, the same for both ends; the rules engine makes\nthe hole wider by the fit. An alignment pin takes a dowel pin size:\n2, 2.5, 3, 4, 5, 6, 8, 10, 12, 16 or 20 mm."
+            "description": "The pin's diameter. An alignment pin takes a dowel pin size: 2, 2.5, 3,\n4, 5, 6, 8, 10, 12, 16 or 20 mm."
           },
           "end": {
             "description": "Which end of the joint the call builds.",
@@ -1517,7 +1517,7 @@
             ]
           },
           "fit": {
-            "description": "How a joint fits: the fit table's clearance its female end takes.",
+            "description": "How the joint fits.",
             "oneOf": [
               {
                 "const": "press",
@@ -1544,7 +1544,7 @@
           },
           "length_mm": {
             "$ref": "#/$defs/positive_length_mm",
-            "description": "How far the pin stands out of its face, the same for both ends; the\nrules engine makes the hole deeper by the fit."
+            "description": "How far the pin stands out of its face."
           },
           "on": {
             "$ref": "#/$defs/face_ref",
@@ -1634,7 +1634,7 @@
         "F-101"
       ],
       "risk": "safe",
-      "summary": "Alignment pin and socket pair by size and fit class (F-503). Each end is a call on its own part, with the same diameter, length and fit: end pin builds the pins, end hole the sockets. The diameter is a dowel pin size (ISO 8734); the rules engine adds its chamfer at the pin's tip and the socket's mouth, and makes the socket wider and deeper by the fit from the part's fit table in targets.lock (AD-04, AD-13).",
+      "summary": "Alignment pin and socket pair by size and fit class (F-503). Each end is a call on its own part, with the same diameter, length and fit: end pin builds the pins, end hole the sockets. The diameter is a dowel pin size (ISO 8734); the rules engine adds its chamfer at the pin's tip and the socket's mouth, and makes the socket wider and deeper by the fit from the part's fit table (AD-04, AD-13).",
       "version": 1
     },
     {
@@ -1982,7 +1982,7 @@
           },
           "depth_mm": {
             "$ref": "#/$defs/positive_length_mm",
-            "description": "The tail's height, the same for both ends; the rules engine makes\nthe slot deeper by the fit."
+            "description": "The tail's height."
           },
           "end": {
             "description": "Which end of the dovetail the call builds.",
@@ -2000,7 +2000,7 @@
             ]
           },
           "fit": {
-            "description": "How a joint fits: the fit table's clearance its female end takes.",
+            "description": "How the joint fits.",
             "oneOf": [
               {
                 "const": "press",
@@ -2042,7 +2042,7 @@
           },
           "width_mm": {
             "$ref": "#/$defs/positive_length_mm",
-            "description": "The width at the face, the same for both ends; 4 times the depth\nwhen left out."
+            "description": "The width at the face; 4 times the depth when left out."
           }
         },
         "required": [
@@ -2125,7 +2125,7 @@
         "F-101"
       ],
       "risk": "safe",
-      "summary": "A dovetail joint by size and fit class (F-503). Each end is a call on its own part, with the same run, depth, width and fit: end tail builds a rail standing on the face, widening along 60 degree flanks; end slot cuts the slot it slides into, which the rules engine makes wider, deeper and longer by the fit from the part's fit table in targets.lock (AD-04, AD-13).",
+      "summary": "A dovetail joint by size and fit class (F-503). Each end is a call on its own part, with the same run, depth, width and fit: end tail builds a rail standing on the face, widening along 60 degree flanks; end slot cuts the slot it slides into, which the rules engine makes wider, deeper and longer by the fit from the part's fit table (AD-04, AD-13).",
       "version": 1
     },
     {
@@ -2632,7 +2632,7 @@
               {
                 "items": {
                   "additionalProperties": false,
-                  "description": "One point in the plane's frame, such as a hole's centre. Its id names the\nfaces made there (Appendix B, 5.1).",
+                  "description": "A point in the plane's frame. Its id names the faces made there\n(Appendix B, 5.1).",
                   "properties": {
                     "at_mm": {
                       "$ref": "#/$defs/point_mm"
@@ -2693,7 +2693,7 @@
             "$ref": "#/$defs/intent"
           },
           "kind": {
-            "description": "The kinds of hole. Every kind but `plain` gets its numbers from the fit\ntable.",
+            "description": "Every kind but `plain` gets its numbers from the fit table.",
             "enum": [
               "plain",
               "clearance",
@@ -2832,7 +2832,7 @@
         "F-505"
       ],
       "risk": "safe",
-      "summary": "Holes by kind (F-503). The AI names the kind and size; the rules engine takes the diameter from the part's fit table in targets.lock, and for inserts, tapped holes, captive nuts and bearing seats the depth too (AD-04, AD-13). Only a plain hole takes a diameter.",
+      "summary": "Holes by kind (F-503). The rules engine takes the diameter from the part's fit table, and for inserts, tapped holes, captive nuts and bearing seats the depth too (AD-04, AD-13). Only a plain hole takes a diameter.",
       "version": 1
     },
     {
@@ -3759,7 +3759,7 @@
               {
                 "items": {
                   "additionalProperties": false,
-                  "description": "One point in the plane's frame, such as a hole's centre. Its id names the\nfaces made there (Appendix B, 5.1).",
+                  "description": "A point in the plane's frame. Its id names the faces made there\n(Appendix B, 5.1).",
                   "properties": {
                     "at_mm": {
                       "$ref": "#/$defs/point_mm"
@@ -3796,7 +3796,7 @@
           },
           "diameter_mm": {
             "$ref": "#/$defs/positive_length_mm",
-            "description": "The pin's diameter, the same for both ends; the rules engine makes\nthe hole wider by the fit. An alignment pin takes a dowel pin size:\n2, 2.5, 3, 4, 5, 6, 8, 10, 12, 16 or 20 mm."
+            "description": "The pin's diameter. An alignment pin takes a dowel pin size: 2, 2.5, 3,\n4, 5, 6, 8, 10, 12, 16 or 20 mm."
           },
           "end": {
             "description": "Which end of the joint the call builds.",
@@ -3814,7 +3814,7 @@
             ]
           },
           "fit": {
-            "description": "How a joint fits: the fit table's clearance its female end takes.",
+            "description": "How the joint fits.",
             "oneOf": [
               {
                 "const": "press",
@@ -3841,7 +3841,7 @@
           },
           "length_mm": {
             "$ref": "#/$defs/positive_length_mm",
-            "description": "How far the pin stands out of its face, the same for both ends; the\nrules engine makes the hole deeper by the fit."
+            "description": "How far the pin stands out of its face."
           },
           "on": {
             "$ref": "#/$defs/face_ref",
@@ -3931,7 +3931,7 @@
         "F-101"
       ],
       "risk": "safe",
-      "summary": "Pin joints by size and fit class (F-503). Each end is a call on its own part, with the same diameter, length and fit: end pin builds the pins as given; end hole cuts the holes they go into, which the rules engine makes wider and deeper by the fit from the part's fit table in targets.lock (AD-04, AD-13).",
+      "summary": "Pin joints by size and fit class (F-503). Each end is a call on its own part, with the same diameter, length and fit: end pin builds the pins as given; end hole cuts the holes they go into, which the rules engine makes wider and deeper by the fit from the part's fit table (AD-04, AD-13).",
       "version": 1
     },
     {
@@ -4476,7 +4476,7 @@
               {
                 "items": {
                   "additionalProperties": false,
-                  "description": "One point in the plane's frame, such as a hole's centre. Its id names the\nfaces made there (Appendix B, 5.1).",
+                  "description": "A point in the plane's frame. Its id names the faces made there\n(Appendix B, 5.1).",
                   "properties": {
                     "at_mm": {
                       "$ref": "#/$defs/point_mm"
@@ -4527,7 +4527,7 @@
             ]
           },
           "fit": {
-            "description": "How a joint fits: the fit table's clearance its female end takes.",
+            "description": "How the joint fits.",
             "oneOf": [
               {
                 "const": "press",
@@ -4554,7 +4554,7 @@
           },
           "length_mm": {
             "$ref": "#/$defs/positive_length_mm",
-            "description": "How far the barb's square underside stands from the face: the\nlength of arm that bends. The lead runs on past it to the arm's\ntip. The same for both ends."
+            "description": "How far the barb's square underside stands from the face: the\nlength of arm that bends. The lead runs on past it to the arm's tip."
           },
           "on": {
             "$ref": "#/$defs/face_ref",
@@ -4569,7 +4569,7 @@
           },
           "undercut_mm": {
             "$ref": "#/$defs/positive_length_mm",
-            "description": "How far the barb reaches past the arm, the same for both ends: how\nfar the arm bends as it snaps in. The rules engine makes the catch\ndeeper by the fit."
+            "description": "How far the barb reaches past the arm: how far the arm\nbends as it snaps in."
           },
           "use": {
             "description": "The arm is sized to the strain limit, for repeated use to 60 % of it.",
@@ -4588,7 +4588,7 @@
           },
           "width_mm": {
             "$ref": "#/$defs/positive_length_mm",
-            "description": "The arm's width across its bending, the same for both ends; 5 mm or\nmore prints well. The rules engine makes the catch wider by the fit."
+            "description": "The arm's width across its bending; 5 mm or more prints well."
           }
         },
         "required": [
@@ -4692,7 +4692,7 @@
         "F-101"
       ],
       "risk": "safe",
-      "summary": "Cantilever snap fits by size, use and fit class (F-503). Each end is a call on its own part, with the same length, width, undercut and fit: end hook builds arms with a barb, whose thickness the rules engine sizes from the part's material so the arm bends within its strain limit; end catch cuts the pockets the barbs drop into, which the rules engine makes wider, longer and deeper by the fit from the part's fit table in targets.lock (AD-04, AD-13).",
+      "summary": "Cantilever snap fits by size, use and fit class (F-503). Each end is a call on its own part, with the same length, width, undercut and fit: end hook builds arms with a barb, whose thickness the rules engine sizes from the part's material so the arm bends within its strain limit; end catch cuts the pockets the barbs drop into, which the rules engine makes wider, longer and deeper by the fit from the part's fit table (AD-04, AD-13).",
       "version": 1
     },
     {
@@ -4861,7 +4861,7 @@
               {
                 "items": {
                   "additionalProperties": false,
-                  "description": "One point in the plane's frame, such as a hole's centre. Its id names the\nfaces made there (Appendix B, 5.1).",
+                  "description": "A point in the plane's frame. Its id names the faces made there\n(Appendix B, 5.1).",
                   "properties": {
                     "at_mm": {
                       "$ref": "#/$defs/point_mm"
@@ -8149,7 +8149,7 @@
           },
           "set": {
             "additionalProperties": true,
-            "description": "Input fields of the feature's add tool, with their new values. The\ncore merges them into the feature's current inputs and checks the\nresult with that add tool (`Registry::read`), so every rule of the\nadd tool holds: units, bounds, and no raw diameter or table depth on\na fit-critical hole. A refusal is INVALID_INPUT. A field set to null\nis left out of the feature.",
+            "description": "Input fields of the feature's add tool, with their new values. Every\nrule of that tool holds here too. A field set to null is left out of\nthe feature.",
             "minProperties": 1,
             "type": "object"
           },

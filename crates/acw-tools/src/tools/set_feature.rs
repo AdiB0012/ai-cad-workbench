@@ -14,12 +14,9 @@ use crate::types::*;
 pub struct SetFeatureInput {
     pub part: Id,
     pub id: Id,
-    /// Input fields of the feature's add tool, with their new values. The
-    /// core merges them into the feature's current inputs and checks the
-    /// result with that add tool (`Registry::read`), so every rule of the
-    /// add tool holds: units, bounds, and no raw diameter or table depth on
-    /// a fit-critical hole. A refusal is INVALID_INPUT. A field set to null
-    /// is left out of the feature.
+    /// Input fields of the feature's add tool, with their new values. Every
+    /// rule of that tool holds here too. A field set to null is left out of
+    /// the feature.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(extend("minProperties" = 1))]
     pub set: Option<serde_json::Map<String, serde_json::Value>>,

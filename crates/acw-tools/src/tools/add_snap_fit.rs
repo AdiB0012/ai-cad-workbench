@@ -45,15 +45,12 @@ pub struct AddSnapFitInput {
     /// is as long as the barb's lead that way.
     pub toward_deg: Angle,
     /// How far the barb's square underside stands from the face: the
-    /// length of arm that bends. The lead runs on past it to the arm's
-    /// tip. The same for both ends.
+    /// length of arm that bends. The lead runs on past it to the arm's tip.
     pub length_mm: PositiveLength,
-    /// The arm's width across its bending, the same for both ends; 5 mm or
-    /// more prints well. The rules engine makes the catch wider by the fit.
+    /// The arm's width across its bending; 5 mm or more prints well.
     pub width_mm: PositiveLength,
-    /// How far the barb reaches past the arm, the same for both ends: how
-    /// far the arm bends as it snaps in. The rules engine makes the catch
-    /// deeper by the fit.
+    /// How far the barb reaches past the arm: how far the arm
+    /// bends as it snaps in.
     pub undercut_mm: PositiveLength,
     /// The arm is sized to the strain limit, for repeated use to 60 % of it.
     #[serde(rename = "use")]
@@ -145,7 +142,7 @@ impl Tool for AddSnapFit {
         risk: Risk::Safe,
         executor: &[Runs::Rules, Runs::Worker],
         fit_critical: true,
-        summary: "Cantilever snap fits by size, use and fit class (F-503). Each end is a call on its own part, with the same length, width, undercut and fit: end hook builds arms with a barb, whose thickness the rules engine sizes from the part's material so the arm bends within its strain limit; end catch cuts the pockets the barbs drop into, which the rules engine makes wider, longer and deeper by the fit from the part's fit table in targets.lock (AD-04, AD-13).",
+        summary: "Cantilever snap fits by size, use and fit class (F-503). Each end is a call on its own part, with the same length, width, undercut and fit: end hook builds arms with a barb, whose thickness the rules engine sizes from the part's material so the arm bends within its strain limit; end catch cuts the pockets the barbs drop into, which the rules engine makes wider, longer and deeper by the fit from the part's fit table (AD-04, AD-13).",
         requirements: &["F-503", "F-501", "F-101"],
         errors: &FEATURE_ERRORS,
     };

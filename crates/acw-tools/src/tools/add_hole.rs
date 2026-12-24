@@ -20,8 +20,7 @@ use crate::types::{BBox, FaceRef, Id, Intent, Point, PositiveLength, Roof, Value
 
 pub struct AddHole;
 
-/// The kinds of hole. Every kind but `plain` gets its numbers from the fit
-/// table.
+/// Every kind but `plain` gets its numbers from the fit table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 #[schemars(inline)]
@@ -57,8 +56,8 @@ impl HoleKind {
     }
 }
 
-/// One point in the plane's frame, such as a hole's centre. Its id names the
-/// faces made there (Appendix B, 5.1).
+/// A point in the plane's frame. Its id names the faces made there
+/// (Appendix B, 5.1).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(inline)]
@@ -441,7 +440,7 @@ impl Tool for AddHole {
         risk: Risk::Safe,
         executor: &[Runs::Rules, Runs::Worker],
         fit_critical: true,
-        summary: "Holes by kind (F-503). The AI names the kind and size; the rules engine takes the diameter from the part's fit table in targets.lock, and for inserts, tapped holes, captive nuts and bearing seats the depth too (AD-04, AD-13). Only a plain hole takes a diameter.",
+        summary: "Holes by kind (F-503). The rules engine takes the diameter from the part's fit table, and for inserts, tapped holes, captive nuts and bearing seats the depth too (AD-04, AD-13). Only a plain hole takes a diameter.",
         requirements: &["F-503", "F-501", "F-101", "F-505"],
         errors: &FEATURE_ERRORS,
     };
