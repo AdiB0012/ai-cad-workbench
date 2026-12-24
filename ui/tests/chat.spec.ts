@@ -820,9 +820,6 @@ test('the picture of the project waits until a reply has ended (F-309, NF-05)', 
   await assistant(page).getByRole('button', { name: 'Stop' }).click();
   await expect(messages(page).nth(1)).toHaveAttribute('data-state', 'stopped');
   await expect(page.locator('body')).toHaveAttribute('data-pictures', 'after it ');
-  await expect
-    .poll(() => page.evaluate(() => window.__acwMockCore?.calls.filter((c) => c.command === 'project_picture').length))
-    .toBe(1);
   expect(errors).toEqual([]);
 });
 

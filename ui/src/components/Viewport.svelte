@@ -498,8 +498,14 @@
   /** How long the model stays as it is before its picture is drawn. */
   const PICTURE_WAIT_MS = 1000;
 
-  /** Draws `bodies` as the picture of the project in `folder`, and hands it to the core. Without it the list still works. */
-  async function keepPicture(current: ViewportScene, bodies: SceneBody[], folder: string): Promise<void> {
+  /** Names the model whose picture was drawn last (`pictureKey`). */
+  let pictured = '';
+
+  /**
+   * Draws `bodies`, which `key` names, as the picture of the project in
+   * `folder`, and hands it to the core. Without it the list still works.
+   */
+  async function keepPicture(current: ViewportScene, bodies: SceneBody[], folder: string, key: string): Promise<void> {
     try {
       const canvas = await current.picture(bodies);
       const png = await new Promise<Blob | null>((resolve) => (canvas ? canvas.toBlob(resolve) : resolve(null)));
@@ -508,6 +514,9 @@
       // Such as when the graphics driver was reset meanwhile.
       console.error('the picture of the project could not be drawn:', err);
     }
+    // The core takes a picture of the open project alone. One that came too
+    // late is drawn again when the project is next open.
+    if (core.project?.folder !== folder && pictured === key) pictured = '';
   }
 
   /** The bytes of `blob` in base64. */
@@ -733,7 +742,6 @@
   // steps draws one, and it shows the whole model, whatever the view hides.
   // It also waits for a reply that streams: nobody waits for the picture, and
   // on a slow graphics card it would hold up the Stop button (F-309, NF-05).
-  let pictured = '';
   const replying = $derived(core.chat.turn !== null);
   $effect(() => {
     const current = scene;
@@ -756,7 +764,7 @@
         return;
       }
       pictured = key;
-      void keepPicture(current, loaded, folder);
+      void keepPicture(current, loaded, folder, key);
     }, PICTURE_WAIT_MS);
     return () => clearTimeout(later);
   });

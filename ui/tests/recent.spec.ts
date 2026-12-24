@@ -84,10 +84,11 @@ test('one click on the start page goes on with the last project', async ({ page 
   expect(errors).toEqual([]);
 });
 
-test('the page does not wait for the graphics card to draw the picture (NF-05)', async ({ page }) => {
-  // Counted, not timed, so it holds on a computer of any speed. A graphics
-  // card that is busy until the test lets it go, and a list of the calls
-  // that would keep the page waiting for it.
+/**
+ * A graphics card that is busy until the test lets it go, and a list of the
+ * calls that would keep the page waiting for it. To call before the app opens.
+ */
+async function busyCard(page: Page) {
   await page.addInitScript(() => {
     const gpu = (window.__gpu = { busy: true, asked: 0, waits: [] as string[] });
     const gl = WebGL2RenderingContext.prototype;
@@ -113,6 +114,11 @@ test('the page does not wait for the graphics card to draw the picture (NF-05)',
       return (drawImage as (...args: unknown[]) => void).apply(this, args);
     };
   });
+}
+
+test('the page does not wait for the graphics card to draw the picture (NF-05)', async ({ page }) => {
+  // Counted, not timed, so it holds on a computer of any speed.
+  await busyCard(page);
   const { errors } = await open(page);
   await recent(page, [GEARBOX]);
   await cards(page).getByRole('button', { name: 'Open gearbox' }).click();
@@ -124,6 +130,33 @@ test('the page does not wait for the graphics card to draw the picture (NF-05)',
   await page.evaluate(() => (window.__gpu.busy = false));
   await expect.poll(async () => (await argsOf(page, 'project_picture'))?.length).toBe(1);
   expect(await page.evaluate(() => window.__gpu.waits)).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test('a picture that comes after its project closed is drawn again when it opens', async ({ page }) => {
+  await busyCard(page);
+  const { errors } = await open(page);
+  // The list has a picture already, of the model as it was once.
+  await recent(page, [{ ...GEARBOX, picture: 'older' }]);
+  const enter = () => cards(page).getByRole('button', { name: 'Open gearbox' }).click();
+  const close = async () => {
+    await trigger(page).click();
+    await menu(page).getByRole('menuitem', { name: 'Close project' }).click();
+    await expect(cards(page)).toHaveCount(1);
+  };
+  const pictures = async () => (await argsOf(page, 'project_picture'))?.length;
+  await enter();
+  await expect.poll(() => page.evaluate(() => window.__gpu.asked)).toBeGreaterThan(0);
+  await close();
+  // The core takes no picture of a project that is not open.
+  await page.evaluate(() => (window.__gpu.busy = false));
+  await expect.poll(pictures).toBe(1);
+  await expect(cards(page).locator('img')).toHaveCount(0);
+
+  await enter();
+  await expect.poll(pictures).toBe(2);
+  await close();
+  await expect(cards(page).locator('img')).toBeVisible();
   expect(errors).toEqual([]);
 });
 
