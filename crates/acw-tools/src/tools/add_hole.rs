@@ -357,8 +357,8 @@ pub struct AddHoleInput {
     /// Only for plain, clearance and captive_nut holes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub roof: Option<Roof>,
-    /// One layer closes the narrower hole over a counterbore, nut or seat,
-    /// so that it prints without support; drilled out after the print.
+    /// Prints without support: a layer to drill out closes the narrower hole
+    /// over a counterbore or nut; a seat's shoulder is built in steps.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub bridge: bool,
 }
@@ -493,7 +493,8 @@ pub struct HoleMeasure {
     /// A bearing seat's opening through its shoulder
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub opening_d_mm: Option<f64>,
-    /// How thick the layer is that closes a hole with a bridge
+    /// How thick the layer is that closes a hole with a bridge, or each step
+    /// of a bearing seat's shoulder
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bridge_mm: Option<f64>,
     /// Where the numbers came from, such as default:bambu-lab-p1s/petg; input

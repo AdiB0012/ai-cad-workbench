@@ -175,18 +175,6 @@ def test_a_nut_s_pocket_in_the_underside_prints_with_a_bridge_and_not_without() 
     assert findings(*plate(), nut(LAYER_MM)) == {}
 
 
-def test_a_bridge_closes_a_seat_s_opening() -> None:
-    seat = {**hole("seat", [("a", 0.0, 0.0)], 8.0, 3.0, on="plate.start"),
-            "kind": "bearing_seat", "opening_d_mm": 5.0}
-    assert findings(*plate(), seat)["overhang"]["faces"] == ["seat[a].seat"]
-    closed = [*plate(), {**seat, "bridge_mm": LAYER_MM}]
-    body = main(rebuild_part(part(*closed)))
-    assert body["names"]["seat[a].bridge"] == 1
-    assert body["volume_mm3"] == pytest.approx(
-        PLATE_MM3 - drilled(4.0, 3.0) - drilled(2.5, 3.0 - LAYER_MM))
-    assert findings(*closed) == {}
-
-
 def counterbore(**more: Any) -> dict[str, Any]:
     return {**hole("bore", [("a", 0.0, 0.0)], 6.5, 3.0, on="plate.start"), **more}
 

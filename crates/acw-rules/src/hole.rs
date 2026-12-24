@@ -130,6 +130,69 @@ pub fn sacrificial_mm(layer_mm: Option<f64>, nozzle_mm: f64) -> f64 {
     step(SACRIFICIAL_LAYERS * layer_mm.unwrap_or(LAYER_NOZZLES * nozzle_mm))
 }
 
+/// How much of a step's edge may hang over the opening of a seat, in nozzle
+/// diameters: what the printability checks allow a ledge
+/// (`data/printability.toml`, `bridge.ledge_nozzles`).
+const STEP_LEDGE_NOZZLES: f64 = 2.0;
+
+/// How far each side of a step reaches into the round opening, in mm. A side
+/// that only touches the circle leaves faces that meet in a point.
+const STEP_OVERLAP_MM: f64 = 0.02;
+
+/// How the shoulder of a bearing's seat is built so that it prints without
+/// support when it faces down (F-505). A sacrificial layer would not do: the
+/// smallest seat is 10.2 mm wide, more than prints as one bridge, and where
+/// a second seat faces the first, its opening runs through the layer.
+///
+/// Instead the shoulder closes in steps of one layer, and nothing has to be
+/// drilled out. The first layer leaves a square open that is as wide as the
+/// opening and whose corners reach into the seat's wall. So it is four short,
+/// straight bridges from wall to wall, and the bearing sits flat on them. The
+/// next layer leaves an octagon open, whose corners hold on to the square,
+/// and so on, until the round opening hangs over by no more than a ledge that
+/// prints.
+///
+/// - nophead, "Buried nuts and hanging holes", 2014-03-17: a square, then an
+///   octagon, one layer each, over a hanging hole
+///   (<https://hydraraptor.blogspot.com/2014/03/buried-nuts-and-hanging-holes.html>,
+///   read 2026-12-24).
+/// - Hackaday, "Look ma, no support for my floating holes", 2020-05-17:
+///   polygons that bridge chords, each layer closer to the hole
+///   (<https://hackaday.com/2020/05/17/look-ma-no-support-for-my-floating-holes>,
+///   read 2026-12-24).
+/// - Hackaday, "3D printing bores without support", 2023-05-28: the same
+///   steps, as parts from Prusa Research have them
+///   (<https://hackaday.com/2023/05/28/3d-printing-bores-without-support>,
+///   read 2026-12-24).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ShoulderSteps {
+    /// How wide each step is open, across its flat sides.
+    pub across_mm: f64,
+    /// How many sides the opening of each step has, from the seat on.
+    pub sides: Vec<u32>,
+}
+
+/// The steps of a seat's shoulder with an opening `opening_d_mm` wide,
+/// printed with a nozzle of `nozzle_mm`.
+pub fn shoulder_steps(opening_d_mm: f64, nozzle_mm: f64) -> ShoulderSteps {
+    const MOST_SIDES: u32 = 64;
+    let mut sides = vec![4];
+    let mut last = 4;
+    // What a polygon round the opening leaves of it at the corners is widest
+    // in the middle: the radius less its part along the next side.
+    while opening_d_mm / 2.0 * (1.0 - (std::f64::consts::PI / f64::from(last)).cos())
+        > STEP_LEDGE_NOZZLES * nozzle_mm
+        && last < MOST_SIDES
+    {
+        last *= 2;
+        sides.push(last);
+    }
+    ShoulderSteps {
+        across_mm: step(opening_d_mm - 2.0 * STEP_OVERLAP_MM),
+        sides,
+    }
+}
+
 /// The steps per mm a size is kept to: a micrometre, well below what a
 /// printer makes and above the rounding noise of adding table values
 /// (NF-21).
@@ -215,9 +278,11 @@ impl HoleKind {
         matches!(self, Self::Clearance | Self::CaptiveNut)
     }
 
-    /// Whether a sacrificial bridge ([`SACRIFICIAL_LAYERS`]) can close a hole
-    /// of this kind where it gets narrower, or over its floor. An insert's
-    /// and a tapped hole take a metal part right from the face.
+    /// Whether a hole of this kind can be made to print without support where
+    /// it gets narrower, or over its floor: a sacrificial bridge
+    /// ([`SACRIFICIAL_LAYERS`]) closes it there, and a bearing seat's
+    /// shoulder is built in steps ([`ShoulderSteps`]). An insert's and a
+    /// tapped hole take a metal part right from the face.
     pub fn takes_bridge(self) -> bool {
         matches!(self, Self::Clearance | Self::CaptiveNut | Self::BearingSeat)
     }

@@ -4,7 +4,7 @@ Dec 24, 2026
 
 ## Document information
 
-**Version.** 0.44, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.45, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** F-201 and F-202, and the R1 requirements the tools serve. Appendix B is the feature graph the tools write. The R0 spike adds two lessons: what an untyped MCP server taught (ACW-13), and how names and references hold (ACW-17, ACW-18).
 
@@ -16,6 +16,14 @@ Dec 24, 2026
 - `spike/appendix-a/check_tools.py` checks every definition against the contract, the tool rules and Appendix B.
 
 From R1, each tool is defined once in Rust, and its schema, documentation and MCP descriptor are generated (NF-24). The generated schemas must accept the examples in this appendix.
+
+### Changes in version 0.45
+
+Version 0.45 lets a bearing's seat print without support when it opens downward (ACW-202, F-505).
+
+| Area | Change |
+| --- | --- |
+| 2.13 Holes by kind | `bridge` on a `bearing_seat` builds the shoulder in steps, with nothing to drill out. `bridge_mm` is the height of a step then. |
 
 ### Changes in version 0.44
 
@@ -636,7 +644,7 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 - **A default fit table** gives each hole the `FIT_UNCALIBRATED` warning, with the part and the feature (F-501). `set_feature` on a hole by kind gives it too, and so does a pattern or a mirror that copies one, at the copying feature.
 - **The numbers follow the target.** A new target, a `refresh` after a calibration or an edit of a parameter changes them at the next rebuild, with the part's version (AD-14). Nothing in the graph changes.
 - **Faces.** Each hole names its faces by its point: `<id>[<point>].wall`, and `.floor` for a blind hole. A captive nut adds `.nut`, the faces of its pocket. A bearing seat names its floor `.seat`, the shoulder the bearing sits on, and the hole through it `.opening` (Appendix B, 5.1).
-- **Roofs and bridges** (F-505). `roof` closes a hole that prints on its side with a teardrop or a flat top. `toward_deg` says which way is up as the part prints, from the first axis of the face's frame. The diameter stays the kind's. A `heat_insert`, a `tapped` and a `bearing_seat` hole refuse it. `bridge` closes the narrower hole over a counterbore, a nut's pocket or a bearing's seat with one layer, to drill out after the print; `bridge_mm` says how thick it is. A `heat_insert` and a `tapped` hole refuse it. The flat sides are `.roof`, and the layer's inner side is `.bridge` (Appendix B, 4.3).
+- **Roofs and bridges** (F-505). `roof` closes a hole that prints on its side with a teardrop or a flat top. `toward_deg` says which way is up as the part prints, from the first axis of the face's frame. The diameter stays the kind's. A `heat_insert`, a `tapped` and a `bearing_seat` hole refuse it. `bridge` closes the narrower hole over a counterbore or a nut's pocket with one layer, to drill out after the print; `bridge_mm` says how thick it is. In a `bearing_seat` it builds the shoulder in steps of that height instead, which print as short, straight bridges and stay. That also helps a seat with another one opposite, whose opening runs through both. A `heat_insert` and a `tapped` hole refuse `bridge`. The flat sides are `.roof`, and the layer's inner side and the steps are `.bridge` (Appendix B, 4.3).
 
 ### 2.14 Handing a part to the slicer
 

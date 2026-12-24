@@ -191,6 +191,9 @@ class Names:
         self.faces: dict[str, list[TopoDS_Face]] = {}
         # Why a name stopped resolving: name -> the feature that removed it.
         self.lost: dict[str, str] = {}
+        # A flat face that its feature makes in several pieces -> how many.
+        # Together they are the one face its name stands for (`resolve`).
+        self.pieces: dict[str, int] = {}
 
     def add(self, name: str, faces: Iterable[TopoDS_Shape]) -> None:
         """Give `faces` the name `name`, as well as any names they have."""
@@ -204,6 +207,7 @@ class Names:
             self.add(name, faces)
         for name, feature in other.lost.items():
             self.lost.setdefault(name, feature)
+        self.pieces.update(other.pieces)
 
     def carry(self, history: History, result: TopoDS_Shape, feature: str) -> None:
         """Move every name to the faces its faces became in `result`."""
@@ -248,7 +252,9 @@ class Names:
         return {name: len(self.faces[name]) for name in sorted(self.faces)}
 
     def resolve(self, name: str, expect: Expect, feature: str) -> list[TopoDS_Face]:
-        """The faces named `name`, or the error that stops the rebuild."""
+        """The faces named `name`, or the error that stops the rebuild. A
+        face its feature made in pieces is one face, until a later feature
+        splits it further."""
         faces = self.faces.get(name, [])
         if not faces:
             if name in self.lost:
@@ -256,7 +262,7 @@ class Names:
             else:
                 detail = "no feature made a face with this name"
             raise RebuildError("REF_NOT_FOUND", feature, detail, reference=name)
-        if expect == "one" and len(faces) > 1:
+        if expect == "one" and len(faces) > self.pieces.get(name, 1):
             raise RebuildError(
                 "REF_AMBIGUOUS", feature,
                 f"expected one face, found {len(faces)} pieces", reference=name,
