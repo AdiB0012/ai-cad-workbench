@@ -146,6 +146,7 @@
       menu.naming = false;
       view.layoutForm = null;
       view.lastPart = null;
+      view.historyFilter = { part: null, by: 'all' };
       view.recording = null;
       menu.joint = null;
       if (view.dialog === 'joint') view.closeDialog();

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { called, open } from './app';
+import { called, open, steps } from './app';
 
 // Print records (F-903, AD-14): the Prints section of the part in view,
 // "Mark as printed…" as one undo step, and a record that turns outdated
@@ -13,7 +13,6 @@ const prints = (page: Page) => panel(page).getByRole('region', { name: 'Prints' 
 const records = (page: Page, part: string) =>
   prints(page).getByRole('list', { name: `Prints of ${called(part)}, newest first` }).locator('li[data-print]');
 const form = (page: Page, part: string) => prints(page).getByRole('group', { name: `Record a print of ${called(part)}` });
-const steps = (page: Page) => page.getByRole('list', { name: 'Steps, newest first' }).getByRole('listitem');
 
 async function openProject(page: Page, name = 'gearbox') {
   const opened = await open(page);
@@ -58,7 +57,7 @@ test('a print is recorded as one undo step, and an edit makes it outdated (F-903
     },
   ]);
   await page.getByRole('tab', { name: 'History' }).click();
-  await expect(steps(page).first()).toHaveText('Mark Motor mount as printed');
+  await expect(steps(page).first()).toHaveText('Printed');
 
   // A thicker plate is another version: the record stays, outdated (AD-14).
   const expression = panel(page).getByRole('group', { name: 'base_t' }).getByRole('textbox', { name: 'Expression of base_t' });

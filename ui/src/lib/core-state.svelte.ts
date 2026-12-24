@@ -71,6 +71,7 @@ import type {
   WindowInfo,
 } from './core';
 import { learnNames } from './names.svelte';
+import { Timeline } from './timeline.svelte';
 
 /** How often a resync asks again while patches keep overtaking it. */
 const RESYNC_TRIES = 3;
@@ -105,7 +106,9 @@ export class CoreState {
   places = $state<PlaceView[]>([]);
   /** How each part lies on the plate it is made for (F-506, F-801): the core's plates slice. */
   plates = $state<OnPlate[]>([]);
-  history = $state<History>({ undo: [], redo: [] });
+  history = $state<History>({ undo: [], redo: [], stamp: 0, reading: false });
+  /** Every change, print and export of the project, in all its sessions (F-213). The History tab brings it up to date. */
+  readonly timeline = new Timeline((since) => this.core.invoke('history_read', { since }));
   recovery = $state<RecoveryView | null>(null);
   /** What the viewport draws: each part's meshes, or why it has none (F-109). */
   meshes = $state<PartMesh[]>([]);
@@ -577,6 +580,16 @@ export class CoreState {
 
   redo(): Promise<boolean> {
     return this.run('edit_redo', () => ({ based_on: this.project?.revision ?? 0 }));
+  }
+
+  /** Goes back to before the step `entry` of the timeline: it and all after it are undone (F-205). */
+  undoTo(entry: number): Promise<boolean> {
+    return this.run('edit_undo', () => ({ based_on: this.project?.revision ?? 0, to: entry }));
+  }
+
+  /** Makes the undone step `entry` again, with those before it. */
+  redoTo(entry: number): Promise<boolean> {
+    return this.run('edit_redo', () => ({ based_on: this.project?.revision ?? 0, to: entry }));
   }
 
   dismissFailure(): void {

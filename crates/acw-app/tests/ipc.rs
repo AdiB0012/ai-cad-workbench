@@ -268,3 +268,68 @@ fn a_part_s_meshes_are_built_after_the_open_in_a_patch_of_their_own() {
     // It is not tried again.
     assert!(rx.recv_timeout(Duration::from_millis(300)).is_err());
 }
+
+/// F-213, AC-05: the window reads the timeline by a command of its own, and
+/// a patch says that the earlier sessions are in it.
+#[test]
+fn the_timeline_answers_after_a_restart_and_a_step_goes_back() {
+    let (app, window) = app(Instant::now());
+    let rx = patches(&app);
+    let read =
+        |since: Value| invoke_with(&window, "history_read", json!({ "since": since })).unwrap();
+    assert_eq!(read(Value::Null)["entries"], json!([]));
+
+    let dir = tempfile::TempDir::new().unwrap();
+    let folder = json!({ "folder": dir.path().join("gearbox").to_str().unwrap() });
+    invoke_with(&window, "project_create", folder.clone()).unwrap();
+    let edit = |value: &str| {
+        let slices = invoke(&window, "project_snapshot").unwrap()["slices"].clone();
+        let edit = json!({
+            "tool": "set_parameter", "input": { "name": "base_t", "value": value },
+            "label": format!("base_t = {value}"), "based_on": slices["project"]["revision"],
+        });
+        let done = invoke_with(&window, "edit_call", edit).unwrap();
+        assert_eq!(done["result"]["ok"], true, "{done}");
+    };
+    edit("4 mm");
+    edit("5 mm");
+    let page = read(Value::Null);
+    assert_eq!(page["entries"].as_array().unwrap().len(), 2, "{page}");
+    assert_eq!(page["entries"][1]["kind"], "change");
+    assert_eq!(page["entries"][1]["by"], "hand");
+    assert_eq!(page["entries"][1]["step"], "undo");
+
+    // Only what changed comes with the stamp the window has.
+    let stamp = page["stamp"].clone();
+    assert_eq!(read(stamp.clone())["entries"], json!([]));
+    let slices = invoke(&window, "project_snapshot").unwrap()["slices"].clone();
+    assert_eq!(slices["history"]["stamp"], stamp);
+    let back = json!({
+        "based_on": slices["project"]["revision"], "to": page["entries"][0]["id"],
+    });
+    invoke_with(&window, "edit_undo", back).unwrap();
+    let changed = read(stamp);
+    assert_eq!(changed["whole"], false);
+    assert_eq!(changed["entries"].as_array().unwrap().len(), 2, "{changed}");
+    assert_eq!(changed["entries"][0]["step"], "redo");
+
+    invoke(&window, "project_close").unwrap();
+    assert_eq!(read(Value::Null)["entries"], json!([]));
+    while rx.try_recv().is_ok() {}
+    invoke_with(&window, "project_open", folder).unwrap();
+    let mut history = Value::Null;
+    while history["reading"] != false {
+        history = next(&rx)["set"]["history"].clone();
+    }
+    let page = read(Value::Null);
+    assert_eq!(page["stamp"], history["stamp"]);
+    let labels: Vec<&Value> = page["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| &e["label"])
+        .collect();
+    assert_eq!(labels, ["base_t = 4 mm", "base_t = 5 mm"]);
+    assert_eq!(page["entries"][0]["step"], Value::Null);
+    assert!(page["entries"][0]["undone"].is_string(), "{page}");
+}

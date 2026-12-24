@@ -22,6 +22,7 @@ pub mod first_run;
 pub mod fit_flag;
 pub mod fixes;
 pub mod geometry;
+pub mod history;
 pub mod keys;
 pub mod lifecycle;
 pub mod materials;
@@ -172,6 +173,7 @@ pub fn builder<R: Runtime>(builder: tauri::Builder<R>, shell: Shell) -> tauri::B
             commands::recent_picture,
             commands::edit_undo,
             commands::edit_redo,
+            commands::history_read,
             commands::edit_call,
             commands::edit_preview,
             commands::edit_calls,

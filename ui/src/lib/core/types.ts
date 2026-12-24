@@ -296,6 +296,68 @@ export interface History {
   undo: string[];
   /** What redo would make again, next first. */
   redo: string[];
+  /** The timeline's stamp: another one says that it changed (architecture, "Timeline"). 0 without a project. */
+  stamp: number;
+  /** The project's earlier sessions are still being read. */
+  reading: boolean;
+}
+
+/** Who made a change: the user, the assistant, a script, another program, or a fix the user picked (AC-05). */
+export type ChangeSource = 'hand' | 'ai_turn' | 'script' | 'mcp_client' | 'recovery';
+
+/** What an entry of the timeline changed of a part; no features when it was about the part as a whole. */
+export interface Touched {
+  part: string;
+  features: string[];
+}
+
+/** What an entry of the timeline is: a step of the undo history, the user's word on a print, or a file that was written. */
+export type HistoryWhat =
+  | { kind: 'change' }
+  | { kind: 'print'; result: 'ok' | 'failed'; note: string | null; version: string }
+  | {
+      kind: 'export';
+      tool: string;
+      /** For a plain export: `3mf`, `step` or `stl`. */
+      format: string | null;
+      /** Its path in the project folder. */
+      file: string | null;
+      /** The slicer that opened it, if one did. */
+      slicer: string | null;
+    };
+
+/** One entry of the timeline (F-213). */
+export type HistoryEntry = HistoryWhat & {
+  /** A higher one is later. It stays while the project is open. */
+  id: number;
+  /** When, as RFC 3339 in UTC. */
+  at: string;
+  by: ChangeSource;
+  /** What the step was called when it was made; empty for an export of the assistant. */
+  label: string;
+  parts: Touched[];
+  /** The parameters it set, renamed or deleted. */
+  parameters: string[];
+  /** Whether undo or redo still reaches it. */
+  step: 'undo' | 'redo' | null;
+  /** When it was undone, while it is. */
+  undone: string | null;
+  /** The app ended before it was saved, and the user kept the files without it (F-115). */
+  lost: boolean;
+  /** The conversation an assistant's entry came from, by its id (D-11). */
+  chat: string | null;
+};
+
+/** What the core answers to `history_read`. */
+export interface HistoryPage {
+  /** Whether it holds the whole timeline, and not only what changed. */
+  whole: boolean;
+  stamp: number;
+  reading: boolean;
+  /** How many lines of the logs could not be read. */
+  broken: number;
+  /** Oldest first. */
+  entries: HistoryEntry[];
 }
 
 /** A crash's edits, waiting for the user (F-115). */
@@ -359,7 +421,9 @@ export type SelectTarget =
   | { edge: { handle: string; faces: [number, number]; part?: string } }
   | { part: { part: string } }
   /** All that these features made, together: those that place one kind of bought part. */
-  | { features: { part: string; feature: string }[] };
+  | { features: { part: string; feature: string }[] }
+  /** What an entry of the history changed: these features, or the whole part where they show nothing. */
+  | { changed: Touched[] };
 
 /** What the window shows. Each slice has its own store in the UI. */
 export interface Slices {
@@ -2272,8 +2336,12 @@ export interface Commands {
   recent_remove: { args: { folder: string }; result: Applied };
   /** A project's picture, a PNG in base64, or `null` while it has none. */
   recent_picture: { args: { folder: string }; result: string | null };
-  edit_undo: { args: { based_on: number }; result: Applied };
-  edit_redo: { args: { based_on: number }; result: Applied };
+  /** Takes back the last step; with `to`, every step down to that entry of the timeline, itself included. */
+  edit_undo: { args: { based_on: number; to?: number }; result: Applied };
+  /** Makes the last undone step again; with `to`, every one up to that entry. */
+  edit_redo: { args: { based_on: number; to?: number }; result: Applied };
+  /** What changed in the timeline since the stamp `since`, or all of it. It waits for no other command. */
+  history_read: { args: { since: number | null }; result: HistoryPage };
   /** The tools the right-click menu may offer, with their input schemas (F-120). */
   tools_list: { args: NoArgs; result: MenuTool[] };
   /**
