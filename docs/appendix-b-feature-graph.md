@@ -4,7 +4,7 @@ Dec 24, 2026
 
 ## Document information
 
-**Version.** 0.24, draft for review. It completes Pflichtenheft version 0.3, section 5, and architecture version 0.2, "Geometry worker, feature graph and stable references". A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.25, draft for review. It completes Pflichtenheft version 0.3, section 5, and architecture version 0.2, "Geometry worker, feature graph and stable references". A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** The R0 reference tests ACW-17 (inside one part) and ACW-18 (between two parts), in `spike/references/`. Their README has the measurements behind the rules in section 5.
 
@@ -15,6 +15,14 @@ Dec 24, 2026
 - `spike/appendix-b/check_graph.py` checks a part file against the schema and the rules in section 6.
 
 From R1, the schema in `schemas/` is generated from the Rust definition, and it must accept the same files (NF-24).
+
+### Changes in version 0.25
+
+Version 0.25 says when a shell is refused (ACW-200, F-101).
+
+| Area | Change |
+| --- | --- |
+| 4.3 | A shell has the wall it was asked for everywhere, or it stops with `KERNEL_FAILED`. A corner rounded more tightly than the wall is thick has no inner face. |
 
 ### Changes in version 0.24
 
@@ -424,6 +432,8 @@ A loft runs through its profiles in their order. With `ruled`, and through two p
 A fillet or chamfer blends each named edge together with the edges tangent to it, as the kernel does. Every new face along that chain takes the name of the edge reference, so a reference to the top edge of a box with rounded corners rounds the whole rim. Two references whose edges lie on one chain are refused with `INVALID_INPUT`.
 
 A shell with no opened face would give no hollow, so `open` names one face at least. A shell's names stay on the outside of the part. Inward, the faces the shell leaves alone keep their names, and the face offset from a face named `n` is `f.inner[n]`. Outward, `n` moves to the face offset from it, and the original face, now inside, becomes `f.inner[n]`. The kernel cannot open a face that meets a kept face smoothly, as a rim rounded before the shell does. The rebuild then stops with `KERNEL_FAILED` and names both faces. Round such a rim after the shell.
+
+The wall of a shell is as thick as `thickness` everywhere, or the rebuild stops with `KERNEL_FAILED` and says what would work. A corner rounded more tightly than an inward wall is thick has no inner face: its neighbours meet there in a sharp edge, and `f.inner[n]` of that corner is `REF_NOT_FOUND`. A body with curved sides, such as a loft, takes a shell best right after the feature that makes it, before others cut or join it. So does a body that gets bosses or holes narrower than twice the wall. Beside a step the wall is thicker than `thickness`, up to the corner where the far sides of two faces meet.
 
 A pattern or a mirror copies what each listed feature added to or cut from its body, as that feature made it. It adds or cuts the copies in order: copy 1 of every listed feature, then copy 2, and so on. It copies extrudes, revolves, lofts, sweeps, holes, pins, alignment pins, dovetails, snap fits, split joints, patterns and mirrors on its own body, a pattern text as well, and standard parts, whose copies stand beside the bodies too. A pattern or a mirror of standard parts alone needs no body. A listed feature that intersects is refused. One that made the body with `new` is copied as an `add`. A listed pattern or mirror gives its copies, not the features it copied: to mirror a hole together with its pattern, list both.
 

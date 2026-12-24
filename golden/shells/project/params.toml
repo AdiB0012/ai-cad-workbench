@@ -1,0 +1,14 @@
+schema_version = 1
+
+[parameters]
+nose_h = "44 mm"
+nose_l = "90 mm"
+nose_w = "60 mm"
+outlet_d = "8 mm"
+pin_d = "4 mm"
+pod_d = "50 mm"
+pod_l = "110 mm"
+pod_r = "6 mm"
+tip_h = "12 mm"
+tip_w = "18 mm"
+wall_t = "1.6 mm"
