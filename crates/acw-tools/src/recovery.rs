@@ -12,9 +12,11 @@
 //!   fix needs no path of its own (architecture, rule 1).
 //! - **The refused change stays in a fix** where it can: a smaller fillet
 //!   comes first, then the change that made the old one fail.
-//! - **One fix of each kind**, in this order: a smaller size, another face
+//! - **One fix of each kind**, in this order: another size, another face
 //!   for a broken reference, another feature order, and removing the
 //!   feature. Within a kind the first that rebuilds is taken.
+//! - **Two sides that meet only along an edge** get a joint as wide as the
+//!   thinnest wall that prints, by one size that decides where the edge lies.
 //! - **A fix grows when it has to.** When a change makes a second feature
 //!   fail, the fix takes that one in too, [`MAX_GROWN`] times at most.
 //! - **A geometric signature only proposes** (Appendix B, 5.1, rule 6). A
@@ -42,7 +44,10 @@ use serde_json::{Map, Value, json};
 use crate::core_executor::features_using;
 use crate::edit::{START, to_input};
 use crate::error::{ErrorCode, MAX_FIXES, ToolError};
+use crate::numbers::Numbers;
 use crate::policy::Context;
+
+mod touch;
 
 /// The factors a size is made smaller by, the mildest first.
 const SMALLER: [f64; 3] = [0.5, 0.25, 0.1];
@@ -131,6 +136,12 @@ pub enum FixAction {
     /// The fillets become chamfers of the same size, where they hang over
     /// (F-505).
     Chamfer { fillets: Vec<String> },
+    /// Other sizes, so that two sides of the part that met only along an
+    /// edge hold together (F-101).
+    Join { sizes: Vec<Size> },
+    /// The part gets `by_mm` more material at `face`, one side of a drawn
+    /// rectangle, for the same reason. The other sides stay.
+    Grow { face: String, by_mm: f64 },
     /// Thin walls as thick as they print (F-505).
     Thicker { sizes: Vec<Size> },
     /// A layer closes the narrower hole over a counterbore, and a bearing
@@ -235,7 +246,7 @@ enum Relation {
 /// The kinds of fix, in the order they are offered.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Group {
-    Smaller,
+    Size,
     Reference,
     Order,
     Remove,
@@ -253,6 +264,20 @@ enum Way {
     Smaller {
         factor: f64,
         sizes: Vec<Size>,
+    },
+    /// The parameter `size` moves one of two sides that meet only along an
+    /// edge, or both.
+    Join {
+        size: Size,
+    },
+    /// The rectangle, circle or other `shape` that `entity` of `sketch`
+    /// draws gets the fields `set`, which moves one of the two sides.
+    Redraw {
+        sketch: String,
+        entity: String,
+        shape: String,
+        set: Vec<(&'static str, Value)>,
+        action: FixAction,
     },
     AllPieces,
     /// Ask the worker which faces are like the lost one, then try them.
@@ -284,7 +309,7 @@ impl Candidate {
 
     fn group(&self) -> Group {
         match self.way {
-            Way::Smaller { .. } => Group::Smaller,
+            Way::Smaller { .. } | Way::Join { .. } | Way::Redraw { .. } => Group::Size,
             Way::AllPieces | Way::LookForFaces | Way::Repick { .. } => Group::Reference,
             Way::Before { .. } | Way::Aside { .. } => Group::Order,
             Way::Remove { .. } => Group::Remove,
@@ -453,7 +478,7 @@ impl Search {
         };
         let change = self.change.as_ref().map(|_| match group {
             _ if !trial.keeps_change => ChangeFate::Dropped,
-            Group::Smaller | Group::Reference if trial.calls.len() == 1 => ChangeFate::Corrected,
+            Group::Size | Group::Reference if trial.calls.len() == 1 => ChangeFate::Corrected,
             _ => ChangeFate::Kept,
         });
         let fix = Fix {
@@ -474,6 +499,9 @@ impl Search {
         };
         let mut ways = Vec::new();
         match self.error.code {
+            // Another order of features would change what a cut takes away,
+            // and a shallower cut leaves the edge above its floor.
+            ErrorCode::KernelFailed if self.edge().is_some() => ways.extend(self.joints(at)),
             ErrorCode::KernelFailed => {
                 for factor in SMALLER {
                     let sizes = self.sizes(at, factor);
@@ -763,42 +791,37 @@ impl Search {
             Way::LookForFaces => return None,
             Way::Smaller { sizes, .. } => {
                 for size in sizes {
-                    if let Some(name) = &size.parameter {
-                        let value = json!(format!("{} mm", size.value_mm));
-                        if self.sets_parameter(name) {
-                            change.as_mut()?.input["value"] = value;
-                        } else {
-                            calls.push(FixCall {
-                                tool: "set_parameter".into(),
-                                input: json!({ "name": name, "value": value }),
-                            });
-                        }
-                        continue;
-                    }
-                    let key = format!("{}_mm", size.field);
-                    let value = json!(size.value_mm);
-                    let (part, feature) = (size.part.as_ref()?, size.feature.as_ref()?);
-                    let place = Place {
-                        part: part.clone(),
-                        feature: feature.clone(),
-                    };
-                    match self.relation(&place) {
-                        Relation::New => change.as_mut()?.input[key] = value,
-                        Relation::Edited => change.as_mut()?.set(&key, value),
-                        Relation::Other => {
-                            let known = calls.iter_mut().find(|c: &&mut FixCall| {
-                                c.input["part"] == json!(part) && c.input["id"] == json!(feature)
-                            });
-                            match known {
-                                Some(call) => call.set(&key, value),
-                                None => {
-                                    let mut call = FixCall::set_feature(part, feature);
-                                    call.set(&key, value);
-                                    calls.push(call);
-                                }
-                            }
-                        }
-                    }
+                    self.set_size(size, &mut change, &mut calls)?;
+                }
+            }
+            Way::Join { size } => self.set_size(size, &mut change, &mut calls)?,
+            Way::Redraw {
+                sketch,
+                entity,
+                shape,
+                set,
+                ..
+            } => {
+                let numbers = Numbers {
+                    state: &self.after,
+                    part: &at.part,
+                };
+                let in_change = change
+                    .as_mut()
+                    .and_then(|change| change.drawn(&at.part, sketch, entity));
+                let mut own = None;
+                let drawn = match in_change {
+                    Some(drawn) => drawn,
+                    None => own.insert(numbers.entity_input(sketch, entity)?),
+                };
+                for (key, value) in set {
+                    drawn[shape.as_str()][*key] = value.clone();
+                }
+                if let Some(drawn) = own {
+                    calls.push(FixCall {
+                        tool: "edit_sketch".into(),
+                        input: json!({ "part": at.part, "id": sketch, "upsert": [drawn] }),
+                    });
                 }
             }
             Way::AllPieces | Way::Repick { .. } => {
@@ -902,6 +925,53 @@ impl Search {
         Some((calls, keeps_change))
     }
 
+    /// Sets `size` in the refused change where that sets it, or else in
+    /// `calls`, which come before the change.
+    fn set_size(
+        &self,
+        size: &Size,
+        change: &mut Option<FixCall>,
+        calls: &mut Vec<FixCall>,
+    ) -> Option<()> {
+        if let Some(name) = &size.parameter {
+            let value = json!(format!("{} mm", size.value_mm));
+            if self.sets_parameter(name) {
+                change.as_mut()?.input["value"] = value;
+            } else {
+                calls.push(FixCall {
+                    tool: "set_parameter".into(),
+                    input: json!({ "name": name, "value": value }),
+                });
+            }
+            return Some(());
+        }
+        let key = format!("{}_mm", size.field);
+        let value = json!(size.value_mm);
+        let (part, feature) = (size.part.as_ref()?, size.feature.as_ref()?);
+        let place = Place {
+            part: part.clone(),
+            feature: feature.clone(),
+        };
+        match self.relation(&place) {
+            Relation::New => change.as_mut()?.input[key] = value,
+            Relation::Edited => change.as_mut()?.set(&key, value),
+            Relation::Other => {
+                let known = calls.iter_mut().find(|c: &&mut FixCall| {
+                    c.input["part"] == json!(part) && c.input["id"] == json!(feature)
+                });
+                match known {
+                    Some(call) => call.set(&key, value),
+                    None => {
+                        let mut call = FixCall::set_feature(part, feature);
+                        call.set(&key, value);
+                        calls.push(call);
+                    }
+                }
+            }
+        }
+        Some(())
+    }
+
     /// `ids` in the part's order of features.
     fn in_order(&self, part: &str, ids: &[String]) -> Vec<String> {
         features_of(&self.base, part)
@@ -920,6 +990,10 @@ impl Search {
             Way::Smaller { sizes, .. } => FixAction::Smaller {
                 sizes: sizes.clone(),
             },
+            Way::Join { size } => FixAction::Join {
+                sizes: vec![size.clone()],
+            },
+            Way::Redraw { action, .. } => action.clone(),
             Way::AllPieces => FixAction::AllPieces {
                 feature,
                 reference: reference()?,
@@ -1205,6 +1279,21 @@ impl FixCall {
         call
     }
 
+    /// The `entity` this call draws in `sketch` of `part`, if it does.
+    fn drawn(&mut self, part: &str, sketch: &str, entity: &str) -> Option<&mut Value> {
+        let edits = |key: &str, name: &str| text(&self.input, key) == Some(name);
+        if !edits("part", part) || !edits("id", sketch) {
+            return None;
+        }
+        let list = match self.name() {
+            "edit_sketch" => self.input.get_mut("upsert")?,
+            "set_feature" => self.input.get_mut("set")?.get_mut("entities")?,
+            _ => return None,
+        };
+        let entities = list.as_array_mut()?;
+        entities.iter_mut().find(|e| text(e, "id") == Some(entity))
+    }
+
     /// Adds a field to a `set_feature`'s `set`.
     pub(crate) fn set(&mut self, key: &str, value: Value) {
         if !self.input["set"].is_object() {
@@ -1341,22 +1430,29 @@ pub(crate) fn label(action: &FixAction, change: Option<ChangeFate>) -> String {
         [one] => one.clone(),
         [first @ .., last] => format!("{} and {last}", first.join(", ")),
     };
+    let set = |sizes: &[Size]| {
+        let each = sizes.iter().map(|s| {
+            let name = match (&s.feature, &s.parameter) {
+                (Some(feature), _) => format!("{feature}'s {}", s.field),
+                (None, parameter) => parameter.clone().unwrap_or_default(),
+            };
+            match &s.expression {
+                None => format!("{name} to {} mm instead of {} mm", s.value_mm, s.was_mm),
+                Some(expression) => format!(
+                    "{name} to {} mm instead of {expression} ({} mm)",
+                    s.value_mm, s.was_mm
+                ),
+            }
+        });
+        format!("Set {}", joined(each.collect()))
+    };
     let what = match action {
-        FixAction::Smaller { sizes } | FixAction::Thicker { sizes } => {
-            let each = sizes.iter().map(|s| {
-                let name = match (&s.feature, &s.parameter) {
-                    (Some(feature), _) => format!("{feature}'s {}", s.field),
-                    (None, parameter) => parameter.clone().unwrap_or_default(),
-                };
-                match &s.expression {
-                    None => format!("{name} to {} mm instead of {} mm", s.value_mm, s.was_mm),
-                    Some(expression) => format!(
-                        "{name} to {} mm instead of {expression} ({} mm)",
-                        s.value_mm, s.was_mm
-                    ),
-                }
-            });
-            format!("Set {}", joined(each.collect()))
+        FixAction::Smaller { sizes } | FixAction::Thicker { sizes } => set(sizes),
+        FixAction::Join { sizes } => {
+            format!("{}, so that the two sides hold together", set(sizes))
+        }
+        FixAction::Grow { face, by_mm } => {
+            format!("Add {by_mm} mm of material at {face}, so that the two sides hold together")
         }
         FixAction::Repick {
             features,

@@ -11,7 +11,7 @@
   import type { FixesView } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
   import { resultDetail, resultLabel } from '../lib/checks';
-  import { failureText, fateText, fixedPart, fixText, stepText } from '../lib/fixes';
+  import { failureText, fateText, fixedPart, fixText, stepText, touchingFaces } from '../lib/fixes';
   import { t } from '../lib/i18n/index.svelte';
   import { partName } from '../lib/names.svelte';
   import ActionButton from './ActionButton.svelte';
@@ -132,8 +132,8 @@
     </div>
   {:else}
     <div class="foot">
-      <!-- A finding is no fault of the app, so there is nothing to report but a search that broke off. -->
-      {#if !finding || view.stopped}<ActionButton id="problem.open" variant="text" />{/if}
+      <!-- A finding is no fault of the app, and neither are two sides that meet only along an edge. So there is nothing to report but a search that broke off. -->
+      {#if view.stopped || (view.error && touchingFaces(view.error).length === 0)}<ActionButton id="problem.open" variant="text" />{/if}
       <ActionButton id="fix.dismiss" variant="text" tone="secondary" />
     </div>
   {/if}

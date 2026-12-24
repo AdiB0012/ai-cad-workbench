@@ -124,7 +124,7 @@ impl Gate {
     }
 
     /// The limits `part` of `state` is measured against.
-    pub(super) fn limits_now(state: &ProjectState, part: &str) -> Result<Limits, ToolError> {
+    pub(crate) fn limits_now(state: &ProjectState, part: &str) -> Result<Limits, ToolError> {
         Self::limits_of(state, part).map(|against| against.limits)
     }
 

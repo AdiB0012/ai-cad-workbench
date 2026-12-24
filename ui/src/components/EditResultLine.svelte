@@ -2,10 +2,12 @@
   // What the core answered for an edit or its preview: the refusal, the
   // warnings, the measurements that say what changed (Appendix A, 2.2), and
   // the parts it moves (F-119). When not the input but the kernel or its
-  // process failed, it offers a problem report (NF-16).
+  // process failed, it offers a problem report (NF-16); two sides that meet
+  // only along an edge are the input's.
   // Text from the core is shown as text, never as HTML (F-810).
   import type { EditResult } from '../lib/core';
   import { movedParts } from '../lib/assembly';
+  import { touchingFaces } from '../lib/fixes';
   import { t } from '../lib/i18n/index.svelte';
   import { featureName, pathName, readable } from '../lib/names.svelte';
   import ReportLink from './ReportLink.svelte';
@@ -20,7 +22,7 @@
   } = $props();
 
   const BROKEN = ['KERNEL_FAILED', 'WORKER_CRASHED', 'LIMIT_EXCEEDED'];
-  const broken = $derived(result.error !== null && BROKEN.includes(result.error.code));
+  const broken = $derived(result.error !== null && BROKEN.includes(result.error.code) && touchingFaces(result.error).length === 0);
 
   const lines = $derived.by(() => {
     const out: { text: string; bad: boolean }[] = [];

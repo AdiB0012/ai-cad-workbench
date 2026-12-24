@@ -20,8 +20,19 @@ function listed(items: string[]): string {
 /** The input fields that hold a face or an edge, such as `on.face` and `edges[0].edge[1]`. */
 const REFERENCE_FIELD = /(^|\.)face$|(^|\.)edge(\[|$)/;
 
+/**
+ * The faces at an edge along which alone two sides of a part meet, when that
+ * is the failure (F-101); empty for any other. It is the one failure of the
+ * kernel's kind that names an edge.
+ */
+export function touchingFaces(error: Pick<ToolError, 'code' | 'reference'>): string[] {
+  if (error.code !== 'KERNEL_FAILED') return [];
+  const pair = /^edge\((.+), (.+)\)$/.exec(error.reference ?? '');
+  return pair ? [...new Set(pair.slice(1))] : [];
+}
+
 /** What failed and where, in one plain sentence. */
-export function failureText(error: Pick<ToolError, 'code' | 'part' | 'feature' | 'field'>, t: Translate): string {
+export function failureText(error: Pick<ToolError, 'code' | 'part' | 'feature' | 'field' | 'reference'>, t: Translate): string {
   const part = partName(error.part ?? '');
   if (!error.feature) {
     if (error.code === 'WORKER_CRASHED') return t('fix.failed.crashed', { part });
@@ -29,12 +40,18 @@ export function failureText(error: Pick<ToolError, 'code' | 'part' | 'feature' |
     return t('fix.failed.part', { part });
   }
   const where = { part, feature: featureName(error.part ?? '', error.feature) };
+  const touching = touchingFaces(error);
+  if (touching.length > 0) return t('fix.failed.touches', { ...where, faces: listed(touching) });
   if (error.code === 'KERNEL_FAILED') return t('fix.failed.kernel', where);
   if (error.code === 'REF_AMBIGUOUS') return t('fix.failed.ambiguous', where);
   if (error.code === 'REF_NOT_FOUND' || REFERENCE_FIELD.test(error.field ?? '')) return t('fix.failed.reference', where);
   // Appendix B, section 6, rule 6: a feature without its intent record is not built.
   if (error.field === 'intent') return t('fix.failed.intent', where);
   return t('fix.failed.values', where);
+}
+
+function mmText(mm: number): string {
+  return new Intl.NumberFormat(locale(), { maximumFractionDigits: 3, useGrouping: false }).format(mm);
 }
 
 function sizeText(part: string, size: FixSize, t: Translate): string {
@@ -49,8 +66,7 @@ function sizeText(part: string, size: FixSize, t: Translate): string {
     depth: 'fix.size.depth',
   };
   const name = size.parameter ?? t(names[size.field] ?? 'fix.size.distance', { feature: featureName(size.part ?? part, size.feature ?? '') });
-  const mm = new Intl.NumberFormat(locale(), { maximumFractionDigits: 3, useGrouping: false });
-  const values = { name, value: mm.format(size.value_mm), was: mm.format(size.was_mm) };
+  const values = { name, value: mmText(size.value_mm), was: mmText(size.was_mm) };
   // F-102: a number that takes an expression's place says so.
   return size.expression ? t('fix.sizeOf', { ...values, expression: size.expression }) : t('fix.size', values);
 }
@@ -63,10 +79,15 @@ export function fixedPart(view: Pick<FixesView, 'error' | 'finding'>): string {
 /** What a fix of `part` does. */
 export function fixText(part: string, fix: Fix, t: Translate): string {
   const name = (feature: string) => featureName(part, feature);
+  const sizes = (all: FixSize[]) => listed(all.map((size) => sizeText(part, size, t)));
   switch (fix.kind) {
     case 'smaller':
     case 'thicker':
-      return t('fix.smaller', { sizes: listed(fix.sizes.map((size) => sizeText(part, size, t))) });
+      return t('fix.smaller', { sizes: sizes(fix.sizes) });
+    case 'join':
+      return t('fix.join', { sizes: sizes(fix.sizes) });
+    case 'grow':
+      return t('fix.grow', { face: fix.face, mm: mmText(fix.by_mm) });
     case 'repick':
       return t('fix.repick', { features: listed(fix.features.map(name)), face: fix.face, reference: fix.reference });
     case 'all_pieces':

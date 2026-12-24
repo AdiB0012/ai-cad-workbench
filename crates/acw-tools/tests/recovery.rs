@@ -28,7 +28,9 @@ const AT: &str = "2026-12-22T10:00:00Z";
 /// - a text above 6 mm on the plate's side, which is 5 mm high and lets no
 ///   text through that is cut 10 mm deep or more;
 /// - a reference to a face no feature made, or to one edge of a top that a
-///   groove split in two.
+///   groove split in two;
+/// - two extrusions of a rectangle `r` each that meet only at a corner, seen
+///   from above.
 #[derive(Clone, Default)]
 struct Kernel {
     /// The features each rebuild was asked for, in order.
@@ -59,6 +61,7 @@ impl Kernel {
         let mut faces: BTreeMap<String, Face> = BTreeMap::new();
         let mut lines: BTreeMap<String, Sides> = BTreeMap::new();
         let mut depth: BTreeMap<String, f64> = BTreeMap::new();
+        let mut boxes: Vec<(String, [f64; 4])> = Vec::new();
         let (mut rounded, mut split) = (false, false);
         for feature in request["features"].as_array().into_iter().flatten() {
             let id = feature["id"].as_str().unwrap();
@@ -74,6 +77,15 @@ impl Kernel {
                     .at_feature(id)
                     .at_reference(name));
                 }
+            }
+            if feature["type"] == "extrude"
+                && let Some(own) = rectangle_of(&lines[feature["profile"].as_str().unwrap()])
+            {
+                if let Some(pair) = boxes.iter().find_map(|other| corner((id, own), other)) {
+                    return fail("two sides of the part meet only along an edge")
+                        .map_err(|err| err.at_reference(pair));
+                }
+                boxes.push((id.to_string(), own));
             }
             match feature["type"].as_str().unwrap() {
                 "sketch" => {
@@ -152,6 +164,38 @@ impl Kernel {
         }
         Ok(faces)
     }
+}
+
+/// Where the rectangle `r` among `sides` starts and ends: west, east, south
+/// and north.
+fn rectangle_of(sides: &Sides) -> Option<[f64; 4]> {
+    let centre = |name: &str| Some(sides.iter().find(|(id, _)| id == name)?.1.1);
+    Some([
+        centre("r.west")?[0],
+        centre("r.east")?[0],
+        centre("r.south")?[1],
+        centre("r.north")?[1],
+    ])
+}
+
+/// The edge at the corner where the two rectangles alone meet, as the worker
+/// names it.
+fn corner((id, own): (&str, [f64; 4]), (other, theirs): &(String, [f64; 4])) -> Option<String> {
+    let same = |a: f64, b: f64| (a - b).abs() < 1e-6;
+    let meet = |low: usize, high: usize, names: [&'static str; 2]| {
+        if same(own[low], theirs[high]) {
+            Some([names[0], names[1]])
+        } else if same(own[high], theirs[low]) {
+            Some([names[1], names[0]])
+        } else {
+            None
+        }
+    };
+    let ([_, across], [along, _]) = (
+        meet(0, 1, ["r.west", "r.east"])?,
+        meet(2, 3, ["r.south", "r.north"])?,
+    );
+    Some(format!("edge({id}.side[{along}], {other}.side[{across}])"))
 }
 
 /// The faces a feature refers to.
@@ -833,4 +877,215 @@ fn a_session_with_a_recovery_replays() {
             .unwrap();
         assert_eq!(again.transactions().state(), path.transactions().state());
     }
+}
+
+/// The sketch and the extrusion of a square `r`, 10 mm wide.
+fn square(id: &str, centre: Value, operation: &str) -> [(&'static str, Value); 2] {
+    let rect = json!({ "centre_mm": centre, "length_mm": 10, "width_mm": 10 });
+    [
+        (
+            "add_sketch",
+            json!({ "part": "plate", "id": format!("{id}_s"), "intent": "A square",
+                    "on": { "plane": "XY" }, "entities": [{ "id": "r", "rect": rect }] }),
+        ),
+        (
+            "add_extrude",
+            json!({ "part": "plate", "id": id, "intent": "Moves the square up",
+                    "profile": format!("{id}_s"), "distance_mm": 5, "operation": operation }),
+        ),
+    ]
+}
+
+/// The plate made for PLA on a P1S, whose thinnest wall is 0.84 mm.
+fn for_the_p1s(path: &mut CommandPath) {
+    let target = json!({ "printer": "bambu-lab-p1s", "material": "pla" });
+    let click = path.user_clicked(&Context::user(), "set_target", &target);
+    let mut sinks = Sinks {
+        journal: &mut NoJournal,
+        log: &mut MemoryLog::default(),
+    };
+    let request = Request {
+        confirmation: click.as_ref(),
+        ..request("set_target", &target)
+    };
+    let revision = path.transactions().revision();
+    let made = path.hand(request, "target", revision, &mut sinks);
+    assert!(made.ok, "{:?}", made.error);
+}
+
+/// The rectangle of `sketch` as the model holds it.
+fn drawn(path: &CommandPath, sketch: &str) -> Value {
+    let graph = path.transactions().state().part("plate").unwrap();
+    let features = graph["features"].as_array().unwrap();
+    let sketch = features.iter().find(|f| f["id"] == sketch).unwrap();
+    sketch["entities"][0]["rect"].clone()
+}
+
+/// ACW-197, F-101: a side that meets another only along an edge gets as much
+/// more material there as the thinnest wall of the part's target needs, and
+/// the sides across stay where they are.
+#[test]
+fn two_sides_that_meet_only_along_an_edge_get_a_joint() {
+    for (operation, centre, size) in [
+        ("add", "19.58 mm", "10.84 mm"),
+        ("cut", "20.42 mm", "9.16 mm"),
+    ] {
+        let mut path = plate(&Kernel::default(), &[]);
+        let [sketch, extrude] = square("one", json!([10, 10]), operation);
+        made(&mut path, sketch.0, &sketch.1);
+        made(&mut path, extrude.0, &extrude.1);
+        let [sketch, (tool, input)] = square("two", json!([20, 20]), operation);
+        made(&mut path, sketch.0, &sketch.1);
+
+        // How wide a joint must be comes from the target's rules alone.
+        let (err, search) = refused(&mut path, tool, &input);
+        assert_eq!(
+            err.reference.as_deref(),
+            Some("edge(two.side[r.south], one.side[r.east])")
+        );
+        assert!(
+            search.fixes().is_empty(),
+            "{operation}: {:?}",
+            search.fixes()
+        );
+
+        for_the_p1s(&mut path);
+        let (_, search) = refused(&mut path, tool, &input);
+        let fixes = search.fixes();
+        assert_eq!(
+            labels(&fixes),
+            [
+                "Add 0.84 mm of material at two.side[r.south], so that the two sides hold \
+              together, and make the change"
+            ],
+            "{operation}"
+        );
+        let action = FixAction::Grow {
+            face: "two.side[r.south]".into(),
+            by_mm: 0.84,
+        };
+        assert_eq!(fixes[0].action, action);
+        assert_eq!(fixes[0].change, Some(ChangeFate::Kept));
+        every_fix_works(&mut path, &search);
+        let rect = drawn(&path, "two_s");
+        assert_eq!(rect["centre"], json!(["20 mm", centre]), "{operation}");
+        assert_eq!(
+            (&rect["length"], &rect["width"]),
+            (&json!("10 mm"), &json!(size))
+        );
+    }
+}
+
+/// F-102: a rectangle that follows parameters keeps following them, and the
+/// parameter that brought the two sides together is corrected itself.
+#[test]
+fn a_joint_keeps_the_sizes_tied_to_their_parameters() {
+    let mut path = plate(&Kernel::default(), &[]);
+    for_the_p1s(&mut path);
+    for (name, value) in [("wide", "10 mm"), ("gap", "2 mm")] {
+        made(
+            &mut path,
+            "set_parameter",
+            &json!({ "name": name, "value": value }),
+        );
+    }
+    let wide = |centre: Value| {
+        json!([{ "id": "r", "rect": { "centre_mm": centre, "length_mm": { "expr": "wide" },
+                                     "width_mm": { "expr": "wide" } } }])
+    };
+    let [mut sketch, extrude] = square("one", json!([10, 10]), "add");
+    sketch.1["entities"] = wide(json!([10, 10]));
+    made(&mut path, sketch.0, &sketch.1);
+    made(&mut path, extrude.0, &extrude.1);
+    let [mut sketch, extrude] = square("two", json!([20, 20]), "add");
+    let beside = json!({ "expr": "wide / 2 + 15 mm + gap" });
+    sketch.1["entities"] = wide(json!([beside, beside]));
+    made(&mut path, sketch.0, &sketch.1);
+    made(&mut path, extrude.0, &extrude.1);
+
+    // Both squares have the size, so only the first one's place could change
+    // with it: the west and the south side of the second stay at 15 mm + gap.
+    let (_, search) = refused(
+        &mut path,
+        "set_parameter",
+        &json!({ "name": "wide", "value": "14 mm" }),
+    );
+    let fixes = search.fixes();
+    assert_eq!(
+        labels(&fixes),
+        [
+            "Set wide to 15.68 mm instead of 14 mm, so that the two sides hold together",
+            "Remove two, and make the change"
+        ]
+    );
+    assert_eq!(fixes[0].change, Some(ChangeFate::Corrected));
+    every_fix_works(&mut path, &search);
+
+    // A gap of zero cannot get smaller, so the side itself moves.
+    made(
+        &mut path,
+        "set_parameter",
+        &json!({ "name": "wide", "value": "10 mm" }),
+    );
+    let (_, search) = refused(
+        &mut path,
+        "set_parameter",
+        &json!({ "name": "gap", "value": "0 mm" }),
+    );
+    assert_eq!(
+        labels(&search.fixes()),
+        [
+            "Add 0.84 mm of material at two.side[r.south], so that the two sides hold together, \
+          and make the change",
+            "Remove two, and make the change"
+        ]
+    );
+    every_fix_works(&mut path, &search);
+    let rect = drawn(&path, "two_s");
+    assert_eq!(rect["length"], "wide");
+    assert_eq!(rect["width"], "wide + 0.84 mm");
+    assert_eq!(
+        rect["centre"],
+        json!(["wide / 2 + 15 mm + gap", "wide / 2 + 15 mm + gap - 0.42 mm"])
+    );
+}
+
+/// A project from before the check opens with the part broken, and gets the
+/// same fix on request.
+#[test]
+fn a_part_that_touched_itself_before_gets_a_joint() {
+    let kernel = Kernel::default();
+    let mut path = plate(&kernel, &[]);
+    for_the_p1s(&mut path);
+    for (id, centre) in [("one", 10), ("two", 24)] {
+        for (tool, input) in square(id, json!([centre, centre]), "add") {
+            made(&mut path, tool, &input);
+        }
+    }
+    let mut state = path.transactions().state().clone();
+    let mut graph = state.part("plate").unwrap().clone();
+    let features = graph["features"].as_array_mut().unwrap();
+    let sketch = features.iter_mut().find(|f| f["id"] == "two_s").unwrap();
+    sketch["entities"][0]["rect"]["centre"] = json!(["20 mm", "20 mm"]);
+    state
+        .apply(&ChangeSet::default().set_part("plate", graph))
+        .unwrap();
+    let mut path = CommandPath::new(
+        Registry::new(),
+        Box::new(CoreExecutor),
+        Box::new(kernel),
+        Transactions::new(state, 1),
+    );
+    let mut search = path.broken("plate").unwrap();
+    while path.search(&mut search) {}
+    let fixes = search.fixes();
+    assert_eq!(
+        labels(&fixes),
+        [
+            "Add 0.84 mm of material at two.side[r.south], so that the two sides hold together",
+            "Remove two"
+        ]
+    );
+    assert_eq!(fixes[0].change, None);
+    every_fix_works(&mut path, &search);
 }
