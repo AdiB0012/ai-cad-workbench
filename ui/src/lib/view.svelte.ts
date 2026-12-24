@@ -39,6 +39,11 @@ export type BottomTab = 'checks' | 'history' | 'prints';
 export type SideTab = 'assistant' | 'fit';
 /** The tabs of the panel on the right in Assemble mode (F-111). Design has the assistant alone. */
 export type AssembleTab = 'inspector' | 'assistant';
+/** The tabs of the panel on the right in Analyze mode (F-600). */
+export type AnalyzeTab = 'results' | 'assistant';
+/** The tools of Analyze mode (F-600), in the order of its tool bar. */
+export const ANALYZE_TOOLS = ['mass', 'centre', 'overhang', 'compare'] as const;
+export type AnalyzeTool = (typeof ANALYZE_TOOLS)[number];
 /**
  * What the window brings into view: the cause of a blocker (F-906), which
  * is a part's checks in the issues panel, one row of them with `check`, or
@@ -110,6 +115,19 @@ export class View {
   sideTab = $state<SideTab>('assistant');
   /** The tab Assemble mode shows on the right. */
   assembleTab = $state<AssembleTab>('inspector');
+  /** The tab Analyze mode shows on the right. */
+  analyzeTab = $state<AnalyzeTab>('results');
+  /** The tool of Analyze mode the user picked (F-600). `toolNow` says which one shows. */
+  analyzeTool = $state<AnalyzeTool>('mass');
+  /** The parts Compare lays side by side, by id: `null` where the user has yet to pick one. */
+  compared = $state<[string | null, string | null]>([null, null]);
+  /**
+   * Whether Analyze mode shows a change that waits for the user, before and
+   * after, in the place of the picked tool. It starts when a change arrives.
+   */
+  reviewing = $state(false);
+  /** The part of that change it shows, or `null` for the first. */
+  reviewed = $state<string | null>(null);
   panels = $state<Record<PanelId, PanelState>>({
     project: 'open',
     assistant: 'open',
@@ -139,7 +157,7 @@ export class View {
   recording = $state<PrintForm | null>(null);
   /** The part last in view: it stays open in the project tree, and on Print prep's plate, when the selection is cleared. */
   lastPart = $state<string | null>(null);
-  /** Whether Assemble mode and Print prep show the project tree below their own lists. Design always shows it. */
+  /** Whether the modes after Design show the project tree below their own lists. Design always shows it. */
   treeOpen = $state(false);
   /**
    * The sections of the project tree the user folded away. The window
@@ -207,9 +225,14 @@ export class View {
     return this.mode === 'assemble' && this.assembleTab === 'inspector';
   }
 
+  /** Whether the panel on the right shows Analyze mode's results in the assistant's place. */
+  get showsResults(): boolean {
+    return this.mode === 'analyze' && this.analyzeTab === 'results';
+  }
+
   /** Whether the project tree is folded away below the mode's own lists. */
   get treeFolded(): boolean {
-    return (this.mode === 'print' || this.mode === 'assemble') && !this.treeOpen;
+    return this.mode !== 'design' && !this.treeOpen;
   }
 
   /** Hides `parts` in the viewport, or shows them again (F-109). */
@@ -285,7 +308,7 @@ export class View {
     }
   }
 
-  /** Opens the project panel with the project tree, which two modes fold away, and with `section` of it. */
+  /** Opens the project panel with the project tree, which every mode but Design folds away, and with `section` of it. */
   showTree(section: TreeSection): void {
     // Assemble mode lists the bought parts above the tree.
     if (this.mode !== 'assemble' || section !== 'components') this.treeOpen = true;
@@ -299,10 +322,11 @@ export class View {
     else this.closed.delete(section);
   }
 
-  /** Brings the conversation to the front of its panel, where the fit report or the inspector stood in its place. */
+  /** Brings the conversation to the front of its panel, where the fit report, the inspector or the results stood in its place. */
   frontAssistant(): void {
     this.sideTab = 'assistant';
     this.assembleTab = 'assistant';
+    this.analyzeTab = 'assistant';
   }
 
   /** Opens the assistant panel with the conversation. */
@@ -315,6 +339,13 @@ export class View {
   showInspector(): void {
     this.mode = 'assemble';
     this.assembleTab = 'inspector';
+    this.expand('assistant');
+  }
+
+  /** Opens the results of Analyze mode, in that mode. */
+  showResults(): void {
+    this.mode = 'analyze';
+    this.analyzeTab = 'results';
     this.expand('assistant');
   }
 

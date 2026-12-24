@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { OnPlate, PartMesh, PlaceChange, PlaceView, Pose } from '../core';
 import type { LoadedBody } from './loader';
-import { ghostOf, hiddenKeys, piecesOf, plateGhost, plateStands, replacedBy, sceneBodies, standsOf } from './stands';
+import { analyzeGhost, analyzeStands, ghostOf, hiddenKeys, piecesOf, plateGhost, plateStands, replacedBy, sceneBodies, standsOf } from './stands';
 
 const at = (x: number): Pose => ({ rotation: [[1, 0, 0], [0, 1, 0], [0, 0, 1]], move_mm: [x, 0, 0] });
 
@@ -115,6 +115,43 @@ describe('one part on its plate, in Print prep (F-506)', () => {
     expect(turned.meshes.map((m) => m.part)).toEqual(['wheel']);
     expect(plateGhost([mesh('nose', 'n2')], MESHES, now, on('wheel', at(3))).stands).toEqual([]);
     expect(plateGhost([], MESHES, now, null).stands).toEqual([]);
+  });
+});
+
+describe('what Analyze mode shows (F-600)', () => {
+  const moves = (stands: { pose: Pose | null }[]) => stands.map((s) => s.pose?.move_mm ?? null);
+
+  it('is one part as modeled, or all of them where they stand', () => {
+    expect(keys(analyzeStands({ kind: 'part', part: 'wheel' }, MESHES, PLACES, null))).toEqual(['w']);
+    expect(keys(analyzeStands({ kind: 'all' }, MESHES, PLACES, null))).toEqual(['wheel_l|w', 'wheel_r|w', 'g']);
+    expect(keys(analyzeStands({ kind: 'all' }, MESHES, [], null))).toEqual(['w', 'n', 'g']);
+    expect(analyzeStands(null, MESHES, PLACES, null)).toEqual([]);
+  });
+
+  it('is two parts beside each other, the second once it is known how far to move it', () => {
+    const pair = { kind: 'pair', a: 'wheel', b: 'nose' } as const;
+    const stands = analyzeStands(pair, MESHES, PLACES, [70, 0, -5]);
+    expect(keys(stands)).toEqual(['w', 'beside|n']);
+    expect(moves(stands)).toEqual([null, [70, 0, -5]]);
+    expect(keys(analyzeStands(pair, MESHES, PLACES, null))).toEqual(['w']);
+    // Two parts of one shape share a mesh and are two bodies all the same.
+    const twins = [mesh('a', 'x'), mesh('b', 'x')];
+    expect(keys(analyzeStands({ kind: 'pair', a: 'a', b: 'b' }, twins, [], [9, 0, 0]))).toEqual(['x', 'beside|x']);
+  });
+
+  it('is a part before the change, with the part after it beside it', () => {
+    const subject = { kind: 'change', part: 'nose' } as const;
+    expect(keys(analyzeStands(subject, MESHES, PLACES, [70, 0, 0]))).toEqual(['n']);
+    const ghost = analyzeGhost(subject, [mesh('nose', 'n2'), mesh('wing', 'g2')], MESHES, [70, 0, 0]);
+    expect(keys(ghost.stands)).toEqual(['beside|n2']);
+    expect(moves(ghost.stands)).toEqual([[70, 0, 0]]);
+    expect(ghost.meshes.map((m) => m.part)).toEqual(['nose']);
+    // Another material leaves the shape as it is.
+    expect(keys(analyzeGhost(subject, [], MESHES, [70, 0, 0]).stands)).toEqual(['beside|n']);
+  });
+
+  it('shows no ghost with the other tools: their values are those of the model without the change', () => {
+    expect(analyzeGhost({ kind: 'all' }, [mesh('nose', 'n2')], MESHES, [70, 0, 0])).toEqual({ meshes: [], stands: [] });
   });
 });
 

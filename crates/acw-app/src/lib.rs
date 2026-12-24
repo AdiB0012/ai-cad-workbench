@@ -4,6 +4,7 @@
 //! The shell holds no model state of its own (AD-01). It hands requests from
 //! the UI to the core and pushes the core's changes back as events.
 
+pub mod analysis;
 pub mod args;
 pub mod assembly;
 pub mod calibration;

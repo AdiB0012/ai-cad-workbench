@@ -21,6 +21,8 @@ declare global {
       boxes(): { key: string; min: number[]; max: number[] }[];
       /** Where the camera is: what it looks at, from which side and how far away. */
       readonly viewpoint: { target: { toArray(): number[] }; direction: { toArray(): number[] }; distance: number };
+      /** What Analyze mode draws over the model. */
+      readonly marksShown: { centre: { at: number[]; label: string } | null; up: { way: number[]; label: string } | null; tags: { at: number[]; label: string }[] };
       picture(bodies: unknown[]): Promise<HTMLCanvasElement | null>;
     };
   }

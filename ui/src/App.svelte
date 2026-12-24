@@ -1,6 +1,8 @@
 <script lang="ts">
   import { onMount, setContext, untrack } from 'svelte';
   import ActionButton from './components/ActionButton.svelte';
+  import AnalyzePanel from './components/AnalyzePanel.svelte';
+  import AnalyzeResults from './components/AnalyzeResults.svelte';
   import AssemblePanel from './components/AssemblePanel.svelte';
   import AssistantPanel from './components/AssistantPanel.svelte';
   import ChatMenu from './components/ChatMenu.svelte';
@@ -31,15 +33,18 @@
   import ToolForm from './components/ToolForm.svelte';
   import Viewport from './components/Viewport.svelte';
   import { Actions } from './lib/actions';
+  import { reviewable } from './lib/analyze';
+  import { registerAnalyzeActions, registerAnalyzeRows } from './lib/analyze-actions';
   import { core, type AppInfo } from './lib/core';
   import { TREE_SECTIONS } from './lib/core/types';
   import { CoreState } from './lib/core-state.svelte';
   import { registerFirstRunActions } from './lib/first-run';
-  import { locale, setLocale, systemLocale, t } from './lib/i18n/index.svelte';
+  import { locale, setLocale, systemLocale, t, type MessageKey } from './lib/i18n/index.svelte';
   import { isTextField, runShortcut } from './lib/keyboard';
   import { registerLayoutActions, registerLayoutRows } from './lib/layout-actions';
   import { registerDesignActions } from './lib/menu/design-bar';
   import { EditMenu } from './lib/menu/edit-menu.svelte';
+  import type { ModeId } from './lib/modes';
   import { registerPrintActions, registerPrintRows } from './lib/print-actions';
   import { partShown } from './lib/print-prep';
   import { registerBoughtActions, registerTreeActions } from './lib/project-tree';
@@ -63,6 +68,7 @@
   registerDesignActions(actions, coreState, view, menu);
   registerLayoutActions(actions, coreState, view);
   registerPrintActions(actions, coreState, view);
+  registerAnalyzeActions(actions, coreState, view);
   registerTreeActions(actions, coreState, view);
   setContext('view', view);
   setContext('actions', actions);
@@ -87,6 +93,9 @@
 
   // And those of Print prep's lists, with "Mark as printed…" (F-903).
   $effect.pre(() => registerPrintRows(actions, coreState, view));
+
+  // And the parts Analyze mode lists (F-600).
+  $effect.pre(() => registerAnalyzeRows(actions, coreState, view));
 
   // And the bought parts of the project (F-401, F-407).
   $effect.pre(() => registerBoughtActions(actions, coreState, view));
@@ -119,16 +128,29 @@
     printsIn = printing ? 'side' : 'tree';
   });
 
-  // Assemble mode has an inspector beside the assistant. While the assistant
-  // works or waits for the user, the mode opens with the conversation.
+  // Assemble mode has an inspector beside the assistant, and Analyze mode its
+  // results. While the assistant works or waits for the user, both open with
+  // the conversation.
   const inspecting = $derived(view.showsInspector && coreState.project !== null);
-  const sideTabbed = $derived(coreState.project !== null && (printing || view.mode === 'assemble'));
+  const resulting = $derived(view.showsResults && coreState.project !== null);
+  /** The conversation is behind another tab. */
+  const chatBehind = $derived(view.showsFit || inspecting || resulting);
   $effect.pre(() => {
-    if (view.mode !== 'assemble') return;
+    const { mode } = view;
+    if (mode !== 'assemble' && mode !== 'analyze') return;
     untrack(() => {
-      if (coreState.chat.turn !== null || coreState.chat.waiting !== null) view.assembleTab = 'assistant';
+      if (coreState.chat.turn === null && coreState.chat.waiting === null) return;
+      if (mode === 'assemble') view.assembleTab = 'assistant';
+      else view.analyzeTab = 'assistant';
     });
   });
+  /** The tabs of the panel on the right, in the modes that have more there than the assistant. */
+  const SIDE_TABS: Partial<Record<ModeId, { label: MessageKey; tabs: string[] }>> = {
+    assemble: { label: 'inspector.tabs', tabs: ['layout.showInspector', 'layout.showAssistant'] },
+    print: { label: 'prep.tabs', tabs: ['prep.showFit', 'prep.showAssistant'] },
+    analyze: { label: 'analyze.tabs', tabs: ['analyze.showResults', 'analyze.showAssistant'] },
+  };
+  const tabbed = $derived(coreState.project === null ? undefined : SIDE_TABS[view.mode]);
   // What is picked after a form was opened is what the user turned to last.
   $effect.pre(() => {
     void coreState.pickedLast;
@@ -173,6 +195,10 @@
       view.lastPart = null;
       view.historyFilter = { part: null, by: 'all' };
       view.recording = null;
+      view.analyzeTool = 'mass';
+      view.compared = [null, null];
+      view.reviewing = false;
+      view.reviewed = null;
       menu.joint = null;
       if (view.dialog === 'joint') view.closeDialog();
     });
@@ -212,9 +238,10 @@
   });
 
   // Print prep shows one part, so a change that alters or takes away another
-  // one shows in Design, where the user sees all of it (F-205). That is
-  // decided once, when the change arrives: the user may put another part on
-  // the plate while it waits.
+  // one shows in Design, where the user sees all of it (F-205). Analyze shows
+  // a changed part before and after, so only a change with new or removed
+  // parts goes to Design from there. Both are decided once, when the change
+  // arrives: the user may look at something else while it waits.
   const altered = $derived(
     [
       ...(coreState.pendingChange?.meshes ?? []).map((m) => m.part),
@@ -225,6 +252,11 @@
     const parts = altered === '' ? [] : altered.split(' ');
     untrack(() => {
       if (view.mode === 'print' && parts.some((part) => part !== view.lastPart)) view.mode = 'design';
+      if (view.mode === 'analyze' && parts.length > 0) {
+        const changed = reviewable(coreState).map((change) => change.part);
+        if (parts.every((part) => changed.includes(part))) view.reviewing = true;
+        else view.mode = 'design';
+      }
     });
   });
 
@@ -279,13 +311,14 @@
   // (spec section 7, F-205), with the Accept and Reject the preview needs. A
   // fix's preview has its own card over the model (F-214). Whatever else the
   // assistant waits for, such as an answer, takes the place of the fit
-  // report in Print prep and of the inspector in Assemble mode. A user who
-  // is writing keeps what is there: the assistant's tab says that it waits.
+  // report in Print prep, of the inspector in Assemble mode and of the
+  // results in Analyze mode. A user who is writing keeps what is there: the
+  // assistant's tab says that it waits.
   const waitsFor = $derived(coreState.chat.waiting === 'review' && coreState.pendingChange === null ? null : coreState.chat.waiting);
   $effect(() => {
     const now = waitsFor;
     untrack(() => {
-      if (now === null || ((view.showsFit || inspecting) && isTextField(document.activeElement))) return;
+      if (now === null || (chatBehind && isTextField(document.activeElement))) return;
       if (now === 'review') view.showAssistant();
       else view.frontAssistant();
     });
@@ -305,10 +338,11 @@
 <svelte:window {onkeydown} />
 
 {#snippet sideTabs()}
-  <div class="tabs" role="tablist" aria-label={t(printing ? 'prep.tabs' : 'inspector.tabs')}>
-    <ActionButton id={printing ? 'prep.showFit' : 'layout.showInspector'} variant="text" role="tab" />
-    <ActionButton id={printing ? 'prep.showAssistant' : 'layout.showAssistant'} variant="text" role="tab" />
-  </div>
+  {#if tabbed}
+    <div class="tabs" role="tablist" aria-label={t(tabbed.label)}>
+      {#each tabbed.tabs as id (id)}<ActionButton {id} variant="text" role="tab" />{/each}
+    </div>
+  {/if}
 {/snippet}
 
 <div class="app" data-theme={view.theme}>
@@ -324,6 +358,7 @@
       icon="cube"
     >
       {#if view.mode === 'assemble'}<AssemblePanel />{/if}
+      {#if view.mode === 'analyze'}<AnalyzePanel />{/if}
       <div class:prep={printing}>
         {#if printing}<PrintPanel />{/if}
         <ProjectTree prints={!printing && printsIn === 'tree'} />
@@ -354,13 +389,14 @@
       minimizedLabel="panel.assistant.minimized"
       icon="chat"
       flush
-      tabs={sideTabbed ? sideTabs : undefined}
+      tabs={tabbed ? sideTabs : undefined}
     >
-      {#snippet extra()}{#if coreState.project && !view.showsFit && !inspecting}<SessionCost /><ChatMenu />{/if}{/snippet}
+      {#snippet extra()}{#if coreState.project && !chatBehind}<SessionCost /><ChatMenu />{/if}{/snippet}
       <!-- The conversation stays while another tab shows, with what the user typed. -->
-      <div class="chat" hidden={view.showsFit || inspecting}><AssistantPanel /></div>
+      <div class="chat" hidden={chatBehind}><AssistantPanel /></div>
       {#if view.showsFit && printsIn === 'side'}<div class="fit" role="tabpanel"><PartPrints /></div>{/if}
       {#if inspecting}<div class="fit" role="tabpanel"><Inspector /></div>{/if}
+      {#if resulting}<div class="fit" role="tabpanel"><AnalyzeResults /></div>{/if}
     </SidePanel>
   </div>
   <StatusBar {info} />

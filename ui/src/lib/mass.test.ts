@@ -13,9 +13,11 @@ const WEIGHT: Weight = {
   inertia_g_mm2: [1, 2, 3, 0, 0, 0],
   material: 'PETG',
   material_source: 'default:petg',
+  density_g_per_cm3: 1.24,
   wall_count: 2,
   line_width_mm: 0.42,
   infill_pct: 15,
+  accuracy_pct: 15,
 };
 
 describe('the mass line of a part (F-600)', () => {

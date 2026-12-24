@@ -21,10 +21,11 @@ use acw_rules::Values;
 use acw_rules::component::edit::Draft;
 use acw_store::{Library, Opened, Opening, Project, Recovery, Session};
 
+use crate::analysis::{Analysis, Built};
 use crate::assembly::{ElementView, PlaceView, Stood};
 use crate::chat::{ChatView, to_agent};
 use crate::chats::{Chats, ChatsView};
-use crate::checks::ChecksState;
+use crate::checks::{ChecksState, Of};
 use crate::components::{Components, ComponentsView};
 use crate::first_run::FirstRun;
 use crate::fixes::{Failed, FixesView};
@@ -86,6 +87,9 @@ pub struct Slices {
     /// How each part with a target lies on that target's plate, in the
     /// model's order (F-506, F-801).
     pub plates: Vec<OnPlate>,
+    /// The size and mass of each part, their sum and their common centre of
+    /// mass, for Analyze mode (F-600).
+    pub analysis: Analysis,
     pub history: History,
     /// Set while a crash's edits wait for the user's choice (F-115).
     pub recovery: Option<RecoveryView>,
@@ -789,6 +793,9 @@ pub struct Workbench {
     /// Where the parts of the model stand, and those of the ghost (F-111).
     stood: Vec<Stood>,
     ghost_stood: Vec<Stood>,
+    /// The checks of each part as a waiting change leaves it, while one
+    /// waits (F-205, F-504).
+    ghost_checks: Vec<crate::checks::PartChecksView>,
     /// The failure whose fixes the user is offered (F-214). It is about
     /// one revision of the open project's model.
     failed: Option<Failed>,
@@ -948,6 +955,7 @@ impl Workbench {
             ghost: Vec::new(),
             stood: Vec::new(),
             ghost_stood: Vec::new(),
+            ghost_checks: Vec::new(),
             failed: None,
             remade: BTreeSet::new(),
             checks: Vec::new(),
@@ -3347,6 +3355,7 @@ impl Workbench {
                     skeleton: crate::assembly::skeleton(state, &evaluation),
                     places: crate::assembly::places(state, &self.stood),
                     plates: on_plates(state, &self.view),
+                    analysis: self.analysis_of(state),
                     history: {
                         let timeline = self.timeline.lock();
                         History {
@@ -3395,6 +3404,20 @@ impl Workbench {
         weigher.weigh(part, &viewed.measured.as_ref()?.bodies)
     }
 
+    /// What Analyze mode reads of the parts together, from the committed
+    /// model's rebuilds as the viewport shows them (F-600).
+    fn analysis_of(&self, state: &ProjectState) -> Analysis {
+        let built = self.view.iter().map(|v| {
+            let built = match v.mesh.state {
+                MeshState::Building => Built::Waits,
+                MeshState::Failed => Built::Failed,
+                MeshState::Ready => Built::Done(v.measured.as_ref()),
+            };
+            (v.mesh.part.as_str(), built)
+        });
+        crate::analysis::of(state, &built.collect(), &self.stood)
+    }
+
     /// How `part`'s rebuild went, as the viewport shows it: the lifecycle
     /// reads it (F-900). A part the viewport has not taken up yet is still
     /// building. Only a failure of the part's own makes it fail: after a
@@ -3421,12 +3444,16 @@ impl Workbench {
         if !self.reviewing() || !transactions.is_staging() {
             return None;
         }
-        Some(self.change_to(
+        let mut preview = self.change_to(
             transactions.state(),
             transactions.view(),
             &self.ghost,
             &self.ghost_stood,
-        ))
+        );
+        let altered = |part: &str| preview.parts.iter().any(|p| p.part == part);
+        let checks = self.ghost_checks.iter().filter(|c| altered(&c.part));
+        preview.checks = checks.cloned().collect();
+        Some(preview)
     }
 
     /// What changes from the committed model to `after`, whose altered
@@ -3650,39 +3677,60 @@ impl Workbench {
         }
     }
 
-    /// Bring the checks slice up to the model, from what the gate kept.
-    /// Only the part `run` names is checked or scored now (F-504, F-506).
-    fn update_checks(&mut self, run: Option<crate::checks::Run<'_>>) {
+    /// Bring the checks slice up to the model, from what the gate kept, and
+    /// so the checks of a change that waits for the user. Only the part
+    /// `run` names is checked or scored now (F-504, F-506).
+    fn update_checks(&mut self, run: Option<&crate::checks::Run>) {
         // A rebuild the worker stopped says nothing about the part (F-906).
-        let failed: BTreeMap<String, Failure> = self
-            .view
-            .iter()
-            .filter(|v| v.mesh.state == MeshState::Failed)
-            .map(|v| {
-                let code = if v.broken {
-                    "not_built"
-                } else {
-                    "rebuild_stopped"
-                };
-                let why = v.mesh.error.clone().unwrap_or_default();
-                (v.mesh.part.clone(), Failure::new(code, why))
-            })
-            .collect();
-        self.checks = match &mut self.phase {
-            Phase::Open(open) => {
-                // A catalog is replaced whole, so one whose writer panicked
-                // is still whole.
-                let catalog = self.catalog.read().unwrap_or_else(PoisonError::into_inner);
-                crate::checks::view(&mut open.path, &failed, run, &catalog)
-            }
-            _ => Vec::new(),
+        let failed = |parts: &[Viewed]| -> BTreeMap<String, Failure> {
+            parts
+                .iter()
+                .filter(|v| v.mesh.state == MeshState::Failed)
+                .map(|v| {
+                    let code = if v.broken {
+                        "not_built"
+                    } else {
+                        "rebuild_stopped"
+                    };
+                    let why = v.mesh.error.clone().unwrap_or_default();
+                    (v.mesh.part.clone(), Failure::new(code, why))
+                })
+                .collect()
         };
+        let of_model = failed(&self.view);
+        let of_ghost = self.reviewing().then(|| {
+            let mut both = of_model.clone();
+            both.retain(|part, _| !self.ghost.iter().any(|v| v.mesh.part == *part));
+            both.extend(failed(&self.ghost));
+            both
+        });
+        self.checks.clear();
+        self.ghost_checks.clear();
+        let Phase::Open(open) = &mut self.phase else {
+            return;
+        };
+        // A catalog is replaced whole, so one whose writer panicked is still
+        // whole.
+        let catalog = self.catalog.read().unwrap_or_else(PoisonError::into_inner);
+        let path = &mut open.path;
+        self.checks = crate::checks::view(path, Of::Saved, &of_model, run, &catalog);
+        if let Some(failed) = of_ghost.filter(|_| path.transactions().is_staging()) {
+            self.ghost_checks = crate::checks::view(path, Of::Staged, &failed, run, &catalog);
+        }
+    }
+
+    /// The next check that waits: the committed model's first, then those of
+    /// a change that waits for the user.
+    fn waiting_check(&self) -> Option<crate::checks::Run> {
+        crate::checks::waiting(Of::Saved, &self.checks)
+            .or_else(|| crate::checks::waiting(Of::Staged, &self.ghost_checks))
     }
 
     /// Whether a part of the committed model waits for its checks, or for
-    /// the scores of the ways to lay it down.
+    /// the scores of the ways to lay it down, or a part of a waiting change
+    /// for its checks.
     pub fn checks_waiting(&self) -> bool {
-        crate::checks::waiting(&self.checks).is_some()
+        self.waiting_check().is_some()
     }
 
     /// Whether the next check can start: a part waits for one, and none for
@@ -3698,31 +3746,22 @@ impl Workbench {
         if !self.checks_ready() {
             return NextCheck::Nothing;
         }
-        let checks = std::mem::take(&mut self.checks);
-        let (Phase::Open(open), Some(run)) = (&mut self.phase, crate::checks::waiting(&checks))
-        else {
-            self.checks = checks;
+        let run = self.waiting_check();
+        let (Phase::Open(open), Some(run)) = (&mut self.phase, run) else {
             return NextCheck::Nothing;
         };
         if let Some(aside) = open.path.aside() {
-            let question = match run {
-                crate::checks::Run::Checks(part) => {
-                    open.path.checks_question(part, &acw_checks::Check::ALL)
-                }
-                crate::checks::Run::Orientation(part) => open.path.ways_question(part),
-            };
-            if let Some(question) = question {
-                self.checks = checks;
+            if let Some(question) = run.question(&mut open.path) {
                 return NextCheck::Ask(aside, Box::new(question));
             }
             // The part has nothing to ask the worker: the gate had let go of
             // its rebuild, say, and it fails now. The checks say so.
             self.update_checks(None);
-            if crate::checks::waiting(&self.checks) != Some(run) {
+            if self.waiting_check().as_ref() != Some(&run) {
                 return NextCheck::Done;
             }
         }
-        self.update_checks(Some(run));
+        self.update_checks(Some(&run));
         NextCheck::Done
     }
 
@@ -3747,12 +3786,10 @@ impl Workbench {
     /// the plate, as a command of its own (AD-16), and say whether there was
     /// one. The worker that rebuilds does it, so the caller waits.
     pub fn build_checks(&mut self) -> bool {
-        let checks = std::mem::take(&mut self.checks);
-        let Some(run) = crate::checks::waiting(&checks) else {
-            self.checks = checks;
+        let Some(run) = self.waiting_check() else {
             return false;
         };
-        self.update_checks(Some(run));
+        self.update_checks(Some(&run));
         true
     }
 
@@ -4529,7 +4566,7 @@ mod tests {
         // it took (NF-02).
         assert_eq!(
             keys(&patch),
-            ["checks", "meshes", "parts", "plates", "rebuild"]
+            ["analysis", "checks", "meshes", "parts", "plates", "rebuild"]
         );
         assert!(wb.snapshot().slices.parts[0].weight.is_some());
         let shown = mesh_of(&wb);
@@ -5678,7 +5715,7 @@ mod tests {
         let mut wb = meshed(&dir, geometry);
         assert!(wb.build_view());
         let patch = wb.publish().unwrap();
-        assert_eq!(keys(&patch), ["checks", "meshes", "parts"]);
+        assert_eq!(keys(&patch), ["analysis", "checks", "meshes", "parts"]);
         let life = lifecycle_of(&wb, "plate");
         assert_eq!(life.status, Status::Planned);
         assert!(life.failed);
@@ -6582,6 +6619,65 @@ mod tests {
             .map(|(part, _)| part)
             .collect();
         assert_eq!(ghost, ["changed", "breaks", "mended", "new", "new_broken"]);
+    }
+
+    /// Analyze mode compares a part before and after a waiting change, its
+    /// checks too (F-205, F-504). They wait their turn behind the model's,
+    /// and an accepted change keeps them.
+    #[test]
+    fn a_waiting_change_has_the_checks_of_its_parts() {
+        let dir = TempDir::new().unwrap();
+        let geometry = Meshes::default();
+        let mut wb = reviewing(&dir, geometry.clone());
+        wb.publish();
+        let after = |wb: &Workbench| wb.snapshot().slices.preview.unwrap().checks;
+        let waiting = after(&wb);
+        assert_eq!(waiting.len(), 1);
+        assert_eq!(waiting[0].state, ChecksState::Checking);
+        let asked = geometry.checks();
+        run_checks(&mut wb);
+        let (before, now) = (checks_of(&wb), after(&wb));
+        assert_eq!(now[0].state, ChecksState::Checked);
+        assert_eq!(now[0].worst, Some(acw_checks::Status::Warn));
+        assert_eq!(geometry.checks(), asked + 2);
+        let height = |checks: &crate::checks::PartChecksView| {
+            let sizes = checks.results.iter().find_map(|r| r.size_mm.clone());
+            sizes.unwrap()[2]
+        };
+        assert_eq!((height(&before), height(&now[0])), (4.0, 5.0));
+        // How the changed part could lie is asked once it is in the model.
+        assert!(!now[0].orientation.scoring);
+
+        wb.chat_accept("A thicker plate", AT).unwrap();
+        wb.publish();
+        assert_eq!(geometry.checks(), asked + 2);
+        let kept = checks_of(&wb);
+        assert_eq!((kept.state, height(&kept)), (ChecksState::Checked, 5.0));
+        assert!(wb.ghost_checks.is_empty());
+    }
+
+    /// The mass of the parts together follows a rebuild as the part's own
+    /// does (F-600).
+    #[test]
+    fn the_analysis_adds_up_the_parts_the_view_shows() {
+        let dir = TempDir::new().unwrap();
+        let mut wb = meshed(&dir, Meshes::default());
+        let waiting = wb.snapshot().slices.analysis;
+        assert_eq!(
+            waiting.parts[0].missing,
+            Some(crate::analysis::Missing::Waits)
+        );
+        assert_eq!((waiting.mass_g, waiting.pieces), (None, 0));
+        assert!(wb.build_view());
+        wb.publish();
+        let slices = wb.snapshot().slices;
+        let weight = slices.parts[0].weight.as_ref().unwrap();
+        assert_eq!(slices.analysis.mass_g, Some(weight.mass_g));
+        assert_eq!(
+            slices.analysis.centre_of_mass_mm,
+            Some(weight.centre_of_mass_mm)
+        );
+        assert_eq!(slices.analysis.parts[0].size_mm, Some([20.0, 20.0, 4.0]));
     }
 
     /// Reject leaves the model as it was and takes the ghost away. A ghost
