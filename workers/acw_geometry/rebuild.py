@@ -3,9 +3,12 @@
 The core sends every feature with its numbers already resolved: lengths in
 millimetres under `<name>_mm`, angles in degrees under `<name>_deg` (AD-04,
 NF-21). The worker keeps no model between calls (AD-15); it builds the part
-from the first feature on, names each feature's faces when it makes them,
+in the order of its features, names each feature's faces when it makes them,
 and carries every name through each later operation by the kernel's history
 (AD-06).
+
+It starts at the first feature whose input changed: what the ones before it
+left behind is kept (`acw_geometry.kept`; ACW-115, NF-02).
 
 The result holds, for each body, its measurements and the names of its faces
 with how many faces each resolves to, and for each feature the names it
@@ -15,8 +18,10 @@ the fixed error codes.
 
 from __future__ import annotations
 
+import json
 import math
-from collections.abc import Callable, Sequence
+import time
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -96,6 +101,7 @@ from OCP.TopoDS import (
 from acw_geometry.errors import RebuildError
 from acw_geometry.cache import mesh_folder
 from acw_geometry.facets import free_form, open_faces
+from acw_geometry.kept import KEPT, keys
 from acw_geometry.loft import DoublesBack, LoftError, SamePlace, smooth_loft
 from acw_geometry.mesh import tessellate, write
 from acw_geometry.naming import (
@@ -112,6 +118,7 @@ from acw_geometry.naming import (
     subshapes,
     unique,
 )
+from acw_geometry.packing import pack, packed_class, unpack
 from acw_geometry.placing import frames
 from acw_geometry.sketch import (
     Frame,
@@ -133,16 +140,54 @@ SUPPORTED = ("sketch", "extrude", "revolve", "loft", "sweep", "fillet", "chamfer
              "dovetail", "snap_fit", "split_joint", "text")
 
 
+packed_class(Names)
+
+
+@packed_class
+@dataclass(frozen=True)
+class Blend:
+    """A fillet or a chamfer as it was made: the body it left, and the faces
+    along the edges of each of its references."""
+
+    feature: str
+    kind: str
+    after: TopoDS_Shape
+    made: dict[str, list[TopoDS_Face]]
+    # The faces of `after` that the blend made: those of `made`, and the
+    # corners between them.
+    own: list[TopoDS_Face]
+    # These, and the faces the blend trimmed.
+    changed: list[TopoDS_Face]
+
+    @classmethod
+    def of(cls, feature: str, kind: str, before: TopoDS_Shape, after: TopoDS_Shape,
+           made: dict[str, list[TopoDS_Face]]) -> Blend:
+        """The blend that made `after` from `before`. A face it only trimmed
+        still lies on its old surface."""
+        old = faces_of(before)
+        kept, surfaces = ShapeSet(old), SurfaceSet(old)
+        changed = [face for face in faces_of(after) if kept.find(face) is None]
+        own = [face for face in changed if not surfaces.holds(face)]
+        return cls(feature, kind, after, made, own, changed)
+
+
+@packed_class
 @dataclass
 class Body:
-    """One body of the part: its shape and the names of its faces."""
+    """One body of the part: its shape and the names of its faces.
+
+    A feature that changes anything of a body gives it a new shape. A body
+    still at its old one needs no new check, and is not packed again (NF-02).
+    """
 
     shape: TopoDS_Shape
     names: Names
-    # The shape that passed `_check` last. Every feature that changes a body
-    # gives it a new shape, so a body still at this one needs no new check
-    # (NF-02).
+    # The shape that passed `_check` last.
     checked: TopoDS_Shape | None = None
+    # The fillets and chamfers on this body and on those joined to it, for
+    # `_refuse_open_blends`. They are packed with the body, whose faces lie
+    # on their surfaces.
+    blends: list[Blend] = field(default_factory=list)
     # How deep the sides of a text's letters are, or how high they stand, in
     # mm, by the name of those sides (ACW-99). The checks do not take a
     # letter's stroke for a wall, or its short side for an overhang.
@@ -155,6 +200,7 @@ class Body:
             self.checked = self.shape
 
 
+@packed_class
 @dataclass(frozen=True)
 class Anchor:
     """A point that must lie inside a face: a hole's centre, with the
@@ -178,6 +224,7 @@ class Anchor:
     radius: float | None = None
 
 
+@packed_class
 @dataclass(frozen=True)
 class Letters:
     """The letters of a text where they stand on a face or are cut into it
@@ -208,6 +255,7 @@ class Letters:
                        None if self.floor is None else f"{prefix}/{self.floor}")
 
 
+@packed_class
 @dataclass
 class Copyable:
     """What a feature added to or cut from its body, or the standard parts
@@ -224,47 +272,45 @@ class Copyable:
     letters: Letters | None = None
 
 
-@dataclass(frozen=True)
-class Blend:
-    """A fillet or a chamfer as it was made: its body before and after, and
-    the faces along the edges of each of its references."""
-
-    feature: str
-    kind: str
-    before: TopoDS_Shape
-    after: TopoDS_Shape
-    made: dict[str, list[TopoDS_Face]]
-
-    def own(self) -> list[TopoDS_Face]:
-        """The faces the blend made: `made`, and the corners between those.
-        A face it only trimmed still lies on its old surface."""
-        old = SurfaceSet(faces_of(self.before))
-        return [face for face in faces_of(self.after) if not old.holds(face)]
+# A hole feature's points, with their ids, and the outward normal of the face
+# they were drilled into.
+Drilled = tuple[list[tuple[str, gp_Pnt]], gp_Dir]
 
 
 @dataclass
 class Replay:
-    """What the features built so far."""
+    """What the features built so far.
+
+    After each feature but a sketch, `settle` packs what the feature changed
+    and goes on from the unpacked value. So the next feature always finds
+    what it would find in a rebuild that starts there, and nothing an earlier
+    one did to a shape in passing, such as widening a tolerance, tells the
+    two apart (NF-09).
+    """
 
     bodies: dict[str, Body] = field(default_factory=dict)
     # The standard parts each feature placed, a pattern's copies under the
     # pattern. They are references: no feature changes them, and nothing
     # that measures, checks or exports the part's bodies meets them (F-401).
     standard: dict[str, Body] = field(default_factory=dict)
-    # Where each hole feature drilled: every point's id and centre, and the
-    # outward normal of the face, for the parts that stand in its holes.
-    holes: dict[str, tuple[list[tuple[str, gp_Pnt]], gp_Dir]] = field(default_factory=dict)
-    sketches: dict[str, tuple[Sketch, dict[str, Any]]] = field(default_factory=dict)
-    made: dict[str, list[str]] = field(default_factory=dict)
-    # What each feature added or cut, in order, for patterns and mirrors.
-    copies: dict[str, list[Copyable]] = field(default_factory=dict)
+    # Where each hole feature drilled, for the parts that stand in its holes.
+    holes: dict[str, Drilled] = field(default_factory=dict)
+    # Each sketch's frame and its feature. `sketch` draws it.
+    sketches: dict[str, tuple[Frame, dict[str, Any]]] = field(default_factory=dict)
+    # What the running feature added or cut, in order, for patterns and
+    # mirrors, and what the ones before it did, packed.
+    copies: list[Copyable] = field(default_factory=list)
+    copied: dict[str, bytes] = field(default_factory=dict)
     # What each face reference resolved to, under (feature, name), in the
     # order the rebuild met them: the reference check's report (F-106).
     references: dict[tuple[str, str], dict[str, Any]] = field(default_factory=dict)
     # How far each smooth loft swings out, and between which profiles.
     swings: dict[str, dict[str, Any]] = field(default_factory=dict)
-    # The fillets and chamfers in order, for `_refuse_open_blends`.
-    blends: list[Blend] = field(default_factory=list)
+    # Each feature's entry in the result, in order.
+    features: list[dict[str, Any]] = field(default_factory=list)
+    # The bodies, standard parts and holes as they were packed last, by
+    # `<group>/<name>`, and the shape each solid had then.
+    packed: dict[str, tuple[TopoDS_Shape | None, bytes]] = field(default_factory=dict)
 
     def body(self, name: str, feature: str) -> Body:
         found = self.bodies.get(name)
@@ -301,10 +347,77 @@ class Replay:
         return faces
 
     def sketch(self, sid: str, feature: str) -> tuple[Sketch, dict[str, Any]]:
+        """The sketch `sid`, drawn anew for each feature that uses it, and
+        its feature."""
         found = self.sketches.get(sid)
         if found is None:
             raise RebuildError("INVALID_INPUT", feature, f"no earlier sketch {sid!r}")
-        return found
+        frame, drawn = found
+        return build_sketch(drawn, frame), drawn
+
+    def blends(self) -> list[Blend]:
+        """The fillets and chamfers, in the order of their features."""
+        place = {made["id"]: i for i, made in enumerate(self.features)}
+        return sorted((blend for body in self.bodies.values() for blend in body.blends),
+                      key=lambda blend: place[blend.feature])
+
+    def settle(self, fid: str) -> None:
+        """Pack what feature `fid` changed, and go on from the unpacked
+        value."""
+        if self.copies:
+            self.copied[fid] = pack(self.copies)
+            self.copies = []
+        packed = {}
+        for group, solids in (("bodies", self.bodies), ("standard", self.standard)):
+            for name, body in solids.items():
+                shape, data = self.packed.get(f"{group}/{name}", (None, b""))
+                if shape is not body.shape:
+                    data = pack(body)
+                    body = solids[name] = unpack(data)
+                packed[f"{group}/{name}"] = (body.shape, data)
+        for name, drilled in self.holes.items():
+            _, data = self.packed.get(f"holes/{name}", (None, b""))
+            if not data:
+                data = pack(drilled)
+                self.holes[name] = unpack(data)
+            packed[f"holes/{name}"] = (None, data)
+        self.packed = packed
+
+    def kept(self) -> dict[str, bytes]:
+        """All of it as bytes, once it is settled: `resumed` takes them."""
+        plain = {
+            "sketches": {sid: [frame.origin, frame.x, frame.y, frame.normal]
+                         for sid, (frame, _) in self.sketches.items()},
+            "references": list(self.references.values()),
+            "swings": self.swings,
+            "features": self.features,
+        }
+        return {"plain": json.dumps(plain, separators=(",", ":")).encode(),
+                **{name: data for name, (_, data) in self.packed.items()},
+                **{f"copied/{fid}": data for fid, data in self.copied.items()}}
+
+    @classmethod
+    def resumed(cls, kept: Mapping[str, bytes], features: Sequence[dict[str, Any]]) -> Replay:
+        """What `kept` had packed after the last of `features`."""
+        state = cls()
+        groups: dict[str, dict[str, Any]] = {
+            "bodies": state.bodies, "standard": state.standard, "holes": state.holes}
+        for name, data in kept.items():
+            group, _, inner = name.partition("/")
+            if group == "copied":
+                state.copied[inner] = data
+            elif group in groups:
+                value = groups[group][inner] = unpack(data)
+                state.packed[name] = (value.shape if isinstance(value, Body) else None, data)
+        plain = json.loads(kept["plain"])
+        drawn = {f["id"]: f for f in features if f["type"] == "sketch"}
+        for sid, axes in plain["sketches"].items():
+            state.sketches[sid] = (Frame(*map(tuple, axes)), drawn[sid])
+        for entry in plain["references"]:
+            state.references[entry["feature"], entry["reference"]] = entry
+        state.swings = plain["swings"]
+        state.features = plain["features"]
+        return state
 
 
 def _compound(shapes: list[TopoDS_Shape]) -> TopoDS_Shape:
@@ -414,7 +527,7 @@ def combine(replay: Replay, feature: str, body_name: str, operation: str,
     pattern or a mirror can copy it. A `new` body counts as added.
     """
     if copyable and operation in ("new", "add", "cut"):
-        replay.copies.setdefault(feature, []).append(Copyable(
+        replay.copies.append(Copyable(
             feature, tool, {name: list(faces) for name, faces in tool_names.faces.items()},
             "cut" if operation == "cut" else "add", list(anchors)))
     if operation == "new":
@@ -470,7 +583,8 @@ def do_sketch(replay: Replay, f: dict[str, Any]) -> None:
             body = replay.body(f.get("body", "main"), fid)
             faces = replay.named(body, on["face"], _expect(on, fid), fid)
         frame = planar_frame(faces, fid, on["face"])
-    replay.sketches[fid] = (build_sketch(f, frame), f)
+    build_sketch(f, frame)  # One that cannot be drawn stops here.
+    replay.sketches[fid] = (frame, f)
 
 
 def planar_frame(faces: list[TopoDS_Face], fid: str, reference: str) -> Frame:
@@ -497,9 +611,7 @@ def _expect(spec: dict[str, Any], fid: str) -> Expect:
 
 def do_extrude(replay: Replay, f: dict[str, Any]) -> None:
     fid = f["id"]
-    if f["profile"] not in replay.sketches:
-        raise RebuildError("INVALID_INPUT", fid, f"no earlier sketch {f['profile']!r}")
-    sketch, sketch_feature = replay.sketches[f["profile"]]
+    sketch, sketch_feature = replay.sketch(f["profile"], fid)
     senses = {"normal": 1.0, "reverse": -1.0, "symmetric": 1.0}
     kind = f.get("direction", "normal")
     if kind not in senses:
@@ -919,7 +1031,7 @@ def _blend(replay: Replay, f: dict[str, Any], kind: str) -> None:
         body.names.add(f"{fid}.face[{rid}]", kept)
         body.names.add(f"{fid}.face", kept)
     body.names.bind(result)
-    replay.blends.append(Blend(fid, kind, body.shape, result, along))
+    body.blends.append(Blend.of(fid, kind, body.shape, result, along))
     body.shape = body.checked = result
 
 
@@ -944,23 +1056,23 @@ def _refuse_open_blends(replay: Replay) -> None:
     away harms nothing. An open face that has nothing to do with a blend is
     not refused here."""
     bodies = [body for body in replay.bodies.values() if free_form(body.shape)]
-    if not replay.blends or not bodies:
+    blends = replay.blends()
+    if not blends or not bodies:
         return
-    own = {blend.feature: blend.own() for blend in replay.blends}
-    rounded = SurfaceSet(face for faces in own.values() for face in faces)
+    rounded = SurfaceSet(face for blend in blends for face in blend.own)
     left = [(body, open_faces(body.shape, filter(rounded.holds, faces_of(body.shape))))
             for body in bodies]
     if not any(faces for _, faces in left):
         return
     still = SurfaceSet(face for _, faces in left for face in faces)
-    for blend in replay.blends:
-        before = FaceIndex(blend.before)
-        opened = [face for face in open_faces(blend.after, own[blend.feature])
-                  if before.find(face) is None]
+    for blend in blends:
+        changed = ShapeSet(blend.changed)
+        opened = [face for face in open_faces(blend.after, blend.own)
+                  if changed.find(face) is not None]
         if any(map(still.holds, opened)):
             raise _open_blend(blend, f"the {blend.kind} leaves a face", blend.made, opened)
-    for blend in replay.blends:
-        surfaces = SurfaceSet(own[blend.feature])
+    for blend in blends:
+        surfaces = SurfaceSet(blend.own)
         for body, faces in left:
             pieces = [face for face in faces if surfaces.holds(face)]
             if pieces:
@@ -1130,7 +1242,9 @@ def do_boolean(replay: Replay, f: dict[str, Any]) -> None:
     tool = replay.body(tool_name, fid)
     del replay.bodies[tool_name]
     combine(replay, fid, body_name, f["operation"], tool.shape, tool.names, copyable=False)
-    replay.body(body_name, fid).letter_sides.update(tool.letter_sides)
+    body = replay.body(body_name, fid)
+    body.letter_sides.update(tool.letter_sides)
+    body.blends.extend(tool.blends)
 
 
 # How far a placed point may lie from its face's plane (mm).
@@ -1525,7 +1639,7 @@ def _stand(replay: Replay, fid: str, solids: list[TopoDS_Shape], names: Names) -
     shape = _compound(solids)
     _check(shape, fid)
     names.bind(shape)
-    replay.copies.setdefault(fid, []).append(Copyable(
+    replay.copies.append(Copyable(
         fid, shape, {name: list(faces) for name, faces in names.faces.items()}, "reference", []))
     held = replay.standard.get(fid)
     if held is None:
@@ -1658,10 +1772,9 @@ def _copied(replay: Replay, features: list[str], fid: str) -> list[Copyable]:
     """What the listed features added or cut, in order."""
     items: list[Copyable] = []
     for source in features:
-        found = replay.copies.get(source)
-        if not found:
+        if source not in replay.copied:
             raise RebuildError("INVALID_INPUT", fid, f"feature {source!r} left nothing to copy")
-        items.extend(found)
+        items.extend(unpack(replay.copied[source]))
     return items
 
 
@@ -1727,7 +1840,7 @@ def _place(replay: Replay, fid: str, body_name: str, items: list[Copyable],
                 "it lies outside the part")
         _floors_kept(body, anchors, fid)
         if letters is not None:
-            replay.copies[fid][-1].letters = letters
+            replay.copies[-1].letters = letters
             _letters_kept(body, letters, fid, f"copy {prefix} of the text {letters.text!r}")
 
 
@@ -2333,7 +2446,7 @@ def do_text(replay: Replay, f: dict[str, Any]) -> None:
     what = f"the text {fid!r}"
     _on_face(fid, what, letters, faces, on["face"])
     combine(replay, fid, body_name, "add" if raised else "cut", _compound(tools), names)
-    replay.copies[fid][-1].letters = letters
+    replay.copies[-1].letters = letters
     _letters_kept(replay.body(body_name, fid), letters, fid, what)
 
 
@@ -2561,37 +2674,71 @@ def _made_by(fid: str, replay: Replay) -> list[str]:
     })
 
 
+# A state is written to the disk when the features since the last one that
+# was took this long, in seconds. What is built again faster than that costs
+# more to write and to read than it saves.
+SAVE_AFTER_S = 0.2
+
+
 def replay(params: dict[str, Any]) -> tuple[Replay, list[dict[str, Any]]]:
-    """Build every feature of `params` in order; the replay and what each made."""
-    state = Replay()
-    features = []
-    for i, f in enumerate(params["features"]):
-        if not isinstance(f, dict):
-            raise RebuildError("INVALID_INPUT", f"features[{i}]", "a feature is an object")
-        fid = f.get("id", "?")
-        kind = f.get("type")
-        handler = HANDLERS.get(kind)  # type: ignore[arg-type]
-        if handler is None:
-            raise RebuildError("INVALID_INPUT", fid,
-                               f"this worker build does not replay {kind!r} features yet")
-        try:
-            handler(state, f)
-        except RebuildError:
-            raise
-        except KeyError as err:
-            raise RebuildError("INVALID_INPUT", fid, f"the request lacks {err}") from err
-        except Standard_Failure as err:
-            raise RebuildError("KERNEL_FAILED", fid, f"the kernel failed: {err}") from err
-        except Exception as err:  # noqa: BLE001 - reported where the rebuild stopped
-            raise RebuildError("KERNEL_FAILED", fid,
-                               f"the worker failed: {type(err).__name__}: {err}") from err
+    """Build every feature of `params` in order; the replay and what each made.
+
+    It goes on after the last feature whose state is kept: that feature and
+    all before it are the same as when it was kept. The state after every
+    feature is kept in turn, except after a sketch, which is drawn again in
+    less time than it takes to read a state. How long the features took
+    decides only which states reach the disk, never what is built (NF-09).
+    """
+    features = params["features"]
+    after = keys(features)
+    state, start = Replay(), 0
+    for i in range(len(features), 0, -1):
+        kept = KEPT.get(after[i - 1])
+        if kept is not None:
+            state, start = Replay.resumed(kept, features[:i]), i
+            break
+    since = time.perf_counter()
+    for i in range(start, len(features)):
+        f = features[i]
+        _build(state, i, f)
+        if f["type"] != "sketch":
+            now = time.perf_counter()
+            save = now - since >= SAVE_AFTER_S
+            KEPT.put(after[i], state.kept(), save=save)
+            if save:
+                since = now
+    return state, state.features
+
+
+def _build(state: Replay, i: int, f: Any) -> None:
+    """Build feature `i` of the part, `f`, on what `state` holds."""
+    if not isinstance(f, dict):
+        raise RebuildError("INVALID_INPUT", f"features[{i}]", "a feature is an object")
+    fid = f.get("id", "?")
+    kind = f.get("type")
+    handler = HANDLERS.get(kind)  # type: ignore[arg-type]
+    if handler is None:
+        raise RebuildError("INVALID_INPUT", fid,
+                           f"this worker build does not replay {kind!r} features yet")
+    try:
+        handler(state, f)
         for body in state.bodies.values():
             body.check(fid)
-        made = {"id": fid, "faces_made": _made_by(fid, state)}
-        if fid in state.swings:
-            made["swing"] = state.swings[fid]
-        features.append(made)
-    return state, features
+        if kind != "sketch":
+            state.settle(fid)
+    except RebuildError:
+        raise
+    except KeyError as err:
+        raise RebuildError("INVALID_INPUT", fid, f"the request lacks {err}") from err
+    except Standard_Failure as err:
+        raise RebuildError("KERNEL_FAILED", fid, f"the kernel failed: {err}") from err
+    except Exception as err:  # noqa: BLE001 - reported where the rebuild stopped
+        raise RebuildError("KERNEL_FAILED", fid,
+                           f"the worker failed: {type(err).__name__}: {err}") from err
+    made = {"id": fid, "faces_made": _made_by(fid, state)}
+    if fid in state.swings:
+        made["swing"] = state.swings[fid]
+    state.features.append(made)
 
 
 def _mesh(body: Body, folder: Path) -> dict[str, Any]:
