@@ -17,11 +17,11 @@ describe('what a message waits for (NF-05)', () => {
 
   it('names the part the core rebuilds, the model before the preview', () => {
     const pendingChange = { meshes: [mesh('lid', 'building')] } as unknown as PreviewView;
-    const meshes = [mesh('base', 'ready'), mesh('can', 'building'), mesh('spout', 'building')];
-    expect(turnWait({ ...idle, meshes, pendingChange }, t)).toBe('Waiting until can is rebuilt…');
-    expect(turnWait({ ...idle, pendingChange }, t)).toBe('Waiting until lid is rebuilt…');
+    const meshes = [mesh('base', 'ready'), mesh('watering_can', 'building'), mesh('spout', 'building')];
+    expect(turnWait({ ...idle, meshes, pendingChange }, t)).toBe('Waiting until Watering can is rebuilt…');
+    expect(turnWait({ ...idle, pendingChange }, t)).toBe('Waiting until Lid is rebuilt…');
     // The command before it waits for the same rebuild.
-    expect(turnWait({ ...idle, telling: 'queued', meshes }, t)).toBe('Waiting until can is rebuilt…');
+    expect(turnWait({ ...idle, telling: 'queued', meshes }, t)).toBe('Waiting until Watering can is rebuilt…');
   });
 
   it('names the command before it, the search for fixes, or neither', () => {

@@ -82,9 +82,9 @@ for (const colorScheme of ['light', 'dark'] as const) {
       const fields: [string, string[]][] = [
         ['Extrude', ['Part', 'Sketch', 'Distance', 'Operation', 'Direction optional', 'Name', 'Why']],
         ['Revolve', ['Part', 'Sketch', 'Axis', 'Operation', 'Angle optional', 'Name', 'Why']],
-        ['Loft', ['Part', 'outline', 'Operation', 'Straight sides optional', 'Name', 'Why']],
-        ['Pattern', ['In a line', 'Around an axis', 'Part', 'base', 'bolt_holes', 'Direction', 'Count, with the original', 'Spacing', 'Name', 'Why']],
-        ['Mirror', ['Part', 'base', 'bolt_holes', 'Mirror plane', 'Name', 'Why']],
+        ['Loft', ['Part', 'Outline', 'Operation', 'Straight sides optional', 'Name', 'Why']],
+        ['Pattern', ['In a line', 'Around an axis', 'Part', 'Base', 'Bolt holes', 'Direction', 'Count, with the original', 'Spacing', 'Name', 'Why']],
+        ['Mirror', ['Part', 'Base', 'Bolt holes', 'Mirror plane', 'Name', 'Why']],
         ['Component', ['Part', 'Component', 'Stands on', 'Offset from the face optional', 'Turn round optional', 'Turned by optional', 'Name', 'Why']],
       ];
       await panel(page).locator('[data-action="selection.part.motor_mount"]').click();
@@ -113,7 +113,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
       const fillet = form(page, 'Fillet');
       await expect(fillet.getByLabel('Part')).toHaveValue('motor_mount');
       const edges = fillet.getByRole('list', { name: 'Edges' }).getByRole('listitem');
-      await expect(edges).toHaveText(['motor_mount: the edge between base.end and base.side[front]']);
+      await expect(edges).toHaveText(['Motor mount: the edge between base.end and base.side[front]']);
       // The next thing to do is the size.
       await expect(fillet.getByLabel('Radius')).toBeFocused();
       await page.keyboard.type('1,5');
@@ -145,7 +145,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
       await clickAt(page, TOP);
       await button(page, 'Hole').click();
       const hole = form(page, 'Hole');
-      await expect(hole.getByRole('list', { name: 'Face' }).getByRole('listitem')).toHaveText(['motor_mount: base.end']);
+      await expect(hole.getByRole('list', { name: 'Face' }).getByRole('listitem')).toHaveText(['Motor mount: base.end']);
       await hole.getByLabel('Kind').selectOption({ label: 'Heat-set insert' });
       await hole.getByLabel('Size, such as M3').fill('M3');
       await hole.getByLabel('Position X').fill('10');
@@ -193,9 +193,9 @@ for (const colorScheme of ['light', 'dark'] as const) {
       // Each is one step, and one undo takes one back.
       await page.getByRole('tab', { name: 'History' }).click();
       await expect(page.getByRole('list', { name: 'Steps, newest first' }).getByRole('listitem')).toHaveText([
-        'Add motor_mount.hole_1',
-        'Add motor_mount.chamfer_1',
-        'Add motor_mount.fillet_1',
+        'Add Motor mount · Hole 1',
+        'Add Motor mount · Chamfer 1',
+        'Add Motor mount · Fillet 1',
         'Set plate_h',
         'Set base_t',
       ]);
@@ -265,7 +265,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
       await expect(loft.getByLabel('pocket')).toBeChecked();
       // A feature that is no sketch does not go in.
       await feature(page, 'motor_mount.base').click();
-      await expect(loft).toContainText('base does not go in here.');
+      await expect(loft).toContainText('Base does not go in here.');
       await loft.getByLabel('Operation').selectOption('add');
       await expect(add(page, 'Loft')).toBeDisabled();
       await feature(page, 'motor_mount.outline').click();
@@ -297,11 +297,11 @@ for (const colorScheme of ['light', 'dark'] as const) {
       await feature(page, 'motor_mount.bolt_holes').click();
       await button(page, 'Pattern').click();
       const pattern = form(page, 'Pattern');
-      await expect(pattern.getByLabel('bolt_holes')).toBeChecked();
+      await expect(pattern.getByLabel('Bolt holes')).toBeChecked();
       // A pattern copies no fillet, and the form says so.
       await feature(page, 'motor_mount.corners').click();
-      await expect(pattern).toContainText('corners does not go in here.');
-      await expect(pattern.getByLabel('bolt_holes')).toBeChecked();
+      await expect(pattern).toContainText('Corners does not go in here.');
+      await expect(pattern.getByLabel('Bolt holes')).toBeChecked();
       await pattern.getByLabel('Direction').selectOption('X');
       await pattern.getByLabel('Count, with the original').fill('3');
       await pattern.getByLabel('Spacing').fill('8');
@@ -312,7 +312,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
       await feature(page, 'motor_mount.bolt_holes').click();
       await button(page, 'Pattern').click();
       await pattern.getByRole('radio', { name: 'Around an axis' }).check();
-      await expect(pattern.getByLabel('bolt_holes')).toBeChecked();
+      await expect(pattern.getByLabel('Bolt holes')).toBeChecked();
       await clickAt(page, FRONT_EDGE);
       await expect(pattern.getByRole('combobox', { name: 'Axis' })).toHaveValue('picked');
       await pattern.getByLabel('Count, with the original').fill('4');
@@ -322,10 +322,10 @@ for (const colorScheme of ['light', 'dark'] as const) {
       await button(page, 'Mirror').click();
       const mirror = form(page, 'Mirror');
       // The feature just added is picked, so it is in. A click in the tree takes it out again.
-      await expect(mirror.getByLabel('pattern_2')).toBeChecked();
+      await expect(mirror.getByLabel('Pattern 2')).toBeChecked();
       await feature(page, 'motor_mount.pattern_1').click();
       await feature(page, 'motor_mount.pattern_2').click();
-      await expect(mirror.getByLabel('pattern_2')).not.toBeChecked();
+      await expect(mirror.getByLabel('Pattern 2')).not.toBeChecked();
       await mirror.getByLabel('Mirror plane').selectOption('YZ');
       await mirror.getByLabel('Offset').fill('30');
       await add(page, 'Mirror').click();
@@ -378,7 +378,7 @@ test('a refused call stays in the form with the reason, and a form can be left (
   await fillet.getByLabel('Name').fill('corners');
   await fillet.getByLabel('Radius').fill('2');
   await add(page, 'Fillet').click();
-  const refusal = fillet.getByRole('status').filter({ hasText: 'corners' });
+  const refusal = fillet.getByRole('status').filter({ hasText: 'Corners' });
   await expect(refusal).toBeVisible();
   // Another input is another call, so the refusal goes.
   await fillet.getByLabel('Name').fill('rounded');
@@ -430,7 +430,7 @@ test('no other form opens while a call is under way, and its answer closes only 
 
   // Another mode leaves the form at once. The answer then finds it gone.
   await button(page, 'Mirror').click();
-  await form(page, 'Mirror').getByLabel('bolt_holes').check();
+  await form(page, 'Mirror').getByLabel('Bolt holes').check();
   await form(page, 'Mirror').getByLabel('Mirror plane').selectOption('YZ');
   await add(page, 'Mirror').click();
   const modes = page.getByRole('navigation', { name: 'Mode' });
@@ -558,8 +558,8 @@ test('the bar is Design\'s alone, and its actions are in the palette (NF-20)', a
   await expect(palette.getByRole('option')).toHaveText([
     /^Extrude:/,
     /^Sketch:/,
-    /^base\s*extrude in motor_mount\s*$/,
-    /^blank\s*extrude in spur_gear\s*$/,
+    /^Base\s*extrude in Motor mount\s*$/,
+    /^Blank\s*extrude in Spur gear\s*$/,
   ]);
   await page.keyboard.press('Enter');
   await expect(bar(page)).toBeVisible();

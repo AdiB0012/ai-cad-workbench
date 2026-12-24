@@ -19,3 +19,6 @@ export async function open(page: Page) {
   await expect(page.getByRole('navigation', { name: 'Mode' })).toBeVisible();
   return { outside, errors };
 }
+
+/** What the window calls a part or a feature that was given no name (D-03): `motor_mount` is "Motor mount". */
+export const called = (id: string) => (id.charAt(0).toUpperCase() + id.slice(1)).replaceAll('_', ' ');

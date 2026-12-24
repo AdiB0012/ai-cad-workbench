@@ -20,6 +20,8 @@ use crate::target::TargetView;
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct PrintView {
     pub id: u64,
+    /// What the part was called when it was printed (D-03).
+    pub name: String,
     /// The part version it was printed from, by its first digits, as the
     /// names of exported files show it.
     pub version: String,
@@ -123,6 +125,7 @@ pub fn of_part(model: &ProjectState, part: &str, values: &Evaluation) -> PartPri
             confirmed: !record.is_outdated(current)
                 && fit_feedback::fit_confirmed(model, record, &points),
             id,
+            name: record.called(),
             version: record.version.chars().take(VERSION_DIGITS).collect(),
             at: record.at.clone(),
             result: record.result,
@@ -276,6 +279,7 @@ mod tests {
     fn record(version: &str, result: PrintResult, pinned: serde_json::Value) -> PrintRecord {
         PrintRecord {
             part: "plate".into(),
+            name: None,
             version: version.into(),
             target: PLA.into(),
             pinned,

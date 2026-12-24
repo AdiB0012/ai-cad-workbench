@@ -51,7 +51,7 @@ use acw_agent::{
 };
 use acw_checks::orientation::Lying;
 use acw_core::lifecycle::{self as life, Lifecycle};
-use acw_core::{Author, ProjectState};
+use acw_core::{Author, ProjectState, display};
 use acw_gateway::{ChatRequest, Price, Provider, ToolCall};
 use acw_net::{Keychain, Net};
 use acw_print::Catalog;
@@ -164,6 +164,9 @@ pub struct ProjectInfo {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct PartView {
     pub id: String,
+    /// What the part is called (D-03): what the window shows instead of the
+    /// id. No other part has it.
+    pub name: String,
     /// What the part is made for: its own target, or the project's
     /// default (F-800).
     pub made_for: Option<MadeFor>,
@@ -189,6 +192,8 @@ pub struct PartView {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct FeatureView {
     pub id: String,
+    /// What the feature is called, as for a part.
+    pub name: String,
     /// The feature type from the feature graph, such as `extrude`.
     pub kind: String,
     /// Left out of the rebuild (F-107).
@@ -1211,7 +1216,12 @@ impl Workbench {
         let (Some(started), Phase::Open(open)) = (run.measuring(), &self.phase) else {
             return false;
         };
-        if !crate::first_run::printable(open.root(), parts, started) {
+        if !crate::first_run::printable(
+            open.root(),
+            open.path.transactions().state(),
+            parts,
+            started,
+        ) {
             return false;
         }
         let took = crate::clock::seconds().saturating_sub(started);
@@ -3167,6 +3177,7 @@ impl Workbench {
                     selection: self.selection.clone(),
                     parts: {
                         let mut weigher = crate::preview::Weigher::new(state);
+                        let mut names = display::of_parts(state);
                         state
                             .part_ids()
                             .zip(crate::target::of_parts(state))
@@ -3174,6 +3185,7 @@ impl Workbench {
                                 let printed = crate::prints::of_part(state, id, &evaluation);
                                 PartView {
                                     id: id.to_string(),
+                                    name: names.remove(id).unwrap_or_default(),
                                     made_for,
                                     weight: self.weight_of(id, &mut weigher),
                                     lifecycle: crate::lifecycle::of(
@@ -4003,6 +4015,7 @@ pub(crate) fn features_of(graph: Option<&Value>, records: &ProjectState) -> Vec<
                     let settable = acw_tools::edit::SETTABLE.contains(&kind.as_str());
                     FeatureView {
                         id: text(f, "id"),
+                        name: display::of_feature(f),
                         suppressed: f.get("suppressed").and_then(Value::as_bool) == Some(true),
                         inputs: acw_tools::edit::to_input(f),
                         settable,

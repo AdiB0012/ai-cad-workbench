@@ -239,9 +239,9 @@ test('a part that an undo brings back moves nothing, though the user has not mov
   await page.evaluate(() => window.__acwMockCore?.pickFolder('/projects/gearbox'));
   await project(page).getByRole('button', { name: 'Open project…' }).click();
   await expect(canvas(page)).toHaveAttribute('data-bodies', '2');
-  await project(page).getByRole('button', { name: 'spur_gear', exact: true }).click({ button: 'right' });
+  await project(page).getByRole('button', { name: 'Spur gear', exact: true }).click({ button: 'right' });
   await page.getByRole('menu').getByRole('menuitem', { name: 'Delete part…' }).click();
-  await page.getByRole('dialog', { name: 'Delete part spur_gear?' }).getByRole('button', { name: 'Delete' }).click();
+  await page.getByRole('dialog', { name: 'Delete part Spur gear?' }).getByRole('button', { name: 'Delete' }).click();
   await expect(canvas(page)).toHaveAttribute('data-bodies', '1');
   // Fit view, so the view is as the app left it, with no room for the gear beside the motor mount.
   await page.keyboard.press('f');

@@ -8,6 +8,7 @@
   import type { BuildPictures, ChatPlan, PartPicture } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
   import { t } from '../lib/i18n/index.svelte';
+  import { partName, partNames } from '../lib/names.svelte';
 
   let { plan }: { plan: ChatPlan } = $props();
 
@@ -34,7 +35,7 @@
       actions.register({
         id,
         label: () => 'pictures.show',
-        params: () => ({ part, view: named(picture) }),
+        params: () => ({ part: partName(part), view: named(picture) }),
         pressed: () => large?.id === id,
         run: () => (picked = id),
       }),
@@ -53,22 +54,22 @@
 {:else if drawn === null || (!large && drawn.others.length > 0)}
   <div class="pictures">
     <p class="note">{t('pictures.failed')}</p>
-    {#if drawn}<p class="note">{t('pictures.others', { parts: drawn.others.join(', ') })}</p>{/if}
+    {#if drawn}<p class="note">{t('pictures.others', { parts: partNames(drawn.others).join(', ') })}</p>{/if}
   </div>
 {:else if large}
   <section class="pictures" aria-label={t('pictures.title')}>
     <figure>
-      <img src={source(large.picture)} alt={t('pictures.show', { part: large.part, view: named(large.picture) })} />
-      <figcaption>{t('pictures.show', { part: large.part, view: named(large.picture) })}</figcaption>
+      <img src={source(large.picture)} alt={t('pictures.show', { part: partName(large.part), view: named(large.picture) })} />
+      <figcaption>{t('pictures.show', { part: partName(large.part), view: named(large.picture) })}</figcaption>
     </figure>
     {#each drawn.parts as { part } (part)}
-      <div class="strip" role="group" aria-label={part}>
+      <div class="strip" role="group" aria-label={partName(part)}>
         {#each shots.filter((s) => s.part === part) as { id, picture } (id)}
           <button
             type="button"
             data-action={id}
             aria-pressed={large.id === id}
-            aria-label={t('pictures.show', { part, view: named(picture) })}
+            aria-label={t('pictures.show', { part: partName(part), view: named(picture) })}
             title={named(picture)}
             onclick={() => actions.run(id)}
           >
@@ -77,7 +78,7 @@
         {/each}
       </div>
     {/each}
-    {#if drawn.others.length > 0}<p class="note">{t('pictures.others', { parts: drawn.others.join(', ') })}</p>{/if}
+    {#if drawn.others.length > 0}<p class="note">{t('pictures.others', { parts: partNames(drawn.others).join(', ') })}</p>{/if}
     <p class="note" data-testid="pictures-seen">
       {t(plan.seen === null ? 'pictures.unseen' : plan.seen ? 'pictures.seen' : 'pictures.changed')}
     </p>

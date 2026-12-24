@@ -67,6 +67,7 @@ import type {
   TargetChangeView,
   WindowInfo,
 } from './core';
+import { learnNames } from './names.svelte';
 
 /** How often a resync asks again while patches keep overtaking it. */
 const RESYNC_TRIES = 3;
@@ -218,6 +219,8 @@ export class CoreState {
    * it names a feature, and names nothing once the core no longer shows it.
    */
   selected = $state<{ part: string; feature: string } | null>(null);
+  /** What the user picked last: a feature in the project tree, or something in the view. */
+  latest = $state<'feature' | 'selection'>('selection');
   /**
    * The core's answer to the last hand edit, with the call it answers, so
    * the panel that made it can show what changed or why it was refused.
@@ -386,6 +389,7 @@ export class CoreState {
     if (set.printers !== undefined) this.printers = set.printers;
     if (set.models !== undefined) this.models = set.models;
     if (set.preview !== undefined) this.pendingChange = set.preview;
+    if (set.parts !== undefined || set.preview !== undefined) learnNames(this.parts, this.pendingChange);
     if (set.fixes !== undefined) this.fixes = set.fixes;
     if (set.fits !== undefined) this.fits = set.fits;
     if (set.costs !== undefined) this.costs = set.costs;
@@ -582,6 +586,7 @@ export class CoreState {
 
   select(part: string, feature: string): void {
     this.selected = { part, feature };
+    this.latest = 'feature';
   }
 
   /**
@@ -691,6 +696,7 @@ export class CoreState {
 
   /** Selects what the window clicked; with `add`, it joins the selection or leaves it (F-110). */
   selectTarget(target: SelectTarget, add: boolean): Promise<boolean> {
+    this.latest = 'selection';
     return this.run('selection_set', { target, add });
   }
 

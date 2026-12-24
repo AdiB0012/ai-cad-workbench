@@ -7,6 +7,7 @@
   import type { PlaceView } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
   import { t } from '../lib/i18n/index.svelte';
+  import { partName, placeName } from '../lib/names.svelte';
   import ActionButton from './ActionButton.svelte';
   import LayoutCard from './LayoutCard.svelte';
   import TripleField from './TripleField.svelte';
@@ -42,15 +43,15 @@
 </script>
 
 <LayoutCard
-  title={place?.place ?? t('layout.newPlace')}
+  title={place ? placeName(place.place, place.part) : t('layout.newPlace')}
   tool="place_part"
   {input}
   was={place && placeCall(start)}
   taken={!place && core.places.some((p) => p.place === name) ? name : null}
-  label={t(place ? 'edit.setPlace' : 'edit.addPlace', { place: name })}
+  label={t(place ? 'edit.setPlace' : 'edit.addPlace', { place: placeName(name, fields.part) })}
   remove={place && {
     input: { part: place.part, place: place.place },
-    label: t('edit.removePlace', { place: place.place }),
+    label: t('edit.removePlace', { place: placeName(place.place, place.part) }),
     text: 'layout.takeOut',
   }}
 >
@@ -58,7 +59,7 @@
     <div class="field">
       <label for="layout-part">{t('layout.part')}</label>
       <select id="layout-part" value={fields.part} onchange={(event) => ofPart(event.currentTarget.value)}>
-        {#each core.parts as { id } (id)}<option value={id}>{id}</option>{/each}
+        {#each core.parts as { id } (id)}<option value={id}>{partName(id)}</option>{/each}
       </select>
     </div>
     <div class="field">
@@ -73,7 +74,7 @@
       />
     </div>
   {:else if place.part !== place.place}
-    <div class="field"><span>{t('layout.part')}</span><span>{place.part}</span></div>
+    <div class="field"><span>{t('layout.part')}</span><span>{partName(place.part)}</span></div>
   {/if}
   {#if core.skeleton.length === 0}
     <p class="hint">{t('layout.noSkeleton')}</p>
@@ -95,7 +96,7 @@
       {#if fields.held === 'face'}
         <p class="hint face">
           {#if fields.face !== ''}<b data-face>{fields.face}</b>{/if}
-          {t('layout.pickFace', { part: fields.part })}
+          {t('layout.pickFace', { part: partName(fields.part) })}
         </p>
       {/if}
     </div>

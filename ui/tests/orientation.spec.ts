@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { open } from './app';
+import { called, open } from './app';
 
 // The Checks tab says how each part lies on the plate and which way prints
 // better, and one click lays it that way; the right-click menu lays it on
@@ -8,7 +8,7 @@ import { open } from './app';
 
 const project = (page: Page) => page.getByRole('complementary', { name: 'Project', exact: true });
 const panel = (page: Page) => page.getByRole('region', { name: 'Checks and history' });
-const part = (page: Page, id: string) => panel(page).getByRole('region', { name: id, exact: true });
+const part = (page: Page, id: string) => panel(page).getByRole('region', { name: called(id), exact: true });
 const row = (page: Page, id = 'motor_mount') => part(page, id).locator('li[data-check="orientation"]');
 const way = (page: Page, key: string) => row(page).locator(`tr[data-way="${key}"]`);
 const canvas = (page: Page) => page.getByRole('main').locator('canvas');
@@ -58,7 +58,7 @@ test('a part that prints better another way is laid down in one click, as one un
   // The button went with the pick; its row keeps the focus.
   await expect(row(page)).toBeFocused();
   expect(await edits(page)).toEqual([
-    { tool: 'set_orientation', input: { part: 'motor_mount', face: 'base.end' }, label: 'Lay motor_mount on base.end' },
+    { tool: 'set_orientation', input: { part: 'motor_mount', face: 'base.end' }, label: 'Lay Motor mount on base.end' },
   ]);
   // The other part did not move, and the model stands as it was drawn.
   await expect(row(page, 'spur_gear')).toContainText('It lies as modeled');
@@ -77,7 +77,7 @@ test('the ways stand side by side with their points, and each can be shown and u
   await expect(compare).toHaveAttribute('aria-pressed', 'false');
   await compare.click();
   await expect(compare).toHaveAttribute('aria-pressed', 'true');
-  const table = row(page).getByRole('table', { name: 'Ways to lay motor_mount on the plate' });
+  const table = row(page).getByRole('table', { name: 'Ways to lay Motor mount on the plate' });
   await expect(table.getByRole('columnheader')).toHaveText(['Way', 'Points', 'Support', 'Strength', 'Surface', 'Hold', 'Note']);
   // The best first, and the part as it lies now among them.
   await expect(table.locator('tbody tr').first()).toHaveAttribute('data-way', 'base.end');
@@ -88,7 +88,7 @@ test('the ways stand side by side with their points, and each can be shown and u
 
   // Show selects the face that would lie on the plate.
   await way(page, 'base.end').getByRole('button', { name: 'Show' }).click();
-  await expect(page.getByRole('region', { name: 'Selection' }).getByRole('listitem')).toHaveText(['motor_mount: base.end']);
+  await expect(page.getByRole('region', { name: 'Selection' }).getByRole('listitem')).toHaveText(['Motor mount: base.end']);
 
   const side = table.locator('tbody tr').nth(1);
   const key = await side.getAttribute('data-way');
@@ -102,11 +102,11 @@ test('the ways stand side by side with their points, and each can be shown and u
   // The main load moves the points for strength.
   const strength = () => way(page, 'base.end').locator('td').nth(2).textContent();
   const before = await strength();
-  await row(page).getByLabel('Main load of motor_mount').selectOption('Z');
+  await row(page).getByLabel('Main load of Motor mount').selectOption('Z');
   await expect.poll(strength).not.toBe(before);
   expect((await edits(page)).slice(1)).toEqual([
-    { tool: 'set_orientation', input: { part: 'motor_mount', up: '+Z' }, label: 'Lay motor_mount as modeled' },
-    { tool: 'set_orientation', input: { part: 'motor_mount', load: 'Z' }, label: 'Main load of motor_mount: Along Z' },
+    { tool: 'set_orientation', input: { part: 'motor_mount', up: '+Z' }, label: 'Lay Motor mount as modeled' },
+    { tool: 'set_orientation', input: { part: 'motor_mount', load: 'Z' }, label: 'Main load of Motor mount: Along Z' },
   ]);
   expect(errors).toEqual([]);
 });
@@ -117,7 +117,7 @@ test('the right-click menu lays a part on the clicked face (F-506, F-120)', asyn
   await canvas(page).click({ position: { x: point![0], y: point![1] }, button: 'right' });
   await page.getByRole('menuitem', { name: 'Lay on the plate…' }).click();
   const form = page.getByRole('dialog', { name: 'Lay on the plate' });
-  await expect(form.getByRole('list', { name: 'Selection' }).getByRole('listitem')).toHaveText(['motor_mount: base.end']);
+  await expect(form.getByRole('list', { name: 'Selection' }).getByRole('listitem')).toHaveText(['Motor mount: base.end']);
   // The face says how the part lies: only the main load is left to say.
   await expect(form.getByRole('combobox')).toHaveCount(1);
   await form.getByLabel('Main load').selectOption('Along X');
@@ -125,7 +125,7 @@ test('the right-click menu lays a part on the clicked face (F-506, F-120)', asyn
   await expect(form).toHaveCount(0);
   await expect(row(page)).toContainText('It lies on base.end:');
   await row(page).getByRole('button', { name: 'Compare' }).click();
-  await expect(row(page).getByLabel('Main load of motor_mount')).toHaveValue('X');
+  await expect(row(page).getByLabel('Main load of Motor mount')).toHaveValue('X');
   expect(errors).toEqual([]);
 });
 

@@ -54,22 +54,22 @@ test('the card of a build shows the pictures the assistant looked at (F-205, F-2
     { pieces: ['The base is 5 mm thick now.'] },
   ]);
   // The app says what it showed, below the app's own check of that reply.
-  const shown = assistant(page).getByText('The app showed the assistant pictures of what it built: motor_mount.');
+  const shown = assistant(page).getByText('The app showed the assistant pictures of what it built: Motor mount.');
   await expect(shown).toHaveCount(1);
   await expect(assistant(page).getByText('The app checked the build: 1 of 1 hold.')).toHaveCount(1);
 
   const large = pictures(page).getByRole('figure').getByRole('img');
-  await expect(large).toHaveAccessibleName('motor_mount: at an angle');
+  await expect(large).toHaveAccessibleName('Motor mount: at an angle');
   await expect(pictures(page)).toContainText('The assistant looked at these pictures.');
-  const strip = pictures(page).getByRole('group', { name: 'motor_mount' }).getByRole('button');
+  const strip = pictures(page).getByRole('group', { name: 'Motor mount' }).getByRole('button');
   await expect(strip).toHaveCount(5);
   await expect(strip.nth(3)).toHaveAttribute('aria-pressed', 'true');
   // Each is a real picture that loads.
   expect(
     await pictures(page).locator('img').evaluateAll((all) => all.map((img) => (img as HTMLImageElement).naturalWidth)),
   ).toEqual([560, 560, 560, 560, 560, 560]);
-  await pictures(page).getByRole('button', { name: 'motor_mount: cut at Y = 0 mm' }).click();
-  await expect(large).toHaveAccessibleName('motor_mount: cut at Y = 0 mm');
+  await pictures(page).getByRole('button', { name: 'Motor mount: cut at Y = 0 mm' }).click();
+  await expect(large).toHaveAccessibleName('Motor mount: cut at Y = 0 mm');
   await expect(strip.nth(3)).toHaveAttribute('aria-pressed', 'false');
 
   await card(page).getByRole('button', { name: 'Accept' }).click();
@@ -98,8 +98,8 @@ test('a build it repaired after its look, and one whose pictures fail, say so (F
   ]);
   await expect(pictures(page)).toContainText('so it has not seen these pictures');
   await expect(card(page)).toContainText('The app checked the build 2 times.');
-  await expect(pictures(page).getByRole('group', { name: 'nose' }).getByRole('button')).toHaveCount(1);
-  await expect(pictures(page)).toContainText('Also changed, without pictures: floor');
+  await expect(pictures(page).getByRole('group', { name: 'Nose' }).getByRole('button')).toHaveCount(1);
+  await expect(pictures(page)).toContainText('Also changed, without pictures: Floor');
   await card(page).getByRole('button', { name: 'Reject' }).click();
   await expect(pictures(page)).toHaveCount(0);
 
@@ -113,7 +113,7 @@ test('a build it repaired after its look, and one whose pictures fail, say so (F
   await page.evaluate(() => window.__acwMockCore?.drawPictures({ parts: [], others: ['wing', 'nose'] }));
   await build(page, [thicker('5 mm'), { pieces: ['Built.'] }]);
   await expect(card(page)).toContainText('The app could not draw pictures of this change.');
-  await expect(card(page)).toContainText('Also changed, without pictures: wing, nose');
+  await expect(card(page)).toContainText('Also changed, without pictures: Wing, Nose');
 });
 
 test('Settings turns the look off, and the card still shows the pictures (F-206)', async ({ page }) => {

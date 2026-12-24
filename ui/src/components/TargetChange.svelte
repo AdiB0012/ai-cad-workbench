@@ -7,6 +7,7 @@
   import type { Actions } from '../lib/actions';
   import type { CoreState } from '../lib/core-state.svelte';
   import { t } from '../lib/i18n/index.svelte';
+  import { partName } from '../lib/names.svelte';
   import { groupLine, isChanged, partLines, standingLine, summaryLine, unchangedLine } from '../lib/target-change';
   import type { View } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
@@ -70,7 +71,7 @@
       <ul>
         {#each group.parts.filter(isChanged) as part (part.part)}
           <li data-part={part.part}>
-            <span class="name">{part.part}</span>
+            <span class="name">{partName(part.part)}</span>
             <span class="standing">{standingLine(part)}</span>
             {#if partLines(part).length > 0}
               <ul class="lines">

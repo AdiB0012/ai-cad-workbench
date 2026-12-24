@@ -339,8 +339,8 @@ test('a plan waits as a card, the user edits and approves it, and the app checks
   ]);
   const checks = card.getByRole('list', { name: 'Done when' }).getByRole('listitem');
   await expect(checks).toHaveText([
-    /Not measured yet\s*motor_mount: size along Z, 4.9 to 5.1 mm/,
-    /Not measured yet\s*motor_mount: fits its printer/,
+    /Not measured yet\s*Motor mount: size along Z, 4.9 to 5.1 mm/,
+    /Not measured yet\s*Motor mount: fits its printer/,
   ]);
   // Plan and act are separate: nothing was built before the approval.
   await expect(box(page)).toBeEnabled();
@@ -379,7 +379,7 @@ test('a plan waits as a card, the user edits and approves it, and the app checks
   await expect(card).toContainText('Verified by the app, not the assistant: 1 of 1 hold');
   await expect(card).toContainText('The app checked the build 2 times.');
   await expect(card).toContainText('You edited this plan before approving it.');
-  await expect(checks).toHaveText([/Holds\s*motor_mount: size along Z, 4.9 to 5.2 mm/]);
+  await expect(checks).toHaveText([/Holds\s*Motor mount: size along Z, 4.9 to 5.2 mm/]);
   // The change waits: the composer is locked until the user decides.
   await expect(box(page)).toBeDisabled();
   await expect(assistant(page)).toContainText('Locked while the assistant\'s change waits.');
@@ -391,10 +391,10 @@ test('a plan waits as a card, the user edits and approves it, and the app checks
   await expect(rows).toHaveText([
     /^base_t\s*4.00 mm\s*→\s*to\s*5.00 mm\s*$/,
     /^plate_h\s*48.00 mm\s*→\s*to\s*60.00 mm\s*$/,
-    /^motor_mount: size along Z\s*4.00 mm\s*→\s*to\s*5.00 mm\s*$/,
-    /^motor_mount: volume\s*9.47 cm³\s*→\s*to\s*11.84 cm³\s*$/,
+    /^Motor mount: size along Z\s*4.00 mm\s*→\s*to\s*5.00 mm\s*$/,
+    /^Motor mount: volume\s*9.47 cm³\s*→\s*to\s*11.84 cm³\s*$/,
     // F-600: the estimate for the part's PLA, two walls and 15 % infill.
-    /^motor_mount: estimated mass, PLA\s*6.7 g\s*→\s*to\s*7.3 g\s*$/,
+    /^Motor mount: estimated mass, PLA\s*6.7 g\s*→\s*to\s*7.3 g\s*$/,
   ]);
   await expect(page.locator('canvas')).toHaveAttribute('data-ghost', '1');
   await expect(page.getByText("Assistant's change, not applied")).toBeVisible();
@@ -505,9 +505,9 @@ test('a message instead of the approval sets the plan aside', async ({ page }) =
 test('the selection and the attached images go with the message', async ({ page }) => {
   await open(page);
   await openGearbox(page);
-  await page.getByRole('button', { name: 'motor_mount', exact: true }).click();
+  await page.getByRole('button', { name: 'Motor mount', exact: true }).click();
   const composer = assistant(page);
-  await expect(composer).toContainText('With the selection: motor_mount (the whole part)');
+  await expect(composer).toContainText('With the selection: Motor mount (the whole part)');
 
   await page.evaluate(() =>
     window.__acwMockCore?.pickImage({ name: 'sketch.png', media_type: 'image/png', bytes: 245760 }),
@@ -531,11 +531,11 @@ test('the selection and the attached images go with the message', async ({ page 
   await composer.getByRole('button', { name: 'Send' }).click();
   await expect(messages(page)).toHaveCount(2);
   const sent = messages(page).nth(0);
-  await expect(sent.getByRole('list', { name: 'With the selection' })).toHaveText('motor_mount (the whole part)');
+  await expect(sent.getByRole('list', { name: 'With the selection' })).toHaveText('Motor mount (the whole part)');
   await expect(sent.getByRole('list', { name: 'Images' })).toHaveText('sketch.png');
   // The images went with the message; the selection stays for the next.
   await expect(composer).not.toContainText('sketch.png, 240 KB');
-  await expect(composer).toContainText('With the selection: motor_mount');
+  await expect(composer).toContainText('With the selection: Motor mount');
   // Clearing the selection sends the next message without it.
   await composer.getByRole('button', { name: 'Clear the selection' }).click();
   await expect(composer).not.toContainText('With the selection');
@@ -610,7 +610,7 @@ test('Stop reaches the turn while a command waits in the core, and says at once 
   const selection = page.getByRole('region', { name: 'Selection' });
   await page
     .getByRole('complementary', { name: 'Project', exact: true })
-    .getByRole('button', { name: 'spur_gear', exact: true })
+    .getByRole('button', { name: 'Spur gear', exact: true })
     .click();
   const elapsed = await clickAndTime(page, 'chat.stop', 'button[data-action="chat.stop"][disabled][aria-label="Stopping…"]');
   console.log(`NF-05: Stop shown as stopping after ${elapsed.toFixed(1)} ms`);
@@ -625,7 +625,7 @@ test('Stop reaches the turn while a command waits in the core, and says at once 
   await expect(selection).toHaveCount(0);
   const stops = await page.evaluate(() => window.__acwMockCore?.calls.filter((c) => c.command === 'chat_stop').length);
   expect(stops).toBe(1);
-  await expect(selection).toContainText('spur_gear', { timeout: 6000 });
+  await expect(selection).toContainText('Spur gear', { timeout: 6000 });
   expect(errors).toEqual([]);
 });
 
@@ -644,7 +644,7 @@ test('a message that cannot start at once says what it waits for (ACW-191, NF-05
   });
   await box(page).fill('How thick is the base?');
   await box(page).press('Enter');
-  await expect(waits).toHaveText('Waiting until spur_gear is rebuilt…');
+  await expect(waits).toHaveText('Waiting until Spur gear is rebuilt…');
   await expect(waits).toBeVisible();
   // The message stays in the box until the assistant has it.
   await expect(box(page)).toHaveValue('How thick is the base?');

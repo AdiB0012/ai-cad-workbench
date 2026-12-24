@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 
 use acw_core::rebuild::lies;
 use acw_store::{files, layout};
-use acw_tools::geometry::{Aside, Method, Question};
+use acw_tools::geometry::{Aside, FileLabel, Method, Question};
 use acw_tools::tools::export::{Exported, Format, laid_tag};
 use acw_tools::tools::export_slicer_3mf;
 use acw_tools::{ErrorCode, Geometry, ToolError};
@@ -699,9 +699,9 @@ impl Geometry for WorkerGeometry {
         &mut self,
         request: &Value,
         format: Format,
-        version: &str,
+        label: &FileLabel,
     ) -> Result<Exported, ToolError> {
-        self.write_export(request, format.extension(), version, None)
+        self.write_export(request, format.extension(), label, None)
     }
 
     /// As [`WorkerGeometry::export`], with the core's placement and
@@ -710,9 +710,9 @@ impl Geometry for WorkerGeometry {
         &mut self,
         request: &Value,
         layout: &Value,
-        version: &str,
+        label: &FileLabel,
     ) -> Result<Exported, ToolError> {
-        self.write_export(request, "3mf", version, Some(layout))
+        self.write_export(request, "3mf", label, Some(layout))
     }
 
     fn aside(&self) -> Option<Arc<dyn Aside>> {
@@ -728,14 +728,15 @@ impl Geometry for WorkerGeometry {
 impl WorkerGeometry {
     /// Has the worker write the part of `request` as `extension` to the
     /// project's `.cache/export/`, and copies the file to `exports/` as
-    /// `<part>-<version>.<extension>`. With `print`, the worker's field of
-    /// that name, the file is the one for a slicer, `<part>-<version>-print.3mf`.
-    /// A part that `request` turns has [`laid_tag`] after the version.
+    /// `<name>-<version>.<extension>`, as `label` gives both. With `print`,
+    /// the worker's field of that name, the file is the one for a slicer,
+    /// `<name>-<version>-print.3mf`. A part that `request` turns has
+    /// [`laid_tag`] after the version.
     fn write_export(
         &mut self,
         request: &Value,
         extension: &str,
-        version: &str,
+        label: &FileLabel,
         print: Option<&Value>,
     ) -> Result<Exported, ToolError> {
         let root = self.project.as_deref().ok_or_else(|| {
@@ -754,14 +755,11 @@ impl WorkerGeometry {
             .call_method(EXPORT, params, Tries::Two)
             .map_err(|err| tool_error(&err))?;
         let cached = cache.join(named_file(&result, extension)?);
-        let part = request
-            .get("part")
-            .and_then(Value::as_str)
-            .unwrap_or("part");
+        let FileLabel { name, version } = label;
         let laid = laid_tag(&lies(request));
         let stem = match print {
-            None => format!("{part}-{version}{laid}"),
-            Some(_) => format!("{part}-{version}{laid}-{}", export_slicer_3mf::SUFFIX),
+            None => format!("{name}-{version}{laid}"),
+            Some(_) => format!("{name}-{version}{laid}-{}", export_slicer_3mf::SUFFIX),
         };
         let (name, bytes) = place_export(&cached, &exports, &stem, extension).map_err(|err| {
             // The kind, not the text, which may hold the path and in it
@@ -777,7 +775,7 @@ impl WorkerGeometry {
         })?;
         Ok(Exported {
             file: format!("{}/{name}", layout::EXPORTS),
-            version: version.to_owned(),
+            version: version.clone(),
             bytes,
             triangles: result.get("triangles").and_then(Value::as_u64),
             volume_mm3: result

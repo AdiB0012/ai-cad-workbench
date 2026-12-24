@@ -3,6 +3,7 @@
 // `suggest_joints` and `add_joint` (AD-04); this only words and orders them.
 import type { AddedJoint, JointKind, JointOption, PartView } from '../core/types';
 import { locale, t, type MessageKey } from '../i18n/index.svelte';
+import { partName } from '../names.svelte';
 import type { Piece } from './pieces';
 
 /**
@@ -138,13 +139,13 @@ export function afterwards(added: AddedJoint, a: Piece, b: Piece): string[] {
   const bought = added.buy.map(({ what, size, count }) => t(`joint.buy.${what}`, { count: String(count), size }));
   if (bought.length > 0) lines.push(t('joint.buy', { list: bought.join(', ') }));
   for (const { part, count } of added.print) {
-    lines.push(t('joint.print', { part, count: String(count) }));
+    lines.push(t('joint.print', { part: partName(part), count: String(count) }));
   }
   if (added.glue === 'needed') lines.push(t('joint.glue.needed'));
   if (added.glue === 'for_strength') lines.push(t('joint.glue.for_strength'));
   if (bought.length === 0 && added.print.length === 0 && added.glue === 'none') lines.push(t('joint.nothingToBuy'));
   for (const [piece, longer] of [[a, added.adds_mm], [b, added.adds_b_mm ?? 0]] as const) {
-    if (longer > 0) lines.push(t('joint.longer', { part: piece.part, mm: mm(longer) }));
+    if (longer > 0) lines.push(t('joint.longer', { part: partName(piece.part), mm: mm(longer) }));
   }
   return lines;
 }

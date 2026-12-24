@@ -68,7 +68,7 @@ describe('the words for the layout', () => {
       { place: 'wheel_fl', part: 'wheel' },
       { place: 'spare', part: 'nose' },
     ];
-    expect(movedParts(moves)).toBe('chassis, nose (spare), wheel (wheel_fr, wheel_fl)');
+    expect(movedParts(moves)).toBe('Chassis, Nose (spare), Wheel (wheel_fr, wheel_fl)');
   });
 
   it('find the parts without a place, and a free name for a new one', () => {

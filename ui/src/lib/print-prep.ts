@@ -7,6 +7,7 @@ import type { MadeFor, OnPlate, PartChecks, PartMesh, PartView, PrintView } from
 import type { CoreState } from './core-state.svelte';
 import { fitOrigin, fitsStep, listed } from './fits';
 import { locale, t, type MessageKey } from './i18n/index.svelte';
+import { featureName } from './names.svelte';
 import { lifecycleLabel } from './lifecycle';
 import { showsOrientation } from './orientation';
 import type { View } from './view.svelte';
@@ -124,7 +125,7 @@ export function rowNote(part: PartView): string | null {
     case 'print':
       return part.prints.some((p) => p.result === 'failed' && !p.outdated) ? t('prep.lastFailed') : null;
     case 'report':
-      if (part.fits_off.length > 0) return t('prep.fitsOff', { features: listed(part.fits_off) });
+      if (part.fits_off.length > 0) return t('prep.fitsOff', { features: listed(part.fits_off.map((feature) => featureName(part.id, feature))) });
       return printedElsewhere(part) ? t('prep.whyPrintAgain') : null;
     default:
       return null;
@@ -153,12 +154,15 @@ const STANDINGS: Record<PrintStanding, MessageKey> = {
   ok: 'prints.ok',
 };
 
-/** The standing in words, with the edit that made a print outdated and the fits that are off. */
-export function standingText(print: PrintView): string {
+/** The standing of a print of `part` in words, with the edit that made a print outdated and the fits that are off. */
+export function standingText(part: string, print: PrintView): string {
   const standing = standingOf(print);
   const words = [t(STANDINGS[standing])];
   if (standing === 'outdated' && print.outdated_by !== null) words.push(print.outdated_by);
-  if (standing === 'off') words.push(listed(print.fits.filter((row) => row.fit !== null && row.fit !== 'fits').map((row) => row.feature)));
+  if (standing === 'off') {
+    const off = print.fits.filter((row) => row.fit !== null && row.fit !== 'fits');
+    words.push(listed(off.map((row) => featureName(part, row.feature))));
+  }
   return words.join(' · ');
 }
 

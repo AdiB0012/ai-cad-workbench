@@ -31,6 +31,7 @@ pub mod joints;
 pub mod log;
 pub mod mass;
 mod mounting;
+pub mod naming;
 pub mod orientation;
 pub mod parameter;
 pub mod policy;

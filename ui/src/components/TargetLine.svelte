@@ -6,6 +6,7 @@
   import type { Actions } from '../lib/actions';
   import type { MadeFor } from '../lib/core';
   import { t } from '../lib/i18n/index.svelte';
+  import { partName } from '../lib/names.svelte';
   import { madeForLine, whoseLine } from '../lib/target';
   import type { View } from '../lib/view.svelte';
   import Icon from './Icon.svelte';
@@ -42,7 +43,7 @@
 >
   {#if place === 'viewport'}
     <Icon name="printer" size={13} />
-    {#if made}<span class="whose">{part === null ? t('target.madeFor') : t('target.madeForOf', { part })}</span>{/if}
+    {#if made}<span class="whose">{part === null ? t('target.madeFor') : t('target.madeForOf', { part: partName(part) })}</span>{/if}
   {/if}
   <span class="what">{made ? madeForLine(made, t) : place === 'viewport' ? full : t('target.none')}</span>
 </button>

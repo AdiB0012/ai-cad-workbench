@@ -314,7 +314,7 @@ fn a_part_exports_to_the_project_in_every_format() {
         let measure = export(format);
         let version = measure["version"].as_str().unwrap().to_owned();
         let file = measure["file"].as_str().unwrap();
-        assert_eq!(file, format!("exports/grooved-{version}.{format}"));
+        assert_eq!(file, format!("exports/Grooved-{version}.{format}"));
         let data = std::fs::read(root.join(file)).unwrap();
         assert!(data.starts_with(start), "{format}");
         assert_eq!(measure["bytes"], data.len());
@@ -2114,7 +2114,7 @@ fn a_part_goes_to_the_slicer_made_for_its_target() {
     let measure = &exported.measure;
     let version = measure["version"].as_str().unwrap();
     let file = measure["file"].as_str().unwrap();
-    assert_eq!(file, format!("exports/grooved-{version}-print.3mf"));
+    assert_eq!(file, format!("exports/Grooved-{version}-print.3mf"));
     let data = std::fs::read(root.join(file)).unwrap();
     assert!(data.starts_with(b"PK\x03\x04"));
     assert_eq!(measure["bytes"], data.len());
@@ -2255,11 +2255,11 @@ fn a_wing_section_stands_on_its_end_after_one_click() {
     let laid = acw_tools::tools::export::laid_tag("face:wing.end");
     assert_eq!(
         file(&sent),
-        format!("exports/wing-{version}{laid}-print.3mf")
+        format!("exports/Wing-{version}{laid}-print.3mf")
     );
     let as_modeled = json!({ "part": "wing", "orientation": "as_modeled" });
     let flat = call("export_slicer_3mf", as_modeled);
-    assert_eq!(file(&flat), format!("exports/wing-{version}-print.3mf"));
+    assert_eq!(file(&flat), format!("exports/Wing-{version}-print.3mf"));
     let bytes = |name: String| std::fs::read(root.join(name)).unwrap();
     assert_ne!(bytes(file(&sent)), bytes(file(&flat)));
 

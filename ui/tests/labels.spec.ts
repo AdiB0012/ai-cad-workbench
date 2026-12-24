@@ -168,8 +168,8 @@ test('a warning and a failure show a sign at their face, whose click opens the r
   await find(page, true);
   await expect(signs(page)).toHaveCount(2);
   const [fail, warn] = [page.locator('.label.sign.fail'), page.locator('.label.sign.warn')];
-  await expect(warn).toHaveAccessibleName('motor_mount: Warning: Overhang 62°. Click for its row in the Checks tab.');
-  await expect(fail).toHaveAccessibleName(/^motor_mount: Fail: /);
+  await expect(warn).toHaveAccessibleName('Motor mount: Warning: Overhang 62°. Click for its row in the Checks tab.');
+  await expect(fail).toHaveAccessibleName(/^Motor mount: Fail: /);
 
   // Another tab is open, and the panel is folded away: the click brings the row.
   await page.getByRole('tab', { name: 'History' }).click();
@@ -184,7 +184,7 @@ test('a warning and a failure show a sign at their face, whose click opens the r
 
   // The palette reaches it without the pointer.
   await page.keyboard.press('Control+K');
-  await page.getByRole('dialog', { name: 'Command palette' }).getByRole('combobox').fill("Show motor_mount's row in the Checks tab: Overhangs");
+  await page.getByRole('dialog', { name: 'Command palette' }).getByRole('combobox').fill("Show Motor mount's row in the Checks tab: Overhangs");
   await page.keyboard.press('Enter');
   await expect(row(page, 'motor_mount', 'overhang')).toBeFocused();
 
@@ -234,11 +234,11 @@ test('a label hides behind its part, and a hidden part has none', async ({ page 
   await page.keyboard.press('0');
   await expect(names(page)).toBeVisible();
 
-  await panel(page).getByRole('button', { name: 'Hide motor_mount' }).click();
+  await panel(page).getByRole('button', { name: 'Hide Motor mount' }).click();
   await expect(page.locator('[data-label]')).toHaveCount(0);
   // A finding's row brings the part back, and its sign with it.
   await page.evaluate(() => window.__acwMockCore?.invoke('selection_clear'));
-  await panel(page).getByRole('button', { name: 'Show motor_mount' }).click();
+  await panel(page).getByRole('button', { name: 'Show Motor mount' }).click();
   await expect(signs(page)).toBeVisible();
 });
 
@@ -255,7 +255,7 @@ test('a part in front hides the label of one behind it, unless it is hidden or t
   await expect(signs(page)).toBeVisible();
   await page.keyboard.press('t');
   await expect(signs(page)).toBeHidden();
-  await panel(page).getByRole('button', { name: 'Hide spur_gear' }).click();
+  await panel(page).getByRole('button', { name: 'Hide Spur gear' }).click();
   await expect(signs(page)).toBeVisible();
 });
 
@@ -268,7 +268,7 @@ test('a bore keeps its sign when the user looks along it', async ({ page }) => {
     return window.__acwMockCore!.pickFolder('/projects/gearbox');
   }, plate);
   await panel(page).getByRole('button', { name: 'Open project…' }).click();
-  await panel(page).getByRole('button', { name: 'Show only motor_mount' }).click();
+  await panel(page).getByRole('button', { name: 'Show only Motor mount' }).click();
   await page.evaluate(async () => {
     const core = window.__acwMockCore;
     const bore = { part: 'motor_mount', id: 'bore', face: 'base.end', kind: 'clearance', size: 'M3', at: [{ id: 'shaft', at_mm: [0, 0] }] };

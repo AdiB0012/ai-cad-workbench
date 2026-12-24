@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 
 use acw_core::transaction::NoJournal;
 use acw_core::{Author, ChangeSet, Intent, ProjectState, Transactions};
+use acw_tools::geometry::FileLabel;
 use acw_tools::tools::export::{Exported, Format, VERSION_DIGITS};
 use acw_tools::{
     Actor, CommandPath, Context, CoreExecutor, Envelope, ErrorCode, Geometry, MemoryLog, Phase,
@@ -35,18 +36,23 @@ impl Geometry for Files {
         &mut self,
         request: &Value,
         format: Format,
-        version: &str,
+        label: &FileLabel,
     ) -> Result<Exported, ToolError> {
         self.asked
             .lock()
             .unwrap()
-            .push((request.clone(), format, version.to_owned()));
+            .push((request.clone(), format, label.version.clone()));
         if let Some(err) = &self.fails {
             return Err(err.clone());
         }
         Ok(Exported {
-            file: format!("exports/plate-{version}.{}", format.extension()),
-            version: version.to_owned(),
+            file: format!(
+                "exports/{}-{}.{}",
+                label.name,
+                label.version,
+                format.extension()
+            ),
+            version: label.version.clone(),
             bytes: 10,
             triangles: (format != Format::Step).then_some(12),
             volume_mm3: Some(1000.0),
@@ -133,7 +139,7 @@ fn an_export_names_the_part_s_version_and_makes_no_undo_step() {
         assert_eq!(version.len(), VERSION_DIGITS);
         assert_eq!(
             done.measure["file"],
-            format!("exports/plate-{version}.step")
+            format!("exports/Plate-{version}.step")
         );
         assert_eq!(done.affected, ["plate"]);
         assert_eq!(path.transactions().revision(), revision);

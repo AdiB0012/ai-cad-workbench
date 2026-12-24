@@ -10,7 +10,7 @@ const panel = (page: Page) => page.getByRole('complementary', { name: 'Project',
 const parameter = (page: Page, name: string) => panel(page).getByRole('group', { name, exact: true });
 const properties = (page: Page) => panel(page).getByRole('region', { name: 'Properties' });
 const pick = (page: Page, feature: RegExp) =>
-  panel(page).getByRole('listbox', { name: 'Features of motor_mount' }).getByRole('option', { name: feature }).click();
+  panel(page).getByRole('listbox', { name: 'Features of Motor mount' }).getByRole('option', { name: feature }).click();
 
 async function openGearbox(page: Page) {
   const opened = await open(page);
@@ -69,10 +69,10 @@ test('a new parameter gets a name of its own and a slider', async ({ page }) => 
 test('a parameter says what uses it, and only one nothing uses can be deleted', async ({ page }) => {
   await openGearbox(page);
   const base = parameter(page, 'base_t');
-  await expect(base).toContainText('Used by motor_mount/base, plate_h');
+  await expect(base).toContainText('Used by Motor mount · Base, plate_h');
   const remove = base.getByRole('button', { name: 'Delete base_t' });
   await expect(remove).toBeDisabled();
-  await expect(remove).toHaveAttribute('title', 'base_t is in use and cannot be deleted: motor_mount/base, plate_h');
+  await expect(remove).toHaveAttribute('title', 'base_t is in use and cannot be deleted: Motor mount · Base, plate_h');
 
   await expect(parameter(page, 'plate_h')).toContainText('Not used yet');
   await parameter(page, 'plate_h').hover();
@@ -81,7 +81,7 @@ test('a parameter says what uses it, and only one nothing uses can be deleted', 
   // The focus goes on to the row that follows.
   await expect(panel(page).getByRole('button', { name: 'Rename wall_t' })).toBeFocused();
   // Nothing but the feature holds it now.
-  await expect(base.getByText('Used by motor_mount/base', { exact: true })).toBeVisible();
+  await expect(base.getByText('Used by Motor mount · Base', { exact: true })).toBeVisible();
 
   await page.keyboard.press('Control+z');
   await expect(parameter(page, 'plate_h')).toContainText('48.00 mm');
@@ -108,8 +108,8 @@ test('a new name follows to everything that uses the parameter', async ({ page }
   await expect(parameter(page, 'base_t')).toHaveCount(0);
   await expect(parameter(page, 'thickness').getByRole('button', { name: 'Rename thickness' })).toBeFocused();
   await expect(parameter(page, 'plate_h').getByRole('textbox', { name: 'Expression of plate_h' })).toHaveValue('thickness * 12');
-  await pick(page, /^base/);
-  await expect(properties(page).getByRole('textbox', { name: 'distance_mm of motor_mount.base' })).toHaveValue('thickness');
+  await pick(page, /^Base/);
+  await expect(properties(page).getByRole('textbox', { name: 'distance_mm of Motor mount · Base' })).toHaveValue('thickness');
   expect(await sent(page, 'edit_call')).toEqual([
     { tool: 'rename_parameter', input: { name: 'base_t', to: 'thickness' }, label: 'Rename base_t to thickness', based_on: 0 },
   ]);
@@ -120,7 +120,7 @@ test('a new name follows to everything that uses the parameter', async ({ page }
 
 test('a number of a feature becomes a parameter, with the numbers in line with it', async ({ page }) => {
   const { errors } = await openGearbox(page);
-  await pick(page, /^bolt_holes/);
+  await pick(page, /^Bolt holes/);
   const props = properties(page);
   const sizes = props.getByRole('list', { name: 'Sizes in its lists' }).getByRole('listitem');
   await expect(sizes).toHaveText([/^Span along X\s*48 mm/, /^Span along Y\s*28 mm/]);
@@ -131,7 +131,7 @@ test('a number of a feature becomes a parameter, with the numbers in line with i
   await expect(diameter).toBeFocused();
   await expect(diameter).toHaveValue('bolt_holes_diameter');
   await diameter.press('Enter');
-  await expect(props.getByRole('textbox', { name: 'diameter_mm of motor_mount.bolt_holes' })).toHaveValue('bolt_holes_diameter');
+  await expect(props.getByRole('textbox', { name: 'diameter_mm of Motor mount · Bolt holes' })).toHaveValue('bolt_holes_diameter');
   await expect(props.getByRole('button', { name: 'Make a parameter: diameter_mm' })).toHaveCount(0);
   // The button went with the size, so the focus stays with the feature.
   await expect(props).toBeFocused();
@@ -152,12 +152,12 @@ test('a number of a feature becomes a parameter, with the numbers in line with i
   await expect(props).toContainText('"at_mm":[{"expr":"-hole_gap / 2"},-14]');
   const gap = parameter(page, 'hole_gap');
   await expect(gap).toContainText('48.00 mm');
-  await expect(gap).toContainText('Used by motor_mount/bolt_holes');
+  await expect(gap).toContainText('Used by Motor mount · Bolt holes');
   await expect(gap.getByRole('slider', { name: 'Value of hole_gap' })).toHaveValue('48');
   expect((await sent(page, 'edit_call')).at(-1)).toMatchObject({
     tool: 'make_parameter',
     input: { part: 'motor_mount', id: 'bolt_holes', field: 'at[h1].at_mm[0]', name: 'hole_gap' },
-    label: 'Make hole_gap a parameter of motor_mount.bolt_holes',
+    label: 'Make hole_gap a parameter of Motor mount · Bolt holes',
   });
   expect(errors).toEqual([]);
 });
@@ -214,7 +214,7 @@ test('the plan card names the sizes to change later, and the user can take one o
   await expect(card).toContainText('The app checked the build 3 times.');
   // Each size has the app's mark, and the plan's own check keeps its place.
   await expect(sizes).toHaveText([/Holds\s*length = 60 mm/, /Fails\s*edge = 5 mm\s*no feature uses edge/]);
-  await expect(card.getByRole('list', { name: 'Done when' }).getByRole('listitem')).toHaveText([/Holds\s*motor_mount: size along X/]);
+  await expect(card.getByRole('list', { name: 'Done when' }).getByRole('listitem')).toHaveText([/Holds\s*Motor mount: size along X/]);
   await expect(card).toContainText('2 of 3 hold');
   expect(errors).toEqual([]);
 });

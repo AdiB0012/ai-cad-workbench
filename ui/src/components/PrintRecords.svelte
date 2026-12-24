@@ -6,6 +6,7 @@
   import { getContext } from 'svelte';
   import type { CoreState } from '../lib/core-state.svelte';
   import { t } from '../lib/i18n/index.svelte';
+  import { partName } from '../lib/names.svelte';
   import { partOnPlate, printRecords, printedOn, standingOf, standingText } from '../lib/print-prep';
   import { targetLine } from '../lib/target';
   import type { View } from '../lib/view.svelte';
@@ -35,11 +36,11 @@
       {#each records as { part, print } (print.id)}
         {@const made = print.printed_with}
         <tr data-record={print.id} data-standing={standingOf(print)} class:plated={part === plated}>
-          <th scope="row"><ActionButton id={`prep.record.${print.id}`} variant="text">{part}</ActionButton></th>
+          <th scope="row"><ActionButton id={`prep.record.${print.id}`} variant="text">{print.name}</ActionButton>{#if print.name !== partName(part)}<span class="now">{t('records.calledNow', { name: partName(part) })}</span>{/if}</th>
           <td class="version">{print.version}</td>
           <td>{printedOn(print)}</td>
           <td title={made ? targetLine(made, t) : undefined}>{made?.material.name ?? t('target.unreadable', { name: print.target })}</td>
-          <td class="fit"><span class="dot" aria-hidden="true"></span>{standingText(print)}</td>
+          <td class="fit"><span class="dot" aria-hidden="true"></span>{standingText(part, print)}</td>
         </tr>
       {/each}
     </tbody>
@@ -98,6 +99,11 @@
   }
   [data-standing='failed'] .dot {
     background: var(--bad);
+  }
+  .now {
+    margin-left: 6px;
+    font-size: 12px;
+    color: var(--muted);
   }
   .empty {
     color: var(--muted);

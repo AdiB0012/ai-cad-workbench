@@ -11,6 +11,7 @@
   import type { EditResult, MadeFor } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
   import { t } from '../lib/i18n/index.svelte';
+  import { partName, partNames } from '../lib/names.svelte';
   import {
     chosen,
     madeForLine,
@@ -162,11 +163,11 @@
     let label: string;
     if (part !== null && follow) {
       input = { part, follow_default: true };
-      label = t('edit.followTarget', { part });
+      label = t('edit.followTarget', { part: partName(part) });
     } else if (choice) {
       const line = targetLine(choice.target, t);
       input = part === null ? choice.input : { part, ...choice.input };
-      label = part === null ? t('edit.setTarget', { line }) : t('edit.setTargetOf', { part, line });
+      label = part === null ? t('edit.setTarget', { line }) : t('edit.setTargetOf', { part: partName(part), line });
     } else {
       return;
     }
@@ -209,7 +210,7 @@
         actions.register({
           id: `target.choose.${id}`,
           label: () => 'target.chooseOf',
-          params: () => ({ part: id }),
+          params: () => ({ part: partName(id) }),
           run: () => void open(id),
         }),
       ),
@@ -276,7 +277,7 @@
     style:left={`${place.left}px`}
     style:top={`${place.top}px`}
   >
-    <h3 id="target-picker">{part === null ? t('target.ofProject') : t('target.ofPart', { part })}</h3>
+    <h3 id="target-picker">{part === null ? t('target.ofProject') : t('target.ofPart', { part: partName(part) })}</h3>
     {#if made?.error}<p class="bad">{t('target.broken', { reason: made.error })}</p>{/if}
     {#if part !== null}
       <label class="follow">
@@ -329,7 +330,7 @@
       </select>
     </div>
     {#if followers.length > 0}
-      <p class="note">{t('target.followers', { parts: followers.join(', ') })}</p>
+      <p class="note">{t('target.followers', { parts: partNames(followers).join(', ') })}</p>
     {/if}
     {#if answer}<EditResultLine result={answer} />{/if}
     <div class="buttons">

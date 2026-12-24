@@ -4,6 +4,7 @@
 // behind a change the user made just before. The print checks hold nothing up.
 import type { CoreState } from './core-state.svelte';
 import type { MessageKey } from './i18n/index.svelte';
+import { partName } from './names.svelte';
 
 type Known = Pick<CoreState, 'telling' | 'meshes' | 'pendingChange' | 'fixes'>;
 type Translate = (key: MessageKey, params?: Record<string, string | number>) => string;
@@ -13,7 +14,7 @@ export function turnWait({ telling, meshes, pendingChange, fixes }: Known, t: Tr
   if (telling === null) return null;
   // The core rebuilds the model's parts in this order, then the preview's.
   const rebuilding = [...meshes, ...(pendingChange?.meshes ?? [])].find((mesh) => mesh.state === 'building');
-  if (rebuilding) return t('chat.waits.part', { part: rebuilding.part });
+  if (rebuilding) return t('chat.waits.part', { part: partName(rebuilding.part) });
   if (telling === 'queued') return t('chat.waits.change');
   return t(fixes?.searching ? 'chat.waits.fixes' : 'chat.waits.other');
 }

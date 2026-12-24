@@ -30,6 +30,7 @@ async function open(project: string) {
 
 const print = (what: Partial<PrintView> = {}): PrintView => ({
   id: 1,
+  name: 'Lid',
   version: '428728d9',
   at: '2026-12-22T10:00:00Z',
   result: 'ok',
@@ -151,9 +152,9 @@ describe('the part on the plate', () => {
 
 describe('the print records (F-903, F-904)', () => {
   it('say how each print stands', () => {
-    const stands = (what: Partial<PrintView>) => [standingOf(print(what)), standingText(print(what))];
+    const stands = (what: Partial<PrintView>) => [standingOf(print(what)), standingText('lid', print(what))];
     expect(stands({ asks: true })).toEqual(['pending', 'Report pending']);
-    expect(stands({ asks: true, fits: [row('seat', 'fits'), row('pin', 'too_tight'), row('slot', null)] })).toEqual(['off', 'Does not fit · pin']);
+    expect(stands({ asks: true, fits: [row('seat', 'fits'), row('pin', 'too_tight'), row('slot', null)] })).toEqual(['off', 'Does not fit · Pin']);
     expect(stands({ confirmed: true })).toEqual(['confirmed', 'Fit confirmed']);
     expect(stands({ result: 'failed', outdated: true })).toEqual(['failed', 'Print failed']);
     expect(stands({ outdated: true, outdated_by: '<b>Set wall</b>' })).toEqual(['outdated', 'Outdated · <b>Set wall</b>']);

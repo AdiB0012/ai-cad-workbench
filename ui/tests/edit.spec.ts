@@ -49,7 +49,7 @@ test('a slider drag previews the values and commits once on release', async ({ p
   await page.mouse.move(at(5), y, { steps: 4 });
   // While the drag goes on, the core's answer for the newest value shows.
   await expect(base.getByText(/^Preview: \d/)).toBeVisible();
-  await expect(base.getByRole('status')).toContainText('Used by motor_mount/base');
+  await expect(base.getByRole('status')).toContainText('Used by Motor mount · Base');
   await page.mouse.move(at(6), y, { steps: 4 });
   await page.mouse.up();
 
@@ -119,7 +119,7 @@ test('an expression sets a parameter, and a refusal says why', async ({ page }) 
   await expression.fill('0 mm');
   await expression.press('Enter');
   await expect(base.getByRole('status')).toHaveText(
-    'Refused: distance_mm must be more than 0 mm, not 0 mm (base · distance_mm)',
+    'Refused: distance_mm must be more than 0 mm, not 0 mm (Base · distance_mm)',
   );
   await expect(base).toContainText('4.00 mm');
 
@@ -137,20 +137,20 @@ test('an expression sets a parameter, and a refusal says why', async ({ page }) 
 
 test('each feature shows why it exists, and its properties say who wrote that and when', async ({ page }) => {
   const { errors } = await openGearbox(page);
-  const features = panel(page).getByRole('listbox', { name: 'Features of motor_mount' });
+  const features = panel(page).getByRole('listbox', { name: 'Features of Motor mount' });
   // The tree cuts the reason to one line; the whole text stays in the title.
-  const holes = features.getByRole('option', { name: /^bolt_holes/ });
+  const holes = features.getByRole('option', { name: /^Bolt holes/ });
   await expect(holes).toContainText('M3 clearance for the motor flange screws');
   await expect(holes.getByTitle('M3 clearance for the motor flange screws')).toBeVisible();
   // A screen reader hears the id and the type as the name, and the reason as the description.
-  await expect(holes).toHaveAccessibleName('bolt_holes hole');
+  await expect(holes).toHaveAccessibleName('Bolt holes hole');
   await expect(holes).toHaveAccessibleDescription('M3 clearance for the motor flange screws');
 
   await holes.click();
   const props = properties(page);
   await expect(props).toContainText('Why M3 clearance for the motor flange screws');
   await expect(props).toContainText(/Written by the AI · Dec 18, 2026/);
-  await features.getByRole('option', { name: /^outline/ }).click();
+  await features.getByRole('option', { name: /^Outline/ }).click();
   await expect(props).toContainText('Why Footprint of the motor mount');
   await expect(props).toContainText(/Written by you · Dec 18, 2026/);
   expect(errors).toEqual([]);
@@ -160,8 +160,8 @@ test('a feature whose reason is lost says so', async ({ page }) => {
   await open(page);
   await page.evaluate(() => window.__acwMockCore?.pickFolder('/projects/lost-reason'));
   await panel(page).getByRole('button', { name: 'Open project…' }).click();
-  const features = panel(page).getByRole('listbox', { name: 'Features of motor_mount' });
-  const corners = features.getByRole('option', { name: /^corners/ });
+  const features = panel(page).getByRole('listbox', { name: 'Features of Motor mount' });
+  const corners = features.getByRole('option', { name: /^Corners/ });
   await expect(corners).toContainText('No reason recorded');
   await expect(corners).toHaveAccessibleDescription('No reason recorded');
   await corners.click();
@@ -172,15 +172,15 @@ test('a feature whose reason is lost says so', async ({ page }) => {
 test('a picked feature shows its inputs and changes through set_feature', async ({ page }) => {
   await openGearbox(page);
   await expect(properties(page)).toContainText('Select a feature to see its properties.');
-  const features = panel(page).getByRole('listbox', { name: 'Features of motor_mount' });
-  await features.getByRole('option', { name: /bolt_holes/ }).click();
-  await expect(features.getByRole('option', { name: /bolt_holes/ })).toHaveAttribute('aria-selected', 'true');
+  const features = panel(page).getByRole('listbox', { name: 'Features of Motor mount' });
+  await features.getByRole('option', { name: /Bolt holes/ }).click();
+  await expect(features.getByRole('option', { name: /Bolt holes/ })).toHaveAttribute('aria-selected', 'true');
 
   const props = properties(page);
-  await expect(props).toContainText('motor_mount.bolt_holes');
-  const diameter = props.getByRole('textbox', { name: 'diameter_mm of motor_mount.bolt_holes' });
+  await expect(props).toContainText('Motor mount · Bolt holes');
+  const diameter = props.getByRole('textbox', { name: 'diameter_mm of Motor mount · Bolt holes' });
   await expect(diameter).toHaveValue('3.2');
-  await expect(props.getByRole('textbox', { name: 'depth_mm of motor_mount.bolt_holes' })).toHaveValue('through');
+  await expect(props.getByRole('textbox', { name: 'depth_mm of Motor mount · Bolt holes' })).toHaveValue('through');
   // The hole positions are a list: shown, not edited here.
   await expect(props.getByRole('textbox', { name: /^at of/ })).toHaveCount(0);
   await expect(props).toContainText('"at_mm":[-24,-14]');
@@ -192,16 +192,16 @@ test('a picked feature shows its inputs and changes through set_feature', async 
     {
       tool: 'set_feature',
       input: { part: 'motor_mount', id: 'bolt_holes', set: { diameter_mm: 4 } },
-      label: 'Change motor_mount.bolt_holes: diameter_mm = 4',
+      label: 'Change Motor mount · Bolt holes: diameter_mm = 4',
       based_on: 0,
     },
   ]);
 
   // A parameter's name is sent as an expression, any other word as a word;
   // the tool checks both.
-  await features.getByRole('option', { name: /^base/ }).click();
+  await features.getByRole('option', { name: /^Base/ }).click();
   await expect(props.getByRole('status')).toHaveCount(0);
-  const distance = props.getByRole('textbox', { name: 'distance_mm of motor_mount.base' });
+  const distance = props.getByRole('textbox', { name: 'distance_mm of Motor mount · Base' });
   await expect(distance).toHaveValue('base_t');
   await distance.fill('plate_h / 8');
   await distance.press('Enter');
@@ -210,7 +210,7 @@ test('a picked feature shows its inputs and changes through set_feature', async 
   await distance.fill('nope_t');
   await distance.press('Enter');
   await expect(props.getByRole('status')).toHaveText(
-    'Refused: distance_mm takes a number in mm or an expression, not "nope_t" (base · set.distance_mm)',
+    'Refused: distance_mm takes a number in mm or an expression, not "nope_t" (Base · set.distance_mm)',
   );
   expect((await sent(page, 'edit_call')).map((c) => (c as { input: unknown }).input)).toEqual([
     { part: 'motor_mount', id: 'bolt_holes', set: { diameter_mm: 4 } },
@@ -221,8 +221,8 @@ test('a picked feature shows its inputs and changes through set_feature', async 
 
 test('suppress and move are actions on the picked feature, also in the palette', async ({ page }) => {
   await openGearbox(page);
-  const features = panel(page).getByRole('listbox', { name: 'Features of motor_mount' });
-  const corners = features.getByRole('option', { name: /corners/ });
+  const features = panel(page).getByRole('listbox', { name: 'Features of Motor mount' });
+  const corners = features.getByRole('option', { name: /Corners/ });
   await corners.click();
   const props = properties(page);
   const suppress = props.getByRole('button', { name: 'Suppress' });
@@ -234,14 +234,14 @@ test('suppress and move are actions on the picked feature, also in the palette',
   await expect(corners).toContainText('suppressed');
 
   await props.getByRole('button', { name: 'Move up' }).click();
-  await expect(features.getByRole('option')).toHaveText([/^outline/, /^base/, /^corners/, /^bolt_holes/]);
+  await expect(features.getByRole('option')).toHaveText([/^Outline/, /^Base/, /^Corners/, /^Bolt holes/]);
   // One step more would put the fillet before the base it rounds: refused.
   await props.getByRole('button', { name: 'Move up' }).click();
   await expect(props.getByRole('status')).toHaveText(
-    'Refused: corners uses base, which comes later (corners · move_after)',
+    'Refused: corners uses base, which comes later (Corners · move_after)',
   );
   await expect(page.getByRole('alert')).toHaveCount(0);
-  await expect(features.getByRole('option')).toHaveText([/^outline/, /^base/, /^corners/, /^bolt_holes/]);
+  await expect(features.getByRole('option')).toHaveText([/^Outline/, /^Base/, /^Corners/, /^Bolt holes/]);
 
   // The palette runs the same action (NF-20).
   await page.keyboard.press('Control+K');
@@ -250,9 +250,9 @@ test('suppress and move are actions on the picked feature, also in the palette',
   await page.keyboard.press('Enter');
   await expect(corners).not.toContainText('suppressed');
   await expect(await history(page)).toHaveText([
-    'Turn motor_mount.corners back on',
-    'Move motor_mount.corners',
-    'Suppress motor_mount.corners',
+    'Turn Motor mount · Corners back on',
+    'Move Motor mount · Corners',
+    'Suppress Motor mount · Corners',
     'Set plate_h',
     'Set base_t',
   ]);
@@ -262,25 +262,25 @@ test('suppress and move are actions on the picked feature, also in the palette',
 
 test('the feature list works from the keyboard, and double-click edits', async ({ page }) => {
   await openGearbox(page);
-  const features = panel(page).getByRole('listbox', { name: 'Features of motor_mount' });
-  await features.getByRole('option', { name: /^outline/ }).focus();
+  const features = panel(page).getByRole('listbox', { name: 'Features of Motor mount' });
+  await features.getByRole('option', { name: /^Outline/ }).focus();
   await page.keyboard.press('Space');
-  await expect(properties(page)).toContainText('motor_mount.outline');
+  await expect(properties(page)).toContainText('Motor mount · Outline');
   await page.keyboard.press('ArrowDown');
-  await expect(features.getByRole('option', { name: /^base/ })).toBeFocused();
-  await expect(properties(page)).toContainText('motor_mount.base');
+  await expect(features.getByRole('option', { name: /^Base/ })).toBeFocused();
+  await expect(properties(page)).toContainText('Motor mount · Base');
   await page.keyboard.press('End');
-  await expect(properties(page)).toContainText('motor_mount.corners');
+  await expect(properties(page)).toContainText('Motor mount · Corners');
   await page.keyboard.press('Enter');
-  await expect(properties(page).getByRole('textbox', { name: 'radius_mm of motor_mount.corners' })).toBeFocused();
+  await expect(properties(page).getByRole('textbox', { name: 'radius_mm of Motor mount · Corners' })).toBeFocused();
 
-  await features.getByRole('option', { name: /^bolt_holes/ }).dblclick();
+  await features.getByRole('option', { name: /^Bolt holes/ }).dblclick();
   await expect(properties(page).getByRole('textbox').first()).toBeFocused();
 });
 
 test('a feature its tool cannot change yet is read-only, but can be suppressed', async ({ page }) => {
   await openGearbox(page);
-  await panel(page).getByRole('listbox', { name: 'Features of spur_gear' }).getByRole('option', { name: /^hub/ }).click();
+  await panel(page).getByRole('listbox', { name: 'Features of Spur gear' }).getByRole('option', { name: /^Hub/ }).click();
   const props = properties(page);
   await expect(props).toContainText('In this version a loft can only be suppressed or moved.');
   await expect(props.getByRole('textbox')).toHaveCount(0);
@@ -319,11 +319,11 @@ test('a count moves in whole steps', async ({ page }) => {
 
 test("a pattern's count is edited in its group, and lists say they are not edited here", async ({ page }) => {
   await openGearbox(page);
-  await panel(page).getByRole('listbox', { name: 'Features of spur_gear' }).getByRole('option', { name: /^ring/ }).click();
+  await panel(page).getByRole('listbox', { name: 'Features of Spur gear' }).getByRole('option', { name: /^Ring/ }).click();
   const props = properties(page);
   await expect(props).toContainText('Lists, such as hole positions, are shown here but not edited yet.');
   await expect(props.getByRole('textbox', { name: /^polar\.axis/ })).toHaveCount(0);
-  const count = props.getByRole('textbox', { name: 'polar.count of spur_gear.ring' });
+  const count = props.getByRole('textbox', { name: 'polar.count of Spur gear · Ring' });
   await expect(count).toHaveValue('hole_n');
   await count.fill('8');
   await count.press('Enter');
@@ -332,7 +332,7 @@ test("a pattern's count is edited in its group, and lists say they are not edite
     {
       tool: 'set_feature',
       input: { part: 'spur_gear', id: 'ring', set: { polar: { axis: { axis: 'Z' }, count: 8, angle_deg: 360 } } },
-      label: 'Change spur_gear.ring: polar.count = 8',
+      label: 'Change Spur gear · Ring: polar.count = 8',
       based_on: 0,
     },
   ]);
@@ -341,8 +341,8 @@ test("a pattern's count is edited in its group, and lists say they are not edite
 
 test('another project starts with no pick and no answer', async ({ page }) => {
   await openGearbox(page);
-  const features = panel(page).getByRole('listbox', { name: 'Features of motor_mount' });
-  await features.getByRole('option', { name: /^corners/ }).click();
+  const features = panel(page).getByRole('listbox', { name: 'Features of Motor mount' });
+  await features.getByRole('option', { name: /^Corners/ }).click();
   await properties(page).getByRole('button', { name: 'Move up' }).click();
   await properties(page).getByRole('button', { name: 'Move up' }).click();
   await expect(properties(page).getByRole('status')).toContainText('Refused');
@@ -358,7 +358,7 @@ test('another project starts with no pick and no answer', async ({ page }) => {
   await expect(properties(page)).toContainText('Select a feature to see its properties.');
   await expect(properties(page).getByRole('status')).toHaveCount(0);
   // With nothing picked, Tab reaches each list at its first feature.
-  await expect(features.getByRole('option', { name: /^outline/ })).toHaveAttribute('tabindex', '0');
-  await expect(features.getByRole('option', { name: /^corners/ })).toHaveAttribute('tabindex', '-1');
+  await expect(features.getByRole('option', { name: /^Outline/ })).toHaveAttribute('tabindex', '0');
+  await expect(features.getByRole('option', { name: /^Corners/ })).toHaveAttribute('tabindex', '-1');
 });
 

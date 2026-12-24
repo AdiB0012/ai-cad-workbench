@@ -6,6 +6,7 @@ import { tick } from 'svelte';
 import type { Action, Actions } from '../actions';
 import type { CoreState } from '../core-state.svelte';
 import { isMessageKey, t } from '../i18n/index.svelte';
+import { fullName, partName } from '../names.svelte';
 import type { View } from '../view.svelte';
 import type { EditMenu } from './edit-menu.svelte';
 import { lockedBy, openTool } from './design-bar';
@@ -28,9 +29,9 @@ export function toolName(tool: string): string {
 }
 
 /** The entries for a feature, by the ids of their actions. */
-export const FEATURE_ENTRIES = ['feature.edit', 'feature.suppress', 'feature.delete'];
+export const FEATURE_ENTRIES = ['feature.edit', 'rename', 'feature.suppress', 'feature.delete'];
 
-/** Registers the entries for the picked feature: edit and delete. `feature.suppress` is a project action. */
+/** Registers the entries for the picked feature: edit and delete. `feature.suppress` is a project action, and `rename` is one for parts too. */
 export function registerFeatureEntries({ actions, core, view }: MenuContext): () => void {
   const picked = () => (core.recovery === null ? core.selection : null);
   const offers = (tool: string) => core.tools.some((offered) => offered.name === tool);
@@ -54,7 +55,7 @@ export function registerFeatureEntries({ actions, core, view }: MenuContext): ()
       run: () => {
         const sel = picked();
         if (sel) {
-          const label = t('edit.delete', { feature: `${sel.part}.${sel.feature.id}` });
+          const label = t('edit.delete', { feature: fullName(sel.part, sel.feature.id) });
           void core.edit('delete_feature', { part: sel.part, id: sel.feature.id }, label);
         }
       },
@@ -176,14 +177,14 @@ export function selectionEntries({ actions, core, view, menu }: MenuContext): En
         id: 'selection.delete_part',
         label: () => 'menu.deletePart',
         title: () => 'menu.deletePartTitle',
-        params: () => ({ part: first.part }),
+        params: () => ({ part: partName(first.part) }),
         run: () => {
           const features = core.parts.find((part) => part.id === first.part)?.features.length ?? 0;
           menu.question = {
             tool: 'delete_part',
             input: { part: first.part },
-            label: t('edit.deletePart', { part: first.part }),
-            title: t('confirm.deletePart', { part: first.part }),
+            label: t('edit.deletePart', { part: partName(first.part) }),
+            title: t('confirm.deletePart', { part: partName(first.part) }),
             text: t('confirm.deletePartText', { count: features }),
             yes: 'confirm.delete',
           };
