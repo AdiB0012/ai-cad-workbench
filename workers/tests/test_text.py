@@ -1,0 +1,264 @@
+"""`rebuild_part` and `check` with text on a face (ACW-99).
+
+The core sends each letter as outlines round the text's point, drawn by the
+rules engine. These tests send plain letters of their own, whose volumes are
+known: an L, an O whose middle stays, and an i of two pieces.
+"""
+
+from __future__ import annotations
+
+import math
+from typing import Any
+
+import pytest
+from test_checks import walls
+from test_holes_patterns import linear, mirror, polar
+from test_rebuild import centre, extrude, main, part, plate, rect, sketch, stops
+
+from acw_geometry.checks import check
+from acw_geometry.query import query
+from acw_geometry.rebuild import rebuild_part, replay
+
+# The letters are 5 mm high with strokes 1 mm wide, as an L of 3 mm by 5 mm.
+L_MM2 = 3.0 * 1.0 + 1.0 * 4.0
+O_MM2 = math.pi * (2.5**2 - 1.5**2)
+I_MM2 = 3.0 + math.pi * 0.6**2
+PLATE_MM3 = 40.0 * 20.0 * 6.0
+
+
+def loop(*points: list[float]) -> dict[str, Any]:
+    """An outline from its first point through the rest and back: a point is
+    a line's end, four numbers an arc's middle and end."""
+    first = points[0]
+    return {"from_mm": first, "curves": [*points[1:], first]}
+
+
+def ring(x: float, y: float, r: float, sense: int = 1) -> dict[str, Any]:
+    return {"from_mm": [x - r, y],
+            "curves": [[x, y - sense * r, x + r, y], [x, y + sense * r, x - r, y]]}
+
+
+def letter_l(x: float) -> dict[str, Any]:
+    outline = loop([x, -2.5], [x + 3, -2.5], [x + 3, -1.5], [x + 1, -1.5], [x + 1, 2.5], [x, 2.5])
+    return {"char": "L", "pieces": [{"outline": outline, "holes": []}]}
+
+
+def letter_o(x: float) -> dict[str, Any]:
+    return {"char": "O", "pieces": [{"outline": ring(x + 2.5, 0, 2.5), "holes": [ring(x + 2.5, 0, 1.5, -1)]}]}
+
+
+def letter_i(x: float) -> dict[str, Any]:
+    stem = loop([x, -2.5], [x + 1, -2.5], [x + 1, 0.5], [x, 0.5])
+    return {"char": "i", "pieces": [{"outline": stem, "holes": []},
+                                    {"outline": ring(x + 0.5, 1.6, 0.6), "holes": []}]}
+
+
+def text(letters: list[dict[str, Any]], style: str = "engraved", depth: float = 0.6,
+         at: tuple[float, float] = (0.0, 0.0), face: str = "plate.end", fid: str = "label",
+         expect: str = "one", angle: float = 0.0) -> dict[str, Any]:
+    return {"id": fid, "type": "text", "body": "main", "on": {"face": face, "expect": expect},
+            "style": style, "depth_mm": depth, "at_mm": list(at), "angle_deg": angle,
+            "letters": letters}
+
+
+WORD = [letter_l(-5.0), letter_o(-1.0), letter_i(5.0)]
+WORD_MM2 = L_MM2 + O_MM2 + I_MM2
+
+
+def test_engraved_letters_are_cut_as_deep_as_the_text_says() -> None:
+    result = rebuild_part(part(*plate(), text(WORD)))
+    body = main(result)
+    assert body["volume_mm3"] == pytest.approx(PLATE_MM3 - WORD_MM2 * 0.6)
+    assert body["bbox_mm"]["size"] == pytest.approx([40, 20, 6])
+    # 6 sides of the L, 1 or 2 of each ring, 4 of the stem; a floor for each
+    # piece. What stands in the O is a second piece of the top.
+    assert body["names"]["label.floor"] == 4
+    assert body["names"]["plate.end"] == 2
+    assert result["features"][-1]["faces_made"] == ["label.floor", "label.wall"]
+
+
+def test_raised_letters_stand_out_of_the_face() -> None:
+    result = rebuild_part(part(*plate(), text(WORD, "raised", 0.8)))
+    body = main(result)
+    assert body["volume_mm3"] == pytest.approx(PLATE_MM3 + WORD_MM2 * 0.8)
+    assert body["bbox_mm"]["size"] == pytest.approx([40, 20, 6.8])
+    assert body["solids"] == 1
+    assert body["names"]["label.top"] == 4
+    assert result["features"][-1]["faces_made"] == ["label.outer", "label.top"]
+
+
+def floors(params: dict[str, Any], name: str = "label.floor") -> list[tuple[float, float, float]]:
+    state, _ = replay(params)
+    return sorted(centre(face) for face in state.bodies["main"].names.resolve(name, "all", "t"))
+
+
+def test_a_text_stands_round_its_point_and_upright_on_every_wall() -> None:
+    # The dot of the i lies above its stem on each side of the plate, and to
+    # the right of the L as a reader in front of that side sees it.
+    word = [letter_l(-3.0), letter_i(1.0)]
+    small = [{**w, "pieces": [scaled(p, 0.5) for p in w["pieces"]]} for w in word]
+    for side, at, right in [("front", (4.0, 3.0), (1, 0, 0)), ("back", (4.0, -3.0), (-1, 0, 0)),
+                            ("right", (4.0, 3.0), (0, 1, 0)), ("left", (4.0, -3.0), (0, -1, 0))]:
+        label = text(small, face=f"plate.side[e_{side}]", at=at)
+        l, stem, dot = sorted(floors(part(*plate(), label)),
+                              key=lambda c: sum(a * b for a, b in zip(c, right, strict=True)) * 10 + c[2])
+        along = [sum(a * b for a, b in zip(c, right, strict=True)) for c in (l, stem, dot)]
+        assert along[0] < along[1] == pytest.approx(along[2]), side
+        assert stem[2] < dot[2], side
+    # On the top, up is the second axis.
+    _, stem, dot = sorted(floors(part(*plate(), text(word, at=(5.0, 1.0)))))
+    assert stem == pytest.approx((6.5, 0.0, 5.4)) and dot == pytest.approx((6.5, 2.6, 5.4))
+
+
+def scaled(piece: dict[str, Any], by: float) -> dict[str, Any]:
+    def one(outline: dict[str, Any]) -> dict[str, Any]:
+        return {"from_mm": [v * by for v in outline["from_mm"]],
+                "curves": [[v * by for v in curve] for curve in outline["curves"]]}
+
+    return {"outline": one(piece["outline"]), "holes": [one(h) for h in piece["holes"]]}
+
+
+def test_text_longer_than_its_face_says_how_long_both_are() -> None:
+    word = [letter_l(-24.0), letter_o(-3.0), letter_o(19.0)]
+    stopped = stops(part(*plate(), text(word)))
+    assert (stopped.code, stopped.feature, stopped.reference) == ("INVALID_INPUT", "label", "plate.end")
+    assert "the text 'label' is 48 mm wide and 5 mm high, and its face only 40 mm by 20 mm" in stopped.detail
+    assert "make the text smaller or shorter, or turn it" in stopped.detail
+    # A quarter turn is measured along the text.
+    high = [{**letter_o(-2.5), "pieces": [scaled(letter_o(-2.5)["pieces"][0], 4.4)]}]
+    turned = stops(part(*plate(), text(high, angle=90.0)))
+    assert "its face only 20 mm by 40 mm along it" in turned.detail
+
+
+def test_a_letter_past_an_edge_or_over_a_hole_is_named() -> None:
+    past = stops(part(*plate(), text(WORD, at=(14.0, 0.0))))
+    assert past.code == "INVALID_INPUT"
+    assert "its letter 'i' reaches past the edge of its face or over a hole in it" in past.detail
+    drilled = [sketch("s", [{"id": "c", "circle": {"centre_mm": [-1.5, -1.5], "d_mm": 4.0}}],
+                      face="plate.end"), extrude("bore", "s", 6.0, "cut", "reverse")]
+    for style in ("engraved", "raised"):
+        over = stops(part(*plate(), *drilled, text(WORD, style)))
+        assert "its letters 'L', 'O' reach past the edge" in over.detail
+
+
+def test_a_text_deeper_than_the_part_is_refused() -> None:
+    for depth in (6.0, 7.5):
+        stopped = stops(part(*plate(), text(WORD, depth=depth)))
+        assert (stopped.code, stopped.feature) == ("INVALID_INPUT", "label")
+        assert "the part is thinner there than the text is deep" in stopped.detail
+    # Raised text may be as high as anyone likes.
+    assert main(rebuild_part(part(*plate(), text(WORD, "raised", 7.5))))["solids"] == 1
+
+
+def test_a_pattern_copies_text_with_its_names() -> None:
+    l_only = text([letter_l(-1.5)], at=(-15.0, 0.0))
+    params = part(*plate(), l_only, linear("row", ["label"], 3, 10.0))
+    result = rebuild_part(params)
+    assert main(result)["volume_mm3"] == pytest.approx(PLATE_MM3 - 3 * L_MM2 * 0.6)
+    assert main(result)["names"]["row[2]/label.floor"] == 1
+    # A copy of a copy, and a copy that is turned.
+    twice = part(*plate(), l_only, linear("row", ["label"], 2, 8.0),
+                 linear("grid", ["row"], 2, 16.0, {"axis": "X"}))
+    assert main(rebuild_part(twice))["names"]["grid[1]/row[1]/label.wall"] == 6
+    round_z = part(*plate(), l_only, polar("round", ["label"], 2, 180.0))
+    assert main(rebuild_part(round_z))["volume_mm3"] == pytest.approx(PLATE_MM3 - 2 * L_MM2 * 0.6)
+
+
+@pytest.mark.parametrize("style", ["engraved", "raised"])
+def test_a_copy_of_a_text_must_lie_on_the_part_like_the_text(style: str) -> None:
+    label = text([letter_l(-1.5)], style, at=(-15.0, 0.0))
+    # The second copy hangs over the plate's edge.
+    past = stops(part(*plate(), label, linear("row", ["label"], 3, 17.0)))
+    assert (past.code, past.feature) == ("INVALID_INPUT", "row")
+    assert "copy row[2] of the text 'label'" in past.detail
+    assert "past the edge of its face or over a hole in it" in past.detail
+    # No face of the plate looks that way there.
+    off = stops(part(*plate(), label, linear("row", ["label"], 2, 3.0, {"axis": "Z"})))
+    assert "copy row[1] of the text 'label' lands outside every face of body 'main'" in off.detail
+
+
+def test_a_mirror_image_of_a_text_is_refused() -> None:
+    label = text([letter_l(-1.5)], at=(-15.0, 0.0))
+    for of in ("label", "row"):
+        stopped = stops(part(*plate(), label, linear("row", ["label"], 2, 5.0),
+                             mirror("m", [of], {"plane": "YZ"})))
+        assert (stopped.code, stopped.feature) == ("INVALID_INPUT", "m")
+        assert "nobody could read the mirror image of the text 'label'" in stopped.detail
+
+
+def test_a_text_the_core_would_not_send_is_refused() -> None:
+    assert "a text is engraved or raised, not 'printed'" in stops(
+        part(*plate(), text(WORD, "printed"))).detail
+    assert "the text has no letters" in stops(part(*plate(), text([]))).detail
+
+
+def test_text_on_a_split_face_takes_its_pieces_together() -> None:
+    slit = [sketch("s", rect("w", -1, -10, 1, 10), face="plate.end"),
+            extrude("slit", "s", 2.0, "cut", "reverse")]
+    label = text([letter_l(-1.5)], at=(-10.0, 0.0))
+    assert stops(part(*plate(), *slit, label)).code == "REF_AMBIGUOUS"
+    both = text([letter_l(-1.5)], at=(-10.0, 0.0), expect="all")
+    assert main(rebuild_part(part(*plate(), *slit, both)))["names"]["label.floor"] == 1
+    across = stops(part(*plate(), *slit, text([letter_l(-1.5)], expect="all")))
+    assert "its letter 'L' reaches" in across.detail
+
+
+# ---- Checks ----------------------------------------------------------------
+
+
+def test_a_stroke_or_a_gap_between_letters_is_no_wall() -> None:
+    # Strokes of 0.5 mm, 0.5 mm apart: the text's own check measures them.
+    fine = [{"char": "l", "pieces": [{"outline": loop([x, -2.5], [x + 0.5, -2.5], [x + 0.5, 2.5],
+                                                      [x, 2.5]), "holes": []}]} for x in (0.0, 1.0)]
+    for style in ("engraved", "raised"):
+        answer = walls([*plate(), text(fine, style)])
+        assert answer["min_wall"]["faces"] == [], style
+        copied = walls([*plate(), text(fine, style, at=(-10.0, 0.0)), linear("row", ["label"], 2, 10.0)])
+        assert copied["min_wall"]["faces"] == [], style
+    # What is left between a letter and the plate's edge is a wall.
+    near = walls([*plate(), text(fine, at=(18.0, 0.0))])
+    assert near["min_wall"]["thinnest_mm"] == pytest.approx(0.5)
+    assert near["min_wall"]["faces"] == ["label.wall", "plate.side[e_right]"]
+
+
+def test_what_is_left_behind_an_engraved_wall_is_a_wall() -> None:
+    thin = [sketch("s", rect("e", -20, -0.6, 20, 0.6)), extrude("plate", "s", 20.0)]
+    answer = walls([*thin, text([letter_l(-1.5)], face="plate.side[e_front]", at=(0.0, 10.0))])
+    assert answer["min_wall"]["thinnest_mm"] == pytest.approx(0.6)
+    assert answer["min_wall"]["faces"] == ["label.floor", "plate.side[e_back]"]
+
+
+HANG = {"max_deg": 45.0, "max_ledge_mm": 0.8, "min_gap_mm": 0.08}
+
+
+@pytest.mark.parametrize("style", ["engraved", "raised"])
+@pytest.mark.parametrize(("side", "at"), [("e_front", (0.0, 3.0)), ("e_back", (0.0, -3.0))])
+def test_text_on_a_wall_prints_without_support(style: str, side: str, at: tuple[float, float]) -> None:
+    small = [{**w, "pieces": [scaled(p, 0.8) for p in w["pieces"]]} for w in WORD]
+    params = part(*plate(), text(small, style, face=f"plate.side[{side}]", at=at))
+    params["checks"] = {
+        "overhang": HANG, "bridge": {**HANG, "max_span_mm": 10.0}, "island": {"min_gap_mm": 0.08},
+        "horizontal_hole": {**HANG, "max_d_mm": 6.35}, "sharp_corner": {"load": "Z", "max_turn_deg": 45.0},
+    }
+    answer = check(params)
+    assert {name: answer[name]["faces"] for name in params["checks"]} == dict.fromkeys(params["checks"], [])
+    assert answer["island"]["count"] == answer["sharp_corner"]["count"] == 0
+    # Letters deeper than two lines hang over like anything else, turned or
+    # not.
+    deep = part(*plate(), text(small, style, 1.0, face=f"plate.side[{side}]", at=at))
+    deep["checks"] = {"overhang": HANG}
+    assert check(deep)["overhang"]["angle_deg"] == pytest.approx(90.0)
+    assert check(deep)["overhang"]["faces"] == [f"label.{'wall' if style == 'engraved' else 'outer'}"]
+
+
+def test_text_on_top_prints_without_support_when_the_part_stands_on_its_side() -> None:
+    params = part(*plate(), text(WORD, at=(0.0, 0.0)))
+    params["orientation"] = {"up": "+Y"}
+    params["checks"] = {"overhang": HANG}
+    assert check(params)["overhang"]["faces"] == []
+    # The same limits decide how much support each way of lying takes.
+    limits = {"what": "orientations", **HANG, "max_d_mm": 6.35, "max_span_mm": 10.0}
+    for depth, needed in [(0.6, False), (1.0, True)]:
+        ways = query({**part(*plate(), text(WORD, "raised", depth)), "measure": limits})
+        upright = next(w for w in ways["orientations"] if w.get("axis") == "+Y")
+        assert (upright["support_mm3"] > 0.0) is needed, depth

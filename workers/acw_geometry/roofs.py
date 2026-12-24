@@ -17,8 +17,12 @@ each what it is:
 
 It works on the part's skin (`skin.py`), +Z up, with the plate at the
 part's lowest point. The numbers it goes by come from the core (AD-04): the
-steepest overhang that prints by itself, how wide a line may jut out
-beside a bridge, and the smallest gap that a layer can leave open.
+steepest overhang that prints by itself, how wide a line may jut out, and the
+smallest gap that a layer can leave open.
+
+The side of a letter of a text on a wall juts out of the wall, or lies back in
+it, as far as the text is deep. Where that is no more than a line may jut out
+by itself, it is no roof.
 
 A roof ends where its surface gets less steep. That line runs inside a
 curved face, so the mesh's triangles are cut along it, with the angle taken
@@ -105,6 +109,9 @@ def roofs_of(skin: Skin, lowest: float, hang: Hang) -> Roofs:
     """The roofs of `skin`, which stands on the plate at the height
     `lowest`."""
     angle = _angles(skin, lowest)
+    # The short sides of a text's letters on a wall print by themselves.
+    juts = np.array([face.juts_mm for face in skin.faces])
+    angle[((juts > 0.0) & (juts <= hang.max_ledge_mm + TINY_MM))[skin.face_of]] = 0.0
     starts = _starts(skin, lowest, hang.min_gap_mm)
     limit = hang.max_deg + ANGLE_SLACK_DEG
     steep = angle > limit

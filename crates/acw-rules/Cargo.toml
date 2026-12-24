@@ -12,7 +12,6 @@ workspace = true
 
 [dependencies]
 serde = { version = "1.0.230", features = ["derive"] }
-toml = "1.2.3"
-
-[dev-dependencies]
+# Reads the letters of a text on a part.
 serde_json = "1.0.157"
+toml = "1.2.3"

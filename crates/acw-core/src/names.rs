@@ -49,7 +49,8 @@ pub enum Role {
     /// The faces of a standard part (F-401). A pin names its sides
     /// `outer` and its tip `top`, an alignment pin and its hole their
     /// chamfer `chamfer`, and a dovetail's tail its top `top` (F-503). A
-    /// split part's joint names its faces the same way (F-507).
+    /// split part's joint names its faces the same way (F-507), and a raised
+    /// text its letters' sides `outer` and their tops `top` (ACW-99).
     Top,
     Bottom,
     Outer,
@@ -278,8 +279,9 @@ impl<'t> Parser<'t> {
                     return Err(self.fail(
                         "expected a role: start, end, side[..], face, face[..], inner[..], wall, \
                          floor, nut, seat or opening; top, outer, chamfer, under or bottom, as \
-                         pins, dovetails, snap fits and split joints name them; or a standard part's top, bottom, \
-                         outer, bore, flats, chamfer, head, under, shank or socket",
+                         pins, dovetails, snap fits, split joints and raised text name them; or \
+                         a standard part's top, bottom, outer, bore, flats, chamfer, head, \
+                         under, shank or socket",
                     ));
                 }
             },

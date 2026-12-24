@@ -6,8 +6,9 @@
 //! Every group of values cites its sources, as materials and printer
 //! profiles do. The minimum wall is the material's own (F-502); these
 //! rules say what hangs over too far, which faces are walls, how thin a
-//! detail may be against the nozzle, which corners are sharp, and how the
-//! ways to lay a part down are scored ([`crate::orientation`]).
+//! detail and how small a text may be against the nozzle, which corners are
+//! sharp, and how the ways to lay a part down are scored
+//! ([`crate::orientation`]).
 
 use std::collections::BTreeMap;
 
@@ -36,6 +37,7 @@ pub struct Printability {
     pub walls: Walls,
     pub smallest_feature: SmallestFeature,
     pub sharp_corner: SharpCorner,
+    pub text: TextRules,
     pub orientation: OrientationRules,
     #[serde(default)]
     pub sources: BTreeMap<String, Source>,
@@ -109,6 +111,18 @@ pub struct SharpCorner {
     pub cite: Vec<String>,
 }
 
+/// The smallest text that prints so it can be read (ACW-99).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TextRules {
+    /// How wide the text's thinnest detail must be, a stroke or a hole, in
+    /// diameters of the target's nozzle.
+    pub detail_nozzles: f64,
+    /// How high its capitals must be, in diameters of the target's nozzle.
+    pub height_nozzles: f64,
+    pub cite: Vec<String>,
+}
+
 impl Printability {
     /// Read and check the rules in `text`; `label` names the file in errors.
     pub fn parse(label: &str, text: &str) -> Result<Self, Error> {
@@ -179,6 +193,18 @@ impl Printability {
                 "smallest_feature.nozzles must lie from 0.5 to 4, not {nozzles}"
             )));
         }
+        // No detail under half a nozzle can print, and one of ten nozzles
+        // is no detail.
+        for (name, value, least, most) in [
+            ("text.detail_nozzles", self.text.detail_nozzles, 0.5, 10.0),
+            ("text.height_nozzles", self.text.height_nozzles, 1.0, 50.0),
+        ] {
+            if !(value.is_finite() && (least..=most).contains(&value)) {
+                return Err(invalid(format!(
+                    "{name} must lie from {least} to {most}, not {value}"
+                )));
+            }
+        }
         self.orientation.validate().map_err(invalid)?;
         check_citations(
             &self.sources,
@@ -199,6 +225,7 @@ impl Printability {
                     "smallest_feature".to_string(),
                     self.smallest_feature.cite.as_slice(),
                 ),
+                ("text".to_string(), self.text.cite.as_slice()),
                 ("orientation".to_string(), self.orientation.cite.as_slice()),
             ],
         )
@@ -274,6 +301,30 @@ mod tests {
                     .contains(&format!("{name} must lie above 0")),
                 "{name} {bad}: {err}"
             );
+        }
+    }
+
+    #[test]
+    fn a_text_goes_by_published_limits() {
+        let rules = builtin().unwrap();
+        // 0.6 mm wide and 2 mm high with the usual nozzle of 0.4 mm.
+        assert!((rules.text.detail_nozzles * 0.4 - 0.6).abs() < 1e-12);
+        assert!((rules.text.height_nozzles * 0.4 - 2.0).abs() < 1e-12);
+        assert_eq!(rules.text.cite.len(), 2);
+        for (was, bad, name) in [
+            (
+                "detail_nozzles = 1.5",
+                "detail_nozzles = 0.0",
+                "text.detail_nozzles must lie from 0.5 to 10",
+            ),
+            (
+                "height_nozzles = 5.0",
+                "height_nozzles = nan",
+                "text.height_nozzles must lie from 1 to 50",
+            ),
+        ] {
+            let err = with(was, bad).unwrap_err().to_string();
+            assert!(err.contains(name), "{bad}: {err}");
         }
     }
 

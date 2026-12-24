@@ -49,8 +49,9 @@ UNIT = 10_000
 # How far an arc may leave the font's own curve: 0.2 % of a capital's height,
 # 0.01 mm on a letter 5 mm high.
 OFF = 20.0
-# Room added after each letter.
-TRACKING = 500
+# Room added after each letter, so the gap between two letters is about as
+# wide as their thinnest stroke: a printer needs both.
+TRACKING = 1000
 # Two pieces of an outline meet smoothly when they turn by less than this, in
 # degrees; otherwise there is a corner.
 SMOOTH_DEG = 4.0
@@ -398,6 +399,24 @@ def ring(pieces: list[tuple[tuple[int, int], ...]]) -> list[P]:
     return points
 
 
+def extent(loops: list[list[tuple[tuple[int, int], ...]]]) -> list[int]:
+    """The box round the outlines: left, bottom, right and top."""
+    points: list[P] = []
+    for loop in loops:
+        at: P = loop[-1][-1]
+        for piece in loop:
+            points.append(piece[-1])
+            if len(piece) == 2:
+                arc = Arc.through(at, piece)
+                # Where the arc runs level or plumb, if it gets there.
+                points.extend(p for p in ((arc.centre[0] + arc.r * x, arc.centre[1] + arc.r * y)
+                                          for x, y in ((1, 0), (0, 1), (-1, 0), (0, -1)))
+                              if arc.off(p) < 1e-6)
+            at = piece[-1]
+    xs, ys = zip(*points, strict=True)
+    return [math.floor(min(xs)), math.floor(min(ys)), math.ceil(max(xs)), math.ceil(max(ys))]
+
+
 def parts(shape: BaseGeometry) -> list[Polygon]:
     return [g for g in getattr(shape, "geoms", [shape]) if not g.is_empty]
 
@@ -467,7 +486,7 @@ def letter(char: str, font: TTFont, glyphs: object, scale: float) -> dict[str, o
         raise SystemExit(f"{char!r}: an outline strays {off:.0f} from the font's")
     advance = round(glyphs[name].width * scale) + TRACKING  # type: ignore[index]
     detail = min(w for w in (stroke(whole), opening(whole)) if w is not None)
-    return {"advance": advance, "detail": int(detail), "pieces": pieces}
+    return {"advance": advance, "box": extent(loops), "detail": int(detail), "pieces": pieces}
 
 
 def ring_is_ccw(polygon: Polygon) -> bool:

@@ -75,6 +75,18 @@ cite = ["prusa-modeling"]
 nozzles = 1.0
 cite = ["prusa-thin-walls"]
 
+# The smallest text that prints so it can be read (ACW-99), in nozzle
+# diameters: how wide its thinnest detail must be, a stroke or the hole of
+# an "e", and how high its capitals. Protolabs Network's table of design
+# rules gives 0.6 mm wide and 2 mm high for embossed and engraved details in
+# FDM, and Xometry asks 0.6 mm of a text's strokes too. Both speak of the
+# usual 0.4 mm nozzle, so the limits here are one and a half and five
+# nozzles, and a finer nozzle draws finer text.
+[text]
+detail_nozzles = 1.5
+height_nozzles = 5.0
+cite = ["protolabs-network-rules", "xometry-text"]
+
 # How the ways to lay a part on the plate are scored (F-506): four points
 # from 0 to 1, added up by their weights. The sources say what each point
 # measures and which way is better. They give no weights and no limits
@@ -142,6 +154,16 @@ checked = "2026-12-23"
 title = "Plastic design, radius: the stress factor against radius over wall thickness (eFunda)"
 url = "https://www.efunda.com/designstandards/plastic_design/radius.cfm"
 checked = "2026-12-23"
+
+[sources.protolabs-network-rules]
+title = "Design rules for 3D printing, row Embossed and engraved details: 0.6 mm wide and 2 mm high for FDM (Protolabs Network, formerly 3D Hubs)"
+url = "https://storytelling.robotics.umich.edu/assets/images/designrulesfor3dprinting.pdf"
+checked = "2026-12-24"
+
+[sources.xometry-text]
+title = "The ultimate guide to 3D printed text, on strokes and gaps in FDM (Xometry)"
+url = "https://www.xometry.com/resources/3d-printing/ultimate-guide-to-3d-printed-text/"
+checked = "2026-12-24"
 
 [sources.livesu-2017]
 title = "From 3D Models to 3D Prints: an Overview of the Processing Pipeline, on support volume, cusp height and anisotropy (Livesu et al., Eurographics 2017)"
