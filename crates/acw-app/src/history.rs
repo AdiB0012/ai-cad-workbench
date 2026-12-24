@@ -39,6 +39,9 @@ pub struct Unread {
     /// The print records the project held when it was opened.
     pub prints: Vec<PrintRecord>,
     pub timeline: SharedTimeline,
+    /// Where the project's stamps start, which says whether the timeline is
+    /// still this project's.
+    pub from: u64,
 }
 
 impl Unread {
@@ -51,10 +54,9 @@ impl Unread {
     /// the timeline. Says whether they went in: another project may have
     /// been opened meanwhile.
     pub fn read(self) -> bool {
-        let project = self.timeline.lock().from();
         let past = Past::read(&self.project, &self.open, &self.prints);
         let mut timeline = self.timeline.lock();
-        let same = timeline.from() == project && timeline.is_reading();
+        let same = timeline.from() == self.from && timeline.is_reading();
         if same {
             timeline.add_past(past);
         }

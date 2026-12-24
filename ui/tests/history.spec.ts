@@ -313,6 +313,22 @@ test('what is in sight stays there when a new entry comes on top', async ({ page
   expect((await same.boundingBox())!.y).toBeCloseTo(y, 0);
 });
 
+test('another project starts at its newest entry, wherever the list of the one before was', async ({ page }) => {
+  await openHistory(page, 'long-life');
+  const rows = historyRows(page);
+  const list = page.locator('ol[aria-label="Steps, newest first"]');
+  await expect(rows.first()).toHaveAttribute('aria-setsize', '10010');
+  // Down to an entry whose id the other project has too: the past of both counts from 0.
+  await list.evaluate((ol) => (ol.parentElement!.scrollTop = 26 * 10_004));
+  await page.locator('li[aria-posinset="10006"] .what').focus();
+
+  await openProject(page, 'reprint');
+  await expect(rows.first()).toHaveAttribute('aria-posinset', '1');
+  await expect(rows.first()).not.toHaveAttribute('aria-setsize', '10010');
+  expect(await list.evaluate((ol) => ol.parentElement!.scrollTop)).toBe(0);
+  await expect(rows.first().locator('.what')).toHaveAttribute('tabindex', '0');
+});
+
 test('the list says when earlier sessions are still being read, and when a part of the log cannot be', async ({ page }) => {
   await page.clock.setFixedTime('2026-12-22T12:00:00Z');
   await open(page);

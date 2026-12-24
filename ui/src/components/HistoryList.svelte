@@ -62,6 +62,15 @@
 
   // What is in sight stays there when a new entry comes on top. At the top the list shows the newest.
   let kept: { id: number; offset: number } | null = null;
+  // Another project starts at its newest entry: the ids of two projects' entries are the same numbers.
+  const folder = $derived(core.project?.folder);
+  $effect.pre(() => {
+    void folder;
+    untrack(() => {
+      kept = null;
+      at = null;
+    });
+  });
   function onscroll(): void {
     if (!scroller) return;
     top = scroller.scrollTop;

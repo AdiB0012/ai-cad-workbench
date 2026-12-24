@@ -2058,7 +2058,8 @@ impl Workbench {
                 let prints = prints.map(|(_, print)| print.clone()).collect();
                 // The stamps of two projects never meet: the switch between
                 // them is in their upper half.
-                *self.timeline.lock() = Timeline::new(self.switches << 32);
+                let from = self.switches << 32;
+                *self.timeline.lock() = Timeline::new(from);
                 let timeline = self.timeline.clone();
                 let log = |file| SessionLog::new(file, timeline, problems);
                 let open = Open::new(*opened, at, geometry, catalog, programs, log);
@@ -2067,6 +2068,7 @@ impl Workbench {
                     open: open.log.file.path().to_path_buf(),
                     prints,
                     timeline: self.timeline.clone(),
+                    from,
                 };
                 if unread.is_empty() {
                     unread.read();
@@ -10286,18 +10288,34 @@ mod tests {
         assert!(wb.snapshot().slices.history.undo.is_empty());
     }
 
-    /// A project opened while the earlier sessions of another are read keeps
-    /// its own timeline.
+    /// A project opened before the earlier sessions of another are read keeps
+    /// its own timeline, whether it has a past itself or not.
     #[test]
     fn a_reading_that_ends_late_leaves_the_next_project_alone() {
-        let dir = TempDir::new().unwrap();
+        let (dir, elsewhere) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+        let (mut other, second) = edited(&elsewhere);
+        assert!(other.set_parameter("wall_t", "2 mm", AT));
+        other.close().unwrap();
         let (mut wb, folder) = edited(&dir);
         wb.close().unwrap();
+
+        wb.open(&folder, AT).unwrap();
+        let late = wb.take_unread().unwrap();
+        wb.close().unwrap();
+        wb.open(&second, AT).unwrap();
+        assert!(!late.read());
+        wb.publish();
+        assert!(wb.snapshot().slices.history.reading);
+        assert!(wb.take_unread().unwrap().read());
+        assert_eq!(told(&wb).len(), 2);
+        wb.close().unwrap();
+
         wb.open(&folder, AT).unwrap();
         let late = wb.take_unread().unwrap();
         wb.close().unwrap();
         wb.create(&dir.path().join("other"), AT).unwrap();
         assert!(!late.read());
+        wb.publish();
         assert!(wb.timeline().page(None).entries.is_empty());
         // A new project has nothing to read.
         assert!(wb.take_unread().is_none());
