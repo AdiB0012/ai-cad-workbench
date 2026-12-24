@@ -41,23 +41,29 @@ class ShapeSet:
     """
 
     def __init__(self, shapes: Iterable[TopoDS_Shape] = ()) -> None:
-        self._buckets: dict[int, list[TopoDS_Shape]] = {}
+        # The places in `items` of the shapes with each hash.
+        self._buckets: dict[int, list[int]] = {}
         self.items: list[TopoDS_Shape] = []
         for shape in shapes:
             self.add(shape)
 
+    def index(self, shape: TopoDS_Shape) -> int | None:
+        """The place in `items` of the same shape as `shape`, if any."""
+        for i in self._buckets.get(hash(shape), ()):
+            if self.items[i].IsSame(shape):
+                return i
+        return None
+
     def find(self, shape: TopoDS_Shape) -> TopoDS_Shape | None:
         """The member that is the same shape as `shape`, if any."""
-        for member in self._buckets.get(hash(shape), ()):
-            if member.IsSame(shape):
-                return member
-        return None
+        i = self.index(shape)
+        return None if i is None else self.items[i]
 
     def add(self, shape: TopoDS_Shape) -> bool:
         """Add `shape` unless the same shape is a member; whether it was."""
-        if self.find(shape) is not None:
+        if self.index(shape) is not None:
             return False
-        self._buckets.setdefault(hash(shape), []).append(shape)
+        self._buckets.setdefault(hash(shape), []).append(len(self.items))
         self.items.append(shape)
         return True
 

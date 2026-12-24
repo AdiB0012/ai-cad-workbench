@@ -144,7 +144,7 @@ def test_a_smooth_loft_meets_every_section_and_bends_without_a_jump(gap_mm: floa
     assert set(body.names.faces) == {"l.start", "l.end", *(f"l.side[{e}]" for e in "senw")}
     sides = [f for name, faces in body.names.faces.items() if "side" in name for f in faces]
     for i in range(len(sections)):
-        for edge in made.sketches[f"s{i}"][0].edges.values():
+        for edge in made.sketch(f"s{i}", "test")[0].edges.values():
             curve = BRepAdaptor_Curve(edge)
             for share in (0.0, 0.3, 0.7):
                 first, last = curve.FirstParameter(), curve.LastParameter()
@@ -152,7 +152,7 @@ def test_a_smooth_loft_meets_every_section_and_bends_without_a_jump(gap_mm: floa
                 assert min(BRepExtrema_DistShapeShape(point.Vertex(), side).Value()
                            for side in sides) < 1e-6
     # Each side holds the curve that names it.
-    for eid, edge in made.sketches["s0"][0].edges.items():
+    for eid, edge in made.sketch("s0", "test")[0].edges.items():
         curve = BRepAdaptor_Curve(edge)
         middle = curve.Value((curve.FirstParameter() + curve.LastParameter()) / 2)
         vertex = BRepBuilderAPI_MakeVertex(middle).Vertex()
