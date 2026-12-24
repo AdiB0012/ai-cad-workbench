@@ -98,8 +98,8 @@ def model_bytes(part: str, bodies: dict[str, TopoDS_Shape], file_format: str,
                 layout: dict[str, Any] | None = None) -> tuple[bytes, dict[str, int]]:
     """The file of `bodies` in `file_format`, and each body's number of
     triangles. With `layout`, a checked `print` field, the 3MF is the one
-    for a slicer: placed on the plate, named after the part, with the
-    core's metadata. Raises `RebuildError` when a body does not mesh to a
+    for a slicer: placed on the plate, named as the core's metadata calls
+    the part, with that metadata. Raises `RebuildError` when a body does not mesh to a
     closed, outward surface."""
     wrapper = _wrapper()
     model = wrapper.CreateModel()
@@ -108,14 +108,16 @@ def model_bytes(part: str, bodies: dict[str, TopoDS_Shape], file_format: str,
     position = Lib3MF.Position
     triangle = Lib3MF.Triangle
     meshes = {name: triangles(shape) for name, shape in sorted(bodies.items())}
+    called = part
     if layout is None:
         transform = wrapper.GetIdentityTransform()
     else:
+        called = layout["metadata"].get("name", part)
         transform = wrapper.GetTranslationTransform(
             *_placement(meshes, layout["plate_center_mm"]))
         metadata = model.GetMetaDataGroup()
         metadata.AddMetaData("", "Application", APPLICATION, "string", False)
-        metadata.AddMetaData("", "Title", part, "string", False)
+        metadata.AddMetaData("", "Title", called, "string", False)
         for key, text in sorted(layout["metadata"].items()):
             metadata.AddMetaData(PRINT_NAMESPACE, key, text, "string", False)
     for name, (points, tris) in meshes.items():
@@ -124,7 +126,7 @@ def model_bytes(part: str, bodies: dict[str, TopoDS_Shape], file_format: str,
             mesh.SetName(name)
         else:
             # The slicer lists the part, which is what the user knows.
-            mesh.SetName(part if len(meshes) == 1 else f"{part} {name}")
+            mesh.SetName(called if len(meshes) == 1 else f"{called} {name}")
         mesh.SetUUID(_uuid(part, "body", name))
         mesh.SetGeometry([position((ctypes.c_float * 3)(*p)) for p in points],
                          [triangle((ctypes.c_uint * 3)(*t)) for t in tris])

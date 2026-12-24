@@ -771,6 +771,11 @@
         }
       ]
     },
+    "display_name": {
+      "maxLength": 60,
+      "minLength": 1,
+      "type": "string"
+    },
     "edge_pair": {
       "items": {
         "$ref": "#/$defs/face_name"
@@ -1494,7 +1499,7 @@
             ]
           },
           "fit": {
-            "description": "How a joint fits: the fit table's clearance its female end takes.",
+            "description": "How the joint goes together.",
             "oneOf": [
               {
                 "const": "press",
@@ -1611,7 +1616,7 @@
         "F-101"
       ],
       "risk": "safe",
-      "summary": "Alignment pin and socket pair by size and fit class (F-503). Each end is a call on its own part, with the same diameter, length and fit: end pin builds the pins, end hole the sockets. The diameter is a dowel pin size (ISO 8734); the rules engine adds its chamfer at the pin's tip and the socket's mouth, and makes the socket wider and deeper by the fit from the part's fit table in targets.lock (AD-04, AD-13).",
+      "summary": "Alignment pin and socket pair by size and fit class (F-503). Each end is a call on its own part, with the same diameter, length and fit: end pin builds the pins, end hole the sockets, larger by the fit, both with the chamfer of a dowel pin of that size (ISO 8734).",
       "version": 1
     },
     {
@@ -1977,7 +1982,7 @@
             ]
           },
           "fit": {
-            "description": "How a joint fits: the fit table's clearance its female end takes.",
+            "description": "How the joint goes together.",
             "oneOf": [
               {
                 "const": "press",
@@ -2102,7 +2107,7 @@
         "F-101"
       ],
       "risk": "safe",
-      "summary": "A dovetail joint by size and fit class (F-503). Each end is a call on its own part, with the same run, depth, width and fit: end tail builds a rail standing on the face, widening along 60 degree flanks; end slot cuts the slot it slides into, which the rules engine makes wider, deeper and longer by the fit from the part's fit table in targets.lock (AD-04, AD-13).",
+      "summary": "A dovetail joint by size and fit class (F-503). Each end is a call on its own part, with the same run, depth, width and fit: end tail builds a rail standing on the face, widening along 60 degree flanks; end slot cuts the slot it slides into, larger by the fit.",
       "version": 1
     },
     {
@@ -3719,7 +3724,7 @@
             ]
           },
           "fit": {
-            "description": "How a joint fits: the fit table's clearance its female end takes.",
+            "description": "How the joint goes together.",
             "oneOf": [
               {
                 "const": "press",
@@ -4432,7 +4437,7 @@
             ]
           },
           "fit": {
-            "description": "How a joint fits: the fit table's clearance its female end takes.",
+            "description": "How the joint goes together.",
             "oneOf": [
               {
                 "const": "press",
@@ -4597,7 +4602,7 @@
         "F-101"
       ],
       "risk": "safe",
-      "summary": "Cantilever snap fits by size, use and fit class (F-503). Each end is a call on its own part, with the same length, width, undercut and fit: end hook builds arms with a barb, whose thickness the rules engine sizes from the part's material so the arm bends within its strain limit; end catch cuts the pockets the barbs drop into, which the rules engine makes wider, longer and deeper by the fit from the part's fit table in targets.lock (AD-04, AD-13).",
+      "summary": "Cantilever snap fits by size, use and fit class (F-503). Each end is a call on its own part, with the same length, width, undercut and fit: end hook builds arms with a barb, as thick as the part's material lets them bend; end catch cuts the pockets the barbs drop into, larger by the fit.",
       "version": 1
     },
     {
@@ -5679,6 +5684,10 @@
       "input": {
         "additionalProperties": false,
         "properties": {
+          "name": {
+            "$ref": "#/$defs/display_name",
+            "description": "What the user calls it, when its id does not read so, such as in\nanother language."
+          },
           "part": {
             "$ref": "#/$defs/id",
             "description": "The new part's id. It names its file, parts/<part>.feat.json."
@@ -5704,7 +5713,8 @@
       },
       "name": "create_part",
       "requirements": [
-        "F-100"
+        "F-100",
+        "D-03"
       ],
       "risk": "safe",
       "summary": "Add an empty part file. Its own manufacturing target, if it needs one, comes from set_target.",
@@ -8096,6 +8106,76 @@
     {
       "effect": "propose",
       "errors": [
+        "INVALID_INPUT"
+      ],
+      "example": {
+        "input": {
+          "id": "strap_holes",
+          "name": "Holes for the battery strap",
+          "part": "chassis"
+        },
+        "measure": {
+          "name": "Holes for the battery strap",
+          "was": "Strap holes"
+        }
+      },
+      "executor": [
+        "core"
+      ],
+      "fit_critical": false,
+      "group": "modeling",
+      "id": "set_name@1",
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/id",
+            "description": "The feature to name. Leave it out to name the part."
+          },
+          "name": {
+            "$ref": "#/$defs/display_name",
+            "description": "Leave it out to go back to the name the id reads as."
+          },
+          "part": {
+            "$ref": "#/$defs/id"
+          }
+        },
+        "required": [
+          "part"
+        ],
+        "type": "object"
+      },
+      "measure": {
+        "additionalProperties": false,
+        "description": "What `set_name@1` reports.",
+        "properties": {
+          "name": {
+            "description": "What it is called now.",
+            "type": "string"
+          },
+          "was": {
+            "description": "What it was called before.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "was"
+        ],
+        "type": "object"
+      },
+      "name": "set_name",
+      "requirements": [
+        "D-03",
+        "F-107"
+      ],
+      "risk": "safe",
+      "summary": "Say what a part or a feature is called. Its id and its shape stay.",
+      "version": 1
+    },
+    {
+      "effect": "propose",
+      "errors": [
         "INVALID_INPUT",
         "LIMIT_EXCEEDED",
         "WORKER_CRASHED",
@@ -8894,6 +8974,7 @@
                 "rename_parameter",
                 "set_alias",
                 "set_feature",
+                "set_name",
                 "set_orientation",
                 "set_parameter",
                 "set_skeleton",

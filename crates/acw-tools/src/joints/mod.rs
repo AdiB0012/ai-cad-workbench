@@ -16,7 +16,7 @@ use std::collections::BTreeMap;
 
 use acw_core::fits::Fits;
 use acw_core::graph::FitClass;
-use acw_core::{ChangeSet, ProjectState};
+use acw_core::{ChangeSet, ProjectState, display};
 use acw_rules::fit::FitTable;
 use acw_rules::split::kind::{self, Kind, LugSize};
 use acw_rules::standard;
@@ -667,6 +667,17 @@ impl Building<'_> {
                 "id",
                 format!(
                     "the joint's key would be part {part:?}, and there is one already; pick \
+                     another id"
+                ),
+            ));
+        }
+        // Two parts never share a name, and the key is called after its id.
+        let name = display::from_id(&part);
+        if let Some(other) = display::taken(&self.after, &part, &name) {
+            return Err(ToolError::invalid(
+                "id",
+                format!(
+                    "the joint's key would be called {name:?}, as part {other:?} is; pick \
                      another id"
                 ),
             ));

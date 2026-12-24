@@ -10,6 +10,7 @@
   import type { CoreState } from '../lib/core-state.svelte';
   import { failureText, fateText, fixText, stepText } from '../lib/fixes';
   import { t } from '../lib/i18n/index.svelte';
+  import { partName } from '../lib/names.svelte';
   import ActionButton from './ActionButton.svelte';
   import Icon from './Icon.svelte';
   import PreviewList from './PreviewList.svelte';
@@ -31,7 +32,7 @@
           id: `fix.preview.${i}`,
           label: () => 'fix.preview',
           title: () => 'fix.previewTitle',
-          params: () => ({ fix: view.fixes[i] ? fixText(view.fixes[i], t) : '' }),
+          params: () => ({ fix: view.fixes[i] ? fixText(view.error.part ?? '', view.fixes[i], t) : '' }),
           enabled: () => view.previewing !== i && core.pending === 0,
           run: () => void core.previewFix(i),
         }),
@@ -66,7 +67,7 @@
 <section class="fixes card" aria-label={t('fix.card')}>
   <header>
     <span class="dot" aria-hidden="true"></span>
-    <h3>{broken ? t('fix.titleBroken', { part: view.error.part ?? '' }) : t('fix.title')}</h3>
+    <h3>{broken ? t('fix.titleBroken', { part: partName(view.error.part ?? '') }) : t('fix.title')}</h3>
     <ActionButton id="fix.dismiss"><Icon name="close" /></ActionButton>
   </header>
   <div class="body">
@@ -80,7 +81,7 @@
         {@const fate = fateText(fix, t)}
         <li data-shown={view.previewing === i} aria-current={view.previewing === i ? 'true' : undefined}>
           <span class="text">
-            <span>{fixText(fix, t)}</span>
+            <span>{fixText(view.error.part ?? '', fix, t)}</span>
             {#if fate}<span class="fate">{fate}</span>{/if}
           </span>
           {#if view.previewing === i}

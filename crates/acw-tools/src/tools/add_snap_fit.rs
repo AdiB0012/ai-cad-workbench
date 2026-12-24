@@ -145,7 +145,7 @@ impl Tool for AddSnapFit {
         risk: Risk::Safe,
         executor: &[Runs::Rules, Runs::Worker],
         fit_critical: true,
-        summary: "Cantilever snap fits by size, use and fit class (F-503). Each end is a call on its own part, with the same length, width, undercut and fit: end hook builds arms with a barb, whose thickness the rules engine sizes from the part's material so the arm bends within its strain limit; end catch cuts the pockets the barbs drop into, which the rules engine makes wider, longer and deeper by the fit from the part's fit table in targets.lock (AD-04, AD-13).",
+        summary: "Cantilever snap fits by size, use and fit class (F-503). Each end is a call on its own part, with the same length, width, undercut and fit: end hook builds arms with a barb, as thick as the part's material lets them bend; end catch cuts the pockets the barbs drop into, larger by the fit.",
         requirements: &["F-503", "F-501", "F-101"],
         errors: &FEATURE_ERRORS,
     };

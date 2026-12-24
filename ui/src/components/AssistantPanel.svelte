@@ -22,6 +22,7 @@
   import type { CoreState } from '../lib/core-state.svelte';
   import { fixText } from '../lib/fixes';
   import { failureMessage, locale, t } from '../lib/i18n/index.svelte';
+  import { featureName, partName, partNames } from '../lib/names.svelte';
   import { costWarnings } from '../lib/costs';
   import { textBlocks } from '../lib/reply-text';
   import { modelLabel } from '../lib/project-actions';
@@ -319,15 +320,23 @@
   /**
    * What the user allows. Opening a part in the slicer starts a program with
    * the part of a build the user has not accepted yet, so it says that
-   * (F-509). The model wrote the part's id: only one that reads as an id is
-   * put into the sentence.
+   * (F-509). The model wrote the part's id and may have named the part:
+   * only an id that reads as one is put into the sentence, and in its place
+   * a name of plain words, so neither can add a sentence of its own.
    */
   function confirmText({ tool, input, why }: ChatConfirming): string {
     const part = (input as { part?: unknown } | null)?.part;
     if (tool.split('@')[0] === 'open_in_slicer' && typeof part === 'string' && /^[a-z][a-z0-9_]{0,63}$/.test(part)) {
-      return t('chat.confirmSlicer', { part, slicer: core.slicer.in_use ?? t('chat.yourSlicer') });
+      const name = partName(part);
+      const shown = /^[\p{L}\p{N} _()-]+$/u.test(name) ? name : part;
+      return t('chat.confirmSlicer', { part: shown, slicer: core.slicer.in_use ?? t('chat.yourSlicer') });
     }
     return t(why === 'risky' ? 'chat.confirmRisky' : 'chat.confirmOutside', { tool });
+  }
+
+  /** Where a call failed, from the part to the face or edge it names. */
+  function placeOf({ part, feature, reference }: NonNullable<ChatCall['place']>): (string | null | undefined)[] {
+    return [part && partName(part), feature && featureName(part ?? '', feature), reference];
   }
 
   /** The waiting call's input, as text: the model wrote it, so it never shows as HTML (F-810). */
@@ -408,11 +417,11 @@
                 {#if call.detail}<span class="detail">{call.detail}</span>{/if}
                 <!-- F-214: where it failed, and the fixes the core gave the model to choose from. -->
                 {#if call.place}
-                  <span class="detail">{[call.place.part, call.place.feature, call.place.reference].filter(Boolean).join(' · ')}</span>
+                  <span class="detail">{placeOf(call.place).filter(Boolean).join(' · ')}</span>
                 {/if}
                 {#if call.fixes.length > 0}
                   <ul class="offered" aria-label={t('fix.offered')}>
-                    {#each call.fixes as fix, n (n)}<li>{fixText(fix, t)}</li>{/each}
+                    {#each call.fixes as fix, n (n)}<li>{fixText(call.place?.part ?? '', fix, t)}</li>{/each}
                   </ul>
                 {/if}
               </li>
@@ -431,7 +440,7 @@
         {/if}
         <!-- F-206: the app's word on the pictures, too. -->
         {#if message.looked.length > 0}
-          <p class="note looked">{t('chat.looked', { parts: message.looked.join(', ') })}</p>
+          <p class="note looked">{t('chat.looked', { parts: partNames(message.looked).join(', ') })}</p>
         {/if}
         {#if message.taken_back}<p class="note taken-back">{t('chat.takenBack')}</p>{/if}
         {#each chat.plans.filter((p) => p.reply === message.id) as plan (plan.reply)}

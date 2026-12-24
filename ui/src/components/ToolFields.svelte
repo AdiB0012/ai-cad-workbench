@@ -10,6 +10,7 @@
   import type { EditResult, InputValue } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
   import { t, type MessageKey } from '../lib/i18n/index.svelte';
+  import { featureName, partName, readable } from '../lib/names.svelte';
   import { fieldName, optionName, pickHint, toolName } from '../lib/menu/actions';
   import type { DesignTool } from '../lib/menu/design-bar';
   import type { EditMenu, Question } from '../lib/menu/edit-menu.svelte';
@@ -178,7 +179,7 @@
     if (!call || menu.sending || locked !== null) return;
     const id = typeof call.id === 'string' ? call.id : null;
     const at = form.target.part;
-    const label = t(id === null ? 'edit.tool' : 'edit.add', { feature: id === null ? at : `${at}.${id}`, tool: name });
+    const label = t(id === null ? 'edit.tool' : 'edit.add', { feature: id === null ? partName(at) : `${partName(at)} · ${readable(id)}`, tool: name });
     if (form.tool.risk === 'confirm') {
       onquestion?.({ tool: form.tool.name, input: call, label, title: name, text: t('confirm.tool'), yes: 'confirm.run' });
       return;
@@ -271,7 +272,7 @@
                 set(field, kind.kind === 'sketches' ? now : options.filter((f) => now.includes(f)));
               }}
             />
-            {id}
+            {featureName(form.target.part, id)}
             {#if kind.kind === 'sketches' && ticked.includes(id)}<span class="place">{ticked.indexOf(id) + 1}</span>{/if}
           </label>
         {:else}
@@ -343,7 +344,7 @@
             {#if picked(field, options) === '' || !required}<option value="">{t(required ? 'form.choose' : 'form.default')}</option>{/if}
             {#each options as option (option)}
               <option value={option}>
-                {#if kind.kind === 'sketch'}{option}{:else if kind.kind === 'base' && option === PICKED}{t(kind.takes === 'edge' ? 'form.anEdge' : 'form.aFace')}{:else}{optionName(option, field)}{/if}
+                {#if kind.kind === 'sketch'}{featureName(form.target.part, option)}{:else if kind.kind === 'base' && option === PICKED}{t(kind.takes === 'edge' ? 'form.anEdge' : 'form.aFace')}{:else}{optionName(option, field)}{/if}
               </option>
             {/each}
           </select>

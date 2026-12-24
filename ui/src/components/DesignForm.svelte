@@ -7,6 +7,7 @@
   import { getContext, onMount, tick, untrack } from 'svelte';
   import type { CoreState } from '../lib/core-state.svelte';
   import { t } from '../lib/i18n/index.svelte';
+  import { featureName } from '../lib/names.svelte';
   import { pickHint } from '../lib/menu/actions';
   import { DESIGN_TOOLS, lockedBy, type DesignTool, type Way } from '../lib/menu/design-bar';
   import type { EditMenu } from '../lib/menu/edit-menu.svelte';
@@ -117,7 +118,7 @@
   onMount(() => {
     menu.onfeature = (id, name) => {
       const asks = namesFeatures(form).length > 0;
-      misfit = take(id, name, true) || !asks ? null : name;
+      misfit = take(id, name, true) || !asks ? null : featureName(id, name);
     };
     return () => (menu.onfeature = null);
   });

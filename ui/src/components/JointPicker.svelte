@@ -9,6 +9,7 @@
   import type { AddedJoint, EditResult, JointKind, SuggestedJoints } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
   import { t } from '../lib/i18n/index.svelte';
+  import { partName } from '../lib/names.svelte';
   import { afterwards, asks, freeJointId, holds, inputFor, jointName, listed, mm, MOST_PLACES, needs, pickedOf, strengthName, whyNot, type Apart } from '../lib/joints/choice';
   import type { Piece } from '../lib/joints/pieces';
   import { fieldName, optionName } from '../lib/menu/actions';
@@ -50,7 +51,7 @@
   let typed = $state(
     untrack(() => ({
       id: freeJointId([a, b], core.parts),
-      intent: t('joint.why', { a: a.part, b: b.part }),
+      intent: t('joint.why', { a: partName(a.part), b: partName(b.part) }),
       count: '',
       fit: '',
       screw: '',
@@ -117,7 +118,7 @@
 
   async function add(): Promise<void> {
     if (!input || !picked || sending) return;
-    const label = t('edit.joint', { joint: jointName(picked.kind), a: a.part, b: b.part });
+    const label = t('edit.joint', { joint: jointName(picked.kind), a: partName(a.part), b: partName(b.part) });
     sending = true;
     const result = await core.edit('add_joint', input, label);
     sending = false;
@@ -218,9 +219,9 @@
       <header>
         <h2 id="joint-title">{t('joint.title')}</h2>
         <div class="pieces">
-          <p class="piece" title={t('joint.first')}><i class="swatch a"></i><span>{t('selection.face', { part: a.part, name: a.face })}</span></p>
+          <p class="piece" title={t('joint.first')}><i class="swatch a"></i><span>{t('selection.face', { part: partName(a.part), name: a.face })}</span></p>
           <ActionButton id="joint.swap" variant="text" tone="secondary" />
-          <p class="piece" title={t('joint.second')}><i class="swatch b"></i><span>{t('selection.face', { part: b.part, name: b.face })}</span></p>
+          <p class="piece" title={t('joint.second')}><i class="swatch b"></i><span>{t('selection.face', { part: partName(b.part), name: b.face })}</span></p>
           <ActionButton id="joint.other" variant="text" />
         </div>
         <div class="apart" role="radiogroup" aria-labelledby="joint-apart">
@@ -298,8 +299,8 @@
               <dd>{needs(picked)}</dd>
             </dl>
             {#if picked.avoid}<p class="warn">{t('joint.avoidWhy')}</p>{/if}
-            {#if picked.adds_mm}<p>{t('joint.grows', { part: a.part, mm: mm(picked.adds_mm) })}</p>{/if}
-            {#if picked.adds_b_mm}<p>{t('joint.grows', { part: b.part, mm: mm(picked.adds_b_mm) })}</p>{/if}
+            {#if picked.adds_mm}<p>{t('joint.grows', { part: partName(a.part), mm: mm(picked.adds_mm) })}</p>{/if}
+            {#if picked.adds_b_mm}<p>{t('joint.grows', { part: partName(b.part), mm: mm(picked.adds_b_mm) })}</p>{/if}
             <div class="fields">
               {#if asks(picked.kind, 'count')}{@render textField('count', t('joint.howMany'), picked.count ? t('joint.places', { count: picked.count }) : `1–${MOST_PLACES}`)}{/if}
               {#if asks(picked.kind, 'screw')}{@render textField('screw', t('joint.screw'), 'M3')}{/if}

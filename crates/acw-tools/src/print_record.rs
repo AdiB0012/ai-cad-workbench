@@ -79,6 +79,7 @@ pub fn record_print(input: &RecordPrintInput, model: &ProjectState) -> Result<Ou
         record,
         PrintRecord {
             part: part.to_string(),
+            name: Some(acw_core::display::of_part(model, part)),
             version: version.clone(),
             target: target.clone(),
             pinned,

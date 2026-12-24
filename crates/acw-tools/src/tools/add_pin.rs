@@ -28,7 +28,7 @@ pub enum PinEnd {
     Hole,
 }
 
-/// How a joint fits: the fit table's clearance its female end takes.
+/// How the joint goes together.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 #[schemars(inline)]

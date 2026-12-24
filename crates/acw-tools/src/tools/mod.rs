@@ -49,6 +49,7 @@ pub mod report_fit;
 pub mod score_orientations;
 pub mod set_alias;
 pub mod set_feature;
+pub mod set_name;
 pub mod set_orientation;
 mod set_parameter;
 pub mod set_skeleton;
@@ -161,6 +162,7 @@ catalogue! {
     AddBoolean => add_boolean::AddBoolean,
     AddText => add_text::AddText,
     DeleteFeature => delete_feature::DeleteFeature,
+    SetName => set_name::SetName,
     SetAlias => set_alias::SetAlias,
     SetSkeleton => set_skeleton::SetSkeleton,
     PlacePart => place_part::PlacePart,

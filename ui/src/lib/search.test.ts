@@ -3,13 +3,14 @@ import { Actions } from './actions';
 import type { ParameterView, PartView } from './core';
 import en from './i18n/en.json';
 import type { MessageKey } from './i18n/index.svelte';
+import { readable } from './names.svelte';
 import { MOST_FOUND, searchEntries } from './search';
 
 const t = (key: MessageKey, params: Record<string, string> = {}) =>
   en[key].replace(/\{(\w+)\}/g, (whole, name: string) => params[name] ?? whole);
 
-const part = (id: string, features: [string, string][] = []) =>
-  ({ id, features: features.map(([name, kind]) => ({ id: name, kind })) }) as unknown as PartView;
+const part = (id: string, features: [string, string][] = [], name = readable(id)) =>
+  ({ id, name, features: features.map(([feature, kind]) => ({ id: feature, name: readable(feature), kind })) }) as unknown as PartView;
 const parameter = (name: string, value: string | null, expression = value ?? '') =>
   ({ name, value, expression }) as unknown as ParameterView;
 
@@ -47,10 +48,10 @@ describe('search', () => {
     expect(find('wheel').entries.map((e) => [e.id, 'note' in e ? e.note : null])).toEqual([
       ['find.part.wheel', 'Part'],
       ['find.parameter.wheel_width', 'Parameter, 32 mm'],
-      ['find.feature.wheel.body_1', 'extrude in wheel'],
+      ['find.feature.wheel.body_1', 'extrude in Wheel'],
     ]);
     expect(find('fillet').entries).toMatchObject([
-      { id: 'find.feature.front_wing.fold_edge', note: 'fillet in front_wing', place: { part: 'front_wing', feature: 'fold_edge' } },
+      { id: 'find.feature.front_wing.fold_edge', note: 'fillet in Front wing', place: { part: 'front_wing', feature: 'fold_edge' } },
     ]);
     // A parameter without a value shows what was written.
     expect(find('gap').entries).toMatchObject([{ note: 'Parameter, missing * 2', place: { parameter: 'gap' } }]);
@@ -60,6 +61,24 @@ describe('search', () => {
     for (const query of ['front_wing', 'front wing', 'Front  Wing', 'FRONT_WING']) {
       expect(ids(query)[0], query).toBe('find.part.front_wing');
     }
+  });
+
+  it('finds a part and a feature by the name and by the id, and says the id where the name does not (D-03)', () => {
+    const seat = { id: 'holes', name: 'Bearing seat', kind: 'hole' };
+    const holder = { ...part('motor_mount', [], 'Motorhalter vorn'), features: [seat] } as unknown as PartView;
+    const model = { parts: [holder, part('lid')], parameters: [] };
+    for (const query of ['Motorhalter vorn', 'motorhalter', 'motor_mount', 'motor mount', 'vorn']) {
+      expect(find(query, model).entries[0], query).toMatchObject({
+        id: 'find.part.motor_mount',
+        title: 'Motorhalter vorn',
+        note: 'Part · motor_mount',
+      });
+    }
+    for (const query of ['bearing', 'holes']) {
+      expect(find(query, model).entries, query).toMatchObject([{ title: 'Bearing seat', note: 'hole in Motorhalter vorn · holes' }]);
+    }
+    // A name the id reads as is not said twice.
+    expect(find('lid', model).entries).toMatchObject([{ title: 'Lid', note: 'Part' }]);
   });
 
   it('puts an exact name first, then a command that starts so, then the other names', () => {

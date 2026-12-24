@@ -9,6 +9,7 @@
   import { SvelteSet } from 'svelte/reactivity';
   import type { CoreState } from '../lib/core-state.svelte';
   import { t } from '../lib/i18n/index.svelte';
+  import { partName } from '../lib/names.svelte';
   import { lifecycleTitle } from '../lib/lifecycle';
   import { partOnPlate, printGroups, rowNote, rowStatus, type PrintNeed } from '../lib/print-prep';
   import type { View } from '../lib/view.svelte';
@@ -49,7 +50,7 @@
               {@const note = rowNote(part)}
               <li data-prep-part={part.id}>
                 <ActionButton id={`prep.part.${part.id}`} variant="text">
-                  <span class="name">{part.id}</span>
+                  <span class="name">{partName(part.id)}</span>
                   <span class="status" title={lifecycleTitle(part.lifecycle, t)}>{rowStatus(part)}</span>
                   {#if note}<span class="note">{note}</span>{/if}
                 </ActionButton>

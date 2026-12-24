@@ -7,6 +7,7 @@
 import type { Actions } from './actions';
 import type { CoreState } from './core-state.svelte';
 import { t, type MessageKey } from './i18n/index.svelte';
+import { partName } from './names.svelte';
 import { askedPrint, canOrient, needOf, partShown, printedElsewhere } from './print-prep';
 import type { View } from './view.svelte';
 
@@ -32,7 +33,7 @@ async function record(core: CoreState, view: View): Promise<void> {
   const { part, result } = form;
   const note = form.note.trim();
   form.sending = true;
-  const label = t(result === 'ok' ? 'prints.labelOk' : 'prints.labelFailed', { part });
+  const label = t(result === 'ok' ? 'prints.labelOk' : 'prints.labelFailed', { part: partName(part) });
   const done = await core.edit('record_print', { part, result, ...(note ? { note } : {}) }, label);
   form.sending = false;
   // The answer is for the form that sent it, not one opened since.
@@ -44,7 +45,7 @@ async function record(core: CoreState, view: View): Promise<void> {
 /** Registers what acts on the part in view, the tabs and the record form's buttons. */
 export function registerPrintActions(actions: Actions, core: CoreState, view: View): void {
   const part = () => partShown(core, view);
-  const params = () => ({ part: part()?.id ?? '' });
+  const params = () => ({ part: partName(part()?.id ?? '') });
   const checks = () => core.checks.find((c) => c.part === part()?.id);
   const noPart = (why: MessageKey | null): MessageKey | null => (part() ? why : core.parts.length > 0 ? 'prep.whyPickPart' : 'prep.whyNoPart');
 
@@ -166,7 +167,7 @@ export function registerPrintRows(actions: Actions, core: CoreState, view: View)
       id: `print.record.${id}`,
       label: () => 'prints.mark',
       title: () => 'prints.markOf',
-      params: () => ({ part: id }),
+      params: () => ({ part: partName(id) }),
       run: () => void startRecording(core, view, id),
     }),
     // A click shows the part on its plate, and the fit report of a printed
@@ -174,7 +175,7 @@ export function registerPrintRows(actions: Actions, core: CoreState, view: View)
     actions.register({
       id: `prep.part.${id}`,
       label: () => 'prep.showPart',
-      params: () => ({ part: id }),
+      params: () => ({ part: partName(id) }),
       pressed: () => partShown(core, view)?.id === id,
       run: () => {
         view.mode = 'print';
@@ -187,7 +188,7 @@ export function registerPrintRows(actions: Actions, core: CoreState, view: View)
       actions.register({
         id: `prep.record.${print}`,
         label: () => 'records.showPrint',
-        params: () => ({ part: id }),
+        params: () => ({ part: partName(id) }),
         palette: false,
         run: () => void core.selectTarget({ part: { part: id } }, false).then(() => view.show({ part: id, print })),
       }),

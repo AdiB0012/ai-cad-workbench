@@ -455,12 +455,21 @@ pub fn create_part(input: &CreatePartInput, model: &ProjectState) -> Result<Outc
     if let Some(reason) = acw_core::names::part_id_problem(part) {
         return Err(invalid("part", format!("{part:?}: {reason}")));
     }
-    let graph = json!({
+    let name = input.name.as_ref().map(|name| name.as_str());
+    crate::naming::free(
+        model,
+        part,
+        name.unwrap_or(&acw_core::display::from_id(part)),
+    )?;
+    let mut graph = json!({
         "schema_version": acw_core::graph::SCHEMA_VERSION,
         "part": part,
         "bodies": [],
         "features": [],
     });
+    if let Some(name) = name {
+        graph["name"] = json!(name);
+    }
     let mut outcome = Outcome::measured(&PartMeasure {
         part: part.to_string(),
     });

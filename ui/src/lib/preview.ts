@@ -6,12 +6,13 @@
 import type { ElementChange, FieldChange, InputValue, Measured, PlaceChange, PreviewView, TargetChange, Valued, Vec3, Weight } from './core';
 import { grams } from './mass';
 import type { MessageKey } from './i18n/index.svelte';
+import { featureName, fullName, partName, placeName } from './names.svelte';
 import { liesText, loadText } from './orientation';
 import { madeForLine } from './target';
 
 /** One row of the preview's list. */
 export interface PreviewRow {
-  /** What changed, such as `base_t` or `motor_mount.base: distance_mm`. */
+  /** What changed, such as `base_t` or `Motor mount · Base: distance_mm`. */
   label: string;
   /** The value before the change, or `null` for something new. */
   before: string | null;
@@ -81,7 +82,7 @@ function massRow(part: string, was: Weight | null, now: Weight | null, t: Transl
   const same = !was || was.material === now.material;
   const show = (w: Weight) => (same ? t('preview.g', { value: grams(w) }) : t('preview.gOf', { value: grams(w), material: w.material }));
   if (was && show(was) === show(now)) return null;
-  const label = same ? t('preview.mass', { part, material: now.material }) : t('preview.massOnly', { part });
+  const label = same ? t('preview.mass', { part: partName(part), material: now.material }) : t('preview.massOnly', { part: partName(part) });
   return { label, before: was ? show(was) : null, after: show(now), note: null };
 }
 
@@ -94,6 +95,10 @@ function fieldRow(label: string, change: FieldChange, t: Translate): PreviewRow 
   }
   if (field === 'orientation.load') {
     return { label: t('preview.load', { part: label }), before: loadText(String(before)), after: loadText(String(after)), note: null };
+  }
+  // What a part or a feature is called (D-03).
+  if (field === 'name') {
+    return { label: t('preview.name', { name: label }), before: String(before), after: String(after), note: null };
   }
   if (field === 'suppressed') {
     const word = (off: InputValue) => t(off === true ? 'preview.suppressed' : 'preview.active');
@@ -111,7 +116,7 @@ function fieldRow(label: string, change: FieldChange, t: Translate): PreviewRow 
 
 /** What a part or the project is made for, before and after (F-800). */
 function targetRow({ part, before, after }: TargetChange, t: Translate): PreviewRow {
-  const label = part === null ? t('target.madeFor') : t('target.madeForOf', { part });
+  const label = part === null ? t('target.madeFor') : t('target.madeForOf', { part: partName(part) });
   const was = before && madeForLine(before, t);
   const now = after && madeForLine(after, t);
   if (was !== now) return { label, before: was, after: now, note: null };
@@ -148,7 +153,7 @@ function elementRows(e: ElementChange, t: Translate): PreviewRow[] {
 
 /** A place: where the part's origin goes, that the part turns there, or what is written otherwise (F-111, F-119). */
 function placeRows(p: PlaceChange, t: Translate): PreviewRow[] {
-  const label = t('preview.place', { name: p.place });
+  const label = t('preview.place', { name: placeName(p.place, p.part) });
   const row = positionRow(label, p.change, p.before?.move_mm ?? null, p.after?.move_mm ?? null, t);
   if (p.change !== 'changed' || row.before !== row.after) return [row];
   if (p.moves) return [{ label, before: null, after: null, note: t('preview.turned') }];
@@ -166,7 +171,7 @@ function placeRows(p: PlaceChange, t: Translate): PreviewRow[] {
  */
 export function previewRows(preview: PreviewView, t: Translate): PreviewRow[] {
   const rows: PreviewRow[] = preview.swings.map(({ part, feature, stray_mm, between: [a, b] }) => ({
-    label: t('preview.swing', { feature: `${part}.${feature}`, a, b }),
+    label: t('preview.swing', { feature: fullName(part, feature), a: featureName(part, a), b: featureName(part, b) }),
     before: null,
     after: length(stray_mm, t),
     note: t('preview.swingHelp'),
@@ -187,9 +192,10 @@ export function previewRows(preview: PreviewView, t: Translate): PreviewRow[] {
   rows.push(...preview.skeleton.flatMap((change) => elementRows(change, t)));
   rows.push(...preview.places.flatMap((change) => placeRows(change, t)));
   for (const part of preview.parts) {
+    const name = partName(part.part);
     if (part.change !== 'changed') {
       rows.push({
-        label: part.part,
+        label: name,
         before: null,
         after: null,
         note: t(part.change === 'added' ? 'preview.newPart' : 'preview.removedPart'),
@@ -201,14 +207,14 @@ export function previewRows(preview: PreviewView, t: Translate): PreviewRow[] {
       // Only the sizes that change, axis by axis, as the plan's checks name them.
       AXES.forEach((axis, i) => {
         const [a, b] = [length(was.size_mm[i]!, t), length(now.size_mm[i]!, t)];
-        if (a !== b) rows.push({ label: t('preview.sizeAlong', { part: part.part, axis }), before: a, after: b, note: null });
+        if (a !== b) rows.push({ label: t('preview.sizeAlong', { part: name, axis }), before: a, after: b, note: null });
       });
     } else if (now) {
-      rows.push({ label: t('preview.size', { part: part.part }), before: null, after: size(now, t), note: null });
+      rows.push({ label: t('preview.size', { part: name }), before: null, after: size(now, t), note: null });
     }
     if (now && (!was || volume(was, t) !== volume(now, t))) {
       rows.push({
-        label: t('preview.volume', { part: part.part }),
+        label: t('preview.volume', { part: name }),
         before: was ? volume(was, t) : null,
         after: volume(now, t),
         note: null,
@@ -217,10 +223,10 @@ export function previewRows(preview: PreviewView, t: Translate): PreviewRow[] {
     const mass = massRow(part.part, was?.weight ?? null, now?.weight ?? null, t);
     if (mass) rows.push(mass);
     for (const field of part.fields) {
-      rows.push(fieldRow(part.part, field, t));
+      rows.push(fieldRow(name, field, t));
     }
     for (const feature of part.features) {
-      const label = `${part.part}.${feature.id}`;
+      const label = fullName(part.part, feature.id);
       if (feature.change === 'added' || feature.change === 'removed') {
         const added = feature.change === 'added';
         rows.push({

@@ -3,6 +3,7 @@
 // from the mesh: the window only picks faces and edges and names them.
 import type { EditResult } from '../core';
 import type { MessageKey } from '../i18n/index.svelte';
+import { partName } from '../names.svelte';
 
 /** A face reference as `measure@1` takes it (Appendix B, 5). */
 export interface FaceRef {
@@ -223,6 +224,6 @@ export async function measure(
 /** Says which of two parts were measured as modeled rather than where they stand. */
 function asModeled(first: Picked, second: Picked): Line[] {
   const loose = [first, second].filter((p) => p.unplaced);
-  if (loose.length > 0) return loose.map(({ part }) => ({ key: 'viewport.measureNoPlace', params: { part }, tone: 'note' }));
+  if (loose.length > 0) return loose.map(({ part }) => ({ key: 'viewport.measureNoPlace', params: { part: partName(part) }, tone: 'note' }));
   return (first.place ?? null) === null ? [{ key: 'viewport.measureAsModeled', params: {}, tone: 'note' }] : [];
 }

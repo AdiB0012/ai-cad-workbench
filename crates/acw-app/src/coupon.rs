@@ -108,6 +108,7 @@ fn sketch(id: &str, body: &str, on: PlaneRef, entities: Vec<Entity>) -> Feature 
     Feature::Sketch(Sketch {
         id: id.into(),
         intent: INTENT.into(),
+        name: None,
         suppressed: false,
         body: Some(body.into()),
         on,
@@ -127,6 +128,7 @@ fn extrude(
     Feature::Extrude(Extrude {
         id: id.into(),
         intent: INTENT.into(),
+        name: None,
         suppressed: false,
         body: Some(body.into()),
         profile: profile.into(),
@@ -239,6 +241,7 @@ pub fn graph(coupon: &Coupon) -> PartGraph {
         features.push(Feature::Hole(Hole {
             id: format!("hole_{}", label(step)),
             intent: INTENT.into(),
+            name: None,
             suppressed: false,
             body: Some(PLATE.into()),
             on: face_ref("plate.end"),
@@ -378,6 +381,7 @@ pub fn graph(coupon: &Coupon) -> PartGraph {
     features.push(Feature::Chamfer(Chamfer {
         id: "tips".into(),
         intent: INTENT.into(),
+        name: None,
         suppressed: false,
         body: Some(PEGS.into()),
         edges: vec![
@@ -394,6 +398,7 @@ pub fn graph(coupon: &Coupon) -> PartGraph {
     PartGraph {
         schema_version: SCHEMA_VERSION,
         part: PART.into(),
+        name: None,
         target: None,
         bodies: vec![PLATE.into(), PEGS.into()],
         orientation: None,

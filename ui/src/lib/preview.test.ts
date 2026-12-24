@@ -80,10 +80,10 @@ describe('the preview list (F-205)', () => {
     );
     expect(rows).toEqual([
       { label: 'target.madeFor', before: line('PLA'), after: line('PETG'), note: null },
-      { label: 'target.madeForOf(tyre)', before: null, after: line('TPU'), note: null },
-      { label: 'target.madeForOf(lid)', before: null, after: line('PLA'), note: 'target.own' },
-      { label: 'target.madeForOf(wing)', before: null, after: line('PLA'), note: 'preview.targetDefault' },
-      { label: 'target.madeForOf(nose)', before: null, after: line('PLA'), note: 'preview.targetValues' },
+      { label: 'target.madeForOf(Tyre)', before: null, after: line('TPU'), note: null },
+      { label: 'target.madeForOf(Lid)', before: null, after: line('PLA'), note: 'target.own' },
+      { label: 'target.madeForOf(Wing)', before: null, after: line('PLA'), note: 'preview.targetDefault' },
+      { label: 'target.madeForOf(Nose)', before: null, after: line('PLA'), note: 'preview.targetValues' },
     ]);
   });
 
@@ -92,10 +92,21 @@ describe('the preview list (F-205)', () => {
       { field: 'orientation.lies', before: '+Z', after: 'wing.end' },
       { field: 'orientation.load', before: 'auto', after: 'Y' },
     ];
-    const rows = previewRows({ ...EMPTY, parts: [{ part: 'wing', change: 'changed', fields, features: [], before: null, after: null }] }, t);
+    const rows = previewRows({ ...EMPTY, parts: [{ part: 'wing', name: 'Wing', change: 'changed', fields, features: [], before: null, after: null }] }, t);
     expect(rows).toEqual([
-      { label: 'preview.lies(wing)', before: 'as modeled', after: 'on wing.end', note: null },
-      { label: 'preview.load(wing)', before: 'Along its long side', after: 'Along Y', note: null },
+      { label: 'preview.lies(Wing)', before: 'as modeled', after: 'on wing.end', note: null },
+      { label: 'preview.load(Wing)', before: 'Along its long side', after: 'Along Y', note: null },
+    ]);
+  });
+
+  it('says what a part and a feature were called, and that nothing else about them changed (D-03)', () => {
+    const called = (before: string, after: string) => [{ field: 'name', before, after }];
+    const seat = { id: 'holes', name: 'Bearing seat', kind: 'hole', change: 'changed' as const, moved: false, fields: called('Holes', 'Bearing seat') };
+    const box = { size_mm: [60, 40, 4] as [number, number, number], volume_mm3: 9600, weight: null };
+    const part = { part: 'mount', name: 'Mount', change: 'changed' as const, fields: called('Mount', 'Motorhalter'), features: [seat], before: box, after: box };
+    expect(previewRows({ ...EMPTY, parts: [part] }, t)).toEqual([
+      { label: 'preview.name(Mount)', before: 'Mount', after: 'Motorhalter', note: null },
+      { label: 'preview.name(Mount · Holes)', before: 'Holes', after: 'Bearing seat', note: null },
     ]);
   });
 
@@ -106,6 +117,7 @@ describe('the preview list (F-205)', () => {
         parts: [
           {
             part: 'plate',
+            name: 'Plate',
             change: 'changed',
             fields: [],
             features: [],
@@ -115,6 +127,7 @@ describe('the preview list (F-205)', () => {
           // The volume alone changes: a hole.
           {
             part: 'gear',
+            name: 'Gear',
             change: 'changed',
             fields: [],
             features: [],
@@ -126,9 +139,9 @@ describe('the preview list (F-205)', () => {
       t,
     );
     expect(rows).toEqual([
-      { label: 'preview.sizeAlong(plate,Z)', before: 'preview.mm(4.00)', after: 'preview.mm(7.00)', note: null },
-      { label: 'preview.volume(plate)', before: 'preview.cm3(9.60)', after: 'preview.cm3(16.80)', note: null },
-      { label: 'preview.volume(gear)', before: 'preview.cm3(10.00)', after: 'preview.cm3(9.90)', note: null },
+      { label: 'preview.sizeAlong(Plate,Z)', before: 'preview.mm(4.00)', after: 'preview.mm(7.00)', note: null },
+      { label: 'preview.volume(Plate)', before: 'preview.cm3(9.60)', after: 'preview.cm3(16.80)', note: null },
+      { label: 'preview.volume(Gear)', before: 'preview.cm3(10.00)', after: 'preview.cm3(9.90)', note: null },
     ]);
   });
 
@@ -136,7 +149,7 @@ describe('the preview list (F-205)', () => {
     const swings = [{ part: 'can', feature: 'body', stray_mm: 1.734, between: ['s2', 's3'] as [string, string] }];
     const parameters = [{ name: 'gap', before: null, after: { expression: '1 mm', value: '1.00 mm' } }];
     expect(previewRows({ ...EMPTY, swings, parameters }, t)).toEqual([
-      { label: 'preview.swing(can.body,s2,s3)', before: null, after: 'preview.mm(1.73)', note: 'preview.swingHelp', warning: true },
+      { label: 'preview.swing(Can · Body,S2,S3)', before: null, after: 'preview.mm(1.73)', note: 'preview.swingHelp', warning: true },
       { label: 'gap', before: null, after: '1.00 mm', note: 'preview.new' },
     ]);
   });
@@ -148,11 +161,13 @@ describe('the preview list (F-205)', () => {
         parts: [
           {
             part: 'plate',
+            name: 'Plate',
             change: 'changed',
             fields: [{ field: 'aliases.top', before: null, after: 'body.end' }],
             features: [
               {
                 id: 'body',
+                name: 'Body',
                 kind: 'extrude',
                 change: 'changed',
                 moved: false,
@@ -164,6 +179,7 @@ describe('the preview list (F-205)', () => {
               },
               {
                 id: 'outline',
+                name: 'Outline',
                 kind: 'sketch',
                 change: 'changed',
                 moved: true,
@@ -172,8 +188,8 @@ describe('the preview list (F-205)', () => {
                   { field: 'entities', before: [{ id: 'a' }], after: [{ id: 'b' }] },
                 ],
               },
-              { id: 'bore', kind: 'hole', change: 'added', moved: false, fields: [] },
-              { id: 'round', kind: 'fillet', change: 'removed', moved: false, fields: [] },
+              { id: 'bore', name: 'Bore', kind: 'hole', change: 'added', moved: false, fields: [] },
+              { id: 'round', name: 'Round', kind: 'fillet', change: 'removed', moved: false, fields: [] },
             ],
             before: null,
             after: null,
@@ -183,15 +199,15 @@ describe('the preview list (F-205)', () => {
       t,
     );
     expect(rows).toEqual([
-      { label: 'plate: aliases.top', before: null, after: 'body.end', note: 'preview.new' },
-      { label: 'plate.body: distance_mm', before: 'preview.mm(4.00)', after: 'base_t', note: null },
-      { label: 'plate.body: linear.count', before: '3', after: '4', note: null },
-      { label: 'plate.body: angle_deg', before: 'preview.deg(0.00)', after: 'preview.deg(90.00)', note: null },
-      { label: 'plate.outline', before: null, after: null, note: 'preview.moved' },
-      { label: 'plate.outline', before: 'preview.active', after: 'preview.suppressed', note: null },
-      { label: 'plate.outline: entities', before: null, after: null, note: 'preview.changed' },
-      { label: 'plate.bore', before: null, after: 'hole', note: 'preview.new' },
-      { label: 'plate.round', before: 'fillet', after: null, note: 'preview.removed' },
+      { label: 'Plate: aliases.top', before: null, after: 'body.end', note: 'preview.new' },
+      { label: 'Plate · Body: distance_mm', before: 'preview.mm(4.00)', after: 'base_t', note: null },
+      { label: 'Plate · Body: linear.count', before: '3', after: '4', note: null },
+      { label: 'Plate · Body: angle_deg', before: 'preview.deg(0.00)', after: 'preview.deg(90.00)', note: null },
+      { label: 'Plate · Outline', before: null, after: null, note: 'preview.moved' },
+      { label: 'Plate · Outline', before: 'preview.active', after: 'preview.suppressed', note: null },
+      { label: 'Plate · Outline: entities', before: null, after: null, note: 'preview.changed' },
+      { label: 'Plate · Bore', before: null, after: 'hole', note: 'preview.new' },
+      { label: 'Plate · Round', before: 'fillet', after: null, note: 'preview.removed' },
     ]);
   });
 
@@ -202,14 +218,16 @@ describe('the preview list (F-205)', () => {
         parts: [
           {
             part: 'cover',
+            name: 'Cover',
             change: 'added',
             fields: [],
-            features: [{ id: 'lid', kind: 'extrude', change: 'added', moved: false, fields: [] }],
+            features: [{ id: 'lid', name: 'Lid', kind: 'extrude', change: 'added', moved: false, fields: [] }],
             before: null,
             after: { size_mm: [20, 10, 2], volume_mm3: 400, weight: null },
           },
           {
             part: 'old',
+            name: 'Old',
             change: 'removed',
             fields: [],
             features: [],
@@ -221,11 +239,11 @@ describe('the preview list (F-205)', () => {
       t,
     );
     expect(rows).toEqual([
-      { label: 'cover', before: null, after: null, note: 'preview.newPart' },
-      { label: 'preview.size(cover)', before: null, after: 'preview.box(20.00,10.00,2.00)', note: null },
-      { label: 'preview.volume(cover)', before: null, after: 'preview.cm3(0.40)', note: null },
-      { label: 'cover.lid', before: null, after: 'extrude', note: 'preview.new' },
-      { label: 'old', before: null, after: null, note: 'preview.removedPart' },
+      { label: 'Cover', before: null, after: null, note: 'preview.newPart' },
+      { label: 'preview.size(Cover)', before: null, after: 'preview.box(20.00,10.00,2.00)', note: null },
+      { label: 'preview.volume(Cover)', before: null, after: 'preview.cm3(0.40)', note: null },
+      { label: 'Cover · Lid', before: null, after: 'extrude', note: 'preview.new' },
+      { label: 'Old', before: null, after: null, note: 'preview.removedPart' },
     ]);
   });
   it('shows the estimated mass where it changes to 0.1 g, with the material (F-600)', () => {
@@ -234,23 +252,23 @@ describe('the preview list (F-205)', () => {
       {
         ...EMPTY,
         parts: [
-          { part: 'plate', change: 'changed', fields: [], features: [], before: { ...box, weight: weight(18.43) }, after: { ...box, weight: weight(24.1) } },
+          { part: 'plate', name: 'Plate', change: 'changed', fields: [], features: [], before: { ...box, weight: weight(18.43) }, after: { ...box, weight: weight(24.1) } },
           // Less than 0.05 g apart: no row.
-          { part: 'gear', change: 'changed', fields: [], features: [], before: { ...box, weight: weight(5.01) }, after: { ...box, weight: weight(5.04) } },
+          { part: 'gear', name: 'Gear', change: 'changed', fields: [], features: [], before: { ...box, weight: weight(5.01) }, after: { ...box, weight: weight(5.04) } },
           // Another material: each value names its own.
-          { part: 'lid', change: 'changed', fields: [], features: [], before: { ...box, weight: weight(10, 'PLA') }, after: { ...box, weight: weight(10.2) } },
+          { part: 'lid', name: 'Lid', change: 'changed', fields: [], features: [], before: { ...box, weight: weight(10, 'PLA') }, after: { ...box, weight: weight(10.2) } },
           // No target before, a new part: the mass after alone.
-          { part: 'clip', change: 'changed', fields: [], features: [], before: { ...box, weight: null }, after: { ...box, weight: weight(1) } },
+          { part: 'clip', name: 'Clip', change: 'changed', fields: [], features: [], before: { ...box, weight: null }, after: { ...box, weight: weight(1) } },
           // No mass after, as without a target: no row.
-          { part: 'tag', change: 'changed', fields: [], features: [], before: { ...box, weight: weight(1) }, after: { ...box, weight: null } },
+          { part: 'tag', name: 'Tag', change: 'changed', fields: [], features: [], before: { ...box, weight: weight(1) }, after: { ...box, weight: null } },
         ],
       },
       t,
     );
     expect(rows).toEqual([
-      { label: 'preview.mass(plate,PETG)', before: 'preview.g(18.4)', after: 'preview.g(24.1)', note: null },
-      { label: 'preview.massOnly(lid)', before: 'preview.gOf(10.0,PLA)', after: 'preview.gOf(10.2,PETG)', note: null },
-      { label: 'preview.mass(clip,PETG)', before: null, after: 'preview.g(1.0)', note: null },
+      { label: 'preview.mass(Plate,PETG)', before: 'preview.g(18.4)', after: 'preview.g(24.1)', note: null },
+      { label: 'preview.massOnly(Lid)', before: 'preview.gOf(10.0,PLA)', after: 'preview.gOf(10.2,PETG)', note: null },
+      { label: 'preview.mass(Clip,PETG)', before: null, after: 'preview.g(1.0)', note: null },
     ]);
   });
 

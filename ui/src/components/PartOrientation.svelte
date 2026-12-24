@@ -9,6 +9,7 @@
   import type { EditResult, InputValue, OrientationWay, PartChecks } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
   import { t } from '../lib/i18n/index.svelte';
+  import { partName } from '../lib/names.svelte';
   import {
     AXES,
     COLUMNS,
@@ -63,10 +64,10 @@
     if (button && !button.isConnected && document.activeElement === document.body) row?.focus();
   }
 
-  const lay = (way: OrientationWay) => void change(wayInput(part, way), t('edit.lay', { part, way: wayText(way) }));
+  const lay = (way: OrientationWay) => void change(wayInput(part, way), t('edit.lay', { part: partName(part), way: wayText(way) }));
 
   function setLoad(load: string): void {
-    void change({ part, load }, t('edit.load', { part, load: loadText(load) }));
+    void change({ part, load }, t('edit.load', { part: partName(part), load: loadText(load) }));
   }
 
   // Each button is an action, so the palette lists it (NF-20). They are
@@ -78,7 +79,7 @@
         id: compareId,
         label: () => 'orientation.compare',
         title: () => 'orientation.compareTitle',
-        params: () => ({ part }),
+        params: () => ({ part: partName(part) }),
         pressed: () => open ?? false,
         run: () => void (open = !open),
       }),
@@ -90,7 +91,7 @@
           id: bestId,
           label: () => 'orientation.lay',
           title: () => 'orientation.layTitle',
-          params: () => ({ part, way: wayText(best) }),
+          params: () => ({ part: partName(part), way: wayText(best) }),
           run: () => lay(best),
         }),
       );
@@ -102,7 +103,7 @@
             id: pickId(way),
             label: () => 'orientation.use',
             title: () => 'orientation.layTitle',
-            params: () => ({ part, way: wayText(way) }),
+            params: () => ({ part: partName(part), way: wayText(way) }),
             // The better way has its own button above.
             palette: way !== best,
             run: () => lay(way),
@@ -116,7 +117,7 @@
             id: showId(way),
             label: () => 'checks.showFaces',
             title: () => 'orientation.showTitle',
-            params: () => ({ part, face }),
+            params: () => ({ part: partName(part), face }),
             run: () => void showFaces(core, view, part, [face]),
           }),
         );
@@ -137,7 +138,7 @@
     {#if refusal}<div class="more"><EditResultLine result={refusal} /></div>{/if}
     {#if open && lies.ways.length > 0}
       <div class="more">
-        <table aria-label={t('orientation.table', { part })}>
+        <table aria-label={t('orientation.table', { part: partName(part) })}>
           <thead>
             <tr>
               <th scope="col">{t('orientation.column.way')}</th>
@@ -165,7 +166,7 @@
           </tbody>
         </table>
         <div class="load">
-          <label for={`orientation-load-${part}`}>{t('orientation.load', { part })}</label>
+          <label for={`orientation-load-${part}`}>{t('orientation.load', { part: partName(part) })}</label>
           <select id={`orientation-load-${part}`} value={lies.load ?? 'auto'} onchange={(event) => setLoad(event.currentTarget.value)}>
             {#each ['auto', ...AXES] as load (load)}
               <option value={load}>{loadText(load)}</option>

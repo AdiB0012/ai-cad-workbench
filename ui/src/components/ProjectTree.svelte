@@ -5,7 +5,9 @@
   // core derives (F-900, AD-14). Each feature shows why it exists, cut to one line,
   // and a screen reader reads that as the option's description (F-207).
   // Click a feature to pick it, double-click to edit it; the arrow keys move
-  // the pick within a part. Each part says what it is made for (F-800), and
+  // the pick within a part. Parts and features go by their names; a
+  // double-click on a name, or F2, gives another one (D-03), and the tooltip
+  // says the id. Each part says what it is made for (F-800), and
   // its estimated mass for that target once its rebuild is known (F-600). A
   // right-click, or the keyboard's menu key, opens the menu of a feature or
   // a part (F-120). The eye beside each part hides it in the viewport and
@@ -18,6 +20,8 @@
   import type { Actions } from '../lib/actions';
   import type { CoreState } from '../lib/core-state.svelte';
   import { t } from '../lib/i18n/index.svelte';
+  import { partName } from '../lib/names.svelte';
+  import { openRename } from '../lib/rename';
   import { massLine, massTitle } from '../lib/mass';
   import { lifecycleLabel, lifecycleTitle } from '../lib/lifecycle';
   import { openTool } from '../lib/menu/design-bar';
@@ -27,6 +31,7 @@
   import Icon from './Icon.svelte';
   import FeatureProperties from './FeatureProperties.svelte';
   import NewPart from './NewPart.svelte';
+  import RenameField from './RenameField.svelte';
   import ParameterList from './ParameterList.svelte';
   import PartPrints from './PartPrints.svelte';
   import type { View } from '../lib/view.svelte';
@@ -53,7 +58,8 @@
       actions.register({
         id: `selection.part.${id}`,
         label: () => 'selection.selectPart',
-        params: () => ({ part: id }),
+        title: () => 'selection.selectPartTitle',
+        params: () => ({ part: partName(id), id }),
         pressed: () => isSelected(id),
         run: () => void core.selectTarget({ part: { part: id } }, false),
       }),
@@ -140,6 +146,39 @@
     return core.selectedRefs.some((s) => s.kind === 'part' && s.part === part);
   }
 
+  /** Whether the row of a part, or of one of its features, shows the field for another name. */
+  function renames(part: string, feature: string | null): boolean {
+    return view.renaming?.part === part && view.renaming.feature === feature;
+  }
+
+  function rename(event: Event, part: string, feature: string | null): void {
+    // Elsewhere in a feature's row a double-click edits it.
+    event.stopPropagation();
+    openRename(core, view, { part, feature });
+  }
+
+  /** F2 on a part's name renames that part, whatever was picked last. */
+  function onpartkey(event: KeyboardEvent, part: string): void {
+    if (event.key !== 'F2' || event.ctrlKey || event.altKey || event.shiftKey || event.metaKey) return;
+    event.preventDefault();
+    rename(event, part, null);
+  }
+
+  /** A field that is gone gives the focus back to its row. */
+  async function focusPart(part: string): Promise<void> {
+    await tick();
+    tree?.querySelector<HTMLElement>(`[data-action="${CSS.escape(`selection.part.${part}`)}"]`)?.focus();
+  }
+
+  // The field belongs to a row that shows: one that is gone, or in a project
+  // that closed, is not waited for.
+  $effect(() => {
+    const target = view.renaming;
+    if (!target) return;
+    const part = core.parts.find((p) => p.id === target.part);
+    if (!part || (target.feature !== null && !part.features.some((f) => f.id === target.feature))) untrack(() => (view.renaming = null));
+  });
+
   /** Where a menu opens: at the pointer, or below the row for the keyboard's menu key. */
   function menuPoint(event: MouseEvent): [number, number] {
     if (event.button === 2) return [event.clientX, event.clientY];
@@ -206,9 +245,18 @@
               <div class="row" class:hidden>
                 <span class="eye"><ActionButton id={`part.eye.${part.id}`}><Icon name={hidden ? 'eyeOff' : 'eye'} size={14} /></ActionButton></span>
                 {#if core.parts.length > 1}<span class="only"><ActionButton id={`part.only.${part.id}`}><Icon name="only" size={14} /></ActionButton></span>{/if}
-                <!-- The menu key reaches this from the button inside. -->
-                <!-- svelte-ignore a11y_no_static_element_interactions -->
-                <span class="part" oncontextmenu={(event) => onpartmenu(event, part.id)}><ActionButton id={`selection.part.${part.id}`} variant="text">{part.id}</ActionButton></span>
+                {#if renames(part.id, null)}
+                  <RenameField target={{ part: part.id, feature: null }} onend={() => void focusPart(part.id)} />
+                {:else}
+                  <!-- The menu key and F2 reach this from the button inside. -->
+                  <!-- svelte-ignore a11y_no_static_element_interactions -->
+                  <span
+                    class="part"
+                    oncontextmenu={(event) => onpartmenu(event, part.id)}
+                    ondblclick={(event) => rename(event, part.id, null)}
+                    onkeydown={(event) => onpartkey(event, part.id)}
+                  ><ActionButton id={`selection.part.${part.id}`} variant="text">{part.name}</ActionButton></span>
+                {/if}
                 {#if part.made_for?.own}<span class="own">{t('target.own')}</span>{/if}
                 <!-- The status goes with the export button, so a narrow panel keeps them side by side. -->
                 <ExportMenu part={part.id}>
@@ -225,33 +273,41 @@
                 <div class="first"><ActionButton id={`part.shape.${part.id}`} variant="text" tone="secondary" /></div>
               {:else}
                 {@const ids = part.features.map((f) => f.id)}
-                <ul class="features" role="listbox" aria-label={t('project.featuresOf', { part: part.id })}>
+                <ul class="features" role="listbox" aria-label={t('project.featuresOf', { part: part.name })}>
                   {#each part.features as feature, index (feature.id)}
                     {@const why = `why-${part.id}-${feature.id}`}
-                    <li
-                      role="option"
-                      aria-label={feature.suppressed
-                        ? `${feature.id} ${feature.kind} · ${t('feature.suppressedMark')}`
-                        : `${feature.id} ${feature.kind}`}
-                      aria-describedby={why}
-                      aria-selected={isPicked(part.id, feature.id)}
-                      tabindex={reachable(part.id, feature.id, index) ? 0 : -1}
-                      data-feature={`${part.id}.${feature.id}`}
-                      class:suppressed={feature.suppressed}
-                      onclick={() => choose(part.id, feature.id)}
-                      ondblclick={() => edit(part.id, feature.id)}
-                      oncontextmenu={(event) => onfeaturemenu(event, part.id, feature.id)}
-                      onkeydown={(event) => onkeydown(event, part.id, ids, index)}
-                    >
-                      <span class="id">{feature.id}</span>
-                      <span class="kind">{feature.kind}</span>
-                      {#if feature.suppressed}<span class="kind">· {t('feature.suppressedMark')}</span>{/if}
-                      {#if feature.intent}
-                        <span class="why" id={why} title={feature.intent.text}>{feature.intent.text}</span>
-                      {:else}
-                        <span class="why missing" id={why}>{t('intent.missing')}</span>
-                      {/if}
-                    </li>
+                    {#if renames(part.id, feature.id)}
+                      <li class="renaming" role="none">
+                        <RenameField target={{ part: part.id, feature: feature.id }} onend={() => void focus(part.id, feature.id)} />
+                        <span class="why">{feature.intent?.text ?? t('intent.missing')}</span>
+                      </li>
+                    {:else}
+                      <li
+                        role="option"
+                        aria-label={feature.suppressed
+                          ? `${feature.name} ${feature.kind} · ${t('feature.suppressedMark')}`
+                          : `${feature.name} ${feature.kind}`}
+                        aria-describedby={why}
+                        aria-selected={isPicked(part.id, feature.id)}
+                        tabindex={reachable(part.id, feature.id, index) ? 0 : -1}
+                        data-feature={`${part.id}.${feature.id}`}
+                        class:suppressed={feature.suppressed}
+                        onclick={() => choose(part.id, feature.id)}
+                        ondblclick={() => edit(part.id, feature.id)}
+                        oncontextmenu={(event) => onfeaturemenu(event, part.id, feature.id)}
+                        onkeydown={(event) => onkeydown(event, part.id, ids, index)}
+                      >
+                        <!-- svelte-ignore a11y_no_static_element_interactions -->
+                        <span class="id" title={feature.id} ondblclick={(event) => rename(event, part.id, feature.id)}>{feature.name}</span>
+                        <span class="kind">{feature.kind}</span>
+                        {#if feature.suppressed}<span class="kind">· {t('feature.suppressedMark')}</span>{/if}
+                        {#if feature.intent}
+                          <span class="why" id={why} title={feature.intent.text}>{feature.intent.text}</span>
+                        {:else}
+                          <span class="why missing" id={why}>{t('intent.missing')}</span>
+                        {/if}
+                      </li>
+                    {/if}
                   {/each}
                 </ul>
               {/if}

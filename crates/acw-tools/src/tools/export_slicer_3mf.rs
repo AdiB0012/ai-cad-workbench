@@ -143,6 +143,7 @@ pub fn placement(target: &Target, size_mm: Option<[f64; 3]>) -> Placement {
 /// and the direction that points up.
 pub fn layout(
     part: &str,
+    called: &str,
     version: &str,
     name: &str,
     target: &Target,
@@ -155,6 +156,8 @@ pub fn layout(
         metadata.insert(key.to_owned(), Value::String(value));
     };
     put("part", part.to_owned());
+    // The slicer lists the part by it.
+    put("name", called.to_owned());
     put("version", version.to_owned());
     put(
         "orientation",

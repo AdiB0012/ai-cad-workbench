@@ -37,6 +37,10 @@ pub type Point = [Quantity; 2];
 pub struct PartGraph {
     pub schema_version: u32,
     pub part: String,
+    /// What the user calls the part (D-03). Absent: it is called after its
+    /// id ([`crate::display`]). No geometry comes from it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     /// A manufacturing target that overrides the project default (F-800).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target: Option<String>,
@@ -132,6 +136,9 @@ macro_rules! feature_type {
             pub id: String,
             /// The id of the feature's record in `intent.jsonl` (F-207).
             pub intent: String,
+            /// What the user calls the feature (D-03), as for a part.
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub name: Option<String>,
             /// `true` leaves the feature out of the rebuild (F-107).
             #[serde(default, skip_serializing_if = "is_false")]
             pub suppressed: bool,

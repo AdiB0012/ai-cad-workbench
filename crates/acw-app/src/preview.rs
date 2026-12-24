@@ -14,7 +14,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use acw_core::resized::{self, Unit};
-use acw_core::{Evaluation, ProjectState};
+use acw_core::{Evaluation, ProjectState, display};
 use acw_print::Target;
 use acw_rules::mass::BodyGeometry;
 use acw_tools::geometry::swing::{self, Swing};
@@ -119,10 +119,13 @@ pub struct SizeChange {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct PartChange {
     pub part: String,
+    /// What the part is called after the change, or was called before a
+    /// change that removes it (D-03).
+    pub name: String,
     pub change: Change,
     /// The part file's own fields that changed, apart from its features:
-    /// `bodies`, or one alias as `aliases.<name>` (Appendix B, 2). Its
-    /// target is in [`PreviewView::targets`].
+    /// `bodies`, or one alias as `aliases.<name>` (Appendix B, 2), and what
+    /// the part is called as `name`. Its target is in [`PreviewView::targets`].
     pub fields: Vec<FieldChange>,
     /// The features the change adds, removes, alters or moves, in the
     /// staged graph's order, then the features it removes. A part the
@@ -243,6 +246,9 @@ impl<'a> Weigher<'a> {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct FeatureChange {
     pub id: String,
+    /// What the feature is called after the change, or was called before a
+    /// change that removes it (D-03).
+    pub name: String,
     /// The feature type, such as `extrude`.
     pub kind: String,
     pub change: Change,
@@ -287,6 +293,8 @@ pub fn view(was: Side<'_>, now: Side<'_>, ghost: Vec<PartMesh>) -> PreviewView {
     let places = crate::assembly::place_changes(committed, staged, was.stood, now.stood);
     let change = committed.diff(staged);
     let rebuilt: BTreeSet<&str> = ghost.iter().map(|m| m.part.as_str()).collect();
+    let (called_before, called_after) = (display::of_parts(committed), display::of_parts(staged));
+    let called = |names: &BTreeMap<String, String>, id: &str| names.get(id).cloned();
     let mut parts = Vec::new();
     let mut swings = Vec::new();
     let removed = committed.part_ids().filter(|id| staged.part(id).is_none());
@@ -304,13 +312,21 @@ pub fn view(was: Side<'_>, now: Side<'_>, ghost: Vec<PartMesh>) -> PreviewView {
             (_, None) => Change::Removed,
             _ => Change::Changed,
         };
-        let (fields, features) = match kind {
+        let (mut fields, features) = match kind {
             Change::Removed => (Vec::new(), Vec::new()),
             _ => (
                 part_fields(was, now),
                 feature_changes(features_of(was, committed), features_of(now, staged)),
             ),
         };
+        let (name_before, name_after) = (called(&called_before, id), called(&called_after, id));
+        if kind == Change::Changed && name_before != name_after {
+            fields.push(FieldChange {
+                field: "name".into(),
+                before: name_before.clone().map(Value::String),
+                after: name_after.clone().map(Value::String),
+            });
+        }
         let lofts = |side: &'_ BTreeMap<String, Measured>| {
             side.get(id).map(|m| m.swings.clone()).unwrap_or_default()
         };
@@ -324,6 +340,7 @@ pub fn view(was: Side<'_>, now: Side<'_>, ghost: Vec<PartMesh>) -> PreviewView {
         );
         parts.push(PartChange {
             part: id.to_string(),
+            name: name_after.or(name_before).unwrap_or_default(),
             change: kind,
             fields,
             features,
@@ -413,8 +430,8 @@ fn valued(state: &ProjectState, evaluation: &Evaluation, name: &str) -> Option<V
     })
 }
 
-/// The part file's own fields that changed, apart from its id, schema
-/// version, target and features. Each alias is a field of its own. How the
+/// The part file's own fields that changed, apart from its id, its name,
+/// its schema version, target and features. Each alias is a field of its own. How the
 /// part lies on the plate is there whether the file says it or not, so a
 /// change shows both sides: `orientation.lies` is the face or the direction
 /// that points up, and `orientation.load` the main load, `auto` while nobody
@@ -425,7 +442,7 @@ fn part_fields(was: Option<&Value>, now: Option<&Value>) -> Vec<FieldChange> {
             .and_then(Value::as_object)
             .cloned()
             .unwrap_or_default();
-        for key in ["part", "schema_version", "target", "features"] {
+        for key in ["part", "name", "schema_version", "target", "features"] {
             map.remove(key);
         }
         let laid = graph.map(acw_tools::orientation::in_graph);
@@ -463,6 +480,7 @@ fn feature_changes(before: Vec<FeatureView>, after: Vec<FeatureView>) -> Vec<Fea
         let Some(was) = old.get(feature.id.as_str()) else {
             changes.push(FeatureChange {
                 id: feature.id.clone(),
+                name: feature.name.clone(),
                 kind: feature.kind.clone(),
                 change: Change::Added,
                 moved: false,
@@ -471,6 +489,13 @@ fn feature_changes(before: Vec<FeatureView>, after: Vec<FeatureView>) -> Vec<Fea
             continue;
         };
         let mut fields = Vec::new();
+        if was.name != feature.name {
+            fields.push(FieldChange {
+                field: "name".into(),
+                before: Some(json!(was.name)),
+                after: Some(json!(feature.name)),
+            });
+        }
         if was.suppressed != feature.suppressed {
             fields.push(FieldChange {
                 field: "suppressed".into(),
@@ -488,6 +513,7 @@ fn feature_changes(before: Vec<FeatureView>, after: Vec<FeatureView>) -> Vec<Fea
         if shifted || !fields.is_empty() {
             changes.push(FeatureChange {
                 id: feature.id.clone(),
+                name: feature.name.clone(),
                 kind: feature.kind.clone(),
                 change: Change::Changed,
                 moved: shifted,
@@ -499,6 +525,7 @@ fn feature_changes(before: Vec<FeatureView>, after: Vec<FeatureView>) -> Vec<Fea
     for feature in before.iter().filter(|f| !now.contains(f.id.as_str())) {
         changes.push(FeatureChange {
             id: feature.id.clone(),
+            name: feature.name.clone(),
             kind: feature.kind.clone(),
             change: Change::Removed,
             moved: false,

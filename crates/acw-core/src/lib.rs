@@ -13,6 +13,7 @@
 //! - [`graph`]: a part's feature graph as the file holds it (Appendix B).
 //! - [`shape`]: a sketch's rectangles, slots and polygons as lines and arcs.
 //! - [`names`]: face names (Appendix B, section 5.1).
+//! - [`display`]: what a part or a feature is called, beside its id (D-03).
 //! - [`rebuild`]: the `rebuild_part` request, with every quantity resolved.
 //! - [`resized`]: the sizes a change alters, and the faces each acts at
 //!   (F-109, F-205).
@@ -32,6 +33,7 @@
 //!   undo and redo (F-105).
 
 pub mod assembly;
+pub mod display;
 pub mod error;
 pub mod expr;
 pub mod fits;

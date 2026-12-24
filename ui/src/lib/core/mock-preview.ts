@@ -51,7 +51,9 @@ export function mockPreview(
   const partOf = (model: Model, id: string) => model.parts.find((p) => p.id === id);
   const altered = (id: string) => {
     const now = partOf(staged, id);
-    return now !== undefined && featureChanges(partOf(committed, id), now).length > 0;
+    const was = partOf(committed, id);
+    // A name alone rebuilds nothing.
+    return now !== undefined && featureChanges(was, now).some((c) => c.change !== 'changed' || c.fields.some((f) => f.field !== 'name'));
   };
   const meshes = ghost.filter(
     (mesh) => handles(mesh) !== handles(committed.meshes.find((m) => m.part === mesh.part)) || altered(mesh.part),
@@ -67,11 +69,13 @@ export function mockPreview(
     const after = now ? measured(stagedBoxes.get(part.id), now, staged.parameters, materials) : null;
     // A new target, such as another material, changes the mass alone (F-600).
     const reweighed = JSON.stringify(before?.weight ?? null) !== JSON.stringify(after?.weight ?? null);
-    if (!rebuilt.has(part.id) && features.length === 0 && !reweighed && was && now) continue;
+    const fields: FieldChange[] = was && now && was.name !== now.name ? [{ field: 'name', before: was.name, after: now.name }] : [];
+    if (!rebuilt.has(part.id) && features.length === 0 && fields.length === 0 && !reweighed && was && now) continue;
     parts.push({
       part: part.id,
+      name: part.name,
       change: !was ? 'added' : !now ? 'removed' : 'changed',
-      fields: [],
+      fields,
       features,
       before,
       after,
@@ -137,21 +141,22 @@ function featureChanges(was: PartView | undefined, now: PartView): FeatureChange
   for (const feature of now.features) {
     const old = was?.features.find((f) => f.id === feature.id);
     if (!old) {
-      changes.push({ id: feature.id, kind: feature.kind, change: 'added', moved: false, fields: [] });
+      changes.push({ id: feature.id, name: feature.name, kind: feature.kind, change: 'added', moved: false, fields: [] });
       continue;
     }
     const fields: FieldChange[] = [];
+    if (old.name !== feature.name) fields.push({ field: 'name', before: old.name, after: feature.name });
     if (old.suppressed !== feature.suppressed) {
       fields.push({ field: 'suppressed', before: old.suppressed, after: feature.suppressed });
     }
     compare(old.inputs, feature.inputs, '', fields);
     if (fields.length > 0) {
-      changes.push({ id: feature.id, kind: feature.kind, change: 'changed', moved: false, fields });
+      changes.push({ id: feature.id, name: feature.name, kind: feature.kind, change: 'changed', moved: false, fields });
     }
   }
   for (const feature of was?.features ?? []) {
     if (!now.features.some((f) => f.id === feature.id)) {
-      changes.push({ id: feature.id, kind: feature.kind, change: 'removed', moved: false, fields: [] });
+      changes.push({ id: feature.id, name: feature.name, kind: feature.kind, change: 'removed', moved: false, fields: [] });
     }
   }
   return changes;

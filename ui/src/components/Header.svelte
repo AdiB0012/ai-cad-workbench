@@ -3,6 +3,7 @@
   // the modes, the search and the panels' buttons.
   import { getContext } from 'svelte';
   import { t } from '../lib/i18n/index.svelte';
+  import { partName, partNames } from '../lib/names.svelte';
   import { availableModes } from '../lib/modes';
   import ActionButton from './ActionButton.svelte';
   import type { CoreState } from '../lib/core-state.svelte';
@@ -37,9 +38,9 @@
       <span class="slash" aria-hidden="true">/</span>
       <span class="part" data-testid="selected-part">
         {#if parts.length === 1}
-          <span class="hidden">{t('header.selectedPart')}</span> <span class="name" title={parts[0]}>{parts[0]}</span>
+          <span class="hidden">{t('header.selectedPart')}</span> <span class="name" title={parts[0]}>{partName(parts[0] ?? '')}</span>
         {:else}
-          <span class="name" title={parts.join(', ')}>{t('header.selectedParts', { count: parts.length })}</span>
+          <span class="name" title={partNames(parts).join(', ')}>{t('header.selectedParts', { count: parts.length })}</span>
         {/if}
       </span>
     {/if}

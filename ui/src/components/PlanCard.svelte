@@ -18,6 +18,7 @@
   import type { CoreState } from '../lib/core-state.svelte';
   import { count } from '../lib/costs';
   import { t } from '../lib/i18n/index.svelte';
+  import { featureName, partName } from '../lib/names.svelte';
   import ActionButton from './ActionButton.svelte';
   import BuildPictures from './BuildPictures.svelte';
   import Icon from './Icon.svelte';
@@ -194,14 +195,15 @@
 
   /** What an assertion asks for, in words. */
   function describe(a: PlanAssertion): string {
-    const part = a.part ?? '';
+    const part = partName(a.part ?? '');
+    const feature = featureName(a.part ?? '', a.feature ?? '');
     switch (a.kind) {
       case 'size':
         return t('plan.size', { part, axis: a.axis ?? '', range: range(a) });
       case 'hole': {
         const head = a.point
-          ? t('plan.holeAt', { part, point: a.point, feature: a.feature ?? '' })
-          : t('plan.hole', { part, feature: a.feature ?? '' });
+          ? t('plan.holeAt', { part, point: a.point, feature })
+          : t('plan.hole', { part, feature });
         const more = [
           a.hole_kind ? t('plan.holeKind', { kind: a.hole_kind }) : '',
           a.size ? t('plan.holeSize', { size: a.size }) : '',
