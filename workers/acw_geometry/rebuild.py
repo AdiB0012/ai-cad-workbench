@@ -28,7 +28,7 @@ from typing import Any
 
 from OCP.Bnd import Bnd_Box
 from OCP.BRep import BRep_Builder
-from OCP.BRepAdaptor import BRepAdaptor_Curve, BRepAdaptor_Curve2d, BRepAdaptor_Surface
+from OCP.BRepAdaptor import BRepAdaptor_Curve, BRepAdaptor_Surface
 from OCP.BRepAlgoAPI import (
     BRepAlgoAPI_BooleanOperation,
     BRepAlgoAPI_Common,
@@ -47,7 +47,7 @@ from OCP.BRepCheck import BRepCheck_Analyzer
 from OCP.BRepClass import BRepClass_FaceClassifier
 from OCP.BRepClass3d import BRepClass3d_SolidClassifier
 from OCP.BRepFilletAPI import BRepFilletAPI_MakeChamfer, BRepFilletAPI_MakeFillet
-from OCP.BRepGProp import BRepGProp, BRepGProp_Face
+from OCP.BRepGProp import BRepGProp
 from OCP.BRepOffset import BRepOffset_Skin
 from OCP.BRepOffsetAPI import (
     BRepOffsetAPI_MakePipe,
@@ -63,12 +63,14 @@ from OCP.BRepTools import BRepTools
 from OCP.GC import GC_MakeArcOfCircle
 from OCP.collections import List_TopoDS_Shape
 from OCP.GeomAbs import (
+    GeomAbs_Arc,
     GeomAbs_BezierSurface,
     GeomAbs_Circle,
     GeomAbs_BSplineSurface,
     GeomAbs_Cone,
     GeomAbs_Cylinder,
     GeomAbs_Intersection,
+    GeomAbs_JoinType,
     GeomAbs_Line,
     GeomAbs_OffsetSurface,
     GeomAbs_Plane,
@@ -102,6 +104,7 @@ from acw_geometry.errors import RebuildError
 from acw_geometry.cache import mesh_folder
 from acw_geometry.component import generate as build_component
 from acw_geometry.facets import free_form, open_faces
+from acw_geometry.hollow import NoTube, NoWall, hollow
 from acw_geometry.kept import KEPT, keys
 from acw_geometry.loft import DoublesBack, LoftError, SamePlace, smooth_loft
 from acw_geometry.mesh import tessellate, write
@@ -109,6 +112,7 @@ from acw_geometry.naming import (
     BuilderHistory,
     Expect,
     FaceIndex,
+    History,
     Names,
     ShapeSet,
     SurfaceSet,
@@ -134,6 +138,8 @@ from acw_geometry.sketch import (
     profile,
 )
 from acw_geometry.standard import generate
+from acw_geometry.wall import crosses, normal_at
+from acw_geometry.wall import fault as wall_fault
 
 # Feature types this worker build replays (F-101).
 SUPPORTED = ("sketch", "extrude", "revolve", "loft", "sweep", "fillet", "chamfer", "shell",
@@ -750,14 +756,6 @@ def shared_edges(lookup: Callable[[str], list[TopoDS_Face]], pair: list[str], ex
     return shared, faces_a, reference
 
 
-def _normal_at(edge: TopoDS_Edge, face: TopoDS_Face, t: float) -> gp_Vec:
-    """The outward normal of `face` at parameter `t` of one of its edges."""
-    uv = BRepAdaptor_Curve2d(edge, face).Value(t)
-    point, vec = gp_Pnt(), gp_Vec()
-    BRepGProp_Face(face).Normal(uv.X(), uv.Y(), point, vec)
-    return vec
-
-
 def _edge_axis(replay: Replay, spec: dict[str, Any], fid: str) -> gp_Ax1:
     """The axis along the straight edge two named faces share.
 
@@ -785,7 +783,7 @@ def _edge_axis(replay: Replay, spec: dict[str, Any], fid: str) -> gp_Ax1:
 
     def normal(face_list: list[TopoDS_Face]) -> gp_Vec:
         face = next(f for f in face_list if any(edge.IsSame(e) for e in edges_of(f)))
-        return _normal_at(edge, face, t)
+        return normal_at(edge, face, t)
 
     sense = normal(faces_a).Crossed(normal(faces_b))
     if sense.Magnitude() < 1e-9:
@@ -1144,22 +1142,44 @@ def _smooth_join(shape: TopoDS_Shape,
         for edge in edges_of(face):
             curve = BRepAdaptor_Curve(edge, face)
             t = (curve.FirstParameter() + curve.LastParameter()) / 2
-            n_open = _normal_at(edge, face, t)
+            n_open = normal_at(edge, face, t)
             for other in faces:
                 if other.IsSame(face) or any(other.IsSame(o) for o in opened):
                     continue
                 if not any(edge.IsSame(e) for e in edges_of(other)):
                     continue
-                n_kept = _normal_at(edge, other, t)
+                n_kept = normal_at(edge, other, t)
                 if (n_open.Magnitude() > 0 and n_kept.Magnitude() > 0
                         and n_open.Angle(n_kept) < SMOOTH_RAD):
                     return face, other
     return None
 
 
-def _offsets(builder: BRepOffsetAPI_MakeThickSolid, face: TopoDS_Shape) -> list[TopoDS_Shape]:
-    """The faces a shell offset from `face`: none for an opened face."""
-    return [g for g in builder.Generated(face) if g.ShapeType() == TopAbs_FACE]
+@dataclass
+class _Shell:
+    """A body hollowed in one way, and what became of its old faces."""
+
+    shape: TopoDS_Shape
+    # The faces offset from a face: none for an opened one.
+    offsets: Callable[[TopoDS_Shape], list[TopoDS_Shape]]
+    # What the names of an inward shell follow.
+    history: History
+
+
+class _Rims:
+    """The history of a wall this worker laid itself: it leaves every face but
+    the opened ones, which become the rims, alone."""
+
+    keeps_present = True
+
+    def __init__(self, rims: Sequence[tuple[TopoDS_Face, TopoDS_Face]]) -> None:
+        self.rims = rims
+
+    def modified(self, shape: TopoDS_Shape) -> list[TopoDS_Shape]:
+        return [rim for face, rim in self.rims if face.IsSame(shape)]
+
+    def removed(self, shape: TopoDS_Shape) -> bool:
+        return False
 
 
 class _Outward:
@@ -1173,14 +1193,132 @@ class _Outward:
 
     keeps_present = False
 
-    def __init__(self, builder: BRepOffsetAPI_MakeThickSolid) -> None:
-        self.builder = builder
+    def __init__(self, made: _Shell) -> None:
+        self.made = made
 
     def modified(self, shape: TopoDS_Shape) -> list[TopoDS_Shape]:
-        return _offsets(self.builder, shape) or list(self.builder.Modified(shape))
+        return self.made.offsets(shape) or self.made.history.modified(shape)
 
     def removed(self, shape: TopoDS_Shape) -> bool:
-        return bool(self.builder.IsDeleted(shape))
+        return self.made.history.removed(shape)
+
+
+def _kernel_shell(shape: TopoDS_Shape, opened: Sequence[TopoDS_Face], wall: float,
+                  join: GeomAbs_JoinType) -> _Shell:
+    """The kernel's own shell. `wall` is negative for a wall that grows inward,
+    and `join` says how it closes the gap where two offset faces part."""
+    builder = BRepOffsetAPI_MakeThickSolid()
+    try:
+        builder.MakeThickSolidByJoin(shape, _shapes(opened), wall, 1e-3, BRepOffset_Skin, False,
+                                     False, join)
+        builder.Build()
+    except Exception as err:  # noqa: BLE001 - the kernel's exceptions share no class
+        raise NoWall("the shell failed in the kernel") from err
+    if not builder.IsDone():
+        raise NoWall("the shell failed in the kernel")
+
+    def offsets(face: TopoDS_Shape) -> list[TopoDS_Shape]:
+        return [g for g in builder.Generated(face) if g.ShapeType() == TopAbs_FACE]
+
+    return _Shell(builder.Shape(), offsets, BuilderHistory(builder))
+
+
+def _laid_shell(shape: TopoDS_Shape, opened: Sequence[TopoDS_Face], wall: float,
+                outward: bool) -> _Shell:
+    """The wall laid by this worker, for a body that runs from one flat end to
+    another (`acw_geometry.hollow`)."""
+    made = hollow(shape, opened, wall, outward)
+
+    def offsets(face: TopoDS_Shape) -> list[TopoDS_Shape]:
+        return [offset for old, offset in made.offsets if old.IsSame(face)]
+
+    return _Shell(made.solid, offsets, _Rims(made.rims))
+
+
+def _hollowed(body: Body, opened: list[TopoDS_Face], thickness: float, outward: bool,
+              fid: str) -> _Shell:
+    """The body hollowed in the first way that gives the wall asked for.
+
+    The kernel offsets flat and round faces exactly and is asked first where a
+    body has no others. On the spline faces of a loft it often fails, or calls
+    a wall valid that is missing in places (ACW-200), so there the wall this
+    worker lays goes first. The kernel joins two walls that part in one of two
+    ways: it runs both on until they meet, or lays a rounding between them.
+    The rounding would show on the outside of a part, so only an inward shell
+    takes it, and on spline faces, where it is the faster and the surer of the
+    two, before the other. Whatever a way gives, its wall is measured.
+    """
+    shape = body.shape
+    lid = ShapeSet(opened)
+    kept = [face for face in faces_of(shape) if lid.find(face) is None]
+    before = _volume(shape)
+
+    def kernel(join: GeomAbs_JoinType) -> Callable[[], _Shell]:
+        return lambda: _kernel_shell(shape, opened, thickness if outward else -thickness, join)
+
+    def laid() -> _Shell:
+        return _laid_shell(shape, opened, thickness, outward)
+
+    ways = [kernel(GeomAbs_Intersection), laid]
+    if not outward:
+        ways.append(kernel(GeomAbs_Arc))
+    curved = free_form(shape)
+    if curved:
+        ways = [*ways[1:], ways[0]]
+    # Why the wall this worker lays does not fit, and what is wrong otherwise.
+    tight, wrong = None, None
+    for way in ways:
+        try:
+            made = way()
+            _check(made.shape, fid)
+        except NoTube:
+            continue
+        except NoWall as err:
+            if way is laid:
+                tight = str(err)
+            continue
+        except RebuildError:
+            continue
+        # A wall too thick for the body can come back as the body unchanged,
+        # with no error: no face offset and the same volume. An inward shell
+        # must remove material.
+        present = FaceIndex(made.shape)
+        after = _volume(made.shape)
+        if not bound(unique(g for face in kept for g in made.offsets(face)), present) \
+                or math.isclose(after, before, rel_tol=1e-9) \
+                or (not outward and after > before):
+            continue
+        rims = bound(unique(r for face in opened for r in made.history.modified(face)), present)
+        fault = wall_fault(shape, kept, made.shape, rims, thickness, outward)
+        if fault is None and not curved and crosses(made.shape):
+            fault = "its faces run through each other"
+        if fault is None:
+            return made
+        wrong = wrong or fault
+    smooth = _smooth_join(shape, opened)
+    if smooth is not None:
+        # No way can open a face that runs smoothly into a face it keeps, and
+        # no other wall helps.
+        name_a, name_b = (", ".join(body.names.names_of(x)) or "an unnamed face" for x in smooth)
+        raise RebuildError(
+            "KERNEL_FAILED", fid,
+            f"the kernel cannot open {name_a!r}: it meets {name_b!r} smoothly, as a "
+            "rounded rim does; round that edge after the shell")
+    second = ", or cut the hollow with a second loft through smaller profiles" if curved else ""
+    if tight is not None:
+        raise RebuildError("KERNEL_FAILED", fid,
+                           f"a wall of {thickness:g} mm does not fit: {tight}; "
+                           f"a thinner wall may fit{second}")
+    found = f": {wrong}" if wrong else ""
+    if curved:
+        # Such a wall is only sure in a body of the form `hollow` knows.
+        raise RebuildError(
+            "KERNEL_FAILED", fid,
+            f"no even wall of {thickness:g} mm came out{found}; a body with curved sides "
+            f"takes one before other features cut or join it, so add the shell first{second}")
+    raise RebuildError("KERNEL_FAILED", fid,
+                       f"the shell made no even wall{found}; a thinner wall may fit, or add the "
+                       "shell before bosses and holes narrower than twice the wall")
 
 
 def do_shell(replay: Replay, f: dict[str, Any]) -> None:
@@ -1210,45 +1348,17 @@ def do_shell(replay: Replay, f: dict[str, Any]) -> None:
         if expect not in ("one", "all"):
             raise RebuildError("INVALID_INPUT", fid, f"expect is 'one' or 'all', not {expect!r}")
         opened.extend(replay.named(body, ref["face"], expect, fid))
-    builder = BRepOffsetAPI_MakeThickSolid()
-    builder.MakeThickSolidByJoin(body.shape, _shapes(unique(opened)),
-                                 thickness if outward else -thickness, 1e-3,
-                                 BRepOffset_Skin, False, False, GeomAbs_Intersection)
-    builder.Build()
-    if not builder.IsDone():
-        raise RebuildError("KERNEL_FAILED", fid,
-                           "the shell failed in the kernel; a thinner wall may fit")
-    result = builder.Shape()
-    _check(result, fid)
-    # A wall too thick for the body can come back as the body unchanged,
-    # with no error: no face offset and the same volume. An inward shell
-    # must remove material.
-    offsets = [g for face in faces_of(body.shape) for g in _offsets(builder, face)]
+    made = _hollowed(body, [TopoDS.Face(face) for face in unique(opened)], thickness, outward, fid)
+    result = made.shape
     present = FaceIndex(result)
-    before, after = _volume(body.shape), _volume(result)
-    unchanged = math.isclose(after, before, rel_tol=1e-9)
-    if not bound(unique(offsets), present) or unchanged or (not outward and after > before):
-        smooth = _smooth_join(body.shape, opened)
-        if smooth is not None:
-            # The kernel's offset cannot open a face that runs smoothly
-            # into a face it keeps; no join type or wall helps.
-            name_a, name_b = (", ".join(body.names.names_of(x)) or "an unnamed face"
-                              for x in smooth)
-            raise RebuildError(
-                "KERNEL_FAILED", fid,
-                f"the kernel cannot open {name_a!r}: it meets {name_b!r} smoothly, as a "
-                "rounded rim does; round that edge after the shell")
-        raise RebuildError("KERNEL_FAILED", fid,
-                           "the shell made no wall; a thinner wall may fit")
-    history: Any
     if outward:
-        inner = {name: [face for face in faces if _offsets(builder, face)]
+        inner = {name: [face for face in faces if made.offsets(face)]
                  for name, faces in body.names.faces.items()}
-        history = _Outward(builder)
+        history: History = _Outward(made)
     else:
-        inner = {name: [g for face in faces for g in _offsets(builder, face)]
+        inner = {name: [g for face in faces for g in made.offsets(face)]
                  for name, faces in body.names.faces.items()}
-        history = BuilderHistory(builder)
+        history = made.history
     body.names.carry(history, result, fid)
     for name, faces in inner.items():
         kept = bound(unique(faces), present)

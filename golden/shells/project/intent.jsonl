@@ -1,0 +1,6 @@
+{"at":"2026-12-24T00:00:00Z","author":"user","feature":"pod","id":"s1","part":"side_pod","schema_version":1,"text":"A side pod with a smooth belly and rounded corners"}
+{"at":"2026-12-24T00:00:00Z","author":"user","feature":"hollow","id":"s2","part":"side_pod","schema_version":1,"text":"An even wall, open at both ends for the air"}
+{"at":"2026-12-24T00:00:00Z","author":"user","feature":"outlet","id":"s3","part":"side_pod","schema_version":1,"text":"An outlet through both sides of the finished wall"}
+{"at":"2026-12-24T00:00:00Z","author":"user","feature":"nose","id":"n1","part":"nose","schema_version":1,"text":"A nose cone with straight sides and rounded corners"}
+{"at":"2026-12-24T00:00:00Z","author":"user","feature":"hollow","id":"n2","part":"nose","schema_version":1,"text":"An even wall, open where the nose meets the car"}
+{"at":"2026-12-24T00:00:00Z","author":"user","feature":"pin","id":"n3","part":"nose","schema_version":1,"text":"A pin on the inside of the closed tip"}

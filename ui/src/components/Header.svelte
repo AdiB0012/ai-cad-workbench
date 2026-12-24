@@ -203,6 +203,15 @@
     .end {
       flex-basis: 160px;
     }
+    .header {
+      column-gap: 10px;
+    }
+    .modes :global(.tb) {
+      padding: 5px 8px;
+    }
+    .sep {
+      margin: 0 3px;
+    }
     .search :global(.tb) {
       min-width: 132px;
     }
