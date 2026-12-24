@@ -983,6 +983,12 @@ export interface MockCore extends Core {
    */
   crashOn(part: string, error: string): void;
   /**
+   * From now on each part waits for its first rebuild, as when the core
+   * opens a project. Each call of the returned function builds the next one,
+   * and says whether there was one.
+   */
+  buildOneByOne(): () => boolean;
+  /**
    * The app's first start: the first-run guide opens, and the first
    * Print-ready part will have taken `printable_s` seconds (NF-18).
    */
@@ -1849,6 +1855,8 @@ export function createMockCore(
   let shownModel: ShownModel | null = null;
   /** The part versions a test made the geometry worker crash on, and why. */
   const crashes = new Map<string, { version: string; error: string }>();
+  /** The parts built so far while they build one by one; `null` when all are at once. */
+  let builtParts: Set<string> | null = null;
   /** The calibration of `report`, as the rules engine gives it, or the refusal. */
   function calibrate(printer: string, material: string, report: CouponReport): FitTableView | Failure {
     return mockCalibrate(printers.view().printers, printer, material, report);
@@ -2313,14 +2321,16 @@ export function createMockCore(
       for (const { id } of retargeted(shownModel.model, modelNow())) crashes.delete(id);
     }
     // The core rebuilds what the viewport shows after each change. Here
-    // the meshes are ready at once: no part waits as `building`.
+    // the meshes are ready at once: no part waits as `building`, unless a
+    // test asks for it.
     // A part whose rebuild crashed the worker is not tried again until it or its target changes.
     const stopped = new Set(
       state.parts.filter((p) => crashes.get(p.id)?.version === mockVersion(p, state.parameters, sizesOf(p))).map((p) => p.id),
     );
-    state.meshes = partMeshes(state.parts, state.parameters, meshFiles, boxes, asSketched).map((mesh) =>
-      stopped.has(mesh.part) ? { part: mesh.part, state: 'failed', bodies: [], error: crashes.get(mesh.part)!.error } : mesh,
-    );
+    state.meshes = partMeshes(state.parts, state.parameters, meshFiles, boxes, asSketched).map((mesh) => {
+      if (stopped.has(mesh.part)) return { part: mesh.part, state: 'failed', bodies: [], error: crashes.get(mesh.part)!.error };
+      return builtParts && !builtParts.has(mesh.part) ? { part: mesh.part, state: 'building', bodies: [], error: null } : mesh;
+    });
     // F-111, F-117: the elements and the places, worked out from the model.
     Object.assign(state, laidOut(modelNow()));
     // F-506, F-801: how each part lies on the plate it is made for.
@@ -3525,6 +3535,17 @@ export function createMockCore(
     waysAs(part, ways) {
       wayChanges.set(part, structuredClone(ways));
       publish();
+    },
+    buildOneByOne() {
+      const built = (builtParts = new Set<string>());
+      return () => {
+        const next = state.parts.find((part) => !built.has(part.id));
+        if (next) {
+          built.add(next.id);
+          publish();
+        }
+        return next !== undefined;
+      };
     },
     crashOn(id, error) {
       const part = state.parts.find((p) => p.id === id);
