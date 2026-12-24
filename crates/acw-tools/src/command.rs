@@ -446,6 +446,18 @@ impl CommandPath {
             .part_checks(self.transactions.state(), part, wanted, run)
     }
 
+    /// [`CommandPath::part_checks`] on the model a turn sees: the staged
+    /// workspace while one is open (F-205).
+    pub fn staged_part_checks(
+        &mut self,
+        part: &str,
+        wanted: &[acw_checks::Check],
+        run: bool,
+    ) -> Result<crate::geometry::PartChecked, ToolError> {
+        self.gate
+            .part_checks(self.transactions.view(), part, wanted, run)
+    }
+
     /// The ways to lay `part` of the committed model on the plate, scored
     /// for its target (F-506): see [`Gate::part_orientations`]. With `run`,
     /// a rebuild or a measurement that is not kept is made now.
@@ -475,16 +487,29 @@ impl CommandPath {
             .checks_question(self.transactions.state(), part, wanted)
     }
 
+    /// [`CommandPath::checks_question`] on the model a turn sees: the staged
+    /// workspace while one is open (F-205).
+    pub fn staged_checks_question(
+        &mut self,
+        part: &str,
+        wanted: &[acw_checks::Check],
+    ) -> Option<crate::geometry::Question> {
+        self.gate
+            .checks_question(self.transactions.view(), part, wanted)
+    }
+
     /// What the worker is to be asked for the ways to lay `part` of the
     /// committed model down: see [`Gate::ways_question`].
     pub fn ways_question(&mut self, part: &str) -> Option<crate::geometry::Question> {
         self.gate.ways_question(self.transactions.state(), part)
     }
 
-    /// Whether the committed model would still ask `question`: see
-    /// [`Gate::still_asked`].
+    /// Whether the committed model or an open staged workspace would still
+    /// ask `question`: see [`Gate::still_asked`].
     pub fn still_asked(&mut self, question: &crate::geometry::Question) -> bool {
         self.gate.still_asked(self.transactions.state(), question)
+            || self.transactions.is_staging()
+                && self.gate.still_asked(self.transactions.view(), question)
     }
 
     /// Keeps the worker's answer to `question`: see [`Gate::answered`].

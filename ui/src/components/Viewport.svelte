@@ -29,8 +29,24 @@
   } from '../lib/viewport/scene';
   import { pictureKey, pictureStands } from '../lib/viewport/picture';
   import { STANDARD_VIEWS, VIEW_KEYS, type StandardView } from '../lib/viewport/views';
-  import { ghostOf, hiddenKeys, piecesOf, plateGhost, plateStands, replacedBy, sceneBodies, standsOf, type Ghost, type Stand } from '../lib/viewport/stands';
-  import type { SelectTarget, Selected } from '../lib/core';
+  import { NO_MARKS, type Marks } from '../lib/viewport/marks';
+  import { MAP_COLORS, printWay } from '../lib/viewport/overhang';
+  import {
+    analyzeGhost,
+    analyzeStands,
+    ghostOf,
+    hiddenKeys,
+    piecesOf,
+    plateGhost,
+    plateStands,
+    replacedBy,
+    sceneBodies,
+    standsOf,
+    type Ghost,
+    type Stand,
+  } from '../lib/viewport/stands';
+  import type { SelectTarget, Selected, Vec3 } from '../lib/core';
+  import { analysedOf, besideBy, overhangLimit, sides, subjectKey, subjectOf, toolNow } from '../lib/analyze';
   import { skeletonMarks } from '../lib/assembly';
   import { selectionLabel } from '../lib/selection-label';
   import { contactOf, isFlat } from '../lib/joints/contact';
@@ -38,12 +54,14 @@
   import { askedPrint, partShown, plateOf, whyOffPlate } from '../lib/print-prep';
   import { pickedParts } from '../lib/visibility';
   import ActionButton from './ActionButton.svelte';
+  import AnalyzeBar from './AnalyzeBar.svelte';
   import AssembleBar from './AssembleBar.svelte';
   import DesignBar from './DesignBar.svelte';
   import DesignForm from './DesignForm.svelte';
   import Measurements from './Measurements.svelte';
   import ShapeForm from './ShapeForm.svelte';
   import Icon from './Icon.svelte';
+  import OverhangLegend from './OverhangLegend.svelte';
   import PrintBar from './PrintBar.svelte';
   import TargetLine from './TargetLine.svelte';
   import ViewLabels from './ViewLabels.svelte';
@@ -123,8 +141,26 @@
   /** The print whose report brought the part near last. */
   let framed: number | null = null;
 
-  /** The model's bodies: as modeled, in Assemble mode at the parts' places (F-111), or one part on its plate. */
-  const stands = $derived(view.mode === 'print' ? plateStands(core.meshes, onPlate) : standsOf(view.mode, core.meshes, core.places));
+  /** What Analyze mode speaks of (F-600), or `null` in every other mode. */
+  const subject = $derived(view.mode === 'analyze' ? subjectOf(core, view) : null);
+  /** Its tool that shows. */
+  const analyzing = $derived(view.mode === 'analyze' && core.project ? toolNow(core, view) : null);
+  /** How far the second of two compared parts moves, to stand beside the first. */
+  const beside = $derived.by((): Vec3 | null => {
+    const both = sides(core, subject);
+    return both && besideBy(...both);
+  });
+
+  /** The model's bodies: as modeled, in Assemble mode at the parts' places (F-111), one part on its plate, or what Analyze mode speaks of. */
+  const stands = $derived.by(() => {
+    if (view.mode === 'print') return plateStands(core.meshes, onPlate);
+    if (view.mode === 'analyze') return analyzeStands(subject, core.meshes, core.places, beside);
+    return standsOf(view.mode, core.meshes, core.places);
+  });
+  /** Whether the view shows the project put together: its parts at their places. */
+  const together = $derived(view.mode === 'assemble' || (subject?.kind === 'all' && core.places.length > 0));
+  /** Names what the view shows: it is fitted when that changes. */
+  const shows = $derived(view.mode === 'analyze' ? `analyze ${subjectKey(subject)}` : view.mode);
 
   /** The bodies the scene draws of the parts the user did not hide: only they are clicked, measured and marked (F-109). */
   function shownStands(): Stand[] {
@@ -133,9 +169,9 @@
   }
 
   const NONE: ReadonlySet<string> = new Set();
-  /** The parts the user hid. The one on the plate shows all the same: it is what Print prep is open for. */
+  /** The parts the user hid. The one on the plate shows all the same: it is what Print prep is open for. So do those Analyze mode speaks of by name. */
   function hiddenParts(): ReadonlySet<string> {
-    return sceneMode === 'print' ? NONE : view.hidden;
+    return hides ? view.hidden : NONE;
   }
 
   /** The part in view whose body in the scene is `key`. */
@@ -164,9 +200,18 @@
     if (at && target) {
       turnTo(at);
       void core.selectTarget(target, add);
-    } else if (!add && core.selectedRefs.length > 0) {
-      void core.clearSelection();
+    } else if (!add && picksSomething) {
+      letGo();
     }
+  }
+
+  /** Whether something the user can see is picked. In Analyze mode a picked feature is too: its part alone shows. */
+  const picksSomething = $derived(core.selectedRefs.length > 0 || (view.mode === 'analyze' && core.selection !== null));
+
+  /** Clears the selection. In Analyze mode all parts show then, so the feature picked in the project tree goes too. */
+  function letGo(): void {
+    if (view.mode === 'analyze') core.dropPick();
+    if (core.selectedRefs.length > 0) void core.clearSelection();
   }
 
   /** Whether the selection holds `at`, by itself or with its whole part. */
@@ -234,7 +279,7 @@
   const shownAs = (body: Stand) => ({
     part: body.part,
     place: body.place,
-    unplaced: sceneMode === 'assemble' && body.place === null,
+    unplaced: sceneTogether && body.place === null,
     turned: body.place === null && isTurned(body),
   });
 
@@ -373,8 +418,13 @@
   /** The meshes the model's bodies are drawn from, each as it was modeled. */
   let loadedBodies: LoadedBody[] = [];
   let inGhost: Stand[] = [];
-  /** The mode the scene shows, which changes with its bodies. */
+  /** The mode the scene shows, and what of it, whether the parts stand together there and whether hidden ones stay away: all change with its bodies. */
   let sceneMode = view.mode;
+  let sceneShows: string = view.mode;
+  let sceneTogether = view.mode === 'assemble';
+  let hides = view.mode !== 'print';
+  /** What the view was fitted to last. */
+  let fittedTo: string = view.mode;
 
   /**
    * Hides the bodies of the parts the user hid, and their ghosts (F-109),
@@ -384,7 +434,7 @@
   function followShown(current: ViewportScene, moved = false): void {
     const hidden = hiddenParts();
     current.setHidden(hiddenKeys(inScene, hidden), hiddenKeys(inGhost, hidden));
-    current.setGround(sceneMode === 'assemble');
+    current.setGround(sceneTogether);
     drawn = current.drawn;
     ghosted = current.ghosted;
     keepSection(current, moved);
@@ -430,6 +480,17 @@
       keepSection(current, false);
     });
   });
+
+  /** A part before and after a change shows whole once both are there: the ghost of the second has a loader of its own. */
+  function fitCompared(current: ViewportScene): void {
+    if (!sceneShows.startsWith('analyze change:')) {
+      fittedTo = sceneShows;
+    } else if (sceneShows !== fittedTo && inScene.length > 0 && inGhost.length > 0) {
+      fittedTo = sceneShows;
+      current.fitView();
+      framing.fitted();
+    }
+  }
 
   /** Looks from `standard` at all in view, with the selected parts in the middle (F-109), or at the whole plate. */
   function look(current: ViewportScene, standard: StandardView): void {
@@ -537,6 +598,8 @@
       label: style.getPropertyValue('--panel').trim() || '#FFFFFF',
       plate: style.getPropertyValue('--panel').trim() || '#FFFFFF',
       zone: style.getPropertyValue('--bad').trim() || '#DC2626',
+      ink: style.getPropertyValue('--text').trim() || '#18181B',
+      overhang: Array.from({ length: MAP_COLORS }, (_, i) => style.getPropertyValue(`--overhang-${i}`).trim() || '#808080'),
     };
   }
 
@@ -667,11 +730,11 @@
         // Only a selection the user can see is cleared; otherwise Escape
         // goes on, so nothing hidden changes.
         // The key ends a joint that waits for a click first.
-        enabled: () => joining || (!measuring && core.selectedRefs.length > 0),
+        enabled: () => joining || (!measuring && picksSomething),
         passWhenDisabled: true,
         run: () => {
           if (joining) menu.joint = null;
-          else void core.clearSelection();
+          else letGo();
         },
       }),
       actions.register({
@@ -749,6 +812,7 @@
   $effect(() => {
     const current = scene;
     const [now, mode, plate, asks, project] = [stands, view.mode, drawnPlate, asking?.id ?? null, folder];
+    const [showing, stood, hiding] = [shows, together, view.mode === 'analyze' ? subject?.kind === 'all' : view.mode !== 'print'];
     const building = core.meshes.some((m) => m.state === 'building');
     if (!current) {
       return;
@@ -772,8 +836,11 @@
       current.setBodies(sceneBodies(now, loaded.bodies));
       loadedBodies = loaded.bodies;
       inScene = now;
-      const switched = mode !== sceneMode;
+      const switched = showing !== sceneShows;
       sceneMode = mode;
+      sceneShows = showing;
+      sceneTogether = stood;
+      hides = hiding;
       unloaded = loaded.failed;
       followShown(current, switched || mode === 'print');
       // Another project starts from the standard corner, wherever the last
@@ -785,6 +852,7 @@
         current.fitView();
         framing.fitted();
       } else if (appears) current.fitPlate();
+      fitCompared(current);
       frame(current, (whole) => framing.showModel(loaded.bodies.map((body) => body.part), building, whole));
     });
   });
@@ -835,6 +903,7 @@
     const change = drafted;
     if (!change) return { meshes: [], stands: [] };
     if (view.mode === 'print') return plateGhost(change.meshes, core.meshes, onPlate, plateOf(change.plates, shownPart?.id));
+    if (view.mode === 'analyze') return analyzeGhost(subject, change.meshes, core.meshes, beside);
     return ghostOf(view.mode, change.meshes, core.meshes, core.places, change.places);
   });
   $effect(() => {
@@ -851,6 +920,7 @@
       inGhost = now.stands;
       ghostUnloaded = loaded.failed;
       followShown(current);
+      fitCompared(current);
       frame(current, (whole) => framing.showGhost(loaded.bodies.map((body) => body.part), whole));
     });
   });
@@ -858,7 +928,8 @@
   $effect(() => {
     void drawn;
     const places = view.mode === 'assemble' ? (drafted?.places ?? []) : [];
-    scene?.setReplaced(replacedBy(stands, replacedParts, places));
+    // Analyze mode shows the saved model, and a part before a change beside the same after it.
+    scene?.setReplaced(view.mode === 'analyze' ? [] : replacedBy(stands, replacedParts, places));
   });
 
   // F-117: the skeleton shows while the parts stand on it, sized to them.
@@ -870,6 +941,66 @@
     elements = scene?.elements ?? 0;
   });
 
+  // F-600: where the model balances, which way a part prints, and which of
+  // two parts is which. The core says all of it but how far a second part
+  // stands aside.
+  const analyzeMarks = $derived.by((): Marks => {
+    if (!subject || !analyzing) return NO_MARKS;
+    if (analyzing === 'centre') {
+      const part = subject.kind === 'part' ? core.parts.find((p) => p.id === subject.part) : null;
+      const at = subject.kind === 'all' ? core.analysis.centre_of_mass_mm : (part?.weight?.centre_of_mass_mm ?? null);
+      return at ? { ...NO_MARKS, centre: { at, bottom: lowest ?? at[2], label: t('analyze.centre') } } : NO_MARKS;
+    }
+    if (analyzing === 'overhang' && subject.kind === 'part') {
+      const pose = plateOf(core.plates, subject.part)?.pose;
+      const own = analysedOf(core, subject.part);
+      if (!pose || !own?.min_mm || !own.size_mm) return NO_MARKS;
+      return { ...NO_MARKS, up: { way: printWay(pose).up, label: t('analyze.up'), min: own.min_mm, size: own.size_mm } };
+    }
+    const both = sides(core, subject);
+    if (analyzing !== 'compare' || !both || !beside) return NO_MARKS;
+    const labels =
+      subject.kind === 'change'
+        ? [t('analyze.before'), t('analyze.after')]
+        : subject.kind === 'pair'
+          ? [subject.a, subject.b ?? ''].map((part) => partName(part))
+          : [];
+    return {
+      ...NO_MARKS,
+      tags: both.map(({ min_mm: [x, y, z], size_mm: [w, d, h] }, i) => {
+        const [dx, dy, dz] = i === 0 ? [0, 0, 0] : beside;
+        return { at: [x + w / 2 + dx, y + d / 2 + dy, z + h + dz], label: labels[i] ?? '' };
+      }),
+    };
+  });
+  /** How low what is in view reaches, in mm. */
+  let lowest = $state<number | null>(null);
+  $effect(() => {
+    void drawn;
+    lowest = scene?.extent('z')?.[0] ?? null;
+  });
+  $effect(() => {
+    scene?.setMarks(analyzeMarks);
+  });
+
+  // F-600: the overhang map colours each part by the way it lies on its own plate.
+  const mapLimit = $derived(analyzing === 'overhang' ? overhangLimit(core) : null);
+  $effect(() => {
+    void drawn;
+    const ways =
+      mapLimit === null
+        ? null
+        : new Map(
+            stands
+              .filter((stand) => !stand.standard)
+              .map(({ key, part }) => {
+                const pose = plateOf(core.plates, part)?.pose;
+                return [key, pose ? printWay(pose) : null] as const;
+              }),
+          );
+    scene?.setOverhang(mapLimit ?? 0, ways);
+  });
+
   /** What the view marks as picked: the selection, or the faces of a joint's two pieces while one is made. */
   const pickedRefs = $derived(menu.joint ? [menu.joint.a, menu.joint.b].flatMap((piece) => (piece ? [asSelected(piece)] : [])) : core.selectedRefs);
 
@@ -877,7 +1008,8 @@
   $effect(() => {
     void drawn;
     const selection = pickedRefs;
-    const { faces, edges } = measuring ? { faces: [], edges: [] } : marks(selection);
+    // In Analyze mode the picked part shows alone, so nothing has to say which it is.
+    const { faces, edges } = measuring ? { faces: [], edges: [] } : marks(view.mode === 'analyze' ? selection.filter((s) => s.reference) : selection);
     // The place whose form is open shows which of a part's places it is (F-111).
     const form = view.layoutForm;
     const place = form?.kind === 'place' ? form.place : null;
@@ -1024,6 +1156,8 @@
     data-apart={apartNow}
     data-plate={drawnPlate ? drawnPlate.area.size_mm.join('x') : undefined}
     data-zones={drawnPlate?.area.zones.length}
+    data-analyze={analyzing ?? undefined}
+    data-shows={view.mode === 'analyze' ? subjectKey(subject) : undefined}
     class:measuring={measuring || joining}
     onpointerdown={(event) => {
       // A click of the primary button picks and one of the right button opens
@@ -1082,7 +1216,7 @@
       </section>
     {/if}
     {#if !measuring && !joining && core.selectedRefs.length > 0}
-      <section class="selection" class:beside={menu.bar !== null} class:below={view.apart !== null} aria-label={t('selection.panel')}>
+      <section class="selection" class:beside={menu.bar !== null} class:below={view.apart !== null || mapLimit !== null} aria-label={t('selection.panel')}>
         <ul>
           {#each core.selectedRefs as selected, i (i)}
             <li>{selectionLabel(selected)}</li>
@@ -1137,7 +1271,8 @@
        tool bar, the legend, what the next click does for a joint, the cut
        and the form of the tool in use. -->
   <div class="top">
-    {#if core.project && view.mode === 'design'}<DesignBar />{:else if view.mode === 'assemble'}<AssembleBar />{:else if core.project && view.mode === 'print'}<PrintBar />{/if}
+    {#if core.project && view.mode === 'design'}<DesignBar />{:else if view.mode === 'assemble'}<AssembleBar />{:else if core.project && view.mode === 'print'}<PrintBar />{:else if analyzing}<AnalyzeBar />{/if}
+    {#if mapLimit !== null}<OverhangLegend limit={mapLimit} />{/if}
     <!-- Until something of the part is picked: then its name shows here. -->
     {#if asking && asking.fits.length > 0 && core.selectedRefs.every((s) => s.reference === null)}
       <p class="hint">{t('prep.hint', { version: asking.version })}</p>
@@ -1216,11 +1351,11 @@
       </div>
     {/if}
   </div>
-  {#if view.mode === 'assemble' && drawn.bodies > 0}
+  {#if (view.mode === 'assemble' || view.mode === 'analyze') && drawn.bodies > 0}
     <div class="foot">
       <ul class="key" aria-label={t('viewport.key')}>
-        {#if drawn.bodies > drawn.standardParts}<li><span class="swatch" aria-hidden="true"></span>{t('viewport.keyPart')}</li>{/if}
-        {#if drawn.standardParts > 0}<li><span class="swatch bought" aria-hidden="true"></span>{t('viewport.keyBought')}</li>{/if}
+        {#if drawn.bodies > drawn.standardParts && mapLimit === null}<li><span class="swatch" aria-hidden="true"></span>{t('viewport.keyPart')}</li>{/if}
+        {#if drawn.standardParts > 0}<li><span class="swatch bought" aria-hidden="true"></span>{t(view.mode !== 'analyze' ? 'viewport.keyBought' : mapLimit === null ? 'analyze.keyBought' : 'analyze.keyBoughtMap')}</li>{/if}
         {#if elements > 0}<li><span class="swatch line" aria-hidden="true"></span>{t('viewport.keySkeleton')}</li>{/if}
       </ul>
     </div>

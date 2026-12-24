@@ -18,11 +18,12 @@ use acw_core::{Evaluation, ProjectState, display};
 use acw_print::Target;
 use acw_rules::mass::BodyGeometry;
 use acw_tools::geometry::swing::{self, Swing};
-use acw_tools::mass::Weight;
+use acw_tools::mass::{Unweighed, Weight};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 
 use crate::assembly::{ElementChange, PlaceChange, Stood};
+use crate::checks::PartChecksView;
 use crate::plate::OnPlate;
 use crate::target::TargetChange;
 use crate::workbench::{FeatureView, PartMesh, features_of};
@@ -57,6 +58,10 @@ pub struct PreviewView {
     /// How each part of the ghost would lie on its plate (F-506). The
     /// workbench adds them: they come from the ghost's rebuilds.
     pub plates: Vec<OnPlate>,
+    /// The print checks of each part among [`PreviewView::parts`] that the
+    /// change adds or alters, as it leaves the part (F-504). The workbench
+    /// adds them: they wait for the worker as the model's do.
+    pub checks: Vec<PartChecksView>,
 }
 
 /// What the change does to an item.
@@ -144,6 +149,8 @@ pub struct PartChange {
 pub struct Measured {
     /// The size of the box around the bodies along X, Y and Z, in mm.
     pub size_mm: [f64; 3],
+    /// Where that box begins along X, Y and Z, as modeled.
+    pub min_mm: [f64; 3],
     /// The volume of the bodies, in mm³.
     pub volume_mm3: f64,
     /// The estimated mass for the target the part is made for (F-600):
@@ -194,6 +201,7 @@ impl Measured {
         }
         boxed.then(|| Self {
             size_mm: [high[0] - low[0], high[1] - low[1], high[2] - low[2]],
+            min_mm: low,
             volume_mm3: volume,
             weight: None,
             bodies: acw_tools::mass::bodies_of(result).unwrap_or_default(),
@@ -231,6 +239,16 @@ impl<'a> Weigher<'a> {
         if bodies.is_empty() {
             return None;
         }
+        self.ask(part, bodies)?.ok()
+    }
+
+    /// The mass of `part`'s bodies, or why they cannot be weighed. `None`
+    /// for a part without a target, or one that cannot be used.
+    pub fn ask(
+        &mut self,
+        part: &str,
+        bodies: &[BodyGeometry],
+    ) -> Option<Result<Weight, Unweighed>> {
         let model = self.model;
         let name = model.target_of(part)?;
         let target = self
@@ -238,7 +256,7 @@ impl<'a> Weigher<'a> {
             .entry(name.to_string())
             .or_insert_with(|| acw_tools::target::pinned(model, name).ok())
             .as_ref()?;
-        acw_tools::mass::weigh_bodies(bodies, target, None).ok()
+        Some(acw_tools::mass::weigh_bodies(bodies, target, None))
     }
 }
 
@@ -361,6 +379,7 @@ pub fn view(was: Side<'_>, now: Side<'_>, ghost: Vec<PartMesh>) -> PreviewView {
         sizes: size_changes(committed, staged, &ghost),
         meshes: ghost,
         plates: Vec::new(),
+        checks: Vec::new(),
     }
 }
 
@@ -668,6 +687,7 @@ mod tests {
     fn measured(z: f64, volume: f64) -> Measured {
         Measured {
             size_mm: [20.0, 10.0, z],
+            min_mm: [0.0; 3],
             volume_mm3: volume,
             weight: None,
             bodies: Vec::new(),
@@ -1028,10 +1048,12 @@ mod tests {
                 centre_of_mass_mm: [0.0, 0.0, 2.0],
                 inertia_g_mm2: [1.0, 1.0, 1.0, 0.0, 0.0, 0.0],
                 material: material.into(),
+                density_g_per_cm3: 1.25,
                 material_source: format!("default:{}", material.to_lowercase()),
                 wall_count: 2,
                 line_width_mm: 0.42,
                 infill_pct: 15.0,
+                accuracy_pct: 15.0,
             }),
             ..measured(4.0, 800.0)
         };
@@ -1092,6 +1114,7 @@ mod tests {
         } });
         let measured = Measured::of(&result).unwrap();
         assert_eq!(measured.size_mm, [15.0, 5.0, 8.0]);
+        assert_eq!(measured.min_mm, [-5.0, 0.0, 0.0]);
         assert_eq!(measured.volume_mm3, 120.0);
         assert_eq!(Measured::of(&Value::Null), None);
         assert_eq!(Measured::of(&json!({ "bodies": { "main": {} } })), None);

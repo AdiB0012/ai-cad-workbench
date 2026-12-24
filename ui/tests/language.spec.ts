@@ -17,6 +17,7 @@ test.describe('on a German system', () => {
       'Konstruktion',
       'Baugruppe',
       'Druckvorbereitung',
+      'Analyse',
     ]);
 
     const language = page.getByRole('contentinfo', { name: 'Status' }).getByRole('button', { name: 'DE' });

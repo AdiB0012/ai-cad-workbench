@@ -56,6 +56,7 @@ describe('shell actions', () => {
       'language.en',
       'language.toggle',
       'library.open',
+      'mode.analyze',
       'mode.assemble',
       'mode.design',
       'mode.print',

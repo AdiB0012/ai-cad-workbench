@@ -3,6 +3,7 @@
 // box alone says where it goes: over the middle of the plate. The core also
 // moves it aside for an exclusion zone; no part of the mock is that large.
 import { shortestTurn } from './mock-assembly';
+import { OVERHANG_MAX_DEG } from './mock-checks';
 import { mockSide, type MockBox } from './mock-mesh';
 import type { Laid } from './mock-orientation';
 import type { OnPlate, PartMesh, PartView, PlateArea, Pose, PrinterProfile, Vec3 } from './types';
@@ -61,6 +62,6 @@ export function mockPlates(
     if (!usable) return [];
     const plate = areaOf(usable);
     const box = meshes.some((m) => m.part === id && m.state === 'ready') ? boxes.get(id) : undefined;
-    return [{ part: id, plate, pose: box ? poseOf(box, laid[id] ?? {}, plate) : null }];
+    return [{ part: id, plate, pose: box ? poseOf(box, laid[id] ?? {}, plate) : null, overhang_max_deg: OVERHANG_MAX_DEG }];
   });
 }

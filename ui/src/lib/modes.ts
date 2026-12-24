@@ -16,7 +16,7 @@ export const MODES: readonly Mode[] = [
   { id: 'design', label: 'mode.design', title: 'mode.design.switch', built: true },
   { id: 'assemble', label: 'mode.assemble', title: 'mode.assemble.switch', built: true },
   { id: 'print', label: 'mode.print', title: 'mode.print.switch', built: true },
-  { id: 'analyze', label: 'mode.analyze', title: 'mode.analyze.switch', built: false },
+  { id: 'analyze', label: 'mode.analyze', title: 'mode.analyze.switch', built: true },
 ];
 
 /** The modes the window shows a tab for. */
