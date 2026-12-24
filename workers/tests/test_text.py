@@ -7,17 +7,23 @@ known: an L, an O whose middle stays, and an i of two pieces.
 
 from __future__ import annotations
 
+import json
 import math
+from pathlib import Path
 from typing import Any
 
 import pytest
 from test_checks import walls
+from test_export import CORE, mesh_volume, no_app_cache, objects, project
 from test_holes_patterns import linear, mirror, polar
 from test_rebuild import centre, extrude, main, part, plate, rect, sketch, stops
 
 from acw_geometry.checks import check
+from acw_geometry.export import export_part
 from acw_geometry.query import query
 from acw_geometry.rebuild import rebuild_part, replay
+
+__all__ = ["no_app_cache"]
 
 # The letters are 5 mm high with strokes 1 mm wide, as an L of 3 mm by 5 mm.
 L_MM2 = 3.0 * 1.0 + 1.0 * 4.0
@@ -262,3 +268,31 @@ def test_text_on_top_prints_without_support_when_the_part_stands_on_its_side() -
         ways = query({**part(*plate(), text(WORD, "raised", depth)), "measure": limits})
         upright = next(w for w in ways["orientations"] if w.get("axis") == "+Y")
         assert (upright["support_mm3"] > 0.0) is needed, depth
+
+
+def test_the_letters_that_tell_mirrored_parts_apart_are_in_the_3mf(tmp_path: Path) -> None:
+    # The golden skids are mirror images but for the L and the R, 0.6 mm deep
+    # in letters of 6 mm.
+    golden = Path(__file__).resolve().parents[2] / "golden" / "text" / "requests"
+    folder = project(tmp_path)
+    floors = {}
+    for side in ("left", "right"):
+        request = json.loads((golden / f"skid_{side}.json").read_text(encoding="utf-8"))
+        file = export_part({**request, "format": "3mf", "out_dir": str(folder)})
+        (body,) = objects((folder / file["file"]).read_bytes())
+        # A closed body: its triangles enclose the volume without the letter.
+        blank = {**request, "features": request["features"][:-1]}
+        want = main(rebuild_part(blank))["volume_mm3"] - file["bodies"]["main"]["volume_mm3"]
+        assert want > 1.0
+        assert mesh_volume(body) == pytest.approx(file["bodies"]["main"]["volume_mm3"], rel=1e-4)
+        # Its floor lies 0.6 mm under the top of the 5 mm plate.
+        at = [v for v in body.iter(f"{CORE}vertex") if float(v.get("z") or 0) == pytest.approx(4.4)]
+        long = [float(v.get("x") or 0) for v in at]
+        high = [float(v.get("y") or 0) for v in at]
+        # The R's round bowl rises a little above a capital's flat top.
+        assert max(high) - min(high) == pytest.approx(6.0, abs=0.1)
+        middle = (max(long) + min(long)) / 2, (max(high) + min(high)) / 2
+        assert middle == pytest.approx((20.0, 15.0 if side == "left" else -15.0), abs=0.1)
+        floors[side] = len(at)
+    # An R has curves and a closed bowl, and an L neither.
+    assert floors["right"] > 2 * floors["left"]
