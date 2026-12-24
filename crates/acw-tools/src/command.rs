@@ -29,6 +29,8 @@
 
 use std::cell::RefCell;
 
+use acw_checks::orientation::Way;
+use acw_checks::{Check, CheckResult};
 use acw_core::{ChangeSet, Journal, ProjectState, Source, Transactions, transaction::Savepoint};
 use serde_json::Value;
 
@@ -38,6 +40,7 @@ use crate::error::ToolError;
 use crate::geometry::{Gate, Geometry, NoWorker, Placed, Shown};
 use crate::log::{ActionLog, Event, redact, was_redacted};
 use crate::policy::{Actor, Confirm, Context};
+use crate::print_fixes::{self, FindingSearch};
 use crate::recovery::{Bench, FixCall, Search};
 use crate::registry::{Confirmation, Executor, Registry};
 use crate::slicer::{NoSlicer, SlicerOpener};
@@ -137,6 +140,7 @@ impl Bench for Trials<'_> {
     ) -> Result<ProjectState, ToolError> {
         let checked = self.registry.check(ctx, &call.tool, &call.input)?;
         let routed = Routed {
+            registry: self.registry,
             core: self.executor,
             // A trial starts no program.
             slicer: &NoSlicer,
@@ -168,6 +172,18 @@ impl Bench for Trials<'_> {
         measure: Value,
     ) -> Result<Value, ToolError> {
         self.gate.query(state, part, measure)
+    }
+
+    fn checks(&mut self, state: &ProjectState, part: &str) -> Result<Vec<CheckResult>, ToolError> {
+        let checked = self.gate.part_checks(state, part, &Check::ALL, true)?;
+        match checked.failed {
+            Some(err) => Err(err),
+            None => Ok(checked.checks.results),
+        }
+    }
+
+    fn ways(&mut self, state: &ProjectState, part: &str) -> Result<Vec<Way>, ToolError> {
+        self.gate.part_orientations(state, part, true)?.ways()
     }
 }
 
@@ -217,12 +233,37 @@ impl CommandPath {
     /// and says whether there is more to do. A trial changes nothing and
     /// lands in no log, like a preview.
     pub fn search(&mut self, search: &mut Search) -> bool {
-        search.step(&mut Trials {
+        search.step(&mut self.trials());
+        search.is_searching()
+    }
+
+    /// The search for the fixes of what `check` finds at `part` of the
+    /// committed model (F-505). `None` when it finds nothing that can be
+    /// fixed. A check that is not kept runs now.
+    pub fn finding(
+        &mut self,
+        part: &str,
+        check: Check,
+    ) -> Result<Option<FindingSearch>, ToolError> {
+        let state = self.transactions.state().clone();
+        let before = self.trials().checks(&state, part)?;
+        Ok(FindingSearch::new(state, part, check, before))
+    }
+
+    /// Runs the next step of the search for a finding's fixes, as
+    /// [`CommandPath::search`] does for a failure's.
+    pub fn search_finding(&mut self, search: &mut FindingSearch) -> bool {
+        search.step(&mut self.trials());
+        search.is_searching()
+    }
+
+    /// Where the calls of a fix are tried.
+    fn trials(&mut self) -> Trials<'_> {
+        Trials {
             registry: &self.registry,
             executor: self.executor.as_ref(),
             gate: &mut self.gate,
-        });
-        search.is_searching()
+        }
     }
 
     /// The search a refused change starts, on `base`, the model it was
@@ -470,6 +511,7 @@ impl CommandPath {
             );
         }
         let routed = Routed {
+            registry: &self.registry,
             core: self.executor.as_ref(),
             slicer: self.slicer.as_ref(),
             gate: RefCell::new(&mut self.gate),
@@ -696,6 +738,7 @@ impl CommandPath {
         };
         let id = checked.spec().id();
         let routed = Routed {
+            registry: &self.registry,
             core: self.executor.as_ref(),
             slicer: self.slicer.as_ref(),
             gate: RefCell::new(&mut self.gate),
@@ -734,6 +777,7 @@ impl CommandPath {
         };
         let id = checked.spec().id();
         let routed = Routed {
+            registry: &self.registry,
             core: self.executor.as_ref(),
             slicer: self.slicer.as_ref(),
             gate: RefCell::new(&mut self.gate),
@@ -878,6 +922,7 @@ impl CommandPath {
         };
         let id = checked.spec().id();
         let routed = Routed {
+            registry: &self.registry,
             core: self.executor.as_ref(),
             slicer: self.slicer.as_ref(),
             gate: RefCell::new(&mut self.gate),
@@ -1409,9 +1454,10 @@ pub struct ReplayPolicy {
 /// Whether this build runs `call`, and does not refuse its tool for want of
 /// an executor. The call is tried on an empty project without a worker,
 /// where a tool that runs fails on its input at the latest; nothing is kept.
-pub(crate) fn runs(call: &Call) -> bool {
+pub(crate) fn runs(registry: &Registry, call: &Call) -> bool {
     let mut gate = Gate::new(Box::new(NoWorker));
     let routed = Routed {
+        registry,
         core: &CoreExecutor,
         slicer: &NoSlicer,
         gate: RefCell::new(&mut gate),
@@ -1427,8 +1473,10 @@ pub(crate) fn runs(call: &Call) -> bool {
 /// `worker`), for the user's window and for a turn alike; every other tool
 /// goes to the core's executor. `record_print` asks the gate first whether
 /// its part rebuilds with a body, and `open_in_slicer` hands the exported
-/// file to the user's slicer.
+/// file to the user's slicer. A check that lists `fixes` tries them as the
+/// window does, with the registry's tools.
 struct Routed<'a> {
+    registry: &'a Registry,
     core: &'a dyn Executor,
     slicer: &'a dyn SlicerOpener,
     gate: RefCell<&'a mut Gate>,
@@ -1454,7 +1502,18 @@ impl Executor for Routed<'_> {
                 ))
             }
             Call::CheckPrintability(input) => {
-                self.gate.borrow_mut().check_printability(model, input)
+                let gate = &mut **self.gate.borrow_mut();
+                let answer = gate.check_printability(model, input)?;
+                if !input.fixes {
+                    return Ok(answer);
+                }
+                // F-505: the same fixes the window offers.
+                let mut trials = Trials {
+                    registry: self.registry,
+                    executor: self.core,
+                    gate,
+                };
+                print_fixes::listed(&mut trials, model, input, answer)
             }
             Call::ScoreOrientations(input) => {
                 self.gate.borrow_mut().score_orientations(model, input)

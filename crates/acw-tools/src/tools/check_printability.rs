@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::error::ErrorCode;
+use crate::recovery::FixCall;
 use crate::registry::{Example, Problem, Tool, Validate};
 use crate::spec::{Effect, Group, Risk, Runs, ToolSpec};
 use crate::types::*;
@@ -34,10 +35,19 @@ pub struct CheckPrintabilityInput {
     /// Default: as laid down, or as modeled.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub orientation: Option<Orientation>,
+    /// Also list the fixes that work (F-505).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fixes: bool,
 }
 
 impl Validate for CheckPrintabilityInput {
     fn validate(&self) -> Result<(), Problem> {
+        if self.fixes && self.orientation.is_some() {
+            return Err(Problem::new(
+                "fixes",
+                "fixes are for the part as it lies: leave orientation out",
+            ));
+        }
         let Some(checks) = &self.checks else {
             return Ok(());
         };
@@ -76,6 +86,27 @@ pub struct Printability {
     /// what they measure against, each with the reason.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub not_checked: Vec<NotChecked>,
+    /// With `fixes`: what the app tried on a copy of the part and what
+    /// worked, for each finding that is not accepted, the best first (F-505).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fixes: Option<Vec<PrintFix>>,
+}
+
+/// A fix for one finding of a print check. After it no check finds anything
+/// new.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(inline)]
+pub struct PrintFix {
+    /// The check whose finding it is for.
+    pub check: PrintCheck,
+    /// What it does, in one sentence.
+    pub label: String,
+    /// What the check still finds after it; left out when it passes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub left: Option<CheckResult>,
+    /// The calls that make it, in order.
+    pub calls: Vec<FixCall>,
 }
 
 pub struct CheckPrintability;
@@ -89,8 +120,8 @@ impl Tool for CheckPrintability {
         risk: Risk::Safe,
         executor: &[Runs::Worker, Runs::Rules],
         fit_critical: false,
-        summary: "Print checks of a part against its target, as it lies on the plate (F-504, F-802).",
-        requirements: &["F-504", "F-802", "F-801", "F-506"],
+        summary: "Print checks of a part against its target, as it lies on the plate (F-504, F-505, F-802).",
+        requirements: &["F-504", "F-802", "F-801", "F-506", "F-505"],
         errors: &[
             ErrorCode::InvalidInput,
             ErrorCode::LimitExceeded,

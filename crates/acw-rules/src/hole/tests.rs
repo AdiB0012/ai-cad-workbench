@@ -270,3 +270,41 @@ fn kinds_have_the_names_of_the_feature_graph() {
         ]
     );
 }
+
+/// F-505: the roof of a hole on its side leans as far as prints without
+/// support, and no further.
+#[test]
+fn a_hole_s_roof_prints_without_support() {
+    let rules = crate::printability::builtin().unwrap();
+    assert!(ROOF_LEAN_DEG <= rules.overhang.max_deg);
+}
+
+#[test]
+fn a_sacrificial_bridge_is_one_layer_thick() {
+    assert_eq!(sacrificial_mm(Some(0.2), 0.4), 0.2);
+    // A printer without print settings: half the nozzle, as the presets do.
+    assert_eq!(sacrificial_mm(None, 0.4), 0.2);
+    assert_eq!(sacrificial_mm(None, 0.6), 0.3);
+}
+
+#[test]
+fn only_a_hole_a_screw_passes_has_a_roof() {
+    let all = [
+        HoleKind::Clearance,
+        HoleKind::HeatInsert,
+        HoleKind::Tapped,
+        HoleKind::CaptiveNut,
+        HoleKind::BearingSeat,
+    ];
+    let named = |takes: fn(HoleKind) -> bool| -> Vec<&str> {
+        all.into_iter()
+            .filter(|k| takes(*k))
+            .map(HoleKind::name)
+            .collect()
+    };
+    assert_eq!(named(HoleKind::takes_roof), ["clearance", "captive_nut"]);
+    assert_eq!(
+        named(HoleKind::takes_bridge),
+        ["clearance", "captive_nut", "bearing_seat"]
+    );
+}

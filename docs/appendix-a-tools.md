@@ -4,7 +4,7 @@ Dec 24, 2026
 
 ## Document information
 
-**Version.** 0.40, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.41, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** F-201 and F-202, and the R1 requirements the tools serve. Appendix B is the feature graph the tools write. The R0 spike adds two lessons: what an untyped MCP server taught (ACW-13), and how names and references hold (ACW-17, ACW-18).
 
@@ -16,6 +16,17 @@ Dec 24, 2026
 - `spike/appendix-a/check_tools.py` checks every definition against the contract, the tool rules and Appendix B.
 
 From R1, each tool is defined once in Rust, and its schema, documentation and MCP descriptor are generated (NF-24). The generated schemas must accept the examples in this appendix.
+
+### Changes in version 0.41
+
+Version 0.41 lets a round hole print on its side, and lists fixes for what the print checks find (ACW-108, F-505).
+
+| Area | Change |
+| --- | --- |
+| 2.12 Print checks | `check_printability` takes `fixes`. New: "Fixes". |
+| 2.13 Holes by kind | `add_hole` takes `roof` and `bridge`, and reports `bridge_mm`. New: "Roofs and bridges". |
+| 2.26 Shapes in a sketch | A `circle` takes a `roof`. |
+| 3. Catalogue | Shorter summaries of `measure`, `add_hole`, the pins, `add_dovetail` and `add_snap_fit`, and shorter texts for the fields of the joints and of `set_feature`, to make room for the roofs and bridges (F-307). |
 
 ### Changes in version 0.40
 
@@ -568,6 +579,7 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 - **Build volume.** The box around the part's bodies, as the part lies or turned a quarter turn about the vertical, against the usable volume of the target's printer (architecture, "Checks and targets"). `size_mm` is the box and `usable_mm` the usable volume, along X and Y of the plate and Z up. A box past a limit fails, and `excess_mm` gives the excess along each axis as the part lies, 0 where it fits. A box that fits but finds no place on the plate clear of the exclusion zones warns, and `zones` names them: the part fits only if its outline clears them. `turned` is true when the box fits only turned. The check reads the kept rebuild, so it needs no worker.
 - **Not checked.** A check the target cannot measure gives no result. `not_checked` names it with the reason, such as a printer imported from a slicer, which holds no line width. It is left out when every check ran.
 - **Orientation.** Without `orientation`, the part is checked as it lies: as `set_orientation` laid it down, or as modeled. `as_modeled` checks it as modeled whatever was chosen, and `best` as 2.24 says (F-506). A part that cannot lie on its face is `INVALID_INPUT` at `orientation`.
+- **Fixes.** With `fixes`, the answer also lists what would mend each finding (F-505). The app tries every fix on a copy of the part and lists only those that help and after which no check finds anything new (architecture, "Fixes for print findings"). They are at most three for a finding, the best first, and none for a note or an accepted warning. Each names the `check`, says in `label` what it does, and gives the `calls` that make it, in order: ordinary calls of the catalogue. `left` is what the check still finds after it, and is left out when it passes. An empty list means that nothing the app knows helps; when the worker does not let the search finish, the call is an error instead. The call changes nothing: whoever wants a fix makes its calls. `fixes` goes without `orientation`, since a fix is for the part as it lies.
 - **Errors.** A part that does not exist, is made for no printer, has a target that cannot be read, has no body, or does not rebuild is `INVALID_INPUT`. A check that could not measure the part is `CHECK_FAILED`. A worker that crashed, whose kernel did not load or that ran out of time is `WORKER_CRASHED` or `LIMIT_EXCEEDED`, and the next call tries again.
 
 ### 2.13 Holes by kind
@@ -581,6 +593,7 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 - **A default fit table** gives each hole the `FIT_UNCALIBRATED` warning, with the part and the feature (F-501). `set_feature` on a hole by kind gives it too, and so does a pattern or a mirror that copies one, at the copying feature.
 - **The numbers follow the target.** A new target, a `refresh` after a calibration or an edit of a parameter changes them at the next rebuild, with the part's version (AD-14). Nothing in the graph changes.
 - **Faces.** Each hole names its faces by its point: `<id>[<point>].wall`, and `.floor` for a blind hole. A captive nut adds `.nut`, the faces of its pocket. A bearing seat names its floor `.seat`, the shoulder the bearing sits on, and the hole through it `.opening` (Appendix B, 5.1).
+- **Roofs and bridges** (F-505). `roof` closes a hole that prints on its side with a teardrop or a flat top. `toward_deg` says which way is up as the part prints, from the first axis of the face's frame. The diameter stays the kind's. A `heat_insert`, a `tapped` and a `bearing_seat` hole refuse it. `bridge` closes the narrower hole over a counterbore, a nut's pocket or a bearing's seat with one layer, to drill out after the print; `bridge_mm` says how thick it is. A `heat_insert` and a `tapped` hole refuse it. The flat sides are `.roof`, and the layer's inner side is `.bridge` (Appendix B, 4.3).
 
 ### 2.14 Handing a part to the slicer
 
@@ -756,6 +769,7 @@ A parameter is a size with a name, and the window shows each one with a slider. 
 `add_sketch` and `edit_sketch` take a rectangle, a slot and a regular polygon as one entity by its sizes (F-101). Appendix B, section 4.2 says what each holds and how its sides are named.
 
 - **A shape before its parts.** An outline that is a rectangle, a slot, a regular polygon or a circle is one entity. Lines and arcs are for the others. So the model never works out a corner, or the middle of an arc (AD-04), and one number changes the shape.
+- **A circle's `roof`** makes a round hole that a cut takes from the part print on its side, as `add_hole`'s does (2.13; Appendix B, 4.2). Its `toward_deg` counts from the sketch's first axis.
 - **Sizes** take numbers and expressions like any other. A slot's `between_centres_mm` is how far a screw in it can move. Its `width_mm` is the width as drawn: the rules engine adds no clearance, as it does for a hole by kind (2.13).
 - **A change** gives the whole shape again under its id, as for every entity, or changes the parameter the size follows. The faces keep their names, so a fillet on a neighbouring edge stays.
 - **A corner radius too large** for its rectangle is `INVALID_INPUT` at `entities[i].rect.corner_radius`, and the message names the largest that fits. So is a parameter that would make one.
@@ -835,7 +849,7 @@ A warning of a print check holds a part at Modeled (AD-17). Some parts are fine 
 | Tool | Full | Effect | Risk | Does | Requirements |
 | --- | --- | --- | --- | --- | --- |
 | `get_model_summary@1` | yes | read | safe | The model summary (F-307): parts, feature trees, parameters, the skeleton and the parts placed on it, targets, open warnings. | F-307, F-110, F-117 |
-| `measure@1` | yes | read | safe | Exact measurements of named faces and edges, a part or two parts, from the kernel, never from the mesh (F-109). diameter also gives a hole's depth or a pin's length; axis_distance is between the centres of two holes, or from one to a side. | F-109, F-201 |
+| `measure@1` | yes | read | safe | Exact measurements of named faces and edges, a part or two parts (F-109). diameter also gives a hole's depth or a pin's length; axis_distance is between the centres of two holes, or from one to a side. | F-109, F-201 |
 | `find_faces@1` | yes | read | safe | Names of the faces that match a description (F-106): by feature, role, surface type, normal or position. A standard part's faces are listed only when feature names what added or copied it. | F-106, F-110 |
 
 ### 3.2 Analysis
@@ -869,21 +883,21 @@ A warning of a print check holds a part at Modeled (AD-17). Some parts are fine 
 | `delete_feature@1` | yes | propose | safe | Remove a feature. References to its names fail loudly and start guided recovery. | F-107 |
 | `set_alias@1` | yes | propose | safe | Give a face name a short alias, such as top. | F-106, F-110 |
 | `set_skeleton@1` | yes | propose | safe | Create or change a named plane, axis or point of the project's skeleton, or remove it when no kind is given (F-117). Its values may be expressions of parameters, such as wheelbase / 2. Parts stand on it with place_part, and move with it. | F-117, F-119, F-411 |
-| `place_part@1` | yes | propose | safe | Put a part in its place in the project, on an element of the skeleton, or take it out (F-111). It says where the part stands, not what it is: the part's geometry and version stay. A part may stand in several places, such as one wheel at four corners. | F-111, F-117, F-119 |
+| `place_part@1` | yes | propose | safe | Put a part in its place in the project, on an element of the skeleton, or take it out (F-111). The part's geometry and version stay. A part may stand in several places, such as one wheel at four corners. | F-111, F-117, F-119 |
 
 ### 3.4 Manufacturing
 
 | Tool | Full | Effect | Risk | Does | Requirements |
 | --- | --- | --- | --- | --- | --- |
-| `add_hole@1` | yes | propose | safe | Holes by kind (F-503). The AI names the kind and size; the rules engine takes the diameter from the part's fit table in targets.lock, and for inserts, tapped holes, captive nuts and bearing seats the depth too (AD-04, AD-13). Only a plain hole takes a diameter. | F-503, F-501, F-101 |
-| `check_printability@1` | yes | read | safe | Print checks of a part against its target, as it lies on the plate (F-504, F-802). | F-504, F-802, F-801, F-506 |
+| `add_hole@1` | yes | propose | safe | Holes by kind (F-503). The rules engine takes the diameter from the part's fit table, and for inserts, tapped holes, captive nuts and bearing seats the depth too (AD-04, AD-13). Only a plain hole takes a diameter. | F-503, F-501, F-101, F-505 |
+| `check_printability@1` | yes | read | safe | Print checks of a part against its target, as it lies on the plate (F-504, F-505, F-802). | F-504, F-802, F-801, F-506, F-505 |
 | `score_orientations@1` | yes | read | safe | The best ways to lay a part on the plate, with their scores (F-506). set_orientation takes a way by its face, or by its up when it has none. | F-506 |
 | `set_orientation@1` | yes | propose | safe | Lay a part on the plate for printing: on a flat face, or with a direction of the model up (F-506). It turns the finished part, not the model: the print checks, the fit in the printer and export_slicer_3mf use it. score_orientations says which way is best. | F-506 |
 | `accept_warning@1` | yes | propose | never_ai | The user accepts a warning of a print check, such as an overhang to print with supports, so it no longer holds the part back; or takes that back. It holds for this finding on this target. A failure cannot be accepted. | F-900, F-504 |
-| `add_pin@1` | yes | propose | safe | Pin joints by size and fit class (F-503). Each end is a call on its own part, with the same diameter, length and fit: end pin builds the pins as given; end hole cuts the holes they go into, which the rules engine makes wider and deeper by the fit from the part's fit table in targets.lock (AD-04, AD-13). | F-503, F-501, F-101 |
+| `add_pin@1` | yes | propose | safe | Pin joints by size and fit class (F-503). Each end is a call on its own part, with the same diameter, length and fit: end pin builds the pins as given; end hole cuts the holes they go into, wider and deeper by the fit. | F-503, F-501, F-101 |
 | `add_snap_fit@1` | yes | propose | safe | Cantilever snap fits by size, use and fit class (F-503). Each end is a call on its own part, with the same length, width, undercut and fit: end hook builds arms with a barb, as thick as the part's material lets them bend; end catch cuts the pockets the barbs drop into, larger by the fit. | F-503, F-501, F-101 |
 | `suggest_joints@1` | yes | read | safe | The joints that fit where two pieces meet (F-507): how strong each kind is, whether it comes apart, glue or screws, and why a kind does not fit. One is recommended. | F-507, F-503 |
-| `add_joint@1` | yes | propose | safe | Joins two pieces where they meet, such as the halves of a split part (F-507): one call builds both sides. The app places the joint along the cut and sizes it, with the clearance from each part's fit table (AD-04, AD-13). Ask suggest_joints first which kinds fit. | F-507, F-503, F-501 |
+| `add_joint@1` | yes | propose | safe | Joins two pieces where they meet, such as the halves of a split part (F-507): one call builds both sides. The app places the joint along the cut and sizes it, with its clearance. Ask suggest_joints first which kinds fit. | F-507, F-503, F-501 |
 | `add_dovetail@1` | yes | propose | safe | A dovetail joint by size and fit class (F-503). Each end is a call on its own part, with the same run, depth, width and fit: end tail builds a rail standing on the face, widening along 60 degree flanks; end slot cuts the slot it slides into, larger by the fit. | F-503, F-501, F-101 |
 | `add_alignment_pin@1` | yes | propose | safe | Alignment pin and socket pair by size and fit class (F-503). Each end is a call on its own part, with the same diameter, length and fit: end pin builds the pins, end hole the sockets, larger by the fit, both with the chamfer of a dowel pin of that size (ISO 8734). | F-503, F-501, F-101 |
 | `get_fit@1` |  | read | safe | What a hole kind and size, or a fit class, resolves to in the part's targets.lock, with its source. | F-501, F-503 |

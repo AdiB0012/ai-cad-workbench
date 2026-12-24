@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Fix, ToolError } from './core';
-import { failureText, fateText, fixText, stepText } from './fixes';
+import { failureText, fateText, fixText, fixable, stepText } from './fixes';
 import { setLocale, t } from './i18n/index.svelte';
 
 afterEach(() => setLocale('en'));
@@ -65,6 +65,31 @@ describe('what a fix does (F-214)', () => {
       'Remove Rounds, Boss, and Rib',
       'Rounds, Boss und Rib entfernen',
     ],
+    // For what a print check finds (F-505).
+    [{ kind: 'roof', holes: ['bore'], shape: 'teardrop' }, 'Give Bore a teardrop top', 'Bore oben zur Tropfenform zuspitzen'],
+    [
+      { kind: 'roof', holes: ['bore', 'pin'], shape: 'flat' },
+      'Give Bore and Pin a flat top',
+      'Bore und Pin oben schräg zulaufen lassen und flach schließen',
+    ],
+    [{ kind: 'chamfer', fillets: ['rounds'] }, 'Make a chamfer of the same size out of Rounds', 'Aus Rounds eine gleich große Fase machen'],
+    [
+      { kind: 'bridge', holes: ['head'] },
+      'Close Head with one layer, to drill out after the print',
+      'Head mit einer Schicht schließen, die nach dem Druck aufgebohrt wird',
+    ],
+    [
+      { kind: 'thicker', sizes: [{ part: 'box', feature: 'rib_sketch', field: 'width', was_mm: 0.6, value_mm: 0.84 }] },
+      'Set the width of Rib sketch to 0.84 mm instead of 0.6 mm',
+      'Breite von Rib sketch auf 0,84 mm statt 0,6 mm setzen',
+    ],
+    [
+      { kind: 'thicker', sizes: [{ part: 'box', feature: 's', field: 'across_flats', was_mm: 0.6, value_mm: 0.84 }] },
+      'Set the width across flats of S to 0.84 mm instead of 0.6 mm',
+      'Schlüsselweite von S auf 0,84 mm statt 0,6 mm setzen',
+    ],
+    [{ kind: 'turn', face: 'plate.end' }, 'Turn the part: lay it on plate.end', 'Das Teil drehen: auf plate.end legen'],
+    [{ kind: 'turn', up: '-Z' }, 'Turn the part: -Z points up', 'Das Teil drehen: -Z zeigt nach oben'],
   ];
   it.each(fixes)('%j', (fix, en, de) => {
     expect(fixText('box', fix, t)).toBe(en);
@@ -80,8 +105,18 @@ describe('what a fix does (F-214)', () => {
     expect(fateText({ ...fix, change: null }, t)).toBeNull();
   });
 
+  it('says what the print check finds after the fix (F-505)', () => {
+    const fix: Fix = { kind: 'roof', holes: ['bore'], shape: 'flat', change: null };
+    const passed = { check: 'horizontal_hole', status: 'pass', limit_mm: 6.35, faces: [] } as const;
+    expect(fateText({ ...fix, result: { ...passed, faces: [] } }, t)).toBe('The check passes then');
+    const left = { ...passed, status: 'warn', value_mm: 8, faces: ['pin[a].wall'] } as const;
+    expect(fateText({ ...fix, result: { ...left, faces: ['pin[a].wall'] } }, t)).toBe('Still there then: Horizontal hole 8.00 mm');
+    expect(fixable({ ...left, faces: [] }) && !fixable({ ...passed, faces: [] })).toBe(true);
+    expect(fixable({ check: 'sharp_corner', status: 'note', count: 2, faces: [] })).toBe(false);
+  });
+
   it('names the history step: a change made with a fix names both', () => {
-    const view = { change: 'Set base_t = 9 mm', error: error(at) };
+    const view = { change: 'Set base_t = 9 mm', error: error(at), finding: null };
     const remove: Fix = { kind: 'remove', features: [at] };
     expect(stepText(view, { ...remove, change: 'kept' }, t)).toBe('Set base_t = 9 mm. Remove Rounds');
     expect(stepText(view, { ...remove, change: 'dropped' }, t)).toBe('Remove Rounds');

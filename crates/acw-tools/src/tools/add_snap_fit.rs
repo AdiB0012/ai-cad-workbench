@@ -45,15 +45,12 @@ pub struct AddSnapFitInput {
     /// is as long as the barb's lead that way.
     pub toward_deg: Angle,
     /// How far the barb's square underside stands from the face: the
-    /// length of arm that bends. The lead runs on past it to the arm's
-    /// tip. The same for both ends.
+    /// length of arm that bends. The lead runs on past it to the arm's tip.
     pub length_mm: PositiveLength,
-    /// The arm's width across its bending, the same for both ends; 5 mm or
-    /// more prints well. The rules engine makes the catch wider by the fit.
+    /// The arm's width across its bending; 5 mm or more prints well.
     pub width_mm: PositiveLength,
-    /// How far the barb reaches past the arm, the same for both ends: how
-    /// far the arm bends as it snaps in. The rules engine makes the catch
-    /// deeper by the fit.
+    /// How far the barb reaches past the arm: how far the arm
+    /// bends as it snaps in.
     pub undercut_mm: PositiveLength,
     /// The arm is sized to the strain limit, for repeated use to 60 % of it.
     #[serde(rename = "use")]

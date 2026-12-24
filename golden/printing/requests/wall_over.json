@@ -1,0 +1,153 @@
+{
+  "features": [
+    {
+      "body": "main",
+      "entities": [
+        {
+          "id": "e0",
+          "line": {
+            "from_mm": [
+              0.0,
+              0.0
+            ],
+            "to_mm": [
+              40.0,
+              0.0
+            ]
+          }
+        },
+        {
+          "id": "e1",
+          "line": {
+            "from_mm": [
+              40.0,
+              0.0
+            ],
+            "to_mm": [
+              40.0,
+              20.0
+            ]
+          }
+        },
+        {
+          "id": "e2",
+          "line": {
+            "from_mm": [
+              40.0,
+              20.0
+            ],
+            "to_mm": [
+              0.0,
+              20.0
+            ]
+          }
+        },
+        {
+          "id": "e3",
+          "line": {
+            "from_mm": [
+              0.0,
+              20.0
+            ],
+            "to_mm": [
+              0.0,
+              0.0
+            ]
+          }
+        }
+      ],
+      "hash": "808e0363edd76fd3f942ba7929b2b8ca0bafd23d25758e499bc91c6df520bfd1",
+      "id": "outline",
+      "on": {
+        "offset_mm": 0.0,
+        "plane": "XY"
+      },
+      "type": "sketch"
+    },
+    {
+      "body": "main",
+      "direction": "normal",
+      "distance_mm": 4.0,
+      "hash": "066d42f8f38fc1410f0853723a44ab8595d204a46813ee47b22a7e99261ea601",
+      "id": "plate",
+      "operation": "new",
+      "profile": "outline",
+      "type": "extrude"
+    },
+    {
+      "body": "main",
+      "entities": [
+        {
+          "id": "r.south",
+          "line": {
+            "from_mm": [
+              5.0,
+              9.7
+            ],
+            "to_mm": [
+              35.0,
+              9.7
+            ]
+          }
+        },
+        {
+          "id": "r.east",
+          "line": {
+            "from_mm": [
+              35.0,
+              9.7
+            ],
+            "to_mm": [
+              35.0,
+              10.3
+            ]
+          }
+        },
+        {
+          "id": "r.north",
+          "line": {
+            "from_mm": [
+              35.0,
+              10.3
+            ],
+            "to_mm": [
+              5.0,
+              10.3
+            ]
+          }
+        },
+        {
+          "id": "r.west",
+          "line": {
+            "from_mm": [
+              5.0,
+              10.3
+            ],
+            "to_mm": [
+              5.0,
+              9.7
+            ]
+          }
+        }
+      ],
+      "hash": "d29323b5665aee4e224e3cd50daa7b23b84c63d125488e66a991155f8e6ba034",
+      "id": "rib_sketch",
+      "on": {
+        "expect": "one",
+        "face": "plate.end"
+      },
+      "type": "sketch"
+    },
+    {
+      "body": "main",
+      "direction": "normal",
+      "distance_mm": 6.0,
+      "hash": "7a8be2ae788ec0ce2f442dd5167942e314c59bad40c7adcecdcd46d2b72dcfed",
+      "id": "rib",
+      "operation": "add",
+      "profile": "rib_sketch",
+      "type": "extrude"
+    }
+  ],
+  "part": "wall_over"
+}

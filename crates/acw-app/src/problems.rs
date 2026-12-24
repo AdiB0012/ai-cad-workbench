@@ -23,6 +23,7 @@ use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 use std::time::Duration;
 
 use acw_core::Source;
+use acw_core::names::is_identifier;
 use acw_store::{RunMark, SizedLog};
 use acw_tools::log::redact;
 use acw_tools::{ActionLog, Actor, Event, FileActionLog};
@@ -322,6 +323,10 @@ const WRITTEN: [&str; 9] = [
     "default", "intent", "note", "options", "question", "reason", "steps", "summary", "text",
 ];
 
+/// The field that holds a parameter's id in some tools, and in others what
+/// the user calls a part or a feature (D-03). Only the id stays.
+const NAMED: &str = "name";
+
 /// The other fields of the tools that take any text: ids, sizes and
 /// expressions. A sentence in one of them is left out all the same.
 #[cfg(test)]
@@ -493,7 +498,9 @@ fn clean(key: Option<&str>, value: &Value, scrub: &Scrub) -> Value {
         Value::String(text) => {
             let word =
                 text.len() <= WORD_LIMIT && text.is_ascii() && !text.contains(char::is_whitespace);
-            let written = key.is_some_and(|key| WRITTEN.contains(&key));
+            let written = key.is_some_and(|key| {
+                WRITTEN.contains(&key) || (key == NAMED && !is_identifier(text))
+            });
             if !written && (word || acw_core::expr::parse(text).is_ok()) {
                 scrub.text(text).into()
             } else {
@@ -700,6 +707,30 @@ mod tests {
         );
     }
 
+    /// D-03: what the user calls a part stays out, and a parameter's id in.
+    #[test]
+    fn a_call_loses_what_a_part_is_called() {
+        let dir = tempfile::tempdir().unwrap();
+        let problems = problems(&dir);
+        let taken = json!({ "ok": false, "error": {
+            "code": "INVALID_INPUT", "field": "name", "tool": "set_name@1",
+            "message": "part \"lid\" has this name already; pick another one",
+        } });
+        let named = json!({ "part": "motor_mount", "name": "Halterung" });
+        problems.call(&call("set_name@1", named, taken));
+        let set = json!({ "name": "base_t", "value": "4 mm" });
+        problems.call(&call("set_parameter@1", set, json!({ "ok": true })));
+        let log = problems.calls(10_000);
+        let lines: Vec<Value> = log
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        let named = json!({ "part": "motor_mount", "name": "[text of 9 characters]" });
+        assert_eq!(lines[0]["input"], named);
+        assert!(!log.contains("Halterung"), "{log}");
+        assert_eq!(lines[1]["input"]["name"], json!("base_t"));
+    }
+
     #[test]
     fn a_step_of_a_transaction_loses_its_label() {
         let accept = Event::Accept {
@@ -758,6 +789,7 @@ mod tests {
         let known: std::collections::BTreeSet<String> = WRITTEN
             .iter()
             .chain(&PLAIN)
+            .chain(&[NAMED])
             .map(|s| (*s).to_owned())
             .collect();
         assert_eq!(found, known);

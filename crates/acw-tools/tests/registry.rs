@@ -25,6 +25,7 @@ fn remove(label: &str) -> Fix {
             features: Vec::new(),
         },
         change: None,
+        result: None,
         calls: Vec::new(),
     }
 }

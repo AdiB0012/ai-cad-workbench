@@ -14,8 +14,7 @@ use crate::types::*;
 pub struct CreatePartInput {
     /// The new part's id. It names its file, parts/<part>.feat.json.
     pub part: Id,
-    /// What the user calls it, when its id does not read so, such as in
-    /// another language.
+    /// What the user calls it, where its id does not say so.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<DisplayName>,
 }

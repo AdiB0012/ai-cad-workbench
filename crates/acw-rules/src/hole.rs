@@ -84,6 +84,52 @@ pub const TAPPED_ENGAGEMENT_D: f64 = 2.0;
 ///   read 2026-12-22).
 pub const SEAT_INTERFERENCE_MM: f64 = 0.05;
 
+/// How far the two flat sides of a hole's roof lean from the vertical, in
+/// degrees (F-505). A hole that lies on its side closes over with them
+/// instead of its round top, which would hang over. They run on from the
+/// round wall without a corner, so the hole keeps its size where it is
+/// round.
+///
+/// - Digitech Bytes, "Round, teardrop, or flat top: sideways holes": draw
+///   screw and pin holes as teardrops with the point up in the print, each
+///   side at 45 degrees; a hole that must be truly round, such as a
+///   bearing's, stays round
+///   (<https://digitechbytes.com/3d-printing/round-teardrop-flat-top-sideways-holes/>,
+///   read 2026-12-24).
+/// - NopSCADlib, `teardrop`: the same 45 degrees, and a flat top at the
+///   circle's own height for a truncated one, 0.83 of its radius wide
+///   (<https://github.com/nophead/NopSCADlib/blob/master/utils/core/teardrops.scad>,
+///   read 2026-12-24).
+pub const ROOF_LEAN_DEG: f64 = 45.0;
+
+/// How many layers a sacrificial bridge is thick (F-505). It closes the
+/// narrower hole over a counterbore, so the counterbore's ceiling is drawn
+/// from side to side in one go, and it is drilled or pushed out after the
+/// print. More layers would only be harder to open.
+///
+/// - Bambu Studio and OrcaSlicer, `counterbore_hole_bridging`, "Sacrificial
+///   Layer: A full sacrificial bridge layer is created"
+///   (<https://github.com/bambulab/BambuStudio/blob/master/src/libslic3r/PrintConfig.cpp>,
+///   read 2026-12-24).
+/// - Hackaday, "Sacrificial bridge avoids 3D printed supports": a thin but
+///   solid bridge, drilled through afterwards
+///   (<https://hackaday.com/2017/10/17/sacrificial-bridge-avoids-3d-printed-supports>,
+///   read 2026-12-24).
+pub const SACRIFICIAL_LAYERS: f64 = 1.0;
+
+/// A layer's height in nozzle diameters, for a printer whose print settings
+/// are not known, such as an imported one. Bambu Studio's standard preset
+/// for each of the P1S's nozzles draws layers of half the nozzle's
+/// diameter: 0.1, 0.2, 0.3 and 0.4 mm.
+const LAYER_NOZZLES: f64 = 0.5;
+
+/// How thick a sacrificial bridge is, in mm: whole layers of the target's
+/// print settings, so the slicer draws exactly those. `layer_mm` is the
+/// layer height, where the target's printer holds one for its nozzle.
+pub fn sacrificial_mm(layer_mm: Option<f64>, nozzle_mm: f64) -> f64 {
+    step(SACRIFICIAL_LAYERS * layer_mm.unwrap_or(LAYER_NOZZLES * nozzle_mm))
+}
+
 /// The steps per mm a size is kept to: a micrometre, well below what a
 /// printer makes and above the rounding noise of adding table values
 /// (NF-21).
@@ -158,6 +204,22 @@ impl FitValue {
             Self::Loose => table.clearance_mm(FitClass::Loose),
             Self::HoleShrink => table.hole_shrink_mm,
         }
+    }
+}
+
+impl HoleKind {
+    /// Whether a hole of this kind may have a roof ([`ROOF_LEAN_DEG`]): one
+    /// that a screw only passes. An insert, a thread and a bearing hold on
+    /// to the wall all round, so theirs stays round.
+    pub fn takes_roof(self) -> bool {
+        matches!(self, Self::Clearance | Self::CaptiveNut)
+    }
+
+    /// Whether a sacrificial bridge ([`SACRIFICIAL_LAYERS`]) can close a hole
+    /// of this kind where it gets narrower, or over its floor. An insert's
+    /// and a tapped hole take a metal part right from the face.
+    pub fn takes_bridge(self) -> bool {
+        matches!(self, Self::Clearance | Self::CaptiveNut | Self::BearingSeat)
     }
 }
 

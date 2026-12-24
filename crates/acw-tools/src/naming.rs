@@ -71,7 +71,7 @@ pub fn free(model: &ProjectState, part: &str, name: &str) -> Result<(), ToolErro
         None => Ok(()),
         Some(other) => Err(ToolError::invalid(
             "name",
-            format!("part {other:?} is called {name:?} already; pick another name"),
+            format!("part {other:?} has this name already; pick another one"),
         )),
     }
 }

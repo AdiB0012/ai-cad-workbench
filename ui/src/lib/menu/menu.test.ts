@@ -136,7 +136,7 @@ describe('schema', () => {
     expect(plain.refused).toEqual(['size']);
     const insert = rulesOf(hole, { kind: 'heat_insert' });
     expect(insert.required).toContain('size');
-    expect(insert.refused).toEqual(['diameter_mm', 'depth_mm']);
+    expect(insert.refused).toEqual(['diameter_mm', 'depth_mm', 'roof', 'bridge']);
     expect(rulesOf(hole, { kind: 'clearance' }).refused).toEqual(['diameter_mm']);
     expect(rulesOf(hole, { kind: 'clearance' }).words).toEqual({});
     // A length that is not there yet is not a cut through the body.
@@ -271,8 +271,8 @@ describe('a tool form', () => {
     const start = startValues(form, PART, 'Hole');
     const shown = (values: object) => shownFields(form, { ...start, ...values }).map((f) => `${f.name}${f.required ? '*' : ''}`);
     expect(start.kind).toBe('plain');
-    expect(shown({})).toEqual(['kind*', 'diameter_mm*', 'depth_mm', 'at*']);
-    expect(shown({ kind: 'clearance' })).toEqual(['kind*', 'size*', 'depth_mm', 'at*']);
+    expect(shown({})).toEqual(['kind*', 'diameter_mm*', 'bridge', 'depth_mm', 'at*']);
+    expect(shown({ kind: 'clearance' })).toEqual(['kind*', 'size*', 'bridge', 'depth_mm', 'at*']);
     expect(shown({ kind: 'heat_insert' })).toEqual(['kind*', 'size*', 'at*']);
     // What was typed for another kind is not sent.
     const values = { ...start, kind: 'heat_insert', size: 'M3', diameter_mm: '4', depth_mm: 'through', at: ['10', '-5.5'] };
@@ -346,7 +346,6 @@ describe('a tool form', () => {
       on: { face: 'base.end' },
       kind: 'nut',
       size: 'M3',
-      reverse: false,
       at: [{ id: 'p1', at_mm: [10, -5.5] }],
     });
     expect(holds(tool('add_standard_part').input, nut)).toBe(true);

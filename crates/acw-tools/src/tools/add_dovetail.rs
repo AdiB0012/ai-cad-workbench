@@ -44,11 +44,9 @@ pub struct AddDovetailInput {
     /// ends by the fit, so the tail fits its whole length.
     pub to_mm: Point,
     pub end: DovetailEnd,
-    /// The tail's height, the same for both ends; the rules engine makes
-    /// the slot deeper by the fit.
+    /// The tail's height.
     pub depth_mm: PositiveLength,
-    /// The width at the face, the same for both ends; 4 times the depth
-    /// when left out.
+    /// The width at the face; 4 times the depth when left out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub width_mm: Option<PositiveLength>,
     pub fit: FitClass,

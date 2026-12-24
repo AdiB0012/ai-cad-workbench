@@ -1,11 +1,16 @@
-// Guided recovery in words (F-214, UC-11): what failed and where, what each
-// fix does, and the history step an accepted fix makes. The core sends all
-// of it as data; this only words it in the UI's language (NF-19).
-import type { Fix, FixSize, FixesView, ToolError } from './core';
+// Fixes in words, for guided recovery (F-214, UC-11) and for what a print
+// check finds (F-505): what failed and where, what each fix does, and the
+// history step an accepted fix makes. The core sends all of it as data; this
+// only words it in the UI's language (NF-19).
+import { resultLabel } from './checks';
+import type { CheckResult, Fix, FixSize, FixesView, ToolError } from './core';
 import { locale, type MessageKey } from './i18n/index.svelte';
 import { featureName, partName } from './names.svelte';
 
 type Translate = (key: MessageKey, params?: Record<string, string | number>) => string;
+
+/** How much of the view the card with the fixes covers at the right, with its margin, in CSS pixels. */
+export const FIX_CARD_PX = 352;
 
 /** "a", "a and b" or "a, b and c", as the language joins them. */
 function listed(items: string[]): string {
@@ -36,6 +41,10 @@ function sizeText(part: string, size: FixSize, t: Translate): string {
   const names: Record<string, MessageKey> = {
     radius: 'fix.size.radius',
     thickness: 'fix.size.thickness',
+    width: 'fix.size.width',
+    length: 'fix.size.length',
+    d: 'fix.size.diameter',
+    across_flats: 'fix.size.acrossFlats',
     height: 'fix.size.height',
     depth: 'fix.size.depth',
   };
@@ -46,11 +55,17 @@ function sizeText(part: string, size: FixSize, t: Translate): string {
   return size.expression ? t('fix.sizeOf', { ...values, expression: size.expression }) : t('fix.size', values);
 }
 
+/** The part the fixes are for. */
+export function fixedPart(view: Pick<FixesView, 'error' | 'finding'>): string {
+  return view.error?.part ?? view.finding?.part ?? '';
+}
+
 /** What a fix of `part` does. */
 export function fixText(part: string, fix: Fix, t: Translate): string {
   const name = (feature: string) => featureName(part, feature);
   switch (fix.kind) {
     case 'smaller':
+    case 'thicker':
       return t('fix.smaller', { sizes: listed(fix.sizes.map((size) => sizeText(part, size, t))) });
     case 'repick':
       return t('fix.repick', { features: listed(fix.features.map(name)), face: fix.face, reference: fix.reference });
@@ -60,17 +75,31 @@ export function fixText(part: string, fix: Fix, t: Translate): string {
       return t(fix.place === 'before' ? 'fix.before' : 'fix.after', { feature: name(fix.feature), other: name(fix.other) });
     case 'remove':
       return t('fix.remove', { features: listed(fix.features.map((f) => featureName(f.part, f.feature))) });
+    case 'roof':
+      return t(fix.shape === 'flat' ? 'fix.roofFlat' : 'fix.roofTeardrop', { holes: listed(fix.holes.map(name)) });
+    case 'chamfer':
+      return t('fix.chamfer', { fillets: listed(fix.fillets.map(name)) });
+    case 'bridge':
+      return t('fix.bridge', { holes: listed(fix.holes.map(name)) });
+    case 'turn':
+      return fix.face ? t('fix.turnFace', { face: fix.face }) : t('fix.turnUp', { up: fix.up ?? '' });
   }
 }
 
-/** What becomes of the refused change, or `null` when there was none. */
+/** Whether the core looks for fixes of `result` (F-505): a pass needs none, and a note, such as a sharp corner, is the design's own choice. */
+export function fixable(result: CheckResult): boolean {
+  return result.status === 'warn' || result.status === 'fail';
+}
+
+/** What becomes of the refused change, or what the print check says after the fix; `null` without either. */
 export function fateText(fix: Fix, t: Translate): string | null {
+  if (fix.result) return fixable(fix.result) ? t('fix.left', { finding: resultLabel(fix.result) }) : t('fix.passes');
   if (!fix.change) return null;
   return t(`fix.change.${fix.change}`);
 }
 
 /** The history step an accepted fix makes: the change with what fixed it, or the fix alone where it corrects or replaces the change. */
-export function stepText(view: Pick<FixesView, 'change' | 'error'>, fix: Fix, t: Translate): string {
-  const text = fixText(view.error.part ?? '', fix, t);
+export function stepText(view: Pick<FixesView, 'change' | 'error' | 'finding'>, fix: Fix, t: Translate): string {
+  const text = fixText(fixedPart(view), fix, t);
   return view.change !== null && fix.change === 'kept' ? t('fix.step', { change: view.change, fix: text }) : text;
 }

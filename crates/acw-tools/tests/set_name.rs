@@ -247,9 +247,9 @@ fn a_feature_has_a_name_too_and_an_edit_keeps_it() {
 fn two_parts_never_share_a_name() {
     let mut path = project();
     for (name, says) in [
-        ("Lid", "part \"lid\" is called \"Lid\" already"),
-        ("LID", "part \"lid\" is called"),
-        (" lid ", "part \"lid\" is called"),
+        ("Lid", "part \"lid\" has this name already"),
+        ("LID", "part \"lid\" has this name"),
+        (" lid ", "part \"lid\" has this name"),
     ] {
         let taken = json!({ "part": "motor_mount", "name": name });
         refused(hand(&mut path, "set_name", &taken), "name", says);
@@ -273,7 +273,7 @@ fn two_parts_never_share_a_name() {
     refused(
         hand(&mut path, "set_name", &json!({ "part": "lid" })),
         "name",
-        "part \"motor_mount\" is called",
+        "part \"motor_mount\" has this name",
     );
 }
 

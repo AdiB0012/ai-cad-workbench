@@ -431,7 +431,11 @@ def combine(replay: Replay, feature: str, body_name: str, operation: str,
         raise RebuildError("INVALID_INPUT", feature, f"unknown operation {operation!r}")
     builder = makers[operation]()
     builder.SetArguments(_shapes([body.shape]))
-    builder.SetTools(_shapes([tool]))
+    # The solids of a tool may overlap, as two holes of one feature do whose
+    # roofs meet. The kernel takes each argument to be sound in itself: in one
+    # compound it would drop one of the two without a word.
+    solids = subshapes(tool, TopAbs_SOLID)
+    builder.SetTools(_shapes(solids if len(solids) > 1 else [tool]))
     builder.Build()
     if not builder.IsDone():
         raise RebuildError("KERNEL_FAILED", feature, f"the {operation} failed in the kernel")
@@ -1277,6 +1281,17 @@ def do_hole(replay: Replay, f: dict[str, Any]) -> None:
     - a bearing seat's opening, `opening_d_mm` wide, through the floor of
       the seat. The seat's floor, where the bearing sits, is
       `f[<id>].seat`, and the opening's wall `f[<id>].opening`.
+
+    With an `outline` the hole is not round but as the core draws it around
+    each point, in the face's frame: a round side, `f[<id>].wall`, and the
+    flat ones of its roof, `f[<id>].roof` (F-505).
+
+    With `bridge_mm` a layer that thick closes the narrower hole over a
+    counterbore, so that its ceiling prints as one bridge (F-505): between a
+    nut's pocket and its screw hole, between a bearing's seat and its
+    opening, over a blind hole's floor where another hole runs on, and at
+    the mouth of a hole that runs through. The layer's inner side is
+    `f[<id>].bridge`.
     """
     fid = f["id"]
     kind = f.get("kind")
@@ -1289,12 +1304,19 @@ def do_hole(replay: Replay, f: dict[str, Any]) -> None:
     faces = replay.named(body, on["face"], _expect(on, fid), fid)
     frame = planar_frame(faces, fid, on["face"])
     radius = _length(f, "diameter_mm") / 2
+    outline = _corners(f) if "outline" in f else None
+    bridge = _length(f, "bridge_mm") if "bridge_mm" in f else 0.0
     points = _points(replay, f, frame, on["face"])
     through = f.get("through", False)
     depth = _through_depth(body) if through else _length(f, "depth_mm")
     seat = kind == "bearing_seat"
     if seat and through:
         raise RebuildError("INVALID_INPUT", fid, "a bearing seat stops at its shoulder")
+    # A hole that runs through starts behind its bridge: at the face, or at
+    # the floor of the nut's pocket.
+    start = 0.0
+    if bridge and through:
+        start = bridge + (_length(f, "nut_depth_mm") if kind == "captive_nut" else 0.0)
     outward = gp_Dir(*frame.normal)
     names = Names()
     tools: list[TopoDS_Shape] = []
@@ -1305,19 +1327,19 @@ def do_hole(replay: Replay, f: dict[str, Any]) -> None:
                 "INVALID_INPUT", fid,
                 f"point {pid!r} at {_at(point)} lies off the face it is drilled into",
                 reference=on["face"])
-        maker = BRepPrimAPI_MakeCylinder(gp_Ax2(point, outward.Reversed()), radius, depth)
-        maker.Build()
-        if not maker.IsDone():
-            raise RebuildError("KERNEL_FAILED", fid, f"the kernel made no hole at {pid!r}")
-        cylinder = maker.Cylinder()
-        names.add(f"{fid}[{pid}].wall", [cylinder.LateralFace()])
+        drilled = _drill(fid, pid, frame, point, start, depth, radius, outline)
+        names.add(f"{fid}[{pid}].wall", drilled.wall)
+        if drilled.roof:
+            names.add(f"{fid}[{pid}].roof", drilled.roof)
+        if start:
+            names.add(f"{fid}[{pid}].bridge", drilled.near)
         floor = None
         if not through:
-            # The cylinder's far end is the hole's floor: a bearing seat's
-            # shoulder, where the bearing sits.
+            # The hole's far end is its floor: a bearing seat's shoulder,
+            # where the bearing sits.
             floor = f"{fid}[{pid}].{'seat' if seat else 'floor'}"
-            names.add(floor, [cylinder.TopFace()])
-        tools.append(maker.Shape())
+            names.add(floor, drilled.far)
+        tools.append(drilled.shape)
         anchors.append(Anchor(f"{fid}[{pid}]", point, outward, floor, kind=kind,
                               radius=radius))
     combine(replay, fid, body_name, "cut", _compound(tools), names, anchors=anchors)
@@ -1325,8 +1347,109 @@ def do_hole(replay: Replay, f: dict[str, Any]) -> None:
     if kind == "captive_nut":
         _nut_pockets(replay, f, body_name, frame, points)
     elif seat:
-        _seat_openings(replay, f, body_name, outward, points)
+        _seat_openings(replay, f, body_name, frame, points, bridge)
+    elif bridge and not through:
+        _close_over(replay, fid, kind, body_name, frame, points, (depth, bridge, radius, outline))
+    if bridge:
+        _bridged(replay.body(body_name, fid), fid, kind, [pid for pid, _ in points], through)
     replay.holes[fid] = (points, outward)
+
+
+@dataclass(frozen=True)
+class _Drilled:
+    """A hole's tool, and the faces that bound it."""
+
+    shape: TopoDS_Shape
+    wall: list[TopoDS_Face]
+    roof: list[TopoDS_Face]
+    # The end toward the face the hole starts from, and the one inside.
+    near: list[TopoDS_Face]
+    far: list[TopoDS_Face]
+
+
+def _drill(fid: str, pid: str, frame: Frame, point: gp_Pnt, start: float, depth: float,
+           radius: float,
+           outline: list[tuple[list[float], list[float] | None, str | None]] | None) -> _Drilled:
+    """What a hole at `point` takes from the part, or fills: from `start`
+    under the face on, `depth` long. It is round, or has the `outline` the
+    core draws around the point in the face's frame."""
+    inward = gp_Dir(*frame.normal).Reversed()
+    begin = point.Translated(gp_Vec(inward).Multiplied(start))
+    if outline is None:
+        maker = BRepPrimAPI_MakeCylinder(gp_Ax2(begin, inward), radius, depth)
+        maker.Build()
+        if not maker.IsDone():
+            raise RebuildError("KERNEL_FAILED", fid, f"the kernel made no hole at {pid!r}")
+        cylinder = maker.Cylinder()
+        return _Drilled(maker.Shape(), [cylinder.LateralFace()], [], [cylinder.BottomFace()],
+                        [cylinder.TopFace()])
+    x, y = gp_Vec(gp_Dir(*frame.x)), gp_Vec(gp_Dir(*frame.y))
+
+    def at(place: list[float]) -> gp_Pnt:
+        return begin.Translated(x.Multiplied(place[0]).Added(y.Multiplied(place[1])))
+
+    shape, made = _prism(
+        fid, f"hole at {pid!r}",
+        [(at(place), None if via is None else at(via), role) for place, via, role in outline],
+        gp_Vec(inward).Multiplied(depth))
+    return _Drilled(shape, made.get("wall", []), made.get("roof", []), made["start"], made["end"])
+
+
+def _close_over(replay: Replay, fid: str, kind: str, body_name: str, frame: Frame,
+                points: list[tuple[str, gp_Pnt]],
+                over: tuple[float, float, float,
+                            list[tuple[list[float], list[float] | None, str | None]] | None],
+                ) -> None:
+    """The layer over the floor of a blind hole, which closes what other
+    holes cut out there."""
+    depth, thickness, radius, outline = over
+    _closed_round(replay.body(body_name, fid), fid, [f"{fid}[{pid}]" for pid, _ in points])
+    outward = gp_Dir(*frame.normal)
+    names = Names()
+    tools: list[TopoDS_Shape] = []
+    anchors: list[Anchor] = []
+    for pid, point in points:
+        layer = _drill(fid, pid, frame, point, depth, thickness, radius, outline)
+        names.add(f"{fid}[{pid}].floor", layer.near)
+        names.add(f"{fid}[{pid}].bridge", layer.far)
+        tools.append(layer.shape)
+        anchors.append(Anchor(f"{fid}[{pid}]", point, outward, kind=kind, follows=True))
+    combine(replay, fid, body_name, "add", _compound(tools), names, anchors=anchors)
+
+
+def _closed_round(body: Body, fid: str, holes: list[str]) -> None:
+    """Stop where a counterbore's floor runs out at the side, over the part's
+    edge or into another cut: a layer over it would stand out there, held on
+    nothing."""
+    walls = ShapeSet(edge for hole in holes for role in ("wall", "roof")
+                     for face in body.names.faces.get(f"{hole}.{role}", [])
+                     for edge in edges_of(face))
+    for hole in holes:
+        for floor in body.names.faces.get(f"{hole}.floor", []):
+            border = edges_of(BRepTools.OuterWire_s(floor))
+            if any(walls.find(edge) is None for edge in border):
+                raise RebuildError(
+                    "INVALID_INPUT", fid,
+                    f"hole {hole} is open at its side, so its bridge has nothing to hold on to "
+                    "there; move the hole further into the part, or leave the bridge out")
+
+
+def _bridged(body: Body, fid: str, kind: str, points: list[str], through: bool) -> None:
+    """Stop where a hole's bridge closes nothing: the layer would be there in
+    the model's words alone, and nobody would drill it out."""
+    counts = body.names.counts()
+    for pid in points:
+        if counts.get(f"{fid}[{pid}].bridge", 0):
+            continue
+        where = f"hole {fid}[{pid}] has a bridge that closes nothing"
+        if through or kind in ("captive_nut", "bearing_seat"):
+            raise RebuildError("INVALID_INPUT", fid,
+                               f"{where}: the part ends within that layer; make it thicker "
+                               "there, or leave the bridge out")
+        raise RebuildError("INVALID_INPUT", fid,
+                           f"{where}: no narrower hole runs on over its floor at this place in "
+                           "the feature list; put this hole after that one, or leave the bridge "
+                           "out")
 
 
 def _nut_pockets(replay: Replay, f: dict[str, Any], body_name: str, frame: Frame,
@@ -1451,26 +1574,28 @@ def do_standard_part(replay: Replay, f: dict[str, Any]) -> None:
     _stand(replay, fid, solids, names)
 
 
-def _seat_openings(replay: Replay, f: dict[str, Any], body_name: str, outward: gp_Dir,
-                   points: list[tuple[str, gp_Pnt]]) -> None:
-    """A bearing seat's opening through its shoulder at each point."""
+def _seat_openings(replay: Replay, f: dict[str, Any], body_name: str, frame: Frame,
+                   points: list[tuple[str, gp_Pnt]], bridge: float) -> None:
+    """A bearing seat's opening through its shoulder at each point, from
+    `bridge` over the seat on."""
     fid = f["id"]
     radius = _length(f, "opening_d_mm") / 2
     if radius >= f["diameter_mm"] / 2:
         raise RebuildError("INVALID_INPUT", fid,
                            "the opening must be narrower than the seat, or the bearing has "
                            "no shoulder to sit on")
+    start = f["depth_mm"] + bridge if bridge else 0.0
     length = _through_depth(replay.body(body_name, fid))
+    outward = gp_Dir(*frame.normal)
     names = Names()
     tools: list[TopoDS_Shape] = []
     anchors: list[Anchor] = []
     for pid, point in points:
-        maker = BRepPrimAPI_MakeCylinder(gp_Ax2(point, outward.Reversed()), radius, length)
-        maker.Build()
-        if not maker.IsDone():
-            raise RebuildError("KERNEL_FAILED", fid, f"the kernel made no opening at {pid!r}")
-        names.add(f"{fid}[{pid}].opening", [maker.Cylinder().LateralFace()])
-        tools.append(maker.Shape())
+        drilled = _drill(fid, pid, frame, point, start, length, radius, None)
+        names.add(f"{fid}[{pid}].opening", drilled.wall)
+        if bridge:
+            names.add(f"{fid}[{pid}].bridge", drilled.near)
+        tools.append(drilled.shape)
         anchors.append(Anchor(f"{fid}[{pid}]", point, outward, kind="bearing_seat",
                               follows=True))
     combine(replay, fid, body_name, "cut", _compound(tools), names, anchors=anchors)
@@ -1583,6 +1708,8 @@ def _place(replay: Replay, fid: str, body_name: str, items: list[Copyable],
                     f"copy {anchor.label} lands at {_at(anchor.point)}, outside every face "
                     f"of body {body_name!r} that faces its way")
             covers = covers and landed == "around"
+        if item.operation == "add" and any(name.endswith(".bridge") for name in item.names):
+            _closed_round(body, fid, [anchor.label for anchor in anchors])
         solids, volume = len(subshapes(body.shape, TopAbs_SOLID)), _volume(body.shape)
         combine(replay, fid, body_name, item.operation, mover.Shape(), names, anchors=anchors)
         body = replay.body(body_name, fid)

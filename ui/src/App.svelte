@@ -424,6 +424,7 @@
     width: min(420px, max(220px, 100% - 356px));
   }
   /* At the side, so a fix's ghost stays in view (F-214), below the view menu. */
+  /* The card covers FIX_CARD_PX of the view. */
   .fixes {
     position: absolute;
     top: 52px;

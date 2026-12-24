@@ -16,12 +16,11 @@ use serde_json::json;
 use crate::registry::{Example, Problem, Tool, Validate};
 use crate::spec::{Effect, Group, Risk, Runs, ToolSpec};
 use crate::tools::add_extrude::FEATURE_ERRORS;
-use crate::types::{BBox, FaceRef, Id, Intent, Point, PositiveLength, Value, ValueVisitor};
+use crate::types::{BBox, FaceRef, Id, Intent, Point, PositiveLength, Roof, Value, ValueVisitor};
 
 pub struct AddHole;
 
-/// The kinds of hole. Every kind but `plain` gets its numbers from the fit
-/// table.
+/// Every kind but `plain` gets its numbers from the fit table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 #[schemars(inline)]
@@ -43,10 +42,22 @@ impl HoleKind {
             Self::HeatInsert | Self::Tapped | Self::CaptiveNut | Self::BearingSeat
         )
     }
+
+    /// Kinds that may have a roof (F-505): what they take does not hold on
+    /// to the round wall all the way round.
+    pub fn takes_roof(self) -> bool {
+        matches!(self, Self::Plain | Self::Clearance | Self::CaptiveNut)
+    }
+
+    /// Kinds that a sacrificial bridge can close (F-505): an insert and a
+    /// tapped hole take their part right from the face.
+    pub fn takes_bridge(self) -> bool {
+        !matches!(self, Self::HeatInsert | Self::Tapped)
+    }
 }
 
-/// One point in the plane's frame, such as a hole's centre. Its id names the
-/// faces made there (Appendix B, 5.1).
+/// A point in the plane's frame. Its id names the faces made there
+/// (Appendix B, 5.1).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(inline)]
@@ -270,6 +281,13 @@ pub struct AddHoleInput {
     /// table.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub depth_mm: Option<Depth>,
+    /// Only for plain, clearance and captive_nut holes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub roof: Option<Roof>,
+    /// One layer closes the narrower hole over a counterbore, nut or seat,
+    /// so that it prints without support; drilled out after the print.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub bridge: bool,
 }
 
 /// The rules across fields, in the schema as in [`Validate`].
@@ -287,6 +305,16 @@ fn hole_rules(schema: &mut Schema) {
                     "enum": ["heat_insert", "tapped", "captive_nut", "bearing_seat"]
                 } } },
                 "then": { "not": { "required": ["depth_mm"] } }
+            },
+            {
+                "if": { "properties": { "kind": {
+                    "enum": ["heat_insert", "tapped", "bearing_seat"]
+                } } },
+                "then": { "not": { "required": ["roof"] } }
+            },
+            {
+                "if": { "properties": { "kind": { "enum": ["heat_insert", "tapped"] } } },
+                "then": { "properties": { "bridge": { "const": false } } }
             }
         ]),
     );
@@ -327,6 +355,20 @@ impl Validate for AddHoleInput {
             return Err(Problem::new(
                 "depth_mm",
                 "the rules engine takes this kind's depth from the fit table; leave depth_mm out",
+            ));
+        }
+        // F-505: what sits in the hole decides which shapes it can have.
+        if self.roof.is_some() && !self.kind.takes_roof() {
+            return Err(Problem::new(
+                "roof",
+                "only a plain, a clearance and a captive_nut hole take a roof: an insert, a \
+                 thread and a bearing hold on to a round wall",
+            ));
+        }
+        if self.bridge && !self.kind.takes_bridge() {
+            return Err(Problem::new(
+                "bridge",
+                "an insert and a thread start right at the face, so no layer can close their hole",
             ));
         }
         match &self.at {
@@ -378,6 +420,9 @@ pub struct HoleMeasure {
     /// A bearing seat's opening through its shoulder
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub opening_d_mm: Option<f64>,
+    /// How thick the layer is that closes a hole with a bridge
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bridge_mm: Option<f64>,
     /// Where the numbers came from, such as default:bambu-lab-p1s/petg; input
     /// for a plain hole, whose diameter the call gives
     pub fit_source: String,
@@ -395,8 +440,8 @@ impl Tool for AddHole {
         risk: Risk::Safe,
         executor: &[Runs::Rules, Runs::Worker],
         fit_critical: true,
-        summary: "Holes by kind (F-503). The AI names the kind and size; the rules engine takes the diameter from the part's fit table in targets.lock, and for inserts, tapped holes, captive nuts and bearing seats the depth too (AD-04, AD-13). Only a plain hole takes a diameter.",
-        requirements: &["F-503", "F-501", "F-101"],
+        summary: "Holes by kind (F-503). The rules engine takes the diameter from the part's fit table, and for inserts, tapped holes, captive nuts and bearing seats the depth too (AD-04, AD-13). Only a plain hole takes a diameter.",
+        requirements: &["F-503", "F-501", "F-101", "F-505"],
         errors: &FEATURE_ERRORS,
     };
     type Input = AddHoleInput;

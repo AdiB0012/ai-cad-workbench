@@ -288,6 +288,27 @@
       "minLength": 3,
       "maxLength": 300
     },
+    "roof": {
+      "type": "object",
+      "required": [
+        "shape",
+        "toward_deg"
+      ],
+      "additionalProperties": false,
+      "description": "Closes a hole that prints on its side without support (F-505). Its size stays.",
+      "properties": {
+        "shape": {
+          "enum": [
+            "teardrop",
+            "flat"
+          ]
+        },
+        "toward_deg": {
+          "description": "The way up as it prints, from the frame's first axis.",
+          "$ref": "#/$defs/angle_deg"
+        }
+      }
+    },
     "entity": {
       "type": "object",
       "required": [
@@ -349,6 +370,9 @@
             },
             "d_mm": {
               "$ref": "#/$defs/positive_length_mm"
+            },
+            "roof": {
+              "$ref": "#/$defs/roof"
             }
           }
         },
@@ -625,7 +649,7 @@
       "executor": [
         "worker"
       ],
-      "summary": "Exact measurements of named faces and edges, a part or two parts, from the kernel, never from the mesh (F-109). diameter also gives a hole's depth or a pin's length; axis_distance is between the centres of two holes, or from one to a side.",
+      "summary": "Exact measurements of named faces and edges, a part or two parts (F-109). diameter also gives a hole's depth or a pin's length; axis_distance is between the centres of two holes, or from one to a side.",
       "requirements": [
         "F-109",
         "F-201"
@@ -1351,7 +1375,7 @@
           },
           "name": {
             "$ref": "#/$defs/display_name",
-            "description": "What the user calls it, when its id does not read so, such as in another language."
+            "description": "What the user calls it, where its id does not say so."
           }
         }
       },
@@ -4816,7 +4840,7 @@
         "core",
         "worker"
       ],
-      "summary": "Put a part in its place in the project, on an element of the skeleton, or take it out (F-111). It says where the part stands, not what it is: the part's geometry and version stay. A part may stand in several places, such as one wheel at four corners.",
+      "summary": "Put a part in its place in the project, on an element of the skeleton, or take it out (F-111). The part's geometry and version stay. A part may stand in several places, such as one wheel at four corners.",
       "requirements": [
         "F-111",
         "F-117",
@@ -5006,11 +5030,12 @@
       ],
       "feature_type": "hole",
       "fit_critical": true,
-      "summary": "Holes by kind (F-503). The AI names the kind and size; the rules engine takes the diameter from the part's fit table in targets.lock, and for inserts, tapped holes, captive nuts and bearing seats the depth too (AD-04, AD-13). Only a plain hole takes a diameter.",
+      "summary": "Holes by kind (F-503). The rules engine takes the diameter from the part's fit table, and for inserts, tapped holes, captive nuts and bearing seats the depth too (AD-04, AD-13). Only a plain hole takes a diameter.",
       "requirements": [
         "F-503",
         "F-501",
-        "F-101"
+        "F-101",
+        "F-505"
       ],
       "input": {
         "type": "object",
@@ -5102,6 +5127,14 @@
                 "$ref": "#/$defs/positive_length_mm"
               }
             ]
+          },
+          "roof": {
+            "description": "Only for plain, clearance and captive_nut holes.",
+            "$ref": "#/$defs/roof"
+          },
+          "bridge": {
+            "type": "boolean",
+            "description": "One layer closes the narrower hole over a counterbore, nut or seat, so that it prints without support; drilled out after the print."
           }
         },
         "allOf": [
@@ -5152,6 +5185,45 @@
                 "required": [
                   "depth_mm"
                 ]
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "heat_insert",
+                    "tapped",
+                    "bearing_seat"
+                  ]
+                }
+              }
+            },
+            "then": {
+              "not": {
+                "required": [
+                  "roof"
+                ]
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "heat_insert",
+                    "tapped"
+                  ]
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "bridge": {
+                  "const": false
+                }
               }
             }
           }
@@ -5205,6 +5277,10 @@
           "opening_d_mm": {
             "type": "number",
             "description": "A bearing seat's opening through its shoulder"
+          },
+          "bridge_mm": {
+            "type": "number",
+            "description": "How thick the layer is that closes a hole with a bridge"
           },
           "fit_source": {
             "type": "string",
@@ -5311,7 +5387,7 @@
       ],
       "feature_type": "pin",
       "fit_critical": true,
-      "summary": "Pin joints by size and fit class (F-503). Each end is a call on its own part, with the same diameter, length and fit: end pin builds the pins as given; end hole cuts the holes they go into, which the rules engine makes wider and deeper by the fit from the part's fit table in targets.lock (AD-04, AD-13).",
+      "summary": "Pin joints by size and fit class (F-503). Each end is a call on its own part, with the same diameter, length and fit: end pin builds the pins as given; end hole cuts the holes they go into, wider and deeper by the fit.",
       "requirements": [
         "F-503",
         "F-501",
@@ -6541,7 +6617,7 @@
         "worker"
       ],
       "fit_critical": true,
-      "summary": "Joins two pieces where they meet, such as the halves of a split part (F-507): one call builds both sides. The app places the joint along the cut and sizes it, with the clearance from each part's fit table (AD-04, AD-13). Ask suggest_joints first which kinds fit.",
+      "summary": "Joins two pieces where they meet, such as the halves of a split part (F-507): one call builds both sides. The app places the joint along the cut and sizes it, with its clearance. Ask suggest_joints first which kinds fit.",
       "requirements": [
         "F-507",
         "F-503",
@@ -7164,12 +7240,13 @@
         "worker",
         "rules"
       ],
-      "summary": "Print checks of a part against its target, as it lies on the plate (F-504, F-802).",
+      "summary": "Print checks of a part against its target, as it lies on the plate (F-504, F-505, F-802).",
       "requirements": [
         "F-504",
         "F-802",
         "F-801",
-        "F-506"
+        "F-506",
+        "F-505"
       ],
       "input": {
         "type": "object",
@@ -7204,6 +7281,10 @@
               "best"
             ],
             "description": "Default: as set_orientation laid the part down, or as modeled. best: as laid down; if it was not, the way score_orientations puts first (F-506)."
+          },
+          "fixes": {
+            "type": "boolean",
+            "description": "Also list the fixes that work for each finding (F-505). Only without orientation: they are for the part as it lies."
           }
         }
       },
@@ -7370,6 +7451,150 @@
               ]
             },
             "description": "The checks whose warning the user accepted (accept_warning): it holds the part no more. Left out when there is none."
+          },
+          "fixes": {
+            "type": "array",
+            "description": "With fixes: what the app tried on a copy of the part and what worked, for each finding that is not accepted, the best first. After a fix no check finds anything new (F-505).",
+            "items": {
+              "type": "object",
+              "required": [
+                "check",
+                "label",
+                "calls"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "check": {
+                  "enum": [
+                    "overhang",
+                    "horizontal_hole",
+                    "bridge",
+                    "island",
+                    "trapped_volume",
+                    "min_wall",
+                    "smallest_feature",
+                    "sharp_corner",
+                    "build_volume"
+                  ]
+                },
+                "label": {
+                  "type": "string",
+                  "description": "What it does, in one sentence"
+                },
+                "left": {
+                  "type": "object",
+                  "required": [
+                    "check",
+                    "status"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "check": {
+                      "enum": [
+                        "overhang",
+                        "horizontal_hole",
+                        "bridge",
+                        "island",
+                        "trapped_volume",
+                        "min_wall",
+                        "smallest_feature",
+                        "sharp_corner",
+                        "build_volume"
+                      ]
+                    },
+                    "status": {
+                      "enum": [
+                        "pass",
+                        "note",
+                        "warn",
+                        "fail"
+                      ]
+                    },
+                    "value_mm": {
+                      "type": "number"
+                    },
+                    "limit_mm": {
+                      "type": "number"
+                    },
+                    "count": {
+                      "type": "integer",
+                      "description": "How many there are: of island the places that start in mid-air, of trapped_volume the hollows, of sharp_corner the pairs of faces that meet at one"
+                    },
+                    "angle_deg": {
+                      "type": "number",
+                      "description": "overhang: the steepest overhang, from the vertical"
+                    },
+                    "limit_deg": {
+                      "type": "number",
+                      "description": "overhang: the limit, from the vertical"
+                    },
+                    "faces": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "The faces past the limit, by name, sorted"
+                    },
+                    "unnamed_count": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "description": "How many more faces are past the limit that no feature named; left out when there are none"
+                    },
+                    "excess_mm": {
+                      "type": "array",
+                      "items": {
+                        "type": "number"
+                      },
+                      "description": "build_volume, on a fail: how far the part's box reaches past the usable volume along X, Y and Z, as it lies; 0 along an axis that fits"
+                    },
+                    "size_mm": {
+                      "type": "array",
+                      "items": {
+                        "type": "number"
+                      },
+                      "description": "build_volume: the box of the part as it lies, along X, Y and Z: X and Y on the plate, Z up"
+                    },
+                    "usable_mm": {
+                      "type": "array",
+                      "items": {
+                        "type": "number"
+                      },
+                      "description": "build_volume: the usable volume of the target's printer along X, Y and Z"
+                    },
+                    "zones": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "build_volume, on a warning: the exclusion zones that leave the box no place on the plate"
+                    },
+                    "turned": {
+                      "type": "boolean",
+                      "description": "build_volume: true when the box fits only turned a quarter turn about Z"
+                    }
+                  },
+                  "description": "What the check still finds after it, as one of the results; left out when it passes"
+                },
+                "calls": {
+                  "type": "array",
+                  "description": "The calls that make it, in order",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "tool",
+                      "input"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "tool": {
+                        "type": "string"
+                      },
+                      "input": {}
+                    }
+                  }
+                }
+              }
+            }
           }
         }
       },

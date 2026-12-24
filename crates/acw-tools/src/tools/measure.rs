@@ -155,7 +155,7 @@ impl Tool for Measure {
         risk: Risk::Safe,
         executor: &[Runs::Worker],
         fit_critical: false,
-        summary: "Exact measurements of named faces and edges, a part or two parts, from the kernel, never from the mesh (F-109). diameter also gives a hole's depth or a pin's length; axis_distance is between the centres of two holes, or from one to a side.",
+        summary: "Exact measurements of named faces and edges, a part or two parts (F-109). diameter also gives a hole's depth or a pin's length; axis_distance is between the centres of two holes, or from one to a side.",
         requirements: &["F-109", "F-201"],
         errors: &[
             ErrorCode::InvalidInput,

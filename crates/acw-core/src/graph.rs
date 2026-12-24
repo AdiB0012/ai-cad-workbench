@@ -449,6 +449,30 @@ pub struct Circle {
     pub centre: Point,
     /// The diameter.
     pub d: Quantity,
+    /// Flat sides in place of a stretch of the circle ([`Roof`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub roof: Option<Roof>,
+}
+
+/// How a round hole that lies on its side closes over as it prints (F-505).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RoofShape {
+    /// Two flat sides that meet in an edge.
+    Teardrop,
+    /// The same sides, cut off level at the height of the circle.
+    Flat,
+}
+
+/// A roof in place of a hole's round top, so that it prints without support
+/// (F-505). The hole keeps its size where it is round.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Roof {
+    pub shape: RoofShape,
+    /// Where the roof points, the way up as the part prints: an angle from
+    /// the frame's first axis toward its second.
+    pub toward: Quantity,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -754,6 +778,14 @@ feature_type!(
         pub diameter: Option<Quantity>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub depth: Option<Quantity>,
+        /// Only for a hole that nothing holds on to ([`Roof`]).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub roof: Option<Roof>,
+        /// One layer closes the narrower hole over a counterbore, so that
+        /// the counterbore prints without support; it is drilled out after
+        /// the print (F-505).
+        #[serde(default, skip_serializing_if = "is_false")]
+        pub bridge: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub fit_correction: Option<FitCorrection>,
     }

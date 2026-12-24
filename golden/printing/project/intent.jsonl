@@ -23,3 +23,14 @@
 {"at":"2026-12-23T00:00:00Z","author":"user","feature":"hollow","id":"p23","part":"hollow_over","schema_version":1,"text":"A closed hollow whose roof is just wider"}
 {"at":"2026-12-23T00:00:00Z","author":"user","feature":"post","id":"p24","part":"corner_ok","schema_version":1,"text":"A post whose foot runs out at 45 degrees"}
 {"at":"2026-12-23T00:00:00Z","author":"user","feature":"post","id":"p25","part":"corner_over","schema_version":1,"text":"A post whose foot runs out a little steeper"}
+{"at":"2026-12-24T00:00:00Z","author":"user","feature":"block","id":"p26","part":"roof_teardrop","schema_version":1,"text":"A block with a hole on its side"}
+{"at":"2026-12-24T00:00:00Z","author":"user","feature":"bore","id":"p27","part":"roof_teardrop","schema_version":1,"text":"A wide hole that prints on its side"}
+{"at":"2026-12-24T00:00:00Z","author":"user","feature":"block","id":"p28","part":"roof_flat","schema_version":1,"text":"A block with a hole on its side"}
+{"at":"2026-12-24T00:00:00Z","author":"user","feature":"bore","id":"p29","part":"roof_flat","schema_version":1,"text":"A wide hole that prints on its side"}
+{"at":"2026-12-24T00:00:00Z","author":"user","feature":"plate","id":"p30","part":"fillet_over","schema_version":1,"text":"A plate"}
+{"at":"2026-12-24T00:00:00Z","author":"user","feature":"round","id":"p31","part":"fillet_over","schema_version":1,"text":"Soft edges all along the front"}
+{"at":"2026-12-24T00:00:00Z","author":"user","feature":"plate","id":"p32","part":"wall_over","schema_version":1,"text":"A plate"}
+{"at":"2026-12-24T00:00:00Z","author":"user","feature":"rib","id":"p33","part":"wall_over","schema_version":1,"text":"A rib that is too thin to print well"}
+{"at":"2026-12-24T00:00:00Z","author":"user","feature":"plate","id":"p34","part":"counterbore_over","schema_version":1,"text":"A plate"}
+{"at":"2026-12-24T00:00:00Z","author":"user","feature":"screw","id":"p35","part":"counterbore_over","schema_version":1,"text":"The screw passes through"}
+{"at":"2026-12-24T00:00:00Z","author":"user","feature":"head","id":"p36","part":"counterbore_over","schema_version":1,"text":"The screw's head sinks into the underside"}
