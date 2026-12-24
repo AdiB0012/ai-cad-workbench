@@ -17,7 +17,7 @@ from acw_geometry import facets, rebuild
 from acw_geometry.errors import RebuildError
 from acw_geometry.export import model_bytes
 from acw_geometry.facets import open_faces, triangles
-from acw_geometry.rebuild import measure, rebuild_part
+from acw_geometry.rebuild import measure, rebuild_part, replay
 
 
 def square(side: float) -> list[dict[str, Any]]:
@@ -47,7 +47,9 @@ def exports(features: list[dict[str, Any]]) -> TopoDS_Shape:
     rebuild_part(part(*features))
     shape = built(features).shape
     model_bytes("test", {"main": shape}, "3mf")
-    assert mesh_volume(shape) == pytest.approx(measure(shape)["volume_mm3"], rel=1e-3)
+    # The mesher follows a face no closer than the kernel's own tolerance for
+    # its edges, which beside some fillets is 0.05 mm.
+    assert mesh_volume(shape) == pytest.approx(measure(shape)["volume_mm3"], rel=2e-3)
     return shape
 
 
@@ -95,6 +97,61 @@ def test_a_blend_whose_mesh_would_not_close_stops_the_rebuild(
     assert f"another {size} may fit" in stopped.detail
 
 
+def test_a_corner_that_lies_over_itself_only_when_refined_stops_the_rebuild(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    features = [*through([square(16), [circle("c", [0, 0], 12)], square(20)], 10.0),
+                fillet("r", [edge("up", ["l.side[e_back]", "l.side[e_left]"], "all"),
+                             edge("front", ["l.end", "l.side[e_front]"], "all"),
+                             edge("left", ["l.end", "l.side[e_left]"], "all")], 2.0)]
+    shape = built(features).shape
+    with pytest.raises(RebuildError, match="does not mesh to a closed surface"):
+        model_bytes("test", {"main": shape}, "3mf")
+    assert open_faces(shape) == []  # The outlines are sound.
+    assert open_faces(shape, facets.faces_of(shape))
+    stopped = stops(part(*features))
+    assert (stopped.code, stopped.feature) == ("KERNEL_FAILED", "r")
+    # Only the whole mesh decides: what looks doubled may be a neighbour's flap.
+    monkeypatch.setattr(facets, "_mesh", lambda shape: ([], [], []))
+    assert open_faces(shape, facets.faces_of(shape)) == []
+
+
+def right_of(x_mm: float) -> list[dict[str, Any]]:
+    """A cut that takes everything right of `x_mm`."""
+    return [sketch("k", rect("k", x_mm, -60, 60, 60), offset_mm=-1.0),
+            extrude("cut", "k", 100.0, "cut")]
+
+
+@pytest.mark.parametrize(("features", "cut", "piece"), [
+    # The cut leaves 0.01 mm of the fillet's end.
+    ([*through([square(16), [circle("c", [0, 0], 28)]], 10.0),
+      fillet("r", [edge("front", ["l.end", "l.side[e_front]"], "all"),
+                   edge("left", ["l.end", "l.side[e_left]"], "all"),
+                   edge("up", ["l.side[e_front]", "l.side[e_right]"], "all")], 0.3)],
+     [sketch("k", square(80), offset_mm=9.99), extrude("cut", "k", 100.0, "cut")],
+     "fillet beside 'front', 'left'"),
+    # It trims a corner between the edges, which has no name.
+    ([*through([square(20), [circle("c", [0, 0], 12)]], 20.0),
+      chamfer("r", [edge("up", ["l.side[e_front]", "l.side[e_right]"], "all")], 2.0)],
+     right_of(3), "chamfer beside 'up'"),
+])
+def test_a_blend_that_a_later_cut_leaves_without_a_mesh_is_named(
+        features: list[dict[str, Any]], cut: list[dict[str, Any]], piece: str) -> None:
+    exports(features)
+    stopped = stops(part(*features, *cut))
+    assert (stopped.code, stopped.feature) == ("KERNEL_FAILED", "r")
+    assert f"a later feature leaves a piece of the {piece} that cannot" in stopped.detail
+
+
+def test_an_open_corner_that_a_later_cut_trims_is_still_the_fillets() -> None:
+    features = [*through([square(20), square(25), square(25), [circle("c", [0, 0], 28)]]),
+                fillet("r", [edge("up", ["l.side[e_front]", "l.side[e_right]"], "all"),
+                             edge("top", ["l.end", "l.side[e_left]"], "all")], 1.0)]
+    for later in ([], right_of(0)):
+        stopped = stops(part(*features, *later))
+        assert (stopped.code, stopped.feature) == ("KERNEL_FAILED", "r")
+        assert "the fillet leaves a face beside 'top' that cannot be meshed" in stopped.detail
+
+
 def test_the_first_blend_with_an_open_face_is_named() -> None:
     good = fillet("foot", [edge("low", ["l.start", "l.side[e_front]"], "all")], 1.0)
     bad = fillet("rim", [edge("top", ["l.end", "l.side[e_front]"], "all")], 1.0)
@@ -115,15 +172,24 @@ def test_a_corner_that_a_later_cut_removes_does_no_harm() -> None:
     exports(neck(rim, sketch("top", square(40), offset_mm=55.0), extrude("cut", "top", 10.0, "cut")))
 
 
-def test_an_open_face_that_no_blend_made_is_not_blamed_on_one(
+def test_an_open_face_of_another_kind_is_not_blamed_on_a_blend(
         monkeypatch: pytest.MonkeyPatch) -> None:
-    features = [*plate(), fillet("round", [edge("e", FRONT)], 2.0)]
-    # The face opposite the fillet, which it leaves alone.
-    monkeypatch.setattr(rebuild, "open_faces", lambda shape: [
-        face for face in facets.faces_of(shape)
-        if measure(face)["bbox_mm"]["min"][1] > 9.9])
-    assert rebuild.open_faces(built(features).shape)
-    assert main(rebuild_part(part(*features)))["names"]["round.face"] == 1
+    # The top of the neck is cut away with the open corner of its fillet. A
+    # face of a plate beside it is open, and only its own export suffers.
+    rim = fillet("rim", [edge("top", ["l.end", "l.side[e_front]"], "all")], 1.0)
+    features = [*neck(rim), sketch("top", square(40), offset_mm=55.0),
+                extrude("cut", "top", 10.0, "cut"),
+                sketch("beside", rect("p", 100, 0, 120, 20)),
+                {**extrude("slab", "beside", 5.0), "body": "slab"}]
+    asked = open_faces
+
+    def also_the_slab(shape: TopoDS_Shape, refined: Any = ()) -> list[Any]:
+        return [*asked(shape, refined),
+                *(face for face in facets.faces_of(shape) if measure(face)["bbox_mm"]["min"][0] > 119)]
+
+    monkeypatch.setattr(rebuild, "open_faces", also_the_slab)
+    assert also_the_slab(replay(part(*features))[0].bodies["slab"].shape)
+    assert set(rebuild_part(part(*features))["bodies"]) == {"main", "slab"}
 
 
 def test_a_part_without_free_form_faces_costs_no_mesh(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -132,8 +198,9 @@ def test_a_part_without_free_form_faces_costs_no_mesh(monkeypatch: pytest.Monkey
         raise AssertionError("the part was meshed")
 
     shape = built([*plate(), fillet("round", [edge("e", FRONT)], 2.0)]).shape
+    refined = facets.faces_of(shape)
     monkeypatch.setattr(facets, "BRepMesh_IncrementalMesh", meshed)
-    assert open_faces(shape) == []
+    assert open_faces(shape, refined) == []
 
 
 # ---- Flaps ---------------------------------------------------------------
@@ -142,11 +209,11 @@ def test_a_part_without_free_form_faces_costs_no_mesh(monkeypatch: pytest.Monkey
 def test_triangles_that_lie_flat_on_each_other_are_left_out() -> None:
     solid = [(0, 2, 1), (0, 1, 3), (1, 2, 3), (2, 0, 3)]
     flap = [(1, 4, 2), (4, 1, 2)]
-    assert facets._without_flaps(solid) is solid
-    assert facets._without_flaps([*solid[:2], flap[0], *solid[2:], flap[1]]) == solid
+    assert facets._flaps(solid) == set()
+    assert facets._flaps([*solid[:2], flap[0], *solid[2:], flap[1]]) == {2, 5}
     # The same triangle twice is no flap, and a third one stays.
-    assert facets._without_flaps([(0, 1, 2), (1, 2, 0)]) == [(0, 1, 2), (1, 2, 0)]
-    assert facets._without_flaps([(0, 1, 2), (0, 2, 1), (1, 2, 0)]) == [(1, 2, 0)]
+    assert facets._flaps([(0, 1, 2), (1, 2, 0)]) == set()
+    assert facets._flaps([(0, 1, 2), (0, 2, 1), (1, 2, 0)]) == {0, 1}
 
 
 def test_a_fillet_that_runs_out_into_a_point_can_be_exported(
@@ -157,6 +224,6 @@ def test_a_fillet_that_runs_out_into_a_point_can_be_exported(
                 fillet("r", [edge("up", ["l.side[s]", "l.side[w]"], "all")], 2.0)]
     shape = exports(features)
     # The flaps are what kept it from closing.
-    monkeypatch.setattr(facets, "_without_flaps", lambda tris: tris)
+    monkeypatch.setattr(facets, "_flaps", lambda tris: set())
     with pytest.raises(RebuildError, match="does not mesh to a closed surface"):
         model_bytes("test", {"main": shape}, "3mf")

@@ -12,7 +12,7 @@ Version 0.109 refuses a fillet or a chamfer that could not be exported when it i
 
 | Area | Change |
 | --- | --- |
-| Rebuild pipeline | After the last feature, the worker asks whether the export mesh would close at the free-form faces a fillet or a chamfer made. |
+| Rebuild pipeline | After the last feature, the worker asks whether the export mesh would close at the free-form faces that fillets and chamfers made or trimmed. |
 | Worker API | `rebuild_part` refuses such a fillet or chamfer with `KERNEL_FAILED`. An export leaves out pairs of triangles with nothing between them. |
 
 ### Changes in version 0.108
@@ -1376,7 +1376,7 @@ Each part is a JSON feature graph that the Python worker replays through build12
 3. Each feature’s resulting solid is cached under the hash of its inputs plus its parent’s hash.
 4. After each feature, the naming step names the new faces and edges and maps existing names forward. The kernel then checks each body the feature changed: it is valid, has a solid and has a volume. If not, the rebuild stops at that feature with `KERNEL_FAILED`.
 5. The reference check confirms that every name used further down resolves to as many entities as it expects. If not, the rebuild stops at that feature with `REF_NOT_FOUND` or `REF_AMBIGUOUS`. The worker notes what each reference resolved to, for the report in the result.
-6. After the last feature of a part with a fillet or a chamfer, the worker asks whether an export mesh of the finished bodies would close ("Worker API"). If a fillet or a chamfer made a face where it would not, the rebuild stops at that feature with `KERNEL_FAILED`.
+6. After the last feature of a part with a fillet or a chamfer, the worker asks whether an export mesh of the finished bodies would close ("Worker API"). If it would not at a face that a fillet or a chamfer made or trimmed, the rebuild stops at that feature with `KERNEL_FAILED`.
 7. The worker tessellates changed parts, writes the meshes to the content-addressed cache and returns handles, measurements and the name map.
 8. The core accepts or rejects the change on the rebuild result alone. The checks for the part’s manufacturing target then run off that path and never block it.
 
@@ -1566,10 +1566,14 @@ A standard part's point may lie off the face it stands on, as a screw stands ove
 
 Any body left without volume is `KERNEL_FAILED`. So is a loft whose surface runs through itself so that the kernel takes all of space for its inside; the kernel's own check passes such a solid.
 
-A fillet or a chamfer that could not be exported is `KERNEL_FAILED` too (F-101). Where one runs out between free-form faces, the kernel can leave a corner that it calls valid and that has no closed mesh. The worker finds it in the first step of the export mesh, which lays triangles between the points of each face's outline: the mesh closes when they fill every outline, and faces that share an edge have the same points along it. The step that refines the inside of the faces takes most of the time of an export, and is left out.
+A fillet or a chamfer that could not be exported is `KERNEL_FAILED` too (F-101). Where one runs out between free-form faces, the kernel can leave a corner that it calls valid and that has no closed mesh. The worker finds it in two steps:
+
+1. The export's mesher first lays triangles between the points of each face's outline. They must fill every outline, and faces that share an edge must have the same points along it. The mesher would then refine the inside of the faces, which takes most of the time of an export and is left out.
+2. If the outlines are sound, the free-form faces the fillets and chamfers made are refined as well. In a corner far narrower than the export's tolerance, a refined face can lie over itself, so that one side belongs to more than two triangles. If one seems to, the mesh of the whole body decides.
 
 - The check looks at free-form faces and the faces around them. A part without any, such as a plate with holes, takes no time for it.
-- It runs once, on the finished bodies. A corner that a later cut removes harms nothing, so the fillet stays.
+- It runs once, on the finished bodies. A corner that a later cut removes harms nothing, so the fillet stays. If a later cut leaves a piece of a fillet that has no closed mesh, the fillet is refused, and the message says that a later feature left it.
+- A face belongs to the fillet that made or trimmed it, also after later features cut it: a trimmed face keeps the surface it lies on. An open face that has nothing to do with a fillet or a chamfer refuses none.
 - The message names the fillet and its edge references beside the corner. The kernel may manage another radius, larger or smaller.
 - A body that no fillet or chamfer keeps from closing still rebuilds, and its export says that it cannot be made.
 
