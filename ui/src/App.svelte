@@ -113,6 +113,10 @@
   // viewport. They stay as they are, out of sight and out of reach.
   const starting = $derived(showsStart(coreState));
 
+  // The start page of a project, its plan, takes their place too (F-901). The
+  // assistant can stand beside it.
+  const planning = $derived(view.planOpen && coreState.project !== null);
+
   // The note on the last run stands over the viewport or on the start page;
   // its button is one action for both (NF-16).
   const ended = $derived(coreState.lastRun !== null);
@@ -156,7 +160,7 @@
     print: { label: 'prep.tabs', tabs: ['prep.showFit', 'prep.showAssistant'] },
     analyze: { label: 'analyze.tabs', tabs: ['analyze.showResults', 'analyze.showAssistant'] },
   };
-  const tabbed = $derived(coreState.project === null ? undefined : SIDE_TABS[view.mode]);
+  const tabbed = $derived(coreState.project === null || planning ? undefined : SIDE_TABS[view.mode]);
   // What is picked after a form was opened is what the user turned to last.
   $effect.pre(() => {
     void coreState.pickedLast;
@@ -199,7 +203,9 @@
       view.apart = null;
       view.pickedPlace = null;
       view.lastPart = null;
-      view.planOpen = false;
+      // Every session of a project with a plan opens with it (F-901).
+      view.openPlan();
+      view.planOpen = coreState.plan.items.length + coreState.plan.questions.length > 0;
       view.historyFilter = { part: null, by: 'all' };
       view.recording = null;
       view.analyzeTool = 'mass';
@@ -369,8 +375,9 @@
 
 <div class="app" data-theme={view.theme}>
   <Header />
-  <div class="body" class:starting>
+  <div class="body" class:starting class:planning class:beside={view.planChat}>
     {#if starting}<StartPage />{/if}
+    {#if planning}<ProjectPlanPage />{/if}
     <SidePanel
       panel="project"
       side="left"
@@ -387,8 +394,7 @@
         {#if printing}<div class="card"><PrinterCard /></div>{/if}
       </div>
     </SidePanel>
-    <main class="centre" class:planning={view.planOpen}>
-      {#if view.planOpen}<ProjectPlanPage />{/if}
+    <main class="centre">
       {#if coreState.firstRun.open && !coreState.recovery}<FirstRun />{/if}
       <Viewport theme={view.theme} />
       <ChecksPanel state={view.panels.checks} tab={view.shownTab} />
@@ -407,7 +413,7 @@
     <SidePanel
       panel="assistant"
       side="right"
-      state={view.panels.assistant}
+      state={planning && view.planChat ? 'open' : view.panels.assistant}
       title="panel.assistant"
       minimizedLabel="panel.assistant.minimized"
       icon="chat"
@@ -457,8 +463,14 @@
     min-height: 0;
     position: relative;
   }
-  .body.starting {
+  /* What is under a start page is out of sight and out of reach, but keeps
+     its size, so the view does too. A message still shows. */
+  .body.starting,
+  .body.planning {
     visibility: hidden;
+  }
+  .body.planning.beside > :global(aside.right) {
+    visibility: visible;
   }
   /* The printer's card stands at the panel's foot, also while the lists scroll. */
   .prep {
@@ -515,11 +527,6 @@
     display: flex;
     flex-direction: column;
     position: relative;
-  }
-  /* The project plan stands over the model; what is under it is out of
-     sight and out of reach, but a message still shows. */
-  .centre.planning {
-    visibility: hidden;
   }
   /* Below the tool bar, which stays in reach. */
   .notice {

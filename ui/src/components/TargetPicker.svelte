@@ -81,6 +81,8 @@
 
   /** Opens the picker for a part, or for the project; again, closes it. */
   async function open(next: string | null): Promise<void> {
+    // It opens at a line of the workspace, so the project plan gives way (F-901).
+    view.planOpen = false;
     // From the palette, after it has closed and given its focus back.
     await tick();
     const within = !!box?.contains(document.activeElement);

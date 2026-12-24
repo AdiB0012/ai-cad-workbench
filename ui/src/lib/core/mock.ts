@@ -133,7 +133,7 @@ import {
   withFits,
   type MockFeedback,
 } from './mock-feedback';
-import { CAR_PLAN, mockMerged, mockPlanProblem, mockPlanView, mockWithoutPart, NO_PLAN } from './mock-plan';
+import { CAR_PLAN, F1_PLAN, mockMerged, mockPlanProblem, mockPlanView, mockWithoutPart, NO_PLAN } from './mock-plan';
 import { samePlan, whole, type Plan } from '../project-plan';
 import {
   CAPABILITY_NAMES,
@@ -170,6 +170,12 @@ export interface MockProject {
   recovery?: Pick<RecoveryView, 'edits' | 'damaged' | 'can_discard'>;
   /** The parts with a print of the version they open with (F-903). */
   printed?: string[];
+  /** Those of them that an edit has changed since, with the name of that edit (F-905). */
+  outdated?: Record<string, string>;
+  /** Those of them whose fit the user confirmed (F-904). */
+  confirmed?: string[];
+  /** The parts with a file for the slicer of the version they open with (F-509). */
+  prepared?: string[];
   /** What each part's checks find as the project opens (F-504). */
   checks?: Record<string, CheckResult[]>;
   /** The calibrated fit table each target pins as the project opens (AD-13). */
@@ -1713,6 +1719,34 @@ export function mockProjects(): Record<string, MockProject> {
     printed: ['nose_cone', 'front_wing'],
     checks: { battery_tray: [{ check: 'overhang', status: 'warn', angle_deg: 90, limit_deg: 45, faces: ['body.side[front]'] }] },
   };
+  const overhangs: CheckResult[] = [{ check: 'overhang', status: 'warn', angle_deg: 62, limit_deg: 45, faces: ['body.side.e1'] }];
+  const rcF1: MockProject = {
+    name: 'rc-f1',
+    made_for,
+    asSketched: true,
+    parts: [
+      carPart('chassis_tub', 0),
+      carPart('front_axle_carrier', 1, seat),
+      carPart('rear_axle_carrier', 2, seat),
+      carPart('motor_mount', 3, inserts),
+      carPart('gear_cover', 4),
+      carPart('battery_strap', 5),
+      carPart('servo_tray', 6),
+      carPart('steering_rack_mount', 7),
+      carPart('receiver_box', 8, inserts),
+      carPart('front_wing', 9),
+      carPart('engine_cover', 10),
+    ],
+    parameters: gearbox.parameters.slice(0, 2),
+    history: { undo: [], redo: [] },
+    before: {},
+    printed: ['chassis_tub', 'front_axle_carrier', 'rear_axle_carrier', 'battery_strap', 'receiver_box'],
+    outdated: { rear_axle_carrier: 'Set axle_bore = 8.2 mm' },
+    confirmed: ['chassis_tub', 'front_axle_carrier', 'battery_strap'],
+    prepared: ['gear_cover', 'servo_tray'],
+    checks: { front_wing: overhangs, motor_mount: overhangs },
+    plan: F1_PLAN,
+  };
   // A project with a life before today (F-213): a print that failed, the
   // changes after it and the print that fits, and a part that was deleted.
   const whole = (part: string) => [{ part, features: [] }];
@@ -1743,6 +1777,8 @@ export function mockProjects(): Record<string, MockProject> {
     '/projects/racer': racer,
     // Three parts of it, and the plan for the rest (F-901); the wheel is not in it.
     '/projects/planned-car': { ...racer, name: 'planned-car', parts: racer.parts.slice(0, 3), layout: undefined, plan: CAR_PLAN },
+    // A car half done: parts at every step of their lifecycle, and the plan for the rest (F-901).
+    '/projects/rc-f1': rcF1,
     '/projects/buggy': buggy,
     '/projects/hinges': hinges,
     '/projects/axle': axle,
@@ -2965,7 +3001,15 @@ export function createMockCore(
       panel: state.panel,
     };
     for (const part of state.parts) {
-      for (const print of part.prints) feedback.prints[print.id] = { drawn: sizesOf(part), said: null };
+      for (const print of part.prints) {
+        const drawn = sizesOf(part);
+        const said = project.confirmed?.includes(part.id) ? Object.fromEntries(Object.keys(drawn).map((id) => [id, { fit: 'fits' as const, measured_mm: null }])) : null;
+        feedback.prints[print.id] = { drawn, said };
+        const edit = project.outdated?.[part.id];
+        // Its version is none the part has now.
+        if (edit !== undefined) Object.assign(print, { version: '0f1e2d3c', outdated: true, outdated_by: edit });
+      }
+      if (project.prepared?.includes(part.id)) prepare(lifecycleFacts, part, state.parameters, sizesOf(part), liesKey(laid[part.id]));
     }
     // The steps the project opens with were made in this session.
     timeline.open(at, project.past, RECORDED_AT);

@@ -20,9 +20,9 @@ export class MockRecent {
   }
 
   opened(folder: string, name: string, at: string): void {
-    const picture = this.find(folder)?.picture ?? null;
+    const known = this.find(folder);
     this.gone.delete(folder);
-    this.items = [{ folder, name, opened_at: at, picture, missing: false }, ...this.items.filter((i) => i.folder !== folder)].slice(0, this.most);
+    this.items = [{ folder, name, opened_at: at, opened_before: known?.opened_at ?? null, picture: known?.picture ?? null, missing: false }, ...this.items.filter((i) => i.folder !== folder)].slice(0, this.most);
   }
 
   /** A full list has room for one more until `letGo`, while the user shows where a project is now. */
@@ -48,6 +48,7 @@ export class MockRecent {
     const [old, found] = [this.find(from), this.find(to)];
     if (!old || !found || old === found || old.name !== found.name) return;
     if (found.picture === null && old.picture !== null) this.setPicture(to, this.pictures.get(from) ?? '');
+    found.opened_before ??= old.opened_at;
     this.remove(from);
   }
 

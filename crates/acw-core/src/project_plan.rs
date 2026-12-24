@@ -365,17 +365,24 @@ pub fn standing<'p>(
 /// one or for an answer is left out, and so is one the app is still busy
 /// with.
 ///
-/// Parts without a shape or with a finding, and tasks, come in the plan's
-/// order. Parts that only have to be exported, printed or tried on follow
-/// in theirs: a print takes hours, and the next part need not wait for it.
+/// A printed part whose fit nobody has confirmed comes first: saying how it
+/// fits takes a minute, and the answer can change the fits of the parts after
+/// it (F-904). Only one does, so that prints nobody can try on yet do not
+/// crowd out the work. Then parts without a shape or with a finding, and
+/// tasks, come in the plan's order. Parts that only have to be exported,
+/// printed or tried on follow in theirs: a print takes hours, and the next
+/// part need not wait for it.
 pub fn next<'p>(standing: &[Standing<'p>]) -> Vec<&'p str> {
     let ready = |entry: &&Standing<'p>| {
         !entry.finished && !entry.is_blocked() && !entry.part.is_some_and(|at| at.busy)
     };
     let to_print = |entry: &&Standing<'p>| entry.part.is_some_and(|at| at.status > Status::Modeled);
-    let (later, first): (Vec<_>, Vec<_>) = standing.iter().filter(ready).partition(to_print);
-    first
+    let printed = |entry: &&Standing<'p>| entry.part.is_some_and(|at| at.status == Status::Printed);
+    let (mut later, first): (Vec<_>, Vec<_>) = standing.iter().filter(ready).partition(to_print);
+    let report = later.iter().position(printed).map(|at| later.remove(at));
+    report
         .into_iter()
+        .chain(first)
         .chain(later)
         .map(|entry| entry.item.id.as_str())
         .collect()
@@ -590,6 +597,18 @@ mod tests {
             ("wing", Status::Checked),
         ]);
         assert_eq!(next_of(&plan, at), ["floor", "wing"]);
+    }
+
+    #[test]
+    fn one_print_nobody_reported_on_comes_before_the_work() {
+        let mut plan = car();
+        plan.items[0].done = true;
+        plan.questions.clear();
+        let at = parts(&[("floor", Status::Modeled), ("wing", Status::Printed)]);
+        assert_eq!(next_of(&plan, at), ["wing", "floor", "motor_mount"]);
+        // Several do not crowd out the part to be built.
+        let at = parts(&[("floor", Status::Printed), ("wing", Status::Printed)]);
+        assert_eq!(next_of(&plan, at), ["floor", "motor_mount", "wing"]);
     }
 
     #[test]
