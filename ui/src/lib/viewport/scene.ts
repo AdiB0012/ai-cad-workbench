@@ -32,7 +32,7 @@ import { Cover } from './cover';
 import { GhostLayer } from './ghost';
 import type { Point } from './label-places';
 import { edgeLines, LIGHTER_SHARE, type ParsedMesh, type SmoothLines } from './mesh';
-import { PICTURE_HEIGHT, PICTURE_WIDTH, pictureScene } from './picture';
+import { PICTURE_HEIGHT, PICTURE_WIDTH, pictureImage, pictureScene, pictureTarget } from './picture';
 import { PlateLayer, type PlateDrawing } from './plate';
 import { stand } from './pose';
 import { SkeletonLayer, type SkeletonMark } from './skeleton';
@@ -1113,29 +1113,40 @@ export class ViewportScene {
 
   /**
    * A small picture of `bodies` alone, whatever the view shows of them
-   * (ACW-96), or `null` without any. It is drawn on the view's own canvas,
-   * which a second WebGL context would cost more than, and the view is drawn
-   * again before the browser shows a frame, so nothing of it is seen.
+   * (ACW-96), or `null` without any. It is drawn beside the view, on the same
+   * WebGL context, since a second one would cost more. The GPU draws it on
+   * its own time and the page goes on meanwhile: a page that reads a canvas
+   * waits until the GPU has caught up, and answers nobody (NF-05).
    */
-  picture(bodies: SceneBody[]): HTMLCanvasElement | null {
+  async picture(bodies: SceneBody[]): Promise<HTMLCanvasElement | null> {
+    if (bodies.length === 0) {
+      return null;
+    }
+    const drawn = new Map(
+      [...this.bodies.values()].map(({ parsed, mesh, sharp, smooth }) => [
+        parsed,
+        { faces: mesh.geometry, sharp: sharp.lines.geometry, smooth: smooth.lines.geometry },
+      ]),
+    );
+    const { scene, camera, dispose } = pictureScene(bodies, this.colors, drawn);
+    const target = pictureTarget();
+    const pixels = new Uint8Array(PICTURE_WIDTH * PICTURE_HEIGHT * 4);
+    try {
+      this.renderer.setRenderTarget(target);
+      this.renderer.render(scene, camera);
+      this.renderer.setRenderTarget(null);
+      dispose();
+      await this.renderer.readRenderTargetPixelsAsync(target, 0, 0, PICTURE_WIDTH, PICTURE_HEIGHT, pixels);
+    } finally {
+      target.dispose();
+    }
     const copy = document.createElement('canvas');
     copy.width = PICTURE_WIDTH;
     copy.height = PICTURE_HEIGHT;
-    const flat = copy.getContext('2d');
-    if (bodies.length === 0 || !flat) {
-      return null;
-    }
-    const size = this.renderer.getSize(new Vector2());
-    const { scene, camera, dispose } = pictureScene(bodies, this.colors);
-    this.renderer.setPixelRatio(1);
-    this.renderer.setSize(PICTURE_WIDTH, PICTURE_HEIGHT, false);
-    this.renderer.render(scene, camera);
-    flat.drawImage(this.renderer.domElement, 0, 0);
-    dispose();
-    this.renderer.setPixelRatio(window.devicePixelRatio);
-    this.renderer.setSize(size.x, size.y, false);
-    this.renderer.render(this.scene, this.camera);
-    return copy;
+    // Kept off the GPU, so making a file of it does not wait for it either.
+    const flat = copy.getContext('2d', { willReadFrequently: true });
+    flat?.putImageData(new ImageData(pictureImage(pixels, PICTURE_WIDTH, PICTURE_HEIGHT), PICTURE_WIDTH), 0, 0);
+    return flat && copy;
   }
 
   private requestRender(): void {

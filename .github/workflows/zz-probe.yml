@@ -1,4 +1,4 @@
-# Scratch for ACW-203: measured once on the branch, never merged.
+# Scratch for ACW-203: measured on the branch, never merged.
 name: Probe
 on:
   push:
@@ -12,7 +12,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        way: [new, old]
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -24,8 +25,9 @@ jobs:
         working-directory: ui
       - run: npx playwright install --with-deps chromium
         working-directory: ui
-      - run: nproc; grep -m1 "model name" /proc/cpuinfo
-      - run: REP=25 npx playwright test zz-probe viewport.spec views.spec checks.spec joints.spec --workers=2 --reporter=list 2>&1 | grep -aE "^ok |^SLOW|passed|failed" || true
+      - if: matrix.way == 'old'
+        run: patch ui/src/lib/viewport/scene.ts .github/zz-oldway.patch
+      - run: npx playwright test chat.spec recent.spec viewport.spec views.spec -g "picture|streams fast|view|click" --repeat-each=8 --workers=2 --reporter=list 2>&1 | grep -aE "^NF-05|passed|failed|✘" || true
         working-directory: ui
-      - run: REP=10 npx playwright test zz-hit viewport.spec --workers=2 --reporter=list 2>&1 | grep -aE "^hit |passed|failed" || true
+      - run: REP=8 npx playwright test zz-probe viewport.spec --workers=2 --reporter=list 2>&1 | grep -aE "^ok |^SLOW|passed|failed" || true
         working-directory: ui

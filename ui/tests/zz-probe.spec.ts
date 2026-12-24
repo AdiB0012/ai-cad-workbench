@@ -4,10 +4,10 @@ import { open } from './app';
 const RATE = Number(process.env.RATE ?? 1);
 for (let k = 0; k < Number(process.env.REP ?? 6); k++) test(`probe ${k}`, async ({ page }) => {
   await page.addInitScript(() => {
-    const w = window as any; w.__log = [];
+    const w = window as any; w.__log = []; let was = performance.now(); const beat = () => { const n = performance.now(); if (n - was > 100) w.__log.push(['noframe', Math.round(was), Math.round(n - was)]); was = n; requestAnimationFrame(beat); }; requestAnimationFrame(beat); let tick = performance.now(); setInterval(() => { const n = performance.now(); if (n - tick > 120) w.__log.push(['notimer', Math.round(tick), Math.round(n - tick)]); tick = n; }, 20);
     new PerformanceObserver((l) => { for (const e of l.getEntries()) if (e.duration > 60) w.__log.push(['long', Math.round(e.startTime), Math.round(e.duration)]); }).observe({ type: 'longtask', buffered: true });
     let held: any; Object.defineProperty(w, '__acwScene', { get: () => held, set: (s) => { held = s; if (!s) return;
-      const pic = s.picture.bind(s); s.picture = (b: any) => { const t = performance.now(); const r = pic(b); w.__log.push(['picture', Math.round(t), Math.round(performance.now() - t)]);
+      const pic = s.picture.bind(s); s.picture = async (b: any) => { const t = performance.now(); const p = pic(b); w.__log.push(["picture sync", Math.round(t), Math.round(performance.now() - t)]); const r = await p; w.__log.push(['picture', Math.round(t), Math.round(performance.now() - t)]);
         if (r) { const tb = r.toBlob.bind(r); r.toBlob = (cb: any) => { const t2 = performance.now(); tb((x: any) => { w.__log.push(['blob', Math.round(t2), Math.round(performance.now() - t2)]); cb(x); }); } }
         return r; };
       const ren = s.renderer.render.bind(s.renderer); s.renderer.render = (a: any, c: any) => { const t = performance.now(); ren(a, c); const d = performance.now() - t; if (d > 5) w.__log.push(['render', Math.round(t), Math.round(d)]); };
@@ -33,6 +33,6 @@ for (let k = 0; k < Number(process.env.REP ?? 6); k++) test(`probe ${k}`, async 
   const ms = await first('li.message[data-state="stopped"]', 'STOP');
   const r = await page.evaluate(() => new Promise<any>((resolve) => setTimeout(() => resolve((window as any).__log), 600)));
   r.sort((a: any, b: any) => a[1] - b[1]);
-  const at = r.findIndex((e: any) => e[0] === 'opened');
+  const at = 0;
   console.log(`${ms > 100 ? 'SLOW' : 'ok'} ${ms.toFixed(0)}`, JSON.stringify(r.slice(at)));
 });

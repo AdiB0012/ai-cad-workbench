@@ -21,6 +21,7 @@
     type EdgeAt,
     type EdgesBetween,
     type FaceAt,
+    type SceneBody,
     type SceneColors,
     type Section,
   } from '../lib/viewport/scene';
@@ -492,6 +493,18 @@
   /** How long the model stays as it is before its picture is drawn. */
   const PICTURE_WAIT_MS = 1000;
 
+  /** Draws `bodies` as the picture of the project in `folder`, and hands it to the core. Without it the list still works. */
+  async function keepPicture(current: ViewportScene, bodies: SceneBody[], folder: string): Promise<void> {
+    try {
+      const canvas = await current.picture(bodies);
+      const png = await new Promise<Blob | null>((resolve) => (canvas ? canvas.toBlob(resolve) : resolve(null)));
+      if (png) await core.keepPicture(folder, await base64Of(png));
+    } catch (err) {
+      // Such as when the graphics driver was reset meanwhile.
+      console.error('the picture of the project could not be drawn:', err);
+    }
+  }
+
   /** The bytes of `blob` in base64. */
   async function base64Of(blob: Blob): Promise<string> {
     const bytes = new Uint8Array(await blob.arrayBuffer());
@@ -735,9 +748,7 @@
         return;
       }
       pictured = key;
-      current.picture(loaded)?.toBlob((png) => {
-        if (png) void base64Of(png).then((picture) => core.keepPicture(folder, picture));
-      });
+      void keepPicture(current, loaded, folder);
     }, PICTURE_WAIT_MS);
     return () => clearTimeout(later);
   });
