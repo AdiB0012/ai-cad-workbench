@@ -28,7 +28,7 @@ use serde_json::{Map, Value};
 use crate::core_executor::author;
 use crate::envelope::{FeatureAt, Outcome};
 use crate::error::ToolError;
-use crate::fit_feedback::FIT_CORRECTION;
+use crate::fit_feedback::{FIT_CORRECTION, keep_correction};
 use crate::policy::Context;
 use crate::registry::{Tool, read_fields, read_input};
 use crate::tools::set_feature::SetFeatureInput;
@@ -154,17 +154,6 @@ pub(crate) fn edit_record(model: &ProjectState, part: &str, id: &str) -> String 
     format!("{prefix}{}", n + 1)
 }
 
-/// The fields that say what a hole, a seat or a joint fits: a correction
-/// from a print (F-904) holds only while they stay. A joint's layout, such
-/// as a slot's depth, may change under it.
-const FIT_DECIDED_BY: [&str; 6] = ["kind", "shape", "size", "diameter", "end", "fit"];
-
-/// Whether the number at `path` of an add tool's input, such as
-/// `diameter_mm`, is one of them.
-pub(crate) fn decides_fit(path: &str) -> bool {
-    FIT_DECIDED_BY.contains(&plain_name(path))
-}
-
 /// The feature after `set`: merged into the feature's inputs, read with the
 /// add tool, and written back field by field.
 pub(crate) fn apply_set(
@@ -235,15 +224,8 @@ pub(crate) fn apply_set(
             out.insert(plain.to_string(), to_graph(key, value));
         }
     }
-    // F-904: a correction is for the fit the print showed. Another kind,
-    // size, end or fit class is another fit, sized from the table again.
-    let before = feature.as_object();
-    if FIT_DECIDED_BY
-        .iter()
-        .any(|key| before.and_then(|f| f.get(*key)) != out.get(*key))
-    {
-        out.remove(FIT_CORRECTION);
-    }
+    // F-904: a correction is for the fit the print showed.
+    keep_correction(feature, &mut out);
     Ok(Value::Object(out))
 }
 

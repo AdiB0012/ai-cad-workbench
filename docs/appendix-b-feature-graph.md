@@ -4,7 +4,7 @@ Dec 24, 2026
 
 ## Document information
 
-**Version.** 0.20, draft for review. It completes Pflichtenheft version 0.3, section 5, and architecture version 0.2, "Geometry worker, feature graph and stable references". A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.21, draft for review. It completes Pflichtenheft version 0.3, section 5, and architecture version 0.2, "Geometry worker, feature graph and stable references". A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** The R0 reference tests ACW-17 (inside one part) and ACW-18 (between two parts), in `spike/references/`. Their README has the measurements behind the rules in section 5.
 
@@ -15,6 +15,15 @@ Dec 24, 2026
 - `spike/appendix-b/check_graph.py` checks a part file against the schema and the rules in section 6.
 
 From R1, the schema in `schemas/` is generated from the Rust definition, and it must accept the same files (NF-24).
+
+### Changes in version 0.21
+
+Version 0.21 ties a fit correction to the size it was made at (ACW-194, F-904).
+
+| Area | Change |
+| --- | --- |
+| 4.3 | "Fit corrections": a `fit_correction` may hold `at_size`. At another size the correction waits, and the feature is sized as if it had none. An edit of the size keeps such a correction. The schema version stays at 1, since no release reads version 1 yet. |
+| 6 | Rule 9: `at_size` is a length above zero. |
 
 ### Changes in version 0.20
 
@@ -460,12 +469,15 @@ Each part stands on the plane `on` names, seen from the side its normal points t
 - **All of it lies on the face**, and an engraved text keeps its floor (section 5.4).
 - **Copies.** A pattern copies a text. A mirror refuses it, also as part of a pattern, since a mirror image cannot be read.
 
-**Fit corrections.** Once a part is printed, the user reports how its holes, seats and joints fit (F-904). A `hole`, or the end of a joint that takes the other in, can then hold a `fit_correction`: a fit value of its own, in place of the fit table's. For example, `"fit_correction": { "printer": "bambu-lab-p1s", "material": "pla", "value": "hole_shrink", "per_side": "0.252 mm" }`.
+**Fit corrections.** Once a part is printed, the user reports how its holes, seats and joints fit (F-904). A `hole`, or the end of a joint that takes the other in, can then hold a `fit_correction`: a fit value of its own, in place of the fit table's. For example, `"fit_correction": { "printer": "bambu-lab-p1s", "material": "pla", "value": "hole_shrink", "per_side": "0.252 mm", "at_size": "4 mm" }`.
 
 - **`value`** is the one value its fit rests on: `hole_shrink` for a hole that holds a metal part and for a plain hole, `loose` for a clearance hole, and the fit class for a joint. A captive nut's fit is its pocket's; its screw hole keeps the table's clearance.
 - **`per_side`** is that value for this feature, at its own size. For a plain hole it is how much larger the hole is drawn than its `diameter`, per side, and may be below zero.
 - **`printer` and `material`** are the printer's id and the material's fit key of the print. A part made for another pair is sized from that pair's table, and takes the correction again when it is made for this one.
-- **Only `propose_fit_correction` writes one**, with numbers from the rules engine, so no fit-critical number comes from a model (AD-04). A feature keeps its newest correction. An edit of its `kind`, `size`, `diameter`, `end` or `fit` removes it, since that is another fit; an edit of its place or its length keeps it.
+- **`at_size`** is the size the design gave the feature when it was corrected: the `diameter` of a plain hole, of a pin's hole or of an alignment pin's hole; the nominal size of what a hole by kind is for, such as 3 mm for an M3 clearance hole, 4 mm for the hole an M3 heat insert asks for, or 22 mm for a 608 seat; a slot's width at the face; and the `width` of a snap fit's catch or of a split joint's socket. It is a size of the design, not the one drawn, so another fit table does not touch it.
+- **A correction holds at that size alone**, since the print showed no other. At another size the feature takes the fit table's value, and a plain hole is drawn as designed, so the part has the version it would have without the correction (AD-14). Back at the size, by an edit, a parameter or an undo, the correction holds again. Sizes are compared to the micrometre. The snap catch of a split joint comes in one size and has no `width`, so its correction has no `at_size`.
+- **Without `at_size`**, as files from before version 0.21 have it, a correction holds at every size. An edit of the feature's `size` or `diameter` then removes it.
+- **Only `propose_fit_correction` writes one**, with numbers from the rules engine, so no fit-critical number comes from a model (AD-04). A feature keeps its newest correction, for one size. An edit of its `kind`, `shape`, `end` or `fit` removes it, since that is another fit; an edit of its size, its place or its length keeps it.
 
 Section 8 lists the feature types that are not defined yet.
 
@@ -578,7 +590,7 @@ The JSON Schema checks the structure. The core then checks:
 6. **Intent.** Every `intent` id exists in `intent.jsonl`.
 7. **Cross-part references.** A feature with one is `INVALID_INPUT` (section 5.3).
 8. **Standard parts.** The size exists in the tables, in its style and length. A standard part's faces may be measured, take an alias, and give the plane of a sketch, a mirror or another standard part. Everything else works on a body: a hole's face, a fillet's or chamfer's edges, a shell's open faces and an axis along an edge refuse them.
-9. **Fit corrections.** A `fit_correction` stands on a `hole`, a pin's or an alignment pin's hole, a dovetail's slot, a snap fit's catch or a split joint's socket, never on the end that is built as given. Its `value` is the one the feature's fit rests on, and its `per_side` lies within the fit table's limits: 0 to 1 mm for a clearance, 0 to 0.5 mm for the hole shrink, and up to 0.5 mm either way for a plain hole. A plain hole with one needs a target, as a hole by kind does.
+9. **Fit corrections.** A `fit_correction` stands on a `hole`, a pin's or an alignment pin's hole, a dovetail's slot, a snap fit's catch or a split joint's socket, never on the end that is built as given. Its `value` is the one the feature's fit rests on, and its `per_side` lies within the fit table's limits: 0 to 1 mm for a clearance, 0 to 0.5 mm for the hole shrink, and up to 0.5 mm either way for a plain hole. Its `at_size` is above zero. A plain hole with one needs a target, as a hole by kind does.
 10. **Orientation.** An `orientation` holds a `face` or an `up`, never both, and a `face` is a face name. The face need not exist any more: when an edit takes it away, or lets the part reach past it, the rebuild goes through and says that the part cannot lie that way (AD-17). No other face takes its place (F-106).
 11. **Shapes.** A shape's sizes are above zero, and a polygon has 3 to 100 sides and exactly one width. A `corner_radius` is at most half the rectangle's shorter side. A side that the largest radius takes up has no face, so a reference to it is `REF_NOT_FOUND` in the rebuild.
 12. **Accepted warnings.** `accepted` holds at most one entry for each check and target. An entry whose faces are gone covers nothing. One that does not read, such as one without its `found`, is left out. Neither stops the rebuild.

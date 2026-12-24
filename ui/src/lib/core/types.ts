@@ -532,6 +532,8 @@ export interface PartChecks {
   error: Failure | null;
   /** A note, not a check: the part's fit-table numbers come from a default table or an older calibration (F-501). */
   fits: FitFlag | null;
+  /** Notes too: the features whose correction from a print does not hold at the size they have now (F-904). */
+  waiting_corrections: WaitingCorrection[];
   /** How the part lies on the plate, and the ways to lay it down (F-506). */
   orientation: OrientationView;
 }
@@ -600,6 +602,17 @@ export interface FitFlag {
   ready: string[];
   /** What they move to is a default table corrected from the user's prints, not a calibration (F-904). */
   ready_corrected: boolean;
+}
+
+/** A feature whose correction from the user's print was made at another size than it has now, so it takes none (F-904). */
+export interface WaitingCorrection {
+  /** The feature, by id. Shown as text (F-810). */
+  feature: string;
+  /** The size the correction was made at, and the one the design gives the feature now, in mm. */
+  made_at_mm: number;
+  now_mm: number;
+  /** It takes the fit table's value meanwhile; a plain hole takes none and is drawn as designed. */
+  from_table: boolean;
 }
 
 /** One number `apply_calibration` changed, in mm (F-501). */

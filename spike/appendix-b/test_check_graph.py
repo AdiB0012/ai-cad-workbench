@@ -328,6 +328,11 @@ def test_a_fit_correction_stands_where_the_fit_is(joint: str, value: str, ok: bo
     # A number without its unit is no quantity.
     inserts["fit_correction"] = {**correction, "value": "hole_shrink", "per_side": 0.25}
     assert any(e.startswith("schema:") for e in check(g).errors)
+    # It may say at which size it was made.
+    inserts["fit_correction"] = {**correction, "value": "hole_shrink", "at_size": "4 mm"}
+    assert check(g).errors == []
+    inserts["fit_correction"]["at_size"] = 4
+    assert any(e.startswith("schema:") for e in check(g).errors)
 
 
 @pytest.mark.parametrize(

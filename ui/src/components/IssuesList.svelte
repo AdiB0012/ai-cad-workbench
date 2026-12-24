@@ -10,7 +10,8 @@
   // A part whose holes take their size from a default fit table, or from
   // another calibration than the one in Settings, shows a note with the one
   // click that moves what is made for that printer and material to the
-  // user's calibration (F-501). A warning, never a failure, has an Accept
+  // user's calibration (F-501). A hole or a joint whose correction from a
+  // print was made at another size has a note too (F-904). A warning, never a failure, has an Accept
   // button: the user may print the part as it is, such as with supports, and
   // the row then says so and takes it back (F-900). The first row says how the part lies on the
   // plate, which every check goes by, and which way prints better (F-506).
@@ -33,7 +34,7 @@
   } from '../lib/checks';
   import type { CheckName, CheckResult, EditResult, FitFlag, PartChecks } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
-  import { fitsDetail, fitsLabel, fitsStep } from '../lib/fits';
+  import { fitsDetail, fitsLabel, fitsStep, waitingDetail } from '../lib/fits';
   import { FIX_CARD_PX, fixable } from '../lib/fixes';
   import { t } from '../lib/i18n/index.svelte';
   import { showsOrientation } from '../lib/orientation';
@@ -336,7 +337,7 @@
           <p class="error">{checksError(part.error)}</p>
           {#if checksBroke(part.error)}<div class="broke"><ReportLink /></div>{/if}
         {/if}
-        {#if part.results.length > 0 || part.not_checked.length > 0 || part.fits || showsOrientation(part)}
+        {#if part.results.length > 0 || part.not_checked.length > 0 || part.fits || part.waiting_corrections.length > 0 || showsOrientation(part)}
           <ul>
             <PartOrientation checks={part} bind:open={compared[part.part]} />
             {#each part.results.filter((result) => !foundNothing(result)) as result (result.check)}
@@ -392,6 +393,14 @@
                 <span class="status">{t('fits.status')}</span>
               </li>
             {/if}
+            {#each part.waiting_corrections as waiting (waiting.feature)}
+              <li data-check="correction" data-status="note" tabindex="-1">
+                <span class="badge none" aria-hidden="true"></span>
+                <span class="label">{t('fits.label.waiting')}</span>
+                <span class="detail">{waitingDetail(waiting)}</span>
+                <span class="status">{t('fits.status')}</span>
+              </li>
+            {/each}
           </ul>
         {/if}
       </section>

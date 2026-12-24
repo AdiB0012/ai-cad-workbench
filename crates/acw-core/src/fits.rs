@@ -192,8 +192,18 @@ pub struct FitPoint {
     pub size: Option<String>,
     /// What its fit rests on, as the part is drawn now.
     pub basis: FitBasis,
+    /// The size the design gives it, before any fit, to the micrometre: what
+    /// a hole by kind holds, a plain hole's or a pin's diameter, a tail's or
+    /// a plug's width, or a hook's across its arm. A correction holds at
+    /// this size alone (F-904). `None` for the catch of a split part's
+    /// joint, whose size the rules engine decides.
+    pub design_mm: Option<f64>,
     /// It is sized with a correction of its own from an earlier print.
     pub own: bool,
+    /// It has a correction for this printer and material, made at this other
+    /// size, in mm: it takes the fit table's value again until it is back at
+    /// that size (F-904).
+    pub waits_for_mm: Option<f64>,
 }
 
 /// The numbers a feature took from a fit table (F-503).

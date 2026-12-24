@@ -12,6 +12,7 @@ import {
   shrinkAt,
   sizeChanges,
   um,
+  type Corrections,
   type DefaultOf,
   type Library,
   type MockPoint,
@@ -29,6 +30,7 @@ import type {
   PastFit,
   PrintView,
   TargetView,
+  WaitingCorrection,
 } from './types';
 
 /** What the user said of one feature of a print. */
@@ -39,12 +41,12 @@ export interface Said {
 
 /**
  * What the core keeps beside the parts and the window does not see: each
- * print's drawn sizes and report, and each feature's own correction in mm
- * per side, by `part/feature`. An undo puts it back with the model.
+ * print's drawn sizes and report, and each feature's own correction. An
+ * undo puts it back with the model.
  */
 export interface MockFeedback {
   prints: Record<number, { drawn: Record<string, number>; said: Record<string, Said> | null }>;
-  corrections: Record<string, number>;
+  corrections: Corrections;
 }
 
 export const noFeedback = (): MockFeedback => ({ prints: {}, corrections: {} });
@@ -114,6 +116,14 @@ function told(part: PartView): { record: number; row: FitRow }[] {
   return [...seen.values()];
 }
 
+/** The corrections of `part` that wait for another size, as `fit_flag::waiting` lists them: not where a print at the size of now was reported on. */
+export function mockWaiting(part: PartView, points: MockPoint[]): WaitingCorrection[] {
+  const known = new Set(told(part).map(({ row }) => row.feature));
+  return points.flatMap(({ feature, waits_for_mm, bare, sized }) =>
+    waits_for_mm === null || known.has(feature) ? [] : [{ feature, made_at_mm: waits_for_mm, now_mm: um(bare), from_table: sized }],
+  );
+}
+
 /** `report_fit` on `parts`: the report with the new words, or why it is refused. */
 export function mockReport(
   args: Record<string, unknown>,
@@ -174,7 +184,7 @@ export interface FeedbackContext {
 export interface MockCorrection {
   measure: CorrectionMeasure;
   /** The corrections of the change to the part. */
-  corrections: Record<string, number>;
+  corrections: Corrections;
   /** The corrected table, where the fit table can take it. */
   table: FitTableView | null;
 }
@@ -200,7 +210,7 @@ export function mockCorrection(id: string, context: FeedbackContext): MockCorrec
     const point = points.find((p) => p.feature === row.feature) as MockPoint;
     const way = row.fit === 'too_tight' ? 1 : -1;
     const now = um(Math.max(0, point.per_side + way * Math.max(STEP_MM, lostMore(row, point, base))));
-    corrections[`${id}/${row.feature}`] = now;
+    corrections[`${id}/${row.feature}`] = { per_side: now, at_mm: um(point.bare) };
     return {
       feature: row.feature,
       fit: row.fit as FitVerdict,

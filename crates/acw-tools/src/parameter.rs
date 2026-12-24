@@ -26,10 +26,10 @@ use serde::Serialize;
 use serde_json::{Map, Value, json};
 
 use crate::core_executor::{THROUGH, author, invalid, rewrite_quantities};
-use crate::edit::{COUNTS, apply_set, decides_fit, position, to_input};
+use crate::edit::{COUNTS, apply_set, position, to_input};
 use crate::envelope::Outcome;
 use crate::error::ToolError;
-use crate::fit_feedback::FIT_CORRECTION;
+use crate::fit_feedback::keeps_number;
 use crate::policy::Context;
 use crate::tools::ParameterUnit;
 use crate::tools::delete_parameter::{DeleteParameterInput, DeletedParameter};
@@ -374,17 +374,15 @@ struct Line {
 
 /// The lines of `feature`, whose inputs are `input`. The joint between two
 /// pieces has none: the rules engine sizes both of its ends, which have to
-/// match (AD-04, F-507). The size a print's correction was made for is none
-/// either: the correction would follow a slider to a size that no print
-/// showed (F-904).
+/// match (AD-04, F-507). The size of a feature whose correction from a print
+/// holds at any size is none either: the correction would follow a slider to
+/// a size that no print showed (F-904).
 fn lines(feature: &Value, input: &Value) -> Vec<Line> {
     let mut numbers = Vec::new();
     if feature["type"] != "split_joint" {
         collect(input, "", "", &mut numbers);
     }
-    if feature.get(FIT_CORRECTION).is_some() {
-        numbers.retain(|n| !decides_fit(&n.path));
-    }
+    numbers.retain(|n| !keeps_number(feature, &n.path));
     let mut lines: Vec<Line> = Vec::new();
     for number in numbers {
         let at = lines.iter().position(|line| {
@@ -527,10 +525,10 @@ pub fn make_parameter(
         let known: Vec<&str> = lines.iter().map(|l| l.numbers[0].path.as_str()).collect();
         return Err(invalid(
             "field",
-            if feature.get(FIT_CORRECTION).is_some() && decides_fit(field) {
+            if keeps_number(feature, field) {
                 format!(
-                    "{id} carries a correction from a print, which holds for this {field} only: \
-                     a slider would take it to another size"
+                    "{id} carries a correction from a print that does not say for which {field} \
+                     it holds: a slider would take it to another size"
                 )
             } else if known.is_empty() {
                 format!("{id} has no number that could become a parameter")

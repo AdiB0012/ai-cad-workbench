@@ -20,7 +20,7 @@ use acw_tools::acceptance::Covered;
 use acw_tools::{CommandPath, ErrorCode, ToolError};
 use serde::Serialize;
 
-use crate::fit_flag::FitFlag;
+use crate::fit_flag::{FitFlag, WaitingCorrection};
 use crate::orientation::OrientationView;
 use crate::target::{MadeFor, of_part};
 use crate::workbench::Failure;
@@ -85,6 +85,9 @@ pub struct PartChecksView {
     /// A note, not a check: the part's fit-table numbers come from a
     /// default table or an older calibration (F-501). It holds no status.
     pub fits: Option<FitFlag>,
+    /// Notes too: the features whose correction from a print does not hold
+    /// at the size they have now (F-904).
+    pub waiting_corrections: Vec<WaitingCorrection>,
     /// How the part lies on the plate, and the ways to lay it down (F-506).
     pub orientation: OrientationView,
 }
@@ -119,16 +122,17 @@ pub fn view(
 ) -> Vec<PartChecksView> {
     let state = path.transactions().state();
     let mut flags = crate::fit_flag::flags(state, catalog);
-    let parts: Vec<(String, Option<MadeFor>, OrientationView)> = state
+    let parts: Vec<(String, Option<MadeFor>, OrientationView, _)> = state
         .part_ids()
         .map(|id| {
             let lies = OrientationView::of(state, id);
-            (id.to_string(), of_part(state, id), lies)
+            let waiting = crate::fit_flag::waiting(state, id);
+            (id.to_string(), of_part(state, id), lies, waiting)
         })
         .collect();
     parts
         .into_iter()
-        .map(|(part, made_for, mut orientation)| {
+        .map(|(part, made_for, mut orientation, waiting_corrections)| {
             let fits = flags.remove(&part);
             let checks = match &made_for {
                 None => Err(Failure::new(
@@ -165,6 +169,7 @@ pub fn view(
                         part,
                         made_for,
                         fits,
+                        waiting_corrections,
                         orientation,
                     }
                 }
@@ -178,6 +183,7 @@ pub fn view(
                     worst: None,
                     error: Some(error),
                     fits,
+                    waiting_corrections,
                     orientation,
                 },
             }

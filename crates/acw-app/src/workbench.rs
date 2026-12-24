@@ -4606,6 +4606,7 @@ mod tests {
             worst: Some(acw_checks::Status::Warn),
             error: None,
             fits: None,
+            waiting_corrections: Vec::new(),
             orientation: Default::default(),
         }];
         let summary = serde_json::json!({ "parts": [], "warnings": [] });
@@ -4674,6 +4675,7 @@ mod tests {
             worst: Some(acw_checks::Status::Fail),
             error: None,
             fits: None,
+            waiting_corrections: Vec::new(),
             orientation: Default::default(),
         }];
         let summary = serde_json::json!({ "parts": [], "warnings": [] });

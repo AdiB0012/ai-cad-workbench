@@ -740,9 +740,10 @@ pub enum HoleAt {
 /// engine works it out and `propose_fit_correction` writes it; no other
 /// tool takes one, so no model ever picks it (AD-04).
 ///
-/// It holds for the printer and the material the print came from. A part
-/// made for another pair is sized from that pair's table, and takes the
-/// value again when it is made for this one.
+/// It holds for the printer and the material the print came from, at the
+/// size the feature had. A part made for another pair is sized from that
+/// pair's table, and a feature of another size from its own; both take the
+/// value again when they are back.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FitCorrection {
@@ -755,6 +756,12 @@ pub struct FitCorrection {
     /// The value, per side at the feature's own size. For a plain hole it
     /// is how much larger the hole is drawn than its diameter, per side.
     pub per_side: Quantity,
+    /// The size it was measured on, as the design gives it
+    /// ([`crate::fits::FitPoint::design_mm`]). `None` for a feature that
+    /// comes in one size, and in a file older than this field: the value
+    /// then holds at every size.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at_size: Option<Quantity>,
 }
 
 feature_type!(

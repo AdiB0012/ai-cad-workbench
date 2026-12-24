@@ -536,7 +536,9 @@ mod tests {
             kind: "plain",
             size: None,
             basis,
+            design_mm: Some(5.0),
             own: false,
+            waits_for_mm: None,
         }
     }
 

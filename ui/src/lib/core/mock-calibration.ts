@@ -20,6 +20,9 @@ import type {
 /** The calibrated or corrected table each target pins, by its name in targets.lock; a target missing here pins its default (AD-13). */
 export type Pins = Record<string, FitTableView>;
 
+/** Each feature's own correction from a print, by `part/feature`: mm per side, and the size it was made at (F-904). */
+export type Corrections = Record<string, { per_side: number; at_mm: number }>;
+
 /** What the flag and the move read of the library. */
 export interface Library {
   /** The user's tables, by `printer material`: calibrations, and default tables corrected from prints (F-904). */
@@ -111,14 +114,14 @@ function inUse(model: Pick<Calibrated, 'parts' | 'made_for'>): MadeFor[] {
  * The part's flag, as `fit_flag::flags` gives it: `null` for a part with
  * no fit-table number, or one whose target pins the library's calibration.
  */
-export function mockFitFlag(part: PartView, model: Calibrated, library: Library, corrections: Record<string, number> = {}): FitFlag | null {
+export function mockFitFlag(part: PartView, model: Calibrated, library: Library, corrections: Corrections = {}): FitFlag | null {
   const pins = model.pins ?? {};
   const made = part.made_for;
   const target = made?.target;
   if (!made || !target) return null;
-  // A hole with a correction of its own takes nothing from another table (F-904).
-  const own = (feature: string) => `${part.id}/${feature}` in corrections;
-  const features = part.features.filter((f) => takesFits(f) && !own(f.id)).map((f) => f.id);
+  // A hole with a correction of its own takes nothing from another table, unless the correction waits (F-904).
+  const own = (feature: FeatureView) => corrections[`${part.id}/${feature.id}`]?.at_mm === um(basisOf(feature)?.bare ?? 0);
+  const features = part.features.filter((f) => takesFits(f) && !own(f)).map((f) => f.id);
   if (features.length === 0) return null;
   const table = otherCalibration(made, library, pins);
   if (target.calibrated && !table) return null;
@@ -200,17 +203,22 @@ export interface MockPoint extends Basis {
   feature: string;
   per_side: number;
   drawn_mm: number;
+  /** A correction of its own gives the value. */
   own: boolean;
+  /** The size its correction was made at, where it has another one now. */
+  waits_for_mm: number | null;
 }
 
-/** The part's holes, seats and joints on `table`, with the corrections of their own. */
-export function mockPoints(part: PartView, table: FitTableView | undefined, corrections: Record<string, number>): MockPoint[] {
+/** The part's holes, seats and joints on `table`, with the corrections of their own, each at the size it was made at. */
+export function mockPoints(part: PartView, table: FitTableView | undefined, corrections: Corrections): MockPoint[] {
   return part.features.flatMap((feature) => {
     const basis = basisOf(feature);
     if (!basis || (basis.sized && !table)) return [];
-    const own = corrections[`${part.id}/${feature.id}`];
-    const per_side = own ?? (table ? valueOn(table, basis) : 0);
-    return [{ ...basis, feature: feature.id, per_side, drawn_mm: um(basis.bare + 2 * per_side), own: own !== undefined }];
+    const correction = corrections[`${part.id}/${feature.id}`];
+    const own = correction?.at_mm === um(basis.bare) ? correction : undefined;
+    const per_side = own?.per_side ?? (table ? valueOn(table, basis) : 0);
+    const waits_for_mm = correction && !own ? correction.at_mm : null;
+    return [{ ...basis, feature: feature.id, per_side, drawn_mm: um(basis.bare + 2 * per_side), own: own !== undefined, waits_for_mm }];
   });
 }
 
@@ -226,7 +234,7 @@ export function sizeChanges(
   part: PartView,
   was: FitTableView | undefined,
   now: FitTableView,
-  corrections: Record<string, number>,
+  corrections: Corrections,
 ): CalibrationSize[] {
   const after = mockPoints(part, now, corrections);
   return mockPoints(part, was, corrections).flatMap(({ feature, kind, drawn_mm: was_mm }) => {
@@ -243,7 +251,7 @@ export type DefaultOf = (target: TargetView) => FitTableView | undefined;
  * `acw_core::fits::moved_sizes` lists it: both on the features of `now`, so
  * an edit is not taken for the target's doing.
  */
-export function changedSizes(was: Calibrated, now: Calibrated, defaultOf: DefaultOf, corrections: Record<string, number>): CalibrationSize[] {
+export function changedSizes(was: Calibrated, now: Calibrated, defaultOf: DefaultOf, corrections: Corrections): CalibrationSize[] {
   const table = (made: MadeFor | null, { pins = {} }: Calibrated) => (made?.target ? (pins[made.name] ?? defaultOf(made.target)) : undefined);
   return now.parts.flatMap((part) => {
     const before = was.parts.find((p) => p.id === part.id);
@@ -279,7 +287,7 @@ export function mockApplyCalibration(
   model: Calibrated,
   library: Library,
   defaultOf: DefaultOf,
-  corrections: Record<string, number> = {},
+  corrections: Corrections = {},
 ):
   | { model: Calibrated; measure: CalibrationMeasure; affected: string[]; warnings: ToolWarning[] }
   | { field: string; why: string } {

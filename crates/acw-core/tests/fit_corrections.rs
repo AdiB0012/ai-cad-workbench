@@ -315,3 +315,176 @@ fn a_correction_belongs_to_the_targets_own_printer() {
     assert_eq!(number(&build, "diameter_mm"), json!(4.6));
     assert_eq!(build.fits[0].fit_source, "fit_report:my-p1s/pla");
 }
+
+/// A correction made at `size`, as `propose_fit_correction` writes it.
+fn made_at(value: &str, per_side: &str, size: &str) -> Value {
+    let mut own = corrected(value, per_side);
+    own["fit_correction"]["at_size"] = json!(size);
+    own
+}
+
+/// F-904: nobody printed the hole at another size, so there it is sized as
+/// if there were no correction, and the part has the version it had without
+/// one. Back at its size the correction holds again.
+#[test]
+fn a_correction_holds_at_the_size_it_was_made_at() {
+    let vent = |diameter: &str| {
+        patched(
+            hole(json!({ "kind": "plain", "diameter": diameter })),
+            made_at("hole_shrink", "0.15 mm", "5 mm"),
+        )
+    };
+    let at_5 = built(vent("5 mm"), "pla");
+    assert_eq!(number(&at_5, "diameter_mm"), json!(5.3));
+    let point = &at_5.points[0];
+    assert_eq!((point.design_mm, point.own), (Some(5.0), true));
+    assert_eq!(point.waits_for_mm, None);
+
+    let at_8 = built(vent("8 mm"), "pla");
+    assert_eq!(number(&at_8, "diameter_mm"), json!(8.0));
+    let point = &at_8.points[0];
+    assert_eq!((point.design_mm, point.own), (Some(8.0), false));
+    assert_eq!(point.waits_for_mm, Some(5.0));
+    let plain = built(hole(json!({ "kind": "plain", "diameter": "8 mm" })), "pla");
+    assert_eq!(version(&at_8.request), version(&plain.request));
+
+    assert_eq!(built(vent("5 mm"), "pla").request, at_5.request);
+    // Sizes are kept to the micrometre, as the correction's is.
+    let third = built(vent("15 mm / 3 + 0.0002 mm"), "pla");
+    assert!(third.points[0].own);
+}
+
+/// The size is the one the design gives, whatever the fit adds to it: what a
+/// hole by kind holds, a pin's diameter, or the width of a tail, a hook or a
+/// plug. A joint's other sizes may change under a correction.
+#[test]
+fn each_hole_seat_and_joint_has_the_size_its_design_gives() {
+    let snap = json!({
+        "type": "snap_fit", "id": "h", "intent": "i", "on": { "face": "plate.end" },
+        "at": [{ "id": "a", "at": ["-15 mm", "5 mm"] }], "end": "catch", "toward": "0 deg",
+        "length": "15 mm", "width": "6 mm", "undercut": "0.8 mm", "use": "once", "fit": "sliding"
+    });
+    let socket = json!({
+        "type": "split_joint", "id": "h", "intent": "i", "on": { "face": "plate.end" },
+        "at": [{ "id": "a", "at": ["0 mm", "0 mm"], "toward": "0 deg" }], "end": "socket",
+        "shape": "tongue", "length": "20 mm", "width": "3 mm", "depth": "2 mm", "fit": "sliding"
+    });
+    let hole_of = |kind: &str, size: &str| hole(json!({ "kind": kind, "size": size }));
+    let cases = [
+        (
+            hole_of("heat_insert", "M3"),
+            "hole_shrink",
+            4.0,
+            json!({ "size": "M4" }),
+            5.6,
+        ),
+        (
+            hole_of("clearance", "M3"),
+            "loose",
+            3.0,
+            json!({ "size": "M4" }),
+            4.0,
+        ),
+        (
+            hole_of("captive_nut", "M3"),
+            "hole_shrink",
+            5.5,
+            json!({ "size": "M4" }),
+            7.0,
+        ),
+        (
+            hole_of("bearing_seat", "608"),
+            "hole_shrink",
+            22.0,
+            json!({ "size": "623" }),
+            10.0,
+        ),
+        (
+            pin(json!({})),
+            "sliding",
+            4.0,
+            json!({ "diameter": "3 mm" }),
+            3.0,
+        ),
+        // A slot without a width is four times as wide as it is deep.
+        (
+            slot(json!({})),
+            "sliding",
+            12.0,
+            json!({ "depth": "2 mm" }),
+            8.0,
+        ),
+        (snap, "sliding", 6.0, json!({ "width": "5 mm" }), 5.0),
+        (socket, "sliding", 3.0, json!({ "width": "4 mm" }), 4.0),
+    ];
+    for (feature, value, size, resize, other) in cases {
+        let bare = built(feature.clone(), "pla");
+        assert_eq!(bare.points[0].design_mm, Some(size), "{feature}");
+        let own = patched(feature, made_at(value, "0.3 mm", &format!("{size} mm")));
+        let same = built(own.clone(), "pla");
+        assert!(same.points[0].own, "{own}");
+        assert_ne!(same.request, bare.request);
+
+        let resized = patched(own.clone(), resize.clone());
+        let waits = built(resized.clone(), "pla");
+        assert_eq!(waits.points[0].design_mm, Some(other), "{resized}");
+        assert_eq!(waits.points[0].waits_for_mm, Some(size), "{resized}");
+        assert!(!waits.fits[0].own, "{resized}");
+        assert_eq!(waits.fits[0].fit_source, "default:bambu-lab-p1s/pla");
+        let mut without = resized;
+        without.as_object_mut().unwrap().remove("fit_correction");
+        assert_eq!(waits.request, built(without, "pla").request);
+    }
+    let deeper = patched(
+        pin(json!({ "length": "9 mm" })),
+        made_at("sliding", "0.3 mm", "4 mm"),
+    );
+    assert!(built(deeper, "pla").points[0].own);
+}
+
+/// The catch of a split part's joint comes in one size, which the rules
+/// engine decides, so its correction names none.
+#[test]
+fn a_catch_that_comes_in_one_size_takes_its_correction_without_it() {
+    let groove = json!({
+        "type": "split_joint", "id": "h", "intent": "i", "on": { "face": "plate.end" },
+        "at": [{ "id": "a", "at": ["0 mm", "0 mm"], "toward": "0 deg" }], "end": "socket",
+        "shape": "catch", "length": "20 mm", "fit": "sliding"
+    });
+    let own = built(patched(groove, corrected("sliding", "0.3 mm")), "pla");
+    let point = &own.points[0];
+    assert_eq!((point.design_mm, point.own), (None, true));
+}
+
+/// A correction written before it kept its size holds at every size, as it
+/// did, so opening such a project changes no part.
+#[test]
+fn a_correction_without_its_size_holds_at_every_size() {
+    for (diameter, drawn) in [("5 mm", 5.3), ("8 mm", 8.3)] {
+        let vent = hole(json!({ "kind": "plain", "diameter": diameter }));
+        let own = built(patched(vent, corrected("hole_shrink", "0.15 mm")), "pla");
+        assert_eq!(number(&own, "diameter_mm"), json!(drawn));
+        assert_eq!(own.points[0].waits_for_mm, None);
+    }
+}
+
+/// Another printer or material is the first reason not to hold: the size is
+/// not compared then, so nothing says that the correction waits for it.
+#[test]
+fn a_correction_for_another_material_waits_for_no_size() {
+    let vent = hole(json!({ "kind": "plain", "diameter": "8 mm" }));
+    let own = patched(vent, made_at("hole_shrink", "0.15 mm", "5 mm"));
+    let petg = built(own, "petg");
+    assert_eq!(petg.points[0].waits_for_mm, None);
+    assert_eq!(number(&petg, "diameter_mm"), json!(8.0));
+}
+
+#[test]
+fn a_corrections_size_is_a_length_above_zero() {
+    for bad in ["0 mm", "-5 mm", "5 deg", "no_such_name"] {
+        let vent = hole(json!({ "kind": "plain", "diameter": "5 mm" }));
+        let own = patched(vent, made_at("hole_shrink", "0.15 mm", bad));
+        let (field, message) = refused(own, Some("pla"));
+        assert_eq!(field, "fit_correction.at_size", "{bad}: {message}");
+    }
+}

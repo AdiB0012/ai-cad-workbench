@@ -271,6 +271,7 @@ mod tests {
             worst: None,
             error: None,
             fits: None,
+            waiting_corrections: Vec::new(),
             orientation: Default::default(),
         };
         assert_eq!(

@@ -4,7 +4,7 @@ Dec 24, 2026
 
 ## Document information
 
-**Version.** 0.41, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.42, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** F-201 and F-202, and the R1 requirements the tools serve. Appendix B is the feature graph the tools write. The R0 spike adds two lessons: what an untyped MCP server taught (ACW-13), and how names and references hold (ACW-17, ACW-18).
 
@@ -16,6 +16,16 @@ Dec 24, 2026
 - `spike/appendix-a/check_tools.py` checks every definition against the contract, the tool rules and Appendix B.
 
 From R1, each tool is defined once in Rust, and its schema, documentation and MCP descriptor are generated (NF-24). The generated schemas must accept the examples in this appendix.
+
+### Changes in version 0.42
+
+Version 0.42 keeps a fit correction to the size that was printed (ACW-194, F-904).
+
+| Area | Change |
+| --- | --- |
+| 2.2 Results | The warning `CORRECTION_WAITS`. |
+| 2.20 Fit feedback | "For this part": a correction holds at the size it was made at. New: "At another size". |
+| 2.25 Named sizes | `make_parameter` takes a size that a print's correction was made for. |
 
 ### Changes in version 0.41
 
@@ -443,6 +453,7 @@ This appendix adds the rules in section 2 and fills the catalogue in section 3.
 - **`edit_sketch`** reports the part's volume and box like an edit. Its `faces_made` lists every name new to the part, because the names an edit of a sketch makes belong to the features that use the sketch: a new entity gives the extrude a new side.
 - **Smooth lofts.** `add_loft`, and `set_feature` on a loft, also report `stray_mm`: how far the sides stray from a calm surface through the same profiles, one that swings out beside none of them. `stray_between` names the two profiles between which they do so most for the loft's thickness. A loft with straight sides reports neither. Past 5 % of the thickness, the change that caused it warns with `LOFT_SWINGS`, also when it was a sketch or a parameter that changed. The warning names the two profiles, the number, the limit in mm and what helps: another profile between them, profiles spaced more evenly, or two lofts that meet at the turn. A change that leaves the loft's shape alone does not say it again. How the calm surface and the thickness are measured is in the architecture, "Worker API".
 - **Fit-critical tools** report where their numbers came from (`fit_source`). They warn with `FIT_UNCALIBRATED` while the fit table is still a default (F-501).
+- **A correction that waits.** A change that gives a feature another size than its correction from a print was made at warns with `CORRECTION_WAITS`, with the part, the feature and both sizes (2.20). It comes once, with the change that caused it, also when that was a parameter.
 
 ### 2.3 Phases and risk
 
@@ -673,7 +684,8 @@ After a print, the user says how each hole, seat and joint of the part fits, and
 - **Fit confirmed** (F-900). The print is of the part as it is now, every hole by kind and every joint is reported, and everything reported fits. A plain hole can be reported and need not be, since the design gives its size, but one that does not fit holds the part back. A part with nothing to report by feature is confirmed with an empty `fits`: the part fits as a whole. That is refused while something reported does not fit.
 - `report_fit` is `never_ai`, as `record_print` is, and the right-click menu does not offer it (AC-23). The window asks below the print in the Prints section of the project panel, and a click on a hole in the view finds its answer there.
 - **How far a value moves.** What decides a fit is one value in mm per side: a clearance class of the fit table, or the hole shrink for a hole that holds a metal part. Too tight makes it larger, too loose smaller. Without a measured size it moves by one step of the fit coupon, 0.05 mm. With one it moves by what the hole lost beyond what the value assumes, where that is more than a step and speaks for the report. The size measured must be within 0.5 mm per side of the drawn one; anything further is `INVALID_INPUT` at `measured_mm`, as a slip of the caliper or the unit.
-- **For this part.** `propose_fit_correction` writes the new value into each feature that does not fit (Appendix B, 4.3, "Fit corrections"). It holds for the printer and the material of the print: on another one the feature takes the fit table again. This is the change the call stages, one undo step.
+- **For this part.** `propose_fit_correction` writes the new value into each feature that does not fit (Appendix B, 4.3, "Fit corrections"). It holds for the printer and the material of the print, and for the size the feature has: the user reported on no other. This is the change the call stages, one undo step.
+- **At another size**, printer or material the correction waits: the feature takes the fit table's value, and a plain hole is drawn as designed. Back at the size, by hand, a slider or an undo, it holds again. A feature keeps one correction, so one made at the new size takes the place of the first. The Checks tab lists each correction that waits for its size, as a note that holds no lifecycle status, until the user has reported on a print of the size the feature has now. An edit of a feature's kind, end or fit class removes its correction, since that is another fit.
 - **For the fit table.** The answer's `fit_table` says what the same correction does in the table: the values, the parts whose numbers change with each number before and after, and the targets that would move. Many features take one value, so it moves only when the features reported on it agree: one that fits, or that is off the other way, keeps it where it is. It moves by a step, or by the mean of what the measured ones lost where that is more. Press stays below sliding and sliding below loose, checked once every value has moved; a value that cannot keep the order stays, and asks for the coupon. The call only reports it. The table is the user's, kept in the library, so only the user's click in the window writes it, and then moves the project to it as `apply_calibration` does (2.19), in one undo step. An undo takes the project back; the library keeps the corrected table.
 - **What the table cannot take.** `leaves` names each feature a table change does not correct, and why: a plain hole, one with a correction of its own already, or one that another reported feature speaks against. `no_fit_table` says why there is no such correction: nothing reported takes its number from the table, or the library holds another table for the printer and the material, which a corrected one would replace. A library table that cannot be read may be a calibration, so the window's click on the correction is refused too, with the reason.
 - **Which one.** `recommended` is `fit_table` when two or more features show the same and the table corrects them all, otherwise `this_part`: one hole can be off for a reason of its own.
@@ -758,7 +770,7 @@ A parameter is a size with a name, and the window shows each one with a slider. 
 - **`make_parameter`** turns a number of a feature into a parameter. `field` says where the number stands, as the add tool names it, with an entry of a list by its id: `distance_mm`, `at[front].at_mm[0]` or `entities[right].line.from_mm[0]`.
   - Numbers in line stay in line. Every coordinate of the feature along the same axis with the same value takes the parameter too, and so does every number of the same field with the same value, such as four equal circles. Else the outline of a sketch would open as soon as the parameter changes. `fields` lists all of them.
   - A feature that reaches as far to both sides of its origin is centred. The parameter then holds the whole span: an outline from -30 to 30 mm gets `length` = 60 mm, with `length / 2` and `-length / 2` in its place.
-  - A number that is zero, that uses a parameter already or that the rules engine decides is none of its own, and the call fails with `INVALID_INPUT` at `field`, naming the ones there are. A `split_joint` has none at all: the rules engine sizes both of its ends, which have to match (2.23). A size that a print's correction was made for is none either: a slider would take the correction to a size that no print showed (F-904, 2.20). A name that is taken is refused at `name`.
+  - A number that is zero, that uses a parameter already or that the rules engine decides is none of its own, and the call fails with `INVALID_INPUT` at `field`, naming the ones there are. A `split_joint` has none at all: the rules engine sizes both of its ends, which have to match (2.23). A size that a print's correction was made for can become one, since the correction holds at that size alone (2.20). Only a correction from a file that does not say its size keeps the number: a slider would take it to a size that no print showed (F-904). A name that is taken is refused at `name`.
 - **`rename_parameter`** changes the name everywhere it is used: in the features, suppressed ones too, in the other parameters, in the skeleton and in the places of parts. It lists them. The parameter's intent record goes with it.
 - **`delete_parameter`** removes a parameter that nothing uses. While something uses it, the call fails with `INVALID_INPUT` and names the users, so a size is never lost. The parameter's intent record goes with it.
 - `through` is no name for a new parameter, in `set_parameter` and in a plan too: it is the word for a hole's depth, or a cut's distance, that goes through.

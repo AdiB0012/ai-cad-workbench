@@ -11,10 +11,10 @@ use std::sync::{Arc, RwLock};
 use acw_core::prints::{self, Verdict};
 use acw_core::rebuild::{Build, part_build, part_version};
 use acw_core::transaction::NoJournal;
-use acw_core::{ProjectState, Transactions};
+use acw_core::{ChangeSet, ProjectState, Transactions};
 use acw_print::Catalog;
 use acw_rules::fit::FitTable;
-use acw_tools::fit_feedback::correction;
+use acw_tools::fit_feedback::{self, correction};
 use acw_tools::{
     Actor, CommandPath, Confirmation, Context, Envelope, ErrorCode, Geometry, LibraryExecutor,
     MemoryLog, Phase, Registry, Request, SharedCatalog, Sinks, ToolError,
@@ -569,7 +569,7 @@ fn a_print_in_another_material_corrects_nothing() {
     assert_eq!(drawn(&path, "mount", "vent"), (5.1, true));
 }
 
-/// Another kind, size or fit class is another fit: the correction goes.
+/// Another kind, end or fit class is another fit: the correction goes.
 /// Moving a hole keeps it.
 #[test]
 fn an_edit_of_the_fit_drops_its_correction() {
@@ -598,6 +598,173 @@ fn an_edit_of_the_fit_drops_its_correction() {
     assert_eq!(drawn(&path, "mount", "hinge"), (corrected, true));
     set(&mut path, json!({ "fit": "loose" }));
     assert!(!drawn(&path, "mount", "hinge").1);
+}
+
+/// The warnings of `envelope` that say a correction no longer holds: the
+/// feature of each, and what it says.
+fn waits(envelope: &Envelope) -> Vec<(String, String)> {
+    let of = envelope.warnings.iter();
+    of.filter(|w| w.code == "CORRECTION_WAITS")
+        .map(|w| (w.feature.clone().unwrap(), w.message.clone().unwrap()))
+        .collect()
+}
+
+/// The features of `mount` whose correction waits, each with the size it was
+/// made at.
+fn waiting(path: &CommandPath) -> Vec<(String, f64)> {
+    fit_feedback::waiting(state(path), "mount")
+        .into_iter()
+        .map(|p| (p.feature, p.waits_for_mm.unwrap()))
+        .collect()
+}
+
+/// ACW-194: a corrected 5 mm hole moved to 8 mm by its parameter is drawn as
+/// designed again, and says so. Moved back, or undone, it takes the
+/// correction again.
+#[test]
+fn a_correction_holds_only_at_the_size_that_was_printed() {
+    let (mut path, _) = project(library(Vec::new()));
+    let bore = |path: &mut CommandPath, value: &str| {
+        ok(
+            path,
+            "set_parameter",
+            json!({ "name": "bore", "value": value }),
+        )
+    };
+    bore(&mut path, "5 mm");
+    let by_name = json!({ "part": "mount", "id": "vent",
+                          "set": { "diameter_mm": { "expr": "bore" } } });
+    ok(&mut path, "set_feature", by_name);
+    let print = printed(&mut path, "mount");
+    let tight = json!([{ "feature": "vent", "fit": "too_tight", "measured_mm": 4.7 }]);
+    report(&mut path, print, tight);
+    let mount = json!({ "part": "mount" });
+    ok(&mut path, "propose_fit_correction", mount.clone());
+    assert_eq!(drawn(&path, "mount", "vent"), (5.3, true));
+    let vent = &state(&path).part("mount").unwrap()["features"][4];
+    assert_eq!(vent["fit_correction"]["at_size"], "5 mm");
+    let reprint = printed(&mut path, "mount");
+    assert_eq!(waiting(&path), []);
+
+    let moved = bore(&mut path, "8 mm");
+    assert_eq!(drawn(&path, "mount", "vent"), (8.0, false));
+    let [(feature, message)] = &waits(&moved)[..] else {
+        panic!("{moved:?}");
+    };
+    assert_eq!(feature, "vent");
+    assert_eq!(
+        message,
+        "the correction of vent is from a print of 5 mm and does not hold at 8 mm, so it is \
+         drawn as designed again; print it to see how it fits (F-904)"
+    );
+    assert_eq!(waiting(&path), [("vent".to_string(), 5.0)]);
+    // It waits already, so another size is no news.
+    assert_eq!(waits(&bore(&mut path, "9 mm")), []);
+
+    let back = bore(&mut path, "5 mm");
+    assert_eq!(waits(&back), []);
+    assert_eq!(drawn(&path, "mount", "vent"), (5.3, true));
+    assert_eq!(waiting(&path), []);
+    assert!(!outdated(&path, reprint), "the print is of this very part");
+
+    bore(&mut path, "8 mm");
+    undo(&mut path);
+    assert_eq!(drawn(&path, "mount", "vent"), (5.3, true));
+
+    // Once the user has said how the new size fits, nothing waits.
+    bore(&mut path, "8 mm");
+    let print = printed(&mut path, "mount");
+    report(
+        &mut path,
+        print,
+        json!([{ "feature": "vent", "fit": "fits" }]),
+    );
+    assert_eq!(waiting(&path), []);
+    // A correction made there takes the place of the first. Back at 5 mm the
+    // first print shows the hole again, and brings its correction back.
+    report(
+        &mut path,
+        print,
+        json!([{ "feature": "vent", "fit": "too_loose" }]),
+    );
+    ok(&mut path, "propose_fit_correction", mount.clone());
+    assert_eq!(drawn(&path, "mount", "vent"), (7.9, true));
+    bore(&mut path, "5 mm");
+    assert_eq!(drawn(&path, "mount", "vent"), (5.0, false));
+    ok(&mut path, "propose_fit_correction", mount);
+    assert_eq!(drawn(&path, "mount", "vent"), (5.3, true));
+}
+
+/// An edit by hand keeps the correction as a slider does: another size of
+/// insert takes the fit table's number, and the first one its own again.
+#[test]
+fn another_size_by_hand_keeps_the_correction_for_the_first() {
+    let (mut path, _) = project(library(Vec::new()));
+    let print = printed(&mut path, "mount");
+    report(
+        &mut path,
+        print,
+        json!([{ "feature": "inserts", "fit": "too_tight" }]),
+    );
+    ok(
+        &mut path,
+        "propose_fit_correction",
+        json!({ "part": "mount" }),
+    );
+    assert_eq!(drawn(&path, "mount", "inserts"), (4.504, true));
+    let size = |path: &mut CommandPath, size: &str| {
+        let set = json!({ "part": "mount", "id": "inserts", "set": { "size": size } });
+        ok(path, "set_feature", set)
+    };
+    let (_, message) = waits(&size(&mut path, "M4")).remove(0);
+    assert!(
+        message.contains("does not hold at 5.6 mm, so it takes its number from the fit table"),
+        "{message}"
+    );
+    let (now, own) = drawn(&path, "mount", "inserts");
+    assert!(now > 5.6 && !own, "{now}");
+    assert_eq!(waits(&size(&mut path, "M3")), []);
+    assert_eq!(drawn(&path, "mount", "inserts"), (4.504, true));
+}
+
+/// A correction from before it kept its size does not know where it holds,
+/// so another size takes it away, as it did.
+#[test]
+fn another_size_drops_a_correction_that_names_none() {
+    let (mut path, _) = project(library(Vec::new()));
+    let print = printed(&mut path, "mount");
+    report(
+        &mut path,
+        print,
+        json!([{ "feature": "vent", "fit": "too_tight" }]),
+    );
+    ok(
+        &mut path,
+        "propose_fit_correction",
+        json!({ "part": "mount" }),
+    );
+    let mut graph = state(&path).part("mount").unwrap().clone();
+    let own = graph["features"][4]["fit_correction"]
+        .as_object_mut()
+        .unwrap();
+    own.remove("at_size").unwrap();
+    let mut old = state(&path).clone();
+    old.apply(&ChangeSet::default().set_part("mount", graph))
+        .unwrap();
+    let mut path = CommandPath::new(
+        Registry::new(),
+        Box::new(LibraryExecutor::new(Arc::new(RwLock::new(library(
+            Vec::new(),
+        ))))),
+        Box::new(Kernel),
+        Transactions::new(old, 1),
+    );
+    assert_eq!(drawn(&path, "mount", "vent"), (5.1, true));
+    let set = json!({ "part": "mount", "id": "vent", "set": { "diameter_mm": 8 } });
+    ok(&mut path, "set_feature", set);
+    assert_eq!(drawn(&path, "mount", "vent"), (8.0, false));
+    let vent = &state(&path).part("mount").unwrap()["features"][4];
+    assert_eq!(vent.get("fit_correction"), None);
 }
 
 /// F-904: how a print fits is the user's word. A model may propose the

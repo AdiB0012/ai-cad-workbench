@@ -115,6 +115,7 @@ import {
   drawnSizes,
   mockCorrection,
   mockReport,
+  mockWaiting,
   noFeedback,
   tableOf,
   withFits,
@@ -2414,7 +2415,11 @@ export function createMockCore(
     const [committed, fits] = [modelNow(), fitLibrary()];
     state.checks = mockChecks(state.meshes, state.parts, boxes, usableOf, found, stopped, walls, laid, wayChanges, accepted).map((checks) => {
       const part = state.parts.find((p) => p.id === checks.part);
-      return { ...checks, fits: part ? mockFitFlag(part, committed, fits, feedback.corrections) : null };
+      return {
+        ...checks,
+        fits: part ? mockFitFlag(part, committed, fits, feedback.corrections) : null,
+        waiting_corrections: part ? mockWaiting(part, pointsOf(part, committed, defaultOf)) : [],
+      };
     });
     // F-600, F-900: each part's mass, from the rebuild the viewport shows,
     // and its lifecycle, derived again for every patch, never kept.

@@ -3,7 +3,7 @@
 // corrections (F-904). The core flags the part and sizes its holes with the
 // rules engine (AD-04); this file only words the flag and the numbers.
 // Feature ids come from the model and show as text (F-810).
-import type { CalibrationSize, FeatureCorrection, FeatureView, FitFlag, FitVerdict, MadeFor, PartView, PastFit } from './core';
+import type { CalibrationSize, FeatureCorrection, FeatureView, FitFlag, FitVerdict, MadeFor, PartView, PastFit, WaitingCorrection } from './core';
 import { locale, t, type MessageKey } from './i18n/index.svelte';
 
 /** What a feature that takes fit-table numbers is, as the tab names it: the plural and the singular. */
@@ -112,6 +112,16 @@ export function fitsDetail(flag: FitFlag, part: PartView | undefined, madeFor: M
     coupon: corrected(flag) ? 'fits.detail.calibrateRest' : 'fits.detail.calibrate',
   };
   return `${t(first, { what: text, material: flag.material })} ${t(then[fitsStep(flag, madeFor)])}`;
+}
+
+/**
+ * The detail of a correction from a print that does not hold at the size
+ * the feature has now, such as "vent was corrected from a print at 5.00 mm.
+ * At 8.00 mm it is drawn as designed. Print it to see how it fits."
+ */
+export function waitingDetail({ feature, made_at_mm, now_mm, from_table }: WaitingCorrection): string {
+  const now = t(from_table ? 'fits.waiting.fromTable' : 'fits.waiting.asDesigned', { now: mm(now_mm) });
+  return `${t('fits.waiting.madeAt', { feature, made: mm(made_at_mm) })} ${now} ${t('fits.waiting.print')}`;
 }
 
 const SIZES: Record<string, MessageKey> = {
