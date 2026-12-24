@@ -498,25 +498,29 @@
   /** How long the model stays as it is before its picture is drawn. */
   const PICTURE_WAIT_MS = 1000;
 
-  /** Names the model whose picture was drawn last (`pictureKey`). */
+  /** Names the model whose picture the core took last, and those being drawn (`pictureKey`). */
   let pictured = '';
+  const picturing = new Set<string>();
 
   /**
    * Draws `bodies`, which `key` names, as the picture of the project in
    * `folder`, and hands it to the core. Without it the list still works.
    */
   async function keepPicture(current: ViewportScene, bodies: SceneBody[], folder: string, key: string): Promise<void> {
+    picturing.add(key);
     try {
       const canvas = await current.picture(bodies);
       const png = await new Promise<Blob | null>((resolve) => (canvas ? canvas.toBlob(resolve) : resolve(null)));
       if (png) await core.keepPicture(folder, await base64Of(png));
+      // The core takes a picture of the open project alone: one that came
+      // too late is drawn again when the project is next open.
+      if (core.project?.folder === folder) pictured = key;
     } catch (err) {
       // Such as when the graphics driver was reset meanwhile.
       console.error('the picture of the project could not be drawn:', err);
+    } finally {
+      picturing.delete(key);
     }
-    // The core takes a picture of the open project alone. One that came too
-    // late is drawn again when the project is next open.
-    if (core.project?.folder !== folder && pictured === key) pictured = '';
   }
 
   /** The bytes of `blob` in base64. */
@@ -754,7 +758,8 @@
     }
     const key = pictureKey(folder, bodies);
     const kept = core.recent.items.some((item) => item.folder === folder && item.picture !== null);
-    if (key === pictured && kept) {
+    // A slow graphics card may take longer than the wait below.
+    if (picturing.has(key) || (key === pictured && kept)) {
       return;
     }
     const later = setTimeout(() => {
@@ -763,7 +768,6 @@
       if (loaded.length < bodies.length) {
         return;
       }
-      pictured = key;
       void keepPicture(current, loaded, folder, key);
     }, PICTURE_WAIT_MS);
     return () => clearTimeout(later);

@@ -133,6 +133,22 @@ test('the page does not wait for the graphics card to draw the picture (NF-05)',
   expect(errors).toEqual([]);
 });
 
+test('a slow graphics card draws the picture once, whatever changes meanwhile', async ({ page }) => {
+  await busyCard(page);
+  const { errors } = await open(page);
+  await recent(page, [GEARBOX, CAR]);
+  await cards(page).getByRole('button', { name: 'Open gearbox' }).click();
+  await expect.poll(() => page.evaluate(() => window.__gpu.asked)).toBeGreaterThan(0);
+  // The list changes, and the picture is not in it yet: another could begin a second later.
+  await recent(page, [GEARBOX]);
+  await page.waitForTimeout(1500);
+  await page.evaluate(() => (window.__gpu.busy = false));
+  await expect.poll(async () => (await argsOf(page, 'project_picture'))?.length).toBeGreaterThan(0);
+  await page.waitForTimeout(500);
+  expect(await argsOf(page, 'project_picture')).toHaveLength(1);
+  expect(errors).toEqual([]);
+});
+
 test('a picture that comes after its project closed is drawn again when it opens', async ({ page }) => {
   await busyCard(page);
   const { errors } = await open(page);
