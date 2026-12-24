@@ -179,7 +179,7 @@ fn neck() -> Vec<(&'static str, Value)> {
         )
     };
     vec![
-        ("create_part", json!({ "id": "neck" })),
+        ("create_part", json!({ "part": "neck" })),
         sketch("foot", 0.0, square),
         sketch("waist", 20.0, ring(20.0)),
         sketch("mouth", 40.0, ring(30.0)),
