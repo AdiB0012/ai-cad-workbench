@@ -211,6 +211,135 @@ fn a_mistake_that_only_a_picture_shows_is_repaired_with_the_pictures_alone() {
     assert_eq!(said(&result, 0, "pictures"), None);
 }
 
+/// The three right parts of the paid run of 2026-12-24 that failed the
+/// model's own wrong checks (ACW-206): a length added up wrongly, a distance
+/// to the wall of a hole the app sizes, and a face of another part. The
+/// model corrects the check, the played user says yes, and the task passes
+/// with a note of it. The build before and after stays as it was.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn a_wrong_check_of_a_right_part_is_corrected_with_the_user_s_yes() {
+    let planted = Planted::new();
+    let dir = TempDir::new().unwrap();
+    let mut h = harness(dir.path());
+
+    // The arms end in round eyes: 4.5 + 70 + 6.5 mm.
+    let result = planted.run(&mut h, "car-wishbone", |a| {
+        let x = &mut input(a, "submit_plan", None)["assertions"][0];
+        assert_eq!(x["id"], "x");
+        (x["min_mm"], x["max_mm"]) = (json!(74.9), json!(75.1));
+        let right = json!({ "id": "x", "min_mm": 80.9, "max_mm": 81.1,
+            "reason": "I left out the round ends of the arms: 4.5 + 70 + 6.5 mm is 81 mm" });
+        a.replies.splice(3..3, corrects(right));
+    });
+    let note = corrected(&result, 0);
+    assert!(note.contains("its extent along X is 81 mm"), "{note}");
+    assert!(note.contains("now: 81.00 mm"), "{note}");
+
+    // From the wall of the app's own 3.8 mm hole it is 3.1 mm, from its
+    // middle the 5 mm the user asked for.
+    let result = planted.run_rounds(&mut h, "car-upright", 2, |a| {
+        let plan = a.replies[3].calls[0].input["assertions"].as_array_mut();
+        let plan = plan.unwrap();
+        plan.retain(|check| check["id"] != "rod");
+        plan.push(
+            json!({ "id": "inset", "kind": "clearance", "part": "upright_left",
+            "ref": "rod_screw[rod].wall", "to": "arm.side[arm.north]",
+            "min_mm": 3.4, "max_mm": 3.6 }),
+        );
+        let right = json!({ "id": "inset", "kind": "axis_distance", "min_mm": 4.95, "max_mm": 5.05,
+            "reason": "The app decides how wide the screw hole is, so I measure to its middle" });
+        a.replies.splice(6..6, corrects(right));
+    });
+    let note = corrected(&result, 1);
+    assert!(
+        note.contains("3.1 mm; the plan wants 3.4 to 3.6 mm"),
+        "{note}"
+    );
+    assert!(note.contains("now: 5.00 mm"), "{note}");
+
+    // The bulkhead's face is no face of the nose. Where both stand, they
+    // touch.
+    let result = planted.run_rounds(&mut h, "car-nose-to-bulkhead", 3, |a| {
+        let plan = a.replies[7].calls[0].input["assertions"].as_array_mut();
+        plan.unwrap()
+            .push(json!({ "id": "no_gap", "kind": "clearance", "part": "nose",
+            "ref": "body.start", "to": "wall.end", "min_mm": 0, "max_mm": 0.05 }));
+        let right = json!({ "id": "no_gap", "to_part": "bulkhead",
+            "reason": "wall.end is the front face of the bulkhead, not of the nose" });
+        a.replies.splice(10..10, corrects(right));
+    });
+    let note = corrected(&result, 2);
+    assert!(
+        note.contains("a face of another part goes in `to`"),
+        "{note}"
+    );
+    assert!(note.contains("now: 0.00 mm"), "{note}");
+    h.shutdown();
+}
+
+/// A correction cannot make a wrong part pass: the user's yes turns Verify
+/// green, and the hidden checks still measure the part.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn a_wrong_part_with_a_corrected_check_still_fails() {
+    let planted = Planted::new();
+    let dir = TempDir::new().unwrap();
+    let mut h = harness(dir.path());
+    let result = planted.run(&mut h, "car-wishbone", |a| {
+        input(a, "submit_plan", None)["parameters"][0]["value"] = json!("60 mm");
+        input(a, "set_parameter", None)["value"] = json!("60 mm");
+        let wrong = json!({ "id": "x", "min_mm": 70.95, "max_mm": 71.05,
+            "reason": "The wishbone is 71 mm long as I built it" });
+        a.replies.splice(3..3, corrects(wrong));
+    });
+    h.shutdown();
+    let round = &result.rounds[0];
+    let verify = round.behaviour.iter().find(|f| f.name == "verify").unwrap();
+    assert!(verify.passed, "{verify:?}");
+    let checks: Vec<&str> = round
+        .checks
+        .iter()
+        .filter(|f| !f.passed)
+        .map(|f| f.name.as_str())
+        .collect();
+    assert!(checks.contains(&"box 81 x 59 x 5 mm"), "{checks:?}");
+    assert!(!result.passed);
+}
+
+/// The two replies of a model that corrects a check of its plan once Verify
+/// has shown it the verdict.
+fn corrects(check: Value) -> [ReferenceReply; 2] {
+    [
+        ReferenceReply {
+            text: "The part is right, and my check was wrong.".into(),
+            calls: vec![Call {
+                tool: "correct_checks".into(),
+                input: json!({ "checks": [check] }),
+            }],
+            looks: false,
+        },
+        ReferenceReply {
+            text: "The part is as you asked. One check of my plan was wrong: please confirm it."
+                .into(),
+            calls: vec![],
+            looks: false,
+        },
+    ]
+}
+
+/// The note on the check corrected in `round` of a run that passed, with
+/// nothing else to say about it.
+fn corrected(result: &TaskResult, round: usize) -> String {
+    let missed = missed(result);
+    assert!(result.passed, "{}: {missed:#?}", result.id);
+    assert_eq!(missed.len(), 1, "{}: {missed:#?}", result.id);
+    let found = &result.rounds[round].behaviour;
+    let note = found.iter().find(|f| f.name == "plan_checks").unwrap();
+    assert!(note.note, "{note:?}");
+    note.detail.clone()
+}
+
 /// A copy of the suite whose reference solutions a test may change.
 struct Planted {
     dir: TempDir,

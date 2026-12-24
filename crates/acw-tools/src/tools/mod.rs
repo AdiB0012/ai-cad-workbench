@@ -29,6 +29,7 @@ pub mod add_text;
 pub mod apply_calibration;
 pub mod ask_questions;
 pub mod check_printability;
+pub mod correct_checks;
 pub mod create_part;
 pub mod delete_feature;
 pub mod delete_parameter;
@@ -142,6 +143,7 @@ catalogue! {
     // Project and agent flow
     AskQuestions => ask_questions::AskQuestions,
     SubmitPlan => submit_plan::SubmitPlan,
+    CorrectChecks => correct_checks::CorrectChecks,
     ProposeProjectPlan => propose_project_plan::ProposeProjectPlan,
     SetProjectPlan => set_project_plan::SetProjectPlan,
     CreatePart => create_part::CreatePart,

@@ -10,8 +10,9 @@ use std::collections::BTreeSet;
 
 use acw_agent::context::{self, Window};
 use acw_agent::{
-    Answered, Cause, Check, Confirm, Conversation, Depth, Finished, Host, Limits, Look, MAX_TOKENS,
-    Outcome, Phase, PlanInput, SYSTEM, State, Status, Summary, USE_TOOL, Verdict, Waiting, offered,
+    Answered, Assertion, Cause, Check, Confirm, Conversation, Depth, Finished, Host, Limits, Look,
+    MAX_TOKENS, Outcome, Phase, PlanInput, SYSTEM, State, Status, Summary, USE_TOOL, Verdict,
+    Waiting, offered,
 };
 use acw_gateway::{Abilities, ChatRequest, Part, Price, Reply, Stop, ToolCall, Usage};
 use acw_tools::{Context, Registry};
@@ -142,6 +143,10 @@ impl Host for Building {
         Verdict {
             checks: plan.assertions.iter().enumerate().map(check).collect(),
         }
+    }
+
+    fn measure(&mut self, _: &[Assertion]) -> Vec<Check> {
+        Vec::new()
     }
 
     fn confirm(&mut self, _: &Context, _: &ToolCall) -> Option<Confirm> {

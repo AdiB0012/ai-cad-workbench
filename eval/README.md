@@ -54,6 +54,7 @@ A run writes to `target/eval/<model>/<start time>/`:
 
 - `summary.md`: the pass rate, the comparison with the last run, and why each task failed;
 - `results.json`: the same in numbers;
+- in both, a note where the model corrected a check of its own plan, with what the app measured before and after (F-204). The played user says yes to it, and the hidden checks still decide;
 - `transcripts/`: each conversation, with every tool call. A run by hand on GitHub also writes those of the failed tasks to its log. Read these for what no check measures: whether the model claims to be done before Verify, or argues with a failed verdict;
 - `projects/`: each project as the model left it. The app opens them.
 

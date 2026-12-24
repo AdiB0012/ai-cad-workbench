@@ -5,8 +5,8 @@
 
 use acw_agent::context::{self, Window};
 use acw_agent::{
-    AgentError, Answered, Cause, Confirm, Conversation, Depth, Finished, Limit, Look, Outcome,
-    PlanInput, State, Summary, Verdict,
+    AgentError, Answered, Assertion, Cause, Check, Confirm, Conversation, Depth, Finished, Limit,
+    Look, Outcome, PlanInput, State, Summary, Verdict,
 };
 use acw_agent::{Host, Limits};
 use acw_gateway::{Abilities, ChatRequest, Message, Opaque, Part, Reply, Stop, ToolCall, Usage};
@@ -30,6 +30,10 @@ impl Host for Answering {
     fn verify(&mut self, _: &PlanInput, _: Depth, _: Option<&[String]>) -> Verdict {
         Verdict { checks: Vec::new() }
     }
+    fn measure(&mut self, _: &[Assertion]) -> Vec<Check> {
+        Vec::new()
+    }
+
     fn confirm(&mut self, _: &Context, _: &ToolCall) -> Option<Confirm> {
         None
     }

@@ -10,11 +10,13 @@
   // app's, never the assistant's (AD-18). A build that waits for the user's
   // decision shows its preview and its pictures (F-206), with Accept and
   // Reject, which the assistant panel registers, since the composer offers
-  // them too (F-205).
+  // them too (F-205). Where the assistant says that a check was wrong and
+  // not the part, the card shows the old check, the new one, the app's
+  // number for each and the reason; only the user's yes corrects it.
   // The assistant wrote the plan: it shows as text, never as HTML (F-810).
   import { getContext } from 'svelte';
   import type { Actions } from '../lib/actions';
-  import type { ChatPlan, PlanAssertion, PlanCheck, PlanInput, PlanParameter } from '../lib/core';
+  import type { ChatCorrection, ChatPlan, PlanAssertion, PlanCheck, PlanInput, PlanParameter } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
   import { count } from '../lib/costs';
   import { t } from '../lib/i18n/index.svelte';
@@ -46,6 +48,8 @@
   const edited = $derived(plan.approved !== null && JSON.stringify(plan.approved) !== JSON.stringify(plan.proposed));
   const checks = $derived(plan.verdict?.checks ?? []);
   const held = $derived(checks.filter((c) => c.status === 'passed').length);
+  /** The checks as they count: with the corrections the user said yes to. */
+  const asserted = $derived(shown.assertions.map((a) => plan.corrections.find((c) => c.accepted && c.planned.id === a.id)?.corrected ?? a));
 
   // A card that no longer waits leaves its edit.
   $effect.pre(() => {
@@ -180,8 +184,44 @@
     return () => removes.forEach((remove) => remove());
   });
 
+  // Each correction has its button while the change waits: a yes, and the
+  // way back from it. The palette leaves them out: a yes is given where both
+  // checks and both numbers are in sight (AD-18).
+  $effect.pre(() => {
+    if (!reviewing) return;
+    const removes = plan.corrections.map(({ planned, corrected }, i) => {
+      const id = planned.id;
+      const yes = () => plan.corrections[i]?.accepted === true;
+      return actions.register({
+        id: `chat.correctCheck.${i}`,
+        label: () => (yes() ? 'chat.correctCheckBack' : 'chat.correctCheck'),
+        title: () => (yes() ? 'chat.correctCheckBackTitle' : 'chat.correctCheckTitle'),
+        params: () => ({ was: describe(planned), now: describe(corrected) }),
+        palette: false,
+        enabled: () => !busy,
+        run: () => void correct(id, !yes()),
+      });
+    });
+    return () => removes.forEach((remove) => remove());
+  });
+
+  async function correct(id: string, yes: boolean): Promise<void> {
+    busy = true;
+    try {
+      await core.correctCheck(plan.reply, id, yes);
+    } finally {
+      busy = false;
+    }
+  }
+
   function mm(value: number | undefined): string {
     return value === undefined ? '' : String(value);
+  }
+
+  /** What the app found for one side of a correction: its number, or why there is none. */
+  function found({ measured_mm, detail }: PlanCheck): string {
+    if (measured_mm === null) return detail ?? '';
+    return t('plan.correction.measured', { value: String(Number(measured_mm.toFixed(3))) });
   }
 
   function range(a: PlanAssertion): string {
@@ -212,7 +252,9 @@
         return [head, ...more].join(', ');
       }
       case 'clearance':
-        return t('plan.clearance', { part, ref: a.ref ?? '', to: a.to ?? '', range: range(a) });
+        return t('plan.clearance', { part, ref: a.ref ?? '', to: target(a), range: range(a) });
+      case 'axis_distance':
+        return t('plan.axisDistance', { part, ref: a.ref ?? '', to: target(a), range: range(a) });
       case 'checks_pass':
         return t('plan.checksPass', { part });
       case 'fits_target':
@@ -220,11 +262,16 @@
     }
   }
 
+  /** The face a distance goes to, with its part when that is another one. */
+  function target({ to = '', to_part }: PlanAssertion): string {
+    return to_part ? t('plan.faceOf', { face: to, part: partName(to_part) }) : to;
+  }
+
   /** Whether the card can edit the assertion's limits. */
   function bounded(a: PlanAssertion): boolean {
     // AD-04: the rules engine sizes every hole but a plain one.
     if (a.kind === 'hole') return a.hole_kind === 'plain';
-    return a.kind === 'size' || a.kind === 'clearance';
+    return a.kind === 'size' || a.kind === 'clearance' || a.kind === 'axis_distance';
   }
 
   type Mark = PlanCheck['status'] | 'waiting';
@@ -268,6 +315,39 @@
     <span class="what">{what}</span>
     {#if check?.detail && (always || (mark !== 'passed' && mark !== 'pending'))}<span class="detail">{check.detail}</span>{/if}
   </li>
+{/snippet}
+
+<!-- A check that was wrong, beside the one it should have been (F-204, AD-18). -->
+{#snippet correction(c: ChatCorrection, i: number)}
+  <div class="correction" role="group" aria-label={`${t('plan.correction')}: ${describe(c.planned)}`} data-testid="plan-correction" data-accepted={c.accepted}>
+    <p class="wrong">{t('plan.correction')}</p>
+    <dl>
+      {@render side(t('plan.correction.was'), c.planned, c.was)}
+      {@render side(t('plan.correction.now'), c.corrected, c.now)}
+      <dt>{t('plan.correction.reason')}</dt>
+      <dd>{c.reason}</dd>
+    </dl>
+    {#if c.accepted || !reviewing}
+      <p class="note">{t(c.accepted ? 'plan.correction.yes' : 'plan.correction.no')}</p>
+    {:else if c === plan.corrections.find((other) => !other.accepted)}
+      <!-- Once is enough for all that are open. -->
+      <p class="note">{t('plan.correction.hint')}</p>
+    {/if}
+    {#if reviewing}
+      <div class="row"><ActionButton id={`chat.correctCheck.${i}`} variant="text" tone="secondary" /></div>
+    {/if}
+  </div>
+{/snippet}
+
+{#snippet side(name: string, a: PlanAssertion, check: PlanCheck)}
+  <dt>{name}</dt>
+  <dd data-status={check.status}>
+    <span>{describe(a)}</span>
+    <span class="found">
+      <span class="mark" aria-hidden="true">{GLYPHS[check.status]}</span>
+      <span>{t('plan.correction.found', { mark: t(`plan.mark.${check.status}`), found: found(check) })}</span>
+    </span>
+  </dd>
 {/snippet}
 
 <section class="plan card" data-state={plan.state} aria-label={t('plan.card')}>
@@ -350,7 +430,7 @@
       {/if}
       <h4>{t('plan.doneWhen')}</h4>
       <ul class="checks" aria-label={t('plan.doneWhen')}>
-        {#each shown.assertions as a, i (i)}{@render checked(describe(a), markOf(a, i))}{/each}
+        {#each asserted as a, i (i)}{@render checked(describe(a), markOf(a, i))}{/each}
         <!-- F-414: a mount that holds still says which sizes nobody has measured. -->
         {#each mounted as c (c.id)}{@render checked(t('plan.component', { component: mountedName(c.id) }), marked(c), true)}{/each}
       </ul>
@@ -364,6 +444,9 @@
       {#if held === checks.length}<Icon name="check" size={12} />{:else}<span class="dot" aria-hidden="true"></span>{/if}
       <span>{t('plan.verified', { held: String(held), all: String(checks.length) })}</span>
     </p>
+  {/if}
+  {#if plan.state !== 'rejected' && !editing}
+    {#each plan.corrections as c, i (c.planned.id)}{@render correction(c, i)}{/each}
   {/if}
   {#if approvable && plan.raises}
     <!-- F-209: a plan beyond the limits per request says so before it is approved. -->
@@ -564,6 +647,45 @@
   }
   .raises ul {
     padding-left: 20px;
+  }
+  /* A question to the user, so a band that stands out as the limits do. */
+  .correction {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px 12px 10px;
+    border-top: 1px solid var(--warn);
+    background: var(--warn-soft);
+  }
+  .correction[data-accepted='true'] {
+    border-top-color: var(--divider);
+    background: var(--ok-soft);
+  }
+  .wrong {
+    margin: 0;
+    font-weight: 600;
+  }
+  .correction dl {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 4px 10px;
+    margin: 0;
+  }
+  .correction dt {
+    font-size: 12px;
+    line-height: 18px;
+    color: var(--muted);
+  }
+  .correction dd {
+    display: flex;
+    flex-direction: column;
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+  .found {
+    display: flex;
+    gap: 4px;
+    font-size: 12px;
   }
   .note {
     margin: 0;

@@ -8,7 +8,7 @@
 use std::path::PathBuf;
 
 use acw_tools::catalogue::{self, inlined_input, input_document, measure_document};
-use acw_tools::{Context, Registry};
+use acw_tools::{Context, Phase, Registry};
 use serde_json::Value;
 
 fn repo_root() -> PathBuf {
@@ -124,7 +124,12 @@ fn appendix_a_examples_pass_the_schema_and_the_registry() {
             let input = &example["input"];
             let errors: Vec<String> = inputs.iter_errors(input).map(|e| e.to_string()).collect();
             assert!(errors.is_empty(), "{id} input schema: {errors:?}");
-            let checked = registry.check(&Context::user(), id, input);
+            // Only a build under way has a plan whose checks to correct.
+            let ctx = match name {
+                "correct_checks" => Context::agent(Phase::Act),
+                _ => Context::user(),
+            };
+            let checked = registry.check(&ctx, id, input);
             assert!(checked.is_ok(), "{id} registry: {checked:?}");
             let errors: Vec<String> = measures
                 .iter_errors(&example["measure"])
@@ -1108,7 +1113,12 @@ fn the_menu_gets_the_propose_and_read_tools_a_model_may_call() {
     }
     // No tool that only the user may call, none that acts outside the
     // model, such as export, and none that only an AI turn can use.
-    for id in ["export@1", "ask_questions@1", "submit_plan@1"] {
+    for id in [
+        "export@1",
+        "ask_questions@1",
+        "submit_plan@1",
+        "correct_checks@1",
+    ] {
         assert!(!ids.contains(&id), "{id} in {ids:?}");
     }
     // A tool is listed exactly when this build runs it: one without an
@@ -1257,10 +1267,10 @@ fn a_plan_never_guesses_a_depth_the_app_decides() {
         let least = json!({ "min_mm": 2 });
         assert!(submit(kind, "block", face, &least).is_ok(), "{face}");
     }
-    // Any other distance keeps both limits: where the hole stands, how deep
-    // a hole goes whose depth the plan decides, and other features' floors.
+    // Any other distance keeps both limits: how deep a hole goes whose depth
+    // the plan decides, how wide a plain one is, and other features' floors.
     for (kind, of, face) in [
-        ("tapped", "block", "bolt[a].wall"),
+        ("plain", "block", "bolt[a].wall"),
         ("clearance", "block", "bolt[a].floor"),
         ("plain", "block", "bolt[a].floor"),
         ("tapped", "block", "bolts[a].floor"),
@@ -1270,4 +1280,77 @@ fn a_plan_never_guesses_a_depth_the_app_decides() {
         let read = submit(kind, of, face, &exact);
         assert!(read.is_ok(), "{kind} {of} {face}: {read:?}");
     }
+}
+
+/// AD-04, ACW-206: nor does a plan guess how wide such a hole is. The plan
+/// of 2026-12-24 wanted 3.4 to 3.6 mm from the wall of an M3 hole to the
+/// arm's end, and the app's hole is 3.8 mm wide. It measures to the hole's
+/// middle, or names the least that has to stay.
+#[test]
+fn a_plan_never_guesses_a_width_the_app_decides() {
+    use acw_tools::Phase;
+    use serde_json::json;
+    let registry = Registry::new();
+    let submit = |kind: &str, check: Value| {
+        let hole = json!({ "id": "arm_hole_ok", "kind": "hole", "part": "upright",
+            "feature": "arm_hole", "hole_kind": kind });
+        let mut inset = json!({ "id": "inset", "part": "upright" });
+        for (field, value) in check.as_object().unwrap() {
+            inset[field] = value.clone();
+        }
+        let plan = json!({ "steps": ["An upright"], "assertions": [hole, inset] });
+        registry
+            .check(&Context::agent(Phase::Plan), "submit_plan", &plan)
+            .map(|_| ())
+    };
+    let wall = json!({ "kind": "clearance", "ref": "arm_hole[arm_c].wall",
+        "to": "arm.side[outline.north]", "min_mm": 3.4, "max_mm": 3.6 });
+    for kind in [
+        "clearance",
+        "heat_insert",
+        "tapped",
+        "captive_nut",
+        "bearing_seat",
+    ] {
+        let refused = submit(kind, wall.clone()).unwrap_err();
+        assert_eq!(
+            refused.field.as_deref(),
+            Some("assertions[1].max_mm"),
+            "{kind}"
+        );
+        assert!(
+            refused.message.contains("axis_distance"),
+            "{}",
+            refused.message
+        );
+    }
+    // The wall may be the face it measures to, and the hole one of the other
+    // part's.
+    let mut turned = wall.clone();
+    (turned["ref"], turned["to"]) = (wall["to"].clone(), wall["ref"].clone());
+    assert!(submit("clearance", turned.clone()).is_err());
+    turned["to_part"] = json!("chassis");
+    assert!(submit("clearance", turned.clone()).is_ok());
+    turned["part"] = json!("chassis");
+    turned["to_part"] = json!("upright");
+    assert!(submit("clearance", turned).is_err());
+    // The least alone, and the distance to the middle.
+    let mut least = wall.clone();
+    least.as_object_mut().unwrap().remove("max_mm");
+    assert!(submit("clearance", least).is_ok());
+    let mut middle = wall;
+    middle["kind"] = json!("axis_distance");
+    (middle["min_mm"], middle["max_mm"]) = (json!(4.95), json!(5.05));
+    assert!(submit("clearance", middle.clone()).is_ok());
+    // It needs a range and two faces, like any other.
+    for (field, at) in [("ref", "assertions[1].ref"), ("to", "assertions[1].to")] {
+        let mut without = middle.clone();
+        without.as_object_mut().unwrap().remove(field);
+        let refused = submit("clearance", without).unwrap_err();
+        assert_eq!(refused.field.as_deref(), Some(at));
+    }
+    middle.as_object_mut().unwrap().remove("min_mm");
+    assert!(submit("clearance", middle.clone()).is_ok());
+    middle.as_object_mut().unwrap().remove("max_mm");
+    assert!(submit("clearance", middle).is_err());
 }

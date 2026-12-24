@@ -1888,6 +1888,23 @@ pub async fn chat_reject<R: Runtime>(
     in_background(app, bench, |wb, at| wb.chat_reject(at)).await
 }
 
+/// Says yes to the correction the assistant proposed of the check `check`
+/// of its plan `plan`, or takes the yes back, while the change waits
+/// (F-204, AD-18).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn chat_correct<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    plan: u64,
+    check: String,
+    yes: bool,
+) -> Result<Applied, Failure> {
+    in_background(app, bench, move |wb, at| {
+        wb.chat_correct(plan, &check, yes, at)
+    })
+    .await
+}
+
 /// Accepts the project plan the reply `reply` proposed (F-901): the project
 /// has it from then on, as one undo step named `label`. `plan` is the user's
 /// version of it, as `set_project_plan` takes it. A plan that cannot be kept

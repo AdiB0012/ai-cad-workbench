@@ -101,6 +101,15 @@ const SUBMIT_PLAN: &str = "submit_plan";
 /// The tool that proposes the project plan (F-901).
 const PROPOSE_PROJECT_PLAN: &str = "propose_project_plan";
 
+/// The tool that corrects a check of the plan under way (F-204).
+const CORRECT_CHECKS: &str = "correct_checks";
+
+/// Whether only a build under way can use the tool: a menu has no plan whose
+/// checks it could correct.
+pub fn needs_a_build(spec: &ToolSpec) -> bool {
+    spec.name == CORRECT_CHECKS
+}
+
 /// The tools whose turn ends with a word from the user. Act builds the plan
 /// the user approved, so it has none of them (F-204).
 fn asks_the_user(spec: &ToolSpec) -> bool {
@@ -111,6 +120,10 @@ fn asks_the_user(spec: &ToolSpec) -> bool {
 pub fn offered(spec: &ToolSpec, ctx: &Context) -> bool {
     if spec.risk == Risk::NeverAi && ctx.actor.is_model() {
         return false;
+    }
+    // Only a build under way has a plan whose checks can be wrong (F-204).
+    if needs_a_build(spec) {
+        return ctx.phase == Some(Phase::Act);
     }
     match (ctx.actor, ctx.phase) {
         // Clarify and Plan offer only read tools; Act adds the rest.
@@ -143,6 +156,13 @@ pub fn gate(spec: &ToolSpec, ctx: &Context) -> Result<Option<Confirm>, ToolError
         return Err(ToolError::denied(format!(
             "{} belongs to the clarify phase: the user has answered its questions, \
              so the plan phase asks no more (F-203)",
+            spec.id()
+        )));
+    }
+    if !offered(spec, ctx) && needs_a_build(spec) {
+        return Err(ToolError::denied(format!(
+            "{} belongs to the act phase: only a plan whose build is under way has checks to \
+             correct (F-204)",
             spec.id()
         )));
     }

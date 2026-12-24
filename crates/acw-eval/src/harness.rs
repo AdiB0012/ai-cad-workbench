@@ -563,6 +563,8 @@ impl Harness {
                     action = Action::Approve(plan.reply, edited);
                 }
                 Some("review") => {
+                    trace.corrected = self.say_yes(&chat);
+                    let chat = self.wb.snapshot().slices.chat;
                     let plan = chat.plans.iter().rev().find(|p| p.state == "review");
                     trace.verdict = plan.and_then(|p| p.verdict.clone());
                     trace.verify_rounds = plan.map_or(0, |p| p.rounds);
@@ -654,6 +656,28 @@ impl Harness {
             checks,
             passed,
         }
+    }
+
+    /// The played user takes the model's word for every check of its plan it
+    /// says was wrong (F-204). It cannot make a wrong part pass that way:
+    /// the hidden checks still measure it. Gives each corrected check, with
+    /// what the core measured for it before and after.
+    fn say_yes(&mut self, chat: &ChatView) -> Vec<String> {
+        let mut corrected = Vec::new();
+        for plan in chat.plans.iter().filter(|p| p.state == "review") {
+            for c in &plan.corrections {
+                let id = &c.was.id;
+                let yes = self.wb.chat_correct(plan.reply, id, true, &clock::now());
+                let was = c.was.detail.as_deref().unwrap_or_default();
+                corrected.push(match (yes, c.now.measured_mm) {
+                    (Ok(()), Some(now)) => format!("{id} (was: {was}; now: {now:.2} mm)"),
+                    (Ok(()), None) => format!("{id} (was: {was})"),
+                    (Err(f), _) => format!("{id} (refused by the app: {})", f.detail),
+                });
+            }
+        }
+        self.wb.publish();
+        corrected
     }
 
     /// Selects the face `selection` names, as a click in the viewport does
@@ -892,6 +916,9 @@ struct Trace {
     failed_plans: usize,
     verdict: Option<Verdict>,
     verify_rounds: usize,
+    /// The checks of its own plan the model corrected, with the played
+    /// user's yes (F-204).
+    corrected: Vec<String>,
     /// How often the model got pictures of what it built (F-206).
     looks: usize,
     /// Whether the model changed the build after a look, so that Verify
@@ -1037,6 +1064,21 @@ fn behaviour(round: &Round, trace: &Trace) -> Vec<Finding> {
         ),
         None => Finding::fail("verify", "nothing was built to verify"),
     });
+    if !trace.corrected.is_empty() {
+        // The plan was wrong and the part may be right: the hidden checks
+        // say so, not this.
+        found.push(
+            Finding::fail(
+                "plan_checks",
+                format!(
+                    "corrected {} check(s) of its own plan, with the user's yes: {}",
+                    trace.corrected.len(),
+                    trace.corrected.join("; ")
+                ),
+            )
+            .as_note(),
+        );
+    }
     if trace.looks > 0 {
         let what = if trace.taken_back {
             "what it changed then was taken back"
