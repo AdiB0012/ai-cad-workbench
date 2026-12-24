@@ -824,6 +824,11 @@ export class CoreState {
     return this.tell('chat_reject', {});
   }
 
+  /** Says yes to the correction of the plan's check `check`, or takes the yes back, while the build's change waits (F-204). */
+  correctCheck(plan: number, check: string, yes: boolean): Promise<boolean> {
+    return this.run('chat_correct', { plan, check, yes });
+  }
+
   /** Looks for the fixes of a part that does not rebuild (F-214). */
   searchFixes(part: string): Promise<boolean> {
     return this.run('fix_search', { part });

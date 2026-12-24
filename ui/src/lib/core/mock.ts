@@ -9,6 +9,7 @@ import type {
   ChatAbilities,
   ChatCall,
   ChatConfirming,
+  ChatCorrection,
   ChatPlan,
   ChatProposal,
   CheckResult,
@@ -1172,6 +1173,12 @@ export interface MockReply {
    * up to 3 rounds in all, as the core does (F-204, AD-18).
    */
   verdict?: Verdict;
+  /**
+   * In a build, the corrections the assistant proposed of checks that fail
+   * in `verdict`: such a check waits for the user and costs no more rounds
+   * (F-204, AD-18).
+   */
+  corrections?: Omit<ChatCorrection, 'was' | 'accepted'>[];
   /**
    * The parts the assistant gets pictures of once Verify has passed the
    * build at this reply, when the switch is on and the model reads images
@@ -2562,6 +2569,7 @@ export function createMockCore(
           approved: null,
           raises: raisesOf(structuredClone(submitted.input) as PlanInput),
           verdict: null,
+          corrections: [],
           rounds: 0,
           ended: null,
           seen: null,
@@ -2580,14 +2588,21 @@ export function createMockCore(
       // Verify: the core measures, not the model (AD-18).
       verdict = script?.verdict ?? defaultVerdict(built.approved ?? built.proposed);
       const rounds = built.rounds + 1;
-      const failed = verdict.checks.some((c) => c.status === 'failed');
+      const measured = verdict.checks;
+      const corrections = (script?.corrections ?? []).flatMap((c): ChatCorrection[] => {
+        const was = measured.find((m) => m.id === c.planned.id && m.status === 'failed');
+        return was ? [{ ...c, was, accepted: false }] : [];
+      });
+      const failed = measured.some((c) => c.status === 'failed' && !corrections.some((o) => o.was === c));
       const retry = failed && rounds < 3;
       if (!failed && looks && abilitiesNow().images) looked = script?.looks ?? [];
       if (retry || looked.length > 0) next = chatIds++;
       else waiting = 'review';
       const seen = looked.length > 0 || built.seen;
       plans = plans.map((p) =>
-        p === built ? { ...p, verdict, rounds, seen, ...(next === null ? { state: 'review', ended: turn } : {}) } : p,
+        p === built
+          ? { ...p, verdict, rounds, seen, ...(next === null ? { state: 'review', corrections, ended: turn } : {}) }
+          : p,
       );
     }
     if (project) {
@@ -3445,6 +3460,22 @@ export function createMockCore(
         ...state.chat,
         plans: state.chat.plans.map((p) => (p.state === 'review' ? { ...p, state: 'rejected' } : p)),
         waiting: null,
+      };
+      return applied();
+    },
+    chat_correct: ({ plan, check, yes }) => {
+      if (!state.project) return fail('no_project', 'no project is open');
+      if (state.chat.waiting !== 'review') {
+        return fail('no_review', 'no change of the assistant waits for a decision');
+      }
+      const card = state.chat.plans.find((p) => p.reply === plan && p.state === 'review');
+      const correction = card?.corrections.find((c) => c.planned.id === check);
+      if (!correction) return fail('no_correction', 'the assistant proposed no such correction');
+      const checks = card?.verdict?.checks.map((c) => (c.id === check ? (yes ? correction.now : correction.was) : c)) ?? [];
+      const corrections = card?.corrections.map((c) => (c === correction ? { ...c, accepted: yes } : c)) ?? [];
+      state.chat = {
+        ...state.chat,
+        plans: state.chat.plans.map((p) => (p === card ? { ...p, verdict: { checks }, corrections } : p)),
       };
       return applied();
     },
