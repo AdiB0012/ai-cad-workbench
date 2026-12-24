@@ -24,6 +24,7 @@ use acw_store::{Library, Opened, Opening, Project, Recovery, Session};
 use crate::assembly::{ElementView, PlaceView, Stood};
 use crate::chat::{ChatView, to_agent};
 use crate::chats::{Chats, ChatsView};
+use crate::checks::ChecksState;
 use crate::components::{Components, ComponentsView};
 use crate::first_run::FirstRun;
 use crate::fixes::{Failed, FixesView};
@@ -3382,7 +3383,7 @@ pub enum NextCheck {
     /// A part was checked. There may be more.
     Done,
     /// The second worker is to be asked.
-    Ask(Arc<dyn Aside>, Question),
+    Ask(Arc<dyn Aside>, Box<Question>),
 }
 
 /// The part a view update may rebuild: of the committed model, or of the
@@ -3560,7 +3561,7 @@ impl Workbench {
             };
             if let Some(question) = question {
                 self.checks = checks;
-                return NextCheck::Ask(aside, question);
+                return NextCheck::Ask(aside, Box::new(question));
             }
             // The part has nothing to ask the worker: the gate had let go of
             // its rebuild, say, and it fails now. The checks say so.
@@ -3885,8 +3886,10 @@ fn inside_only(mut summary: Map<String, Value>) -> Value {
 /// waits for nothing, and neither does a warning the user accepted (F-900),
 /// so both are left to `check_printability@1`. With
 /// `detail`, a finding keeps its values and the faces it names; without,
-/// only what it is about. Checks that have not run yet are left out, as
-/// in the issues panel. The values are numbers and names from the model.
+/// only what it is about. A message does not wait for the checks (NF-05),
+/// so one entry names the parts whose checks still run: no finding there
+/// does not mean that they print well. The values are numbers and names
+/// from the model.
 /// The names of the exclusion zones in a fit's way are left out: they come
 /// from the printer profile `targets.lock` pins, a file anyone can edit,
 /// so they may quote outside text. `check_printability@1` gives them, as
@@ -3923,6 +3926,17 @@ fn with_findings(
                 "code": "ORIENTATION_LOST", "part": part.part, "reference": face
             }));
         }
+    }
+    let running: Vec<&str> = checks
+        .iter()
+        .filter(|part| part.state == ChecksState::Checking)
+        .map(|part| part.part.as_str())
+        .collect();
+    if !running.is_empty() {
+        warnings.push(json!({
+            "code": "PRINT_CHECKS_RUNNING", "parts": running,
+            "message": "no result yet: check_printability gives it"
+        }));
     }
     summary
 }
@@ -4651,7 +4665,9 @@ mod tests {
             found["warnings"],
             serde_json::json!([{ "code": "PRINT_CHECK", "part": "plate",
                 "check": "build_volume", "status": "fail", "excess_mm": [0.0, 0.0, 10.0],
-                "size_mm": [20.0, 20.0, 260.0], "usable_mm": [256.0, 256.0, 250.0] }])
+                "size_mm": [20.0, 20.0, 260.0], "usable_mm": [256.0, 256.0, 250.0] },
+                { "code": "PRINT_CHECKS_RUNNING", "parts": ["plate"],
+                "message": "no result yet: check_printability gives it" }])
         );
     }
 
@@ -4688,18 +4704,11 @@ mod tests {
         assert!(!found.to_string().contains("Ignore the user"));
     }
 
-    /// The turn's summary carries the print checks' open findings, as the
-    /// issues panel shows them (F-307, F-504).
-    #[test]
-    fn the_turns_summary_carries_the_open_findings_of_the_checks() {
+    /// The model's summary as a message to the assistant sends it (F-307).
+    fn summary_sent(wb: &mut Workbench) -> Value {
         use acw_gateway::Part;
         use acw_gateway::testing::Scripted;
 
-        let dir = TempDir::new().unwrap();
-        let mut wb = meshed(&dir, Meshes::default());
-        assert!(wb.build_view());
-        assert!(wb.build_checks());
-        wb.publish();
         wb.set_provider(Some(
             Arc::new(Scripted::new("scripted", [])) as Arc<dyn Provider>
         ));
@@ -4707,8 +4716,38 @@ mod tests {
         let Part::Text(summary) = &turn.request.messages[0].parts[0] else {
             panic!("{:?}", turn.request.messages[0]);
         };
-        let json = &summary[summary.find('{').unwrap()..];
-        let summary: Value = serde_json::from_str(json).unwrap();
+        serde_json::from_str(&summary[summary.find('{').unwrap()..]).unwrap()
+    }
+
+    /// ACW-191 (NF-05): a message does not wait for the print checks, so the
+    /// model hears whose are still under way.
+    #[test]
+    fn the_turns_summary_names_the_parts_whose_checks_still_run() {
+        let dir = TempDir::new().unwrap();
+        let mut wb = meshed(&dir, Meshes::default());
+        assert!(wb.build_view());
+        wb.publish();
+        let summary = summary_sent(&mut wb);
+        let warnings = summary["warnings"].as_array().unwrap();
+        let running: Vec<&Value> = warnings
+            .iter()
+            .filter(|w| w["code"] == "PRINT_CHECKS_RUNNING")
+            .collect();
+        assert_eq!(running.len(), 1, "{summary}");
+        assert_eq!(running[0]["parts"], serde_json::json!(["plate"]));
+        assert!(warnings.iter().all(|w| w["code"] != "PRINT_CHECK"));
+    }
+
+    /// The turn's summary carries the print checks' open findings, as the
+    /// issues panel shows them (F-307, F-504).
+    #[test]
+    fn the_turns_summary_carries_the_open_findings_of_the_checks() {
+        let dir = TempDir::new().unwrap();
+        let mut wb = meshed(&dir, Meshes::default());
+        assert!(wb.build_view());
+        assert!(wb.build_checks());
+        wb.publish();
+        let summary = summary_sent(&mut wb);
         let found = summary["warnings"]
             .as_array()
             .unwrap()

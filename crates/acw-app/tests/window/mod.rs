@@ -1,6 +1,11 @@
-//! The app's window for the workflow tests (`workflow.rs`, `feedback.rs`):
-//! the app on Tauri's mock runtime with the real geometry worker and a
-//! library, driven through its IPC commands as the UI drives them.
+//! The app's window for the tests that need the real geometry worker
+//! (`workflow.rs`, `feedback.rs`, `print_fixes.rs` and
+//! `message_after_accept.rs`): the app on Tauri's mock runtime with the
+//! worker and a library, driven through its IPC commands as the UI drives
+//! them.
+
+// Each of these tests is a program of its own and uses a part of this one.
+#![allow(dead_code)]
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

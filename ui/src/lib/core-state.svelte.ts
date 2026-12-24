@@ -202,6 +202,13 @@ export class CoreState {
    * first (F-309, NF-05).
    */
   stopping = $state(false);
+  /**
+   * What the user last told the assistant, while the core has not taken it
+   * yet, such as a message or an Accept: `queued` behind a command sent
+   * before it, or `sent` to a core that is still busy. `turnWait` words what
+   * it waits for (NF-05).
+   */
+  telling = $state<'queued' | 'sent' | null>(null);
   /** The last command that failed, until the next one works or the user dismisses it. */
   failure = $state<Failure | null>(null);
   /** The settings file did not keep whether the assistant looks at pictures (F-206). */
@@ -688,12 +695,12 @@ export class CoreState {
 
   /** Sends a message to the assistant, with the attached images and the selection (F-200). */
   sendMessage(text: string): Promise<boolean> {
-    return this.run('chat_send', { text });
+    return this.tell('chat_send', { text });
   }
 
   /** Answers the assistant's questions, one each in order; `null` takes the default (F-203). */
   answerQuestions(answers: (string | null)[]): Promise<boolean> {
-    return this.run('chat_answer', { answers });
+    return this.tell('chat_answer', { answers });
   }
 
   /**
@@ -701,7 +708,7 @@ export class CoreState {
    * `edited` is the user's version of the plan; `null` builds it as proposed.
    */
   approvePlan(plan: number, edited: PlanInput | null): Promise<boolean> {
-    return this.run('chat_approve', { plan, edited });
+    return this.tell('chat_approve', { plan, edited });
   }
 
   /**
@@ -719,12 +726,12 @@ export class CoreState {
 
   /** Accepts the build's change: it commits as one undo step named `label` (F-205). */
   acceptBuild(label: string): Promise<boolean> {
-    return this.run('chat_accept', { label });
+    return this.tell('chat_accept', { label });
   }
 
   /** Rejects the build's change: nothing of it is kept (F-205). */
   rejectBuild(): Promise<boolean> {
-    return this.run('chat_reject');
+    return this.tell('chat_reject', {});
   }
 
   /** Looks for the fixes of a part that does not rebuild (F-214). */
@@ -791,7 +798,23 @@ export class CoreState {
 
   /** The user's click on the tool call that waits: `allow` runs it; otherwise it does not run (F-209, NF-12). */
   confirmCall(allow: boolean): Promise<boolean> {
-    return this.run('chat_confirm', { allow });
+    return this.tell('chat_confirm', { allow });
+  }
+
+  /** As {@link run}, for what the user tells the assistant: `telling` says how far it is. */
+  private async tell<C extends 'chat_send' | 'chat_answer' | 'chat_approve' | 'chat_confirm' | 'chat_accept' | 'chat_reject'>(
+    command: C,
+    args: Commands[C]['args'],
+  ): Promise<boolean> {
+    this.telling = 'queued';
+    try {
+      return await this.run(command, () => {
+        this.telling = 'sent';
+        return args;
+      });
+    } finally {
+      this.telling = null;
+    }
   }
 
   /** Sets the limits of the AI turns from the next one on (F-209). */

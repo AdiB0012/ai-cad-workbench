@@ -158,7 +158,8 @@ impl Gate {
                 open
             }
             About::Ways { key, face } => {
-                let lies_there = face.is_none() || orientation::face_of(&request) == face.as_deref();
+                let lies_there =
+                    face.is_none() || orientation::face_of(&request) == face.as_deref();
                 lies_there
                     && ways_key(&request, &limits, face.as_deref()) == *key
                     && !matches!(self.ways.get(key), Some(Ok(_)))
@@ -200,8 +201,7 @@ impl Gate {
                         for &check in checks {
                             let key = key(check);
                             if !matches!(self.checks.get(&key), Some(Ok(_))) {
-                                self.checks
-                                    .put(key, Err(Failed::of(err.clone())), room);
+                                self.checks.put(key, Err(Failed::of(err.clone())), room);
                             }
                         }
                         Err(err)

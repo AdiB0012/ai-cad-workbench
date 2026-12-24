@@ -818,7 +818,7 @@ impl Bench {
                 // Noted while the workbench is held, so the next change
                 // finds the check that runs.
                 NextCheck::Ask(aside, question) => {
-                    Some(Some((aside, self.checker.asks(question))))
+                    Some(Some((aside, self.checker.asks(*question))))
                 }
             })
         });
@@ -2510,7 +2510,10 @@ mod tests {
     use std::sync::atomic::AtomicU32;
     use std::time::Instant;
 
-    use acw_tools::{Geometry, ToolError};
+    use acw_tools::geometry::{Aside, Method, Question};
+    use acw_tools::{ErrorCode, Geometry, ToolError};
+
+    use crate::checks::ChecksState;
 
     /// A worker that takes `REBUILD` for each part and writes its mesh. It
     /// counts the rebuilds it finished, and panics on the first if asked.
@@ -2519,6 +2522,62 @@ mod tests {
         root: PathBuf,
         built: Arc<AtomicU32>,
         panic_once: Arc<AtomicBool>,
+        /// The second worker, if there is one.
+        checks: Option<Arc<HeldChecks>>,
+    }
+
+    /// A second worker whose print checks take until `go`. It notes the part
+    /// and the thickness of each it is asked for, and the ones stopped.
+    #[derive(Default)]
+    struct HeldChecks {
+        go: AtomicBool,
+        asked: Mutex<Vec<(Method, String, f64)>>,
+        stopped: AtomicU32,
+    }
+
+    impl HeldChecks {
+        /// The parts it was asked to check so far, each with its thickness.
+        fn checked(&self) -> Vec<(String, f64)> {
+            let asked = self.asked.lock().unwrap();
+            let checks = asked.iter().filter(|(m, ..)| *m == Method::Check);
+            checks.map(|(_, part, t)| (part.clone(), *t)).collect()
+        }
+    }
+
+    impl Aside for HeldChecks {
+        fn ask(
+            &self,
+            question: &Question,
+            needed: &dyn Fn() -> bool,
+        ) -> Option<Result<Value, ToolError>> {
+            let thick = question.call()["features"][1]["distance_mm"].as_f64();
+            self.asked.lock().unwrap().push((
+                question.method(),
+                question.part().to_string(),
+                thick.unwrap(),
+            ));
+            while !self.go.load(Ordering::SeqCst) {
+                if !needed() {
+                    self.stopped.fetch_add(1, Ordering::SeqCst);
+                    return None;
+                }
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            if question.method() == Method::Query {
+                return Some(Err(ToolError::new(ErrorCode::KernelFailed, "no ways")));
+            }
+            let none = |key: &str| serde_json::json!({ key: null, "faces": [], "unnamed": 0 });
+            let count = serde_json::json!({ "count": 0, "faces": [], "unnamed": 0 });
+            // Its thinnest wall is the plate's own thickness.
+            let walls = serde_json::json!({ "thinnest_mm": thick, "faces": [], "unnamed": 0 });
+            Some(Ok(serde_json::json!({
+                "part": question.part(),
+                "overhang": { "angle_deg": 0.0, "faces": [], "unnamed": 0 },
+                "horizontal_hole": none("widest_mm"), "bridge": none("longest_mm"),
+                "island": count, "trapped_volume": count,
+                "min_wall": walls, "smallest_feature": walls,
+            })))
+        }
     }
 
     const REBUILD: Duration = Duration::from_millis(100);
@@ -2536,8 +2595,16 @@ mod tests {
             std::fs::create_dir_all(acw_store::layout::mesh_dir(&self.root)).unwrap();
             std::fs::write(crate::mesh::file(&self.root, &handle), b"ACWM").unwrap();
             self.built.fetch_add(1, Ordering::SeqCst);
+            let t = &request["features"][1]["distance_mm"];
             Ok(serde_json::json!({ "part": part, "bodies": { "main": {
+                "volume_mm3": 300.0,
+                "bbox_mm": { "min": [-10, -10, 0], "max": [10, 10, t], "size": [20, 20, t] },
                 "mesh": { "handle": handle, "triangles": 12, "faces": [] } } } }))
+        }
+
+        fn aside(&self) -> Option<Arc<dyn Aside>> {
+            let checks = self.checks.clone()?;
+            Some(checks)
         }
     }
 
@@ -2590,16 +2657,201 @@ mod tests {
         bench.change(app, |wb, at| wb.open(&folder, at)).unwrap();
     }
 
+    /// Waits until `done`, or fails with `what` after a while.
+    fn until(what: &str, done: impl Fn() -> bool) {
+        let start = Instant::now();
+        while !done() {
+            assert!(start.elapsed() < Duration::from_secs(10), "{what}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
     /// Waits until no part waits for its meshes, or fails after a while.
     fn all_built(bench: &Bench) {
-        let start = Instant::now();
-        while bench.read(Workbench::view_waiting) || bench.viewing.load(Ordering::Acquire) {
-            assert!(
-                start.elapsed() < Duration::from_secs(10),
-                "the view is never built"
-            );
-            std::thread::sleep(Duration::from_millis(10));
+        until("the view is never built", || {
+            !bench.read(Workbench::view_waiting) && !bench.viewing.load(Ordering::Acquire)
+        });
+    }
+
+    /// How far each part's checks are, and its thinnest wall.
+    fn checks(bench: &Bench) -> Vec<(ChecksState, Option<f64>)> {
+        let rows = bench.snapshot().slices.checks;
+        rows.iter()
+            .map(|row| {
+                let wall = |r: &&acw_checks::CheckResult| r.check == acw_checks::Check::MinWall;
+                let wall = row.results.iter().find(wall);
+                let wall = wall.map(|r| serde_json::to_value(r).unwrap()["value_mm"].as_f64());
+                (row.state, wall.flatten())
+            })
+            .collect()
+    }
+
+    /// The model's revision, which an edit is based on.
+    fn model(wb: &Workbench) -> u64 {
+        wb.snapshot().slices.project.unwrap().revision
+    }
+
+    /// Makes `part` `thick` mm thick, as the user's edit.
+    fn thicken(bench: &Bench, app: &AppHandle<tauri::test::MockRuntime>, part: &str, thick: f64) {
+        let input =
+            serde_json::json!({ "part": part, "id": "body", "set": { "distance_mm": thick } });
+        bench
+            .change(app, |wb, at| {
+                let done = wb.edit("set_feature", &input, "Thicker", false, model(wb), at)?;
+                assert!(done.ok, "{:?}", done.error);
+                Ok(())
+            })
+            .unwrap();
+    }
+
+    /// The plates `parts` on a bench whose second worker holds its checks.
+    fn being_checked(
+        app: &AppHandle<tauri::test::MockRuntime>,
+        dir: &Path,
+        parts: &[&str],
+        bench: &Bench,
+    ) -> Arc<HeldChecks> {
+        let held = Arc::new(HeldChecks::default());
+        let geometry = Slow {
+            checks: Some(Arc::clone(&held)),
+            ..Slow::default()
+        };
+        opened(bench, app, dir, parts, &geometry);
+        until("no check starts", || held.checked().len() == 1);
+        held
+    }
+
+    /// ACW-191 (NF-05): a check that takes a minute holds up no command, and
+    /// it ends for the part it was asked for.
+    #[test]
+    fn no_command_waits_for_a_print_check() {
+        let app = tauri::test::mock_app();
+        let bench = Bench::default();
+        let dir = tempfile::tempdir().unwrap();
+        let held = being_checked(app.handle(), dir.path(), &["a", "b"], &bench);
+        let asked = Instant::now();
+        for _ in 0..10 {
+            bench.change(app.handle(), |_, _| Ok(())).unwrap();
         }
+        assert!(asked.elapsed() < Duration::from_secs(1));
+        assert_eq!(checks(&bench), [(ChecksState::Checking, None); 2]);
+        assert_eq!(held.checked().len(), 1, "one check at a time");
+
+        held.go.store(true, Ordering::SeqCst);
+        until("the checks never end", || {
+            !bench.read(Workbench::checks_waiting)
+        });
+        assert_eq!(checks(&bench), [(ChecksState::Checked, Some(4.0)); 2]);
+        assert_eq!(held.checked(), [("a".into(), 4.0), ("b".into(), 4.0)]);
+        // What could not be measured is asked once and no more.
+        until("the thread never ends", || {
+            bench.checker.gone(Duration::ZERO)
+        });
+        assert_eq!(held.asked.lock().unwrap().len(), 4);
+        assert_eq!(held.stopped.load(Ordering::SeqCst), 0);
+    }
+
+    /// ACW-191: the checks show the part as it is, never an older version.
+    #[test]
+    fn a_check_of_an_older_version_stops_and_the_part_is_checked_as_it_is() {
+        let app = tauri::test::mock_app();
+        let bench = Bench {
+            checker: Checker::letting_outdated_run(Duration::from_millis(100)),
+            ..Bench::default()
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let held = being_checked(app.handle(), dir.path(), &["a"], &bench);
+        thicken(&bench, app.handle(), "a", 9.0);
+        until("the new version is not checked", || {
+            held.checked().len() == 2
+        });
+        assert_eq!(held.stopped.load(Ordering::SeqCst), 1);
+        assert_eq!(checks(&bench), [(ChecksState::Checking, None)]);
+        held.go.store(true, Ordering::SeqCst);
+        until("the checks never end", || {
+            !bench.read(Workbench::checks_waiting)
+        });
+        assert_eq!(checks(&bench), [(ChecksState::Checked, Some(9.0))]);
+        assert_eq!(held.checked(), [("a".into(), 4.0), ("a".into(), 9.0)]);
+    }
+
+    /// A check that ends soon after an edit costs no restart of the worker:
+    /// its answer is kept for the version it is about, which an undo brings
+    /// back. A change of another part leaves it alone.
+    #[test]
+    fn an_outdated_check_may_end_and_an_undo_takes_it_back() {
+        let app = tauri::test::mock_app();
+        let bench = Bench::default();
+        let dir = tempfile::tempdir().unwrap();
+        let held = being_checked(app.handle(), dir.path(), &["a", "b"], &bench);
+        thicken(&bench, app.handle(), "b", 5.0);
+        thicken(&bench, app.handle(), "a", 9.0);
+        held.go.store(true, Ordering::SeqCst);
+        until("the checks never end", || {
+            !bench.read(Workbench::checks_waiting)
+        });
+        let done = |wall| (ChecksState::Checked, Some(wall));
+        assert_eq!(checks(&bench), [done(9.0), done(5.0)]);
+        assert_eq!(held.stopped.load(Ordering::SeqCst), 0);
+        let first = held.checked();
+        assert_eq!(first[0], ("a".to_string(), 4.0));
+
+        bench
+            .change(app.handle(), |wb, at| wb.undo(model(wb), at))
+            .unwrap();
+        assert_eq!(checks(&bench), [done(4.0), done(5.0)]);
+        assert_eq!(held.checked(), first, "nothing is checked twice");
+    }
+
+    #[test]
+    fn a_closed_project_and_the_end_of_the_app_stop_the_check() {
+        let app = tauri::test::mock_app();
+        let bench = Bench {
+            checker: Checker::letting_outdated_run(Duration::from_millis(50)),
+            ..Bench::default()
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let held = being_checked(app.handle(), dir.path(), &["a"], &bench);
+        bench.change(app.handle(), |wb, _| wb.close()).unwrap();
+        until("the check goes on", || {
+            held.stopped.load(Ordering::SeqCst) == 1
+        });
+        assert!(bench.checker.gone(Duration::from_secs(5)));
+
+        // The app does not wait for the check it leaves outdated.
+        let bench = Bench::default();
+        let dir = tempfile::tempdir().unwrap();
+        let held = being_checked(app.handle(), dir.path(), &["a"], &bench);
+        let ended = Instant::now();
+        bench.close_for_good(app.handle()).unwrap();
+        assert!(
+            ended.elapsed() < Duration::from_secs(1),
+            "{:?}",
+            ended.elapsed()
+        );
+        assert_eq!(held.stopped.load(Ordering::SeqCst), 1);
+        assert!(bench.checker.gone(Duration::ZERO));
+        assert!(
+            bench.checker.start().is_none(),
+            "nothing is checked any more"
+        );
+    }
+
+    /// A geometry with one worker checks as part of a command, as the
+    /// evaluation suite does.
+    #[test]
+    fn without_a_second_worker_the_checks_still_end() {
+        let app = tauri::test::mock_app();
+        let bench = Bench::default();
+        let dir = tempfile::tempdir().unwrap();
+        opened(&bench, app.handle(), dir.path(), &["a"], &Slow::default());
+        until("the checks never end", || {
+            !bench.read(|wb| wb.view_waiting() || wb.checks_waiting())
+        });
+        // The stand-in checks nothing, and says so.
+        let row = bench.snapshot().slices.checks[0].clone();
+        assert_eq!(row.state, ChecksState::Checked);
+        assert_eq!(row.error.unwrap().code, "worker_failed");
     }
 
     #[test]

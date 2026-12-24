@@ -28,11 +28,12 @@ pub const OUTDATED_FOR: Duration = Duration::from_secs(3);
 pub const LAST_CHECK_WAIT: Duration = Duration::from_secs(3);
 
 /// The thread that checks, and the check it is at. A copy is the same one.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct Checker(Arc<Shared>);
 
-#[derive(Default)]
 struct Shared {
+    /// How long an outdated check goes on.
+    outdated_for: Duration,
     state: Mutex<State>,
     idle: Condvar,
     /// The app ends: no check starts, and the running one stops.
@@ -63,7 +64,7 @@ impl Running {
     pub fn needed(&self) -> bool {
         let outdated = *self.outdated.lock().unwrap_or_else(PoisonError::into_inner);
         !self.checker.ended()
-            && outdated.is_none_or(|since| since.elapsed() < OUTDATED_FOR)
+            && outdated.is_none_or(|since| since.elapsed() < self.checker.0.outdated_for)
     }
 }
 
@@ -80,7 +81,23 @@ impl Drop for Working {
     }
 }
 
+impl Default for Checker {
+    fn default() -> Self {
+        Self::letting_outdated_run(OUTDATED_FOR)
+    }
+}
+
 impl Checker {
+    /// One whose outdated checks go on for `outdated_for`.
+    pub fn letting_outdated_run(outdated_for: Duration) -> Self {
+        Self(Arc::new(Shared {
+            outdated_for,
+            state: Mutex::default(),
+            idle: Condvar::new(),
+            ended: AtomicBool::new(false),
+        }))
+    }
+
     fn state(&self) -> MutexGuard<'_, State> {
         self.0.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -129,11 +146,6 @@ impl Checker {
         } else {
             outdated.get_or_insert_with(Instant::now);
         }
-    }
-
-    /// Whether the thread is at work.
-    pub fn at_work(&self) -> bool {
-        self.state().working
     }
 
     /// Whether the app ends, so nothing is checked any more.

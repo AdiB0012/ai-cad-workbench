@@ -264,8 +264,7 @@ impl Gate {
         before: &ProjectState,
         after: &ProjectState,
     ) -> Result<Vec<Warning>, ToolError> {
-        // Each part may need its new result and its last good one.
-        self.room = self.room.max(2 * after.part_ids().count());
+        self.make_room(after);
         let values_before = before.params().evaluate();
         let values_after = after.params().evaluate();
         let mut warnings = Vec::new();
@@ -408,6 +407,8 @@ impl Gate {
     /// nothing; a rebuild it makes is kept as the gate's own are, so the
     /// next change finds it.
     pub fn shown(&mut self, state: &ProjectState, build: Option<&str>) -> Vec<(String, Shown)> {
+        // A project may open with more parts than any change has brought yet.
+        self.make_room(state);
         let values = state.params().evaluate();
         let mut shown = Vec::new();
         for id in state.part_ids() {
@@ -427,6 +428,12 @@ impl Gate {
             shown.push((id.to_string(), part));
         }
         shown
+    }
+
+    /// Keeps at least two results for each part of `state`: its new one and
+    /// its last good one.
+    fn make_room(&mut self, state: &ProjectState) {
+        self.room = self.room.max(2 * state.part_ids().count());
     }
 
     fn request(state: &ProjectState, id: &str, values: &acw_core::Evaluation) -> Request {

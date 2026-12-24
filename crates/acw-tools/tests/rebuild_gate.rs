@@ -689,6 +689,32 @@ fn the_view_reads_kept_rebuilds_and_builds_only_the_part_it_names() {
     assert_eq!(kernel.rebuilt().len(), rebuilds);
 }
 
+/// A project that opens with more parts than the gate keeps results for at
+/// least: each part stays built. Without room for them all, the checks of
+/// one part would let go of another's rebuild for ever (ACW-191).
+#[test]
+fn a_large_project_keeps_the_rebuild_of_every_part_it_opens_with() {
+    let kernel = Kernel::default();
+    let count = acw_tools::geometry::KEPT + 6;
+    let mut path = parts("4 mm", count, Box::new(kernel.clone()));
+    let ids: Vec<String> = path.shown(None).into_iter().map(|(id, _)| id).collect();
+    for id in &ids {
+        path.shown(Some(id));
+    }
+    assert_eq!(kernel.rebuilt().len(), count);
+    let kept = path.shown(None);
+    let built = |shown: &Shown| {
+        matches!(
+            shown,
+            Shown::Request {
+                outcome: Some(Ok(_)),
+                ..
+            }
+        )
+    };
+    assert_eq!(kept.iter().filter(|(_, shown)| built(shown)).count(), count);
+}
+
 #[test]
 fn a_rebuild_the_view_lets_go_of_is_made_again() {
     let kernel = Kernel::default();

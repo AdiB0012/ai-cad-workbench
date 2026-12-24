@@ -173,7 +173,11 @@ fn accepted(dir: &Path, thick: f64) -> (Run, Held, Arc<Scripted>, mpsc::Receiver
         if chat["waiting"] == what {
             break chat;
         }
-        assert_ne!(chat["messages"].as_array().unwrap().last().unwrap()["state"], "failed", "{chat}");
+        assert_ne!(
+            chat["messages"].as_array().unwrap().last().unwrap()["state"],
+            "failed",
+            "{chat}"
+        );
     };
     run.invoke("chat_send", json!({ "text": "Make a wall." }))
         .unwrap();
@@ -250,7 +254,10 @@ fn an_edit_during_the_checks_starts_them_again_for_the_part_as_it_is() {
             { "id": "r", "rect": { "centre_mm": [0, 0], "length_mm": 40, "width_mm": 3 } }] }),
     );
     let took = edited.elapsed();
-    println!("ACW-191: the edit took {:.0} ms", took.as_secs_f64() * 1000.0);
+    println!(
+        "ACW-191: the edit took {:.0} ms",
+        took.as_secs_f64() * 1000.0
+    );
     assert!(took < Duration::from_secs(5), "{took:?}");
 
     until("the thicker wall is not checked", || {
@@ -273,7 +280,11 @@ fn the_app_ends_while_a_check_runs() {
     let (run, held, _model, _chats) = accepted(dir.path(), 0.6);
     let ended = Instant::now();
     run.close_for_good();
-    assert!(ended.elapsed() < Duration::from_secs(5), "{:?}", ended.elapsed());
+    assert!(
+        ended.elapsed() < Duration::from_secs(5),
+        "{:?}",
+        ended.elapsed()
+    );
     // Nobody listens to the check any more.
     held.let_go();
     std::thread::sleep(Duration::from_millis(500));

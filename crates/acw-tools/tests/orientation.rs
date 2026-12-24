@@ -13,6 +13,7 @@ use acw_checks::Check;
 use acw_core::transaction::NoJournal;
 use acw_core::{Author, ChangeSet, Intent, ProjectState, Transactions};
 use acw_print::Catalog;
+use acw_tools::geometry::Method;
 use acw_tools::tools::export::{Exported, Format};
 use acw_tools::{
     Actor, CommandPath, Confirmation, Context, Envelope, ErrorCode, Geometry, LibraryExecutor,
@@ -40,6 +41,10 @@ impl Wing {
         let asked = self.asked.lock().unwrap();
         let of = asked.iter().filter(|(m, _)| *m == method);
         of.map(|(_, request)| request.clone()).collect()
+    }
+
+    fn forget(&self, method: &str) {
+        self.asked.lock().unwrap().retain(|(m, _)| *m != method);
     }
 
     fn note(&self, method: &'static str, request: &Value) {
@@ -705,6 +710,49 @@ fn a_plain_export_stays_as_modeled_unless_it_asks_for_the_best() {
     assert_eq!(send(json!({ "part": "wing", "format": "step" })), None);
     let best = json!({ "part": "wing", "format": "step", "orientation": "best" });
     assert_eq!(send(best), Some(json!({ "face": "wing.start" })));
+}
+
+/// The ways to lay a part down are measured beside the model (ACW-191,
+/// NF-05): first the largest faces, then the one it lies on when it is none
+/// of them.
+#[test]
+fn the_ways_are_asked_beside_the_model_too() {
+    let wing = Wing::default();
+    let mut path = project(&wing);
+    assert!(lay(&mut path, json!({ "face": "wing.side[tip]" })).ok);
+    let mut asked = Vec::new();
+    while let Some(question) = path.ways_question("wing") {
+        assert_eq!(question.method(), Method::Query);
+        assert_eq!(wing.asked("query").len(), 0);
+        assert!(path.still_asked(&question));
+        let answer = wing.clone().query(question.call());
+        wing.forget("query");
+        path.answered(&question, answer).unwrap();
+        assert!(!path.still_asked(&question));
+        asked.push(question);
+    }
+    let faces: Vec<Option<&Value>> = asked
+        .iter()
+        .map(|q| q.call()["measure"].get("face"))
+        .collect();
+    assert_eq!(faces, [None, Some(&json!("wing.side[tip]"))]);
+    let beside = path.part_orientations("wing", false).unwrap();
+    assert!(beside.ways.is_some());
+
+    let mut path = project(&wing);
+    assert!(lay(&mut path, json!({ "face": "wing.side[tip]" })).ok);
+    assert_eq!(path.part_orientations("wing", true).unwrap(), beside);
+
+    // Laid on another face, the part no longer asks for that one way.
+    let mut path = project(&wing);
+    assert!(lay(&mut path, json!({ "face": "wing.side[tip]" })).ok);
+    path.answered(&asked[0], wing.clone().query(asked[0].call()))
+        .unwrap();
+    let tip = path.ways_question("wing").unwrap();
+    assert_eq!(tip, asked[1]);
+    assert!(lay(&mut path, json!({ "face": "wing.end" })).ok);
+    assert!(!path.still_asked(&tip));
+    assert_eq!(path.ways_question("wing"), None);
 }
 
 #[test]
