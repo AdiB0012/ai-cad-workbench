@@ -1,14 +1,27 @@
 <script lang="ts">
+  // The window's head (spec section 7): the project and the part in view,
+  // the modes, the search and the panels' buttons.
   import { getContext } from 'svelte';
   import { t } from '../lib/i18n/index.svelte';
   import { availableModes } from '../lib/modes';
   import ActionButton from './ActionButton.svelte';
   import type { CoreState } from '../lib/core-state.svelte';
+  import { partShown } from '../lib/print-prep';
   import { showsStart } from '../lib/recent';
+  import { shortcutLabel } from '../lib/shortcuts';
+  import type { View } from '../lib/view.svelte';
+  import { pickedParts } from '../lib/visibility';
   import Icon from './Icon.svelte';
   import ProjectMenu from './ProjectMenu.svelte';
 
   const core = getContext<CoreState>('core');
+  const view = getContext<View>('view');
+  /** The parts the window's panels and keys act on; in Print prep the one on the plate. */
+  const parts = $derived.by(() => {
+    if (view.mode !== 'print') return pickedParts(core);
+    const shown = partShown(core, view);
+    return shown ? [shown.id] : [];
+  });
   /** The start page has no modes, no panels and nothing to undo. */
   const starting = $derived(showsStart(core));
 </script>
@@ -20,6 +33,16 @@
     {#if core.project && !core.project.saved}
       <span class="unsaved" role="img" aria-label={t('header.unsaved')} title={t('header.unsaved')}></span>
     {/if}
+    {#if !starting && parts.length > 0}
+      <span class="slash" aria-hidden="true">/</span>
+      <span class="part" data-testid="selected-part">
+        {#if parts.length === 1}
+          <span class="hidden">{t('header.selectedPart')}</span> <span class="name" title={parts[0]}>{parts[0]}</span>
+        {:else}
+          <span class="name" title={parts.join(', ')}>{t('header.selectedParts', { count: parts.length })}</span>
+        {/if}
+      </span>
+    {/if}
   </div>
   {#if !starting}
     <nav class="modes" aria-label={t('mode.label')}>
@@ -29,7 +52,17 @@
     </nav>
   {/if}
   <div class="end">
+    <span class="search">
+      <ActionButton id="palette.toggle" variant="text">
+        <Icon name="search" size={15} />
+        <span class="label">{t('palette.search')}</span>
+        <span class="keys" aria-hidden="true">
+          {#each shortcutLabel('Ctrl+K', t) as key, i (i)}<kbd>{key}</kbd>{/each}
+        </span>
+      </ActionButton>
+    </span>
     {#if !starting}
+      <span class="sep"></span>
       <ActionButton id="panel.project.toggle"><Icon name="panelLeft" /></ActionButton>
       <ActionButton id="panel.checks.toggle"><Icon name="panelBottom" /></ActionButton>
       <ActionButton id="panel.assistant.toggle"><Icon name="panelRight" /></ActionButton>
@@ -82,6 +115,52 @@
     background: var(--warn);
     flex: none;
   }
+  .slash {
+    color: var(--muted);
+  }
+  .part {
+    display: flex;
+    min-width: 0;
+  }
+  .name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .search :global(.tb) {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 170px;
+    height: 30px;
+    padding: 0 6px 0 10px;
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    color: var(--muted);
+  }
+  .label {
+    flex: 1;
+    text-align: left;
+  }
+  .keys {
+    display: flex;
+    gap: 3px;
+  }
+  kbd {
+    font: inherit;
+    font-size: 11px;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: var(--sunken);
+  }
   .modes {
     display: flex;
     gap: 2px;
@@ -112,5 +191,28 @@
     background: var(--border);
     margin: 0 6px;
     flex: none;
+  }
+  /* In a narrow window the names need the room: the field shrinks to its
+     icon and keeps its name for a screen reader. */
+  @media (max-width: 960px) {
+    .start,
+    .end {
+      flex-basis: 160px;
+    }
+    .search :global(.tb) {
+      min-width: 0;
+      padding: 0 7px;
+      position: relative;
+    }
+    .label {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
+    .keys {
+      display: none;
+    }
   }
 </style>

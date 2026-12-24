@@ -210,6 +210,7 @@ fn a_finished_conversation_comes_back_whole() {
         assert_eq!(now.answers, before.answers);
         assert_eq!(now.verdict, before.verdict);
         assert_eq!(now.thought, before.thought);
+        assert_eq!(now.model, before.model);
     }
     let (now, before) = (&back.plans()[0], &s.chat.plans()[0]);
     assert_eq!(now.reply, before.reply + 99);
@@ -300,7 +301,52 @@ fn a_reply_that_was_under_way_is_all_that_a_crash_loses() {
         ]
     );
     assert_eq!((back.turn(), back.waiting()), (None, None));
+    // The lost reply names its model too, which only the state held.
+    let sonnet = Some("anthropic/claude-sonnet-5-5");
+    let models: Vec<_> = back.entries().iter().map(|e| e.model.as_deref()).collect();
+    assert_eq!(models, [None, sonnet, None, sonnet]);
     next_request(&back);
+}
+
+/// UC-08: the user switches in mid-conversation, and each reply keeps the
+/// name of the model that gave it, also after a restart.
+#[test]
+fn each_reply_names_the_model_that_gave_it() {
+    let mut s = Saving::new();
+    let reply = s.send("Make a plate.");
+    s.finish(reply, "Done.", &[]);
+    s.chat.set_model("openai_compatible/qwen/qwen3:8b");
+    let reply = s.send("Now a hole.");
+    s.finish(reply, "Done too.", &[]);
+    let models = |chat: &Conversation| -> Vec<Option<String>> {
+        chat.entries().iter().map(|e| e.model.clone()).collect()
+    };
+    let named = |model: &str| Some(model.to_string());
+    let expected = [
+        None,
+        named("anthropic/claude-sonnet-5-5"),
+        None,
+        named("openai_compatible/qwen/qwen3:8b"),
+    ];
+    assert_eq!(models(&s.chat), expected);
+    assert_eq!(models(&s.reopened()), expected);
+    // The model hears nothing of it.
+    assert!(!said(&next_request(&s.chat)).contains("sonnet"));
+
+    // A conversation written before replies named their model still reads.
+    let old: String = s
+        .file
+        .lines()
+        .map(|line| {
+            let mut step: Value = serde_json::from_str(line).unwrap();
+            for entry in step["entries"].as_array_mut().into_iter().flatten() {
+                entry.as_object_mut().unwrap().remove("model");
+            }
+            step.to_string() + "\n"
+        })
+        .collect();
+    let old = Conversation::restore(&old, 1).unwrap();
+    assert_eq!(models(&old), [None, None, None, None]);
 }
 
 #[test]
