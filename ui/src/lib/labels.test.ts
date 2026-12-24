@@ -62,7 +62,7 @@ describe('signLabels', () => {
       ['warn', [{ ghost: false, face: { body: 'a', face: 2 } }]],
       ['warn', [{ ghost: false, face: { body: 'a', face: 3 } }]],
     ]);
-    expect(labels[1]!.sign!.title).toBe('mount: Warning: Overhang 62°. Click for its row in the Checks tab.');
+    expect(labels[1]!.sign!.title).toBe('Mount: Warning: Overhang 62°. Click for its row in the Checks tab.');
   });
 
   it('leaves out a warning the user accepted', () => {

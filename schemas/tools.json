@@ -862,6 +862,11 @@
         }
       ]
     },
+    "display_name": {
+      "maxLength": 60,
+      "minLength": 1,
+      "type": "string"
+    },
     "edge_pair": {
       "items": {
         "$ref": "#/$defs/face_name"
@@ -1718,7 +1723,7 @@
         "F-101"
       ],
       "risk": "safe",
-      "summary": "Alignment pin and socket pair by size and fit class (F-503). Each end is a call on its own part, with the same diameter, length and fit: end pin builds the pins, end hole the sockets, wider and deeper by the fit. The diameter is a dowel pin size, which also gives the chamfers (AD-04, AD-13).",
+      "summary": "Alignment pin and socket pair by size and fit class (F-503). Each end is a call on its own part, with the same diameter, length and fit: end pin builds the pins, end hole the sockets, larger by the fit, both with the chamfer of a dowel pin of that size (ISO 8734).",
       "version": 1
     },
     {
@@ -2375,7 +2380,7 @@
         "F-101"
       ],
       "risk": "safe",
-      "summary": "A dovetail joint by size and fit class (F-503). Each end is a call on its own part, with the same run, depth, width and fit: end tail builds a rail standing on the face, widening along 60 degree flanks; end slot cuts the slot it slides into, wider, deeper and longer by the fit (AD-04, AD-13).",
+      "summary": "A dovetail joint by size and fit class (F-503). Each end is a call on its own part, with the same run, depth, width and fit: end tail builds a rail standing on the face, widening along 60 degree flanks; end slot cuts the slot it slides into, larger by the fit.",
       "version": 1
     },
     {
@@ -2505,7 +2510,7 @@
           },
           "profile": {
             "$ref": "#/$defs/id",
-            "description": "The sketch whose closed loops are extruded."
+            "description": "The sketch."
           }
         },
         "required": [
@@ -2555,7 +2560,7 @@
         "F-101"
       ],
       "risk": "safe",
-      "summary": "Extrude a sketch's closed loops: a new body, or add, cut or intersect. distance_mm is the total length (Appendix B, 4.3).",
+      "summary": "Extrude a sketch's closed loops: a new body, or add, cut or intersect.",
       "version": 1
     },
     {
@@ -3470,7 +3475,7 @@
         "F-501"
       ],
       "risk": "safe",
-      "summary": "Joins two pieces where they meet, such as the halves of a split part (F-507): one call builds both sides. The app places the joint along the cut and sizes it, with the clearance from each part's fit table (AD-04, AD-13). Ask suggest_joints first which kinds fit.",
+      "summary": "Joins two pieces where they meet, such as the halves of a split part (F-507): one call builds both sides. The app places the joint along the cut and sizes it, with its clearance. Ask suggest_joints first which kinds fit.",
       "version": 1
     },
     {
@@ -3550,7 +3555,7 @@
             "$ref": "#/$defs/id"
           },
           "profiles": {
-            "description": "The sketches the loft runs through, in order. The sides are named\nafter the entities of the first.",
+            "description": "In order.",
             "items": {
               "$ref": "#/$defs/id"
             },
@@ -4194,7 +4199,7 @@
         "F-101"
       ],
       "risk": "safe",
-      "summary": "Pin joints by size and fit class (F-503). Each end is a call on its own part, with the same diameter, length and fit: end pin builds the pins as given; end hole cuts the holes they go into, wider and deeper by the fit (AD-04, AD-13).",
+      "summary": "Pin joints by size and fit class (F-503). Each end is a call on its own part, with the same diameter, length and fit: end pin builds the pins as given; end hole cuts the holes they go into, wider and deeper by the fit.",
       "version": 1
     },
     {
@@ -4775,7 +4780,7 @@
             "$ref": "#/$defs/id"
           },
           "end": {
-            "description": "The schema of [`SnapEnd`], which the core defines.",
+            "description": "Which end the call builds.",
             "oneOf": [
               {
                 "const": "hook",
@@ -4955,7 +4960,7 @@
         "F-101"
       ],
       "risk": "safe",
-      "summary": "Cantilever snap fits by size, use and fit class (F-503). Each end is a call on its own part, with the same length, width, undercut and fit: end hook builds arms with a barb, as thick as the part's material can bend; end catch cuts the pockets the barbs drop into, larger by the fit (AD-04, AD-13).",
+      "summary": "Cantilever snap fits by size, use and fit class (F-503). Each end is a call on its own part, with the same length, width, undercut and fit: end hook builds arms with a barb, as thick as the part's material lets them bend; end catch cuts the pockets the barbs drop into, larger by the fit.",
       "version": 1
     },
     {
@@ -6101,6 +6106,10 @@
       "input": {
         "additionalProperties": false,
         "properties": {
+          "name": {
+            "$ref": "#/$defs/display_name",
+            "description": "What the user calls it, where its id does not say so."
+          },
           "part": {
             "$ref": "#/$defs/id",
             "description": "The new part's id. It names its file, parts/<part>.feat.json."
@@ -6126,7 +6135,8 @@
       },
       "name": "create_part",
       "requirements": [
-        "F-100"
+        "F-100",
+        "D-03"
       ],
       "risk": "safe",
       "summary": "Add an empty part file. Its own manufacturing target, if it needs one, comes from set_target.",
@@ -6191,8 +6201,7 @@
         "additionalProperties": false,
         "properties": {
           "id": {
-            "$ref": "#/$defs/id",
-            "description": "The feature to remove."
+            "$ref": "#/$defs/id"
           },
           "intent": {
             "$ref": "#/$defs/intent",
@@ -6885,7 +6894,7 @@
             "$ref": "#/$defs/id"
           },
           "near_mm": {
-            "description": "Near this point of the part.",
+            "description": "Near this point.",
             "items": {
               "$ref": "#/$defs/length_mm"
             },
@@ -6953,7 +6962,7 @@
         "F-110"
       ],
       "risk": "safe",
-      "summary": "The names of faces (F-106), by feature, role, surface type, normal or position. A standard part's or component's are listed only when feature names what added or copied it.",
+      "summary": "The names of faces (F-106), by feature, role, surface type, normal or position. Those of a standard part or component only with the feature that added or copied it.",
       "version": 1
     },
     {
@@ -7783,7 +7792,7 @@
         "F-119"
       ],
       "risk": "safe",
-      "summary": "Put a part in its place in the project, on an element of the skeleton, or take it out (F-111). It says where the part stands, not what it is: the part's geometry and version stay. A part may stand in several places, such as one wheel at four corners.",
+      "summary": "Put a part in its place in the project, on an element of the skeleton, or take it out (F-111). The part's geometry and version stay. A part may stand in several places, such as one wheel at four corners.",
       "version": 1
     },
     {
@@ -8384,7 +8393,7 @@
         "F-506"
       ],
       "risk": "safe",
-      "summary": "The best ways to lay a part on the plate, with their scores (F-506). set_orientation takes a way by its face, or by its up when it has none.",
+      "summary": "The best ways to lay a part on the plate, with their scores (F-506). set_orientation takes a way by its face, or by its up if none.",
       "version": 1
     },
     {
@@ -8418,8 +8427,7 @@
         "additionalProperties": false,
         "properties": {
           "alias": {
-            "$ref": "#/$defs/id",
-            "description": "The alias, such as top."
+            "$ref": "#/$defs/id"
           },
           "face": {
             "$ref": "#/$defs/face_name",
@@ -8593,6 +8601,76 @@
       ],
       "risk": "safe",
       "summary": "Change inputs of an existing feature, suppress it or move it (F-107). Fields the call leaves out keep their value.",
+      "version": 1
+    },
+    {
+      "effect": "propose",
+      "errors": [
+        "INVALID_INPUT"
+      ],
+      "example": {
+        "input": {
+          "id": "strap_holes",
+          "name": "Holes for the battery strap",
+          "part": "chassis"
+        },
+        "measure": {
+          "name": "Holes for the battery strap",
+          "was": "Strap holes"
+        }
+      },
+      "executor": [
+        "core"
+      ],
+      "fit_critical": false,
+      "group": "modeling",
+      "id": "set_name@1",
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/id",
+            "description": "Left out: the part itself."
+          },
+          "name": {
+            "$ref": "#/$defs/display_name",
+            "description": "Left out: the id's words again."
+          },
+          "part": {
+            "$ref": "#/$defs/id"
+          }
+        },
+        "required": [
+          "part"
+        ],
+        "type": "object"
+      },
+      "measure": {
+        "additionalProperties": false,
+        "description": "What `set_name@1` reports.",
+        "properties": {
+          "name": {
+            "description": "What it is called now.",
+            "type": "string"
+          },
+          "was": {
+            "description": "What it was called before.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "was"
+        ],
+        "type": "object"
+      },
+      "name": "set_name",
+      "requirements": [
+        "D-03",
+        "F-107"
+      ],
+      "risk": "safe",
+      "summary": "Say what a part or a feature is called. Its id and its shape stay.",
       "version": 1
     },
     {
@@ -9388,6 +9466,7 @@
                 "rename_parameter",
                 "set_alias",
                 "set_feature",
+                "set_name",
                 "set_orientation",
                 "set_parameter",
                 "set_skeleton",

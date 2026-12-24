@@ -341,6 +341,22 @@ def test_a_3mf_for_a_slicer_names_its_maker_and_carries_the_core_s_metadata(
     assert points.min(axis=0)[2] == 0.0
 
 
+def test_a_3mf_for_a_slicer_calls_the_part_what_the_user_does(tmp_path: Path) -> None:
+    # D-03: the slicer shows the name, letters and signs as they are; the
+    # file is named by the core.
+    folder = project(tmp_path)
+    layout = print_layout_of()
+    layout["metadata"]["name"] = "Räder & Flügel <vorn>"
+    whole = export_part({**part(*plate()), "format": "3mf", "out_dir": str(folder),
+                         "print": layout})
+    data = (folder / whole["file"]).read_bytes()
+    assert metadata(data)["Title"] == "Räder & Flügel <vorn>"
+    assert [o.get("name") for o in objects(data)] == ["Räder & Flügel <vorn>"]
+    apart = export_part({**two_bodies(), "format": "3mf", "out_dir": str(folder), "print": layout})
+    assert {o.get("name") for o in objects((folder / apart["file"]).read_bytes())} == {
+        "Räder & Flügel <vorn> main", "Räder & Flügel <vorn> cube"}
+
+
 def test_a_3mf_for_a_slicer_gives_the_same_bytes_every_time(tmp_path: Path) -> None:
     folder = project(tmp_path)
     params = {**two_bodies(), "format": "3mf", "out_dir": str(folder), "print": print_layout_of()}

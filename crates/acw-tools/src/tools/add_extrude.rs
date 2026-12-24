@@ -33,7 +33,7 @@ pub struct AddExtrudeInput {
     pub intent: Intent,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub body: Option<Id>,
-    /// The sketch whose closed loops are extruded.
+    /// The sketch.
     pub profile: Id,
     /// The total length, also for a symmetric extrusion; `through` for a
     /// cut through the body.
@@ -78,7 +78,7 @@ impl Tool for AddExtrude {
         risk: Risk::Safe,
         executor: &[Runs::Core, Runs::Worker],
         fit_critical: false,
-        summary: "Extrude a sketch's closed loops: a new body, or add, cut or intersect. distance_mm is the total length (Appendix B, 4.3).",
+        summary: "Extrude a sketch's closed loops: a new body, or add, cut or intersect.",
         requirements: &["F-101"],
         errors: &FEATURE_ERRORS,
     };

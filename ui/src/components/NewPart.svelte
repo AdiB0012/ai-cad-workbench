@@ -1,14 +1,16 @@
 <script lang="ts">
   // The project tree's form for a new part (F-107, F-902): its name, and the
-  // `create_part` call the AI makes too. The core takes ids, so the form
-  // says which one a name such as "Front wing" becomes. The new part is
-  // empty: it is selected, and its row offers a shape.
+  // `create_part` call the AI makes too. References and files need an id, so
+  // the form makes one from the name and says which: it stays when the part
+  // is renamed (D-03). The new part is empty: it is selected, and its row
+  // offers a shape.
   import { getContext, onMount, tick } from 'svelte';
   import type { CoreState } from '../lib/core-state.svelte';
   import { t } from '../lib/i18n/index.svelte';
   import { lockedBy } from '../lib/menu/design-bar';
   import type { EditMenu } from '../lib/menu/edit-menu.svelte';
-  import { partId } from '../lib/menu/shapes';
+  import { newPart } from '../lib/menu/shapes';
+  import { NAME_MAX, nameTaken, readable, tidied } from '../lib/names.svelte';
   import EditResultLine from './EditResultLine.svelte';
 
   let { oncreated }: { oncreated: (part: string) => void } = $props();
@@ -18,28 +20,29 @@
 
   let name = $state('');
   let field = $state<HTMLInputElement>();
-  const id = $derived(partId(name));
-  const taken = $derived(core.parts.some((part) => part.id === id));
+  const input = $derived(newPart(name, core.parts));
+  /** What the part will be called. */
+  const called = $derived(input.name ?? readable(input.part));
+  const taken = $derived(nameTaken(core.parts, null, called) !== null);
   /** What the form says about the name, if anything. */
   const note = $derived.by(() => {
-    if (taken) return t('part.taken', { part: id });
-    if (name.trim() === '' || id === name.trim()) return null;
-    return id === '' ? t('part.noName') : t('part.named', { part: id });
+    if (taken) return t('part.taken', { name: called });
+    return input.part === tidied(name) || input.part === '' ? null : t('part.id', { id: input.part });
   });
   const locked = $derived(lockedBy(core));
-  const ready = $derived(id !== '' && !taken && locked === null && !menu.sending);
+  const ready = $derived(input.part !== '' && !taken && locked === null && !menu.sending);
   /** The core's refusal of what the form asked for. */
   const refused = $derived.by(() => {
-    const { tool, input, result } = core.answer ?? {};
-    return tool === 'create_part' && (input as { part?: unknown }).part === id && result && !result.ok ? result : null;
+    const { tool, input: sent, result } = core.answer ?? {};
+    return tool === 'create_part' && JSON.stringify(sent) === JSON.stringify(input) && result && !result.ok ? result : null;
   });
 
   async function add(event: SubmitEvent): Promise<void> {
     event.preventDefault();
     if (!ready) return;
-    const part = id;
+    const { part } = input;
     menu.sending = true;
-    const result = await core.edit('create_part', { part }, t('edit.addPart', { part }));
+    const result = await core.edit('create_part', { ...input }, t('edit.addPart', { part: called }));
     menu.sending = false;
     if (result?.ok) {
       menu.naming = false;
@@ -65,7 +68,7 @@
 <form onsubmit={add} onkeydown={(event) => event.key === 'Escape' && close()} aria-label={t('part.newTitle')}>
   <label>
     <span>{t('part.name')}</span>
-    <input type="text" spellcheck="false" autocomplete="off" bind:value={name} bind:this={field} aria-invalid={taken} aria-describedby={note ? 'new-part-note' : undefined} />
+    <input type="text" spellcheck="false" autocomplete="off" maxlength={NAME_MAX} bind:value={name} bind:this={field} aria-invalid={taken} aria-describedby={note ? 'new-part-note' : undefined} />
   </label>
   {#if note}<p id="new-part-note" class:problem={taken} role="status">{note}</p>{/if}
   {#if locked}<p role="status">{t(locked)}</p>{/if}

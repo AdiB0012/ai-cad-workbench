@@ -27,6 +27,7 @@ import {
   type Target,
   type Values,
 } from './forms';
+import { readable } from '../names.svelte';
 import { fieldKind, holds, KEYWORDS, pickKind, rulesOf, type Schema } from './schema';
 
 // The tools as the core lists them: `mock-tools.json` is written from the
@@ -72,10 +73,11 @@ const target = (...selection: Selected[]): Target => {
 const names = (...selection: Selected[]) => formsFor(TOOLS, targetOf(selection, MESHES)).map((f) => f.tool.name);
 
 function features(...ids: [string, string][]): FeatureView[] {
-  return ids.map(([id, kind]) => ({ id, kind, suppressed: false, inputs: {}, settable: true, sizes: [], intent: null }));
+  return ids.map(([id, kind]) => ({ id, name: readable(id), kind, suppressed: false, inputs: {}, settable: true, sizes: [], intent: null }));
 }
 const PART: PartView = {
   id: 'plate',
+  name: 'Plate',
   made_for: null,
   lifecycle: MODELED,
   aliases: { top: 'base.end' },
@@ -406,6 +408,7 @@ describe('a tool form', () => {
     });
     const part: PartView = {
       id: 'plate',
+      name: 'Plate',
       made_for: null,
       weight: null,
       lifecycle: MODELED,

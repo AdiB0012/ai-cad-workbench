@@ -4,6 +4,7 @@
 // project's file and show as text (F-810).
 import type { MadeFor, NozzleChoice, NozzleMaterial, PrinterChoice, TargetChoices, TargetView } from './core';
 import { locale, type MessageKey } from './i18n/index.svelte';
+import { partName } from './names.svelte';
 
 type Translate = (key: MessageKey, params?: Record<string, string | number>) => string;
 
@@ -48,8 +49,8 @@ export function nozzleKey(nozzle: Pick<NozzleChoice, 'diameter_mm' | 'material'>
 
 /** The line with whose target it is, such as "Made for Bambu Lab P1S · …", for a place that does not say so. */
 export function whoseLine(part: string | null, made: MadeFor | null, t: Translate): string {
-  if (!made) return part === null ? t('target.none') : t('target.noneOf', { part });
-  const whose = part === null ? t('target.madeFor') : t('target.madeForOf', { part });
+  if (!made) return part === null ? t('target.none') : t('target.noneOf', { part: partName(part) });
+  const whose = part === null ? t('target.madeFor') : t('target.madeForOf', { part: partName(part) });
   return `${whose} ${madeForLine(made, t)}`;
 }
 

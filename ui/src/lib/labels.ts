@@ -7,6 +7,7 @@
 import { facesNamed, resultLabel, statusName } from './checks';
 import type { CheckName, CheckResult, PartChecks, SizeChange } from './core';
 import { t } from './i18n/index.svelte';
+import { partName } from './names.svelte';
 import type { LabelKind } from './viewport/label-places';
 import type { EdgeRef, FaceRef } from './viewport/measure';
 import type { EdgesBetween, FaceAt, LabelPlace } from './viewport/scene';
@@ -102,7 +103,7 @@ export function signLabels(findings: readonly Finding[], stands: Stand[]): ViewL
       sign: {
         status: worst.result.status === 'fail' ? 'fail' : 'warn',
         action: findingAction(worst),
-        title: t('labels.sign', { part, findings: said.join(' ') }),
+        title: t('labels.sign', { part: partName(part), findings: said.join(' ') }),
       },
     };
   });

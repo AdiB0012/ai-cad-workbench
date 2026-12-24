@@ -8,6 +8,7 @@
   import type { Action, Actions } from '../lib/actions';
   import type { CoreState } from '../lib/core-state.svelte';
   import { t } from '../lib/i18n/index.svelte';
+  import { fullName } from '../lib/names.svelte';
   import { FEATURE_ENTRIES, registerFeatureEntries, selectionEntries } from '../lib/menu/actions';
   import type { EditMenu } from '../lib/menu/edit-menu.svelte';
   import { selectionLabel } from '../lib/selection-label';
@@ -37,10 +38,16 @@
     // Among several parts, the menu also shows only the selected ones, or
     // hides them (F-109); deleting stays last.
     const listed: { action: Action; group: string }[] = [...entries];
-    if (listed.length > 0 && core.parts.length > 1) {
+    const beforeDelete = (more: { action: Action; group: string }[]) => {
       const last = listed.findIndex((entry) => entry.group === 'delete');
-      const parts = PART_VIEW_ENTRIES.map((id) => ({ action: actions.get(id), group: 'view' }));
-      listed.splice(last < 0 ? listed.length : last, 0, ...parts);
+      listed.splice(last < 0 ? listed.length : last, 0, ...more);
+    };
+    if (listed.length > 0 && core.parts.length > 1) {
+      beforeDelete(PART_VIEW_ENTRIES.map((id) => ({ action: actions.get(id), group: 'view' })));
+    }
+    // A whole part can get another name (D-03).
+    if (listed.length > 0 && core.selectedRefs.length === 1 && core.selectedRefs[0]?.kind === 'part') {
+      beforeDelete([{ action: actions.get('rename'), group: 'rename' }]);
     }
     return listed.map(({ action, group }, i) => ({ action, apart: i > 0 && listed[i - 1]?.group !== group }));
   });
@@ -49,7 +56,7 @@
   const about = $derived.by(() => {
     const picked = core.selection;
     if (menu.open?.about === 'feature') {
-      return picked ? `${picked.part}.${picked.feature.id} · ${picked.feature.kind}` : '';
+      return picked ? `${fullName(picked.part, picked.feature.id)} · ${picked.feature.kind}` : '';
     }
     const [first, ...others] = core.selectedRefs;
     if (!first) return '';
@@ -77,6 +84,8 @@
     const open = menu.open;
     if (!open) return;
     untrack(() => {
+      // "Rename…" is about what the menu is about.
+      core.latest = open.about === 'feature' ? 'feature' : 'selection';
       if (!box?.contains(document.activeElement)) opener = document.activeElement;
       placeAt(open.x, open.y);
     });

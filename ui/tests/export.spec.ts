@@ -5,8 +5,8 @@ import { open } from './app';
 // or the palette, asks the core for a format. The core names the file.
 
 const panel = (page: Page) => page.getByRole('complementary', { name: 'Project', exact: true });
-const menu = (page: Page) => page.getByRole('menu', { name: 'Export motor_mount' });
-const trigger = (page: Page) => panel(page).getByRole('button', { name: 'Export motor_mount' });
+const menu = (page: Page) => page.getByRole('menu', { name: 'Export Motor mount' });
+const trigger = (page: Page) => panel(page).getByRole('button', { name: 'Export Motor mount' });
 
 async function openGearbox(page: Page, folder = '/projects/gearbox') {
   const opened = await open(page);
@@ -44,10 +44,10 @@ test('the menu exports the part and the row names the file', async ({ page }) =>
   expect(box.x + box.width).toBeLessThanOrEqual(size.width);
   await menu(page).getByRole('menuitem', { name: 'STEP' }).click();
   await expect(menu(page)).toBeHidden();
-  const said = panel(page).getByText(/^Saved exports\/motor_mount-[0-9a-f]{8}\.step \(48 kB\)$/);
+  const said = panel(page).getByText(/^Saved exports\/Motor mount-[0-9a-f]{8}\.step \(48 kB\)$/);
   await expect(said).toBeVisible();
   expect(await exports(page)).toEqual([
-    { tool: 'export', input: { part: 'motor_mount', format: 'step' }, label: 'Export motor_mount as STEP' },
+    { tool: 'export', input: { part: 'motor_mount', format: 'step' }, label: 'Export Motor mount as STEP' },
   ]);
   // Exporting is no edit: the history has the steps it had.
   expect(await steps.allTextContents()).toEqual(before);
@@ -84,14 +84,14 @@ test('the palette exports without the menu', async ({ page }) => {
   await page.keyboard.press('Control+k');
   await page.keyboard.type('motor_mount as 3MF');
   await page.keyboard.press('Enter');
-  await expect(panel(page).getByText(/^Saved exports\/motor_mount-[0-9a-f]{8}\.3mf/)).toBeVisible();
+  await expect(panel(page).getByText(/^Saved exports\/Motor mount-[0-9a-f]{8}\.3mf/)).toBeVisible();
 });
 
 test('the file for the slicer says what to pick in the slicer', async ({ page }) => {
   const { errors, outside } = await openGearbox(page);
   await trigger(page).click();
   await menu(page).getByRole('menuitem', { name: /^For the slicer/ }).click();
-  await expect(panel(page).getByText(/^Saved exports\/motor_mount-[0-9a-f]{8}-print\.3mf \(48 kB\)$/)).toBeVisible();
+  await expect(panel(page).getByText(/^Saved exports\/Motor mount-[0-9a-f]{8}-print\.3mf \(48 kB\)$/)).toBeVisible();
   // F-509: the file is no slicer project, so the row names what it is made
   // for and the settings it suggests.
   await expect(
@@ -106,7 +106,7 @@ test('the file for the slicer says what to pick in the slicer', async ({ page })
   ).toBeVisible();
   await expect(panel(page).getByText(/does not fit the plate/)).toBeHidden();
   expect(await exports(page)).toEqual([
-    { tool: 'export_slicer_3mf', input: { part: 'motor_mount' }, label: 'Export motor_mount for the slicer' },
+    { tool: 'export_slicer_3mf', input: { part: 'motor_mount' }, label: 'Export Motor mount for the slicer' },
   ]);
   // The palette finds it by what it is for.
   await page.keyboard.press('Control+k');
@@ -118,7 +118,7 @@ test('the file for the slicer says what to pick in the slicer', async ({ page })
   // A plain export says nothing of the slicer.
   await trigger(page).click();
   await menu(page).getByRole('menuitem', { name: /^STL/ }).click();
-  await expect(panel(page).getByText(/^Saved exports\/motor_mount-.*\.stl/)).toBeVisible();
+  await expect(panel(page).getByText(/^Saved exports\/Motor mount-.*\.stl/)).toBeVisible();
   await expect(panel(page).getByText(/^In the slicer/)).toBeHidden();
   await expect(panel(page).getByText(/^Suggested settings/)).toBeHidden();
   expect(errors).toEqual([]);
@@ -131,7 +131,7 @@ test('a part that does not fit the plate still gets its file, and the row says s
   await page.evaluate((why) => window.__acwMockCore?.misfit(why), reason);
   await trigger(page).click();
   await menu(page).getByRole('menuitem', { name: /^For the slicer/ }).click();
-  await expect(panel(page).getByText(/^Saved exports\/motor_mount-.*-print\.3mf/)).toBeVisible();
+  await expect(panel(page).getByText(/^Saved exports\/Motor mount-.*-print\.3mf/)).toBeVisible();
   const said = panel(page).getByText('It does not fit the plate as it lies. Lay it another way in Checks, or turn, scale or split it in the slicer.');
   await expect(said).toBeVisible();
   // The core's reason, in English, is its tooltip.
@@ -139,7 +139,7 @@ test('a part that does not fit the plate still gets its file, and the row says s
   // A plain export says nothing of the plate.
   await trigger(page).click();
   await menu(page).getByRole('menuitem', { name: /^STEP/ }).click();
-  await expect(panel(page).getByText(/^Saved exports\/motor_mount-.*\.step/)).toBeVisible();
+  await expect(panel(page).getByText(/^Saved exports\/Motor mount-.*\.step/)).toBeVisible();
   await expect(said).toBeHidden();
   expect(errors).toEqual([]);
 });
@@ -180,7 +180,7 @@ test('the palette exports while the project panel is closed, and opens it for th
   await page.keyboard.press('Control+k');
   await page.keyboard.type('motor_mount as STL');
   await page.keyboard.press('Enter');
-  await expect(panel(page).getByText(/^Saved exports\/motor_mount-.*\.stl/)).toBeVisible();
+  await expect(panel(page).getByText(/^Saved exports\/Motor mount-.*\.stl/)).toBeVisible();
 });
 
 test('any export can be shown in its folder', async ({ page }) => {
@@ -193,7 +193,7 @@ test('any export can be shown in its folder', async ({ page }) => {
     page.evaluate(
       () => window.__acwMockCore?.calls.filter((call) => call.command === 'export_show').map((call) => call.args) ?? [],
     );
-  await expect.poll(shown).toEqual([{ file: expect.stringMatching(/^exports\/motor_mount-[0-9a-f]{8}\.stl$/) }]);
+  await expect.poll(shown).toEqual([{ file: expect.stringMatching(/^exports\/Motor mount-[0-9a-f]{8}\.stl$/) }]);
   // The palette has it too, for the part it is about.
   await page.keyboard.press('Control+k');
   await page.keyboard.type('Show the exported file of motor_mount');

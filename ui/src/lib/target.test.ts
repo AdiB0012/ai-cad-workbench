@@ -49,9 +49,9 @@ describe('the "made for" line (F-800)', () => {
 
 describe('the line with whose target it is', () => {
   it('says so in one piece, also where there is no target', () => {
-    expect(whoseLine('lid', P1S, t)).toBe(`lid: made for ${madeForLine(P1S, t)}`);
+    expect(whoseLine('lid', P1S, t)).toBe(`Lid: made for ${madeForLine(P1S, t)}`);
     expect(whoseLine(null, null, t)).toBe('No target yet');
-    expect(whoseLine('lid', null, t)).toBe('lid: no target yet');
+    expect(whoseLine('lid', null, t)).toBe('Lid: no target yet');
   });
 });
 

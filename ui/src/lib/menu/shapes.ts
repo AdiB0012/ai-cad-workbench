@@ -4,8 +4,9 @@
 // sketch's entities, so this form is its own. What it makes are the calls
 // the AI makes for the same shape: `add_sketch`, then `add_extrude`
 // (AC-23). It works nothing out: a size it holds is one the user typed.
-import type { EditCall, FeatureView, InputValue } from '../core/types';
+import type { EditCall, FeatureView, InputValue, PartView } from '../core/types';
 import { quantityValue } from '../edit/fields';
+import { readable, tidied } from '../names.svelte';
 import type { Reference } from './forms';
 
 /** The shapes the form offers, in its order. A rounded one is a rectangle that asks for its corner radius. */
@@ -205,4 +206,22 @@ export function partId(name: string): string {
     .replace(/[^a-z0-9]+/g, '_')
     .replace(/^_+|_+$/g, '');
   return /^[0-9]/.test(plain) ? `part_${plain}` : plain;
+}
+
+/** The longest id a new part gets, with room for a number behind it. */
+const LONGEST_ID = 56;
+
+/**
+ * What `create_part` takes for the name the user typed: a free id made from
+ * it, and the name itself where the id does not read so (D-03). `part` is
+ * empty while nothing is typed.
+ */
+export function newPart(typed: string, parts: readonly PartView[]): { part: string; name?: string } {
+  const name = tidied(typed);
+  if (name === '') return { part: '' };
+  // A name in another script has no letter an id takes.
+  const wanted = partId(name).slice(0, LONGEST_ID).replace(/_$/, '') || 'part';
+  let part = wanted;
+  for (let n = 2; parts.some((p) => p.id === part); n += 1) part = `${wanted}_${n}`;
+  return part === name || readable(part) === name ? { part } : { part, name };
 }

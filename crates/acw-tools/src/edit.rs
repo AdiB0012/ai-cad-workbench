@@ -385,8 +385,8 @@ pub(crate) const COUNTS: [&str; 2] = ["count", "sides"];
 
 /// A feature of the graph as its add tool's input: units into the names,
 /// quantities into numbers or expressions. Fields the add tool does not
-/// take are left out: the type, the intent id, `suppressed`, a sketch's
-/// constraints, a feature's own fit correction, and `expect` on an axis
+/// take are left out: the type, the intent id, the name, `suppressed`, a
+/// sketch's constraints, a feature's own fit correction, and `expect` on an axis
 /// along an edge.
 pub fn to_input(feature: &Value) -> Value {
     let mut out = Map::new();
@@ -394,7 +394,7 @@ pub fn to_input(feature: &Value) -> Value {
         for (key, value) in map {
             if matches!(
                 key.as_str(),
-                "type" | "intent" | "suppressed" | "constraints" | FIT_CORRECTION
+                "type" | "intent" | "name" | "suppressed" | "constraints" | FIT_CORRECTION
             ) {
                 continue;
             }

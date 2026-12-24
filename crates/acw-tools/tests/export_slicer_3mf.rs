@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex};
 use acw_core::transaction::NoJournal;
 use acw_core::{Author, ChangeSet, Intent, ProjectState, Transactions};
 use acw_print::{Catalog, NozzleChoice, NozzleMaterial, Selection, Target};
+use acw_tools::geometry::FileLabel;
 use acw_tools::tools::export::{Exported, VERSION_DIGITS};
 use acw_tools::{
     CommandPath, Context, CoreExecutor, Envelope, ErrorCode, Geometry, MemoryLog, Phase, Registry,
@@ -46,18 +47,18 @@ impl Geometry for Files {
         &mut self,
         request: &Value,
         layout: &Value,
-        version: &str,
+        label: &FileLabel,
     ) -> Result<Exported, ToolError> {
         self.asked
             .lock()
             .unwrap()
-            .push((request.clone(), layout.clone(), version.to_owned()));
+            .push((request.clone(), layout.clone(), label.version.clone()));
         if let Some(err) = &self.fails {
             return Err(err.clone());
         }
         Ok(Exported {
-            file: format!("exports/plate-{version}-print.3mf"),
-            version: version.to_owned(),
+            file: format!("exports/{}-{}-print.3mf", label.name, label.version),
+            version: label.version.clone(),
             bytes: 10,
             triangles: Some(12),
             volume_mm3: Some(1000.0),
@@ -162,7 +163,7 @@ fn the_file_goes_on_the_middle_of_the_target_s_plate_and_names_what_to_pick() {
     assert_eq!(version.len(), VERSION_DIGITS);
     assert_eq!(
         done.measure["file"],
-        format!("exports/plate-{version}-print.3mf")
+        format!("exports/Plate-{version}-print.3mf")
     );
     assert_eq!(done.measure["target"], p1s.name());
     assert_eq!(

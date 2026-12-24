@@ -9,6 +9,7 @@
   import { elementKind, layoutParameters, unplaced } from '../lib/assembly';
   import type { CoreState } from '../lib/core-state.svelte';
   import { t } from '../lib/i18n/index.svelte';
+  import { partName, placeName } from '../lib/names.svelte';
   import type { View } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
   import ElementForm from './ElementForm.svelte';
@@ -99,13 +100,13 @@
               {@const element = String((place.input.on as { skeleton?: string } | undefined)?.skeleton)}
               <li data-place={place.place} class:away={view.hidden.has(place.part)}>
                 <ActionButton id={`layout.place.${place.place}`} variant="text">
-                  <span class="name">{place.place}</span>
+                  <span class="name">{placeName(place.place, place.part)}</span>
                   <span class="value">
                     {place.waits
                       ? t('layout.waits')
                       : place.part === place.place
                         ? t('layout.placeOn', { element })
-                        : t('layout.placeOf', { part: place.part, element })}
+                        : t('layout.placeOf', { part: partName(place.part), element })}
                   </span>
                 </ActionButton>
                 {#if place.error}<p class="why">{place.error.detail}</p>{/if}
@@ -117,7 +118,7 @@
             {#each nowhere as part (part.id)}
               <li data-unplaced={part.id} class:away={view.hidden.has(part.id)}>
                 <ActionButton id={`layout.part.${part.id}`} variant="text">
-                  <span class="name">{part.id}</span>
+                  <span class="name">{partName(part.id)}</span>
                   <span class="value none">{t('layout.notPlaced')}</span>
                 </ActionButton>
               </li>

@@ -12,6 +12,7 @@
   import type { CoreState } from '../lib/core-state.svelte';
   import { Coalescer } from '../lib/edit/coalesce';
   import { t, type MessageKey } from '../lib/i18n/index.svelte';
+  import { partName, readable } from '../lib/names.svelte';
   import { optionName } from '../lib/menu/actions';
   import { lockedBy } from '../lib/menu/design-bar';
   import type { EditMenu } from '../lib/menu/edit-menu.svelte';
@@ -138,7 +139,7 @@
   async function apply(): Promise<void> {
     if (!calls || !key || !part || menu.sending || locked !== null) return;
     const [sent, at, id] = [key, part.id, values!.id.trim()];
-    const label = t('edit.add', { feature: `${at}.${id}` });
+    const label = t('edit.add', { feature: `${partName(at)} · ${readable(id)}` });
     menu.sending = true;
     live.drop();
     const [first, ...more] = calls;

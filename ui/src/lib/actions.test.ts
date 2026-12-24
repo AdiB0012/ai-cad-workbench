@@ -295,7 +295,7 @@ describe('project actions', () => {
       args: {
         tool: 'set_feature',
         input: { part: 'motor_mount', id: 'corners', suppressed: true },
-        label: 'Suppress motor_mount.corners',
+        label: 'Suppress Motor mount · Corners',
         based_on: 0,
       },
     });
@@ -304,7 +304,7 @@ describe('project actions', () => {
     actions.run('feature.moveUp');
     await expect.poll(() => state.selection?.index).toBe(2);
     expect(core.calls.at(-1)?.args).toMatchObject({ input: { move_after: 'base' }, based_on: 1 });
-    expect(state.history.undo.slice(0, 2)).toEqual(['Move motor_mount.corners', 'Suppress motor_mount.corners']);
+    expect(state.history.undo.slice(0, 2)).toEqual(['Move Motor mount · Corners', 'Suppress Motor mount · Corners']);
 
     // A refused move answers with the tool's error and changes nothing.
     actions.run('feature.moveUp');

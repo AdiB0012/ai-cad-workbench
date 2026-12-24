@@ -494,6 +494,7 @@ fn printed_plate(log: &mut Log) -> Transactions {
     let mut tx = Transactions::new(state, 1);
     let record = PrintRecord {
         part: "plate".into(),
+        name: None,
         version: version_of(tx.state()),
         target: "p1s_pla".into(),
         pinned: json!({}),

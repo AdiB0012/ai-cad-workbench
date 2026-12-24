@@ -17,6 +17,7 @@
   import type { PrintView } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
   import { t } from '../lib/i18n/index.svelte';
+  import { partName } from '../lib/names.svelte';
   import { writtenAt } from '../lib/intent';
   import { outdatedText, partShown } from '../lib/print-prep';
   import { jumpTo } from '../lib/reveal';
@@ -41,7 +42,7 @@
   /** What was said of a print, for a line below it: of the one the user reports on what has changed since, of any other all. */
   function said(print: PrintView): string[] {
     const rows = print.asks ? [] : print.fits.flatMap(({ fit, ...row }) => (fit ? [{ ...row, fit }] : []));
-    return [...rows, ...print.past].map(saidLine);
+    return [...rows, ...print.past].map((row) => saidLine(shown?.id ?? '', row));
   }
 
   /** The form that records a print, open for the part shown. The window keeps it (F-903). */
@@ -103,9 +104,9 @@
       <p class="empty">{t('prints.pickPart')}</p>
     {:else}
       {#if shown.prints.length === 0}
-        <p class="empty">{t('prints.none', { part: shown.id })}</p>
+        <p class="empty">{t('prints.none', { part: partName(shown.id) })}</p>
       {:else}
-        <ul aria-label={t('prints.listOf', { part: shown.id })} bind:this={list}>
+        <ul aria-label={t('prints.listOf', { part: partName(shown.id) })} bind:this={list}>
           {#each shown.prints as print (print.id)}
             <li
               data-print={print.id}
@@ -122,6 +123,7 @@
                 {/if}
               </p>
               <p class="what">{t('prints.version', { version: print.version })} · {made(print)}</p>
+              {#if print.name !== partName(shown.id)}<p class="what">{t('prints.calledThen', { name: print.name })}</p>{/if}
               {#if print.outdated}<p class="what">{outdatedText(print)}</p>{/if}
               {#if print.note}<p class="note">{print.note}</p>{/if}
               {#each said(print) as line, i (i)}<p class="what">{line}</p>{/each}
@@ -129,7 +131,7 @@
                 <FitReport part={shown.id} {print} />
               {:else if print.result === 'ok' && print.other_target && !print.outdated && !asked}
                 <!-- The part is printed, but the next step cannot be done on this print (F-906). -->
-                <p class="what">{t('fitReport.otherTarget', { part: shown.id })}</p>
+                <p class="what">{t('fitReport.otherTarget', { part: partName(shown.id) })}</p>
               {/if}
             </li>
           {/each}
@@ -139,7 +141,7 @@
       {#if recording}
         <!-- Escape closes the form from any field inside it. -->
         <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-        <div class="form" role="group" aria-label={t('prints.formOf', { part: shown.id })} bind:this={form} {onkeydown}>
+        <div class="form" role="group" aria-label={t('prints.formOf', { part: partName(shown.id) })} bind:this={form} {onkeydown}>
           <fieldset>
             <legend>{t('prints.result')}</legend>
             <label><input type="radio" name="print-result" value="ok" bind:group={recording.result} /> {t('prints.ok')}</label>

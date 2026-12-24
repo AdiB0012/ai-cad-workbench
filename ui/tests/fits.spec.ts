@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { open } from './app';
+import { called, open } from './app';
 
 // A part whose holes take their size from a default fit table shows a
 // note in the Checks tab (F-501). Until the printer and material are
@@ -10,7 +10,7 @@ import { open } from './app';
 // shrink at that size.
 
 const panel = (page: Page) => page.getByRole('region', { name: 'Checks and history' });
-const part = (page: Page, id: string) => panel(page).getByRole('region', { name: id, exact: true });
+const part = (page: Page, id: string) => panel(page).getByRole('region', { name: called(id), exact: true });
 const fits = (page: Page, id: string) => part(page, id).locator('li[data-check="fits"]');
 const settings = (page: Page) => page.getByRole('dialog', { name: 'Settings' });
 const wizard = (page: Page) => settings(page).getByRole('region', { name: 'Calibration', exact: true });
@@ -86,7 +86,7 @@ test('a part on default fits moves to the calibration in one click, and undo tak
   await expect(change).toContainText(
     'Bambu Lab P1S · 0.4 mm nozzle · PETG · Bambu Textured PEI Plate: default fits → your calibration',
   );
-  await expect(change).toContainText('inserts: Ø 4.404 → 4.217 mm');
+  await expect(change).toContainText('Inserts: Ø 4.404 → 4.217 mm');
   // The clicked button went with its row, so the list has its focus.
   await expect(change).toBeFocused();
   expect(await edits(page)).toEqual([
@@ -96,7 +96,7 @@ test('a part on default fits moves to the calibration in one click, and undo tak
   // One undo step brings the default table and the note back.
   await page.getByRole('banner').getByRole('button', { name: 'Undo' }).click();
   await expect(change).toContainText('your calibration → default fits');
-  await expect(change).toContainText('inserts: Ø 4.217 → 4.404 mm');
+  await expect(change).toContainText('Inserts: Ø 4.217 → 4.404 mm');
   await expect(note).toContainText('Your calibration is ready to use.');
   await expect(note.getByRole('button', { name: 'Use calibrated fits' })).toBeVisible();
   expect(errors).toEqual([]);
@@ -128,7 +128,7 @@ test('a part on another calibration than the library\'s is flagged, and the move
   await expect(note).toHaveCount(0);
   const change = panel(page).getByRole('group', { name: 'Target changed' });
   await expect(change).toContainText('another calibration');
-  await expect(change).toContainText(/inserts: Ø 4\.217 → 4\.\d+ mm/);
+  await expect(change).toContainText(/Inserts: Ø 4\.217 → 4\.\d+ mm/);
   expect(errors).toEqual([]);
 });
 

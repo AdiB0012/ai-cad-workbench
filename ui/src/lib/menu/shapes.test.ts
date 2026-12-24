@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import plateByHand from '../../../tests/plate-by-hand.json';
 import tools from '../core/mock-tools.json';
-import type { EditCall, FeatureView, MenuTool } from '../core/types';
+import type { EditCall, FeatureView, MenuTool, PartView } from '../core/types';
 import { holds } from './schema';
-import { freeName, nextSteps, partId, shapeCalls, SHAPES, startShape, type ShapeTarget, type ShapeValues } from './shapes';
+import { freeName, newPart, nextSteps, partId, shapeCalls, SHAPES, startShape, type ShapeTarget, type ShapeValues } from './shapes';
 
 const PART: ShapeTarget = { part: 'plate', body: null, face: null };
 const ON_FACE: ShapeTarget = { part: 'plate', body: 'main', face: { face: 'body_1.end' } };
@@ -125,5 +125,17 @@ describe("a new part's id", () => {
     expect(partId('3D holder')).toBe('part_3d_holder');
     expect(partId('__a__b__')).toBe('a_b');
     expect(partId(' ?! ')).toBe('');
+  });
+
+  it('is free, and the name goes along where the id does not read so (D-03)', () => {
+    const parts = [{ id: 'lid' }, { id: 'lid_2' }, { id: 'part' }] as unknown as PartView[];
+    expect(newPart('Front wing', parts)).toEqual({ part: 'front_wing' });
+    expect(newPart('front_wing', parts)).toEqual({ part: 'front_wing' });
+    expect(newPart('  Räder &  Flügel ', parts)).toEqual({ part: 'raeder_fluegel', name: 'Räder & Flügel' });
+    expect(newPart('Lid', parts)).toEqual({ part: 'lid_3', name: 'Lid' });
+    // A name without a letter an id takes, and a long one.
+    expect(newPart('Крышка', parts)).toEqual({ part: 'part_2', name: 'Крышка' });
+    expect(newPart('Holder '.repeat(9), parts).part).toBe('holder_holder_holder_holder_holder_holder_holder_holder');
+    expect(newPart('  ', parts)).toEqual({ part: '' });
   });
 });

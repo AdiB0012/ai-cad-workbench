@@ -10,6 +10,7 @@
   import type { CoreState } from '../lib/core-state.svelte';
   import { featureLine, listed, sizeLine } from '../lib/fits';
   import { t } from '../lib/i18n/index.svelte';
+  import { featureName, partName, partNames } from '../lib/names.svelte';
   import ActionButton from './ActionButton.svelte';
   import EditResultLine from './EditResultLine.svelte';
 
@@ -79,9 +80,9 @@
         id: 'fit.correctPart',
         label: () => 'fitCorrect.part',
         title: () => 'fitCorrect.partTitle',
-        params: () => ({ part: id }),
+        params: () => ({ part: partName(id) }),
         enabled: () => !sending && measure !== null,
-        run: () => void correct(() => core.edit('propose_fit_correction', { part: id }, t('fitCorrect.partTitle', { part: id }))),
+        run: () => void correct(() => core.edit('propose_fit_correction', { part: id }, t('fitCorrect.partTitle', { part: partName(id) }))),
       }),
       actions.register({
         id: 'fit.correctTable',
@@ -102,7 +103,7 @@
     <p class="head">
       <span id={`fit-${place}`} class="name">
         {place === 'this_part'
-          ? t('fitCorrect.onlyPart', { part: part.id })
+          ? t('fitCorrect.onlyPart', { part: partName(part.id) })
           : t('fitCorrect.wholeTable', { printer: target?.printer.name ?? '', material: target?.material.name ?? '' })}
       </span>
       {#if recommended}<span class="mark">{t('fitCorrect.recommended')}</span>{/if}
@@ -110,19 +111,19 @@
     {#if place === 'this_part'}
       <ul>
         {#each measure?.this_part ?? [] as change (change.feature)}
-          <li>{featureLine(change, kindOf(change.feature))}</li>
+          <li>{featureLine(part.id, change, kindOf(change.feature))}</li>
         {/each}
       </ul>
     {:else if table}
       <p class="muted">
-        {others.length > 0 ? t('fitCorrect.others', { parts: listed(others) }) : t('fitCorrect.noOthers')}
+        {others.length > 0 ? t('fitCorrect.others', { parts: listed(partNames(others)) }) : t('fitCorrect.noOthers')}
       </p>
       <ul>
         {#each table.sizes as size (`${size.part} ${size.feature} ${size.size}`)}
           <li>{sizeLine(size)}</li>
         {/each}
         {#each table.leaves as left (left.feature)}
-          <li class="muted">{t('fitCorrect.leaves', { feature: left.feature, why: left.why })}</li>
+          <li class="muted">{t('fitCorrect.leaves', { feature: featureName(part.id, left.feature), why: left.why })}</li>
         {/each}
       </ul>
     {:else}
@@ -136,7 +137,7 @@
 
 {#if again}
   <div class="card done" role="status" data-testid="fit-corrected">
-    <p>{t('fitCorrect.again', { parts: listed(again.parts) })}</p>
+    <p>{t('fitCorrect.again', { parts: listed(partNames(again.parts)) })}</p>
     {#if again.sizes.length > 0}
       <ul>
         {#each again.sizes as size (`${size.part} ${size.feature} ${size.size}`)}

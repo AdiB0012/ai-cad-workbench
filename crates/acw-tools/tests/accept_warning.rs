@@ -11,6 +11,7 @@ use acw_checks::{Check, Status};
 use acw_core::rebuild::part_version;
 use acw_core::transaction::NoJournal;
 use acw_core::{Author, ChangeSet, Intent, ProjectState, Transactions};
+use acw_tools::geometry::FileLabel;
 use acw_tools::tools::submit_plan::SubmitPlanInput;
 use acw_tools::verify::{self, Depth};
 use acw_tools::{
@@ -88,11 +89,11 @@ impl Geometry for Worker {
         &mut self,
         _: &Value,
         _: &Value,
-        version: &str,
+        label: &FileLabel,
     ) -> Result<acw_tools::tools::export::Exported, ToolError> {
         Ok(acw_tools::tools::export::Exported {
-            file: format!("exports/plate-{version}-print.3mf"),
-            version: version.to_owned(),
+            file: format!("exports/{}-{}-print.3mf", label.name, label.version),
+            version: label.version.clone(),
             bytes: 10,
             triangles: Some(12),
             volume_mm3: Some(1000.0),

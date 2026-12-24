@@ -43,8 +43,8 @@
 
 use std::collections::{BTreeMap, VecDeque};
 
-use acw_core::ProjectState;
 use acw_core::rebuild::{lies, part_request, request_key, version};
+use acw_core::{ProjectState, display};
 use serde_json::{Map, Value, json};
 
 use crate::core_executor::from_core;
@@ -66,6 +66,28 @@ pub use checks::PartChecked;
 pub use orientation::PartOrientations;
 pub use places::Placed;
 
+/// What the name of an exported file says of its part.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileLabel {
+    /// What the part is called, as a file's name takes it (D-03).
+    pub name: String,
+    /// The first digits of the part's version (AD-14).
+    pub version: String,
+}
+
+impl FileLabel {
+    /// The label of `part` as `state` calls it, in the version `request` is.
+    fn of(state: &ProjectState, part: &str, request: &Value) -> Self {
+        // Appendix A: an export carries the version's first digits.
+        let mut version = version(request);
+        version.truncate(VERSION_DIGITS);
+        Self {
+            name: display::file_stem(&display::of_part(state, part), part),
+            version,
+        }
+    }
+}
+
 /// Rebuilds a part from its `rebuild_part` request (architecture, "Worker
 /// API"). The app's geometry worker in a session; a stand-in in tests.
 pub trait Geometry {
@@ -85,14 +107,14 @@ pub trait Geometry {
 
     /// The worker's `export`: the bodies of the part `request` carries, as
     /// [`Geometry::rebuild_part`] takes it, as one file in the project's
-    /// `exports/`, named after the part and `version` (`export@1`, F-702).
+    /// `exports/`, named as `label` says (`export@1`, F-702).
     /// It replaces no file that differs (F-209). A geometry that cannot
     /// export refuses.
     fn export(
         &mut self,
         _request: &Value,
         _format: Format,
-        _version: &str,
+        _label: &FileLabel,
     ) -> Result<Exported, ToolError> {
         Err(ToolError::new(
             ErrorCode::WorkerCrashed,
@@ -102,13 +124,13 @@ pub trait Geometry {
 
     /// The worker's `export` of a 3MF for a slicer (`export_slicer_3mf@1`,
     /// F-509): as [`Geometry::export`], with `layout` as the request's
-    /// `print` field, in a file named `<part>-<version>-print.3mf`. A
+    /// `print` field, in a file named `<name>-<version>-print.3mf`. A
     /// geometry that cannot export refuses.
     fn export_for_slicer(
         &mut self,
         _request: &Value,
         _layout: &Value,
-        _version: &str,
+        _label: &FileLabel,
     ) -> Result<Exported, ToolError> {
         Err(ToolError::new(
             ErrorCode::WorkerCrashed,
@@ -498,12 +520,10 @@ impl Gate {
         let request = self
             .laid(state, part, request, Some(wanted))
             .map_err(|err| export_error(part, err))?;
-        // Appendix A: an export carries the version's first digits.
-        let mut version = version(&request);
-        version.truncate(VERSION_DIGITS);
+        let label = FileLabel::of(state, part, &request);
         let exported = self
             .geometry
-            .export(&request, input.format, &version)
+            .export(&request, input.format, &label)
             .map_err(|err| export_error(part, err))?;
         let mut outcome = Envelope::measured(&exported);
         outcome.affected = vec![part.to_string()];
@@ -604,9 +624,7 @@ impl Gate {
         let request = self
             .laid(state, part, request, input.orientation)
             .map_err(|err| export_error(part, err))?;
-        let full = version(&request);
-        let mut short = full.clone();
-        short.truncate(VERSION_DIGITS);
+        let label = FileLabel::of(state, part, &request);
         // F-802: the box of the part as it lies, from the kept rebuild,
         // picks its place on the plate clear of the exclusion zones, or says
         // why it has none.
@@ -619,16 +637,16 @@ impl Gate {
         let supports = self.wants_supports(state, part, &request).then_some(true);
         let layout = export_slicer_3mf::layout(
             part,
-            &full,
+            &display::of_part(state, part),
+            &version(&request),
             &name,
             &target,
-            settings.as_ref(),
             placed.plate_center_mm,
             &lies(&request),
         );
         let exported = self
             .geometry
-            .export_for_slicer(&request, &layout, &short)
+            .export_for_slicer(&request, &layout, &label)
             .map_err(|err| export_error(part, err))?;
         let mut outcome = Envelope::measured(&ExportedForSlicer {
             file: exported.file,

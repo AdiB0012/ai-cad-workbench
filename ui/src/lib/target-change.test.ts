@@ -81,7 +81,7 @@ describe('what a new target changed (F-805)', () => {
     expect(summaryLine(change(part('lid', { sizes: [SIZE] })))).toBe('1 part checked again: no status changed, 1 size moved.');
     expect(summaryLine(change(part('lid')))).toBe('1 part checked again: nothing changed.');
     // A part whose checks run is not called unchanged yet.
-    expect(unchangedLine(change(warned, part('cover'), part('cap'), waits))).toBe('Unchanged: cover and cap');
+    expect(unchangedLine(change(warned, part('cover'), part('cap'), waits))).toBe('Unchanged: Cover and Cap');
     expect(unchangedLine(change(warned, waits))).toBeNull();
   });
 
@@ -90,7 +90,7 @@ describe('what a new target changed (F-805)', () => {
     expect(standingLine(lid)).toBe('Checked → Modeled · 1 warning');
     expect(partLines(lid)).toEqual([
       { text: 'Wall 1.00 mm: Pass → Warning', badge: 'warn' },
-      { text: 'clip: arm thickness 1.704 → 1.724 mm' },
+      { text: 'Clip: arm thickness 1.704 → 1.724 mm' },
     ]);
     // Its sizes are known before its checks end.
     const waits = { ...lid, after: null, status_changed: false, checks: [] };
@@ -127,7 +127,7 @@ describe('what a new target changed (F-805)', () => {
     const edited = part('lid', { edited: true, sizes: [SIZE] });
     expect(isChanged(part('lid', { edited: true }))).toBe(true);
     expect(partLines(edited)).toEqual([
-      { text: 'clip: arm thickness 1.704 → 1.724 mm' },
+      { text: 'Clip: arm thickness 1.704 → 1.724 mm' },
       { text: 'Its geometry changed too: the status and the checks count both.' },
     ]);
   });
@@ -142,6 +142,6 @@ describe('what a new target changed (F-805)', () => {
     setLocale('de');
     const lid = part('lid', { after: WARNED, status_changed: true, sizes: [SIZE] });
     expect(summaryLine(change(lid, part('cover')))).toBe('2 Teile erneut geprüft: 1 Status geändert, 1 Maß verschoben.');
-    expect(partLines(lid)).toEqual([{ text: 'clip: Armdicke 1,704 → 1,724 mm' }]);
+    expect(partLines(lid)).toEqual([{ text: 'Clip: Armdicke 1,704 → 1,724 mm' }]);
   });
 });

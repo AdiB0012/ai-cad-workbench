@@ -11,8 +11,9 @@
   import type { FixesView } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
   import { resultDetail, resultLabel } from '../lib/checks';
-  import { failureText, fateText, fixText, stepText } from '../lib/fixes';
+  import { failureText, fateText, fixedPart, fixText, stepText } from '../lib/fixes';
   import { t } from '../lib/i18n/index.svelte';
+  import { partName } from '../lib/names.svelte';
   import ActionButton from './ActionButton.svelte';
   import Icon from './Icon.svelte';
   import PreviewList from './PreviewList.svelte';
@@ -41,7 +42,7 @@
           id: `fix.preview.${i}`,
           label: () => 'fix.preview',
           title: () => 'fix.previewTitle',
-          params: () => ({ fix: view.fixes[i] ? fixText(view.fixes[i], t) : '' }),
+          params: () => ({ fix: view.fixes[i] ? fixText(fixedPart(view), view.fixes[i], t) : '' }),
           enabled: () => view.previewing !== i && core.pending === 0,
           run: () => void core.previewFix(i),
         }),
@@ -78,9 +79,9 @@
     <span class={['dot', finding?.result.status]} aria-hidden="true"></span>
     <h3>
       {#if finding}
-        {t('fix.titleFinding', { part: finding.part, finding: resultLabel(finding.result) })}
+        {t('fix.titleFinding', { part: partName(finding.part), finding: resultLabel(finding.result) })}
       {:else}
-        {broken ? t('fix.titleBroken', { part: view.error?.part ?? '' }) : t('fix.title')}
+        {broken ? t('fix.titleBroken', { part: partName(fixedPart(view)) }) : t('fix.title')}
       {/if}
     </h3>
     <ActionButton id="fix.dismiss"><Icon name="close" /></ActionButton>
@@ -99,7 +100,7 @@
         {@const fate = fateText(fix, t)}
         <li data-shown={view.previewing === i} aria-current={view.previewing === i ? 'true' : undefined}>
           <span class="text">
-            <span>{fixText(fix, t)}</span>
+            <span>{fixText(fixedPart(view), fix, t)}</span>
             {#if fate}<span class="fate">{fate}</span>{/if}
           </span>
           {#if view.previewing === i}
