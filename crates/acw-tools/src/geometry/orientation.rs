@@ -9,13 +9,14 @@
 //! again.
 
 use acw_checks::Limits;
-use acw_checks::orientation::{Lost, Way, Ways, lost, read, request as ways_request, scored};
+use acw_checks::orientation::{Lost, Way, Ways, lost, request as ways_request, scored};
 use acw_core::ProjectState;
 use acw_core::rebuild::{as_modeled, request_key, version};
 use serde_json::{Value, json};
 
-use super::Gate;
-use super::checks::{Failed, check_error, core_error, not_built, rules};
+use super::aside::Question;
+use super::checks::{Failed, not_built, rules};
+use super::{Gate, Run};
 use crate::envelope::{Outcome as Envelope, Warning};
 use crate::error::{ErrorCode, ToolError};
 use crate::orientation as laid_down;
@@ -47,6 +48,13 @@ impl PartOrientations {
     }
 }
 
+/// What the gate has of the ways to lay a part down.
+enum Found {
+    Ways(Ways),
+    /// Nothing yet: this is what the worker is to be asked.
+    Waits(Question),
+}
+
 impl Gate {
     /// The ways to lay `part` of `state` on the plate, scored for the
     /// target the part is made for. With `run`, a rebuild or a measurement
@@ -59,12 +67,31 @@ impl Gate {
         part: &str,
         run: bool,
     ) -> Result<PartOrientations, ToolError> {
+        let run = if run { Run::All } else { Run::Kept };
+        let (found, _) = self.orientations(state, part, run)?;
+        Ok(found)
+    }
+
+    /// What the worker is to be asked for the ways to lay `part` down, for a
+    /// caller that lets go of the model meanwhile: see
+    /// [`Gate::checks_question`].
+    pub fn ways_question(&mut self, state: &ProjectState, part: &str) -> Option<Question> {
+        self.orientations(state, part, Run::Rebuild).ok()?.1
+    }
+
+    /// [`Gate::part_orientations`], with the question to the worker for the
+    /// ways that wait for it.
+    fn orientations(
+        &mut self,
+        state: &ProjectState,
+        part: &str,
+        run: Run,
+    ) -> Result<(PartOrientations, Option<Question>), ToolError> {
         let request = self.wanted(state, part)?;
         let (target_name, target) = Self::target_of(state, part)?;
         let rules = rules(part)?;
         let load = laid_down::of(state, part).and_then(|o| o.load);
         let limits = Limits::of(&target, load, rules);
-        let key = key(&request, &limits, None);
         let mut out = PartOrientations {
             target: target_name,
             version: version(&request),
@@ -72,89 +99,82 @@ impl Gate {
             lost: None,
             failed: None,
         };
-        let rebuilt = if run {
-            let rebuilt = self.rebuild(&request);
-            // As for a check: a crash is kept here, so a call that does not
-            // run reports it rather than waiting for ever.
-            if let Err(err) = &rebuilt {
-                let failed = Failed::of(not_built(part, err.clone()));
-                self.ways.put(key.clone(), Err(failed), self.room);
-            }
-            rebuilt
-        } else {
+        let key = ways_key(&request, &limits, None);
+        let rebuilt = if run == Run::Kept {
             match self.kept(&request_key(&request)) {
                 Some(rebuilt) => rebuilt,
                 None => {
                     return match self.ways.get(&key) {
                         Some(Err(failed)) => Err(failed.err),
-                        _ => Ok(out),
+                        _ => Ok((out, None)),
                     };
                 }
             }
+        } else {
+            let rebuilt = self.rebuild(&request);
+            // As for a check: a crash is kept here, so a call that does not
+            // run reports it rather than waiting for ever.
+            if let Err(err) = &rebuilt {
+                let failed = Failed::of(not_built(part, err.clone()));
+                self.ways.put(key, Err(failed), self.room);
+            }
+            rebuilt
         }
         .map_err(|err| not_built(part, err))?;
         out.lost = lost(&rebuilt);
-        let mut ways = match self.ways(part, &request, key, &limits, None, run) {
-            Ok(Some(ways)) => ways,
-            Ok(None) => return Ok(out),
+        let mut ways = match self.ways(part, &request, &limits, None, run) {
+            Ok(Found::Ways(ways)) => ways,
+            Ok(Found::Waits(question)) => return Ok((out, Some(question))),
             Err(err) => {
                 out.failed = Some(err);
-                return Ok(out);
+                return Ok((out, None));
             }
         };
         // The worker measures the largest faces. A part that lies on another
         // one has that way measured too, so it can be compared.
-        let on = request
-            .pointer("/orientation/face")
-            .and_then(Value::as_str)
-            .filter(|_| out.lost.is_none() && !ways.hold(&rebuilt));
+        let on = face_of(&request).filter(|_| out.lost.is_none() && !ways.hold(&rebuilt));
         if let Some(face) = on {
-            let key = self::key(&request, &limits, Some(face));
-            match self.ways(part, &request, key, &limits, Some(face), run) {
-                Ok(Some(more)) => ways = ways.with(more),
-                Ok(None) => return Ok(out),
+            match self.ways(part, &request, &limits, Some(face), run) {
+                Ok(Found::Ways(more)) => ways = ways.with(more),
+                Ok(Found::Waits(question)) => return Ok((out, Some(question))),
                 Err(err) => {
                     out.failed = Some(err);
-                    return Ok(out);
+                    return Ok((out, None));
                 }
             }
         }
         out.ways = Some(scored(&ways, &rebuilt, &target, load, rules));
-        Ok(out)
+        Ok((out, None))
     }
 
     /// What the worker measures of the ways to lay the part of `request`
-    /// down, or of the one way on `face`: kept, or with `run` asked for now.
-    /// `None` when it waits.
+    /// down, or of the one way on `face`: kept, or asked for now when `run`
+    /// says so.
     fn ways(
         &mut self,
         part: &str,
         request: &Value,
-        key: String,
         limits: &Limits,
         face: Option<&str>,
-        run: bool,
-    ) -> Result<Option<Ways>, ToolError> {
+        run: Run,
+    ) -> Result<Found, ToolError> {
+        let key = ways_key(request, limits, face);
         match self.ways.get(&key) {
-            Some(Ok(ways)) => return Ok(Some(ways)),
-            Some(Err(failed)) if failed.lasting || !run => return Err(failed.err),
-            Some(Err(_)) => {}
-            None if !run => return Ok(None),
-            None => {}
+            Some(Ok(ways)) => return Ok(Found::Ways(ways)),
+            Some(Err(failed)) if failed.lasting || run != Run::All => return Err(failed.err),
+            Some(Err(_)) | None => {}
         }
-        let mut call = as_modeled(request);
-        if let Some(fields) = call.as_object_mut() {
-            fields.insert("measure".into(), ways_request(limits, face));
+        let question = Question::ways(part, request, limits, face);
+        if run != Run::All {
+            return Ok(Found::Waits(question));
         }
-        let outcome = self
-            .geometry
-            .query(&call)
-            .map_err(|err| check_error(part, err))
-            .and_then(|answer| read(&answer).map_err(|err| core_error(part, &err)));
-        let room = self.room;
-        self.ways
-            .put(key, outcome.clone().map_err(Failed::of), room);
-        outcome.map(Some)
+        let answer = self.geometry.query(question.call());
+        self.answered(&question, answer)?;
+        match self.ways.get(&key) {
+            Some(Ok(ways)) => Ok(Found::Ways(ways)),
+            Some(Err(failed)) => Err(failed.err),
+            None => Ok(Found::Waits(question)),
+        }
     }
 
     /// The request for `part` of `state` as a call wants it on the plate.
@@ -245,9 +265,14 @@ impl Gate {
     }
 }
 
+/// The face the part of `request` lies on, if it was laid on one.
+pub(super) fn face_of(request: &Value) -> Option<&str> {
+    request.pointer("/orientation/face").and_then(Value::as_str)
+}
+
 /// What the ways of the part of `request` are kept under, or the one way
 /// that lays it on `face`.
-fn key(request: &Value, limits: &Limits, face: Option<&str>) -> String {
+pub(super) fn ways_key(request: &Value, limits: &Limits, face: Option<&str>) -> String {
     format!("{} {}", version(request), ways_request(limits, face))
 }
 

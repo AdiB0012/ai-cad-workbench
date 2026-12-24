@@ -14,6 +14,7 @@ use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
+use acw_tools::geometry::Aside;
 use acw_tools::tools::export::{Exported, Format};
 use acw_tools::{Geometry, ToolError};
 use serde::Serialize;
@@ -180,6 +181,10 @@ impl Geometry for Timed {
 
     fn check(&mut self, request: &Value) -> Result<Value, ToolError> {
         self.geometry.check(request)
+    }
+
+    fn aside(&self) -> Option<Arc<dyn Aside>> {
+        self.geometry.aside()
     }
 
     fn starts(&self) -> u32 {

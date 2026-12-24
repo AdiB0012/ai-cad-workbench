@@ -9,6 +9,7 @@ pub mod assembly;
 pub mod calibration;
 pub mod chat;
 pub mod chats;
+pub mod checker;
 pub mod checks;
 pub mod clock;
 pub mod commands;

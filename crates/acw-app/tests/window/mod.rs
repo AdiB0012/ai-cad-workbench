@@ -8,12 +8,11 @@ use std::time::{Duration, Instant};
 
 use acw_app::calibration::Coupons;
 use acw_app::commands::Bench;
-use acw_app::geometry::{Exporter, WorkerGeometry, with_app_cache, worker_spec};
+use acw_app::geometry::{Exporter, with_app_cache, worker_spec};
 use acw_app::startup::StartClock;
 use acw_app::{Options, Shell};
 use acw_gateway::Provider;
-use acw_store::layout;
-use acw_workers::Supervisor;
+use acw_workers::{Supervisor, WorkerSpec};
 use serde_json::{Value, json};
 use tauri::ipc::{CallbackFn, InvokeBody};
 use tauri::test::{
@@ -32,7 +31,16 @@ pub struct Run {
 
 /// The app as [`launch`] starts it, with a new project in `dir/project`.
 pub fn start(dir: &Path, model: Option<Arc<dyn Provider>>) -> Run {
-    let run = launch(dir, model);
+    start_with(dir, model, |_| {})
+}
+
+/// As [`start`], on a worker whose spec `change` changed.
+pub fn start_with(
+    dir: &Path,
+    model: Option<Arc<dyn Provider>>,
+    change: impl FnOnce(&mut WorkerSpec),
+) -> Run {
+    let run = launch_with(dir, model, change);
     run.create_project();
     run
 }
@@ -40,6 +48,14 @@ pub fn start(dir: &Path, model: Option<Arc<dyn Provider>>) -> Run {
 /// The app with `model` as the AI, if any, the real geometry worker, its
 /// settings in `dir/config` and a library in `dir/data`.
 pub fn launch(dir: &Path, model: Option<Arc<dyn Provider>>) -> Run {
+    launch_with(dir, model, |_| {})
+}
+
+fn launch_with(
+    dir: &Path,
+    model: Option<Arc<dyn Provider>>,
+    change: impl FnOnce(&mut WorkerSpec),
+) -> Run {
     let python = std::env::var_os("ACW_PYTHON").expect("set ACW_PYTHON to the worker's Python");
     let mut shell = Shell::new(Options::default(), StartClock::started_at(Instant::now()));
     shell.provider = model;
@@ -54,23 +70,13 @@ pub fn launch(dir: &Path, model: Option<Arc<dyn Provider>>) -> Run {
         bench.start_first_run();
     }
     let app_cache = dir.join("app-cache");
-    let runtime = tauri::async_runtime::handle().inner().clone();
-    let supervisor = {
-        let _entered = runtime.enter();
-        let mut spec = with_app_cache(worker_spec(PathBuf::from(python), None), &app_cache);
-        // The first rebuild waits for the kernel to load.
-        spec.call_limit = Duration::from_secs(180);
-        Arc::new(Supervisor::new([spec]))
-    };
-    let geometry = Arc::clone(&supervisor);
-    app.state::<Bench>()
-        .set_geometry(Arc::new(move |project: &Path| {
-            Box::new(
-                WorkerGeometry::new(Arc::clone(&geometry), runtime.clone())
-                    .with_meshes(&layout::mesh_dir(project))
-                    .with_exports(project),
-            )
-        }));
+    let mut spec = with_app_cache(worker_spec(PathBuf::from(python), None), &app_cache);
+    // The first rebuild waits for the kernel to load.
+    spec.call_limit = Duration::from_secs(180);
+    change(&mut spec);
+    // The app's own wiring (geometry::start).
+    let (supervisor, make) = acw_app::geometry::session(spec, bench.worker_halt());
+    bench.set_geometry(make);
     app.state::<Coupons>()
         .set(Exporter::new(Arc::clone(&supervisor), Some(&app_cache)));
     app.state::<Bench>()
@@ -181,6 +187,13 @@ impl Run {
         assert_eq!(exported["ok"], true, "{exported}");
         self.project
             .join(exported["measure"]["file"].as_str().unwrap())
+    }
+
+    /// What the app does as it ends: it saves and closes the project, and
+    /// stops what runs.
+    pub fn close_for_good(&self) {
+        let bench = self.app.state::<Bench>();
+        bench.close_for_good(self.app.handle()).unwrap();
     }
 
     /// Closes the app and stops the geometry worker, at the end of a test.

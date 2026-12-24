@@ -42,6 +42,7 @@
 //! Where the parts stand is worked out here too ([`Gate::check_places`]).
 
 use std::collections::{BTreeMap, VecDeque};
+use std::sync::Arc;
 
 use acw_core::ProjectState;
 use acw_core::rebuild::{lies, part_request, request_key, version};
@@ -56,12 +57,14 @@ use crate::tools::export_slicer_3mf::{self, ExportSlicer3mfInput, ExportedForSli
 use crate::tools::find_faces::{FindFacesInput, FoundFace, FoundFaces, Normal};
 use crate::tools::mass_properties::{MassMeasure, MassPropertiesInput};
 
+mod aside;
 mod checks;
 mod measuring;
 mod orientation;
 mod places;
 pub mod swing;
 
+pub use aside::{Aside, Method, Question};
 pub use checks::PartChecked;
 pub use orientation::PartOrientations;
 pub use places::Placed;
@@ -127,6 +130,14 @@ pub trait Geometry {
         ))
     }
 
+    /// Who answers the questions the caller asks while it lets go of the
+    /// model, such as the print checks after a commit ([`Aside`]). A
+    /// geometry with one worker has nobody for them: they are asked with
+    /// [`Geometry::check`] and [`Geometry::query`], as part of a command.
+    fn aside(&self) -> Option<Arc<dyn Aside>> {
+        None
+    }
+
     /// How often the worker behind it was started; 0 without one. The first
     /// call after a start waits for the kernel to load, which is no part of
     /// a rebuild's own time.
@@ -177,6 +188,18 @@ pub struct Gate {
     /// The ways to lay a part on the plate, as the worker measured them, by
     /// part version and what was asked (F-506).
     ways: acw_checks::Kept<checks::Failed, acw_checks::orientation::Ways>,
+}
+
+/// How far a look at a part goes for what the gate has not kept.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Run {
+    /// Nothing is made: what is not kept waits.
+    Kept,
+    /// The rebuild is made. What only the worker's checks can say waits, as
+    /// a [`Question`].
+    Rebuild,
+    /// The rebuild is made and the worker is asked.
+    All,
 }
 
 /// What the part as it was before a change came to.

@@ -22,6 +22,7 @@ use std::time::{Duration, Instant};
 
 use acw_core::rebuild::lies;
 use acw_store::{files, layout};
+use acw_tools::geometry::{Aside, Method, Question};
 use acw_tools::tools::export::{Exported, Format, laid_tag};
 use acw_tools::tools::export_slicer_3mf;
 use acw_tools::{ErrorCode, Geometry, ToolError};
@@ -38,6 +39,14 @@ use crate::workbench::MakeGeometry;
 pub const PYTHON_ENV: &str = "ACW_PYTHON";
 /// The geometry worker's name in the supervisor.
 pub const WORKER: &str = "geometry";
+/// The name of the second geometry worker, which runs the print checks while
+/// the first one rebuilds (NF-05, AD-12).
+pub const CHECKS: &str = "checks";
+/// The time limit of a call to [`CHECKS`]. It holds nobody up, and the
+/// checks of a large part take a minute.
+pub const CHECKS_LIMIT: Duration = Duration::from_secs(180);
+/// How often a running check asks whether it is still needed.
+const LOOK: Duration = Duration::from_millis(50);
 /// How long a check waits for the kernel. A first start after install reads
 /// several hundred megabytes of libraries from a cold disk.
 pub const KERNEL_WAIT: Duration = Duration::from_secs(180);
@@ -289,14 +298,20 @@ pub fn start<R: tauri::Runtime>(
 /// The supervisor of the worker `spec` runs, and what makes each project's
 /// geometry with it. `halt` is connected to the supervisor, and each
 /// project's geometry watches it too, so a stopped AI turn ends the
-/// worker's running call (F-209, F-309). [`start`] uses it for the app's
-/// session; a test can give its own worker the same wiring.
+/// worker's running call (F-209, F-309). A second worker of the same
+/// program, [`CHECKS`], runs the print checks after a commit; it starts
+/// with the first of them. No turn waits for it, so `halt` leaves it alone.
+/// [`start`] uses this for the app's session; a test can give its own
+/// worker the same wiring.
 pub fn session(spec: WorkerSpec, halt: Halt) -> (Arc<Supervisor>, MakeGeometry) {
     let runtime = tauri::async_runtime::handle().inner().clone();
+    let mut checks = spec.clone();
+    checks.name = CHECKS.into();
+    checks.call_limit = checks.call_limit.max(CHECKS_LIMIT);
     let supervisor = {
         // The supervisor's heartbeat runs on the app's runtime.
         let _entered = runtime.enter();
-        Arc::new(Supervisor::new([spec]))
+        Arc::new(Supervisor::new([spec, checks]))
     };
     let cancel = Arc::clone(&supervisor);
     halt.connect(move || {
@@ -308,6 +323,7 @@ pub fn session(spec: WorkerSpec, halt: Halt) -> (Arc<Supervisor>, MakeGeometry) 
         Box::new(
             WorkerGeometry::new(Arc::clone(&worker), runtime.clone())
                 .with_halt(halt.clone())
+                .with_checks_aside()
                 .with_meshes(&layout::mesh_dir(root))
                 .with_exports(root),
         )
@@ -482,6 +498,53 @@ pub struct WorkerGeometry {
     /// While a stopped AI turn's call unwinds, calls fail at once instead of
     /// starting the worker again (F-209).
     halt: Option<Halt>,
+    /// The second worker, which answers beside the model (NF-05).
+    aside: Option<Arc<CheckWorker>>,
+}
+
+/// The geometry worker [`CHECKS`]: it answers the print checks' questions
+/// while the model is free for the next command (NF-05).
+struct CheckWorker {
+    supervisor: Arc<Supervisor>,
+    runtime: tokio::runtime::Handle,
+}
+
+impl Aside for CheckWorker {
+    /// A crash is tried once more on a fresh worker, as for
+    /// [`WorkerGeometry`]. A question nobody needs any more ends at once: a
+    /// kernel call stops only with its process, so the worker is killed.
+    fn ask(
+        &self,
+        question: &Question,
+        needed: &dyn Fn() -> bool,
+    ) -> Option<Result<Value, ToolError>> {
+        if !needed() {
+            return None;
+        }
+        let method = match question.method() {
+            Method::Check => CHECK,
+            Method::Query => QUERY,
+        };
+        let answer = self.runtime.block_on(async {
+            let call = question.call().clone();
+            let call = self.supervisor.call_with_retry(CHECKS, method, call);
+            tokio::pin!(call);
+            loop {
+                tokio::select! {
+                    biased;
+                    answer = &mut call => return answer,
+                    () = tokio::time::sleep(LOOK) => if !needed() {
+                        // The only error is an unknown worker.
+                        let _ = self.supervisor.cancel(CHECKS);
+                    },
+                }
+            }
+        });
+        match answer {
+            Err(WorkerError::Cancelled { .. }) => None,
+            answer => Some(answer.map_err(|err| tool_error(&err))),
+        }
+    }
 }
 
 impl WorkerGeometry {
@@ -492,7 +555,19 @@ impl WorkerGeometry {
             meshes: None,
             project: None,
             halt: None,
+            aside: None,
         }
+    }
+
+    /// The print checks after a commit go to the worker [`CHECKS`], which
+    /// the supervisor must know, so no command waits for them (NF-05).
+    #[must_use]
+    pub fn with_checks_aside(mut self) -> Self {
+        self.aside = Some(Arc::new(CheckWorker {
+            supervisor: Arc::clone(&self.supervisor),
+            runtime: self.runtime.clone(),
+        }));
+        self
     }
 
     /// Calls fail as cancelled while `halt` is held (F-209).
@@ -619,6 +694,11 @@ impl Geometry for WorkerGeometry {
         version: &str,
     ) -> Result<Exported, ToolError> {
         self.write_export(request, "3mf", version, Some(layout))
+    }
+
+    fn aside(&self) -> Option<Arc<dyn Aside>> {
+        let aside = self.aside.clone()?;
+        Some(aside)
     }
 
     fn starts(&self) -> u32 {

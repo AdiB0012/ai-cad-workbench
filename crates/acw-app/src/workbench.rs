@@ -54,6 +54,7 @@ use acw_core::{Author, ProjectState};
 use acw_gateway::{ChatRequest, Price, Provider, ToolCall};
 use acw_net::{Keychain, Net};
 use acw_print::Catalog;
+use acw_tools::geometry::{Aside, Question};
 use acw_tools::mass::Weight;
 use acw_tools::parameter::{Size, Users};
 use acw_tools::spec::{Effect, Group};
@@ -3374,6 +3375,16 @@ impl Workbench {
     }
 }
 
+/// The next step of the print checks: see [`Workbench::next_check`].
+pub enum NextCheck {
+    /// No part is to be checked now.
+    Nothing,
+    /// A part was checked. There may be more.
+    Done,
+    /// The second worker is to be asked.
+    Ask(Arc<dyn Aside>, Question),
+}
+
 /// The part a view update may rebuild: of the committed model, or of the
 /// ghost (F-205).
 #[derive(Debug, Clone, Copy)]
@@ -3521,9 +3532,67 @@ impl Workbench {
         crate::checks::waiting(&self.checks).is_some()
     }
 
+    /// Whether the next check can start: a part waits for one, and none for
+    /// its rebuild, which comes first.
+    pub fn checks_ready(&self) -> bool {
+        self.checks_waiting() && !self.view_waiting()
+    }
+
+    /// The next step of the print checks, which come once no part waits for
+    /// its meshes. A geometry with a second worker is asked aside, while the
+    /// window's commands go on (NF-05); any other checks the part here.
+    pub fn next_check(&mut self) -> NextCheck {
+        if !self.checks_ready() {
+            return NextCheck::Nothing;
+        }
+        let checks = std::mem::take(&mut self.checks);
+        let (Phase::Open(open), Some(run)) = (&mut self.phase, crate::checks::waiting(&checks))
+        else {
+            self.checks = checks;
+            return NextCheck::Nothing;
+        };
+        if let Some(aside) = open.path.aside() {
+            let question = match run {
+                crate::checks::Run::Checks(part) => {
+                    open.path.checks_question(part, &acw_checks::Check::ALL)
+                }
+                crate::checks::Run::Orientation(part) => open.path.ways_question(part),
+            };
+            if let Some(question) = question {
+                self.checks = checks;
+                return NextCheck::Ask(aside, question);
+            }
+            // The part has nothing to ask the worker: the gate had let go of
+            // its rebuild, say, and it fails now. The checks say so.
+            self.update_checks(None);
+            if crate::checks::waiting(&self.checks) != Some(run) {
+                return NextCheck::Done;
+            }
+        }
+        self.update_checks(Some(run));
+        NextCheck::Done
+    }
+
+    /// Whether the model still asks `question`.
+    pub fn still_asked(&mut self, question: &Question) -> bool {
+        match &mut self.phase {
+            Phase::Open(open) => open.path.still_asked(question),
+            Phase::Closed | Phase::Recovering(_) => false,
+        }
+    }
+
+    /// Takes the second worker's answer to `question`. The checks slice shows
+    /// it once it is for a part as it is now.
+    pub fn check_answered(&mut self, question: &Question, answer: Result<Value, ToolError>) {
+        if let Phase::Open(open) = &mut self.phase {
+            // Why there is no result shows with the part's checks.
+            let _ = open.path.answered(question, answer);
+        }
+    }
+
     /// Check the first part whose checks wait, or score how it could lie on
     /// the plate, as a command of its own (AD-16), and say whether there was
-    /// one. The view builder runs it once no part waits for its meshes.
+    /// one. The worker that rebuilds does it, so the caller waits.
     pub fn build_checks(&mut self) -> bool {
         let checks = std::mem::take(&mut self.checks);
         let Some(run) = crate::checks::waiting(&checks) else {

@@ -21,6 +21,7 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 
 use crate::Shell;
 use crate::chat::{AGENT_STREAM, Piece};
+use crate::checker::{Checker, LAST_CHECK_WAIT};
 use crate::clock;
 use crate::pictures::LookView;
 use crate::problem_report::{ReportView, Reports, SavedReport, WindowInfo};
@@ -30,7 +31,8 @@ use crate::settings::{LimitSettings, PriceSettings};
 use crate::startup::SmokeReport;
 use crate::turn::TurnControl;
 use crate::workbench::{
-    Applied, ChatTurn, EditCall, EditDraft, EditResult, Failure, MakeGeometry, Snapshot, Workbench,
+    Applied, ChatTurn, EditCall, EditDraft, EditResult, Failure, MakeGeometry, NextCheck, Snapshot,
+    Workbench,
 };
 
 /// The event that carries a [`crate::workbench::Patch`] to the UI.
@@ -97,8 +99,10 @@ pub struct Bench {
     viewing: Arc<AtomicBool>,
     /// Set while the app asks Claude Code whether it is signed in.
     asking_claude_code: Arc<AtomicBool>,
+    /// The thread that runs the print checks beside the commands.
+    checker: Checker,
     /// The window's commands that wait for the workbench. The view's
-    /// builder lets them go first.
+    /// builder and the checks let them go first.
     queued: Arc<AtomicUsize>,
     /// The reply that streams, kept apart from the workbench so a piece
     /// never waits for a rebuild.
@@ -136,7 +140,7 @@ struct Streaming {
     task: tauri::async_runtime::JoinHandle<()>,
 }
 
-/// How long the view's builder waits before it looks again whether the
+/// How long the background waits before it looks again whether the
 /// window's commands are done.
 const GIVE_WAY: Duration = Duration::from_millis(1);
 
@@ -157,8 +161,9 @@ pub const FOLDER_WAIT: Duration = Duration::from_secs(5);
 enum Turn {
     /// A command of the window, which goes first.
     Window,
-    /// The view's builder, which waits until no command of the window does.
-    Builder,
+    /// The view's builder or the print checks, which wait until no command
+    /// of the window does.
+    Background,
 }
 
 /// Clears `viewing` when the builder's thread ends, also by a panic.
@@ -179,6 +184,7 @@ impl Default for Bench {
             workbench: Arc::new(Mutex::new(workbench)),
             shown: Arc::new(Mutex::new(shown)),
             viewing: Arc::new(AtomicBool::new(false)),
+            checker: Checker::default(),
             asking_claude_code: Arc::new(AtomicBool::new(false)),
             queued: Arc::new(AtomicUsize::new(0)),
             reply: Arc::new(Mutex::new(None)),
@@ -661,11 +667,11 @@ impl Bench {
         self.change_in_turn(Turn::Window, app, op)
     }
 
-    /// The workbench, once it is `turn`'s. The view's builder waits while
-    /// a command of the window waits, so a command waits for one part's
+    /// The workbench, once it is `turn`'s. The background waits while a
+    /// command of the window waits, so a command waits for one part's
     /// rebuild at most (AD-16, NF-05).
     fn workbench(&self, turn: Turn) -> MutexGuard<'_, Workbench> {
-        if turn == Turn::Builder {
+        if turn == Turn::Background {
             while self.queued.load(Ordering::Acquire) > 0 {
                 std::thread::sleep(GIVE_WAY);
             }
@@ -704,11 +710,16 @@ impl Bench {
         if bench.save_conversation() {
             self.show(app, &mut bench);
         }
-        let waiting = bench.view_waiting() || bench.checks_waiting();
+        self.checker.follow(|question| bench.still_asked(question));
+        let building = bench.view_waiting();
+        let checking = bench.checks_ready();
         let revision = bench.revision();
         drop(bench);
-        if waiting {
+        if building {
             self.build_view(app);
+        }
+        if checking {
+            self.check(app);
         }
         result.map(|answer| (answer, Applied { revision }))
     }
@@ -728,9 +739,8 @@ impl Bench {
 
     /// Build the parts that wait for their meshes on a thread of their
     /// own, one part per command, so the window's commands take turns with
-    /// them in the queue (AD-16), then check the parts whose checks wait
-    /// (F-504). At most one such thread runs. If it fails, the parts wait
-    /// for the next change to try again.
+    /// them in the queue (AD-16). At most one such thread runs. If it fails,
+    /// the parts wait for the next change to try again.
     fn build_view<R: Runtime>(&self, app: &AppHandle<R>) {
         if self.viewing.swap(true, Ordering::AcqRel) {
             return;
@@ -743,9 +753,7 @@ impl Bench {
                 let mut viewing = Viewing(Arc::clone(&bench.viewing));
                 loop {
                     let built = bench
-                        .change_in_turn(Turn::Builder, &app, |wb, _| {
-                            Ok(wb.build_view() || wb.build_checks())
-                        })
+                        .change_in_turn(Turn::Background, &app, |wb, _| Ok(wb.build_view()))
                         .is_ok_and(|(built, _)| built);
                     if built {
                         continue;
@@ -753,7 +761,7 @@ impl Bench {
                     drop(viewing);
                     // A change that came in between saw this thread at work
                     // and left its parts to it.
-                    let waiting = bench.read(|wb| wb.view_waiting() || wb.checks_waiting());
+                    let waiting = bench.read(Workbench::view_waiting);
                     if !waiting || bench.viewing.swap(true, Ordering::AcqRel) {
                         break;
                     }
@@ -764,6 +772,71 @@ impl Bench {
             self.viewing.store(false, Ordering::Release);
             crate::report!("the view's parts are not built: no thread: {err}");
         }
+    }
+
+    /// Runs the print checks that wait on a thread of their own (F-504,
+    /// F-506), once every part has its meshes. The worker is asked while the
+    /// workbench is free, so no command waits for a check, a chat message
+    /// neither (NF-05). At most one such thread runs. If it fails, the checks
+    /// wait for the next change to try again.
+    fn check<R: Runtime>(&self, app: &AppHandle<R>) {
+        let Some(mut working) = self.checker.start() else {
+            return;
+        };
+        let (bench, app) = (self.clone(), app.clone());
+        let spawned = std::thread::Builder::new()
+            .name("print checks".into())
+            .spawn(move || {
+                loop {
+                    while bench.check_next(&app) {}
+                    drop(working);
+                    // As for the view's builder: what came in between was
+                    // left to this thread.
+                    if !bench.read(Workbench::checks_ready) {
+                        break;
+                    }
+                    let Some(again) = bench.checker.start() else {
+                        break;
+                    };
+                    working = again;
+                }
+            });
+        if let Err(err) = spawned {
+            crate::report!("the parts are not checked: no thread: {err}");
+        }
+    }
+
+    /// Runs one print check that waits, and says whether there was one.
+    fn check_next<R: Runtime>(&self, app: &AppHandle<R>) -> bool {
+        if self.checker.ended() {
+            return false;
+        }
+        let asked = self.change_in_turn(Turn::Background, app, |wb, _| {
+            Ok(match wb.next_check() {
+                NextCheck::Nothing => None,
+                NextCheck::Done => Some(None),
+                // Noted while the workbench is held, so the next change
+                // finds the check that runs.
+                NextCheck::Ask(aside, question) => {
+                    Some(Some((aside, self.checker.asks(question))))
+                }
+            })
+        });
+        let Ok((Some(asked), _)) = asked else {
+            return false;
+        };
+        let Some((aside, running)) = asked else {
+            return true;
+        };
+        let answer = aside.ask(running.question(), &|| running.needed());
+        let kept = self.change_in_turn(Turn::Background, app, |wb, _| {
+            self.checker.answered();
+            if let Some(answer) = answer {
+                wb.check_answered(running.question(), answer);
+            }
+            Ok(())
+        });
+        kept.is_ok()
     }
 
     /// Stops a streaming reply that is no longer the conversation's turn:
@@ -791,6 +864,8 @@ impl Bench {
             // does not wait for a rebuild.
             control.stop(Cause::User);
         }
+        // So does the check that runs: its worker would go on after the app.
+        self.checker.end();
         let mut streaming = None;
         let closed = self.change(app, |wb, _| {
             streaming = self
@@ -808,6 +883,9 @@ impl Bench {
             if gone.is_err() {
                 crate::report!("the reply under way did not stop on exit");
             }
+        }
+        if !self.checker.gone(LAST_CHECK_WAIT) {
+            crate::report!("the print check under way did not stop on exit");
         }
         closed.map(|_| ())
     }

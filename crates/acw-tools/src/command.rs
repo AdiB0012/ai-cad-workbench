@@ -450,6 +450,44 @@ impl CommandPath {
             .part_orientations(self.transactions.state(), part, run)
     }
 
+    /// Who answers a [`crate::geometry::Question`] while the model is let go
+    /// of: see [`Gate::aside`].
+    pub fn aside(&self) -> Option<std::sync::Arc<dyn crate::geometry::Aside>> {
+        self.gate.aside()
+    }
+
+    /// What the worker is to be asked for the print checks among `wanted` of
+    /// `part` in the committed model: see [`Gate::checks_question`].
+    pub fn checks_question(
+        &mut self,
+        part: &str,
+        wanted: &[acw_checks::Check],
+    ) -> Option<crate::geometry::Question> {
+        self.gate
+            .checks_question(self.transactions.state(), part, wanted)
+    }
+
+    /// What the worker is to be asked for the ways to lay `part` of the
+    /// committed model down: see [`Gate::ways_question`].
+    pub fn ways_question(&mut self, part: &str) -> Option<crate::geometry::Question> {
+        self.gate.ways_question(self.transactions.state(), part)
+    }
+
+    /// Whether the committed model would still ask `question`: see
+    /// [`Gate::still_asked`].
+    pub fn still_asked(&mut self, question: &crate::geometry::Question) -> bool {
+        self.gate.still_asked(self.transactions.state(), question)
+    }
+
+    /// Keeps the worker's answer to `question`: see [`Gate::answered`].
+    pub fn answered(
+        &mut self,
+        question: &crate::geometry::Question,
+        answer: Result<Value, ToolError>,
+    ) -> Result<(), ToolError> {
+        self.gate.answered(question, answer)
+    }
+
     /// Lets the checks of `part` in the committed model run again where the
     /// worker's trouble stopped them: see [`Gate::retry_checks`].
     pub fn retry_checks(&mut self, part: &str) {
