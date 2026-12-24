@@ -31,7 +31,7 @@ use serde::Serialize;
 use serde_json::{Map, Value, json};
 
 use crate::Error;
-use crate::problems::{Problems, worker_log};
+use crate::problems::{Problems, checks_log, worker_log};
 use crate::turn::Halt;
 use crate::workbench::MakeGeometry;
 
@@ -42,8 +42,8 @@ pub const WORKER: &str = "geometry";
 /// The name of the second geometry worker, which runs the print checks while
 /// the first one rebuilds (NF-05, AD-12).
 pub const CHECKS: &str = "checks";
-/// The time limit of a call to [`CHECKS`]. It holds nobody up, and the
-/// checks of a large part take a minute.
+/// The time limit of a part's print checks, on either worker: those of a
+/// large part take a minute.
 pub const CHECKS_LIMIT: Duration = Duration::from_secs(180);
 /// How often a running check asks whether it is still needed.
 const LOOK: Duration = Duration::from_millis(50);
@@ -255,7 +255,8 @@ pub struct Started {
 /// Start the geometry supervisor for the app's session and return what
 /// makes each project's geometry. The worker itself starts on the first
 /// rebuild and is kept warm (architecture, "Runtime processes"); its own
-/// output goes to `geometry.log` in the app's log folder. `halt` stops the
+/// output goes to `geometry.log` in the app's log folder, and the one of the
+/// print checks writes `geometry-checks.log`. `halt` stops the
 /// worker's running call when the user stops an AI turn (F-209). `problems`
 /// keeps its crashes, also those a retry hides (NF-16).
 pub fn start<R: tauri::Runtime>(
@@ -308,6 +309,7 @@ pub fn session(spec: WorkerSpec, halt: Halt) -> (Arc<Supervisor>, MakeGeometry) 
     let mut checks = spec.clone();
     checks.name = CHECKS.into();
     checks.call_limit = checks.call_limit.max(CHECKS_LIMIT);
+    checks.log_file = spec.log_file.as_deref().map(checks_log);
     let supervisor = {
         // The supervisor's heartbeat runs on the app's runtime.
         let _entered = runtime.enter();
@@ -485,6 +487,15 @@ pub const QUERY: &str = "query";
 /// The worker's method that runs a part's print checks (F-504).
 pub const CHECK: &str = "check";
 
+/// How often a call is tried when the worker dies or runs out of time.
+#[derive(Clone, Copy)]
+enum Tries {
+    One,
+    Two,
+    /// Each with this time limit instead of the worker's own.
+    TwoWithin(Duration),
+}
+
 /// Rebuilds parts on the geometry worker for the command path's gate
 /// (F-104). It waits for the worker's answer, so it runs off the async
 /// runtime: the app's commands run on Tauri's blocking threads (NF-05).
@@ -602,11 +613,12 @@ impl WorkerGeometry {
         self
     }
 
-    fn call(&self, request: Value, retry: bool) -> Result<Value, WorkerError> {
-        self.call_method(REBUILD, request, retry)
-    }
-
-    fn call_method(&self, method: &str, request: Value, retry: bool) -> Result<Value, WorkerError> {
+    fn call_method(
+        &self,
+        method: &str,
+        request: Value,
+        tries: Tries,
+    ) -> Result<Value, WorkerError> {
         if self.halt.as_ref().is_some_and(Halt::held) {
             return Err(WorkerError::Cancelled {
                 worker: WORKER.into(),
@@ -617,10 +629,14 @@ impl WorkerGeometry {
         let halt = self.halt.clone();
         self.runtime.block_on(async move {
             let call = async {
-                if retry {
-                    supervisor.call_with_retry(WORKER, method, request).await
-                } else {
-                    supervisor.call(WORKER, method, request).await
+                match tries {
+                    Tries::One => supervisor.call(WORKER, method, request).await,
+                    Tries::Two => supervisor.call_with_retry(WORKER, method, request).await,
+                    Tries::TwoWithin(limit) => {
+                        supervisor
+                            .retry_with_limit(WORKER, method, request, limit)
+                            .await
+                    }
                 }
             };
             let Some(halt) = halt else {
@@ -649,10 +665,13 @@ impl Geometry for WorkerGeometry {
     /// A call that crashed or ran out of time is tried once more on a fresh
     /// worker. A second crash is found at its feature (see [`crashed_at`]).
     fn rebuild_part(&mut self, request: &Value) -> Result<Value, ToolError> {
-        match self.call(with_meshes(request, self.meshes.as_deref()), true) {
+        let with_meshes = with_meshes(request, self.meshes.as_deref());
+        match self.call_method(REBUILD, with_meshes, Tries::Two) {
             Ok(result) => Ok(result),
             Err(err @ (WorkerError::Crashed { .. } | WorkerError::Protocol { .. })) => {
-                Err(crashed_at(request, &err, |prefix| self.call(prefix, false)))
+                Err(crashed_at(request, &err, |prefix| {
+                    self.call_method(REBUILD, prefix, Tries::One)
+                }))
             }
             Err(err) => Err(tool_error(&err)),
         }
@@ -662,14 +681,14 @@ impl Geometry for WorkerGeometry {
     /// worker; a second is reported as it is, since a query changes
     /// nothing a search for the crashing feature could find.
     fn query(&mut self, request: &Value) -> Result<Value, ToolError> {
-        self.call_method(QUERY, request.clone(), true)
+        self.call_method(QUERY, request.clone(), Tries::Two)
             .map_err(|err| tool_error(&err))
     }
 
     /// The checks write nothing. A crash is tried once more on a fresh
     /// worker, as for a query.
     fn check(&mut self, request: &Value) -> Result<Value, ToolError> {
-        self.call_method(CHECK, request.clone(), true)
+        self.call_method(CHECK, request.clone(), Tries::TwoWithin(CHECKS_LIMIT))
             .map_err(|err| tool_error(&err))
     }
 
@@ -732,7 +751,7 @@ impl WorkerGeometry {
             fields.insert("print".into(), print.clone());
         }
         let result = self
-            .call_method(EXPORT, params, true)
+            .call_method(EXPORT, params, Tries::Two)
             .map_err(|err| tool_error(&err))?;
         let cached = cache.join(named_file(&result, extension)?);
         let part = request

@@ -130,6 +130,24 @@ async fn a_call_past_its_limit_is_stopped() {
     sup.shutdown().await;
 }
 
+/// A part's print checks may take longer than the worker's other calls.
+#[tokio::test]
+async fn a_retried_call_can_have_a_limit_of_its_own() {
+    let mut quick = spec("geometry");
+    quick.call_limit = Duration::from_millis(100);
+    let sup = one(quick);
+    let sleep = || json!({"ms": 400});
+    let err = sup.call_with_retry("geometry", "sleep", sleep()).await;
+    assert!(matches!(err, Err(WorkerError::TimedOut { .. })), "{err:?}");
+    assert_eq!(
+        sup.retry_with_limit("geometry", "sleep", sleep(), Duration::from_secs(10))
+            .await
+            .unwrap(),
+        json!({"slept_ms": 400})
+    );
+    sup.shutdown().await;
+}
+
 #[tokio::test]
 async fn cancel_kills_the_running_call() {
     let sup = std::sync::Arc::new(one(spec("geometry")));

@@ -632,9 +632,23 @@ impl Supervisor {
         method: &str,
         params: Value,
     ) -> Result<Value, WorkerError> {
-        match self.call(worker, method, params.clone()).await {
+        let limit = self.slot(worker)?.spec.call_limit;
+        self.retry_with_limit(worker, method, params, limit).await
+    }
+
+    /// As [`Supervisor::call_with_retry`], with a time limit of its own for
+    /// each try.
+    pub async fn retry_with_limit(
+        &self,
+        worker: &str,
+        method: &str,
+        params: Value,
+        limit: Duration,
+    ) -> Result<Value, WorkerError> {
+        let slot = self.slot(worker)?;
+        match slot.call(method, params.clone(), limit).await {
             Err(err) if err.restarted() && !matches!(err, WorkerError::Cancelled { .. }) => {
-                self.call(worker, method, params).await
+                slot.call(method, params, limit).await
             }
             other => other,
         }

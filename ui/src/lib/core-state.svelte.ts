@@ -242,6 +242,8 @@ export class CoreState {
   private syncing: Promise<void> | null = null;
   /** Commands go to the core one after another (see {@link run}). */
   private queue: Promise<unknown> = Promise.resolve();
+  /** How often the user told the assistant something: `telling` is about the last time. */
+  private told = 0;
   /** Commands waiting for the patch of their change. */
   private waiting: { revision: number; arrived: () => void }[] = [];
 
@@ -810,14 +812,16 @@ export class CoreState {
     command: C,
     args: Commands[C]['args'],
   ): Promise<boolean> {
+    const told = (this.told += 1);
     this.telling = 'queued';
     try {
       return await this.run(command, () => {
-        this.telling = 'sent';
+        // A later one still waits behind this one.
+        if (told === this.told) this.telling = 'sent';
         return args;
       });
     } finally {
-      this.telling = null;
+      if (told === this.told) this.telling = null;
     }
   }
 

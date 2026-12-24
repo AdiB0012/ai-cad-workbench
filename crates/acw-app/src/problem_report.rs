@@ -205,7 +205,7 @@ impl Reports {
             for (name, text) in [
                 ("errors.txt", shell.problems.errors(ERRORS_LIMIT)),
                 ("calls.txt", calls),
-                ("geometry.txt", shell.problems.worker(WORKER_LIMIT)),
+                ("geometry.txt", shell.problems.workers(WORKER_LIMIT)),
             ] {
                 if !text.is_empty() {
                     files.push(ReportFile {

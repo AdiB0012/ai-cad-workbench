@@ -3940,7 +3940,7 @@ fn with_findings(
     if !running.is_empty() {
         warnings.push(json!({
             "code": "PRINT_CHECKS_RUNNING", "parts": running,
-            "message": "no result yet: check_printability gives it"
+            "message": "no result yet; if you need it, check_printability gives it"
         }));
     }
     summary
@@ -4672,7 +4672,7 @@ mod tests {
                 "check": "build_volume", "status": "fail", "excess_mm": [0.0, 0.0, 10.0],
                 "size_mm": [20.0, 20.0, 260.0], "usable_mm": [256.0, 256.0, 250.0] },
                 { "code": "PRINT_CHECKS_RUNNING", "parts": ["plate"],
-                "message": "no result yet: check_printability gives it" }])
+                "message": "no result yet; if you need it, check_printability gives it" }])
         );
     }
 
