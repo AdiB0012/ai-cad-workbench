@@ -399,6 +399,8 @@
   const apart = new Apart(() => {
     if (scene) followShown(scene);
   });
+  /** How far the parts are apart, as the tests read it: on the way "1.00" only at its end, not a few frames before. */
+  const apartNow = $derived(apart.spreads ? (apart.share < 1 ? Math.min(apart.share, 0.99) : 1).toFixed(2) : undefined);
   // Another project is framed by itself: neither its parts nor the camera go on where the last one was left.
   $effect(() => {
     void folder;
@@ -1019,7 +1021,7 @@
     data-marked={marked}
     data-ghost={ghosted}
     data-skeleton={elements}
-    data-apart={apart.spreads ? apart.share.toFixed(2) : undefined}
+    data-apart={apartNow}
     data-plate={drawnPlate ? drawnPlate.area.size_mm.join('x') : undefined}
     data-zones={drawnPlate?.area.zones.length}
     class:measuring={measuring || joining}
