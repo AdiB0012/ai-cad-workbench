@@ -1004,7 +1004,8 @@ export type FixAction =
   | { kind: 'roof'; holes: string[]; shape: 'teardrop' | 'flat' }
   | { kind: 'chamfer'; fillets: string[] }
   | { kind: 'thicker'; sizes: FixSize[] }
-  | { kind: 'bridge'; holes: string[] }
+  /** `holes` get a layer to drill out, `seats` a shoulder in steps; one of the two may be left out. */
+  | { kind: 'bridge'; holes?: string[]; seats?: string[] }
   | { kind: 'turn'; face?: string; up?: string };
 
 /**

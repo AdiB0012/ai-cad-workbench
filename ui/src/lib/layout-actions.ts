@@ -1,12 +1,14 @@
-// The actions of Assemble mode (F-111, F-117): add an element to the
-// skeleton, place a part, and open the form of each element, place and
-// parameter the layout hangs on. The palette lists them in every mode, and
-// each one switches to Assemble mode (NF-20).
+// The actions of Assemble mode (F-111, F-117): the buttons of its tool bar,
+// the tabs of its panel on the right, and the form of each element, place
+// and parameter the layout hangs on. The palette lists them in every mode,
+// and each one switches to Assemble mode (NF-20).
 import type { Actions } from './actions';
 import { layoutParameters, unplaced } from './assembly';
 import type { CoreState } from './core-state.svelte';
-import type { LayoutForm, View } from './view.svelte';
+import type { MessageKey } from './i18n/index.svelte';
 import { partName, placeName } from './names.svelte';
+import type { LayoutForm, View } from './view.svelte';
+import { piecesOf, standsOf } from './viewport/stands';
 
 /** Whether `form` is the one open. */
 function isOpen(view: View, form: LayoutForm): boolean {
@@ -16,7 +18,15 @@ function isOpen(view: View, form: LayoutForm): boolean {
   return now.kind !== 'place' && now.name === form.name;
 }
 
-/** Registers the tool bar's two actions, which make something new. */
+/** Why the parts cannot come apart in the view now, or `null` when they can (F-109). */
+export function whyNotApart(core: CoreState, view: View): MessageKey | null {
+  // A change that waits shows against the model as it stands.
+  if (core.pendingChange !== null) return 'design.waiting';
+  const pieces = piecesOf(standsOf('assemble', core.meshes, core.places).filter((stand) => !view.hidden.has(stand.part)));
+  return pieces.length > 1 ? null : 'layout.explodeWhy';
+}
+
+/** Registers the tool bar's buttons and the tabs of the panel on the right. */
 export function registerLayoutActions(actions: Actions, core: CoreState, view: View): void {
   const ready = () => core.project !== null && core.recovery === null;
   actions.register({
@@ -33,6 +43,52 @@ export function registerLayoutActions(actions: Actions, core: CoreState, view: V
     title: () => 'layout.addPlaceTitle',
     enabled: () => ready() && core.parts.length > 0,
     run: () => view.openLayout({ kind: 'place', place: null, part: null, face: null }),
+  });
+  // What holds two parts together, and what runs into what, are to come: their buttons say so.
+  for (const [id, why] of [
+    ['layout.joint', 'layout.jointLater'],
+    ['layout.interface', 'layout.interfaceLater'],
+    ['layout.interference', 'layout.interferenceLater'],
+  ] as const) {
+    actions.register({ id, label: () => id, enabled: () => false, why: () => why, run: () => {} });
+  }
+  actions.register({
+    id: 'layout.explode',
+    label: () => 'layout.explode',
+    title: () => 'layout.explodeTitle',
+    // It also ends the exploded view, whatever is left in view.
+    enabled: () => ready() && (view.apart !== null || whyNotApart(core, view) === null),
+    why: () => (core.project ? whyNotApart(core, view) : null),
+    pressed: () => view.apart !== null,
+    run: () => {
+      view.mode = 'assemble';
+      view.apart = view.apart === null ? 1 : null;
+    },
+  });
+  actions.register({
+    id: 'layout.together',
+    label: () => 'layout.together',
+    title: () => 'layout.togetherTitle',
+    // The palette has the button of the tool bar, which does the same.
+    palette: false,
+    run: () => (view.apart = null),
+  });
+
+  actions.register({
+    id: 'layout.showInspector',
+    label: () => 'inspector.title',
+    title: () => 'inspector.show',
+    enabled: () => core.project !== null,
+    pressed: () => view.showsInspector,
+    run: () => view.showInspector(),
+  });
+  actions.register({
+    id: 'layout.showAssistant',
+    // Behind the inspector, the tab says that the assistant waits for the user.
+    label: () => (view.showsInspector && core.chat.waiting !== null ? 'prep.tab.assistantWaits' : 'panel.assistant'),
+    palette: false,
+    pressed: () => !view.showsInspector,
+    run: () => view.showAssistant(),
   });
 }
 

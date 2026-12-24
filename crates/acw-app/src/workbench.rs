@@ -2935,7 +2935,10 @@ impl Workbench {
             .filter(|proposal| proposal.reply == reply)
             .map(|proposal| crate::chat::proposed(&planned, &proposal.input))
             .ok_or_else(|| agent_failure(AgentError::NoPlan))?;
-        let input = edited.cloned().unwrap_or_else(|| json!(proposed));
+        // The tool wants the entries, also when the plan has none yet.
+        let input = edited.cloned().unwrap_or_else(
+            || json!({ "items": proposed.items, "questions": proposed.questions }),
+        );
         let result = self.edit("set_project_plan", &input, label, false, based_on, at)?;
         if result.ok {
             let kept = self.open_mut()?.path.transactions().state().plan();
@@ -7336,6 +7339,20 @@ mod tests {
             wb.chat_proposal_decline(reply, AT).unwrap_err().code,
             "no_plan"
         );
+    }
+
+    /// A proposal may only ask, also in a project without a plan.
+    #[test]
+    fn a_plan_of_questions_alone_can_be_accepted() {
+        let dir = TempDir::new().unwrap();
+        let mut wb = talking(&dir);
+        let mut asks = json!({ "questions": car_plan()["questions"].clone() });
+        asks["questions"][0]["blocks"] = json!([]);
+        let reply = propose(&mut wb, &asks);
+        assert!(accept(&mut wb, reply, None).ok);
+        assert!(!wb.shown.chat.proposals[0].edited);
+        assert!(wb.shown.plan.items.is_empty());
+        assert_eq!(wb.shown.plan.questions.len(), 1);
     }
 
     #[test]

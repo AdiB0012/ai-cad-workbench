@@ -31,7 +31,8 @@
   /** The user's version, once they changed something. */
   let draft = $state.raw<Plan | null>(null);
   const plan = $derived(draft ?? offered);
-  const marks = $derived(marksOf(planOf(core.plan), plan));
+  /** What it changes in the plan there is. In a first plan everything is new, which needs no marks. */
+  const marks = $derived(core.plan.items.length + core.plan.questions.length > 0 ? marksOf(planOf(core.plan), plan) : undefined);
   /** The project's plan changed under the card, such as by an undo, so the user's edits here are gone. */
   let restarted = $state(false);
   let busy = $state(false);

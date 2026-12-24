@@ -24,6 +24,8 @@ export interface Stand {
   pose: Pose | null;
   /** The names of each face, as the meshes slice has them. */
   faces: string[][];
+  /** Bought parts shown for reference, all those of one feature (F-401). */
+  standard: boolean;
 }
 
 /** Every body of `meshes` as the mode `mode` shows it. */
@@ -37,13 +39,14 @@ export function standsOf(mode: Mode['id'], meshes: PartMesh[], places: PlaceView
 }
 
 function at({ part, bodies }: PartMesh, place: string | null, pose: Pose | null): Stand[] {
-  return bodies.map(({ handle, faces }) => ({
+  return bodies.map(({ handle, faces, standard_part }) => ({
     key: place === null ? handle : `${place}|${handle}`,
     handle,
     part,
     place,
     pose,
     faces,
+    standard: standard_part,
   }));
 }
 
@@ -133,4 +136,23 @@ export function sceneBodies(stands: Stand[], loaded: LoadedBody[]): SceneBody[] 
 export function hiddenKeys(stands: Stand[], hidden: ReadonlySet<string>): string[] {
   const shown = new Set(stands.filter((s) => !hidden.has(s.part)).map((s) => s.key));
   return stands.map((s) => s.key).filter((key) => !shown.has(key));
+}
+
+/** The bodies that move as one when an assembly comes apart: a part's printed bodies at one place, or the bought parts of one of its features. */
+export interface Piece {
+  key: string;
+  bodies: Stand[];
+}
+
+/** The pieces `stands` come apart into. Parts of one shape that show as modeled share a body, so they are one piece. */
+export function piecesOf(stands: Stand[]): Piece[] {
+  const pieces = new Map<string, Stand[]>();
+  const drawn = new Set<string>();
+  for (const body of stands) {
+    if (drawn.has(body.key)) continue;
+    drawn.add(body.key);
+    const key = body.standard ? body.key : `${body.place ?? ''}|${body.part}`;
+    pieces.set(key, [...(pieces.get(key) ?? []), body]);
+  }
+  return [...pieces].map(([key, bodies]) => ({ key, bodies }));
 }

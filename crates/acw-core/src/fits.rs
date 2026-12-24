@@ -44,9 +44,11 @@ pub enum Fits {
         printer: String,
         table: FitTable,
         material: Box<Material>,
-        /// How thick a sacrificial bridge is (F-505): a layer of the
-        /// target's print settings.
+        /// How thick a sacrificial bridge or a step of a seat's shoulder
+        /// is (F-505): a layer of the target's print settings.
         layer_mm: f64,
+        /// The diameter of the target's nozzle.
+        nozzle_mm: f64,
     },
     /// Why the part has no fit table to use, as the end of a sentence:
     /// such as "part \"plate\" has no manufacturing target".
@@ -75,6 +77,7 @@ impl Fits {
                 table,
                 material: Box::new(material),
                 layer_mm: hole::sacrificial_mm(layer_height(value), nozzle(value)),
+                nozzle_mm: nozzle(value),
             },
             Err(reason) => Self::Missing(format!(
                 "target {name:?} in targets.lock breaks a rule ({reason}); set_target sets it again"

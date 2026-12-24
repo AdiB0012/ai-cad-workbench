@@ -224,7 +224,7 @@
         label: () => 'chat.focus',
         enabled: () => open && chat.model !== null,
         run: () => {
-          view.sideTab = 'assistant';
+          view.frontAssistant();
           // After the palette that ran it has closed and given its focus back.
           void tick().then(() => box?.focus());
         },

@@ -9,7 +9,7 @@ The AI CAD Workbench is a desktop app where an AI agent builds parametric CAD mo
 | Item | Value |
 | --- | --- |
 | Product | AI CAD Workbench (working title) |
-| Document | Pflichtenheft, version 0.33, draft |
+| Document | Pflichtenheft, version 0.34, draft |
 | Architecture and specification | Drafted by Claude as senior architect and developer |
 | Basis | No separate Lastenheft exists. This document covers both the owner's wishes and the technical answer to them. |
 
@@ -18,6 +18,15 @@ The AI CAD Workbench is a desktop app where an AI agent builds parametric CAD mo
 **Priority.** Must, Should or Could. Anything the product will not do is listed under non-goals in section 1.
 
 **Releases.** R0 spike, R1 MVP (one part that prints and fits), R2 build-around, R3 optimize, R4 later. Section 9 has the plan and the effort.
+
+### Changes in version 0.34
+
+Version 0.34 says what the exploded view does and what stands beside the assistant in Assemble mode (ACW-128). It adds no requirement ID, and the exploded view stays in R2. An agent worded it from the ticket and the mockups; the owner can change it.
+
+| Area | Change |
+| --- | --- |
+| Modeling | F-109: a slider moves the parts of an assembly apart, each along the way it comes off. The model stays as it is. |
+| User interface | Section 7, "Modes": in Assemble mode an inspector stands beside the AI panel. |
 
 ### Changes in version 0.33
 
@@ -461,7 +470,7 @@ The app has 117 functional requirements in nine areas. Each table gives every re
 | F-106 | Stable references: features point at named faces and edges such as `motor_mount.top`, not raw indices, so upstream edits do not break them. References between parts follow F-119. | Must | R1 |
 | F-107 | Edit by hand: parameter values, feature properties, suppressing and reordering features. Hand edits use the same tools as the AI (F-902). | Must | R1 |
 | F-108 | Sketch editor with constraints: coincident, tangent, distance, angle. | Should | R2 |
-| F-109 | 3D viewport with orbit, pan, zoom, section view, measuring and transparency. Seven standard views, front, back, left, right, top, bottom and isometric, from a menu and from keys. Each part can be hidden, or shown alone; what is hidden belongs to the window, not to the model. The view frames a new part, and a project that opens, by itself, and stays where the user put it. A line between two faces that meet without a crease is lighter than a sharp edge; a setting of the view draws it like one or hides it. Labels on the model name the picked face or edge, say by how much a waiting change alters each size, and mark each open warning and failure at its face, where a click opens its row in the checks; one setting hides them. Measuring takes one or two picked faces or edges: the length of an edge, the diameter and depth of a hole, the distance between two axes, also along X, Y and Z, the shortest distance and the angle, and the gap between two parts where they stand. Every value comes from the kernel and can be copied. Exploded view follows in R2 with assemblies. | Must | R1 |
+| F-109 | 3D viewport with orbit, pan, zoom, section view, measuring and transparency. Seven standard views, front, back, left, right, top, bottom and isometric, from a menu and from keys. Each part can be hidden, or shown alone; what is hidden belongs to the window, not to the model. The view frames a new part, and a project that opens, by itself, and stays where the user put it. A line between two faces that meet without a crease is lighter than a sharp edge; a setting of the view draws it like one or hides it. Labels on the model name the picked face or edge, say by how much a waiting change alters each size, and mark each open warning and failure at its face, where a click opens its row in the checks; one setting hides them. Measuring takes one or two picked faces or edges: the length of an edge, the diameter and depth of a hole, the distance between two axes, also along X, Y and Z, the shortest distance and the angle, and the gap between two parts where they stand. Every value comes from the kernel and can be copied. In R2, with assemblies, an exploded view: a slider moves the parts apart, each along the way it comes off, and back again. It changes the view only, never the model. | Must | R1 |
 | F-110 | Selection as context: a clicked face, edge or part goes to the AI as a stable reference, so "make this face 2 mm thicker" works. | Must | R1 |
 | F-111 | Assemblies with placements and joints: fixed, revolute, slider, ball. | Must | R2 |
 | F-112 | Interference and clearance check across the whole assembly. | Must | R2 |
@@ -817,7 +826,7 @@ One window with four areas. The chat sits beside the model, never on top of it, 
 
 Tabs at the top switch between Design, Assemble, Print prep and Analyze. A mode changes the toolbar, which checks run and what the side panels show; the data stays the same. The modes follow the part lifecycle of section 4.9: a part is modeled in Design, placed in Assemble, and made print-ready, recorded as printed and confirmed in Print prep.
 
-In the left panel, a mode puts its own items above the project tree: the skeleton, interfaces and components in Assemble, the plates and the reprint list in Print prep, the studies in Analyze. In the right panel, a mode can add its own tab beside the AI panel, such as the fit report in Print prep. Two things hold in every mode:
+In the left panel, a mode puts its own items above the project tree: the skeleton, interfaces and components in Assemble, the plates and the reprint list in Print prep, the studies in Analyze. In the right panel, a mode can add its own tab beside the AI panel, such as the fit report in Print prep, or in Assemble the inspector, which shows the inputs and the result of what is picked. Two things hold in every mode:
 
 - The project tree, with each part's lifecycle status, stays in the left panel (F-900).
 - The AI panel stays beside the viewport. When an AI turn shows a preview, the AI panel comes to the front.

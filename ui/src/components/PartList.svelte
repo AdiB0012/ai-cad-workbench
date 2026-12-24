@@ -18,7 +18,7 @@
   import { lifecycleLabel, lifecycleTitle } from '../lib/lifecycle';
   import { massLine, massTitle } from '../lib/mass';
   import { openTool } from '../lib/menu/design-bar';
-  import { menuPoint, type EditMenu } from '../lib/menu/edit-menu.svelte';
+  import { showPartMenu, type EditMenu } from '../lib/menu/edit-menu.svelte';
   import { partName } from '../lib/names.svelte';
   import { openedPart } from '../lib/project-tree';
   import { openRename } from '../lib/rename';
@@ -130,14 +130,6 @@
     event.preventDefault();
     openRename(core, view, { part, feature: null });
   }
-
-  /** The menu of the selection a part belongs to; a part that is not selected is selected first. */
-  async function onmenu(event: MouseEvent, part: string): Promise<void> {
-    event.preventDefault();
-    const at = menuPoint(event);
-    const ready = isSelected(part) ? Promise.resolve(true) : core.selectTarget({ part: { part } }, false);
-    await menu.showOnce(ready, 'selection', ...at);
-  }
 </script>
 
 <TreeSection section="parts" count={core.parts.length}>
@@ -160,7 +152,7 @@
               <span
                 class="part"
                 onclick={(event) => event.target instanceof HTMLElement && !event.target.closest('button') && actions.run(`selection.part.${part.id}`)}
-                oncontextmenu={(event) => onmenu(event, part.id)}
+                oncontextmenu={(event) => void showPartMenu(core, menu, event, part.id)}
                 ondblclick={() => openRename(core, view, { part: part.id, feature: null })}
                 onkeydown={(event) => onkeydown(event, part.id)}
               >

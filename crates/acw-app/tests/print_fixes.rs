@@ -252,7 +252,7 @@ fn a_hole_that_opens_downward_gets_a_bridge() {
     let screw = json!({ "kind": "clearance", "size": "M3" });
 
     let nut = json!({ "kind": "captive_nut", "size": "M3" });
-    plate(&mut path, "nut", &[hole("pocket", under, nut)]);
+    plate(&mut path, "nut", &[hole("pocket", under, nut.clone())]);
     offers(&mut path, "nut", "overhang", &[&closed("pocket"), turn]);
 
     // The screw's hole is drilled into the floor of its head: its first
@@ -271,11 +271,145 @@ fn a_hole_that_opens_downward_gets_a_bridge() {
     let all = offers(&mut path, "later", "overhang", &[&closed("head"), turn]);
     assert_eq!(all[0].calls[0].input["move_after"], "screw");
 
-    // A layer over the seat of a bearing 10 mm wide would span more than the
-    // 10 mm a bridge may.
+    // A bearing's seat gets a shoulder in steps: one layer over it would span
+    // more than the 10 mm a bridge may.
+    let steps = "Build the shoulder of seat in steps";
     let seat = json!({ "kind": "bearing_seat", "size": "623" });
-    plate(&mut path, "seat", &[hole("seat", under, seat)]);
-    offers(&mut path, "seat", "overhang", &[turn]);
+    plate(&mut path, "seat", &[hole("seat", under, seat.clone())]);
+    offers(&mut path, "seat", "overhang", &[steps, turn]);
+
+    // One fix for the whole finding, though its holes are of two kinds.
+    let mut nut = hole("pocket", under, nut);
+    nut.1["at"][0]["at_mm"] = json!([30, -10]);
+    plate(&mut path, "both", &[hole("seat", under, seat), nut]);
+    let both = "Close pocket with one layer, to be drilled out after the print, and build the \
+                shoulder of seat in steps";
+    offers(&mut path, "both", "overhang", &[both, turn]);
+}
+
+/// A seat for bearing `size` in the middle of the face `on`.
+fn seat(id: &str, on: &str, size: &str) -> (&'static str, Value) {
+    let input = json!({ "id": id, "intent": "The wheel runs on this bearing", "on": { "face": on },
+                        "at": [{ "id": "a", "at_mm": [0, 0] }],
+                        "kind": "bearing_seat", "size": size });
+    ("add_hole", input)
+}
+
+/// Adds a round hub `long_mm` long, with `features` of it.
+fn hub(path: &mut CommandPath, part: &str, d_mm: f64, long_mm: u32, features: &[(&str, Value)]) {
+    let outline = json!({ "id": "rim", "circle": { "centre_mm": [0, 0], "d_mm": d_mm } });
+    body(path, part, ("hub", "XY", long_mm, outline), features);
+}
+
+/// ACW-202: a wheel turns on two bearings, one in each end of its hub.
+/// However the hub lies, one seat opens downward, so turning it does not
+/// help.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn a_hub_with_a_bearing_in_each_end_passes_with_its_fix() {
+    let scratch = tempfile::tempdir().unwrap();
+    let mut path = printing(scratch.path());
+    let steps = |seat: &str| format!("Build the shoulder of {seat} in steps");
+    let low_hangs = [finding("overhang", "warn", &["low[a].seat"])];
+
+    // Made in either order, the opening of one seat runs through the other.
+    for (part, seats) in [
+        (
+            "top_first",
+            [
+                seat("top", "hub.end", "625"),
+                seat("low", "hub.start", "625"),
+            ],
+        ),
+        (
+            "low_first",
+            [
+                seat("low", "hub.start", "625"),
+                seat("top", "hub.end", "625"),
+            ],
+        ),
+    ] {
+        hub(&mut path, part, 24.0, 16, &seats);
+        let before = checked(&mut path, &json!({ "part": part }));
+        assert_eq!(found(&before), low_hangs, "{part}");
+        offers(&mut path, part, "overhang", &[&steps("low")]);
+    }
+
+    // The bearings stand on the seats already. The seat becomes four pieces,
+    // and they still stand on it as on one face.
+    let bearing = |id: &str, hole: &str| {
+        let input = json!({ "id": id, "intent": "The wheel runs on it", "kind": "bearing",
+                            "size": "625", "on": { "face": format!("{hole}[a].seat") },
+                            "at": { "hole": hole } });
+        ("add_standard_part", input)
+    };
+    let seats = [
+        seat("top", "hub.end", "625"),
+        seat("low", "hub.start", "625"),
+        bearing("upper", "top"),
+        bearing("lower", "low"),
+    ];
+    hub(&mut path, "with_bearings", 24.0, 16, &seats);
+    offers(&mut path, "with_bearings", "overhang", &[&steps("low")]);
+    let stepped = json!({ "part": "with_bearings", "id": "low", "set": { "bridge": true } });
+    let made = hand(&mut path, "set_feature", &stepped);
+    assert!(made.ok, "{:?}", made.error);
+    let warned: Vec<_> = made.warnings.iter().map(|w| w.code.as_str()).collect();
+    assert!(!warned.contains(&"REF_MOVED"), "{warned:?}");
+
+    // A mirrored seat gets its steps where it was made.
+    let mirrored = [
+        seat("top", "hub.end", "625"),
+        (
+            "add_mirror",
+            json!({ "id": "other", "intent": "The same bearing in the other end",
+                    "features": ["top"], "plane": { "plane": "XY", "offset_mm": 8 } }),
+        ),
+    ];
+    hub(&mut path, "mirrored", 24.0, 16, &mirrored);
+    offers(&mut path, "mirrored", "overhang", &[&steps("top")]);
+
+    // The assistant gets the call that mends it from the check, and the hub
+    // passes once it has made it.
+    let asked = checked(&mut path, &json!({ "part": "top_first", "fixes": true }));
+    let fix = &asked["fixes"][0];
+    assert_eq!(fix["check"], "overhang");
+    assert!(fix.get("left").is_none(), "{fix}");
+    let call = &fix["calls"][0];
+    assert_eq!(call["tool"], "set_feature");
+    assert_eq!(call["input"]["set"], json!({ "bridge": true }));
+    let made = hand(&mut path, "set_feature", &call["input"]);
+    assert!(made.ok, "{:?}", made.error);
+    let now = checked(&mut path, &json!({ "part": "top_first", "fixes": true }));
+    assert_eq!(found(&now), []);
+    assert_eq!(now["fixes"], json!([]));
+}
+
+/// The steps are straight bridges, and up to 10 mm of those print.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn a_hub_for_a_small_bearing_prints_without_support() {
+    let scratch = tempfile::tempdir().unwrap();
+    let mut path = printing(scratch.path());
+    let standard = acw_rules::standard::builtin().unwrap();
+    let mut wide = Vec::new();
+    // The narrowest shoulder and the widest, the smallest seat and the
+    // largest that passes, and those that are too wide.
+    for name in ["623", "694", "625", "609", "629", "6200"] {
+        let (_, bearing) = standard.bearing(name).unwrap();
+        let part = format!("hub_{name}");
+        let mut low = seat("low", "hub.start", name);
+        low.1["bridge"] = json!(true);
+        let long_mm = (2.0 * bearing.width_mm).ceil() as u32 + 6;
+        let across_mm = bearing.outer_d_mm + 8.0;
+        let seats = [seat("top", "hub.end", name), low];
+        hub(&mut path, &part, across_mm, long_mm, &seats);
+        if !found(&checked(&mut path, &json!({ "part": part }))).is_empty() {
+            wide.push(name);
+        }
+    }
+    // These span 10.4 and 15.0 mm.
+    assert_eq!(wide, ["629", "6200"]);
 }
 
 /// The assistant asks for the same list with `check_printability`.

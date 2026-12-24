@@ -365,9 +365,9 @@ const WRITTEN: [&str; 11] = [
 ];
 
 /// The tools whose `name` is what the user calls a part, a feature or an
-/// entry of the project plan (D-03, D-16). In every other tool it is an id, which stays. One word in small
-/// letters could be either, so the tool decides. A test goes through every
-/// tool for it.
+/// entry of the project plan (D-03, D-16). In every other tool it is an id,
+/// which stays. One word in small letters could be either, so the tool
+/// decides. A test goes through every tool for it.
 const CALLED: [&str; 4] = [
     "create_part",
     "propose_project_plan",
@@ -837,6 +837,46 @@ mod tests {
             assert!(!log.contains(name), "{log}");
         }
         assert_eq!(lines[1]["input"]["name"], json!("base_t"));
+    }
+
+    /// D-16: a project plan keeps its ids and its order, and none of its
+    /// words, however deep they stand.
+    #[test]
+    fn a_call_loses_the_words_of_a_project_plan() {
+        let dir = tempfile::tempdir().unwrap();
+        let problems = problems(&dir);
+        let plan = json!({
+            "items": [
+                { "id": "coupon", "name": "probedruck", "task": true },
+                { "id": "mount", "name": "Halterung", "needs": ["coupon"], "note": "Danas Motor" },
+            ],
+            "questions": [{
+                "id": "motor", "question": "Welcher Motor?", "proposal": "3650",
+                "blocks": ["mount"], "answer": "2212",
+            }],
+        });
+        for tool in ["set_project_plan@1", "propose_project_plan@1"] {
+            problems.call(&call(tool, plan.clone(), json!({ "ok": true })));
+        }
+        let log = problems.calls(10_000);
+        for line in log.lines() {
+            let line: Value = serde_json::from_str(line).unwrap();
+            let text = |characters: u8| format!("[text of {characters} characters]");
+            assert_eq!(
+                line["input"],
+                json!({
+                    "items": [
+                        { "id": "coupon", "name": text(10), "task": true },
+                        { "id": "mount", "name": text(9), "needs": ["coupon"], "note": text(11) },
+                    ],
+                    "questions": [{
+                        "id": "motor", "question": text(14), "proposal": text(4),
+                        "blocks": ["mount"], "answer": text(4),
+                    }],
+                })
+            );
+        }
+        assert_eq!(log.lines().count(), 2);
     }
 
     #[test]
