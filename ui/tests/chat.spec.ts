@@ -755,21 +755,30 @@ test('the picture of the project waits until a reply has ended (F-309, NF-05)', 
       return draw(bodies);
     };
   });
+  // The model comes only once the reply streams, however slow the computer is.
+  const built = await page.evaluateHandle(() => window.__acwMockCore!.buildOneByOne());
   await openGearbox(page);
   await page.evaluate(longReply);
   await box(page).fill('Explain the whole gearbox.');
   await box(page).press('Enter');
-  // 400 pieces take 1.6 seconds: without the reply the picture had been drawn.
-  await expect(messages(page).nth(1)).toContainText('Piece 0400');
+  await expect(messages(page).nth(1)).toContainText('Piece 0050');
+  await built.evaluate((next) => {
+    while (next());
+  });
+  const canvas = page.locator('canvas[data-bodies]');
+  await expect(canvas).not.toHaveAttribute('data-bodies', '0');
+
+  // Without the reply it would be drawn after a second.
+  await page.waitForTimeout(1500);
   await expect(messages(page).nth(1)).toHaveAttribute('data-state', 'streaming');
   await expect(page.locator('body')).not.toHaveAttribute('data-pictures');
 
   await assistant(page).getByRole('button', { name: 'Stop' }).click();
   await expect(messages(page).nth(1)).toHaveAttribute('data-state', 'stopped');
+  await expect(page.locator('body')).toHaveAttribute('data-pictures', 'after it ');
   await expect
     .poll(() => page.evaluate(() => window.__acwMockCore?.calls.filter((c) => c.command === 'project_picture').length))
     .toBe(1);
-  await expect(page.locator('body')).toHaveAttribute('data-pictures', 'after it ');
   expect(errors).toEqual([]);
 });
 
