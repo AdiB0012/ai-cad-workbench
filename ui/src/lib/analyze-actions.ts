@@ -3,14 +3,11 @@
 // lists them in every mode, and each one switches to Analyze mode (NF-20).
 // None of them changes the model, and none needs a connected model.
 import type { Actions } from './actions';
-import { comparedWith, openTool, reviewable, reviews, subjectOf, toolNow } from './analyze';
+import { comparedNow, comparedWith, openTool, reviewable, reviews, subjectOf, supportFor, toolNow } from './analyze';
 import type { CoreState } from './core-state.svelte';
 import type { MessageKey } from './i18n/index.svelte';
 import { partName } from './names.svelte';
 import { ANALYZE_TOOLS, type AnalyzeTool, type View } from './view.svelte';
-
-/** The parts Compare can show, each of its two sides one of them. */
-const SIDES = [0, 1] as const;
 
 /** Why `tool` has nothing to show, or `null` when it has. */
 function whyNot(core: CoreState, tool: AnalyzeTool): MessageKey | null {
@@ -87,7 +84,10 @@ export function registerAnalyzeActions(actions: Actions, core: CoreState, view: 
     palette: false,
     run: () => {
       const subject = subjectOf(core, view);
-      if (subject?.kind === 'part') view.show({ part: subject.part, check: 'overhang' });
+      if (subject?.kind !== 'part') return;
+      // What needs support may be a hole or a bridge where no wall is too steep.
+      const needs = supportFor(core.checks.find((c) => c.part === subject.part));
+      view.show({ part: subject.part, check: needs?.[0]?.check ?? 'overhang' });
     },
   });
 
@@ -118,7 +118,7 @@ export function registerAnalyzeRows(actions: Actions, core: CoreState, view: Vie
       params: () => ({ part: partName(id) }),
       pressed: () => {
         const subject = view.mode === 'analyze' ? subjectOf(core, view) : null;
-        if (subject?.kind === 'pair') return SIDES.some((side) => view.compared[side] === id);
+        if (subject?.kind === 'pair') return comparedNow(core, view).includes(id);
         return (subject?.kind === 'part' || subject?.kind === 'change') && subject.part === id;
       },
       run: () => {
@@ -128,7 +128,7 @@ export function registerAnalyzeRows(actions: Actions, core: CoreState, view: Vie
           // The parts the change leaves alone have nothing to compare.
           if (reviewable(core).some((change) => change.part === id)) view.reviewed = id;
         } else if (compares) {
-          view.compared = comparedWith(view.compared, id);
+          view.compared = comparedWith(comparedNow(core, view), id);
         } else {
           void core.selectTarget({ part: { part: id } }, false);
         }

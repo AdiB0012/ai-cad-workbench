@@ -7,7 +7,7 @@ import type { MockBox } from './mock-mesh';
 import type { Analysed, Analysis, MissingMass, PartMesh, PartView, PlaceView, Vec3 } from './types';
 
 export function noAnalysis(): Analysis {
-  return { parts: [], mass_g: null, mass_accuracy_pct: null, pieces: 0, centre_of_mass_mm: null, placed: false, adrift: [] };
+  return { parts: [], mass_g: null, mass_accuracy_pct: null, pieces: 0, centre_of_mass_mm: null, centre_mass_g: null, placed: false, adrift: [] };
 }
 
 /** The analysis of `parts`, weighed already, whose bodies `boxes` holds. `volume` gives a part's volume in mm³. */
@@ -52,6 +52,7 @@ export function mockAnalysis(
   if (total > 0) analysis.mass_g = total;
   const standing = lumps.reduce((sum, { mass }) => sum + mass, 0);
   if (standing > 0) {
+    analysis.centre_mass_g = standing;
     analysis.centre_of_mass_mm = [0, 1, 2].map((i) => lumps.reduce((sum, { mass, at }) => sum + mass * at[i]!, 0) / standing) as Vec3;
   }
   return analysis;

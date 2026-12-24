@@ -37,6 +37,9 @@ pub struct Analysis {
     /// The centre of mass of the pieces together, in mm. `None` while none
     /// of them weighs or stands anywhere.
     pub centre_of_mass_mm: Option<[f64; 3]>,
+    /// The mass of the pieces that centre is of, in g: without the pieces
+    /// that stand nowhere yet.
+    pub centre_mass_g: Option<f64>,
     /// Whether the centre is that of the parts at their places. While no
     /// part has a place it is that of all parts as modeled.
     pub placed: bool,
@@ -142,7 +145,9 @@ pub fn of(state: &ProjectState, built: &BTreeMap<&str, Built<'_>>, stood: &[Stoo
         });
     }
     found.mass_g = together(&masses).map(|(mass, _)| mass);
-    found.centre_of_mass_mm = together(&standing).map(|(_, centre)| centre);
+    let standing = together(&standing);
+    found.centre_mass_g = standing.map(|(mass, _)| mass);
+    found.centre_of_mass_mm = standing.map(|(_, centre)| centre);
     found
 }
 
@@ -277,6 +282,11 @@ mod tests {
         let found = of(&state, &built, &stood);
         assert_eq!((found.pieces, found.adrift.len()), (4, 2));
         assert_eq!(found.adrift, ["nose", "wheel"]);
+        // The centre is that of two of the four pieces, and so is its mass.
+        assert!(close(
+            found.centre_mass_g.unwrap() * 2.0,
+            found.mass_g.unwrap()
+        ));
         let centre = found.centre_of_mass_mm.unwrap();
         assert!(close(centre[0], (1.0 + 10.0) / 2.0), "{centre:?}");
         // Without any place, every part counts as modeled.
@@ -288,6 +298,7 @@ mod tests {
             "{centre:?}"
         );
         assert!(loose.adrift.is_empty());
+        assert_eq!(loose.centre_mass_g, loose.mass_g);
     }
 
     #[test]

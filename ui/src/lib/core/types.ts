@@ -1198,6 +1198,8 @@ export interface Analysis {
   pieces: number;
   /** The centre of mass of the pieces together; `null` while none of them weighs or stands anywhere. */
   centre_of_mass_mm: [number, number, number] | null;
+  /** The mass of the pieces that centre is of: without the pieces that stand nowhere yet. */
+  centre_mass_g: number | null;
   /** Whether the centre is that of the parts at their places, and not as modeled. */
   placed: boolean;
   /** The parts that count in the sum and not in the centre, since a piece of them stands nowhere yet. */

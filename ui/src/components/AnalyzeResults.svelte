@@ -3,7 +3,7 @@
   // what they rest on and how exact they are. Names of parts and materials
   // come from the project's files and show as text (F-810).
   import { getContext } from 'svelte';
-  import { reviewable, reviews, subjectOf, toolNow } from '../lib/analyze';
+  import { comparedNow, reviewable, reviews, subjectOf, toolNow } from '../lib/analyze';
   import { comparedOf, resultsOf } from '../lib/analyze-results';
   import type { CoreState } from '../lib/core-state.svelte';
   import { t } from '../lib/i18n/index.svelte';
@@ -22,11 +22,11 @@
   const reviewing = $derived(reviews(core, view));
 
   /** The part each side of Compare shows, '' for none. */
-  const side = (i: 0 | 1) => (core.parts.some((part) => part.id === view.compared[i]) ? view.compared[i]! : '');
+  const side = (i: 0 | 1) => comparedNow(core, view)[i] ?? '';
 
   /** Puts `part` on the side `i`; a part that stands on the other side changes places with it. */
   function pick(i: 0 | 1, part: string): void {
-    const now: [string | null, string | null] = [side(0) || null, side(1) || null];
+    const now = comparedNow(core, view);
     const other = i === 0 ? 1 : 0;
     if (now[other] === part) now[other] = now[i];
     now[i] = part;

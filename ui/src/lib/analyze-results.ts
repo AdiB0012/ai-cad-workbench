@@ -2,9 +2,9 @@
 // comes from the core (AD-04); this file words it, and says beside it what
 // it assumes and how exact it is. Lengths show to 0.01 mm (NF-21), a mass
 // and a centre of mass to 0.1, since both are estimates.
-import { analysedOf, overhangLimit, overhangOf, reviewable, reviews, subjectOf, toolNow, type Subject } from './analyze';
+import { analysedOf, comparedNow, overhangLimit, overhangOf, reviewable, reviews, subjectOf, supportFor, toolNow, type Subject } from './analyze';
 import { checkName, checksError, resultLabel, statusName } from './checks';
-import type { Analysed, CheckName, Measured, MissingMass, PartChecks, PrintCheckStatus, Vec3, Weight } from './core';
+import type { Analysed, CheckName, CheckResult, Measured, MissingMass, PartChecks, PrintCheckStatus, Vec3, Weight } from './core';
 import type { CoreState } from './core-state.svelte';
 import { locale, t, type MessageKey } from './i18n/index.svelte';
 import { partName, partNames } from './names.svelte';
@@ -200,10 +200,11 @@ function centreExact(core: CoreState, subject: Subject): string {
 
 function centreResults(core: CoreState, subject: Subject): Results {
   const alone = subject.kind === 'part' ? (core.parts.find((p) => p.id === subject.part)?.weight ?? null) : null;
-  const { centre_of_mass_mm, placed, adrift, mass_g } = core.analysis;
+  const { centre_of_mass_mm, centre_mass_g, placed, adrift, mass_g } = core.analysis;
   const at = subject.kind === 'part' ? (alone?.centre_of_mass_mm ?? null) : centre_of_mass_mm;
   const missing = subject.kind === 'part' ? (analysedOf(core, subject.part)?.missing ?? null) : null;
-  const mass = subject.kind === 'part' ? alone?.mass_g : mass_g;
+  // Of all parts, the mass that has this centre: not that of parts which stand nowhere yet.
+  const mass = subject.kind === 'part' ? alone?.mass_g : centre_mass_g;
   const why = subject.kind === 'part' ? t(MISSING[missing ?? 'waits']) : t(mass_g === null ? 'analyze.noMass' : 'analyze.noPlace');
   return {
     title: t('analyze.centre'),
@@ -247,7 +248,7 @@ function overhangResults(core: CoreState, subject: Subject): Results {
     return angle === undefined ? [] : [{ part, angle }];
   });
   const worst = found.reduce<{ part: string; angle: number } | null>((most, one) => (most && most.angle >= one.angle ? most : one), null);
-  const past = limit === null ? 0 : found.filter(({ angle }) => angle > limit).length;
+  const support = parts.map((part) => supportFor(checksOf(core, part))).filter((needs) => needs !== null);
   const own = subject.kind === 'part' ? checksOf(core, subject.part) : undefined;
   const lies = own?.orientation.face ?? own?.orientation.up ?? null;
   return {
@@ -257,10 +258,7 @@ function overhangResults(core: CoreState, subject: Subject): Results {
     why: worst ? null : subject.kind === 'part' ? noOverhang(own) : t('analyze.noOverhangYet'),
     lines: [
       ...(subject.kind === 'all' && worst && worst.angle > 0 ? ([[t('analyze.steepestAt'), partName(worst.part)]] as Line[]) : []),
-      ...(subject.kind === 'all' && found.length > 0 ? ([[t('analyze.pastLimit'), t('analyze.pastLimitOf', { count: past, all: found.length })]] as Line[]) : []),
-      ...(subject.kind === 'part' && worst && limit !== null
-        ? ([[t('analyze.support'), t(worst.angle > limit ? 'analyze.supportYes' : 'analyze.supportNo')]] as Line[])
-        : []),
+      ...(support.length > 0 ? [subject.kind === 'part' ? supportLine(support[0]!) : supportCount(support)] : []),
     ],
     assumes: [
       ...(limit === null ? [] : ([[t('analyze.limit'), t('analyze.limitOf', { limit: short(limit, 1) })]] as Line[])),
@@ -269,18 +267,38 @@ function overhangResults(core: CoreState, subject: Subject): Results {
     exact: worst ? t('analyze.exact.overhang') : '',
     notes: [
       t('analyze.overhangHoles'),
-      ...(subject.kind === 'all' ? noDirection(core) : []),
+      ...(subject.kind === 'all' ? leftOut(core, found.map(({ part }) => part)) : []),
       ...waitingNote(core),
     ],
   };
 }
 
-/** The parts the map cannot colour: without a printer, or without a side to lie on, nobody knows how they print. */
+/** Whether a part needs support, and for what: a steep wall is not the only reason. */
+function supportLine(needs: CheckResult[]): Line {
+  return [t('analyze.support'), needs.length > 0 ? t('analyze.supportYes', { findings: list(needs.map(resultLabel)) }) : t('analyze.supportNo')];
+}
+
+/** How many of the parts whose checks are known need support. */
+function supportCount(parts: CheckResult[][]): Line {
+  return [t('analyze.needSupport'), t('analyze.needSupportOf', { count: parts.filter((needs) => needs.length > 0).length, all: parts.length })];
+}
+
+/** The parts that `found` leaves out, and why: those the map cannot colour, and those whose overhang check has no result. */
+function leftOut(core: CoreState, found: string[]): string[] {
+  const grey = noDirection(core);
+  // Without any result, the panel says so in place of the values.
+  const unknown = found.length === 0 ? [] : core.parts.map((p) => p.id).filter((part) => !found.includes(part) && !grey.includes(part));
+  return [
+    ...(grey.length > 0 ? [t('analyze.noDirection', { parts: list(partNames(grey)) })] : []),
+    ...(unknown.length > 0 ? [t('analyze.noOverhang', { parts: list(partNames(unknown)) })] : []),
+  ];
+}
+
+/** Without a printer, or without a side to lie on, nobody knows how a part prints. */
 function noDirection(core: CoreState): string[] {
-  const parts = core.meshes
+  return core.meshes
     .filter((mesh) => mesh.bodies.some((body) => !body.standard_part) && !core.plates.some((plate) => plate.part === mesh.part && plate.pose))
     .map((mesh) => mesh.part);
-  return parts.length > 0 ? [t('analyze.noDirection', { parts: list(partNames(parts)) })] : [];
 }
 
 const angleText = (angle: number) => t('analyze.degrees', { angle: short(angle, 1) });
@@ -382,7 +400,7 @@ export interface PartRow {
   value: string;
   /** Why there is no value, or what to know about it. */
   note: string | null;
-  /** The note is a finding of the overhang check. */
+  /** The note is a finding that the user did not accept. */
   warns: boolean;
 }
 
@@ -397,9 +415,9 @@ export function partRow(core: CoreState, view: View, part: string): PartRow {
     const checks = checksOf(core, part);
     const result = overhangOf(checks);
     if (result?.angle_deg === undefined) return { value: NONE, note: noOverhang(checks), warns: false };
-    const accepted = checks?.accepted.some((a) => a.check === 'overhang') ?? false;
-    const past = result.status !== 'pass';
-    return { value: angleText(result.angle_deg), note: past ? t(accepted ? 'checks.status.accepted' : 'analyze.pastLimitNote') : null, warns: past && !accepted };
+    const needs = supportFor(checks) ?? [];
+    const open = needs.some(({ check }) => !checks?.accepted.some((a) => a.check === check));
+    return { value: angleText(result.angle_deg), note: needs.length > 0 ? t(open ? 'analyze.needsSupport' : 'checks.status.accepted') : null, warns: open };
   }
   if (tool === 'centre') return { value: weight ? centreText(weight.centre_of_mass_mm) : NONE, note: missing, warns: false };
   return { value: analysed?.mass_g != null ? massText(analysed.mass_g) : NONE, note: missing, warns: false };
@@ -411,6 +429,6 @@ function comparedRow(core: CoreState, view: View, part: string): PartRow {
     const altered = reviewable(core).some((change) => change.part === part);
     return { value: altered ? t('analyze.altered') : '', note: null, warns: false };
   }
-  const side = view.compared.indexOf(part);
+  const side = comparedNow(core, view).indexOf(part);
   return { value: side < 0 ? '' : t(side === 0 ? 'analyze.first' : 'analyze.second'), note: null, warns: false };
 }

@@ -34,7 +34,7 @@
   import ToolForm from './components/ToolForm.svelte';
   import Viewport from './components/Viewport.svelte';
   import { Actions } from './lib/actions';
-  import { reviewable } from './lib/analyze';
+  import { landing } from './lib/analyze';
   import { registerAnalyzeActions, registerAnalyzeRows } from './lib/analyze-actions';
   import { core, type AppInfo } from './lib/core';
   import { TREE_SECTIONS } from './lib/core/types';
@@ -252,10 +252,9 @@
   });
 
   // Print prep shows one part, so a change that alters or takes away another
-  // one shows in Design, where the user sees all of it (F-205). Analyze shows
-  // a changed part before and after, so only a change with new or removed
-  // parts goes to Design from there. Both are decided once, when the change
-  // arrives: the user may look at something else while it waits.
+  // one shows in Design, where the user sees all of it (F-205). This is
+  // decided once, when the change arrives: the user may look at something
+  // else while it waits.
   const altered = $derived(
     [
       ...(coreState.pendingChange?.meshes ?? []).map((m) => m.part),
@@ -266,11 +265,20 @@
     const parts = altered === '' ? [] : altered.split(' ');
     untrack(() => {
       if (view.mode === 'print' && parts.some((part) => part !== view.lastPart)) view.mode = 'design';
-      if (view.mode === 'analyze' && parts.length > 0) {
-        const changed = reviewable(coreState).map((change) => change.part);
-        if (parts.every((part) => changed.includes(part))) view.reviewing = true;
-        else view.mode = 'design';
-      }
+    });
+  });
+
+  // Analyze shows a changed part before and after, a new material included.
+  // What Compare does not show takes the window to the mode that does, once
+  // too, when the change arrives.
+  const lands = $derived(landing(coreState.pendingChange));
+  const landsAt = $derived(lands === null ? '' : [lands.at, ...lands.parts].join(' '));
+  $effect.pre(() => {
+    void landsAt;
+    untrack(() => {
+      if (view.mode !== 'analyze' || lands === null) return;
+      if (lands.at === 'review') view.reviewing = true;
+      else view.mode = lands.at;
     });
   });
 

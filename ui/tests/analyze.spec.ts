@@ -265,25 +265,57 @@ for (const colorScheme of ['light', 'dark'] as const) {
   });
 }
 
-test('a change that waits shows before and after, side by side, until it is decided', async ({ page }, info) => {
-  const { errors } = await openProject(page);
-  await page.evaluate(() => {
+/** Lets the assistant make `calls`, and answers with its card, where the change waits for the user. */
+async function build(page: Page, calls: [tool: string, input: object][]) {
+  await page.evaluate((calls) => {
     const core = window.__acwMockCore!;
     core.connectModel('Mock model');
     const call = { state: 'ok' as const, code: null, detail: null };
-    core.scriptReply({ pieces: ['A plan.'], calls: [{ id: 'p', tool: 'submit_plan', input: { steps: ['Make the nose longer'], assertions: [{ id: 'one', kind: 'bodies', part: 'nose', min: 1, max: 1 }] }, ...call }] });
-    core.scriptReply({ pieces: ['Building.'], calls: [{ id: 'a', tool: 'set_feature', input: { part: 'nose', id: 'body', set: { distance_mm: 55 } }, ...call }] });
+    core.scriptReply({ pieces: ['A plan.'], calls: [{ id: 'p', tool: 'submit_plan', input: { steps: ['Change the nose'], assertions: [{ id: 'one', kind: 'bodies', part: 'nose', min: 1, max: 1 }] }, ...call }] });
+    core.scriptReply({ pieces: ['Building.'], calls: calls.map(([tool, input], i) => ({ id: `c${i}`, tool, input, ...call })) });
     core.scriptReply({ pieces: ['Built.'] });
-  });
+  }, calls);
   await expect(canvas(page)).toHaveAttribute('data-shows', 'all');
   await tab(page, 'Assistant').click();
-  await side(page).getByRole('textbox', { name: 'Message to the assistant' }).fill('A longer nose');
+  await side(page).getByRole('textbox', { name: 'Message to the assistant' }).fill('Change the nose');
   await page.keyboard.press('Enter');
   await side(page).getByRole('region', { name: 'Plan from the assistant' }).getByRole('button', { name: 'Approve' }).click();
-
-  // The mode stays, and shows the change with the assistant's card beside it.
   const decide = side(page).getByRole('group', { name: "The assistant's change" });
   await expect(decide).toBeVisible();
+  return decide;
+}
+
+const LONGER: [string, object] = ['set_feature', { part: 'nose', id: 'body', set: { distance_mm: 55 } }];
+
+test('a new material opens Compare too, though it changes no shape (F-205)', async ({ page }) => {
+  const { errors } = await openProject(page);
+  await build(page, [['set_target', { part: 'nose', material: 'petg' }]]);
+  await expect(mode(page, 'Analyze')).toHaveAttribute('aria-pressed', 'true');
+  await expect(canvas(page)).toHaveAttribute('data-shows', 'change:nose');
+  await tab(page, 'Results').click();
+  await expect(results(page).getByRole('columnheader')).toHaveText(['Before', 'After']);
+  await expect(results(page).getByRole('row').filter({ hasText: 'Material' })).toHaveAttribute('data-differs', 'true');
+  await expect(results(page).getByRole('row').filter({ hasText: 'Size' })).toHaveAttribute('data-differs', 'false');
+  expect(errors).toEqual([]);
+});
+
+test('a change that also moves parts shows in Assemble mode, where both can be seen (F-111, F-205)', async ({ page }) => {
+  const { errors } = await openProject(page);
+  await build(page, [LONGER, ['set_parameter', { name: 'wheelbase', value: '500 mm' }]]);
+  await expect(mode(page, 'Assemble')).toHaveAttribute('aria-pressed', 'true');
+  // This is decided once: back in Analyze, Compare has what it can show.
+  await mode(page, 'Analyze').click();
+  await tool(page, 'Compare').click();
+  await expect(canvas(page)).toHaveAttribute('data-shows', 'change:nose');
+  await expect(mode(page, 'Analyze')).toHaveAttribute('aria-pressed', 'true');
+  expect(errors).toEqual([]);
+});
+
+test('a change that waits shows before and after, side by side, until it is decided', async ({ page }, info) => {
+  const { errors } = await openProject(page);
+  const decide = await build(page, [LONGER]);
+
+  // The mode stays, and shows the change with the assistant's card beside it.
   await expect(mode(page, 'Analyze')).toHaveAttribute('aria-pressed', 'true');
   await expect(tool(page, 'Compare')).toHaveAttribute('aria-pressed', 'true');
   await expect(canvas(page)).toHaveAttribute('data-shows', 'change:nose');

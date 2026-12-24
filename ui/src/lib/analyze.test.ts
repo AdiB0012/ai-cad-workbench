@@ -1,11 +1,12 @@
 // What Analyze mode shows and says (F-600, F-608).
 import { afterEach, describe, expect, it } from 'vitest';
 import { Actions } from './actions';
-import { besideBy, comparedWith, overhangLimit, sides, subjectKey, subjectOf, subjectParts, toolNow } from './analyze';
+import { besideBy, comparedNow, comparedWith, landing, overhangLimit, sides, subjectKey, subjectOf, subjectParts, supportFor, toolNow } from './analyze';
 import { registerAnalyzeActions, registerAnalyzeRows } from './analyze-actions';
 import { comparedOf, partRow, resultsOf } from './analyze-results';
 import { CoreState } from './core-state.svelte';
 import { createMockCore } from './core/mock';
+import type { PartChange, PlaceChange, PreviewView } from './core';
 import { setLocale } from './i18n/index.svelte';
 import { View } from './view.svelte';
 
@@ -89,6 +90,23 @@ describe('what Analyze mode speaks of', () => {
     expect(comparedWith(['a', 'b'], 'a')).toEqual([null, 'b']);
     expect(comparedWith([null, 'b'], 'c')).toEqual(['c', 'b']);
     expect(comparedWith(['a', 'b'], 'b')).toEqual(['a', null]);
+  });
+
+  it('gives the side of a part that is gone to the next one', async () => {
+    const { state, view, actions, subject } = await open('buggy');
+    actions.run('analyze.compare');
+    actions.run('analyze.part.wheel');
+    actions.run('analyze.part.nose');
+    const gone = state.parts.find((part) => part.id === 'wheel')!;
+    state.parts = state.parts.filter((part) => part !== gone);
+    expect([subject(), comparedNow(state, view)]).toEqual([{ kind: 'pair', a: 'nose', b: null }, [null, 'nose']]);
+    expect(partRow(state, view, 'nose').value).toBe('Second');
+    // An undo brings it back to its side.
+    state.parts = [...state.parts, gone];
+    expect(subject()).toEqual({ kind: 'pair', a: 'wheel', b: 'nose' });
+    state.parts = state.parts.filter((part) => part !== gone);
+    actions.run('analyze.part.chassis');
+    expect(subject()).toEqual({ kind: 'pair', a: 'chassis', b: 'nose' });
   });
 
   it('keeps the view while only the tool changes', () => {
@@ -193,7 +211,10 @@ describe('the centre of mass', () => {
     const { state, actions, results } = await open('buggy');
     actions.run('analyze.centre');
     state.analysis.adrift = ['nose', 'rear_wing'];
+    state.analysis.centre_mass_g = 12.34;
     expect(results().notes[0]).toBe('Not in this centre, since they are not placed yet: Nose and Rear wing.');
+    // The mass beside the centre is that of the parts which have it.
+    expect(results().lines.at(-1)).toEqual(['Mass', '≈ 12.3 g']);
     state.analysis.centre_of_mass_mm = null;
     expect(results()).toMatchObject({ why: 'No placed part has a mass yet.', lines: [], assumes: [], exact: '' });
   });
@@ -207,12 +228,52 @@ describe('the overhang map', () => {
     actions.run('analyze.overhang');
     await expect.poll(() => partRow(state, view, 'nose')).toEqual({ value: '62.4°', note: 'Needs support', warns: true });
     expect(results()).toMatchObject({ main: ['Steepest overhang', '62.4°'] });
-    expect(results().lines).toEqual([['At', 'Nose'], ['Parts past the limit', '1 of 10']]);
+    expect(results().lines).toEqual([['At', 'Nose'], ['Parts that need support', '1 of 10']]);
     await select('nose');
-    expect(results().lines).toEqual([['Support', 'needed']]);
+    expect(results().lines).toEqual([['Support', 'needed: Overhang 62.4°']]);
     expect(results().assumes).toEqual([['Limit', '45° from the vertical'], ['Prints', 'as modeled']]);
     await select('wheel');
     expect(results().lines).toEqual([['Support', 'not needed']]);
+  });
+
+  it('asks every check that calls for support, and not the overhang alone', async () => {
+    const { state, view, actions, results, select } = await open('buggy');
+    actions.run('analyze.overhang');
+    await expect.poll(() => supportFor(state.checks.find((c) => c.part === 'nose'))).toEqual([]);
+    const bore = { check: 'horizontal_hole', status: 'warn', faces: ['bore.wall'], value_mm: 13, limit_mm: 6.35 };
+    const known = state.checks.find((c) => c.part === 'nose')!;
+    const upright = known.results.filter((result) => result.check !== 'horizontal_hole');
+    const now = (results: unknown[], more: object = {}) => {
+      state.checks = state.checks.map((c) => (c.part === 'nose' ? ({ ...known, results, ...more } as typeof known) : c));
+    };
+    now([...upright, bore]);
+    await select('nose');
+    expect(results()).toMatchObject({ main: ['Steepest overhang', '0°'], lines: [['Support', 'needed: Horizontal hole 13.00 mm']] });
+    expect(partRow(state, view, 'nose')).toEqual({ value: '0°', note: 'Needs support', warns: true });
+    // The button beside it opens the row of that finding.
+    actions.run('analyze.openCheck');
+    expect(view.reveal).toEqual({ part: 'nose', check: 'horizontal_hole' });
+    // Accepted, it prints with support all the same.
+    now([...upright, bore], { accepted: [{ check: 'horizontal_hole', reason: 'supports', supports: true }] });
+    expect(results().lines).toEqual([['Support', 'needed: Horizontal hole 13.00 mm']]);
+    expect(partRow(state, view, 'nose')).toEqual({ value: '0°', note: 'Accepted', warns: false });
+    // While one of these checks has no result, nobody knows.
+    now(upright);
+    expect(results().lines).toEqual([]);
+  });
+
+  it('names the parts whose overhang check has no result', async () => {
+    const { state, actions, results } = await open('buggy');
+    actions.run('analyze.overhang');
+    await expect.poll(() => results().lines.at(-1)).toEqual(['Parts that need support', '0 of 10']);
+    state.checks = state.checks.map((c) => (['nose', 'wheel'].includes(c.part) ? { ...c, results: [], error: { code: 'check_failed', detail: '' } } : c));
+    expect(results().lines.at(-1)).toEqual(['Parts that need support', '0 of 8']);
+    expect(results().notes).toContain('Not in these values, since their overhang check has no result: Nose and Wheel.');
+    // Without a printer nobody knows how the parts lie, and the map says so though no check has a result.
+    state.checks = state.checks.map((c) => ({ ...c, results: [], error: { code: 'no_target', detail: '' } }));
+    state.plates = state.plates.filter((plate) => plate.part !== 'nose');
+    expect(results()).toMatchObject({ main: null, why: 'No part is checked yet.', lines: [] });
+    expect(results().notes).toContain('Without colours, since nobody knows yet how they print: Nose.');
   });
 });
 
@@ -270,6 +331,38 @@ describe('Compare', () => {
     actions.run('analyze.review');
     await state.run('chat_reject');
     await expect.poll(() => subject()?.kind).not.toBe('change');
+  });
+});
+
+describe('a change that arrives', () => {
+  const weight = (mass_g: number) => ({ size_mm: [1, 1, 1], min_mm: [0, 0, 0], volume_mm3: 1, weight: { mass_g } }) as unknown as PartChange['before'];
+  const part = (id: string, more: Partial<PartChange> = {}): PartChange => ({ part: id, name: id, change: 'changed', fields: [], features: [], before: weight(1), after: weight(1), ...more });
+  const place = (id: string, more: Partial<PlaceChange> = {}): PlaceChange => ({ place: `${id}_1`, part: id, change: 'changed', fields: [], moves: true, before: null, after: null, ...more });
+  const arrives = (more: Partial<Record<keyof PreviewView, unknown>>) => landing({ parts: [], meshes: [], places: [], skeleton: [], ...more } as unknown as PreviewView);
+  const field = (name: string) => ({ field: name, before: null, after: 'x' });
+
+  it('shows before and after when it alters parts, a new material included', () => {
+    expect(arrives({ parts: [part('nose')], meshes: [{ part: 'nose' }] })).toEqual({ at: 'review', parts: ['nose'] });
+    expect(arrives({ parts: [part('nose', { after: weight(2) })] })).toEqual({ at: 'review', parts: ['nose'] });
+    expect(arrives({ parts: [part('nose', { fields: [field('orientation.lies')] })] })).toEqual({ at: 'review', parts: ['nose'] });
+  });
+
+  it('leaves the window alone when no value of a part can change', () => {
+    expect([landing(null), arrives({}), arrives({ parts: [part('nose', { fields: [field('name')] })] })]).toEqual([null, null, null]);
+  });
+
+  it('shows in Design with a part that is new or goes', () => {
+    expect(arrives({ parts: [part('nose', { change: 'added', before: null })], meshes: [{ part: 'nose' }], places: [place('nose', { change: 'added' })] })?.at).toBe('design');
+    expect(arrives({ parts: [part('nose'), part('wheel', { change: 'removed', after: null })], meshes: [{ part: 'nose' }] })?.at).toBe('design');
+  });
+
+  it('shows in Assemble when parts also move', () => {
+    const altered = { parts: [part('nose')], meshes: [{ part: 'nose' }] };
+    expect(arrives({ ...altered, places: [place('wheel')] })?.at).toBe('assemble');
+    expect(arrives({ ...altered, places: [place('nose', { fields: [field('offset_mm')] })] })?.at).toBe('assemble');
+    expect(arrives({ ...altered, skeleton: [{}] })?.at).toBe('assemble');
+    // A place that only follows its part's new shape says nothing new.
+    expect(arrives({ ...altered, places: [place('nose')] })?.at).toBe('review');
   });
 });
 
