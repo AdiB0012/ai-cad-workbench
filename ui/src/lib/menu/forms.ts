@@ -387,10 +387,9 @@ function given(form: ToolForm, { name, kind }: AskedField, values: Values, param
   if (kind.kind === 'base') {
     return typeof typed === 'string' && kind.words.includes(typed) ? { [kind.key]: typed } : undefined;
   }
-  if (typed === undefined || typeof typed === 'boolean') {
-    // Beside an axis, "not turned round" is what leaving it out means.
-    return typed === false && name.includes('.') ? undefined : typed;
-  }
+  // A switch that is off says what leaving it out means.
+  if (typed === undefined || typed === false) return undefined;
+  if (typed === true) return typed;
   if (Array.isArray(typed)) {
     if (kind.kind === 'sketches') return typed.length > 1 ? typed : undefined;
     if (kind.kind !== 'position') return typed.length > 0 ? typed : undefined;

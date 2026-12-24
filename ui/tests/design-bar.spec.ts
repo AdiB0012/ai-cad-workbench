@@ -285,7 +285,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
           tool: 'add_revolve',
           input: { part, id: 'revolve_2', intent: 'Revolve', profile: 'pocket', axis: { edge: RIGHT }, operation: 'cut' },
         },
-        { tool: 'add_loft', input: { part, id: 'loft_1', intent: 'Loft', profiles: ['pocket', 'outline'], operation: 'add', ruled: false } },
+        { tool: 'add_loft', input: { part, id: 'loft_1', intent: 'Loft', profiles: ['pocket', 'outline'], operation: 'add' } },
       ]);
       expect(errors).toEqual([]);
     });

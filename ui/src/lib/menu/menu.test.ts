@@ -313,7 +313,6 @@ describe('a tool form', () => {
       on: { face: 'base.end' },
       kind: 'nut',
       size: 'M3',
-      reverse: false,
       at: [{ id: 'p1', at_mm: [10, -5.5] }],
     });
     expect(holds(tool('add_standard_part').input, nut)).toBe(true);
