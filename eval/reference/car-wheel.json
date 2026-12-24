@@ -283,18 +283,19 @@
     },
     {"text": "The rim is 34 mm wide."},
     {
-      "text": "A thicker axle asks for three changes.",
+      "text": "A thicker axle and a second bearing.",
       "calls": [
         {
           "tool": "submit_plan",
           "input": {
-            "summary": "A 626 bearing in a hub of 27 mm, and six windows",
+            "summary": "A 626 bearing in each end of a hub of 27 mm, and six windows",
             "steps": [
               "The hub 27 mm across",
               "The seat for a 626",
-              "Six windows on the same circle"
+              "Six windows on the same circle",
+              "A second seat for a 626 in the underside, which prints without supports"
             ],
-            "tools": ["edit_sketch", "set_feature"],
+            "tools": ["edit_sketch", "set_feature", "add_hole"],
             "assertions": [
               {
                 "id": "x",
@@ -329,6 +330,14 @@
                 "size": "626"
               },
               {
+                "id": "seat_below",
+                "kind": "hole",
+                "part": "wheel",
+                "feature": "seat_below",
+                "hole_kind": "bearing_seat",
+                "size": "626"
+              },
+              {
                 "id": "windows",
                 "kind": "hole",
                 "part": "wheel",
@@ -343,7 +352,7 @@
                 "part": "wheel"
               }
             ],
-            "call_count": 3
+            "call_count": 6
           }
         }
       ]
@@ -378,6 +387,41 @@
         }
       ]
     },
-    {"text": "The wheel takes a 626 now and has six windows."}
+    {
+      "text": "Now the second seat, in the underside.",
+      "calls": [
+        {
+          "tool": "add_hole",
+          "input": {
+            "part": "wheel",
+            "id": "seat_below",
+            "intent": "A second bearing in the underside keeps the wheel from wobbling",
+            "on": {"face": "web.start"},
+            "at": [{"id": "axle", "at_mm": [0, 0]}],
+            "kind": "bearing_seat",
+            "size": "626"
+          }
+        }
+      ]
+    },
+    {
+      "text": "Its shoulder faces down and hangs over. I look for what helps.",
+      "calls": [
+        {
+          "tool": "check_printability",
+          "input": {"part": "wheel", "fixes": true}
+        }
+      ]
+    },
+    {
+      "text": "The shoulder can be built in steps that print by themselves.",
+      "calls": [
+        {
+          "tool": "set_feature",
+          "input": {"part": "wheel", "id": "seat_below", "set": {"bridge": true}}
+        }
+      ]
+    },
+    {"text": "The wheel has a 626 in each end of its hub and six windows, and prints without supports."}
   ]
 }

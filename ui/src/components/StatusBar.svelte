@@ -1,7 +1,7 @@
 <script lang="ts">
   // The bar at the bottom of the window (spec section 7): whether the
-  // project is saved, its revision, what the last rebuild took (NF-02), the
-  // model in use and where it runs, and the connections under way, with a
+  // project is saved, its revision, what the last rebuild took (NF-02), in
+  // Assemble mode how many parts stand in their places (F-111), the model in use and where it runs, and the connections under way, with a
   // click to their log (F-304). It shows the core's slices as they are.
   import { getContext } from 'svelte';
   import type { Actions } from '../lib/actions';
@@ -18,6 +18,8 @@
   const view = getContext<View>('view');
 
   const model = $derived(modelInUse(core));
+  /** How many parts stand somewhere, each at every one of its places (F-111). */
+  const placed = $derived(core.places.filter((place) => place.pose !== null).length);
   const open = $derived(core.privacy.connections.filter((c) => c.open));
 
   $effect.pre(() =>
@@ -48,6 +50,9 @@
     <span class="num" title={t('status.revisionTitle')}>{t('status.revision', { revision: core.project.revision })}</span>
     {#if core.rebuild}
       <span class="num" title={rebuildTitle(core.rebuild)}>{rebuildLine(core.rebuild)}</span>
+    {/if}
+    {#if view.mode === 'assemble' && placed > 0}
+      <span class="num">{placed === 1 ? t('status.placedOne') : t('status.placed', { count: placed })}</span>
     {/if}
   {:else}
     <span>{t('status.noProject')}</span>

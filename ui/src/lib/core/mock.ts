@@ -1533,6 +1533,63 @@ export function mockProjects(): Record<string, MockProject> {
     history: { undo: [], redo: [] },
     before: {},
   };
+  // A small car put together from ten parts (F-111): the exploded view takes
+  // it apart, with the screws and the battery that are bought for it (F-109).
+  const box = (id: string, [length_mm, width_mm, high]: [number, number, number], why: string, more: FeatureView[] = []): PartView => {
+    const part = plain(id, { id: 'r', rect: { centre_mm: [0, 0], length_mm, width_mm } }, high, why);
+    return { ...part, features: [...part.features, ...more] };
+  };
+  const at = (part: string, x: number, z: number, reason: string) => ({
+    part,
+    input: { on: { skeleton: 'middle' }, offset_mm: [x, 0, z] },
+    intent: why(reason),
+  });
+  const buggy: MockProject = {
+    name: 'buggy',
+    made_for,
+    asSketched: true,
+    parts: [
+      box('chassis', [360, 110, 6], 'Plate that carries everything'),
+      box('battery_tray', [150, 60, 10], 'Holds the battery low in the car', [
+        feature('battery', 'component', { component: 'gens-ace-redline-2s-5000', on: { face: 'body.end' }, at_mm: [0, 0] }, 'Sits in the middle of the car'),
+      ]),
+      box('motor_mount', [40, 60, 30], 'Holds the motor before the rear axle', [
+        feature('screws', 'standard_part', { kind: 'screw', size: 'M3', length_mm: 10, on: { face: 'body.end' }, at: [{ id: 's1', at_mm: [0, 0] }] }, 'Holds the motor'),
+      ]),
+      box('steering_rack', [30, 100, 12], 'Turns the front wheels'),
+      box('engine_cover', [220, 90, 20], 'Covers the battery and the motor'),
+      box('nose', [120, 60, 40], 'Carries the front wing'),
+      box('front_wing', [60, 220, 8], 'Presses the front wheels down'),
+      box('wing_pylon', [16, 40, 70], 'Holds the rear wing up'),
+      box('rear_wing', [60, 220, 12], 'Presses the rear wheels down'),
+      plain('wheel', { id: 'c', circle: { centre_mm: [0, 0], d_mm: 90 } }, 40, 'One wheel for all four corners'),
+    ],
+    parameters: racer.parameters,
+    layout: {
+      skeleton: {
+        front_axle: racer.layout!.skeleton.front_axle!,
+        rear_axle: racer.layout!.skeleton.rear_axle!,
+        middle: { input: { point_mm: [0, 0, { expr: 'ride_height' }] }, intent: why('The middle of the car, at its underside') },
+      },
+      places: {
+        chassis: at('chassis', 0, 0, 'The plate is the floor of the car'),
+        battery_tray: at('battery_tray', 10, 6, 'Low, in the middle'),
+        motor_mount: at('motor_mount', -100, 6, 'Close to the rear axle'),
+        steering_rack: at('steering_rack', 140, 6, 'Between the front wheels'),
+        engine_cover: at('engine_cover', -10, 70, 'Over the battery and the motor'),
+        nose: at('nose', 240, 0, 'Before the plate'),
+        front_wing: at('front_wing', 330, 0, 'Before the nose'),
+        wing_pylon: at('wing_pylon', -170, 6, 'Behind the motor'),
+        rear_wing: at('rear_wing', -170, 76, 'On the pylon'),
+        wheel_fl: wheel('front_axle', 'left'),
+        wheel_fr: wheel('front_axle', 'right'),
+        wheel_rl: wheel('rear_axle', 'left'),
+        wheel_rr: wheel('rear_axle', 'right'),
+      },
+    },
+    history: { undo: [], redo: [] },
+    before: {},
+  };
   // A whole car of thirty parts, with what is bought for it (F-401, F-407):
   // the project panel lists it without a part's details in the way.
   const spots = (id: string, x: number, y: number) =>
@@ -1648,6 +1705,7 @@ export function mockProjects(): Record<string, MockProject> {
     '/projects/floor': floor,
     '/projects/car': car,
     '/projects/racer': racer,
+    '/projects/buggy': buggy,
     '/projects/hinges': hinges,
     '/projects/axle': axle,
     '/projects/enclosure': enclosure,

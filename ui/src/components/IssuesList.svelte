@@ -16,7 +16,8 @@
   // button: the user may print the part as it is, such as with supports, and
   // the row then says so and takes it back (F-900). The first row says how the part lies on the
   // plate, which every check goes by, and which way prints better (F-506).
-  // What a new target did to the parts is listed above them (F-805).
+  // What a new target did to the parts is listed above them (F-805), and in
+  // Assemble mode what holds for the assembly as a whole.
   // The core checks; the panel only shows its checks slice.
   import { getContext, tick, untrack } from 'svelte';
   import type { Actions } from '../lib/actions';
@@ -46,6 +47,7 @@
   import type { View } from '../lib/view.svelte';
   import AcceptForm from './AcceptForm.svelte';
   import ActionButton from './ActionButton.svelte';
+  import AssemblyChecks from './AssemblyChecks.svelte';
   import EditResultLine from './EditResultLine.svelte';
   import PartOrientation from './PartOrientation.svelte';
   import ReportLink from './ReportLink.svelte';
@@ -356,6 +358,9 @@
 </script>
 
 <div class="issues" bind:this={root}>
+  {#if view.mode === 'assemble' && core.parts.length > 0}
+    <section class="part" aria-label={t('assembly.title')}><AssemblyChecks /></section>
+  {/if}
   {#if core.checks.length === 0}
     <p class="empty">{t('checks.empty')}</p>
   {:else}
