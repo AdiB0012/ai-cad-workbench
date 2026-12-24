@@ -409,16 +409,17 @@ fn a_name_that_is_taken_or_no_name_is_refused() {
     assert_eq!(error.field.as_deref(), Some("name"), "{}", error.message);
 }
 
-/// F-904: a correction from a print is for one size, so no slider takes it
-/// to another. The feature's other numbers may move under it.
+/// F-904: a correction from a print that does not say for which size it holds
+/// would go along with a slider, so that size stays a number. The feature's
+/// other numbers may move under it.
 #[test]
-fn a_corrected_size_stays_a_number() {
+fn a_size_stays_a_number_under_a_correction_that_names_none() {
     let mut graph = plate();
     graph["features"][2] = json!({
         "type": "hole", "id": "holes", "intent": "i-1", "on": { "face": "body.end" },
         "kind": "plain", "diameter": "3 mm", "depth": "4 mm",
         "at": [{ "id": "a", "at": ["-25 mm", "-15 mm"] }],
-        "fit_correction": { "printer": "bambu-lab-p1s", "nozzle": "0.4", "material": "pla",
+        "fit_correction": { "printer": "bambu-lab-p1s", "material": "pla",
                             "value": "hole_shrink", "per_side": "0.15 mm" }
     });
     let correction = graph["features"][2]["fit_correction"].clone();
@@ -438,6 +439,43 @@ fn a_corrected_size_stays_a_number() {
     model.done("make_parameter", make("depth_mm", "deep"));
     assert_eq!(model.feature("holes")["depth"], "deep");
     assert_eq!(model.feature("holes")["fit_correction"], correction);
+}
+
+/// F-904: a correction holds at the size it was made at alone, so a slider
+/// leaves it behind. The size may have a name, and nothing moves by it.
+#[test]
+fn a_corrected_size_becomes_a_parameter() {
+    let mut graph = plate();
+    graph["features"][2] = json!({
+        "type": "hole", "id": "holes", "intent": "i-1", "on": { "face": "body.end" },
+        "kind": "plain", "diameter": "3 mm", "depth": "4 mm",
+        "at": [{ "id": "a", "at": ["-25 mm", "-15 mm"] }],
+        "fit_correction": { "printer": "bambu-lab-p1s", "material": "pla", "value": "hole_shrink",
+                            "per_side": "0.15 mm", "at_size": "3 mm" }
+    });
+    let correction = graph["features"][2]["fit_correction"].clone();
+    let target = json!({
+        "printer": { "id": "bambu-lab-p1s" },
+        "material": acw_rules::builtin_material("pla").unwrap().unwrap(),
+        "fit_table": acw_rules::fit::default_table("bambu-lab-p1s", "pla").unwrap().unwrap(),
+    });
+    let mut model = Model::new(
+        ChangeSet::default()
+            .set_target("p1s_pla", target)
+            .set_default_target(Some("p1s_pla"))
+            .set_part("plate", graph),
+    );
+    let build = model.build();
+    assert_eq!(build["features"][2]["diameter_mm"], 3.3);
+    model.done(
+        "make_parameter",
+        json!({ "part": "plate", "id": "holes", "field": "diameter_mm", "name": "bore" }),
+    );
+    assert_eq!(model.feature("holes")["diameter"], "bore");
+    assert_eq!(model.feature("holes")["fit_correction"], correction);
+    assert_eq!(model.build(), build, "the model stays");
+    model.done("set_parameter", json!({ "name": "bore", "value": "4 mm" }));
+    assert_eq!(model.build()["features"][2]["diameter_mm"], 4.0);
 }
 
 /// How many copies a pattern makes is a size too, without a unit.

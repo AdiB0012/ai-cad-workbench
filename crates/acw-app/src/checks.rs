@@ -21,7 +21,7 @@ use acw_tools::{CommandPath, ErrorCode, ToolError};
 use serde::Serialize;
 
 use crate::component_note::ComponentNote;
-use crate::fit_flag::FitFlag;
+use crate::fit_flag::{FitFlag, WaitingCorrection};
 use crate::orientation::OrientationView;
 use crate::target::{MadeFor, of_part};
 use crate::workbench::Failure;
@@ -86,6 +86,9 @@ pub struct PartChecksView {
     /// A note, not a check: the part's fit-table numbers come from a
     /// default table or an older calibration (F-501). It holds no status.
     pub fits: Option<FitFlag>,
+    /// Notes too: the features whose correction from a print does not hold
+    /// at the size they have now (F-904).
+    pub waiting_corrections: Vec<WaitingCorrection>,
     /// Notes too: the bought components in the part whose sizes nobody has
     /// measured, or which the library holds otherwise by now (F-402,
     /// F-414).
@@ -125,16 +128,17 @@ pub fn view(
     let state = path.transactions().state();
     let mut flags = crate::fit_flag::flags(state, catalog);
     let mut notes = crate::component_note::notes(state, catalog.components());
-    let parts: Vec<(String, Option<MadeFor>, OrientationView)> = state
+    let parts: Vec<(String, Option<MadeFor>, OrientationView, _)> = state
         .part_ids()
         .map(|id| {
             let lies = OrientationView::of(state, id);
-            (id.to_string(), of_part(state, id), lies)
+            let waiting = crate::fit_flag::waiting(state, id);
+            (id.to_string(), of_part(state, id), lies, waiting)
         })
         .collect();
     parts
         .into_iter()
-        .map(|(part, made_for, mut orientation)| {
+        .map(|(part, made_for, mut orientation, waiting_corrections)| {
             let fits = flags.remove(&part);
             let components = notes.remove(&part).unwrap_or_default();
             let checks = match &made_for {
@@ -172,6 +176,7 @@ pub fn view(
                         part,
                         made_for,
                         fits,
+                        waiting_corrections,
                         components,
                         orientation,
                     }
@@ -186,6 +191,7 @@ pub fn view(
                     worst: None,
                     error: Some(error),
                     fits,
+                    waiting_corrections,
                     components,
                     orientation,
                 },

@@ -47,6 +47,38 @@ pub struct FitFlag {
     pub ready_corrected: bool,
 }
 
+/// A feature whose correction from the user's print waits (F-904): it was
+/// made at another size than the feature has now. The feature is sized as if
+/// nobody had printed it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct WaitingCorrection {
+    pub feature: String,
+    /// The size the correction was made at, and the one the design gives the
+    /// feature now, in mm.
+    pub made_at_mm: f64,
+    pub now_mm: f64,
+    /// The feature takes the fit table's value meanwhile. A plain hole takes
+    /// none and is drawn as designed.
+    pub from_table: bool,
+}
+
+/// The corrections of `part` that wait, in the order of its features. One
+/// is no longer listed once the user has reported on a print that shows the
+/// feature at the size it has now.
+pub fn waiting(model: &ProjectState, part: &str) -> Vec<WaitingCorrection> {
+    acw_tools::fit_feedback::waiting(model, part)
+        .into_iter()
+        .filter_map(|point| {
+            Some(WaitingCorrection {
+                made_at_mm: point.waits_for_mm?,
+                now_mm: point.design_mm?,
+                from_table: point.basis.from_table,
+                feature: point.feature,
+            })
+        })
+        .collect()
+}
+
 /// The flag of each part that has one, by part.
 pub fn flags(model: &ProjectState, catalog: &Catalog) -> BTreeMap<String, FitFlag> {
     let movable = movable(model, catalog);
@@ -288,5 +320,36 @@ mod tests {
         };
         assert!(correct("pla").is_empty());
         assert_eq!(correct("petg")["plate"].features, ["inserts"]);
+    }
+
+    /// F-904: a correction made at another size waits. The hole takes the
+    /// fit table's value, so it is flagged as any other and has a note of
+    /// its own.
+    #[test]
+    fn a_hole_whose_correction_waits_has_a_note() {
+        let builtin = catalog(Vec::new());
+        let mut model = model(pinned(&builtin));
+        assert_eq!(waiting(&model, "plate"), []);
+        let mut correct_at = |at_size: &str| {
+            let mut plate = model.part("plate").unwrap().clone();
+            plate["features"][2]["fit_correction"] = json!({ "printer": "bambu-lab-p1s",
+                "material": "pla", "value": "hole_shrink", "per_side": "0.25 mm",
+                "at_size": at_size });
+            model
+                .apply(&ChangeSet::default().set_part("plate", plate))
+                .unwrap();
+            (flags(&model, &builtin), waiting(&model, "plate"))
+        };
+        let (flags, waiting) = correct_at("4 mm");
+        assert!(flags.is_empty() && waiting.is_empty());
+        let (flags, waiting) = correct_at("5.6 mm");
+        assert_eq!(flags["plate"].features, ["inserts"]);
+        let inserts = WaitingCorrection {
+            feature: "inserts".into(),
+            made_at_mm: 5.6,
+            now_mm: 4.0,
+            from_table: true,
+        };
+        assert_eq!(waiting, [inserts]);
     }
 }
