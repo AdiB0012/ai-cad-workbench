@@ -10,6 +10,11 @@ pub enum Error {
     MaterialParse { material: String, message: String },
     /// A material parses, but a value in it is not allowed.
     Material { material: String, message: String },
+    /// A component's spec does not parse as TOML, or holds a field the
+    /// spec does not know. `component` names it, such as its file name.
+    ComponentParse { component: String, message: String },
+    /// A component's spec parses, but a value in it is not allowed.
+    Component { component: String, message: String },
     /// A fit table, or a file of default tables, does not parse or holds
     /// a value that is not allowed.
     FitTable { table: String, message: String },
@@ -41,6 +46,10 @@ pub enum Error {
     /// A joint's or a snap fit's layout cannot be built: the message says
     /// why.
     Joint { message: String },
+    /// The app's letters do not read: a broken build (ACW-99).
+    Lettering { message: String },
+    /// A text cannot be drawn: the message says why.
+    Text { message: String },
     /// The user's report of how a printed part fits cannot give a
     /// correction: the message says why (F-904).
     Feedback { message: String },
@@ -55,6 +64,12 @@ impl fmt::Display for Error {
                 write!(f, "material {material} does not parse: {message}")
             }
             Self::Material { material, message } => write!(f, "material {material}: {message}"),
+            Self::ComponentParse { component, message } => {
+                write!(f, "component {component} does not parse: {message}")
+            }
+            Self::Component { component, message } => {
+                write!(f, "component {component}: {message}")
+            }
             Self::FitTable { table, message } => write!(f, "fit table {table}: {message}"),
             Self::Calibration { table, message } => {
                 write!(f, "calibration of {table}: {message}")
@@ -74,7 +89,10 @@ impl fmt::Display for Error {
                 "the tables give no shoulder for bearing {bearing}, so it has no seat; \
                  the bearings with a seat are {seated}"
             ),
-            Self::Joint { message } | Self::Feedback { message } => f.write_str(message),
+            Self::Lettering { message } => write!(f, "lettering: {message}"),
+            Self::Joint { message } | Self::Text { message } | Self::Feedback { message } => {
+                f.write_str(message)
+            }
             Self::NoFitTable { what } => {
                 write!(
                     f,

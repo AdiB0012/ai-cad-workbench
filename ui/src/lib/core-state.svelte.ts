@@ -33,6 +33,8 @@ import type {
   KeysView,
   LastRunView,
   Limits,
+  ComponentDraft,
+  ComponentsView,
   MaterialsView,
   MaterialValues,
   MenuTool,
@@ -169,6 +171,8 @@ export class CoreState {
   get fixPreviewed(): boolean {
     return this.fixes !== null && this.fixes.previewing !== null;
   }
+  /** The component library (F-400, F-402): the core's components slice. */
+  components = $state<ComponentsView>({ components: [], editable: false, error: null });
   /** Each printer and material's fit table, and the calibration coupon (F-501): the core's fits slice. */
   fits = $state<FitsView>({ printers: [], materials: [], tables: [], coupon: { steps_mm: [], peg_mm: 0 }, error: null, library_error: null });
   /** The first-run guide (spec section 7, "First run"): the core's first_run slice. */
@@ -365,6 +369,7 @@ export class CoreState {
     if (set.privacy !== undefined) this.privacy = set.privacy;
     if (set.keys !== undefined) this.keys = set.keys;
     if (set.materials !== undefined) this.materials = set.materials;
+    if (set.components !== undefined) this.components = set.components;
     if (set.printers !== undefined) this.printers = set.printers;
     if (set.models !== undefined) this.models = set.models;
     if (set.preview !== undefined) this.pendingChange = set.preview;
@@ -919,6 +924,16 @@ export class CoreState {
   /** Removes the user's edit of a built-in material, or a material the user added (F-502). */
   removeMaterial(id: string): Promise<boolean> {
     return this.run('materials_remove', { id });
+  }
+
+  /** Saves the user's spec of the component `id`, or adds one without an id (F-402). Resolves to its id, or `null`. */
+  async saveComponent(id: string | null, draft: ComponentDraft): Promise<string | null> {
+    return (await this.change('components_save', { id, draft }))?.id ?? null;
+  }
+
+  /** Removes the user's edit of a built-in component, or a component the user added (F-402). */
+  removeComponent(id: string): Promise<boolean> {
+    return this.run('components_remove', { id });
   }
 
   /**

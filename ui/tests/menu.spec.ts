@@ -92,6 +92,7 @@ test('a fillet, a chamfer and an insert hole made from the menu are tool calls i
     'Snap fit…',
     'Connect with a joint…',
     'Standard part…',
+    'Text…',
     'Shell…',
     'Mirror…',
     'Name the face…',
@@ -388,6 +389,66 @@ test('a snap fit is added from the menu with its use and fit class, never a thic
       },
     },
   ]);
+  expect(errors).toEqual([]);
+});
+
+test('a text is added from the menu, with arrows few keyboards have, and small letters are a warning (ACW-99)', async ({ page }, info) => {
+  const { errors } = await open(page);
+  await openGearbox(page);
+  await menuAt(page, TOP);
+  await menu(page).getByRole('menuitem', { name: 'Text…', exact: true }).click();
+  const form = page.getByRole('dialog', { name: 'Text' });
+  const words = form.getByLabel('Text', { exact: true });
+  await expect(words).toBeFocused();
+  // An arrow goes in where the cursor stands.
+  await words.fill('front');
+  await words.press('Home');
+  await form.getByRole('button', { name: 'Insert an arrow to the left' }).click();
+  await expect(words).toHaveValue('←front');
+  await expect(words).toBeFocused();
+  await page.keyboard.type(' ');
+  await expect(words).toHaveValue('← front');
+  await expect(form.getByLabel('Style').getByRole('option')).toHaveText([
+    'Choose…',
+    'Engraved: cut into the face',
+    'Raised: standing out of the face',
+  ]);
+  await form.getByLabel('Style').selectOption({ label: 'Engraved: cut into the face' });
+  await form.getByLabel('Letter height').fill('1,5');
+  await expect(form.getByRole('button', { name: 'Add' })).toBeDisabled();
+  await form.getByLabel('Depth').fill('0.6');
+  // The text starts at the origin of the face, and stands at one point.
+  await expect(form.getByLabel('Position X')).toHaveValue('0');
+  await expect(form.getByRole('button', { name: 'Another position' })).toHaveCount(0);
+  await form.getByLabel('Position X').fill('30');
+  await expect(form.getByLabel('Angle')).toHaveAccessibleDescription('Counter-clockwise; 0 is upright on a wall');
+  await form.getByLabel('Alignment').selectOption({ label: 'Starts at the position' });
+  await page.screenshot({ path: info.outputPath('text.png') });
+  await form.getByRole('button', { name: 'Add' }).click();
+  await expect(form).toHaveCount(0);
+  await expect(feature(page, 'motor_mount.text_1')).toHaveAttribute('aria-selected', 'true');
+  expect(await sent(page, 'edit_call')).toMatchObject([
+    {
+      tool: 'add_text',
+      input: {
+        part: 'motor_mount',
+        id: 'text_1',
+        intent: 'Text',
+        on: { face: 'base.end' },
+        text: '← front',
+        style: 'engraved',
+        height_mm: 1.5,
+        depth_mm: 0.6,
+        align: 'left',
+        at_mm: [30, 0],
+      },
+    },
+  ]);
+  // Letters of 1.5 mm are too small for a 0.4 mm nozzle: a warning, no refusal.
+  const row = page.locator('li[data-check="text_size"]');
+  await expect(row).toHaveAttribute('data-status', 'warn');
+  await expect(row).toContainText('Letters 1.50 mm');
+  await expect(row).toContainText('Make them 4.00 mm high or more.');
   expect(errors).toEqual([]);
 });
 

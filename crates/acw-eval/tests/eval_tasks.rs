@@ -322,6 +322,15 @@ fn a_wrong_answer_fails_the_check_that_names_the_mistake() {
     });
     assert_eq!(failed(&result), ["slicer"]);
 
+    // The wrong letter on the right foot (ACW-99): the plan asserts sizes and
+    // the hole, which no letter changes.
+    let result = planted.run(&mut h, "marked-feet", |a| {
+        let calls = a.replies.iter_mut().flat_map(|r| &mut r.calls);
+        let mut texts = calls.filter(|c| c.tool == "add_text");
+        texts.next_back().unwrap().input["text"] = json!("L");
+    });
+    assert_eq!(failed(&result), ["feature text x1", "volume 4884.8 mm³"]);
+
     // Two holes of different kinds, each right, but not where they belong.
     let result = planted.run(&mut h, "captive-nut-strap", |a| {
         input(a, "add_hole", Some("screw"))["at"][0]["at_mm"] = json!([10, 0]);

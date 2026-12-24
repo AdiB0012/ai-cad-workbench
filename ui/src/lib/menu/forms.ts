@@ -108,6 +108,11 @@ function decides(deciding: string[], name: string, kind: FieldKind): boolean {
   return kind.kind === 'choice' && deciding.includes(name);
 }
 
+/** Whether a field says where on the face the feature goes. */
+function isPlace(kind: FieldKind): boolean {
+  return kind.kind === 'position' || kind.kind === 'point';
+}
+
 /**
  * Tools whose schema alone makes no right form. `place_part` without `on`
  * takes the part out of its place, and no short form asks for a place on
@@ -158,7 +163,7 @@ export function formFor(tool: MenuTool, target: Target): ToolForm | null {
   }
   // What decides the other fields comes first, and a position last.
   const first = deciding(schema);
-  const place = ({ name, kind }: AskedField) => (decides(first, name, kind) ? 0 : kind.kind === 'position' ? 2 : 1);
+  const place = ({ name, kind }: AskedField) => (decides(first, name, kind) ? 0 : isPlace(kind) ? 2 : 1);
   asks.sort((a, b) => place(a) - place(b));
   return { tool, target, field, value: valueFor(field, fields[field]!, target.references)!, asks, needs: [] };
 }
@@ -248,7 +253,7 @@ export function barForm(tool: MenuTool, target: Target, group: string | null = n
   // Picks come first, then what decides the other fields, and a position last.
   const first = deciding(tool.input);
   const place = ({ name, kind }: AskedField) =>
-    kind.kind === 'pick' ? 0 : decides(first, name, kind) ? 1 : kind.kind === 'position' ? 3 : 2;
+    kind.kind === 'pick' ? 0 : decides(first, name, kind) ? 1 : isPlace(kind) ? 3 : 2;
   asks.sort((a, b) => place(a) - place(b));
   return { tool, target, field: null, value: null, asks, needs };
 }
@@ -263,6 +268,7 @@ const ORDER = [
   'add_snap_fit',
   'add_joint',
   'add_standard_part',
+  'add_text',
   'add_shell',
   'add_mirror',
   'add_revolve',
@@ -283,21 +289,23 @@ export function formsFor(tools: MenuTool[], target: Target | null): ToolForm[] {
     .sort((a, b) => rank(a) - rank(b) || a.tool.name.localeCompare(b.tool.name));
 }
 
-/** What the user has typed, by field. Positions are the X and Y of each, one after the other; `features` and `profiles` the ticked ids. */
+/** What the user has typed, by field. Positions are the X and Y of each, one after the other, and a point its own two; `features` and `profiles` the ticked ids. */
 export type Values = Record<string, string | boolean | string[]>;
 
-/** The feature types a mirror copies from its body (Appendix B, 4.3). It also copies a standard part, which has no body. */
+/** The feature types a pattern or a mirror copies from its body (Appendix B, 4.3). It also copies a standard part, which has no body. */
 const COPIED = ['extrude', 'revolve', 'loft', 'sweep', 'hole', 'pin', 'alignment_pin', 'dovetail', 'snap_fit', 'split_joint', 'pattern', 'mirror'];
 
 /**
  * The features of `part` that a field naming one offers, by id: the
- * sketches, or what a mirror on the form's body copies. A suppressed one
+ * sketches, or what a pattern or a mirror on the form's body copies. Only a
+ * pattern copies a text, since nobody reads a mirrored one. A suppressed one
  * makes nothing to use or copy (F-107).
  */
 export function choicesOf(kind: 'sketch' | 'sketches' | 'features', form: ToolForm, part: PartView | undefined): string[] {
+  const kinds = form.tool.name === 'add_mirror' ? COPIED : [...COPIED, 'text'];
   const copied = (f: FeatureView) =>
     f.kind === 'standard_part' ||
-    (COPIED.includes(f.kind) && f.inputs.operation !== 'intersect' && (f.inputs.body ?? MAIN_BODY) === form.target.body);
+    (kinds.includes(f.kind) && f.inputs.operation !== 'intersect' && (f.inputs.body ?? MAIN_BODY) === form.target.body);
   return (part?.features ?? [])
     .filter((f) => !f.suppressed && (kind === 'features' ? copied(f) : f.kind === 'sketch'))
     .map((f) => f.id);
@@ -336,7 +344,8 @@ function alwaysNeeded(form: ToolForm): string[] {
  * What the form starts with: the feature's id, `reason` as why it exists,
  * the first word of a choice that decides which fields follow, what is
  * picked in the view, and the one thing a field it needs can be, such as
- * the part's only sketch. Every other field starts empty.
+ * the part's only sketch. A point starts at the origin of the face's frame,
+ * as a shape does. Every other field starts empty.
  */
 export function startValues(form: ToolForm, part: PartView | undefined, reason: string): Values {
   const values: Values = { id: freeId(form.tool, part?.features ?? []), intent: reason };
@@ -347,6 +356,7 @@ export function startValues(form: ToolForm, part: PartView | undefined, reason: 
     if (kind.kind === 'switch') values[name] = false;
     else if (kind.kind === 'features' || kind.kind === 'sketches') values[name] = [];
     else if (kind.kind === 'position') values[name] = ['', ''];
+    else if (kind.kind === 'point') values[name] = ['0', '0'];
     else if (kind.kind === 'choice') values[name] = start(name, kind.options);
     else if (kind.kind === 'sketch') values[name] = start(name, choicesOf('sketch', form, part));
     else if (kind.kind === 'base') values[name] = takesPick(form, name) ? PICKED : '';
@@ -392,9 +402,10 @@ function given(form: ToolForm, { name, kind }: AskedField, values: Values, param
   if (typed === true) return typed;
   if (Array.isArray(typed)) {
     if (kind.kind === 'sketches') return typed.length > 1 ? typed : undefined;
-    if (kind.kind !== 'position') return typed.length > 0 ? typed : undefined;
+    if (!isPlace(kind)) return typed.length > 0 ? typed : undefined;
     if (typed.some((text) => text.trim() === '')) return undefined;
-    return pairsOf(typed).map((at, i) => ({ id: `p${i + 1}`, at_mm: at.map((text) => quantityValue(text, parameters)) }));
+    const points = pairsOf(typed).map((at) => at.map((text) => quantityValue(text, parameters)));
+    return kind.kind === 'point' ? points[0] : points.map((at_mm, i) => ({ id: `p${i + 1}`, at_mm }));
   }
   const text = typed.trim();
   // A word picked while the field still offered it is not sent.

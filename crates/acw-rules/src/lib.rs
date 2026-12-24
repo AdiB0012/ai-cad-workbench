@@ -15,6 +15,9 @@
 //!   their sources, and the ids of the materials the user adds.
 //! - [`catalog`]: the materials the user sees, built-in, edited and
 //!   added, from the rows of the library database.
+//! - [`component`]: a bought component to design around (F-402), such as a
+//!   motor or a servo: its sizes, its mounting holes, and what each value
+//!   rests on.
 //! - [`fit`]: fit tables (F-501), with the default table every built-in
 //!   printer ships per built-in material, and the calibration that turns
 //!   a fit-test coupon report into a measured table.
@@ -30,6 +33,8 @@
 //! - [`split`]: the joints that connect the pieces of a split part (F-507):
 //!   the profile and the numbers of each end, and what each kind of joint
 //!   is good for and how it is sized for a cut.
+//! - [`lettering`]: the letters of a text on a part, as lines and arcs, and
+//!   how a line of them is laid out.
 //! - [`feedback`]: fit corrections from a print (F-904), for one feature
 //!   or for the whole fit table.
 //! - [`printability`]: the limits of the printability checks (F-504),
@@ -41,17 +46,19 @@
 //!   settings, as an estimate (F-600).
 //!
 //! A project pins the material it builds with in `targets.lock`, values
-//! included (AD-13). The materials the user edits and adds live in the
-//! library database (`acw-store`), which keeps their TOML; this crate
-//! checks what it means.
+//! included (AD-13). The materials and components the user edits and adds
+//! live in the library database (`acw-store`), which keeps their TOML;
+//! this crate checks what it means.
 
 pub mod catalog;
+pub mod component;
 pub mod edit;
 pub mod error;
 pub mod feedback;
 pub mod fit;
 pub mod hole;
 pub mod joint;
+pub mod lettering;
 pub mod mass;
 pub mod material;
 pub mod orientation;

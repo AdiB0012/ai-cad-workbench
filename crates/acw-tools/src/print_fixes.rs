@@ -29,7 +29,8 @@
 //! - A fillet that hangs over the plate becomes a chamfer of the same size,
 //!   which leans at 45 degrees and prints without support.
 //! - A wall that is too thin grows to what the material and the nozzle need,
-//!   where one number is that wall's thickness.
+//!   where one number is that wall's thickness, and a text that is too small to
+//!   the height its letters need.
 //! - A counterbore that opens downward gets a sacrificial bridge
 //!   ([`acw_rules::hole::sacrificial_mm`]).
 //! - The part is turned: the best-scored way to lie that has no such finding
@@ -420,12 +421,17 @@ impl FindingSearch {
                 candidates.extend(self.chamfers(&faces));
                 candidates.extend(self.bridges(&faces));
             }
-            Check::MinWall | Check::SmallestFeature => candidates.extend(self.thicker(&faces)),
+            Check::MinWall | Check::SmallestFeature | Check::TextSize => {
+                candidates.extend(self.thicker(&faces));
+            }
             Check::Island | Check::TrappedVolume | Check::BuildVolume | Check::SharpCorner => {}
         }
         candidates.sort_by_key(|c| c.kind);
         self.waiting = candidates.into_iter().map(Next::Try).collect();
-        self.waiting.push_back(Next::Ways);
+        // A text is as small whichever way it lies.
+        if self.finding.check != Check::TextSize {
+            self.waiting.push_back(Next::Ways);
+        }
         Ok(())
     }
 
@@ -879,16 +885,21 @@ impl FindingSearch {
     // ---- Thicker walls -----------------------------------------------------
 
     /// Thin walls as thick as the material and the nozzle need them, where
-    /// one number is the wall's thickness.
+    /// one number is the wall's thickness, or a text as high as it must be to
+    /// be read.
     fn thicker(&self, faces: &[FaceName]) -> Vec<Candidate> {
         let Some(measured) = self.finding.value_mm else {
             return Vec::new();
         };
         // One fix clears both checks of the same wall.
+        let same: &[Check] = match self.finding.check {
+            Check::TextSize => &[Check::TextSize],
+            _ => &[Check::MinWall, Check::SmallestFeature],
+        };
         let wanted = self
             .before
             .iter()
-            .filter(|r| matches!(r.check, Check::MinWall | Check::SmallestFeature))
+            .filter(|r| same.contains(&r.check))
             .filter_map(|r| r.limit_mm)
             .fold(0.0, f64::max);
         let mut numbers: Vec<Number> = Vec::new();
@@ -931,7 +942,8 @@ impl FindingSearch {
         })
     }
 
-    /// The numbers that may be the thickness of the wall `face` belongs to.
+    /// The numbers that may be the thickness of the wall `face` belongs to, or
+    /// the height of its text.
     fn numbers(&self, face: &FaceName) -> Vec<Number> {
         let Tail::Role(role) = &face.tail else {
             return Vec::new();
@@ -943,6 +955,9 @@ impl FindingSearch {
                 .into_iter()
                 .collect()
         };
+        if self.finding.check == Check::TextSize {
+            return own("text", "height");
+        }
         match role {
             Role::Inner(_) => own("shell", "thickness"),
             Role::Start | Role::End => own("extrude", "distance"),

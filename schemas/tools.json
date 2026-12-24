@@ -18,13 +18,14 @@
             "trapped_volume",
             "min_wall",
             "smallest_feature",
+            "text_size",
             "sharp_corner",
             "build_volume"
           ],
           "type": "string"
         },
         "count": {
-          "description": "How many there are: of island the places that start in mid-air, of\ntrapped_volume the hollows, of sharp_corner the pairs of faces that\nmeet at one.",
+          "description": "How many there are: of island the places that start in mid-air, of\ntrapped_volume the hollows, of text_size the texts too small, of\nsharp_corner the pairs of faces that meet at one.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
@@ -392,6 +393,7 @@
             "trapped_volume",
             "min_wall",
             "smallest_feature",
+            "text_size",
             "sharp_corner",
             "build_volume"
           ],
@@ -1289,6 +1291,7 @@
               "trapped_volume",
               "min_wall",
               "smallest_feature",
+              "text_size",
               "sharp_corner",
               "build_volume"
             ],
@@ -1336,6 +1339,7 @@
               "trapped_volume",
               "min_wall",
               "smallest_feature",
+              "text_size",
               "sharp_corner",
               "build_volume"
             ],
@@ -2038,7 +2042,7 @@
           },
           "width_mm": {
             "$ref": "#/$defs/positive_length_mm",
-            "description": "The width at the face, the same for both ends; 4 times the depth\nwhen left out. The tail widens from there along 60 degree flanks."
+            "description": "The width at the face, the same for both ends; 4 times the depth\nwhen left out."
           }
         },
         "required": [
@@ -4508,7 +4512,7 @@
             "$ref": "#/$defs/id"
           },
           "end": {
-            "description": "hook: the arms with their barbs, standing out of the face. catch:\nthe pockets the barbs drop into, cut into the face of the mating\npart.",
+            "description": "The hooks stand out of the face; the catches are cut into the face\nof the mating part.",
             "oneOf": [
               {
                 "const": "hook",
@@ -4550,7 +4554,7 @@
           },
           "length_mm": {
             "$ref": "#/$defs/positive_length_mm",
-            "description": "How far the barb's square underside stands from the face: the\nlength of arm that bends. The lead runs on past it to the arm's\ntip. Both ends take the same, so they stay a pair, though a catch's\nsize does not depend on it."
+            "description": "How far the barb's square underside stands from the face: the\nlength of arm that bends. The lead runs on past it to the arm's\ntip. The same for both ends."
           },
           "on": {
             "$ref": "#/$defs/face_ref",
@@ -4568,7 +4572,7 @@
             "description": "How far the barb reaches past the arm, the same for both ends: how\nfar the arm bends as it snaps in. The rules engine makes the catch\ndeeper by the fit."
           },
           "use": {
-            "description": "once: snapped in and left, sized to the strain limit. repeated:\nopened again and again, sized to 60 % of it.",
+            "description": "The arm is sized to the strain limit, for repeated use to 60 % of it.",
             "oneOf": [
               {
                 "const": "once",
@@ -5200,6 +5204,191 @@
         "KERNEL_FAILED"
       ],
       "example": {
+        "input": {
+          "at_mm": [
+            0,
+            10
+          ],
+          "depth_mm": 0.6,
+          "height_mm": 6,
+          "id": "side",
+          "intent": "Tells the left bracket from the right one",
+          "on": {
+            "face": "plate.end"
+          },
+          "part": "bracket_left",
+          "style": "engraved",
+          "text": "L"
+        },
+        "measure": {
+          "bbox_mm": {
+            "max": [
+              30.0,
+              20.0,
+              6.0
+            ],
+            "min": [
+              -30.0,
+              -20.0,
+              0.0
+            ],
+            "size": [
+              60.0,
+              40.0,
+              6.0
+            ]
+          },
+          "detail_mm": 0.9522,
+          "faces_made": [
+            "side.wall",
+            "side.floor"
+          ],
+          "volume_change_mm3": -5.7,
+          "volume_mm3": 14394.3,
+          "width_mm": 3.8304
+        }
+      },
+      "executor": [
+        "rules",
+        "worker"
+      ],
+      "fit_critical": false,
+      "group": "modeling",
+      "id": "add_text@1",
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "align": {
+            "description": "What of the text is at `at_mm`. Default: center.",
+            "enum": [
+              "left",
+              "center",
+              "right",
+              null
+            ],
+            "type": "string"
+          },
+          "angle_deg": {
+            "$ref": "#/$defs/angle_deg",
+            "description": "Counter-clockwise. At 0, text stands upright on a wall, and runs\nalong the frame's x axis elsewhere."
+          },
+          "at_mm": {
+            "$ref": "#/$defs/point_mm",
+            "description": "In the face's frame, at half a capital's height."
+          },
+          "body": {
+            "$ref": "#/$defs/id"
+          },
+          "depth_mm": {
+            "$ref": "#/$defs/positive_length_mm",
+            "description": "Into the face, or out of it."
+          },
+          "height_mm": {
+            "$ref": "#/$defs/positive_length_mm",
+            "description": "A capital's height."
+          },
+          "id": {
+            "$ref": "#/$defs/id"
+          },
+          "intent": {
+            "$ref": "#/$defs/intent"
+          },
+          "on": {
+            "$ref": "#/$defs/face_ref"
+          },
+          "part": {
+            "$ref": "#/$defs/id"
+          },
+          "style": {
+            "enum": [
+              "engraved",
+              "raised"
+            ],
+            "type": "string"
+          },
+          "text": {
+            "description": "One line. ← ↑ → ↓ are arrows.",
+            "maxLength": 60,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "part",
+          "id",
+          "intent",
+          "on",
+          "text",
+          "style",
+          "height_mm",
+          "depth_mm",
+          "at_mm"
+        ],
+        "type": "object"
+      },
+      "measure": {
+        "additionalProperties": false,
+        "properties": {
+          "bbox_mm": {
+            "$ref": "#/$defs/bbox_mm"
+          },
+          "detail_mm": {
+            "description": "The thinnest stroke or hole of its letters",
+            "format": "double",
+            "type": "number"
+          },
+          "faces_made": {
+            "description": "Names the feature made (Appendix B, 5.1)",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "volume_change_mm3": {
+            "format": "double",
+            "type": "number"
+          },
+          "volume_mm3": {
+            "description": "Volume of the part's body after the change",
+            "format": "double",
+            "type": "number"
+          },
+          "width_mm": {
+            "description": "From the left edge of the first letter to the right edge of the last",
+            "format": "double",
+            "type": "number"
+          }
+        },
+        "required": [
+          "volume_mm3",
+          "volume_change_mm3",
+          "bbox_mm",
+          "faces_made",
+          "width_mm",
+          "detail_mm"
+        ],
+        "type": "object"
+      },
+      "name": "add_text",
+      "requirements": [
+        "F-101",
+        "F-902"
+      ],
+      "risk": "safe",
+      "summary": "Engraves or raises a label, a number or an arrow on a flat face (ACW-99). All of it must lie on the face. A mirror refuses text: give the other side its own.",
+      "version": 1
+    },
+    {
+      "effect": "propose",
+      "errors": [
+        "INVALID_INPUT",
+        "LIMIT_EXCEEDED",
+        "WORKER_CRASHED",
+        "REF_NOT_FOUND",
+        "REF_AMBIGUOUS",
+        "KERNEL_FAILED"
+      ],
+      "example": {
         "input": {},
         "measure": {
           "parts": [
@@ -5465,6 +5654,7 @@
                 "trapped_volume",
                 "min_wall",
                 "smallest_feature",
+                "text_size",
                 "sharp_corner",
                 "build_volume"
               ],
@@ -5515,6 +5705,7 @@
                 "trapped_volume",
                 "min_wall",
                 "smallest_feature",
+                "text_size",
                 "sharp_corner",
                 "build_volume"
               ],
@@ -5558,6 +5749,7 @@
                     "trapped_volume",
                     "min_wall",
                     "smallest_feature",
+                    "text_size",
                     "sharp_corner",
                     "build_volume"
                   ],
@@ -8805,6 +8997,7 @@
                 "add_snap_fit",
                 "add_standard_part",
                 "add_sweep",
+                "add_text",
                 "apply_calibration",
                 "create_part",
                 "delete_feature",

@@ -44,6 +44,8 @@ function sizeText(size: FixSize, t: Translate): string {
     length: 'fix.size.length',
     d: 'fix.size.diameter',
     across_flats: 'fix.size.acrossFlats',
+    height: 'fix.size.height',
+    depth: 'fix.size.depth',
   };
   const name = size.parameter ?? t(names[size.field] ?? 'fix.size.distance', { feature: size.feature ?? '' });
   const mm = new Intl.NumberFormat(locale(), { maximumFractionDigits: 3, useGrouping: false });

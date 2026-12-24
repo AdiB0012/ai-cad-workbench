@@ -1,0 +1,104 @@
+{
+  "bodies": {
+    "main": {
+      "area_centre_mm": [
+        28.468935,
+        14.386863,
+        2.504425
+      ],
+      "area_inertia_mm4": [
+        416297.377576,
+        1364578.594307,
+        1734633.725242,
+        74379.018161,
+        173.004423,
+        1.626054
+      ],
+      "area_mm2": 4279.180419,
+      "bbox_mm": {
+        "max": [
+          60.0,
+          30.0,
+          5.0
+        ],
+        "min": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "size": [
+          60.0,
+          30.0,
+          5.0
+        ]
+      },
+      "centre_mm": [
+        28.541442,
+        14.455478,
+        2.498537
+      ],
+      "edges": 63,
+      "faces": 24,
+      "inertia_mm5": [
+        638496.338353,
+        2370619.255178,
+        2973670.767643,
+        124877.811201,
+        -116.797151,
+        -1.474112
+      ],
+      "names": {
+        "plate.end": 1,
+        "plate.side[inner]": 1,
+        "plate.side[nose]": 1,
+        "plate.side[outer]": 1,
+        "plate.side[slant]": 1,
+        "plate.side[tail]": 1,
+        "plate.start": 1,
+        "side.floor": 1,
+        "side.wall": 16
+      },
+      "solids": 1,
+      "volume_mm3": 8514.339047
+    }
+  },
+  "features": [
+    {
+      "faces_made": [],
+      "id": "outline"
+    },
+    {
+      "faces_made": [
+        "plate.end",
+        "plate.side[inner]",
+        "plate.side[nose]",
+        "plate.side[outer]",
+        "plate.side[slant]",
+        "plate.side[tail]",
+        "plate.start"
+      ],
+      "id": "plate"
+    },
+    {
+      "faces_made": [
+        "side.floor",
+        "side.wall"
+      ],
+      "id": "side"
+    }
+  ],
+  "part": "skid_left",
+  "references": [
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "feature": "side",
+      "kind": "plane",
+      "reference": "plate.end"
+    }
+  ]
+}

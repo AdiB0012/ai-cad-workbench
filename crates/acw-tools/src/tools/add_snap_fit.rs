@@ -35,9 +35,8 @@ pub struct AddSnapFitInput {
     pub on: FaceRef,
     /// Where each hook's arm stands, or where each catch's middle is.
     pub at: HoleAt,
-    /// hook: the arms with their barbs, standing out of the face. catch:
-    /// the pockets the barbs drop into, cut into the face of the mating
-    /// part.
+    /// The hooks stand out of the face; the catches are cut into the face
+    /// of the mating part.
     #[schemars(with = "SnapEndSchema")]
     pub end: SnapEnd,
     /// An angle in the face's frame: 0 along its x axis, 90 along its y
@@ -47,8 +46,7 @@ pub struct AddSnapFitInput {
     pub toward_deg: Angle,
     /// How far the barb's square underside stands from the face: the
     /// length of arm that bends. The lead runs on past it to the arm's
-    /// tip. Both ends take the same, so they stay a pair, though a catch's
-    /// size does not depend on it.
+    /// tip. The same for both ends.
     pub length_mm: PositiveLength,
     /// The arm's width across its bending, the same for both ends; 5 mm or
     /// more prints well. The rules engine makes the catch wider by the fit.
@@ -57,8 +55,7 @@ pub struct AddSnapFitInput {
     /// far the arm bends as it snaps in. The rules engine makes the catch
     /// deeper by the fit.
     pub undercut_mm: PositiveLength,
-    /// once: snapped in and left, sized to the strain limit. repeated:
-    /// opened again and again, sized to 60 % of it.
+    /// The arm is sized to the strain limit, for repeated use to 60 % of it.
     #[serde(rename = "use")]
     #[schemars(with = "SnapUseSchema")]
     pub use_: SnapUse,

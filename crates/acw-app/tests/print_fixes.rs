@@ -529,6 +529,24 @@ fn a_wall_does_not_grow_into_the_next_one() {
     }
 }
 
+/// A text too small to be read gets the height its letters need. Lying
+/// another way does not help it, so that is not tried.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn a_small_text_grows_to_the_height_its_letters_need() {
+    let scratch = tempfile::tempdir().unwrap();
+    let mut path = printing(scratch.path());
+    let text = json!({ "id": "label", "intent": "Which side it is", "on": { "face": "plate.end" },
+                       "text": "L", "style": "engraved", "height_mm": 3, "depth_mm": 0.4,
+                       "at_mm": [20, 10] });
+    plate(&mut path, "labelled", &[("add_text", text)]);
+    let now = checked(&mut path, &json!({ "part": "labelled" }));
+    let needed = number(&now, "text_size", "limit_mm");
+    assert!(needed > 3.0);
+    let taller = format!("Set label's height to {needed} mm instead of 3 mm");
+    offers(&mut path, "labelled", "text_size", &[&taller]);
+}
+
 /// An alias of a rounding points at the chamfer that takes its place.
 #[test]
 #[ignore = "needs the geometry worker's Python in ACW_PYTHON"]

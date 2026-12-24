@@ -318,8 +318,8 @@ impl ActionLog for SessionLog {
 /// The fields of the tools that hold what somebody wrote, in words. A test
 /// goes through every tool: a new field without a pattern goes here, or
 /// into [`PLAIN`] when it holds an id, a number or an expression.
-const WRITTEN: [&str; 8] = [
-    "default", "intent", "note", "options", "question", "reason", "steps", "summary",
+const WRITTEN: [&str; 9] = [
+    "default", "intent", "note", "options", "question", "reason", "steps", "summary", "text",
 ];
 
 /// The other fields of the tools that take any text: ids, sizes and

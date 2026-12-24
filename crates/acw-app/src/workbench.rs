@@ -18,11 +18,13 @@ use std::sync::{Arc, PoisonError};
 
 use acw_print::PrinterProfile;
 use acw_rules::Values;
+use acw_rules::component::edit::Draft;
 use acw_store::{Library, Opened, Opening, Project, Recovery, Session};
 
 use crate::assembly::{ElementView, PlaceView, Stood};
 use crate::chat::{ChatView, to_agent};
 use crate::chats::{Chats, ChatsView};
+use crate::components::{Components, ComponentsView};
 use crate::first_run::FirstRun;
 use crate::fixes::{Failed, FixesView};
 use crate::keys::{KeyStatus, KeysView};
@@ -112,6 +114,9 @@ pub struct Slices {
     /// The built-in printers, the ones imported from a slicer, and which
     /// one new projects start with (F-500).
     pub printers: PrintersView,
+    /// The component library: the built-in components, the user's edits and
+    /// the ones the user added (F-400, F-402).
+    pub components: ComponentsView,
     /// What the assistant's replies cost, per provider and project, with
     /// the budgets and prices (F-305).
     pub costs: crate::costs::CostsView,
@@ -831,6 +836,8 @@ pub struct Workbench {
     /// The printers; the materials' library keeps the imported ones
     /// (F-500).
     printers: Printers,
+    /// The components; the materials' library keeps the user's (F-400).
+    components: Components,
     /// What the assistant's replies cost (F-305).
     costs: crate::costs::Costs,
     /// What `set_target` pins from: the printers, materials and calibrated
@@ -946,6 +953,7 @@ impl Workbench {
             fits: crate::calibration::FitsView::default(),
             materials: Materials::new(),
             printers: Printers::new(),
+            components: Components::new(),
             costs: crate::costs::Costs::default(),
             catalog: SharedCatalog::default(),
             programs: Programs::default(),
@@ -1061,6 +1069,8 @@ impl Workbench {
         };
         // F-500: and the printers imported from a slicer.
         self.printers.load(self.materials.shared_library());
+        // F-400: and the user's components.
+        self.components.load(self.materials.shared_library());
         // NF-12: and which conversation files this app wrote.
         self.chats
             .ask_whose(self.materials.shared_library(), &mut self.chat);
@@ -1353,6 +1363,27 @@ impl Workbench {
         let removed = self.materials.remove(id);
         self.restock();
         removed
+    }
+
+    /// Saves the user's `draft` for the component `id`, or as a new one
+    /// without an id, and answers its id (F-402). A project that holds the
+    /// component keeps the spec it pinned.
+    pub fn component_save(&mut self, id: Option<&str>, draft: Draft) -> Result<String, Failure> {
+        let library = self
+            .materials
+            .shared_library()
+            .map_err(crate::components::unavailable)?;
+        self.components.save(library, id, draft)
+    }
+
+    /// Removes the user's edit of a built-in component, or a component the
+    /// user added (F-402).
+    pub fn component_remove(&mut self, id: &str) -> Result<(), Failure> {
+        let library = self
+            .materials
+            .shared_library()
+            .map_err(crate::components::unavailable)?;
+        self.components.remove(library, id)
     }
 
     /// What stops the geometry worker's calls of a stopped turn; the
@@ -3077,6 +3108,7 @@ impl Workbench {
         slices.keys = crate::keys::view(&self.keys);
         slices.materials = self.materials.view();
         slices.printers = self.printers.view(self.settings.printer.as_deref());
+        slices.components = self.components.view();
         slices.models = crate::models::view(
             &self.settings.models,
             self.model_error.as_ref(),
@@ -3179,6 +3211,7 @@ impl Workbench {
                     models: ModelsView::default(),
                     materials: MaterialsView::default(),
                     printers: PrintersView::default(),
+                    components: ComponentsView::default(),
                     preview: self.pending(open),
                     fixes: self.failed.as_ref().map(Failed::view),
                     fits: crate::calibration::FitsView::default(),

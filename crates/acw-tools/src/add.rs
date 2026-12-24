@@ -36,6 +36,7 @@ use crate::tools::add_pin::AddPinInput;
 use crate::tools::add_sketch::AddSketchInput;
 use crate::tools::add_snap_fit::AddSnapFitInput;
 use crate::tools::add_standard_part::AddStandardPartInput;
+use crate::tools::add_text::AddTextInput;
 use crate::tools::create_part::{CreatePartInput, PartMeasure};
 use crate::tools::edit_sketch::EditSketchInput;
 
@@ -268,6 +269,30 @@ pub fn dovetail(
         }
     }
     fit_measure(&mut outcome, &fits, input.id.as_str());
+    Ok(outcome)
+}
+
+/// `add_text@1` (ACW-99): as [`feature`], with how wide the text is and its
+/// thinnest detail, which the rules engine gives with its letters (AD-04).
+pub fn text(
+    input: &AddTextInput,
+    ctx: &Context,
+    model: &ProjectState,
+) -> Result<Outcome, ToolError> {
+    let added = added("text", input, ctx, model)?;
+    let built = built(model, &added);
+    let mut outcome = rebuilt(added, false);
+    // Without a request, the gate refuses the change and says why.
+    let Some((request, _)) = built else {
+        return Ok(outcome);
+    };
+    if let Some(Value::Object(text)) = feature_in(&request, input.id.as_str()) {
+        for key in ["width_mm", "detail_mm"] {
+            if let Some(value) = text.get(key) {
+                outcome.measure.insert(key.into(), value.clone());
+            }
+        }
+    }
     Ok(outcome)
 }
 

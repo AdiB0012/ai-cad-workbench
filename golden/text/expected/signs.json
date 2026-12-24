@@ -1,0 +1,195 @@
+{
+  "bodies": {
+    "main": {
+      "area_centre_mm": [
+        -0.20077,
+        -0.029197,
+        10.142339
+      ],
+      "area_inertia_mm4": [
+        5164771.226188,
+        10271018.204056,
+        13450552.269873,
+        -41928.991228,
+        13251.384524,
+        -5384.868644
+      ],
+      "area_mm2": 13484.643981,
+      "bbox_mm": {
+        "max": [
+          40.0,
+          25.0,
+          20.6
+        ],
+        "min": [
+          -40.0,
+          -25.0,
+          0.0
+        ],
+        "size": [
+          80.0,
+          50.0,
+          20.6
+        ]
+      },
+      "centre_mm": [
+        0.014479,
+        0.018875,
+        9.999408
+      ],
+      "edges": 1845,
+      "faces": 650,
+      "inertia_mm5": [
+        19309585.987868,
+        45291207.490217,
+        59268238.766917,
+        22474.173389,
+        -5732.061639,
+        -11811.688185
+      ],
+      "names": {
+        "back.floor": 4,
+        "back.wall": 64,
+        "block.end": 10,
+        "block.side[block.east]": 1,
+        "block.side[block.north]": 1,
+        "block.side[block.south]": 2,
+        "block.side[block.west]": 1,
+        "block.start": 1,
+        "front.floor": 5,
+        "front.wall": 109,
+        "number.floor": 1,
+        "number.wall": 46,
+        "numbers[1]/number.floor": 1,
+        "numbers[1]/number.wall": 46,
+        "numbers[2]/number.floor": 1,
+        "numbers[2]/number.wall": 46,
+        "title.outer": 227,
+        "title.top": 8,
+        "up.floor": 3,
+        "up.wall": 73
+      },
+      "solids": 1,
+      "volume_mm3": 79950.020172
+    }
+  },
+  "features": [
+    {
+      "faces_made": [],
+      "id": "outline"
+    },
+    {
+      "faces_made": [
+        "block.end",
+        "block.side[block.east]",
+        "block.side[block.north]",
+        "block.side[block.south]",
+        "block.side[block.west]",
+        "block.start"
+      ],
+      "id": "block"
+    },
+    {
+      "faces_made": [
+        "title.outer",
+        "title.top"
+      ],
+      "id": "title"
+    },
+    {
+      "faces_made": [
+        "front.floor",
+        "front.wall"
+      ],
+      "id": "front"
+    },
+    {
+      "faces_made": [
+        "back.floor",
+        "back.wall"
+      ],
+      "id": "back"
+    },
+    {
+      "faces_made": [
+        "up.floor",
+        "up.wall"
+      ],
+      "id": "up"
+    },
+    {
+      "faces_made": [
+        "number.floor",
+        "number.wall"
+      ],
+      "id": "number"
+    },
+    {
+      "faces_made": [
+        "numbers[1]/number.floor",
+        "numbers[1]/number.wall",
+        "numbers[2]/number.floor",
+        "numbers[2]/number.wall"
+      ],
+      "id": "numbers"
+    }
+  ],
+  "part": "signs",
+  "references": [
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "feature": "title",
+      "kind": "plane",
+      "reference": "block.end"
+    },
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "feature": "front",
+      "kind": "plane",
+      "reference": "block.side[block.south]"
+    },
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "feature": "back",
+      "kind": "plane",
+      "reference": "block.side[block.north]"
+    },
+    {
+      "faces": 3,
+      "facing": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "feature": "up",
+      "kind": "plane",
+      "reference": "block.end"
+    },
+    {
+      "faces": 4,
+      "facing": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "feature": "number",
+      "kind": "plane",
+      "reference": "block.end"
+    }
+  ]
+}

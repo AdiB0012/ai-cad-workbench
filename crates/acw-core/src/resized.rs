@@ -147,6 +147,12 @@ fn sizes_of(kind: &str) -> &'static [(&'static str, &'static [&'static str])] {
             ("depth_mm", &["floor"]),
         ],
         "split_joint" => &[("length_mm", &["end", "start"])],
+        // Raised letters have an outside and a top, engraved ones a wall and
+        // a floor.
+        "text" => &[
+            ("height_mm", &["outer", "wall"]),
+            ("depth_mm", &["top", "floor"]),
+        ],
         "standard_part" => &[
             ("nominal.length_mm", &["bottom"]),
             ("nominal.d_mm", &["shank", "bore", "outer"]),

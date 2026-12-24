@@ -115,7 +115,8 @@
     if (kind.kind === 'sketch' && choicesOf('sketch', form, part).length === 0) return t('form.noSketch');
     if (kind.kind === 'sketch' && beside && text(field) === '') return t('form.pickSketch');
     if (kind.kind === 'base' && text(field) === '') return t(kind.takes === 'edge' ? 'form.orEdge' : 'form.orFace');
-    if (field.endsWith('angle_deg')) return t('form.fullTurn');
+    if (field === 'height_mm') return t('form.capital');
+    if (field.endsWith('angle_deg')) return t(form.tool.name === 'add_text' ? 'form.upright' : 'form.fullTurn');
     if (field === 'direction' && form.tool.name === 'add_extrude' && cutsAway(values, part)) return t('form.cutsAway');
     return field === 'alias' && moved !== null ? t('form.aliasMoves', { alias: text(field).trim(), face: moved }) : null;
   }
@@ -138,6 +139,27 @@
   function dropPosition(field: string, n: number): void {
     set(field, list(field).filter((_, i) => Math.floor(i / 2) !== n));
     void tick().then(() => frame?.querySelector<HTMLInputElement>('.positions input')?.focus());
+  }
+
+  /** The arrows a text can hold, which few keyboards have. */
+  const ARROWS = [
+    { sign: '←', name: 'form.arrowLeft' },
+    { sign: '↑', name: 'form.arrowUp' },
+    { sign: '→', name: 'form.arrowRight' },
+    { sign: '↓', name: 'form.arrowDown' },
+  ] as const satisfies { sign: string; name: MessageKey }[];
+
+  /** Puts `sign` into a text field where the cursor stands, or in place of what is selected there. */
+  function insert(field: string, sign: string): void {
+    const box = frame?.querySelector<HTMLInputElement>(`#tool-${field}`);
+    if (!box) return;
+    const from = box.selectionStart ?? box.value.length;
+    const to = box.selectionEnd ?? from;
+    set(field, box.value.slice(0, from) + sign + box.value.slice(to));
+    void tick().then(() => {
+      box.focus();
+      box.setSelectionRange(from + sign.length, from + sign.length);
+    });
   }
 
   /** The user's way out. A call under way can no longer be taken back, so the form waits for its answer. */
@@ -267,7 +289,7 @@
       <span class="name">{fieldName(field)}</span>
       {@render picks(field, kind)}
     </div>
-  {:else if kind.kind === 'position'}
+  {:else if kind.kind === 'position' || kind.kind === 'point'}
     {@const typed = list(field)}
     {@const pairs = pairsOf(typed)}
     <div class="field positions" role="group" aria-label={fieldName(field)}>
@@ -298,7 +320,9 @@
             {/if}
           </div>
         {/each}
-        <button type="button" class="tb more" onclick={() => addPosition(field)}><Icon name="plus" size={12} />{t('form.morePosition')}</button>
+        {#if kind.kind === 'position'}
+          <button type="button" class="tb more" onclick={() => addPosition(field)}><Icon name="plus" size={12} />{t('form.morePosition')}</button>
+        {/if}
       </div>
       <p class="hint" id={`tool-${field}-hint`}>{t('form.positionHint')}</p>
     </div>
@@ -345,6 +369,13 @@
           {#if unit(field)}<span class="unit">{unit(field)}</span>{/if}
         {/if}
       </div>
+      {#if kind.kind === 'text' && field === 'text'}
+        <div class="arrows" role="group" aria-label={t('form.arrows')}>
+          {#each ARROWS as { sign, name: arrow } (sign)}
+            <button type="button" class="ib" aria-label={t(arrow)} title={t(arrow)} onclick={() => insert(field, sign)}>{sign}</button>
+          {/each}
+        </div>
+      {/if}
       {#if hint}<p class="hint" id={`tool-${field}-hint`}>{hint}</p>{/if}
       {#if kind.kind === 'base' && text(field) === PICKED}{@render picks(field, kind)}{/if}
     </div>
@@ -451,6 +482,12 @@
     border-radius: 6px;
     background: var(--card);
     color: var(--text);
+  }
+  .arrows {
+    grid-column: 2;
+    display: flex;
+    gap: 2px;
+    margin-left: -4px;
   }
   .unit {
     color: var(--muted);

@@ -87,9 +87,9 @@ pub struct Size {
     pub feature: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parameter: Option<String>,
-    /// `radius`, `distance`, `distance2` or `thickness`, or of a sketch's
-    /// shape `width`, `length`, `d` or `across_flats`; `value` for a
-    /// parameter.
+    /// `radius`, `distance`, `distance2` or `thickness`, a text's `height` or
+    /// `depth`, or of a sketch's shape `width`, `length`, `d` or
+    /// `across_flats`; `value` for a parameter.
     pub field: &'static str,
     pub was_mm: f64,
     pub value_mm: f64,
@@ -484,9 +484,22 @@ impl Search {
                 ways.push(Way::LookForFaces);
                 ways.extend(self.places(at));
             }
-            // The core's own check of a reference names no reference, only
-            // its field.
-            ErrorCode::InvalidInput => ways.push(Way::LookForFaces),
+            ErrorCode::InvalidInput => {
+                // A text longer than its face fits on it when it is
+                // smaller, and one deeper than its part when it is
+                // shallower.
+                for field in ["height", "depth"] {
+                    for factor in SMALLER {
+                        let sizes = self.text_size(at, field, factor);
+                        if !sizes.is_empty() {
+                            ways.push(Way::Smaller { factor, sizes });
+                        }
+                    }
+                }
+                // The core's own check of a reference names no reference,
+                // only its field.
+                ways.push(Way::LookForFaces);
+            }
             _ => return Vec::new(),
         }
         // A new feature that fails is not in the model: the last good
@@ -548,6 +561,29 @@ impl Search {
             }
             _ => return Vec::new(),
         };
+        self.made_smaller(place, owner, fields, factor)
+    }
+
+    /// The size `field` of the text that failed at `place`, made smaller as
+    /// [`Self::sizes`] makes one. Empty for any other feature.
+    fn text_size(&self, place: &Place, field: &'static str, factor: f64) -> Vec<Size> {
+        let features = features_of(&self.after, &place.part);
+        position(features, &place.feature)
+            .map(|index| &features[index])
+            .filter(|feature| text(feature, "type") == Some("text"))
+            .map(|feature| self.made_smaller(place, feature, &[field], factor))
+            .unwrap_or_default()
+    }
+
+    /// The `fields` of the feature `owner`, each made smaller by `factor`,
+    /// or by the parameter it is. Empty when one would vanish.
+    fn made_smaller(
+        &self,
+        place: &Place,
+        owner: &Value,
+        fields: &[&'static str],
+        factor: f64,
+    ) -> Vec<Size> {
         let earlier = features_of(&self.base, &place.part);
         let before = text(owner, "id")
             .and_then(|id| position(earlier, id))

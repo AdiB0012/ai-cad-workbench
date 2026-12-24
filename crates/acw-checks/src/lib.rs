@@ -9,9 +9,10 @@
 //! the checks and keeps their results.
 //!
 //! - **Core checks** read only the target and the rebuild result the gate
-//!   kept, such as its bounding box. They run at once, also while the
-//!   worker is busy or down, so an oversized part shows at once (F-802).
-//!   The fit in the usable volume is one: [`core_results`].
+//!   kept, such as its bounding box, and the part's request. They run at
+//!   once, also while the worker is busy or down, so an oversized part shows
+//!   at once (F-802). The fit in the usable volume and the size of a text
+//!   are such checks: [`core_results`].
 //! - **Worker checks** need the kernel's shapes: the worker's `check`
 //!   method measures them, and [`read_answer`] turns its answer into
 //!   results.
@@ -23,8 +24,9 @@
 //! A check whose limit the target does not give, such as the minimum wall
 //! of a printer whose line width is not known, does not run: the part's
 //! checks name it with the reason, and it never passes on a guess. The sharp
-//! corners of a part whose main load nobody named are no question at all, so
-//! that check is left out ([`Limits::concerning`]).
+//! corners of a part whose main load nobody named are no question at all, nor
+//! is the size of its text where it has none, so those checks are left out
+//! ([`Limits::concerning`]).
 //!
 //! A finding never blocks a commit; only a failed rebuild does (AD-17). It
 //! holds the part's status until the user accepts it, which only a warning
@@ -68,6 +70,8 @@ pub enum Check {
     MinWall,
     // Details smaller than the nozzle can draw.
     SmallestFeature,
+    // Text too small to be read once printed.
+    TextSize,
     // Sharp inside corners across the part's main load.
     SharpCorner,
     // The part's fit in the target's usable volume (F-802).
@@ -76,7 +80,7 @@ pub enum Check {
 
 impl Check {
     /// Every check, in the order results list them.
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Overhang,
         Self::HorizontalHole,
         Self::Bridge,
@@ -84,6 +88,7 @@ impl Check {
         Self::TrappedVolume,
         Self::MinWall,
         Self::SmallestFeature,
+        Self::TextSize,
         Self::SharpCorner,
         Self::BuildVolume,
     ];
@@ -98,13 +103,14 @@ impl Check {
             Self::TrappedVolume => "trapped_volume",
             Self::MinWall => "min_wall",
             Self::SmallestFeature => "smallest_feature",
+            Self::TextSize => "text_size",
             Self::SharpCorner => "sharp_corner",
             Self::BuildVolume => "build_volume",
         }
     }
 
     /// Whether the geometry worker measures it. The others read only the
-    /// target and the rebuild result.
+    /// target, the part's request and its rebuild result.
     pub fn needs_worker(self) -> bool {
         WORKER.contains(&self)
     }
@@ -128,6 +134,12 @@ impl Check {
         matches!(self, Self::Overhang | Self::HorizontalHole | Self::Bridge)
     }
 
+    /// Whether the part of `request` has what the check is about: a part
+    /// without a text has none that could be too small.
+    pub fn applies_to(self, request: &Value) -> bool {
+        self != Self::TextSize || texts(request).next().is_some()
+    }
+
     /// Whether this version runs it.
     pub fn runs(self) -> bool {
         CORE.contains(&self) || WORKER.contains(&self)
@@ -140,8 +152,9 @@ impl fmt::Display for Check {
     }
 }
 
-/// The checks that read only the target and the rebuild result.
-pub const CORE: &[Check] = &[Check::BuildVolume];
+/// The checks that read only the target, the part's request and its rebuild
+/// result.
+pub const CORE: &[Check] = &[Check::TextSize, Check::BuildVolume];
 
 /// The checks the geometry worker measures.
 pub const WORKER: &[Check] = &[
@@ -183,8 +196,8 @@ pub struct CheckResult {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit_mm: Option<f64>,
     /// How many there are: of island the places that start in mid-air, of
-    /// trapped_volume the hollows, of sharp_corner the pairs of faces that
-    /// meet at one.
+    /// trapped_volume the hollows, of text_size the texts too small, of
+    /// sharp_corner the pairs of faces that meet at one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub count: Option<u32>,
     /// The overhang check's steepest overhang, from the vertical.
@@ -356,6 +369,9 @@ pub struct Limits {
     pub min_wall_mm: Result<f64, String>,
     /// The thinnest detail that prints at all, in mm, from the nozzle.
     pub smallest_feature_mm: f64,
+    /// How wide the thinnest stroke or hole of a text must be to be read
+    /// once printed, in mm, from the nozzle.
+    pub text_detail_mm: f64,
 }
 
 impl Limits {
@@ -393,15 +409,21 @@ impl Limits {
             wall_max_lean_deg: rules.walls.max_lean_deg,
             min_wall_mm,
             smallest_feature_mm: rules.smallest_feature.nozzles * nozzle_mm,
+            text_detail_mm: rules.text.detail_nozzles * nozzle_mm,
         }
     }
 
-    /// The checks among `wanted` that say something about the part at all.
-    /// Corners are weak where a load turns, so a part whose main load nobody
-    /// named has none to note.
-    pub fn concerning(&self, wanted: &[Check]) -> Vec<Check> {
-        let concerns = |check: Check| check != Check::SharpCorner || self.load.is_some();
-        wanted.iter().copied().filter(|&c| concerns(c)).collect()
+    /// The checks among `wanted` that say something at all about the part of
+    /// `request`. Corners are weak where a load turns, so a part whose main
+    /// load nobody named has none to note, and a part without a text has
+    /// none that could be too small.
+    pub fn concerning(&self, request: &Value, wanted: &[Check]) -> Vec<Check> {
+        let loaded = |check: Check| check != Check::SharpCorner || self.load.is_some();
+        wanted
+            .iter()
+            .copied()
+            .filter(|&check| loaded(check) && check.applies_to(request))
+            .collect()
     }
 
     /// Why `check` cannot run against these limits, or `None`.
@@ -458,7 +480,7 @@ impl Limits {
             Check::SharpCorner => self.load.map(
                 |load| json!({ "load": load.name(), "max_turn_deg": self.corner_max_turn_deg }),
             ),
-            Check::BuildVolume => None,
+            Check::TextSize | Check::BuildVolume => None,
         }
     }
 }
@@ -517,7 +539,7 @@ pub fn read_answer(
             Check::SmallestFeature => {
                 thinnest(check, limits.smallest_feature_mm, Status::Fail, measured)?
             }
-            Check::BuildVolume => {
+            Check::TextSize | Check::BuildVolume => {
                 return Err(Error::Answer(format!(
                     "has {check}, which no worker measures"
                 )));
@@ -646,22 +668,108 @@ fn names(measured: &Value) -> Result<Vec<String>, Error> {
     Ok(names)
 }
 
-/// The results of the core checks among `wanted`, from the target and the
-/// rebuild result the gate kept. A part with no body has nothing to check:
-/// [`Error::NoBody`], as the worker answers for its checks.
+/// The results of the core checks among `wanted`, from the target, its
+/// limits, the part's request and the rebuild result the gate kept. A part
+/// with no body has nothing to check: [`Error::NoBody`], as the worker
+/// answers for its checks.
 pub fn core_results(
     target: &Target,
+    limits: &Limits,
+    request: &Value,
     rebuilt: &Value,
     wanted: &[Check],
 ) -> Result<Vec<CheckResult>, Error> {
     let mut results = Vec::new();
     for &check in wanted.iter().filter(|c| CORE.contains(c)) {
         results.push(match check {
+            Check::TextSize => text_size(limits, request, rebuilt)?,
             Check::BuildVolume => build_volume(target, rebuilt)?,
             _ => continue,
         });
     }
     Ok(results)
+}
+
+/// The texts among the features of `request`.
+fn texts(request: &Value) -> impl Iterator<Item = &Value> {
+    let features = request.get("features").and_then(Value::as_array);
+    features
+        .into_iter()
+        .flatten()
+        .filter(|f| f.get("type").and_then(Value::as_str) == Some("text"))
+}
+
+/// Whether the texts of the part can be read once printed (ACW-99). The
+/// thinnest stroke or hole of a text must be as wide as `limits` say, so each
+/// text has a smallest height of its own: a text with an "e" needs a larger
+/// one than an "L". The result gives the height of the text that misses it by
+/// most, and that smallest height.
+///
+/// The faces come from the rebuild result, so the copies of a text are named
+/// with it, and a text that a later feature cut away does not count.
+fn text_size(limits: &Limits, request: &Value, rebuilt: &Value) -> Result<CheckResult, Error> {
+    if part_corners(rebuilt)?.is_none() {
+        return Err(Error::NoBody);
+    }
+    let mut worst: Option<(f64, f64)> = None;
+    let (mut faces, mut small) = (Vec::new(), 0);
+    for text in texts(request) {
+        let id = text.get("id").and_then(Value::as_str).unwrap_or_default();
+        let size = |key: &str| {
+            text.get(key)
+                .and_then(Value::as_f64)
+                .filter(|mm| mm.is_finite() && *mm > 0.0)
+                .ok_or_else(|| Error::Rebuilt(format!("comes from a text {id:?} with no {key}")))
+        };
+        let (height, detail) = (size("height_mm")?, size("detail_mm")?);
+        let made = made_by(rebuilt, id);
+        if made.is_empty() {
+            continue;
+        }
+        // The next hundredth up, so a text made as high as the window says
+        // passes.
+        let needed = limits.text_detail_mm * height / detail;
+        let needed = ((needed * 100.0 - LENGTH_SLACK_MM).ceil() / 100.0).max(0.0);
+        if height < needed - LENGTH_SLACK_MM {
+            small += 1;
+            faces.extend(made);
+        }
+        if worst.is_none_or(|(h, n)| height / needed < h / n) {
+            worst = Some((height, needed));
+        }
+    }
+    faces.sort();
+    faces.dedup();
+    let status = if small > 0 {
+        Status::Warn
+    } else {
+        Status::Pass
+    };
+    Ok(CheckResult {
+        value_mm: worst.map(|(height, _)| height),
+        limit_mm: worst.map(|(_, needed)| needed),
+        count: Some(small),
+        faces: Some(faces),
+        ..CheckResult::new(Check::TextSize, status)
+    })
+}
+
+/// The names of the faces that the feature `id` made, and of their copies,
+/// in the bodies of a rebuild result. A copy's name ends in the name of the
+/// face it copies (Appendix B, 5.1).
+fn made_by(rebuilt: &Value, id: &str) -> Vec<String> {
+    let bodies = rebuilt.get("bodies").and_then(Value::as_object);
+    let names = bodies
+        .into_iter()
+        .flat_map(|bodies| bodies.values())
+        .filter_map(|body| body.get("names").and_then(Value::as_object))
+        .flat_map(|names| names.keys());
+    let made = |name: &str| {
+        let own = name.rsplit('/').next().unwrap_or(name);
+        own.strip_prefix(id)
+            .is_some_and(|role| role.starts_with('.'))
+    };
+    names.filter(|name| made(name)).cloned().collect()
 }
 
 /// The fit of the part's box in the usable volume of the target's printer

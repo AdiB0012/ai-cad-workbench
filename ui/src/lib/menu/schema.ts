@@ -146,6 +146,8 @@ export type FieldKind =
   | { kind: 'features' }
   /** Positions in the frame of the selected face, each as X and Y. */
   | { kind: 'position' }
+  /** The one position of a tool that takes no list of them, such as a text's, as X and Y. */
+  | { kind: 'point' }
   /** Two or more sketches of the part, by their ids, in the order the user picks them. */
   | { kind: 'sketches' }
   /** Faces or edges the user picks in the view while the form is open, `many` at once. */
@@ -226,6 +228,11 @@ export function fieldKind(name: string, schema: Schema): FieldKind | null {
   }
   if (ways.some((way) => way.type === 'array' && Object.keys(propertiesOf(way.items)).sort().join() === 'at_mm,id')) {
     return { kind: 'position' };
+  }
+  // A tool with two such fields, such as a dovetail's run from one point to
+  // another, asks for more than a position.
+  if (name === 'at_mm' && ways.every((way) => way.type === 'array' && way.minItems === 2 && way.maxItems === 2)) {
+    return { kind: 'point' };
   }
   if (ways.length !== 1) {
     return null;

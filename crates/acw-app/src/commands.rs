@@ -2212,6 +2212,47 @@ pub async fn materials_remove<R: Runtime>(
     in_background(app, bench, move |wb, _| wb.material_remove(&id)).await
 }
 
+/// What [`components_save`] answers: the component's id, and the view
+/// revision that shows it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ComponentSaved {
+    pub id: String,
+    pub revision: u64,
+}
+
+/// Saves the user's spec of the component `id` in the library database, or
+/// adds a component without an id (F-402). The core decides which values
+/// still cite a source.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn components_save<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    id: Option<String>,
+    draft: acw_rules::component::edit::Draft,
+) -> Result<ComponentSaved, Failure> {
+    let bench = bench.inner().clone();
+    let (id, applied) = tauri::async_runtime::spawn_blocking(move || {
+        bench.change_with(&app, |wb, _| wb.component_save(id.as_deref(), draft))
+    })
+    .await
+    .map_err(|err| Failure::new("io", err.to_string()))??;
+    Ok(ComponentSaved {
+        id,
+        revision: applied.revision,
+    })
+}
+
+/// Removes the user's edit of a built-in component, or a component the user
+/// added (F-402). The window asks the user first.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn components_remove<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    id: String,
+) -> Result<Applied, Failure> {
+    in_background(app, bench, move |wb, _| wb.component_remove(&id)).await
+}
+
 /// Looks again for the slicers on this computer (F-509). The slicer slice
 /// shows what it found.
 #[tauri::command]

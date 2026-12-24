@@ -191,8 +191,10 @@ class Rules:
         for key in ("profiles",):
             for sid in f.get(key, []):
                 self.need(fid, key, sid, here, {"sketch"})
+        # Rule 13: a mirror image of a text cannot be read.
+        never = {"sketch", "text"} if f["type"] == "mirror" else {"sketch"}
         for seed in f.get("features", []):
-            self.need(fid, "features", seed, here, None, not_types={"sketch"})
+            self.need(fid, "features", seed, here, None, not_types=never)
         if f["type"] == "boolean" and f["tool"] not in self.bodies:
             self.error(fid, f"tool body {f['tool']!r} is not in bodies")
         entries = f.get("edges", []) + (f["at"] if isinstance(f.get("at"), list) else [])
@@ -397,6 +399,11 @@ class Rules:
             # F-507: the roles of the shape's plug or socket.
             plug, socket = SPLIT_ROLES[f["shape"]]
             if role in (plug if f["end"] == "plug" else socket):
+                return None
+        elif t == "text":
+            # All letters share their names: a floor cut in, a top raised.
+            allowed = {"wall", "floor"} if f["style"] == "engraved" else {"outer", "top"}
+            if key is None and role in allowed:
                 return None
         elif t == "standard_part":
             if self.no_point(f, key):

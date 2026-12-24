@@ -75,7 +75,8 @@ impl Gate {
     /// the part is made for. With `run`, a rebuild or a worker check that
     /// is not kept is made now; without, it waits. Only checks this version
     /// runs are run, and only those that concern the part: a part whose main
-    /// load nobody named has no `sharp_corner` ([`Limits::concerning`]).
+    /// load nobody named has no `sharp_corner`, and one without a text no
+    /// `text_size` ([`Limits::concerning`]).
     ///
     /// The error says why the part cannot be checked at all: it does not
     /// exist, its request or its rebuild fails, or it has no target that
@@ -89,7 +90,7 @@ impl Gate {
     ) -> Result<PartChecked, ToolError> {
         let request = self.wanted(state, part)?;
         let against = Self::limits_of(state, part)?;
-        let wanted = against.limits.concerning(wanted);
+        let wanted = against.limits.concerning(&request, wanted);
         self.checks_of(part, &request, &against, &wanted, run)
     }
 
@@ -212,19 +213,21 @@ impl Gate {
             return Ok(checked);
         }
         match rebuilt {
-            Some(Ok(rebuilt)) => match acw_checks::core_results(target, &rebuilt, &wanted) {
-                Ok(results) => checked.checks.results = results,
-                // A part with no body is refused as the worker refuses it
-                // for its checks. The worker would find no more, so it is
-                // not asked.
-                Err(err @ acw_checks::Error::NoBody) => {
-                    checked.failed = Some(core_error(part, &err));
-                    return Ok(checked);
+            Some(Ok(rebuilt)) => {
+                match acw_checks::core_results(target, limits, request, &rebuilt, &wanted) {
+                    Ok(results) => checked.checks.results = results,
+                    // A part with no body is refused as the worker refuses it
+                    // for its checks. The worker would find no more, so it is
+                    // not asked.
+                    Err(err @ acw_checks::Error::NoBody) => {
+                        checked.failed = Some(core_error(part, &err));
+                        return Ok(checked);
+                    }
+                    // A rebuild result without a box keeps only the core check
+                    // from running: the worker checks go on.
+                    Err(err) => checked.failed = Some(core_error(part, &err)),
                 }
-                // A rebuild result without a box keeps only the core check
-                // from running: the worker checks go on.
-                Err(err) => checked.failed = Some(core_error(part, &err)),
-            },
+            }
             Some(Err(err)) => {
                 // A failure the gate keeps with its rebuilds comes back from
                 // there. Any other, such as a crash or a kernel that did not
@@ -389,7 +392,7 @@ impl Gate {
         // it did not run.
         let wanted = match &input.checks {
             Some(asked) => asked.clone(),
-            None => against.limits.concerning(&Check::ALL),
+            None => against.limits.concerning(&request, &Check::ALL),
         };
         let checked = self.checks_of(part, &request, &against, &wanted, true)?;
         if let Some(err) = checked.failed {

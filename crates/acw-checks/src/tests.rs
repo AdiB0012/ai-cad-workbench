@@ -28,6 +28,7 @@ fn checks_go_by_the_tool_s_names_in_a_fixed_order() {
             "trapped_volume",
             "min_wall",
             "smallest_feature",
+            "text_size",
             "sharp_corner",
             "build_volume"
         ]
@@ -38,11 +39,12 @@ fn checks_go_by_the_tool_s_names_in_a_fixed_order() {
     }
     for check in Check::ALL {
         assert!(check.runs(), "{check}");
-        assert_eq!(check.needs_worker(), check != Check::BuildVolume, "{check}");
+        assert_eq!(check.needs_worker(), !CORE.contains(&check), "{check}");
         assert_eq!(check.only_notes(), check == Check::SharpCorner, "{check}");
     }
-    // The fit in the usable volume reads the rebuild's box (F-802).
-    assert!(Check::BuildVolume.runs() && !Check::BuildVolume.needs_worker());
+    // The fit in the usable volume reads the rebuild's box (F-802), and the
+    // size of a text its request.
+    assert_eq!(CORE, [Check::TextSize, Check::BuildVolume]);
 }
 
 /// The limits of a target that holds no print settings, as an imported
@@ -68,6 +70,105 @@ fn the_limits_come_from_the_rules_the_material_and_the_nozzle() {
     // Two 0.4 mm lines, and the thinnest layer the P1S draws with them.
     assert_eq!((limits.max_ledge_mm, limits.min_gap_mm), (0.8, 0.08));
     assert_eq!(limits.corner_max_turn_deg, 45.0);
+    // One and a half nozzles, and five.
+    assert!((limits.text_detail_mm - 0.6).abs() < 1e-12);
+}
+
+/// A request with a text of each id, height and thinnest detail.
+fn labelled(texts: &[(&str, f64, f64)]) -> Value {
+    let mut features = vec![json!({ "id": "plate", "type": "extrude" })];
+    features.extend(texts.iter().map(|(id, height, detail)| {
+        json!({ "id": id, "type": "text", "height_mm": height, "detail_mm": detail })
+    }));
+    json!({ "part": "plate", "features": features })
+}
+
+/// The rebuild of a plate whose body carries faces with these names.
+fn carrying(names: &[&str]) -> Value {
+    let names: Map<String, Value> = names.iter().map(|n| (n.to_string(), json!(1))).collect();
+    json!({ "bodies": { "main": {
+        "names": names, "bbox_mm": { "min": [0, 0, 0], "max": [60, 40, 6] } } } })
+}
+
+fn text_size(request: &Value, rebuilt: &Value) -> CheckResult {
+    let wanted = [Check::TextSize];
+    let results = core_results(&target(), &limits(), request, rebuilt, &wanted).unwrap();
+    let [result] = results.try_into().unwrap();
+    result
+}
+
+/// ACW-99: a text's smallest height comes from its own thinnest detail and
+/// the nozzle, and one below it is a warning that names the text's faces.
+#[test]
+fn a_text_too_small_for_the_nozzle_warns_with_the_height_it_needs() {
+    // An "L" of 3 mm, whose stroke is 15.87 % of its height: 0.6 mm wide
+    // from 3.7807 mm on, rounded up to what the window shows.
+    let rebuilt = carrying(&["label.floor", "label.wall", "plate.end", "labels.wall"]);
+    let small = text_size(&labelled(&[("label", 3.0, 0.4761)]), &rebuilt);
+    assert_eq!(
+        serde_json::to_value(&small).unwrap(),
+        json!({ "check": "text_size", "status": "warn", "value_mm": 3.0, "limit_mm": 3.79,
+                "count": 1, "faces": ["label.floor", "label.wall"] })
+    );
+    // At that height it passes, and says how near it is.
+    let enough = text_size(&labelled(&[("label", 3.79, 3.79 * 0.1587)]), &rebuilt);
+    assert_eq!((enough.status, enough.count), (Status::Pass, Some(0)));
+    assert_eq!(enough.limit_mm, Some(3.79));
+    assert_eq!(enough.faces, Some(vec![]));
+    // A bold sign needs less, since it has no thin stroke: a "•" of 1.9 mm.
+    let bold = text_size(&labelled(&[("label", 1.9, 0.695)]), &rebuilt);
+    assert_eq!((bold.status, bold.limit_mm), (Status::Pass, Some(1.65)));
+}
+
+#[test]
+fn the_text_that_misses_its_height_by_most_gives_the_numbers() {
+    let request = labelled(&[
+        ("fine", 6.0, 0.72),
+        ("tiny", 1.0, 0.16),
+        ("small", 4.0, 0.48),
+    ]);
+    // Copies are named with the text they copy.
+    let rebuilt = carrying(&[
+        "fine.top",
+        "row[1]/small.top",
+        "small.outer",
+        "small.top",
+        "tiny.wall",
+    ]);
+    let found = text_size(&request, &rebuilt);
+    assert_eq!((found.value_mm, found.limit_mm), (Some(1.0), Some(3.75)));
+    assert_eq!(found.count, Some(2));
+    assert_eq!(
+        found.faces.unwrap(),
+        ["row[1]/small.top", "small.outer", "small.top", "tiny.wall"]
+    );
+    // A text that a later cut took away is not there to be read.
+    let gone = text_size(&request, &carrying(&["fine.top", "small.top"]));
+    assert_eq!((gone.value_mm, gone.count), (Some(4.0), Some(1)));
+}
+
+/// A part without a text has none that could be too small.
+#[test]
+fn a_text_size_concerns_only_a_part_with_text() {
+    let (without, with) = (labelled(&[]), labelled(&[("label", 5.0, 0.8)]));
+    let limits = loaded();
+    assert!(
+        !limits
+            .concerning(&without, &Check::ALL)
+            .contains(&Check::TextSize)
+    );
+    assert_eq!(limits.concerning(&with, &Check::ALL), Check::ALL);
+    // Asked for by name it passes, with nothing measured.
+    let none = text_size(&without, &carrying(&["plate.end"]));
+    assert_eq!((none.status, none.value_mm), (Status::Pass, None));
+    assert_eq!((none.limit_mm, none.count), (None, Some(0)));
+    // The worker measures nothing for it.
+    assert_eq!(limits.for_worker(Check::TextSize), None);
+    let broken = json!({ "features": [{ "type": "text", "id": "label", "height_mm": 5.0 }] });
+    let rebuilt = carrying(&["label.wall"]);
+    let wanted = [Check::TextSize];
+    let err = core_results(&target(), &limits, &broken, &rebuilt, &wanted).unwrap_err();
+    assert!(err.to_string().contains("no detail_mm"), "{err}");
 }
 
 /// F-504: the corners of a part are weak where its load turns, so without a
@@ -76,9 +177,12 @@ fn the_limits_come_from_the_rules_the_material_and_the_nozzle() {
 #[test]
 fn sharp_corners_concern_only_a_part_whose_load_is_named() {
     let (none, z) = (limits(), loaded());
-    assert_eq!(z.concerning(&Check::ALL), Check::ALL);
-    let without = none.concerning(&Check::ALL);
-    assert_eq!(without.len(), Check::ALL.len() - 1);
+    let part = labelled(&[]);
+    assert!(
+        z.concerning(&part, &Check::ALL)
+            .contains(&Check::SharpCorner)
+    );
+    let without = none.concerning(&part, &Check::ALL);
     assert!(!without.contains(&Check::SharpCorner));
     let why = none.unknown(Check::SharpCorner).unwrap();
     assert!(why.contains("set_orientation load"), "{why}");
@@ -352,12 +456,16 @@ fn rebuilt(boxes: &[([f64; 3], [f64; 3])]) -> Value {
     json!({ "bodies": bodies })
 }
 
+/// The build_volume check on a rebuild result.
+fn boxed(target: &Target, rebuilt: &Value) -> Result<Vec<CheckResult>, Error> {
+    let wanted = [Check::BuildVolume];
+    core_results(target, &limits(), &labelled(&[]), rebuilt, &wanted)
+}
+
 /// The build_volume result of a part whose box is `size` from the origin.
 fn fit(target: &Target, size: [f64; 3]) -> CheckResult {
-    let [result] = core_results(target, &rebuilt(&[([0.0; 3], size)]), &Check::ALL)
-        .unwrap()
-        .try_into()
-        .unwrap();
+    let rebuilt = rebuilt(&[([0.0; 3], size)]);
+    let [result] = boxed(target, &rebuilt).unwrap().try_into().unwrap();
     result
 }
 
@@ -445,10 +553,7 @@ fn the_box_spans_every_body_wherever_they_sit() {
         ([-150.0, 0.0, 0.0], [-10.0, 40.0, 5.0]),
         ([10.0, -20.0, 0.0], [130.0, 20.0, 30.0]),
     ]);
-    let [result] = core_results(&target(), &two, &[Check::BuildVolume])
-        .unwrap()
-        .try_into()
-        .unwrap();
+    let [result] = boxed(&target(), &two).unwrap().try_into().unwrap();
     assert_eq!(result.status, Status::Fail);
     assert_eq!(result.size_mm, Some(vec![280.0, 60.0, 30.0]));
     assert_eq!(result.excess_mm, Some(vec![24.0, 0.0, 0.0]));
@@ -461,9 +566,12 @@ fn a_part_with_no_body_has_nothing_to_check() {
         json!({ "bodies": {} }),
         json!({ "bodies": {}, "standard_parts": { "screws": {} } }),
     ] {
-        let err = core_results(&target(), &rebuilt, &Check::ALL).unwrap_err();
-        assert_eq!(err, Error::NoBody);
-        assert_eq!(err.to_string(), "the part has no body to check");
+        for check in CORE {
+            let request = labelled(&[]);
+            let err = core_results(&target(), &limits(), &request, &rebuilt, &[*check]);
+            assert_eq!(err, Err(Error::NoBody), "{check}");
+        }
+        assert_eq!(Error::NoBody.to_string(), "the part has no body to check");
     }
 }
 
@@ -484,7 +592,7 @@ fn a_rebuild_without_a_box_is_refused_with_what_it_lacks() {
             "which has no size",
         ),
     ] {
-        let err = core_results(&target(), &rebuilt, &[Check::BuildVolume]).unwrap_err();
+        let err = boxed(&target(), &rebuilt).unwrap_err();
         assert!(matches!(err, Error::Rebuilt(_)), "{err:?}");
         assert!(err.to_string().contains(why), "{err} lacks {why}");
     }
@@ -493,9 +601,11 @@ fn a_rebuild_without_a_box_is_refused_with_what_it_lacks() {
 #[test]
 fn only_the_core_checks_asked_for_run() {
     // Worker checks are not the core's, and the rebuild is not read.
-    let results = core_results(&target(), &json!({}), &[Check::Overhang]).unwrap();
-    assert!(results.is_empty());
-    assert!(core_results(&target(), &json!({}), &[]).unwrap().is_empty());
+    let nothing = json!({});
+    for wanted in [&[Check::Overhang][..], &[]] {
+        let results = core_results(&target(), &limits(), &nothing, &nothing, wanted);
+        assert_eq!(results, Ok(vec![]));
+    }
 }
 
 #[test]
