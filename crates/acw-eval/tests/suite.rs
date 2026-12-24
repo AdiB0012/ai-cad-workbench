@@ -6,6 +6,7 @@
 
 use std::path::Path;
 
+use acw_agent::language::{self, Language};
 use acw_eval::task::{Check, Group, Questions, Suite};
 
 fn suite() -> Suite {
@@ -101,6 +102,38 @@ fn every_task_changes_a_part_that_is_there() {
             "{} has neither a follow-up nor a setup",
             task.id
         );
+    }
+}
+
+/// The user of the suite writes English, and the runner has to know it to
+/// tell an answer in another language (ACW-209). None of the reference
+/// replies is taken for one.
+#[test]
+fn the_runner_knows_the_language_of_every_task() {
+    let suite = suite();
+    for task in &suite.tasks {
+        for reply in suite.reference(&task.id).unwrap().replies {
+            assert!(
+                !language::is_another(&reply.text, Language::English),
+                "{}: {}",
+                task.id,
+                reply.text
+            );
+        }
+        for (n, round) in task.rounds.iter().enumerate() {
+            let known = task.rounds[..=n]
+                .iter()
+                .rev()
+                .find_map(|r| language::of(&r.say));
+            assert_eq!(
+                known,
+                Some(Language::English),
+                "{}, round {}: {}",
+                task.id,
+                n + 1,
+                round.say
+            );
+        }
     }
 }
 

@@ -61,6 +61,7 @@
 
 pub mod context;
 pub mod correction;
+pub mod language;
 pub mod look;
 pub mod proposal;
 pub mod saved;
@@ -350,9 +351,9 @@ fixes, each tried by the app: to take one, make its calls in order. Take the one
 the plan, or find another way, and tell the user what differs.
 
 A question about the model needs no plan: answer it, reading the model with tools where \
-that helps. Answer in plain text without markup, in the language the user writes their own \
-messages in. The app's notes, such as the approval of a plan, and the tool results are in \
-English whatever the user writes, so they never change that language.";
+that helps. Answer in plain text without markup, in the language of the user's own messages \
+unless they ask for another. The approval of a plan and the user's answers reach you as notes \
+of the app, which say what language the user writes in.";
 
 /// The instructions for a model that calls no tools (F-302), such as a
 /// small local one: it can only talk.
@@ -2873,10 +2874,21 @@ impl Conversation {
             return out;
         }
         match entry.role {
-            Role::User => out.push((
-                Role::User,
-                user_parts(entry, kept, self.turn_abilities.images, &self.plans),
-            )),
+            Role::User => {
+                let images = self.turn_abilities.images;
+                let mut parts = user_parts(entry, kept, images, &self.plans);
+                // F-201: a click has no words of the user, so the app's note
+                // on it ends with the language the user writes in.
+                let clicked = entry.approval.is_some() || !entry.answers.is_empty();
+                if clicked
+                    && let Some(Part::Text(note)) = parts.last_mut()
+                    && let Some(language) = self.language_before(at)
+                {
+                    note.push('\n');
+                    note.push_str(&language);
+                }
+                out.push((Role::User, parts));
+            }
             Role::Assistant => {
                 let parts = reply_parts(entry, opaque);
                 if !parts.is_empty() {
@@ -2945,6 +2957,18 @@ impl Conversation {
             }
         }
         out
+    }
+
+    /// What the note on a click says about the user's language, from what
+    /// they wrote before the entry at `at`. It never changes, so the request
+    /// still only grows at its end.
+    fn language_before(&self, at: usize) -> Option<String> {
+        let earlier = self.entries[..at].iter().rev();
+        language::told(
+            earlier
+                .filter(|e| e.role == Role::User)
+                .map(|e| e.text.as_str()),
+        )
     }
 
     /// How each of the plan's assertions stood after the calls of the turn's
@@ -3511,12 +3535,15 @@ mod tests {
             .collect()
     }
 
-    /// The owner's run on 2026-12-19: after the app's English approval
-    /// note, a model answered in German though the user wrote English.
+    /// The owner's run on 2026-12-19 and the paid one of 2026-12-24: after
+    /// the app's English approval note, a model answered in German though
+    /// the user wrote English. The notes name the language since, so the
+    /// instructions do not hint at a user who writes another one.
     #[test]
     fn the_reply_language_follows_the_users_own_messages() {
-        assert!(SYSTEM.contains("in the language the user writes their own messages in"));
-        assert!(SYSTEM.contains("never change that language"));
+        assert!(SYSTEM.contains("in the language of the user's own messages"));
+        assert!(SYSTEM.contains("which say what language the user writes in"));
+        assert!(!SYSTEM.contains("English"), "no language stands out");
     }
 
     /// ACW-185: Clarify and Plan do not show the tools that build, so the
@@ -4103,7 +4130,9 @@ mod tests {
             "The user's answers to your questions:\n\
              1. Which motor?\n   380 can\n\
              2. How thick is the plate?\n   3 mm (your default)\n\
-             3. Which screws hold it?\n   M3 (your default)"
+             3. Which screws hold it?\n   M3 (your default)\n\
+             Write whatever the user will read in the language of their own words, unless they \
+             asked for another: \"Make a motor mount.\""
         );
         assert_eq!(parts.len(), 2);
     }
