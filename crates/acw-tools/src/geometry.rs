@@ -38,6 +38,9 @@
 //! - **A loft that swings out between its profiles says so** (F-101). A
 //!   change that makes one do it goes through with a `LOFT_SWINGS` warning
 //!   ([`swing`]).
+//! - **A correction from a print that no longer holds says so** (F-904). A
+//!   change that gives the corrected feature another size goes through with
+//!   a `CORRECTION_WAITS` warning.
 //!
 //! Where the parts stand is worked out here too ([`Gate::check_places`]).
 
@@ -50,6 +53,7 @@ use serde_json::{Map, Value, json};
 use crate::core_executor::from_core;
 use crate::envelope::{FeatureAt, Outcome as Envelope, Warning};
 use crate::error::{ErrorCode, ToolError};
+use crate::fit_feedback;
 use crate::tools::check_printability::Orientation;
 use crate::tools::export::{ExportInput, Exported, Format, VERSION_DIGITS};
 use crate::tools::export_slicer_3mf::{self, ExportSlicer3mfInput, ExportedForSlicer};
@@ -257,7 +261,9 @@ impl Gate {
     /// A change that passes comes with a `REF_MOVED` warning for each
     /// reference that moved, by part and in the order the rebuild met them,
     /// an `ORIENTATION_LOST` one for each part that can no longer lie on its
-    /// face, and a `LOFT_SWINGS` one for each loft that now swings out too far.
+    /// face, a `LOFT_SWINGS` one for each loft that now swings out too far,
+    /// and a `CORRECTION_WAITS` one for each feature that a correction from a
+    /// print no longer holds for.
     pub fn check(
         &mut self,
         before: &ProjectState,
@@ -273,6 +279,9 @@ impl Gate {
             if matches!(now, Request::Absent) {
                 continue;
             }
+            // The new size may draw the feature as the correction did, so
+            // this comes before the look at what the worker would make.
+            warnings.extend(fit_feedback::waits_now(before, after, id));
             let was = Self::request(before, id, &values_before);
             if let (Request::Made(old), Request::Made(request)) = (&was, &now)
                 && request_key(old) == request_key(request)
@@ -300,13 +309,13 @@ impl Gate {
                             Request::Made(old) => Some(lies(old)),
                             Request::Absent | Request::Refused(_) => None,
                         };
-                        let before = match &last {
+                        let last_good = match &last {
                             Last::Built(last) => Some(last),
                             Last::Absent | Last::Failed | Last::Unknown(_) => None,
                         };
                         let laid = old != Some(lies(request));
-                        warnings.extend(orientation::lost_now(id, laid, before, &result)?);
-                        warnings.extend(swing::too_far_now(id, before, &result));
+                        warnings.extend(orientation::lost_now(id, laid, last_good, &result)?);
+                        warnings.extend(swing::too_far_now(id, last_good, &result));
                         match &last {
                             Last::Built(last) => warnings.extend(moved(id, last, &result)),
                             // A part that failed before, or that the change

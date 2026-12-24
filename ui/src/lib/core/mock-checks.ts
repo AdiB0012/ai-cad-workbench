@@ -176,8 +176,9 @@ export function mockVolume(usable: Usable, size: number[]): CheckResult {
  * holds what a test made a part's checks find, by part, `walls` the walls
  * it gave a part, in mm, and `stopped` the parts whose rebuild the worker
  * stopped. A part's flag on default fits is no check: `mockFitFlag` gives
- * it (F-501), and `mockComponentNotes` what to know about its components
- * (F-414). `laid` says how a part was laid down, and `ways` what a test
+ * it (F-501), `mockWaiting` the corrections that do not hold (F-904), and
+ * `mockComponentNotes` what to know about its components (F-414). `laid`
+ * says how a part was laid down, and `ways` what a test
  * made of the ways it could lie (F-506). `accepted` holds the warnings the
  * user accepted, by part (F-900).
  */
@@ -192,7 +193,7 @@ export function mockChecks(
   laid: Record<string, Laid> = {},
   ways: ReadonlyMap<string, Record<string, WayChange>> = new Map(),
   accepted: Record<string, MockAccepted[]> = {},
-): Omit<PartChecks, 'fits' | 'components'>[] {
+): Omit<PartChecks, 'fits' | 'waiting_corrections' | 'components'>[] {
   return meshes.map((mesh) => {
     const made_for = parts.find((p) => p.id === mesh.part)?.made_for ?? null;
     const orientation = mockLies(laid[mesh.part]);

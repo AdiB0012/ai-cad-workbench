@@ -4668,6 +4668,7 @@ mod tests {
             worst: Some(acw_checks::Status::Warn),
             error: None,
             fits: None,
+            waiting_corrections: Vec::new(),
             components: Vec::new(),
             orientation: Default::default(),
         }];
@@ -4737,6 +4738,7 @@ mod tests {
             worst: Some(acw_checks::Status::Fail),
             error: None,
             fits: None,
+            waiting_corrections: Vec::new(),
             components: Vec::new(),
             orientation: Default::default(),
         }];

@@ -14,6 +14,8 @@ async function opened() {
   return {
     part: async (id: string) => (await slices()).parts.find((p) => p.id === id)!,
     fits: async () => (await slices()).fits,
+    waiting: async (id: string) => (await slices()).checks.find((c) => c.part === id)!.waiting_corrections,
+    asked: async (id: string) => ({ record: (await slices()).parts.find((p) => p.id === id)!.prints.find((p) => p.asks)!.id }),
     async edit(tool: string, input: unknown): Promise<EditResult> {
       return (await core.invoke('edit_call', { tool, input, label: tool, confirmed: true, based_on: await based_on() })).result;
     },
@@ -81,6 +83,59 @@ describe('fit feedback on the mocked core (F-904)', () => {
     expect((await core.proposal()).measure.fit_table?.leaves).toEqual([
       { feature: 'vent', why: 'it is a plain hole, whose diameter comes from the design' },
     ]);
+  });
+
+  it('keeps a correction to the size it was made at', async () => {
+    const core = await opened();
+    const vent = (diameter_mm: number) => core.edit('set_feature', { part: 'mount', id: 'vent', set: { diameter_mm } });
+    const drawn = async () => (await core.part('mount')).prints[0]?.fits.find((f) => f.feature === 'vent')?.drawn_mm;
+    const print = () => core.edit('record_print', { part: 'mount', result: 'ok' });
+    await core.report({ feature: 'vent', fit: 'too_tight' });
+    await core.edit('propose_fit_correction', { part: 'mount' });
+    await print();
+    expect(await drawn()).toBe(5.1);
+    expect(await core.waiting('mount')).toEqual([]);
+
+    const moved = await vent(8);
+    expect(moved.warnings.map((w) => [w.code, w.feature, w.message])).toEqual([
+      [
+        'CORRECTION_WAITS',
+        'vent',
+        'the correction of vent is from a print of 5 mm and does not hold at 8 mm, so it is drawn as designed again; print it to see how it fits (F-904)',
+      ],
+    ]);
+    expect(await core.waiting('mount')).toEqual([{ feature: 'vent', made_at_mm: 5, now_mm: 8, from_table: false }]);
+    await print();
+    expect(await drawn()).toBe(8);
+    // What the user said of a print at the new size is all there is to know.
+    const { record } = await core.asked('mount');
+    await core.edit('report_fit', { record, fits: [{ feature: 'vent', fit: 'fits' }] });
+    expect(await core.waiting('mount')).toEqual([]);
+
+    await vent(5);
+    expect(await core.waiting('mount')).toEqual([]);
+    await print();
+    expect(await drawn()).toBe(5.1);
+    // The print at 8 mm speaks for that size again.
+    expect((await vent(8)).warnings[0]?.message).toContain('showed that it fits there');
+  });
+
+  it('follows a parameter, a bearing and the kind of a hole', async () => {
+    const core = await opened();
+    const set = (id: string, change: Record<string, unknown>) => core.edit('set_feature', { part: 'mount', id, set: change });
+    await core.report({ feature: 'vent', fit: 'too_tight' }, { feature: 'seat', fit: 'too_tight' }, { feature: 'inserts', fit: 'too_tight' });
+    await core.edit('propose_fit_correction', { part: 'mount' });
+    await core.edit('make_parameter', { name: 'vent_d', part: 'mount', id: 'vent', field: 'diameter_mm' });
+    expect(await core.waiting('mount')).toEqual([]);
+    expect((await core.edit('set_parameter', { name: 'vent_d', value: '8 mm' })).warnings).toHaveLength(1);
+    await set('seat', { size: '623' });
+    expect(await core.waiting('mount')).toEqual([
+      { feature: 'seat', made_at_mm: 22, now_mm: 10, from_table: true },
+      { feature: 'vent', made_at_mm: 5, now_mm: 8, from_table: false },
+    ]);
+    // Another kind is another fit, so nothing waits.
+    expect((await set('inserts', { kind: 'clearance' })).warnings).toEqual([]);
+    expect((await core.waiting('mount')).map((w) => w.feature)).toEqual(['seat', 'vent']);
   });
 
   it('moves no value of the table that another reported hole fits with', async () => {

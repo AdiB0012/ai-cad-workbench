@@ -15,6 +15,8 @@
 //! Every number comes from the rules engine ([`acw_rules::feedback`]); the
 //! call takes none, so no model can pick one (AD-04).
 
+use std::collections::BTreeMap;
+
 use acw_core::fits::FitPoint;
 use acw_core::prints::{self, FitReport, PrintRecord, Told};
 use acw_core::rebuild::{Build, part_build};
@@ -22,13 +24,13 @@ use acw_core::{ChangeSet, Intent, ProjectState};
 use acw_print::{Catalog, Target};
 use acw_rules::feedback::{Reported, TableCorrection, Verdict, correct_table};
 use acw_rules::fit::FitTable;
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use crate::add::fit_warning;
 use crate::calibration::{Repinned, repin};
 use crate::core_executor::author;
-use crate::edit::{edit_record, position};
-use crate::envelope::Outcome;
+use crate::edit::{edit_record, plain_name, position};
+use crate::envelope::{Outcome, Warning};
 use crate::error::ToolError;
 use crate::policy::Context;
 use crate::target::{imported_printer, in_use, made_for, pinned};
@@ -326,7 +328,7 @@ pub fn correction(
         let Some(per_side) = next else {
             continue;
         };
-        write_correction(&mut graph, feature, &target, basis.value, per_side)
+        write_correction(&mut graph, told.point, &target, per_side)
             .ok_or_else(|| refuse(format!("part {part:?} has no feature {feature:?}")))?;
         change = change.add_intent(
             &edit_record(model, part, feature),
@@ -381,26 +383,29 @@ pub fn correction(
     })
 }
 
-/// Write the correction into `feature` of a part's graph, in place of an
-/// earlier one.
+/// Write the correction into the feature of `point` in a part's graph, in
+/// place of an earlier one. It keeps the size the feature has now: the user
+/// measured no other.
 fn write_correction(
     graph: &mut Value,
-    feature: &str,
+    point: &FitPoint,
     target: &Target,
-    value: acw_rules::hole::FitValue,
     per_side_mm: f64,
 ) -> Option<()> {
     let features = graph.get_mut("features")?.as_array_mut()?;
-    let at = position(features, feature)?;
-    features[at].as_object_mut()?.insert(
-        FIT_CORRECTION.into(),
-        serde_json::json!({
-            "printer": target.printer.id,
-            "material": target.material.fit_key(),
-            "value": value.name(),
-            "per_side": format!("{per_side_mm} mm"),
-        }),
-    );
+    let at = position(features, &point.feature)?;
+    let mut correction = serde_json::json!({
+        "printer": target.printer.id,
+        "material": target.material.fit_key(),
+        "value": point.basis.value.name(),
+        "per_side": format!("{per_side_mm} mm"),
+    });
+    if let Some(size) = point.design_mm {
+        correction[AT_SIZE] = format!("{size} mm").into();
+    }
+    features[at]
+        .as_object_mut()?
+        .insert(FIT_CORRECTION.into(), correction);
     Some(())
 }
 
@@ -408,14 +413,150 @@ fn write_correction(
 /// this module writes it.
 pub(crate) const FIT_CORRECTION: &str = "fit_correction";
 
-/// Why a feature is corrected, for its intent record (F-207).
-fn reason(told: &Told<'_>, per_side_mm: f64) -> String {
-    let basis = &told.point.basis;
-    let said = match told.fit.fit {
+/// The correction's field for the size it was made at.
+const AT_SIZE: &str = "at_size";
+
+/// The fields that say what a hole, a seat or a joint fits. A joint's
+/// layout, such as a slot's depth, may change under a correction.
+const FIT_DECIDED_BY: [&str; 4] = ["kind", "shape", "end", "fit"];
+
+/// The fields that say how large it is.
+const FIT_SIZED_BY: [&str; 2] = ["size", "diameter"];
+
+/// Whether `feature` holds a correction that does not say at which size it
+/// was made, as those from before the field: it would go along to any
+/// other size.
+fn holds_at_any_size(feature: &Value) -> bool {
+    feature
+        .get(FIT_CORRECTION)
+        .is_some_and(|c| c.get(AT_SIZE).is_none())
+}
+
+/// Whether the number at `path` of an add tool's input, such as
+/// `diameter_mm`, must stay a number of its own under the correction of
+/// `feature`, which a slider would take to a size that no print showed.
+pub(crate) fn keeps_number(feature: &Value, path: &str) -> bool {
+    holds_at_any_size(feature) && FIT_SIZED_BY.contains(&plain_name(path))
+}
+
+/// Takes the correction out of `after`, which an edit made of `before`,
+/// when the edit gave the feature another fit: another kind, end or fit
+/// class is sized from the table again. A feature of another size keeps it:
+/// the correction waits for the size it was made at. One that does not know
+/// that size goes.
+pub(crate) fn keep_correction(before: &Value, after: &mut Map<String, Value>) {
+    let changed = |keys: &[&str]| keys.iter().any(|key| before.get(*key) != after.get(*key));
+    if changed(&FIT_DECIDED_BY) || (holds_at_any_size(before) && changed(&FIT_SIZED_BY)) {
+        after.remove(FIT_CORRECTION);
+    }
+}
+
+/// The holes, seats and joints of `part` whose correction waits: it was
+/// made at another size than the feature has now, so the feature takes the
+/// fit table's value again (F-904). One that a print of the size it has now
+/// was reported on is left out: the user knows how that one fits.
+pub fn waiting(model: &ProjectState, part: &str) -> Vec<FitPoint> {
+    let all = all_waiting(model, part).into_iter();
+    all.filter(|waits| waits.said.is_none())
+        .map(|waits| waits.point)
+        .collect()
+}
+
+/// A feature whose correction waits.
+struct Waits {
+    point: FitPoint,
+    /// The print that shows it at the size it has now, and what the user
+    /// reported of it there.
+    said: Option<(u64, Verdict)>,
+}
+
+/// Each feature of `part` whose correction waits, in the part's order.
+fn all_waiting(model: &ProjectState, part: &str) -> Vec<Waits> {
+    if !has_correction(model, part) {
+        return Vec::new();
+    }
+    let (Ok(build), Some((_, Ok(target)))) = (built(model, part), made_for(model, part)) else {
+        return Vec::new();
+    };
+    let version = acw_core::rebuild::version(&build.request);
+    let (printer, material) = (&target.printer.id, target.material.fit_key());
+    let said: BTreeMap<String, (u64, Verdict)> =
+        prints::told(model, part, &version, &build.points, printer, material)
+            .into_iter()
+            .map(|told| (told.point.feature.clone(), (told.record, told.fit.fit)))
+            .collect();
+    build
+        .points
+        .into_iter()
+        .filter(|point| point.waits_for_mm.is_some())
+        .map(|point| Waits {
+            said: said.get(&point.feature).copied(),
+            point,
+        })
+        .collect()
+}
+
+/// Whether a feature of `part` holds a correction, so the part needs no
+/// look at its fits when none does.
+fn has_correction(model: &ProjectState, part: &str) -> bool {
+    let features = model.part(part).and_then(|graph| graph.get("features"));
+    let mut features = features.and_then(Value::as_array).into_iter().flatten();
+    features.any(|feature| feature.get(FIT_CORRECTION).is_some())
+}
+
+/// `CORRECTION_WAITS` for each feature of `part` whose correction held in
+/// `before` and waits in `after`, since the feature has another size now
+/// (F-904). The change goes through: the feature is as good as one without a
+/// correction, and the warning says what a print of the size showed, if any.
+pub(crate) fn waits_now(before: &ProjectState, after: &ProjectState, part: &str) -> Vec<Warning> {
+    let waiting = all_waiting(after, part);
+    if waiting.is_empty() {
+        return Vec::new();
+    }
+    let was = built(before, part).map_or_else(|_| Vec::new(), |build| build.points);
+    let held = |feature: &str| was.iter().any(|p| p.feature == feature && p.own);
+    waiting
+        .iter()
+        .filter(|waits| held(&waits.point.feature))
+        .filter_map(|Waits { point, said }| {
+            let (made_at, size) = (point.waits_for_mm?, point.design_mm?);
+            let takes = if point.basis.from_table {
+                "takes its number from the fit table again"
+            } else {
+                "is drawn as designed again"
+            };
+            let known = said.map_or_else(
+                || "print it to see how it fits".to_string(),
+                |(record, fit)| format!("print {record} showed that {} there", words(fit)),
+            );
+            let message = format!(
+                "the correction of {} is from a print of {made_at} mm and does not hold at \
+                 {size} mm, so it {takes}; {known} (F-904)",
+                point.feature
+            );
+            Some(
+                Warning::new("CORRECTION_WAITS")
+                    .in_part(part)
+                    .at_feature(&point.feature)
+                    .saying(message),
+            )
+        })
+        .collect()
+}
+
+/// What the user reported of a feature.
+fn words(fit: Verdict) -> &'static str {
+    match fit {
         Verdict::Fits => "it fits",
         Verdict::TooTight => "it is too tight",
         Verdict::TooLoose => "it is too loose",
-    };
+    }
+}
+
+/// Why a feature is corrected, for its intent record (F-207).
+fn reason(told: &Told<'_>, per_side_mm: f64) -> String {
+    let basis = &told.point.basis;
+    let said = words(told.fit.fit);
     let measured = told.fit.measured_mm.map_or_else(String::new, |mm| {
         format!(", measured {mm} mm where {} mm is drawn", basis.drawn_mm)
     });

@@ -64,6 +64,7 @@ import type {
   Snapshot,
   TargetChoices,
   TargetView,
+  ToolWarning,
   ToolError,
   Verdict,
 } from './types';
@@ -84,7 +85,7 @@ import {
 } from './mock-assembly';
 import { MOCK_MODELED, mockLifecycle, mockPartVersion, mockPrint, mockVersion, noLifecycleFacts, openingPrints, prepare } from './mock-lifecycle';
 import MENU_TOOLS from './mock-tools.json';
-import { brokenInput, evaluated, namesIn, valueOf, volume } from './mock-model';
+import { brokenInput, evaluated, namesIn, settled, valueOf, volume } from './mock-model';
 import { deleteParameter, makeParameter, NO_USERS, renameParameter, withSizes } from './mock-parameters';
 import { mockCalibrate, mockFits } from './mock-fits';
 import { MockCosts, noCost, type MockUsage } from './mock-costs';
@@ -119,6 +120,8 @@ import {
   drawnSizes,
   mockCorrection,
   mockReport,
+  mockWaiting,
+  mockWaitsNow,
   noFeedback,
   tableOf,
   withFits,
@@ -281,7 +284,8 @@ function proposeEdit(tool: string, input: unknown, model: Model, context: EditCo
   if (!proposed.model) return proposed;
   const { result } = proposed;
   const moves = mockMoves(laidOut(model).places, laidOut(proposed.model).places, result.affected);
-  return { ...proposed, result: { ...result, moves } };
+  const warnings = [...result.warnings, ...correctionsWait(model, proposed.model, context.defaultOf)];
+  return { ...proposed, result: { ...result, moves, warnings } };
 }
 
 /** Runs the calls of one hand edit, each on what the ones before it made: refused by the first refusal (F-902). */
@@ -561,8 +565,18 @@ const RECORDED_AT = '2026-12-22T10:00:00Z';
 const NOTE_MAX = 300;
 
 /** The holes, seats and joints of `part` as `model` draws them (F-904). */
-function pointsOf(part: PartView, { pins = {}, feedback = noFeedback() }: Pick<Model, 'pins' | 'feedback'>, defaultOf: DefaultOf): MockPoint[] {
-  return mockPoints(part, tableOf(part.made_for, pins, defaultOf), feedback.corrections);
+function pointsOf(part: PartView, model: Pick<Model, 'pins' | 'feedback' | 'parameters'>, defaultOf: DefaultOf): MockPoint[] {
+  const { pins = {}, feedback = noFeedback(), parameters } = model;
+  return mockPoints(settled(part, parameters), tableOf(part.made_for, pins, defaultOf), feedback.corrections);
+}
+
+/** A warning for each correction from a print that a change from `was` to `now` makes wait (F-904). */
+function correctionsWait(was: Model, now: Model, defaultOf: DefaultOf): ToolWarning[] {
+  if (Object.keys(now.feedback?.corrections ?? {}).length === 0) return [];
+  return withPrints(now, defaultOf).flatMap((part) => {
+    const before = was.parts.find((p) => p.id === part.id);
+    return before ? mockWaitsNow(part, pointsOf(before, was, defaultOf), pointsOf(part, now, defaultOf)) : [];
+  });
 }
 
 /** The model's parts with each print marked outdated where its part's version is another one now (AD-14), and what it says of the fits (F-904). */
@@ -654,7 +668,8 @@ function reportFit(args: Record<string, unknown>, model: Model): Proposed {
 function correctPart(args: Record<string, unknown>, model: Model, context: EditContext): Proposed {
   const id = String(args.part);
   const feedback = model.feedback ?? noFeedback();
-  const found = mockCorrection(id, { ...context, parts: model.parts, pins: model.pins ?? {}, feedback });
+  const parts = model.parts.map((part) => settled(part, model.parameters));
+  const found = mockCorrection(id, { ...context, parts, pins: model.pins ?? {}, feedback });
   if ('why' in found) return refusal('propose_fit_correction', 'INVALID_INPUT', found.why, { part: id, field: 'part' });
   return {
     model: { ...model, feedback: { ...feedback, corrections: found.corrections } },
@@ -880,6 +895,9 @@ function setParameter(args: Record<string, unknown>, model: Model): Proposed {
   };
 }
 
+/** The fields that say what a hole, a seat or a joint fits: an edit of one takes the feature's correction away (F-904). */
+const FIT_DECIDED_BY = ['kind', 'shape', 'end', 'fit'];
+
 /** Fields `set` never takes: they name the feature, or say why it exists. */
 const FIXED_FIELDS = ['part', 'id', 'intent', 'type'];
 
@@ -947,6 +965,11 @@ function setFeature(args: Record<string, unknown>, model: Model): Proposed {
         });
       }
     }
+  }
+  const { feedback } = model;
+  if (feedback && FIT_DECIDED_BY.some((field) => changed.inputs[field] !== old.inputs[field])) {
+    const { [`${part.id}/${old.id}`]: _gone, ...corrections } = feedback.corrections;
+    return withFeatures(tool, part, features, { ...model, feedback: { ...feedback, corrections } });
   }
   return withFeatures(tool, part, features, model);
 }
@@ -2542,7 +2565,7 @@ export function createMockCore(
   function publish(): void {
     // AD-14: whether a print is outdated is derived from the part as it is now.
     const { defaultOf } = editContext();
-    const sizesOf = (part: PartView) => drawnSizes(pointsOf(part, { pins, feedback }, defaultOf));
+    const sizesOf = (part: PartView) => drawnSizes(pointsOf(part, { pins, feedback, parameters: state.parameters }, defaultOf));
     const sized = withSizes({ parts: withPrints(modelNow(), defaultOf), parameters: state.parameters, layout });
     state.parts = sized.parts;
     state.parameters = sized.parameters;
@@ -2578,7 +2601,8 @@ export function createMockCore(
       const part = state.parts.find((p) => p.id === checks.part);
       return {
         ...checks,
-        fits: part ? mockFitFlag(part, committed, fits, feedback.corrections) : null,
+        fits: part ? mockFitFlag(settled(part, state.parameters), committed, fits, feedback.corrections) : null,
+        waiting_corrections: part ? mockWaiting(part, pointsOf(part, committed, defaultOf)) : [],
         components: part ? mockComponentNotes(part, kept, components.view().components) : [],
       };
     });
@@ -2712,7 +2736,7 @@ export function createMockCore(
     const taken = keptFor(project.parts, {}, components.view().components, null);
     kept = typeof taken === 'string' ? {} : taken;
     const { defaultOf } = editContext();
-    const sizesOf = (part: PartView) => drawnSizes(pointsOf(part, { pins }, defaultOf));
+    const sizesOf = (part: PartView) => drawnSizes(pointsOf(part, { pins, parameters: state.parameters }, defaultOf));
     // A project's check results are its own, as the core keeps them by version.
     found.clear();
     walls.clear();
@@ -3679,7 +3703,8 @@ export function createMockCore(
       const refused = editable('apply_calibration', based_on);
       if (refused) return refused;
       const context = editContext();
-      const found = mockCorrection(part, { ...context, parts: state.parts, pins, feedback });
+      const parts = state.parts.map((p) => settled(p, state.parameters));
+      const found = mockCorrection(part, { ...context, parts, pins, feedback });
       const why = 'why' in found ? found.why : (found.measure.no_fit_table ?? null);
       if ('why' in found || !found.table) {
         return Promise.resolve({ revision, result: refusal('propose_fit_correction', 'INVALID_INPUT', why ?? '', { part, field: 'part' }).result });
