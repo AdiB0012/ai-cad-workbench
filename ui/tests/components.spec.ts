@@ -226,10 +226,14 @@ test('Escape closes the library while it still deletes a component', async ({ pa
   await question(page, /Delete Hobbywing Kit motor/).getByRole('button', { name: 'Delete' }).click();
   await page.keyboard.press('Escape');
   await expect(library(page)).toHaveCount(0);
-  await deleted.evaluate((go) => go());
+  // Opened again before the core has answered, it still takes no other change.
   await openLibrary(page);
+  await expect(title(page)).toHaveText('Hobbywing Kit motor');
+  for (const name of ['Edit', 'Delete', 'New component']) await expect(button(page, name)).toBeDisabled();
+  await deleted.evaluate((go) => go());
   await expect(entry(page, 'Kit motor')).toHaveCount(0);
   await expect(title(page)).toContainText('3652SL');
+  await expect(button(page, 'Edit')).toBeEnabled();
   expect(errors).toEqual([]);
 });
 
@@ -249,6 +253,24 @@ test('a component picked while another one is deleted stays picked', async ({ pa
   await expect(entry(page, 'Kit motor')).toHaveCount(0);
   await expect(title(page)).toHaveText('Hitec HS-422');
   await expect(entry(page, 'HS-422').getByRole('button')).toBeFocused();
+  expect(errors).toEqual([]);
+});
+
+test('a delete that fails names its component when another one shows', async ({ page }) => {
+  const { errors } = await open(page);
+  await openLibrary(page);
+  await button(page, 'Copy').click();
+  await library(page).getByLabel('Model').fill('Kit motor');
+  await button(page, 'Save').click();
+  await expect(title(page)).toHaveText('Hobbywing Kit motor');
+  const deleted = await page.evaluateHandle(() => window.__acwMockCore!.hold('components_remove'));
+  await button(page, 'Delete').click();
+  await question(page, /Delete Hobbywing Kit motor/).getByRole('button', { name: 'Delete' }).click();
+  await entry(page, 'HS-422').getByRole('button').click();
+  await page.evaluate(() => window.__acwMockCore?.closeLibrary({ code: 'io', detail: 'the disk is full' }));
+  await deleted.evaluate((go) => go());
+  await expect(title(page)).toHaveText('Hitec HS-422');
+  await expect(library(page).getByRole('alert').filter({ hasText: /^Hobbywing Kit motor: / })).toHaveCount(1);
   expect(errors).toEqual([]);
 });
 
