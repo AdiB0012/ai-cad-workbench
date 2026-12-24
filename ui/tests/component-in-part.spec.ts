@@ -202,6 +202,8 @@ test('the library says so when it does not have the component of a part (F-414)'
   await page.getByRole('banner').getByRole('button', { name: 'Component library' }).click();
   await library(page).getByRole('button', { name: 'Delete', exact: true }).click();
   await library(page).getByRole('group', { name: /Delete Hitec Kit servo/ }).getByRole('button', { name: 'Delete' }).click();
+  // Escape closes the library only once the core has deleted it.
+  await expect(library(page).locator('#component-title')).toHaveText(MOTOR_NAME);
   await page.keyboard.press('Escape');
   // The note in Checks leads to no other component.
   await note(page).getByRole('button', { name: 'Component library' }).click();
