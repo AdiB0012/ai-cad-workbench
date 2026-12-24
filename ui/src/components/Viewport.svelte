@@ -22,6 +22,7 @@
     type EdgeAt,
     type EdgesBetween,
     type FaceAt,
+    type SceneBody,
     type SceneColors,
     type Section,
   } from '../lib/viewport/scene';
@@ -497,6 +498,31 @@
   /** How long the model stays as it is before its picture is drawn. */
   const PICTURE_WAIT_MS = 1000;
 
+  /** Names the model whose picture the core took last, and those being drawn (`pictureKey`). */
+  let pictured = '';
+  const picturing = new Set<string>();
+
+  /**
+   * Draws `bodies`, which `key` names, as the picture of the project in
+   * `folder`, and hands it to the core. Without it the list still works.
+   */
+  async function keepPicture(current: ViewportScene, bodies: SceneBody[], folder: string, key: string): Promise<void> {
+    picturing.add(key);
+    try {
+      const canvas = await current.picture(bodies);
+      const png = await new Promise<Blob | null>((resolve) => (canvas ? canvas.toBlob(resolve) : resolve(null)));
+      if (png) await core.keepPicture(folder, await base64Of(png));
+      // The core takes a picture of the open project alone: one that came
+      // too late is drawn again when the project is next open.
+      if (core.project?.folder === folder) pictured = key;
+    } catch (err) {
+      // Such as when the graphics driver was reset meanwhile.
+      console.error('the picture of the project could not be drawn:', err);
+    } finally {
+      picturing.delete(key);
+    }
+  }
+
   /** The bytes of `blob` in base64. */
   async function base64Of(blob: Blob): Promise<string> {
     const bytes = new Uint8Array(await blob.arrayBuffer());
@@ -718,19 +744,22 @@
   // ACW-96: the list of recent projects shows a small picture of each model.
   // It is drawn when the model has not changed for a moment, so an edit in
   // steps draws one, and it shows the whole model, whatever the view hides.
-  let pictured = '';
+  // It also waits for a reply that streams: nobody waits for the picture, and
+  // on a slow graphics card it would hold up the Stop button (F-309, NF-05).
+  const replying = $derived(core.chat.turn !== null);
   $effect(() => {
     const current = scene;
     const folder = core.project?.folder;
     const bodies = pictureStands(core.meshes, core.places);
     // The meshes load after the core named them, some later than that moment.
     void drawn;
-    if (!current || folder === undefined || bodies === null || bodies.length === 0) {
+    if (!current || folder === undefined || bodies === null || bodies.length === 0 || replying) {
       return;
     }
     const key = pictureKey(folder, bodies);
     const kept = core.recent.items.some((item) => item.folder === folder && item.picture !== null);
-    if (key === pictured && kept) {
+    // A slow graphics card may take longer than the wait below.
+    if (picturing.has(key) || (key === pictured && kept)) {
       return;
     }
     const later = setTimeout(() => {
@@ -739,10 +768,7 @@
       if (loaded.length < bodies.length) {
         return;
       }
-      pictured = key;
-      current.picture(loaded)?.toBlob((png) => {
-        if (png) void base64Of(png).then((picture) => core.keepPicture(folder, picture));
-      });
+      void keepPicture(current, loaded, folder, key);
     }, PICTURE_WAIT_MS);
     return () => clearTimeout(later);
   });
