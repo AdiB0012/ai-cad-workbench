@@ -169,7 +169,7 @@ test('sections fold from the mouse, the keyboard and the palette, and the core k
   await head(page, 'Components').click();
   await expect(head(page, 'Components')).toHaveAttribute('aria-expanded', 'false');
   await expect(section(page, 'Components').getByRole('listitem')).toHaveCount(0);
-  await expect.poll(() => kept(page)).toEqual([{ closed: ['components'] }]);
+  await expect.poll(() => kept(page)).toEqual([{ closed: ['components'], sizes: {} }]);
 
   // With the parts folded, the lines below say which part they are about.
   await head(page, 'Parts').focus();
@@ -177,14 +177,14 @@ test('sections fold from the mouse, the keyboard and the palette, and the core k
   await expect(rows(page).first()).toBeHidden();
   await expect(head(page, 'Features')).toHaveText(/Features\s*Chassis front\s*5/);
   await expect(head(page, 'Prints')).toHaveText(/Prints\s*Chassis front\s*0/);
-  await expect.poll(async () => (await kept(page)).at(-1)).toEqual({ closed: ['parts', 'components'] });
+  await expect.poll(async () => (await kept(page)).at(-1)).toEqual({ closed: ['parts', 'components'], sizes: {} });
   await page.keyboard.press('Space');
   await expect(head(page, 'Parts')).toHaveAttribute('aria-expanded', 'true');
   await expect(head(page, 'Parts')).toBeFocused();
 
   await command(page, 'Fold or open: Components');
   await expect(head(page, 'Components')).toHaveAttribute('aria-expanded', 'true');
-  await expect.poll(async () => (await kept(page)).at(-1)).toEqual({ closed: [] });
+  await expect.poll(async () => (await kept(page)).at(-1)).toEqual({ closed: [], sizes: {} });
   expect(errors).toEqual([]);
 });
 
@@ -196,7 +196,7 @@ test('the window starts with the sections as they were left, and opens one it ne
       get: () => mock,
       set: (made: NonNullable<Window['__acwMockCore']>) => {
         mock = made;
-        void made.invoke('panel_set', { closed: ['features', 'parameters'] });
+        void made.invoke('panel_set', { closed: ['features', 'parameters'], sizes: {} });
       },
     });
   });

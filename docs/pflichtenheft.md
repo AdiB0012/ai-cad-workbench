@@ -9,7 +9,7 @@ The AI CAD Workbench is a desktop app where an AI agent builds parametric CAD mo
 | Item | Value |
 | --- | --- |
 | Product | AI CAD Workbench (working title) |
-| Document | Pflichtenheft, version 0.37, draft |
+| Document | Pflichtenheft, version 0.38, draft |
 | Architecture and specification | Drafted by Claude as senior architect and developer |
 | Basis | No separate Lastenheft exists. This document covers both the owner's wishes and the technical answer to them. |
 
@@ -18,6 +18,14 @@ The AI CAD Workbench is a desktop app where an AI agent builds parametric CAD mo
 **Priority.** Must, Should or Could. Anything the product will not do is listed under non-goals in section 1.
 
 **Releases.** R0 spike, R1 MVP (one part that prints and fits), R2 build-around, R3 optimize, R4 later. Section 9 has the plan and the effort.
+
+### Changes in version 0.38
+
+Version 0.38 says that the app opens as the user left it, and that no key reloads it (ACW-214). It adds no requirement ID and changes no release. An agent worded it from the ticket, which came from the checks on the owner's computer; the owner can change it.
+
+| Area | Change |
+| --- | --- |
+| User interface | Section 7, "Layout": the app remembers the sizes of the panels and where its window was. |
 
 ### Changes in version 0.37
 
@@ -843,7 +851,8 @@ One window with four areas. The chat sits beside the model, never on top of it, 
 - **Right, AI panel:** chat, the current plan as an editable card, the tool-call trace (collapsed by default) and the session cost. A model menu beside Send names the model in use and where it runs, and switches both (F-300, F-313). Each reply names the model that gave it, since the user can switch in the middle of a conversation (UC-08).
 - **Bottom, issues and history:** check results with green, yellow and red badges, and a timeline of features, versions and print records.
 - **Status bar, below everything:** whether the project is saved, its revision, the time of the last rebuild (NF-02), the model in use and whether it runs on this computer or in the cloud, local-only mode while it is on, and the open connections, with a click to the connection log (F-304). On the project plan it also names what the assistant cost this month (F-305).
-- The user resizes the side panels and the bottom panel by dragging their edge toward the viewport. The viewport keeps the rest.
+- The user resizes the side panels and the bottom panel by dragging their edge toward the viewport. The viewport keeps the rest. The app remembers the sizes.
+- The window opens where the user left it: its place, its size and whether it was maximized. If the screen it was on is gone, it opens where it can be seen. These settings belong to the computer, not to the project. No key reloads the window or opens something of the browser inside it.
 - **Without an open project, a start page:** the projects opened last, each with its name, its folder, when it was opened and a small picture of its model. One click goes on with one. A project whose folder is gone is marked, and the user can look for it or take it off the list; its folder is never touched. The project's name at the top opens the same list. The list stays on the user's computer.
 - **With an open project, a start page of its own:** the project plan with all parts by lifecycle status, open questions and the proposed next step (F-901). A project with a plan opens with it, and one without opens in the workspace.
 
