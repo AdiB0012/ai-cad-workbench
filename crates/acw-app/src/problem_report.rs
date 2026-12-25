@@ -716,6 +716,7 @@ mod tests {
             folder: "/home/dana/wing".into(),
             name: "wing".into(),
             opened_at: "2026-12-22T10:00:00Z".into(),
+            opened_before: None,
             picture: None,
             missing: false,
         });

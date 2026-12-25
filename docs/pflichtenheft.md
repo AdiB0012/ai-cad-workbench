@@ -9,7 +9,7 @@ The AI CAD Workbench is a desktop app where an AI agent builds parametric CAD mo
 | Item | Value |
 | --- | --- |
 | Product | AI CAD Workbench (working title) |
-| Document | Pflichtenheft, version 0.36, draft |
+| Document | Pflichtenheft, version 0.37, draft |
 | Architecture and specification | Drafted by Claude as senior architect and developer |
 | Basis | No separate Lastenheft exists. This document covers both the owner's wishes and the technical answer to them. |
 
@@ -18,6 +18,14 @@ The AI CAD Workbench is a desktop app where an AI agent builds parametric CAD mo
 **Priority.** Must, Should or Could. Anything the product will not do is listed under non-goals in section 1.
 
 **Releases.** R0 spike, R1 MVP (one part that prints and fits), R2 build-around, R3 optimize, R4 later. Section 9 has the plan and the effort.
+
+### Changes in version 0.37
+
+Version 0.37 describes the start page of a project, as the UI mockups draw it (ACW-131, F-901, AC-20). It adds no requirement ID and changes no release. An agent worded it from the ticket and the mockups; the owner can change it.
+
+| Area | Change |
+| --- | --- |
+| User interface | Section 7: a project has two tabs, Plan and Workspace, and one with a plan opens on Plan. "Project plan" says what the page shows. The status bar names the month's cost there. |
 
 ### Changes in version 0.36
 
@@ -823,7 +831,7 @@ One window with four areas. The chat sits beside the model, never on top of it, 
 
 ### Layout
 
-- **Top, header:** the project and the selected part, the modes, a search field, the panels' buttons, undo and redo, the project plan, the component library, and the settings.
+- **Top, header:** the project and the selected part, the tabs Plan and Workspace with the modes, a search field, the panels' buttons, undo and redo, the component library, and the settings.
 - **Left, project tree:** parts, components, features, parameters. Each part shows its lifecycle status (F-900). Click to select, double-click to edit.
   - Each of these is a section with its count that opens and closes. The app remembers which are closed.
   - A part is one line: its name and its status. What it is made for, its mass, its export and its print records show for the selected part only, and so do the features, each with its kind and main size, such as "Hole Ø13".
@@ -834,14 +842,14 @@ One window with four areas. The chat sits beside the model, never on top of it, 
 - **Centre, 3D viewport:** the model, the selection, section view, measuring, and a ghost preview of pending AI changes.
 - **Right, AI panel:** chat, the current plan as an editable card, the tool-call trace (collapsed by default) and the session cost. A model menu beside Send names the model in use and where it runs, and switches both (F-300, F-313). Each reply names the model that gave it, since the user can switch in the middle of a conversation (UC-08).
 - **Bottom, issues and history:** check results with green, yellow and red badges, and a timeline of features, versions and print records.
-- **Status bar, below everything:** whether the project is saved, its revision, the time of the last rebuild (NF-02), the model in use and whether it runs on this computer or in the cloud, local-only mode while it is on, and the open connections, with a click to the connection log (F-304).
+- **Status bar, below everything:** whether the project is saved, its revision, the time of the last rebuild (NF-02), the model in use and whether it runs on this computer or in the cloud, local-only mode while it is on, and the open connections, with a click to the connection log (F-304). On the project plan it also names what the assistant cost this month (F-305).
 - The user resizes the side panels and the bottom panel by dragging their edge toward the viewport. The viewport keeps the rest.
 - **Without an open project, a start page:** the projects opened last, each with its name, its folder, when it was opened and a small picture of its model. One click goes on with one. A project whose folder is gone is marked, and the user can look for it or take it off the list; its folder is never touched. The project's name at the top opens the same list. The list stays on the user's computer.
-- **Start page, from R2:** the project plan with all parts by lifecycle status, open questions and the proposed next step (F-901).
+- **With an open project, a start page of its own:** the project plan with all parts by lifecycle status, open questions and the proposed next step (F-901). A project with a plan opens with it, and one without opens in the workspace.
 
 ### Modes
 
-Tabs at the top switch between Design, Assemble, Print prep and Analyze. A mode changes the toolbar, which checks run and what the side panels show; the data stays the same. The modes follow the part lifecycle of section 4.9: a part is modeled in Design, placed in Assemble, and made print-ready, recorded as printed and confirmed in Print prep.
+Tabs at the top switch between Design, Assemble, Print prep and Analyze. They are the workspace; the tab Plan beside them leads to the project plan. A mode changes the toolbar, which checks run and what the side panels show; the data stays the same. The modes follow the part lifecycle of section 4.9: a part is modeled in Design, placed in Assemble, and made print-ready, recorded as printed and confirmed in Print prep.
 
 In the left panel, a mode puts its own items above the project tree: the skeleton, interfaces and components in Assemble, the plates and the reprint list in Print prep, the parts with their results in Analyze, and later the studies. In the right panel, a mode can add its own tab beside the AI panel, such as the fit report in Print prep, in Assemble the inspector, which shows the inputs and the result of what is picked, or in Analyze the results. Two things hold in every mode:
 
@@ -863,11 +871,18 @@ In the left panel, a mode puts its own items above the project tree: the skeleto
 
 ### Project plan
 
-The plan of the whole build opens over the viewport, from the header (F-901). The project tree and the AI panel stay beside it.
+The plan of the whole build is the start page of a project (F-901). It takes the place of the workspace; the AI panel opens beside it on a click. The page shows, from top to bottom:
+
+- **Progress:** how many parts are fit confirmed, and how many stand at each earlier status.
+- **Next step:** what to do, for which part and why, with the button that starts it where its work is. Below it stands what comes then and after that, each with its button or with what it waits for.
+- **Open questions:** each with the proposed answer, to accept or to answer in place.
+- **All parts by status:** a column for each lifecycle status (F-900). Each part says what is due on it: a warning, a reprint, a fit to report, or what it waits for. A click shows the part in the workspace.
+
+"Edit plan" shows the plan itself:
 
 - **What is in it:** the parts and the tasks between them, such as a test print, in the order to work in. Each says what it needs first, and may have a note. A part shows its real status (F-900) and is Planned until it exists. Only a task is ticked off by hand.
 - **Questions:** what is still open, each with a proposed answer and the parts that wait for it. The user takes the proposal or writes an answer.
-- **What comes next:** the plan names the next entry from the order and from what is blocked, and says why when there is none. One click starts it, with the assistant or by hand.
+- **What comes next:** the plan names the next entry from the order and from what is blocked, and says why when there is none. A printed part comes first when its fit can be reported, since the report may change the fits of the parts after it. A part that has no shape yet starts with the assistant or by hand.
 - **From a brief:** the user describes the project in the chat, such as "a 1:7 F1 car with a rear motor". The assistant proposes the plan as a card. The user edits it there and accepts it, and nothing changes before that. Later the assistant proposes changes to the plan the same way.
 - **By hand:** the user adds, moves, renames and removes entries and questions at any time. Each is one undo step.
 

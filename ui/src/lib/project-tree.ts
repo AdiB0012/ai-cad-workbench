@@ -70,7 +70,7 @@ export function sectionTitle(section: TreeSection): string {
 export function registerTreeActions(actions: Actions, core: CoreState, view: View): void {
   // Assemble mode lists the bought parts above the tree it folds away.
   const inSight = (section: TreeSection) =>
-    view.panels.project === 'open' && (!view.treeFolded || (view.mode === 'assemble' && section === 'components'));
+    view.shows('project') === 'open' && (!view.treeFolded || (view.mode === 'assemble' && section === 'components'));
   for (const section of TREE_SECTIONS) {
     actions.register({
       id: `tree.section.${section}`,

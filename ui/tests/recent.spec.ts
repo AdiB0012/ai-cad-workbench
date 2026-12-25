@@ -16,6 +16,7 @@ const item = (folder: string, name: string, over: Partial<RecentItem> = {}): Rec
   folder,
   name,
   opened_at: '2026-12-22T10:46:30Z',
+  opened_before: null,
   picture: null,
   missing: false,
   ...over,
