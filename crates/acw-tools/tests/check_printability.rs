@@ -294,7 +294,7 @@ fn an_overhang_past_the_limit_warns_and_names_its_face() {
     let checks = asked[0]["checks"].as_object().unwrap();
     assert_eq!(
         checks["overhang"],
-        json!({ "max_deg": 45.0, "max_ledge_mm": 0.8, "min_gap_mm": 0.08 })
+        json!({ "max_deg": 45.0, "max_ledge_mm": 0.8, "max_rim_mm": 0.4, "min_gap_mm": 0.08 })
     );
     assert_eq!(checks["horizontal_hole"]["max_d_mm"], 6.35);
     assert_eq!(checks["bridge"]["max_span_mm"], 10.0);

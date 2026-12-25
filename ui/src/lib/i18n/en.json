@@ -1433,7 +1433,7 @@
   "analyze.eachItsOwn": "Each part as it lies on its own plate",
   "analyze.degrees": "{angle}°",
   "analyze.noOverhangYet": "No part is checked yet.",
-  "analyze.overhangHoles": "The map colours by angle alone. The top of a small hole on its side and a short bridge look steep and still print: their own rows in Checks say so.",
+  "analyze.overhangHoles": "The map colours by angle alone. The top of a small hole on its side, a short bridge and a narrow ledge look steep and still print. Checks says what needs support.",
   "analyze.noDirection": "Without colours, since nobody knows yet how they print: {parts}.",
   "analyze.noOverhang": "Not in these values, since their overhang check has no result: {parts}.",
   "analyze.openCheck": "Show in Checks",

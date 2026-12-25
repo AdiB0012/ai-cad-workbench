@@ -169,7 +169,7 @@ def test_each_piece_is_one_solid_and_every_step_has_its_label(
 
 def test_the_coupon_passes_the_print_checks(request_: dict[str, Any]) -> None:
     """With the limits of PLA on a P1S with its 0.4 mm nozzle (F-504)."""
-    hang = {"max_deg": 45.0, "max_ledge_mm": 0.8, "min_gap_mm": 0.08}
+    hang = {"max_deg": 45.0, "max_ledge_mm": 0.8, "max_rim_mm": 0.4, "min_gap_mm": 0.08}
     wall = {"max_lean_deg": 45.0}
     found = check({**request_, "checks": {
         "overhang": hang,

@@ -18,7 +18,7 @@ from test_rebuild import extrude, part, plate, rect, sketch
 
 # What the checks of what hangs over take, as the core sends it for a
 # 0.4 mm nozzle.
-HANG = {"max_deg": 45.0, "max_ledge_mm": 0.8, "min_gap_mm": 0.08}
+HANG = {"max_deg": 45.0, "max_ledge_mm": 0.8, "max_rim_mm": 0.4, "min_gap_mm": 0.08}
 
 
 def checked(features: list[dict[str, Any]], max_deg: float = 45.0) -> dict[str, Any]:
@@ -233,13 +233,13 @@ def test_the_wall_answer_is_the_same_each_time() -> None:
     (None, "at least one check"),
     ({}, "at least one check"),
     ({"bridges": {"max_mm": 5}}, "not 'bridges'"),
-    ({"overhang": {}}, "takes max_deg, max_ledge_mm, min_gap_mm"),
+    ({"overhang": {}}, "takes max_deg, max_ledge_mm, max_rim_mm, min_gap_mm"),
     ({"overhang": {**HANG, "min_deg": 0}}, "takes max_deg"),
     ({"overhang": {**HANG, "max_deg": "45"}}, "finite number"),
     ({"overhang": {**HANG, "max_deg": True}}, "finite number"),
     ({"overhang": {**HANG, "max_deg": -1}}, "finite number"),
     ({"overhang": {**HANG, "max_deg": math.nan}}, "finite number"),
-    ({"horizontal_hole": HANG}, "takes max_deg, max_ledge_mm, min_gap_mm, max_d_mm"),
+    ({"horizontal_hole": HANG}, "takes max_deg, max_ledge_mm, max_rim_mm, min_gap_mm, max_d_mm"),
     ({"bridge": {**HANG, "max_span_mm": math.inf}}, "finite number"),
     ({"sharp_corner": {"load": "+Z", "max_turn_deg": 45}}, "one of X, Y, Z"),
     ({"sharp_corner": {"load": ["Z"], "max_turn_deg": 45}}, "one of X, Y, Z"),

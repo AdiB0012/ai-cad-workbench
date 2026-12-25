@@ -29,15 +29,29 @@ cite = ["goengineer-holes"]
 # at both ends, whose lines are drawn across in the air. UltiMaker and Hydra
 # Research both give 10 mm, and Bambu Studio's own default for the longest
 # bridge that takes no support is 10 mm too. None of them gives a length
-# for each material, so all materials share it.
-#
-# A line or two beside the bridge may hang free at one end, as at the
-# curved mouth of a slot: Hydra Research lets a level ledge jut out by two
-# line widths, taken here as two nozzle diameters.
+# for each material, so all materials share it. A strip beside the bridge
+# may hang free at one end, as at the curved mouth of a slot, if it is no
+# wider than a ledge (below).
 [bridge]
 max_span_mm = 10.0
-ledge_nozzles = 2.0
 cite = ["ultimaker-bridging", "hydra-research", "bambu-studio-bridge"]
+
+# The widest ledge that prints without support, in nozzle diameters: how far
+# it juts out over what holds it, however long it is. Hydra Research lets an
+# unsupported edge jut out by two line widths, less than 0.9 mm; a wider one
+# rarely spoils a print, it says, but looks bad. Taken here as two nozzle
+# diameters.
+#
+# That guide does not say whether it holds for a ledge all round a part, as
+# round the head of a mushroom. The outer line of such a ledge starts and ends
+# nowhere on the layer below. Bambu Studio's own supports tell the two apart:
+# it props up an outline that lies further than one line width from the layer
+# below all the way round, and leaves a narrow ledge on one side alone. So a
+# ledge that nothing holds all round may be one nozzle diameter wide.
+[ledge]
+nozzles = 2.0
+rim_nozzles = 1.0
+cite = ["hydra-research", "bambu-studio-cantilever"]
 
 # When a place of the part starts in mid-air: when the gap under it stays
 # open, so that its first layer has nothing below. A gap thinner than the
@@ -139,14 +153,19 @@ url = "https://ultimaker.com/learn/design-for-fff-3d-printing-maximize-your-succ
 checked = "2026-12-23"
 
 [sources.hydra-research]
-title = "Design rules for 3D printing, on bridges and unsupported ledges (Hydra Research)"
+title = "Design rules for 3D printing, on bridges and unsupported edges (Hydra Research)"
 url = "https://www.hydraresearch3d.com/design-rules"
-checked = "2026-12-23"
+checked = "2026-12-25"
 
 [sources.bambu-studio-bridge]
 title = "Bambu Studio, PrintConfig.cpp: the default of max_bridge_length, the longest bridge that needs no support"
 url = "https://github.com/bambulab/BambuStudio/blob/e80c5de18619d4a242c687fe2684c53fe4501ed9/src/libslic3r/PrintConfig.cpp#L2814"
 checked = "2026-12-23"
+
+[sources.bambu-studio-cantilever]
+title = "Bambu Studio, TreeSupport.cpp: an overhang with an outline that floats all round is a cantilever and gets support, a small one is left out"
+url = "https://github.com/bambulab/BambuStudio/blob/e80c5de18619d4a242c687fe2684c53fe4501ed9/src/libslic3r/Support/TreeSupport.cpp#L1327"
+checked = "2026-12-25"
 
 [sources.protolabs-corners]
 title = "Cutting corners on injection-molded parts, on inside radii (Protolabs)"
