@@ -35,6 +35,17 @@ pub struct Thread {
     pub cite: Vec<String>,
 }
 
+/// How deep an external thread is on each side, as a share of its pitch:
+/// 17/24 of the height of the triangle it is cut from (DIN 13-1, h3).
+pub const THREAD_DEPTH: f64 = 0.613_43;
+
+/// How far a printed part gives way on each side of what is pressed into it
+/// or onto it, such as a bearing or a shaft, in mm: past 0.2 mm in all,
+/// parts split (QIDI, "How to 3D Print Interlocking Parts and Assemblies",
+/// <https://qidi3d.com/en-br/blogs/news/how-to-3d-print-interlocking-parts-and-assemblies>,
+/// read 2026-12-23).
+pub const PRESSED_MM: f64 = 0.1;
+
 /// The heads a screw can have.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -239,6 +250,33 @@ impl StandardParts {
             .ok_or_else(|| unknown("thread", size, names(&self.threads())))
     }
 
+    /// How deep, on each side, the thread of a screw with this nominal
+    /// diameter cuts into a printed part (mm). None for a diameter the
+    /// tables do not have.
+    pub fn thread_depth_mm(&self, d_mm: f64) -> Option<f64> {
+        self.screws
+            .threads
+            .values()
+            .find(|thread| same(thread.d_mm, d_mm))
+            .map(|thread| THREAD_DEPTH * thread.pitch_mm)
+    }
+
+    /// How deep, on each side, a heat insert of these sizes melts into a
+    /// printed part (mm): its knurls stand out that far over the smooth end
+    /// that goes in first. None for sizes the tables do not have.
+    pub fn melted_mm(&self, d_mm: f64, outer_d_mm: f64, length_mm: f64) -> Option<f64> {
+        self.inserts()
+            .into_iter()
+            .map(|(_, insert)| insert)
+            .find(|insert| {
+                self.thread(&insert.thread)
+                    .is_ok_and(|(_, thread)| same(thread.d_mm, d_mm))
+                    && same(insert.outer_d_mm, outer_d_mm)
+                    && same(insert.length_mm, length_mm)
+            })
+            .map(|insert| (insert.outer_d_mm - insert.pilot_d_mm) / 2.0)
+    }
+
     /// The threads a screw with this head is made in, thinnest first.
     pub fn screws(&self, head: Head) -> Vec<Named<'_, ScrewHead>> {
         self.screws
@@ -410,6 +448,12 @@ fn open_number(size: &str) -> Option<(&str, bool)> {
         let (open, rest) = size.split_at_checked(at)?;
         (!open.is_empty() && rest.eq_ignore_ascii_case(end)).then_some((open, *shielded))
     })
+}
+
+/// Whether two nominal sizes are one: they come from the same tables, but
+/// through JSON.
+fn same(a: f64, b: f64) -> bool {
+    (a - b).abs() < 1e-9
 }
 
 fn same_name(a: &str, b: &str) -> bool {

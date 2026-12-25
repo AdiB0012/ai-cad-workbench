@@ -180,9 +180,9 @@ fn entities_as_added(schema: &mut Value) {
 /// - A choice between named values is an `enum`, with what each one means in
 ///   the description.
 /// - What a model does not need to know to fill in a field is left out: that
-///   no other field is allowed, a number's storage format, that a text is not
-///   empty, the pattern of a word its description shows, and a limit so
-///   high ([`FAR`]) that a call seldom gets there.
+///   no other field is allowed, a number's storage format, that a text or a
+///   list is not empty, the pattern of a word its description shows, and a
+///   limit so high ([`FAR`]) that a call seldom gets there.
 /// - A choice between ways to give a thing names the fields each way takes,
 ///   not those it rules out.
 /// - A description is one line, without the documents it points to
@@ -208,6 +208,7 @@ fn shortened(schema: Value) -> Value {
             ),
             ("additionalProperties", Value::Bool(false))
             | ("format" | "minLength" | "pattern", _) => continue,
+            ("minItems", Value::Number(one)) if one.as_u64() == Some(1) => continue,
             ("maxLength" | "maxItems", Value::Number(most))
                 if most.as_u64().is_some_and(|most| most >= FAR) =>
             {
@@ -661,7 +662,8 @@ mod tests {
             hole["properties"]["depth_mm"]["oneOf"][0]["const"],
             "through"
         );
-        assert_eq!(hole["properties"]["at"]["oneOf"][0]["minItems"], 1);
+        let faces = tool(Phase::Clarify, "find_faces").input_schema;
+        assert_eq!(faces["properties"]["near_mm"]["minItems"], 3);
         // A field may have a keyword's name.
         let export = tool(Phase::Act, "export").input_schema;
         assert!(export["properties"]["format"].is_object(), "{export}");
@@ -672,6 +674,8 @@ mod tests {
                 ",null",
                 "\"additionalProperties\":false",
                 "\"double\"",
+                "\"pattern\"",
+                "\"minItems\":1,",
             ] {
                 assert!(
                     !text.contains(dropped),

@@ -217,7 +217,7 @@ impl Tool for SuggestJoints {
         risk: Risk::Safe,
         executor: &[Runs::Worker, Runs::Rules],
         fit_critical: true,
-        summary: "The joints that fit where two pieces meet (F-507): how strong each kind is, whether it comes apart, glue or screws, and why a kind does not fit. One is recommended.",
+        summary: "The joints that fit where two pieces meet (F-507): how strong each is, whether it comes apart and what it needs. One is recommended.",
         requirements: &["F-507", "F-503"],
         errors: &[
             ErrorCode::InvalidInput,

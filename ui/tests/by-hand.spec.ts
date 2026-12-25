@@ -342,8 +342,8 @@ test('a slot runs from point to point, and follows the parameter one of them mov
   await expect(feature(page, 'motor_mount.arm')).toHaveAttribute('aria-selected', 'true');
   const made = await steps(page);
   expect(made).toHaveLength(1);
-  const [{ input }] = made[0]!.calls as [{ input: { entities: unknown[] } }];
-  expect(input.entities).toEqual([{ id: 'outline', slot: { from_mm: [0, 9], to_mm: [{ expr: '10 * base_t' }, 0], width_mm: 6 } }]);
+  const { entities } = made[0]!.calls[0]!.input as { entities: unknown[] };
+  expect(entities).toEqual([{ id: 'outline', slot: { from_mm: [0, 9], to_mm: [{ expr: '10 * base_t' }, 0], width_mm: 6 } }]);
 });
 
 test('a new part needs a name no other part has, and Escape leaves it', async ({ page }) => {

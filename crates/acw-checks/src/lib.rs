@@ -28,11 +28,15 @@
 //! is the size of its text where it has none, so those checks are left out
 //! ([`Limits::concerning`]).
 //!
+//! What placed parts come to where they stand is no check of a part against a
+//! target: [`collisions`] says what counts there (F-112).
+//!
 //! A finding never blocks a commit; only a failed rebuild does (AD-17). It
 //! holds the part's status until the user accepts it, which only a warning
 //! allows: [`acceptance`].
 
 pub mod acceptance;
+pub mod collisions;
 pub mod orientation;
 
 use std::collections::{BTreeMap, VecDeque};
@@ -316,7 +320,7 @@ pub enum Error {
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Rules(err) => write!(f, "the printability rules do not read: {err}"),
+            Self::Rules(err) => write!(f, "the app's rules do not read: {err}"),
             Self::Answer(why) => write!(f, "the geometry worker's answer {why}"),
             Self::NoBody => f.write_str("the part has no body to check"),
             Self::Lost(lost) => lost.fmt(f),
@@ -888,6 +892,17 @@ impl Kept {
     pub fn key(version: &str, lies: &str, check: Check, limits: &Limits) -> String {
         let numbers = limits.for_worker(check).unwrap_or(Value::Null);
         format!("{version} {lies} {check} {numbers}")
+    }
+}
+
+impl<E, T> Kept<E, T> {
+    /// How many outcomes are kept.
+    pub fn len(&self) -> usize {
+        self.kept.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.kept.is_empty()
     }
 }
 

@@ -63,6 +63,7 @@ use crate::tools::mass_properties::{MassMeasure, MassPropertiesInput};
 
 mod aside;
 mod checks;
+mod collisions;
 mod measuring;
 mod orientation;
 mod places;
@@ -70,6 +71,7 @@ pub mod swing;
 
 pub use aside::{Aside, Method, Question};
 pub use checks::PartChecked;
+pub use collisions::{Collision, Collisions, Meets, NotCompared, Shape, Side, Touch};
 pub use orientation::PartOrientations;
 pub use places::Placed;
 
@@ -156,6 +158,15 @@ pub trait Geometry {
         ))
     }
 
+    /// The worker's `collide`: what the pairs of parts in `request` come to
+    /// where they stand (F-112). A geometry that cannot compare refuses.
+    fn collide(&mut self, _request: &Value) -> Result<Value, ToolError> {
+        Err(ToolError::new(
+            ErrorCode::WorkerCrashed,
+            "this session has no geometry worker, so no two parts can be compared",
+        ))
+    }
+
     /// Who answers the questions the caller asks while it lets go of the
     /// model, such as the print checks after a commit ([`Aside`]). A
     /// geometry with one worker has nobody for them: they are asked with
@@ -214,6 +225,9 @@ pub struct Gate {
     /// The ways to lay a part on the plate, as the worker measured them, by
     /// part version and what was asked (F-506).
     ways: acw_checks::Kept<checks::Failed, acw_checks::orientation::Ways>,
+    /// What each pair of placed parts came to, as the worker compared them
+    /// (F-112).
+    pairs: collisions::Pairs,
 }
 
 /// How far a look at a part goes for what the gate has not kept.
@@ -275,6 +289,7 @@ impl Gate {
             room: KEPT,
             checks: acw_checks::Kept::default(),
             ways: acw_checks::Kept::default(),
+            pairs: collisions::Pairs::default(),
         }
     }
 
