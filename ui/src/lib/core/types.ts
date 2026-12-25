@@ -161,7 +161,9 @@ export type LifecycleStatus = 'planned' | 'modeled' | 'checked' | 'print_ready' 
 /** Where a part is in its lifecycle; the core derives it and never stores it (F-900, AD-14). */
 export interface Lifecycle {
   status: LifecycleStatus;
-  /** Findings of this version's checks against the part's target; each holds it at Modeled (AD-17). */
+  /** The checks of this version that failed against the part's target; each holds it at Modeled (AD-17). */
+  failures: number;
+  /** The warnings of this version's checks nobody accepted; each holds it at Modeled too. */
   warnings: number;
   /** Findings the user accepted; they hold nothing (F-900). */
   accepted: number;
@@ -936,7 +938,7 @@ export interface RetargetedPart {
 }
 
 /** A part's lifecycle status with its notes, as the project tree words it (F-900). */
-export type Standing = Pick<Lifecycle, 'status' | 'warnings' | 'accepted' | 'failed' | 'outdated'>;
+export type Standing = Pick<Lifecycle, 'status' | 'failures' | 'warnings' | 'accepted' | 'failed' | 'outdated'>;
 
 export interface CheckChange {
   check: CheckName;
@@ -2429,7 +2431,23 @@ export interface ToolError {
   field?: string;
   /** For a failed call of an AI turn: the fixes the model was offered (F-214). */
   fixes: Fix[];
+  /** For a hand edit: the message without the ids of the place before it, where it has some. */
+  bare?: string;
+  /** For a hand edit: what is wrong with a value, for the window to word (NF-19). */
+  why?: Why;
 }
+
+/** What is wrong with a value (`acw_core::Why`). Numbers come as the core reads them, in mm or degrees. */
+export type Why =
+  | { kind: 'not_above_zero' | 'not_a_turn' | 'not_a_count'; value: string }
+  | { kind: 'not_sides'; least: number; most: number }
+  | { kind: 'radius_too_large'; largest: string }
+  | { kind: 'wrong_unit'; needs: 'length' | 'angle' | 'number' }
+  | { kind: 'no_parameter' | 'upstream'; name: string }
+  | { kind: 'loop'; names: string[] }
+  | { kind: 'not_a_choice'; choices: string[] }
+  | { kind: 'bad_arguments'; function: string }
+  | { kind: 'not_readable' | 'mixed_units' | 'no_number' };
 
 /** What a hand edit or its preview answers (Appendix A, 2.2). */
 export interface EditResult {

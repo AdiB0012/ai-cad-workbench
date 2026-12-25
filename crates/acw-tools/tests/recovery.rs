@@ -1345,6 +1345,82 @@ fn a_slip_starts_no_search_wherever_it_is_typed() {
     }
 }
 
+/// The window says a refusal in the user's words (NF-19): it gets what is
+/// wrong with the value as data, and the message without the ids before it.
+/// The message itself stays as the assistant reads it.
+#[test]
+fn a_refusal_carries_its_reason_as_data() {
+    let mut path = slab(json!({ "expr": "corner_r" }));
+    let mut why = |tool: &str, input: &Value| {
+        let err = hand(&mut path, tool, input).error.expect("it is refused");
+        path.take_search();
+        let why = serde_json::to_value(&err.why).unwrap();
+        (err.message.clone(), err.bare.clone(), why)
+    };
+    let (message, bare, zero) = why("set_parameter", &parameter("corner_r", "0 mm"));
+    assert_eq!(zero, json!({ "kind": "not_above_zero", "value": "0" }));
+    let bare = bare.unwrap();
+    assert!(message.starts_with("part \"plate\", feature \"slab_s\", "));
+    assert!(message.ends_with(&bare), "{message} / {bare}");
+    assert_eq!(bare, "\"corner_r\" is 0 mm; it must be above zero");
+
+    let reason = |(_, _, why): (String, Option<String>, Value)| why;
+    let cases = [
+        (
+            "25 mm",
+            json!({ "kind": "radius_too_large", "largest": "20" }),
+        ),
+        ("30 deg", json!({ "kind": "wrong_unit", "needs": "length" })),
+        ("5 mm +", json!({ "kind": "not_readable" })),
+        ("wall", json!({ "kind": "no_parameter", "name": "wall" })),
+        ("5 mm + 2", json!({ "kind": "mixed_units" })),
+        ("5 mm / 0", json!({ "kind": "no_number" })),
+        // The function takes an angle, the field a length.
+        (
+            "sin(5 mm) * 10 mm",
+            json!({ "kind": "bad_arguments", "function": "sin" }),
+        ),
+        (
+            "sqrt(5 mm)",
+            json!({ "kind": "bad_arguments", "function": "sqrt" }),
+        ),
+        (
+            "corner_r / 2",
+            json!({ "kind": "loop", "names": ["corner_r", "corner_r"] }),
+        ),
+    ];
+    for (value, expected) in cases {
+        assert_eq!(
+            reason(why("set_parameter", &parameter("corner_r", value))),
+            expected,
+            "{value}"
+        );
+    }
+
+    let set = |fields: Value| json!({ "part": "plate", "id": "slab", "set": fields });
+    for (fields, expected) in [
+        (
+            json!({ "distance_mm": 0 }),
+            json!({ "kind": "not_above_zero", "value": "0" }),
+        ),
+        (
+            json!({ "distance_mm": "tall" }),
+            json!({ "kind": "no_parameter", "name": "tall" }),
+        ),
+        (
+            json!({ "direction": "up" }),
+            json!({ "kind": "not_a_choice", "choices": ["normal", "reverse", "symmetric"] }),
+        ),
+        (json!({ "body": "mian" }), Value::Null),
+    ] {
+        assert_eq!(
+            reason(why("set_feature", &set(fields.clone()))),
+            expected,
+            "{fields}"
+        );
+    }
+}
+
 /// F-214: the same errors, where nobody typed the value that is wrong. A
 /// size worked out from others is wrong for this part alone, and a name goes
 /// wrong when what it names goes.

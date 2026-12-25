@@ -23,7 +23,7 @@ function made(target: Partial<NonNullable<MadeFor['target']>>): MadeFor {
   return { ...PLA, target: { ...PLA.target!, ...target } };
 }
 
-const CHECKED: Standing = { status: 'checked', warnings: 0, accepted: 0, failed: false, outdated: false };
+const CHECKED: Standing = { status: 'checked', failures: 0, warnings: 0, accepted: 0, failed: false, outdated: false };
 const WARNED: Standing = { ...CHECKED, status: 'modeled', warnings: 1 };
 const WALL: CheckResult = { check: 'min_wall', status: 'warn', value_mm: 1, limit_mm: 1.24, faces: ['plate.side[a]'] };
 

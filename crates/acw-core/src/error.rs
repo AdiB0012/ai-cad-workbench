@@ -7,6 +7,7 @@ use std::fmt;
 
 use crate::transaction::Source;
 use crate::units::Dimension;
+use crate::why::Why;
 
 /// Everything that can go wrong with a parameter, an expression or a
 /// transaction.
@@ -131,6 +132,9 @@ pub enum Error {
         /// mends it, so a refused edit that wrote it starts no search for
         /// fixes (F-107, F-214).
         slip: bool,
+        /// What is wrong with the value, for the window to say in the
+        /// user's language. `None` where only `message` says it.
+        why: Option<Box<Why>>,
     },
     /// A face reference names faces that do not exist at its feature: the
     /// feature that makes them is suppressed (Appendix B, section 5.4). The
@@ -148,6 +152,8 @@ pub enum Error {
         name: String,
         field: String,
         message: String,
+        /// The same as data, for the window to word (NF-19).
+        why: Option<Box<Why>>,
     },
     /// A placement does not resolve as written: `field` names the input,
     /// such as `offset[1]` (F-111).
@@ -156,6 +162,8 @@ pub enum Error {
         part: String,
         field: String,
         message: String,
+        /// The same as data, for the window to word (NF-19).
+        why: Option<Box<Why>>,
     },
     /// The element or the face a placement names cannot be used. The part
     /// is then placed nowhere, never at the nearest place (F-106).
@@ -275,12 +283,14 @@ impl fmt::Display for Error {
                 name,
                 field,
                 message,
+                ..
             } => write!(f, "skeleton element {name:?}, {field}: {message}"),
             Self::Placement {
                 id,
                 part,
                 field,
                 message,
+                ..
             } => write!(f, "placement {id:?} of part {part:?}, {field}: {message}"),
             Self::PlacementReference {
                 id,
@@ -299,6 +309,17 @@ impl fmt::Display for Error {
                 )
             }
         }
+    }
+}
+
+impl Error {
+    /// The same error with its reason as data, when it is one of a feature.
+    #[must_use]
+    pub(crate) fn because(mut self, reason: Why) -> Self {
+        if let Self::Feature { why, .. } = &mut self {
+            *why = Some(Box::new(reason));
+        }
+        self
     }
 }
 

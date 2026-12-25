@@ -7,7 +7,7 @@
   import type { Actions } from '../lib/actions';
   import type { CostTotal } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
-  import { costOf, costsInUse, count, monthName, usd } from '../lib/costs';
+  import { costOf, costsInUse, count, monthName, usd, usedOf } from '../lib/costs';
   import { t } from '../lib/i18n/index.svelte';
   import { sourceName } from '../lib/project-actions';
   import ActionButton from './ActionButton.svelte';
@@ -40,7 +40,7 @@
         label: t('cost.request'),
         cost:
           spent.cost_usd !== null
-            ? t('cost.of', { used: usd(spent.cost_usd), allowed: usd(limits.cost_usd) })
+            ? t('cost.of', { used: usedOf(spent.cost_usd, limits.cost_usd), allowed: usd(limits.cost_usd) })
             : t(spent.tokens === 0 ? 'cost.none' : 'cost.unknown'),
         tokens: spent.tokens,
       },
@@ -53,7 +53,7 @@
         month: monthName(core.costs.month),
       });
       const month = total('month', label, own.month);
-      if (own.budget) month.cost = t('cost.of', { used: usd(own.budget.used_usd), allowed: usd(own.budget.allowed_usd) });
+      if (own.budget) month.cost = t('cost.of', { used: usedOf(own.budget.used_usd, own.budget.allowed_usd), allowed: usd(own.budget.allowed_usd) });
       out.push(month);
     }
     return out;

@@ -1,8 +1,9 @@
 <script lang="ts">
   // Why the last command did not work, in the UI's language, with the
   // core's own detail (such as a path) below it, and the way to a problem
-  // report (NF-16).
+  // report where something broke (NF-16).
   import type { Failure } from '../lib/core';
+  import { broke } from '../lib/failure';
   import { failureMessage } from '../lib/i18n/index.svelte';
   import ActionButton from './ActionButton.svelte';
   import Icon from './Icon.svelte';
@@ -15,7 +16,7 @@
   }: {
     failure: Failure;
     dismiss?: boolean;
-    /** Whether it offers the problem report; the report's own dialog does not. */
+    /** Whether it may offer the problem report; the report's own dialog does not. */
     report?: boolean;
   } = $props();
 </script>
@@ -25,7 +26,7 @@
   <div class="text">
     <strong>{failureMessage(failure.code)}</strong>
     {#if failure.detail}<span class="detail">{failure.detail}</span>{/if}
-    {#if report}<ReportLink />{/if}
+    {#if report && broke(failure.code)}<ReportLink />{/if}
   </div>
   {#if dismiss}<ActionButton id="notice.dismiss"><Icon name="close" /></ActionButton>{/if}
 </div>

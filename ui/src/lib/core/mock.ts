@@ -73,6 +73,7 @@ import type {
   ToolWarning,
   ToolError,
   Verdict,
+  Why,
 } from './types';
 import { NO_COLLISIONS } from '../collisions';
 import { literal } from '../edit/slider';
@@ -122,6 +123,7 @@ import {
   mockFitFlag,
   mockPoints,
   pinnedNew,
+  takesFits,
   type DefaultOf,
   type Library,
   type MockPoint,
@@ -234,15 +236,26 @@ type Proposed =
   /** `failed` is the model the change would have made, when a part of it did not rebuild. */
   | { model: null; result: EditResult; failed?: Model };
 
+/** The reason the core gives as data for the messages of the mock that have one (`acw_core::Why`). */
+function whyOf(message: string): Why | undefined {
+  const [, value] = /must be more than 0 mm, not (\S+) mm$/.exec(message) ?? [];
+  if (value !== undefined) return { kind: 'not_above_zero', value };
+  const [, name] = /unknown parameter (\w+)$/.exec(message) ?? /takes a number in mm or an expression, not "(\w+)"$/.exec(message) ?? [];
+  if (name !== undefined) return { kind: 'no_parameter', name };
+  const [, loop] = /^(\w+) depends on itself$/.exec(message) ?? [];
+  return loop === undefined ? undefined : { kind: 'loop', names: [loop, loop] };
+}
+
 function refusal(
   tool: string,
   code: string,
   message: string,
   where: { part?: string; feature?: string; field?: string; reference?: string } = {},
 ): Proposed {
+  const why = whyOf(message);
   return {
     model: null,
-    result: { ok: false, measure: {}, warnings: [], affected: [], moves: [], error: { code, message, tool, fixes: [], ...where } },
+    result: { ok: false, measure: {}, warnings: [], affected: [], moves: [], error: { code, message, tool, fixes: [], ...where, ...(why ? { why } : {}) } },
   };
 }
 
@@ -344,7 +357,9 @@ function layOut(tool: string, args: Record<string, unknown>, model: Model): Prop
       : mockPlacePart(input, layout, { parts, parameters, boxes }, WRITTEN_AT);
   if ('code' in made) {
     const { code, message, ...where } = made;
-    return refusal(tool, code, message, where);
+    // As the core says it: a value that names no parameter says which.
+    const unknown = message.endsWith('does not evaluate') && namesIn(input).find((name) => !parameters.some((p) => p.name === name));
+    return refusal(tool, code, unknown ? `unknown parameter ${unknown}` : message, where);
   }
   return {
     model: { ...model, layout: made.layout },
@@ -424,12 +439,14 @@ function withFeatures(tool: string, part: PartView, features: FeatureView[], mod
   }
   const after = volume(changed, model.parameters);
   const change = Math.round((after - volume(part, model.parameters)) * 10) / 10;
+  // A feature that is new or changed says when a default table sized it, as in the core (F-501).
+  const sized = part.made_for?.target?.calibrated === false ? features.filter((f) => takesFits(f) && !part.features.includes(f)) : [];
   return {
     model: next,
     result: {
       ok: true,
       measure: { volume_mm3: after, volume_change_mm3: change, faces_made: [] },
-      warnings: [],
+      warnings: sized.map((f) => ({ code: 'FIT_UNCALIBRATED', part: part.id, feature: f.id, message: `"${f.id}" is sized by a default fit table` })),
       affected: [part.id],
       moves: [],
       error: null,

@@ -111,11 +111,11 @@ describe('measure', () => {
     const dies = core({ distance: { distance_mm: 6 }, angle: refused('WORKER_CRASHED', 'the worker died') });
     expect((await measure([top, bottom], dies.read))[1]).toEqual({
       key: 'viewport.measureFailed',
-      params: { reason: 'the worker died' },
+      params: { reason: 'The worker died.' },
       tone: 'failed',
     });
     // A refusal of what every pair has is no missing quantity.
-    expect((await measure([top, bottom], core({}).read))[0]?.params).toEqual({ reason: 'no distance' });
+    expect((await measure([top, bottom], core({}).read))[0]?.params).toEqual({ reason: 'No distance.' });
   });
 
   it('measures between two parts where the view shows them, and says how', async () => {

@@ -3,9 +3,9 @@
 // F-407). The core works out the kinds, the sizes and the counts from the
 // feature graph (AD-04); this file only puts them into words. A component's
 // names come from the project's files and show as text (F-810).
-import type { Bought, BoughtItem, Gist } from './core';
+import type { Bought, BoughtItem, FeatureView, Gist } from './core';
 import { locale, t } from './i18n/index.svelte';
-import { partName } from './names.svelte';
+import { partName, readable } from './names.svelte';
 
 /** A number as a line shows it: to 0.01, without zeros at its end (NF-21). */
 function short(value: number): string {
@@ -14,6 +14,11 @@ function short(value: number): string {
 
 /** A size of the tables as people write it: `M3x5.7` is "M3 × 5.7". */
 const written = (size: string) => size.replace('x', ' × ');
+
+/** What kind of feature it is, such as "Insert hole". One this version cannot read has the words of its type. */
+export function kindName({ gist, kind }: Pick<FeatureView, 'gist' | 'kind'>): string {
+  return gist ? t(`gist.${gist.what}`) : readable(kind);
+}
 
 /** A feature in one line: its kind, its main size and how many of it there are. */
 export function gistText({ what, main, count }: Gist): string {

@@ -233,7 +233,7 @@ export function mockChecks(
         not_checked: [],
         accepted: [],
         worst: null,
-        error: { code: 'check_failed', detail: 'the part has no body to check' },
+        error: { code: 'no_shape', detail: 'the part has no body to check' },
         orientation,
       };
     }

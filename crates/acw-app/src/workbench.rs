@@ -45,6 +45,7 @@ use crate::problems::{LastRun, Problems, SessionLog};
 use crate::project_plan::ProjectPlanView;
 use crate::rebuild_time::{Meter, RebuildView};
 use crate::recent::{HasProject, Look, Recent, RecentView};
+use crate::refusal::Refusal;
 use crate::selection::{Selected, Target};
 use crate::settings::{AppSettings, LimitSettings, PanelSettings, ProviderKind};
 use crate::target::{MadeFor, TargetChoices};
@@ -622,7 +623,7 @@ pub struct EditResult {
     pub affected: Vec<String>,
     /// The places the change moves, each with its part (F-119).
     pub moves: Vec<Moved>,
-    pub error: Option<ToolError>,
+    pub error: Option<Refusal>,
 }
 
 impl From<Envelope> for EditResult {
@@ -633,7 +634,7 @@ impl From<Envelope> for EditResult {
             warnings: envelope.warnings,
             affected: envelope.affected,
             moves: envelope.moves,
-            error: envelope.error,
+            error: envelope.error.map(Refusal::from),
         }
     }
 }
@@ -5426,13 +5427,13 @@ mod tests {
     }
 
     #[test]
-    fn a_part_with_nothing_to_check_says_the_check_could_not_run() {
+    fn a_part_without_a_shape_says_so_and_not_that_a_check_failed() {
         use crate::checks::ChecksState;
         let dir = TempDir::new().unwrap();
         let geometry = Meshes::default();
         *geometry.check_fails.lock().unwrap() = Some(ToolError::new(
             acw_tools::ErrorCode::InvalidInput,
-            "the part has no body to check",
+            acw_checks::Error::NoBody.to_string(),
         ));
         let mut wb = meshed(&dir, geometry.clone());
         assert!(wb.build_view());
@@ -5442,8 +5443,7 @@ mod tests {
         let failed = checks_of(&wb);
         assert_eq!(failed.state, ChecksState::Checked);
         let error = failed.error.unwrap();
-        assert_eq!(error.code, "check_failed");
-        assert_eq!(error.detail, "the part has no body to check");
+        assert_eq!(error.code, "no_shape");
         assert!(!wb.checks_waiting());
     }
 
@@ -5701,6 +5701,7 @@ mod tests {
         wb.publish();
         let modeled = Lifecycle {
             status: Status::Modeled,
+            failures: 0,
             warnings: 0,
             accepted: 0,
             failed: false,
@@ -5761,6 +5762,7 @@ mod tests {
         let folder = PathBuf::from(&project(&wb.snapshot().slices).folder);
         let modeled = Lifecycle {
             status: Status::Modeled,
+            failures: 0,
             warnings: 0,
             accepted: 0,
             failed: false,
@@ -6064,6 +6066,7 @@ mod tests {
         // F-906: the fit of the print is what comes next.
         let printed = Lifecycle {
             status: Status::Printed,
+            failures: 0,
             warnings: 0,
             accepted: 0,
             failed: false,

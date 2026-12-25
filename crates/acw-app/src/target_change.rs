@@ -119,6 +119,7 @@ pub struct BestChange {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Standing {
     pub status: lifecycle::Status,
+    pub failures: usize,
     pub warnings: usize,
     pub accepted: usize,
     pub failed: bool,
@@ -129,6 +130,7 @@ impl From<&Lifecycle> for Standing {
     fn from(life: &Lifecycle) -> Self {
         Self {
             status: life.status,
+            failures: life.failures,
             warnings: life.warnings,
             accepted: life.accepted,
             failed: life.failed,
@@ -467,6 +469,7 @@ mod tests {
         Stand {
             standing: Standing {
                 status: lifecycle::Status::Modeled,
+                failures: 0,
                 warnings: 0,
                 accepted: 0,
                 failed: false,

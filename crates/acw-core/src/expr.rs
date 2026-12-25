@@ -311,10 +311,8 @@ fn call(func: Func, args: &[Quantity]) -> Result<Quantity, Error> {
         Func::Sin | Func::Cos | Func::Tan => {
             let a = one()?;
             if a.dimension != Dimension::ANGLE {
-                return Err(Error::WrongDimension {
-                    expected: Dimension::ANGLE,
-                    found: a.dimension,
-                });
+                // The function is at fault, not the field the value is for.
+                return Err(wrong("takes an angle, such as 30 deg"));
             }
             let radians = a.value.to_radians();
             let value = match func {
@@ -699,7 +697,10 @@ mod tests {
         assert!((eval("sin(tilt)").unwrap().value - 0.5).abs() < 1e-12);
         assert!(matches!(
             eval("sin(0.5)"),
-            Err(Error::WrongDimension { .. })
+            Err(Error::WrongArguments {
+                function: "sin",
+                ..
+            })
         ));
         assert_eq!(mm("sqrt(16 mm * 1 mm)"), 4.0);
         assert!(matches!(

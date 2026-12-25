@@ -1,11 +1,12 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { standsOf } from './viewport/stands';
-import { acceptedLine, checkName, checksError, facesNamed, foundNothing, notCheckedDetail, reasonExample, resultDetail, resultLabel, selectionOf, statusName } from './checks';
+import { acceptedLine, checkName, checksBroke, checksError, facesNamed, foundNothing, notCheckedDetail, reasonExample, resultDetail, resultLabel, selectionOf, statusName } from './checks';
 import type { CheckResult, MadeFor, PartMesh, PartView } from './core';
 import { mockChecks, mockCovers, mockVolume, worstOf } from './core/mock-checks';
 import type { MockBox } from './core/mock-mesh';
 import { MockPrinters } from './core/mock-printers';
 import { MOCK_MODELED } from './core/mock-lifecycle';
+import en from './i18n/en.json';
 import { setLocale, t } from './i18n/index.svelte';
 import { readable } from './names.svelte';
 
@@ -300,9 +301,11 @@ describe('the words for a check result (F-504)', () => {
 
   it('says why a part was not checked, with the core words where they help', () => {
     expect(checksError({ code: 'no_target', detail: 'x' })).toBe('Not checked: it is made for no printer yet.');
-    expect(checksError({ code: 'check_failed', detail: 'the part has no body to check' })).toBe(
-      'A check could not run: the part has no body to check.',
-    );
+    expect(checksError({ code: 'check_failed', detail: 'the kernel gave up' })).toBe('A check could not run: the kernel gave up.');
+    // A new part has nothing to check yet, and nothing is broken (ACW-216).
+    expect(checksError({ code: 'no_shape', detail: 'the part has no body to check' })).toBe(en['checks.error.noShape']);
+    expect(checksBroke({ code: 'no_shape', detail: '' })).toBe(false);
+    expect(checksBroke({ code: 'check_failed', detail: '' })).toBe(true);
     expect(checksError({ code: 'something_new', detail: 'as the core says' })).toBe('as the core says');
   });
 });
@@ -415,7 +418,7 @@ describe("the mocked core's checks", () => {
     expect(bracket!.not_checked).toEqual([]);
     expect(lid!.state).toBe('unchecked');
     expect(lid!.error?.code).toBe('not_built');
-    expect(sketch!.error?.code).toBe('check_failed');
+    expect(sketch!.error?.code).toBe('no_shape');
     expect(unaimed!.state).toBe('unchecked');
     expect(unaimed!.error?.code).toBe('no_target');
   });

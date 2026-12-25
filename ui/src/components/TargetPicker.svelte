@@ -11,7 +11,9 @@
   import type { EditResult, MadeFor } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
   import { t } from '../lib/i18n/index.svelte';
+  import { kernelBroke } from '../lib/failure';
   import { partName, partNames } from '../lib/names.svelte';
+  import { reasonText } from '../lib/refusal';
   import {
     chosen,
     madeForLine,
@@ -194,7 +196,7 @@
     if (view.targetPicker !== mine) {
       // The user went on while the core worked: the picker that is open now
       // is another one, and a refusal shows in the notice too.
-      if (result.error) core.failure = { code: 'refused', detail: result.error.message };
+      if (result.error) core.failure = { code: kernelBroke(result.error) ? 'refused' : 'edit_refused', detail: reasonText(result.error) };
       return;
     }
     // Each part on a default fit table would warn here (ACW-82 flags them).

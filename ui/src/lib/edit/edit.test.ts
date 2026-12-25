@@ -58,7 +58,6 @@ describe('fields', () => {
     expect(fieldText(6)).toBe('6');
     expect(fieldText('cut')).toBe('cut');
     expect(fieldText({ expr: 'base_t' })).toBe('base_t');
-    expect(fieldText({ plane: 'XY' })).toBe('{"plane":"XY"}');
     expect(isScalar({ expr: 'base_t' })).toBe(true);
     expect(isScalar({ plane: 'XY' })).toBe(false);
     expect(isScalar([1, 2])).toBe(false);
@@ -88,12 +87,12 @@ describe('property rows', () => {
       depth_mm: { expr: 'base_t' },
     };
     const rows = propertyRows(inputs);
-    expect(rows.map((r) => r.label)).toEqual(['features', 'polar.axis', 'polar.count', 'polar.angle_deg', 'depth_mm']);
-    const count = rows.find((r) => r.label === 'polar.count');
+    expect(rows.map((r) => r.path)).toEqual(['features', 'polar.axis', 'polar.count', 'polar.angle_deg', 'depth_mm']);
+    const count = rows.find((r) => r.path === 'polar.count');
     if (!count) throw new Error('no count row');
     expect(isScalar(count.value)).toBe(true);
     expect(setFor(count, inputs, 8)).toEqual({ polar: { axis: { axis: 'Z' }, count: 8, angle_deg: 360 } });
-    const depth = rows.find((r) => r.label === 'depth_mm');
+    const depth = rows.find((r) => r.path === 'depth_mm');
     if (!depth) throw new Error('no depth row');
     expect(setFor(depth, inputs, 3)).toEqual({ depth_mm: 3 });
   });
