@@ -327,6 +327,7 @@
   "chat.callNotRun": "not run",
   "chat.limit.tool_calls": "The assistant stopped: this request reached its limit of {allowed} tool calls. You can raise it in Settings, AI providers.",
   "chat.limit.stalled": "The assistant stopped: {allowed} of its tool calls changed nothing, or repeated a change it had already made.",
+  "chat.limit.repeated": "The assistant stopped: a tool refused its calls {allowed} times for the same reason. Word the request in another way, or choose a larger model.",
   "chat.limit.time": "The assistant stopped: this request reached its limit of {allowed} minutes. You can raise it in Settings, AI providers.",
   "chat.limit.tokens": "The assistant stopped: this request reached its limit of {allowed} tokens. You can raise it in Settings, AI providers.",
   "chat.limit.cost": "The assistant stopped: this request reached its limit of {allowed} US dollars. You can raise it in Settings, AI providers.",

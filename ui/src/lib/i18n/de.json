@@ -327,6 +327,7 @@
   "chat.callNotRun": "nicht ausgeführt",
   "chat.limit.tool_calls": "Der Assistent hat angehalten: Diese Anfrage hat ihre Grenze von {allowed} Werkzeugaufrufen erreicht. Sie können sie unter Einstellungen, KI-Anbieter erhöhen.",
   "chat.limit.stalled": "Der Assistent hat angehalten: {allowed} seiner Werkzeugaufrufe haben nichts geändert oder eine frühere Änderung wiederholt.",
+  "chat.limit.repeated": "Der Assistent hat angehalten: Ein Werkzeug hat seine Aufrufe {allowed} Mal aus demselben Grund abgelehnt. Formulieren Sie die Anfrage anders, oder wählen Sie ein größeres Modell.",
   "chat.limit.time": "Der Assistent hat angehalten: Diese Anfrage hat ihre Grenze von {allowed} Minuten erreicht. Sie können sie unter Einstellungen, KI-Anbieter erhöhen.",
   "chat.limit.tokens": "Der Assistent hat angehalten: Diese Anfrage hat ihre Grenze von {allowed} Tokens erreicht. Sie können sie unter Einstellungen, KI-Anbieter erhöhen.",
   "chat.limit.cost": "Der Assistent hat angehalten: Diese Anfrage hat ihre Grenze von {allowed} US-Dollar erreicht. Sie können sie unter Einstellungen, KI-Anbieter erhöhen.",

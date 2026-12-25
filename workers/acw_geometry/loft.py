@@ -17,6 +17,7 @@ curvature continuous across them.
 
 from __future__ import annotations
 
+import traceback
 from collections.abc import Sequence
 from dataclasses import dataclass
 
@@ -73,13 +74,13 @@ class DoublesBack(LoftError):
 class Loft:
     """The solid, its two caps, the faces each edge of the first section
     made, in the order the edges were asked for, and where the surface swings
-    out most between two sections."""
+    out most between two sections, or None where that could not be measured."""
 
     solid: TopoDS_Solid
     start: TopoDS_Face
     end: TopoDS_Face
     sides: list[list[TopoDS_Face]]
-    swing: Swing
+    swing: Swing | None
 
 
 def spline_rows(at: Sequence[float]) -> list[list[float]]:
@@ -288,6 +289,16 @@ def _strips(matched: list[list[TopoDS_Edge]]) -> list[list[Geom_BSplineCurve]]:
     return strips
 
 
+def _swing(surfaces: Sequence[Geom_BSplineSurface], at: Sequence[float]) -> Swing | None:
+    """Where the loft swings out most. The measure only warns, so one that
+    fails stops no loft (AD-17): it says why in the log."""
+    try:
+        return worst_swing(surfaces, at)
+    except Exception as err:  # noqa: BLE001 - a measure never stops a loft
+        traceback.print_exception(err)
+        return None
+
+
 def smooth_loft(wires: Sequence[TopoDS_Wire], start: gp_Pln, end: gp_Pln,
                 asked: Sequence[TopoDS_Edge]) -> Loft:
     """The smooth loft through closed wires, with a flat cap at each end.
@@ -359,4 +370,4 @@ def smooth_loft(wires: Sequence[TopoDS_Wire], start: gp_Pln, end: gp_Pln,
         pieces = list(compatible.GeneratedShapes(edge)) or [edge]
         sides.append([face for face, one in zip(faces, matched[0], strict=True)
                       if any(piece.IsSame(one) for piece in pieces)])
-    return Loft(solid, caps[0], caps[1], sides, worst_swing(surfaces, at))
+    return Loft(solid, caps[0], caps[1], sides, _swing(surfaces, at))

@@ -110,6 +110,11 @@ impl Entry {
         }
     }
 
+    /// Why the tool cannot read `input`; `None` when it can.
+    pub(crate) fn refusal(&self, input: &Value) -> Option<ToolError> {
+        (self.read)(input).err()
+    }
+
     /// The tool's example call.
     pub fn example(&self) -> Example {
         (self.example)()
@@ -150,10 +155,17 @@ pub(crate) fn read_fields<I: DeserializeOwned + Validate>(
         )));
     }
     let typed: I = serde_path_to_error::deserialize(input).map_err(|err| {
-        let message = err.inner().to_string();
-        let field = field_of(&err.path().to_string(), &message);
+        let mut message = err.inner().to_string();
+        let why = types::why(&message);
+        let path = err.path().to_string();
+        let field = field_of(&path, &message);
+        // The sketch has an id and its entity has none: the name of the
+        // field alone does not say which of the two it is about.
+        if path != "." && missing_in(&message).is_some() {
+            message = format!("{message} in {path}");
+        }
         let mut refused = ToolError::invalid(field, message);
-        refused.why = types::why(&refused.message);
+        refused.why = why;
         locate(refused)
     })?;
     typed
@@ -167,15 +179,19 @@ pub(crate) fn read_fields<I: DeserializeOwned + Validate>(
 /// or `at[0].at_mm`.
 fn field_of(path: &str, message: &str) -> String {
     let path = if path == "." { "" } else { path };
-    let missing = message
-        .strip_prefix("missing field `")
-        .and_then(|rest| rest.split_once('`'))
-        .map(|(name, _)| name);
-    match missing {
+    match missing_in(message) {
         Some(name) if path.is_empty() => name.to_string(),
         Some(name) => format!("{path}.{name}"),
         None => path.to_string(),
     }
+}
+
+/// The field that serde's message says is missing.
+pub(crate) fn missing_in(message: &str) -> Option<&str> {
+    message
+        .strip_prefix("missing field `")
+        .and_then(|rest| rest.split_once('`'))
+        .map(|(name, _)| name)
 }
 
 /// The path of the first null in an input, in the same form as the other

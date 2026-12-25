@@ -4,7 +4,7 @@ Dec 25, 2026
 
 ## Document information
 
-**Version.** 0.53, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.55, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** F-201 and F-202, and the R1 requirements the tools serve. Appendix B is the feature graph the tools write. The R0 spike adds two lessons: what an untyped MCP server taught (ACW-13), and how names and references hold (ACW-17, ACW-18).
 
@@ -16,6 +16,23 @@ Dec 25, 2026
 - `spike/appendix-a/check_tools.py` checks every definition against the contract, the tool rules and Appendix B.
 
 From R1, each tool is defined once in Rust, and its schema, documentation and MCP descriptor are generated (NF-24). The generated schemas must accept the examples in this appendix.
+
+### Changes in version 0.55
+
+Version 0.55 says what a model reads when a tool refuses its call (ACW-212, F-201, F-214).
+
+| Area | Change |
+| --- | --- |
+| 2.2 Results | An error may hold `example`, a right value for the place at fault. |
+| 2.8 Plans and Verify | A tool named with its version is the tool. An error names every assertion that has the mistake. |
+
+### Changes in version 0.54
+
+Version 0.54 says what a smooth loft reports when how far it swings out cannot be measured (ACW-204, F-101).
+
+| Area | Change |
+| --- | --- |
+| 2.2 Results | Such a loft is made all the same, without `stray_mm` and `stray_between`. |
 
 ### Changes in version 0.53
 
@@ -555,13 +572,14 @@ This appendix adds the rules in section 2 and fills the catalogue in section 3.
 
 - **The envelope** is the architecture's: `ok`, `change`, `measure`, `warnings`, `affected`, `moves`.
 - **What the model gets.** The envelope without its `change` and its empty fields. A change set holds the whole graph of every part it touches, so a build of many steps would send the part again with each of them (F-307). The staged workspace and the action log keep it. The measurements say what the call made, and `get_model_summary` reads the rest (2.27).
+- **An error a model gets** says what is right, not only what is wrong (F-201). Its message names each place with the mistake, such as `missing field `id` in entities[0]`. `example` is a right value for what was refused: the whole entity or assertion, the object in a list that lacks a field, or a field of the input. What the call had right stays, and the message names the fields the model fills in itself. A value that only the message can put right comes without one, and so does a hand edit's error. The architecture has the rules, "Error codes".
 - **`moves`** lists each place whose part stands elsewhere after the change, with the part (F-119). A part that only moves is not in `affected`: it is not rebuilt and keeps its version (2.22).
 - **Measurements.** Each definition fixes its `measure` fields, with their units in their names, so Verify can compare them with the plan's assertions (AD-18). A name that ends in `score` is a number from 0 to 100, 100 the best.
 - **Feature tools** report the part's volume and its change, the bounding box, and `faces_made`: the names the feature made. The agent refers to faces by those names in later calls.
 - **Edits** report the same fields, measured on the rebuild that checked the edit. The volume and box are the part's, over every body it holds after the edit: a helper body that a `boolean` used up counts in the body it went into. A part with no body left has no measurements, and the edit carries `MEASURE_MISSING`. A part of standard parts alone never had one, so the edit reports `faces_made` only (2.11). `faces_made` lists only the names the edit made: none when an edit keeps the feature's names, all of them when a suppressed feature comes back.
 - **Sketches** are measured by the core, from the sketch as the rebuild request resolves it: its closed loops, its open chains, and the area its closed loops bound. The core follows the rebuild's rules: two points closer than 1e-6 mm are one, a circle or a shape is a loop by itself, and a loop inside an odd number of loops is a hole. A sketch whose arc has its three points on one line gets no area; the rebuild refuses it.
 - **`edit_sketch`** reports the part's volume and box like an edit. Its `faces_made` lists every name new to the part, because the names an edit of a sketch makes belong to the features that use the sketch: a new entity gives the extrude a new side.
-- **Smooth lofts.** `add_loft`, and `set_feature` on a loft, also report `stray_mm`: how far the sides stray from a calm surface through the same profiles, one that swings out beside none of them. `stray_between` names the two profiles between which they do so most for the loft's thickness. A loft with straight sides reports neither. Past 5 % of the thickness, the change that caused it warns with `LOFT_SWINGS`, also when it was a sketch or a parameter that changed. The warning names the two profiles, the number, the limit in mm and what helps: another profile between them, profiles spaced more evenly, or two lofts that meet at the turn. A change that leaves the loft's shape alone does not say it again. How the calm surface and the thickness are measured is in the architecture, "Worker API".
+- **Smooth lofts.** `add_loft`, and `set_feature` on a loft, also report `stray_mm`: how far the sides stray from a calm surface through the same profiles, one that swings out beside none of them. `stray_between` names the two profiles between which they do so most for the loft's thickness. A loft with straight sides reports neither, and neither does one where the measure fails: it only warns, so the loft is made all the same. Past 5 % of the thickness, the change that caused it warns with `LOFT_SWINGS`, also when it was a sketch or a parameter that changed. The warning names the two profiles, the number, the limit in mm and what helps: another profile between them, profiles spaced more evenly, or two lofts that meet at the turn. A change that leaves the loft's shape alone does not say it again. How the calm surface and the thickness are measured is in the architecture, "Worker API".
 - **Fit-critical tools** report where their numbers came from (`fit_source`). They warn with `FIT_UNCALIBRATED` while the fit table is still a default (F-501).
 - **A correction that waits.** A change that gives a feature another size than its correction from a print was made at warns with `CORRECTION_WAITS`, with the part, the feature, both sizes, and what a print of the new size showed, if there is one (2.20). It comes once, with the change that caused it, also when that was a parameter.
 
@@ -629,6 +647,7 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 `submit_plan` gives the core the plan card. Verify measures its assertions after the build, so the model never marks its own work as done (F-204, AD-18).
 
 - **Names resolve later.** An assertion may name a part, a feature and faces that the plan's own steps will make. The call checks only their form, so it fails only with `INVALID_INPUT`. Verify resolves them after the build. A name the build did not make fails its check, and the check says which name.
+- **A refused assertion** comes with a right one of its kind to copy, and the message names every assertion with the same mistake (2.2).
 - **Each kind takes its own fields.** Every kind names its `part`, and only `no_collisions` may leave it out. A field that belongs to another kind is `INVALID_INPUT` at that field.
   - `size` takes `axis`, `min_mm` and `max_mm`. The part's bounding box along the axis lies within them.
   - `hole` takes `feature`, and may take `point`, `hole_kind`, `size`, `min_mm` and `max_mm`. The feature is an `add_hole` feature, an `add_extrude` that cuts the circles of its profile, or an `add_pin` or `add_alignment_pin` with `end` `hole`. Every hole of the feature, or its hole at `point`, is built, of the kind and size given, with its diameter within the bounds. A cut of circles makes `plain` holes without a size. A pin's hole has neither a kind nor a size.
@@ -642,7 +661,7 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
   - `checks_pass` holds when every print check of the part passes against its target, as `check_printability` checks it (2.12). A warning fails it, with what each check found and on which faces, since a part counts as checked only when its print checks pass. A warning the user accepted before does not, and neither does a note (2.28); the result says either. It is not checked for a part without a target, or with a target that cannot be read, for a check the target cannot measure, or when the worker crashed or ran out of time. After a step it reads only results the core has kept; one still to run waits for Verify.
   - `fits_target` holds when the part's bounding box, as the part lies on the plate (2.24) or turned a quarter turn there, fits the usable volume of the printer its target pins, with a place on the plate clear of every exclusion zone (F-802; architecture, "Checks and targets"). A part that fits only once turned passes with a note that says so. A part that is too big fails, with the excess along each axis of the printer, as the part lies. It is not checked for a part without a target, or with a target that breaks a rule, since a target is the user's choice (2.9). Nor is it for a box that fits the limits but reaches into an exclusion zone wherever it is placed: the box cannot say whether the part's outline clears the zone. The check reads the box of the kept rebuild, so it needs no kernel and runs after each step too.
   - `no_collisions` may take `part` and `min_mm`. No placed part runs into another, or only the named one does not, at all its places. `min_mm` is the clearance to check with where it is more than the project's own. Less changes nothing: the clearance is the user's, and a model that writes a smaller one would pass its own work (AD-18). It is not checked when a pair could not be compared, and it fails when the part, or the project, has no place. What counts as a finding is in 2.33.
-- **The tools it needs.** `tools` names every tool of Act the steps use, since the plan phase offers none of those that change the model. A build in a small window has these at hand (2.3). A name that is no tool of Act is `INVALID_INPUT` at that entry. A tool that only reads may be named and changes nothing, since every build has those. A plan without `tools` is taken as it is.
+- **The tools it needs.** `tools` names every tool of Act the steps use, since the plan phase offers none of those that change the model. A build in a small window has these at hand (2.3). A name with a version, such as `add_hole@1`, is that tool. A name that is no tool of Act is `INVALID_INPUT` at that entry. A tool that only reads may be named and changes nothing, since every build has those. A plan without `tools` is taken as it is.
 - **How long it is.** `call_count` says about how many tool calls the build takes, from 1 to 1,000: one for each sketch, feature, parameter and place. The steps do not say it, since one step may take many calls: the plan of the watering can of 2026-12-23 had 7 steps, and its build took 83 calls. The build's limits follow the count (architecture, "Guardrails"; F-209). A plan without `call_count` takes one call for each step. A count outside the range is `INVALID_INPUT` at `call_count`.
 - **Key sizes.** `parameters` names the sizes the user can change later, each with its value, at most 12: the ones the user gave or will want to change (F-102, F-107). A size the rules engine decides is never one (AD-04). A name given twice, a name no parameter may have, or a value that is no expression is `INVALID_INPUT`. The plan card lists them.
 - **A key size is a slider that works.** Verify checks each one after the assertions, as `parameters.<name>`. The parameter exists with the planned value. A feature that is not suppressed, the skeleton or a place uses it, directly or through another parameter. And the parts that use it still rebuild, and the places that use it still stand, when it is 5 % larger, or else 5 % smaller; a count goes up or down by one. A size that stands at the end of its range therefore passes. Verify only tries the other value: it changes nothing.

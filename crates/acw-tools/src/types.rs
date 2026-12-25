@@ -432,7 +432,10 @@ pub enum Expect {
 
 /// A face, by name (F-106).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
+#[serde(
+    deny_unknown_fields,
+    expecting = "an object with a face's name, such as {\"face\": \"base.end\"}"
+)]
 #[schemars(rename = "face_ref")]
 pub struct FaceRef {
     pub face: FaceName,
