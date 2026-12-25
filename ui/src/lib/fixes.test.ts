@@ -21,6 +21,15 @@ describe('what failed, in plain words (F-214)', () => {
       { ...at, reference: 'edge(rounds.side, rounds.side)' },
       'With Rounds, two sides of Box meet only along an edge, at rounds.side. A joint without a width can be neither printed nor exported.',
     ],
+    [
+      // Two shapes of its own sketch.
+      { ...at, reference: 'edge(rounds.side[b.south], rounds.side[a.north])' },
+      'In Box, two shapes in the sketch of Rounds touch, at rounds.side[b.south] and rounds.side[a.north]. Shapes of one sketch must lie apart.',
+    ],
+    [
+      { ...at, reference: 'edge(rounds.side[b.south], pad.side[a.north])' },
+      'With Rounds, two sides of Box meet only along an edge, at rounds.side[b.south] and pad.side[a.north]. A joint without a width can be neither printed nor exported.',
+    ],
     [{ ...at, code: 'REF_AMBIGUOUS', reference: 'edge(a.end, b.end)' }, 'Rounds in Box refers to one face or edge, but there are several.'],
     [{ ...at, code: 'REF_NOT_FOUND', reference: 'pad.end' }, 'Rounds in Box refers to a face or an edge that is not there.'],
     [{ ...at, code: 'REF_AMBIGUOUS' }, 'Rounds in Box refers to one face or edge, but there are several.'],
@@ -67,6 +76,14 @@ describe('what a fix does (F-214)', () => {
       'Set the radius of Rounds to 11.5 mm instead of wall / 2 (30 mm)',
       'Radius von Rounds auf 11,5 mm statt wall / 2 (30 mm) setzen',
     ],
+    [
+      { kind: 'nearer', parameter: 'reach', was: 0, value: 2.5, unit: 'mm' },
+      'Set reach to 2.5 mm instead of 0 mm',
+      'reach auf 2,5 mm statt 0 mm setzen',
+    ],
+    [{ kind: 'nearer', parameter: 'turn', was: 400, value: 245, unit: 'deg' }, 'Set turn to 245° instead of 400°', 'turn auf 245° statt 400° setzen'],
+    // A count has no unit.
+    [{ kind: 'nearer', parameter: 'n', was: 2, value: 4 }, 'Set n to 4 instead of 2', 'n auf 4 statt 2 setzen'],
     [
       { kind: 'repick', features: ['boss', 'rib'], reference: 'pad.end', face: 'base.end' },
       'Put Boss and Rib on base.end instead of pad.end',
@@ -127,6 +144,11 @@ describe('what a fix does (F-214)', () => {
       { kind: 'thicker', sizes: [{ part: 'box', feature: 's', field: 'across_flats', was_mm: 0.6, value_mm: 0.84 }] },
       'Set the width across flats of S to 0.84 mm instead of 0.6 mm',
       'Schlüsselweite von S auf 0,84 mm statt 0,6 mm setzen',
+    ],
+    [
+      { kind: 'smaller', sizes: [{ part: 'box', feature: 's', field: 'corner_radius', was_mm: 15, value_mm: 12 }] },
+      'Set the corner radius of S to 12 mm instead of 15 mm',
+      'Eckenradius von S auf 12 mm statt 15 mm setzen',
     ],
     [{ kind: 'turn', face: 'plate.end' }, 'Turn the part: lay it on plate.end', 'Das Teil drehen: auf plate.end legen'],
     [{ kind: 'turn', up: '-Z' }, 'Turn the part: -Z points up', 'Das Teil drehen: -Z zeigt nach oben'],

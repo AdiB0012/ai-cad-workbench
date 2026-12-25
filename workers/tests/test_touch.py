@@ -121,6 +121,79 @@ def test_a_pattern_of_pockets_that_meet_at_their_corners_is_refused() -> None:
     assert "only along 4 edges" in stopped.detail
 
 
+# ---- Two loops of one sketch ---------------------------------------------
+
+
+def shape(sid: str, low: tuple[float, float], high: tuple[float, float]) -> Features:
+    """A rectangle as the core draws the shape `rect`: its sides by the map."""
+    (x0, y0), (x1, y1) = low, high
+    corners = [(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0)]
+    return [{"id": f"{sid}.{side}", "line": {"from_mm": list(a), "to_mm": list(b)}}
+            for side, a, b in zip(("south", "east", "north", "west"), corners, corners[1:],
+                                  strict=False)]
+
+
+@pytest.mark.parametrize(("entities", "reference", "says"), [
+    # Two pockets that meet at a corner, as shapes and as lines (ACW-218).
+    ([*shape("p", (2, 2), (10, 10)), *shape("q", (10, 10), (18, 18))],
+     "edge(b.side[q.south], b.side[p.east])", "'p' and 'q' touch at (10, 10, 0) mm"),
+    ([*rect("p", 2, 2, 10, 10), *rect("q", 10, 10, 18, 18)],
+     "edge(b.side[q_front], b.side[p_back])",
+     "'p_front' and 'q_front' touch at (10, 10, 0) mm"),
+    # Two that share a side, or a piece of one.
+    ([*shape("p", (2, 2), (10, 10)), *shape("q", (10, 2), (18, 10))],
+     "edge(b.side[q.west], b.side[p.east])",
+     "'p' and 'q' touch from (10, 2, 0) to (10, 10, 0) mm"),
+    ([*rect("p", 2, 2, 10, 10), *rect("q", 10, 2, 18, 10)],
+     "edge(b.side[q_left], b.side[p_right])",
+     "'p_front' and 'q_front' touch from (10, 2, 0) to (10, 10, 0) mm"),
+    ([*shape("p", (2, 2), (10, 10)), *shape("q", (10, 5), (18, 13))],
+     "edge(b.side[q.west], b.side[p.east])",
+     "'p' and 'q' touch from (10, 5, 0) to (10, 10, 0) mm"),
+    # Two round holes, and a round one at a straight side.
+    ([circle("p", [6, 10], 6), circle("q", [12, 10], 6)],
+     "edge(b.side[q], b.side[p])", "'p' and 'q' touch at (9, 10, 0) mm"),
+    ([*shape("p", (2, 2), (10, 10)), circle("q", [13, 6], 6)],
+     "edge(b.side[q], b.side[p.east])", "'p' and 'q' touch at (10, 6, 0) mm"),
+    # A window that reaches the frame's side.
+    ([*shape("o", (2, 2), (18, 18)), *shape("i", (5, 2), (10, 10))],
+     "edge(b.side[i.south], b.side[o.south])",
+     "'o' and 'i' touch from (5, 2, 0) to (10, 2, 0) mm"),
+    ([circle("o", [10, 10], 16), circle("i", [6, 10], 8)],
+     "edge(b.side[i], b.side[o])", "'o' and 'i' touch at (2, 10, 0) mm"),
+])
+@pytest.mark.parametrize("operation", ["cut", "add"])
+def test_two_loops_of_a_sketch_that_touch_are_refused_like_two_features(
+        entities: Features, reference: str, says: str, operation: str) -> None:
+    stopped = stops(part(*PLATE, sketch("b_s", entities), extrude("b", "b_s", 12.0, operation)))
+    assert (stopped.code, stopped.feature, stopped.reference) == ("KERNEL_FAILED", "b", reference)
+    assert f"the loops through {says}, so nothing would be left between them" in stopped.detail
+
+
+def test_shapes_that_share_a_corner_with_a_chain_of_lines_are_loops_of_their_own() -> None:
+    # The lines still have to close by themselves.
+    entities = [*shape("p", (2, 2), (10, 10)), *rect("q", 10, 10, 18, 18)]
+    stopped = stops(part(sketch("s", entities), extrude("b", "s", 5.0)))
+    assert (stopped.code, stopped.reference) == ("KERNEL_FAILED",
+                                                 "edge(b.side[q_front], b.side[p.east])")
+    stopped = stops(part(sketch("s", entities[:-1]), extrude("b", "s", 5.0)))
+    assert (stopped.code, stopped.reference) == ("INVALID_INPUT", None)
+    assert "2 entities" not in stopped.detail and "1 entities meet" in stopped.detail
+
+
+def test_three_loops_of_lines_at_one_point_are_three() -> None:
+    def triangle(eid: str, *corners: tuple[float, float]) -> Features:
+        points = [(0.0, 0.0), *corners, (0.0, 0.0)]
+        return [{"id": f"{eid}{i}", "line": {"from_mm": list(a), "to_mm": list(b)}}
+                for i, (a, b) in enumerate(zip(points, points[1:], strict=False))]
+
+    entities = [*triangle("a", (5, 1), (5, -1)), *triangle("b", (-5, 1), (-5, -1)),
+                *triangle("c", (1, 5), (-1, 5))]
+    stopped = stops(part(sketch("s", entities), extrude("x", "s", 5.0)))
+    assert stopped.code == "KERNEL_FAILED"
+    assert "the loops through 'a0' and 'b0' touch at (0, 0, 0) mm" in stopped.detail
+
+
 # ---- Which feature is named ----------------------------------------------
 
 

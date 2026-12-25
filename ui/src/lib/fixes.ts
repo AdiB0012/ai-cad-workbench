@@ -31,6 +31,11 @@ export function touchingFaces(error: Pick<ToolError, 'code' | 'reference'>): str
   return pair ? [...new Set(pair.slice(1))] : [];
 }
 
+/** Whether both `faces` are sides of `feature` itself: two shapes of its own sketch that touch. */
+function ownShapes(faces: string[], feature: string): boolean {
+  return faces.length === 2 && faces.every((face) => face.startsWith(`${feature}.side[`));
+}
+
 /** What failed and where, in one plain sentence. */
 export function failureText(error: Pick<ToolError, 'code' | 'part' | 'feature' | 'field' | 'reference'>, t: Translate): string {
   const part = partName(error.part ?? '');
@@ -41,7 +46,10 @@ export function failureText(error: Pick<ToolError, 'code' | 'part' | 'feature' |
   }
   const where = { part, feature: featureName(error.part ?? '', error.feature) };
   const touching = touchingFaces(error);
-  if (touching.length > 0) return t('fix.failed.touches', { ...where, faces: listed(touching) });
+  if (touching.length > 0) {
+    const failed = ownShapes(touching, error.feature) ? 'fix.failed.shapesTouch' : 'fix.failed.touches';
+    return t(failed, { ...where, faces: listed(touching) });
+  }
   if (error.code === 'KERNEL_FAILED') return t('fix.failed.kernel', where);
   if (error.code === 'REF_AMBIGUOUS') return t('fix.failed.ambiguous', where);
   if (error.code === 'REF_NOT_FOUND' || REFERENCE_FIELD.test(error.field ?? '')) return t('fix.failed.reference', where);
@@ -50,8 +58,14 @@ export function failureText(error: Pick<ToolError, 'code' | 'part' | 'feature' |
   return t('fix.failed.values', where);
 }
 
-function mmText(mm: number): string {
-  return new Intl.NumberFormat(locale(), { maximumFractionDigits: 3, useGrouping: false }).format(mm);
+function numberText(value: number): string {
+  return new Intl.NumberFormat(locale(), { maximumFractionDigits: 3, useGrouping: false }).format(value);
+}
+
+/** A parameter's value as text, in its own unit. */
+function valueText(value: number, unit: 'mm' | 'deg' | undefined): string {
+  if (unit === 'deg') return `${numberText(value)}°`;
+  return unit ? `${numberText(value)} ${unit}` : numberText(value);
 }
 
 function sizeText(part: string, size: FixSize, t: Translate): string {
@@ -62,11 +76,12 @@ function sizeText(part: string, size: FixSize, t: Translate): string {
     length: 'fix.size.length',
     d: 'fix.size.diameter',
     across_flats: 'fix.size.acrossFlats',
+    corner_radius: 'fix.size.cornerRadius',
     height: 'fix.size.height',
     depth: 'fix.size.depth',
   };
   const name = size.parameter ?? t(names[size.field] ?? 'fix.size.distance', { feature: featureName(size.part ?? part, size.feature ?? '') });
-  const values = { name, value: mmText(size.value_mm), was: mmText(size.was_mm) };
+  const values = { name, value: numberText(size.value_mm), was: numberText(size.was_mm) };
   // F-102: a number that takes an expression's place says so.
   return size.expression ? t('fix.sizeOf', { ...values, expression: size.expression }) : t('fix.size', values);
 }
@@ -84,10 +99,12 @@ export function fixText(part: string, fix: Fix, t: Translate): string {
     case 'smaller':
     case 'thicker':
       return t('fix.smaller', { sizes: sizes(fix.sizes) });
+    case 'nearer':
+      return t('fix.nearer', { name: fix.parameter, value: valueText(fix.value, fix.unit), was: valueText(fix.was, fix.unit) });
     case 'join':
       return t('fix.join', { sizes: sizes(fix.sizes) });
     case 'grow':
-      return t('fix.grow', { face: fix.face, mm: mmText(fix.by_mm) });
+      return t('fix.grow', { face: fix.face, mm: numberText(fix.by_mm) });
     case 'repick':
       return t('fix.repick', { features: listed(fix.features.map(name)), face: fix.face, reference: fix.reference });
     case 'all_pieces':
