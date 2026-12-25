@@ -230,13 +230,14 @@ def test_a_loop_inside_a_loop_is_a_hole_and_one_inside_that_a_new_solid() -> Non
      {"id": "b", "circle": {"centre_mm": [5, 0], "d_mm": 10}}],
     # A circle across a rectangle's edge.
     [*rect("r", 0, 0, 10, 10), {"id": "c", "circle": {"centre_mm": [5, 10], "d_mm": 10}}],
-    # A circle inside a rectangle, touching its edge.
-    [*rect("r", 0, 0, 10, 10), {"id": "c", "circle": {"centre_mm": [5, 5], "d_mm": 10}}],
+    # The same circle twice.
+    [{"id": "a", "circle": {"centre_mm": [0, 0], "d_mm": 10}},
+     {"id": "b", "circle": {"centre_mm": [0, 0], "d_mm": 10}}],
 ])
-def test_loops_that_cross_or_touch_are_refused(entities: list[dict[str, Any]]) -> None:
+def test_loops_that_cross_are_refused(entities: list[dict[str, Any]]) -> None:
     err = stops(part(sketch("s", entities), extrude("x", "s", 5.0)))
-    assert (err.code, err.feature) == ("INVALID_INPUT", "x")
-    assert "cross or touch" in err.detail
+    assert (err.code, err.feature, err.reference) == ("INVALID_INPUT", "x", None)
+    assert "cross; loops lie apart" in err.detail
 
 
 def test_loops_side_by_side_make_one_solid_each() -> None:

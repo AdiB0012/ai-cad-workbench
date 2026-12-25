@@ -26,6 +26,7 @@ from typing import Any
 
 from OCP.BRep import BRep_Tool
 from OCP.BRepAdaptor import BRepAdaptor_Curve, BRepAdaptor_Surface
+from OCP.BRepAlgoAPI import BRepAlgoAPI_Common
 from OCP.BRepBuilderAPI import (
     BRepBuilderAPI_MakeEdge,
     BRepBuilderAPI_MakeFace,
@@ -42,9 +43,10 @@ from OCP.GProp import GProp_GProps
 from OCP.ShapeFix import ShapeFix_Face
 from OCP.TopAbs import TopAbs_IN, TopAbs_REVERSED
 from OCP.TopExp import TopExp
-from OCP.TopoDS import TopoDS, TopoDS_Edge, TopoDS_Face, TopoDS_Vertex, TopoDS_Wire
+from OCP.TopoDS import TopoDS, TopoDS_Edge, TopoDS_Face, TopoDS_Shape, TopoDS_Vertex, TopoDS_Wire
 
 from acw_geometry.errors import RebuildError
+from acw_geometry.touch import where_loops_touch
 
 # Two sketch points closer than this are one point (mm).
 JOIN_MM = 1e-6
@@ -231,21 +233,40 @@ def _ends(edge: TopoDS_Edge) -> tuple[TopoDS_Vertex, TopoDS_Vertex]:
     return first, last
 
 
+def _shapes(sketch: Sketch) -> dict[str, str | None]:
+    """The shape that each curve is a side of: `a` for `a.north`, which the
+    core drew. None for a line or an arc of its own, and for a circle."""
+    sides = {eid.partition(".")[0] for eid in sketch.edges if "." in eid}
+    # The round side of a circle with a roof has the circle's own id.
+    return {eid: shape if (shape := eid.partition(".")[0]) in sides else None
+            for eid in sketch.edges}
+
+
 def _loops(sketch: Sketch, feature: str) -> list[list[str]]:
-    """The sketch's entities grouped into closed loops, in sketch order."""
-    ends = {eid: _ends(edge) for eid, edge in sketch.edges.items()}
-    at_vertex: list[tuple[TopoDS_Vertex, list[str]]] = []
-    for eid, (a, b) in ends.items():
-        if a.IsSame(b):
-            continue  # a circle closes on itself
-        for v in (a, b):
-            slot = next((s for s in at_vertex if s[0].IsSame(v)), None)
-            if slot is None:
-                at_vertex.append((v, [eid]))
-            else:
-                slot[1].append(eid)
-    for vertex, eids in at_vertex:
-        if len(eids) != 2:
+    """The sketch's entities grouped into closed loops, in sketch order.
+
+    A shape is a loop by itself. Lines and arcs close a loop where they come
+    back to a point, so two loops that share a point are two all the same."""
+    shapes = _shapes(sketch)
+    # The points where entities meet, for each shape apart, and the two of
+    # each entity by their place in that list.
+    points: list[tuple[str | None, TopoDS_Vertex, list[str]]] = []
+    ends: dict[str, tuple[int, int]] = {}
+
+    def meet(eid: str, vertex: TopoDS_Vertex) -> int:
+        shape = shapes[eid]
+        at = next((i for i, (of, v, _) in enumerate(points)
+                   if of == shape and v.IsSame(vertex)), len(points))
+        if at == len(points):
+            points.append((shape, vertex, []))
+        points[at][2].append(eid)
+        return at
+
+    for eid, edge in sketch.edges.items():
+        first, last = _ends(edge)
+        ends[eid] = (meet(eid, first), meet(eid, last))
+    for _, vertex, eids in points:
+        if len(eids) % 2:
             p = BRep_Tool.Pnt_s(vertex)
             where = f"({p.X():.4g}, {p.Y():.4g}, {p.Z():.4g})"
             raise RebuildError(
@@ -258,19 +279,48 @@ def _loops(sketch: Sketch, feature: str) -> list[list[str]]:
     for start in sketch.edges:
         if start in used:
             continue
-        loop = [start]
-        used.add(start)
-        a, b = ends[start]
-        current = b
-        while not current.IsSame(a):
-            slot = next(s for s in at_vertex if s[0].IsSame(current))
-            nxt = next(e for e in slot[1] if e not in used)
-            loop.append(nxt)
-            used.add(nxt)
-            na, nb = ends[nxt]
-            current = nb if na.IsSame(current) else na
-        loops.append(loop)
-    return loops
+        # The entities on the way and the point each starts at. Where the way
+        # comes back to a point, what lies between is a loop.
+        way: list[str] = []
+        starts: list[int] = []
+        eid, here = start, ends[start][0]
+        while True:
+            way.append(eid)
+            starts.append(here)
+            used.add(eid)
+            a, b = ends[eid]
+            here = b if here == a else a
+            if here in starts:
+                back = starts.index(here)
+                loops.append(way[back:])
+                del way[back:], starts[back:]
+                if not way:
+                    break
+            eid = next(e for e in points[here][2] if e not in used)
+    rank = {eid: i for i, eid in enumerate(sketch.edges)}
+    return sorted(loops, key=lambda loop: min(rank[eid] for eid in loop))
+
+
+def _measures(face: TopoDS_Shape) -> tuple[float, float]:
+    """The area of `face` and the length of its outline."""
+    area, outline = GProp_GProps(), GProp_GProps()
+    BRepGProp.SurfaceProperties_s(face, area)
+    BRepGProp.LinearProperties_s(face, outline)
+    return abs(area.Mass()), outline.Mass()
+
+
+def _overlap(one: TopoDS_Face, other: TopoDS_Face) -> bool:
+    """Whether two loops that meet cross each other, by the faces they bound.
+    If they only touch, those have no area in common, or one holds all of the
+    other. Loops that are the same cross all the way round."""
+    common = BRepAlgoAPI_Common(one, other)
+    if not common.IsDone():
+        return True
+    (small, outline), (large, _) = sorted((_measures(one), _measures(other)))
+    # Two points closer than JOIN_MM are one, so an outline is no more exact.
+    slack = outline * JOIN_MM
+    both, _ = _measures(common.Shape())
+    return both > slack and not (both >= small - slack and large - small > slack)
 
 
 def profile(sketch: Sketch, feature: str) -> Profile:
@@ -278,14 +328,17 @@ def profile(sketch: Sketch, feature: str) -> Profile:
 
     A loop inside an odd number of other loops is a hole in the smallest
     loop around it. Loops lie apart or one inside another: loops that cross
-    or touch are refused, since the faces they would bound overlap. Point
-    entities take no part.
+    are refused, since the faces they would bound overlap, and so are loops
+    that touch, since nothing would be left between them. Point entities take
+    no part.
     """
     if not sketch.edges:
         raise RebuildError("INVALID_INPUT", feature, f"sketch {sketch.id!r} has no curves")
     plane = sketch.frame.plane()
     loops = []
-    firsts: list[str] = []
+    shapes = _shapes(sketch)
+    drawn: list[dict[str, TopoDS_Edge]] = []
+    called: list[str] = []
     for eids in _loops(sketch, feature):
         maker = BRepBuilderAPI_MakeWire()
         for eid in eids:
@@ -294,10 +347,9 @@ def profile(sketch: Sketch, feature: str) -> Profile:
             raise RebuildError("KERNEL_FAILED", feature, f"loop {eids} could not be joined")
         wire = maker.Wire()
         face = BRepBuilderAPI_MakeFace(plane, wire, True).Face()
-        props = GProp_GProps()
-        BRepGProp.SurfaceProperties_s(face, props)
-        loops.append((wire, face, abs(props.Mass()), sketch.edges[eids[0]]))
-        firsts.append(eids[0])
+        loops.append((wire, face, _measures(face)[0], sketch.edges[eids[0]]))
+        drawn.append({eid: sketch.edges[eid] for eid in eids})
+        called.append(shapes[eids[0]] or eids[0])
 
     for i in range(len(loops)):
         for j in range(i + 1, len(loops)):
@@ -305,12 +357,23 @@ def profile(sketch: Sketch, feature: str) -> Profile:
             if not gap.IsDone():
                 raise RebuildError("KERNEL_FAILED", feature,
                                    f"sketch {sketch.id!r}: the gap between two loops failed")
-            if gap.Value() < JOIN_MM:
+            if gap.Value() >= JOIN_MM:
+                continue
+            two = f"sketch {sketch.id!r}: the loops through {called[i]!r} and {called[j]!r}"
+            if _overlap(loops[i][1], loops[j][1]):
                 raise RebuildError(
                     "INVALID_INPUT", feature,
-                    f"sketch {sketch.id!r}: the loops through {firsts[i]!r} and {firsts[j]!r}"
-                    " cross or touch; loops lie apart or one inside the other",
+                    f"{two} cross; loops lie apart or one inside the other",
                 )
+            # As for two features that leave two sides with nothing but an
+            # edge in common, the reference names the faces that would meet
+            # there, the later loop's first (`acw_geometry.touch.reference`).
+            touch = where_loops_touch(drawn[j], drawn[i])
+            first, second = (f"{feature}.side[{eid}]" for eid in touch.entities)
+            raise RebuildError(
+                "KERNEL_FAILED", feature,
+                f"{two} touch {touch.where}, so nothing would be left between them: keep them "
+                "apart, or draw them as one outline", reference=f"edge({first}, {second})")
 
     def inside(inner: int, outer: int) -> bool:
         if loops[inner][2] >= loops[outer][2]:
