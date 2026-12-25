@@ -67,6 +67,32 @@ fn every_window_starts_webview2_with_the_same_arguments() {
     }
 }
 
+/// The browser's own keys would reload the page, print it or open the
+/// developer tools, and lose what only the window holds. A debug build
+/// turns them on again (`src/window.rs`).
+#[test]
+fn no_window_has_the_browsers_own_keys() {
+    let config = config();
+    for window in config["app"]["windows"].as_array().unwrap() {
+        assert_eq!(
+            window["browserAcceleratorKeys"], false,
+            "{}",
+            window["label"]
+        );
+    }
+}
+
+/// The app opens its window itself, at the place the settings keep. One
+/// that Tauri opened from the configuration would come first, at its first
+/// size, and `window::open` would then fail on the second of that name.
+#[test]
+fn the_window_waits_for_the_app_to_open_it() {
+    let config = config();
+    let windows = config["app"]["windows"].as_array().unwrap();
+    assert_eq!(windows.len(), 1, "`window::open` opens one window");
+    assert_eq!(windows[0]["create"], false);
+}
+
 /// F-810, NF-17: no window opens another one. `window.open` would show a
 /// page past `acw-net` and the connection log; Tauri refuses it for a
 /// configured window unless `onNewWindow` allows it.

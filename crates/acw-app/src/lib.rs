@@ -52,6 +52,7 @@ pub mod startup;
 pub mod target;
 pub mod target_change;
 pub mod turn;
+pub mod window;
 pub mod workbench;
 
 use std::sync::Arc;
@@ -255,8 +256,16 @@ pub fn builder<R: Runtime>(builder: tauri::Builder<R>, shell: Shell) -> tauri::B
             let first_start = networker.start_net(app.handle(), app.path().app_config_dir().ok());
             // Spec section 7, "First run": the first start opens the guide.
             // A smoke run has no user to guide.
-            if first_start && !app.state::<Shell>().options.smoke {
+            let smoke = app.state::<Shell>().options.smoke;
+            if first_start && !smoke {
                 networker.start_first_run();
+            }
+            // Where the user left it, which the settings above say.
+            if smoke {
+                window::open(app, None)?;
+            } else {
+                app.manage(window::Keeper::default());
+                window::open(app, networker.read(Workbench::window_place))?;
             }
             // F-306: API keys live in the OS keychain. Which providers have
             // one is asked off the main thread: the keychain may wait.
@@ -299,8 +308,8 @@ pub fn builder<R: Runtime>(builder: tauri::Builder<R>, shell: Shell) -> tauri::B
         })
 }
 
-/// Saves committed edits every 60 s while there are any (NF-10). The
-/// thread ends with the process.
+/// Saves committed edits every 60 s while there are any (NF-10), and looks
+/// after what else changes with time. The thread ends with the process.
 fn autosave_in_background<R: Runtime>(app: AppHandle<R>, bench: Bench) -> JoinHandle<()> {
     std::thread::spawn(move || {
         let mut clock = AutosaveClock::new(Instant::now());
@@ -311,6 +320,9 @@ fn autosave_in_background<R: Runtime>(app: AppHandle<R>, bench: Bench) -> JoinHa
             }
             if let Err(err) = follow_month(&app, &bench) {
                 crate::report!("the month's costs are not added up: {}", err.detail);
+            }
+            if let Err(err) = window::keep_settled(&app, &bench, Instant::now()) {
+                crate::report!("the window's place is not kept: {}", err.detail);
             }
         }
     })
@@ -354,13 +366,18 @@ fn follow_month<R: Runtime>(app: &AppHandle<R>, bench: &Bench) -> Result<(), wor
 }
 
 /// Saves and closes the open project when the app ends, so its files hold
-/// every committed edit, and stops the AI turn under way.
+/// every committed edit, and stops the AI turn under way. Then it keeps
+/// where the window was.
 fn save_on_exit<R: Runtime>(app: &AppHandle<R>, event: &RunEvent) {
     if let RunEvent::Exit = event
         && let Some(bench) = tauri::Manager::try_state::<Bench>(app)
-        && let Err(err) = bench.close_for_good(app)
     {
-        crate::report!("the project was not saved on exit: {}", err.detail);
+        if let Err(err) = bench.close_for_good(app) {
+            crate::report!("the project was not saved on exit: {}", err.detail);
+        }
+        if let Err(err) = window::keep_last(app, &bench) {
+            crate::report!("the window's place is not kept: {}", err.detail);
+        }
     }
 }
 

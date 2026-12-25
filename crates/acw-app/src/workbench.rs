@@ -49,6 +49,7 @@ use crate::settings::{AppSettings, LimitSettings, PanelSettings, ProviderKind};
 use crate::target::{MadeFor, TargetChoices};
 use crate::target_change::{TargetChangeView, TargetChanges};
 use crate::turn::{Halt, TurnControl};
+use crate::window::WindowPlace;
 use acw_agent::{
     AgentError, Answered, Assertion, Cause, Check, Confirm, Conversation, Depth, Finished, Host,
     Limits, Outcome, PlanInput, Summary, Verdict, Waiting,
@@ -1093,20 +1094,38 @@ impl Workbench {
         saved
     }
 
-    /// Keeps which sections of the project panel are folded away, for the
-    /// next start too. It holds even when the file cannot be written, which
-    /// Settings then says. A file the app could not read stays where it is:
-    /// a click in the panel is no reason to set it aside.
+    /// Keeps how the user left the panels, which sections are folded away
+    /// and how large each panel is, for the next start too.
     pub fn set_panel(&mut self, panel: PanelSettings) {
-        if panel == self.settings.panel {
-            return;
-        }
-        let settings = AppSettings {
+        self.keep_look(AppSettings {
             panel,
             ..self.settings.clone()
-        };
+        });
+    }
+
+    /// Where the window was last, if the settings say so.
+    pub fn window_place(&self) -> Option<WindowPlace> {
+        self.settings.window
+    }
+
+    /// Keeps where the window is, for the next start.
+    pub fn set_window_place(&mut self, place: WindowPlace) {
+        self.keep_look(AppSettings {
+            window: Some(place),
+            ..self.settings.clone()
+        });
+    }
+
+    /// Takes over `settings` that differ in how the window looks alone.
+    /// They hold even when the file cannot be written, which Settings then
+    /// says. A file the app could not read stays where it is: a click in a
+    /// panel or a moved window is no reason to set it aside.
+    fn keep_look(&mut self, settings: AppSettings) {
+        if settings == self.settings {
+            return;
+        }
         if !self.settings_unreadable {
-            let saved = self.save_settings(&settings);
+            let saved = self.save_look(&settings);
             self.settings_error = saved.err().map(|f| f.detail);
         }
         self.settings = settings;
@@ -1504,6 +1523,27 @@ impl Workbench {
             self.settings_unreadable = false;
         }
         crate::settings::save(folder, settings)
+    }
+
+    /// Writes how the window looks into the settings file, and leaves the
+    /// rest of the file as it is now. With the app open twice, moving one
+    /// window must not take back what the user chose in the other, such as
+    /// local-only mode (F-304).
+    fn save_look(&mut self, settings: &AppSettings) -> Result<(), Failure> {
+        let Some(now) = self.settings_folder.as_deref().map(crate::settings::load) else {
+            return self.save_settings(settings);
+        };
+        if let Some(why) = now.unreadable {
+            return Err(Failure::new("io", why));
+        }
+        if now.first_start {
+            return self.save_settings(settings);
+        }
+        self.save_settings(&AppSettings {
+            panel: settings.panel.clone(),
+            window: settings.window,
+            ..now.settings
+        })
     }
 
     /// The egress guard, for everything that goes online (AD-08).
@@ -10041,14 +10081,22 @@ mod tests {
         );
     }
 
-    /// What is folded away in the project panel stays so after a restart. A
+    /// The window and its panels stay as they were after a restart. A
     /// settings file the app could not read is not touched for it.
     #[test]
-    fn a_folded_section_is_kept_unless_the_settings_cannot_be_read() {
+    fn how_the_window_looks_is_kept_unless_the_settings_cannot_be_read() {
         let dir = TempDir::new().unwrap();
         let folder = dir.path().join("config");
         let folded = PanelSettings {
             closed: [crate::settings::Section::Components].into(),
+            sizes: [(crate::settings::Panel::Assistant, 520)].into(),
+        };
+        let place = WindowPlace {
+            x: 12,
+            y: 34,
+            width: 1500,
+            height: 880,
+            maximized: true,
         };
         let mut wb = Workbench::new();
         wb.set_net(None, Some(folder.clone()), AppSettings::default(), None);
@@ -10057,6 +10105,12 @@ mod tests {
         assert_eq!(keys(&wb.publish().unwrap()), ["panel"]);
         assert_eq!(wb.snapshot().slices.panel, folded);
         assert_eq!(crate::settings::load(&folder).settings.panel, folded);
+        // Where the window is goes into the file and to no slice.
+        wb.set_window_place(place);
+        assert!(wb.publish().is_none());
+        assert_eq!(wb.window_place(), Some(place));
+        let kept = crate::settings::load(&folder).settings;
+        assert_eq!((kept.window, kept.panel), (Some(place), folded.clone()));
 
         let file = folder.join(crate::settings::FILE);
         fs::write(&file, "{ not json").unwrap();
@@ -10068,10 +10122,46 @@ mod tests {
             loaded.unreadable,
         );
         wb.set_panel(folded.clone());
+        wb.set_window_place(place);
         wb.publish();
         assert_eq!(wb.snapshot().slices.panel, folded);
+        assert_eq!(wb.window_place(), Some(place));
         assert_eq!(fs::read_to_string(&file).unwrap(), "{ not json");
         assert!(wb.snapshot().slices.privacy.settings_error.is_some());
+    }
+
+    /// F-304: with the app open twice, a window that moves takes back
+    /// nothing the user chose in the other one, and it does not overwrite a
+    /// file that got damaged meanwhile.
+    #[test]
+    fn a_moved_window_leaves_what_another_one_set_in_the_file() {
+        let dir = TempDir::new().unwrap();
+        let folder = dir.path().join("config");
+        let opened = || {
+            let mut wb = Workbench::new();
+            let settings = crate::settings::load(&folder).settings;
+            wb.set_net(None, Some(folder.clone()), settings, None);
+            wb
+        };
+        let (mut first, mut second) = (opened(), opened());
+        first.set_local_only(true).unwrap();
+        let place = |x| WindowPlace {
+            x,
+            y: 0,
+            width: 1440,
+            height: 900,
+            maximized: false,
+        };
+        second.set_window_place(place(1));
+        let kept = crate::settings::load(&folder).settings;
+        assert!(kept.local_only);
+        assert_eq!(kept.window, Some(place(1)));
+
+        let file = folder.join(crate::settings::FILE);
+        fs::write(&file, "{ not json").unwrap();
+        second.set_window_place(place(2));
+        assert_eq!(second.window_place(), Some(place(2)));
+        assert_eq!(fs::read_to_string(&file).unwrap(), "{ not json");
     }
 
     #[test]

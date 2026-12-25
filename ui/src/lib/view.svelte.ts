@@ -1,13 +1,13 @@
 // View state: which mode, panels and theme the window shows. It holds no
 // model data (AD-01): the model's state comes only from the core.
 import { SvelteSet } from 'svelte/reactivity';
-import type { CheckName, EditResult, TreeSection } from './core';
+import type { CheckName, EditResult, PanelId, TreeSection } from './core';
 import type { HistoryFilter } from './history';
 import type { ModeId } from './modes';
 
 /** A side or bottom panel: open, minimized to a rail, or hidden. */
 export type PanelState = 'open' | 'minimized' | 'hidden';
-export type PanelId = 'project' | 'assistant' | 'checks';
+export type { PanelId };
 /**
  * Each panel's size in CSS pixels: the width of the project panel and the
  * assistant, the height of the bottom panel's list. The first size, and
@@ -190,7 +190,10 @@ export class View {
   settingsSection = $state<SettingsSection>('general');
   /** The component the library shows, by its id; its first one for `null`. It stays while the library is closed. */
   component = $state<string | null>(null);
-  /** The panels' sizes in CSS pixels, while the window runs (see PANEL_SIZES). */
+  /**
+   * The panels' sizes in CSS pixels (see PANEL_SIZES). As with `closed`, the
+   * window starts with those of the app's settings.
+   */
   sizes = $state<Record<PanelId, number>>({
     project: PANEL_SIZES.project.initial,
     assistant: PANEL_SIZES.assistant.initial,
@@ -465,6 +468,15 @@ export class View {
   /** The size a panel shows in a window that leaves it `room`. */
   shown(panel: PanelId, room: number): number {
     return Math.min(this.sizes[panel], room);
+  }
+
+  /** The sizes that are not a panel's first one: what the app keeps of them. */
+  get resized(): Partial<Record<PanelId, number>> {
+    const sizes: Partial<Record<PanelId, number>> = {};
+    for (const panel of Object.keys(PANEL_SIZES) as PanelId[]) {
+      if (this.sizes[panel] !== PANEL_SIZES[panel].initial) sizes[panel] = this.sizes[panel];
+    }
+    return sizes;
   }
 
   /** Puts every panel back to its first size. */
