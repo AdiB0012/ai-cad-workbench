@@ -106,6 +106,28 @@ test('the last good state is always one click away', async ({ page }) => {
   await expect(await history(page)).toHaveText(['Set plate_h', 'Set base_t']);
 });
 
+test('with the last good state its values show again, and the same change can be tried again', async ({ page }) => {
+  await openProject(page, '/projects/gearbox');
+  await breakCorners(page);
+  const why = panel(page).getByRole('region', { name: 'Properties' }).getByRole('status');
+  await expect(radius(page)).toHaveValue('30');
+  await expect(why).toContainText('Refused: ');
+  await card(page).locator('header').getByRole('button', { name: 'Keep the last good state' }).click();
+  await expect(card(page)).toHaveCount(0);
+  await expect(radius(page)).toHaveValue('2');
+  await expect(why).toHaveCount(0);
+
+  await radius(page).fill('30');
+  await radius(page).press('Enter');
+  await expect(card(page)).toBeVisible();
+  await expect(radius(page)).toHaveValue('30');
+  // And once more, with the card still open.
+  await radius(page).press('Enter');
+  await expect.poll(async () => (await sent(page, 'edit_call')).length).toBe(3);
+  await expect(card(page)).toBeVisible();
+  await expect(fixes(page)).toHaveCount(2);
+});
+
 test('the next change that works ends the failure', async ({ page }) => {
   await openProject(page, '/projects/gearbox');
   await breakCorners(page);

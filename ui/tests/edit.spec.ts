@@ -149,6 +149,8 @@ test('an expression sets a parameter, and a refusal says why', async ({ page }) 
   await expression.fill('plate_h / 12 + 1 mm');
   await expression.press('Enter');
   await expect(base.getByRole('status')).toHaveText('Refused: base_t depends on itself (value)');
+  // A slip in typing is told where it was typed: no card offers to remove a feature, and none a problem report (F-107).
+  await expect(page.getByRole('region', { name: 'Guided recovery' })).toHaveCount(0);
 
   await expression.fill('5 mm');
   await expression.press('Enter');
@@ -156,6 +158,70 @@ test('an expression sets a parameter, and a refusal says why', async ({ page }) 
   await expect(panel(page).getByRole('group', { name: 'plate_h' })).toContainText('60.00 mm');
   await expect(await history(page)).toHaveText(['Set base_t = 5 mm', 'Set plate_h', 'Set base_t']);
   expect((await sent(page, 'edit_call')).length).toBe(3);
+});
+
+test('a number without a unit is in the unit the parameter has, and one undo step', async ({ page }) => {
+  const { errors } = await openGearbox(page);
+  const base = panel(page).getByRole('group', { name: 'base_t' });
+  const expression = base.getByRole('textbox', { name: 'Expression of base_t' });
+  await expression.fill('0.3');
+  await expression.press('Enter');
+  await expect(expression).toHaveValue('0.3 mm');
+  await expect(base).toContainText('0.30 mm');
+  await expect(await history(page)).toHaveText(['Set base_t = 0.3 mm', 'Set plate_h', 'Set base_t']);
+
+  // Leaving the field sends it too, with a decimal comma, and nothing is sent twice.
+  await expression.fill('2,5');
+  await expression.press('Tab');
+  await expect(expression).toHaveValue('2.5 mm');
+  await expect(base).toContainText('2.50 mm');
+  // The same number with its unit left out is the value it has.
+  await expression.fill('2.5');
+  await expression.press('Enter');
+  await expect(expression).toHaveValue('2.5 mm');
+  expect((await sent(page, 'edit_call')).map((call) => (call as { input: { value: string } }).input.value)).toEqual(['0.3 mm', '2.5 mm']);
+
+  // In the field these keys edit its text, so they undo the model from outside it.
+  await expression.blur();
+  await page.keyboard.press('Control+z');
+  await expect(expression).toHaveValue('0.3 mm');
+  // Ctrl+Y makes it again, as Ctrl+Shift+Z does.
+  await page.keyboard.press('Control+y');
+  await expect(expression).toHaveValue('2.5 mm');
+  await page.keyboard.press('Control+z');
+  await expect(expression).toHaveValue('0.3 mm');
+  await page.keyboard.press('Control+Shift+z');
+  await expect(expression).toHaveValue('2.5 mm');
+  expect(errors).toEqual([]);
+});
+
+test('a refused value stays to be mended, goes again with Enter, and goes away with its reason', async ({ page }) => {
+  await openGearbox(page);
+  const base = panel(page).getByRole('group', { name: 'base_t' });
+  const expression = base.getByRole('textbox', { name: 'Expression of base_t' });
+  const calls = async () => (await sent(page, 'edit_call')).length;
+  await expression.fill('0');
+  await expression.press('Enter');
+  await expect(base.getByRole('status')).toContainText('Refused: ');
+  await expect(expression).toHaveValue('0');
+  await expect(expression).toHaveAttribute('aria-invalid', 'true');
+  expect(await calls()).toBe(1);
+
+  // The same value and Enter tries it again; leaving the field does not.
+  await expression.press('Enter');
+  await expect.poll(calls).toBe(2);
+  await expect(expression).toHaveValue('0');
+  await expression.press('Tab');
+  await expect(expression).toHaveValue('0');
+  expect(await calls()).toBe(2);
+
+  // An empty field gets the value that holds back, and nothing is refused any more.
+  await expression.fill('');
+  await expression.press('Enter');
+  await expect(expression).toHaveValue('4 mm');
+  await expect(expression).toHaveAttribute('aria-invalid', 'false');
+  await expect(base.getByRole('status')).toHaveCount(0);
+  expect(await calls()).toBe(2);
 });
 
 test('each feature shows why it exists, and its properties say who wrote that and when', async ({ page }) => {

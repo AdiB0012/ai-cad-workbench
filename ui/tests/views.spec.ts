@@ -213,6 +213,19 @@ test('keys, the palette and the right-click menu hide the selected parts and sho
   await page.keyboard.press('Shift+H');
   await shows(page, PARTS);
 
+  // A key right after a click means the part clicked, not the one before it.
+  await page.evaluate(() => window.__acwMockCore?.slow('selection_set', 300));
+  await part(page, 'side_pod').click();
+  await page.keyboard.press('i');
+  await shows(page, ['side_pod']);
+  await page.keyboard.press('Shift+H');
+  await part(page, 'nose_cone').click();
+  await page.keyboard.press('h');
+  await shows(page, ['side_pod', 'wheel_front', 'wheel_rear']);
+  await page.keyboard.press('Shift+H');
+  await shows(page, PARTS);
+  await page.evaluate(() => window.__acwMockCore?.slow('selection_set', 0));
+
   // Two parts at once: a wheel and the side pod, with the nose cone out of the way.
   await page.keyboard.press('h');
   await clickAt(page, WHEEL_TOP);

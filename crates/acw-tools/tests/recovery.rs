@@ -669,6 +669,15 @@ fn the_search_takes_one_call_a_step_and_starts_only_for_a_part_s_failure() {
     let wrong = json!({ "name": "rim_r", "value": "wide" });
     assert!(!hand(&mut path, "set_parameter", &wrong).ok);
     assert!(path.take_search().is_none());
+    // Neither has a value no fillet could take, though the fillet is what
+    // refuses it: a fix could only remove it (F-107).
+    for slip in ["0 mm", "-3 mm", "30 deg", "0"] {
+        let answer = hand(&mut path, "set_parameter", &rim_r(slip));
+        let err = answer.error.unwrap();
+        assert_eq!(err.code, ErrorCode::InvalidInput, "{slip}: {err}");
+        assert_eq!(err.feature.as_deref(), Some("rim"), "{slip}");
+        assert!(path.take_search().is_none(), "{slip}");
+    }
     // A slider's preview asks for no fixes, and neither does an edit made
     // on an older model.
     let revision = path.transactions().revision();
@@ -802,6 +811,13 @@ fn a_turn_hears_of_the_fixes_and_stays_in_its_last_good_state() {
             .ok
     );
     let staged = path.transactions().view().clone();
+    // A value no fillet could take has no fix, for a model as for the user:
+    // the message says what it must be.
+    let slip = path.call(&agent, request("set_parameter", &rim_r("0 mm")), &mut log);
+    let err = slip.error.unwrap();
+    assert_eq!(err.feature.as_deref(), Some("rim"));
+    assert!(err.message.contains("above zero"), "{}", err.message);
+    assert_eq!(labels(&err.fixes), Vec::<&str>::new());
     let (tool, input) = feature("hollow");
     let failed = path.call(&agent, request(tool, &input), &mut log);
     let err = failed.error.unwrap();
@@ -1281,23 +1297,113 @@ fn a_turn_hears_the_radius_that_fits() {
     }
 }
 
+/// F-107: a value that is wrong as it was typed is told at its field. No fix
+/// is looked for, since all there is would be to remove the feature.
+#[test]
+fn a_slip_starts_no_search_wherever_it_is_typed() {
+    let mut path = plate(&Kernel::default(), &["rim"]);
+    made(&mut path, "set_parameter", &parameter("between", "10 mm"));
+    made(&mut path, "set_parameter", &parameter("same", "between"));
+    made(&mut path, "set_parameter", &parameter("n", "6"));
+    let entities = json!([
+        { "id": "s", "slot": { "centre_mm": [0, 0], "between_centres_mm": { "expr": "same" },
+                               "width_mm": 4 } },
+        { "id": "h", "polygon": { "centre_mm": [30, 0], "sides": { "expr": "n" },
+                                  "across_flats_mm": 8 } },
+    ]);
+    let sketch = json!({ "part": "plate", "id": "cuts", "intent": "A slot and a pocket",
+                         "on": { "plane": "XY" }, "entities": entities });
+    made(&mut path, "add_sketch", &sketch);
+    let set = |id: &str, fields: Value| {
+        (
+            "set_feature",
+            json!({ "part": "plate", "id": id, "set": fields }),
+        )
+    };
+    let slips = [
+        // Through the bare name of a parameter, or of one that is the same.
+        (("set_parameter", parameter("between", "0 mm")), "cuts"),
+        (("set_parameter", parameter("between", "30 deg")), "cuts"),
+        (("set_parameter", parameter("n", "2")), "cuts"),
+        (("set_parameter", parameter("n", "6.5")), "cuts"),
+        // In a field of the feature, a mistyped name too.
+        (set("rim", json!({ "radius_mm": 0 })), "rim"),
+        (
+            set("body", json!({ "distance_mm": { "expr": "tall" } })),
+            "body",
+        ),
+        (set("body", json!({ "profile": "outlin" })), "body"),
+        (set("body", json!({ "profile": "rim" })), "body"),
+        (set("body", json!({ "body": "mian" })), "body"),
+        (set("cuts", json!({ "on": { "face": "body.edn" } })), "cuts"),
+    ];
+    for ((tool, input), at) in slips {
+        let err = hand(&mut path, tool, &input).error.expect("it is refused");
+        assert_eq!(err.code, ErrorCode::InvalidInput, "{input}: {err}");
+        assert_eq!(err.feature.as_deref(), Some(at), "{input}: {err}");
+        assert!(path.take_search().is_none(), "{input}");
+    }
+}
+
+/// F-214: the same errors, where nobody typed the value that is wrong. A
+/// size worked out from others is wrong for this part alone, and a name goes
+/// wrong when what it names goes.
+#[test]
+fn a_value_that_goes_wrong_by_another_change_gets_fixes() {
+    let mut path = plate(&Kernel::default(), &[]);
+    made(&mut path, "set_parameter", &parameter("plate_t", "5 mm"));
+    let sketch = json!({ "part": "plate", "id": "pin_s", "intent": "A round boss",
+                         "on": { "plane": "XY" },
+                         "entities": [{ "id": "c", "circle": { "centre_mm": [0, 0], "d_mm": 8 } }] });
+    let boss = json!({ "part": "plate", "id": "pin", "intent": "The boss", "profile": "pin_s",
+                       "distance_mm": { "expr": "plate_t - 3 mm" }, "operation": "add" });
+    made(&mut path, "add_sketch", &sketch);
+    made(&mut path, "add_extrude", &boss);
+    let thin = parameter("plate_t", "2 mm");
+    let (err, search) = refused(&mut path, "set_parameter", &thin);
+    assert_eq!(err.feature.as_deref(), Some("pin"));
+    assert_eq!(
+        labels(&search.fixes()),
+        [
+            "Set plate_t to 3.5 mm instead of 2 mm",
+            "Remove pin, and make the change"
+        ]
+    );
+    every_fix_works(&mut path, &search);
+
+    let gone = json!({ "part": "plate", "id": "pin_s" });
+    let (err, search) = refused(&mut path, "delete_feature", &gone);
+    assert_eq!(err.feature.as_deref(), Some("pin"));
+    assert_eq!(err.field.as_deref(), Some("profile"));
+    assert_eq!(labels(&search.fixes()), ["Remove pin, and make the change"]);
+
+    // Suppressed, it lets the sketch go, and misses it once it is back.
+    let suppressed = |yes: bool| json!({ "part": "plate", "id": "pin", "suppressed": yes });
+    made(&mut path, "set_feature", &suppressed(true));
+    made(&mut path, "delete_feature", &gone);
+    let (err, search) = refused(&mut path, "set_feature", &suppressed(false));
+    assert_eq!(err.field.as_deref(), Some("profile"));
+    let left_out = "Remove pin, and leave the change out";
+    assert_eq!(labels(&search.fixes()), [left_out]);
+}
+
 /// F-214: where no rule finds the size that works, a parameter goes part of
 /// the way, so that removing something is not all there is.
 #[test]
 fn a_parameter_goes_part_of_the_way_before_a_feature_goes() {
     let mut path = plate(&Kernel::default(), &[]);
-    made(&mut path, "set_parameter", &parameter("between", "10 mm"));
-    let slot = json!({ "centre_mm": [0, 0], "between_centres_mm": { "expr": "between" },
+    made(&mut path, "set_parameter", &parameter("between", "14 mm"));
+    let slot = json!({ "centre_mm": [0, 0], "between_centres_mm": { "expr": "between - 4 mm" },
                        "width_mm": 4 });
     let sketch = json!({ "part": "plate", "id": "slot_s", "intent": "A slot",
                          "on": { "plane": "XY" }, "entities": [{ "id": "s", "slot": slot }] });
     made(&mut path, "add_sketch", &sketch);
-    let (_, search) = refused(&mut path, "set_parameter", &parameter("between", "0 mm"));
+    let (_, search) = refused(&mut path, "set_parameter", &parameter("between", "4 mm"));
     let fixes = search.fixes();
     assert_eq!(
         labels(&fixes),
         [
-            "Set between to 5 mm instead of 0 mm",
+            "Set between to 9 mm instead of 4 mm",
             "Remove slot_s, and make the change"
         ]
     );
@@ -1309,32 +1415,32 @@ fn a_parameter_goes_part_of_the_way_before_a_feature_goes() {
 #[test]
 fn a_count_and_an_angle_go_part_of_the_way_too() {
     let mut path = plate(&Kernel::default(), &[]);
-    for (name, value) in [("n", "6"), ("turn", "90 deg")] {
+    for (name, value) in [("n", "10"), ("turn", "45 deg")] {
         made(&mut path, "set_parameter", &parameter(name, value));
     }
-    let nut = json!({ "centre_mm": [0, 0], "sides": { "expr": "n" }, "across_flats_mm": 8 });
+    let nut = json!({ "centre_mm": [0, 0], "sides": { "expr": "n - 4" }, "across_flats_mm": 8 });
     let sketch = json!({ "part": "plate", "id": "nut_s", "intent": "A pocket for a nut",
                          "on": { "plane": "XY" }, "entities": [{ "id": "h", "polygon": nut }] });
     made(&mut path, "add_sketch", &sketch);
-    let (_, search) = refused(&mut path, "set_parameter", &parameter("n", "2"));
+    let (_, search) = refused(&mut path, "set_parameter", &parameter("n", "6"));
     let fixes = search.fixes();
     let gone = "Remove nut_s, and make the change";
-    assert_eq!(labels(&fixes), ["Set n to 4 instead of 2", gone]);
+    assert_eq!(labels(&fixes), ["Set n to 8 instead of 6", gone]);
     assert_eq!(fixes[0].change, Some(ChangeFate::Corrected));
-    assert_eq!(fixes[0].calls[0].input["value"], "4");
+    assert_eq!(fixes[0].calls[0].input["value"], "8");
     every_fix_works(&mut path, &search);
 
     let ring = json!({ "part": "plate", "id": "ring", "intent": "A piece of a ring",
                        "profile": "nut_s", "axis": { "axis": "Y" }, "operation": "new",
-                       "body": "ring", "angle_deg": { "expr": "turn" } });
+                       "body": "ring", "angle_deg": { "expr": "turn * 2" } });
     made(&mut path, "add_revolve", &ring);
-    let (_, search) = refused(&mut path, "set_parameter", &parameter("turn", "400 deg"));
+    let (_, search) = refused(&mut path, "set_parameter", &parameter("turn", "200 deg"));
     let fixes = search.fixes();
     let gone = "Remove ring, and make the change";
     assert_eq!(
         labels(&fixes),
-        ["Set turn to 245 deg instead of 400 deg", gone]
+        ["Set turn to 122.5 deg instead of 200 deg", gone]
     );
-    assert_eq!(fixes[0].calls[0].input["value"], "245 deg");
+    assert_eq!(fixes[0].calls[0].input["value"], "122.5 deg");
     every_fix_works(&mut path, &search);
 }

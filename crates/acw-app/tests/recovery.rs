@@ -1007,34 +1007,34 @@ fn a_count_or_an_angle_gets_a_value_that_rebuilds() {
         made
     };
     let nut = json!([{ "id": "h", "polygon": { "centre_mm": [0, 10], "across_flats_mm": 8,
-                                               "sides": { "expr": "n" } } }]);
+                                               "sides": { "expr": "n - 4" } } }]);
     let rim = json!([{ "id": "r", "rect": { "centre_mm": [30, 40], "length_mm": 10,
                                             "width_mm": 10 } }]);
     let ring = json!({ "part": "block", "id": "two", "intent": "A round rim", "profile": "two_s",
                        "axis": { "axis": "X" }, "operation": "new", "body": "rim",
-                       "angle_deg": { "expr": "turn" } });
+                       "angle_deg": { "expr": "turn * 2" } });
     let cases = [
         (
             "a pocket with too few sides",
             with(
-                json!({ "name": "n", "value": "6" }),
+                json!({ "name": "n", "value": "10" }),
                 nut,
                 extruded("two", "cut"),
             ),
-            json!({ "name": "n", "value": "2" }),
+            json!({ "name": "n", "value": "6" }),
             "two_s",
             &[
-                "Set n to 4 instead of 2",
+                "Set n to 8 instead of 6",
                 "Remove two_s and two, and make the change",
             ][..],
         ),
         (
             "a rim that goes round more than once",
-            with(json!({ "name": "turn", "value": "90 deg" }), rim, ring),
-            json!({ "name": "turn", "value": "400 deg" }),
+            with(json!({ "name": "turn", "value": "45 deg" }), rim, ring),
+            json!({ "name": "turn", "value": "200 deg" }),
             "two",
             &[
-                "Set turn to 245 deg instead of 400 deg",
+                "Set turn to 122.5 deg instead of 200 deg",
                 "Remove two, and make the change",
             ][..],
         ),

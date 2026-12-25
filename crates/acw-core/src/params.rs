@@ -41,6 +41,10 @@ pub struct ParameterSet {
 pub struct Evaluation {
     pub values: BTreeMap<String, Quantity>,
     pub errors: BTreeMap<String, Error>,
+    /// The parameters that hold what was typed for them: their own
+    /// expression uses no other one, or is the bare name of one that holds
+    /// what was typed.
+    typed: BTreeSet<String>,
 }
 
 impl Evaluation {
@@ -50,6 +54,22 @@ impl Evaluation {
 
     pub fn value(&self, name: &str) -> Option<Quantity> {
         self.values.get(name).copied()
+    }
+
+    /// Whether `source` holds a value as it was typed: it uses no parameter,
+    /// or is the bare name of one that holds what was typed. When such a
+    /// value is wrong, the typing is at fault. A size worked out from others,
+    /// such as `plate_t - 3 mm`, goes wrong by a change that is right in
+    /// itself (F-107).
+    pub fn is_typed(&self, source: &str) -> bool {
+        parse(source).is_ok_and(|expr| self.holds_typed(&expr))
+    }
+
+    fn holds_typed(&self, expr: &Expr) -> bool {
+        match expr {
+            Expr::Name(name) => self.typed.contains(name),
+            other => other.names().is_empty(),
+        }
     }
 
     /// Evaluate an expression that uses these parameters, as a feature input
@@ -198,6 +218,9 @@ impl ParameterSet {
                 let Some(param) = self.params.get(name.as_str()) else {
                     continue; // groups hold only parameters of this set
                 };
+                if out.holds_typed(&param.expr) {
+                    out.typed.insert(name.clone());
+                }
                 if let Some(failed) = param.names.iter().find(|d| out.errors.contains_key(*d)) {
                     let failed = failed.clone();
                     out.errors.insert(name, Error::Upstream { failed });

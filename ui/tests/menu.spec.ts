@@ -107,6 +107,9 @@ test('a fillet, a chamfer and an insert hole made from the menu are tool calls i
   const hole = page.getByRole('dialog', { name: 'Hole' });
   await expect(hole.getByLabel('Diameter')).toBeVisible();
   await expect(hole.getByLabel('Size, such as M3')).toHaveCount(0);
+  // The size named beside the field is one of the kind that is picked.
+  await hole.getByLabel('Kind').selectOption({ label: 'Bearing seat' });
+  await expect(hole.getByLabel('Size, such as 608')).toBeVisible();
   await hole.getByLabel('Kind').selectOption({ label: 'Heat-set insert' });
   await expect(hole.getByLabel('Diameter')).toHaveCount(0);
   await expect(hole.getByLabel('Depth')).toHaveCount(0);
@@ -289,6 +292,10 @@ test('a standard part is added from the menu, with the styles of its kind (F-401
   await expect(form.getByLabel('Style').getByRole('option')).toHaveText(['Default', 'Socket head', 'Button head', 'Countersunk']);
   await form.getByLabel('Style').selectOption({ label: 'Countersunk' });
   await form.getByLabel('Length').fill('10');
+  await form.getByLabel('Kind').selectOption({ label: 'Ball bearing' });
+  await expect(form.getByLabel('Size, such as 608')).toBeVisible();
+  await form.getByLabel('Kind').selectOption({ label: 'Shaft' });
+  await expect(form.getByLabel('Diameter in mm, such as 8')).toBeVisible();
   await form.getByLabel('Kind').selectOption({ label: 'Nut' });
   await expect(form.getByLabel('Length')).toHaveCount(0);
   await expect(form.getByLabel('Style').getByRole('option')).toHaveText(['Default', 'Hexagon', 'Thin hexagon']);
