@@ -1,6 +1,7 @@
 <script lang="ts">
   // One parameter, edited by hand (F-107; spec section 7, key interaction 4).
-  // The expression field sends set_parameter when it changes. A parameter
+  // The expression field sends set_parameter when it changes; a number typed
+  // without a unit is in the parameter's own. A parameter
   // that is a plain number gets a slider: dragging previews each value
   // through the core, only the newest one at a time, and releasing commits
   // it once as one undo step (architecture, "Live edits"). The UI keeps no
@@ -13,12 +14,13 @@
   import type { EditResult, ParameterView } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
   import { Coalescer } from '../lib/edit/coalesce';
-  import { nameProblem, usersOf } from '../lib/edit/parameters';
+  import { nameProblem, typedValue, usersOf } from '../lib/edit/parameters';
   import { expressionAt, literal, sliderRange } from '../lib/edit/slider';
   import { t } from '../lib/i18n/index.svelte';
   import type { View } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
   import EditResultLine from './EditResultLine.svelte';
+  import ExpressionField from './ExpressionField.svelte';
   import Icon from './Icon.svelte';
 
   let {
@@ -79,31 +81,22 @@
     live.push(positionText(value));
   }
 
-  async function commit(expression: string): Promise<void> {
+  async function commit(expression: string): Promise<EditResult | null> {
     const mine = moves;
     live.drop();
     const label = t('edit.setParameter', { name: parameter.name, value: expression });
-    await core.edit('set_parameter', { name: parameter.name, value: expression }, label);
+    const result = await core.edit('set_parameter', { name: parameter.name, value: expression }, label);
     // A newer move, such as a held arrow key, keeps its own drag going.
     if (moves === mine) {
       dragging = null;
       shown = null;
     }
+    return result;
   }
 
   function onrelease(event: Event): void {
     const value = Number((event.currentTarget as HTMLInputElement).value);
     void commit(positionText(value));
-  }
-
-  function onexpression(event: Event): void {
-    const field = event.currentTarget as HTMLInputElement;
-    const expression = field.value.trim();
-    if (expression === '' || expression === parameter.expression) {
-      field.value = parameter.expression;
-      return;
-    }
-    void commit(expression);
   }
 
   /**
@@ -198,13 +191,11 @@
     {/if}
   </div>
   {#if problem && renaming !== null}<p class="problem" role="status">{t(problem, { name: renaming })}</p>{/if}
-  <input
-    class="expression"
-    type="text"
-    spellcheck="false"
-    aria-label={t('parameter.expression', { name: parameter.name })}
+  <ExpressionField
     value={parameter.expression}
-    onchange={onexpression}
+    label={t('parameter.expression', { name: parameter.name })}
+    read={(text) => typedValue(text, parameter.value)}
+    {commit}
   />
   {#if number && range}
     <input
@@ -296,15 +287,6 @@
   }
   .next {
     color: var(--accent);
-  }
-  .expression {
-    font: inherit;
-    font-size: 12px;
-    padding: 2px 6px;
-    border: 1px solid var(--card-line);
-    border-radius: 6px;
-    background: var(--card);
-    color: inherit;
   }
   .stale {
     opacity: 0.6;

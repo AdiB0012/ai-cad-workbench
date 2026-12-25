@@ -43,6 +43,8 @@
     return action.shortcut ? t('shortcut.hint', { title, shortcut: shortcutText(action.shortcut, t) }) : title;
   });
   const pressed = $derived(action.pressed?.());
+  /** Every shortcut of the action, for a screen reader. */
+  const keys = $derived([action.shortcut, action.alsoShortcut].flatMap((s) => (s ? [ariaShortcut(s)] : [])).join(' '));
 </script>
 
 <button
@@ -52,7 +54,7 @@
   {role}
   aria-label={variant === 'icon' ? label : undefined}
   title={tooltip}
-  aria-keyshortcuts={action.shortcut ? ariaShortcut(action.shortcut) : undefined}
+  aria-keyshortcuts={keys || undefined}
   aria-haspopup={popup === undefined ? undefined : 'menu'}
   aria-expanded={popup}
   aria-pressed={role === 'tab' ? undefined : pressed}

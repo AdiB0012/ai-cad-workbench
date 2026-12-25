@@ -13,7 +13,7 @@
   import type { Actions } from '../lib/actions';
   import { componentTitle, unmeasuredText } from '../lib/component-text';
   import type { CoreState } from '../lib/core-state.svelte';
-  import type { Size } from '../lib/core';
+  import type { EditResult, Size } from '../lib/core';
   import { fieldText, fieldValue, isScalar, type PropertyRow, propertyRows, setFor } from '../lib/edit/fields';
   import { nameProblem, sizeLabel, suggestName } from '../lib/edit/parameters';
   import { t } from '../lib/i18n/index.svelte';
@@ -23,6 +23,7 @@
   import type { View } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
   import EditResultLine from './EditResultLine.svelte';
+  import ExpressionField from './ExpressionField.svelte';
   import Icon from './Icon.svelte';
 
   const core = getContext<CoreState>('core');
@@ -123,17 +124,12 @@
     panel?.querySelector<HTMLElement>(`[data-action="feature.makeParameter.${CSS.escape(field)}"]`)?.focus();
   }
 
-  async function onfield(event: Event, row: PropertyRow, shown: string): Promise<void> {
-    const input = event.currentTarget as HTMLInputElement;
+  async function setField(row: PropertyRow, text: string): Promise<EditResult | null> {
     const sel = selection;
-    const text = input.value.trim();
-    if (!sel || text === '' || text === shown) {
-      input.value = shown;
-      return;
-    }
+    if (!sel) return null;
     const label = t('edit.setFeature', { feature: name, field: row.label, value: text });
     const value = fieldValue(row.key ?? row.field, text, core.parameters.map((p) => p.name));
-    await core.edit(
+    return core.edit(
       'set_feature',
       { part: sel.part, id: sel.feature.id, set: setFor(row, sel.feature.inputs, value) },
       label,
@@ -208,12 +204,10 @@
         <dt>{row.label}</dt>
         <dd class:sized={size}>
           {#if !fixed(row)}
-            <input
-              type="text"
-              spellcheck="false"
-              aria-label={t('properties.field', { field: row.label, feature: name })}
+            <ExpressionField
               value={shown}
-              onchange={(event) => onfield(event, row, shown)}
+              label={t('properties.field', { field: row.label, feature: name })}
+              commit={(text) => setField(row, text)}
             />
           {:else}
             <span class="fixed">{shown}</span>
@@ -356,7 +350,7 @@
     align-items: center;
     gap: 4px;
   }
-  .sized > input,
+  .sized > :global(input),
   .sizes .what {
     flex: 1;
     min-width: 0;

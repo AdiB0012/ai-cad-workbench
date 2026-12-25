@@ -21,7 +21,7 @@
 //! an edit that breaks the part, or a move that puts a feature before one
 //! it uses, is refused (F-104; Appendix B, section 6).
 
-use acw_core::{ChangeSet, Intent, ProjectState};
+use acw_core::{ChangeSet, Dimension, Intent, ProjectState, expr};
 use serde::Serialize;
 use serde_json::{Map, Value};
 
@@ -454,10 +454,10 @@ pub(crate) fn input_quantity(value: &Value, unit: &str) -> Value {
 /// names, numbers into quantities with their unit, expressions as text.
 pub fn to_graph(key: &str, value: &Value) -> Value {
     if key.ends_with("_mm") {
-        return graph_quantity(value, "mm");
+        return graph_quantity(value, Dimension::LENGTH);
     }
     if key.ends_with("_deg") {
-        return graph_quantity(value, "deg");
+        return graph_quantity(value, Dimension::ANGLE);
     }
     if COUNTS.contains(&key) {
         return match value {
@@ -476,15 +476,22 @@ pub fn to_graph(key: &str, value: &Value) -> Value {
     }
 }
 
-fn graph_quantity(value: &Value, unit: &str) -> Value {
+/// A length or an angle as the graph stores it. A plain number is in the
+/// field's unit, also as an expression such as `30 / 4` (F-107).
+fn graph_quantity(value: &Value, dimension: Dimension) -> Value {
     match value {
         Value::Number(n) => match n.as_f64() {
-            Some(n) => Value::String(format!("{n} {unit}")),
+            Some(n) => Value::String(format!("{n} {}", dimension.unit_symbol())),
             None => value.clone(),
         },
-        Value::Object(map) => map.get("expr").cloned().unwrap_or(Value::Null),
+        Value::Object(map) => match map.get("expr") {
+            Some(Value::String(text)) => {
+                Value::String(expr::with_unit(text, dimension).unwrap_or_else(|| text.clone()))
+            }
+            other => other.cloned().unwrap_or(Value::Null),
+        },
         Value::Array(items) => {
-            Value::Array(items.iter().map(|v| graph_quantity(v, unit)).collect())
+            Value::Array(items.iter().map(|v| graph_quantity(v, dimension)).collect())
         }
         other => other.clone(),
     }
@@ -525,6 +532,17 @@ mod tests {
         assert_eq!(to_graph("distance_mm", &json!(6)), json!("6 mm"));
         assert_eq!(to_graph("distance_mm", &json!(3.5)), json!("3.5 mm"));
         assert_eq!(to_graph("angle_deg", &json!(90)), json!("90 deg"));
+        assert_eq!(
+            to_graph("distance_mm", &json!({ "expr": "30 / 4" })),
+            json!("(30 / 4) * 1 mm")
+        );
+        assert_eq!(
+            to_graph(
+                "at_mm",
+                &json!([{ "expr": "-5" }, { "expr": "plate_t / 2" }])
+            ),
+            json!(["-5 mm", "plate_t / 2"])
+        );
         assert_eq!(
             to_graph("distance_mm", &json!({ "expr": "plate_t" })),
             json!("plate_t")

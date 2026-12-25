@@ -673,7 +673,7 @@ fn an_input_error_names_the_field_as_the_call_wrote_it() {
         ),
         (
             "set_skeleton",
-            json!({ "name": "deck", "point_mm": [0, 0, { "expr": "3" }] }),
+            json!({ "name": "deck", "point_mm": [0, 0, { "expr": "3 deg" }] }),
             "point_mm[2]",
         ),
         (
