@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: true
 env:
   CARGO_TERM_COLOR: always
-  ACW_CHROMIUM: C:\Program Files\Google\Chrome\Application\chrome.exe
+  ACW_CHROMIUM: ${{ 'C:\Program Files\Google\Chrome\Application\chrome.exe' || '' }}
 jobs:
   core:
     if: contains(github.event.head_commit.message, '[probe-core]')
@@ -53,15 +53,3 @@ jobs:
       - name: As on a commit
         if: startsWith(matrix.run, 'all')
         run: python tools/run_tests.py commit --kind ui
-      - if: startsWith(matrix.run, 'speed-shell')
-        working-directory: ui
-        run: npx playwright install chromium
-      - name: Time limits, alone
-        if: startsWith(matrix.run, 'speed')
-        working-directory: ui
-        shell: bash
-        run: |
-          case "${{ matrix.run }}" in *shell*) unset ACW_CHROMIUM;; esac
-          case "${{ matrix.run }}" in *software) export ACW_PROBE_ARGS=--disable-gpu-compositing;; esac
-          npx playwright test tests/probe.spec.ts --workers=1 --repeat-each=6 --reporter=list
-          time npx playwright test views viewport labels --workers=2 --reporter=dot

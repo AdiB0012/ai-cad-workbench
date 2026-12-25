@@ -92,12 +92,18 @@ jobs:
       - name: UI packages
         working-directory: ui
         run: npm ci
+      # On Windows the flows run in the image's own Chrome, as on a developer's
+      # computer: in Playwright's headless browser the window answers later than
+      # NF-05 allows there while a reply streams.
       - name: Browser for the UI flows
+        if: runner.os == 'Linux'
         working-directory: ui
-        run: npx playwright install ${{ runner.os == 'Linux' && '--with-deps' || '' }} chromium
+        run: npx playwright install --with-deps chromium
       # The type check, the unit tests and the flows against the mocked core.
       - name: UI suites
         shell: bash
+        env:
+          ACW_CHROMIUM: ${{ runner.os == 'Windows' && 'C:\Program Files\Google\Chrome\Application\chrome.exe' || '' }}
         run: python tools/run_tests.py $LAYERS --kind ui
 
   python:
