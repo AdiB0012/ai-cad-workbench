@@ -107,9 +107,16 @@
     return typeof value === 'string' ? value : '';
   }
 
+  /** What the field of a size is called for the kind of hole or standard part that is picked: with a size of that kind. */
+  function sizeName(kind: Values[string] | undefined): MessageKey {
+    if (kind === 'bearing' || kind === 'bearing_seat') return 'field.size.bearing';
+    return kind === 'shaft' ? 'field.size.shaft' : 'field.size';
+  }
+
   /** The name of a field that means something else in this form, if it does. */
   function ownName(field: string, kind: FieldKind): string | undefined {
     if (kind.kind === 'base' && field === 'on') return t('field.on.base');
+    if (field === 'size') return t(sizeName(values.kind));
     // A bearing's seat takes no layer that has to be drilled out (F-505).
     return field === 'bridge' && values.kind === 'bearing_seat' ? t('field.bridge.seat') : undefined;
   }

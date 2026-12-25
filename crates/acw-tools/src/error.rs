@@ -122,6 +122,11 @@ pub struct ErrorDetail {
     /// name (NF-12). It is never serialised: the command path reads it.
     #[serde(skip)]
     pub quotes_outside_text: bool,
+    /// The value is wrong as it was typed, so only another value mends it:
+    /// a refused edit then starts no search for fixes, whose only offer
+    /// would be to remove the feature (F-107, F-214). It is never serialised.
+    #[serde(skip)]
+    pub slip: bool,
 }
 
 impl std::ops::Deref for ToolError {
@@ -150,6 +155,7 @@ impl ToolError {
             example: None,
             fixes: Vec::new(),
             quotes_outside_text: false,
+            slip: false,
         }))
     }
 

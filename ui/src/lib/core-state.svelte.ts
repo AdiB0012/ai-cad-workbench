@@ -249,6 +249,8 @@ export class CoreState {
   selected = $state<{ part: string; feature: string } | null>(null);
   /** What the user picked last: a feature in the project tree, or something in the view. */
   latest = $state<'feature' | 'selection'>('selection');
+  /** The selection the user made last, while the core has not answered it; else `null`. */
+  picking: Promise<boolean> | null = null;
   /**
    * The core's answer to the last hand edit, with the call it answers, so
    * the panel that made it can show what changed or why it was refused.
@@ -790,12 +792,21 @@ export class CoreState {
   selectTarget(target: SelectTarget, add: boolean): Promise<boolean> {
     this.latest = 'selection';
     this.pickedLast = {};
-    return this.run('selection_set', { target, add });
+    return this.pick(this.run('selection_set', { target, add }));
   }
 
   /** Selects nothing. */
   clearSelection(): Promise<boolean> {
-    return this.run('selection_clear');
+    return this.pick(this.run('selection_clear'));
+  }
+
+  /** Keeps `sent` as the click under way until the core has answered it. */
+  private pick(sent: Promise<boolean>): Promise<boolean> {
+    this.picking = sent;
+    void sent.then(() => {
+      if (this.picking === sent) this.picking = null;
+    });
+    return sent;
   }
 
   /** Sends a message to the assistant, with the attached images and the selection (F-200). */
@@ -870,8 +881,16 @@ export class CoreState {
   }
 
   /** Keeps the last good state and is done with the failure (F-214). */
-  dismissFixes(): Promise<boolean> {
-    return this.run('fix_dismiss');
+  async dismissFixes(): Promise<boolean> {
+    const done = await this.run('fix_dismiss');
+    // The last good state is what the user chose, so its values show again.
+    if (done) this.forgetRefusal();
+    return done;
+  }
+
+  /** Lets go of the answer to the last hand edit if it was refused: nothing says so any more. */
+  forgetRefusal(): void {
+    if (this.answer && !this.answer.result.ok) this.answer = null;
   }
 
   /** Closes the list of what the last change of target did (F-805). */

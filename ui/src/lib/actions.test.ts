@@ -34,6 +34,21 @@ describe('action registry', () => {
     expect(actions.forShortcut('Ctrl+K')?.id).toBe('c');
   });
 
+  it('runs an action by its second shortcut too, and frees both on unregister', () => {
+    const actions = new Actions();
+    const redo = { id: 'a', label: () => 'action.redo' as const, shortcut: 'Ctrl+Shift+Z', alsoShortcut: 'Ctrl+Y', run: () => {} };
+    const remove = actions.register(redo);
+    expect(actions.forShortcut('Ctrl+Shift+Z')?.id).toBe('a');
+    expect(actions.forShortcut('Ctrl+Y')?.id).toBe('a');
+    // One that shares either key leaves nothing behind.
+    const other = { id: 'b', label: () => 'action.undo' as const, shortcut: 'Ctrl+K', alsoShortcut: 'Ctrl+Y', run: () => {} };
+    expect(() => actions.register(other)).toThrow('share the shortcut Ctrl+Y');
+    expect(actions.forShortcut('Ctrl+K')).toBeUndefined();
+    remove();
+    expect(actions.forShortcut('Ctrl+Shift+Z')).toBeUndefined();
+    expect(actions.forShortcut('Ctrl+Y')).toBeUndefined();
+  });
+
   it('does not run a disabled action', () => {
     const actions = new Actions();
     let runs = 0;

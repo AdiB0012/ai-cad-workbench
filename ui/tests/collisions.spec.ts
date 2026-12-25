@@ -314,16 +314,19 @@ test('the plan card names the collisions it asks for, and the ones the app looke
     };
     const core = window.__acwMockCore;
     core?.scriptReply({ pieces: ['A plan.'], calls: [{ id: 'p', tool: 'submit_plan', input, state: 'ok', code: null, detail: null }] });
-    core?.scriptReply({
-      pieces: ['Built.'],
-      verdict: {
-        checks: [
-          { id: 'free', status: 'passed', measured_mm: null, detail: null },
-          { id: 'prints', status: 'passed', measured_mm: null, detail: null },
-          { id: 'assembly.collisions', status: 'failed', measured_mm: null, detail },
-        ],
-      },
-    });
+    // A failed Verify sends the model back at once, three rounds in all: the last one stays.
+    for (let round = 0; round < 3; round += 1) {
+      core?.scriptReply({
+        pieces: ['Built.'],
+        verdict: {
+          checks: [
+            { id: 'free', status: 'passed', measured_mm: null, detail: null },
+            { id: 'prints', status: 'passed', measured_mm: null, detail: null },
+            { id: 'assembly.collisions', status: 'failed', measured_mm: null, detail },
+          ],
+        },
+      });
+    }
   }, said);
   const assistant = page.getByRole('complementary', { name: 'Assistant', exact: true });
   await assistant.getByRole('tab', { name: 'Assistant' }).click();
@@ -332,6 +335,7 @@ test('the plan card names the collisions it asks for, and the ones the app looke
   await box.press('Enter');
   const plan = assistant.getByRole('region', { name: 'Plan from the assistant' });
   await plan.getByRole('button', { name: 'Approve and build' }).click();
+  await expect(plan).toContainText('The app checked the build 3 times.');
   await expect(plan.getByRole('list', { name: 'Done when' }).getByRole('listitem')).toHaveText([
     /Holds\s*Chassis: runs into no other part, with at least 0\.5 mm between them/,
     /Holds\s*Wheel: the print checks pass/,

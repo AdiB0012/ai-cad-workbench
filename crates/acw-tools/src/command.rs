@@ -36,6 +36,7 @@ use serde_json::Value;
 
 use crate::advice;
 use crate::core_executor::{CoreExecutor, from_core, no_executor};
+use crate::edit::position;
 use crate::envelope::{Envelope, Outcome, Warning};
 use crate::error::ToolError;
 use crate::geometry::{Gate, Geometry, NoWorker, Placed, Shown};
@@ -287,6 +288,24 @@ impl CommandPath {
             .is_some_and(|f| input.get("id").and_then(Value::as_str) != Some(f))
     }
 
+    /// Whether the step from `before` to `after` wrote the value `err` is
+    /// about: it changed what the failing feature takes, or a parameter. The
+    /// feature can also go wrong by what is around it, as when the sketch it
+    /// names is deleted or the material changes, and that is no slip.
+    fn wrote(before: &ProjectState, after: &ProjectState, err: &ToolError) -> bool {
+        let (Some(part), Some(feature)) = (err.part.as_deref(), err.feature.as_deref()) else {
+            return true;
+        };
+        let written = |state: &ProjectState| {
+            let features = state.part(part)?.get("features")?.as_array()?;
+            let mut takes = features.get(position(features, feature)?)?.clone();
+            // Switched on again, a feature takes what it took before.
+            takes.as_object_mut()?.remove("suppressed");
+            Some(takes)
+        };
+        before.params() != after.params() || written(before) != written(after)
+    }
+
     /// Refuse `change` if it breaks a part: on top of the committed state
     /// for a hand edit, on top of the workspace for a call of a turn. A
     /// change that does not apply passes, so the transaction refuses it
@@ -321,6 +340,10 @@ impl CommandPath {
             tool,
             envelope,
         )
+        .map_err(|mut err| {
+            err.slip = err.slip && Self::wrote(before, &after, &err);
+            err
+        })
     }
 
     /// [`CommandPath::gated`] for the step from `before` to `after`, any
@@ -914,6 +937,9 @@ impl CommandPath {
             Err(err) => (Self::failed(&id, err), Proposed::Nothing),
             Ok(None) => (envelope, Proposed::Nothing),
             Ok(Some(change)) => match self.gated(false, &change, &id, &mut envelope) {
+                // The user's own typing slip is told at the field and
+                // starts no search (F-107).
+                Err(err) if err.slip => (Self::failed(&id, err), Proposed::Nothing),
                 Err(err) => (Self::failed(&id, err), refused(Some(change))),
                 Ok(warnings) => (envelope, Proposed::Change(change, warnings)),
             },
@@ -1071,8 +1097,13 @@ impl CommandPath {
         let warnings = match self.gated(true, &change, &id, &mut envelope) {
             Ok(warnings) => warnings,
             Err(err) => {
+                // A slip is mended by another value, never by a change of
+                // the model.
+                let slip = err.slip;
                 let mut envelope = Self::failed(&id, err);
-                self.offer_fixes(ctx, request, Some(change), &mut envelope);
+                if !slip {
+                    self.offer_fixes(ctx, request, Some(change), &mut envelope);
+                }
                 return envelope;
             }
         };

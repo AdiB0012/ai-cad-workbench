@@ -66,6 +66,8 @@ describe('fields', () => {
 
   it('sends a quantity as a number or an expression, and a word as typed', () => {
     expect(fieldValue('distance_mm', ' 3.5 ')).toBe(3.5);
+    expect(fieldValue('distance_mm', '.5')).toBe(0.5);
+    expect(fieldValue('distance_mm', '+2,5')).toBe(2.5);
     expect(fieldValue('distance_mm', 'base_t / 2')).toEqual({ expr: 'base_t / 2' });
     expect(fieldValue('angle_deg', '90')).toBe(90);
     expect(fieldValue('count', 'n', ['n'])).toEqual({ expr: 'n' });

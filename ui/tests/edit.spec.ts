@@ -80,24 +80,47 @@ test('a slider drag previews the values and commits once on release', async ({ p
 
 test('a slow core gets only the newest value of a drag (architecture, "Live edits")', async ({ page }) => {
   await openGearbox(page);
-  await page.evaluate(() => window.__acwMockCore?.slow('edit_preview', 150));
-  const slider = panel(page).getByRole('slider', { name: 'Value of base_t' });
+  const hold = () => page.evaluateHandle(() => window.__acwMockCore!.hold('edit_preview'));
+  const previewed = async () =>
+    (await sent(page, 'edit_preview')).map((args) => (args as { input: { value: string } }).input.value);
+  const base = panel(page).getByRole('group', { name: 'base_t' });
+  const slider = base.getByRole('slider', { name: 'Value of base_t' });
+  const expression = base.getByRole('textbox', { name: 'Expression of base_t' });
+  const set = (value: string) => expect.objectContaining({ input: { name: 'base_t', value } });
   // The mouse reaches only what the panel shows: scroll the slider to it.
   await slider.scrollIntoViewIfNeeded();
   const box = await slider.boundingBox();
   if (!box) throw new Error('the slider has no box');
   const y = box.y + box.height / 2;
+
+  // The core works on the drag's first value until the mouse has come to its last.
+  let answer = await hold();
   await page.mouse.move(box.x + box.width / 2, y);
   await page.mouse.down();
   await page.mouse.move(box.x + box.width - 10, y, { steps: 20 });
-  await page.mouse.up();
-  await expect(page.getByRole('textbox', { name: 'Expression of base_t' })).not.toHaveValue('4 mm');
-  const value = await page.getByRole('textbox', { name: 'Expression of base_t' }).inputValue();
+  const newest = `${await slider.inputValue()} mm`;
+  await expect.poll(previewed).toEqual([expect.not.stringContaining(newest)]);
 
-  const previews = await sent(page, 'edit_preview');
-  expect(previews.length).toBeGreaterThan(0);
-  expect(previews.length).toBeLessThan(10);
-  expect(await sent(page, 'edit_call')).toEqual([expect.objectContaining({ input: { name: 'base_t', value } })]);
+  // Then it gets the newest one, and none of those in between.
+  await answer.evaluate((go) => go());
+  await expect.poll(previewed).toEqual([expect.any(String), newest]);
+  await page.mouse.up();
+  await expect(expression).toHaveValue(newest);
+  expect(await sent(page, 'edit_call')).toEqual([set(newest)]);
+
+  // Let go while the core works on a value and a newer one waits: only the release goes in.
+  answer = await hold();
+  await page.mouse.move(box.x + box.width / 2, y);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 4, y, { steps: 20 });
+  const released = `${await slider.inputValue()} mm`;
+  await expect.poll(previewed).toEqual([expect.any(String), newest, expect.not.stringContaining(released)]);
+  await page.mouse.up();
+  await answer.evaluate((go) => go());
+  await expect(expression).toHaveValue(released);
+  expect(await sent(page, 'edit_call')).toEqual([set(newest), set(released)]);
+  expect(await previewed()).toHaveLength(3);
+  await expect(base.getByText(/^Preview:/)).toHaveCount(0);
 });
 
 test('the keyboard moves a slider one step and commits it', async ({ page }) => {
@@ -126,6 +149,8 @@ test('an expression sets a parameter, and a refusal says why', async ({ page }) 
   await expression.fill('plate_h / 12 + 1 mm');
   await expression.press('Enter');
   await expect(base.getByRole('status')).toHaveText('Refused: base_t depends on itself (value)');
+  // A slip in typing is told where it was typed: no card offers to remove a feature, and none a problem report (F-107).
+  await expect(page.getByRole('region', { name: 'Guided recovery' })).toHaveCount(0);
 
   await expression.fill('5 mm');
   await expression.press('Enter');
@@ -133,6 +158,70 @@ test('an expression sets a parameter, and a refusal says why', async ({ page }) 
   await expect(panel(page).getByRole('group', { name: 'plate_h' })).toContainText('60.00 mm');
   await expect(await history(page)).toHaveText(['Set base_t = 5 mm', 'Set plate_h', 'Set base_t']);
   expect((await sent(page, 'edit_call')).length).toBe(3);
+});
+
+test('a number without a unit is in the unit the parameter has, and one undo step', async ({ page }) => {
+  const { errors } = await openGearbox(page);
+  const base = panel(page).getByRole('group', { name: 'base_t' });
+  const expression = base.getByRole('textbox', { name: 'Expression of base_t' });
+  await expression.fill('0.3');
+  await expression.press('Enter');
+  await expect(expression).toHaveValue('0.3 mm');
+  await expect(base).toContainText('0.30 mm');
+  await expect(await history(page)).toHaveText(['Set base_t = 0.3 mm', 'Set plate_h', 'Set base_t']);
+
+  // Leaving the field sends it too, with a decimal comma, and nothing is sent twice.
+  await expression.fill('2,5');
+  await expression.press('Tab');
+  await expect(expression).toHaveValue('2.5 mm');
+  await expect(base).toContainText('2.50 mm');
+  // The same number with its unit left out is the value it has.
+  await expression.fill('2.5');
+  await expression.press('Enter');
+  await expect(expression).toHaveValue('2.5 mm');
+  expect((await sent(page, 'edit_call')).map((call) => (call as { input: { value: string } }).input.value)).toEqual(['0.3 mm', '2.5 mm']);
+
+  // In the field these keys edit its text, so they undo the model from outside it.
+  await expression.blur();
+  await page.keyboard.press('Control+z');
+  await expect(expression).toHaveValue('0.3 mm');
+  // Ctrl+Y makes it again, as Ctrl+Shift+Z does.
+  await page.keyboard.press('Control+y');
+  await expect(expression).toHaveValue('2.5 mm');
+  await page.keyboard.press('Control+z');
+  await expect(expression).toHaveValue('0.3 mm');
+  await page.keyboard.press('Control+Shift+z');
+  await expect(expression).toHaveValue('2.5 mm');
+  expect(errors).toEqual([]);
+});
+
+test('a refused value stays to be mended, goes again with Enter, and goes away with its reason', async ({ page }) => {
+  await openGearbox(page);
+  const base = panel(page).getByRole('group', { name: 'base_t' });
+  const expression = base.getByRole('textbox', { name: 'Expression of base_t' });
+  const calls = async () => (await sent(page, 'edit_call')).length;
+  await expression.fill('0');
+  await expression.press('Enter');
+  await expect(base.getByRole('status')).toContainText('Refused: ');
+  await expect(expression).toHaveValue('0');
+  await expect(expression).toHaveAttribute('aria-invalid', 'true');
+  expect(await calls()).toBe(1);
+
+  // The same value and Enter tries it again; leaving the field does not.
+  await expression.press('Enter');
+  await expect.poll(calls).toBe(2);
+  await expect(expression).toHaveValue('0');
+  await expression.press('Tab');
+  await expect(expression).toHaveValue('0');
+  expect(await calls()).toBe(2);
+
+  // An empty field gets the value that holds back, and nothing is refused any more.
+  await expression.fill('');
+  await expression.press('Enter');
+  await expect(expression).toHaveValue('4 mm');
+  await expect(expression).toHaveAttribute('aria-invalid', 'false');
+  await expect(base.getByRole('status')).toHaveCount(0);
+  expect(await calls()).toBe(2);
 });
 
 test('each feature shows why it exists, and its properties say who wrote that and when', async ({ page }) => {

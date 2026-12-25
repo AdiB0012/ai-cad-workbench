@@ -74,6 +74,7 @@ import type {
   Verdict,
 } from './types';
 import { NO_COLLISIONS } from '../collisions';
+import { literal } from '../edit/slider';
 import { nameTaken, readable, tidied } from '../names.svelte';
 import { mockPictures } from './mock-pictures';
 import { mockHandle, mockMeasure, mockSelect, mockSide, partMeshes, refreshSelected, type MockBox } from './mock-mesh';
@@ -898,8 +899,10 @@ function rebuilds(tool: string, model: Model): Proposed | null {
   for (const part of model.parts) {
     const broken = brokenInput(part, model.parameters);
     if (broken) {
-      const [feature, field, message] = broken;
-      return { ...refusal(tool, 'KERNEL_FAILED', message, { part: part.id, feature, field }), model: null, failed: model };
+      const [feature, field, message, code] = broken;
+      const why = refusal(tool, code, message, { part: part.id, feature, field });
+      // A value that can be none starts no search for fixes, as in the core (F-107).
+      return code === 'INVALID_INPUT' ? why : { ...why, model: null, failed: model };
     }
   }
   return null;
@@ -916,9 +919,14 @@ function setParameter(args: Record<string, unknown>, model: Model): Proposed {
   }
   const known = model.parameters.some((p) => p.name === name);
   const before = model.parameters;
+  // A number without a unit is in the parameter's own, as in the core.
+  const unit = valueOf(name, before)?.unit ?? '1';
+  const typed = value.trim();
+  const plain = unit !== '1' && namesIn({ expr: typed }).length === 0 && !/mm|deg/.test(typed);
+  const expression = !plain ? typed : literal(typed) ? `${typed} ${unit}` : `(${typed}) * 1 ${unit}`;
   const written = known
-    ? before.map((p) => (p.name === name ? { ...p, expression: value.trim() } : p))
-    : [...before, { name, expression: value.trim(), value: null, error: null, used_by: NO_USERS }];
+    ? before.map((p) => (p.name === name ? { ...p, expression } : p))
+    : [...before, { name, expression, value: null, error: null, used_by: NO_USERS }];
   const parameters = evaluated(written);
   const own = parameters.find((p) => p.name === name);
   if (own?.error) {
@@ -1171,6 +1179,11 @@ export interface MockReply {
   thinking?: boolean;
   /** Milliseconds between two pieces. Default 30; a fast cloud model sends one every few. */
   pieceMs?: number;
+  /**
+   * The reply starts once this is done, so a test can look at what shows
+   * before it however slow its machine is. Default: at once.
+   */
+  after?: Promise<void>;
   /**
    * The tool calls the reply ends with, as the core has run them. A reply
    * that ends `done` with calls goes on with the next scripted reply, as a
@@ -2712,8 +2725,17 @@ export function createMockCore(
 
   /** Streams the reply `turn` piece by piece, as the core sends `agent:stream`. */
   function streamReply(turn: number, script: MockReply): void {
-    replying = { turn, said: '', script, timers: [] };
-    const reply = replying;
+    const reply: NonNullable<typeof replying> = { turn, said: '', script, timers: [] };
+    replying = reply;
+    if (!script.after) return streamPieces(reply);
+    void script.after.then(() => {
+      // Not once it was stopped meanwhile.
+      if (replying === reply) streamPieces(reply);
+    });
+  }
+
+  function streamPieces(reply: NonNullable<typeof replying>): void {
+    const { turn, script } = reply;
     const first = script.thinking ? 1 : 0;
     const every = script.pieceMs ?? PIECE_MS;
     if (script.thinking) {
@@ -3499,8 +3521,8 @@ export function createMockCore(
       const part = state.parts.find((p) => p.id === id);
       const broken = part && brokenInput(part, state.parameters);
       if (!broken) return fail('no_failure', `part "${id}" rebuilds`);
-      const [feature, field, message] = broken;
-      searchFixes({ code: 'KERNEL_FAILED', message, part: id, feature, field, fixes: [] }, null, null);
+      const [feature, field, message, code] = broken;
+      searchFixes({ code, message, part: id, feature, field, fixes: [] }, null, null);
       return applied();
     },
     fix_finding: ({ part, check }) => {

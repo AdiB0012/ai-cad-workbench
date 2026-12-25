@@ -4,7 +4,7 @@ Dec 25, 2026
 
 ## Document information
 
-**Version.** 0.53, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.54, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** F-201 and F-202, and the R1 requirements the tools serve. Appendix B is the feature graph the tools write. The R0 spike adds two lessons: what an untyped MCP server taught (ACW-13), and how names and references hold (ACW-17, ACW-18).
 
@@ -17,14 +17,23 @@ Dec 25, 2026
 
 From R1, each tool is defined once in Rust, and its schema, documentation and MCP descriptor are generated (NF-24). The generated schemas must accept the examples in this appendix.
 
-### Changes in version 0.53
+### Changes in version 0.54
 
-Version 0.53 says what a model reads when a tool refuses its call (ACW-212, F-201, F-214).
+Version 0.54 says what a model reads when a tool refuses its call (ACW-212, F-201, F-214).
 
 | Area | Change |
 | --- | --- |
 | 2.2 Results | An error may hold `example`, a right value for the place at fault. |
 | 2.8 Plans and Verify | A tool named with its version is the tool. An error names every assertion that has the mistake. |
+
+### Changes in version 0.53
+
+Version 0.53 takes a number without a unit where a length or an angle belongs (ACW-217, F-107, F-102, NF-21).
+
+| Area | Change |
+| --- | --- |
+| 2.1 Inputs | An expression without a unit and without a name counts in the unit of its field. A value that is wrong as it was typed gets its error without fixes. |
+| 2.25 Named sizes | `set_parameter` gives a number without a unit the one the parameter has. |
 
 ### Changes in version 0.52
 
@@ -536,8 +545,8 @@ This appendix adds the rules in section 2 and fills the catalogue in section 3.
 
 ### 2.1 Inputs
 
-- **Units in field names.** A length field ends in `_mm` and an angle in `_deg`, points included (`from_mm`, `at_mm`). A value is a number in that unit, or an expression with units such as `{"expr": "rail_h"}` (F-102, NF-21). The core writes it into the feature graph as a quantity with units under the name without the suffix: a `6` in `distance_mm` becomes `"distance": "6 mm"` (Appendix B, section 3). Integer fields are counts and are named as counts.
-- **Bounds.** A radius, distance, thickness, spacing, diameter or depth is above zero. An angle of a revolve or a polar pattern lies above 0 and at most 360 degrees. A shape's length, width, corner radius and distance between centres are above zero too, and a polygon has 3 to 100 sides. The schema checks numbers, and the core checks an expression's resolved value against the same bounds (`INVALID_INPUT`).
+- **Units in field names.** A length field ends in `_mm` and an angle in `_deg`, points included (`from_mm`, `at_mm`). A value is a number in that unit, or an expression with units such as `{"expr": "rail_h"}` (F-102, NF-21). The core writes it into the feature graph as a quantity with units under the name without the suffix: a `6` in `distance_mm` becomes `"distance": "6 mm"` (Appendix B, section 3). An expression without a unit and without a name counts in the unit of its field too, so `{"expr": "30 / 4"}` in `distance_mm` becomes `"(30 / 4) * 1 mm"`. An expression that names a parameter keeps its own meaning. Integer fields are counts and are named as counts.
+- **Bounds.** A radius, distance, thickness, spacing, diameter or depth is above zero. An angle of a revolve or a polar pattern lies above 0 and at most 360 degrees. A shape's length, width, corner radius and distance between centres are above zero too, and a polygon has 3 to 100 sides. The schema checks numbers, and the core checks an expression's resolved value against the same bounds (`INVALID_INPUT`). A value that is wrong as it was typed, such as one out of its bounds, in the wrong unit or with a name that does not exist, is a slip: its error says what the field takes, and comes without fixes (F-214; `docs/architecture.md`, "Guided recovery").
 - **What a feature tool takes.** A tool that adds a feature takes the part, the feature's `id`, and `intent`: one sentence on why the feature exists. The core stores the sentence in `intent.jsonl` and writes its id into the graph (F-207).
   - The new feature goes at the end of its part. A part that already has a feature of that id refuses the call (`INVALID_INPUT`).
   - Its intent record is `feature.<part>.<feature>`. A feature of the same id that was deleted keeps its record, so the new one takes the first free `feature.<part>.<feature>.<n>`, from 2 on.
@@ -904,6 +913,7 @@ A parameter is a size with a name, and the window shows each one with a slider. 
   - A number that is zero, that uses a parameter already or that the rules engine decides is none of its own, and the call fails with `INVALID_INPUT` at `field`, naming the ones there are. A `split_joint` has none at all: the rules engine sizes both of its ends, which have to match (2.23). A size that a print's correction was made for can become one, since the correction holds at that size alone (2.20). Only a correction from a file that does not say its size keeps the number: a slider would take it to a size that no print showed (F-904). A name that is taken is refused at `name`.
 - **`rename_parameter`** changes the name everywhere it is used: in the features, suppressed ones too, in the other parameters, in the skeleton and in the places of parts. It lists them. The parameter's intent record goes with it.
 - **`delete_parameter`** removes a parameter that nothing uses. While something uses it, the call fails with `INVALID_INPUT` and names the users, so a size is never lost. The parameter's intent record goes with it.
+- **`set_parameter`** gives a number without a unit the unit the parameter has: `0.3` for a parameter of 2 mm is stored as `0.3 mm`, and `1 / 2` as `(1 / 2) * 1 mm` (NF-21). A new parameter, and one that has been a plain number, takes the value as it is written.
 - `through` is no name for a new parameter, in `set_parameter` and in a plan too: it is the word for a hole's depth, or a cut's distance, that goes through.
 - The intent record of a parameter is `parameter.<name>` (F-207).
 

@@ -6,7 +6,7 @@
   import { getContext, tick, untrack } from 'svelte';
   import type { Actions } from '../lib/actions';
   import type { CoreState } from '../lib/core-state.svelte';
-  import { nameProblem } from '../lib/edit/parameters';
+  import { nameProblem, typedValue } from '../lib/edit/parameters';
   import { t } from '../lib/i18n/index.svelte';
   import type { View } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
@@ -73,7 +73,7 @@
 
   async function add(event: SubmitEvent): Promise<void> {
     event.preventDefault();
-    const input = { name: name.trim(), value: value.trim() };
+    const input = { name: name.trim(), value: typedValue(value, null) };
     if (input.value === '' || nameProblem(input.name, taken) !== null) return;
     const result = await core.edit('set_parameter', input, t('edit.addParameter', input));
     if (result?.ok) {

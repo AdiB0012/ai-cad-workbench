@@ -760,3 +760,39 @@ fn a_joint_between_two_pieces_has_no_size_of_its_own() {
     // The same fields of another type have sizes.
     assert!(!sizes(&end("dovetail")).is_empty());
 }
+
+/// ACW-217: a number without a unit is in the unit the parameter has, and is
+/// stored with it (F-102, F-107, NF-21).
+#[test]
+fn a_plain_number_takes_the_unit_the_parameter_has() {
+    let mut model = Model::new(
+        ChangeSet::default()
+            .set_parameter("rib_t", "2 mm")
+            .set_parameter("tilt", "30 deg")
+            .set_parameter("teeth", "20")
+            .set_parameter("half", "rib_t / 2"),
+    );
+    for (name, typed, stored, value, unit) in [
+        ("rib_t", "0.3", "0.3 mm", 0.3, "mm"),
+        ("rib_t", "1 / 2", "(1 / 2) * 1 mm", 0.5, "mm"),
+        ("rib_t", "1.2 mm", "1.2 mm", 1.2, "mm"),
+        // One that follows another keeps its kind too.
+        ("half", "4", "4 mm", 4.0, "mm"),
+        ("tilt", "45", "45 deg", 45.0, "deg"),
+        // A plain number stays one, and so does a new parameter's.
+        ("teeth", "24", "24", 24.0, "1"),
+        ("fresh", "3", "3", 3.0, "1"),
+        ("fresh", "3 mm", "3 mm", 3.0, "mm"),
+    ] {
+        let undo = model.path.transactions().revision();
+        let set = model.done("set_parameter", json!({ "name": name, "value": typed }));
+        assert_eq!(set["value_resolved"], json!(value), "{name} = {typed}");
+        assert_eq!(set["unit"], json!(unit), "{name} = {typed}");
+        let source = |model: &Model| {
+            let params = model.path.transactions().state().params();
+            params.source(name).map(str::to_string)
+        };
+        assert_eq!(source(&model).as_deref(), Some(stored), "{name} = {typed}");
+        assert_eq!(model.path.transactions().revision(), undo + 1);
+    }
+}

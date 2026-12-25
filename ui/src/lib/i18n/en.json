@@ -1045,6 +1045,8 @@
   "field.direction": "Direction",
   "field.kind": "Kind",
   "field.size": "Size, such as M3",
+  "field.size.bearing": "Size, such as 608",
+  "field.size.shaft": "Diameter in mm, such as 8",
   "field.component": "Component",
   "field.turn_deg": "Turned by",
   "field.diameter_mm": "Diameter",

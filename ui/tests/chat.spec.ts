@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { open, steps } from './app';
+import { heldReply, open, steps } from './app';
 
 // The assistant panel (F-200, F-309): the conversation the core keeps, the
 // reply as it streams, images and the selection on a message. The mocked
@@ -26,9 +26,7 @@ test('a message gets a reply that streams in and stays in the conversation', asy
   await openGearbox(page);
   await expect(assistant(page).getByTestId('model-menu')).toHaveText('Mock model');
 
-  await page.evaluate(() =>
-    window.__acwMockCore?.scriptReply({ pieces: ['The base ', 'is 4 mm ', 'thick.'] }),
-  );
+  const stream = await heldReply(page, { pieces: ['The base ', 'is 4 mm ', 'thick.'] });
   await box(page).fill('How thick is the base?');
   await expect(assistant(page).getByRole('button', { name: 'Send' })).toBeEnabled();
   await box(page).press('Enter');
@@ -36,6 +34,7 @@ test('a message gets a reply that streams in and stays in the conversation', asy
   await expect(messages(page)).toHaveCount(2);
   await expect(messages(page).nth(0)).toContainText('How thick is the base?');
   await expect(messages(page).nth(1)).toHaveAttribute('data-state', 'streaming');
+  await stream();
   await expect(messages(page).nth(1)).toHaveAttribute('data-state', 'done');
   await expect(messages(page).nth(1)).toHaveText(/Assistant:\s*Mock model\s*The base is 4 mm thick\./);
 
@@ -681,13 +680,14 @@ test('a message that cannot start at once says what it waits for (ACW-191, NF-05
 });
 
 /**
- * Scripts a long reply that streams fast: 2,000 pieces of 80 characters, one
- * every 4 ms. That is 160,000 characters in 8 s, faster than a cloud model
- * writes, in paragraphs of 640. A test is done long before it ends.
+ * Scripts a long reply that streams fast: 7,500 pieces of 80 characters, one
+ * every 4 ms. That is 20,000 characters a second, faster than a cloud model
+ * writes, in paragraphs of 640. It goes on for 30 s, so that it still streams
+ * when a test on a slow computer comes to stop it.
  */
 function longReply(): void {
   window.__acwMockCore?.scriptReply({
-    pieces: Array.from({ length: 2000 }, (_, n) =>
+    pieces: Array.from({ length: 7500 }, (_, n) =>
       `Piece ${String(n).padStart(4, '0')} of the long reply. `.padEnd(79, '.') + (n % 8 === 7 ? '\n' : '.'),
     ),
     pieceMs: 4,
@@ -695,13 +695,16 @@ function longReply(): void {
   });
 }
 
+/** A slow computer may still be drawing the first 3D view, and shows a reply's first pieces only after that. */
+const FIRST_PIECES = { timeout: 15_000 };
+
 test('a reply that grows changes only its last block, and Stop keeps the blocks (NF-05)', async ({ page }) => {
   const { errors } = await open(page);
   await openGearbox(page);
   await page.evaluate(longReply);
   await box(page).fill('Explain the whole gearbox.');
   await box(page).press('Enter');
-  await expect(messages(page).nth(1)).toContainText('Piece 0050');
+  await expect(messages(page).nth(1)).toContainText('Piece 0050', FIRST_PIECES);
 
   // What the browser must lay out again is what changed, so this holds on a
   // computer of any speed, where the times below also measure the computer.
@@ -744,11 +747,11 @@ test('the window answers within 100 ms while a long reply streams fast, and Stop
 }) => {
   const { errors } = await open(page);
   await openGearbox(page);
-  const LAST = 'Piece 1999';
+  const LAST = 'Piece 7499';
   await page.evaluate(longReply);
   await box(page).fill('Explain the whole gearbox.');
   await box(page).press('Enter');
-  await expect(messages(page).nth(1)).toContainText('Piece 0150');
+  await expect(messages(page).nth(1)).toContainText('Piece 0150', FIRST_PIECES);
 
   // Measured in the page, from the key event to the frame that shows the
   // palette.
@@ -812,7 +815,7 @@ test('the picture of the project waits until a reply has ended (F-309, NF-05)', 
   await page.evaluate(longReply);
   await box(page).fill('Explain the whole gearbox.');
   await box(page).press('Enter');
-  await expect(messages(page).nth(1)).toContainText('Piece 0050');
+  await expect(messages(page).nth(1)).toContainText('Piece 0050', FIRST_PIECES);
   await built.evaluate((next) => {
     while (next());
   });

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { called, open } from './app';
+import { called, open, viewPicture } from './app';
 
 // Which parts the viewport shows and where it looks from (F-109): the eye
 // of each part, "Show only this part", the standard views with their keys,
@@ -126,6 +126,8 @@ test('among four overlapping parts, two clicks leave only the wheel, and its hub
   // The nose cone stands over the wheels.
   await clickAt(page, HUB);
   await expect(selection(page).getByRole('listitem')).toHaveText(['Nose cone: body.end']);
+  // The picture of the project comes on its own time, and once.
+  await expect.poll(() => commands(page), { timeout: 15_000 }).toContain('project_picture');
   const before = await commands(page);
   const saved = await page.evaluate(() => window.__acwMockCore?.invoke('project_snapshot'));
 
@@ -211,6 +213,19 @@ test('keys, the palette and the right-click menu hide the selected parts and sho
   await page.keyboard.press('Shift+H');
   await shows(page, PARTS);
 
+  // A key right after a click means the part clicked, not the one before it.
+  await page.evaluate(() => window.__acwMockCore?.slow('selection_set', 300));
+  await part(page, 'side_pod').click();
+  await page.keyboard.press('i');
+  await shows(page, ['side_pod']);
+  await page.keyboard.press('Shift+H');
+  await part(page, 'nose_cone').click();
+  await page.keyboard.press('h');
+  await shows(page, ['side_pod', 'wheel_front', 'wheel_rear']);
+  await page.keyboard.press('Shift+H');
+  await shows(page, PARTS);
+  await page.evaluate(() => window.__acwMockCore?.slow('selection_set', 0));
+
   // Two parts at once: a wheel and the side pod, with the nose cone out of the way.
   await page.keyboard.press('h');
   await clickAt(page, WHEEL_TOP);
@@ -259,7 +274,7 @@ for (const theme of ['light', 'dark'] as const) {
     for (const [key, name] of views) {
       await page.keyboard.press(key);
       await expect(viewMenu(page)).toHaveText(`View: ${name}`);
-      pictures.push(await canvas(page).screenshot());
+      pictures.push(await viewPicture(canvas(page)));
     }
     // Each view is a picture of its own: the two wheels and the side pod make no two sides alike.
     expect(new Set(pictures.map((p) => p.toString('base64'))).size).toBe(views.length);
@@ -270,7 +285,7 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(viewMenu(page)).toHaveText('View: Free');
       await page.keyboard.press(key);
       await expect(viewMenu(page)).toHaveText(`View: ${name}`);
-      await expect.poll(async () => (await canvas(page).screenshot()).equals(pictures[i]!), { message: name }).toBe(true);
+      await expect.poll(async () => (await viewPicture(canvas(page))).equals(pictures[i]!), { message: name }).toBe(true);
     }
     expect(errors).toEqual([]);
   });
