@@ -20,12 +20,15 @@ const AT: &str = "2026-12-23T12:00:00Z";
 /// and `export` waits for the user's click.
 struct App {
     full: Verdict,
+    /// The build leaves the model as it is.
+    unchanged: bool,
 }
 
 impl Default for App {
     fn default() -> Self {
         Self {
             full: verdict(Status::Passed),
+            unchanged: false,
         }
     }
 }
@@ -65,7 +68,7 @@ impl Host for App {
     }
 
     fn changed(&self) -> bool {
-        true
+        !self.unchanged
     }
 }
 
@@ -125,6 +128,8 @@ fn plan() -> Value {
 struct Saving {
     chat: Conversation,
     file: String,
+    /// Its builds leave the model as it is.
+    unchanged: bool,
 }
 
 impl Saving {
@@ -135,6 +140,7 @@ impl Saving {
         Self {
             chat,
             file: String::new(),
+            unchanged: false,
         }
     }
 
@@ -158,7 +164,10 @@ impl Saving {
             reply,
             text.into(),
             replied(text, calls),
-            &mut App::default(),
+            &mut App {
+                unchanged: self.unchanged,
+                ..App::default()
+            },
         );
         self.save();
         match finished {
@@ -245,6 +254,30 @@ fn a_finished_conversation_comes_back_whole() {
     assert_eq!(back.phase(), s.chat.phase());
     // Reading it back changed nothing, so there is nothing to write.
     assert!(!back.is_unsaved());
+}
+
+/// A build that changed nothing in the model ended by itself (ACW-210). It
+/// comes back as that, not as a change the user never accepted, and the
+/// model still hears why nobody did.
+#[test]
+fn a_build_that_changed_nothing_comes_back_as_one() {
+    let mut s = Saving::new();
+    s.unchanged = true;
+    let reply = s.send("Check the plate again.");
+    s.finish(reply, "My plan.", &[("submit_plan", plan())]);
+    let (act, _) = s.chat.approve(reply, None, vec![]).unwrap();
+    s.save();
+    s.finish(act, "It holds.", &[]);
+    assert_eq!(s.chat.waiting(), None);
+
+    let back = s.reopened();
+    let card = &back.plans()[0];
+    assert_eq!((card.state, card.rounds), (PlanState::Unchanged, 1));
+    assert_eq!(card.verdict, Some(verdict(Status::Passed)));
+    assert_eq!(back.waiting(), None);
+    assert_eq!(next_request(&back).messages, next_request(&s.chat).messages);
+    let heard = said(&next_request(&back));
+    assert!(heard.contains("changed nothing in the model"), "{heard}");
 }
 
 /// A build in a small window reaches further tools with `use_tool` (F-307).

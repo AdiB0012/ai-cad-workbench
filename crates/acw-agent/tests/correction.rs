@@ -32,6 +32,8 @@ struct App {
     pictures: bool,
     /// The lengths before each change.
     before: Vec<BTreeMap<String, f64>>,
+    /// The build leaves the model as it is, as an export does.
+    unchanged: bool,
 }
 
 /// What an assertion measures: a size of a part, or the way between two
@@ -143,7 +145,7 @@ impl Host for App {
     }
 
     fn changed(&self) -> bool {
-        true
+        !self.unchanged
     }
 }
 
@@ -556,6 +558,49 @@ fn a_correction_that_is_not_needed_leaves_the_card() {
 /// The pictures come once nothing is left for the model to repair (F-206),
 /// also when a correction waits. What it breaks after them is taken back,
 /// with the correction as it was, and it proposes no more then.
+/// A plan that only exports the part, with a check that is wrong: nothing
+/// in the model changed, and the model's correction still waits for the
+/// user's word (ACW-210). Without one the build ends by itself.
+#[test]
+fn a_correction_waits_for_the_user_after_a_build_that_changed_nothing() {
+    for corrects in [true, false] {
+        let mut app = App {
+            unchanged: true,
+            ..wishbone()
+        };
+        let (mut chat, plan, turn) = building(length(), &mut app);
+        let export = ("export", json!({ "part": "wishbone", "format": "stl" }));
+        let mut calls = vec![export];
+        if corrects {
+            calls.push(correcting(json!([right_length()])));
+        }
+        let (turn, _) = next(&mut chat, turn, &calls, &mut app);
+        if corrects {
+            ends(&mut chat, turn, &mut app);
+            assert_eq!(card(&chat).state, PlanState::Review);
+            assert_eq!(card(&chat).corrections.len(), 1);
+            chat.correct(plan, "length_x", true).unwrap();
+            chat.accept().unwrap();
+            let (_, request) = chat.send("Thanks.", vec![]).unwrap();
+            assert!(
+                format!("{:?}", request.messages).contains("said yes to your correction"),
+                "{request:?}"
+            );
+            continue;
+        }
+        // Three rounds, as for any check that fails; then nothing waits.
+        let (turn, _) = next(&mut chat, turn, &[], &mut app);
+        let (turn, _) = next(&mut chat, turn, &[], &mut app);
+        let ended = chat.finish(turn, String::new(), replying(&[]), &mut app);
+        assert_eq!((ended, chat.waiting()), (Finished::Idle, None));
+        assert_eq!(card(&chat).state, PlanState::Unchanged);
+        assert_eq!(
+            chat.correct(plan, "length_x", true),
+            Err(AgentError::NoReview)
+        );
+    }
+}
+
 #[test]
 fn the_model_still_looks_at_the_build_while_a_correction_waits() {
     let mut app = App {

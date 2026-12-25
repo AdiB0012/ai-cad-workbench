@@ -2292,20 +2292,20 @@ impl Conversation {
 
     /// The build waits for the user's Accept or Reject; the reply `id` was
     /// its last (F-204, F-205). One that left the model as it was ends here:
-    /// nothing waits, whatever Verify found.
+    /// nothing waits, whatever Verify found. Only a check the model proposes
+    /// to correct still needs the user's word, so such a build waits (AD-18).
     fn review(&mut self, id: u64, host: &impl Host) {
         let changed = host.changed();
         if let Some(card) = self.building_mut() {
             card.ended = Some(id);
-            if !changed {
-                card.state = PlanState::Unchanged;
-                card.corrections.clear();
-                return;
-            }
-            card.state = PlanState::Review;
             if let Some(verdict) = &card.verdict {
                 correction::settle(&mut card.corrections, verdict);
             }
+            if !changed && card.corrections.is_empty() {
+                card.state = PlanState::Unchanged;
+                return;
+            }
+            card.state = PlanState::Review;
             self.waiting = Some(Waiting::Review);
         }
     }
@@ -3314,7 +3314,7 @@ fn verdict_text(
     } else if to_fix && !taken_back && decides {
         text.push_str(" No fixes are left: the user decides on the change as it is.");
     }
-    if waits && decides {
+    if waits {
         text.push_str(" The user decides on your correction: there is nothing to do about it.");
     }
     text

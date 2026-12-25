@@ -330,9 +330,9 @@ fn build_tools() -> Vec<&'static str> {
         .collect()
 }
 
-/// The name of a tool a plan's steps need. The schema lists every tool that
-/// builds, since the plan phase offers none of them. A tool that reads is no
-/// mistake: every build has it. A plan read back from a kept conversation may
+/// The name of a tool a plan's steps need. The schema lists every tool of
+/// Act that does more than read, since the plan phase offers none of those
+/// that change the model. A tool that reads is no mistake: every build has it. A plan read back from a kept conversation may
 /// name one this app no longer has, so only a new plan is checked.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
