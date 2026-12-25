@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { called, open } from './app';
+import { called, open, viewPicture } from './app';
 
 // Which parts the viewport shows and where it looks from (F-109): the eye
 // of each part, "Show only this part", the standard views with their keys,
@@ -138,8 +138,9 @@ test('among four overlapping parts, two clicks leave only the wheel, and its hub
   // The front wheel has the same mesh in the same place: the click is on the one that shows.
   await expect(selection(page).getByRole('listitem')).toHaveText([/^Wheel rear: hub\[c\]\.wall/]);
 
-  // The core heard of the two clicks on a part and a face, and of nothing else.
-  expect((await commands(page)).slice(before.length)).toEqual(['project_snapshot', 'selection_set', 'selection_set']);
+  // The core heard of the two clicks on a part and a face, and of nothing else. The picture of the project comes on its own time.
+  const heard = (await commands(page)).slice(before.length).filter((command) => command !== 'project_picture');
+  expect(heard).toEqual(['project_snapshot', 'selection_set', 'selection_set']);
   const now = await page.evaluate(() => window.__acwMockCore?.invoke('project_snapshot'));
   expect(now?.slices.project).toEqual(saved?.slices.project);
   expect(now?.slices.parts).toEqual(saved?.slices.parts);
@@ -259,7 +260,7 @@ for (const theme of ['light', 'dark'] as const) {
     for (const [key, name] of views) {
       await page.keyboard.press(key);
       await expect(viewMenu(page)).toHaveText(`View: ${name}`);
-      pictures.push(await canvas(page).screenshot());
+      pictures.push(await viewPicture(canvas(page)));
     }
     // Each view is a picture of its own: the two wheels and the side pod make no two sides alike.
     expect(new Set(pictures.map((p) => p.toString('base64'))).size).toBe(views.length);
@@ -270,7 +271,7 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(viewMenu(page)).toHaveText('View: Free');
       await page.keyboard.press(key);
       await expect(viewMenu(page)).toHaveText(`View: ${name}`);
-      await expect.poll(async () => (await canvas(page).screenshot()).equals(pictures[i]!), { message: name }).toBe(true);
+      await expect.poll(async () => (await viewPicture(canvas(page))).equals(pictures[i]!), { message: name }).toBe(true);
     }
     expect(errors).toEqual([]);
   });

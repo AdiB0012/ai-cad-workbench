@@ -688,13 +688,16 @@ function longReply(): void {
   });
 }
 
+/** A slow computer has drawn the first 3D view before it shows a reply's first pieces. */
+const FIRST_PIECES = { timeout: 15_000 };
+
 test('a reply that grows changes only its last block, and Stop keeps the blocks (NF-05)', async ({ page }) => {
   const { errors } = await open(page);
   await openGearbox(page);
   await page.evaluate(longReply);
   await box(page).fill('Explain the whole gearbox.');
   await box(page).press('Enter');
-  await expect(messages(page).nth(1)).toContainText('Piece 0050');
+  await expect(messages(page).nth(1)).toContainText('Piece 0050', FIRST_PIECES);
 
   // What the browser must lay out again is what changed, so this holds on a
   // computer of any speed, where the times below also measure the computer.
@@ -741,7 +744,7 @@ test('the window answers within 100 ms while a long reply streams fast, and Stop
   await page.evaluate(longReply);
   await box(page).fill('Explain the whole gearbox.');
   await box(page).press('Enter');
-  await expect(messages(page).nth(1)).toContainText('Piece 0150');
+  await expect(messages(page).nth(1)).toContainText('Piece 0150', FIRST_PIECES);
 
   // Measured in the page, from the key event to the frame that shows the
   // palette.
@@ -805,7 +808,7 @@ test('the picture of the project waits until a reply has ended (F-309, NF-05)', 
   await page.evaluate(longReply);
   await box(page).fill('Explain the whole gearbox.');
   await box(page).press('Enter');
-  await expect(messages(page).nth(1)).toContainText('Piece 0050');
+  await expect(messages(page).nth(1)).toContainText('Piece 0050', FIRST_PIECES);
   await built.evaluate((next) => {
     while (next());
   });

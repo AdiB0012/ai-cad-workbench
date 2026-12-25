@@ -93,7 +93,10 @@ test('a budget warns first, then stops the assistant until it is raised', async 
   await page.keyboard.press('Escape');
   await expect(warning(page)).toHaveCount(0);
 
-  await page.evaluate(() => {
+  // The second reply starts once the test has seen the warning, which the end of the turn takes away.
+  const goOn = await page.evaluateHandle(() => {
+    let start = () => {};
+    const after = new Promise<void>((resolve) => (start = resolve));
     const call = { id: 'c1', tool: 'measure', input: {}, state: 'ok', code: null, detail: null } as const;
     window.__acwMockCore?.scriptReply({
       pieces: ['Measuring.'],
@@ -101,13 +104,16 @@ test('a budget warns first, then stops the assistant until it is raised', async 
       usage: { input_tokens: 25_000, output_tokens: 80_000 },
     });
     window.__acwMockCore?.scriptReply({
-      pieces: ['Measuring ', 'once ', 'more, ', 'slowly, ', 'to ', 'be ', 'sure ', 'of ', 'it.'],
+      pieces: ['Measuring once more.'],
       calls: [call],
       usage: { input_tokens: 50_000, output_tokens: 10_000 },
+      after,
     });
+    return start;
   });
   await send(page, 'Measure the base.');
   await expect(warning(page)).toContainText('Claude API: $0.85 of the $1.00 budget for December is used.');
+  await goOn.evaluate((start) => start());
   await expect(messages(page).nth(2)).toHaveAttribute('data-state', 'limit');
   await expect(messages(page).nth(2)).toContainText(
     "The assistant stopped: the provider's budget of 1.00 US dollars for this month is used up.",
