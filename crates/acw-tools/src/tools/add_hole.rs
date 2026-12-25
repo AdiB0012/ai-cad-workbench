@@ -420,7 +420,10 @@ impl Validate for AddHoleInput {
             if self.size.is_none() {
                 return Err(Problem::new(
                     "size",
-                    "this kind of hole needs a size, such as M3",
+                    match self.kind {
+                        HoleKind::BearingSeat => "a bearing's seat needs a size, such as 608",
+                        _ => "this kind of hole needs a size, such as M3",
+                    },
                 ));
             }
         }

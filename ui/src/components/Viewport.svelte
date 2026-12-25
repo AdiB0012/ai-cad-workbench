@@ -746,6 +746,7 @@
           label: () => 'viewport.view',
           params: () => ({ view: t(`viewport.view.${standard}`) }),
           shortcut: VIEW_KEYS[standard],
+          onPicked: true,
           pressed: () => shownView === standard,
           run: () => look(current, standard),
         }),

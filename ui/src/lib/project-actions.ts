@@ -232,6 +232,7 @@ export function registerProjectActions(actions: Actions, state: CoreState): void
     id: 'edit.redo',
     label: () => 'action.redo',
     shortcut: 'Ctrl+Shift+Z',
+    alsoShortcut: 'Ctrl+Y',
     run: () => void state.redo(),
     enabled: () => state.project !== null && state.history.redo.length > 0,
   });

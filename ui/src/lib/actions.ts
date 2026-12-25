@@ -16,6 +16,8 @@ export interface Action {
   title?: () => MessageKey;
   /** The keyboard shortcut, such as `Ctrl+K` (see `shortcuts.ts`). */
   shortcut?: string;
+  /** A second shortcut that does the same, for who knows that one: the window shows only the first. */
+  alsoShortcut?: string;
   /** Whether the command palette lists the action. Default: true. */
   palette?: boolean;
   run: () => void;
@@ -33,6 +35,8 @@ export interface Action {
    * does not reach it; Escape with nothing to clear may.
    */
   passWhenDisabled?: boolean;
+  /** Whether the action acts on what is picked, so its key waits for a click the core still works on. */
+  onPicked?: boolean;
 }
 
 export class Actions {
@@ -44,8 +48,8 @@ export class Actions {
     if (this.byId.has(action.id)) {
       throw new Error(`action ${action.id} is registered twice`);
     }
-    const shortcut = action.shortcut;
-    if (shortcut !== undefined) {
+    const shortcuts = [action.shortcut, action.alsoShortcut].filter((s) => s !== undefined);
+    for (const shortcut of shortcuts) {
       if (!isShortcut(shortcut)) {
         throw new Error(`action ${action.id} has a malformed shortcut ${shortcut}`);
       }
@@ -53,15 +57,15 @@ export class Actions {
       if (taken) {
         throw new Error(`actions ${taken.id} and ${action.id} share the shortcut ${shortcut}`);
       }
-      this.byShortcut.set(shortcut, action);
     }
+    for (const shortcut of shortcuts) this.byShortcut.set(shortcut, action);
     this.byId.set(action.id, action);
     return () => {
       if (this.byId.get(action.id) === action) {
         this.byId.delete(action.id);
       }
-      if (shortcut !== undefined && this.byShortcut.get(shortcut) === action) {
-        this.byShortcut.delete(shortcut);
+      for (const shortcut of shortcuts) {
+        if (this.byShortcut.get(shortcut) === action) this.byShortcut.delete(shortcut);
       }
     };
   }

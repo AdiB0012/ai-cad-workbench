@@ -49,8 +49,10 @@ export function offersReload(target: EventTarget | null, selection: Selection | 
  * - A disabled action uses the press too: Ctrl+Z with nothing to undo must
  *   not fall through to the webview. An action may let its press through
  *   while disabled, as Escape with nothing to clear does.
+ * - A key that acts on what is picked waits for `picking`, a click the core
+ *   has not answered yet: it means the part clicked, not the one before.
  */
-export function runShortcut(press: KeyPress, target: KeyTarget, actions: Actions, view: View): boolean {
+export function runShortcut(press: KeyPress, target: KeyTarget, actions: Actions, view: View, picking: Promise<unknown> | null = null): boolean {
   const shortcut = shortcutOf(press);
   if (shortcut === null) {
     return false;
@@ -71,6 +73,10 @@ export function runShortcut(press: KeyPress, target: KeyTarget, actions: Actions
   if (action.passWhenDisabled && !actions.isEnabled(action.id)) {
     return false;
   }
-  actions.run(action.id);
+  if (action.onPicked && picking) {
+    void picking.then(() => actions.has(action.id) && actions.run(action.id));
+  } else {
+    actions.run(action.id);
+  }
   return true;
 }

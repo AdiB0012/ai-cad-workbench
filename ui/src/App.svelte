@@ -344,7 +344,7 @@
     if (event.defaultPrevented || event.isComposing || event.repeat) {
       return;
     }
-    if (runShortcut(event, { inTextField: isTextField(event.target) }, actions, view)) {
+    if (runShortcut(event, { inTextField: isTextField(event.target) }, actions, view, coreState.picking)) {
       event.preventDefault();
     }
   }

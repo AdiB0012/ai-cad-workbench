@@ -141,6 +141,28 @@ pub fn renamed(source: &str, from: &str, to: &str) -> Result<String, Error> {
     Ok(out)
 }
 
+/// `source` in the unit of `dimension`, when it holds nothing but plain
+/// numbers and `dimension` is a length or an angle: `0.3` for a length is
+/// `0.3 mm`, and `1 / 2` is `(1 / 2) * 1 mm`. None for a source that needs
+/// no unit or cannot take one: it has one, it names a parameter, or it is no
+/// expression (F-102, NF-21).
+pub fn with_unit(source: &str, dimension: Dimension) -> Option<String> {
+    if dimension != Dimension::LENGTH && dimension != Dimension::ANGLE {
+        return None;
+    }
+    let value_of = |source: &str| parse(source).ok()?.eval(&|_: &str| None).ok();
+    let number = value_of(source)?;
+    if number.dimension != Dimension::NONE {
+        return None;
+    }
+    let source = source.trim();
+    let unit = dimension.unit_symbol();
+    // The unit follows the last number, where that says the same.
+    [format!("{source} {unit}"), format!("({source}) * 1 {unit}")]
+        .into_iter()
+        .find(|written| value_of(written) == Some(Quantity::new(number.value, dimension)))
+}
+
 impl Expr {
     /// The parameter names the expression uses.
     pub fn names(&self) -> BTreeSet<String> {
@@ -757,6 +779,38 @@ mod tests {
         );
         assert_eq!(to("-wall / 2"), "-rim_t / 2");
         assert!(renamed("wall $", "wall", "rim_t").is_err());
+    }
+
+    /// F-107: a number typed for a length or an angle gets its unit, and says
+    /// the same as before.
+    #[test]
+    fn a_plain_number_takes_the_unit_of_what_it_is_for() {
+        let length = |source: &str| with_unit(source, Dimension::LENGTH);
+        for (typed, stored) in [
+            ("0.3", "0.3 mm"),
+            (" 40 ", "40 mm"),
+            ("-2.5", "-2.5 mm"),
+            ("1e2", "1e2 mm"),
+            ("0", "0 mm"),
+            ("3 * 2", "3 * 2 mm"),
+            ("1 / 2", "(1 / 2) * 1 mm"),
+            ("3 + 2", "(3 + 2) * 1 mm"),
+            ("(5)", "((5)) * 1 mm"),
+            ("max(3, 4)", "(max(3, 4)) * 1 mm"),
+        ] {
+            assert_eq!(length(typed).as_deref(), Some(stored));
+            let (typed, stored) = (eval(typed).unwrap(), eval(stored).unwrap());
+            assert_eq!(stored, Quantity::length_mm(typed.value));
+        }
+        assert_eq!(with_unit("45", Dimension::ANGLE).as_deref(), Some("45 deg"));
+        // It has a unit, uses a parameter, or says nothing.
+        for kept in ["3 mm", "45 deg", "3 mm / 1 mm * wall", "scale", "2 *", ""] {
+            assert_eq!(length(kept), None, "{kept}");
+        }
+        assert_eq!(length("scale * 2"), None);
+        // A plain number stays one, and nothing else is typed as a number.
+        assert_eq!(with_unit("3", Dimension::NONE), None);
+        assert_eq!(with_unit("3", Dimension::AREA), None);
     }
 
     #[test]

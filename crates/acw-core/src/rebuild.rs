@@ -25,6 +25,7 @@ use sha2::{Digest, Sha256};
 
 use crate::component;
 use crate::error::Error;
+use crate::expr::parse;
 use crate::fits::{ArmUse, FitPoint, FitSize, FitUse, Fits};
 use crate::graph::{
     AlignmentPin, AxisRef, BaseAxis, BasePlane, BasePlaneRef, Boolean, BooleanOperation, Chamfer,
@@ -203,6 +204,7 @@ fn orientation(graph: &PartGraph) -> Result<Option<Value>, Error> {
         feature: String::new(),
         field: field.to_owned(),
         message,
+        slip: false,
     };
     match (&orientation.face, orientation.up) {
         (Some(_), Some(_)) => Err(error(
@@ -274,6 +276,7 @@ pub fn part_build(
         feature: String::new(),
         field: String::new(),
         message: format!("the feature graph does not read: {e}"),
+        slip: false,
     })?;
     // Reading the target costs a little, so only a part with a feature
     // that takes the fit table reads it.
@@ -299,6 +302,7 @@ pub fn part_build(
                      it exists (F-207)",
                     common.intent
                 ),
+                slip: false,
             });
         }
     }
@@ -877,6 +881,54 @@ impl<'g> Resolver<'g> {
             feature: feature.to_owned(),
             field: field.to_owned(),
             message: message.into(),
+            slip: false,
+        }
+    }
+
+    /// As [`Self::error`], for a value that is wrong as it stands there,
+    /// such as an angle for a length, a screw size that does not exist or
+    /// the name of a sketch the part does not have. Only another value mends
+    /// it (F-107, F-214).
+    fn slip(&self, feature: &str, field: &str, message: impl Into<String>) -> Error {
+        let mut err = self.error(feature, field, message);
+        if let Error::Feature { slip, .. } = &mut err {
+            *slip = true;
+        }
+        err
+    }
+
+    /// `source` gives a value out of its range. That is a slip when the
+    /// value was typed so. One worked out from other sizes, such as
+    /// `plate_t - 3 mm`, may come right again by another change.
+    fn out_of_range(
+        &self,
+        feature: &str,
+        field: &str,
+        source: &str,
+        message: impl Into<String>,
+    ) -> Error {
+        if self.values.is_typed(source) {
+            self.slip(feature, field, message)
+        } else {
+            self.error(feature, field, message)
+        }
+    }
+
+    /// The values of `sources` do not go together, though each could be
+    /// right. That is a slip when all of them were typed into the feature
+    /// itself: when one follows a parameter, that one may be what gives way.
+    fn at_odds(
+        &self,
+        feature: &str,
+        field: &str,
+        sources: &[&str],
+        message: impl Into<String>,
+    ) -> Error {
+        let plain = |source: &&str| parse(source).is_ok_and(|expr| expr.names().is_empty());
+        if sources.iter().all(plain) {
+            self.slip(feature, field, message)
+        } else {
+            self.error(feature, field, message)
         }
     }
 
@@ -887,9 +939,18 @@ impl<'g> Resolver<'g> {
         source: &str,
         dim: Dimension,
     ) -> Result<f64, Error> {
-        self.values
-            .resolve(source, dim)
-            .map_err(|err| self.error(feature, field, format!("{source:?}: {err}")))
+        self.values.resolve(source, dim).map_err(|err| {
+            let message = format!("{source:?}: {err}");
+            match err {
+                // No number comes out, though the expression is a right one:
+                // a size it uses has the wrong value.
+                Error::DivisionByZero
+                | Error::NotFinite
+                | Error::PowerOutOfRange
+                | Error::Upstream { .. } => self.out_of_range(feature, field, source, message),
+                _ => self.slip(feature, field, message),
+            }
+        })
     }
 
     fn positive(&self, feature: &str, field: &str, source: &str) -> Result<f64, Error> {
@@ -897,9 +958,10 @@ impl<'g> Resolver<'g> {
         if value > 0.0 {
             Ok(value)
         } else {
-            Err(self.error(
+            Err(self.out_of_range(
                 feature,
                 field,
+                source,
                 format!("{source:?} is {value} mm; it must be above zero"),
             ))
         }
@@ -929,12 +991,12 @@ impl<'g> Resolver<'g> {
     fn earlier(&self, id: &str, field: &str, target: &str) -> Result<&'g Feature, Error> {
         match self.index.get(target) {
             Some(&(at, feature)) if at < self.at => Ok(feature),
-            Some(_) => Err(self.error(
+            Some(_) => Err(self.slip(
                 id,
                 field,
                 format!("feature {target:?} comes later; only an earlier feature can be named"),
             )),
-            None => Err(self.error(id, field, format!("no feature {target:?} in this part"))),
+            None => Err(self.slip(id, field, format!("no feature {target:?} in this part"))),
         }
     }
 
@@ -1612,13 +1674,13 @@ impl<'g> Resolver<'g> {
             .map_or(reference, String::as_str);
         let name = FaceName::parse(text).map_err(|m| {
             if is_identifier(reference) {
-                self.error(
+                self.slip(
                     id,
                     field,
                     format!("{reference:?} is neither an alias nor a face name"),
                 )
             } else {
-                self.error(id, field, m)
+                self.slip(id, field, m)
             }
         })?;
         let feature = self.earlier(id, field, &name.feature)?;
@@ -1635,7 +1697,7 @@ impl<'g> Resolver<'g> {
             });
         }
         self.makes(&name)
-            .map_err(|m| self.error(id, field, format!("{text:?}: {m}")))?;
+            .map_err(|m| self.slip(id, field, format!("{text:?}: {m}")))?;
         Ok(text)
     }
 
@@ -1651,7 +1713,7 @@ impl<'g> Resolver<'g> {
         if self.graph.bodies.iter().any(|b| b == body) {
             Ok(())
         } else {
-            Err(self.error(id, "body", format!("{body:?} is not in the part's bodies")))
+            Err(self.slip(id, "body", format!("{body:?} is not in the part's bodies")))
         }
     }
 
@@ -1665,16 +1727,16 @@ impl<'g> Resolver<'g> {
     /// is gone (rule 4).
     fn body_at(&mut self, id: &str, field: &str, body: &'g str, makes: bool) -> Result<(), Error> {
         if !self.graph.bodies.iter().any(|b| b == body) {
-            return Err(self.error(id, field, format!("{body:?} is not in the part's bodies")));
+            return Err(self.slip(id, field, format!("{body:?} is not in the part's bodies")));
         }
         match (makes, self.made.contains(body)) {
-            (true, true) => Err(self.error(
+            (true, true) => Err(self.slip(
                 id,
                 "operation",
                 format!("body {body:?} exists already; `new` makes a body once"),
             )),
             (false, false) => {
-                Err(self.error(id, field, format!("no earlier feature made body {body:?}")))
+                Err(self.slip(id, field, format!("no earlier feature made body {body:?}")))
             }
             (true, false) => {
                 self.made.insert(body);
@@ -1682,7 +1744,7 @@ impl<'g> Resolver<'g> {
             }
             (false, true) => match self.used.get(body) {
                 Some(by) => {
-                    Err(self.error(id, field, format!("boolean {by:?} used up body {body:?}")))
+                    Err(self.slip(id, field, format!("boolean {by:?} used up body {body:?}")))
                 }
                 None => Ok(()),
             },
@@ -1860,13 +1922,14 @@ impl<'g> Resolver<'g> {
                 (shape::Place::new(centre, angle), between)
             }
             Some(SlotRun::Between { from, to }) => {
-                let from = self.place(id, &format!("{field}.from"), from)?;
+                let start = self.place(id, &format!("{field}.from"), from)?;
                 let at = format!("{field}.to");
-                let to = self.place(id, &at, to)?;
-                shape::Place::between(from, to).ok_or_else(|| {
+                let end = self.place(id, &at, to)?;
+                shape::Place::between(start, end).ok_or_else(|| {
                     let why = "from and to are the same point; a slot runs between two, and a \
                                round shape alone is a circle";
-                    self.error(id, &at, why)
+                    let ends = [&from[0], &from[1], &to[0], &to[1]].map(String::as_str);
+                    self.at_odds(id, &at, &ends, why)
                 })?
             }
             None => {
@@ -1890,11 +1953,9 @@ impl<'g> Resolver<'g> {
             .filter(|n| shape::POLYGON_SIDES.contains(n))
             .ok_or_else(|| {
                 let (least, most) = (shape::POLYGON_SIDES.start(), shape::POLYGON_SIDES.end());
-                self.error(
-                    id,
-                    &at,
-                    format!("a polygon has a whole number of sides from {least} to {most}"),
-                )
+                let message =
+                    format!("a polygon has a whole number of sides from {least} to {most}");
+                self.bad_count(id, &at, &e.sides, message)
             })?;
         let across = match (&e.across_flats, &e.across_corners) {
             (Some(d), None) => {
@@ -2186,14 +2247,14 @@ impl<'g> Resolver<'g> {
             None => {
                 let diameter = match (&f.diameter, &f.size) {
                     (_, Some(_)) => {
-                        return Err(self.error(
+                        return Err(self.slip(
                             id,
                             "size",
                             "a plain hole takes a diameter, not a size",
                         ));
                     }
                     (None, None) => {
-                        return Err(self.error(id, "diameter", "a plain hole needs a diameter"));
+                        return Err(self.slip(id, "diameter", "a plain hole needs a diameter"));
                     }
                     (Some(source), None) => self.positive(id, "diameter", source)?,
                 };
@@ -2418,7 +2479,7 @@ impl<'g> Resolver<'g> {
         let id = f.id.as_str();
         let name = kind.name();
         if f.diameter.is_some() {
-            return Err(self.error(
+            return Err(self.slip(
                 id,
                 "diameter",
                 format!(
@@ -2428,14 +2489,18 @@ impl<'g> Resolver<'g> {
             ));
         }
         let Some(size) = f.size.as_deref() else {
-            return Err(self.error(
+            let such = match kind {
+                hole::HoleKind::BearingSeat => "608",
+                _ => "M3",
+            };
+            return Err(self.slip(
                 id,
                 "size",
-                format!("a {name} hole needs a size, such as M3"),
+                format!("a {name} hole needs a size, such as {such}"),
             ));
         };
         if depth_from_rules(f.kind) && f.depth.is_some() {
-            return Err(self.error(
+            return Err(self.slip(
                 id,
                 "depth",
                 format!("a {name} hole takes its depth from the rules engine; leave depth out"),
@@ -2455,7 +2520,7 @@ impl<'g> Resolver<'g> {
         };
         let parts =
             acw_rules::standard::builtin().map_err(|e| self.error(id, "size", e.to_string()))?;
-        let refused = |e: acw_rules::Error| self.error(id, "size", e.to_string());
+        let refused = |e: acw_rules::Error| self.slip(id, "size", e.to_string());
         let mut sized = hole::hole(parts, kind, size, table).map_err(refused)?;
         let mut basis = FitBasis::hole(&sized, table);
         let held = sized.held_mm;
@@ -2600,7 +2665,7 @@ impl<'g> Resolver<'g> {
                 acw_rules::Error::UnknownSize { .. } => "diameter",
                 _ => "length",
             };
-            self.error(id, field, e.to_string())
+            self.at_odds(id, field, &[p.diameter, p.length], e.to_string())
         })?;
         let mut out = json!({
             "id": id, "type": p.type_name(), "body": body, "on": on, "end": pin_end(p.end),
@@ -2670,7 +2735,10 @@ impl<'g> Resolver<'g> {
                     .strain_limit(material)
                     .map_err(|e| self.error(id, "end", e.to_string()))?;
                 let sized = snap::hook(length, width, undercut, f.use_, limit, &material.id)
-                    .map_err(|e| self.error(id, "length", e.to_string()))?;
+                    .map_err(|e| {
+                        let sources = [&f.length, &f.width, &f.undercut].map(String::as_str);
+                        self.at_odds(id, "length", &sources, e.to_string())
+                    })?;
                 // Only the numbers the worker builds go out: the use, the
                 // strain and the material are no geometry, and the request
                 // hashes into the part's version (AD-14).
@@ -2736,9 +2804,11 @@ impl<'g> Resolver<'g> {
         let from = self.point(id, "from", &f.from)?;
         let to = self.point(id, "to", &f.to)?;
         if from == to {
-            return Err(self.error(
+            let ends = [&f.from[0], &f.from[1], &f.to[0], &f.to[1]].map(String::as_str);
+            return Err(self.at_odds(
                 id,
                 "to",
+                &ends,
                 "a dovetail runs from one point to another, and from and to are the same point",
             ));
         }
@@ -2800,7 +2870,7 @@ impl<'g> Resolver<'g> {
         };
         let layout = lettering::builtin()
             .and_then(|l| l.lay_out(&f.text, height, f.align.unwrap_or_default()))
-            .map_err(|e| self.error(id, "text", e.to_string()))?;
+            .map_err(|e| self.slip(id, "text", e.to_string()))?;
         let [cos, sin] = shape::direction(angle);
         let turned = |[x, y]: [f64; 2]| [to_nm(x * cos - y * sin), to_nm(x * sin + y * cos)];
         let outline = |outline: &lettering::Outline| {
@@ -3016,13 +3086,16 @@ impl<'g> Resolver<'g> {
             PlaneRef::Base(base) => self.base_plane(id, "on", base)?,
             PlaneRef::Face(face) => self.face(id, "on.face", face)?,
         };
-        let refused = |err: standard::Refused| self.error(id, err.field, err.message);
+        let refused = |err: standard::Refused| self.slip(id, err.field, err.message);
         let size = standard::size(f.kind, f.style, &f.size).map_err(refused)?;
         let length = match &f.length {
             Some(source) => Some(self.positive(id, "length", source)?),
             None => None,
         };
-        let nominal = size.nominal(length).map_err(refused)?;
+        let nominal = size.nominal(length).map_err(|err| match &f.length {
+            Some(source) => self.out_of_range(id, err.field, source, err.message),
+            None => refused(err),
+        })?;
         let offset = match &f.offset {
             Some(source) => self.quantity(id, "offset", source, Dimension::LENGTH)?,
             None => 0.0,
@@ -3279,17 +3352,26 @@ impl<'g> Resolver<'g> {
         };
         let whole = n.round();
         if (n - whole).abs() > WHOLE_EPS {
-            return Err(self.error(id, field, format!("{n} is not a whole number")));
+            return Err(self.bad_count(id, field, count, format!("{n} is not a whole number")));
         }
         if !(1.0..=f64::from(u32::MAX)).contains(&whole) {
-            return Err(self.error(
+            return Err(self.bad_count(
                 id,
                 field,
+                count,
                 format!("{whole} instances; a pattern makes one or more, the original included"),
             ));
         }
         // A whole number from 1 to u32::MAX fits a u32.
         Ok(whole as u32)
+    }
+
+    /// The error for a count out of its range.
+    fn bad_count(&self, id: &str, field: &str, count: &Count, message: String) -> Error {
+        match count {
+            Count::Number(_) => self.slip(id, field, message),
+            Count::Expr(source) => self.out_of_range(id, field, source, message),
+        }
     }
 
     /// An angle above 0 and at most 360 deg, 360 deg when not given; within
@@ -3304,9 +3386,10 @@ impl<'g> Resolver<'g> {
         } else if deg > 0.0 && deg < FULL_TURN_DEG {
             Ok(deg)
         } else {
-            Err(self.error(
+            Err(self.out_of_range(
                 id,
                 field,
+                source,
                 format!("{source:?} is {deg} deg; {rule} above 0 and at most 360 deg"),
             ))
         }
@@ -3408,7 +3491,7 @@ impl<'g> Resolver<'g> {
     /// features resolved so far say: a feature works on one body's faces.
     fn lies_on(&self, id: &str, field: &str, name: &Value, body: &str) -> Result<(), Error> {
         if self.on_standard(name) {
-            return Err(self.error(
+            return Err(self.slip(
                 id,
                 field,
                 format!(
@@ -3422,7 +3505,7 @@ impl<'g> Resolver<'g> {
             .ok()
             .and_then(|n| self.faces_on.get(n.feature.as_str()).copied());
         match owner {
-            Some(owner) if owner != body => Err(self.error(
+            Some(owner) if owner != body => Err(self.slip(
                 id,
                 field,
                 format!(
@@ -3437,10 +3520,10 @@ impl<'g> Resolver<'g> {
     fn sketch_ref(&self, id: &str, field: &str, target: &str) -> Result<&'g Sketch, Error> {
         match self.earlier(id, field, target)? {
             Feature::Sketch(s) if s.suppressed => {
-                Err(self.error(id, field, format!("sketch {target:?} is suppressed")))
+                Err(self.slip(id, field, format!("sketch {target:?} is suppressed")))
             }
             Feature::Sketch(s) => Ok(s),
-            other => Err(self.error(
+            other => Err(self.slip(
                 id,
                 field,
                 format!("{target:?} is {}, not a sketch", kind(other)),
@@ -5085,6 +5168,7 @@ mod tests {
             feature: err.0,
             field: err.1,
             message: err.2,
+            slip: false,
         }
         .to_string();
         assert_eq!(
@@ -5096,6 +5180,7 @@ mod tests {
             feature: String::new(),
             field: "aliases.top".into(),
             message: "m".into(),
+            slip: false,
         }
         .to_string();
         assert_eq!(shown, "part \"plate\", aliases.top: m");
@@ -5141,6 +5226,7 @@ mod tests {
                 feature,
                 field,
                 message,
+                ..
             } => {
                 assert_eq!((part.as_str(), field.as_str()), ("plate", "intent"));
                 assert_eq!(feature, "s2");
