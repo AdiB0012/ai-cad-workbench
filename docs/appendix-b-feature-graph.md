@@ -4,7 +4,7 @@ Dec 25, 2026
 
 ## Document information
 
-**Version.** 0.26, draft for review. It completes Pflichtenheft version 0.3, section 5, and architecture version 0.2, "Geometry worker, feature graph and stable references". A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.27, draft for review. It completes Pflichtenheft version 0.3, section 5, and architecture version 0.2, "Geometry worker, feature graph and stable references". A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** The R0 reference tests ACW-17 (inside one part) and ACW-18 (between two parts), in `spike/references/`. Their README has the measurements behind the rules in section 5.
 
@@ -15,6 +15,14 @@ Dec 25, 2026
 - `spike/appendix-b/check_graph.py` checks a part file against the schema and the rules in section 6.
 
 From R1, the schema in `schemas/` is generated from the Rust definition, and it must accept the same files (NF-24).
+
+### Changes in version 0.27
+
+Version 0.27 says how the profiles of a loft are joined (ACW-226, F-101).
+
+| Area | Change |
+| --- | --- |
+| 4.3 | A loft joins corners that lie beside each other, and takes a flat profile such as a rectangle of 40 x 2 mm. Profiles with notches can be too unlike, and stop with `KERNEL_FAILED`. |
 
 ### Changes in version 0.26
 
@@ -439,6 +447,8 @@ A pocket is an `extrude` with `cut`. A helper body, such as a cutter, is made wi
 A profile feature names its caps `start` and `end`. For the `normal` and `reverse` directions, `start` lies on the sketch plane. A `symmetric` extrude has no cap there: its `start` is the cap on the reverse side, and its `end` the cap on the normal side. `distance` is always the total length. A cut whose `distance` is `through` runs past the whole body, so it makes no `end`; a `symmetric` one runs past it both ways and makes no `start` either. The names stay right when an extrude points down. Aliases such as `top` give the names people use.
 
 A loft runs through its profiles in their order. With `ruled`, and through two profiles, its sides are straight from each profile to the next. Otherwise they are one smooth surface that runs through every profile and bends without a jump across it. A profile shapes the loft near it: with profiles spaced evenly, what moving one does falls to about a quarter with each profile further on. A sharp turn still swings out beside it, so draw one as two lofts, or with profiles closer together. A smooth loft does not turn back on itself: the profiles before and after one lie on opposite sides of its plane.
+
+The profiles of a loft need neither the same shape nor as many corners. A corner runs to the corner beside it on the next profile, or to a point of its outline where there is none, so a circle can become a rectangle of 40 x 2 mm and a circle again. Two profiles with notches in different places, such as a C and a T, can be too unlike: the sides between them would run through each other, and the loft stops with `KERNEL_FAILED`. Loft the profiles without their notches then, and cut the notches with a loft of their own.
 
 A fillet or chamfer blends each named edge together with the edges tangent to it, as the kernel does. Every new face along that chain takes the name of the edge reference, so a reference to the top edge of a box with rounded corners rounds the whole rim. Two references whose edges lie on one chain are refused with `INVALID_INPUT`.
 

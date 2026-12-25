@@ -1,4 +1,7 @@
-"""The surface of a smooth loft through three or more sections (F-101).
+"""The solid of a loft through closed sections (F-101).
+
+One with straight sides from each section to the next is the kernel's. The
+surface of a smooth one, through three or more sections, is made here.
 
 The kernel's own smooth loft, `BRepOffsetAPI_ThruSections`, lays one
 polynomial through up to nine sections, of degree 2 for three sections and
@@ -23,10 +26,9 @@ from dataclasses import dataclass
 
 from OCP.BRep import BRep_Tool
 from OCP.BRepAdaptor import BRepAdaptor_Curve
-from OCP.BRepFill import BRepFill_CompatibleWires
+from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeWire
 from OCP.BRepGProp import BRepGProp
-from OCP.BRepTools import BRepTools_WireExplorer
-from OCP.collections import Sequence_TopoDS_Shape
+from OCP.BRepOffsetAPI import BRepOffsetAPI_ThruSections
 from OCP.Geom import (
     Geom_BSplineCurve,
     Geom_BSplineSurface,
@@ -36,12 +38,13 @@ from OCP.Geom import (
 from OCP.GeomAbs import GeomAbs_C1
 from OCP.GeomConvert import GeomConvert, GeomConvert_ApproxCurve
 from OCP.GeomFill import GeomFill_Profiler
-from OCP.gp import gp_Pln, gp_Pnt, gp_Vec
+from OCP.gp import gp_Pln, gp_Pnt
 from OCP.GProp import GProp_GProps
 from OCP.TopAbs import TopAbs_FORWARD, TopAbs_REVERSED
-from OCP.TopoDS import TopoDS, TopoDS_Edge, TopoDS_Face, TopoDS_Solid, TopoDS_Wire
+from OCP.TopoDS import TopoDS, TopoDS_Edge, TopoDS_Face, TopoDS_Shape, TopoDS_Solid, TopoDS_Wire
 
 from acw_geometry import stitch
+from acw_geometry.match import Matched, edges_round, match, outline
 from acw_geometry.stitch import TOLERANCE_MM
 from acw_geometry.swing import Swing, worst_swing
 
@@ -50,7 +53,7 @@ SPREAD = 16
 
 
 class LoftError(Exception):
-    """The kernel could not match the sections, or not close the loft."""
+    """The loft could not be made."""
 
 
 class SamePlace(LoftError):
@@ -73,10 +76,11 @@ class DoublesBack(LoftError):
 @dataclass
 class Loft:
     """The solid, its two caps, the faces each edge of the first section
-    made, in the order the edges were asked for, and where the surface swings
-    out most between two sections, or None where that could not be measured."""
+    made, in the order the edges were asked for, and where a smooth surface
+    swings out most between two sections, or None for a loft with straight
+    sides and where that could not be measured."""
 
-    solid: TopoDS_Solid
+    solid: TopoDS_Shape
     start: TopoDS_Face
     end: TopoDS_Face
     sides: list[list[TopoDS_Face]]
@@ -162,45 +166,15 @@ def _curve(edge: TopoDS_Edge) -> Geom_BSplineCurve:
     return made
 
 
-def _edges(wire: TopoDS_Wire) -> list[TopoDS_Edge]:
-    out = []
-    walk = BRepTools_WireExplorer(wire)
-    while walk.More():
-        out.append(TopoDS.Edge(walk.Current()))
-        walk.Next()
-    return out
-
-
-def _outline(edges: Sequence[TopoDS_Edge]) -> tuple[gp_Vec, gp_Vec]:
-    """The middle of a flat ring of edges, and its area as a vector along the
-    normal that the ring runs round counterclockwise. Both are taken from a
-    polygon, close enough to tell the two sides of a section apart."""
-    points = []
-    for edge in edges:
-        curve = BRepAdaptor_Curve(edge)
-        first, last = curve.FirstParameter(), curve.LastParameter()
-        if edge.Orientation() == TopAbs_REVERSED:
-            first, last = last, first
-        points += [gp_Vec(curve.Value(first + (last - first) * i / 16).XYZ()) for i in range(16)]
-    base = points[0]
-    spokes = [p - base for p in points[1:]]
-    halves = [(a.Crossed(b) * 0.5, (a + b) / 3) for a, b in zip(spokes, spokes[1:], strict=False)]
-    area = sum((half for half, _ in halves), gp_Vec())
-    middle = sum((m * half.Dot(area) for half, m in halves), gp_Vec()) / area.SquareMagnitude()
-    return base + middle, area
-
-
-def _senses(matched: Sequence[Sequence[TopoDS_Edge]]) -> list[int]:
-    """Which way round each section runs: 1 when its area points along the
-    loft, -1 when it points back, 0 when every section lies in its plane.
+def _in_order(wires: Sequence[TopoDS_Wire]) -> None:
+    """Refuse sections that run back past each other.
 
     The loft passes through each section, from the side of the section before
     it to the side of the one after. Where both lie on one side, it would run
     back through itself. A neighbour in the section's own plane does not tell,
     so the next one along the loft that lies off it does.
     """
-    outlines = [_outline(edges) for edges in matched]
-    senses = []
+    outlines = [outline(edges_round(wire)) for wire in wires]
     for i, (middle, area) in enumerate(outlines):
         sides = [(other - middle).Dot(area) / area.Magnitude() for other, _ in outlines]
         off = [j for j, side in enumerate(sides) if abs(side) > TOLERANCE_MM]
@@ -208,13 +182,6 @@ def _senses(matched: Sequence[Sequence[TopoDS_Edge]]) -> list[int]:
         after = min((j for j in off if j > i), default=None)
         if before is not None and after is not None and sides[before] * sides[after] > 0:
             raise DoublesBack(before, i, after)
-        if after is not None:
-            senses.append(1 if sides[after] > 0 else -1)
-        elif before is not None:
-            senses.append(1 if sides[before] < 0 else -1)
-        else:
-            senses.append(0)
-    return senses
 
 
 def _common(curves: list[Geom_BSplineCurve]) -> list[Geom_BSplineCurve]:
@@ -299,6 +266,37 @@ def _swing(surfaces: Sequence[Geom_BSplineSurface], at: Sequence[float]) -> Swin
         return None
 
 
+def straight_loft(wires: Sequence[TopoDS_Wire], asked: Sequence[TopoDS_Edge]) -> Loft:
+    """The kernel's loft through closed wires, with straight sides from each
+    one to the next and a flat cap at each end. `asked` as in `smooth_loft`."""
+    matched = match(wires)
+    builder = BRepOffsetAPI_ThruSections(True, True)
+    # The kernel would match the wires again.
+    builder.CheckCompatibility(False)
+    for ring in matched.rings:
+        wire = BRepBuilderAPI_MakeWire()
+        for edge in ring:
+            wire.Add(edge)
+        builder.AddWire(wire.Wire())
+    builder.Build()
+    if not builder.IsDone():
+        raise LoftError("the kernel could not join the profiles with straight sides")
+    # Every ring but the last has a row of faces, one from each of its edges.
+    rows = [[TopoDS.Face(builder.GeneratedFace(edge)) for edge in ring]
+            for ring in matched.rings[:-1]]
+    return Loft(builder.Shape(), TopoDS.Face(builder.FirstShape()),
+                TopoDS.Face(builder.LastShape()), _sides(matched, rows, asked), None)
+
+
+def _sides(matched: Matched, rows: Sequence[Sequence[TopoDS_Face]],
+           asked: Sequence[TopoDS_Edge]) -> list[list[TopoDS_Face]]:
+    """The side faces that each asked edge of the first wire made, from the
+    rows of faces round the loft."""
+    return [[face for row in rows
+             for face, source in zip(row, matched.sources, strict=True) if source.IsSame(edge)]
+            for edge in asked]
+
+
 def smooth_loft(wires: Sequence[TopoDS_Wire], start: gp_Pln, end: gp_Pln,
                 asked: Sequence[TopoDS_Edge]) -> Loft:
     """The smooth loft through closed wires, with a flat cap at each end.
@@ -306,26 +304,10 @@ def smooth_loft(wires: Sequence[TopoDS_Wire], start: gp_Pln, end: gp_Pln,
     `start` and `end` are the planes of the first and the last wire, and
     `asked` the edges of the first wire whose side faces the caller names.
     """
-    # The kernel gives every wire the same number of edges and matching starts.
-    sequence = Sequence_TopoDS_Shape()
-    for wire in wires:
-        sequence.Append(wire)
-    compatible = BRepFill_CompatibleWires(sequence)
-    compatible.Perform(True)
-    if not compatible.IsDone():
-        raise LoftError("the sections could not be matched to each other")
-    matched = [_edges(TopoDS.Wire(shape)) for shape in compatible.Shape()]
-    count = len(matched[0])
-    if any(len(edges) != count for edges in matched):
-        raise LoftError("the sections could not be matched to each other")
-    # It can turn some of the wires round, which would twist the loft through
-    # itself. Those are turned back, each from the same start.
-    senses = _senses(matched)
-    matched = [edges if sense == senses[0]
-               else [TopoDS.Edge(edge.Reversed()) for edge in reversed(edges)]
-               for edges, sense in zip(matched, senses, strict=True)]
-
-    strips = _strips(matched)
+    _in_order(wires)
+    matched = match(wires)
+    count = len(matched.sources)
+    strips = _strips(matched.rings)
     at = _parameters([[p for strip in strips for p in _spread(strip[i])]
                       for i in range(len(wires))])
     rows = spline_rows(at)
@@ -364,10 +346,4 @@ def smooth_loft(wires: Sequence[TopoDS_Wire], start: gp_Pln, end: gp_Pln,
         caps = [TopoDS.Face(face.Reversed()) for face in caps]
         solid = stitch.solid([*faces, *caps])
 
-    sides = []
-    for edge in asked:
-        # An edge the kernel split has its pieces; one it kept is itself.
-        pieces = list(compatible.GeneratedShapes(edge)) or [edge]
-        sides.append([face for face, one in zip(faces, matched[0], strict=True)
-                      if any(piece.IsSame(one) for piece in pieces)])
-    return Loft(solid, caps[0], caps[1], sides, _swing(surfaces, at))
+    return Loft(solid, caps[0], caps[1], _sides(matched, [faces], asked), _swing(surfaces, at))

@@ -236,7 +236,21 @@ def test_a_loft_that_runs_through_itself_is_refused() -> None:
           for i, (x, z) in enumerate([(0, 0), (40, 0), (-40, 0), (0, 10)])),
         loft("l", ["s0", "s1", "s2", "s3"]),
     ))
-    assert (err.code, err.detail) == ("KERNEL_FAILED", "the loft runs through itself")
+    assert (err.code, err.detail) == ("KERNEL_FAILED", (
+        "the loft runs through itself; it swings out most between 's1' and 's2', so give it "
+        "straight sides, or make it as two lofts that meet at one of these two"))
+
+
+def test_what_the_message_advises_makes_the_loft() -> None:
+    # A smooth surface cannot turn through a waist of 0.5 mm this fast.
+    ends = [[circle("c", [0, 0], 30)], [circle("c", [0, 0], 30)]]
+    thin = [rect("a", -5, -0.25, 5, 0.25), rect("b", -25, -1.3, 25, 1.3)]
+    sections = [ends[0], *thin, ends[1]]
+    err = stops(part(*through(sections)))
+    assert "runs through itself; it swings out most between 's" in err.detail
+    assert main(rebuild_part(part(*through(sections, ruled=True))))["volume_mm3"] > 0
+    for half in (sections[:2], sections[1:]):
+        assert main(rebuild_part(part(*through(half))))["volume_mm3"] > 0
 
 
 def test_a_ruled_loft_stays_straight_between_its_sections() -> None:
