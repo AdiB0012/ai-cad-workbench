@@ -14,6 +14,7 @@
 
 pub mod acceptance;
 pub mod add;
+mod advice;
 pub mod alias;
 pub mod assembly;
 pub mod calibration;

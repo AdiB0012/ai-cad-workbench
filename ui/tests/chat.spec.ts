@@ -79,7 +79,7 @@ test('a reply shows the tools it called, and the turn goes on with their results
           input: { name: 'base_t', value: '5 mm' },
           state: 'failed',
           code: 'DENIED',
-          detail: 'set_parameter@1 is not a read tool; the clarify phase offers only read tools',
+          detail: 'set_parameter changes the model, and that takes a plan the user approved (F-204)',
         },
       ],
     });
@@ -95,7 +95,7 @@ test('a reply shows the tools it called, and the turn goes on with their results
   await expect(calls.nth(1)).toHaveAttribute('data-state', 'failed');
   await expect(calls.nth(1)).toContainText('set_parameter');
   await expect(calls.nth(1)).toContainText('failed');
-  await expect(calls.nth(1)).toContainText('the clarify phase offers only read tools');
+  await expect(calls.nth(1)).toContainText('that takes a plan the user approved');
   await expect(messages(page).nth(2)).toHaveAttribute('data-state', 'done');
   await expect(messages(page).nth(2)).toContainText('The base is 4 mm thick.');
   await expect(assistant(page).getByRole('button', { name: 'Send' })).toBeVisible();
@@ -269,6 +269,7 @@ test('a plan beyond the limits per request says so before it is approved (F-209)
       { pieces: ['A small one.'], calls: [call('submit_plan', { ...large, call_count: 8 })] },
       { pieces: ['Here is the plan.'], calls: [call('submit_plan', large)] },
       { pieces: ['Going round.'], limit: { limit: 'stalled' as const, allowed: 50, used: 50 } },
+      { pieces: ['The same again.'], limit: { limit: 'repeated' as const, allowed: 5, used: 5 } },
     ],
   );
   const cards = messages(page).getByRole('region', { name: 'Plan from the assistant' });
@@ -301,6 +302,12 @@ test('a plan beyond the limits per request says so before it is approved (F-209)
     'The assistant stopped: 50 of its tool calls changed nothing, or repeated a change it had already made.',
   );
   await expect(card).toContainText('Stopped before the check');
+  // So does a turn whose model makes one mistake over and over.
+  await box(page).fill('A lid for it.');
+  await box(page).press('Enter');
+  await expect(messages(page).last()).toContainText(
+    'The assistant stopped: a tool refused its calls 5 times for the same reason.',
+  );
   expect(errors).toEqual([]);
 });
 

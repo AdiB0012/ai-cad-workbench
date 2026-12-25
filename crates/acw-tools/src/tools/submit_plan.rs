@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use std::sync::LazyLock;
 
 use schemars::{JsonSchema, Schema, SchemaGenerator};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::json;
 
 use crate::error::ErrorCode;
@@ -150,7 +150,7 @@ impl Assertion {
     /// An assertion Verify can measure, so it can fail (AD-18): every kind
     /// names its part, but no_collisions may leave it out for all of them,
     /// the fields it is checked by, and no others.
-    fn measurable(&self) -> Result<(), (&'static str, String)> {
+    pub(crate) fn measurable(&self) -> Result<(), (&'static str, String)> {
         if self.part.is_none() && self.kind != AssertionKind::NoCollisions {
             return Err(("part", "an assertion names the part it is about".into()));
         }
@@ -332,11 +332,26 @@ fn build_tools() -> Vec<&'static str> {
 
 /// The name of a tool a plan's steps need. The schema lists every tool of
 /// Act that does more than read, since the plan phase offers none of those
-/// that change the model. A tool that reads is no mistake: every build has it. A plan read back from a kept conversation may
-/// name one this app no longer has, so only a new plan is checked.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// that change the model. A tool that reads is no mistake: every build has
+/// it. A plan read back from a kept conversation may name one this app no
+/// longer has, so only a new plan is checked.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(transparent)]
 pub struct BuildTool(String);
+
+/// A name with its version, such as `add_hole@1`, is the tool: a result
+/// names it so, and a build has the newest version alone.
+impl<'de> Deserialize<'de> for BuildTool {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let mut name = String::deserialize(deserializer)?;
+        if let Some((tool, version)) = name.split_once('@')
+            && version.parse::<u32>().is_ok()
+        {
+            name.truncate(tool.len());
+        }
+        Ok(Self(name))
+    }
+}
 
 impl BuildTool {
     pub fn as_str(&self) -> &str {
@@ -552,9 +567,12 @@ pub struct PlanSubmitted {
 
 pub struct SubmitPlan;
 
+/// The name of the tool.
+pub(crate) const NAME: &str = "submit_plan";
+
 impl Tool for SubmitPlan {
     const SPEC: ToolSpec = ToolSpec {
-        name: "submit_plan",
+        name: NAME,
         version: 1,
         group: Group::Project,
         effect: Effect::Read,

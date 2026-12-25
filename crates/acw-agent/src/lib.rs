@@ -31,7 +31,8 @@
 //! cleanly, and its last reply says which. A plan that needs more tool
 //! calls or tokens than that raises both for its own build once the user
 //! approves it, and its card says so before ([`Limits::for_plan`]). A build
-//! that goes in circles stops all the same. The user's Stop ends a turn
+//! that goes in circles stops all the same, and so does a turn whose model
+//! makes one mistake over and over ([`refusal`]). The user's Stop ends a turn
 //! whichever reply streams and whichever call runs. A call that waits for
 //! the user's click, such as a tool that deletes, pauses the turn until
 //! the user allows or declines it.
@@ -64,6 +65,7 @@ pub mod correction;
 pub mod language;
 pub mod look;
 pub mod proposal;
+mod refusal;
 pub mod saved;
 mod toolbox;
 
@@ -189,6 +191,9 @@ pub enum Limit {
     /// The build goes in circles: so many of its tool calls changed nothing
     /// in the model, or repeated a change the turn had made before.
     Stalled,
+    /// The model makes the same mistake over and over: so many replies of
+    /// the turn had a call refused for one and the same reason.
+    Repeated,
     Time,
     Tokens,
     Cost,
@@ -743,12 +748,18 @@ impl Called {
     /// The call's result as the model gets it, with what the plan check
     /// after it found new: `before` holds how each assertion stood after the
     /// turn's earlier calls, as far as the model can still read it.
-    fn result(&self, before: &BTreeMap<&str, &Check>) -> ToolResult {
+    /// `refused`: in how many replies of the turn the call was refused for
+    /// the same reason, this one included.
+    fn result(&self, before: &BTreeMap<&str, &Check>, refused: u32) -> ToolResult {
         let (mut content, is_error) = match &self.ran {
             Ran::Answered(envelope) => (read_by_the_model(envelope), !self.ok()),
             Ran::NotRun(why) => (why.clone(), true),
         };
         if let Some(text) = self.check.as_ref().and_then(|c| step_check_text(c, before)) {
+            content.push_str("\n\n");
+            content.push_str(&text);
+        }
+        if let Some(text) = refusal::hint(self, refused) {
             content.push_str("\n\n");
             content.push_str(&text);
         }
@@ -780,7 +791,9 @@ impl Called {
 /// may hold. A change set has the graph of every part it touches, so a build
 /// of many steps would send the whole part again with each of them. The
 /// measurements say what a call made, and `get_model_summary` reads the
-/// rest.
+/// rest. An error does without the tool's name, which has its version: the
+/// model knows what it called, and a small one learns to write
+/// `add_hole@1` from it (F-201).
 fn read_by_the_model(envelope: &Value) -> String {
     let Some(fields) = envelope.as_object() else {
         return envelope.to_string();
@@ -791,11 +804,14 @@ fn read_by_the_model(envelope: &Value) -> String {
         Value::Object(map) => map.is_empty(),
         _ => false,
     };
-    let kept: serde_json::Map<String, Value> = fields
+    let mut kept: serde_json::Map<String, Value> = fields
         .iter()
         .filter(|(name, value)| *name != "change" && !empty(value))
         .map(|(name, value)| (name.clone(), value.clone()))
         .collect();
+    if let Some(error) = kept.get_mut("error").and_then(Value::as_object_mut) {
+        error.retain(|name, value| name != "tool" && !empty(value));
+    }
     Value::Object(kept).to_string()
 }
 
@@ -2396,6 +2412,10 @@ impl Conversation {
         let (limits, spent) = (self.turn_limits, self.spent);
         if let Some(limit) = self.over_calls() {
             Some(limit)
+        } else if self.refused_again() >= refusal::STOP_AT {
+            // Between two replies alone: what else the reply does still
+            // counts, such as a plan that is right in the end.
+            Some(Limit::Repeated)
         } else if spent.tokens >= limits.tokens {
             Some(Limit::Tokens)
         } else if spent.cost_usd.is_some_and(|cost| cost >= limits.cost_usd) {
@@ -2415,6 +2435,7 @@ impl Conversation {
         let (allowed, used) = match limit {
             Limit::ToolCalls => (f64::from(limits.tool_calls), f64::from(spent.tool_calls)),
             Limit::Stalled => (f64::from(self.turn_idle), f64::from(spent.idle_calls)),
+            Limit::Repeated => (f64::from(refusal::STOP_AT), f64::from(self.refused_again())),
             // The app stops the turn when its minutes are up.
             Limit::Time => (f64::from(limits.minutes), f64::from(limits.minutes)),
             Limit::Tokens => (limits.tokens as f64, spent.tokens as f64),
@@ -2937,11 +2958,12 @@ impl Conversation {
                     out.push((Role::Assistant, parts));
                     let mut checked = self.checks_before(at);
                     let mut results = Vec::new();
-                    for called in &entry.calls {
+                    let refused = refusal::times(&self.entries[self.turn_of(at)..=at]);
+                    for (called, refused) in entry.calls.iter().zip(refused) {
                         results.push(Part::ToolResult(if noted {
                             called.noted_result()
                         } else {
-                            called.result(&checked)
+                            called.result(&checked, refused)
                         }));
                         checked.extend(called.checks());
                     }
@@ -3029,16 +3051,31 @@ impl Conversation {
         Some(typed.join("\n"))
     }
 
+    /// Where the turn of the reply at `at` starts: the user's message before
+    /// it.
+    fn turn_of(&self, at: usize) -> usize {
+        self.entries[..at]
+            .iter()
+            .rposition(|e| e.role == Role::User)
+            .unwrap_or(0)
+    }
+
+    /// In how many replies of the turn the last one's calls were refused for
+    /// the same reason, the most of them.
+    fn refused_again(&self) -> u32 {
+        let Some(at) = self.entries.len().checked_sub(1) else {
+            return 0;
+        };
+        let times = refusal::times(&self.entries[self.turn_of(at)..=at]);
+        times.into_iter().max().unwrap_or(0)
+    }
+
     /// How each of the plan's assertions stood after the calls of the turn's
     /// replies before the entry at `at`, by its id, as far as the request
     /// still says it: what a cut took out of an earlier result, the next one
     /// says again.
     fn checks_before(&self, at: usize) -> BTreeMap<&str, &Check> {
-        let start = self.entries[..at]
-            .iter()
-            .rposition(|e| e.role == Role::User)
-            .unwrap_or(0);
-        self.entries[start..at]
+        self.entries[self.turn_of(at)..at]
             .iter()
             .filter(|e| !self.fit.noted.contains(&e.id) && !self.fit.dropped.contains(&e.id))
             .flat_map(|entry| &entry.calls)
@@ -3365,6 +3402,7 @@ fn limit_text(reached: &Reached) -> String {
     match reached.limit {
         Limit::ToolCalls => format!("{allowed} tool calls"),
         Limit::Stalled => format!("{allowed} tool calls that changed nothing new"),
+        Limit::Repeated => format!("{allowed} refusals for the same reason"),
         Limit::Time => format!("{allowed} minutes"),
         Limit::Tokens => format!("{allowed} tokens"),
         Limit::Cost => format!("{allowed:.2} US dollars"),
@@ -3385,6 +3423,11 @@ fn limit_note(reached: &Reached) -> String {
         Limit::Stalled => format!(
             "Your turn stopped here: {} of its tool calls changed nothing in the model, or \
              repeated a change it had made before. Find another way before you go on.",
+            reached.allowed
+        ),
+        Limit::Repeated => format!(
+            "Your turn stopped here: a tool refused your calls {} times for the same reason. Do \
+             what its message says, or find another way, before you go on.",
             reached.allowed
         ),
         _ => format!(
