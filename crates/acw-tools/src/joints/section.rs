@@ -246,10 +246,15 @@ impl Map {
         along(along(self.move_by, self.x, p[0]), self.y, p[1])
     }
 
+    /// Where the direction `way` points.
+    pub fn way(&self, way: P) -> P {
+        along(along([0.0, 0.0], self.x, way[0]), self.y, way[1])
+    }
+
     /// Where the direction at `deg` points, in degrees.
     pub fn turn(&self, deg: f64) -> f64 {
         let (sin, cos) = deg.to_radians().sin_cos();
-        degrees(along(along([0.0, 0.0], self.x, cos), self.y, sin))
+        degrees(self.way([cos, sin]))
     }
 
     /// Where the place `p` of the second frame lies in the first.

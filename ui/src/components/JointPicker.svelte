@@ -10,7 +10,7 @@
   import type { CoreState } from '../lib/core-state.svelte';
   import { t } from '../lib/i18n/index.svelte';
   import { partName } from '../lib/names.svelte';
-  import { afterwards, asks, freeJointId, holds, inputFor, jointName, listed, mm, MOST_PLACES, needs, pickedOf, strengthName, whyNot, type Apart } from '../lib/joints/choice';
+  import { afterwards, asks, freeJointId, holds, inputFor, jointName, listed, mm, MOST_PLACES, needs, pickedOf, strengthName, supports, supportWhy, whyNot, type Apart } from '../lib/joints/choice';
   import { jointPicture } from '../lib/joints/pictures';
   import type { Piece } from '../lib/joints/pieces';
   import { fieldName, optionName } from '../lib/menu/actions';
@@ -71,6 +71,8 @@
   const joints = $derived(listed(cut?.joints ?? [], answered));
   const picked = $derived(pickedOf(joints, chosen));
   const input = $derived(picked ? inputFor(picked.kind, a, b, typed) : null);
+  /** Which piece needs support for the picked joint, or nothing. */
+  const why = $derived(picked ? supportWhy(picked, typed.flip, a, b) : '');
   const added = $derived(built ? (built.measure as unknown as AddedJoint) : null);
 
   /** Asks the core about the cut between the two pieces. */
@@ -271,6 +273,7 @@
                       <span>{t('joint.strength')}: {strengthName(joint)}</span>
                     </span>
                     <span class="facts">{holds(joint)}</span>
+                    {#if supports(joint, typed.flip).length > 0}<span class="facts support">{t('joint.card.support')}</span>{/if}
                     {#if joint.recommended}<span class="tag good">{t('joint.recommended')}</span>{/if}
                     {#if joint.avoid}<span class="tag bad">{t('joint.avoid')}</span>{/if}
                   {:else}
@@ -300,11 +303,13 @@
               <dd>{needs(picked)}</dd>
             </dl>
             {#if picked.avoid}<p class="warn">{t('joint.avoidWhy')}</p>{/if}
+            {#if why}<p class="warn">{why}</p>{/if}
             {#if picked.adds_mm}<p>{t('joint.grows', { part: partName(a.part), mm: mm(picked.adds_mm) })}</p>{/if}
             {#if picked.adds_b_mm}<p>{t('joint.grows', { part: partName(b.part), mm: mm(picked.adds_b_mm) })}</p>{/if}
             <div class="fields">
               {#if asks(picked.kind, 'count')}{@render textField('count', t('joint.howMany'), picked.count ? t('joint.places', { count: picked.count }) : `1–${MOST_PLACES}`)}{/if}
               {#if asks(picked.kind, 'screw')}{@render textField('screw', t('joint.screw'), 'M3')}{/if}
+              {#if picked.widest_screw && !why}<p class="hint">{t('joint.screwHint', { screw: picked.widest_screw })}</p>{/if}
               <label class="field">
                 <span>{fieldName('fit')}</span>
                 <select value={typed.fit} onchange={(event) => change({ fit: event.currentTarget.value })}>
@@ -502,6 +507,9 @@
     font-size: 12px;
     color: var(--muted);
   }
+  .facts.support {
+    color: var(--warn);
+  }
   .dots {
     display: inline-flex;
     gap: 3px;
@@ -560,6 +568,10 @@
     padding: 6px 8px;
     border-radius: 6px;
     background: var(--warn-soft);
+  }
+  .hint {
+    font-size: 12px;
+    color: var(--muted);
   }
   .fields {
     display: flex;

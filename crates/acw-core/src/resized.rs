@@ -240,7 +240,7 @@ impl<'a> Side<'a> {
             .collect();
         // The request holds a joint's outline, not the sizes it is drawn from.
         if let Some(Feature::SplitJoint(joint)) = self.written(id) {
-            let across: &[&'static str] = &["side:front", "side:back", "outer"];
+            let across: &[&'static str] = &["side:front", "side:back", "outer", "wall"];
             for (name, source, places) in [
                 ("width_mm", &joint.width, across),
                 ("depth_mm", &joint.depth, &["top", "floor"]),

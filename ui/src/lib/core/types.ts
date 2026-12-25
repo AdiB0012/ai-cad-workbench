@@ -2500,6 +2500,9 @@ export type JointKind =
   | 'v_guide'
   | 'tongue_groove';
 
+/** One of the two pieces of a joint, by its place in the call. */
+export type JointSide = 'a' | 'b';
+
 /** One kind of joint on a cut, as `suggest_joints@1` lists it (Appendix A, 2.23). */
 export interface JointOption {
   kind: JointKind;
@@ -2523,6 +2526,12 @@ export interface JointOption {
   /** How much longer each piece gets past the cut; `b` only where it is not zero. */
   adds_mm?: number;
   adds_b_mm?: number;
+  /** The pieces that need support for it as they lie on the plate now (F-504), where it fits. */
+  needs_support?: JointSide[];
+  /** The same on the other side of the cut, for a kind that has one here. */
+  needs_support_flipped?: JointSide[];
+  /** The holes for a larger screw than this need support. */
+  widest_screw?: string;
 }
 
 /** What `suggest_joints@1` measures: the cut, and every kind of joint on it. */
@@ -2541,10 +2550,12 @@ export interface AddedJoint {
   in_place: boolean;
   adds_mm: number;
   adds_b_mm?: number;
+  /** The pieces that need support for it as they lie on the plate now. */
+  needs_support: JointSide[];
   glue: JointOption['glue'];
   added: { part: string; features: string[] }[];
   buy: { what: 'screw' | 'heat_insert'; size: string; count: number }[];
-  /** Parts of their own, such as a bow-tie key. */
+  /** Parts of their own, such as a bow-tie key or a pin. */
   print: { part: string; count: number }[];
   fit_sources: string[];
 }

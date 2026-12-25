@@ -1032,9 +1032,10 @@ fn two_halves_are_joined_with_the_recommended_joint_in_one_step() {
     };
     let kind = ask(json!({ "a": a, "b": b }));
     assert_eq!(kind, "screw_flange");
-    // With glue allowed another one holds best: the cards show it.
+    // With glue allowed another one holds best: the cards show it. A scarf
+    // would hold more, but one of its pieces needs support as it lies.
     let glued = ask(json!({ "a": a, "b": b, "comes_apart": false }));
-    assert_eq!(glued, "scarf");
+    assert_eq!(glued, "pins");
 
     let done = run.edit(
         "add_joint",

@@ -2940,7 +2940,7 @@ impl<'g> Resolver<'g> {
     /// One end of a joint between the pieces of a split part (F-507). The
     /// rules engine draws the profile's outline and grows a socket by the
     /// fit's clearance (AD-04, AD-13); the worker gets the outline and
-    /// sweeps it at each point.
+    /// sweeps it at each point, or turns it about the face's normal there.
     fn split_joint(&mut self, f: &'g SplitJoint) -> Result<Value, Error> {
         let id = f.id.as_str();
         let shape = f.shape.name();
@@ -2966,11 +2966,20 @@ impl<'g> Resolver<'g> {
                 .rem_euclid(FULL_TURN_DEG);
             points.push(json!({ "id": point.id, "at_mm": at, "toward_deg": toward }));
         }
-        let length = self.positive(id, "length", &f.length)?;
         let given = |field: &str, source: &Option<String>| match source {
             Some(source) => self.positive(id, field, source).map(Some),
             None => Ok(None),
         };
+        let length = given("length", &f.length)?;
+        let turned = f.shape.turned();
+        if length.is_some() == turned {
+            let what = if turned {
+                format!("a {shape} takes no length: it is turned about the face's normal")
+            } else {
+                format!("a {shape} needs a length")
+            };
+            return Err(self.error(id, "length", what));
+        }
         let layout = split::Layout {
             width_mm: given("width", &f.width)?,
             depth_mm: given("depth", &f.depth)?,
@@ -3003,9 +3012,15 @@ impl<'g> Resolver<'g> {
             .map_err(|e| self.error(id, "shape", e.to_string()))?;
         let mut out = json!({
             "id": id, "type": "split_joint", "body": body, "on": on, "end": split_end(f.end),
-            "points": points, "length_mm": length, "extend_mm": sized.extend_mm,
-            "outline": sized.outline,
+            "points": points, "outline": sized.outline,
         });
+        match length {
+            Some(length) => {
+                out["length_mm"] = json!(length);
+                out["extend_mm"] = json!(sized.extend_mm);
+            }
+            None => out["turned"] = json!(true),
+        }
         if sized.trim {
             out["trim"] = json!(true);
         }

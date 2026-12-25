@@ -3,7 +3,7 @@
 use acw_core::ProjectState;
 use serde_json::{Map, Value, json};
 
-use super::{Shown, free_id, keep_right, left_of, places};
+use super::{Shown, free_id, id_like, ids_of, keep_right, left_of, own_spelling, places};
 use crate::error::ToolError;
 use crate::registry::missing_in;
 use crate::tools::submit_plan::{Assertion, AssertionKind};
@@ -114,14 +114,18 @@ fn parts(model: &ProjectState) -> String {
 /// did not give.
 fn right(sent: &Value, at: usize, items: &[Value], model: &ProjectState) -> (Value, Vec<String>) {
     let kind = kind_of(sent).unwrap_or(AssertionKind::Size);
-    let none = Map::new();
-    let sent = sent.as_object().unwrap_or(&none);
+    let mut sent = sent.as_object().cloned().unwrap_or_default();
+    for name in ["feature", "point", "to_part"] {
+        if let Some(id) = sent.get(name).and_then(Value::as_str).and_then(id_like) {
+            sent.insert(name.into(), json!(id));
+        }
+    }
     let mut line = Map::new();
     let mut own = Vec::new();
-    line.insert("id".into(), json!(own_id(sent, kind, at, items)));
+    line.insert("id".into(), json!(own_id(kind, at, items)));
     line.insert("kind".into(), json!(kind));
     if kind != AssertionKind::NoCollisions {
-        let named = |a: &Value| a["part"].as_str().filter(|p| is_id(p)).map(str::to_string);
+        let named = |a: &Value| a["part"].as_str().and_then(id_like);
         let mut there = model.part_ids();
         let only = there.next().filter(|_| there.next().is_none());
         let part = items
@@ -134,7 +138,7 @@ fn right(sent: &Value, at: usize, items: &[Value], model: &ProjectState) -> (Val
         }
         line.insert("part".into(), json!(part.unwrap_or_else(|| "plate".into())));
     }
-    let (known, usual) = usual(kind, sent);
+    let (known, usual) = usual(kind, &sent);
     line.extend(known.clone());
     line.extend(usual.clone());
     let given = sent
@@ -153,18 +157,14 @@ fn right(sent: &Value, at: usize, items: &[Value], model: &ProjectState) -> (Val
 }
 
 /// The id it has, or one like it that no other assertion has.
-fn own_id(sent: &Map<String, Value>, kind: AssertionKind, at: usize, items: &[Value]) -> String {
-    let taken = |id: &str| {
-        items
-            .iter()
-            .enumerate()
-            .any(|(i, a)| i != at && a["id"] == id)
-    };
-    let given = sent.get("id").and_then(Value::as_str);
-    match given.filter(|id| is_id(id)) {
-        Some(id) if !taken(id) => id.to_string(),
-        given => free_id(given.unwrap_or(kind.name()), at + 1, taken),
-    }
+fn own_id(kind: AssertionKind, at: usize, items: &[Value]) -> String {
+    let ids = ids_of(items, "id");
+    own_spelling(&ids, at, &[]).unwrap_or_else(|| {
+        let like = ids.get(at).copied().flatten().and_then(id_like);
+        free_id(like.as_deref().unwrap_or(kind.name()), at + 1, |id| {
+            ids.contains(&Some(id))
+        })
+    })
 }
 
 /// The fields that an assertion of `kind` is checked by: those that follow
