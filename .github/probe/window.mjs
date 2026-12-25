@@ -31,7 +31,12 @@ async function start(exe) {
     app.kill();
     throw new Error('the page cannot be reached');
   }
-  const page = browser.contexts()[0].pages()[0];
+  // The port may answer before the page is there.
+  let page;
+  for (let i = 0; i < 60 && !page; i++) {
+    page = browser.contexts().flatMap((c) => c.pages())[0];
+    if (!page) await wait(250);
+  }
   await page.getByRole('contentinfo').waitFor();
   await wait(2500);
   return { app, browser, page };
