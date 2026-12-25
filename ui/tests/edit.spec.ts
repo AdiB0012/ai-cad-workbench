@@ -80,7 +80,10 @@ test('a slider drag previews the values and commits once on release', async ({ p
 
 test('a slow core gets only the newest value of a drag (architecture, "Live edits")', async ({ page }) => {
   await openGearbox(page);
-  await page.evaluate(() => window.__acwMockCore?.slow('edit_preview', 150));
+  // The core works on the drag's first value until the mouse has come to its last.
+  const answer = await page.evaluateHandle(() => window.__acwMockCore!.hold('edit_preview'));
+  const previewed = async () =>
+    (await sent(page, 'edit_preview')).map((args) => (args as { input: { value: string } }).input.value);
   const slider = panel(page).getByRole('slider', { name: 'Value of base_t' });
   // The mouse reaches only what the panel shows: scroll the slider to it.
   await slider.scrollIntoViewIfNeeded();
@@ -90,14 +93,18 @@ test('a slow core gets only the newest value of a drag (architecture, "Live edit
   await page.mouse.move(box.x + box.width / 2, y);
   await page.mouse.down();
   await page.mouse.move(box.x + box.width - 10, y, { steps: 20 });
-  await page.mouse.up();
-  await expect(page.getByRole('textbox', { name: 'Expression of base_t' })).not.toHaveValue('4 mm');
-  const value = await page.getByRole('textbox', { name: 'Expression of base_t' }).inputValue();
+  const newest = `${await slider.inputValue()} mm`;
+  await expect.poll(previewed).toEqual([expect.not.stringContaining(newest)]);
 
-  const previews = await sent(page, 'edit_preview');
-  expect(previews.length).toBeGreaterThan(0);
-  expect(previews.length).toBeLessThan(10);
-  expect(await sent(page, 'edit_call')).toEqual([expect.objectContaining({ input: { name: 'base_t', value } })]);
+  // Then it gets the newest one, and none of those in between.
+  await answer.evaluate((go) => go());
+  await expect.poll(previewed).toEqual([expect.any(String), newest]);
+  await page.mouse.up();
+  await expect(page.getByRole('textbox', { name: 'Expression of base_t' })).toHaveValue(newest);
+  expect(await sent(page, 'edit_call')).toEqual([
+    expect.objectContaining({ input: { name: 'base_t', value: newest } }),
+  ]);
+  expect(await previewed()).toHaveLength(2);
 });
 
 test('the keyboard moves a slider one step and commits it', async ({ page }) => {

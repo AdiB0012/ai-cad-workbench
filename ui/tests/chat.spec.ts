@@ -673,13 +673,14 @@ test('a message that cannot start at once says what it waits for (ACW-191, NF-05
 });
 
 /**
- * Scripts a long reply that streams fast: 2,000 pieces of 80 characters, one
- * every 4 ms. That is 160,000 characters in 8 s, faster than a cloud model
- * writes, in paragraphs of 640. A test is done long before it ends.
+ * Scripts a long reply that streams fast: 7,500 pieces of 80 characters, one
+ * every 4 ms. That is 20,000 characters a second, faster than a cloud model
+ * writes, in paragraphs of 640. It goes on for 30 s, so that it still streams
+ * when a test on a slow computer comes to stop it.
  */
 function longReply(): void {
   window.__acwMockCore?.scriptReply({
-    pieces: Array.from({ length: 2000 }, (_, n) =>
+    pieces: Array.from({ length: 7500 }, (_, n) =>
       `Piece ${String(n).padStart(4, '0')} of the long reply. `.padEnd(79, '.') + (n % 8 === 7 ? '\n' : '.'),
     ),
     pieceMs: 4,
@@ -739,7 +740,7 @@ test('the window answers within 100 ms while a long reply streams fast, and Stop
 }) => {
   const { errors } = await open(page);
   await openGearbox(page);
-  const LAST = 'Piece 1999';
+  const LAST = 'Piece 7499';
   await page.evaluate(longReply);
   await box(page).fill('Explain the whole gearbox.');
   await box(page).press('Enter');
