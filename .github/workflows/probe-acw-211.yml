@@ -1,0 +1,43 @@
+# Temporary, not for main: the window tests and the workflow test on Windows (ACW-211).
+name: Probe ACW-211
+on:
+  push:
+    branches: [claude/project-thread-8k4ogk]
+permissions:
+  contents: read
+concurrency:
+  group: probe-acw-211
+  cancel-in-progress: true
+jobs:
+  ui:
+    if: contains(github.event.head_commit.message, '[probe-ui]')
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - working-directory: ui
+        run: npm ci
+      - name: Probe with the installed Chrome
+        working-directory: ui
+        shell: bash
+        env:
+          ACW_CHROMIUM: C:\Program Files\Google\Chrome\Application\chrome.exe
+        run: npx playwright test zz-probe --workers=2 --reporter=list
+      - name: The two tests with the installed Chrome
+        if: always()
+        working-directory: ui
+        shell: bash
+        env:
+          ACW_CHROMIUM: C:\Program Files\Google\Chrome\Application\chrome.exe
+        run: npx playwright test keyboard labels views --workers=2 --repeat-each=3 --reporter=list
+      - if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: shots
+          path: ui/shots
+          if-no-files-found: ignore
