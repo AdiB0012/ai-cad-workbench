@@ -7,7 +7,7 @@
 //! and `workers/tests/test_coupon.py` measures its holes and exports it. Run
 //! with `ACW_UPDATE_GOLDEN=1` to write the file instead, then check the diff.
 //!
-//! The second test saves the coupon through the real geometry worker, as
+//! The last test saves the coupon through the real geometry worker, as
 //! the wizard does. It needs the worker's Python in `ACW_PYTHON`, like
 //! `tests/rebuild.rs`:
 //!
@@ -26,8 +26,10 @@ use std::time::Duration;
 use acw_app::calibration::{COUPON_FORMAT, Coupons};
 use acw_app::coupon;
 use acw_app::geometry::{Exporter, with_app_cache, worker_spec};
+use acw_print::VolumeVerdict;
 use acw_rules::fit::COUPON;
 use acw_workers::Supervisor;
+use serde_json::Value;
 
 #[test]
 fn the_coupon_gives_the_checked_in_request() {
@@ -47,6 +49,33 @@ fn the_coupon_gives_the_checked_in_request() {
         "{} is out of date: run with ACW_UPDATE_GOLDEN=1 and check the diff",
         path.display()
     );
+}
+
+/// The solids' boxes are the ones the worker's golden test compares.
+#[test]
+fn the_coupon_fits_every_built_in_printer() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../golden/fit-coupon/expected")
+        .join(format!("{}.json", coupon::PART));
+    let built: Value = serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap();
+    let bodies = built["bodies"].as_object().unwrap();
+    let ends = |corner: &'static str, axis: usize| {
+        bodies
+            .values()
+            .map(move |body| body["bbox_mm"][corner][axis].as_f64().unwrap())
+    };
+    let size = [0, 1, 2].map(|axis| {
+        ends("max", axis).fold(f64::MIN, f64::max) - ends("min", axis).fold(f64::MAX, f64::min)
+    });
+    for printer in acw_print::builtin().unwrap() {
+        let fit = printer.usable.fit(size);
+        assert_eq!(fit.verdict, VolumeVerdict::Fits, "{}", printer.id);
+        assert!(
+            printer.usable.spot_on_plate(size[0], size[1]).is_some(),
+            "{}",
+            printer.id
+        );
+    }
 }
 
 #[test]
