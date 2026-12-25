@@ -16,7 +16,7 @@ from test_holes_patterns import PLATE_MM3, circle, drilled, hole, linear, mirror
 from test_rebuild import extrude, main, part, plate, rect, sketch, stops
 
 # The core's limits for PLA on a P1S with its 0.4 mm nozzle.
-HANG = {"max_deg": 45.0, "max_ledge_mm": 0.8, "min_gap_mm": 0.08}
+HANG = {"max_deg": 45.0, "max_ledge_mm": 0.8, "max_rim_mm": 0.4, "min_gap_mm": 0.08}
 CHECKS = {
     "overhang": HANG,
     "horizontal_hole": {**HANG, "max_d_mm": 6.35},

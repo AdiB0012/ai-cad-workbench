@@ -293,7 +293,7 @@ fn a_sacrificial_bridge_is_one_layer_thick() {
 #[test]
 fn a_seat_s_shoulder_closes_in_steps_that_print() {
     let parts = builtin().unwrap();
-    let ledge = crate::printability::builtin().unwrap().bridge.ledge_nozzles;
+    let ledge = crate::printability::builtin().unwrap().ledge.nozzles;
     assert!(STEP_LEDGE_NOZZLES <= ledge);
     let mut seats = 0;
     for (name, bearing) in parts.bearings() {

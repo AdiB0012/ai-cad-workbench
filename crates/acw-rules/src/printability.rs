@@ -33,6 +33,7 @@ pub struct Printability {
     pub overhang: Overhang,
     pub horizontal_hole: HorizontalHole,
     pub bridge: Bridge,
+    pub ledge: Ledge,
     pub island: Island,
     pub walls: Walls,
     pub smallest_feature: SmallestFeature,
@@ -86,9 +87,18 @@ pub struct HorizontalHole {
 pub struct Bridge {
     /// The longest span that needs no support, in mm.
     pub max_span_mm: f64,
-    /// How wide a strip beside a bridge may hang free at one end, in
-    /// diameters of the target's nozzle.
-    pub ledge_nozzles: f64,
+    pub cite: Vec<String>,
+}
+
+/// How far a ledge may jut out over what holds it, in diameters of the
+/// target's nozzle.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Ledge {
+    /// One whose edge ends on the part, as on one side of it.
+    pub nozzles: f64,
+    /// One whose edge hangs free all round.
+    pub rim_nozzles: f64,
     pub cite: Vec<String>,
 }
 
@@ -160,7 +170,13 @@ impl Printability {
                 50.0,
             ),
             ("bridge.max_span_mm", self.bridge.max_span_mm, 100.0),
-            ("bridge.ledge_nozzles", self.bridge.ledge_nozzles, 5.0),
+            ("ledge.nozzles", self.ledge.nozzles, 5.0),
+            // An edge that nothing holds is held no better than another.
+            (
+                "ledge.rim_nozzles",
+                self.ledge.rim_nozzles,
+                self.ledge.nozzles,
+            ),
             ("island.gap_layers", self.island.gap_layers, 5.0),
         ] {
             if !(value.is_finite() && value > 0.0 && value <= most) {
@@ -212,6 +228,7 @@ impl Printability {
                     self.horizontal_hole.cite.as_slice(),
                 ),
                 ("bridge".to_string(), self.bridge.cite.as_slice()),
+                ("ledge".to_string(), self.ledge.cite.as_slice()),
                 ("island".to_string(), self.island.cite.as_slice()),
                 (
                     "sharp_corner".to_string(),
@@ -258,16 +275,18 @@ mod tests {
 
     /// Every limit of what hangs over comes from a published source.
     #[test]
-    fn holes_bridges_islands_and_corners_go_by_published_limits() {
+    fn holes_bridges_ledges_islands_and_corners_go_by_published_limits() {
         let rules = builtin().unwrap();
         assert_eq!(rules.horizontal_hole.max_d_mm, 6.35);
         assert_eq!(rules.bridge.max_span_mm, 10.0);
-        assert_eq!(rules.bridge.ledge_nozzles, 2.0);
+        assert_eq!(rules.ledge.nozzles, 2.0);
+        assert_eq!(rules.ledge.rim_nozzles, 1.0);
         assert_eq!(rules.island.gap_layers, 1.0);
         assert_eq!(rules.sharp_corner.max_turn_deg, 45.0);
         for cited in [
             &rules.horizontal_hole.cite,
             &rules.bridge.cite,
+            &rules.ledge.cite,
             &rules.island.cite,
             &rules.sharp_corner.cite,
         ] {
@@ -287,7 +306,10 @@ mod tests {
             ("max_d_mm = 6.35", "horizontal_hole.max_d_mm", "63.5"),
             ("max_span_mm = 10.0", "bridge.max_span_mm", "-10.0"),
             ("max_span_mm = 10.0", "bridge.max_span_mm", "nan"),
-            ("ledge_nozzles = 2.0", "bridge.ledge_nozzles", "20.0"),
+            ("nozzles = 2.0", "ledge.nozzles", "20.0"),
+            ("rim_nozzles = 1.0", "ledge.rim_nozzles", "0.0"),
+            // Wider than a ledge that something holds.
+            ("rim_nozzles = 1.0", "ledge.rim_nozzles", "2.1"),
             ("gap_layers = 1.0", "island.gap_layers", "inf"),
             ("max_turn_deg = 45.0", "sharp_corner.max_turn_deg", "90.0"),
         ] {
@@ -328,14 +350,14 @@ mod tests {
             );
         }
         for bad in ["0.4", "4.5", "inf"] {
-            let err = with("nozzles = 1.0", &format!("nozzles = {bad}")).unwrap_err();
+            let err = with("\nnozzles = 1.0", &format!("\nnozzles = {bad}")).unwrap_err();
             assert!(
                 err.to_string()
                     .contains("smallest_feature.nozzles must lie from 0.5 to 4"),
                 "{bad}: {err}"
             );
         }
-        assert!(with("nozzles = 1.0", "nozzles = 0.5").is_ok());
+        assert!(with("\nnozzles = 1.0", "\nnozzles = 0.5").is_ok());
     }
 
     fn with(old: &str, new: &str) -> Result<Printability, Error> {

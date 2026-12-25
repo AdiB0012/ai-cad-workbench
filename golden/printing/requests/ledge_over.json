@@ -1,0 +1,105 @@
+{
+  "features": [
+    {
+      "body": "main",
+      "entities": [
+        {
+          "id": "e0",
+          "line": {
+            "from_mm": [
+              0.0,
+              0.0
+            ],
+            "to_mm": [
+              12.0,
+              0.0
+            ]
+          }
+        },
+        {
+          "id": "e1",
+          "line": {
+            "from_mm": [
+              12.0,
+              0.0
+            ],
+            "to_mm": [
+              12.0,
+              10.0
+            ]
+          }
+        },
+        {
+          "id": "e2",
+          "line": {
+            "from_mm": [
+              12.0,
+              10.0
+            ],
+            "to_mm": [
+              12.85,
+              10.0
+            ]
+          }
+        },
+        {
+          "id": "e3",
+          "line": {
+            "from_mm": [
+              12.85,
+              10.0
+            ],
+            "to_mm": [
+              12.85,
+              24.0
+            ]
+          }
+        },
+        {
+          "id": "e4",
+          "line": {
+            "from_mm": [
+              12.85,
+              24.0
+            ],
+            "to_mm": [
+              0.0,
+              24.0
+            ]
+          }
+        },
+        {
+          "id": "e5",
+          "line": {
+            "from_mm": [
+              0.0,
+              24.0
+            ],
+            "to_mm": [
+              0.0,
+              0.0
+            ]
+          }
+        }
+      ],
+      "hash": "c3fefa3d967300b98db6a8053f2720bd4dbd580a886a3d3e8e0aeba0ecfad770",
+      "id": "section",
+      "on": {
+        "offset_mm": 0.0,
+        "plane": "XZ"
+      },
+      "type": "sketch"
+    },
+    {
+      "body": "main",
+      "direction": "normal",
+      "distance_mm": 40.0,
+      "hash": "1221d49dfdd266d39239c03758a11095d4b584ed4bd6851d2c435aaebfb94041",
+      "id": "block",
+      "operation": "new",
+      "profile": "section",
+      "type": "extrude"
+    }
+  ],
+  "part": "ledge_over"
+}

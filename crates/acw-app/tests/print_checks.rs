@@ -38,6 +38,12 @@ fn each_print_check_passes_at_its_limit_and_finds_what_is_past_it() {
             "overhang",
             vec![finding("overhang", "warn", &["arm.side[e2]"])],
         ),
+        // ACW-207: a flat ledge on one side, and one all round.
+        (
+            "ledge",
+            vec![finding("overhang", "warn", &["block.side[e2]"])],
+        ),
+        ("rim", vec![finding("overhang", "warn", &["head.start"])]),
         (
             "island",
             vec![finding("island", "fail", &["tooth.side[k0]"])],

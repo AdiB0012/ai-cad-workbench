@@ -347,9 +347,11 @@ pub struct Limits {
     /// The steepest overhang that prints without support, from the
     /// vertical.
     pub overhang_max_deg: f64,
-    /// How wide a strip beside a bridge may hang free at one end, in mm,
-    /// from the nozzle.
+    /// How far a ledge may jut out and still print without support, in mm,
+    /// from the nozzle. A strip beside a bridge may hang free as far.
     pub max_ledge_mm: f64,
+    /// The same for a ledge whose edge hangs free all round.
+    pub max_rim_mm: f64,
     /// The widest gap that closes as it prints, in mm: a part starts in
     /// mid-air only over a wider one. From the thinnest layer of the
     /// target's nozzle.
@@ -404,7 +406,8 @@ impl Limits {
         };
         Self {
             overhang_max_deg: rules.overhang.max_deg,
-            max_ledge_mm: rules.bridge.ledge_nozzles * nozzle_mm,
+            max_ledge_mm: rules.ledge.nozzles * nozzle_mm,
+            max_rim_mm: rules.ledge.rim_nozzles * nozzle_mm,
             min_gap_mm: rules.island.gap_layers * layer_mm,
             hole_max_d_mm: rules.horizontal_hole.max_d_mm,
             bridge_max_span_mm: rules.bridge.max_span_mm,
@@ -447,6 +450,7 @@ impl Limits {
         [
             ("max_deg", self.overhang_max_deg),
             ("max_ledge_mm", self.max_ledge_mm),
+            ("max_rim_mm", self.max_rim_mm),
             ("min_gap_mm", self.min_gap_mm),
         ]
         .into_iter()

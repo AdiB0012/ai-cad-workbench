@@ -1,0 +1,67 @@
+{
+  "aliases": {},
+  "bodies": [
+    "main"
+  ],
+  "features": [
+    {
+      "entities": [
+        {
+          "circle": {
+            "centre": [
+              "0 mm",
+              "0 mm"
+            ],
+            "d": "20 mm"
+          },
+          "id": "c"
+        }
+      ],
+      "id": "foot_sketch",
+      "intent": "p39",
+      "on": {
+        "plane": "XY"
+      },
+      "type": "sketch"
+    },
+    {
+      "distance": "10 mm",
+      "id": "foot",
+      "intent": "p39",
+      "operation": "new",
+      "profile": "foot_sketch",
+      "type": "extrude"
+    },
+    {
+      "entities": [
+        {
+          "circle": {
+            "centre": [
+              "0 mm",
+              "0 mm"
+            ],
+            "d": "20.8 mm"
+          },
+          "id": "c"
+        }
+      ],
+      "id": "head_sketch",
+      "intent": "p40",
+      "on": {
+        "offset": "10 mm",
+        "plane": "XY"
+      },
+      "type": "sketch"
+    },
+    {
+      "distance": "4 mm",
+      "id": "head",
+      "intent": "p40",
+      "operation": "add",
+      "profile": "head_sketch",
+      "type": "extrude"
+    }
+  ],
+  "part": "rim_ok",
+  "schema_version": 1
+}
