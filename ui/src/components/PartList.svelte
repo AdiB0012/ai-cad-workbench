@@ -249,9 +249,10 @@
   }
   /* As the mockups show it: muted text at the row's end (F-900). */
   .status {
-    flex: 0 1 auto;
-    min-width: 0;
-    /* What holds a part is never cut off: it takes a second line. */
+    /* What holds a part is never cut off: a long name gives way first, and
+       a status with two counts takes a second line. */
+    flex: 0 0 auto;
+    max-width: 60%;
     padding: 4px 0;
     font-size: 12px;
     line-height: 1.35;
