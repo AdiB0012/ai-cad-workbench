@@ -15,8 +15,15 @@
 //! and printer. All numbers are little-endian; a text or a list starts
 //! with its length in 64 bits.
 //!
+//! The import reads the printers ([`read`]). Slicing on the command line
+//! needs all three lists with every value ([`read_all`], F-510).
+//!
 //! The file is outside data: every length is checked against the bytes
 //! that are left before anything is read.
+
+use std::sync::Arc;
+
+use serde_json::Value;
 
 use super::convert::{Point, Raw, Settings};
 use super::presets::{Bundle, Preset};
@@ -38,6 +45,28 @@ pub(super) struct Cache {
 /// Reads the printers of the file of the vendor `id`. The error says why
 /// the file does not read.
 pub(super) fn read(id: &str, bytes: &[u8]) -> Result<Cache, String> {
+    let held = read_all(bytes)?;
+    let printers = held.printers.into_iter().map(Held::printer).collect();
+    Ok(Cache {
+        bundle: Bundle::new(id.to_string(), held.vendor, printers),
+        version: held.version,
+    })
+}
+
+/// Everything a vendor's file holds.
+pub(crate) struct Presets {
+    /// The vendor's name.
+    pub vendor: String,
+    /// The version of its profile the file was made from.
+    pub version: String,
+    pub processes: Vec<Held>,
+    pub filaments: Vec<Held>,
+    pub printers: Vec<Held>,
+}
+
+/// Reads every preset of a vendor's file. The error says why it does not
+/// read.
+pub(crate) fn read_all(bytes: &[u8]) -> Result<Presets, String> {
     let mut header = Reader { rest: bytes };
     if header.u32()? != MARK {
         return Err("it is not an OrcaSlicer preset file".into());
@@ -64,7 +93,7 @@ pub(super) fn read(id: &str, bytes: &[u8]) -> Result<Cache, String> {
     if names.len() != types.len() {
         return Err("its setting names and types do not match".into());
     }
-    let keys: Vec<(String, u16)> = names.into_iter().zip(types).collect();
+    let keys: Vec<(Arc<str>, u16)> = names.into_iter().map(Into::into).zip(types).collect();
     let choices = r.texts()?;
 
     let mut vendor = vendor_id;
@@ -81,21 +110,170 @@ pub(super) fn read(id: &str, bytes: &[u8]) -> Result<Cache, String> {
         r.texts()?;
     }
 
-    // The process and filament presets come first and are only read past.
-    for _ in 0..2 {
-        for _ in 0..r.u32()? {
-            r.preset(&keys, &choices)?;
+    let mut presets = || {
+        let count = r.u32()?;
+        let mut presets = Vec::new();
+        for _ in 0..count {
+            presets.push(r.preset(&keys, &choices)?);
+        }
+        Ok::<_, String>(presets)
+    };
+    Ok(Presets {
+        vendor,
+        version,
+        processes: presets()?,
+        filaments: presets()?,
+        printers: presets()?,
+    })
+}
+
+/// One preset as the file holds it.
+pub(crate) struct Held {
+    pub name: String,
+    pub renamed_from: Vec<String>,
+    /// The presets it builds on, in the order they apply.
+    pub parents: Vec<String>,
+    /// Whether the slicer offers it.
+    pub selectable: bool,
+    /// Its own settings, by name.
+    pub settings: Vec<(Arc<str>, Stored)>,
+}
+
+impl Held {
+    /// The preset as the import reads it.
+    fn printer(self) -> Preset {
+        let mut settings = Settings::default();
+        let mut wrong = None;
+        for (key, value) in self.settings {
+            if let Some(value) = value.raw()
+                && let Err(detail) = settings.set(&key, value)
+            {
+                wrong = Some(detail);
+            }
+        }
+        Preset {
+            name: self.name,
+            renamed_from: self.renamed_from,
+            parents: self.parents,
+            selectable: self.selectable,
+            settings,
+            wrong,
         }
     }
-    let count = r.u32()?;
-    let mut presets = Vec::new();
-    for _ in 0..count {
-        presets.push(r.preset(&keys, &choices)?);
+}
+
+/// A setting's value as the file holds it. A list has the same items as a
+/// single value, which has one.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Stored {
+    items: Items,
+    list: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum Items {
+    Numbers(Vec<f64>),
+    Whole(Vec<i32>),
+    Texts(Vec<String>),
+    Percents(Vec<f64>),
+    /// Each with whether it is a percentage.
+    NumbersOrPercents(Vec<(f64, bool)>),
+    Points(Vec<Point>),
+    Point3D([f64; 3]),
+    Switches(Vec<u8>),
+    /// A word, or the number of a value without one.
+    Choices(Vec<Result<String, i32>>),
+    Groups(Vec<Vec<Point>>),
+    WholeGroups(Vec<Vec<i32>>),
+}
+
+/// The text the slicers write for "not set here".
+const NIL: &str = "nil";
+
+impl Stored {
+    /// The value as the import reads it, or None for a type no printer
+    /// setting it reads has.
+    fn raw(self) -> Option<Raw> {
+        Some(match self.items {
+            Items::Numbers(list) | Items::Percents(list) => Raw::Numbers(list),
+            Items::Whole(list) => Raw::Numbers(list.into_iter().map(f64::from).collect()),
+            Items::Texts(list) => Raw::Text(list),
+            Items::Points(list) => Raw::Points(list),
+            Items::Groups(list) => Raw::Groups(list),
+            Items::Choices(list) => {
+                Raw::Text(list.into_iter().map(Result::unwrap_or_default).collect())
+            }
+            Items::NumbersOrPercents(_)
+            | Items::Point3D(_)
+            | Items::Switches(_)
+            | Items::WholeGroups(_) => return None,
+        })
     }
-    Ok(Cache {
-        bundle: Bundle::new(id.to_string(), vendor, presets),
-        version,
-    })
+
+    /// The value as the slicer's JSON files write it: a text, or a list of
+    /// texts.
+    pub(crate) fn json(&self) -> Value {
+        let number = |v: f64| {
+            if v.is_nan() {
+                NIL.to_string()
+            } else {
+                v.to_string()
+            }
+        };
+        let percent = |v: f64| {
+            if v.is_nan() {
+                NIL.to_string()
+            } else {
+                format!("{v}%")
+            }
+        };
+        let whole = |v: i32| {
+            if v == i32::MAX {
+                NIL.to_string()
+            } else {
+                v.to_string()
+            }
+        };
+        let point = |[x, y]: Point| format!("{x}x{y}");
+        let joined = |texts: Vec<String>| texts.join(",");
+        let texts: Vec<String> = match &self.items {
+            Items::Numbers(list) => list.iter().copied().map(number).collect(),
+            Items::Whole(list) => list.iter().copied().map(whole).collect(),
+            Items::Texts(list) => list.clone(),
+            Items::Percents(list) => list.iter().copied().map(percent).collect(),
+            Items::NumbersOrPercents(list) => list
+                .iter()
+                .map(|&(v, share)| if share { percent(v) } else { number(v) })
+                .collect(),
+            Items::Points(list) => list.iter().copied().map(point).collect(),
+            Items::Point3D(xyz) => vec![joined(xyz.iter().copied().map(number).collect())],
+            Items::Switches(list) => list
+                .iter()
+                .map(|v| match v {
+                    0 => "0".to_string(),
+                    1 => "1".to_string(),
+                    _ => NIL.to_string(),
+                })
+                .collect(),
+            Items::Choices(list) => list
+                .iter()
+                .map(|v| v.clone().unwrap_or_else(whole))
+                .collect(),
+            Items::Groups(list) => list
+                .iter()
+                .map(|group| joined(group.iter().copied().map(point).collect()))
+                .collect(),
+            Items::WholeGroups(list) => list
+                .iter()
+                .map(|group| joined(group.iter().copied().map(whole).collect()))
+                .collect(),
+        };
+        if self.list {
+            texts.into()
+        } else {
+            texts.into_iter().next().unwrap_or_default().into()
+        }
+    }
 }
 
 /// Reads values from the front of the bytes that are left.
@@ -195,21 +373,15 @@ impl<'a> Reader<'a> {
         self.skip_texts(9)
     }
 
-    fn preset(&mut self, keys: &[(String, u16)], choices: &[String]) -> Result<Preset, String> {
+    fn preset(&mut self, keys: &[(Arc<str>, u16)], choices: &[String]) -> Result<Held, String> {
         let name = self.text()?;
         // Its path in the JSON folder.
         self.skip_texts(1)?;
-        let mut settings = Settings::default();
-        let mut wrong = None;
+        let mut settings = Vec::new();
         for _ in 0..self.u32()? {
             let key = usize::from(self.u16()?);
             let (key, kind) = keys.get(key).ok_or("it has a setting without a name")?;
-            let value = self.value(*kind, choices)?;
-            if let Some(value) = value
-                && let Err(detail) = settings.set(key, value)
-            {
-                wrong = Some(detail);
-            }
+            settings.push((Arc::clone(key), self.value(*kind, choices)?));
         }
         let inherits = self.text()?;
         let includes = self.texts()?;
@@ -219,7 +391,7 @@ impl<'a> Reader<'a> {
         // Its setting and filament ids.
         self.skip_texts(2)?;
         let renamed_from = self.texts()?;
-        Ok(Preset {
+        Ok(Held {
             name,
             renamed_from,
             parents: std::iter::once(inherits)
@@ -228,14 +400,12 @@ impl<'a> Reader<'a> {
                 .collect(),
             selectable: instantiation == "true",
             settings,
-            wrong,
         })
     }
 
-    /// A setting's value, or None for a type no printer setting the import
-    /// reads has. Every type is read to its end, since the next value
-    /// starts there.
-    fn value(&mut self, kind: u16, choices: &[String]) -> Result<Option<Raw>, String> {
+    /// A setting's value. Every type is read to its end, since the next
+    /// value starts there.
+    fn value(&mut self, kind: u16, choices: &[String]) -> Result<Stored, String> {
         const NUMBER: u16 = 1;
         const WHOLE: u16 = 2;
         const TEXT: u16 = 3;
@@ -251,66 +421,52 @@ impl<'a> Reader<'a> {
         const LIST_OF_WHOLE_GROUPS: u16 = LIST | WHOLE_GROUPS;
 
         // One value is read as a list of one.
-        let single = kind & LIST == 0;
-        let values = |r: &mut Self, bytes: usize| if single { Ok(1) } else { r.count(bytes) };
-        Ok(match kind {
-            LIST_OF_GROUPS => Some(Raw::Groups(self.list(8, |r| r.list(16, Self::point))?)),
-            LIST_OF_WHOLE_GROUPS => {
-                self.list(8, |r| r.list(4, Self::i32))?;
-                None
-            }
+        let list = kind & LIST != 0;
+        let items = match kind {
+            LIST_OF_GROUPS => Items::Groups(self.list(8, |r| r.list(16, Self::point))?),
+            LIST_OF_WHOLE_GROUPS => Items::WholeGroups(self.list(8, |r| r.list(4, Self::i32))?),
             _ => match kind & !LIST {
-                NUMBER | PERCENT => {
-                    let count = values(self, 8)?;
-                    let read = (0..count).map(|_| self.f64()).collect::<Result<_, _>>()?;
-                    Some(Raw::Numbers(read))
-                }
-                WHOLE => {
-                    let count = values(self, 4)?;
-                    let read = (0..count)
-                        .map(|_| self.i32().map(f64::from))
-                        .collect::<Result<_, _>>()?;
-                    Some(Raw::Numbers(read))
-                }
-                TEXT => {
-                    let count = values(self, 8)?;
-                    let read = (0..count).map(|_| self.text()).collect::<Result<_, _>>()?;
-                    Some(Raw::Text(read))
-                }
-                NUMBER_OR_PERCENT => {
-                    let count = values(self, 9)?;
-                    self.take(count * 9)?;
-                    None
-                }
-                POINT => {
-                    let count = values(self, 16)?;
-                    let read = (0..count).map(|_| self.point()).collect::<Result<_, _>>()?;
-                    Some(Raw::Points(read))
-                }
-                POINT_3D if single => {
-                    self.take(24)?;
-                    None
-                }
-                SWITCH => {
-                    let count = values(self, 1)?;
-                    self.take(count)?;
-                    None
-                }
-                CHOICE => Some(Raw::Text(self.choice(choices)?)),
+                NUMBER => Items::Numbers(self.values(list, 8, Self::f64)?),
+                PERCENT => Items::Percents(self.values(list, 8, Self::f64)?),
+                WHOLE => Items::Whole(self.values(list, 4, Self::i32)?),
+                TEXT => Items::Texts(self.values(list, 8, Self::text)?),
+                NUMBER_OR_PERCENT => Items::NumbersOrPercents(
+                    self.values(list, 9, |r| Ok((r.f64()?, r.u8()? != 0)))?,
+                ),
+                POINT => Items::Points(self.values(list, 16, Self::point)?),
+                POINT_3D if !list => Items::Point3D([self.f64()?, self.f64()?, self.f64()?]),
+                SWITCH => Items::Switches(self.values(list, 1, Self::u8)?),
+                CHOICE => Items::Choices(self.choice(choices)?),
                 other => return Err(format!("it has a value of the unknown type {other}")),
             },
-        })
+        };
+        Ok(Stored { items, list })
+    }
+
+    /// One value, or a list of them that take at least `bytes` each.
+    fn values<T>(
+        &mut self,
+        list: bool,
+        bytes: usize,
+        read: impl Fn(&mut Self) -> Result<T, String>,
+    ) -> Result<Vec<T>, String> {
+        if list {
+            self.list(bytes, read)
+        } else {
+            Ok(vec![read(self)?])
+        }
     }
 
     /// Words of a setting with a fixed choice. The number 0 stands for a
     /// value without a word, whose own number follows.
-    fn choice(&mut self, choices: &[String]) -> Result<Vec<String>, String> {
+    fn choice(&mut self, choices: &[String]) -> Result<Vec<Result<String, i32>>, String> {
         (0..self.u32()?)
             .map(|_| match self.u16()? {
-                0 => self.i32().map(|_| String::new()),
+                0 => self.i32().map(Err),
                 word => choices
                     .get(usize::from(word))
                     .cloned()
+                    .map(Ok)
                     .ok_or_else(|| "it has a choice without a word".to_string()),
             })
             .collect()

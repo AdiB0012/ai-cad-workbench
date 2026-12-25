@@ -17,11 +17,11 @@
 //! One preset gives one profile. Its values are the preset's, so a printer
 //! the slicer lists once per nozzle size is imported once per nozzle size.
 
-mod cache;
+pub(crate) mod cache;
 mod convert;
-mod orca;
-mod presets;
-mod prusa;
+pub(crate) mod orca;
+pub(crate) mod presets;
+pub(crate) mod prusa;
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -138,13 +138,23 @@ impl Slicer {
             Self::PrusaSlicer => &["com.prusa3d.PrusaSlicer"],
         };
         let native = places.config.iter().map(|c| c.join(self.name()));
-        let flatpak = places.home.iter().flat_map(|home| {
-            flatpaks.iter().map(move |app| {
-                let config = home.join(".var/app").join(app).join("config");
-                config.join(self.name())
-            })
-        });
-        native.chain(flatpak).collect()
+        native
+            .chain(places.of_flatpaks(flatpaks, self.name()))
+            .collect()
+    }
+}
+
+impl Places {
+    /// Where each of the Flatpak `apps` keeps the settings folder `name`.
+    pub(crate) fn of_flatpaks(&self, apps: &[&str], name: &str) -> Vec<PathBuf> {
+        let folder = |home: &PathBuf, app: &&str| {
+            let config = home.join(".var/app").join(app).join("config");
+            config.join(name)
+        };
+        self.home
+            .iter()
+            .flat_map(|home| apps.iter().map(move |app| folder(home, app)))
+            .collect()
     }
 }
 
@@ -275,7 +285,7 @@ impl Files<'_> {
     }
 }
 
-fn read_bytes(path: &Path) -> Result<Vec<u8>, String> {
+pub(crate) fn read_bytes(path: &Path) -> Result<Vec<u8>, String> {
     let file = std::fs::File::open(path).map_err(|err| err.to_string())?;
     let mut bytes = Vec::new();
     file.take(MAX_FILE_BYTES + 1)
@@ -288,7 +298,7 @@ fn read_bytes(path: &Path) -> Result<Vec<u8>, String> {
 }
 
 /// A file's text, without the mark some editors put first.
-fn read_text(path: &Path) -> Result<String, String> {
+pub(crate) fn read_text(path: &Path) -> Result<String, String> {
     let text = String::from_utf8(read_bytes(path)?)
         .map_err(|_| "the file is not UTF-8 text".to_string())?;
     Ok(match text.strip_prefix('\u{feff}') {
@@ -298,7 +308,7 @@ fn read_text(path: &Path) -> Result<String, String> {
 }
 
 /// A file's name without its extension: the preset's or vendor's name.
-fn stem(path: &Path) -> String {
+pub(crate) fn stem(path: &Path) -> String {
     path.file_stem()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_default()
