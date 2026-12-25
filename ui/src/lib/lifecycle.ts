@@ -59,7 +59,8 @@ export function lifecycleLines(life: Standing, t: Translate): string {
     if (last !== undefined && `${last} · ${part}`.length <= LINE) lines[lines.length - 1] = `${last} · ${part}`;
     else lines.push(part);
   }
-  return lines.join(' ·\n');
+  // A count stays with what it counts, also where a narrow panel breaks a line.
+  return lines.join(' ·\n').replace(/(\d) /g, '$1\u00a0');
 }
 
 /** What the status means, and what each note says, for the tooltip. */

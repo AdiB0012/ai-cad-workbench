@@ -200,8 +200,11 @@
   .row {
     position: relative;
   }
+  /* The status takes the room it needs, the name the rest, but never less
+     than a few letters: in a narrow panel the status breaks once more. */
   .part {
-    display: flex;
+    display: grid;
+    grid-template-columns: minmax(4.5em, 1fr) auto;
     align-items: center;
     gap: 8px;
     min-height: 28px;
@@ -216,9 +219,7 @@
   .part:has(:global([aria-pressed='true'])) {
     background: var(--accent-soft);
   }
-  /* The name, as wide as the status leaves it. */
   .part :global(.tb) {
-    flex: 1 1 auto;
     min-width: 0;
     min-height: 28px;
     padding: 0;
@@ -244,10 +245,8 @@
   }
   /* As the mockups show it: muted text at the row's end (F-900). */
   .status {
-    /* What holds a part is never cut off: a long name gives way. Its text
-       says where its lines end. */
-    flex: 0 0 auto;
-    white-space: pre;
+    /* Its text says where a line ends (`lifecycleLines`). */
+    white-space: pre-wrap;
     padding: 4px 0;
     font-size: 12px;
     line-height: 1.35;

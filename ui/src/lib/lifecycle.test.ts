@@ -43,11 +43,11 @@ describe('the lifecycle status beside a part (F-900)', () => {
 
   it('breaks into lines by its words, not by the font (ACW-216)', () => {
     expect(lifecycleLines(life('fit_confirmed'), t)).toBe('Fit confirmed');
-    expect(lifecycleLines(life('modeled', { warnings: 12 }), t)).toBe('Modeled · 12 warnings');
-    expect(lifecycleLines(life('modeled', { failures: 1, warnings: 1 }), t)).toBe('Modeled ·\n1 failure, 1 warning');
-    expect(lifecycleLines(life('printed', { warnings: 1, accepted: 2, outdated: true }), t)).toBe('Printed · 1 warning ·\n2 accepted ·\nprint outdated');
+    expect(lifecycleLines(life('modeled', { warnings: 12 }), t)).toBe('Modeled · 12\u00a0warnings');
+    expect(lifecycleLines(life('modeled', { failures: 1, warnings: 1 }), t)).toBe('Modeled ·\n1\u00a0failure, 1\u00a0warning');
+    expect(lifecycleLines(life('printed', { warnings: 1, accepted: 2, outdated: true }), t)).toBe('Printed · 1\u00a0warning ·\n2\u00a0accepted ·\nprint outdated');
     setLocale('de');
-    expect(lifecycleLines(life('modeled', { warnings: 1 }), t)).toBe('Modelliert · 1 Warnung');
+    expect(lifecycleLines(life('modeled', { warnings: 1 }), t)).toBe('Modelliert · 1\u00a0Warnung');
   });
 
   it('counts failures and warnings apart (ACW-216)', () => {
