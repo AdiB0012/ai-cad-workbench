@@ -1539,7 +1539,7 @@
   "calibration.building": "Building the coupon…",
   "calibration.couponSaved": "Saved ({size} kB). Open it in your slicer.",
   "calibration.step2": "2. Try the pieces",
-  "calibration.step2About": "Hold the plate with the numbers up. Start at {first}, the tightest hole, and go on to {last}. The number is the room a hole leaves on each side, in hundredths of a millimetre: {number} means {step} mm. Push each piece straight in. One that is stuck comes out when you press its tip against the table.",
+  "calibration.step2About": "Hold the plate with the numbers up. Start at {first}, the tightest hole, and go on to {last}. The number is the room a hole leaves on each side, in hundredths of a millimetre: {number} means {step} mm. Push each piece straight in. If one sticks, press its tip against the table: that lifts the grip, so that you can pull it out.",
   "calibration.pegAbout": "Turn it over and hold it by the round grip. Try it in every round hole.",
   "calibration.steelAbout": "Try a drill shank or a dowel pin in the same round holes. It shows how much your holes shrink.",
   "calibration.key": "Printed key",

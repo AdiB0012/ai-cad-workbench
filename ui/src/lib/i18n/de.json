@@ -1539,7 +1539,7 @@
   "calibration.building": "Der Prüfkörper wird erzeugt…",
   "calibration.couponSaved": "Gespeichert ({size} kB). Öffnen Sie ihn in Ihrem Slicer.",
   "calibration.step2": "2. Die Stücke ausprobieren",
-  "calibration.step2About": "Halten Sie die Platte so, dass die Zahlen oben sind. Beginnen Sie bei {first}, dem engsten Loch, und gehen Sie weiter bis {last}. Die Zahl ist der Platz, den ein Loch auf jeder Seite lässt, in Hundertstel Millimeter: {number} heißt {step} mm. Stecken Sie jedes Stück gerade hinein. Sitzt eines fest, drücken Sie seine Spitze gegen den Tisch, dann kommt es heraus.",
+  "calibration.step2About": "Halten Sie die Platte so, dass die Zahlen oben sind. Beginnen Sie bei {first}, dem engsten Loch, und gehen Sie weiter bis {last}. Die Zahl ist der Platz, den ein Loch auf jeder Seite lässt, in Hundertstel Millimeter: {number} heißt {step} mm. Stecken Sie jedes Stück gerade hinein. Sitzt eines fest, drücken Sie seine Spitze gegen den Tisch: Das hebt den Griff an, und Sie können es herausziehen.",
   "calibration.pegAbout": "Drehen Sie ihn um und halten Sie ihn am runden Griff. Probieren Sie ihn in jedem runden Loch.",
   "calibration.steelAbout": "Probieren Sie einen Bohrerschaft oder einen Passstift in denselben runden Löchern. Er zeigt, wie stark Ihre Löcher schrumpfen.",
   "calibration.key": "Gedruckte Feder",

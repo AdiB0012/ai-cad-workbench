@@ -2078,8 +2078,9 @@ The request gives the parts once, each as its `rebuild_part` request, and the pa
 The request is a `rebuild_part` request without `mesh_dir`, plus `format` (`step`, `3mf` or `stl`) and `out_dir`, the absolute path of a `.cache/export` folder ("Caches and meshes"). The worker replays the part and writes it:
 
 ```json
-{"part": "fit_coupon", "format": "3mf", "file": "<64 hex digits>.3mf", "bytes": 93482, "triangles": 7284,
- "bodies": {"pegs": {"triangles": 1192, "volume_mm3": 1912.39}, "plate": {"triangles": 6092, "volume_mm3": 13492.22}}}
+{"part": "fit_coupon", "format": "3mf", "file": "<64 hex digits>.3mf", "bytes": 402226, "triangles": 29628,
+ "bodies": {"key": {"triangles": 620, "volume_mm3": 3695.71}, "peg": {"triangles": 1728, "volume_mm3": 2636.71},
+            "plate": {"triangles": 27280, "volume_mm3": 13495.42}}}
 ```
 
 - The file is named by the SHA-256 of its bytes and the format, and the core reads it from the folder it named. It never takes a path from the worker.
