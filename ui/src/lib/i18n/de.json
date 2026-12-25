@@ -738,6 +738,7 @@
   "fix.nearer": "{name} auf {value} statt {was} setzen",
   "fix.join": "{sizes} setzen, damit die beiden Seiten zusammenhalten",
   "fix.grow": "Bei {face} {mm} mm Material ergänzen, damit die beiden Seiten zusammenhalten",
+  "fix.straighten": "{feature} gerade Seiten von Skizze zu Skizze geben",
   "fix.size": "{name} auf {value} mm statt {was} mm",
   "fix.sizeOf": "{name} auf {value} mm statt {expression} ({was} mm)",
   "fix.size.radius": "Radius von {feature}",

@@ -990,6 +990,66 @@ fn a_corner_radius_too_large_gets_a_fix_that_rebuilds() {
     }
 }
 
+/// ACW-228: a smooth loft that runs through itself gets straight sides,
+/// whether the loft is new or an edit elsewhere made it so.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn a_loft_that_runs_through_itself_gets_straight_sides() {
+    let scratch = tempfile::tempdir().unwrap();
+    // On the block, round ends of 20 mm, and between them two bars of 40 mm
+    // by `bar_w`. The smooth surface swings in there by about 1 mm a side.
+    let sections = |bar_w: &str| {
+        let mut made = block(json!(60), json!(0));
+        made.push(("set_parameter", json!({ "name": "bar_w", "value": bar_w })));
+        let bar = json!({ "centre_mm": [0, 0], "length_mm": 40, "width_mm": { "expr": "bar_w" } });
+        for (i, id) in ["foot", "low", "high", "top"].into_iter().enumerate() {
+            let shape = match id {
+                "foot" | "top" => {
+                    json!({ "id": "c", "circle": { "centre_mm": [0, 0], "d_mm": 20 } })
+                }
+                _ => json!({ "id": "r", "rect": bar }),
+            };
+            made.extend(sketched(id, json!([shape]), 30 * i as i32));
+        }
+        made
+    };
+    let loft = json!({ "part": "block", "id": "body", "intent": "The body",
+                       "profiles": ["foot_s", "low_s", "high_s", "top_s"], "operation": "add" });
+    let case = |name, before, tool, input, fixes| Case {
+        name,
+        project: "blends",
+        before,
+        tool,
+        input,
+        code: ErrorCode::KernelFailed,
+        part: "block",
+        feature: "body",
+        fixes,
+    };
+    let cases = [
+        case(
+            "a new smooth loft that runs through itself",
+            sections("2 mm"),
+            "add_loft",
+            loft.clone(),
+            &["Give body straight sides from each profile to the next"],
+        ),
+        case(
+            "a parameter that makes a loft too thin for its swing",
+            all(vec![sections("4 mm"), vec![("add_loft", loft)]]),
+            "set_parameter",
+            json!({ "name": "bar_w", "value": "2 mm" }),
+            &[
+                "Give body straight sides from each profile to the next, and make the change",
+                "Remove body, and make the change",
+            ],
+        ),
+    ];
+    for case in cases {
+        check(case, scratch.path());
+    }
+}
+
 /// ACW-218: a count and an angle that no rule corrects go part of the way
 /// too, so that a feature does not have to go.
 #[test]

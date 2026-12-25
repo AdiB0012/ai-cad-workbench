@@ -101,6 +101,12 @@ describe('what a fix does (F-214)', () => {
       'Remove Rounds, Boss, and Rib',
       'Rounds, Boss und Rib entfernen',
     ],
+    // For a smooth loft that runs through itself (F-101).
+    [
+      { kind: 'straighten', feature: 'rounds' },
+      'Give Rounds straight sides from each sketch to the next',
+      'Rounds gerade Seiten von Skizze zu Skizze geben',
+    ],
     // For two sides that meet only along an edge (F-101).
     [
       { kind: 'join', sizes: [{ parameter: 'base_l', field: 'value', was_mm: 20, value_mm: 20.84 }] },

@@ -738,6 +738,7 @@
   "fix.nearer": "Set {name} to {value} instead of {was}",
   "fix.join": "Set {sizes}, so that the two sides hold together",
   "fix.grow": "Add {mm} mm of material at {face}, so that the two sides hold together",
+  "fix.straighten": "Give {feature} straight sides from each sketch to the next",
   "fix.size": "{name} to {value} mm instead of {was} mm",
   "fix.sizeOf": "{name} to {value} mm instead of {expression} ({was} mm)",
   "fix.size.radius": "the radius of {feature}",
