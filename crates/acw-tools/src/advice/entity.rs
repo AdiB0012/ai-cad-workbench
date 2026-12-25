@@ -2,35 +2,45 @@
 
 use serde_json::{Map, Value, json};
 
-use super::{keep_right, places};
+use super::{Shown, free_id, keep_right, lacking, left_of, places};
 use crate::error::ToolError;
 use crate::registry::missing_in;
 use crate::types::{Entity, is_id};
 
-/// What the refusal of the entity `at` of `list` says is right.
-pub(super) fn advise(err: &mut ToolError, input: &Value, list: &str, at: usize) {
-    let Some(items) = input[list].as_array() else {
-        return;
-    };
-    let Some(sent) = items.get(at) else {
-        return;
-    };
-    let without: Vec<usize> = (0..items.len())
-        .filter(|i| items[*i].is_object() && items[*i].get("id").is_none())
-        .collect();
+/// What is right at the entity `at` of `list`, for a sketch that has the
+/// entities `there`.
+pub(super) fn advise(
+    err: &mut ToolError,
+    input: &Value,
+    list: &str,
+    at: usize,
+    there: &[String],
+) -> Option<Shown> {
+    let items = input[list].as_array()?;
+    let without = lacking(items, "id");
     if missing_in(&err.message) == Some("id") && without.contains(&at) {
         err.message = format!(
             "missing field `id` in {}: each entity has an id of its own, beside the sketch's, \
              that names the faces made from it",
             places(list, &without)
         );
+        if !there.is_empty() {
+            err.message.push_str(
+                ". The id of an entity the sketch has changes that one, a new id adds one",
+            );
+        }
     }
-    err.example = Some(right(sent, at, items));
+    let (value, own) = right(items.get(at)?, at, items, there);
+    Some(Shown {
+        value,
+        place: Some(format!("{list}[{at}]")),
+        own,
+    })
 }
 
 /// The entity `sent` as it should be: its shape with the numbers it gave,
-/// as far as they are right.
-fn right(sent: &Value, at: usize, items: &[Value]) -> Value {
+/// as far as they are right, and the fields it did not give.
+fn right(sent: &Value, at: usize, items: &[Value], there: &[String]) -> (Value, Vec<String>) {
     let none = Map::new();
     let sent = sent.as_object().unwrap_or(&none);
     // `{"rect": {..}}`, or the wrong `{"type": "rect", ..}`.
@@ -50,12 +60,22 @@ fn right(sent: &Value, at: usize, items: &[Value]) -> Value {
         .and_then(Value::as_str)
         .filter(|id| is_id(id))
         .filter(|id| items.iter().filter(|e| e["id"] == **id).count() == 1)
-        .map_or_else(|| format!("{shape}_{}", at + 1), str::to_string);
+        .map_or_else(
+            || {
+                free_id(shape, at + 1, |id| {
+                    items.iter().any(|e| e["id"] == id) || there.iter().any(|e| e == id)
+                })
+            },
+            str::to_string,
+        );
     let reads = |fields: &Map<String, Value>| {
         serde_json::from_value::<Entity>(json!({ "id": "e", shape: fields })).is_ok()
     };
-    let fields = usual(shape, given).unwrap_or_default();
-    json!({ "id": id, shape: keep_right(fields, given, reads) })
+    let usual = usual(shape, given).unwrap_or_default();
+    let fields = keep_right(usual.clone(), given, reads);
+    let mut own = left_of(&usual, &fields);
+    own.retain(|name| given.get(name) != fields.get(name));
+    (json!({ "id": id, shape: fields }), own)
 }
 
 /// A usual entity of `shape`, given the way `given` starts to; `None` for

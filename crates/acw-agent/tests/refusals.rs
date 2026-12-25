@@ -151,8 +151,8 @@ fn a_mistake_made_a_third_time_is_said_so_and_a_fifth_time_ends_the_turn() {
     assert!(
         read[2][0].ends_with(
             "Your calls were refused 3 times for this same reason. The same call always gets \
-             the same answer. Do what `message` says: `example` is right as it stands, so copy \
-             it into the place `field` names. After 5 times your turn stops."
+             the same answer. Do what `message` says: `example` shows how, so copy it, with your \
+             own names and sizes. After 5 times your turn stops."
         ),
         "{}",
         read[2][0]
@@ -259,6 +259,22 @@ fn what_is_right_in_the_end_counts() {
     replies.push(vec![wrong(), right()]);
     let (chat, _) = turn(&replies);
     assert_eq!(chat.waiting(), Some(Waiting::Approval));
+}
+
+/// A build whose reply makes the mistake once more and then gets the same
+/// tool right goes on: it found the way.
+#[test]
+fn a_call_that_works_later_in_the_reply_clears_the_mistake() {
+    let wrong = ("get_model_summary", json!({ "part": "wing" }));
+    let right = ("get_model_summary", json!({}));
+    let mut replies = vec![vec![wrong.clone()]; 4];
+    replies.push(vec![wrong.clone(), right]);
+    replies.push(vec![wrong.clone()]);
+    let (chat, read) = turn(&replies);
+    assert_eq!(read.len(), 6);
+    assert!(read[4][0].contains("refused 5 times"), "{}", read[4][0]);
+    assert!(!read[5][0].contains(HINT), "{}", read[5][0]);
+    assert_ne!(chat.entries().last().unwrap().state, State::Limit);
 }
 
 /// The model knows which tool it called. The name with its version, which

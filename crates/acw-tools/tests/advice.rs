@@ -245,6 +245,27 @@ fn a_face_a_part_does_not_have_names_those_it_has() {
     wrong["on"] = err.example.as_ref().unwrap()["on"].clone();
     let made = act(&mut turn, "add_hole", &wrong);
     assert!(made.ok, "{made:?}");
+
+    // A cut that runs through has no end, so the plate's end is still the
+    // one to name. An end that is refused itself is not named again.
+    let mut window = sketch(json!({ "face": "base.end" }), json!([rect()]));
+    window["id"] = json!("window_outline");
+    assert!(act(&mut turn, "add_sketch", &window).ok);
+    let cut = json!({ "part": "plate", "id": "window", "profile": "window_outline",
+                      "distance_mm": "through", "direction": "reverse", "operation": "cut",
+                      "intent": "A window" });
+    let made = act(&mut turn, "add_extrude", &cut);
+    assert!(made.ok, "{made:?}");
+    wrong["id"] = json!("more");
+    wrong["on"] = json!({ "face": "top" });
+    let err = refused(act(&mut turn, "add_hole", &wrong));
+    assert_eq!(err.example, Some(json!({ "on": { "face": "base.end" } })));
+    wrong["on"] = json!({ "face": "base.top" });
+    let answer = act(&mut turn, "add_hole", &wrong);
+    if let Some(err) = answer.error {
+        assert_eq!(err.example, None, "{err:?}");
+        assert!(err.message.contains("find_faces"), "{err:?}");
+    }
 }
 
 #[test]
@@ -350,6 +371,98 @@ fn a_length_given_as_a_size_shows_its_range() {
     );
 }
 
+/// A number or a name the call does not give is the model's to fill in: the
+/// message says which of the example's are not its own.
+#[test]
+fn what_the_example_makes_up_is_named() {
+    let answer = |line: Value| refused(planned(&plan(json!([line]))));
+    let err = answer(json!({ "id": "a", "kind": "size", "part": "plate" }));
+    assert!(
+        err.message
+            .ends_with("; in `example`, put your own axis, max_mm and min_mm"),
+        "{}",
+        err.message
+    );
+    // One the call has right is its own.
+    let err = answer(json!({ "id": "a", "kind": "size", "part": "plate", "min_mm": 79.9 }));
+    assert!(
+        err.message.ends_with("; in `example`, put your own axis"),
+        "{}",
+        err.message
+    );
+    assert_eq!(err.example.as_ref().unwrap()["min_mm"], 79.9);
+    assert_eq!(err.example.as_ref().unwrap().get("max_mm"), None);
+    let err = answer(json!({ "id": "a", "kind": "hole", "hole_kind": "heat_insert" }));
+    assert!(
+        err.message
+            .ends_with("; in `example`, put your own part and feature"),
+        "{}",
+        err.message
+    );
+    assert_eq!(
+        err.example,
+        Some(
+            json!({ "id": "a", "kind": "hole", "part": "plate", "feature": "holes",
+                     "hole_kind": "heat_insert" })
+        )
+    );
+    // Nothing made up, nothing to say.
+    let length =
+        json!({ "id": "a", "kind": "size", "part": "plate", "axis": "X", "size": "80 mm" });
+    assert!(!answer(length).message.contains("your own"));
+}
+
+/// A value that no form can put right gets no example: the message alone
+/// knows which one would do.
+#[test]
+fn a_refused_value_is_not_shown_as_right() {
+    let mut turn = with_a_part();
+    let mut corners = rect();
+    corners["rect"]["corner_radius_mm"] = json!(30);
+    let point = json!({ "id": "s", "slot": { "from_mm": [0, 0], "to_mm": [0, 0], "width_mm": 5 } });
+    for entity in [corners, point] {
+        let input = sketch(json!({ "plane": "XY" }), json!([entity]));
+        let err = refused(act(&mut turn, "add_sketch", &input));
+        assert!(err.field.as_deref().unwrap().starts_with("entities[0]"));
+        assert_eq!(err.example, None, "{err:?}");
+    }
+    let input = plan(json!([
+        { "id": "a", "kind": "hole", "part": "plate", "feature": "inserts",
+          "hole_kind": "heat_insert", "size": "M3" },
+        { "id": "b", "kind": "clearance", "part": "plate", "ref": "inserts[a].floor",
+          "to": "base.start", "min_mm": 1, "max_mm": 2 }
+    ]));
+    let err = refused(planned(&input));
+    assert_eq!(err.field.as_deref(), Some("assertions[1].max_mm"));
+    assert_eq!(err.example, None, "{err:?}");
+}
+
+/// The id shown for a new entity is not one the sketch has: copied, it
+/// would put a hole in the place of the plate's outline.
+#[test]
+fn a_new_entity_never_gets_an_id_the_sketch_has() {
+    let mut turn = with_a_part();
+    let mut outline = rect();
+    outline["id"] = json!("rect_1");
+    let made = act(
+        &mut turn,
+        "add_sketch",
+        &sketch(json!({ "plane": "XY" }), json!([outline])),
+    );
+    assert!(made.ok, "{made:?}");
+    let window = json!({ "rect": { "centre_mm": [0, 0], "length_mm": 9, "width_mm": 9 } });
+    let input =
+        json!({ "part": "plate", "id": "outline", "upsert": [window], "intent": "A window" });
+    let err = refused(act(&mut turn, "edit_sketch", &input));
+    assert_eq!(err.example.as_ref().unwrap()["id"], "rect_2");
+    assert!(
+        err.message
+            .ends_with("The id of an entity the sketch has changes that one, a new id adds one"),
+        "{}",
+        err.message
+    );
+}
+
 /// Whatever is wrong with an assertion, the line the refusal shows is one
 /// that `submit_plan` takes, of the kind that was sent.
 #[test]
@@ -381,6 +494,10 @@ fn every_line_a_refusal_shows_is_a_right_one() {
         json!({ "id": "a", "kind": "fits_target", "part": "plate", "size": "M3" }),
         json!({ "id": "a", "kind": "no_collisions", "axis": "X" }),
         json!({ "id": "a", "kind": "no_collisions", "min_mm": -1 }),
+        json!({ "id": "a", "kind": "size", "part": "plate", "axis": "X", "size": "1e308" }),
+        json!({ "id": "a", "kind": "size", "part": "plate", "axis": "X", "size": -4 }),
+        json!({ "id": "é", "kind": "size", "part": "plate", "axis": "X", "size": "60" }),
+        json!([[[]]]),
     ];
     for line in wrong {
         let input = plan(json!([line]));
@@ -457,7 +574,10 @@ fn any_other_missing_field_shows_one() {
     input.as_object_mut().unwrap().remove("intent");
     let err = refused(act(&mut turn, "add_sketch", &input));
     assert_eq!(err.field.as_deref(), Some("intent"));
-    assert_eq!(err.message, "missing field `intent`");
+    assert_eq!(
+        err.message,
+        "missing field `intent`; in `example`, put your own intent"
+    );
     let example = err.example.clone().unwrap();
     assert!(example["intent"].is_string(), "{example}");
     assert_eq!(example.as_object().unwrap().len(), 1);
@@ -466,13 +586,18 @@ fn any_other_missing_field_shows_one() {
                        "on": "base.end", "at": [{ "id": "a", "at_mm": [0, 0] }, { "at_mm": [9, 0] }],
                        "depth_mm": "through", "intent": "Two holes" });
     let err = refused(act(&mut turn, "add_hole", &hole));
-    assert_eq!(err.message, "missing field `id` in at[1]", "{err:?}");
+    assert_eq!(
+        err.message, "missing field `id` in at[1]; in `example`, put your own id",
+        "{err:?}"
+    );
     assert_eq!(err.example.as_ref().unwrap()["at_mm"], json!([9, 0]));
-    assert!(err.example.as_ref().unwrap()["id"].is_string());
+    // An id of a point, not the feature's, and none another point has.
+    let id = err.example.as_ref().unwrap()["id"].as_str().unwrap();
+    assert!(id != "a" && id != "servo_inserts", "{id}");
 }
 
-/// The user's own edit is refused in the words of its form, and a log
-/// without the example, such as an older one, still replays.
+/// The user's own edit is refused in the words of its form, and a replay
+/// does not compare the example, as it does not compare the fixes.
 #[test]
 fn advice_is_for_a_model_alone_and_no_part_of_the_outcome() {
     let mut turn = with_a_part();

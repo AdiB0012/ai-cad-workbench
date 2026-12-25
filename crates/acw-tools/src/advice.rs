@@ -43,23 +43,72 @@ pub(crate) fn advise(
     }
     match solid_of(err, model) {
         Some(None) => return first_sketch(err, entry.spec),
-        Some(Some(features)) => return faces_of(err, features),
+        Some(Some(features)) => return faces_of(err, input, features),
         None => {}
     }
-    let Some(field) = err.field.clone() else {
+    // A call that reads was refused for a value, such as a corner radius too
+    // large for its shape: only the message knows which one would do.
+    let Some(field) = err.field.clone().filter(|_| entry.refusal(input).is_some()) else {
         return;
     };
-    match (entry.spec.name, item(&field)) {
+    let shown = match (entry.spec.name, item(&field)) {
         (submit_plan::NAME, Some(("assertions", at))) => assertion::advise(err, input, at, model),
-        ("add_sketch", Some(("entities", at))) => entity::advise(err, input, "entities", at),
-        ("edit_sketch", Some(("upsert", at))) => entity::advise(err, input, "upsert", at),
-        _ => {
-            if let Some(name) = missing_in(&err.message) {
-                let like = entry.example().input;
-                err.example = filled(input, &like, &field, name);
+        ("add_sketch", Some(("entities", at))) => entity::advise(err, input, "entities", at, &[]),
+        ("edit_sketch", Some(("upsert", at))) => {
+            entity::advise(err, input, "upsert", at, &entities_of(input, model))
+        }
+        _ => missing(err, input, &entry.example().input, &field),
+    };
+    let Some(shown) = shown else {
+        return;
+    };
+    // What would be refused at the same place again is not right.
+    let place = shown.place.as_deref().unwrap_or(&field);
+    let again = entry.refusal(&shown.put_into(input));
+    if again.is_some_and(|e| e.field.as_deref().is_some_and(|f| f.starts_with(place))) {
+        return;
+    }
+    if !shown.own.is_empty() {
+        err.message
+            .push_str(&format!("; in `example`, put your own {}", and(&shown.own)));
+    }
+    err.example = Some(shown.value);
+}
+
+/// A right value for the place of a call that was wrong.
+struct Shown {
+    value: Value,
+    /// The item or the object it takes the place of, such as `entities[0]`;
+    /// `None` for fields of the input itself.
+    place: Option<String>,
+    /// The fields whose values the call does not say: they stand for the
+    /// model's own.
+    own: Vec<String>,
+}
+
+impl Shown {
+    fn put_into(&self, input: &Value) -> Value {
+        let mut input = input.clone();
+        match &self.place {
+            Some(place) => {
+                if let Some(at) = input.pointer_mut(&pointer(place)) {
+                    at.clone_from(&self.value);
+                }
+            }
+            None => {
+                if let (Some(fields), Some(shown)) = (input.as_object_mut(), self.value.as_object())
+                {
+                    fields.extend(shown.clone());
+                }
             }
         }
+        input
     }
+}
+
+/// The JSON pointer to the field path `place`: `/at/1` for `at[1]`.
+fn pointer(place: &str) -> String {
+    format!("/{}", place.replace(['.', '['], "/").replace(']', ""))
 }
 
 /// `entities[2].rect` is in the item 2 of the list `entities`.
@@ -72,44 +121,84 @@ fn item(field: &str) -> Option<(&str, usize)> {
 
 /// The items `at` of `list`, as a sentence names them.
 fn places(list: &str, at: &[usize]) -> String {
-    let named: Vec<String> = at
+    let mut named: Vec<String> = at
         .iter()
         .take(NAMED)
         .map(|i| format!("{list}[{i}]"))
         .collect();
-    match (at.len(), named.split_last()) {
-        (all, _) if all > NAMED => format!("{} and {} more", named.join(", "), all - NAMED),
-        (_, Some((last, []))) => last.clone(),
-        (_, Some((last, before))) => format!("{} and {last}", before.join(", ")),
-        (_, None) => list.to_string(),
+    if at.len() > NAMED {
+        named.push(format!("{} more", at.len() - NAMED));
+    }
+    and(&named)
+}
+
+/// `a, b and c`.
+fn and(names: &[String]) -> String {
+    match names.split_last() {
+        Some((last, [])) => last.clone(),
+        Some((last, before)) => format!("{} and {last}", before.join(", ")),
+        None => String::new(),
     }
 }
 
-/// The object that lacks the field `name`, with a value for it as the
-/// tool's own example has one: the whole object when it is an entry inside
-/// the input, and the field alone when it is the input itself, which may be
-/// long. `None` when the example has no such field.
-fn filled(input: &Value, like: &Value, field: &str, name: &str) -> Option<Value> {
-    let value = find(like, name)?.clone();
-    let parent = field.strip_suffix(name)?.trim_end_matches('.');
-    let mut fields = Map::new();
-    if !parent.is_empty() {
-        let pointer = format!("/{}", parent.replace(['.', '['], "/").replace(']', ""));
-        fields.clone_from(input.pointer(&pointer)?.as_object()?);
-    }
-    fields.insert(name.to_string(), value);
-    Some(Value::Object(fields))
+/// The items of a list that lack the field `name`.
+fn lacking(items: &[Value], name: &str) -> Vec<usize> {
+    (0..items.len())
+        .filter(|i| items[*i].is_object() && items[*i].get(name).is_none())
+        .collect()
 }
 
-/// The first field `name` in `value`, however deep.
-fn find<'a>(value: &'a Value, name: &str) -> Option<&'a Value> {
-    match value {
-        Value::Object(fields) => fields
-            .get(name)
-            .or_else(|| fields.values().find_map(|v| find(v, name))),
-        Value::Array(items) => items.iter().find_map(|v| find(v, name)),
-        _ => None,
+/// `base_1`, or the next number that no one has.
+fn free_id(base: &str, from: usize, taken: impl Fn(&str) -> bool) -> String {
+    (from..)
+        .map(|n| format!("{base}_{n}"))
+        .find(|id| !taken(id))
+        .unwrap_or_default()
+}
+
+/// A field that lacks somewhere, with the value the tool's own example
+/// `like` has there: the whole object when it is an entry inside the input,
+/// and the field alone when it is the input itself, which may be long.
+/// `None` when the example has no such field there.
+fn missing(err: &mut ToolError, input: &Value, like: &Value, field: &str) -> Option<Shown> {
+    let name = missing_in(&err.message)?.to_string();
+    let parent = field.strip_suffix(name.as_str())?;
+    let Some(parent) = parent.strip_suffix('.') else {
+        let value = like.get(&name)?.clone();
+        return Some(Shown {
+            value: json!({ name.as_str(): value }),
+            place: None,
+            own: vec![name],
+        });
+    };
+    let siblings = item(field).filter(|(list, at)| parent == format!("{list}[{at}]"));
+    let items = siblings.and_then(|(list, _)| input[list].as_array());
+    if let (Some((list, _)), Some(items)) = (siblings, items) {
+        err.message = format!(
+            "missing field `{name}` in {}",
+            places(list, &lacking(items, &name))
+        );
     }
+    // The first item of the example's list stands for each of the call's.
+    let first = pointer(parent)
+        .split('/')
+        .map(|step| step.parse::<usize>().map_or(step, |_| "0"))
+        .collect::<Vec<_>>()
+        .join("/");
+    let mut value = like.pointer(&first)?.get(&name)?.clone();
+    let taken = |id: &str| items.is_some_and(|items| items.iter().any(|item| item[&name] == id));
+    if name == "id"
+        && let Some(id) = value.as_str().filter(|id| taken(id))
+    {
+        value = json!(free_id(id, 2, taken));
+    }
+    let mut fields = input.pointer(&pointer(parent))?.as_object()?.clone();
+    fields.insert(name.clone(), value);
+    Some(Shown {
+        value: Value::Object(fields),
+        place: Some(parent.to_string()),
+        own: vec![name],
+    })
 }
 
 /// The fields of `usual` with those of `given` in their place, as far as
@@ -121,7 +210,9 @@ fn keep_right(
     reads: impl Fn(&Map<String, Value>) -> bool,
 ) -> Map<String, Value> {
     let mut fields = usual;
-    for (name, value) in given {
+    // Twice, since two of them may only fit together: a `max_mm` of 2 is
+    // below a usual `min_mm` of 3 until the call's own is in place.
+    for (name, value) in given.iter().chain(given) {
         let mut with = fields.clone();
         with.insert(name.clone(), value.clone());
         if reads(&with) {
@@ -129,6 +220,30 @@ fn keep_right(
         }
     }
     fields
+}
+
+/// The fields of `usual` that are in `fields` as they were.
+fn left_of(usual: &Map<String, Value>, fields: &Map<String, Value>) -> Vec<String> {
+    usual
+        .iter()
+        .filter(|(name, value)| fields.get(*name) == Some(*value))
+        .map(|(name, _)| name.clone())
+        .collect()
+}
+
+/// The ids of the entities the sketch an `edit_sketch` call names has.
+fn entities_of(input: &Value, model: &ProjectState) -> Vec<String> {
+    let sketch = input["part"]
+        .as_str()
+        .and_then(|part| model.part(part))
+        .and_then(|graph| graph["features"].as_array())
+        .and_then(|features| features.iter().find(|f| f["id"] == input["id"]));
+    sketch
+        .and_then(|sketch| sketch["entities"].as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|entity| entity["id"].as_str().map(str::to_string))
+        .collect()
 }
 
 /// For an error at a face of a part the model has: the part's features if it
@@ -162,17 +277,25 @@ fn first_sketch(err: &mut ToolError, spec: &ToolSpec) {
     }
 }
 
-/// Which faces there are: the ends of the last extrusion by their names, and
-/// the tool that lists the rest.
-fn faces_of(err: &mut ToolError, features: &[Value]) {
+/// Which faces there are: the ends of the last extrusion that added to the
+/// part, by their names, and the tool that lists the rest. A cut has no end
+/// where it runs through. A later feature may have used up an end too, so
+/// the one the call was refused for is not named again.
+fn faces_of(err: &mut ToolError, input: &Value, features: &[Value]) {
+    let sent = input["on"]["face"].as_str().or(err.reference.as_deref());
+    let sent = sent.unwrap_or_default().to_string();
     let extrude = features
         .iter()
-        .rfind(|f| f["type"] == "extrude")
-        .and_then(|f| f["id"].as_str());
+        .rfind(|f| f["type"] == "extrude" && (f["operation"] == "new" || f["operation"] == "add"))
+        .and_then(|f| f["id"].as_str())
+        .filter(|id| {
+            sent.strip_prefix(id)
+                .is_none_or(|rest| !rest.starts_with(['.', '/', '[']))
+        });
     if let Some(id) = extrude {
         err.message.push_str(&format!(
-            ". A face goes by the feature that made it: the extrude {id:?} has {id}.start on its \
-             sketch's plane and {id}.end at its far end"
+            ". A face goes by the feature that made it: the extrude {id:?} made {id}.start on \
+             its sketch's plane and {id}.end at its far end"
         ));
         if err.field.as_deref().is_some_and(|f| f.starts_with("on")) {
             err.example = Some(json!({ "on": { "face": format!("{id}.end") } }));

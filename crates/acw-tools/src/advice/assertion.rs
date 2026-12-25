@@ -3,7 +3,7 @@
 use acw_core::ProjectState;
 use serde_json::{Map, Value, json};
 
-use super::{keep_right, places};
+use super::{Shown, free_id, keep_right, left_of, places};
 use crate::error::ToolError;
 use crate::registry::missing_in;
 use crate::tools::submit_plan::{Assertion, AssertionKind};
@@ -12,17 +12,21 @@ use crate::types::is_id;
 /// The smallest number that names a bearing, such as 608, and no diameter.
 const SMALLEST_BEARING: f64 = 100.0;
 
+/// Longer than anything one prints: what is beyond is a slip, not a length.
+const LONGEST_MM: f64 = 10_000.0;
+
 /// How far a size may be off its number in an example.
 const OFF_MM: f64 = 0.1;
 
-/// What the refusal of the assertion `at` says is right.
-pub(super) fn advise(err: &mut ToolError, input: &Value, at: usize, model: &ProjectState) {
-    let Some(items) = input["assertions"].as_array() else {
-        return;
-    };
-    let Some(sent) = items.get(at) else {
-        return;
-    };
+/// What is right at the assertion `at`.
+pub(super) fn advise(
+    err: &mut ToolError,
+    input: &Value,
+    at: usize,
+    model: &ProjectState,
+) -> Option<Shown> {
+    let items = input["assertions"].as_array()?;
+    let sent = items.get(at)?;
     let field = err.field.clone().unwrap_or_default();
     let kind = kind_of(sent);
     let missing = missing_in(&err.message).map(str::to_string);
@@ -66,7 +70,12 @@ pub(super) fn advise(err: &mut ToolError, input: &Value, at: usize, model: &Proj
             None => {}
         }
     }
-    err.example = Some(right(sent, at, items, model));
+    let (value, own) = right(sent, at, items, model);
+    Some(Shown {
+        value,
+        place: Some(format!("assertions[{at}]")),
+        own,
+    })
 }
 
 fn kind_of(sent: &Value) -> Option<AssertionKind> {
@@ -101,41 +110,46 @@ fn parts(model: &ProjectState) -> String {
 }
 
 /// The assertion `sent` as it should be: one of its kind that Verify can
-/// measure, with what it gave, as far as that is right.
-fn right(sent: &Value, at: usize, items: &[Value], model: &ProjectState) -> Value {
+/// measure, with what it gave, as far as that is right, and the fields it
+/// did not give.
+fn right(sent: &Value, at: usize, items: &[Value], model: &ProjectState) -> (Value, Vec<String>) {
+    let kind = kind_of(sent).unwrap_or(AssertionKind::Size);
     let none = Map::new();
     let sent = sent.as_object().unwrap_or(&none);
-    let kind = sent
-        .get("kind")
-        .and_then(|_| kind_of(&Value::Object(sent.clone())))
-        .unwrap_or(AssertionKind::Size);
     let mut line = Map::new();
+    let mut own = Vec::new();
     line.insert("id".into(), json!(own_id(sent, kind, at, items)));
     line.insert("kind".into(), json!(kind));
     if kind != AssertionKind::NoCollisions {
         let named = |a: &Value| a["part"].as_str().filter(|p| is_id(p)).map(str::to_string);
+        let mut there = model.part_ids();
+        let only = there.next().filter(|_| there.next().is_none());
         let part = items
             .get(at)
             .and_then(named)
             .or_else(|| items.iter().find_map(named))
-            .or_else(|| model.part_ids().next().map(str::to_string))
-            .unwrap_or_else(|| "plate".into());
-        line.insert("part".into(), json!(part));
+            .or_else(|| only.map(str::to_string));
+        if part.is_none() {
+            own.push("part".to_string());
+        }
+        line.insert("part".into(), json!(part.unwrap_or_else(|| "plate".into())));
     }
-    line.extend(usual(kind, sent));
-    // The range is in place already.
-    let ranged = line.contains_key("max_mm");
+    let (known, usual) = usual(kind, sent);
+    line.extend(known.clone());
+    line.extend(usual.clone());
     let given = sent
         .iter()
-        .filter(|(name, _)| !["id", "kind", "part"].contains(&name.as_str()))
-        .filter(|(name, _)| !(ranged && ["min_mm", "max_mm"].contains(&name.as_str())))
+        .filter(|(name, _)| !line.contains_key(*name) || usual.contains_key(*name))
         .map(|(name, value)| (name.clone(), value.clone()))
         .collect();
-    Value::Object(keep_right(line, &given, |fields| {
+    let line = keep_right(line, &given, |fields| {
         serde_json::from_value::<Assertion>(Value::Object(fields.clone())).is_ok_and(|a| {
             a.measurable().is_ok() && a.min_mm.zip(a.max_mm).is_none_or(|(a, b)| a <= b)
         })
-    }))
+    });
+    own.extend(left_of(&usual, &line));
+    own.retain(|name| sent.get(name) != line.get(name));
+    (Value::Object(line), own)
 }
 
 /// The id it has, or one like it that no other assertion has.
@@ -146,53 +160,53 @@ fn own_id(sent: &Map<String, Value>, kind: AssertionKind, at: usize, items: &[Va
             .enumerate()
             .any(|(i, a)| i != at && a["id"] == id)
     };
-    let given = sent
-        .get("id")
-        .and_then(Value::as_str)
-        .filter(|id| is_id(id));
-    let id = given.unwrap_or(kind.name());
-    if given.is_some() && !taken(id) {
-        return id.to_string();
+    let given = sent.get("id").and_then(Value::as_str);
+    match given.filter(|id| is_id(id)) {
+        Some(id) if !taken(id) => id.to_string(),
+        given => free_id(given.unwrap_or(kind.name()), at + 1, taken),
     }
-    (at + 1..)
-        .map(|n| format!("{id}_{n}"))
-        .find(|id| !taken(id))
-        .unwrap_or_default()
 }
 
-/// The fields an assertion of `kind` is usually checked by. Its range is the
-/// one `sent` gives, or lies round the length it gives in the wrong place.
-fn usual(kind: AssertionKind, sent: &Map<String, Value>) -> Map<String, Value> {
-    let (fields, mm) = match kind {
-        AssertionKind::Size => (json!({ "axis": "X" }), Some(60.0)),
-        AssertionKind::Hole if is_plain(sent) => (
-            json!({ "feature": "holes", "hole_kind": "plain" }),
-            Some(5.0),
-        ),
-        AssertionKind::Hole => (
-            json!({ "feature": "holes", "hole_kind": "clearance", "size": "M3" }),
-            None,
-        ),
-        AssertionKind::Clearance => (
-            json!({ "ref": "holes[a].wall", "to": "base.side[outline.south]", "min_mm": 3 }),
-            None,
-        ),
-        AssertionKind::AxisDistance => (
-            json!({ "ref": "holes[a].wall", "to": "holes[b].wall" }),
-            Some(40.0),
-        ),
+/// The fields that an assertion of `kind` is checked by: those that follow
+/// from what `sent` gives, and a usual value for each other one it cannot do
+/// without.
+fn usual(
+    kind: AssertionKind,
+    sent: &Map<String, Value>,
+) -> (Map<String, Value>, Map<String, Value>) {
+    let usual = match kind {
+        AssertionKind::Size => json!({ "axis": "X", "min_mm": 59.9, "max_mm": 60.1 }),
+        AssertionKind::Hole => json!({ "feature": "holes" }),
+        AssertionKind::Clearance => {
+            json!({ "ref": "holes[a].wall", "to": "base.side[outline.south]", "min_mm": 3 })
+        }
+        AssertionKind::AxisDistance => json!({
+            "ref": "holes[a].wall", "to": "holes[b].wall", "min_mm": 39.9, "max_mm": 40.1
+        }),
         AssertionKind::ChecksPass | AssertionKind::FitsTarget | AssertionKind::NoCollisions => {
-            (Value::Null, None)
+            Value::Null
         }
     };
-    let mut fields = match fields {
+    let mut usual = match usual {
         Value::Object(fields) => fields,
         _ => Map::new(),
     };
-    if let Some(mm) = mm {
-        fields.extend(range(kind, sent, mm));
+    let mut known = Map::new();
+    let ranged = match kind {
+        AssertionKind::Hole => is_plain(sent),
+        kind => kind == AssertionKind::Size || kind == AssertionKind::AxisDistance,
+    };
+    if kind == AssertionKind::Hole && ranged {
+        known.insert("hole_kind".into(), json!("plain"));
     }
-    fields
+    if ranged {
+        known.extend(range(kind, sent));
+    }
+    // A range the call gives, if only one end of it, needs no usual one.
+    if known.contains_key("min_mm") || known.contains_key("max_mm") {
+        usual.retain(|name, _| name != "min_mm" && name != "max_mm");
+    }
+    (known, usual)
 }
 
 /// Whether a hole assertion is about a plain hole: it says so, or it gives a
@@ -211,23 +225,20 @@ fn is_plain(sent: &Map<String, Value>) -> bool {
 }
 
 /// `min_mm` and `max_mm` as `sent` gives them, or round the length it gives
-/// elsewhere, else round `usual`.
-fn range(kind: AssertionKind, sent: &Map<String, Value>, usual: f64) -> Map<String, Value> {
+/// elsewhere.
+fn range(kind: AssertionKind, sent: &Map<String, Value>) -> Map<String, Value> {
     let bound = |name: &str| sent.get(name).filter(|mm| mm.is_number()).cloned();
-    let (min, max) = match (bound("min_mm"), bound("max_mm")) {
-        (Some(min), Some(max)) if min.as_f64() > max.as_f64() => (Some(max), Some(min)),
-        (None, None) => {
-            let mm = ["size", "value", "value_mm", "mm"]
-                .iter()
-                .find_map(|name| length(kind, sent.get(*name)?))
-                .unwrap_or(usual);
-            let to_the_micron = |mm: f64| json!((mm * 1000.0).round() / 1000.0);
-            (
-                Some(to_the_micron(mm - OFF_MM)),
-                Some(to_the_micron(mm + OFF_MM)),
-            )
-        }
-        given => given,
+    let elsewhere = ["size", "value", "value_mm", "mm"]
+        .iter()
+        .find_map(|name| length(kind, sent.get(*name)?));
+    let to_the_micron = |mm: f64| json!((mm * 1000.0).round() / 1000.0);
+    let (min, max) = match (bound("min_mm"), bound("max_mm"), elsewhere) {
+        (Some(min), Some(max), _) if min.as_f64() > max.as_f64() => (Some(max), Some(min)),
+        (None, None, Some(mm)) => (
+            Some(to_the_micron(mm - OFF_MM)),
+            Some(to_the_micron(mm + OFF_MM)),
+        ),
+        (min, max, _) => (min, max),
     };
     [("min_mm", min), ("max_mm", max)]
         .into_iter()
@@ -249,5 +260,5 @@ fn length(kind: AssertionKind, value: &Value) -> Option<f64> {
         _ => return None,
     };
     let bearing = hole && mm >= SMALLEST_BEARING;
-    (mm.is_finite() && mm > OFF_MM && !bearing).then_some(mm)
+    (mm > OFF_MM && mm < LONGEST_MM && !bearing).then_some(mm)
 }

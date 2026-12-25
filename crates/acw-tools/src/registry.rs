@@ -110,6 +110,11 @@ impl Entry {
         }
     }
 
+    /// Why the tool cannot read `input`; `None` when it can.
+    pub(crate) fn refusal(&self, input: &Value) -> Option<ToolError> {
+        (self.read)(input).err()
+    }
+
     /// The tool's example call.
     pub fn example(&self) -> Example {
         (self.example)()

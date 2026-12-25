@@ -47,22 +47,33 @@ fn reason(called: &Called) -> Option<String> {
     })
 }
 
-/// How many replies of a turn, the last of `entries` among them, were
-/// refused for the reason each of its calls was: 0 for a call that was not
-/// refused. `entries` starts with the turn.
-pub(crate) fn times(entries: &[Entry]) -> Vec<u32> {
+/// How often a turn was refused for the reasons its last reply was.
+#[derive(Debug, Default)]
+pub(crate) struct Times {
+    /// For each call of the last reply, in how many replies the turn was
+    /// refused for the same reason, this one included: 0 for a call that was
+    /// not refused.
+    pub calls: Vec<u32>,
+    /// The most of them for a mistake that still stands at the end of the
+    /// reply: a later call of it may have got the tool right.
+    pub standing: u32,
+}
+
+/// Counts the refusals of a turn up to its last reply. `entries` starts with
+/// the turn and ends with that reply.
+pub(crate) fn times(entries: &[Entry]) -> Times {
     // By reason: the tool, the last reply it came in, and in how many.
     let mut seen: BTreeMap<String, (String, u64, u32)> = BTreeMap::new();
-    let mut last = Vec::new();
+    let mut calls = Vec::new();
     for entry in entries {
-        last.clear();
+        calls.clear();
         for called in &entry.calls {
             let tool = tool_name(&called.call.name);
             if called.ok() {
                 seen.retain(|_, (of, ..)| of != tool);
             }
             let Some(reason) = reason(called) else {
-                last.push(0);
+                calls.push(0);
                 continue;
             };
             let (_, reply, count) = seen
@@ -71,10 +82,17 @@ pub(crate) fn times(entries: &[Entry]) -> Vec<u32> {
             if *reply != entry.id {
                 (*reply, *count) = (entry.id, *count + 1);
             }
-            last.push(*count);
+            calls.push(*count);
         }
     }
-    last
+    let last = entries.last().map(|entry| entry.id);
+    let standing = seen
+        .values()
+        .filter(|(_, reply, _)| Some(*reply) == last)
+        .map(|(.., count)| *count)
+        .max()
+        .unwrap_or(0);
+    Times { calls, standing }
 }
 
 /// What a model reads after a refusal that came `times` times.
@@ -87,8 +105,7 @@ pub(crate) fn hint(called: &Called, times: u32) -> Option<String> {
         _ => false,
     };
     let how = if shown {
-        "Do what `message` says: `example` is right as it stands, so copy it into the place \
-         `field` names"
+        "Do what `message` says: `example` shows how, so copy it, with your own names and sizes"
     } else {
         "Do what `message` says, or take another way"
     };

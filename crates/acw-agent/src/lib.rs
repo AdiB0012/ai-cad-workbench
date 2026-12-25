@@ -2958,7 +2958,7 @@ impl Conversation {
                     out.push((Role::Assistant, parts));
                     let mut checked = self.checks_before(at);
                     let mut results = Vec::new();
-                    let refused = refusal::times(&self.entries[self.turn_of(at)..=at]);
+                    let refused = refusal::times(&self.entries[self.turn_of(at)..=at]).calls;
                     for (called, refused) in entry.calls.iter().zip(refused) {
                         results.push(Part::ToolResult(if noted {
                             called.noted_result()
@@ -3060,14 +3060,13 @@ impl Conversation {
             .unwrap_or(0)
     }
 
-    /// In how many replies of the turn the last one's calls were refused for
-    /// the same reason, the most of them.
+    /// In how many replies of the turn the last one's mistake was made, where
+    /// the reply did not get it right after all ([`refusal::Times`]).
     fn refused_again(&self) -> u32 {
         let Some(at) = self.entries.len().checked_sub(1) else {
             return 0;
         };
-        let times = refusal::times(&self.entries[self.turn_of(at)..=at]);
-        times.into_iter().max().unwrap_or(0)
+        refusal::times(&self.entries[self.turn_of(at)..=at]).standing
     }
 
     /// How each of the plan's assertions stood after the calls of the turn's
