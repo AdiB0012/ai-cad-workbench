@@ -80,7 +80,7 @@ import { literal } from '../edit/slider';
 import { nameTaken, readable, tidied } from '../names.svelte';
 import { mockPictures } from './mock-pictures';
 import { mockHandle, mockMeasure, mockSelect, mockSide, partMeshes, refreshSelected, type MockBox } from './mock-mesh';
-import { mockAdded, mockJointFeatures, mockSuggested, mockWhyNot } from './mock-joints';
+import { mockAdded, mockJointFeatures, mockLoosePart, mockSuggested, mockWhyNot } from './mock-joints';
 import {
   mockElementChanges,
   mockMoves,
@@ -593,7 +593,7 @@ function suggestJoints(args: Record<string, unknown>, model: Model): EditResult 
   return { ok: true, measure: { ...mockSuggested(args.comes_apart) }, warnings: [], affected: [pieces.a.id, pieces.b.id], moves: [], error: null };
 }
 
-/** `add_joint` (F-507): the features of both pieces in one change, and a key as a part of its own. */
+/** `add_joint` (F-507): the features of both pieces in one change, and a key or a pin as a part of its own. */
 function addJoint(args: Record<string, unknown>, model: Model): Proposed {
   const tool = 'add_joint';
   const pieces = jointParts(tool, args, model);
@@ -610,25 +610,25 @@ function addJoint(args: Record<string, unknown>, model: Model): Proposed {
     if (taken) return refusal(tool, 'INVALID_INPUT', `${part.id} has a feature ${taken[0]} already`, { part: part.id, field: 'id' });
   }
   const added = parts.map((part, i) => ({ part: part.id, features: (made[i] ?? []).map(([name]) => name) }));
-  const key = kind === 'bow_tie' ? `${id}_key` : null;
+  const loose = mockLoosePart[kind] ? `${id}_${mockLoosePart[kind]}` : null;
   const joined = model.parts.map((part) => {
     const i = parts.indexOf(part);
     const more = i < 0 ? [] : (made[i] ?? []).map(([name, type]) => feature(name, type, {}, String(args.intent), 'user'));
     return more.length > 0 ? { ...part, features: [...part.features, ...more] } : part;
   });
-  const keyPart: PartView[] =
-    key === null
+  const loosePart: PartView[] =
+    loose === null
       ? []
-      : [{ id: key, name: readable(key), made_for: pieces.a.made_for, weight: null, lifecycle: MOCK_MODELED, aliases: {}, features: [], prints: [], fits_off: [] }];
+      : [{ id: loose, name: readable(loose), made_for: pieces.a.made_for, weight: null, lifecycle: MOCK_MODELED, aliases: {}, features: [], prints: [], fits_off: [] }];
   const count = typeof args.count === 'number' ? args.count : undefined;
   const calibrated = pieces.a.made_for?.target?.calibrated ?? false;
   return {
-    model: { ...model, parts: [...joined, ...keyPart] },
+    model: { ...model, parts: [...joined, ...loosePart] },
     result: {
       ok: true,
-      measure: { ...mockAdded(kind, count, String(args.screw ?? 'M3'), added, key) },
+      measure: { ...mockAdded(kind, { count, screw: String(args.screw ?? 'M3'), flip: args.flip === true }, added, loose) },
       warnings: calibrated ? [] : added.map(({ part, features }) => ({ code: 'FIT_UNCALIBRATED', part, feature: features[0]!, message: 'the fit table is a default' })),
-      affected: [...parts.map((part) => part.id), ...(key === null ? [] : [key])],
+      affected: [...parts.map((part) => part.id), ...(loose === null ? [] : [loose])],
       moves: [],
       error: null,
     },

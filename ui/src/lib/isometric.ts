@@ -40,12 +40,19 @@ export interface Prism {
   outline: Point[];
   from: number;
   to: number;
+  /** The outline at `to` of a solid that tapers, such as a cone, point for point. */
+  tip?: Point[];
 }
 
-/** A pocket in the top of what was drawn before it, or a hole through it. */
+/**
+ * A pocket in the top of what was drawn before it, or a hole through it.
+ * With `axis`, it is in the face that looks along that one, and `top` and
+ * `floor` are places on it.
+ */
 export interface Pocket {
   role: Role;
   pocket: Point[];
+  axis?: Axis;
   top: number;
   floor: number;
   through?: true;
@@ -112,32 +119,43 @@ function edgesOf(outline: Point[]): { from: Point; to: Point; normal: Point }[] 
   });
 }
 
-const facesEye = ([u, v]: Point): boolean => u + v > 1e-6;
-
 /** A shape by its points on the page. */
 type Drawn = { role: Role; points: Point[]; light: number | null };
 
-function drawPrism({ role, axis, outline, from, to }: Prism): Drawn[] {
+function drawPrism({ role, axis, outline, from, to, tip = outline }: Prism): Drawn[] {
   const at = (p: Point, w: number): Point => shown(placed(axis, p, w));
   const line = (...points: Point[]): Drawn => ({ role, points, light: null });
-  const edges = edgesOf(outline);
+  const edges = edgesOf(outline).map((edge, i) => {
+    const [p, end] = [edge.from, tip[i]!];
+    // How far a side leans towards the end it tapers to.
+    const lean = ((p[0] - end[0]) * edge.normal[0] + (p[1] - end[1]) * edge.normal[1]) / (to - from);
+    return { ...edge, lean, far: [end, tip[(i + 1) % tip.length]!] as const };
+  });
+  type Edge = (typeof edges)[number];
+  const facesEye = ({ normal: [u, v], lean }: Edge): boolean => u + v + lean > 1e-6;
   const sides = edges
-    .map(({ from: p, to: q, normal }, i) => {
-      const sharp = ({ normal: other }: { normal: Point }) => !facesEye(other) || other[0] * normal[0] + other[1] * normal[1] < ROUND_COS;
+    .filter(facesEye)
+    .map((edge) => {
+      const { from: p, to: q, normal, lean, far } = edge;
+      const i = edges.indexOf(edge);
+      const sharp = (other: Edge) => !facesEye(other) || other.normal[0] * normal[0] + other.normal[1] * normal[1] < ROUND_COS;
+      const long = Math.hypot(1, lean);
       return {
-        normal,
         depth: p[0] + p[1] + q[0] + q[1],
         shapes: [
-          { role, points: [at(p, from), at(q, from), at(q, to), at(p, to)], light: lightOn(placed(axis, normal, 0)) },
+          {
+            role,
+            points: [at(p, from), at(q, from), at(far[1], to), at(far[0], to)],
+            light: lightOn(placed(axis, [normal[0] / long, normal[1] / long], lean / long)),
+          },
           line(at(p, from), at(q, from)),
-          ...(sharp(edges.at(i - 1)!) ? [line(at(p, from), at(p, to))] : []),
-          ...(sharp(edges[(i + 1) % edges.length]!) ? [line(at(q, from), at(q, to))] : []),
+          ...(sharp(edges.at(i - 1)!) ? [line(at(p, from), at(far[0], to))] : []),
+          ...(sharp(edges[(i + 1) % edges.length]!) ? [line(at(q, from), at(far[1], to))] : []),
         ],
       };
     })
-    .filter(({ normal }) => facesEye(normal))
     .sort((one, other) => one.depth - other.depth);
-  const cap = outline.map((p) => at(p, to));
+  const cap = tip.map((p) => at(p, to));
   return [
     ...sides.flatMap(({ shapes }) => shapes),
     { role, points: cap, light: lightOn(placed(axis, [0, 0], 1)) },
@@ -163,12 +181,13 @@ function common(of: Point[], within: Point[]): Point[] {
 }
 
 /** A pocket: its walls, and over them what shows of its floor, or of what lies behind a hole. */
-function drawPocket({ role, pocket, top, floor, through }: Pocket): Drawn[] {
-  const rim = pocket.map((p) => shown(placed(2, p, top)));
-  const bottom = common(rim.map(([u, v]): Point => [u, v + top - floor]), rim);
+function drawPocket({ role, pocket, axis = 2, top, floor, through }: Pocket): Drawn[] {
+  const rim = pocket.map((p) => shown(placed(axis, p, top)));
+  const bottom = common(pocket.map((p) => shown(placed(axis, p, floor))), rim);
   return [
     { role, points: rim, light: 0.55 },
-    { role: through ? 'open' : role, points: bottom, light: 0.82 },
+    // The floor of a deep one lies behind its rim.
+    ...(bottom.length > 0 ? [{ role: through ? ('open' as const) : role, points: bottom, light: 0.82 }] : []),
     { role, points: [...rim, rim[0]!], light: null },
   ];
 }

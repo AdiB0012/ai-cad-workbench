@@ -2065,7 +2065,7 @@
       "unevaluatedProperties": false
     },
     "split_joint": {
-      "description": "One end of a joint between the pieces of a split part (F-507): a profile that stands out of a planar face, or the socket it goes into. The profile lies in the plane of a point's `toward` and the face's normal, and runs `length` square to both. The core draws it, and grows a socket from the fit table (AD-04).",
+      "description": "One end of a joint between the pieces of a split part (F-507): a profile that stands out of a planar face, or the socket it goes into. The profile lies in the plane of a point's `toward` and the face's normal, and runs `length` square to both; a cone is turned about the normal instead. The core draws it, and grows a socket from the fit table (AD-04).",
       "allOf": [
         {
           "$ref": "#/$defs/common"
@@ -2174,14 +2174,37 @@
               "fit"
             ]
           }
+        },
+        {
+          "if": {
+            "properties": {
+              "shape": {
+                "const": "cone"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "width"
+            ],
+            "properties": {
+              "length": false,
+              "depth": false,
+              "wall": false
+            }
+          },
+          "else": {
+            "required": [
+              "length"
+            ]
+          }
         }
       ],
       "required": [
         "on",
         "at",
         "shape",
-        "end",
-        "length"
+        "end"
       ],
       "properties": {
         "on": {
@@ -2221,7 +2244,8 @@
             "puzzle",
             "catch",
             "tab",
-            "lug"
+            "lug",
+            "cone"
           ]
         },
         "end": {

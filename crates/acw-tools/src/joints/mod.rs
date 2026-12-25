@@ -14,11 +14,13 @@
 
 use std::collections::BTreeMap;
 
+use acw_checks::Limits;
+use acw_checks::orientation::Lying;
 use acw_core::fits::Fits;
-use acw_core::graph::FitClass;
+use acw_core::graph::{FitClass, PinEnd};
 use acw_core::{ChangeSet, ProjectState, display};
 use acw_rules::fit::FitTable;
-use acw_rules::split::kind::{self, Kind, LugSize};
+use acw_rules::split::kind::{self, Kind, LugSize, PinSize};
 use acw_rules::standard;
 use serde_json::{Map, Value, json};
 
@@ -33,13 +35,15 @@ use crate::tools::add_joint::{
 };
 use crate::tools::add_pin;
 use crate::tools::suggest_joints::{
-    JointOption, Piece, SuggestJointsInput, Suggested, WhyNot as Reason,
+    JointOption, Piece, Side, SuggestJointsInput, Suggested, WhyNot as Reason,
 };
 
+mod hang;
 mod plan;
 mod section;
 
-use plan::{Ask, Draft, Joint, Key, Made, What, WhyNot, step};
+use hang::Lay;
+use plan::{Ask, Draft, Joint, Key, Loose, Made, What, WhyNot, step};
 use section::{Cut, Outline, P, Strip, degrees};
 
 /// The screw a flange takes when the call names none: the reference car's
@@ -47,7 +51,7 @@ use section::{Cut, Outline, P, Strip, degrees};
 const SCREW: &str = "M3";
 /// The body a feature without one works on (Appendix B, 4.1).
 const MAIN: &str = "main";
-/// How far beside the two pieces a bow-tie key is drawn.
+/// How far beside the two pieces a key or a pin of its own is drawn.
 const ASIDE_MM: f64 = 10.0;
 
 /// The two pieces as a call names them, measured.
@@ -57,7 +61,12 @@ struct Meeting {
     cut: Cut,
     strip: Option<Strip>,
     gap_mm: f64,
+    /// The thinnest wall that prints on both pieces' targets; 0 where they
+    /// do not say.
+    wall_mm: f64,
     lug: LugSize,
+    /// How each piece lies on the plate as it prints.
+    lays: [Lay; 2],
 }
 
 impl Meeting {
@@ -71,12 +80,16 @@ impl Meeting {
         screw: Option<&Size>,
     ) -> Result<Self, ToolError> {
         let fit = fit_class(fit);
-        let gap = |field: &str, piece: &Piece| {
-            fit_table(model, field, piece).map(|table| table.clearance_mm(fit))
-        };
-        let gap_mm = gap("a", a)?.max(gap("b", b)?);
+        let tables = [fit_table(model, "a", a)?, fit_table(model, "b", b)?];
+        let gap_mm = tables[0].clearance_mm(fit).max(tables[1].clearance_mm(fit));
         let parts = standard::builtin().map_err(|e| ToolError::denied(e.to_string()))?;
-        let lug = kind::lug(screw.map_or(SCREW, Size::as_str), parts)
+        let limits = [
+            Gate::limits_now(model, a.part.as_str())?,
+            Gate::limits_now(model, b.part.as_str())?,
+        ];
+        let walls = limits.iter().flat_map(|limits| &limits.min_wall_mm);
+        let wall_mm = walls.copied().fold(0.0, f64::max);
+        let lug = kind::lug(screw.map_or(SCREW, Size::as_str), parts, wall_mm)
             .map_err(|e| ToolError::invalid("screw", e.to_string()))?;
         let outline_a = outline(gate, model, "a", a)?;
         let outline_b = outline(gate, model, "b", b)?;
@@ -94,14 +107,83 @@ impl Meeting {
         }
         let cut = Cut::new(&outline_a, &outline_b);
         let strip = cut.strip();
+        let ([table_a, table_b], [limits_a, limits_b]) = (tables, limits);
+        let lays = [
+            lay(gate, model, a, &outline_a, limits_a, (table_a, fit))?,
+            lay(gate, model, b, &outline_b, limits_b, (table_b, fit))?,
+        ];
         Ok(Self {
             a: outline_a,
             b: outline_b,
             cut,
             strip,
             gap_mm,
+            wall_mm,
             lug,
+            lays,
         })
+    }
+
+    /// The pieces that each of `joints` gives something that needs support as
+    /// they lie on the plate (F-504). The worker says which slots end inside
+    /// their piece, for all of them at once.
+    fn needs_support(
+        &self,
+        gate: &mut Gate,
+        model: &ProjectState,
+        (a, b): (&Piece, &Piece),
+        joints: &[&Joint],
+    ) -> Result<Vec<Vec<Side>>, ToolError> {
+        let [first, second] = &self.lays;
+        let mut points: [Points; 2] = Default::default();
+        let mut ends = Vec::new();
+        for joint in joints {
+            let own = hang::slot_ends(joint, [first, second]).map_err(unsized_joint)?;
+            for end in &own {
+                points[usize::from(end.piece == plan::Piece::Second)]
+                    .at
+                    .push(self.seen(end.piece, end.at, end.out));
+            }
+            ends.push(own);
+        }
+        let mut first = points[0].ask(gate, model, "a", a)?;
+        let mut second = points[1].ask(gate, model, "b", b)?;
+        let sides = [
+            (Side::A, plan::Piece::First),
+            (Side::B, plan::Piece::Second),
+        ];
+        let mut all = Vec::new();
+        for (joint, ends) in joints.iter().zip(ends) {
+            let closed: Vec<bool> = ends
+                .iter()
+                .map(|end| match end.piece {
+                    plan::Piece::First => first.next(false),
+                    plan::Piece::Second => second.next(false),
+                })
+                .map(Option::unwrap_or_default)
+                .collect();
+            let mut hang = Vec::new();
+            for ((side, piece), lay) in sides.into_iter().zip(&self.lays) {
+                if hang::needs_support(joint, piece, &self.cut, lay, &closed)
+                    .map_err(unsized_joint)?
+                {
+                    hang.push(side);
+                }
+            }
+            all.push(hang);
+        }
+        Ok(all)
+    }
+
+    /// A place `out` of the cut, into the second piece, in the frame of the
+    /// face of `piece`.
+    fn seen(&self, piece: plan::Piece, at: P, out: f64) -> [f64; 3] {
+        let ([u, v], out) = match piece {
+            plan::Piece::First => (at, out),
+            // The second face looks the other way.
+            plan::Piece::Second => (self.cut.to_b.place(at), -out),
+        };
+        [u, v, out]
     }
 
     fn ask(&self, count: Option<usize>, flip: bool) -> Ask<'_> {
@@ -109,10 +191,11 @@ impl Meeting {
             cut: &self.cut,
             strip: self.strip.as_ref(),
             gap_mm: self.gap_mm,
+            wall_mm: self.wall_mm,
             lug: &self.lug,
             count,
             flip,
-            up: [self.a.x[2], self.a.y[2]],
+            up: [self.lays[0].up[0], self.lays[0].up[1]],
         }
     }
 
@@ -128,17 +211,13 @@ impl Meeting {
         let mut points: [Points; 2] = Default::default();
         let all = drafts.iter().flatten().flatten();
         for probe in all.flat_map(Draft::probes) {
-            let (asked, [u, v], out) = match probe.piece {
-                plan::Piece::First => (&mut points[0], probe.at, probe.out),
-                // The second face looks the other way.
-                plan::Piece::Second => (&mut points[1], self.cut.to_b.place(probe.at), -probe.out),
-            };
+            let asked = &mut points[usize::from(probe.piece == plan::Piece::Second)];
             let list = if probe.onward {
                 &mut asked.onward
             } else {
                 &mut asked.at
             };
-            list.push([u, v, out]);
+            list.push(self.seen(probe.piece, probe.at, probe.out));
         }
         let mut first = points[0].ask(gate, model, "a", a)?;
         let mut second = points[1].ask(gate, model, "b", b)?;
@@ -241,6 +320,38 @@ fn outline(
     Outline::read(&answer).ok_or_else(|| unreadable("outline"))
 }
 
+/// How `piece` lies on the plate as it prints, as its face at the cut sees
+/// it. A part that cannot lie on the face it was laid on stands as modeled.
+fn lay(
+    gate: &mut Gate,
+    model: &ProjectState,
+    piece: &Piece,
+    outline: &Outline,
+    limits: Limits,
+    (table, fit): (FitTable, FitClass),
+) -> Result<Lay, ToolError> {
+    let part = piece.part.as_str();
+    let rebuilt = gate.rebuilt(model, part)?.unwrap_or_default();
+    let (up, plate) = Lying::of(&rebuilt).map_or_else(
+        |_| ([0.0, 0.0, 1.0], outline.bbox[0][2]),
+        |lying| (lying.up, lying.min_mm[2]),
+    );
+    let rises = |way: [f64; 3]| way[0] * up[0] + way[1] * up[1] + way[2] * up[2];
+    Ok(Lay {
+        up: [rises(outline.x), rises(outline.y), rises(outline.normal)],
+        plate_mm: plate - rises(outline.origin),
+        limits,
+        table,
+        fit,
+    })
+}
+
+/// The rules engine sized the joint once already, so it cannot refuse its
+/// sizes now.
+fn unsized_joint(err: acw_rules::Error) -> ToolError {
+    ToolError::denied(format!("the joint could not be sized: {err}"))
+}
+
 /// What the planner asks the worker about one piece, in the frame of its
 /// own face.
 #[derive(Default)]
@@ -317,27 +428,50 @@ pub fn suggest(
     let pieces = (&input.a, &input.b);
     // With the fit and the screw a joint takes when its call names none.
     let meeting = Meeting::of(gate, model, pieces, None, None)?;
-    let ask = meeting.ask(None, false);
-    let drafts = Kind::ALL
-        .iter()
-        .map(|kind| plan::drafts(*kind, &ask))
-        .collect();
-    let settled = meeting.settle(gate, model, pieces, drafts)?;
-    let fitting: Vec<Kind> = Kind::ALL
-        .into_iter()
-        .zip(&settled)
-        .filter(|(_, joint)| joint.is_ok())
-        .map(|(kind, _)| kind)
-        .collect();
+    let (ask, flipped) = (meeting.ask(None, false), meeting.ask(None, true));
+    // Each kind, and then those with another side on that one.
+    let turned: Vec<Kind> = Kind::ALL.into_iter().filter(|k| plan::flips(*k)).collect();
+    let own = Kind::ALL.iter().map(|kind| plan::drafts(*kind, &ask));
+    let other = turned.iter().map(|kind| plan::drafts(*kind, &flipped));
+    let mut settled = meeting.settle(gate, model, pieces, own.chain(other).collect())?;
+    let laid: Vec<&Joint> = settled.iter().flatten().collect();
+    let mut needs = meeting
+        .needs_support(gate, model, pieces, &laid)?
+        .into_iter();
+    let other = settled.split_off(Kind::ALL.len());
+    let mut joints = Vec::new();
+    for (kind, joint) in Kind::ALL.into_iter().zip(settled) {
+        let mut out = option(kind, &joint);
+        if let Ok(joint) = &joint {
+            out.needs_support = needs.next();
+            if joint.lug.is_some() {
+                let [a, b] = &meeting.lays;
+                out.widest_screw = hang::widest_screw(joint, [a, b]).map_err(unsized_joint)?;
+            }
+        }
+        joints.push(out);
+    }
+    for (kind, joint) in turned.into_iter().zip(other) {
+        if joint.is_ok()
+            && let Some(out) = joints.iter_mut().find(|j| j.kind.rule() == kind)
+        {
+            out.needs_support_flipped = needs.next();
+        }
+    }
     let thickness = meeting.cut.thickness(meeting.strip.as_ref());
-    let best = order(meeting.strip.as_ref(), thickness, input.comes_apart)
-        .into_iter()
-        .find(|kind| fitting.contains(kind));
-    let joints = Kind::ALL
-        .into_iter()
-        .zip(settled)
-        .map(|(kind, joint)| option(kind, joint, best == Some(kind)))
-        .collect();
+    let order = order(meeting.strip.as_ref(), thickness, input.comes_apart);
+    let best = |prints: bool| {
+        order.iter().find_map(|kind| {
+            joints.iter().position(|j| {
+                let hangs = j.needs_support.as_ref().is_none_or(|on| !on.is_empty());
+                j.kind.rule() == *kind && j.fits && !(prints && hangs)
+            })
+        })
+    };
+    // Of the kinds that fit, one that prints on both pieces as they lie.
+    if let Some(best) = best(true).or_else(|| best(false)) {
+        joints[best].recommended = true;
+    }
     let mut outcome = Outcome::measured(&Suggested {
         thickness_mm: step(thickness),
         length_mm: step(meeting.cut.seam(meeting.strip.as_ref())),
@@ -348,12 +482,12 @@ pub fn suggest(
     Ok(outcome)
 }
 
-fn option(kind: Kind, joint: Result<Joint, WhyNot>, recommended: bool) -> JointOption {
+fn option(kind: Kind, joint: &Result<Joint, WhyNot>) -> JointOption {
     let facts = kind.facts();
     let mut out = JointOption {
         kind: kind.into(),
         fits: joint.is_ok(),
-        recommended,
+        recommended: false,
         why_not: None,
         least_mm: None,
         most_mm: None,
@@ -365,9 +499,12 @@ fn option(kind: Kind, joint: Result<Joint, WhyNot>, recommended: bool) -> JointO
         count: None,
         adds_mm: None,
         adds_b_mm: None,
+        needs_support: None,
+        needs_support_flipped: None,
+        widest_screw: None,
     };
-    match joint {
-        Ok(joint) => {
+    match *joint {
+        Ok(ref joint) => {
             out.count = u32::try_from(joint.count).ok();
             out.adds_mm = Some(joint.adds_mm);
             out.adds_b_mm = (joint.adds_b_mm > 0.0).then_some(joint.adds_b_mm);
@@ -394,7 +531,9 @@ fn option(kind: Kind, joint: Result<Joint, WhyNot>, recommended: bool) -> JointO
 
 /// The kinds in the order they are recommended, for a cut of this form.
 ///
-/// These are agent choices (ACW-112). A joint that has to come apart is
+/// These are agent choices (ACW-112). The first one that fits and prints on
+/// both pieces without support is recommended, and where none does, the first
+/// that fits (ACW-219). A joint that has to come apart is
 /// screwed first, since every printed lock is weaker than its screws. A
 /// glued one is chosen by the cut: thin shells take tabs behind the seam,
 /// plates a slant or a lap, thick blocks pins, and a wing's section pins or
@@ -452,6 +591,10 @@ pub fn add(
         .pop()
         .unwrap_or(Err(WhyNot::NoRoom))
         .map_err(|why| ToolError::invalid("kind", refusal(kind, why, count)))?;
+    let needs = meeting
+        .needs_support(gate, model, pieces, &[&joint])?
+        .pop()
+        .unwrap_or_default();
 
     let mut building = Building {
         input,
@@ -464,13 +607,13 @@ pub fn add(
         building.feature(&meeting, made)?;
     }
     let mut print = Vec::new();
-    if let Some(key) = joint.key {
+    if let Some(loose) = joint.loose {
         print.push(Printed {
-            part: building.key(&meeting, key)?,
+            part: building.loose(&meeting, loose)?,
             count: counted(joint.count),
         });
     }
-    building.outcome(model, &meeting.cut, &joint, print)
+    building.outcome(model, &meeting, &joint, (needs, print))
 }
 
 /// Why `kind` cannot be built, for the call that asked for it.
@@ -598,8 +741,12 @@ impl Building<'_> {
                         })
                     })
                     .collect();
-                fields["length_mm"] = json!(step(*length));
-                for (key, value) in [("width_mm", width), ("depth_mm", depth), ("wall_mm", wall)] {
+                for (key, value) in [
+                    ("length_mm", length),
+                    ("width_mm", width),
+                    ("depth_mm", depth),
+                    ("wall_mm", wall),
+                ] {
                     if let Some(value) = value {
                         fields[key] = json!(step(*value));
                     }
@@ -609,17 +756,17 @@ impl Building<'_> {
                 }
                 "split_joint"
             }
-            What::Pins {
-                end,
+            What::PinHoles {
+                held,
                 places,
                 diameter,
                 length,
             } => {
                 fields["at"] = points(places);
-                fields["end"] = json!(end);
+                fields["end"] = json!(PinEnd::Hole);
                 fields["diameter_mm"] = json!(diameter);
                 fields["length_mm"] = json!(length);
-                fields["fit"] = fit;
+                fields["fit"] = if *held { json!(FitClass::Press) } else { fit };
                 "alignment_pin"
             }
             What::Dovetail {
@@ -658,26 +805,31 @@ impl Building<'_> {
         }
     }
 
-    /// Adds the bow-tie key as a part of its own, drawn beside the two
-    /// pieces and made for the same target as the first, and gives its id.
-    fn key(&mut self, meeting: &Meeting, key: Key) -> Result<String, ToolError> {
-        let part = format!("{}_key", self.input.id);
+    /// Adds the bow-tie key, or the loose pin, as a part of its own, drawn
+    /// beside the two pieces as it prints and made for the same target as
+    /// the first, and gives its id.
+    fn loose(&mut self, meeting: &Meeting, loose: Loose) -> Result<String, ToolError> {
+        let word = match loose {
+            Loose::Key(_) => "key",
+            Loose::Pin(_) => "pin",
+        };
+        let part = format!("{}_{word}", self.input.id);
         if self.after.part(&part).is_some() {
             return Err(ToolError::invalid(
                 "id",
                 format!(
-                    "the joint's key would be part {part:?}, and there is one already; pick \
+                    "the joint's {word} would be part {part:?}, and there is one already; pick \
                      another id"
                 ),
             ));
         }
-        // Two parts never share a name, and the key is called after its id.
+        // Two parts never share a name, and this one is called after its id.
         let name = display::from_id(&part);
         if let Some(other) = display::taken(&self.after, &part, &name) {
             return Err(ToolError::invalid(
                 "id",
                 format!(
-                    "the joint's key would be called {name:?}, as part {other:?} is; pick \
+                    "the joint's {word} would be called {name:?}, as part {other:?} is; pick \
                      another id"
                 ),
             ));
@@ -698,42 +850,37 @@ impl Building<'_> {
         self.change = std::mem::take(&mut self.change).then(&empty);
 
         let (a, b) = (meeting.a.bbox, meeting.b.bbox);
-        let reach = key.reach_mm;
-        let (waist, end) = (reach / 2.0, plan::key_width_mm(reach) / 2.0);
-        let x = tidy((a[1][0].max(b[1][0]) + ASIDE_MM + reach).ceil());
+        let beside = a[1][0].max(b[1][0]) + ASIDE_MM;
         let y = tidy(((a[0][1] + a[1][1]) / 2.0).round());
-        let corners = [
-            (0.0, -waist),
-            (reach, -end),
-            (reach, end),
-            (0.0, waist),
-            (-reach, end),
-            (-reach, -end),
-        ];
-        let sides = ["flank_a", "end_a", "flank_b", "flank_c", "end_b", "flank_d"];
-        let entities: Value = sides
-            .iter()
-            .enumerate()
-            .map(|(i, side)| {
-                let at = |(dx, dy): (f64, f64)| [step(x + dx), step(y + dy)];
-                json!({
-                    "id": side,
-                    "line": {
-                        "from_mm": at(corners[i]),
-                        "to_mm": at(corners[(i + 1) % corners.len()]),
-                    }
-                })
-            })
-            .collect();
+        let (plane, entities, long) = match loose {
+            Loose::Key(key) => {
+                let x = tidy((beside + key.reach_mm).ceil());
+                (
+                    json!({ "plane": "XY" }),
+                    key_outline(key, [x, y]),
+                    key.thickness_mm,
+                )
+            }
+            // Drawn on XZ, whose normal looks along -Y: the pin lies on its
+            // flat, along Y, with its middle at `y`.
+            Loose::Pin(pin) => {
+                let x = tidy((beside + pin.diameter_mm / 2.0).ceil());
+                (
+                    json!({ "plane": "XZ", "offset_mm": tidy(-y - pin.length_mm / 2.0) }),
+                    pin_outline(pin, x),
+                    pin.length_mm,
+                )
+            }
+        };
         let mut sketch = Map::new();
-        sketch.insert("on".into(), json!({ "plane": "XY" }));
+        sketch.insert("on".into(), plane);
         sketch.insert("entities".into(), entities);
         self.put(&part, "outline", "sketch", sketch)?;
         let mut extrude = Map::new();
         extrude.insert("profile".into(), json!("outline"));
-        extrude.insert("distance_mm".into(), json!(key.thickness_mm));
+        extrude.insert("distance_mm".into(), json!(long));
         extrude.insert("operation".into(), json!("new"));
-        self.put(&part, "key", "extrude", extrude)?;
+        self.put(&part, word, "extrude", extrude)?;
         Ok(part)
     }
 
@@ -743,9 +890,9 @@ impl Building<'_> {
     fn outcome(
         self,
         model: &ProjectState,
-        cut: &Cut,
+        meeting: &Meeting,
         joint: &Joint,
-        print: Vec<Printed>,
+        (needs_support, print): (Vec<Side>, Vec<Printed>),
     ) -> Result<Outcome, ToolError> {
         let count = counted(joint.count);
         let mut buy = Vec::new();
@@ -799,9 +946,10 @@ impl Building<'_> {
         let mut outcome = Outcome::measured(&JointMeasure {
             kind: self.input.kind,
             count,
-            in_place: cut.in_place,
+            in_place: meeting.cut.in_place,
             adds_mm: joint.adds_mm,
             adds_b_mm: (joint.adds_b_mm > 0.0).then_some(joint.adds_b_mm),
+            needs_support,
             glue: self.input.kind.rule().facts().glue.into(),
             added: self
                 .ids
@@ -825,4 +973,45 @@ impl Building<'_> {
 /// `mm` to the micrometre, and no minus zero.
 fn tidy(mm: f64) -> f64 {
     step(mm) + 0.0
+}
+
+/// The outline of a bow-tie key round `at`, narrow in its middle.
+fn key_outline(key: Key, [x, y]: P) -> Value {
+    let reach = key.reach_mm;
+    let (waist, end) = (reach / 2.0, plan::key_width_mm(reach) / 2.0);
+    let corners = [
+        (0.0, -waist),
+        (reach, -end),
+        (reach, end),
+        (0.0, waist),
+        (-reach, end),
+        (-reach, -end),
+    ];
+    let sides = ["flank_a", "end_a", "flank_b", "flank_c", "end_b", "flank_d"];
+    sides
+        .iter()
+        .enumerate()
+        .map(|(i, side)| {
+            let at = |(dx, dy): (f64, f64)| [step(x + dx), step(y + dy)];
+            json!({
+                "id": side,
+                "line": {
+                    "from_mm": at(corners[i]),
+                    "to_mm": at(corners[(i + 1) % corners.len()]),
+                }
+            })
+        })
+        .collect()
+}
+
+/// The section of a loose pin that lies on its flat, `x` along the plate.
+fn pin_outline(pin: PinSize, x: f64) -> Value {
+    let r = pin.diameter_mm / 2.0;
+    let half = step((r * r - pin.flat_mm * pin.flat_mm).sqrt());
+    let (from, to) = ([step(x - half), 0.0], [step(x + half), 0.0]);
+    json!([
+        { "id": "flat", "line": { "from_mm": from, "to_mm": to } },
+        { "id": "round", "arc": { "from_mm": to, "to_mm": from,
+                                  "through_mm": [x, step(pin.flat_mm + r)] } },
+    ])
 }

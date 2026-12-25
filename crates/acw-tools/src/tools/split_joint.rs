@@ -32,7 +32,8 @@ pub struct SplitJointInput {
     pub end: SplitEnd,
     pub on: FaceRef,
     pub at: Vec<JointPoint>,
-    pub length_mm: PositiveLength,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub length_mm: Option<PositiveLength>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub width_mm: Option<PositiveLength>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

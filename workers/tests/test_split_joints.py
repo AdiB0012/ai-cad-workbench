@@ -156,6 +156,34 @@ def test_arcs_make_a_head_that_locks() -> None:
     assert main(result)["bbox_mm"]["max"][0] == pytest.approx(middle + 3.0, abs=1e-6)
 
 
+def test_a_cone_is_turned_about_its_point_and_centres_in_its_hole() -> None:
+    # Half a section from the axis outward: 6 mm wide at the face, 2 mm high
+    # and 2 mm wide at the tip. The hole keeps 0.2 mm all round.
+    def turned(end: str, on: str, v: float, half: list[dict[str, Any]]) -> dict[str, Any]:
+        feature = joint(end, on, [("a", -20.0, v, 0.0), ("b", 20.0, v, 90.0)], half, 0.0)
+        del feature["length_mm"], feature["extend_mm"]
+        return {**feature, "turned": True}
+
+    gap = 0.2
+    wider = gap * math.sqrt(2.0)
+    cones = left(turned("plug", LEFT, 3.0, [
+        corner(0.0, 0.0), corner(3.0, 0.0, "outer"), corner(1.0, 2.0, "top"), corner(0.0, 2.0)]))
+    holes = right(turned("socket", RIGHT, -3.0, [
+        corner(0.0, 0.0), corner(3.0 + wider, 0.0, "wall"),
+        corner(1.0 + wider - gap, 2.0 + gap, "floor"), corner(0.0, 2.0 + gap)]))
+    a, b = main(rebuild_part(cones)), main(rebuild_part(holes))
+    frustum = math.pi * 2.0 / 3.0 * (9.0 + 3.0 + 1.0)
+    assert a["volume_mm3"] == pytest.approx(BLOCK_MM3 + 2 * frustum, rel=1e-6)
+    assert a["bbox_mm"]["max"][0] == pytest.approx(2.0, abs=1e-6)
+    for names, faces in [(a["names"], ("outer", "top")), (b["names"], ("wall", "floor"))]:
+        for face in faces:
+            assert (names[f"j[a].{face}"], names[f"j[b].{face}"]) == (1, 1), face
+    assert clash_mm3(cones, holes) == pytest.approx(0.0, abs=1e-6)
+    flank, wall = named(cones, "j[a].outer")[0], named(holes, "j[a].wall")[0]
+    apart = BRepExtrema_DistShapeShape(flank, wall).Value()
+    assert apart == pytest.approx(gap, abs=1e-6)
+
+
 def test_a_tab_stands_off_the_other_wall_and_behind_its_own() -> None:
     # On the top edge of the plate: 1 mm inside it, 0.2 mm off, 2 mm thick.
     strip = [corner(0.0, -10.0), corner(0.0, 0.0), corner(1.2, 0.0, "side[back]"),

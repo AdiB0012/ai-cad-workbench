@@ -2,30 +2,31 @@
 // from the core's own answer for two plates of 60 x 80 x 5 mm that meet on
 // their long side, made for PLA on a P1S. Every cut of the mock is that one:
 // it is test data, no geometry (AD-04).
-import type { AddedJoint, JointKind, JointOption, SuggestedJoints } from './types';
+import type { AddedJoint, JointKind, JointOption, JointSide, SuggestedJoints } from './types';
 
 type Facts = Omit<JointOption, 'kind' | 'fits' | 'recommended'>;
+const BOTH = ['a', 'b'] satisfies JointSide[];
 const glued = { comes_apart: false, glue: 'needed', screws: false, avoid: false } as const;
 const loose = { comes_apart: true, glue: 'none', screws: false, avoid: false } as const;
 
 const ON_A_PLATE: Record<JointKind, Facts> = {
-  screw_flange: { ...loose, strength: 3, screws: true, count: 2, adds_mm: 4.5 },
-  pins: { ...glued, strength: 2, count: 2, adds_mm: 4 },
-  glue_tabs: { ...glued, strength: 2, count: 2, adds_mm: 10 },
-  lap: { ...glued, strength: 3, count: 1, adds_mm: 15 },
-  scarf: { ...glued, strength: 3, count: 1, adds_mm: 11.196 },
-  finger: { ...glued, strength: 2, count: 6, adds_mm: 6 },
-  puzzle: { ...loose, strength: 1, glue: 'for_strength', count: 2, adds_mm: 12.326 },
-  bow_tie: { ...loose, strength: 1, glue: 'for_strength', count: 2, adds_mm: 0 },
-  dovetail: { ...loose, strength: 2, count: 2, adds_mm: 3 },
+  screw_flange: { ...loose, strength: 3, screws: true, count: 2, adds_mm: 2, needs_support: [], needs_support_flipped: BOTH, widest_screw: 'M4' },
+  pins: { ...glued, strength: 2, count: 2, adds_mm: 0, needs_support: [] },
+  glue_tabs: { ...glued, strength: 2, count: 2, adds_mm: 10, needs_support: ['a'], needs_support_flipped: ['a'] },
+  lap: { ...glued, strength: 3, count: 1, adds_mm: 15, needs_support: ['a'], needs_support_flipped: ['b'] },
+  scarf: { ...glued, strength: 3, count: 1, adds_mm: 10.45, needs_support: ['a'], needs_support_flipped: ['b'] },
+  finger: { ...glued, strength: 2, count: 6, adds_mm: 6, needs_support: [] },
+  puzzle: { ...loose, strength: 1, glue: 'for_strength', count: 2, adds_mm: 12.326, needs_support: [] },
+  bow_tie: { ...loose, strength: 1, glue: 'for_strength', count: 2, adds_mm: 0, needs_support: [], needs_support_flipped: BOTH },
+  dovetail: { ...loose, strength: 2, count: 2, adds_mm: 3, needs_support: [] },
   slide_catch: { ...loose, strength: 2, why_not: 'too_thin', least_mm: 10 },
   v_guide: { ...loose, strength: 1, why_not: 'too_thin', least_mm: 8 },
-  tongue_groove: { ...loose, strength: 1, glue: 'for_strength', avoid: true, count: 1, adds_mm: 1.667 },
+  tongue_groove: { ...loose, strength: 1, glue: 'for_strength', avoid: true, count: 1, adds_mm: 1.667, needs_support: BOTH },
 };
 
 /** What `suggest_joints` measures on the mock's cut. */
 export function mockSuggested(comesApart: unknown): SuggestedJoints {
-  const best: JointKind = comesApart === false ? 'scarf' : 'screw_flange';
+  const best: JointKind = comesApart === false ? 'pins' : 'screw_flange';
   return {
     thickness_mm: 5,
     length_mm: 80,
@@ -42,10 +43,10 @@ export function mockSuggested(comesApart: unknown): SuggestedJoints {
 /** The features each side of a joint gets, as the end of their id and their type; the core's own names. */
 const ENDS: Partial<Record<JointKind, [[string, string][], [string, string][]]>> = {
   screw_flange: [
-    [['head_lugs', 'split_joint'], ['screw_holes', 'hole'], ['pins', 'alignment_pin']],
-    [['insert_lugs', 'split_joint'], ['inserts', 'hole'], ['pin_holes', 'alignment_pin']],
+    [['head_lugs', 'split_joint'], ['screw_holes', 'hole'], ['cones', 'split_joint']],
+    [['insert_lugs', 'split_joint'], ['inserts', 'hole'], ['cone_holes', 'split_joint']],
   ],
-  pins: [[['pins', 'alignment_pin']], [['pin_holes', 'alignment_pin']]],
+  pins: [[['holes_a', 'alignment_pin']], [['holes_b', 'alignment_pin']]],
 };
 
 /** The features `add_joint` writes for joint `id`, for piece `a` and for piece `b`, as id and type. */
@@ -54,8 +55,16 @@ export function mockJointFeatures(kind: JointKind, id: string): [string, string]
   return ends.map((side) => side.map(([end, type]): [string, string] => [`${id}_${end}`, type]));
 }
 
+/** The part of its own that a joint of `kind` brings, by the end of its id. */
+export const mockLoosePart: Partial<Record<JointKind, string>> = { bow_tie: 'key', pins: 'pin' };
+
 /** What `add_joint` measures: the joint, and what it takes besides the pieces. */
-export function mockAdded(kind: JointKind, count: number | undefined, screw: string, added: AddedJoint['added'], key: string | null): AddedJoint {
+export function mockAdded(
+  kind: JointKind,
+  { count, screw, flip }: { count: number | undefined; screw: string; flip: boolean },
+  added: AddedJoint['added'],
+  loosePart: string | null,
+): AddedJoint {
   const facts = ON_A_PLATE[kind];
   const places = count ?? facts.count ?? 1;
   return {
@@ -63,6 +72,7 @@ export function mockAdded(kind: JointKind, count: number | undefined, screw: str
     count: places,
     in_place: true,
     adds_mm: facts.adds_mm ?? 0,
+    needs_support: (flip ? facts.needs_support_flipped : undefined) ?? facts.needs_support ?? [],
     glue: facts.glue,
     added,
     buy: facts.screws
@@ -71,7 +81,7 @@ export function mockAdded(kind: JointKind, count: number | undefined, screw: str
           { what: 'heat_insert', size: `${screw}x5.7`, count: places },
         ]
       : [],
-    print: key === null ? [] : [{ part: key, count: places }],
+    print: loosePart === null ? [] : [{ part: loosePart, count: places }],
     fit_sources: ['default:bambu-lab-p1s/pla'],
   };
 }
