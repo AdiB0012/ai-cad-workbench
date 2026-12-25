@@ -1,0 +1,275 @@
+{
+  "features": [
+    {
+      "body": "main",
+      "entities": [
+        {
+          "id": "arm.south",
+          "line": {
+            "from_mm": [
+              -1.0090091910000396,
+              22.174774265209194
+            ],
+            "to_mm": [
+              68.99099080901203,
+              -2.8252257347791936
+            ]
+          }
+        },
+        {
+          "arc": {
+            "from_mm": [
+              68.99099080901203,
+              -2.8252257347791936
+            ],
+            "through_mm": [
+              72.82522573479105,
+              -1.009009190988193
+            ],
+            "to_mm": [
+              71.00900919100005,
+              2.8252257347908074
+            ]
+          },
+          "id": "arm.east"
+        },
+        {
+          "id": "arm.north",
+          "line": {
+            "from_mm": [
+              71.00900919100005,
+              2.8252257347908074
+            ],
+            "to_mm": [
+              1.0090091909879604,
+              27.825225734779195
+            ]
+          }
+        },
+        {
+          "arc": {
+            "from_mm": [
+              1.0090091909879604,
+              27.825225734779195
+            ],
+            "through_mm": [
+              -2.82522573479104,
+              26.009009190988195
+            ],
+            "to_mm": [
+              -1.0090091910000396,
+              22.174774265209194
+            ]
+          },
+          "id": "arm.west"
+        }
+      ],
+      "hash": "dcf0e8ce23555e9fbb8362c6b4907d0a7cb03fffc210c5da0ed7c6d2c2563588",
+      "id": "rear_line",
+      "on": {
+        "offset_mm": 0.0,
+        "plane": "XY"
+      },
+      "type": "sketch"
+    },
+    {
+      "body": "main",
+      "direction": "normal",
+      "distance_mm": 5.0,
+      "hash": "dac32916b8aafb91bc7b36228cac591b3cd61dd4b23da7841b8bb1b3ee61661e",
+      "id": "rear_arm",
+      "operation": "new",
+      "profile": "rear_line",
+      "type": "extrude"
+    },
+    {
+      "body": "main",
+      "entities": [
+        {
+          "id": "arm.south",
+          "line": {
+            "from_mm": [
+              1.0090091909879604,
+              -27.825225734779195
+            ],
+            "to_mm": [
+              71.00900919100005,
+              -2.8252257347908074
+            ]
+          }
+        },
+        {
+          "arc": {
+            "from_mm": [
+              71.00900919100005,
+              -2.8252257347908074
+            ],
+            "through_mm": [
+              72.82522573479105,
+              1.009009190988193
+            ],
+            "to_mm": [
+              68.99099080901203,
+              2.8252257347791936
+            ]
+          },
+          "id": "arm.east"
+        },
+        {
+          "id": "arm.north",
+          "line": {
+            "from_mm": [
+              68.99099080901203,
+              2.8252257347791936
+            ],
+            "to_mm": [
+              -1.0090091910000396,
+              -22.174774265209194
+            ]
+          }
+        },
+        {
+          "arc": {
+            "from_mm": [
+              -1.0090091910000396,
+              -22.174774265209194
+            ],
+            "through_mm": [
+              -2.82522573479104,
+              -26.009009190988195
+            ],
+            "to_mm": [
+              1.0090091909879604,
+              -27.825225734779195
+            ]
+          },
+          "id": "arm.west"
+        }
+      ],
+      "hash": "90076485e1b8dfdeb2b72a0434f81e6f895d34f6dbc42cc40ad236b8be976485",
+      "id": "front_line",
+      "on": {
+        "offset_mm": 0.0,
+        "plane": "XY"
+      },
+      "type": "sketch"
+    },
+    {
+      "body": "main",
+      "direction": "normal",
+      "distance_mm": 5.0,
+      "hash": "57a6d97370ebd5411260c3d58069c301a067781e2ba53b1c69ba02b27a19b8ce",
+      "id": "front_arm",
+      "operation": "add",
+      "profile": "front_line",
+      "type": "extrude"
+    },
+    {
+      "body": "main",
+      "entities": [
+        {
+          "circle": {
+            "centre_mm": [
+              0.0,
+              25.0
+            ],
+            "d_mm": 9.0
+          },
+          "id": "rear"
+        },
+        {
+          "circle": {
+            "centre_mm": [
+              0.0,
+              -25.0
+            ],
+            "d_mm": 9.0
+          },
+          "id": "front"
+        },
+        {
+          "circle": {
+            "centre_mm": [
+              70.0,
+              0.0
+            ],
+            "d_mm": 13.0
+          },
+          "id": "outer"
+        }
+      ],
+      "hash": "d9ce7e92f238a8b21954dfd2201edf5a04ce00310748b599500aee690053a33a",
+      "id": "eye_outline",
+      "on": {
+        "offset_mm": 0.0,
+        "plane": "XY"
+      },
+      "type": "sketch"
+    },
+    {
+      "body": "main",
+      "direction": "normal",
+      "distance_mm": 5.0,
+      "hash": "dc07036347198bd5b810cea4113a3fab00f234b5658a911021bc9a196c4fa68e",
+      "id": "eyes",
+      "operation": "add",
+      "profile": "eye_outline",
+      "type": "extrude"
+    },
+    {
+      "body": "main",
+      "diameter_mm": 3.2,
+      "hash": "7f003bed616c96768ddc8368b00c6b00082d9e6f7ebb562a272f5136fdefa6dc",
+      "id": "pins",
+      "kind": "plain",
+      "on": {
+        "expect": "one",
+        "face": "eyes.end"
+      },
+      "points": [
+        {
+          "at_mm": [
+            0.0,
+            25.0
+          ],
+          "id": "rear"
+        },
+        {
+          "at_mm": [
+            0.0,
+            -25.0
+          ],
+          "id": "front"
+        }
+      ],
+      "through": true,
+      "type": "hole"
+    },
+    {
+      "body": "main",
+      "edges": [
+        {
+          "edge": [
+            "rear_arm.end",
+            "rear_arm.side[arm.north]"
+          ],
+          "expect": "one",
+          "id": "rear"
+        },
+        {
+          "edge": [
+            "front_arm.end",
+            "front_arm.side[arm.south]"
+          ],
+          "expect": "one",
+          "id": "front"
+        }
+      ],
+      "hash": "aa461f258efb79a2cc814d0693ad1e622bee5e1dca5bbf074cd897c7c5cb0932",
+      "id": "soft",
+      "radius_mm": 1.0,
+      "type": "fillet"
+    }
+  ],
+  "part": "wishbone"
+}

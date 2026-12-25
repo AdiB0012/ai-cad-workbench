@@ -161,7 +161,7 @@ test('the first start leads from the printer to a motor mount for the slicer and
   await expect(guide(page)).toContainText('on the same plate as the part');
   await button(page, 'Enter the results…').click();
   const wizard = settings(page).getByRole('region', { name: 'Calibration', exact: true });
-  await expect(wizard).toContainText('Print it in PLA on the Bambu Lab P1P');
+  await expect(wizard).toContainText('Print its three pieces in PLA on the Bambu Lab P1P');
   for (const [row, fits] of [
     ['Printed peg', PEG],
     ['6 mm steel pin', STEEL],

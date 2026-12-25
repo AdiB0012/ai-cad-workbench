@@ -106,7 +106,8 @@ const SAID_ONCE: [&str; 9] = [
 /// Takes out of the shared definitions what the instructions say once for
 /// all of them (F-307): what an id, a face's name and an intent look like,
 /// and that a number may be an expression. The limits of a number stay. What
-/// a base plane or a base axis is, its names say.
+/// a base plane or a base axis is, its names say, and what a line, an arc and
+/// a circle take, their fields.
 fn say_once(catalogue: &mut Value) {
     let Some(defs) = catalogue["$defs"].as_object_mut() else {
         return;
@@ -134,6 +135,14 @@ fn say_once(catalogue: &mut Value) {
     }
     if let Some(Value::Object(face)) = defs.get_mut("face_ref") {
         face.remove("description");
+    }
+    for name in ["line", "arc", "circle"] {
+        if let Some(Value::Object(curve)) = defs
+            .get_mut("entity")
+            .and_then(|def| def.pointer_mut(&format!("/properties/{name}")))
+        {
+            curve.remove("description");
+        }
     }
     for name in ["face_ref", "named_edge_ref"] {
         if let Some(Value::Object(expect)) = defs
@@ -175,6 +184,8 @@ fn entities_as_added(schema: &mut Value) {
 ///   no other field is allowed, a number's storage format, that a text or a
 ///   list is not empty, the pattern of a word its description shows, and a
 ///   limit so high ([`FAR`]) that a call seldom gets there.
+/// - A choice between ways to give a thing names the fields each way takes,
+///   not those it rules out.
 /// - A description is one line, without the documents it points to
 ///   ([`without_references`]).
 fn shortened(schema: Value) -> Value {
@@ -184,6 +195,11 @@ fn shortened(schema: Value) -> Value {
     let mut out = Map::new();
     for (key, value) in map {
         let value = match (key.as_str(), value) {
+            ("properties", Value::Object(fields))
+                if !fields.is_empty() && fields.values().all(|field| *field == false) =>
+            {
+                continue;
+            }
             // The input's fields by name: a field may be called `format`.
             ("properties", Value::Object(fields)) => Value::Object(
                 fields
@@ -604,6 +620,15 @@ mod tests {
             entity["polygon"]["oneOf"],
             json!([{ "required": ["across_flats_mm"] }, { "required": ["across_corners_mm"] }])
         );
+        // A choice names what each way takes, not what it rules out.
+        assert_eq!(
+            entity["slot"]["oneOf"],
+            json!([
+                { "required": ["from_mm", "to_mm"] },
+                { "required": ["centre_mm", "between_centres_mm"] }
+            ])
+        );
+        assert!(entity["line"].get("description").is_none());
         for tool in offered(Phase::Act) {
             let text = tool.input_schema.to_string();
             for said in [

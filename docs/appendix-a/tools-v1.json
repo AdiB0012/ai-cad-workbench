@@ -417,9 +417,30 @@
         "slot": {
           "type": "object",
           "required": [
-            "centre_mm",
-            "between_centres_mm",
             "width_mm"
+          ],
+          "oneOf": [
+            {
+              "required": [
+                "centre_mm",
+                "between_centres_mm"
+              ],
+              "properties": {
+                "from_mm": false,
+                "to_mm": false
+              }
+            },
+            {
+              "required": [
+                "from_mm",
+                "to_mm"
+              ],
+              "properties": {
+                "centre_mm": false,
+                "between_centres_mm": false,
+                "angle_deg": false
+              }
+            }
           ],
           "additionalProperties": false,
           "properties": {
@@ -429,11 +450,17 @@
             "between_centres_mm": {
               "$ref": "#/$defs/positive_length_mm"
             },
-            "width_mm": {
-              "$ref": "#/$defs/positive_length_mm"
-            },
             "angle_deg": {
               "$ref": "#/$defs/angle_deg"
+            },
+            "from_mm": {
+              "$ref": "#/$defs/point_mm"
+            },
+            "to_mm": {
+              "$ref": "#/$defs/point_mm"
+            },
+            "width_mm": {
+              "$ref": "#/$defs/positive_length_mm"
             }
           }
         },
@@ -3341,7 +3368,7 @@
         "core"
       ],
       "feature_type": "sketch",
-      "summary": "A sketch on a base plane or a planar face. Its entities each carry an id. Draw a rectangle, a slot, a regular polygon or a circle as one entity, and other outlines from lines and arcs (Appendix B, 4.2).",
+      "summary": "A sketch on a base plane or a planar face. Draw a rectangle, a slot, a regular polygon or a circle as one entity, and other outlines from lines and arcs (Appendix B, 4.2).",
       "requirements": [
         "F-101",
         "F-106"

@@ -1,6 +1,6 @@
 # Fit-test coupon: R0 spike
 
-Ticket ACW-16. Spike code only: never shipped. In R1 the calibration wizard prints its own coupon (F-501); this one gives it real numbers to start from.
+Ticket ACW-16. Spike code only: never shipped. In R1 the calibration wizard prints its own coupon (F-501), with the same steps and the same peg. Print that one: here the peg and the key share a base, so the key goes only into the slots at the plate's ends, and the peg only with the piece turned a quarter (ACW-225).
 
 The coupon measures which clearance gives a press, a sliding and a loose fit on your printer, per material, and how much its holes shrink. The steps are the test's design, not fit data.
 

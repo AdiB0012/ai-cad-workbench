@@ -100,6 +100,28 @@ test('the wizard saves the coupon, previews the report and saves the calibration
   expect(outside).toEqual([]);
 });
 
+test('step 2 shows how each piece is tried and what each fit feels like', async ({ page }) => {
+  const { errors } = await open(page);
+  await openCalibration(page);
+  await settings(page).getByRole('button', { name: 'Calibrate…' }).click();
+  const step = wizard(page);
+  await expect(step).toContainText('Start at 00, the tightest hole, and go on to 40.');
+  await expect(step).toContainText('15 means 0.15 mm');
+  const tries = step.getByRole('listitem');
+  await expect(tries.locator('strong')).toHaveText(['Printed peg', '6 mm steel pin', 'Printed key']);
+  // Each has its picture, with the numbers of the coupon's columns on it, all at one size.
+  await expect(tries.locator('svg')).toHaveCount(3);
+  for (const picture of await tries.locator('svg').all()) {
+    await expect(picture.locator('text')).toHaveText(['10', '15', '20']);
+    expect((await picture.boundingBox())?.height).toBe(150);
+  }
+  // The four fits stand there by the names the report's lists use.
+  await expect(step.getByRole('term')).toHaveText(['No fit', 'Press', 'Sliding', 'Loose']);
+  const options = step.getByLabel('Printed peg in the 0.00 mm hole').getByRole('option');
+  await expect(options).toHaveText(['–', 'No fit', 'Press', 'Sliding', 'Loose']);
+  expect(errors).toEqual([]);
+});
+
 test('a report the rules refuse says why and cannot be saved', async ({ page }) => {
   const { errors } = await open(page);
   await openCalibration(page);
@@ -184,6 +206,22 @@ test.describe('in German', () => {
     const wizard = dialog.getByRole('region', { name: 'Kalibrierung', exact: true });
     await expect(wizard.getByLabel('Gedruckter Stift im Loch mit 0,05 mm')).toBeVisible();
     await expect(wizard.getByRole('row', { name: /^05/ })).toContainText('0,05 mm je Seite');
+  });
+
+  test('step 2 says the same', async ({ page }) => {
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Einstellungen', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'Einstellungen' });
+    await dialog.getByRole('button', { name: 'Drucker und Kalibrierung' }).click();
+    await dialog.getByRole('button', { name: 'Kalibrieren…' }).click();
+    const step = dialog.getByRole('region', { name: 'Kalibrierung', exact: true });
+    await expect(step).toContainText('15 heißt 0,15 mm');
+    await expect(step.getByRole('listitem').locator('strong')).toHaveText([
+      'Gedruckter Stift',
+      'Stahlstift 6 mm',
+      'Gedruckte Feder',
+    ]);
+    await expect(step.getByRole('term')).toHaveText(['Passt nicht', 'Pressen', 'Gleiten', 'Locker']);
   });
 });
 

@@ -11,15 +11,16 @@
   import { t } from '../lib/i18n/index.svelte';
   import { partName } from '../lib/names.svelte';
   import { afterwards, asks, freeJointId, holds, inputFor, jointName, listed, mm, MOST_PLACES, needs, pickedOf, strengthName, whyNot, type Apart } from '../lib/joints/choice';
+  import { jointPicture } from '../lib/joints/pictures';
   import type { Piece } from '../lib/joints/pieces';
   import { fieldName, optionName } from '../lib/menu/actions';
   import type { EditMenu } from '../lib/menu/edit-menu.svelte';
   import type { View } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
   import EditResultLine from './EditResultLine.svelte';
-  import JointPicture from './JointPicture.svelte';
   import Modal from './Modal.svelte';
   import Notice from './Notice.svelte';
+  import SolidPicture from './SolidPicture.svelte';
   import Working from './Working.svelte';
 
   let { a, b }: { a: Piece; b: Piece } = $props();
@@ -262,7 +263,7 @@
                     disabled={!joint.fits || sending}
                     onchange={() => pick(joint.kind)}
                   />
-                  <span class="picture"><JointPicture kind={joint.kind} /></span>
+                  <span class="picture"><SolidPicture picture={jointPicture(joint.kind)} /></span>
                   <span class="name">{jointName(joint.kind)}</span>
                   {#if joint.fits}
                     <span class="facts" title={t('joint.strengthTitle')}>

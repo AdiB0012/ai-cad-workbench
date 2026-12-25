@@ -932,6 +932,63 @@ fn a_shape_is_one_entity_by_its_sizes() {
     );
 }
 
+/// ACW-208: an arm between two eyes is given by its two ends. It follows the
+/// parameter an eye moves by, and an edit moves one end and keeps the other.
+#[test]
+fn a_slot_from_point_to_point_follows_its_ends() {
+    let mut path = project(Box::new(Kernel::default()));
+    let reach = json!({ "name": "reach", "value": "70 mm" });
+    assert!(hand(&mut path, "set_parameter", reach).ok);
+    let arm = |to: Value| json!({ "id": "arm", "slot": { "from_mm": [0, 25], "to_mm": to, "width_mm": 6 } });
+    let sketch = json!({
+        "part": "plate", "id": "rear_line", "intent": "The rear arm, from eye to eye",
+        "on": { "plane": "XY" },
+        "entities": [arm(json!([{ "expr": "reach" }, 0]))]
+    });
+    let added = hand(&mut path, "add_sketch", sketch);
+    assert!(added.ok, "{added:?}");
+    let measured = added.measure["area_mm2"].as_f64().unwrap();
+    let area = 70_f64.hypot(25.0) * 6.0 + std::f64::consts::PI * 9.0;
+    assert!((measured - area).abs() < 1e-6, "{measured}");
+    assert_eq!(
+        features(&path, "plate")[0]["entities"][0],
+        json!({ "id": "arm", "slot": { "from": ["0 mm", "25 mm"], "to": ["reach", "0 mm"],
+                "width": "6 mm" } })
+    );
+    let made = hand(
+        &mut path,
+        "add_extrude",
+        extrude("rear", "rear_line", json!(5), "new"),
+    );
+    let names = made.measure["faces_made"].clone();
+    assert!(
+        names.to_string().contains("rear.side[arm.north]"),
+        "{names}"
+    );
+
+    // The wheel goes out, and the arm with it.
+    let further = json!({ "name": "reach", "value": "78 mm" });
+    let set = hand(&mut path, "set_parameter", further);
+    assert!(set.ok, "{set:?}");
+    assert_eq!(set.measure["used_by"], json!(["plate/rear_line"]));
+
+    // One end moves by hand, and the arm's sides keep their names.
+    let edit = |to: Value| json!({ "part": "plate", "id": "rear_line", "upsert": [arm(to)] });
+    let swept = edit(json!([{ "expr": "reach" }, 12]));
+    let edited = hand(&mut path, "edit_sketch", swept);
+    assert!(edited.ok, "{edited:?}");
+    assert_eq!(
+        features(&path, "plate")[0]["entities"][0]["slot"],
+        json!({ "from": ["0 mm", "25 mm"], "to": ["reach", "12 mm"], "width": "6 mm" })
+    );
+
+    // An end on the other one leaves no arm.
+    let refused = hand(&mut path, "edit_sketch", edit(json!([0, 25])));
+    let refused = refused.error.unwrap();
+    assert_eq!(refused.field.as_deref(), Some("entities[0].slot.to"));
+    assert!(refused.message.contains("the same point"), "{refused}");
+}
+
 #[test]
 fn edit_sketch_refuses_what_it_cannot_do() {
     let mut path = sketched_plate();
