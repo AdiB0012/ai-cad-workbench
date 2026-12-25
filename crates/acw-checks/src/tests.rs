@@ -67,8 +67,10 @@ fn the_limits_come_from_the_rules_the_material_and_the_nozzle() {
     assert_eq!(limits.unknown(Check::MinWall), None);
     assert_eq!(limits.hole_max_d_mm, 6.35);
     assert_eq!(limits.bridge_max_span_mm, 10.0);
-    // Two 0.4 mm lines, and the thinnest layer the P1S draws with them.
-    assert_eq!((limits.max_ledge_mm, limits.min_gap_mm), (0.8, 0.08));
+    // Two 0.4 mm lines, one of them, and the thinnest layer the P1S draws
+    // with them.
+    assert_eq!((limits.max_ledge_mm, limits.max_rim_mm), (0.8, 0.4));
+    assert_eq!(limits.min_gap_mm, 0.08);
     assert_eq!(limits.corner_max_turn_deg, 45.0);
     // One and a half nozzles, and five.
     assert!((limits.text_detail_mm - 0.6).abs() < 1e-12);
@@ -224,7 +226,7 @@ fn the_reason_never_quotes_an_imported_printer_s_name() {
 #[test]
 fn the_worker_gets_the_limits_of_the_checks_it_measures() {
     let all = worker_request(&limits(), &Check::ALL).unwrap();
-    let hang = json!({ "max_deg": 45.0, "max_ledge_mm": 0.8, "min_gap_mm": 0.08 });
+    let hang = json!({ "max_deg": 45.0, "max_ledge_mm": 0.8, "max_rim_mm": 0.4, "min_gap_mm": 0.08 });
     assert_eq!(all["overhang"], hang);
     let with = |more: Value| {
         let mut limits = hang.as_object().unwrap().clone();

@@ -15,10 +15,14 @@ each what it is:
   direction that needs the shortest ones, as a slicer picks it;
 - an **overhang** is any other: something of it has nothing to be drawn to.
 
+A ledge too narrow to need support is no roof at all: `ledges.py` tells it by
+how far it juts out. An island and the top of a hole stay what they are,
+however narrow.
+
 It works on the part's skin (`skin.py`), +Z up, with the plate at the
 part's lowest point. The numbers it goes by come from the core (AD-04): the
-steepest overhang that prints by itself, how wide a line may jut out, and the
-smallest gap that a layer can leave open.
+steepest overhang that prints by itself, how far a ledge may jut out on one
+side and all round, and the smallest gap that a layer can leave open.
 
 The side of a letter of a text on a wall juts out of the wall, or lies back in
 it, as far as the text is deep. Where that is no more than a line may jut out
@@ -40,6 +44,7 @@ from typing import Literal
 
 import numpy as np
 
+from acw_geometry.ledges import Ledges, Lines
 from acw_geometry.skin import Skin, groups
 
 Kind = Literal["island", "hole", "bridge", "overhang"]
@@ -68,6 +73,9 @@ EDGE_WAYS = 24
 TURN_DEG = 15
 # A roof with more corners than this is measured on this many lines.
 MAX_LINES = 256
+# The mesh of a round face turns by at most 20 degrees from point to point. A
+# side whose ends face further apart than this runs along no such face.
+MAX_TURN_DEG = 45.0
 
 
 @dataclass(frozen=True)
@@ -76,6 +84,7 @@ class Hang:
 
     max_deg: float
     max_ledge_mm: float
+    max_rim_mm: float
     min_gap_mm: float
 
 
@@ -101,7 +110,7 @@ class Roofs:
 
     roofs: list[Roof]
     # The steepest overhang of the surface that is no steep island, no hole's
-    # top and no bridge, in degrees from the vertical.
+    # top, no bridge and no narrow ledge, in degrees from the vertical.
     steepest_deg: float
 
 
@@ -311,11 +320,11 @@ class _Pieces:
     # The triangles with a steep part, and the roof each belongs to.
     hanging: np.ndarray
     roof: np.ndarray
-    # The lines around the roofs, seen from above: where each starts and
-    # ends, whether the part holds it there, and its roof.
-    lines: np.ndarray
-    held: np.ndarray
-    line_roof: np.ndarray
+    # The lines around the roofs, and the roofs' surface as triangles seen
+    # from above, each with its roof.
+    lines: Lines
+    pieces: np.ndarray
+    piece_roof: np.ndarray
 
     @staticmethod
     def of(skin: Skin, angle: np.ndarray, steep: np.ndarray, hanging: np.ndarray,
@@ -342,7 +351,8 @@ class _Pieces:
         # Around a roof run the stretches its neighbours do not share, ...
         start, end = points, points[:, [1, 2, 0]]
         kept = _held_across(skin, hanging, other, side, met, lowest)
-        lines, held, which = [], [], []
+        bulge = _bulge(skin, points, other, side, met)
+        around = []
         none = near_low >= near_high
         for from_, to in ((low, np.where(none, high, np.minimum(high, near_low))),
                           (np.where(none, high, np.maximum(low, near_high)), high)):
@@ -350,13 +360,17 @@ class _Pieces:
             t, k = np.nonzero(some)
             f, g = from_[some][:, None], to[some][:, None]
             p, q = start[t, k], end[t, k]
-            lines.append(np.concatenate([(p + f * (q - p))[:, :2], (p + g * (q - p))[:, :2]], axis=1))
-            held.append(kept[t, k])
-            which.append(roof[t])
+            # A piece of a side is as good as straight.
+            whole = (f <= 0.0) & (g >= 1.0)
+            around.append(_lines(p + f * (q - p), p + g * (q - p), np.where(whole, bulge[t, k], 0.0),
+                                 kept[t, k], roof[t]))
         # ... and the lines where its own surface gets less steep.
-        cut = np.flatnonzero(s.any(axis=1) & ~s.all(axis=1))
+        full = s.all(axis=1)
+        pieces, piece_roof = [points[full][:, :, :2]], [roof[full]]
+        cut = np.flatnonzero(s.any(axis=1) & ~full)
         if len(cut):
-            odd = np.where(s[cut].sum(axis=1) == 1, s[cut].argmax(axis=1), (~s[cut]).argmax(axis=1))
+            one = s[cut].sum(axis=1) == 1
+            odd = np.where(one, s[cut].argmax(axis=1), (~s[cut]).argmax(axis=1))
             row = np.arange(len(cut))
             ends = []
             for step in (1, 2):
@@ -368,11 +382,15 @@ class _Pieces:
             z = points[cut][:, :, 2]
             less = ~s[cut]
             below = (z * less).sum(axis=1) / less.sum(axis=1) < (ends[0][:, 2] + ends[1][:, 2]) / 2.0
-            lines.append(np.concatenate([ends[0][:, :2], ends[1][:, :2]], axis=1))
-            held.append(below)
-            which.append(roof[cut])
-        return _Pieces(skin, angle, steep, _lying(skin, limit), hanging, roof, np.concatenate(lines),
-                       np.concatenate(held), np.concatenate(which))
+            around.append(_lines(ends[0], ends[1], np.zeros((len(cut), 2)), below, roof[cut]))
+            # What is steep of such a triangle is its odd corner, or all but
+            # that one.
+            c, d, e = (points[cut][row, (odd + step) % 3] for step in range(3))
+            for of, corners in ((one, (c, *ends)), (~one, (ends[0], d, e)), (~one, (ends[0], e, ends[1]))):
+                pieces.append(np.stack(corners, axis=1)[of][:, :, :2])
+                piece_roof.append(roof[cut][of])
+        return _Pieces(skin, angle, steep, _lying(skin, limit), hanging, roof, Lines.joined(around),
+                       np.concatenate(pieces), np.concatenate(piece_roof))
 
     def roofs(self, hang: Hang, first: np.ndarray) -> Iterator[Roof]:
         """Each roof, in the order of its first triangle. `first` marks the
@@ -380,9 +398,10 @@ class _Pieces:
         skin = self.skin
         order = np.argsort(self.roof, kind="stable")
         numbers, begin = np.unique(self.roof[order], return_index=True)
-        line_order = np.argsort(self.line_roof, kind="stable")
-        line_begin = np.searchsorted(self.line_roof[line_order], numbers)
-        line_end = np.searchsorted(self.line_roof[line_order], numbers, side="right")
+        line_order = np.argsort(self.lines.roof, kind="stable")
+        line_begin = np.searchsorted(self.lines.roof[line_order], numbers)
+        line_end = np.searchsorted(self.lines.roof[line_order], numbers, side="right")
+        narrow = Ledges(self.lines, self.pieces, self.piece_roof, hang.max_ledge_mm, hang.max_rim_mm).narrow()
         for i, own in enumerate(np.split(order, begin[1:])):
             triangles = self.hanging[own]
             faces = np.unique(skin.face_of[triangles])
@@ -396,7 +415,9 @@ class _Pieces:
             elif (around := self._hole(faces)) is not None:
                 kind, size = "hole", max(skin.faces[f].hollow_d_mm for f in around)
                 faces = around
-            elif (span := span_of(self.lines[of], self.held[of], hang.max_ledge_mm)) is not None:
+            elif int(numbers[i]) in narrow and all(skin.faces[f].covered for f in faces):
+                continue
+            elif (span := span_of(self.lines.ends[of], self.lines.held[of], hang.max_ledge_mm)) is not None:
                 kind, size = "bridge", span
             yield Roof(kind, size, angle, tuple(int(f) for f in faces), triangles)
 
@@ -454,6 +475,35 @@ def _stretch(angle: np.ndarray, steep: np.ndarray, limit: float) -> tuple[np.nda
     low = np.where(steep, 0.0, np.where(steep_ahead, at, 1.0))
     high = np.where(steep_ahead, 1.0, np.where(steep, at, 0.0))
     return low, high
+
+
+def _lines(start: np.ndarray, end: np.ndarray, bulge: np.ndarray, held: np.ndarray,
+           roof: np.ndarray) -> Lines:
+    """The lines from each `start` to its `end`, seen from above."""
+    return Lines(np.concatenate([start[:, :2], end[:, :2]], axis=1), np.stack([start[:, 2], end[:, 2]], axis=1),
+                 bulge, held, roof)
+
+
+def _bulge(skin: Skin, points: np.ndarray, other: np.ndarray, side: np.ndarray, met: np.ndarray) -> np.ndarray:
+    """How far the edge along each side of the triangles with these corner
+    `points` lies off the side's middle, seen from above, and which way.
+
+    Where the face across the side is a round wall, the edge is an arc, and
+    the wall's normals at its two ends say how far it turns."""
+    # The neighbour runs along the side the other way round.
+    first, last = (skin.normals[skin.corners[other, (side + step) % 3]][:, :, :2] for step in (1, 0))
+    size = np.hypot(first[:, :, 0], first[:, :, 1]), np.hypot(last[:, :, 0], last[:, :, 1])
+    wall = met & (size[0] > LEVEL_MM) & (size[1] > LEVEL_MM)
+    first = first / np.where(wall, size[0], 1.0)[:, :, None]
+    last = last / np.where(wall, size[1], 1.0)[:, :, None]
+    turn = np.arccos(np.clip((first * last).sum(axis=2), -1.0, 1.0))
+    wall &= turn < math.radians(MAX_TURN_DEG)
+    step = (points[:, [1, 2, 0]] - points)[:, :, :2]
+    out = np.sign(((last - first) * step).sum(axis=2)) * np.hypot(step[:, :, 0], step[:, :, 1]) / 2.0 \
+        * np.tan(turn / 4.0)
+    middle = first + last
+    long = np.hypot(middle[:, :, 0], middle[:, :, 1])
+    return np.asarray(np.where(wall, out / np.where(wall, long, 1.0), 0.0)[:, :, None] * middle)
 
 
 def _held_across(skin: Skin, hanging: np.ndarray, other: np.ndarray, side: np.ndarray,

@@ -299,7 +299,7 @@ def test_what_is_left_behind_an_engraved_wall_is_a_wall() -> None:
     assert answer["min_wall"]["faces"] == ["label.floor", "plate.side[e_back]"]
 
 
-HANG = {"max_deg": 45.0, "max_ledge_mm": 0.8, "min_gap_mm": 0.08}
+HANG = {"max_deg": 45.0, "max_ledge_mm": 0.8, "max_rim_mm": 0.4, "min_gap_mm": 0.08}
 
 
 @pytest.mark.parametrize("style", ["engraved", "raised"])

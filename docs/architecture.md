@@ -2081,11 +2081,11 @@ The request is a `rebuild_part` request without `mesh_dir`, plus `checks`: each 
 
 ```json
 {"part": "bracket", "features": [...], "checks": {
-  "overhang": {"max_deg": 45.0, "max_ledge_mm": 0.8, "min_gap_mm": 0.08},
-  "horizontal_hole": {"max_deg": 45.0, "max_ledge_mm": 0.8, "min_gap_mm": 0.08, "max_d_mm": 6.35},
-  "bridge": {"max_deg": 45.0, "max_ledge_mm": 0.8, "min_gap_mm": 0.08, "max_span_mm": 10.0},
+  "overhang": {"max_deg": 45.0, "max_ledge_mm": 0.8, "max_rim_mm": 0.4, "min_gap_mm": 0.08},
+  "horizontal_hole": {"max_deg": 45.0, "max_ledge_mm": 0.8, "max_rim_mm": 0.4, "min_gap_mm": 0.08, "max_d_mm": 6.35},
+  "bridge": {"max_deg": 45.0, "max_ledge_mm": 0.8, "max_rim_mm": 0.4, "min_gap_mm": 0.08, "max_span_mm": 10.0},
   "island": {"min_gap_mm": 0.08},
-  "trapped_volume": {"max_deg": 45.0, "max_ledge_mm": 0.8, "min_gap_mm": 0.08, "max_d_mm": 6.35, "max_span_mm": 10.0},
+  "trapped_volume": {"max_deg": 45.0, "max_ledge_mm": 0.8, "max_rim_mm": 0.4, "min_gap_mm": 0.08, "max_d_mm": 6.35, "max_span_mm": 10.0},
   "sharp_corner": {"max_turn_deg": 45.0, "load": "Z"},
   "min_wall": {"min_mm": 0.84, "max_lean_deg": 45.0},
   "smallest_feature": {"min_mm": 0.4, "max_lean_deg": 45.0}}}
