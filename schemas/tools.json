@@ -1092,7 +1092,7 @@
         },
         "polygon": {
           "additionalProperties": false,
-          "description": "A regular polygon, sized by one of its widths. Its sides are s1, s2 and so\non, counter-clockwise from its first corner.",
+          "description": "A regular polygon. Its sides are s1, s2 and so on, counter-clockwise from\nits first corner.",
           "oneOf": [
             {
               "required": [
@@ -1131,7 +1131,7 @@
         },
         "rect": {
           "additionalProperties": false,
-          "description": "A rectangle around its centre. Its sides are south, east, north and west,\nas on a map with the length running east; a round corner is south_east\nand so on.",
+          "description": "A rectangle. Its sides are south, east, north and west, as on a map with\nthe length running east; a round corner is south_east and so on.",
           "properties": {
             "angle_deg": {
               "$ref": "#/$defs/angle_deg"
@@ -1159,16 +1159,45 @@
         },
         "slot": {
           "additionalProperties": false,
-          "description": "A straight slot with round ends, along the sketch's first axis turned by\nangle_deg. Its sides are named like a rect's: the round ends are east and\nwest.",
+          "description": "A slot or bar with round ends. Between two things that may move, give the\ncentres of its ends, from_mm and to_mm: it follows them. Its sides are\nnamed like a rect's: the round ends are west, at from_mm, and east.",
+          "oneOf": [
+            {
+              "properties": {
+                "angle_deg": false,
+                "between_centres_mm": false,
+                "centre_mm": false
+              },
+              "required": [
+                "from_mm",
+                "to_mm"
+              ]
+            },
+            {
+              "properties": {
+                "from_mm": false,
+                "to_mm": false
+              },
+              "required": [
+                "centre_mm",
+                "between_centres_mm"
+              ]
+            }
+          ],
           "properties": {
             "angle_deg": {
               "$ref": "#/$defs/angle_deg"
             },
             "between_centres_mm": {
               "$ref": "#/$defs/positive_length_mm",
-              "description": "Between the centres of its round ends: how far a screw in it moves."
+              "description": "Along the sketch's first axis, turned by angle_deg: how far a screw in\nit moves."
             },
             "centre_mm": {
+              "$ref": "#/$defs/point_mm"
+            },
+            "from_mm": {
+              "$ref": "#/$defs/point_mm"
+            },
+            "to_mm": {
               "$ref": "#/$defs/point_mm"
             },
             "width_mm": {
@@ -1176,8 +1205,6 @@
             }
           },
           "required": [
-            "centre_mm",
-            "between_centres_mm",
             "width_mm"
           ],
           "type": "object"
@@ -4702,7 +4729,7 @@
         "F-106"
       ],
       "risk": "safe",
-      "summary": "A sketch on a base plane or a planar face. Its entities each carry an id. Draw a rectangle, a slot, a regular polygon or a circle as one entity, and other outlines from lines and arcs (Appendix B, 4.2).",
+      "summary": "A sketch on a base plane or a planar face. Draw a rectangle, a slot, a regular polygon or a circle as one entity, and other outlines from lines and arcs (Appendix B, 4.2).",
       "version": 1
     },
     {

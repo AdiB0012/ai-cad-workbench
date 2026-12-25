@@ -1,0 +1,171 @@
+{
+  "aliases": {},
+  "bodies": [
+    "main"
+  ],
+  "features": [
+    {
+      "entities": [
+        {
+          "id": "arm",
+          "slot": {
+            "from": [
+              "0 mm",
+              "25 mm"
+            ],
+            "to": [
+              "reach + 8 mm",
+              "sweep + 12 mm"
+            ],
+            "width": "6 mm"
+          }
+        }
+      ],
+      "id": "rear_line",
+      "intent": "t37",
+      "on": {
+        "plane": "XY"
+      },
+      "type": "sketch"
+    },
+    {
+      "distance": "5 mm",
+      "id": "rear_arm",
+      "intent": "t38",
+      "operation": "new",
+      "profile": "rear_line",
+      "type": "extrude"
+    },
+    {
+      "entities": [
+        {
+          "id": "arm",
+          "slot": {
+            "from": [
+              "0 mm",
+              "-25 mm"
+            ],
+            "to": [
+              "reach + 8 mm",
+              "sweep + 12 mm"
+            ],
+            "width": "6 mm"
+          }
+        }
+      ],
+      "id": "front_line",
+      "intent": "t39",
+      "on": {
+        "plane": "XY"
+      },
+      "type": "sketch"
+    },
+    {
+      "distance": "5 mm",
+      "id": "front_arm",
+      "intent": "t40",
+      "operation": "add",
+      "profile": "front_line",
+      "type": "extrude"
+    },
+    {
+      "entities": [
+        {
+          "circle": {
+            "centre": [
+              "0 mm",
+              "25 mm"
+            ],
+            "d": "9 mm"
+          },
+          "id": "rear"
+        },
+        {
+          "circle": {
+            "centre": [
+              "0 mm",
+              "-25 mm"
+            ],
+            "d": "9 mm"
+          },
+          "id": "front"
+        },
+        {
+          "circle": {
+            "centre": [
+              "reach + 8 mm",
+              "sweep + 12 mm"
+            ],
+            "d": "13 mm"
+          },
+          "id": "outer"
+        }
+      ],
+      "id": "eye_outline",
+      "intent": "t41",
+      "on": {
+        "plane": "XY"
+      },
+      "type": "sketch"
+    },
+    {
+      "distance": "5 mm",
+      "id": "eyes",
+      "intent": "t42",
+      "operation": "add",
+      "profile": "eye_outline",
+      "type": "extrude"
+    },
+    {
+      "at": [
+        {
+          "at": [
+            "0 mm",
+            "25 mm"
+          ],
+          "id": "rear"
+        },
+        {
+          "at": [
+            "0 mm",
+            "-25 mm"
+          ],
+          "id": "front"
+        }
+      ],
+      "depth": "through",
+      "diameter": "3.2 mm",
+      "id": "pins",
+      "intent": "t43",
+      "kind": "plain",
+      "on": {
+        "face": "eyes.end"
+      },
+      "type": "hole"
+    },
+    {
+      "edges": [
+        {
+          "edge": [
+            "rear_arm.end",
+            "rear_arm.side[arm.north]"
+          ],
+          "id": "rear"
+        },
+        {
+          "edge": [
+            "front_arm.end",
+            "front_arm.side[arm.south]"
+          ],
+          "id": "front"
+        }
+      ],
+      "id": "soft",
+      "intent": "t44",
+      "radius": "1 mm",
+      "type": "fillet"
+    }
+  ],
+  "part": "wishbone_swept",
+  "schema_version": 1
+}

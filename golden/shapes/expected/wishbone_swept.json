@@ -1,0 +1,193 @@
+{
+  "bodies": {
+    "main": {
+      "area_centre_mm": [
+        36.657182,
+        5.157017,
+        2.459017
+      ],
+      "area_inertia_mm4": [
+        1094757.328319,
+        2705283.885105,
+        3765307.438644,
+        -429036.733403,
+        359.666376,
+        4.566364
+      ],
+      "area_mm2": 4057.33342,
+      "bbox_mm": {
+        "max": [
+          84.5,
+          29.5,
+          5.0
+        ],
+        "min": [
+          -4.5,
+          -29.5,
+          0.0
+        ],
+        "size": [
+          89.0,
+          59.0,
+          5.0
+        ]
+      },
+      "centre_mm": [
+        38.864536,
+        5.487468,
+        2.486995
+      ],
+      "edges": 37,
+      "faces": 13,
+      "inertia_mm5": [
+        1349532.758239,
+        3531352.973223,
+        4858141.932472,
+        -571728.672996,
+        -9.143895,
+        -20.937938
+      ],
+      "names": {
+        "eyes.end": 1,
+        "eyes.side[front]": 1,
+        "eyes.side[outer]": 1,
+        "eyes.side[rear]": 1,
+        "eyes.start": 1,
+        "front_arm.end": 1,
+        "front_arm.side[arm.north]": 1,
+        "front_arm.side[arm.south]": 1,
+        "front_arm.start": 1,
+        "pins[front].wall": 1,
+        "pins[rear].wall": 1,
+        "rear_arm.end": 1,
+        "rear_arm.side[arm.north]": 1,
+        "rear_arm.side[arm.south]": 1,
+        "rear_arm.start": 1,
+        "soft.face": 2,
+        "soft.face[front]": 1,
+        "soft.face[rear]": 1
+      },
+      "solids": 1,
+      "volume_mm3": 5506.273377
+    }
+  },
+  "features": [
+    {
+      "faces_made": [],
+      "id": "rear_line"
+    },
+    {
+      "faces_made": [
+        "rear_arm.end",
+        "rear_arm.side[arm.east]",
+        "rear_arm.side[arm.north]",
+        "rear_arm.side[arm.south]",
+        "rear_arm.side[arm.west]",
+        "rear_arm.start"
+      ],
+      "id": "rear_arm"
+    },
+    {
+      "faces_made": [],
+      "id": "front_line"
+    },
+    {
+      "faces_made": [
+        "front_arm.end",
+        "front_arm.side[arm.east]",
+        "front_arm.side[arm.north]",
+        "front_arm.side[arm.south]",
+        "front_arm.side[arm.west]",
+        "front_arm.start"
+      ],
+      "id": "front_arm"
+    },
+    {
+      "faces_made": [],
+      "id": "eye_outline"
+    },
+    {
+      "faces_made": [
+        "eyes.end",
+        "eyes.side[front]",
+        "eyes.side[outer]",
+        "eyes.side[rear]",
+        "eyes.start"
+      ],
+      "id": "eyes"
+    },
+    {
+      "faces_made": [
+        "pins[front].wall",
+        "pins[rear].wall"
+      ],
+      "id": "pins"
+    },
+    {
+      "faces_made": [
+        "soft.face",
+        "soft.face[front]",
+        "soft.face[rear]"
+      ],
+      "id": "soft"
+    }
+  ],
+  "part": "wishbone_swept",
+  "references": [
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "feature": "pins",
+      "kind": "plane",
+      "reference": "eyes.end"
+    },
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "feature": "soft",
+      "kind": "plane",
+      "reference": "rear_arm.end"
+    },
+    {
+      "faces": 1,
+      "facing": [
+        0.164399,
+        0.986394,
+        0.0
+      ],
+      "feature": "soft",
+      "kind": "plane",
+      "reference": "rear_arm.side[arm.north]"
+    },
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "feature": "soft",
+      "kind": "plane",
+      "reference": "front_arm.end"
+    },
+    {
+      "faces": 1,
+      "facing": [
+        0.428584,
+        -0.903502,
+        0.0
+      ],
+      "feature": "soft",
+      "kind": "plane",
+      "reference": "front_arm.side[arm.south]"
+    }
+  ]
+}

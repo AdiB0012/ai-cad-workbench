@@ -543,18 +543,72 @@ pub struct SlotEntity {
     pub slot: Slot,
 }
 
-/// A straight slot with round ends.
+/// A straight slot with round ends, given in exactly one of two ways: by its
+/// middle, its length and its turn, or by the centres of its two ends.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Slot {
     /// The middle of the slot.
-    pub centre: Point,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub centre: Option<Point>,
     /// From the centre of one round end to that of the other.
-    pub between_centres: Quantity,
-    pub width: Quantity,
-    /// The turn of its run from the first axis toward the second.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub between_centres: Option<Quantity>,
+    /// The turn of its run from the first axis toward the second. A slot
+    /// between two points has none: its ends say which way it runs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub angle: Option<Quantity>,
+    /// The centre of its round end `west`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<Point>,
+    /// The centre of its round end `east`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<Point>,
+    pub width: Quantity,
+}
+
+/// How a slot is given.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum SlotRun<'a> {
+    Around {
+        centre: &'a Point,
+        between_centres: &'a Quantity,
+        angle: Option<&'a Quantity>,
+    },
+    Between {
+        from: &'a Point,
+        to: &'a Point,
+    },
+}
+
+impl Slot {
+    /// The way the slot is given, or `None` when a field is missing or it
+    /// mixes the two.
+    pub fn run(&self) -> Option<SlotRun<'_>> {
+        match self {
+            Self {
+                centre: Some(centre),
+                between_centres: Some(between_centres),
+                angle,
+                from: None,
+                to: None,
+                ..
+            } => Some(SlotRun::Around {
+                centre,
+                between_centres,
+                angle: angle.as_ref(),
+            }),
+            Self {
+                centre: None,
+                between_centres: None,
+                angle: None,
+                from: Some(from),
+                to: Some(to),
+                ..
+            } => Some(SlotRun::Between { from, to }),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
