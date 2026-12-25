@@ -2046,7 +2046,7 @@ function emptySlices(): Slices {
     slicer: new MockSlicer().view(),
     last_run: null,
     recent: { items: [], error: null },
-    panel: { closed: [] },
+    panel: { closed: [], sizes: {} },
   };
 }
 
@@ -3640,8 +3640,8 @@ export function createMockCore(
       }));
       return savedSettings();
     },
-    panel_set: ({ closed }) => {
-      state.panel = { closed };
+    panel_set: ({ closed, sizes }) => {
+      state.panel = { closed, sizes };
       return applied();
     },
     looks_set: ({ on }) => {

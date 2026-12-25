@@ -37,11 +37,11 @@
   import { landing } from './lib/analyze';
   import { registerAnalyzeActions, registerAnalyzeRows } from './lib/analyze-actions';
   import { core, type AppInfo } from './lib/core';
-  import { TREE_SECTIONS } from './lib/core/types';
+  import { TREE_SECTIONS, type PanelId, type PanelView } from './lib/core/types';
   import { CoreState } from './lib/core-state.svelte';
   import { registerFirstRunActions } from './lib/first-run';
   import { locale, setLocale, systemLocale, t, type MessageKey } from './lib/i18n/index.svelte';
-  import { isTextField, runShortcut } from './lib/keyboard';
+  import { isTextField, offersReload, runShortcut } from './lib/keyboard';
   import { registerLayoutActions, registerLayoutRows } from './lib/layout-actions';
   import { registerDesignActions } from './lib/menu/design-bar';
   import { EditMenu } from './lib/menu/edit-menu.svelte';
@@ -56,6 +56,9 @@
   import { registerShellActions } from './lib/shell-actions';
   import { partsPointedAt, registerPartVisibility, registerVisibilityActions } from './lib/visibility';
   import { View, systemTheme } from './lib/view.svelte';
+
+  /** How long the panels stay as they are before the core keeps them. */
+  const KEEP_PANEL_MS = 300;
 
   const view = new View(systemTheme());
   setLocale(systemLocale());
@@ -289,20 +292,30 @@
     });
   });
 
-  // The window starts with the sections of the project tree as the user left
-  // them, and the core keeps each change for the next start.
-  let keptClosed: string | null = null;
-  const closedNow = () => TREE_SECTIONS.filter((section) => view.closed.has(section));
-  function takeClosed(): void {
+  // The window starts with the sections of the project tree and the sizes of
+  // the panels as the user left them, and the core keeps each change for the
+  // next start.
+  let keptPanel: string | null = null;
+  const panelNow = (): PanelView => ({
+    closed: TREE_SECTIONS.filter((section) => view.closed.has(section)),
+    sizes: view.resized,
+  });
+  function takePanel(): void {
     for (const section of coreState.panel.closed) view.fold(section, true);
-    keptClosed = closedNow().join();
+    for (const [panel, size] of Object.entries(coreState.panel.sizes)) view.resize(panel as PanelId, size);
+    keptPanel = JSON.stringify(panelNow());
   }
   $effect(() => {
-    const closed = closedNow();
+    const panel = panelNow();
     // Until the core has said how they were, a click is not kept.
-    if (keptClosed === null || keptClosed === closed.join()) return;
-    keptClosed = closed.join();
-    coreState.keepClosed(closed);
+    if (keptPanel === null || keptPanel === JSON.stringify(panel)) return;
+    // A dragged edge has a new size in every frame, and the core writes a
+    // file for each it hears of, so it hears of the last one.
+    const timer = setTimeout(() => {
+      keptPanel = JSON.stringify(panel);
+      coreState.keepPanel(panel);
+    }, KEEP_PANEL_MS);
+    return () => clearTimeout(timer);
   });
 
   let info = $state<AppInfo | null>(null);
@@ -313,7 +326,7 @@
       .then((answer) => (info = answer))
       .catch((err: unknown) => console.error('app_info failed:', err));
     const listening = coreState.start();
-    void listening.then(takeClosed);
+    void listening.then(takePanel);
     void coreState.loadTools();
     return () => void listening.then((stop) => stop());
   });
@@ -334,6 +347,14 @@
     if (runShortcut(event, { inTextField: isTextField(event.target) }, actions, view)) {
       event.preventDefault();
     }
+  }
+
+  // The installed app has no reload by a key (tauri.conf.json), and none by
+  // the browser's menu either: it would drop a message half written and show
+  // the hidden parts again. A debug build keeps both for who works on the app.
+  const debug = import.meta.env.DEV || import.meta.env.TAURI_ENV_DEBUG === 'true';
+  function oncontextmenu(event: MouseEvent): void {
+    if (!debug && offersReload(event.target, document.getSelection())) event.preventDefault();
   }
 
   // When an AI turn shows a preview, the assistant panel comes to the front
@@ -364,7 +385,7 @@
   });
 </script>
 
-<svelte:window {onkeydown} />
+<svelte:window {onkeydown} {oncontextmenu} />
 
 {#snippet sideTabs()}
   {#if tabbed}
