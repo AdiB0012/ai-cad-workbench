@@ -320,7 +320,7 @@ fn a_reply_calls_a_tool_and_the_turn_goes_on_with_its_result() {
     let calls = &next["messages"][1]["calls"];
     assert_eq!(calls[0]["tool"], "get_model_summary");
     assert_eq!(calls[0]["state"], "ok");
-    // Clarify offers read tools only: the change is refused by the gate.
+    // Clarify offers no tool that changes the model: the gate refuses it.
     assert_eq!(calls[1]["tool"], "set_parameter");
     assert_eq!(calls[1]["state"], "failed");
     assert_eq!(calls[1]["code"], "DENIED");

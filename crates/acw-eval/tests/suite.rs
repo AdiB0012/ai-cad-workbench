@@ -14,7 +14,7 @@ fn suite() -> Suite {
 }
 
 #[test]
-fn the_suite_has_the_20_tasks_of_r1_seven_groups_beside_them_and_the_car_apart() {
+fn the_suite_has_the_20_tasks_of_r1_eight_groups_beside_them_and_the_car_apart() {
     let suite = suite();
     let tasks = |group: Group| suite.tasks.iter().filter(|t| t.group == group).count();
     for group in [Group::Simple, Group::Fits, Group::PrintFix] {
@@ -30,13 +30,14 @@ fn the_suite_has_the_20_tasks_of_r1_seven_groups_beside_them_and_the_car_apart()
     assert_eq!(tasks(Group::Measuring), 1);
     assert_eq!(tasks(Group::Components), 1);
     assert_eq!(tasks(Group::Planning), 1);
+    assert_eq!(tasks(Group::Exports), 1);
     // The car's tasks are a second set: a run takes them only by name.
     assert_eq!(tasks(Group::Car), 10);
-    assert_eq!(suite.tasks.len(), 41);
+    assert_eq!(suite.tasks.len(), 42);
     let run = |groups: &[Group]| suite.of_groups(groups).len();
-    assert_eq!(run(&[]), 31);
+    assert_eq!(run(&[]), 32);
     assert_eq!(run(&[Group::Car]), 10);
-    assert_eq!(run(&Group::ALL), 41);
+    assert_eq!(run(&Group::ALL), 42);
 }
 
 /// ACW-111: each part of the car is built and changed twice, and measured
@@ -92,10 +93,10 @@ fn the_first_mount_is_the_one_the_guide_asks_for() {
     assert_eq!(said, "");
 }
 
-/// "References intact after one follow-up change": each task changes a part
-/// that is there, in a second round or on the project it starts from.
+/// "References intact after one follow-up change": each task goes on from a
+/// part that is there, in a second round or in the project it starts from.
 #[test]
-fn every_task_changes_a_part_that_is_there() {
+fn every_task_goes_on_from_a_part_that_is_there() {
     for task in suite().tasks {
         assert!(
             task.rounds.len() > 1 || task.setup.is_some(),
@@ -182,6 +183,11 @@ fn the_suite_covers_what_other_tickets_left_to_it() {
     });
     let ids: Vec<&str> = looks.map(|t| t.id.as_str()).collect();
     assert_eq!(ids, ["sensor-bracket"]);
+    // F-702, F-509: a part that is there, as a file and in the slicer, for
+    // one plain sentence and without a plan (ACW-210).
+    let plain = |r: &&acw_eval::task::Round| r.changes_nothing;
+    assert_eq!(rounds().filter(plain).count(), 2);
+    assert!(rounds().filter(plain).any(|r| r.opens_slicer));
     // F-901: the plan of a whole project, proposed and then changed.
     assert_eq!(rounds().filter(|r| r.plans_project).count(), 2);
     // F-102: a key size is a parameter, and changing it changes what
@@ -269,6 +275,10 @@ fn each_plan_of_a_reference_names_the_tools_its_build_calls() {
                     panic!("{}: a plan names no tools", task.id);
                 });
                 planned = Some(tools.iter().map(|t| t.as_str().unwrap().into()).collect());
+            } else if planned.is_none()
+                && registry.find(&call.tool).unwrap().spec.group == acw_tools::spec::Group::Export
+            {
+                // An export of a part as it is needs no plan (F-702).
             } else if registry.find(&call.tool).unwrap().spec.effect
                 != acw_tools::spec::Effect::Read
             {
