@@ -43,6 +43,26 @@ export function lifecycleLabel(life: Standing, t: Translate): string {
   return parts.join(' · ');
 }
 
+/** As many characters as a line of the status holds: "Modelliert · 1 Warnung". */
+const LINE = 22;
+
+/**
+ * The status as the project tree shows it, whole, with a line for each part
+ * of it that has no room beside the one before. The text alone decides
+ * where a line ends, so a wider font never makes one row higher than the
+ * next.
+ */
+export function lifecycleLines(life: Standing, t: Translate): string {
+  const lines: string[] = [];
+  for (const part of lifecycleLabel(life, t).split(' · ')) {
+    const last = lines.at(-1);
+    if (last !== undefined && `${last} · ${part}`.length <= LINE) lines[lines.length - 1] = `${last} · ${part}`;
+    else lines.push(part);
+  }
+  // A count stays with what it counts, also where a narrow panel breaks a line.
+  return lines.join(' ·\n').replace(/(\d) /g, '$1\u00a0');
+}
+
 /** What the status means, and what each note says, for the tooltip. */
 export function lifecycleTitle(life: Lifecycle, t: Translate): string {
   const lines = [t(life.failed ? 'lifecycle.failed.title' : MEANINGS[life.status])];
