@@ -4,11 +4,11 @@ Dec 25, 2026
 
 ## Document information
 
-**Version.** 0.146, draft. It implements Pflichtenheft version 0.38. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.147, draft. It implements Pflichtenheft version 0.38. A change to this document bumps the version and adds a row to the change table.
 
-### Changes in version 0.146
+### Changes in version 0.147
 
-Version 0.146 says what is right when a tool refuses a model's call, and ends a turn that makes one mistake over and over (ACW-212, F-201, F-209, F-214; Appendix A version 0.54). On 2026-12-25 a local model of 8B passed none of the evaluation tasks: 680 of its 808 tool calls were refused, and 358 of them were the refused call before, sent again. What the example of a refusal keeps of the call, and the third and the fifth time as the limits, are agent choices; the owner can change them.
+Version 0.147 says what is right when a tool refuses a model's call, and ends a turn that makes one mistake over and over (ACW-212, F-201, F-209, F-214; Appendix A version 0.55). On 2026-12-25 a local model of 8B passed none of the evaluation tasks: 680 of its 808 tool calls were refused, and 358 of them were the refused call before, sent again. What the example of a refusal keeps of the call, and the third and the fifth time as the limits, are agent choices; the owner can change them.
 
 | Area | Change |
 | --- | --- |
@@ -17,6 +17,14 @@ Version 0.146 says what is right when a tool refuses a model's call, and ends a 
 | Agent phases | A tool that builds, called before there is a plan, is refused with what to send instead. |
 | Guardrails | New: "A mistake made again and again". |
 | Tests | One test for each kind of mistake of that run. |
+
+### Changes in version 0.146
+
+Version 0.146 lets no smooth loft fail because of the measure of how far it swings out (ACW-204, F-101; Appendix A version 0.54). A loft with a waist or a belly between two equal profiles with corners was refused, since rounding made the measure fail there.
+
+| Area | Change |
+| --- | --- |
+| Worker API | A smooth loft whose swing cannot be measured has no `swing`, and the rebuild still counts. |
 
 ### Changes in version 0.145
 
@@ -2055,7 +2063,7 @@ The result describes each body and the names each feature made:
    "facing": [0.0, 0.0, 1.0]}]}
 ```
 
-A smooth loft's entry in `features` also holds `"swing": {"mm": 1.846, "thickness_mm": 19.9, "between": ["s2", "s3"]}`: how far the surface leaves the calm one between these two sections. The core holds `mm` against its limit, 5 % of the thickness (AD-04), and warns with `LOFT_SWINGS` (AD-17; Appendix A, 2.2). In the trials for ACW-188, tubes bent evenly, a vase, a nose, a smoothly tapered fin and a can stayed below 4.3 %. Bellies and necks that should be straight, a section well out of line and sudden steps gave 5.5 % and more.
+A smooth loft's entry in `features` also holds `"swing": {"mm": 1.846, "thickness_mm": 19.9, "between": ["s2", "s3"]}`: how far the surface leaves the calm one between these two sections. The core holds `mm` against its limit, 5 % of the thickness (AD-04), and warns with `LOFT_SWINGS` (AD-17; Appendix A, 2.2). In the trials for ACW-188, tubes bent evenly, a vase, a nose, a smoothly tapered fin and a can stayed below 4.3 %. Bellies and necks that should be straight, a section well out of line and sudden steps gave 5.5 % and more. The measure only warns, so when it fails the rebuild still counts: the entry has no `swing`, the core gives no warning, and the worker's log says why.
 
 Each body also gives what the mass estimate needs (F-600), each for a density of 1: `centre_mm` and `inertia_mm5`, the centre of its volume and the volume's inertia tensor about it, and `area_centre_mm` and `area_inertia_mm4`, the same for its surface. A tensor lists Ixx, Iyy, Izz, Ixy, Ixz and Iyz along the model's axes, with the tensor's sign, Ixy = −∫xy dV. Standard parts are not bodies, so they give none. `names` maps each face name to the number of faces that carry it. `frames` gives the one plane or axis that all faces of a name share: the outward normal of flat faces, or the axis of round ones, and its point nearest the origin. A name whose faces share none has no entry ("Skeleton and placed parts"). `references` lists each face reference once per feature, in the order the rebuild met them, with what it resolved to: the number of faces, their kind and, for planar faces that all face one way, the outward normal (Appendix B, 5.4). With `mesh_dir`, each body also holds its `mesh` (step 7):
 

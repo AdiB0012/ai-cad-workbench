@@ -4,7 +4,7 @@ Dec 25, 2026
 
 ## Document information
 
-**Version.** 0.54, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.55, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** F-201 and F-202, and the R1 requirements the tools serve. Appendix B is the feature graph the tools write. The R0 spike adds two lessons: what an untyped MCP server taught (ACW-13), and how names and references hold (ACW-17, ACW-18).
 
@@ -17,14 +17,22 @@ Dec 25, 2026
 
 From R1, each tool is defined once in Rust, and its schema, documentation and MCP descriptor are generated (NF-24). The generated schemas must accept the examples in this appendix.
 
-### Changes in version 0.54
+### Changes in version 0.55
 
-Version 0.54 says what a model reads when a tool refuses its call (ACW-212, F-201, F-214).
+Version 0.55 says what a model reads when a tool refuses its call (ACW-212, F-201, F-214).
 
 | Area | Change |
 | --- | --- |
 | 2.2 Results | An error may hold `example`, a right value for the place at fault. |
 | 2.8 Plans and Verify | A tool named with its version is the tool. An error names every assertion that has the mistake. |
+
+### Changes in version 0.54
+
+Version 0.54 says what a smooth loft reports when how far it swings out cannot be measured (ACW-204, F-101).
+
+| Area | Change |
+| --- | --- |
+| 2.2 Results | Such a loft is made all the same, without `stray_mm` and `stray_between`. |
 
 ### Changes in version 0.53
 
@@ -571,7 +579,7 @@ This appendix adds the rules in section 2 and fills the catalogue in section 3.
 - **Edits** report the same fields, measured on the rebuild that checked the edit. The volume and box are the part's, over every body it holds after the edit: a helper body that a `boolean` used up counts in the body it went into. A part with no body left has no measurements, and the edit carries `MEASURE_MISSING`. A part of standard parts alone never had one, so the edit reports `faces_made` only (2.11). `faces_made` lists only the names the edit made: none when an edit keeps the feature's names, all of them when a suppressed feature comes back.
 - **Sketches** are measured by the core, from the sketch as the rebuild request resolves it: its closed loops, its open chains, and the area its closed loops bound. The core follows the rebuild's rules: two points closer than 1e-6 mm are one, a circle or a shape is a loop by itself, and a loop inside an odd number of loops is a hole. A sketch whose arc has its three points on one line gets no area; the rebuild refuses it.
 - **`edit_sketch`** reports the part's volume and box like an edit. Its `faces_made` lists every name new to the part, because the names an edit of a sketch makes belong to the features that use the sketch: a new entity gives the extrude a new side.
-- **Smooth lofts.** `add_loft`, and `set_feature` on a loft, also report `stray_mm`: how far the sides stray from a calm surface through the same profiles, one that swings out beside none of them. `stray_between` names the two profiles between which they do so most for the loft's thickness. A loft with straight sides reports neither. Past 5 % of the thickness, the change that caused it warns with `LOFT_SWINGS`, also when it was a sketch or a parameter that changed. The warning names the two profiles, the number, the limit in mm and what helps: another profile between them, profiles spaced more evenly, or two lofts that meet at the turn. A change that leaves the loft's shape alone does not say it again. How the calm surface and the thickness are measured is in the architecture, "Worker API".
+- **Smooth lofts.** `add_loft`, and `set_feature` on a loft, also report `stray_mm`: how far the sides stray from a calm surface through the same profiles, one that swings out beside none of them. `stray_between` names the two profiles between which they do so most for the loft's thickness. A loft with straight sides reports neither, and neither does one where the measure fails: it only warns, so the loft is made all the same. Past 5 % of the thickness, the change that caused it warns with `LOFT_SWINGS`, also when it was a sketch or a parameter that changed. The warning names the two profiles, the number, the limit in mm and what helps: another profile between them, profiles spaced more evenly, or two lofts that meet at the turn. A change that leaves the loft's shape alone does not say it again. How the calm surface and the thickness are measured is in the architecture, "Worker API".
 - **Fit-critical tools** report where their numbers came from (`fit_source`). They warn with `FIT_UNCALIBRATED` while the fit table is still a default (F-501).
 - **A correction that waits.** A change that gives a feature another size than its correction from a print was made at warns with `CORRECTION_WAITS`, with the part, the feature, both sizes, and what a print of the new size showed, if there is one (2.20). It comes once, with the change that caused it, also when that was a parameter.
 
