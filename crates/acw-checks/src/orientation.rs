@@ -546,7 +546,7 @@ mod tests {
     fn the_ways_are_asked_for_with_what_prints_without_support() {
         let limits = Limits::of(&target(), Some(Axis::X), rules());
         let mut query = json!({
-            "what": "orientations", "max_deg": 45.0, "max_ledge_mm": 0.8, "min_gap_mm": 0.08,
+            "what": "orientations", "max_deg": 45.0, "max_ledge_mm": 0.8, "max_rim_mm": 0.4, "min_gap_mm": 0.08,
             "max_d_mm": 6.35, "max_span_mm": 10.0
         });
         assert_eq!(request(&limits, None), query);

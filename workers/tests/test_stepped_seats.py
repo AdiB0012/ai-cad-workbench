@@ -142,7 +142,7 @@ def test_a_fine_nozzle_takes_a_third_step() -> None:
     """What is left hanging over the last step of a 698's seat is 0.65 mm wide
     after an octagon and 0.16 mm after a polygon of sixteen sides. A nozzle of
     0.2 mm prints 0.4 mm of it."""
-    fine = {"overhang": {**CHECKS["overhang"], "max_ledge_mm": 0.4}}
+    fine = {"overhang": {**CHECKS["overhang"], "max_ledge_mm": 0.4, "max_rim_mm": 0.2}}
 
     def hangs(sides: list[int]) -> list[str]:
         low = seat("low", "hub.start", "698", steps=sides)

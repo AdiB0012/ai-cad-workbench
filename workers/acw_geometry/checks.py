@@ -16,10 +16,12 @@ reason.
   surface that hangs over too steeply to print by itself. `roofs.py` cuts it
   into pieces and says which is a hole's top, which is held on both sides as
   a bridge and which starts in mid-air as an island; whatever is left is an
-  overhang. So a finding belongs to one of these checks alone. They share
-  three limits: `max_deg`, the steepest overhang that prints by itself,
-  measured from the vertical, `max_ledge_mm`, how wide a ledge does, and
-  `min_gap_mm`, the smallest gap that a layer leaves open.
+  overhang, unless it is a ledge too narrow to need support. So a finding
+  belongs to one of these checks alone. They share four limits: `max_deg`,
+  the steepest overhang that prints by itself, measured from the vertical,
+  `max_ledge_mm`, how wide a ledge does, `max_rim_mm`, how wide one does
+  that nothing holds all round, and `min_gap_mm`, the smallest gap that a
+  layer leaves open.
   - `overhang` answers with `angle_deg`, the steepest overhang of the
     surface it judges (0 when nothing faces down), and the faces past the
     limit. A face overhangs where its outward normal points down: a wall is
@@ -116,7 +118,7 @@ HANGING = {OVERHANG, HORIZONTAL_HOLE, BRIDGE, ISLAND, TRAPPED_VOLUME}
 # The axes of the model a load runs along, by the names the core gives them.
 LOADS = {"X": (1.0, 0.0, 0.0), "Y": (0.0, 1.0, 0.0), "Z": (0.0, 0.0, 1.0)}
 # The limits that say what hangs over, and what holds it.
-HANG = ("max_deg", "max_ledge_mm", "min_gap_mm")
+HANG = ("max_deg", "max_ledge_mm", "max_rim_mm", "min_gap_mm")
 # The checks this worker build runs, and the limits each takes.
 CHECKS: dict[str, tuple[str, ...]] = {
     OVERHANG: HANG,

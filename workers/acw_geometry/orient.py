@@ -21,7 +21,7 @@ says why. Nothing falls back to another face (F-106).
 `query` with `{"what": "orientations", …}` measures the ways to lay the part
 down, for the core to score. It takes the limits of the print checks that
 say what prints without support (`checks.py`): `max_deg`, `max_ledge_mm`,
-`min_gap_mm`, `max_d_mm` and `max_span_mm`. They are the six directions of
+`max_rim_mm`, `min_gap_mm`, `max_d_mm` and `max_span_mm`. They are the six directions of
 the model's axes and every named flat face that can carry the part, at most
 `MAX_FACES` of them, the largest contact first. With a `face`, they are the
 one way that lays the part on it, for a part laid on a face that is not
@@ -37,7 +37,8 @@ among those. Each holds:
   least second moment. A strip is as narrow as it looks, and feet that stand
   apart are as wide as they stand;
 - `overhang_deg`, the steepest overhang, leaving out what prints by itself:
-  the top of a small hole that lies on its side, and a short bridge;
+  the top of a small hole that lies on its side, a short bridge and a narrow
+  ledge;
 - `support_mm3`, the volume between each surface that needs support and what
   lies under it, the plate or the part itself. It is summed over a grid of
   columns, `COLUMNS` for the part's outline;
@@ -343,12 +344,12 @@ class Unsupported:
     @staticmethod
     def of(spec: dict[str, Any]) -> Unsupported:
         """The limits of an `orientations` query."""
-        deg, ledge, gap, d, span = (float(spec[key]) for key in LIMITS)
-        return Unsupported(Hang(deg, ledge, gap), d, span)
+        deg, ledge, rim, gap, d, span = (float(spec[key]) for key in LIMITS)
+        return Unsupported(Hang(deg, ledge, rim, gap), d, span)
 
 
 # The limits an `orientations` query takes.
-LIMITS = ("max_deg", "max_ledge_mm", "min_gap_mm", "max_d_mm", "max_span_mm")
+LIMITS = ("max_deg", "max_ledge_mm", "max_rim_mm", "min_gap_mm", "max_d_mm", "max_span_mm")
 
 
 def orientations_request(spec: dict[str, Any]) -> str | None:
@@ -518,7 +519,8 @@ def _measured(surface: _Surface, up: Vec, axis: str | None, seat: _Seat, size: S
     down = -_along(surface.normals, up)
     carried = on_plate[surface.flat_of]
     steep = (down > math.sin(math.radians(limits.hang.max_deg + ANGLE_SLACK_DEG))) & ~carried
-    # A small hole or a short bridge hangs over too, but prints by itself.
+    # A small hole, a short bridge or a narrow ledge hangs over too, but
+    # prints by itself.
     roofs = roofs_of(surface.skin.turned(_rotation(up)), lowest, limits.hang)
     needing = needing_support(roofs, limits.max_d_mm, limits.max_span_mm)
     propped = np.zeros(len(steep), dtype=bool)
