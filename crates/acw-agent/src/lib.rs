@@ -2869,11 +2869,13 @@ impl Conversation {
             if at == head
                 && let Some((_, parts)) = added.first_mut()
             {
+                // In front of the user's words, since the note on their
+                // language ends the message.
+                if !self.fit.dropped.is_empty() {
+                    parts.insert(0, Part::Text(dropped_note(self.fit.dropped.len())));
+                }
                 if let Some(summary) = &self.fit.summary {
                     parts.insert(0, Part::Text(summary.clone()));
-                }
-                if !self.fit.dropped.is_empty() {
-                    parts.push(Part::Text(dropped_note(self.fit.dropped.len())));
                 }
             }
             if at == self.fit.from

@@ -54,7 +54,8 @@ async fn claude_code_answers_on_the_plan() {
 /// Windows. What Claude Code adds to a request says nothing of the user's
 /// language: neither the one in its own settings and memory, nor the
 /// system's, nor the time zone. The email address of the sign-in and the
-/// path of the app's folder do reach the model.
+/// path of the app's folder do reach the model, which `memory.md` tells the
+/// owner: when an update of Claude Code changes that, this test says so.
 #[tokio::test]
 #[ignore = "live: needs Claude Code on this computer"]
 async fn claude_code_tells_the_model_of_no_language() {
@@ -75,12 +76,13 @@ async fn claude_code_tells_the_model_of_no_language() {
     ] {
         std::fs::write(home.join(name), text).unwrap();
     }
+    let workdir = dir.path().join("claude-code");
     let recorded = std::fs::read(common::recordings("anthropic").join("text.sse")).unwrap();
     let api = common::Replay::start(200, recorded, 512, common::Ending::Close).await;
     let mut adapter = ClaudeCode::new(
         common::net(false),
         program,
-        dir.path().join("claude-code"),
+        workdir.clone(),
         claude_code::DEFAULT_MODEL,
     );
     for (name, value) in [
@@ -113,6 +115,8 @@ async fn claude_code_tells_the_model_of_no_language() {
     println!("{read}");
     assert!(read.contains(&request.system));
     assert!(read.contains("Now answer with the single word: pong"));
+    assert!(read.contains("someone@example.com"));
+    assert!(read.contains(workdir.to_str().unwrap()));
     for word in [
         "german",
         "deutsch",

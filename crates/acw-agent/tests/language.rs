@@ -224,9 +224,9 @@ fn the_answers_to_questions_say_it_too() {
     assert_eq!(said(&request, ENGLISH), 2);
 }
 
-/// Every word of `request` that the user did not write: the instructions and
-/// the notes, the results and the answers.
-fn all_but(request: &ChatRequest, typed: &[&str]) -> String {
+/// Every text of `request` that the user did not write, line by line: the
+/// instructions, the tools, the notes, the results and the answers.
+fn all_but(request: &ChatRequest, typed: &[&str]) -> Vec<String> {
     let parts = request.messages.iter().flat_map(|m| &m.parts);
     let texts = parts.filter_map(|p| match p {
         Part::Text(t) if typed.contains(&t.as_str()) => None,
@@ -235,9 +235,12 @@ fn all_but(request: &ChatRequest, typed: &[&str]) -> String {
         Part::ToolResult(result) => Some(result.content.clone()),
         Part::Image(_) | Part::Opaque(_) => None,
     });
-    let tools = request.tools.iter().map(|t| t.description.clone());
+    let tools = request.tools.iter();
+    let tools = tools.flat_map(|t| [t.description.clone(), t.input_schema.to_string()]);
     let all = [request.system.clone()].into_iter().chain(tools);
-    all.chain(texts).collect::<Vec<_>>().join("\n")
+    all.chain(texts)
+        .flat_map(|text| text.lines().map(String::from).collect::<Vec<_>>())
+        .collect()
 }
 
 /// The done-when of ACW-224: the conversation of 2026-12-25, whose fifth
@@ -298,11 +301,20 @@ fn a_typed_message_says_that_the_user_writes_english() {
     assert_eq!((typed.as_str(), note.as_str()), (EXPORT, ENGLISH));
 
     // Nothing else the model reads is in another language, or names one: not
-    // the picture's file name either.
+    // the picture's file name either. Each line is asked by itself, since a
+    // German one is lost among all the English ones.
     let read = all_but(&request, &[PLATE, THICKER, WHY, RIB, EXPORT]);
-    assert!(!language::is_another(&read, Language::English));
-    for word in ["German", "Deutsch", "whatever the user writes", "halterung"] {
-        assert!(!read.contains(word), "{word}");
+    assert!(read.len() > 50, "{}", read.len());
+    for line in &read {
+        assert!(!language::is_another(line, Language::English), "{line}");
+        let words = line.split(|c: char| !c.is_alphabetic());
+        for word in words.map(str::to_lowercase) {
+            let german = ["und", "ist", "eine", "nicht", "bitte", "für", "auf"];
+            assert!(!german.contains(&word.as_str()), "{word}: {line}");
+        }
+        for word in ["German", "Deutsch", "whatever the user writes", "halterung"] {
+            assert!(!line.contains(word), "{word}: {line}");
+        }
     }
 
     // What the turn reads next leaves its message as it was.
@@ -322,17 +334,28 @@ fn a_typed_message_says_that_the_user_writes_english() {
     assert_eq!(said(&request, ENGLISH), before);
 }
 
-/// A message too short to tell its language says the one of an earlier
-/// message, and so does a picture alone.
+/// A message without words, such as a picture alone, goes by the earlier
+/// ones. One of a few words that tell no language names none: the ones
+/// before it may have been in another.
 #[test]
-fn a_short_message_goes_by_the_ones_before_it() {
-    for text in ["ok", "5 mm", ""] {
+fn a_short_message_is_not_said_to_be_in_the_language_before_it() {
+    const UNNAMED: &str = "Write whatever the user will read in the language of their own words, \
+                           unless they asked for another.";
+    for (text, note) in [
+        ("", GERMAN),
+        ("60 x 40 x 5", GERMAN),
+        ("Runde die Ecken auf 3 mm.", GERMAN),
+        ("ok", UNNAMED),
+        ("Why?", UNNAMED),
+        ("And now?", UNNAMED),
+        ("Why not?", ENGLISH),
+    ] {
         let mut chat = Conversation::starting_at(1);
         let id = sent(&mut chat, ACHSSCHENKEL);
         chat.finish(id, "Fertig.".into(), replying("Fertig.", None), &mut app());
         chat.attach("a.png", b"\x89PNG\r\n\x1a\n".to_vec()).unwrap();
         let (_, request) = chat.send(text, vec![]).unwrap();
-        assert_eq!(last_text(&request), GERMAN, "{text:?}");
+        assert_eq!(last_text(&request), note, "{text:?}");
     }
 }
 
@@ -358,7 +381,7 @@ fn an_answer_the_user_typed_counts_and_an_option_does_not() {
 }
 
 /// A small window leaves the request itself out in a long conversation. The
-/// approval still says what language it was in.
+/// approval still says what language it was in, at its end.
 #[test]
 fn the_language_outlives_the_request_in_a_small_window() {
     const WINDOW: u32 = 32_768;
@@ -370,9 +393,14 @@ fn the_language_outlives_the_request_in_a_small_window() {
     });
     let id = sent(&mut chat, UPRIGHT);
     let (mut id, _) = approve(&mut chat, id);
-    let (mut without_the_request, mut requests) = (0, 0);
+    let (mut without_the_request, mut without_replies, mut requests) = (0, 0, 0);
     for n in 0..45 {
-        let call = ("create_part", json!({ "part": format!("part_{n}") }));
+        // A long call too: a result can shrink to a note, a call cannot.
+        let reason = "x".repeat(2_000);
+        let call = (
+            "create_part",
+            json!({ "part": format!("part_{n}"), "reason": reason }),
+        );
         let next = chat.finish(id, String::new(), replying("", Some(call)), &mut app);
         let Finished::Next { id: next, request } = next else {
             panic!("the build goes on: {:?}", chat.entries().last());
@@ -381,12 +409,19 @@ fn the_language_outlives_the_request_in_a_small_window() {
         requests += 1;
         without_the_request += usize::from(said(&request, UPRIGHT) == 0);
         assert_eq!(said(&request, ENGLISH), 1);
+        // The note on the replies that are left out stands before it.
+        without_replies += said(&request, "earlier replies of this turn");
+        assert!(
+            request.messages.iter().any(
+                |m| matches!(m.parts.last(), Some(Part::Text(text)) if text.ends_with(ENGLISH))
+            )
+        );
         let room = Window::new(WINDOW, MAX_TOKENS).input();
         assert!(context::request_tokens(&request) <= room);
     }
     assert!(
-        without_the_request > 0,
-        "none of {requests} requests was cut"
+        without_the_request > 0 && without_replies > 0,
+        "{without_the_request} and {without_replies} of {requests} requests were cut"
     );
 }
 
