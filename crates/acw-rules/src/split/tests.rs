@@ -85,13 +85,13 @@ fn a_shape_through_the_cut_is_trimmed_and_its_socket_runs_out() {
 fn a_v_keeps_the_fit_from_its_groove_on_the_flanks_and_the_floor() {
     let l = layout(Some(6.0), None, None);
     let p = plug(Shape::V, l);
-    // 45 degree flanks up to a tip 0.8 mm wide: 2.6 mm high.
+    // 45 degree flanks up to a tip 0.9 mm wide: 2.55 mm high.
     assert_eq!(
         places(&p),
-        [[-3.0, 0.0], [3.0, 0.0], [0.4, 2.6], [-0.4, 2.6]]
+        [[-3.0, 0.0], [3.0, 0.0], [0.45, 2.55], [-0.45, 2.55]]
     );
     let s = socket(Shape::V, l);
-    assert_eq!(s.depth_mm, 2.8);
+    assert_eq!(s.depth_mm, 2.75);
     // The flank of the plug lies 0.2 mm from the groove's.
     let [a, _] = s.outline[1].at_mm;
     assert!(((a - 3.0) / 2f64.sqrt() - 0.2).abs() < 1e-3);
@@ -127,17 +127,17 @@ fn a_lap_shares_the_thickness_and_leaves_a_gap_for_the_glue() {
 fn a_scarf_rises_at_fifteen_degrees_between_blunt_tips() {
     let l = layout(Some(4.0), None, None);
     let p = plug(Shape::Scarf, l);
-    // 2 mm of slope at 15 degrees: 7.464 mm long.
-    assert_eq!(p.depth_mm, 7.464);
+    // 1.8 mm of slope at 15 degrees: 6.718 mm long.
+    assert_eq!(p.depth_mm, 6.718);
     let at = places(&p);
-    assert_eq!((at[0], at[3]), ([-1.0, 0.0], [1.0, 7.464]));
+    assert_eq!((at[0], at[3]), ([-0.9, 0.0], [0.9, 6.718]));
     let s = socket(Shape::Scarf, l);
     // The socket's flank lies 0.2 mm square to the plug's.
-    let shift = -1.0 - s.outline[0].at_mm[0];
+    let shift = -0.9 - s.outline[0].at_mm[0];
     assert!((shift * SCARF_DEG.to_radians().cos() - 0.2).abs() < 1e-3);
-    // The other piece keeps a tip of about 0.8 mm.
-    assert!(2.0 + s.outline[0].at_mm[0] > 0.79);
-    assert!(scarf_length(2.0).is_err());
+    // The other piece keeps a tip of about 0.9 mm, two lines and more.
+    assert!(2.0 + s.outline[0].at_mm[0] > 0.89);
+    assert!(scarf_length(2.2).is_err());
 }
 
 #[test]
@@ -189,6 +189,7 @@ fn every_role_an_outline_gives_is_one_the_shape_names() {
         Shape::Catch,
         Shape::Tab,
         Shape::Lug,
+        Shape::Cone,
     ] {
         let takes = shape.takes();
         let l = layout(
@@ -202,7 +203,9 @@ fn every_role_an_outline_gives_is_one_the_shape_names() {
             }
             let size = split(shape, end, l, FitClass::Sliding, Some(&pla())).unwrap();
             let mut given: Vec<&str> = roles_of(&size);
-            given.extend(["start", "end"]);
+            if !shape.turned() {
+                given.extend(["start", "end"]);
+            }
             if size.trim {
                 given.push("outer");
             }
@@ -279,6 +282,31 @@ fn a_tab_keeps_the_fit_from_the_other_wall_and_a_lug_takes_none() {
         let err = split(shape, End::Socket, l, FitClass::Sliding, Some(&pla())).unwrap_err();
         assert!(err.to_string().contains("no socket"), "{err}");
     }
+}
+
+/// F-504: its flank leans 45 degrees from any way up, so it needs no support
+/// however the face prints; and the hole keeps the fit square to the flank.
+#[test]
+fn a_cone_leans_45_degrees_and_its_hole_keeps_the_fit() {
+    let l = layout(Some(6.0), None, None);
+    let p = plug(Shape::Cone, l);
+    assert_eq!(places(&p), [[0.0, 0.0], [3.0, 0.0], [1.0, 2.0], [0.0, 2.0]]);
+    assert_eq!(corners(&p), [None, Some("outer"), Some("top"), None]);
+    assert_eq!((p.width_mm, p.depth_mm), (6.0, 2.0));
+    assert!(!p.trim && p.uses.is_empty());
+    let s = socket(Shape::Cone, l);
+    assert_eq!(corners(&s), [None, Some("wall"), Some("floor"), None]);
+    let [_, base, tip, _] = places(&s)[..] else {
+        panic!("{s:?}")
+    };
+    let clearance = pla().sliding_mm;
+    // 45 degrees: as far in as up.
+    assert!((base[0] - tip[0] - tip[1]).abs() < 2e-3);
+    let square = (base[0] - 3.0) / 2f64.sqrt();
+    assert!((square - clearance).abs() < 1e-3, "{square}");
+    assert!((tip[1] - 2.0 - clearance).abs() < 1e-9);
+    // It is turned, so it runs nowhere.
+    assert_eq!((p.extend_mm, s.extend_mm), (0.0, 0.0));
 }
 
 #[test]
@@ -360,7 +388,7 @@ fn each_kind_can_be_built_at_the_thinnest_cut_it_takes() {
                 Some((Shape::Tongue, layout(Some(w), Some(w), None)))
             }
             Kind::Pins => {
-                assert_eq!(kind::pin_diameter_mm(thin), Some(2.0));
+                assert_eq!(kind::pin_diameter_mm(thin, 0.84), Some(2.0));
                 None
             }
             _ => None,
@@ -379,33 +407,86 @@ fn sizes_follow_the_cut() {
     assert_eq!(kind::lap_overlap_mm(3.0), 10.0);
     assert_eq!(kind::lap_overlap_mm(4.0), 12.0);
     assert_eq!(kind::lap_overlap_mm(8.0), 15.0);
-    assert_eq!(kind::pin_diameter_mm(3.9), None);
-    assert_eq!(kind::pin_diameter_mm(9.0), Some(3.0));
-    assert_eq!(kind::pin_diameter_mm(60.0), Some(6.0));
+    assert_eq!(kind::pin_diameter_mm(4.9, 0.84), None);
+    assert_eq!(kind::pin_diameter_mm(9.0, 0.84), Some(3.0));
+    assert_eq!(kind::pin_diameter_mm(60.0, 0.84), Some(5.0));
+    // Two lines of a 0.6 and a 0.8 mm nozzle where its sides lean 45 degrees.
+    assert_eq!(kind::pin_diameter_mm(6.0, 1.24), Some(2.0));
+    assert_eq!(kind::pin_diameter_mm(6.0, 1.64), Some(2.5));
+    assert_eq!(kind::pin_diameter_mm(9.0, 1.64), Some(3.0));
     assert_eq!(kind::count(60.0, 70.0, 2, 6), 2);
     assert_eq!(kind::count(150.0, 70.0, 2, 6), 3);
     assert_eq!(kind::count(5000.0, 70.0, 2, 6), 6);
 }
 
+/// F-504: a loose pin lies on its flat, whose sides lean less than the
+/// overhang limit, and no pin's hole is wider than a round roof may be.
+#[test]
+fn a_loose_pin_and_its_holes_print_without_support() {
+    let limits = crate::printability::builtin().unwrap();
+    for thickness in [5.0, 6.0, 9.0, 12.0, 60.0] {
+        let d = kind::pin_diameter_mm(thickness, 0.84).unwrap();
+        let pin = kind::loose_pin(d);
+        assert_eq!(pin.length_mm, 4.0 * d);
+        let lean = (pin.flat_mm / (d / 2.0)).asin().to_degrees();
+        assert!(lean < 45.0 && lean > 40.0, "{d}: {lean}");
+        let hole = crate::joint::pin(
+            crate::joint::PinKind::Alignment,
+            crate::joint::PinEnd::Hole,
+            d,
+            kind::pin_length_mm(d),
+            FitClass::Loose,
+            Some(&pla()),
+        )
+        .unwrap();
+        assert!(hole.diameter_mm <= limits.horizontal_hole.max_d_mm, "{d}");
+        assert!(thickness - hole.diameter_mm >= 2.0 * 0.84, "{thickness}");
+    }
+}
+
 #[test]
 fn an_m3_flange_takes_a_10_mm_screw_into_its_insert() {
     let parts = standard::builtin().unwrap();
-    let m3 = kind::lug("M3", parts).unwrap();
+    let m3 = kind::lug("M3", parts, 0.84).unwrap();
     assert_eq!(m3.reach_mm, 12.0);
     assert_eq!((m3.clearance_lug_mm, m3.insert_lug_mm), (4.5, 7.9));
     assert_eq!(m3.screw_length_mm, 10.0);
-    assert_eq!((m3.pin_diameter_mm, m3.pin_length_mm), (3.0, 4.5));
+    assert_eq!((m3.cone_width_mm, m3.cone_height_mm), (6.0, 2.0));
     assert_eq!(m3.length_mm, 21.0);
-    // The screw and the pin keep apart, and both keep off the lug's edges.
-    let apart = m3.pin_at_mm[1] - m3.screw_at_mm[1];
-    assert!(apart > 3.0 + 1.5 + 2.0);
     for thread in ["M2", "M2.5", "M4", "M5", "M6"] {
-        let lug = kind::lug(thread, parts).unwrap();
+        let lug = kind::lug(thread, parts, 0.84).unwrap();
         // The screw reaches at least half way into the insert.
         let insert = parts.insert(thread).unwrap().1;
         let into = lug.screw_length_mm - lug.clearance_lug_mm;
         assert!(into >= insert.length_mm / 2.0, "{thread}: {into}");
         assert!(into < insert.hole_depth_mm, "{thread}");
+        // The cone's hole keeps three lines to the insert's, to the edges
+        // of the lug and to its far face, at a sliding fit.
+        let hole = socket(Shape::Cone, layout(Some(lug.cone_width_mm), None, None));
+        let mouth = hole.width_mm / 2.0;
+        let apart = lug.cone_at_mm[1] - lug.screw_at_mm[1];
+        assert!(
+            apart - mouth - insert.hole_d_mm / 2.0 >= 1.2,
+            "{thread}: {apart}"
+        );
+        let edge = lug.length_mm / 2.0 - lug.cone_at_mm[1];
+        assert!(edge - mouth >= 1.2, "{thread}: {edge}");
+        assert!(lug.reach_mm - lug.cone_at_mm[0] - mouth >= 1.2, "{thread}");
+        assert!(lug.insert_lug_mm - hole.depth_mm >= 1.2, "{thread}");
     }
-    assert!(kind::lug("M7", parts).is_err());
+    assert!(kind::lug("M7", parts, 0.84).is_err());
+}
+
+/// F-504: the floor under the insert and the edge beside the cone's hole are
+/// as thick as the thinnest wall a wide nozzle prints.
+#[test]
+fn a_flange_for_a_wide_nozzle_has_thicker_walls() {
+    let parts = standard::builtin().unwrap();
+    for (wall, floor, length) in [(0.44, 1.2, 21.0), (1.24, 1.24, 21.08), (1.64, 1.64, 21.88)] {
+        let lug = kind::lug("M3", parts, wall).unwrap();
+        let insert = parts.insert("M3").unwrap().1;
+        let under = lug.insert_lug_mm - insert.hole_depth_mm;
+        assert!((under - floor).abs() < 1e-9, "{wall}: {under}");
+        assert!((lug.length_mm - length).abs() < 1e-9, "{wall}: {lug:?}");
+    }
 }

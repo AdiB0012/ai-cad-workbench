@@ -223,6 +223,25 @@ pub fn copied(source: &Material, id: String, name: &str) -> Result<Material, Err
     Ok(material)
 }
 
+/// The words of `name` as an id has them: lowercase, joined by `join`, with
+/// German letters spelled out (`ä` as `ae`, `ß` as `ss`). Any other letter
+/// outside a to z ends a word, and no `join` stands at the start or the end.
+pub fn id_words(name: &str, join: char) -> String {
+    let mut words = String::new();
+    for c in name.to_lowercase().chars() {
+        match c {
+            'ä' => words.push_str("ae"),
+            'ö' => words.push_str("oe"),
+            'ü' => words.push_str("ue"),
+            'ß' => words.push_str("ss"),
+            c if c.is_ascii_alphanumeric() => words.push(c),
+            _ if words.is_empty() || words.ends_with(join) => {}
+            _ => words.push(join),
+        }
+    }
+    words.trim_end_matches(join).to_string()
+}
+
 /// A new id for a material the user adds, made from its name: lowercase
 /// words joined by hyphens after [`USER_ID_PREFIX`], with a number at the
 /// end when `taken` says the id is in use. German letters are spelled out
@@ -235,27 +254,7 @@ pub fn new_id(name: &str, taken: impl Fn(&str) -> bool) -> String {
 /// printer (F-500): `otherwise` is the word the id takes when the name
 /// has no letter or digit from a to z.
 pub fn new_id_or(name: &str, otherwise: &str, taken: impl Fn(&str) -> bool) -> String {
-    let mut words = String::new();
-    for c in name.to_lowercase().chars() {
-        let spelled = match c {
-            'ä' => "ae",
-            'ö' => "oe",
-            'ü' => "ue",
-            'ß' => "ss",
-            c if c.is_ascii_alphanumeric() => {
-                words.push(c);
-                continue;
-            }
-            _ => "-",
-        };
-        if spelled == "-" {
-            if !words.is_empty() && !words.ends_with('-') {
-                words.push('-');
-            }
-        } else {
-            words.push_str(spelled);
-        }
-    }
+    let mut words = id_words(name, '-');
     if words.len() > MAX_ID_WORDS_LEN {
         // Every character is ASCII, so any length is a boundary.
         words.truncate(MAX_ID_WORDS_LEN);

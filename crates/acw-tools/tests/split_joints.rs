@@ -56,7 +56,21 @@ impl Geometry for Kernel {
             }
             made.push(json!({ "id": id, "faces_made": names }));
         }
-        Ok(json!({ "part": request["part"], "bodies": bodies, "features": made, "references": [] }))
+        let mut answer = json!({
+            "part": request["part"], "bodies": bodies, "features": made, "references": []
+        });
+        // A plate on its long side stands on its edge at y = -45.
+        let up = &request["orientation"]["up"];
+        if !up.is_null() {
+            let (way, low, high) = match up.as_str().unwrap() {
+                "+Y" => ([0.0, 1.0, 0.0], -HALF, HALF),
+                "+Z" => ([0.0, 0.0, 1.0], 0.0, THICK),
+                other => panic!("the stand-in does not know the way {other}"),
+            };
+            answer["orientation"] = json!({ "up": way,
+                "bbox_mm": { "min": [0.0, 0.0, low], "max": [1.0, 1.0, high] } });
+        }
+        Ok(answer)
     }
 
     fn query(&mut self, request: &Value) -> Result<Value, ToolError> {
@@ -243,16 +257,59 @@ fn every_kind_is_listed_with_what_it_takes_and_one_is_recommended() {
     assert!(v["least_mm"].as_f64().unwrap() > THICK);
     assert!(v.get("count").is_none());
     assert_eq!(of("tongue_groove")["avoid"], json!(true));
+    // F-504: what needs support as the plates lie is said beforehand, for
+    // either side of the cut where the two differ.
+    let needs = |kind: &str| {
+        let joint = of(kind);
+        (
+            joint["needs_support"].clone(),
+            joint["needs_support_flipped"].clone(),
+        )
+    };
+    assert_eq!(needs("screw_flange"), (json!([]), json!(["a", "b"])));
+    assert_eq!(needs("pins"), (json!([]), Value::Null));
+    assert_eq!(needs("lap"), (json!(["a"]), json!(["b"])));
+    assert_eq!(needs("tongue_groove"), (json!(["a", "b"]), Value::Null));
+    assert_eq!(needs("v_guide"), (Value::Null, Value::Null));
+    // An insert for a larger screw takes a hole too wide to print on its
+    // side.
+    assert_eq!(of("screw_flange")["widest_screw"], "M4");
+    assert_eq!(of("lap").get("widest_screw"), None);
     // A read changes nothing.
     assert_eq!(path.transactions().revision(), before);
 
-    // A seam that may be glued for good gets a glued joint.
+    // A seam that may be glued for good gets a glued joint. A scarf holds
+    // most, but one of its halves needs support.
     let mut glued = pieces();
     glued["comes_apart"] = json!(false);
     let found = read(&mut path, "suggest_joints", &glued);
     let joints = found.measure["joints"].as_array().unwrap();
     let best = joints.iter().find(|j| j["recommended"] == true).unwrap();
-    assert_eq!(best["kind"], "scarf");
+    assert_eq!(best["kind"], "pins");
+}
+
+/// How the pieces lie decides what needs support, and so what is
+/// recommended.
+#[test]
+fn a_joint_is_recommended_for_the_way_the_pieces_lie() {
+    let mut path = plates(Made::OnDefaults, &Kernel::default());
+    let mut ask = |up: &str| {
+        for part in ["front", "rear"] {
+            let lies = json!({ "part": part, "up": up });
+            let turned = hand(&mut path, "set_orientation", lies);
+            assert!(turned.ok, "{:?}", turned.error);
+        }
+        let mut glued = pieces();
+        glued["comes_apart"] = json!(false);
+        let found = read(&mut path, "suggest_joints", &glued);
+        let joints = found.measure["joints"].as_array().unwrap().clone();
+        let scarf = joints.iter().find(|j| j["kind"] == "scarf").unwrap();
+        let best = joints.iter().find(|j| j["recommended"] == true).unwrap();
+        (scarf["needs_support"].clone(), best["kind"].clone())
+    };
+    // On their long sides the slant stands upright.
+    assert_eq!(ask("+Y"), (json!([]), json!("scarf")));
+    assert_eq!(ask("+Z"), (json!(["a"]), json!("pins")));
 }
 
 #[test]
@@ -266,8 +323,8 @@ fn one_call_builds_both_sides_in_one_undo_step() {
     assert_eq!(
         made.measure["added"],
         json!([
-            { "part": "front", "features": ["seam_head_lugs", "seam_screw_holes", "seam_pins"] },
-            { "part": "rear", "features": ["seam_insert_lugs", "seam_inserts", "seam_pin_holes"] }
+            { "part": "front", "features": ["seam_head_lugs", "seam_screw_holes", "seam_cones"] },
+            { "part": "rear", "features": ["seam_insert_lugs", "seam_inserts", "seam_cone_holes"] }
         ])
     );
     assert_eq!(
@@ -291,20 +348,23 @@ fn one_call_builds_both_sides_in_one_undo_step() {
         [("front", "seam_screw_holes"), ("rear", "seam_inserts")]
     );
 
-    // The graph keeps the layout and the fit class; the pins and their holes
-    // are the same places, seen from either side.
+    assert_eq!(made.measure["needs_support"], json!([]));
+
+    // The graph keeps the layout and the fit class; the cones and their
+    // holes are the same places, seen from either side.
     let find = |part: &str, id: &str| {
         let all = features(&path, part);
         all.into_iter().find(|f| f["id"] == id).unwrap()
     };
-    let (pins, holes) = (find("front", "seam_pins"), find("rear", "seam_pin_holes"));
-    assert_eq!(pins["diameter"], holes["diameter"]);
-    assert_eq!(pins["length"], holes["length"]);
+    let (cones, holes) = (find("front", "seam_cones"), find("rear", "seam_cone_holes"));
+    assert_eq!(cones["shape"], "cone");
+    assert_eq!(cones["width"], holes["width"]);
+    assert_eq!(cones.get("length"), None);
     assert_eq!(
-        (&pins["fit"], &holes["fit"]),
+        (&cones["fit"], &holes["fit"]),
         (&json!("sliding"), &json!("sliding"))
     );
-    for (pin, hole) in pins["at"]
+    for (cone, hole) in cones["at"]
         .as_array()
         .unwrap()
         .iter()
@@ -318,9 +378,9 @@ fn one_call_builds_both_sides_in_one_undo_step() {
                 .parse()
                 .unwrap()
         };
-        assert_eq!(pin["id"], hole["id"]);
-        assert_eq!(mm(&pin["at"][0]), mm(&hole["at"][0]));
-        assert_eq!(mm(&pin["at"][1]), -mm(&hole["at"][1]));
+        assert_eq!(cone["id"], hole["id"]);
+        assert_eq!(mm(&cone["at"][0]), mm(&hole["at"][0]));
+        assert_eq!(mm(&cone["at"][1]), -mm(&hole["at"][1]));
     }
     // Every feature has a reason of its own (rule 6).
     let state = path.transactions().state();
@@ -370,6 +430,49 @@ fn a_bow_tie_brings_its_key_as_a_part_of_its_own() {
     let err = error(hand(&mut path, "add_joint", again));
     assert_eq!(err.code, ErrorCode::InvalidInput);
     assert_eq!(err.field.as_deref(), Some("id"), "{}", err.message);
+}
+
+/// F-507: the pins lie on the plate as they print, a part of their own, and
+/// each piece gets a row of holes: tight in the first one, the joint's fit
+/// in the second.
+#[test]
+fn a_pin_joint_brings_its_pins_as_a_part_of_its_own() {
+    let mut path = plates(Made::OnDefaults, &Kernel::default());
+    let made = hand(
+        &mut path,
+        "add_joint",
+        seam("pins", json!({ "fit": "loose" })),
+    );
+    assert!(made.ok, "{:?}", made.error);
+    assert_eq!(
+        made.measure["added"],
+        json!([
+            { "part": "front", "features": ["seam_holes_a"] },
+            { "part": "rear", "features": ["seam_holes_b"] },
+            { "part": "seam_pin", "features": ["outline", "pin"] }
+        ])
+    );
+    assert_eq!(
+        made.measure["print"],
+        json!([{ "part": "seam_pin", "count": 2 }])
+    );
+    let holes = ["front", "rear"].map(|part| features(&path, part).remove(0));
+    assert_eq!(holes[0]["fit"], "press");
+    assert_eq!(holes[1]["fit"], "loose");
+    for hole in &holes {
+        assert_eq!(
+            (&hole["type"], &hole["end"]),
+            (&json!("alignment_pin"), &json!("hole"))
+        );
+        assert_eq!(hole["diameter"], "2 mm");
+        assert_eq!(hole["length"], "4 mm");
+    }
+    let pin = path.transactions().state().part("seam_pin").unwrap();
+    let base = &pin["features"][1];
+    assert_eq!(
+        (&base["type"], &base["distance"]),
+        (&json!("extrude"), &json!("8 mm"))
+    );
 }
 
 #[test]

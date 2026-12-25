@@ -84,6 +84,7 @@ SPLIT_ROLES: dict[str, tuple[set[str], set[str]]] = {
     },
     "tab": (RUN | {"side[front]", "side[back]", "top", "bottom"}, set()),
     "lug": (RUN | {"side[front]", "top", "bottom"}, set()),
+    "cone": ({"outer", "top"}, {"wall", "floor"}),
 }
 TABLE_DEPTH_KINDS = {"heat_insert", "tapped", "captive_nut", "bearing_seat"}
 
