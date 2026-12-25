@@ -13,7 +13,10 @@
 //!
 //! What a plug has in common with its piece, such as the ends of a finger
 //! through a plate, is the piece's own surface and hangs as much as that did
-//! before, so it is left out.
+//! before, so it is left out. Where the cut leans over the plate, such a side
+//! leaves that surface, and counts.
+
+use std::f64::consts::FRAC_1_SQRT_2;
 
 use acw_checks::Limits;
 use acw_rules::Error;
@@ -50,32 +53,114 @@ pub struct Lay {
     pub fit: FitClass,
 }
 
-/// Whether the joint's features on `piece` need support as it lies.
-pub fn needs_support(joint: &Joint, piece: Piece, cut: &Cut, lay: &Lay) -> Result<bool, Error> {
+/// A place just past the end of a dovetail's slot, near its floor. Where the
+/// piece is solid there, the slot stops inside it. That is not only where it
+/// was planned to: a slot that runs across a cut which is not square to the
+/// plate leaves the plate at its mouth and stops short of that at its floor.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SlotEnd {
+    pub piece: Piece,
+    /// The place in the cut's frame, and how far from the cut it lies, into
+    /// the second piece.
+    pub at: P,
+    pub out: f64,
+}
+
+/// Both ends of each of the joint's slots, in the order of its features. A
+/// part of an end no higher than a narrow ledge prints by itself, so the
+/// place lies that far over the floor.
+pub fn slot_ends(joint: &Joint, lays: [&Lay; 2]) -> Result<Vec<SlotEnd>, Error> {
+    let mut ends = Vec::new();
+    for made in &joint.features {
+        let What::Dovetail {
+            end: end @ DovetailEnd::Slot,
+            from,
+            to,
+            depth,
+            width,
+        } = &made.what
+        else {
+            continue;
+        };
+        let second = made.piece == Piece::Second;
+        let lay = lays[usize::from(second)];
+        let size = joint::dovetail(*end, *depth, *width, lay.fit, Some(&lay.table))?;
+        let deep = (size.depth_mm - lay.limits.max_ledge_mm - SAME_MM).max(0.0);
+        let run = sub(*to, *from);
+        let past = (size.extend_mm + SAME_MM) / len(run);
+        ends.extend([(*from, -past), (*to, past)].map(|(at, by)| SlotEnd {
+            piece: made.piece,
+            at: along(at, run, by),
+            out: if second { deep } else { -deep },
+        }));
+    }
+    Ok(ends)
+}
+
+/// Whether the joint's features on `piece` need support as it lies. `closed`
+/// says of each of [`slot_ends`] whether the slot stops inside its piece.
+pub fn needs_support(
+    joint: &Joint,
+    piece: Piece,
+    cut: &Cut,
+    lay: &Lay,
+    closed: &[bool],
+) -> Result<bool, Error> {
+    let mut slots = closed.chunks_exact(2);
     let mut hangs = false;
-    for made in joint.features.iter().filter(|made| made.piece == piece) {
-        hangs |= hanging(made, cut, lay)?;
+    for made in &joint.features {
+        let slot = matches!(
+            made.what,
+            What::Dovetail {
+                end: DovetailEnd::Slot,
+                ..
+            }
+        );
+        // A tail ends in the open at both of its ends.
+        let ends = match slot.then(|| slots.next()).flatten() {
+            Some(ends) => [ends[0], ends[1]],
+            None => [true; 2],
+        };
+        hangs |= made.piece == piece && hanging(made, cut, lay, ends)?;
     }
     Ok(hangs)
 }
 
 /// The largest of the threads a flange takes whose holes in the lugs of both
-/// pieces print without support, when a larger one's do not. A round hole on
-/// its side is limited in width, and a heat insert's cannot get a teardrop
-/// top.
+/// pieces, for the screws and the cones, print without support, when a larger
+/// one's do not. A round hole on its side is limited in width, and a heat
+/// insert's cannot get a teardrop top.
 pub fn widest_screw(joint: &Joint, lays: [&Lay; 2]) -> Result<Option<String>, Error> {
     let parts = standard::builtin()?;
     let mut widest = None;
     for (thread, _) in parts.threads() {
-        let Ok(lug) = split::kind::lug(thread, parts) else {
+        // Its walls do not matter here.
+        let Ok(lug) = split::kind::lug(thread, parts, 0.0) else {
             continue;
         };
         for made in &joint.features {
-            let What::Holes { inserts, .. } = made.what else {
-                continue;
-            };
             let lay = lays[usize::from(made.piece == Piece::Second)];
-            if lay.too_wide(lay.screw_hole(inserts, &lug.thread, parts)?) {
+            let too_wide = match made.what {
+                What::Holes { inserts, .. } => {
+                    let bore = lay.screw_hole(inserts, &lug.thread, parts)?;
+                    lay.too_wide(bore, bore)
+                }
+                What::Split {
+                    shape: Shape::Cone,
+                    end: End::Socket,
+                    ..
+                } => {
+                    let layout = Layout {
+                        width_mm: Some(lug.cone_width_mm),
+                        ..Layout::default()
+                    };
+                    let table = Some(&lay.table);
+                    let hole = split::split(Shape::Cone, End::Socket, layout, lay.fit, table)?;
+                    lay.too_wide(0.0, hole.width_mm)
+                }
+                _ => false,
+            };
+            if too_wide {
                 return Ok(widest);
             }
         }
@@ -84,7 +169,9 @@ pub fn widest_screw(joint: &Joint, lays: [&Lay; 2]) -> Result<Option<String>, Er
     Ok(None)
 }
 
-fn hanging(made: &Made, cut: &Cut, lay: &Lay) -> Result<bool, Error> {
+/// Whether one feature needs support. `closed` says at which of its two ends
+/// a dovetail or its slot has a face.
+fn hanging(made: &Made, cut: &Cut, lay: &Lay, closed: [bool; 2]) -> Result<bool, Error> {
     let first = made.piece == Piece::First;
     let place = |p: P| if first { p } else { cut.to_b.place(p) };
     let way = |w: P| if first { w } else { cut.to_b.way(w) };
@@ -106,17 +193,20 @@ fn hanging(made: &Made, cut: &Cut, lay: &Lay) -> Result<bool, Error> {
             let size = split::split(*shape, *end, layout, lay.fit, Some(&lay.table))?;
             let stands = |p: &Place| lay.stand(place(p.at), way(p.toward), *end == End::Plug);
             match length {
-                // A cone's flank prints whichever way it points; its tip
-                // does not when it points down.
-                None => *end == End::Plug && places.iter().map(stands).any(|s| lay.steep(s.out)),
+                None if *end == End::Socket => lay.too_wide(0.0, size.width_mm),
+                None => lay.cone_hangs(),
                 Some(length) => {
                     let half = length / 2.0 + size.extend_mm;
-                    let profile = Profile::of(&size, *wall);
-                    // What runs through the cut ends in the piece's surface.
-                    let ends: &[f64] = if shape.runs_through() {
-                        &[]
-                    } else {
-                        &[-half, half]
+                    // A plug at the piece's surface is cut to the outline of
+                    // its face. It goes on in that surface, unless the face
+                    // leans.
+                    let leaves = *end == End::Plug && (size.depth_mm * lay.up[2]).abs() > SAME_MM;
+                    let profile = Profile::of(&size, *wall, leaves);
+                    let trimmed = length / 2.0;
+                    let ends: &[f64] = match (shape.runs_through(), leaves) {
+                        (false, _) => &[-half, half],
+                        (true, true) => &[-trimmed, trimmed],
+                        (true, false) => &[],
                     };
                     places
                         .iter()
@@ -137,18 +227,14 @@ fn hanging(made: &Made, cut: &Cut, lay: &Lay) -> Result<bool, Error> {
             let run = sub(*to, *from);
             let long = len(run);
             let ahead = [run[0] / long, run[1] / long];
-            let section = if first { &cut.a } else { &cut.b };
-            // A slot has an end only where it stops inside its piece.
-            let closed = |at: P, by: f64| {
-                plug || section.inside(along(at, ahead, by * (size.extend_mm + SAME_MM)))
-            };
             let half = long / 2.0 + size.extend_mm;
             // Turning a place over to the second piece turns left into right.
             let over = if first { 1.0 } else { -1.0 };
-            let ends: Vec<f64> = [(*from, -1.0), (*to, 1.0)]
+            let ends: Vec<f64> = [-1.0, 1.0]
                 .into_iter()
-                .filter(|(at, by)| closed(*at, *by))
-                .map(|(_, by)| by * over * half)
+                .zip(closed)
+                .filter(|(_, closed)| *closed)
+                .map(|(by, _)| by * over * half)
                 .collect();
             // The profile lies across the run, which goes to the left of the
             // way it points.
@@ -166,11 +252,15 @@ fn hanging(made: &Made, cut: &Cut, lay: &Lay) -> Result<bool, Error> {
             let kind = PinKind::Alignment;
             let table = Some(&lay.table);
             let size = joint::pin(kind, PinEnd::Hole, *diameter, *length, fit, table)?;
-            lay.too_wide(size.diameter_mm)
+            let mouth = size.diameter_mm + 2.0 * size.chamfer_mm.unwrap_or_default();
+            lay.too_wide(size.diameter_mm, mouth)
         }
         What::Holes {
             inserts, thread, ..
-        } => lay.too_wide(lay.screw_hole(*inserts, thread, standard::builtin()?)?),
+        } => {
+            let bore = lay.screw_hole(*inserts, thread, standard::builtin()?)?;
+            lay.too_wide(bore, bore)
+        }
     })
 }
 
@@ -183,9 +273,22 @@ impl Lay {
     }
 
     /// Whether a round hole into the face lies on its side and is too wide
-    /// for its top to hold.
-    fn too_wide(&self, d_mm: f64) -> bool {
-        self.up[2].abs() < std::f64::consts::FRAC_1_SQRT_2 && d_mm > self.limits.hole_max_d_mm
+    /// for its top to hold: its bore, or its mouth, which widens at 45
+    /// degrees. Where the face looks down, the mouth's top leans over by more
+    /// than that and counts as well.
+    fn too_wide(&self, bore_mm: f64, mouth_mm: f64) -> bool {
+        let d_mm = if self.cone_hangs() { mouth_mm } else { bore_mm };
+        self.up[2].abs() < FRAC_1_SQRT_2 && d_mm > self.limits.hole_max_d_mm
+    }
+
+    /// Whether the flank of a cone out of the face, which leans by 45 degrees
+    /// all round, hangs over at its lowest line. It does as soon as the face
+    /// looks down. The first few degrees are not sure, since the strip that
+    /// hangs over is narrow then: the print checks may still let it pass.
+    fn cone_hangs(&self) -> bool {
+        let out = self.up[2];
+        let level = (1.0 - out * out).max(0.0).sqrt();
+        self.steep((out - level) * FRAC_1_SQRT_2)
     }
 
     fn screw_hole(&self, insert: bool, thread: &str, parts: &StandardParts) -> Result<f64, Error> {
@@ -246,7 +349,9 @@ struct Side {
 }
 
 impl Profile {
-    fn of(size: &split::SplitSize, wall: Option<f64>) -> Self {
+    /// The lines of `size`, with a tab's or a lug's `wall`. `leaves` says that
+    /// a side along the piece's surface is a surface of its own.
+    fn of(size: &split::SplitSize, wall: Option<f64>, leaves: bool) -> Self {
         let plug = size.end == End::Plug;
         // These two are drawn past the piece's surface on one side.
         let open = matches!(size.shape, Shape::Lap | Shape::Scarf);
@@ -271,7 +376,8 @@ impl Profile {
         for (corner, next) in size.outline.iter().zip(next) {
             twice += dot(left(corner.at_mm), next.at_mm);
             // The mouth, and what lies in a wall or in the piece's surface.
-            if corner.role.is_none() {
+            let beside = open && corner.at_mm[0] > edge && next.at_mm[0] > edge;
+            if corner.role.is_none() && !(leaves && beside) {
                 continue;
             }
             let ends = match corner.via_mm {
@@ -324,17 +430,20 @@ impl Stand {
         self.height + at[0] * self.ahead + at[1] * self.out + run * self.run
     }
 
-    /// Whether a plug reaches under the plate, so that the whole piece would
-    /// be lifted off it.
-    fn below(&self, profile: &Profile) -> bool {
-        let lowest = |p: P| self.over(p, 0.0) < -SAME_MM;
+    /// Whether a plug reaches under the plate, in its middle or at one of its
+    /// `ends`, so that the whole piece would be lifted off it.
+    fn below(&self, profile: &Profile, ends: &[f64]) -> bool {
+        let lowest = |p: P| {
+            let mut places = std::iter::once(&0.0).chain(ends);
+            places.any(|run| self.over(p, *run) < -SAME_MM)
+        };
         self.plug && profile.sides.iter().any(|s| lowest(s.from) || lowest(s.to))
     }
 
     /// Whether the profile, swept `long` mm, needs support. `ends` are the
     /// places of the faces that close it.
     fn hangs(&self, profile: &Profile, long: f64, ends: &[f64], lay: &Lay) -> bool {
-        self.below(profile)
+        self.below(profile, ends)
             || self.sides_hang(profile, long, ends.len() == 2, lay)
             || ends.iter().any(|run| self.end_hangs(profile, *run, lay))
     }

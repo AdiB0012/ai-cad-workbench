@@ -12,6 +12,8 @@
 //! Counts, spacings and the sizes of lugs and tabs are agent choices
 //! (ACW-112); the owner can change them.
 
+use std::f64::consts::SQRT_2;
+
 use serde::{Deserialize, Serialize};
 
 use super::{cone_height, puzzle_height, puzzle_widths, scarf_length, step, v_height};
@@ -194,13 +196,20 @@ const WIDEST_PIN_MM: f64 = 5.0;
 /// woodworking's dowel rule has it, and [`WIDEST_PIN_MM`] at most; the
 /// smallest one where the cut takes only that. None where the cut is too
 /// thin for a pin.
-pub fn pin_diameter_mm(thickness_mm: f64) -> Option<f64> {
-    let smallest = ALIGNMENT_PINS[0].0;
-    ALIGNMENT_PINS
-        .iter()
-        .map(|(d, _)| *d)
+///
+/// A pin prints lying down, and where its sides start to lean by 45 degrees
+/// it is `d / sqrt(2)` wide. So the smallest one is as wide there as
+/// `wall_mm`, the thinnest wall that prints on the pieces' targets.
+pub fn pin_diameter_mm(thickness_mm: f64, wall_mm: f64) -> Option<f64> {
+    if thickness_mm < Kind::Pins.thickness_mm().0 - 1e-9 {
+        return None;
+    }
+    let sizes = || ALIGNMENT_PINS.iter().map(|(d, _)| *d);
+    let smallest = sizes().find(|d| *d >= wall_mm * SQRT_2 - 1e-9)?;
+    sizes()
         .rfind(|d| *d <= WIDEST_PIN_MM && *d <= thickness_mm / 3.0 + 1e-9)
-        .or_else(|| (thickness_mm >= Kind::Pins.thickness_mm().0 - 1e-9).then_some(smallest))
+        .filter(|d| *d >= smallest)
+        .or(Some(smallest))
 }
 
 /// How far a pin reaches into each piece: twice its diameter, the
@@ -337,6 +346,11 @@ pub struct LugSize {
 /// hole's mouth takes 0.3 mm of it at a sliding fit, and three lines of a
 /// 0.4 mm nozzle are left.
 const CONE_EDGE_MM: f64 = 1.5;
+/// How much of that the hole's mouth takes.
+const CONE_MOUTH_MM: f64 = 0.3;
+/// The floor under a heat insert's hole at least: three lines of a 0.4 mm
+/// nozzle.
+const INSERT_FLOOR_MM: f64 = 1.2;
 
 /// The lugs for screws of `thread`, such as `M3`. A screw's centre lies two
 /// diameters from the lug's edges: joint guides for plastics ask for a hole
@@ -345,7 +359,11 @@ const CONE_EDGE_MM: f64 = 1.5;
 /// Solutions Guide"). The lug behind the head is one and a half diameters
 /// thick; the other holds the insert's hole and a floor under it. The cone
 /// beside the screw is twice the screw's diameter wide at its foot.
-pub fn lug(thread: &str, parts: &StandardParts) -> Result<LugSize, Error> {
+///
+/// `wall_mm` is the thinnest wall that prints on the pieces' targets: with a
+/// wide nozzle the floor under the insert and the edge beside the cone's
+/// hole grow to it.
+pub fn lug(thread: &str, parts: &StandardParts, wall_mm: f64) -> Result<LugSize, Error> {
     let d = parts.thread(thread)?.1.d_mm;
     let insert = parts.insert(thread)?.1;
     let clearance_lug = step(1.5 * d);
@@ -361,7 +379,8 @@ pub fn lug(thread: &str, parts: &StandardParts) -> Result<LugSize, Error> {
             message: format!("no {thread} screw is short enough for a screw flange"),
         })?;
     let cone = 2.0 * d;
-    let (screw_zone, cone_zone) = (4.0 * d, cone + 2.0 * (d / 2.0).max(CONE_EDGE_MM));
+    let edge = CONE_EDGE_MM.max(wall_mm + CONE_MOUTH_MM);
+    let (screw_zone, cone_zone) = (4.0 * d, cone + 2.0 * (d / 2.0).max(edge));
     let length = screw_zone + cone_zone;
     let reach = 4.0 * d;
     Ok(LugSize {
@@ -369,7 +388,7 @@ pub fn lug(thread: &str, parts: &StandardParts) -> Result<LugSize, Error> {
         reach_mm: step(reach),
         length_mm: step(length),
         clearance_lug_mm: clearance_lug,
-        insert_lug_mm: step(insert.hole_depth_mm + 1.2),
+        insert_lug_mm: step(insert.hole_depth_mm + INSERT_FLOOR_MM.max(wall_mm)),
         screw_at_mm: [step(2.0 * d), step(-length / 2.0 + screw_zone / 2.0)],
         cone_at_mm: [step(2.0 * d), step(length / 2.0 - cone_zone / 2.0)],
         cone_width_mm: step(cone),

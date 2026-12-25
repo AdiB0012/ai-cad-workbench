@@ -34,9 +34,16 @@ impl Bench {
     /// The golden bracket's project, made for PLA on a P1S, whose default
     /// fit table gives the clearances (sliding 0.2 mm).
     fn new() -> Self {
+        Self::made_with(0.4)
+    }
+
+    /// The same with a nozzle `nozzle_mm` wide.
+    fn made_with(nozzle_mm: f64) -> Self {
         let scratch = tempfile::tempdir().unwrap();
         let mut path = open("bracket", scratch.path());
-        let target = json!({ "printer": "bambu-lab-p1s", "material": "pla" });
+        let target = json!({
+            "printer": "bambu-lab-p1s", "material": "pla", "nozzle_mm": nozzle_mm,
+        });
         let checked = path
             .registry()
             .check(&Context::user(), "set_target", &target)
@@ -127,6 +134,28 @@ impl Bench {
                     "distance_mm": 60, "direction": direction, "operation": "new" }),
             );
         }
+    }
+
+    /// A part 90 mm long with the section `corners` in the XZ plane. Its
+    /// line `l1` runs from the second corner to the third.
+    fn slab(&mut self, part: &str, corners: &[[f64; 2]; 4]) {
+        self.call("create_part", json!({ "part": part }));
+        let entities: Vec<Value> = (0..4)
+            .map(|i| {
+                json!({ "id": format!("l{i}"),
+                        "line": { "from_mm": corners[i], "to_mm": corners[(i + 1) % 4] } })
+            })
+            .collect();
+        self.call(
+            "add_sketch",
+            json!({ "part": part, "id": "section", "intent": "The slab from its side",
+                    "on": { "plane": "XZ" }, "entities": entities }),
+        );
+        self.call(
+            "add_extrude",
+            json!({ "part": part, "id": "base", "intent": "One half", "profile": "section",
+                    "distance_mm": 90, "operation": "new" }),
+        );
     }
 }
 
@@ -490,10 +519,15 @@ fn a_wall_behind_the_lugs_keeps_the_screws_out() {
 }
 
 /// What the print checks find on `part` as it lies: every result that does
-/// not pass.
+/// not pass, or that the part no longer lies there.
 fn findings(bench: &mut Bench, part: &str) -> Vec<Value> {
-    let checked = bench.call("check_printability", json!({ "part": part }));
-    let results = checked["results"].as_array().unwrap().iter();
+    let checked = bench.run("check_printability", &json!({ "part": part }));
+    if let Some(error) = checked.error {
+        let message = error.message.clone();
+        assert!(message.contains("cannot lie on"), "{part}: {message}");
+        return vec![json!({ "check": "lies", "message": message })];
+    }
+    let results = checked.measure["results"].as_array().unwrap().iter();
     results
         .filter(|result| result["status"] != "pass")
         .cloned()
@@ -509,21 +543,18 @@ fn known(before: &[Value], found: &Value) -> bool {
     })
 }
 
-/// Adds every joint that fits the cut, on either side of it, to two pieces
-/// that print with `up` upward, and holds what the picker said about
-/// supports against the print checks of the pieces that are there then: a
-/// piece has a new finding exactly where the picker says that it needs
-/// support, and a part printed beside them has none. Returns what the
-/// picker said, by kind.
-fn supports_are_foretold(section: &[Vec<[f64; 2]>], up: &str) -> Vec<(String, Value, Value)> {
-    let mut bench = Bench::new();
-    bench.pieces("cut", section, false);
-    let parts = ["cut_a", "cut_b"];
-    for part in parts {
-        bench.call("set_orientation", json!({ "part": part, "up": up }));
-    }
-    let before = parts.map(|part| findings(&mut bench, part));
-    let [a, b] = parts.map(|part| json!({ "part": part, "face": "base.start" }));
+/// Adds every joint that fits the cut between two pieces, on either side of
+/// it, and holds what the picker said about supports against the print checks
+/// of the pieces that are there then: a piece has a new finding exactly where
+/// the picker says that it needs support, and a part printed beside them has
+/// none. Returns what the picker said, by kind.
+fn supports_are_foretold(
+    bench: &mut Bench,
+    cut: &str,
+    faces: [(&str, &str); 2],
+) -> Vec<(String, Value, Value)> {
+    let before = faces.map(|(part, _)| findings(bench, part));
+    let [a, b] = faces.map(|(part, face)| json!({ "part": part, "face": face }));
     let found = bench.call("suggest_joints", json!({ "a": a, "b": b }));
     let mut said = Vec::new();
     for option in found["joints"].as_array().unwrap() {
@@ -540,16 +571,16 @@ fn supports_are_foretold(section: &[Vec<[f64; 2]>], up: &str) -> Vec<(String, Va
             let mut input = joint(kind, &a, &b);
             input["flip"] = json!(flip);
             let made = bench.call("add_joint", input);
-            let name = format!("{kind}, flip {flip}, up {up}");
+            let name = format!("{cut}: {kind}, flip {flip}");
             assert_eq!(&made["needs_support"], needs, "{name}");
-            for ((side, part), before) in ["a", "b"].iter().zip(parts).zip(&before) {
-                let mut new = findings(&mut bench, part);
+            for ((side, (part, _)), before) in ["a", "b"].iter().zip(faces).zip(&before) {
+                let mut new = findings(bench, part);
                 new.retain(|result| !known(before, result));
                 let foretold = needs.as_array().unwrap().contains(&json!(side));
                 assert_eq!(!new.is_empty(), foretold, "{name}: {part}: {new:?}");
             }
             for loose in made["print"].as_array().unwrap() {
-                let own = findings(&mut bench, loose["part"].as_str().unwrap());
+                let own = findings(bench, loose["part"].as_str().unwrap());
                 assert_eq!(own, Vec::<Value>::new(), "{name}");
             }
             bench
@@ -562,6 +593,74 @@ fn supports_are_foretold(section: &[Vec<[f64; 2]>], up: &str) -> Vec<(String, Va
     said
 }
 
+/// [`supports_are_foretold`] on two pieces with the section `section` and an
+/// upright cut, that print with `up` upward from a nozzle `nozzle_mm` wide.
+fn on_a_straight_cut(
+    section: &[Vec<[f64; 2]>],
+    up: &str,
+    nozzle_mm: f64,
+) -> Vec<(String, Value, Value)> {
+    let mut bench = Bench::made_with(nozzle_mm);
+    bench.pieces("cut", section, false);
+    for part in ["cut_a", "cut_b"] {
+        bench.call("set_orientation", json!({ "part": part, "up": up }));
+    }
+    let faces = [("cut_a", "base.start"), ("cut_b", "base.start")];
+    let cut = format!("{section:?}, up {up}, nozzle {nozzle_mm}");
+    supports_are_foretold(&mut bench, &cut, faces)
+}
+
+/// [`supports_are_foretold`] on two pieces 60 mm long and `thick` mm thick,
+/// cut `deg` degrees off upright, so that the first one's face looks down
+/// and the second one's up, or the other way round below zero.
+fn on_a_slanted_cut(thick: f64, deg: f64) {
+    let mut bench = Bench::made_with(0.4);
+    let over = thick * deg.to_radians().tan();
+    bench.slab(
+        "cut_a",
+        &[[-60.0, 0.0], [0.0, 0.0], [over, thick], [-60.0, thick]],
+    );
+    bench.slab(
+        "cut_b",
+        &[[60.0, 0.0], [0.0, 0.0], [over, thick], [60.0, thick]],
+    );
+    let faces = [("cut_a", "base.side[l1]"), ("cut_b", "base.side[l1]")];
+    let cut = format!("{thick} mm thick, cut at {deg} degrees");
+    supports_are_foretold(&mut bench, &cut, faces);
+}
+
+/// [`supports_are_foretold`] on a flat plate and one that lies on an
+/// underside which leans by `deg` degrees, so its upright cut leans over: it
+/// looks down, or up below zero. The leaning plate is the first piece or the
+/// second.
+fn on_a_leaning_piece(thick: f64, deg: f64, first: bool) {
+    let mut bench = Bench::made_with(0.4);
+    let low = -80.0 * deg.to_radians().tan();
+    let high = low.max(0.0) + thick;
+    let (leans, flat) = if first {
+        ("cut_a", "cut_b")
+    } else {
+        ("cut_b", "cut_a")
+    };
+    let way = if first { 1.0 } else { -1.0 };
+    let slab = |corners: [[f64; 2]; 4]| corners.map(|[x, z]| [way * x, z]);
+    bench.slab(
+        leans,
+        &slab([[-80.0, low], [0.0, 0.0], [0.0, thick], [-80.0, high]]),
+    );
+    bench.slab(
+        flat,
+        &slab([[60.0, 0.0], [0.0, 0.0], [0.0, thick], [60.0, thick]]),
+    );
+    bench.call(
+        "set_orientation",
+        json!({ "part": leans, "face": "base.side[l0]" }),
+    );
+    let faces = [("cut_a", "base.side[l1]"), ("cut_b", "base.side[l1]")];
+    let cut = format!("{thick} mm thick, {leans} leaning by {deg} degrees");
+    supports_are_foretold(&mut bench, &cut, faces);
+}
+
 /// The two plates of ACW-219, 5 mm thick and flat on the bed. The flange
 /// the app recommends and six more print without support; the others say on
 /// which piece they do not.
@@ -569,7 +668,7 @@ fn supports_are_foretold(section: &[Vec<[f64; 2]>], up: &str) -> Vec<(String, Va
 #[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
 fn joints_between_flat_plates_say_what_needs_support() {
     let plate = [rect(-45.0, 0.0, 45.0, 5.0)];
-    let said = supports_are_foretold(&plate, "+Z");
+    let said = on_a_straight_cut(&plate, "+Z", 0.4);
     let said: Vec<(&str, Value, Value)> = said
         .iter()
         .map(|(kind, needs, flipped)| (kind.as_str(), needs.clone(), flipped.clone()))
@@ -601,7 +700,7 @@ fn joints_between_standing_plates_say_what_needs_support() {
     std::thread::scope(|scope| {
         for up in ["+Y", "+X", "-Z"] {
             let plate = &plate;
-            scope.spawn(move || supports_are_foretold(plate, up));
+            scope.spawn(move || on_a_straight_cut(plate, up, 0.4));
         }
     });
 }
@@ -614,10 +713,39 @@ fn joints_on_any_cut_say_what_needs_support() {
     let forms = forms();
     std::thread::scope(|scope| {
         for form in &forms {
-            scope.spawn(move || supports_are_foretold(&form.section, "+Z"));
+            scope.spawn(move || on_a_straight_cut(&form.section, "+Z", 0.4));
             if form.name == "block" {
-                scope.spawn(move || supports_are_foretold(&form.section, "+Y"));
+                scope.spawn(move || on_a_straight_cut(&form.section, "+Y", 0.4));
             }
+        }
+    });
+}
+
+/// The two plates from a wide nozzle, whose walls are thicker, and from a
+/// fine one.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn joints_from_other_nozzles_say_what_needs_support() {
+    let (plate, thicker) = (rect(-45.0, 0.0, 45.0, 5.0), rect(-45.0, 0.0, 45.0, 6.5));
+    std::thread::scope(|scope| {
+        for (section, nozzle_mm) in [(&plate, 0.2), (&plate, 0.6), (&thicker, 0.8)] {
+            scope.spawn(move || on_a_straight_cut(&[section.clone()], "+Z", nozzle_mm));
+        }
+    });
+}
+
+/// A thick block cut on a slant, whose slots stop short of its surface at
+/// their floor, and plates that lean as they print, either way and either
+/// piece.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn joints_on_slanted_and_leaning_cuts_say_what_needs_support() {
+    std::thread::scope(|scope| {
+        for deg in [3.0, 20.0, -20.0] {
+            scope.spawn(move || on_a_slanted_cut(40.0, deg));
+        }
+        for (deg, first) in [(11.0, true), (11.0, false), (-11.0, true)] {
+            scope.spawn(move || on_a_leaning_piece(6.0, deg, first));
         }
     });
 }

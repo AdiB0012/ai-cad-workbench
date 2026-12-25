@@ -14,6 +14,7 @@
 
 use std::collections::BTreeMap;
 
+use acw_checks::Limits;
 use acw_checks::orientation::Lying;
 use acw_core::fits::Fits;
 use acw_core::graph::{FitClass, PinEnd};
@@ -60,6 +61,9 @@ struct Meeting {
     cut: Cut,
     strip: Option<Strip>,
     gap_mm: f64,
+    /// The thinnest wall that prints on both pieces' targets; 0 where they
+    /// do not say.
+    wall_mm: f64,
     lug: LugSize,
     /// How each piece lies on the plate as it prints.
     lays: [Lay; 2],
@@ -79,7 +83,13 @@ impl Meeting {
         let tables = [fit_table(model, "a", a)?, fit_table(model, "b", b)?];
         let gap_mm = tables[0].clearance_mm(fit).max(tables[1].clearance_mm(fit));
         let parts = standard::builtin().map_err(|e| ToolError::denied(e.to_string()))?;
-        let lug = kind::lug(screw.map_or(SCREW, Size::as_str), parts)
+        let limits = [
+            Gate::limits_now(model, a.part.as_str())?,
+            Gate::limits_now(model, b.part.as_str())?,
+        ];
+        let walls = limits.iter().flat_map(|limits| &limits.min_wall_mm);
+        let wall_mm = walls.copied().fold(0.0, f64::max);
+        let lug = kind::lug(screw.map_or(SCREW, Size::as_str), parts, wall_mm)
             .map_err(|e| ToolError::invalid("screw", e.to_string()))?;
         let outline_a = outline(gate, model, "a", a)?;
         let outline_b = outline(gate, model, "b", b)?;
@@ -97,10 +107,10 @@ impl Meeting {
         }
         let cut = Cut::new(&outline_a, &outline_b);
         let strip = cut.strip();
-        let [table_a, table_b] = tables;
+        let ([table_a, table_b], [limits_a, limits_b]) = (tables, limits);
         let lays = [
-            lay(gate, model, a, &outline_a, table_a, fit)?,
-            lay(gate, model, b, &outline_b, table_b, fit)?,
+            lay(gate, model, a, &outline_a, limits_a, (table_a, fit))?,
+            lay(gate, model, b, &outline_b, limits_b, (table_b, fit))?,
         ];
         Ok(Self {
             a: outline_a,
@@ -108,25 +118,72 @@ impl Meeting {
             cut,
             strip,
             gap_mm,
+            wall_mm,
             lug,
             lays,
         })
     }
 
-    /// The pieces that `joint` gives something that needs support as they
-    /// lie on the plate (F-504).
-    fn needs_support(&self, joint: &Joint) -> Result<Vec<Side>, ToolError> {
+    /// The pieces that each of `joints` gives something that needs support as
+    /// they lie on the plate (F-504). The worker says which slots end inside
+    /// their piece, for all of them at once.
+    fn needs_support(
+        &self,
+        gate: &mut Gate,
+        model: &ProjectState,
+        (a, b): (&Piece, &Piece),
+        joints: &[&Joint],
+    ) -> Result<Vec<Vec<Side>>, ToolError> {
+        let [first, second] = &self.lays;
+        let mut points: [Points; 2] = Default::default();
+        let mut ends = Vec::new();
+        for joint in joints {
+            let own = hang::slot_ends(joint, [first, second]).map_err(unsized_joint)?;
+            for end in &own {
+                points[usize::from(end.piece == plan::Piece::Second)]
+                    .at
+                    .push(self.seen(end.piece, end.at, end.out));
+            }
+            ends.push(own);
+        }
+        let mut first = points[0].ask(gate, model, "a", a)?;
+        let mut second = points[1].ask(gate, model, "b", b)?;
         let sides = [
             (Side::A, plan::Piece::First),
             (Side::B, plan::Piece::Second),
         ];
-        let mut hang = Vec::new();
-        for ((side, piece), lay) in sides.into_iter().zip(&self.lays) {
-            if hang::needs_support(joint, piece, &self.cut, lay).map_err(unsized_joint)? {
-                hang.push(side);
+        let mut all = Vec::new();
+        for (joint, ends) in joints.iter().zip(ends) {
+            let closed: Vec<bool> = ends
+                .iter()
+                .map(|end| match end.piece {
+                    plan::Piece::First => first.next(false),
+                    plan::Piece::Second => second.next(false),
+                })
+                .map(Option::unwrap_or_default)
+                .collect();
+            let mut hang = Vec::new();
+            for ((side, piece), lay) in sides.into_iter().zip(&self.lays) {
+                if hang::needs_support(joint, piece, &self.cut, lay, &closed)
+                    .map_err(unsized_joint)?
+                {
+                    hang.push(side);
+                }
             }
+            all.push(hang);
         }
-        Ok(hang)
+        Ok(all)
+    }
+
+    /// A place `out` of the cut, into the second piece, in the frame of the
+    /// face of `piece`.
+    fn seen(&self, piece: plan::Piece, at: P, out: f64) -> [f64; 3] {
+        let ([u, v], out) = match piece {
+            plan::Piece::First => (at, out),
+            // The second face looks the other way.
+            plan::Piece::Second => (self.cut.to_b.place(at), -out),
+        };
+        [u, v, out]
     }
 
     fn ask(&self, count: Option<usize>, flip: bool) -> Ask<'_> {
@@ -134,6 +191,7 @@ impl Meeting {
             cut: &self.cut,
             strip: self.strip.as_ref(),
             gap_mm: self.gap_mm,
+            wall_mm: self.wall_mm,
             lug: &self.lug,
             count,
             flip,
@@ -153,17 +211,13 @@ impl Meeting {
         let mut points: [Points; 2] = Default::default();
         let all = drafts.iter().flatten().flatten();
         for probe in all.flat_map(Draft::probes) {
-            let (asked, [u, v], out) = match probe.piece {
-                plan::Piece::First => (&mut points[0], probe.at, probe.out),
-                // The second face looks the other way.
-                plan::Piece::Second => (&mut points[1], self.cut.to_b.place(probe.at), -probe.out),
-            };
+            let asked = &mut points[usize::from(probe.piece == plan::Piece::Second)];
             let list = if probe.onward {
                 &mut asked.onward
             } else {
                 &mut asked.at
             };
-            list.push([u, v, out]);
+            list.push(self.seen(probe.piece, probe.at, probe.out));
         }
         let mut first = points[0].ask(gate, model, "a", a)?;
         let mut second = points[1].ask(gate, model, "b", b)?;
@@ -273,8 +327,8 @@ fn lay(
     model: &ProjectState,
     piece: &Piece,
     outline: &Outline,
-    table: FitTable,
-    fit: FitClass,
+    limits: Limits,
+    (table, fit): (FitTable, FitClass),
 ) -> Result<Lay, ToolError> {
     let part = piece.part.as_str();
     let rebuilt = gate.rebuilt(model, part)?.unwrap_or_default();
@@ -286,7 +340,7 @@ fn lay(
     Ok(Lay {
         up: [rises(outline.x), rises(outline.y), rises(outline.normal)],
         plate_mm: plate - rises(outline.origin),
-        limits: Gate::limits_now(model, part)?,
+        limits,
         table,
         fit,
     })
@@ -380,12 +434,16 @@ pub fn suggest(
     let own = Kind::ALL.iter().map(|kind| plan::drafts(*kind, &ask));
     let other = turned.iter().map(|kind| plan::drafts(*kind, &flipped));
     let mut settled = meeting.settle(gate, model, pieces, own.chain(other).collect())?;
+    let laid: Vec<&Joint> = settled.iter().flatten().collect();
+    let mut needs = meeting
+        .needs_support(gate, model, pieces, &laid)?
+        .into_iter();
     let other = settled.split_off(Kind::ALL.len());
     let mut joints = Vec::new();
     for (kind, joint) in Kind::ALL.into_iter().zip(settled) {
         let mut out = option(kind, &joint);
         if let Ok(joint) = &joint {
-            out.needs_support = Some(meeting.needs_support(joint)?);
+            out.needs_support = needs.next();
             if joint.lug.is_some() {
                 let [a, b] = &meeting.lays;
                 out.widest_screw = hang::widest_screw(joint, [a, b]).map_err(unsized_joint)?;
@@ -394,8 +452,10 @@ pub fn suggest(
         joints.push(out);
     }
     for (kind, joint) in turned.into_iter().zip(other) {
-        if let (Ok(joint), Some(out)) = (joint, joints.iter_mut().find(|j| j.kind.rule() == kind)) {
-            out.needs_support_flipped = Some(meeting.needs_support(&joint)?);
+        if joint.is_ok()
+            && let Some(out) = joints.iter_mut().find(|j| j.kind.rule() == kind)
+        {
+            out.needs_support_flipped = needs.next();
         }
     }
     let thickness = meeting.cut.thickness(meeting.strip.as_ref());
@@ -531,6 +591,10 @@ pub fn add(
         .pop()
         .unwrap_or(Err(WhyNot::NoRoom))
         .map_err(|why| ToolError::invalid("kind", refusal(kind, why, count)))?;
+    let needs = meeting
+        .needs_support(gate, model, pieces, &[&joint])?
+        .pop()
+        .unwrap_or_default();
 
     let mut building = Building {
         input,
@@ -549,7 +613,7 @@ pub fn add(
             count: counted(joint.count),
         });
     }
-    building.outcome(model, &meeting, &joint, print)
+    building.outcome(model, &meeting, &joint, (needs, print))
 }
 
 /// Why `kind` cannot be built, for the call that asked for it.
@@ -828,7 +892,7 @@ impl Building<'_> {
         model: &ProjectState,
         meeting: &Meeting,
         joint: &Joint,
-        print: Vec<Printed>,
+        (needs_support, print): (Vec<Side>, Vec<Printed>),
     ) -> Result<Outcome, ToolError> {
         let count = counted(joint.count);
         let mut buy = Vec::new();
@@ -885,7 +949,7 @@ impl Building<'_> {
             in_place: meeting.cut.in_place,
             adds_mm: joint.adds_mm,
             adds_b_mm: (joint.adds_b_mm > 0.0).then_some(joint.adds_b_mm),
-            needs_support: meeting.needs_support(joint)?,
+            needs_support,
             glue: self.input.kind.rule().facts().glue.into(),
             added: self
                 .ids

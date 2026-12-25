@@ -388,7 +388,7 @@ fn each_kind_can_be_built_at_the_thinnest_cut_it_takes() {
                 Some((Shape::Tongue, layout(Some(w), Some(w), None)))
             }
             Kind::Pins => {
-                assert_eq!(kind::pin_diameter_mm(thin), Some(2.0));
+                assert_eq!(kind::pin_diameter_mm(thin, 0.84), Some(2.0));
                 None
             }
             _ => None,
@@ -407,9 +407,13 @@ fn sizes_follow_the_cut() {
     assert_eq!(kind::lap_overlap_mm(3.0), 10.0);
     assert_eq!(kind::lap_overlap_mm(4.0), 12.0);
     assert_eq!(kind::lap_overlap_mm(8.0), 15.0);
-    assert_eq!(kind::pin_diameter_mm(4.9), None);
-    assert_eq!(kind::pin_diameter_mm(9.0), Some(3.0));
-    assert_eq!(kind::pin_diameter_mm(60.0), Some(5.0));
+    assert_eq!(kind::pin_diameter_mm(4.9, 0.84), None);
+    assert_eq!(kind::pin_diameter_mm(9.0, 0.84), Some(3.0));
+    assert_eq!(kind::pin_diameter_mm(60.0, 0.84), Some(5.0));
+    // Two lines of a 0.6 and a 0.8 mm nozzle where its sides lean 45 degrees.
+    assert_eq!(kind::pin_diameter_mm(6.0, 1.24), Some(2.0));
+    assert_eq!(kind::pin_diameter_mm(6.0, 1.64), Some(2.5));
+    assert_eq!(kind::pin_diameter_mm(9.0, 1.64), Some(3.0));
     assert_eq!(kind::count(60.0, 70.0, 2, 6), 2);
     assert_eq!(kind::count(150.0, 70.0, 2, 6), 3);
     assert_eq!(kind::count(5000.0, 70.0, 2, 6), 6);
@@ -421,7 +425,7 @@ fn sizes_follow_the_cut() {
 fn a_loose_pin_and_its_holes_print_without_support() {
     let limits = crate::printability::builtin().unwrap();
     for thickness in [5.0, 6.0, 9.0, 12.0, 60.0] {
-        let d = kind::pin_diameter_mm(thickness).unwrap();
+        let d = kind::pin_diameter_mm(thickness, 0.84).unwrap();
         let pin = kind::loose_pin(d);
         assert_eq!(pin.length_mm, 4.0 * d);
         let lean = (pin.flat_mm / (d / 2.0)).asin().to_degrees();
@@ -443,14 +447,14 @@ fn a_loose_pin_and_its_holes_print_without_support() {
 #[test]
 fn an_m3_flange_takes_a_10_mm_screw_into_its_insert() {
     let parts = standard::builtin().unwrap();
-    let m3 = kind::lug("M3", parts).unwrap();
+    let m3 = kind::lug("M3", parts, 0.84).unwrap();
     assert_eq!(m3.reach_mm, 12.0);
     assert_eq!((m3.clearance_lug_mm, m3.insert_lug_mm), (4.5, 7.9));
     assert_eq!(m3.screw_length_mm, 10.0);
     assert_eq!((m3.cone_width_mm, m3.cone_height_mm), (6.0, 2.0));
     assert_eq!(m3.length_mm, 21.0);
     for thread in ["M2", "M2.5", "M4", "M5", "M6"] {
-        let lug = kind::lug(thread, parts).unwrap();
+        let lug = kind::lug(thread, parts, 0.84).unwrap();
         // The screw reaches at least half way into the insert.
         let insert = parts.insert(thread).unwrap().1;
         let into = lug.screw_length_mm - lug.clearance_lug_mm;
@@ -470,5 +474,19 @@ fn an_m3_flange_takes_a_10_mm_screw_into_its_insert() {
         assert!(lug.reach_mm - lug.cone_at_mm[0] - mouth >= 1.2, "{thread}");
         assert!(lug.insert_lug_mm - hole.depth_mm >= 1.2, "{thread}");
     }
-    assert!(kind::lug("M7", parts).is_err());
+    assert!(kind::lug("M7", parts, 0.84).is_err());
+}
+
+/// F-504: the floor under the insert and the edge beside the cone's hole are
+/// as thick as the thinnest wall a wide nozzle prints.
+#[test]
+fn a_flange_for_a_wide_nozzle_has_thicker_walls() {
+    let parts = standard::builtin().unwrap();
+    for (wall, floor, length) in [(0.44, 1.2, 21.0), (1.24, 1.24, 21.08), (1.64, 1.64, 21.88)] {
+        let lug = kind::lug("M3", parts, wall).unwrap();
+        let insert = parts.insert("M3").unwrap().1;
+        let under = lug.insert_lug_mm - insert.hole_depth_mm;
+        assert!((under - floor).abs() < 1e-9, "{wall}: {under}");
+        assert!((lug.length_mm - length).abs() < 1e-9, "{wall}: {lug:?}");
+    }
 }

@@ -15,8 +15,8 @@ use acw_rules::split::kind::{self, Kind, LugSize, PinSize};
 
 use super::section::{Cut, P, Strip, Wall, along, dot, left, len, sub};
 
-/// What must stay under a socket's floor, and beside a pin: three lines of
-/// a 0.4 mm nozzle.
+/// What stays under a socket's floor at least: three lines of a 0.4 mm
+/// nozzle.
 const FLOOR_MM: f64 = 1.2;
 /// How far apart two joints of a row stay.
 const BETWEEN_MM: f64 = 4.0;
@@ -245,6 +245,9 @@ pub struct Ask<'a> {
     pub strip: Option<&'a Strip>,
     /// The clearance of the fit, the larger of the two pieces' own.
     pub gap_mm: f64,
+    /// The thinnest wall that prints on both pieces' targets; 0 where they
+    /// do not say.
+    pub wall_mm: f64,
     pub lug: &'a LugSize,
     /// How many, when the call says so.
     pub count: Option<usize>,
@@ -252,6 +255,13 @@ pub struct Ask<'a> {
     pub flip: bool,
     /// The way up in the cut's frame, so lugs on a plate stand on its top.
     pub up: P,
+}
+
+impl Ask<'_> {
+    /// What must stay under a socket's floor, and beside a pin.
+    fn floor_mm(&self) -> f64 {
+        FLOOR_MM.max(self.wall_mm)
+    }
 }
 
 /// Whether `kind` has another side to stand on or to open to, which a flip
@@ -358,7 +368,7 @@ fn seam(kind: Kind, thickness: f64, ask: &Ask<'_>) -> Result<Draft, WhyNot> {
     for x in [0.02, 0.25, 0.5, 0.75, 0.98] {
         for y in [-0.45, 0.0, 0.45] {
             let at = strip.at(x * strip.length, middle + y * width);
-            probes.extend(stands(at, reach, ask.gap_mm));
+            probes.extend(stands(at, reach, ask));
         }
     }
     Ok(Draft {
@@ -383,8 +393,8 @@ fn seam(kind: Kind, thickness: f64, ask: &Ask<'_>) -> Result<Draft, WhyNot> {
 
 /// What a hole `reach` deep in both pieces at `at` needs: material under
 /// both floors.
-fn holds_both(at: P, reach: f64, gap: f64) -> [Probe; 2] {
-    let [behind, floor] = stands(at, reach, gap);
+fn holds_both(at: P, reach: f64, ask: &Ask<'_>) -> [Probe; 2] {
+    let [behind, floor] = stands(at, reach, ask);
     [
         Probe {
             out: -floor.out,
@@ -396,7 +406,7 @@ fn holds_both(at: P, reach: f64, gap: f64) -> [Probe; 2] {
 
 /// What a plug that reaches `reach` out at `at` needs: material behind it in
 /// the first piece, and under its socket's floor in the second.
-fn stands(at: P, reach: f64, gap: f64) -> [Probe; 2] {
+fn stands(at: P, reach: f64, ask: &Ask<'_>) -> [Probe; 2] {
     let probe = |piece, out| Probe {
         piece,
         at,
@@ -406,8 +416,8 @@ fn stands(at: P, reach: f64, gap: f64) -> [Probe; 2] {
         need: Need::Depth,
     };
     [
-        probe(Piece::First, -FLOOR_MM),
-        probe(Piece::Second, reach + gap + FLOOR_MM),
+        probe(Piece::First, -ask.floor_mm()),
+        probe(Piece::Second, reach + ask.gap_mm + ask.floor_mm()),
     ]
 }
 
@@ -502,7 +512,7 @@ fn through(
         let middle = (sides.common.0 + sides.common.1) / 2.0;
         let mut probes = Vec::new();
         for x in [x - half, x, x + half] {
-            probes.extend(stands(strip.at(x, middle), reach, ask.gap_mm));
+            probes.extend(stands(strip.at(x, middle), reach, ask));
             for y in [
                 sides.all.0 - 0.5,
                 sides.all.1 + 0.5,
@@ -596,7 +606,7 @@ fn dovetails(kind: Kind, thickness: f64, ask: &Ask<'_>) -> Result<Draft, WhyNot>
     let catching = kind == Kind::SlideCatch;
     // The catch lies beside the tail, near the open side, so it meets the
     // other piece only on the last millimetres of the way.
-    let beside = ask.gap_mm + FLOOR_MM;
+    let beside = ask.gap_mm + ask.floor_mm();
     let extra = if catching {
         beside + kind::CATCH_LENGTH_MM
     } else {
@@ -623,7 +633,7 @@ fn dovetails(kind: Kind, thickness: f64, ask: &Ask<'_>) -> Result<Draft, WhyNot>
         for dx in [-wide / 2.0, 0.0, wide / 2.0] {
             for y in [0.05, 0.5, 0.95] {
                 let at = strip.at(x + tail + dx, from + (to - from) * y);
-                probes.extend(stands(at, depth, ask.gap_mm));
+                probes.extend(stands(at, depth, ask));
             }
         }
         if let Some([dx, y]) = catch {
@@ -631,7 +641,7 @@ fn dovetails(kind: Kind, thickness: f64, ask: &Ask<'_>) -> Result<Draft, WhyNot>
                 dx - kind::CATCH_LENGTH_MM / 2.0,
                 dx + kind::CATCH_LENGTH_MM / 2.0,
             ] {
-                probes.extend(stands(strip.at(x + dx, y), FLOOR_MM, 0.0));
+                probes.extend(stands(strip.at(x + dx, y), ask.floor_mm(), ask));
             }
         }
         spots.push(Spot {
@@ -679,7 +689,7 @@ fn bow_ties(thickness: f64, ask: &Ask<'_>) -> Result<Draft, WhyNot> {
         for dx in [-wide / 2.0, 0.0, wide / 2.0] {
             for y in [0.1, 0.9] {
                 let at = strip.at(x + dx, open + inward * deep * y);
-                probes.extend(holds_both(at, reach, ask.gap_mm));
+                probes.extend(holds_both(at, reach, ask));
             }
         }
         spots.push(Spot {
@@ -710,11 +720,17 @@ pub fn key_width_mm(reach_mm: f64) -> f64 {
 
 /// Loose pins where the cut has the most material round them.
 fn pins(thickness: f64, ask: &Ask<'_>) -> Result<Draft, WhyNot> {
-    let diameter = kind::pin_diameter_mm(thickness).ok_or(WhyNot::TooThin {
-        needs_mm: Kind::Pins.thickness_mm().0,
-    })?;
+    let too_thin = |needs_mm| WhyNot::TooThin { needs_mm };
+    let diameter = kind::pin_diameter_mm(thickness, ask.wall_mm)
+        .ok_or(too_thin(Kind::Pins.thickness_mm().0))?;
     let length = kind::pin_length_mm(diameter);
-    let need = (1.5 * diameter).min(0.49 * thickness);
+    let round = diameter / 2.0 + ask.gap_mm;
+    // A wide nozzle needs more beside the hole.
+    let edge = round + ask.wall_mm;
+    if 2.0 * edge > thickness + 1e-6 {
+        return Err(too_thin(step(2.0 * edge)));
+    }
+    let need = (1.5 * diameter).min(0.49 * thickness).max(edge);
     let seam = ask.cut.seam(ask.strip);
     // Two pins at least: one alone lets the pieces turn.
     let least = ask.count.unwrap_or(2);
@@ -747,7 +763,6 @@ fn pins(thickness: f64, ask: &Ask<'_>) -> Result<Draft, WhyNot> {
                 .map(|w| along(w.at, w.out, -(w.thick / 2.0).min(2.0 * need))),
         );
     }
-    let round = diameter / 2.0 + ask.gap_mm;
     let spots = places
         .into_iter()
         .filter(|p| ask.cut.margin(*p) >= need - 1e-6)
@@ -758,7 +773,7 @@ fn pins(thickness: f64, ask: &Ask<'_>) -> Result<Draft, WhyNot> {
                 toward: [1.0, 0.0],
                 probes: ways
                     .iter()
-                    .flat_map(|way| holds_both(along(at, *way, round), length, ask.gap_mm))
+                    .flat_map(|way| holds_both(along(at, *way, round), length, ask))
                     .collect(),
             }
         })

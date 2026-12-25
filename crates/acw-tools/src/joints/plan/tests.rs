@@ -6,12 +6,16 @@ use super::super::section::{Outline, Section};
 use super::*;
 use acw_rules::standard;
 
+/// Two lines of a 0.4 mm nozzle, which PLA's walls need.
+const WALL_MM: f64 = 0.84;
+
 /// Two pieces with the same section, `deep` mm long on each side of the
 /// cut. `walls` close the pieces off at that distance behind the cut.
 struct Pieces {
     cut: Cut,
     strip: Option<Strip>,
     lug: LugSize,
+    wall_mm: f64,
     deep: [f64; 2],
     walls: [Option<f64>; 2],
 }
@@ -42,7 +46,8 @@ impl Pieces {
         Self {
             cut,
             strip,
-            lug: kind::lug("M3", standard::builtin().unwrap()).unwrap(),
+            lug: kind::lug("M3", standard::builtin().unwrap(), WALL_MM).unwrap(),
+            wall_mm: WALL_MM,
             deep: [60.0; 2],
             walls: [None; 2],
         }
@@ -74,6 +79,7 @@ impl Pieces {
             cut: &self.cut,
             strip: self.strip.as_ref(),
             gap_mm: 0.2,
+            wall_mm: self.wall_mm,
             lug: &self.lug,
             count,
             flip,
@@ -315,6 +321,7 @@ fn a_row_moves_off_a_place_that_does_not_hold() {
         cut: &plate.cut,
         strip: plate.strip.as_ref(),
         gap_mm: 0.2,
+        wall_mm: WALL_MM,
         lug: &plate.lug,
         count: Some(2),
         flip: false,
@@ -440,6 +447,22 @@ fn a_pin_joint_has_a_hole_in_each_piece_and_a_loose_pin() {
         shallow.deep[piece] = 7.0;
         assert_eq!(shallow.joint(Kind::Pins), Err(WhyNot::NoDepth), "{piece}");
     }
+}
+
+/// F-504: from a 0.8 mm nozzle two lines are 1.64 mm, beside a pin's hole and
+/// across the pin.
+#[test]
+fn a_wide_nozzle_takes_a_thicker_pin_in_a_thicker_cut() {
+    let from_wide = |thickness| {
+        let mut plate = Pieces::plate(120.0, thickness);
+        plate.wall_mm = 1.64;
+        plate.joint(Kind::Pins)
+    };
+    assert_eq!(from_wide(5.0), Err(WhyNot::TooThin { needs_mm: 6.18 }));
+    let Some(Loose::Pin(pin)) = from_wide(6.2).unwrap().loose else {
+        panic!("no loose pin")
+    };
+    assert_eq!(pin.diameter_mm, 2.5);
 }
 
 #[test]

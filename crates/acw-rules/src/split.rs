@@ -251,7 +251,7 @@ pub const V_TIP_MM: f64 = 0.9;
 /// 0.4 mm nozzle on an M3 flange.
 ///
 /// A cone lines two printed faces up where a pin would hang in the air. Its
-/// flank leans 45 degrees whichever way the face prints, the most an overhang
+/// flank leans 45 degrees where the face stands upright, the most an overhang
 /// may (`printability.toml`, after Prusa), as a V's does. Chamfered pins and
 /// holes are the published cure: that "allows the object to be printed in a
 /// different orientations without compromising the fit", and "makes the
