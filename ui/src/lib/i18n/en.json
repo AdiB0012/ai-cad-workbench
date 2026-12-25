@@ -716,7 +716,7 @@
   "fix.notMade": "Not made: {change}",
   "fix.failed.kernel": "The geometry kernel could not build {feature} in {part}.",
   "fix.failed.touches": "With {feature}, two sides of {part} meet only along an edge, at {faces}. A joint without a width can be neither printed nor exported.",
-  "fix.failed.shapesTouch": "{feature} in {part} is drawn with two shapes that touch, at {faces}. Shapes of one sketch must lie apart.",
+  "fix.failed.shapesTouch": "In {part}, two shapes in the sketch of {feature} touch, at {faces}. Shapes of one sketch must lie apart.",
   "fix.failed.reference": "{feature} in {part} refers to a face or an edge that is not there.",
   "fix.failed.ambiguous": "{feature} in {part} refers to one face or edge, but there are several.",
   "fix.failed.intent": "The record of why {feature} in {part} exists is missing.",

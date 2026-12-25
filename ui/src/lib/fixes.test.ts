@@ -24,7 +24,7 @@ describe('what failed, in plain words (F-214)', () => {
     [
       // Two shapes of its own sketch.
       { ...at, reference: 'edge(rounds.side[b.south], rounds.side[a.north])' },
-      'Rounds in Box is drawn with two shapes that touch, at rounds.side[b.south] and rounds.side[a.north]. Shapes of one sketch must lie apart.',
+      'In Box, two shapes in the sketch of Rounds touch, at rounds.side[b.south] and rounds.side[a.north]. Shapes of one sketch must lie apart.',
     ],
     [
       { ...at, reference: 'edge(rounds.side[b.south], pad.side[a.north])' },
