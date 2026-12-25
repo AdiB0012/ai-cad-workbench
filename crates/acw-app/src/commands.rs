@@ -2637,7 +2637,12 @@ mod tests {
     #[derive(Clone, Default)]
     struct Slow {
         root: PathBuf,
+        /// The rebuilds it started.
+        begun: Arc<AtomicU32>,
         built: Arc<AtomicU32>,
+        /// How many rebuilds the test lets it finish so far, in place of
+        /// `REBUILD`: what waits for the next one then waits for good.
+        may_finish: Option<Arc<AtomicU32>>,
         panic_once: Arc<AtomicBool>,
         /// The second worker, if there is one.
         checks: Option<Arc<HeldChecks>>,
@@ -2705,7 +2710,13 @@ mod tests {
                 !self.panic_once.swap(false, Ordering::SeqCst),
                 "the geometry broke"
             );
-            std::thread::sleep(REBUILD);
+            self.begun.fetch_add(1, Ordering::SeqCst);
+            match &self.may_finish {
+                Some(count) => until("the test lets no rebuild finish", || {
+                    self.built.load(Ordering::SeqCst) < count.load(Ordering::SeqCst)
+                }),
+                None => std::thread::sleep(REBUILD),
+            }
             let part = request["part"].as_str().unwrap_or_default();
             let hex: String = part.bytes().map(|b| format!("{b:02x}")).collect();
             let handle = format!("{hex:0>64}");
@@ -2971,12 +2982,18 @@ mod tests {
         assert_eq!(row.error.unwrap().code, "worker_failed");
     }
 
+    /// The command is answered while the second part is still being built,
+    /// however fast this computer is (AD-16, NF-05).
     #[test]
     fn a_command_of_the_window_waits_for_one_part_s_rebuild_at_most() {
         let app = tauri::test::mock_app();
         let bench = Bench::default();
         let dir = tempfile::tempdir().unwrap();
-        let geometry = Slow::default();
+        let may_finish = Arc::new(AtomicU32::new(0));
+        let geometry = Slow {
+            may_finish: Some(Arc::clone(&may_finish)),
+            ..Slow::default()
+        };
         opened(
             &bench,
             app.handle(),
@@ -2984,16 +3001,30 @@ mod tests {
             &["a", "b", "c", "d"],
             &geometry,
         );
-        // The builder is at work on the first part.
-        std::thread::sleep(REBUILD / 3);
-        let asked = Instant::now();
-        let (built, _) = bench
-            .change_with(app.handle(), |_, _| {
-                Ok(geometry.built.load(Ordering::SeqCst))
+        // The builder is at work on the first part, and has the workbench.
+        until("no rebuild starts", || {
+            geometry.begun.load(Ordering::SeqCst) == 1
+        });
+        let (tx, answer) = std::sync::mpsc::channel();
+        let command = {
+            let (bench, app) = (bench.clone(), app.handle().clone());
+            let built = Arc::clone(&geometry.built);
+            std::thread::spawn(move || {
+                let asked = bench.change_with(&app, |_, _| Ok(built.load(Ordering::SeqCst)));
+                tx.send(asked.unwrap().0).unwrap();
             })
-            .unwrap();
+        };
+        until("the command never waits", || {
+            bench.queued.load(Ordering::Acquire) == 1
+        });
+        may_finish.store(1, Ordering::SeqCst);
+        let built = answer
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the command waits for another part");
         assert_eq!(built, 1, "the command went in after the first part");
-        assert!(asked.elapsed() < REBUILD * 2);
+        assert_eq!(geometry.built.load(Ordering::SeqCst), 1);
+        command.join().unwrap();
+        may_finish.store(4, Ordering::SeqCst);
         all_built(&bench);
         assert_eq!(geometry.built.load(Ordering::SeqCst), 4);
     }
