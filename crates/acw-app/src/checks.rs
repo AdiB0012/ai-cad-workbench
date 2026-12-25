@@ -258,8 +258,12 @@ pub fn waiting(of: Of, checks: &[PartChecksView]) -> Option<Run> {
 }
 
 /// Why a check that ran has no result. A refusal at no feature is about
-/// the check, such as a part with no body to check, not about a rebuild.
+/// the check, not about a rebuild.
 fn check_failure(err: &ToolError) -> Failure {
+    // A part nobody gave a shape yet: nothing to check, and nothing broken.
+    if err.message == acw_checks::Error::NoBody.to_string() {
+        return Failure::new("no_shape", err.message.clone());
+    }
     // The part cannot lie on its face, so it was not checked at all (F-506).
     if err.field.as_deref() == Some("orientation") {
         return Failure::new("orientation_lost", err.message.clone());

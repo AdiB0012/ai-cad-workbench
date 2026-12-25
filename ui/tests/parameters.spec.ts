@@ -45,7 +45,7 @@ test('a new parameter gets a name of its own and a slider', async ({ page }) => 
   // The core says why a value cannot be, and the form keeps what was typed.
   await form.getByRole('textbox', { name: 'Value' }).fill('60 mm + nothing');
   await form.getByRole('button', { name: 'Create' }).click();
-  await expect(form.getByRole('status')).toHaveText('Refused: unknown parameter nothing (value)');
+  await expect(form.getByRole('status')).toHaveText('Refused: There is no parameter nothing.');
   await form.getByRole('textbox', { name: 'Value' }).fill('60 mm');
   await form.getByRole('textbox', { name: 'Value' }).press('Enter');
   await expect(form).toHaveCount(0);
@@ -109,7 +109,7 @@ test('a new name follows to everything that uses the parameter', async ({ page }
   await expect(parameter(page, 'thickness').getByRole('button', { name: 'Rename thickness' })).toBeFocused();
   await expect(parameter(page, 'plate_h').getByRole('textbox', { name: 'Expression of plate_h' })).toHaveValue('thickness * 12');
   await pick(page, /^Base/);
-  await expect(properties(page).getByRole('textbox', { name: 'distance_mm of Motor mount · Base' })).toHaveValue('thickness');
+  await expect(properties(page).getByRole('textbox', { name: 'Distance of Motor mount · Base' })).toHaveValue('thickness');
   expect(await sent(page, 'edit_call')).toEqual([
     { tool: 'rename_parameter', input: { name: 'base_t', to: 'thickness' }, label: 'Rename base_t to thickness', based_on: 0 },
   ]);
@@ -126,13 +126,13 @@ test('a number of a feature becomes a parameter, with the numbers in line with i
   await expect(sizes).toHaveText([/^Span along X\s*48 mm/, /^Span along Y\s*28 mm/]);
 
   // A field of its own has the button beside it.
-  await props.getByRole('button', { name: 'Make a parameter: diameter_mm' }).click();
-  const diameter = props.getByRole('textbox', { name: 'Name for diameter_mm' });
+  await props.getByRole('button', { name: 'Make a parameter: Diameter' }).click();
+  const diameter = props.getByRole('textbox', { name: 'Name for Diameter' });
   await expect(diameter).toBeFocused();
   await expect(diameter).toHaveValue('bolt_holes_diameter');
   await diameter.press('Enter');
-  await expect(props.getByRole('textbox', { name: 'diameter_mm of Motor mount · Bolt holes' })).toHaveValue('bolt_holes_diameter');
-  await expect(props.getByRole('button', { name: 'Make a parameter: diameter_mm' })).toHaveCount(0);
+  await expect(props.getByRole('textbox', { name: 'Diameter of Motor mount · Bolt holes' })).toHaveValue('bolt_holes_diameter');
+  await expect(props.getByRole('button', { name: 'Make a parameter: Diameter' })).toHaveCount(0);
   // The button went with the size, so the focus stays with the feature.
   await expect(props).toBeFocused();
 
@@ -149,7 +149,7 @@ test('a number of a feature becomes a parameter, with the numbers in line with i
   await spacing.fill('hole_gap');
   await sizes.first().getByRole('button', { name: 'Create' }).click();
   await expect(sizes).toHaveText([/^Span along Y/]);
-  await expect(props).toContainText('"at_mm":[{"expr":"-hole_gap / 2"},-14]');
+  await expect(props).toContainText('X -hole_gap / 2, Y -14 mm');
   const gap = parameter(page, 'hole_gap');
   await expect(gap).toContainText('48.00 mm');
   await expect(gap).toContainText('Used by Motor mount · Bolt holes');

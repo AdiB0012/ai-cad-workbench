@@ -3,6 +3,7 @@
 
 use std::fmt;
 
+use acw_core::Why;
 use serde::Serialize;
 
 use crate::recovery::Fix;
@@ -122,6 +123,15 @@ pub struct ErrorDetail {
     /// would be to remove the feature (F-107, F-214). It is never serialised.
     #[serde(skip)]
     pub slip: bool,
+    /// The message without the ids of the place before it, where it has
+    /// some: the window names the place itself (D-03). It is never
+    /// serialised, so the assistant reads `message` alone.
+    #[serde(skip)]
+    pub bare: Option<String>,
+    /// What is wrong with a value, as data: the window says it in the
+    /// user's language (NF-19). It is never serialised.
+    #[serde(skip)]
+    pub why: Option<Why>,
 }
 
 impl std::ops::Deref for ToolError {
@@ -150,6 +160,8 @@ impl ToolError {
             fixes: Vec::new(),
             quotes_outside_text: false,
             slip: false,
+            bare: None,
+            why: None,
         }))
     }
 
@@ -157,6 +169,13 @@ impl ToolError {
         let mut err = Self::new(ErrorCode::InvalidInput, message);
         err.field = Some(field.into());
         err
+    }
+
+    /// The value of `field` is refused for `err`, an expression's error.
+    pub fn invalid_value(field: impl Into<String>, err: &acw_core::Error) -> Self {
+        let mut out = Self::invalid(field, err.to_string());
+        out.why = Why::of(err);
+        out
     }
 
     pub fn denied(message: impl Into<String>) -> Self {

@@ -24,12 +24,20 @@ const MEANINGS: Record<LifecycleStatus, MessageKey> = {
   fit_confirmed: 'lifecycle.fit_confirmed.title',
 };
 
+/** What the checks found that holds a part, with failures and warnings counted apart, such as "1 failure, 2 warnings"; `null` for nothing. */
+export function findingsLabel({ failures, warnings }: Pick<Standing, 'failures' | 'warnings'>, t: Translate): string | null {
+  const parts: string[] = [];
+  if (failures > 0) parts.push(failures === 1 ? t('lifecycle.failure') : t('lifecycle.failures', { count: failures }));
+  if (warnings > 0) parts.push(warnings === 1 ? t('lifecycle.warning') : t('lifecycle.warnings', { count: warnings }));
+  return parts.length > 0 ? parts.join(', ') : null;
+}
+
 /** The status and its notes, as the mockup words them: "Modeled · 1 warning". */
 export function lifecycleLabel(life: Standing, t: Translate): string {
   const parts = [t(NAMES[life.status])];
   if (life.failed) parts.push(t('lifecycle.failed'));
-  if (life.warnings === 1) parts.push(t('lifecycle.warning'));
-  if (life.warnings > 1) parts.push(t('lifecycle.warnings', { count: life.warnings }));
+  const findings = findingsLabel(life, t);
+  if (findings) parts.push(findings);
   if (life.accepted > 0) parts.push(t('lifecycle.accepted', { count: life.accepted }));
   if (life.outdated) parts.push(t('lifecycle.outdated'));
   return parts.join(' · ');
@@ -39,7 +47,7 @@ export function lifecycleLabel(life: Standing, t: Translate): string {
 export function lifecycleTitle(life: Lifecycle, t: Translate): string {
   const lines = [t(life.failed ? 'lifecycle.failed.title' : MEANINGS[life.status])];
   // A finding holds a part at Modeled; a print the user recorded stands over it (AD-17).
-  if (life.warnings > 0) lines.push(t(life.status === 'modeled' ? 'lifecycle.warnings.title' : 'lifecycle.warnings.printed.title'));
+  if (life.failures + life.warnings > 0) lines.push(t(life.status === 'modeled' ? 'lifecycle.warnings.title' : 'lifecycle.warnings.printed.title'));
   if (life.accepted > 0) lines.push(t('lifecycle.accepted.title'));
   if (life.outdated) lines.push(t('lifecycle.outdated.title'));
   return lines.join(' ');

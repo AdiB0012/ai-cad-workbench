@@ -20,6 +20,7 @@ use crate::error::Error;
 use crate::graph::{BaseAxis, BasePlane, Quantity};
 use crate::params::Evaluation;
 use crate::units::Dimension;
+use crate::why::Why;
 
 /// The schema version of `skeleton.json` this module reads and writes.
 pub const SCHEMA_VERSION: u32 = 1;
@@ -130,6 +131,7 @@ impl Element {
                     name: name.to_string(),
                     field,
                     message: err.to_string(),
+                    why: Why::of(&err).map(Box::new),
                 })
         };
         let point = |field: &str, at: &Point3| -> Result<[f64; 3], Error> {
@@ -270,6 +272,7 @@ mod tests {
                 name,
                 field: at,
                 message,
+                ..
             } = &err
             else {
                 panic!("{err:?}");

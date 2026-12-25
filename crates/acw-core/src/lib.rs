@@ -58,6 +58,7 @@ pub mod standard;
 pub mod state;
 pub mod transaction;
 pub mod units;
+pub mod why;
 
 pub use assembly::{Placement, Pose};
 pub use error::Error;
@@ -69,3 +70,4 @@ pub use skeleton::{Element, Frame};
 pub use state::{Author, ChangeSet, Intent, ProjectState};
 pub use transaction::{Journal, JournalEntry, Source, Transactions};
 pub use units::{Dimension, Quantity};
+pub use why::Why;

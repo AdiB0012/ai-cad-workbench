@@ -35,6 +35,7 @@ use crate::params::Evaluation;
 use crate::skeleton::{Frame, FrameKind, Point3, along, point_fields};
 use crate::state::ProjectState;
 use crate::units::Dimension;
+use crate::why::Why;
 
 /// The schema version of `assembly.json` this module reads and writes.
 pub const SCHEMA_VERSION: u32 = 1;
@@ -154,6 +155,15 @@ impl Placement {
             part: self.part.clone(),
             field,
             message,
+            why: None,
+        };
+        // A value that does not resolve also says why as data.
+        let unresolved = |field: String, err: &Error| Error::Placement {
+            id: id.to_string(),
+            part: self.part.clone(),
+            field,
+            message: err.to_string(),
+            why: Why::of(err).map(Box::new),
         };
         if state.part(&self.part).is_none() {
             return Err(wrong(
@@ -187,7 +197,7 @@ impl Placement {
             for (slot, (field, source)) in out.iter_mut().zip(point_fields(field, point)) {
                 *slot = values
                     .resolve(source, dimension)
-                    .map_err(|err| wrong(field, err.to_string()))?;
+                    .map_err(|err| unresolved(field, &err))?;
             }
             Ok(out)
         };
@@ -250,6 +260,7 @@ impl Placement {
                     "{face:?} is neither flat nor round: a part is held by a flat face or by \
                      the axis of a round one"
                 ),
+                why: None,
             }),
         }
     }

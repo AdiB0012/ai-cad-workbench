@@ -24,7 +24,7 @@ use crate::error::{ErrorCode, ToolError};
 use crate::policy::{self, Confirm, Context};
 use crate::spec::{Effect, ToolSpec};
 use crate::tools::Call;
-use crate::types::is_id;
+use crate::types::{self, is_id};
 
 /// A rule across fields that a schema cannot say well, such as "a plain
 /// hole takes a diameter, every other kind a size".
@@ -152,7 +152,9 @@ pub(crate) fn read_fields<I: DeserializeOwned + Validate>(
     let typed: I = serde_path_to_error::deserialize(input).map_err(|err| {
         let message = err.inner().to_string();
         let field = field_of(&err.path().to_string(), &message);
-        locate(ToolError::invalid(field, message))
+        let mut refused = ToolError::invalid(field, message);
+        refused.why = types::why(&refused.message);
+        locate(refused)
     })?;
     typed
         .validate()

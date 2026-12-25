@@ -15,7 +15,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use acw_core::error::Fault;
-use acw_core::{Author, ChangeSet, Intent, ProjectState, display, expr};
+use acw_core::{Author, ChangeSet, Intent, ProjectState, Why, display, expr};
 use serde_json::{Map, Value, json};
 
 use crate::add;
@@ -199,11 +199,11 @@ fn set_parameter(
         } else {
             "value"
         };
-        invalid(field, e.to_string())
+        ToolError::invalid_value(field, &e)
     })?;
     let evaluation = after.params().evaluate();
     if let Some(err) = evaluation.errors.get(name) {
-        return Err(invalid("value", err.to_string()));
+        return Err(ToolError::invalid_value("value", err));
     }
     // A change that breaks a parameter that worked is refused, naming it.
     for (other, err) in &evaluation.errors {
@@ -605,33 +605,50 @@ pub fn from_core(err: acw_core::Error) -> ToolError {
     // A place takes nothing but typed values, so one that does not resolve
     // is mended by another value (F-111).
     let slip = matches!(err, E::Feature { slip: true, .. } | E::Placement { .. });
+    let why = Why::of(&err);
     // F-214: a feature's error names the part, the feature, the field and
     // the reference, so recovery can point at them.
-    let (part, feature, field, reference) = match err {
+    let (part, feature, field, reference, bare) = match err {
         E::Feature {
             part,
             feature,
             field,
+            message,
             ..
-        } => (part, feature, field, String::new()),
+        } => (part, feature, field, String::new(), message),
         E::Reference {
             part,
             feature,
             field,
             reference,
+            message,
+        } => (part, feature, field, reference, message),
+        E::Placement {
+            part,
+            field,
+            message,
             ..
-        } => (part, feature, field, reference),
-        E::Placement { part, field, .. } => (part, String::new(), field, String::new()),
+        } => (part, String::new(), field, String::new(), message),
         E::PlacementReference {
             part,
             reference,
             fault,
+            message,
             ..
-        } => (part, String::new(), fault.field().to_string(), reference),
-        _ => return ToolError::new(code, message),
+        } => {
+            let field = fault.field().to_string();
+            (part, String::new(), field, reference, message)
+        }
+        _ => {
+            let mut out = ToolError::new(code, message);
+            out.why = why;
+            return out;
+        }
     };
     let mut out = ToolError::new(code, message).in_part(part);
     out.slip = slip;
+    out.bare = Some(bare);
+    out.why = why;
     if !feature.is_empty() {
         out = out.at_feature(feature);
     }
@@ -675,8 +692,10 @@ mod tests {
             field: "distance".into(),
             message: "it must be above zero".into(),
             slip: true,
+            why: None,
         });
         assert!(err.slip);
+        assert_eq!(err.bare.as_deref(), Some("it must be above zero"));
         assert_eq!(err.code, ErrorCode::InvalidInput);
         assert_eq!(err.part.as_deref(), Some("plate"));
         assert_eq!(err.feature.as_deref(), Some("pocket"));
@@ -689,6 +708,7 @@ mod tests {
             field: "aliases.top".into(),
             message: "m".into(),
             slip: false,
+            why: None,
         });
         assert!(!err.slip);
         assert_eq!(err.feature, None);

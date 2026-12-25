@@ -119,13 +119,13 @@ test('an expression sets a parameter, and a refusal says why', async ({ page }) 
   await expression.fill('0 mm');
   await expression.press('Enter');
   await expect(base.getByRole('status')).toHaveText(
-    'Refused: distance_mm must be more than 0 mm, not 0 mm (Base · distance_mm)',
+    'Refused: Motor mount · Base · Distance. It must be above zero, not 0 mm.',
   );
   await expect(base).toContainText('4.00 mm');
 
   await expression.fill('plate_h / 12 + 1 mm');
   await expression.press('Enter');
-  await expect(base.getByRole('status')).toHaveText('Refused: base_t depends on itself (value)');
+  await expect(base.getByRole('status')).toHaveText('Refused: These parameters depend on each other: base_t → base_t.');
   // A slip in typing is told where it was typed: no card offers to remove a feature, and none a problem report (F-107).
   await expect(page.getByRole('region', { name: 'Guided recovery' })).toHaveCount(0);
 
@@ -244,12 +244,12 @@ test('a picked feature shows its inputs and changes through set_feature', async 
 
   const props = properties(page);
   await expect(props).toContainText('Motor mount · Bolt holes');
-  const diameter = props.getByRole('textbox', { name: 'diameter_mm of Motor mount · Bolt holes' });
+  const diameter = props.getByRole('textbox', { name: 'Diameter of Motor mount · Bolt holes' });
   await expect(diameter).toHaveValue('3.2');
-  await expect(props.getByRole('textbox', { name: 'depth_mm of Motor mount · Bolt holes' })).toHaveValue('through');
+  await expect(props.getByRole('textbox', { name: 'Depth of Motor mount · Bolt holes' })).toHaveValue('through');
   // The hole positions are a list: shown, not edited here.
-  await expect(props.getByRole('textbox', { name: /^at of/ })).toHaveCount(0);
-  await expect(props).toContainText('"at_mm":[-24,-14]');
+  await expect(props.getByRole('textbox', { name: /^Position of/ })).toHaveCount(0);
+  await expect(props).toContainText('X -24 mm, Y -14 mm');
 
   await diameter.fill('4');
   await diameter.press('Enter');
@@ -258,7 +258,7 @@ test('a picked feature shows its inputs and changes through set_feature', async 
     {
       tool: 'set_feature',
       input: { part: 'motor_mount', id: 'bolt_holes', set: { diameter_mm: 4 } },
-      label: 'Change Motor mount · Bolt holes: diameter_mm = 4',
+      label: 'Change Motor mount · Bolt holes: Diameter = 4 mm',
       based_on: 0,
     },
   ]);
@@ -267,7 +267,7 @@ test('a picked feature shows its inputs and changes through set_feature', async 
   // the tool checks both.
   await features.getByRole('option', { name: /^Base/ }).click();
   await expect(props.getByRole('status')).toHaveCount(0);
-  const distance = props.getByRole('textbox', { name: 'distance_mm of Motor mount · Base' });
+  const distance = props.getByRole('textbox', { name: 'Distance of Motor mount · Base' });
   await expect(distance).toHaveValue('base_t');
   await distance.fill('plate_h / 8');
   await distance.press('Enter');
@@ -276,7 +276,7 @@ test('a picked feature shows its inputs and changes through set_feature', async 
   await distance.fill('nope_t');
   await distance.press('Enter');
   await expect(props.getByRole('status')).toHaveText(
-    'Refused: distance_mm takes a number in mm or an expression, not "nope_t" (Base · set.distance_mm)',
+    'Refused: Motor mount · Base · Distance. There is no parameter nope_t.',
   );
   expect((await sent(page, 'edit_call')).map((c) => (c as { input: unknown }).input)).toEqual([
     { part: 'motor_mount', id: 'bolt_holes', set: { diameter_mm: 4 } },
@@ -304,7 +304,7 @@ test('suppress and move are actions on the picked feature, also in the palette',
   // One step more would put the fillet before the base it rounds: refused.
   await props.getByRole('button', { name: 'Move up' }).click();
   await expect(props.getByRole('status')).toHaveText(
-    'Refused: corners uses base, which comes later (Corners · move_after)',
+    'Refused: Motor mount · Corners. Corners uses base, which comes later.',
   );
   await expect(page.getByRole('alert')).toHaveCount(0);
   await expect(features.getByRole('option')).toHaveText([/^Outline/, /^Base/, /^Corners/, /^Bolt holes/]);
@@ -338,7 +338,7 @@ test('the feature list works from the keyboard, and double-click edits', async (
   await page.keyboard.press('End');
   await expect(properties(page)).toContainText('Motor mount · Corners');
   await page.keyboard.press('Enter');
-  await expect(properties(page).getByRole('textbox', { name: 'radius_mm of Motor mount · Corners' })).toBeFocused();
+  await expect(properties(page).getByRole('textbox', { name: 'Radius of Motor mount · Corners' })).toBeFocused();
 
   await features.getByRole('option', { name: /^Bolt holes/ }).dblclick();
   await expect(properties(page).getByRole('textbox').first()).toBeFocused();
@@ -349,7 +349,7 @@ test('a feature its tool cannot change yet is read-only, but can be suppressed',
   await panel(page).getByRole('button', { name: 'Spur gear', exact: true }).click();
   await panel(page).getByRole('listbox', { name: 'Features of Spur gear' }).getByRole('option', { name: /^Hub/ }).click();
   const props = properties(page);
-  await expect(props).toContainText('In this version a loft can only be suppressed or moved.');
+  await expect(props).toContainText('In this version this feature can only be suppressed or moved.');
   await expect(props.getByRole('textbox')).toHaveCount(0);
   await expect(props.getByRole('button', { name: 'Suppress' })).toBeEnabled();
 });
@@ -391,7 +391,7 @@ test("a pattern's count is edited in its group, and lists say they are not edite
   const props = properties(page);
   await expect(props).toContainText('Lists, such as hole positions, are shown here but not edited yet.');
   await expect(props.getByRole('textbox', { name: /^polar\.axis/ })).toHaveCount(0);
-  const count = props.getByRole('textbox', { name: 'polar.count of Spur gear · Ring' });
+  const count = props.getByRole('textbox', { name: 'Count of Spur gear · Ring' });
   await expect(count).toHaveValue('hole_n');
   await count.fill('8');
   await count.press('Enter');
@@ -400,7 +400,7 @@ test("a pattern's count is edited in its group, and lists say they are not edite
     {
       tool: 'set_feature',
       input: { part: 'spur_gear', id: 'ring', set: { polar: { axis: { axis: 'Z' }, count: 8, angle_deg: 360 } } },
-      label: 'Change Spur gear · Ring: polar.count = 8',
+      label: 'Change Spur gear · Ring: Count = 8',
       based_on: 0,
     },
   ]);

@@ -32,7 +32,7 @@ async function history(page: Page) {
 }
 
 const radius = (page: Page) =>
-  panel(page).getByRole('region', { name: 'Properties' }).getByRole('textbox', { name: 'radius_mm of Motor mount · Corners' });
+  panel(page).getByRole('region', { name: 'Properties' }).getByRole('textbox', { name: 'Radius of Motor mount · Corners' });
 
 /** Rounds the corners with 30 mm, which the kernel cannot do. */
 async function breakCorners(page: Page) {

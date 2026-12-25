@@ -18,8 +18,8 @@
 //!   makes it Planned.
 //! - **Checked:** every check the app runs has a result for this version
 //!   and the target the part is made for now, and none has a finding. A
-//!   finding holds the part at Modeled and counts as a warning (AD-17). A
-//!   warning the user accepted holds nothing and is counted apart. A
+//!   finding holds the part at Modeled (AD-17), and failures, warnings and
+//!   warnings the user accepted, which hold nothing, are counted apart. A
 //!   check that has not run, or ran on another version or target, keeps the
 //!   part from counting as Checked.
 //! - **Print-ready:** Checked, and a slicer 3MF holds this version: print
@@ -156,9 +156,11 @@ pub struct Facts<'a> {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Lifecycle {
     pub status: Status,
-    /// The findings of the checks of this version against the part's
-    /// target. Each shows as a warning and holds the part at Modeled
-    /// (AD-17).
+    /// The checks of this version that failed against the part's target.
+    /// Each holds the part at Modeled (AD-17) and cannot be accepted.
+    pub failures: usize,
+    /// The warnings of this version against the part's target that nobody
+    /// accepted. Each holds the part at Modeled too (AD-17).
     pub warnings: usize,
     /// The warnings of this version the user accepted for the part's
     /// target. They hold nothing.
@@ -238,13 +240,12 @@ pub fn derive(facts: &Facts<'_>) -> Lifecycle {
             .collect(),
         None => Vec::new(),
     };
-    let warnings = results.iter().filter(|c| c.outcome.is_finding()).count();
-    let accepted = results
-        .iter()
-        .filter(|c| c.outcome == Outcome::Accepted)
-        .count();
+    let count = |outcome: Outcome| results.iter().filter(|c| c.outcome == outcome).count();
+    let failures = count(Outcome::Fail);
+    let warnings = count(Outcome::Warn);
+    let accepted = count(Outcome::Accepted);
     let checked = !facts.required.is_empty()
-        && warnings == 0
+        && failures + warnings == 0
         && facts
             .required
             .iter()
@@ -280,6 +281,7 @@ pub fn derive(facts: &Facts<'_>) -> Lifecycle {
     let next = next_step(facts, status, failed, &results, &printed);
     Lifecycle {
         status,
+        failures,
         warnings,
         accepted,
         failed,
@@ -433,6 +435,7 @@ mod tests {
             derive(&facts),
             Lifecycle {
                 status: Status::Planned,
+                failures: 0,
                 warnings: 0,
                 accepted: 0,
                 failed: false,
@@ -487,6 +490,7 @@ mod tests {
             derive(&facts),
             Lifecycle {
                 status: Status::Checked,
+                failures: 0,
                 warnings: 0,
                 accepted: 0,
                 failed: false,
@@ -522,7 +526,7 @@ mod tests {
     }
 
     #[test]
-    fn each_finding_holds_it_at_modeled_and_counts_as_a_warning() {
+    fn each_finding_holds_it_at_modeled_and_a_failure_counts_apart() {
         let mut checks = passing(V1, PLA);
         checks[0].outcome = Outcome::Warn;
         checks.push(Check {
@@ -539,7 +543,8 @@ mod tests {
             derive(&facts),
             Lifecycle {
                 status: Status::Modeled,
-                warnings: 2,
+                failures: 1,
+                warnings: 1,
                 accepted: 0,
                 failed: false,
                 outdated: false,
@@ -686,6 +691,7 @@ mod tests {
             derive(&facts),
             Lifecycle {
                 status: Status::Printed,
+                failures: 0,
                 warnings: 0,
                 accepted: 0,
                 failed: false,
@@ -760,7 +766,7 @@ mod tests {
             };
             let life = derive(&facts);
             assert_eq!(life.status, Status::Printed, "{geometry:?}");
-            assert_eq!(life.warnings, 1, "the finding still shows");
+            assert_eq!(life.failures, 1, "the finding still shows");
         }
     }
 

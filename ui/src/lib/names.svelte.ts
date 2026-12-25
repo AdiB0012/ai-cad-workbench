@@ -49,6 +49,11 @@ export function featureName(part: string, id: string): string {
   return known.get(part)?.features.get(id) ?? readable(id);
 }
 
+/** What the model calls `id`, a feature of `part` or a part; `null` for anything else, such as a parameter. */
+export function nameOf(part: string, id: string): string | null {
+  return known.get(part)?.features.get(id) ?? known.get(id)?.name ?? null;
+}
+
 /** A feature with its part, as in "Motor mount · Holes". */
 export function fullName(part: string, feature: string): string {
   return `${partName(part)} · ${featureName(part, feature)}`;

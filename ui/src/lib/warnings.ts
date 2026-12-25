@@ -1,0 +1,79 @@
+// What the core adds to an edit that worked, in the user's words (F-900,
+// F-501, NF-19): a note, such as a hole sized by a default fit table, or a
+// warning, such as a loft that bulges. Neither is an error, so neither is
+// red. Where the Checks tab has a row for it, the words are that row's. The
+// core's own words, in English, are the tooltip.
+import type { PartChecks, PartView, ToolWarning } from './core/types';
+import { unmeasuredText } from './component-text';
+import { fitsDetail, fitsLabel, waitingDetail } from './fits';
+import { t } from './i18n/index.svelte';
+import { featureName, partName } from './names.svelte';
+import { plainMessage } from './refusal';
+
+/** One warning as the window shows it. */
+export interface Note {
+  /** `note` leaves the part as it is; `warn` asks for a look. */
+  tone: 'note' | 'warn';
+  label: string;
+  text: string;
+  /** What the core said. */
+  said: string;
+}
+
+/** What the words of a warning go by: the model and the rows of the Checks tab. */
+export interface Shown {
+  checks: PartChecks[];
+  parts: PartView[];
+}
+
+export function warningNote(warning: ToolWarning, { checks, parts }: Shown): Note {
+  const { code, part = '', feature: id = '', reference = '', message = '' } = warning;
+  const row = checks.find((c) => c.part === part);
+  const names = { part: partName(part), feature: featureName(part, id), face: reference };
+  const say = (tone: Note['tone'], label: string, text: string): Note => ({ tone, label, text, said: message });
+  switch (code) {
+    case 'FIT_UNCALIBRATED': {
+      const flag = row?.fits;
+      if (!flag || !flag.features.includes(id)) return say('note', t('fits.label.default'), t('warning.fits.text'));
+      return say('note', fitsLabel(flag), fitsDetail(flag, parts.find((p) => p.id === part), row.made_for));
+    }
+    case 'CORRECTION_WAITS': {
+      const waiting = row?.waiting_corrections.find((w) => w.feature === id);
+      return say('note', t('fits.label.waiting'), waiting ? waitingDetail(part, waiting) : t('warning.waits.text', names));
+    }
+    case 'COMPONENT_UNMEASURED':
+    case 'COMPONENT_OUTDATED': {
+      const note = row?.components.find((c) => c.features.includes(id));
+      const label = note?.name ?? names.feature;
+      if (code === 'COMPONENT_OUTDATED') return say('note', label, t('component.newer'));
+      return say('note', label, note && note.unmeasured.length > 0 ? unmeasuredText(note.unmeasured) : t('warning.unmeasured.text'));
+    }
+    case 'LOFT_SWINGS':
+      return say('warn', t('warning.loft.label'), t('warning.loft.text', names));
+    case 'ORIENTATION_LOST':
+      return say('warn', t('warning.lies.label'), t('warning.lies.text', names));
+    case 'REF_MOVED':
+      return say('warn', t('warning.moved.label'), t('warning.moved.text', names));
+    case 'REF_CHECK_SKIPPED':
+      return say('note', t('warning.skipped.label'), t('warning.skipped.text', names));
+    case 'AS_MODELED':
+      return say('note', t('warning.asModeled.label'), t('warning.asModeled.text', names));
+    case 'ALIAS_REMOVED':
+      return say('note', t('warning.alias.label'), t('warning.alias.text', names));
+    case 'DOES_NOT_FIT':
+      return say('warn', t('warning.plate.label'), t('export.doesNotFit'));
+    case 'SLICER_NOT_OPENED':
+      return say('warn', t('warning.slicer.label'), t('slicer.notOpened'));
+    case 'MEASURE_MISSING':
+    case 'MEASURE_INVALID':
+      return say('note', t('warning.measure.label'), t('warning.measure.text'));
+    default:
+      return say('warn', t('warning.other.label'), message ? plainMessage(message, part) : t('warning.other.text'));
+  }
+}
+
+/** The warnings of an edit, each said once: several features may share one. */
+export function warningNotes(warnings: readonly ToolWarning[], shown: Shown): Note[] {
+  const notes = warnings.map((warning) => warningNote(warning, shown));
+  return notes.filter((note, i) => notes.findIndex((n) => n.label === note.label && n.text === note.text) === i);
+}

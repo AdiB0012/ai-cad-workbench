@@ -37,6 +37,7 @@ export function noLifecycleFacts(): MockLifecycleFacts {
 /** What every part starts with until the mocked core derives its own. */
 export const MOCK_MODELED: Lifecycle = {
   status: 'modeled',
+  failures: 0,
   warnings: 0,
   accepted: 0,
   failed: false,
@@ -160,10 +161,11 @@ export function mockLifecycle(
   // F-900: a warning the user accepted holds nothing.
   const accepted = checks?.accepted ?? [];
   const holds = results.filter((r) => isFinding(r.status) && !accepted.some((a) => a.check === r.check));
-  const warnings = holds.length;
+  const failures = holds.filter((r) => r.status === 'fail').length;
+  const warnings = holds.length - failures;
   // A check the target cannot measure does not hold the part.
   const required = REQUIRED_CHECKS.filter((c) => !checks?.not_checked.some((n) => n.check === c));
-  const checked = warnings === 0 && required.every((c) => results.some((r) => r.check === c));
+  const checked = holds.length === 0 && required.every((c) => results.some((r) => r.check === c));
   const prepared = facts.prepared.get(part.id)?.has(version + lies) ?? false;
   // A worker that crashed says nothing about the part: its rebuild stopped.
   const failed = brokenInput(part, parameters) !== null;
@@ -191,7 +193,7 @@ export function mockLifecycle(
     required,
     prints: part.prints.filter((p) => p.version === short),
   });
-  return { status, warnings, accepted: accepted.length, failed, outdated: !printed && came.length > 0, next };
+  return { status, failures, warnings, accepted: accepted.length, failed, outdated: !printed && came.length > 0, next };
 }
 
 /** The step after `status`, and what blocks it, as `acw_core::lifecycle` derives them (F-906). */

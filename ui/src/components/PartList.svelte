@@ -120,6 +120,11 @@
     button(`selection.part.${part}`)?.focus();
   }
 
+  /** A count stays on one line with what it counts, "1 failure". */
+  function unbroken(text: string): string {
+    return text.replace(/(\d) /g, '$1\u00a0');
+  }
+
   function isSelected(part: string): boolean {
     return core.selectedRefs.some((s) => s.kind === 'part' && s.part === part);
   }
@@ -157,7 +162,7 @@
                 onkeydown={(event) => onkeydown(event, part.id)}
               >
                 <ActionButton id={`selection.part.${part.id}`} variant="text">{part.name}</ActionButton>
-                <span class="status" data-status={part.lifecycle.status} title={lifecycleTitle(part.lifecycle, t)}>{lifecycleLabel(part.lifecycle, t)}</span>
+                <span class="status" data-status={part.lifecycle.status} title={lifecycleTitle(part.lifecycle, t)}>{unbroken(lifecycleLabel(part.lifecycle, t))}</span>
               </span>
             {/if}
           </div>
@@ -246,11 +251,13 @@
   .status {
     flex: 0 1 auto;
     min-width: 0;
+    /* What holds a part is never cut off: it takes a second line. */
+    padding: 4px 0;
     font-size: 12px;
+    line-height: 1.35;
+    text-align: right;
+    text-wrap: balance;
     color: var(--muted);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
   /* The eye stands in the space before the names. */
   .eye {

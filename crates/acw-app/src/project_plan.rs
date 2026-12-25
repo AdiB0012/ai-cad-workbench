@@ -181,6 +181,7 @@ mod tests {
             weight: None,
             lifecycle: Lifecycle {
                 status,
+                failures: 0,
                 warnings: 0,
                 accepted: 0,
                 failed: false,
