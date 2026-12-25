@@ -32,6 +32,8 @@ export function isTextField(target: EventTarget | null): boolean {
  * - In a text field, the keys that edit text stay with the field.
  * - While a dialog is open, the window behind it takes no shortcuts. Only
  *   the palette's own shortcut still works, to close it again.
+ * - While the project's plan shows, the view and its parts are out of sight,
+ *   so their keys, which have no Ctrl, do nothing (F-901).
  * - A disabled action uses the press too: Ctrl+Z with nothing to undo must
  *   not fall through to the webview. An action may let its press through
  *   while disabled, as Escape with nothing to clear does.
@@ -49,6 +51,9 @@ export function runShortcut(press: KeyPress, target: KeyTarget, actions: Actions
     return false;
   }
   if (view.problem || (view.dialog !== null && !(view.dialog === 'palette' && action.id === 'palette.toggle'))) {
+    return false;
+  }
+  if (view.planOpen && !shortcut.startsWith('Ctrl+')) {
     return false;
   }
   if (action.passWhenDisabled && !actions.isEnabled(action.id)) {

@@ -6,6 +6,7 @@
   import type { Actions } from '../lib/actions';
   import type { CoreState } from '../lib/core-state.svelte';
   import { locale, t } from '../lib/i18n/index.svelte';
+  import { followAction } from '../lib/plan-actions';
   import { goTo, searchEntries, type SearchResult } from '../lib/search';
   import { shortcutLabel } from '../lib/shortcuts';
   import type { View } from '../lib/view.svelte';
@@ -31,7 +32,7 @@
     }
     view.closeDialog();
     if ('place' in entry) goTo(core, view, entry.place);
-    else actions.run(entry.id);
+    else if (actions.run(entry.id)) followAction(view, entry.id);
   }
 
   function move(to: number): void {

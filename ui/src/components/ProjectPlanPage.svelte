@@ -1,25 +1,27 @@
 <script lang="ts">
-  // The project plan over the viewport (F-901; spec section 7, "Project
-  // plan"): what to work on next and the two ways to start it, the open
-  // questions, and every part and task with where it stands. Each edit is
-  // an undo step of its own. Where an entry stands is the core's word
-  // (F-900, AD-14).
-  import { getContext } from 'svelte';
+  // The start page of a project (F-901; spec section 7, "Project plan"): how
+  // far the parts are, what to do next, the open questions and every part by
+  // its status. "Edit plan" shows the plan's entries and questions instead,
+  // to be edited; each edit is an undo step of its own. Where a part stands
+  // is the core's word (F-900, AD-14).
+  import { getContext, untrack } from 'svelte';
+  import { innerHeight, innerWidth } from 'svelte/reactivity/window';
   import type { PlanItemView } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
-  import { t } from '../lib/i18n/index.svelte';
-  import { lifecycleLabel } from '../lib/lifecycle';
-  import { nameOf } from '../lib/rename';
+  import { t, type MessageKey } from '../lib/i18n/index.svelte';
   import { readable } from '../lib/names.svelte';
-  import { stepText } from '../lib/next-step';
   import { planLocked } from '../lib/plan-actions';
-  import { addItem, nothingNext, planOf, toBeBuilt, type PlanChange } from '../lib/project-plan';
+  import { aboutProject, pageParts, progressOf } from '../lib/plan-page';
+  import { addItem, planOf, toBeBuilt, type PlanChange } from '../lib/project-plan';
+  import { nameOf } from '../lib/rename';
   import type { Actions } from '../lib/actions';
-  import type { View } from '../lib/view.svelte';
+  import { panelRoom, type View } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
   import EditResultLine from './EditResultLine.svelte';
-  import Icon from './Icon.svelte';
+  import OpenQuestions from './OpenQuestions.svelte';
+  import PlanBoard from './PlanBoard.svelte';
   import PlanEntries from './PlanEntries.svelte';
+  import PlanNext from './PlanNext.svelte';
   import PlanQuestions from './PlanQuestions.svelte';
 
   const core = getContext<CoreState>('core');
@@ -30,11 +32,37 @@
   const plan = $derived(planOf(shown));
   const empty = $derived(plan.items.length + plan.questions.length === 0);
   const locked = $derived(planLocked(core));
-  const ready = $derived(shown.next.flatMap((id) => shown.items.find((item) => item.id === id) ?? []));
-  const first = $derived(ready[0]);
+  const parts = $derived(pageParts(shown, core.parts));
+  const progress = $derived(progressOf(parts));
   /** The parts that the plan does not name; all of them, while there is no plan. */
   const outside = $derived(empty ? core.parts.map((part) => part.id) : shown.unplanned);
   const open = $derived(plan.questions.filter((q) => !q.answer).length);
+  /** What the assistant beside the page takes of the window. */
+  const beside = $derived(
+    view.planChat ? view.shown('assistant', panelRoom('assistant', innerWidth.current ?? Infinity, innerHeight.current ?? Infinity)) : 0,
+  );
+
+  // The button that opened or closed the editing goes with it, so the focus
+  // moves to the entry that opens, or to the button that leads back.
+  let page = $state<HTMLElement>();
+  let edited = view.planEditing && view.planEntry === null;
+  $effect(() => {
+    const editing = view.planEditing;
+    if (editing === edited) return;
+    edited = editing;
+    const entry = untrack(() => (editing ? view.planEntry : null));
+    const at = entry === null ? '[data-action="project.plan.edit"]' : `[data-action="project.plan.entry.${entry}"]`;
+    page?.querySelector<HTMLElement>(at)?.focus();
+  });
+
+  /** What waits for the user elsewhere in the window: fixes or a preview over the model, or the assistant. */
+  const waits = $derived.by((): { text: MessageKey; inWorkspace: boolean } | null => {
+    const { waiting } = core.chat;
+    if (core.fixes !== null) return { text: 'planPage.fixesWait', inWorkspace: true };
+    if (waiting === 'review' || core.pendingChange !== null) return { text: 'planPage.changeWaits', inWorkspace: true };
+    if (waiting === null) return null;
+    return { text: waiting === 'project_plan' ? 'projectPlan.proposalWaits' : 'planPage.assistantWaits', inWorkspace: false };
+  });
 
   /** What the core did not take of the last edit here. */
   const refused = $derived.by(() => {
@@ -75,164 +103,237 @@
     ];
     return () => removes.forEach((remove) => remove());
   });
-
-  /** What there is to do on an entry that comes next. */
-  function step(item: PlanItemView): string {
-    const part = item.exists ? core.parts.find((p) => p.id === item.id) : undefined;
-    if (part) return `${lifecycleLabel(part.lifecycle, t)} · ${t('projectPlan.nextStep', { step: stepText(part.lifecycle.next, t) })}`;
-    return item.task ? t('projectPlan.task') : t('lifecycle.planned');
-  }
 </script>
 
-<!-- The ways to go on with an entry: a part to be built, one that has a shape, or a task. -->
-{#snippet start(item: PlanItemView, main = false)}
+<!-- What an open entry offers: a part without a shape is built, any other one shows. -->
+{#snippet more(item: PlanItemView)}
   {#if item.task}
-    {#if !item.done}<ActionButton id={`project.plan.done.${item.id}`} variant="text" tone={main ? 'primary' : 'secondary'} />{/if}
-  {:else if !toBeBuilt(item, core.parts)}
-    <ActionButton id={`project.plan.show.${item.id}`} variant="text" tone={main ? 'primary' : 'secondary'} />
-  {:else}
-    <ActionButton id={`project.plan.assistant.${item.id}`} variant="text" tone={main ? 'primary' : 'secondary'} />
+    {#if !item.done}<ActionButton id={`project.plan.done.${item.id}`} variant="text" tone="secondary" />{/if}
+  {:else if toBeBuilt(item, core.parts)}
+    <ActionButton id={`project.plan.assistant.${item.id}`} variant="text" tone="secondary" />
     <ActionButton id={`project.plan.byHand.${item.id}`} variant="text" tone="secondary" />
+  {:else}
+    <ActionButton id={`project.plan.show.${item.id}`} variant="text" tone="secondary" />
   {/if}
 {/snippet}
-{#snippet more(item: PlanItemView)}{@render start(item)}{/snippet}
 
-<section class="page" aria-labelledby="project-plan-title">
-  <header>
-    <h2 id="project-plan-title">{t('projectPlan.title')}</h2>
-    <span class="spacer"></span>
-    <ActionButton id="project.plan.ask" variant="text" tone="secondary" />
-    <ActionButton id="project.plan.toggle"><Icon name="close" /></ActionButton>
-  </header>
-  <div class="scroll">
-    <div class="inner">
-      {#if core.chat.waiting === 'project_plan'}<p class="note" role="status">{t('projectPlan.proposalWaits')}</p>{/if}
-      {#if refused}<EditResultLine result={refused} />{/if}
-      {#if empty}
-        <div class="card block">
-          <p>{t('projectPlan.empty')}</p>
-        </div>
-      {:else if first}
-        <section class="card block next" aria-labelledby="project-plan-next">
-          <h3 id="project-plan-next">{t('projectPlan.next')}</h3>
-          <p class="first" data-testid="plan-next">{first.name}</p>
-          <p class="note">{step(first)}</p>
-          {#if first.note}<p>{first.note}</p>{/if}
-          <div class="row">{@render start(first, true)}</div>
-          {#if ready.length > 1}
-            <p class="note">{t('projectPlan.also', { names: ready.slice(1, 4).map((item) => item.name).join(', ') })}</p>
+<main class="page" bind:this={page} style:right={`${beside}px`} aria-label={t('projectPlan.title')}>
+  <div class="inner">
+    <div class="top">
+      <div class="words">
+        <h1>{core.project?.name}</h1>
+        <p class="about">{aboutProject(core, parts)}</p>
+      </div>
+      {#if progress.total > 0}
+        <section class="progress" aria-label={t('planPage.progress')}>
+          <p class="line">
+            <span id="plan-page-confirmed">{t('planPage.confirmed', { count: progress.confirmed, total: progress.total })}</span>
+            <span class="share num">{t('planPage.percent', { percent: progress.percent })}</span>
+          </p>
+          <div class="bar" role="progressbar" aria-labelledby="plan-page-confirmed" aria-valuemin="0" aria-valuemax={progress.total} aria-valuenow={progress.confirmed}>
+            <span style:width={`${(progress.confirmed / progress.total) * 100}%`}></span>
+          </div>
+          {#if progress.open.length > 0}
+            <p class="note">{progress.open.map(({ status, count }) => t(`planPage.count.${status}`, { count })).join(' · ')}</p>
           {/if}
         </section>
-      {:else if nothingNext(shown)}
-        <div class="card block"><p role="status">{t(nothingNext(shown)!)}</p></div>
       {/if}
-
-      <section class="card block" aria-labelledby="project-plan-questions">
-        <h3 id="project-plan-questions">{t('projectPlan.questions')}{#if open > 0}<span class="count num">{open}</span>{/if}</h3>
-        <PlanQuestions {plan} {locked} scope="project.plan" onchange={change} />
-      </section>
-
-      <section class="card block" aria-labelledby="project-plan-entries">
-        <h3 id="project-plan-entries">{t('projectPlan.entries')}{#if plan.items.length > 0}<span class="count num">{plan.items.length}</span>{/if}</h3>
-        <PlanEntries {plan} {shown} {locked} {more} scope="project.plan" onchange={change} onrename={rename} />
-        {#if outside.length > 0}
-          <div class="row outside">
-            <p class="note">{t('projectPlan.outside', { names: outside.map((id) => nameOf({ part: id, feature: null })).join(', ') })}</p>
-            <ActionButton id="project.plan.addParts" variant="text" tone="secondary" />
-          </div>
-        {/if}
-      </section>
     </div>
+
+    {#if waits}
+      <div class="card waits" role="status">
+        <p>{t(waits.text)}</p>
+        {#if waits.inWorkspace}
+          <ActionButton id="project.plan.waiting" variant="text" tone="secondary" />
+        {:else if !view.planChat}
+          <ActionButton id="panel.assistant.expand" variant="text" tone="secondary">{t('planPage.toAssistant')}</ActionButton>
+        {/if}
+      </div>
+    {/if}
+    {#if refused}<EditResultLine result={refused} />{/if}
+
+    {#if view.planEditing}
+      <div class="row">
+        <section class="card main" aria-labelledby="project-plan-entries">
+          <div class="head">
+            <h2 id="project-plan-entries">{t('projectPlan.entries')}{#if plan.items.length > 0}<span class="count num">{plan.items.length}</span>{/if}</h2>
+            <ActionButton id="project.plan.ask" variant="text" tone="secondary" />
+            <ActionButton id="project.plan.edit" variant="text" tone="primary" />
+          </div>
+          <PlanEntries {plan} {shown} {locked} {more} scope="project.plan" bind:picked={view.planEntry} onchange={change} onrename={rename} />
+          {#if outside.length > 0}
+            <div class="outside">
+              <p class="note">{t('projectPlan.outside', { names: outside.map((id) => nameOf({ part: id, feature: null })).join(', ') })}</p>
+              <ActionButton id="project.plan.addParts" variant="text" tone="secondary" />
+            </div>
+          {/if}
+        </section>
+        <section class="card aside" aria-labelledby="project-plan-questions">
+          <div class="head">
+            <h2 id="project-plan-questions">{t('projectPlan.questions')}{#if open > 0}<span class="count num">{open}</span>{/if}</h2>
+          </div>
+          <PlanQuestions {plan} {locked} scope="project.plan" onchange={change} />
+        </section>
+      </div>
+    {:else}
+      <div class="row">
+        <div class="main"><PlanNext /></div>
+        {#if !empty}
+          <section class="card aside" aria-labelledby="plan-page-questions">
+            <div class="head">
+              <h2 id="plan-page-questions">{t('planPage.openQuestions')}</h2>
+              {#if open > 0}<span class="count num">{open}</span>{/if}
+            </div>
+            <OpenQuestions {plan} {locked} onchange={change} />
+          </section>
+        {/if}
+      </div>
+      <PlanBoard {parts} />
+    {/if}
   </div>
-</section>
+</main>
 
 <style>
-  /* Over the viewport and the bottom panel, which the window hides meanwhile. */
+  /* Over the panels and the viewport, which the window hides meanwhile. */
   .page {
     position: absolute;
     inset: 0;
     z-index: 8;
     visibility: visible;
-    display: flex;
-    flex-direction: column;
-    background: var(--bg);
-  }
-  header {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 8px 10px 8px 16px;
-    border-bottom: 1px solid var(--border);
-    background: var(--panel);
-  }
-  h2 {
-    margin: 0;
-    font-size: 15px;
-    font-weight: 600;
-  }
-  .spacer {
-    flex: 1;
-  }
-  .scroll {
-    flex: 1;
-    min-height: 0;
     overflow: auto;
+    background: var(--bg);
+    container: plan-page / inline-size;
   }
   .inner {
-    max-width: 760px;
+    max-width: 1240px;
     box-sizing: border-box;
     margin: 0 auto;
-    padding: 16px;
+    padding: 36px 24px 40px;
     display: flex;
     flex-direction: column;
-    gap: 14px;
+    gap: 28px;
   }
-  .block {
-    padding: 12px 14px;
-  }
-  h3 {
+  .top {
     display: flex;
-    align-items: baseline;
-    gap: 6px;
-    margin: 0 0 4px;
-    font-size: 12px;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 20px 32px;
+  }
+  .words {
+    flex: 1 1 300px;
+    min-width: 0;
+  }
+  h1 {
+    margin: 0;
+    font-size: 26px;
     font-weight: 600;
-    color: var(--muted);
-  }
-  .count {
-    font-weight: 400;
-  }
-  .next {
-    border-color: var(--accent);
+    letter-spacing: -0.01em;
+    overflow-wrap: anywhere;
   }
   p {
     margin: 0;
     overflow-wrap: anywhere;
-    white-space: pre-line;
   }
-  .first {
-    font-size: 16px;
-    font-weight: 600;
+  .about {
+    margin-top: 6px;
+    color: var(--muted);
   }
-  .next p + p {
-    margin-top: 2px;
+  .progress {
+    flex: 0 1 420px;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .line {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    font-weight: 500;
+  }
+  .share {
+    font-weight: 400;
+    color: var(--muted);
+  }
+  .bar {
+    height: 6px;
+    border-radius: 3px;
+    background: var(--input-border);
+    overflow: hidden;
+  }
+  .bar span {
+    display: block;
+    height: 100%;
+    border-radius: 3px;
+    background: var(--primary-bg);
   }
   .note {
-    font-size: 12px;
+    font-size: 13px;
     color: var(--muted);
+  }
+  .waits {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 16px;
+    padding: 10px 14px;
+  }
+  .waits p {
+    flex: 1 1 260px;
   }
   .row {
     display: flex;
     flex-wrap: wrap;
+    align-items: stretch;
+    gap: 16px;
+  }
+  .main {
+    flex: 3 1 520px;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .main > :global(.card) {
+    flex: 1;
+  }
+  .aside {
+    flex: 2 1 340px;
+    min-width: 0;
+  }
+  .card.main,
+  .card.aside {
+    padding: 20px;
+    box-sizing: border-box;
+  }
+  .head {
+    display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 8px;
+    margin-bottom: 10px;
   }
-  .next .row {
-    margin: 10px 0 6px;
+  h2 {
+    flex: 1;
+    margin: 0;
+    font-size: 15px;
+    font-weight: 600;
+  }
+  .count {
+    font-weight: 400;
+    color: var(--muted);
+  }
+  h2 .count {
+    margin-left: 6px;
   }
   .outside {
-    margin-top: 10px;
-    padding-top: 10px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-top: 12px;
+    padding-top: 12px;
     border-top: 1px solid var(--divider);
   }
   .outside p {

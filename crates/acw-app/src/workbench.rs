@@ -2039,6 +2039,13 @@ impl Workbench {
         self.no_recovery_waiting()?;
         self.save_open()?;
         let opening = Session::open(folder)?;
+        // Once for each opening: the answer to a recovery is none.
+        let project = match &opening {
+            Opening::Ready(opened) => opened.session.project(),
+            Opening::Recover(recovery) => recovery.project(),
+        };
+        self.recent
+            .opened(self.materials.shared_library(), project, at);
         self.set_opening(opening, at);
         Ok(())
     }
@@ -2061,12 +2068,6 @@ impl Workbench {
         let mut next = Conversation::starting_at(self.chat.next_id());
         next.take_draft(&mut self.chat);
         self.leave_conversations();
-        let project = match &opening {
-            Opening::Ready(opened) => opened.session.project(),
-            Opening::Recover(recovery) => recovery.project(),
-        };
-        self.recent
-            .opened(self.materials.shared_library(), project, at);
         self.forget_history();
         self.phase = match opening {
             Opening::Ready(opened) => {
@@ -11270,7 +11271,10 @@ mod tests {
         fs::remove_dir(&marker).unwrap();
         wb.recover(true, AT).unwrap();
         wb.publish();
-        assert_eq!(wb.snapshot().slices.parameters.len(), 1);
+        let slices = wb.snapshot().slices;
+        assert_eq!(slices.parameters.len(), 1);
+        // All of it is one opening of the project (F-901).
+        assert_eq!(slices.recent.items[0].opened_before, None);
     }
 
     #[test]

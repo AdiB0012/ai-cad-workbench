@@ -106,10 +106,14 @@ export function mockPlanView(planned: ProjectPlan, parts: PartView[]): ProjectPl
   };
   const ready = items.filter((item) => !item.finished && item.waits_for.length + item.asks.length === 0 && (item.task || !busy(item.id)));
   const later = (item: (typeof items)[number]) => item.status !== null && !['planned', 'modeled'].includes(item.status);
+  // One print the user can report on comes first, as in the core.
+  const asks = (id: string) => parts.find((part) => part.id === id)?.prints.some((print) => print.asks && !print.outdated) === true;
+  const report = ready.find((item) => item.status === 'printed' && asks(item.id));
+  const rest = ready.filter((item) => item !== report);
   return {
     items,
     questions: plan.questions.map((q) => ({ ...q, blocks: q.blocks ?? [], answer: q.answer ?? null })),
-    next: [...ready.filter((item) => !later(item)), ...ready.filter(later)].map((item) => item.id),
+    next: [...(report ? [report] : []), ...rest.filter((item) => !later(item)), ...rest.filter(later)].map((item) => item.id),
     unplanned: plan.items.length + plan.questions.length === 0 ? [] : parts.filter((part) => !plan.items.some((item) => !item.task && item.id === part.id)).map((part) => part.id),
   };
 }
@@ -118,6 +122,36 @@ export function mockPlanView(planned: ProjectPlan, parts: PartView[]): ProjectPl
 export const NO_PLAN: ProjectPlanView = { items: [], questions: [], next: [], unplanned: [] };
 
 /** The plan of a car whose first parts are there (F-901): one question holds up its motor mount. */
+export const F1_PLAN: ProjectPlan = {
+  items: [
+    { id: 'fit_coupon', name: 'Print the fit coupon', task: true, done: true },
+    { id: 'chassis_tub', note: 'In two pieces: it is longer than the plate of the printer' },
+    { id: 'front_axle_carrier', needs: ['chassis_tub'] },
+    { id: 'rear_axle_carrier', needs: ['chassis_tub'] },
+    { id: 'motor_mount', needs: ['chassis_tub', 'fit_coupon'], note: 'Holds the motor behind the driver, with M3 screws' },
+    { id: 'gear_cover', needs: ['motor_mount'] },
+    { id: 'battery_strap', needs: ['chassis_tub'] },
+    { id: 'servo_tray', needs: ['chassis_tub'] },
+    { id: 'steering_rack_mount', needs: ['servo_tray'] },
+    { id: 'receiver_box', needs: ['chassis_tub'] },
+    { id: 'body_loft', name: 'Agree on the body loft', task: true },
+    { id: 'nose_cone', needs: ['chassis_tub'] },
+    { id: 'front_wing', needs: ['chassis_tub'] },
+    { id: 'engine_cover', needs: ['chassis_tub'] },
+    { id: 'rear_wing', needs: ['body_loft'] },
+    { id: 'diffuser', needs: ['body_loft'] },
+    { id: 'sidepod_left', name: 'Left sidepod', needs: ['body_loft'] },
+    { id: 'sidepod_right', name: 'Right sidepod', needs: ['sidepod_left'], note: 'Mirror of the left one' },
+    { id: 'first_drive', name: 'First drive', task: true, needs: ['sidepod_right', 'rear_wing'] },
+  ],
+  questions: [
+    { id: 'nose', question: 'Split the nose in 3 or 4 pieces?', proposal: '3 pieces: the longest one is 248 mm, and the plate takes 256 mm', blocks: ['nose_cone'] },
+    { id: 'servo', question: 'Which steering servo?', proposal: 'The Hitec HS-422 from the library', answer: 'The Hitec HS-422' },
+    { id: 'battery', question: 'Battery: 2S 4000 or 5000 mAh?', proposal: '5000 mAh: it sets the width of the chassis and the weight split', blocks: ['sidepod_left', 'sidepod_right'] },
+    { id: 'tyres', question: 'Are the tyres bought or printed?', proposal: 'Bought rubber tyres on printed rims' },
+  ],
+};
+
 export const CAR_PLAN: ProjectPlan = {
   items: [
     { id: 'fit_coupon', name: 'Print the fit coupon', task: true, done: true },

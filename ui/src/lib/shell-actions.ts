@@ -34,19 +34,19 @@ export function registerShellActions(actions: Actions, view: View): void {
       label: () => `panel.${panel}.toggle`,
       shortcut,
       run: () => view.togglePanel(panel),
-      pressed: () => view.panels[panel] !== 'hidden',
+      pressed: () => view.shows(panel) !== 'hidden',
     });
     actions.register({
       id: `panel.${panel}.minimize`,
       label: () => `panel.${panel}.minimize`,
       run: () => view.minimize(panel),
-      enabled: () => view.panels[panel] === 'open',
+      enabled: () => view.shows(panel) === 'open',
     });
     actions.register({
       id: `panel.${panel}.expand`,
       label: () => `panel.${panel}.expand`,
       run: () => view.expand(panel),
-      enabled: () => view.panels[panel] !== 'open',
+      enabled: () => view.shows(panel) !== 'open',
     });
   }
   // The panels are resized by dragging their edge; the palette puts them

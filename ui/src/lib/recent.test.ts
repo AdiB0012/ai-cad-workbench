@@ -8,6 +8,7 @@ const item = (folder: string, name: string): RecentItem => ({
   folder,
   name,
   opened_at: '2026-12-23T10:46:30Z',
+  opened_before: null,
   picture: null,
   missing: false,
 });

@@ -68,7 +68,11 @@
       // An answer that still stands in its field counts as given.
       const version = answerTyped(typed)(plan);
       const result = await core.acceptProposal(proposal.reply, samePlan(version, offered) ? null : tidy(version), t('edit.plan.accept'));
-      if (result?.ok) view.planOpen = true;
+      // The plan shows what is in it now. A plan that is open stays as it is.
+      if (result?.ok && !view.planOpen) {
+        view.openPlan();
+        view.planChat = true;
+      }
     } finally {
       busy = false;
     }

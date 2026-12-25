@@ -135,8 +135,18 @@ export class View {
     checks: 'open',
   });
   dialog = $state<Dialog | null>(null);
-  /** Whether the project plan stands over the viewport (F-901). What shows something in the viewport or the bottom panel closes it. */
+  /**
+   * Whether the window shows the project's plan, its start page, and not the
+   * workspace (F-901). What shows something in the view, in the project panel
+   * or in the bottom panel goes to the workspace.
+   */
   planOpen = $state(false);
+  /** Whether the assistant stands beside the plan. The workspace keeps its own panels meanwhile. */
+  planChat = $state(false);
+  /** Whether the plan shows its entries and questions to be edited, in the place of the parts by status. */
+  planEditing = $state(false);
+  /** The entry that is open there, by its id. */
+  planEntry = $state<string | null>(null);
   /**
    * Whether the problem report is open (NF-16). It stands over every other
    * dialog, so an error in one can be reported without closing it.
@@ -225,19 +235,40 @@ export class View {
     return this.bottomTab === 'prints' && this.mode !== 'print' ? 'checks' : this.bottomTab;
   }
 
-  /** Whether the panel on the right shows the fit report in the assistant's place. */
+  /** Whether the panel on the right shows the fit report in the assistant's place. Beside the plan stands the assistant alone. */
   get showsFit(): boolean {
-    return this.mode === 'print' && this.sideTab === 'fit';
+    return !this.planOpen && this.mode === 'print' && this.sideTab === 'fit';
   }
 
   /** Whether the panel on the right shows what is selected in the assistant's place. */
   get showsInspector(): boolean {
-    return this.mode === 'assemble' && this.assembleTab === 'inspector';
+    return !this.planOpen && this.mode === 'assemble' && this.assembleTab === 'inspector';
   }
 
   /** Whether the panel on the right shows Analyze mode's results in the assistant's place. */
   get showsResults(): boolean {
-    return this.mode === 'analyze' && this.analyzeTab === 'results';
+    return !this.planOpen && this.mode === 'analyze' && this.analyzeTab === 'results';
+  }
+
+  /** How `panel` shows now: beside the plan stands the assistant or nothing. */
+  shows(panel: PanelId): PanelState {
+    if (!this.planOpen) return this.panels[panel];
+    return panel === 'assistant' && this.planChat ? 'open' : 'hidden';
+  }
+
+  /** Shows the project's plan as it opens: all parts by status, without the assistant. */
+  openPlan(): void {
+    this.planOpen = true;
+    this.planChat = false;
+    this.planEditing = false;
+    this.planEntry = null;
+  }
+
+  /** Opens the plan to be edited, at its entry `id` if given. */
+  editPlan(id: string | null = null): void {
+    this.planOpen = true;
+    this.planEditing = true;
+    this.planEntry = id;
   }
 
   /** Whether the project tree is folded away below the mode's own lists. */
@@ -312,6 +343,7 @@ export class View {
 
   /** Opens the panel with the prints of the part in view: the fit report in Print prep, the project panel elsewhere. */
   showPrints(): void {
+    this.planOpen = false;
     if (this.mode === 'print') {
       this.sideTab = 'fit';
       this.expand('assistant');
@@ -350,7 +382,7 @@ export class View {
 
   /** Opens the inspector of Assemble mode, in that mode. */
   showInspector(): void {
-    if (this.mode !== 'assemble') this.planOpen = false;
+    this.planOpen = false;
     this.mode = 'assemble';
     this.assembleTab = 'inspector';
     this.expand('assistant');
@@ -358,6 +390,7 @@ export class View {
 
   /** Opens the results of Analyze mode, in that mode. */
   showResults(): void {
+    this.planOpen = false;
     this.mode = 'analyze';
     this.analyzeTab = 'results';
     this.expand('assistant');
@@ -365,14 +398,23 @@ export class View {
 
   /** The header button: shows a hidden or minimized panel, hides an open one. */
   togglePanel(panel: PanelId): void {
-    this.panels[panel] = this.panels[panel] === 'open' ? 'hidden' : 'open';
+    if (this.shows(panel) !== 'open') this.expand(panel);
+    else if (this.planOpen) this.planChat = false;
+    else this.panels[panel] = 'hidden';
   }
 
   minimize(panel: PanelId): void {
-    this.panels[panel] = 'minimized';
+    if (this.planOpen) this.planChat = false;
+    else this.panels[panel] = 'minimized';
   }
 
+  /** Opens `panel`: the assistant beside the plan while that shows, any other one in the workspace. */
   expand(panel: PanelId): void {
+    if (this.planOpen && panel === 'assistant') {
+      this.planChat = true;
+      return;
+    }
+    this.planOpen = false;
     this.panels[panel] = 'open';
   }
 
