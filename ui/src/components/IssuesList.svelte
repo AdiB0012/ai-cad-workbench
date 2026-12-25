@@ -374,7 +374,7 @@
         <div class="head">
           <span class={['badge', partBadge(part)]} aria-hidden="true"></span>
           <span class="name">{partName(part.part)}</span>
-          {#if part.made_for}
+          {#if part.made_for && part.error?.code !== 'no_shape'}
             <span class="against">{t('checks.against', { target: madeForLine(part.made_for, t) })}</span>
           {/if}
           {#if part.state === 'checking'}<span class="note" role="status">{t('checks.checking')}</span>{/if}

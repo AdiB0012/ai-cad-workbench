@@ -4,6 +4,7 @@
 import type { EditResult } from '../core';
 import type { MessageKey } from '../i18n/index.svelte';
 import { partName } from '../names.svelte';
+import { reasonText } from '../refusal';
 
 /** A face reference as `measure@1` takes it (Appendix B, 5). */
 export interface FaceRef {
@@ -204,7 +205,7 @@ export async function measure(
     if (answer.ok) return answer.measure;
     // Every pair has a distance and every face an area, so a refusal of those has a reason to show.
     if (answer.error?.code === 'INVALID_INPUT' && !['distance', 'area', 'length'].includes(what)) return null;
-    throw new Stopped({ key: 'viewport.measureFailed', params: { reason: answer.error?.message ?? '' }, tone: 'failed' });
+    throw new Stopped({ key: 'viewport.measureFailed', params: { reason: answer.error ? reasonText(answer.error) : '' }, tone: 'failed' });
   };
   const turned = picks.some((p) => p.turned);
   const steps = second ? between(ask, turned, ofTwo) : 'edge' in first.ref! ? ofEdge(ask, turned) : ofFace(ask);

@@ -1,20 +1,24 @@
 <script lang="ts">
   // The picked feature's properties (F-107), below the list of the open
   // part's features while it is one of them. First why the feature exists,
-  // who wrote that and when (F-207). Each input shows as its add tool takes
-  // it; a changed field goes to the core as one set_feature call and comes
-  // back as a patch. Suppressing and moving are registered actions (NF-20).
-  // Fields the tool cannot change in this version stay read-only
-  // (Appendix A, 2.1). A plain number can become a parameter (F-102): then a
-  // slider changes it, and with it every number in line with it. The core
-  // says which numbers those are, also inside the lists. A bought component
-  // shows its name, and which of its sizes nobody has measured (F-414).
+  // who wrote that and when (F-207). Each input has a name and its unit in
+  // the user's language; a field holds the value as its add tool takes it,
+  // and anything else is told in words (F-900). A changed field goes to the
+  // core as one set_feature call and comes back as a patch. Suppressing and
+  // moving are registered actions (NF-20). Fields the tool cannot change in
+  // this version stay read-only (Appendix A, 2.1). A plain number can become
+  // a parameter (F-102): then a slider changes it, and with it every number
+  // in line with it. The core says which numbers those are, also inside the
+  // lists. A bought component shows its name, and which of its sizes nobody
+  // has measured (F-414).
   import { getContext, tick } from 'svelte';
   import type { Actions } from '../lib/actions';
   import { componentTitle, unmeasuredText } from '../lib/component-text';
   import type { CoreState } from '../lib/core-state.svelte';
   import type { EditResult, Size } from '../lib/core';
+  import { describe, describeOne, fieldLabel, fieldUnit } from '../lib/edit/describe';
   import { fieldText, fieldValue, isScalar, type PropertyRow, propertyRows, setFor } from '../lib/edit/fields';
+  import { kindName } from '../lib/gist';
   import { nameProblem, sizeLabel, suggestName } from '../lib/edit/parameters';
   import { t } from '../lib/i18n/index.svelte';
   import { fullName } from '../lib/names.svelte';
@@ -40,9 +44,9 @@
   const fixed = (row: PropertyRow) => !selection?.feature.settable || !isScalar(row.value);
   const sizes = $derived(selection?.feature.sizes ?? []);
   /** The size a row of its own shows. */
-  const sizeOf = (row: PropertyRow) => sizes.find((s) => s.field === row.label);
+  const sizeOf = (row: PropertyRow) => sizes.find((s) => s.field === row.path);
   /** The sizes inside the lists, such as an outline's length: the rows show no field for them. */
-  const inLists = $derived(sizes.filter((s) => !rows.some((row) => row.label === s.field)));
+  const inLists = $derived(sizes.filter((s) => !rows.some((row) => row.path === s.field)));
   /** The bought component the feature places: its name, and its sizes nobody has measured, as the project keeps them. */
   const bought = $derived.by(() => {
     const id = selection?.feature.kind === 'component' ? selection.feature.inputs.component : undefined;
@@ -68,7 +72,9 @@
     const input = answer?.input as { part?: unknown; id?: unknown } | undefined;
     if (answer?.tool === 'make_parameter' && answer.result.ok) return null;
     if (!answer || !selection || input?.part !== selection.part || input.id !== selection.feature.id) return null;
-    return answer.result.ok || !answer.tool.startsWith('add_') ? answer.result : null;
+    if (!answer.result.ok) return answer.tool.startsWith('add_') ? null : answer.result;
+    // The sizes nobody has measured stand in the panel already.
+    return { ...answer.result, warnings: answer.result.warnings.filter((w) => w.code !== 'COMPONENT_UNMEASURED') };
   });
   let panel = $state<HTMLElement>();
 
@@ -127,8 +133,9 @@
   async function setField(row: PropertyRow, text: string): Promise<EditResult | null> {
     const sel = selection;
     if (!sel) return null;
-    const label = t('edit.setFeature', { feature: name, field: row.label, value: text });
     const value = fieldValue(row.key ?? row.field, text, core.parameters.map((p) => p.name));
+    const told = describeOne(row.path, value, sel.part);
+    const label = t('edit.setFeature', { feature: name, field: fieldLabel(row.path), value: told });
     return core.edit(
       'set_feature',
       { part: sel.part, id: sel.feature.id, set: setFor(row, sel.feature.inputs, value) },
@@ -170,7 +177,7 @@
     <h4 id="feature-properties">{t('properties.title')}</h4>
     <p class="which">
       <span class="name" title={key}>{name}</span>
-      <span class="kind">{selection.feature.kind}</span>
+      <span class="kind">{kindName(selection.feature)}</span>
       {#if selection.feature.suppressed}<span class="mark">{t('feature.suppressedMark')}</span>{/if}
     </p>
     {#if selection.feature.intent}
@@ -193,24 +200,34 @@
       <ActionButton id="feature.moveDown" variant="text" />
     </div>
     {#if !selection.feature.settable}
-      <p class="note">{t('properties.readOnly', { kind: selection.feature.kind })}</p>
+      <p class="note">{t('properties.readOnly')}</p>
     {:else if rows.some(fixed)}
       <p class="note">{t('properties.listsShown')}</p>
     {/if}
     <dl>
-      {#each rows as row (`${key}/${row.label}`)}
-        {@const shown = fieldText(row.value)}
+      {#each rows as row (`${key}/${row.path}`)}
+        {@const label = fieldLabel(row.path)}
+        {@const unit = fixed(row) ? '' : fieldUnit(row.path)}
         {@const size = sizeOf(row)}
-        <dt>{row.label}</dt>
+        <dt title={row.path}>{label}{#if unit}{' '}<span class="unit">({unit})</span>{/if}</dt>
         <dd class:sized={size}>
           {#if !fixed(row)}
             <ExpressionField
-              value={shown}
-              label={t('properties.field', { field: row.label, feature: name })}
+              value={fieldText(row.value)}
+              label={t('properties.field', { field: unit ? `${label} (${unit})` : label, feature: name })}
               commit={(text) => setField(row, text)}
             />
           {:else}
-            <span class="fixed">{shown}</span>
+            {@const lines = describe(row.path, row.value, selection.part)}
+            {#if lines.length === 1}
+              <span class="fixed">{lines[0]}</span>
+            {:else}
+              <!-- A long list scrolls by itself, so the fields below it stay in reach. -->
+              <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+              <ol class="fixed" aria-label={t('properties.field', { field: label, feature: name })} tabindex="0">
+                {#each lines as line, i (i)}<li>{line}</li>{/each}
+              </ol>
+            {/if}
           {/if}
           {#if size}{@render makeButton(size)}{@render nameForm(size)}{/if}
         </dd>
@@ -320,7 +337,8 @@
   }
   dl {
     display: grid;
-    grid-template-columns: max-content 1fr;
+    /* A long name wraps, so that the field beside it keeps its room. */
+    grid-template-columns: fit-content(45%) 1fr;
     gap: 3px 8px;
     margin: 0;
     font-size: 12px;
@@ -328,6 +346,10 @@
   }
   dt {
     color: var(--muted);
+  }
+  /* Beside a list the name stands at its first line. */
+  dt:has(+ dd > ol) {
+    align-self: start;
   }
   dd {
     margin: 0;
@@ -401,7 +423,15 @@
   }
   .fixed {
     overflow-wrap: anywhere;
-    font-family: var(--mono, monospace);
-    font-size: 11px;
+  }
+  ol.fixed {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    max-height: 33vh;
+    overflow: auto;
+  }
+  ol.fixed li + li {
+    margin-top: 2px;
   }
 </style>

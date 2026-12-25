@@ -42,6 +42,7 @@ use crate::shape::{self, Across, Curve};
 use crate::standard;
 use crate::state::ProjectState;
 use crate::units::Dimension;
+use crate::why::Why;
 use acw_rules::feedback::FitBasis;
 use acw_rules::fit::FitTable;
 use acw_rules::hole;
@@ -205,6 +206,7 @@ fn orientation(graph: &PartGraph) -> Result<Option<Value>, Error> {
         field: field.to_owned(),
         message,
         slip: false,
+        why: None,
     };
     match (&orientation.face, orientation.up) {
         (Some(_), Some(_)) => Err(error(
@@ -277,6 +279,7 @@ pub fn part_build(
         field: String::new(),
         message: format!("the feature graph does not read: {e}"),
         slip: false,
+        why: None,
     })?;
     // Reading the target costs a little, so only a part with a feature
     // that takes the fit table reads it.
@@ -303,6 +306,7 @@ pub fn part_build(
                     common.intent
                 ),
                 slip: false,
+                why: None,
             });
         }
     }
@@ -882,6 +886,7 @@ impl<'g> Resolver<'g> {
             field: field.to_owned(),
             message: message.into(),
             slip: false,
+            why: None,
         }
     }
 
@@ -941,7 +946,8 @@ impl<'g> Resolver<'g> {
     ) -> Result<f64, Error> {
         self.values.resolve(source, dim).map_err(|err| {
             let message = format!("{source:?}: {err}");
-            match err {
+            let why = Why::of(&err);
+            let refused = match err {
                 // No number comes out, though the expression is a right one:
                 // a size it uses has the wrong value.
                 Error::DivisionByZero
@@ -949,6 +955,10 @@ impl<'g> Resolver<'g> {
                 | Error::PowerOutOfRange
                 | Error::Upstream { .. } => self.out_of_range(feature, field, source, message),
                 _ => self.slip(feature, field, message),
+            };
+            match why {
+                Some(why) => refused.because(why),
+                None => refused,
             }
         })
     }
@@ -958,12 +968,11 @@ impl<'g> Resolver<'g> {
         if value > 0.0 {
             Ok(value)
         } else {
-            Err(self.out_of_range(
-                feature,
-                field,
-                source,
-                format!("{source:?} is {value} mm; it must be above zero"),
-            ))
+            let message = format!("{source:?} is {value} mm; it must be above zero");
+            let value = value.to_string();
+            Err(self
+                .out_of_range(feature, field, source, message)
+                .because(Why::NotAboveZero { value }))
         }
     }
 
@@ -1893,18 +1902,21 @@ impl<'g> Resolver<'g> {
             // Read to the micrometre, the largest one rounded down so that
             // it fits as the message gives it.
             let shown = |mm: f64| (mm * 1e3).round() / 1e3;
+            let largest = (largest_mm * 1e3 + 1e-6).floor() / 1e3;
             self.error(
                 id,
                 &at,
                 format!(
                     "a corner radius of {} mm does not fit a rectangle of {} x {} mm; the \
-                     largest that fits is {} mm, half its shorter side",
+                     largest that fits is {largest} mm, half its shorter side",
                     shown(radius.unwrap_or_default()),
                     shown(length),
                     shown(width),
-                    (largest_mm * 1e3 + 1e-6).floor() / 1e3,
                 ),
             )
+            .because(Why::RadiusTooLarge {
+                largest: largest.to_string(),
+            })
         })
     }
 
@@ -1956,6 +1968,10 @@ impl<'g> Resolver<'g> {
                 let message =
                     format!("a polygon has a whole number of sides from {least} to {most}");
                 self.bad_count(id, &at, &e.sides, message)
+                    .because(Why::NotSides {
+                        least: *least,
+                        most: *most,
+                    })
             })?;
         let across = match (&e.across_flats, &e.across_corners) {
             (Some(d), None) => {
@@ -3336,16 +3352,18 @@ impl<'g> Resolver<'g> {
             Count::Expr(source) => self.quantity(id, field, source, Dimension::NONE)?,
         };
         let whole = n.round();
+        let refused = |message: String| {
+            let value = n.to_string();
+            self.bad_count(id, field, count, message)
+                .because(Why::NotACount { value })
+        };
         if (n - whole).abs() > WHOLE_EPS {
-            return Err(self.bad_count(id, field, count, format!("{n} is not a whole number")));
+            return Err(refused(format!("{n} is not a whole number")));
         }
         if !(1.0..=f64::from(u32::MAX)).contains(&whole) {
-            return Err(self.bad_count(
-                id,
-                field,
-                count,
-                format!("{whole} instances; a pattern makes one or more, the original included"),
-            ));
+            return Err(refused(format!(
+                "{whole} instances; a pattern makes one or more, the original included"
+            )));
         }
         // A whole number from 1 to u32::MAX fits a u32.
         Ok(whole as u32)
@@ -3371,12 +3389,11 @@ impl<'g> Resolver<'g> {
         } else if deg > 0.0 && deg < FULL_TURN_DEG {
             Ok(deg)
         } else {
-            Err(self.out_of_range(
-                id,
-                field,
-                source,
-                format!("{source:?} is {deg} deg; {rule} above 0 and at most 360 deg"),
-            ))
+            let message = format!("{source:?} is {deg} deg; {rule} above 0 and at most 360 deg");
+            let value = deg.to_string();
+            Err(self
+                .out_of_range(id, field, source, message)
+                .because(Why::NotATurn { value }))
         }
     }
 
@@ -5154,6 +5171,7 @@ mod tests {
             field: err.1,
             message: err.2,
             slip: false,
+            why: None,
         }
         .to_string();
         assert_eq!(
@@ -5166,6 +5184,7 @@ mod tests {
             field: "aliases.top".into(),
             message: "m".into(),
             slip: false,
+            why: None,
         }
         .to_string();
         assert_eq!(shown, "part \"plate\", aliases.top: m");

@@ -1,0 +1,78 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { PartChecks, PartView, ToolWarning } from './core/types';
+import { setLocale } from './i18n/index.svelte';
+import { learnNames } from './names.svelte';
+import { type Shown, warningNote, warningNotes } from './warnings';
+
+const NOTHING: Shown = { checks: [], parts: [] };
+
+/** Every warning an edit can answer with (Appendix A, 2.2). */
+const CODES = [
+  'FIT_UNCALIBRATED',
+  'CORRECTION_WAITS',
+  'COMPONENT_UNMEASURED',
+  'COMPONENT_OUTDATED',
+  'LOFT_SWINGS',
+  'ORIENTATION_LOST',
+  'REF_MOVED',
+  'REF_CHECK_SKIPPED',
+  'AS_MODELED',
+  'ALIAS_REMOVED',
+  'DOES_NOT_FIT',
+  'SLICER_NOT_OPENED',
+  'MEASURE_MISSING',
+  'MEASURE_INVALID',
+  'CHANGE_DROPPED',
+  'LATER_CODE',
+];
+
+const warning = (code: string, more: Partial<ToolWarning> = {}): ToolWarning => ({
+  code,
+  part: 'cover',
+  feature: 'screw_hole',
+  reference: 'floor.end',
+  message: 'fit "screw_hole" uses the default table (F-501)',
+  ...more,
+});
+
+beforeEach(() => learnNames([{ id: 'cover', name: 'Front cover', features: [{ id: 'screw_hole', name: 'M3 hole' }] }] as unknown as PartView[], null));
+afterEach(() => {
+  setLocale('en');
+  learnNames([], null);
+});
+
+describe('the notes of an edit (F-900, ACW-216)', () => {
+  it('say each code in words, in both languages', () => {
+    for (const locale of ['en', 'de'] as const) {
+      setLocale(locale);
+      for (const code of CODES) {
+        const note = warningNote(warning(code), NOTHING);
+        for (const text of [note.label, note.text]) {
+          expect(text, code).not.toMatch(/[A-Z]+_[A-Z]+|"|[{}]|F-\d/);
+          expect(text, code).not.toBe('');
+        }
+        expect(note.said).toBe('fit "screw_hole" uses the default table (F-501)');
+      }
+    }
+  });
+
+  it('tell a note, which leaves the part as it is, from a warning', () => {
+    expect(warningNote(warning('FIT_UNCALIBRATED'), NOTHING)).toMatchObject({ tone: 'note', label: 'Default fits' });
+    expect(warningNote(warning('CORRECTION_WAITS'), NOTHING)).toMatchObject({ tone: 'note', label: 'Correction not in use' });
+    expect(warningNote(warning('LOFT_SWINGS'), NOTHING)).toMatchObject({ tone: 'warn', label: 'Bulging loft' });
+    // A later version's own words, with the names.
+    expect(warningNote(warning('LATER_CODE'), NOTHING)).toMatchObject({ tone: 'warn', text: 'Fit M3 hole uses the default table.' });
+  });
+
+  it('use the words of the row in the Checks tab', () => {
+    const checks = [{ part: 'cover', fits: null, waiting_corrections: [], components: [{ component: 'servo', name: 'Hitec HS-422', features: ['screw_hole'], unmeasured: [{ size: 'shaft', basis: 'maker' }], outdated: false }] }];
+    const note = warningNote(warning('COMPONENT_UNMEASURED'), { checks: checks as unknown as PartChecks[], parts: [] });
+    expect(note).toMatchObject({ tone: 'note', label: 'Hitec HS-422' });
+    expect(note.text).toContain('shaft');
+  });
+
+  it('say the same once, however many features share it', () => {
+    expect(warningNotes([warning('FIT_UNCALIBRATED'), warning('FIT_UNCALIBRATED', { feature: 'other' })], NOTHING)).toHaveLength(1);
+    expect(warningNotes([warning('CORRECTION_WAITS'), warning('CORRECTION_WAITS', { feature: 'other' })], NOTHING)).toHaveLength(2);
+  });
+});

@@ -133,8 +133,8 @@ describe('fit feedback on the mocked core (F-904)', () => {
       { feature: 'seat', made_at_mm: 22, now_mm: 10, from_table: true },
       { feature: 'vent', made_at_mm: 5, now_mm: 8, from_table: false },
     ]);
-    // Another kind is another fit, so nothing waits.
-    expect((await set('inserts', { kind: 'clearance' })).warnings).toEqual([]);
+    // Another kind is another fit, so nothing waits: the note is on the default table alone.
+    expect((await set('inserts', { kind: 'clearance' })).warnings.map((w) => w.code)).toEqual(['FIT_UNCALIBRATED']);
     expect((await core.waiting('mount')).map((w) => w.feature)).toEqual(['seat', 'vent']);
   });
 

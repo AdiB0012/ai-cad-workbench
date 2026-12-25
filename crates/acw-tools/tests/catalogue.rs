@@ -1208,6 +1208,51 @@ fn the_ui_mock_offers_the_core_s_menu_tools() {
     );
 }
 
+/// F-900, NF-19: the window's tests put the inputs of every feature of the
+/// golden projects into words, as the properties panel shows them.
+#[test]
+fn the_ui_tests_read_the_inputs_of_every_golden_feature() {
+    let mut projects: Vec<_> = std::fs::read_dir(repo_root().join("golden"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path().join("project/parts"))
+        .filter(|parts| parts.is_dir())
+        .collect();
+    projects.sort();
+    let mut lines = Vec::new();
+    for parts in projects {
+        let mut files: Vec<_> = std::fs::read_dir(&parts)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|file| file.to_string_lossy().ends_with(".feat.json"))
+            .collect();
+        files.sort();
+        for file in files {
+            let part: serde_json::Value =
+                serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+            for feature in part["features"].as_array().unwrap() {
+                let shown = serde_json::json!({
+                    "part": part["part"],
+                    "kind": feature["type"],
+                    "inputs": acw_tools::edit::to_input(feature),
+                });
+                lines.push(format!("  {shown}"));
+            }
+        }
+    }
+    assert!(lines.len() > 300, "{}", lines.len());
+    let text = format!("[\n{}\n]\n", lines.join(",\n"));
+    let path = repo_root().join("ui/src/lib/edit/golden-inputs.json");
+    if std::env::var_os("ACW_UPDATE_SCHEMAS").is_some() {
+        std::fs::write(&path, &text).unwrap();
+    }
+    let committed = std::fs::read_to_string(&path).unwrap_or_default();
+    assert!(
+        committed == text,
+        "{} is out of date: run ACW_UPDATE_SCHEMAS=1 cargo test -p acw-tools",
+        path.display()
+    );
+}
+
 /// F-307: the plan phase offers no tool that builds, so the plan's schema
 /// names them all, whichever the app gets later. A plan that lists a tool
 /// that reads is no mistake: every build has those.

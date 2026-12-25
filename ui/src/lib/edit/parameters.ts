@@ -3,7 +3,8 @@
 // The core checks every name again.
 import type { FeatureView, Size, Users } from '../core/types';
 import type { MessageKey } from '../i18n/index.svelte';
-import { pathName } from '../names.svelte';
+import { pathName, readable } from '../names.svelte';
+import { fieldLabel } from './describe';
 
 const NAME = /^[a-z][a-z0-9_]*$/;
 /** The longest name the core takes. */
@@ -80,8 +81,8 @@ export function sizeLabel(size: Size, t: (key: MessageKey, params?: Record<strin
   if (size.axis !== null) {
     return t(size.centred ? 'size.along' : 'size.place', { axis: size.axis.toUpperCase() });
   }
-  // `entities[r].circle.d_mm` is the `d_mm` of `r`; a field of its own keeps its name.
-  const last = size.field.split('.').at(-1) ?? size.field;
+  // `entities[r].circle.d_mm` is the diameter of `r`.
   const entry = /\[([^\]]+)\][^\[]*$/.exec(size.field)?.[1];
-  return entry === undefined ? size.field : `${entry}: ${last}`;
+  const label = fieldLabel(size.field);
+  return entry === undefined ? label : `${readable(entry)}: ${label}`;
 }

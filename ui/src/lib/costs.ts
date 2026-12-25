@@ -11,6 +11,18 @@ export function usd(amount: number): string {
   return amount > 0 && amount < 0.01 ? `< ${format.format(0.01)}` : format.format(amount);
 }
 
+/**
+ * What is used of `allowed`, an amount the assistant stops at. While some of
+ * it is left, the amount shows as many digits as say so: 9.7 cents of a
+ * budget of ten cents are $0.097, not $0.10 (F-305).
+ */
+export function usedOf(used: number, allowed: number): string {
+  if (used >= allowed) return usd(used);
+  const digits = [2, 3, 4, 5, 6].find((d) => Number(used.toFixed(d)) < allowed) ?? 2;
+  if (digits === 2) return usd(used);
+  return new Intl.NumberFormat(locale(), { style: 'currency', currency: 'USD', minimumFractionDigits: digits, maximumFractionDigits: digits }).format(used);
+}
+
 /** A price in US dollars, with all its digits: a cent more or less per million tokens matters. */
 export function price(amount: number): string {
   return new Intl.NumberFormat(locale(), { style: 'currency', currency: 'USD', maximumFractionDigits: 6 }).format(amount);
@@ -54,7 +66,7 @@ export function costWarnings(core: CoreState): string[] {
     out.push(
       t(own.budget.state === 'reached' ? 'cost.budget.reached' : 'cost.budget.near', {
         provider: t(sourceName(core.models, own.provider)),
-        used: usd(own.budget.used_usd),
+        used: usedOf(own.budget.used_usd, own.budget.allowed_usd),
         allowed: usd(own.budget.allowed_usd),
         month: monthName(core.costs.month),
       }),
@@ -64,7 +76,7 @@ export function costWarnings(core: CoreState): string[] {
 }
 
 function nearingText(near: ChatReached): string | null {
-  if (near.limit === 'cost') return t('cost.nearing.cost', { used: usd(near.used), allowed: usd(near.allowed) });
+  if (near.limit === 'cost') return t('cost.nearing.cost', { used: usedOf(near.used, near.allowed), allowed: usd(near.allowed) });
   if (near.limit === 'tokens') return t('cost.nearing.tokens', { used: count(near.used), allowed: count(near.allowed) });
   return null;
 }

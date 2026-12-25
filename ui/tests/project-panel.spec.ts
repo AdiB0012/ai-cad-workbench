@@ -44,8 +44,16 @@ test('a car of thirty parts is one line each, and only the open part has its det
   await expect(rows(page)).toHaveCount(30);
   await expect(head(page, 'Parts')).toHaveText(/Parts\s*30/);
   // Every line is as high as the next, so none carries a part's details.
-  const heights = await rows(page).evaluateAll((all) => all.map((row) => Math.round(row.getBoundingClientRect().height)));
-  expect(new Set(heights)).toEqual(new Set([28]));
+  const heights = () => rows(page).evaluateAll((all) => [...new Set(all.map((row) => Math.round(row.getBoundingClientRect().height)))]);
+  expect(await heights()).toEqual([28]);
+  // In a wider font too: there a long name gives way, never the status.
+  const spacing = (width: string) =>
+    rows(page).evaluateAll((all, value) => all.forEach((row) => ((row as HTMLElement).style.letterSpacing = value)), width);
+  await spacing('0.6px');
+  expect(await heights()).toEqual([28]);
+  const cut = await rows(page).locator('.status').evaluateAll((all) => all.filter((status) => status.scrollWidth > status.clientWidth).length);
+  expect(cut).toBe(0);
+  await spacing('');
   await expect(rows(page).nth(6)).toHaveText('Nose cone Printed');
   await expect(rows(page).nth(17)).toHaveText('Battery tray Modeled · 1 warning');
 

@@ -317,7 +317,7 @@ test("the assistant's target shows in the preview, and the picker says why it mu
   await treeLine(page, 'spur_gear').click();
   await picker(page).getByLabel('Material').selectOption('ABS');
   await change(page).click();
-  await expect(picker(page).getByRole('status')).toContainText('an AI turn holds the workspace');
+  await expect(picker(page).getByRole('status')).toContainText('Refused: An AI turn holds the workspace');
   await page.keyboard.press('Escape');
   await page.getByRole('list', { name: 'Conversation' }).getByRole('button', { name: 'Accept' }).click();
   await openPart(page, 'motor_mount');

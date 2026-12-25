@@ -9,7 +9,7 @@
 use std::borrow::Cow;
 use std::fmt;
 
-use acw_core::display;
+use acw_core::{Why, display};
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::de::{self, Deserializer, MapAccess, Visitor};
 use serde::{Deserialize, Serialize, Serializer};
@@ -290,6 +290,47 @@ quantity!(
     check: |n| (3.0..=100.0).contains(&n) && n.fract() == 0.0,
     "{} is not a number of sides: a whole number from 3 to 100"
 );
+
+/// The reason of a `problem` with a typed value, for the window to say in
+/// the user's language (NF-19). An input's type says it to serde, which
+/// passes on nothing but text: so this reads back what the types above and
+/// serde's own derive say, and no other message.
+pub(crate) fn why(problem: &str) -> Option<Why> {
+    // A single word that is typed for a quantity can only be a name.
+    let no_parameter = |name: &str| Why::NoParameter {
+        name: name.to_string(),
+    };
+    if let Some(rest) = problem.strip_prefix("invalid type: string \"") {
+        let (name, rest) = rest.split_once('"')?;
+        let quantity = rest.starts_with(", expected a number, or {\"expr\"");
+        return quantity.then(|| no_parameter(name));
+    }
+    // As the depth of a hole or a cut says it.
+    if let Some(rest) =
+        problem.strip_prefix("expected \"through\", a number or an expression, not ")
+    {
+        return Some(no_parameter(rest.trim_matches('"')));
+    }
+    if let Some(rest) = problem.strip_prefix("unknown variant `") {
+        let (_, expected) = rest.split_once("`, expected ")?;
+        let choices = expected.split('`').skip(1).step_by(2);
+        return Some(Why::NotAChoice {
+            choices: choices.map(str::to_string).collect(),
+        });
+    }
+    let (value, rest) = problem.split_once(' ')?;
+    let value = value.to_string();
+    match rest {
+        "mm must be above 0" => Some(Why::NotAboveZero { value }),
+        "degrees must be above 0 and at most 360" => Some(Why::NotATurn { value }),
+        "is not a count: a whole number of 1 or more" => Some(Why::NotACount { value }),
+        "is not a number of sides: a whole number from 3 to 100" => Some(Why::NotSides {
+            least: 3,
+            most: 100,
+        }),
+        _ => None,
+    }
+}
 
 /// A 2D point in a sketch's plane, in millimetres.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1269,6 +1310,63 @@ mod tests {
         for bad in ["", "Rail", "1a", "_a", "a-b", "a.b", "a b"] {
             assert!(!is_id(bad), "{bad:?}");
         }
+    }
+
+    /// The window words these reasons, so each type's own text has to read
+    /// back (NF-19).
+    #[test]
+    fn a_refused_number_or_word_says_why_as_data() {
+        fn refused<T: for<'de> Deserialize<'de> + std::fmt::Debug>(
+            value: serde_json::Value,
+        ) -> Option<Why> {
+            why(&read::<T>(value).unwrap_err())
+        }
+        let value = |v: &str| v.to_string();
+        assert_eq!(
+            refused::<PositiveLength>(json!(-0.5)),
+            Some(Why::NotAboveZero {
+                value: value("-0.5")
+            })
+        );
+        assert_eq!(
+            refused::<PositiveAngle>(json!(361)),
+            Some(Why::NotATurn {
+                value: value("361")
+            })
+        );
+        assert_eq!(
+            refused::<Count>(json!(2.5)),
+            Some(Why::NotACount {
+                value: value("2.5")
+            })
+        );
+        assert_eq!(
+            refused::<Sides>(json!(2)),
+            Some(Why::NotSides {
+                least: 3,
+                most: 100
+            })
+        );
+        for word in [
+            refused::<Length>(json!("wall")),
+            refused::<PositiveLength>(json!("wall")),
+        ] {
+            assert_eq!(
+                word,
+                Some(Why::NoParameter {
+                    name: value("wall")
+                })
+            );
+        }
+        assert_eq!(
+            refused::<Operation>(json!("glue")),
+            Some(Why::NotAChoice {
+                choices: ["new", "add", "cut", "intersect"].map(value).to_vec()
+            })
+        );
+        // Everything else keeps the core's own words.
+        assert_eq!(refused::<PositiveLength>(json!({"expr": ""})), None);
+        assert_eq!(refused::<FaceName>(json!("Top")), None);
     }
 
     #[test]
