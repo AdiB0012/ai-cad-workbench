@@ -1,10 +1,10 @@
 # Appendix A – Tool catalogue
 
-Dec 24, 2026
+Dec 25, 2026
 
 ## Document information
 
-**Version.** 0.48, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.49, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** F-201 and F-202, and the R1 requirements the tools serve. Appendix B is the feature graph the tools write. The R0 spike adds two lessons: what an untyped MCP server taught (ACW-13), and how names and references hold (ACW-17, ACW-18).
 
@@ -16,6 +16,14 @@ Dec 24, 2026
 - `spike/appendix-a/check_tools.py` checks every definition against the contract, the tool rules and Appendix B.
 
 From R1, each tool is defined once in Rust, and its schema, documentation and MCP descriptor are generated (NF-24). The generated schemas must accept the examples in this appendix.
+
+### Changes in version 0.49
+
+Version 0.49 says which ledges need no support (ACW-207, F-504, F-505).
+
+| Area | Change |
+| --- | --- |
+| 2.12 Print checks | A ledge up to two nozzle diameters wide is no overhang and no bridge, or up to one where its edge hangs free all round. |
 
 ### Changes in version 0.48
 
@@ -661,6 +669,7 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
   - `horizontal_hole`: it is the top of a round hole that lies on its side. An arch too flat to come down like one on both hands is a bridge. `value_mm` is the widest such hole, by its diameter, and `limit_mm` the widest that prints without support. A wider one is a warning.
   - `bridge`: it is held on both sides, so its lines are drawn across. `value_mm` is the longest span, in the direction where that is shortest, as a slicer picks it, and `limit_mm` the longest that prints without support. A longer one is a warning.
   - `overhang`: it is none of these. `angle_deg` is the steepest overhang from the vertical, and `limit_deg` the steepest that prints without support. A steeper one is a warning.
+- **What prints by itself.** A ledge that juts out by up to two nozzle diameters, 0.8 mm at a 0.4 mm nozzle, is no roof, so none of these checks lists it, however long it is. Where its edge hangs free all round, as round the head of a mushroom, it may jut out by one nozzle diameter. An island and the top of a hole count however narrow they are.
 - A hole, a bridge or an overhang exactly at its limit passes. `value_mm` is left out when the part has no such hole or bridge. A face no feature named is not listed.
 - **Trapped support.** `trapped_volume` counts the closed hollows of the part whose roof needs support by the checks above, which nothing can take out again. That is a warning. A hollow whose roof prints by itself passes.
 - **Sharp corners.** `sharp_corner` counts the pairs of faces that meet at a sharp inside corner across the part's main load. That is a note: a fillet or a chamfer there makes the part stronger. The corners of holes, pins and joints are left out, since rounding them would change how they fit. Asked for by name on a part without a named load, it is `not_checked`.
@@ -838,7 +847,7 @@ After a print, the user says how each hole, seat and joint of the part fits, and
 `score_orientations` finds the ways to lay a part on the plate and scores them. `set_orientation` keeps the one the user picks (F-506). The numbers come from the kernel, the part's target and the rules engine, never from the model (AD-04).
 
 - **The ways.** The part with each of its six axis directions up, and lying on each flat face that carries a name and that nothing of the part reaches past, the largest first, 24 of them at most. A way is told by its `face`, or by `up` when no named face lies on the plate. `up: "+Z"` is the part as modeled.
-- **The score** runs from 0 to 100, and so do its four points: `support_score`, `strength_score`, `surface_score` and `bed_score`. 100 is the best: a `support_score` of 100 needs no support. A small hole on its side and a short bridge need none, as the print checks say it (2.12). The architecture, "Rules engine", gives the rules and their sources. The strength follows the part's material and its main load: the axis `set_orientation` named as `load`, or the part's own shape, where the longer a side, the more load along it.
+- **The score** runs from 0 to 100, and so do its four points: `support_score`, `strength_score`, `surface_score` and `bed_score`. 100 is the best: a `support_score` of 100 needs no support. A small hole on its side, a short bridge and a narrow ledge need none, as the print checks say it (2.12). The architecture, "Rules engine", gives the rules and their sources. The strength follows the part's material and its main load: the axis `set_orientation` named as `load`, or the part's own shape, where the longer a side, the more load along it.
 - **The order.** First the ways that fit the printer and have something flat on the plate, then those with nothing flat on it, then those that do not fit. Within each, the higher score comes first; between equals the part as modeled, then the lower one, then the first by name. The same part gives the same scores in the same order (NF-09).
 - **The answer** holds the best four, the part as modeled and the way it lies now. `chosen` marks the last one.
 - **Laying it down.** `set_orientation` takes `face`, a name or an alias, or `up`, and the part's graph keeps it (Appendix B, section 2). It is one undo step like any edit. The model is not turned, and the part's version stays (AD-14): a print of it stays current. `load` alone names the main load and leaves the part as it lies.

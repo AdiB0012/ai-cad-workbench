@@ -226,7 +226,8 @@ fn the_reason_never_quotes_an_imported_printer_s_name() {
 #[test]
 fn the_worker_gets_the_limits_of_the_checks_it_measures() {
     let all = worker_request(&limits(), &Check::ALL).unwrap();
-    let hang = json!({ "max_deg": 45.0, "max_ledge_mm": 0.8, "max_rim_mm": 0.4, "min_gap_mm": 0.08 });
+    let hang =
+        json!({ "max_deg": 45.0, "max_ledge_mm": 0.8, "max_rim_mm": 0.4, "min_gap_mm": 0.08 });
     assert_eq!(all["overhang"], hang);
     let with = |more: Value| {
         let mut limits = hang.as_object().unwrap().clone();

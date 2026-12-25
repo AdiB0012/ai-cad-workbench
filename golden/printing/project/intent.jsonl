@@ -34,3 +34,9 @@
 {"at":"2026-12-24T00:00:00Z","author":"user","feature":"plate","id":"p34","part":"counterbore_over","schema_version":1,"text":"A plate"}
 {"at":"2026-12-24T00:00:00Z","author":"user","feature":"screw","id":"p35","part":"counterbore_over","schema_version":1,"text":"The screw passes through"}
 {"at":"2026-12-24T00:00:00Z","author":"user","feature":"head","id":"p36","part":"counterbore_over","schema_version":1,"text":"The screw's head sinks into the underside"}
+{"at":"2026-12-25T00:00:00Z","author":"user","feature":"block","id":"p37","part":"ledge_ok","schema_version":1,"text":"A block that juts out by two nozzle diameters"}
+{"at":"2026-12-25T00:00:00Z","author":"user","feature":"block","id":"p38","part":"ledge_over","schema_version":1,"text":"A block that juts out a little further"}
+{"at":"2026-12-25T00:00:00Z","author":"user","feature":"foot","id":"p39","part":"rim_ok","schema_version":1,"text":"A round foot"}
+{"at":"2026-12-25T00:00:00Z","author":"user","feature":"head","id":"p40","part":"rim_ok","schema_version":1,"text":"A head one nozzle diameter wider all round"}
+{"at":"2026-12-25T00:00:00Z","author":"user","feature":"foot","id":"p41","part":"rim_over","schema_version":1,"text":"A round foot"}
+{"at":"2026-12-25T00:00:00Z","author":"user","feature":"head","id":"p42","part":"rim_over","schema_version":1,"text":"A head that is a little wider"}

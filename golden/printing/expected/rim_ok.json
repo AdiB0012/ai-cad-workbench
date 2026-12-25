@@ -1,0 +1,89 @@
+{
+  "bodies": {
+    "main": {
+      "area_centre_mm": [
+        0.0,
+        0.0,
+        7.195388
+      ],
+      "area_inertia_mm4": [
+        110774.313031,
+        110774.313031,
+        127854.95948,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "area_mm2": 1569.288362,
+      "bbox_mm": {
+        "max": [
+          10.4,
+          10.4,
+          14.0
+        ],
+        "min": [
+          -10.4,
+          -10.4,
+          0.0
+        ],
+        "size": [
+          20.8,
+          20.8,
+          14.0
+        ]
+      },
+      "centre_mm": [
+        0.0,
+        0.0,
+        7.113916
+      ],
+      "edges": 6,
+      "faces": 5,
+      "inertia_mm5": [
+        189771.615234,
+        189771.615234,
+        230584.013836,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "names": {
+        "foot.side[c]": 1,
+        "foot.start": 1,
+        "head.end": 1,
+        "head.side[c]": 1,
+        "head.start": 1
+      },
+      "solids": 1,
+      "volume_mm3": 4500.771299
+    }
+  },
+  "features": [
+    {
+      "faces_made": [],
+      "id": "foot_sketch"
+    },
+    {
+      "faces_made": [
+        "foot.end",
+        "foot.side[c]",
+        "foot.start"
+      ],
+      "id": "foot"
+    },
+    {
+      "faces_made": [],
+      "id": "head_sketch"
+    },
+    {
+      "faces_made": [
+        "head.end",
+        "head.side[c]",
+        "head.start"
+      ],
+      "id": "head"
+    }
+  ],
+  "part": "rim_ok",
+  "references": []
+}

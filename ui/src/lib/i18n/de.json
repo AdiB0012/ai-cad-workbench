@@ -1349,7 +1349,7 @@
   "analyze.eachItsOwn": "Jedes Teil, wie es auf seiner Platte liegt",
   "analyze.degrees": "{angle}°",
   "analyze.noOverhangYet": "Noch kein Teil ist geprüft.",
-  "analyze.overhangHoles": "Die Karte färbt nur nach dem Winkel. Die Decke einer kleinen liegenden Bohrung und eine kurze Brücke sehen steil aus und drucken trotzdem: Das sagen ihre eigenen Zeilen in den Prüfungen.",
+  "analyze.overhangHoles": "Die Karte färbt nur nach dem Winkel. Die Decke einer kleinen liegenden Bohrung, eine kurze Brücke und ein schmaler Vorsprung sehen steil aus und drucken trotzdem. Was Stützen braucht, sagen die Prüfungen.",
   "analyze.noDirection": "Ohne Farben, weil noch nicht feststeht, wie sie drucken: {parts}.",
   "analyze.noOverhang": "Nicht in diesen Werten, weil ihre Überhangprüfung kein Ergebnis hat: {parts}.",
   "analyze.openCheck": "In den Prüfungen zeigen",
