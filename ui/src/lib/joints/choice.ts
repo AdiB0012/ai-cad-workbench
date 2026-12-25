@@ -1,7 +1,7 @@
 // What the joint picker asks for a kind of joint, and the call it makes
 // (F-507). Which kinds fit, how strong they are and every size come from
 // `suggest_joints` and `add_joint` (AD-04); this only words and orders them.
-import type { AddedJoint, JointKind, JointOption, PartView } from '../core/types';
+import type { AddedJoint, JointKind, JointOption, JointSide, PartView } from '../core/types';
 import { locale, t, type MessageKey } from '../i18n/index.svelte';
 import { partName } from '../names.svelte';
 import type { Piece } from './pieces';
@@ -91,9 +91,25 @@ export function needs(joint: JointOption): string {
   const all: MessageKey[] = [];
   if (joint.screws) all.push('joint.needs.screws');
   if (joint.kind === 'bow_tie') all.push('joint.needs.key');
+  if (joint.kind === 'pins') all.push('joint.needs.pins');
   if (joint.glue === 'needed') all.push('joint.needs.glue');
   if (joint.glue === 'for_strength') all.push('joint.needs.glueForStrength');
   return all.length > 0 ? all.map((key) => t(key)).join(', ') : t('joint.needs.nothing');
+}
+
+/** The pieces that need support for a joint on the side of the cut the user chose (F-504). */
+export function supports(joint: JointOption, flip: boolean): JointSide[] {
+  return (flip && asks(joint.kind, 'flip') ? joint.needs_support_flipped : undefined) ?? joint.needs_support ?? [];
+}
+
+/** Which piece needs support for a joint, in words, and whether the other side of the cut needs none; empty where none does. */
+export function supportWhy(joint: JointOption, flip: boolean, a: Piece, b: Piece): string {
+  const sides = supports(joint, flip);
+  if (sides.length === 0) return '';
+  const part = partName((sides[0] === 'a' ? a : b).part);
+  const why = sides.length === 2 ? t('joint.support.both') : t('joint.support.one', { part });
+  const hasOther = asks(joint.kind, 'flip') && joint.needs_support_flipped !== undefined;
+  return hasOther && supports(joint, !flip).length === 0 ? `${why} ${t(flip ? 'joint.support.unflip' : 'joint.support.flip')}` : why;
 }
 
 /** The lowest `joint_<n>` that starts the id of no feature of the two pieces, and of no part. */
@@ -140,6 +156,9 @@ export function afterwards(added: AddedJoint, a: Piece, b: Piece): string[] {
   if (bought.length > 0) lines.push(t('joint.buy', { list: bought.join(', ') }));
   for (const { part, count } of added.print) {
     lines.push(t('joint.print', { part: partName(part), count: String(count) }));
+  }
+  for (const [side, piece] of [['a', a], ['b', b]] as const) {
+    if (added.needs_support.includes(side)) lines.push(t('joint.support.print', { part: partName(piece.part) }));
   }
   if (added.glue === 'needed') lines.push(t('joint.glue.needed'));
   if (added.glue === 'for_strength') lines.push(t('joint.glue.for_strength'));

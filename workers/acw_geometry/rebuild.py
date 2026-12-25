@@ -2640,6 +2640,9 @@ def do_split_joint(replay: Replay, f: dict[str, Any]) -> None:
     Each face is named after its corner's `role`, `f[<id>].<role>`, the ends
     of the run `.start` and `.end`, and the sides a trimmed plug shares with
     its part `.outer`.
+
+    With `turned`, the outline is half a section instead, from the axis
+    outward, and is turned about the face's normal through the point.
     """
     fid = f["id"]
     end = f.get("end")
@@ -2654,7 +2657,8 @@ def do_split_joint(replay: Replay, f: dict[str, Any]) -> None:
     extend = f.get("extend_mm", 0.0)
     if not isinstance(extend, (int, float)) or isinstance(extend, bool) or extend < 0:
         raise RebuildError("INVALID_INPUT", fid, "extend_mm must be a length of zero or more")
-    run = _length(f, "length_mm") + 2 * extend
+    turned = f.get("turned", False)
+    run = 0.0 if turned else _length(f, "length_mm") + 2 * extend
     corners = _corners(f)
     plug = end == "plug"
     out = 1.0 if plug else -1.0
@@ -2682,10 +2686,15 @@ def do_split_joint(replay: Replay, f: dict[str, Any]) -> None:
                up: gp_Vec = up) -> gp_Pnt:
             return base.Translated(ahead.Multiplied(place[0]).Added(up.Multiplied(place[1])))
 
-        solid, made = _prism(
-            fid, what,
-            [(at(place), None if via is None else at(via), role) for place, via, role in corners],
-            left.Multiplied(run))
+        if turned:
+            solid, made = _turned(fid, what, point, gp_Dir(up), gp_Dir(ahead),
+                                  [(place[0], place[1], role) for place, _, role in corners])
+        else:
+            solid, made = _prism(
+                fid, what,
+                [(at(place), None if via is None else at(via), role)
+                 for place, via, role in corners],
+                left.Multiplied(run))
         swept = Names()
         for role, role_faces in made.items():
             swept.add(role, role_faces)

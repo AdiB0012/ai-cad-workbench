@@ -4,7 +4,7 @@ Dec 25, 2026
 
 ## Document information
 
-**Version.** 0.56, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.57, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** F-201 and F-202, and the R1 requirements the tools serve. Appendix B is the feature graph the tools write. The R0 spike adds two lessons: what an untyped MCP server taught (ACW-13), and how names and references hold (ACW-17, ACW-18).
 
@@ -16,6 +16,14 @@ Dec 25, 2026
 - `spike/appendix-a/check_tools.py` checks every definition against the contract, the tool rules and Appendix B.
 
 From R1, each tool is defined once in Rust, and its schema, documentation and MCP descriptor are generated (NF-24). The generated schemas must accept the examples in this appendix.
+
+### Changes in version 0.57
+
+Version 0.57 says before a joint is added which piece needs support for it (ACW-219, F-507, F-504).
+
+| Area | Change |
+| --- | --- |
+| 2.23 Joints between two pieces | `suggest_joints` gives `needs_support`, `needs_support_flipped` and `widest_screw`, and recommends a kind that prints as the pieces lie. `add_joint` gives `needs_support`. A screw flange is lined up by cones, and `pins` brings its pins as a part to print. |
 
 ### Changes in version 0.56
 
@@ -884,8 +892,8 @@ After a print, the user says how each hole, seat and joint of the part fits, and
 
   | Kind | What it is | Strength | Comes apart | Needs |
   | --- | --- | --- | --- | --- |
-  | `screw_flange` | Lugs beside the wall with screws and heat inserts, lined up by alignment pins | 3 | yes | screws, heat inserts |
-  | `pins` | Alignment pins in the cut | 2 | no | glue |
+  | `screw_flange` | Lugs beside the wall with screws and heat inserts, lined up by cones | 3 | yes | screws, heat inserts |
+  | `pins` | Loose pins in holes on both sides of the cut | 2 | no | pins to print; glue |
   | `glue_tabs` | Strips behind the seam, for thin bodywork | 2 | no | glue |
   | `lap` | Half the thickness of each piece over the other | 3 | no | glue |
   | `scarf` | A flat slant over the other piece: the least visible seam | 3 | no | glue |
@@ -897,13 +905,14 @@ After a print, the user says how each hole, seat and joint of the part fits, and
   | `v_guide` | A V along the seam, which lines the pieces up and holds nothing | 1 | yes | nothing |
   | `tongue_groove` | A tongue in a groove; prints badly, so `avoid` is true | 1 | yes | glue, for strength |
 
-- **`suggest_joints`** looks at the cut and lists every kind with whether it fits. `why_not` says why one does not: the cut is `too_thin` or `too_thick`, with the least or the most thickness it takes; it is `not_a_strip`, one straight strip of even thickness; there is `no_room` along the seam; the pieces have `no_depth` behind the cut; or a screwdriver has `no_access` to the screws. One kind is `recommended`, the first that fits in an order the cut's form and `comes_apart` give (architecture, "Rules engine"). It looks at the cut with the sliding fit and the M3 screws that `add_joint` takes when its call names none, so `add_joint` can still refuse a looser fit or a larger screw.
-- **`add_joint`** builds the kind on both pieces in one change, so the two halves always match and one undo takes the whole joint back. It makes ordinary features, whose ids start with the joint's: `split_joint`, `alignment_pin`, `dovetail` and `hole` (Appendix B, 4.3). `set_feature` changes one of them like any other, and `delete_feature` removes it. A bow-tie key is a part of its own, `<id>_key`, drawn beside the two pieces and made for the target of piece `a`.
+- **`suggest_joints`** looks at the cut and lists every kind with whether it fits. `why_not` says why one does not: the cut is `too_thin` or `too_thick`, with the least or the most thickness it takes; it is `not_a_strip`, one straight strip of even thickness; there is `no_room` along the seam; the pieces have `no_depth` behind the cut; or a screwdriver has `no_access` to the screws. One kind is `recommended`, the first that fits and needs no support, in an order the cut's form and `comes_apart` give (architecture, "Rules engine"). Where every kind that fits needs support, it is the first of them. It looks at the cut with the sliding fit and the M3 screws that `add_joint` takes when its call names none, so `add_joint` can still refuse a looser fit or a larger screw.
+- **What needs support.** `needs_support` lists the pieces, `a`, `b` or both, that a kind gives a face the print checks would warn about, as the two lie on the plate now, or a plug that reaches under it (F-504, F-506). `needs_support_flipped` says the same for the other side of the cut, for a kind that has one. `widest_screw` names the largest thread whose holes in a flange's lugs, for the screws and the cones, still print without support, where a larger one's do not. `add_joint` gives `needs_support` for the joint it built. It is a word beforehand and refuses nothing.
+- **`add_joint`** builds the kind on both pieces in one change, so the two halves always match and one undo takes the whole joint back. It makes ordinary features, whose ids start with the joint's: `split_joint`, `alignment_pin`, `dovetail` and `hole` (Appendix B, 4.3). `set_feature` changes one of them like any other, and `delete_feature` removes it. A bow-tie key and a loose pin are parts of their own, `<id>_key` and `<id>_pin`, drawn beside the two pieces as they print and made for the target of piece `a`.
 - **No call gives a size.** The rules engine sizes the joint for the cut's thickness, and the app places it along the seam where both pieces have the material for it (AD-04). `count` asks for another number of places, `screw` for another screw in a flange, and `flip` for the other side of the plate. Both pieces need a target: every clearance is the fit class's, from the fit table of the part whose feature takes it. The room is checked with the larger of the two.
 - **Where the pieces lie.** When the two faces lie on each other as drawn, the joint stands where they meet, and `in_place` is true. Otherwise the pieces were drawn apart: the joint lays the middles of the two faces on each other. Nothing moves either piece.
 - **What it gives.** `added` lists the features by part, `buy` the screws and heat inserts, `print` the parts of its own, and `adds_mm` how much longer piece `a` got, which counts against the printer's volume (F-802). `adds_b_mm` says the same of piece `b`, where it is not zero. `fit_sources` names the fit tables. A default one gives one `FIT_UNCALIBRATED` for each part, as a hole by kind does (2.13).
 - **Refused** with `INVALID_INPUT` at `kind` when the kind does not fit the cut, with the reason; at `a.part` or `b.part` when the part does not exist or has no usable target; at `a.face` or `b.face` when the face is not flat; and at `b.face` when both faces lie on the same body.
-- **Which piece is which.** `a` carries the pins, the tails and the tongues, `b` takes them. A screw flange whose screws only a driver behind `b` reaches has its alignment pins on `b`, beside the screws' heads. A plug makes its piece longer and is best printed on the piece with more room on the plate.
+- **Which piece is which.** `a` carries the tails and the tongues, `b` takes them. Loose pins are pressed into `a` and take the joint's fit in `b`. A screw flange whose screws only a driver behind `b` reaches has its cones on `b`, beside the screws' heads. A plug makes its piece longer and is best printed on the piece with more room on the plate.
 - The sizes, the order and the strengths are agent choices from published practice (ACW-112). The owner can change them, and the first test prints may.
 
 ### 2.24 Laying a part on the plate
@@ -1169,5 +1178,5 @@ The project plan lists what a whole project needs: its parts, the tasks between 
 3. **Clarify and plan as tools.** This draft makes `ask_questions` and `submit_plan` tool calls, so every model reports them the same way, and Verify reads the plan's assertions as data. The assertion kinds follow the architecture's open question: size, hole, clearance, passed checks, fit in the build volume. The R1 evaluation tasks will show which are missing.
 4. **Export file names.** A file takes the part's name and the first digits of its version, so it never overwrites another version (F-209). The digits are not easy to read. A name without them would need a confirmation before it overwrites.
 5. **Standard parts in R1** (F-401). They are references inside a part (section 2.11; Appendix B, 4.3), so a hole or a seat can be checked in R1. An agent chose this for ACW-50, and the owner has not confirmed it. The other choice is to let them wait for assemblies in R2. Assemblies can still place them as parts of their own.
-6. **Joints between two pieces** (F-507). The kinds, their sizes, their strengths and the order they are recommended in are agent choices from published practice (ACW-112, section 2.23). The owner can change them.
+6. **Joints between two pieces** (F-507). The kinds, their sizes, their strengths and the order they are recommended in are agent choices from published practice (ACW-112, ACW-219, section 2.23). The owner can change them.
 7. **Components inside a part** (F-400, F-404). A component is a reference in the part that holds it, as a standard part is, and not a part of the project (2.31). A component that two parts share, such as a servo on a tray under a lid, stands in one of them until interfaces come (F-118). An agent chose this for ACW-106. The owner can change it.

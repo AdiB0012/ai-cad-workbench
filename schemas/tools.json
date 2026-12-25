@@ -3257,7 +3257,7 @@
               "features": [
                 "seam_head_lugs",
                 "seam_screw_holes",
-                "seam_pins"
+                "seam_cones"
               ],
               "part": "floor_front"
             },
@@ -3265,12 +3265,12 @@
               "features": [
                 "seam_insert_lugs",
                 "seam_inserts",
-                "seam_pin_holes"
+                "seam_cone_holes"
               ],
               "part": "floor_rear"
             }
           ],
-          "adds_mm": 4.5,
+          "adds_mm": 2.0,
           "buy": [
             {
               "count": 3,
@@ -3290,6 +3290,7 @@
           "glue": "none",
           "in_place": true,
           "kind": "screw_flange",
+          "needs_support": [],
           "print": []
         },
         "warnings": [
@@ -3313,7 +3314,7 @@
         "properties": {
           "a": {
             "additionalProperties": false,
-            "description": "The piece with the pins, tails or tabs.",
+            "description": "The piece with the tails or tabs.",
             "properties": {
               "face": {
                 "$ref": "#/$defs/face_name",
@@ -3436,7 +3437,7 @@
             "type": "array"
           },
           "adds_b_mm": {
-            "description": "How much longer piece b got, when its lugs carry the pins.",
+            "description": "How much longer piece b got, when its lugs carry the cones.",
             "format": "double",
             "type": "number"
           },
@@ -3538,11 +3539,23 @@
             ],
             "type": "string"
           },
+          "needs_support": {
+            "description": "The pieces that need support for it as they lie on the plate now.",
+            "items": {
+              "description": "One of the two pieces, by its place in the call.",
+              "enum": [
+                "a",
+                "b"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          },
           "print": {
             "description": "Parts of their own to print for it.",
             "items": {
               "additionalProperties": false,
-              "description": "A part of its own that the joint needs, such as a bow-tie key.",
+              "description": "A part of its own that the joint needs, such as a bow-tie key or a pin.",
               "properties": {
                 "count": {
                   "format": "uint32",
@@ -3567,6 +3580,7 @@
           "count",
           "in_place",
           "adds_mm",
+          "needs_support",
           "glue",
           "added",
           "buy",
@@ -10326,16 +10340,22 @@
           "in_place": true,
           "joints": [
             {
-              "adds_mm": 4.5,
+              "adds_mm": 2.0,
               "avoid": false,
               "comes_apart": true,
               "count": 3,
               "fits": true,
               "glue": "none",
               "kind": "screw_flange",
+              "needs_support": [],
+              "needs_support_flipped": [
+                "a",
+                "b"
+              ],
               "recommended": true,
               "screws": true,
-              "strength": 3
+              "strength": 3,
+              "widest_screw": "M4"
             },
             {
               "adds_mm": 12.0,
@@ -10345,6 +10365,12 @@
               "fits": true,
               "glue": "needed",
               "kind": "lap",
+              "needs_support": [
+                "a"
+              ],
+              "needs_support_flipped": [
+                "b"
+              ],
               "recommended": false,
               "screws": false,
               "strength": 3
@@ -10378,7 +10404,7 @@
         "properties": {
           "a": {
             "additionalProperties": false,
-            "description": "The piece with the pins, tails or tabs.",
+            "description": "The piece with the tails or tabs.",
             "properties": {
               "face": {
                 "$ref": "#/$defs/face_name",
@@ -10437,7 +10463,7 @@
               "description": "One kind of joint on this cut.",
               "properties": {
                 "adds_b_mm": {
-                  "description": "How much longer piece b gets, when its lugs carry the pins.",
+                  "description": "How much longer piece b gets, when its lugs carry the cones.",
                   "format": "double",
                   "type": "number"
                 },
@@ -10512,6 +10538,30 @@
                   "format": "double",
                   "type": "number"
                 },
+                "needs_support": {
+                  "description": "The pieces that need support for it as they lie on the plate now.",
+                  "items": {
+                    "description": "One of the two pieces, by its place in the call.",
+                    "enum": [
+                      "a",
+                      "b"
+                    ],
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "needs_support_flipped": {
+                  "description": "The same with `flip`, for a kind that has another side here.",
+                  "items": {
+                    "description": "One of the two pieces, by its place in the call.",
+                    "enum": [
+                      "a",
+                      "b"
+                    ],
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
                 "recommended": {
                   "description": "The one to take. None is recommended when none fits.",
                   "type": "boolean"
@@ -10561,6 +10611,10 @@
                       "type": "string"
                     }
                   ]
+                },
+                "widest_screw": {
+                  "description": "A flange with a larger screw than this needs support in the holes.",
+                  "type": "string"
                 }
               },
               "required": [
