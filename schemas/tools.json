@@ -1159,7 +1159,7 @@
         },
         "slot": {
           "additionalProperties": false,
-          "description": "A slot or bar with round ends. Between two things that may move, give\nfrom_mm and to_mm, the centres of its ends, so that it follows them. Its\nsides are named like a rect's, with length running to to_mm: the round\nends are east and west.",
+          "description": "A slot or bar with round ends. Between two things that may move, give the\ncentres of its ends, from_mm and to_mm: it follows them. Its sides are\nnamed like a rect's: the round ends are west, at from_mm, and east.",
           "oneOf": [
             {
               "properties": {
@@ -1189,7 +1189,7 @@
             },
             "between_centres_mm": {
               "$ref": "#/$defs/positive_length_mm",
-              "description": "How far a screw in it moves."
+              "description": "Along the sketch's first axis, turned by angle_deg: how far a screw in\nit moves."
             },
             "centre_mm": {
               "$ref": "#/$defs/point_mm"

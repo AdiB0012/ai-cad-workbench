@@ -1,6 +1,6 @@
 # Appendix B – Feature-graph schema
 
-Dec 24, 2026
+Dec 25, 2026
 
 ## Document information
 

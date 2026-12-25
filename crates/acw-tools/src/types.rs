@@ -933,10 +933,9 @@ pub enum SlotRun {
     Between { from_mm: Point, to_mm: Point },
 }
 
-/// A slot or bar with round ends. Between two things that may move, give
-/// from_mm and to_mm, the centres of its ends, so that it follows them. Its
-/// sides are named like a rect's, with length running to to_mm: the round
-/// ends are east and west.
+/// A slot or bar with round ends. Between two things that may move, give the
+/// centres of its ends, from_mm and to_mm: it follows them. Its sides are
+/// named like a rect's: the round ends are west, at from_mm, and east.
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(inline, transform = one_run)]
@@ -947,7 +946,8 @@ struct RawSlot {
     to_mm: Option<Point>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     centre_mm: Option<Point>,
-    /// How far a screw in it moves.
+    /// Along the sketch's first axis, turned by angle_deg: how far a screw in
+    /// it moves.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     between_centres_mm: Option<PositiveLength>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
