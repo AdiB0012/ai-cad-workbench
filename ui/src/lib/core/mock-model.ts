@@ -239,10 +239,13 @@ export function outlineOf(entities: InputValue | undefined, parameters: Paramete
 export const MAX_FILLET_MM = 20;
 
 /**
- * The first input of `part` that cannot build, as `[feature, field, message]`,
- * or `null` when every one can.
+ * An input that cannot build, as `[feature, field, message, code]`. The code
+ * tells a value that can be none, such as 0 mm, from one the kernel fails on.
  */
-export function brokenInput(part: PartView, parameters: ParameterView[]): [string, string, string] | null {
+export type BrokenInput = [feature: string, field: string, message: string, code: 'INVALID_INPUT' | 'KERNEL_FAILED'];
+
+/** The first input of `part` that cannot build, or `null` when every one can. */
+export function brokenInput(part: PartView, parameters: ParameterView[]): BrokenInput | null {
   for (const feature of part.features) {
     if (feature.suppressed) {
       continue;
@@ -252,7 +255,7 @@ export function brokenInput(part: PartView, parameters: ParameterView[]): [strin
         // A point's X and Y can be zero or less.
         const bad = value.findIndex((v) => resolve(v, parameters) === null);
         if (bad >= 0) {
-          return [feature.id, `${field}[${bad}]`, `${field}[${bad}] does not evaluate`];
+          return [feature.id, `${field}[${bad}]`, `${field}[${bad}] does not evaluate`, 'INVALID_INPUT'];
         }
         continue;
       }
@@ -260,13 +263,13 @@ export function brokenInput(part: PartView, parameters: ParameterView[]): [strin
       if (field.endsWith('_mm') && typeof value !== 'string') {
         const n = resolve(value, parameters);
         if (n === null) {
-          return [feature.id, field, `${field} does not evaluate`];
+          return [feature.id, field, `${field} does not evaluate`, 'INVALID_INPUT'];
         }
         if (n <= 0) {
-          return [feature.id, field, `${field} must be more than 0 mm, not ${n} mm`];
+          return [feature.id, field, `${field} must be more than 0 mm, not ${n} mm`, 'INVALID_INPUT'];
         }
         if (feature.kind === 'fillet' && field === 'radius_mm' && n > MAX_FILLET_MM) {
-          return [feature.id, field, `the kernel could not round the edges with ${n} mm; try a smaller radius`];
+          return [feature.id, field, `the kernel could not round the edges with ${n} mm; try a smaller radius`, 'KERNEL_FAILED'];
         }
       }
     }

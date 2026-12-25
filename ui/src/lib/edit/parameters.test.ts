@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Size } from '../core/types';
 import { t } from '../i18n/index.svelte';
-import { nameProblem, sizeLabel, suggestName, usersOf } from './parameters';
+import { nameProblem, sizeLabel, suggestName, typedValue, usersOf } from './parameters';
 
 // Named sizes (F-102, F-107): the names the window proposes and refuses.
 
@@ -64,4 +64,31 @@ it('the users of a parameter stand with the features first', () => {
     'axle',
     'wheel_fl',
   ]);
+});
+
+describe('a value typed for a parameter', () => {
+  it('takes the unit the parameter has when it is a plain number', () => {
+    expect(typedValue('0.3', '2.00 mm')).toBe('0.3 mm');
+    expect(typedValue(' 45 ', '30.00 deg')).toBe('45 deg');
+    expect(typedValue('-2', '1.50 mm')).toBe('-2 mm');
+    // A decimal comma, and the ways a number is typed in a hurry.
+    expect(typedValue('0,3', '2.00 mm')).toBe('0.3 mm');
+    expect(typedValue('.5', '2.00 mm')).toBe('0.5 mm');
+    expect(typedValue('+5.', '2.00 mm')).toBe('5 mm');
+  });
+
+  it('keeps a unit of its own', () => {
+    expect(typedValue('0,3 mm', '2.00 mm')).toBe('0.3 mm');
+    expect(typedValue('2.5cm', '2.00 mm')).toBe('2.5 cm');
+    expect(typedValue('30 deg', '2.00 mm')).toBe('30 deg');
+  });
+
+  it('leaves a number without a unit, a new parameter and an expression as typed', () => {
+    expect(typedValue('24', '20.00')).toBe('24');
+    expect(typedValue('60', null)).toBe('60');
+    expect(typedValue(' wall / 2 ', '2.00 mm')).toBe('wall / 2');
+    // The core gives such an expression its unit.
+    expect(typedValue('1 / 2', '2.00 mm')).toBe('1 / 2');
+    expect(typedValue('', '2.00 mm')).toBe('');
+  });
 });

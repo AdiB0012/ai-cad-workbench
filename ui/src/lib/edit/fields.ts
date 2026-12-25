@@ -29,7 +29,7 @@ export function fieldText(value: InputValue): string {
 }
 
 /** A number, with a decimal point or a decimal comma. */
-const NUMBER = /^-?\d+(?:[.,]\d+)?$/;
+const NUMBER = /^[+-]?(?:\d+(?:[.,]\d*)?|[.,]\d+)$/;
 const WORD = /^[A-Za-z_]\w*$/;
 
 /**

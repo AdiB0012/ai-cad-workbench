@@ -15,6 +15,24 @@ export function nameProblem(name: string, taken: readonly string[]): MessageKey 
   return taken.includes(name) ? 'parameter.nameTaken' : null;
 }
 
+/** A number as people type it, with a decimal point or a decimal comma, and its unit if it has one. */
+const NUMBER = /^([+-]?)(\d+(?:[.,]\d*)?|[.,]\d+)\s*([A-Za-z]+)?$/;
+
+/**
+ * The expression `text` stands for when it is typed for a parameter whose
+ * value shows as `value`, such as `2.00 mm`. A number without a unit is in
+ * the parameter's own (F-107, NF-21); the core reads it the same way. A
+ * parameter without a unit, or a new one, keeps the number as it is.
+ */
+export function typedValue(text: string, value: string | null): string {
+  const typed = text.trim();
+  const [, sign, digits, own] = NUMBER.exec(typed) ?? [];
+  if (digits === undefined) return typed;
+  const number = digits.replace(',', '.').replace(/^\./, '0.').replace(/\.$/, '');
+  const unit = own ?? value?.split(' ')[1];
+  return `${sign === '-' ? '-' : ''}${number}${unit ? ` ${unit}` : ''}`;
+}
+
 /** Everything that uses a parameter, the features first. */
 export function usersOf({ features, parameters, elements, places }: Users): string[] {
   return [...features.map(pathName), ...parameters, ...elements, ...places];

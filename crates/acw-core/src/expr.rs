@@ -802,10 +802,7 @@ mod tests {
             let (typed, stored) = (eval(typed).unwrap(), eval(stored).unwrap());
             assert_eq!(stored, Quantity::length_mm(typed.value));
         }
-        assert_eq!(
-            with_unit("45", Dimension::ANGLE).as_deref(),
-            Some("45 deg")
-        );
+        assert_eq!(with_unit("45", Dimension::ANGLE).as_deref(), Some("45 deg"));
         // It has a unit, uses a parameter, or says nothing.
         for kept in ["3 mm", "45 deg", "3 mm / 1 mm * wall", "scale", "2 *", ""] {
             assert_eq!(length(kept), None, "{kept}");

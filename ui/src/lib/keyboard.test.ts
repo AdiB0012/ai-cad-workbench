@@ -103,6 +103,32 @@ describe('window shortcuts', () => {
     expect(actions.isEnabled('problem.open')).toBe(false);
   });
 
+  it('redo by Ctrl+Y as by Ctrl+Shift+Z, but not in a text field, which has an undo of its own', () => {
+    const { actions, view } = shell();
+    expect(actions.forShortcut('Ctrl+Y')?.id).toBe('edit.redo');
+    expect(actions.forShortcut('Ctrl+Shift+Z')?.id).toBe('edit.redo');
+    expect(runShortcut(press('y', ctrl), window, actions, view)).toBe(true);
+    expect(runShortcut(press('y', ctrl), field, actions, view)).toBe(false);
+  });
+
+  it('wait for a click under way when they act on what is picked', async () => {
+    const { actions, view } = shell();
+    let picked = 'bracket';
+    const hidden: string[] = [];
+    const own = { label: () => 'parts.hide' as const, enabled: () => picked !== '' };
+    actions.register({ ...own, id: 'test.hide', shortcut: 'J', onPicked: true, run: () => hidden.push(picked) });
+    let answer = () => {};
+    const click = new Promise<void>((done) => (answer = done));
+    expect(runShortcut(press('j'), window, actions, view, click)).toBe(true);
+    expect(hidden).toEqual([]);
+    picked = 'wheel';
+    answer();
+    await click;
+    expect(hidden).toEqual(['wheel']);
+    runShortcut(press('j'), window, actions, view);
+    expect(hidden).toEqual(['wheel', 'wheel']);
+  });
+
   it('let a disabled action pass its key on, when it says so', () => {
     const { actions, view } = shell();
     let cleared = 0;

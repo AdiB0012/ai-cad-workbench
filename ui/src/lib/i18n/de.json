@@ -1041,6 +1041,8 @@
   "field.direction": "Richtung",
   "field.kind": "Art",
   "field.size": "Größe, etwa M3",
+  "field.size.bearing": "Größe, etwa 608",
+  "field.size.shaft": "Durchmesser in mm, etwa 8",
   "field.component": "Komponente",
   "field.turn_deg": "Gedreht um",
   "field.diameter_mm": "Durchmesser",

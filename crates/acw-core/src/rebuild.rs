@@ -2443,10 +2443,14 @@ impl<'g> Resolver<'g> {
             ));
         }
         let Some(size) = f.size.as_deref() else {
+            let such = match kind {
+                hole::HoleKind::BearingSeat => "608",
+                _ => "M3",
+            };
             return Err(self.slip(
                 id,
                 "size",
-                format!("a {name} hole needs a size, such as M3"),
+                format!("a {name} hole needs a size, such as {such}"),
             ));
         };
         if depth_from_rules(f.kind) && f.depth.is_some() {

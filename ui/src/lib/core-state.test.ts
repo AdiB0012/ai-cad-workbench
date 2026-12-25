@@ -363,12 +363,47 @@ describe('core state', () => {
     await state.run('project_open', { folder: '/projects/gearbox' });
 
     const refused = await state.edit('set_parameter', { name: 'base_t', value: '0 mm' }, 'Set base_t = 0 mm');
-    expect(refused?.error).toMatchObject({ code: 'KERNEL_FAILED', feature: 'base' });
+    expect(refused?.error).toMatchObject({ code: 'INVALID_INPUT', feature: 'base' });
     expect(state.failure).toBeNull();
     expect(state.history.undo).toEqual(['Set plate_h', 'Set base_t']);
 
     expect(await state.edit('get_model_summary', {}, 'x')).toBeNull();
     expect(state.failure?.code).toBe('not_an_edit');
+  });
+
+  it('forgets a refused edit with the last good state, and keeps the answer to one that worked', async () => {
+    const state = new CoreState(createMockCore());
+    await state.start();
+    await state.run('project_open', { folder: '/projects/gearbox' });
+    const corners = (radius_mm: number) => state.edit('set_feature', { part: 'motor_mount', id: 'corners', set: { radius_mm } }, 'Corners');
+
+    await corners(30);
+    expect(state.answer?.result.error?.code).toBe('KERNEL_FAILED');
+    expect(await state.dismissFixes()).toBe(true);
+    expect(state.answer).toBeNull();
+
+    await corners(3);
+    state.forgetRefusal();
+    expect(state.answer?.result.ok).toBe(true);
+  });
+
+  it('knows of a click until the core has answered it', async () => {
+    const state = new CoreState(createMockCore());
+    await state.start();
+    await state.run('project_open', { folder: '/projects/gearbox' });
+    expect(state.picking).toBeNull();
+    const click = state.selectTarget({ part: { part: 'motor_mount' } }, false);
+    const under = state.picking;
+    expect(under).not.toBeNull();
+    // A newer click takes its place, and the first one's answer leaves it there.
+    const clear = state.clearSelection();
+    const newer = state.picking;
+    expect(newer).not.toBe(under);
+    await click;
+    expect(state.picking).toBe(newer);
+    await clear;
+    await Promise.resolve();
+    expect(state.picking).toBeNull();
   });
 
   it('exports a part, keeps the answer until the model changes, and shows a failed command', async () => {

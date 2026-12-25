@@ -578,7 +578,9 @@ describe('mocked core', () => {
       label: 'Set base_t = 0 mm',
       based_on: 0,
     });
-    expect(zero.result.error).toMatchObject({ code: 'KERNEL_FAILED', part: 'motor_mount', feature: 'base' });
+    expect(zero.result.error).toMatchObject({ code: 'INVALID_INPUT', part: 'motor_mount', feature: 'base' });
+    // A value that can be none has no fixes, so the window shows no card (F-107).
+    expect((await core.invoke('project_snapshot')).slices.fixes).toBeNull();
     const loft = await core.invoke('edit_preview', {
       tool: 'set_feature',
       input: { part: 'spur_gear', id: 'hub', set: { ruled: true } },
@@ -592,6 +594,20 @@ describe('mocked core', () => {
     await expect(
       core.invoke('edit_preview', { tool: 'set_feature', input: {}, based_on: 4 }),
     ).rejects.toMatchObject({ code: 'stale' });
+  });
+
+  it('reads a number without a unit in the unit the parameter has (F-107)', async () => {
+    const core = createMockCore();
+    await core.invoke('project_open', { folder: '/projects/gearbox' });
+    const set = async (value: string) => {
+      const based_on = (await core.invoke('project_snapshot')).slices.project?.revision ?? 0;
+      const edited = await core.invoke('edit_call', { tool: 'set_parameter', input: { name: 'base_t', value }, label: 'x', based_on });
+      expect(edited.result.error).toBeNull();
+      return (await core.invoke('project_snapshot')).slices.parameters.find((p) => p.name === 'base_t');
+    };
+    expect(await set('0.3')).toMatchObject({ expression: '0.3 mm', value: '0.30 mm' });
+    expect(await set('10 / 4')).toMatchObject({ expression: '(10 / 4) * 1 mm', value: '2.50 mm' });
+    expect(await set('5 mm')).toMatchObject({ expression: '5 mm', value: '5.00 mm' });
   });
 
   it('makes a size a parameter, renames it and deletes it, each in one step (F-102)', async () => {
