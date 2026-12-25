@@ -1956,13 +1956,21 @@ export interface ChatImage {
 /**
  * Where a message stands: a reply streams, then ends done, cut off, stopped
  * or failed. `limit`: the turn reached one of its limits and stopped there
- * (F-209); `limit` on the message says which. `interrupted`: the project
- * closed before the reply ended (D-11).
+ * (F-209); `limit` on the message says which. `retried`: it failed, and the
+ * app asked for it again; `retry` says which try that was. `interrupted`: the
+ * project closed before the reply ended (D-11).
  */
-export type ChatState = 'done' | 'streaming' | 'cut_off' | 'stopped' | 'failed' | 'limit' | 'interrupted';
+export type ChatState = 'done' | 'streaming' | 'cut_off' | 'stopped' | 'failed' | 'retried' | 'limit' | 'interrupted';
 
-/** A limit of an AI turn (F-209). `stalled`: tool calls that changed nothing new. `repeated`: replies with a call refused for the same reason. `budget`: its provider's budget for the month (F-305). `context`: the model's context window, in tokens (F-307). */
-export type LimitName = 'tool_calls' | 'stalled' | 'repeated' | 'time' | 'tokens' | 'cost' | 'budget' | 'context';
+/** The try of a reply that followed a failed one: `number` of at most `of`, `wait_s` seconds later (F-309). */
+export interface ChatRetry {
+  number: number;
+  of: number;
+  wait_s: number;
+}
+
+/** A limit of an AI turn (F-209). `stalled`: tool calls that changed nothing new. `repeated`: replies with a call refused for the same reason. `budget`: its provider's budget for the month (F-305). `context`: the model's context window, in tokens (F-307). `window`: that window again, for a turn whose first request it cannot hold. */
+export type LimitName = 'tool_calls' | 'stalled' | 'repeated' | 'time' | 'tokens' | 'cost' | 'budget' | 'context' | 'window';
 
 /** The limit a turn reached: what it allowed, and what the turn had used. Time is in minutes, cost in US dollars. */
 export interface ChatReached {
@@ -2023,6 +2031,8 @@ export interface ChatMessage {
   state: ChatState;
   /** Why a reply failed. */
   error: Failure | null;
+  /** The try that followed, for state `retried`. */
+  retry: ChatRetry | null;
   /** A reply's tool calls, in order. */
   calls: ChatCall[];
   /** The user's answers to the assistant's questions (F-203). */

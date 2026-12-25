@@ -14,7 +14,7 @@ use acw_gateway::claude_code::{self, Status};
 use acw_gateway::openai::ModelList;
 use acw_gateway::{
     Abilities, Anthropic, Capabilities, ClaudeCode, Detection, GatewayError, Keys,
-    OpenAiCompatible, Provider,
+    OpenAiCompatible, Provider, Source,
 };
 use acw_net::{Keychain, Net};
 use serde::{Deserialize, Serialize};
@@ -230,6 +230,44 @@ pub struct Detected {
     pub result: Result<Detection, Failure>,
 }
 
+/// Whether detection has answered for the model `settings` give `kind`,
+/// with nothing left to ask for. An answer of Ollama or LM Studio without a
+/// context window means that the model is not loaded yet, and that the next
+/// answer may name it (F-307).
+pub fn settled(settings: &ModelSettings, kind: ProviderKind, detected: &[Detected]) -> bool {
+    answer(settings, kind, detected).is_some_and(|found| {
+        !matches!(found.source, Some(Source::Ollama | Source::LmStudio))
+            || capabilities(settings, kind, detected)
+                .context_tokens
+                .is_some()
+    })
+}
+
+/// Whether the model in use has to be loaded before its server can say its
+/// context window (F-307): one on Ollama whose window neither detection nor
+/// the user named.
+pub fn loads_first(settings: &ModelSettings, detected: &[Detected]) -> bool {
+    let kind = ProviderKind::OpenaiCompatible;
+    settings.provider == Some(kind)
+        && answer(settings, kind, detected).is_some_and(|d| d.source == Some(Source::Ollama))
+        && !settled(settings, kind, detected)
+}
+
+/// Whether the context window the app goes by is the answer of a local
+/// server, which may run the model with another one since: the user set a
+/// larger one and started the server again (F-307).
+pub fn window_may_change(settings: &ModelSettings, detected: &[Detected]) -> bool {
+    let kind = ProviderKind::OpenaiCompatible;
+    settings.provider == Some(kind)
+        && set_by_hand(settings, kind).context_tokens.is_none()
+        && answer(settings, kind, detected).is_some_and(|found| {
+            matches!(
+                found.source,
+                Some(Source::Ollama | Source::LmStudio | Source::LlamaCpp)
+            )
+        })
+}
+
 /// The values `kind`'s adapter decides itself, which no setting changes:
 /// Claude on the plan keeps to no schema (AD-22), and both Claude adapters
 /// stream.
@@ -262,6 +300,16 @@ fn detection<'a>(
     detected.iter().find(|d| d.key == key)
 }
 
+/// What detection found for the model `settings` give `kind`, unless it
+/// failed.
+fn answer<'a>(
+    settings: &ModelSettings,
+    kind: ProviderKind,
+    detected: &'a [Detected],
+) -> Option<&'a Detection> {
+    detection(settings, kind, detected).and_then(|d| d.result.as_ref().ok())
+}
+
 /// What the model `settings` give `kind` can do: the adapter's fixed
 /// values, over what the user set by hand, over what detection found
 /// (F-302).
@@ -270,8 +318,7 @@ pub fn capabilities(
     kind: ProviderKind,
     detected: &[Detected],
 ) -> Capabilities {
-    let found = detection(settings, kind, detected)
-        .and_then(|d| d.result.as_ref().ok())
+    let found = answer(settings, kind, detected)
         .map(|d| d.found)
         .unwrap_or_default();
     fixed(kind).or(set_by_hand(settings, kind)).or(found)
@@ -415,6 +462,28 @@ pub async fn detect(
     net: Option<Arc<Net>>,
     keychain: Option<Keychain>,
 ) -> Result<Detection, Failure> {
+    ask(settings, kind, net, keychain, false).await
+}
+
+/// As [`detect`], for a model about to be used: a server that says the
+/// context window only of a loaded model loads it first (F-307). That may
+/// take as long as a reply.
+pub async fn load(
+    settings: &ModelSettings,
+    kind: ProviderKind,
+    net: Option<Arc<Net>>,
+    keychain: Option<Keychain>,
+) -> Result<Detection, Failure> {
+    ask(settings, kind, net, keychain, true).await
+}
+
+async fn ask(
+    settings: &ModelSettings,
+    kind: ProviderKind,
+    net: Option<Arc<Net>>,
+    keychain: Option<Keychain>,
+    load: bool,
+) -> Result<Detection, Failure> {
     let failure = |err: GatewayError| Failure::new(err.code(), err.to_string());
     let model = checked_model(settings.model(kind))?;
     if kind == ProviderKind::ClaudeCode {
@@ -437,10 +506,13 @@ pub async fn detect(
             .map_err(failure),
         ProviderKind::ClaudeCode | ProviderKind::OpenaiCompatible => {
             let base_url = checked_base_url(&settings.openai_compatible.base_url)?;
-            OpenAiCompatible::new(net, keys, &base_url, &model)
-                .detect()
-                .await
-                .map_err(failure)
+            let server = OpenAiCompatible::new(net, keys, &base_url, &model);
+            let answer = if load {
+                server.load().await
+            } else {
+                server.detect().await
+            };
+            answer.map_err(failure)
         }
     }
 }

@@ -37,6 +37,10 @@
 //! the user's click, such as a tool that deletes, pauses the turn until
 //! the user allows or declines it.
 //!
+//! A reply that failed ends its turn, and a build with it. Where the failure
+//! may be gone a moment later, or the model may do better, the turn asks
+//! again first, a few times at most ([`retry`]).
+//!
 //! Cost (F-305): the conversation adds up each reply's tokens and their
 //! cost, for the turn and for the session ([`Tally`]). A turn also runs
 //! under its provider's [`Budget`] for the month, when the user set one:
@@ -66,12 +70,14 @@ pub mod language;
 pub mod look;
 pub mod proposal;
 mod refusal;
+pub mod retry;
 pub mod saved;
 mod toolbox;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::LazyLock;
+use std::time::Duration;
 
 use acw_gateway::{
     Abilities, ChatRequest, GatewayError, Image, MediaType, Message, Part, Reply, Role, Stop,
@@ -91,6 +97,7 @@ pub use acw_tools::verify::{Check, Depth, Status, Verdict};
 pub use correction::Correction;
 pub use look::{LOOK, Look, MAX_LOOKS};
 pub use proposal::{Proposal, ProposalInput, ProposalState};
+pub use retry::Retry;
 pub use toolbox::{USE_TOOL, offered};
 
 /// The largest image a message takes: the smallest limit of the R1
@@ -202,6 +209,11 @@ pub enum Limit {
     /// The model's context window: the next request would not fit, even
     /// with every cut (F-307).
     Context,
+    /// That window again, for a turn that has no reply yet: it cannot hold
+    /// the user's message at all. The app learned the window only after the
+    /// turn had started; otherwise the message is refused
+    /// ([`AgentError::ContextTooSmall`]).
+    Window,
 }
 
 /// The share of a limit or a budget at which the window warns, before the
@@ -433,6 +445,9 @@ pub enum State {
     Stopped,
     /// The model failed; the entry's error says why.
     Failed,
+    /// The reply failed, and the turn went on with another try; the entry's
+    /// error says why and its `retry` which try follows ([`retry`]).
+    Retried,
     /// The turn reached one of its limits here and stopped; the entry's
     /// `limit` says which (F-209).
     Limit,
@@ -452,6 +467,8 @@ pub struct Entry {
     pub state: State,
     /// Why a reply failed.
     pub error: Option<GatewayError>,
+    /// The try that followed a reply that failed ([`retry`]).
+    pub retry: Option<Retry>,
     /// The reply as the model gave it: its text, tool calls and opaque
     /// pieces, in order. Empty for the user's message, and for a reply that
     /// was stopped or failed, which keeps only its text.
@@ -496,6 +513,7 @@ impl Entry {
             selection: Vec::new(),
             state: State::Done,
             error: None,
+            retry: None,
             content: Vec::new(),
             calls: Vec::new(),
             answers: Vec::new(),
@@ -846,6 +864,13 @@ pub enum Finished {
     Idle,
     /// The reply's calls ran; stream the next reply, `id`, with `request`.
     Next { id: u64, request: ChatRequest },
+    /// The reply failed, and the turn asks for it again ([`retry`]): after
+    /// `wait`, stream the reply `id` with `request`.
+    Again {
+        id: u64,
+        request: ChatRequest,
+        wait: Duration,
+    },
 }
 
 /// How a reply ended.
@@ -1090,6 +1115,10 @@ pub struct Conversation {
     /// What the model of the turn under way, or of the last one, could do
     /// when the turn started: its replies stay on that model.
     turn_abilities: Abilities,
+    /// Whether the provider of the next turn, and of the turn under way or
+    /// the last one, tries a failed reply again by itself.
+    tries_again: bool,
+    turn_tries_again: bool,
     /// The core's summary of the model, for the next turn (F-307).
     summary: Option<Summary>,
     /// How the turn under way fits its model's context window.
@@ -1159,6 +1188,8 @@ impl Conversation {
             passed: None,
             abilities: Abilities::default(),
             turn_abilities: Abilities::default(),
+            tries_again: false,
+            turn_tries_again: false,
             summary: None,
             fit: Fit::default(),
             model: String::new(),
@@ -1296,6 +1327,13 @@ impl Conversation {
             self.model = model.to_string();
             self.scale = 1.0;
         }
+    }
+
+    /// Whether the provider of the next turn tries a failed reply again by
+    /// itself ([`acw_gateway::Provider::tries_again`]): then its failures
+    /// stand ([`retry`]).
+    pub fn set_tries_again(&mut self, tries_again: bool) {
+        self.tries_again = tries_again;
     }
 
     /// What the model in use can do.
@@ -1708,6 +1746,7 @@ impl Conversation {
             cost_usd: self.price.map(|_| 0.0),
         };
         self.turn_abilities = self.abilities;
+        self.turn_tries_again = self.tries_again;
         self.turn_looks = self.looks;
         self.pictures.clear();
         self.passed = None;
@@ -1761,8 +1800,9 @@ impl Conversation {
     /// runs no further call ([`Host::stopped`]).
     ///
     /// A reply cut off at its token limit runs none of its calls: their
-    /// input may be cut off too. A reply that was not the one under way
-    /// changes nothing.
+    /// input may be cut off too. A reply that failed is asked for again
+    /// where that may help ([`retry`]). A reply that was not the one under
+    /// way changes nothing.
     pub fn finish(
         &mut self,
         id: u64,
@@ -1792,12 +1832,7 @@ impl Conversation {
                 self.halt(id, cause, host);
                 return Finished::Idle;
             }
-            Outcome::Failed(error) => {
-                entry.state = State::Failed;
-                entry.error = Some(error);
-                self.build_stopped(id, host);
-                return Finished::Idle;
-            }
+            Outcome::Failed(error) => return self.failed(id, error, host),
         };
         // The reply keeps each call as the model made it.
         let calls: Vec<ToolCall> = reply.calls().cloned().map(toolbox::unwrapped).collect();
@@ -1831,6 +1866,105 @@ impl Conversation {
             };
         }
         self.run_calls(id, calls, SoFar::default(), None, host)
+    }
+
+    /// The reply `id` failed with `error`: the turn asks for it again where
+    /// that may help, and otherwise ends there ([`retry`]).
+    fn failed(&mut self, id: u64, error: GatewayError, host: &mut impl Host) -> Finished {
+        let answered = self.answered();
+        let failed = self.entries.iter().rev().skip(1);
+        let failed = failed.take_while(|e| e.state == State::Retried).count();
+        let failed = u32::try_from(failed).unwrap_or(u32::MAX);
+        // F-307: the server may run the model with another window than the
+        // turn went by, or the first to say which.
+        let window = match &error {
+            GatewayError::TooLong { window, .. } => {
+                window.filter(|&window| self.turn_abilities.context_tokens != Some(window))
+            }
+            _ => None,
+        };
+        let again = match window {
+            Some(_) => Retry::after(failed, 0),
+            None => retry::next(&error, failed, answered, self.turn_tries_again),
+        }
+        .filter(|_| host.stopped().is_none());
+        if let Some(entry) = self.entry_mut(id) {
+            entry.error = Some(error);
+            entry.retry = again;
+            entry.state = match again {
+                Some(_) => State::Retried,
+                None => State::Failed,
+            };
+        }
+        let Some(again) = again else {
+            self.build_stopped(id, host);
+            return Finished::Idle;
+        };
+        if let Some(window) = window {
+            self.size_turn(window);
+        }
+        match self.next_reply() {
+            Some((id, request)) => Finished::Again {
+                id,
+                request,
+                wait: Duration::from_secs(again.wait_s),
+            },
+            None => {
+                self.outgrown(id, host);
+                Finished::Idle
+            }
+        }
+    }
+
+    /// The app learned only now, before it sent the request of the reply
+    /// `id`, that the server runs the turn's model with a context window of
+    /// `window` tokens (F-307): a server that loads a model on demand says
+    /// so only then. Answers the request again, sized to that window, or
+    /// ends the turn where it cannot hold the user's message.
+    pub fn sized(&mut self, id: u64, window: u32, host: &mut impl Host) -> Finished {
+        if self.turn != Some(id) {
+            return Finished::Stale;
+        }
+        self.size_turn(window);
+        match self.request() {
+            Some(request) => Finished::Next { id, request },
+            None => {
+                self.turn = None;
+                self.outgrown(id, host);
+                Finished::Idle
+            }
+        }
+    }
+
+    /// Fits the turn anew, to a window of `window` tokens. What a turn with
+    /// a reply sent before changes, as with any cut.
+    fn size_turn(&mut self, window: u32) {
+        self.turn_abilities.context_tokens = Some(window);
+        self.fit = Fit {
+            cut: self.answered(),
+            ..Fit::default()
+        };
+    }
+
+    /// Whether the turn has a reply that said something.
+    fn answered(&self) -> bool {
+        self.entries[self.turn_start()..].iter().any(says_something)
+    }
+
+    /// The turn's next request does not fit its model's context window, even
+    /// with every cut (F-307): the turn ends at the reply `id`, which says
+    /// so.
+    fn outgrown(&mut self, id: u64, host: &mut impl Host) {
+        let limit = if self.answered() {
+            Limit::Context
+        } else {
+            Limit::Window
+        };
+        if let Some(entry) = self.entry_mut(id) {
+            entry.error = None;
+            entry.retry = None;
+        }
+        self.halt(id, Cause::Limit(limit), host);
     }
 
     /// The user allows or declines the tool call that waits for their
@@ -2451,7 +2585,7 @@ impl Conversation {
                 )
             }
             // The window in tokens, and the window the request needed.
-            Limit::Context => (
+            Limit::Context | Limit::Window => (
                 self.turn_abilities.context_tokens.map_or(0.0, f64::from),
                 self.needed as f64,
             ),
@@ -2843,7 +2977,7 @@ impl Conversation {
             return false;
         }
         let replies: Vec<usize> = (head + 1..entries.len())
-            .filter(|&at| entries[at].role == Role::Assistant)
+            .filter(|&at| says_something(&entries[at]))
             .filter(|&at| !fit.dropped.contains(&entries[at].id))
             .collect();
         let (last, earlier) = match replies.split_last() {
@@ -2927,6 +3061,17 @@ impl Conversation {
         let entry = &self.entries[at];
         let mut out = Vec::new();
         if entry.state == State::Streaming {
+            return out;
+        }
+        // A reply that was asked for again is left out: the next one says
+        // it. Until the turn ends, the model reads what was wrong with a
+        // broken call.
+        if entry.state == State::Retried {
+            if at > head
+                && let Some(GatewayError::BadCall(why)) = &entry.error
+            {
+                out.push((Role::User, vec![Part::Text(retry::note(why))]));
+            }
             return out;
         }
         match entry.role {
@@ -3163,6 +3308,12 @@ fn push(messages: &mut Vec<Message>, role: Role, parts: Vec<Part>) {
         Some(last) if last.role == role => last.parts.extend(parts),
         _ => messages.push(Message { role, parts }),
     }
+}
+
+/// Whether `entry` is a reply that ended with something said: not one that
+/// streams, or that failed and was asked for again.
+fn says_something(entry: &Entry) -> bool {
+    entry.role == Role::Assistant && !matches!(entry.state, State::Streaming | State::Retried)
 }
 
 /// A reply as the model gets it back: as it came, or its text alone for
@@ -3406,7 +3557,9 @@ fn limit_text(reached: &Reached) -> String {
         Limit::Tokens => format!("{allowed} tokens"),
         Limit::Cost => format!("{allowed:.2} US dollars"),
         Limit::Budget => format!("{allowed:.2} US dollars, its provider's budget for this month"),
-        Limit::Context => format!("{allowed} tokens, the model's context window"),
+        Limit::Context | Limit::Window => {
+            format!("{allowed} tokens, the model's context window")
+        }
     }
 }
 
@@ -3417,6 +3570,11 @@ fn limit_note(reached: &Reached) -> String {
         Limit::Context => format!(
             "Your turn stopped here: the conversation no longer fit the model's context window \
              of {} tokens. Earlier messages are left out from the next message on.",
+            reached.allowed
+        ),
+        Limit::Window => format!(
+            "The user's message got no reply: it did not fit the model's context window of {} \
+             tokens.",
             reached.allowed
         ),
         Limit::Stalled => format!(
@@ -4429,6 +4587,7 @@ mod tests {
                     replies += 1;
                 }
                 Finished::Idle => break,
+                Finished::Again { .. } => panic!("no reply failed"),
                 Finished::Stale => panic!("stale"),
             }
         }
@@ -5206,6 +5365,7 @@ mod tests {
             match chat.finish(turn, String::new(), outcome, &mut host) {
                 Finished::Next { id, .. } => turn = id,
                 Finished::Idle => break,
+                Finished::Again { .. } => panic!("no reply failed"),
                 Finished::Stale => panic!("stale"),
             }
         }

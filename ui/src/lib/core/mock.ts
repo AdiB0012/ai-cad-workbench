@@ -16,6 +16,7 @@ import type {
   CheckResult,
   NotChecked,
   ChatReached,
+  ChatRetry,
   ChatQuestion,
   ChatImage,
   ChatMessage,
@@ -1175,6 +1176,8 @@ export interface MockReply {
   pieces: string[];
   /** Default `done`. `hang` waits until the reply is stopped. */
   end?: 'done' | 'cut_off' | 'hang' | { fail: Failure };
+  /** After a failed `end`, the turn asks again, `wait_s` seconds later, and goes on with the next scripted reply at once (F-309). */
+  retry?: ChatRetry;
   /** The model reasons first: a thinking piece comes before the text, and the reply says it thought. */
   thinking?: boolean;
   /** Milliseconds between two pieces. Default 30; a fast cloud model sends one every few. */
@@ -2508,6 +2511,7 @@ export function createMockCore(
       thought: false,
       looked: [],
       taken_back: false,
+      retry: null,
       model,
     };
   }
@@ -2620,6 +2624,22 @@ export function createMockCore(
         ),
       }));
       publish();
+      return;
+    }
+    // F-309: a failed reply is asked for again, and the turn goes on.
+    const { retry } = script;
+    if (ended === 'failed' && retry) {
+      const next = chatIds++;
+      changeChat((chat) => ({
+        ...chat,
+        turn: next,
+        messages: [
+          ...chat.messages.map((m) => (m.id === turn ? { ...m, text: said, state: 'retried' as const, error, retry } : m)),
+          streaming(next),
+        ],
+      }));
+      publish();
+      streamReply(next, scripts.shift() ?? { pieces: ['Done.'] });
       return;
     }
     // F-209: a turn at one of its limits stops with a message.
@@ -3331,6 +3351,7 @@ export function createMockCore(
         thought: false,
         looked: [],
         taken_back: false,
+        retry: null,
         model: null,
       };
       state.chat = {
@@ -3386,6 +3407,7 @@ export function createMockCore(
         thought: false,
         looked: [],
         taken_back: false,
+        retry: null,
         model: null,
       };
       state.chat = {
@@ -3436,6 +3458,7 @@ export function createMockCore(
         thought: false,
         looked: [],
         taken_back: false,
+        retry: null,
         model: null,
       };
       staged = modelNow();

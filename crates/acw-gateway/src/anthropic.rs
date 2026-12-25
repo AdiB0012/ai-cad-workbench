@@ -665,7 +665,7 @@ impl Read {
                             Ok(input) => input,
                             Err(_) if cut_off => Value::String(json),
                             Err(err) => {
-                                return Err(GatewayError::Protocol(format!(
+                                return Err(GatewayError::BadCall(format!(
                                     "the input of {name} is not JSON: {err}"
                                 )));
                             }

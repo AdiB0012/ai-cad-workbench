@@ -20,7 +20,7 @@
   // with no text says so.
   import { getContext, tick, untrack } from 'svelte';
   import type { Actions } from '../lib/actions';
-  import type { ChatCall, ChatConfirming, ChatImage, ChatMessage, ChatReached } from '../lib/core';
+  import type { ChatCall, ChatConfirming, ChatImage, ChatMessage, ChatReached, ChatRetry } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
   import { fixText } from '../lib/fixes';
   import { failureMessage, locale, t } from '../lib/i18n/index.svelte';
@@ -311,7 +311,16 @@
     }
     if (message.state === 'cut_off') return t('chat.cutOff');
     if (message.state === 'limit' && message.limit) return limitNote(message.limit);
+    if (message.state === 'retried' && message.retry) return retryNote(message.error?.code, message.retry);
     return null;
+  }
+
+  /** Why the app asked for a reply again, and which try that was (F-309). */
+  function retryNote(code: string | undefined, { number, of, wait_s }: ChatRetry): string {
+    const tries = { number: number.toString(), of: of.toString() };
+    if (code === 'model_bad_call') return t('chat.retried.badCall', tries);
+    if (code === 'model_too_long') return t('chat.retried.tooLong', tries);
+    return t('chat.retried.busy', { ...tries, seconds: wait_s.toString() });
   }
 
   /** What the turn's limit allowed, in the UI's language: a count, minutes, or US dollars. */
@@ -321,7 +330,7 @@
       minimumFractionDigits: money ? 2 : 0,
       maximumFractionDigits: money ? 2 : 0,
     });
-    return t(`chat.limit.${reached.limit}`, { allowed: number.format(reached.allowed) });
+    return t(`chat.limit.${reached.limit}`, { allowed: number.format(reached.allowed), used: number.format(reached.used) });
   }
 
   /**
@@ -512,7 +521,9 @@
             </div>
           </div>
         {/if}
-        {#if ending(message)}<p class="note">{ending(message)}</p>{/if}
+        {#if ending(message)}
+          <p class="note" title={message.state === 'retried' ? message.error?.detail : undefined}>{ending(message)}</p>
+        {/if}
         {#if message.state === 'failed' && message.error}
           <p class="note failed" role="alert">
             {failureMessage(message.error.code)}

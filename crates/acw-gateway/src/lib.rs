@@ -99,6 +99,20 @@ pub trait Provider: Send + Sync {
 
     /// What the model can do, as far as the provider can tell (F-302).
     fn capabilities(&self) -> Detect<'_>;
+
+    /// As [`Provider::capabilities`], for a model about to be used: a server
+    /// that says the context window only of a loaded model loads it first
+    /// (F-307). That may take as long as a reply; dropping the future stops
+    /// it.
+    fn load(&self) -> Detect<'_> {
+        self.capabilities()
+    }
+
+    /// Whether the provider has tried again by itself before it reports a
+    /// failure, so that asking it once more helps nobody.
+    fn tries_again(&self) -> bool {
+        false
+    }
 }
 
 /// Who wrote a message.
@@ -301,6 +315,17 @@ pub enum GatewayError {
     Provider { status: u16, message: String },
     /// The provider's answer could not be read.
     Protocol(String),
+    /// The model wrote a tool call that nobody can read, such as one that
+    /// is no valid JSON. The reply is lost, and none of its calls ran. The
+    /// text says what was wrong with it.
+    BadCall(String),
+    /// The request is longer than the model's context window (F-307).
+    /// `window` is the one the server runs the model with now, in tokens,
+    /// where it says so.
+    TooLong {
+        message: String,
+        window: Option<u32>,
+    },
     /// The model is not set up to be reached: no API key, or an address
     /// that cannot be used. Nothing was sent.
     Setup(String),
@@ -313,6 +338,8 @@ impl GatewayError {
             Self::Network(_) => "model_unreachable",
             Self::Provider { .. } => "model_refused",
             Self::Protocol(_) => "model_garbled",
+            Self::BadCall(_) => "model_bad_call",
+            Self::TooLong { .. } => "model_too_long",
             Self::Setup(_) => "model_setup",
         }
     }
@@ -326,6 +353,16 @@ impl fmt::Display for GatewayError {
                 write!(f, "the model refused the request ({status}): {message}")
             }
             Self::Protocol(detail) => write!(f, "the model's answer could not be read: {detail}"),
+            Self::BadCall(detail) => {
+                write!(
+                    f,
+                    "the model wrote a tool call that cannot be read: {detail}"
+                )
+            }
+            Self::TooLong { message, .. } => write!(
+                f,
+                "the request is longer than the model's context window: {message}"
+            ),
             Self::Setup(detail) => write!(f, "the model is not set up: {detail}"),
         }
     }
@@ -375,6 +412,12 @@ mod tests {
             "model_unreachable"
         );
         assert_eq!(GatewayError::Protocol("bad".into()).code(), "model_garbled");
+        assert_eq!(GatewayError::BadCall("bad".into()).code(), "model_bad_call");
+        let long = GatewayError::TooLong {
+            message: "too long".into(),
+            window: Some(4096),
+        };
+        assert_eq!(long.code(), "model_too_long");
         let setup = GatewayError::Setup("no API key".into());
         assert_eq!(setup.code(), "model_setup");
         assert_eq!(setup.to_string(), "the model is not set up: no API key");

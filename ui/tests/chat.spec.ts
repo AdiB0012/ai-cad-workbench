@@ -577,6 +577,54 @@ test('a reply can be stopped, keeps what it said, and a failed one says why (F-3
   await expect(messages(page).nth(3)).toContainText('(429): rate limited');
 });
 
+test('a reply that failed is asked for again, and the chat says so (F-309)', async ({ page }) => {
+  const { errors } = await open(page);
+  await openGearbox(page);
+  const broken = { code: 'model_bad_call', detail: "the model wrote a tool call that cannot be read: invalid character ':'" };
+  const busy = { code: 'model_refused', detail: 'the model refused the request (503): server busy' };
+  const long = { code: 'model_too_long', detail: "the request is longer than the model's context window" };
+  await page.evaluate(
+    (replies) => replies.forEach((reply) => window.__acwMockCore?.scriptReply(reply)),
+    [
+      { pieces: ['Let me look.'], end: { fail: broken }, retry: { number: 1, of: 3, wait_s: 0 } },
+      { pieces: [], end: { fail: busy }, retry: { number: 2, of: 3, wait_s: 30 } },
+      { pieces: [], end: { fail: long }, retry: { number: 3, of: 3, wait_s: 0 } },
+      { pieces: ['It holds one plate.'] },
+      { pieces: [], end: { fail: broken } },
+      { pieces: [], limit: { limit: 'window' as const, allowed: 4096, used: 7424 } },
+    ],
+  );
+  await box(page).fill('What is in it?');
+  await box(page).press('Enter');
+  await expect(messages(page).nth(4)).toHaveAttribute('data-state', 'done');
+  await expect(messages(page).nth(4)).toContainText('It holds one plate.');
+  // What the lost reply said stays, with a quiet note: nothing for the user to do.
+  await expect(messages(page).nth(1)).toHaveAttribute('data-state', 'retried');
+  await expect(messages(page).nth(1)).toContainText('Let me look.');
+  await expect(messages(page).nth(1)).toContainText(
+    'The model wrote a tool call that could not be read. Nothing of this reply ran, and the app asked again (1 of 3).',
+  );
+  await expect(messages(page).nth(2)).toContainText('The app waits 30 seconds and asks again (2 of 3).');
+  await expect(messages(page).nth(3)).toContainText('The app shortened it and asked again (3 of 3).');
+  await expect(messages(page).getByRole('alert')).toHaveCount(0);
+
+  // After the last try, and where no try helps, it says what to do.
+  await box(page).fill('And now?');
+  await box(page).press('Enter');
+  await expect(messages(page).nth(6)).toHaveAttribute('data-state', 'failed');
+  await expect(messages(page).nth(6).getByRole('alert')).toContainText(
+    "The model's tool calls could not be read, also after the app asked again.",
+  );
+  await box(page).fill('Once more.');
+  await box(page).press('Enter');
+  await expect(messages(page).nth(8)).toHaveAttribute('data-state', 'limit');
+  await expect(messages(page).nth(8)).toContainText(
+    "The model's context window is too small: this request needs 7,424 tokens, and the model runs with 4,096.",
+  );
+  await expect(messages(page).nth(8)).toContainText('OLLAMA_CONTEXT_LENGTH=32768');
+  expect(errors).toEqual([]);
+});
+
 /**
  * Clicks the button of the action `id` in the page and answers how many
  * milliseconds pass until a frame shows `shown`, a CSS selector.

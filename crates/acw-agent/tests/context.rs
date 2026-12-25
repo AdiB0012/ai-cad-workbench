@@ -181,7 +181,7 @@ fn step(
     match chat.finish(id, String::new(), outcome, host) {
         Finished::Next { id, request } => Some((id, request)),
         Finished::Idle => None,
-        Finished::Stale => panic!("the reply was the one under way"),
+        Finished::Again { .. } | Finished::Stale => panic!("the reply was the one under way"),
     }
 }
 

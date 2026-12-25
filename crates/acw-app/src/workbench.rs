@@ -15,6 +15,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, PoisonError};
+use std::time::Duration;
 
 use acw_print::PrinterProfile;
 use acw_rules::Values;
@@ -33,7 +34,7 @@ use crate::fixes::{Failed, FixesView};
 use crate::history::{SharedTimeline, Unread};
 use crate::keys::{KeyStatus, KeysView};
 use crate::materials::{Materials, MaterialsView};
-use crate::models::ModelsView;
+use crate::models::{ModelKey, ModelsView};
 use crate::outside::{Programs, ProjectSlicer, SlicerChoice, SlicerView};
 use crate::plate::OnPlate;
 use crate::preview::{Measured, PreviewView, Side};
@@ -59,7 +60,7 @@ use acw_core::gist::{self, Bought, Gist};
 use acw_core::lifecycle::{self as life, Lifecycle};
 use acw_core::params::Evaluation;
 use acw_core::{Author, ProjectState, display};
-use acw_gateway::{ChatRequest, Price, Provider, ToolCall};
+use acw_gateway::{ChatRequest, GatewayError, Price, Provider, ToolCall};
 use acw_net::{Keychain, Net};
 use acw_print::Catalog;
 use acw_tools::geometry::{Aside, Question};
@@ -913,6 +914,30 @@ pub struct ChatTurn {
     pub control: Arc<TurnControl>,
     /// What the turn's replies count as in the ledger (F-305).
     pub bill: Arc<Bill>,
+    /// How long to wait before the request goes out: a provider that was
+    /// too busy for it gets some time ([`acw_agent::retry`]).
+    pub wait: Duration,
+    /// The model, when its server says the context window only once it is
+    /// loaded (F-307): then [`Provider::load`] goes first, and
+    /// [`Workbench::chat_loaded`] takes its answer and gives the request
+    /// that fits.
+    pub loads: Option<ModelKey>,
+}
+
+impl ChatTurn {
+    /// The turn's next reply, on the same model and the same clock.
+    #[must_use]
+    pub fn then(&self, next: NextReply) -> Self {
+        Self {
+            id: next.id,
+            request: next.request,
+            provider: Arc::clone(&self.provider),
+            control: Arc::clone(&self.control),
+            bill: Arc::clone(&self.bill),
+            wait: next.wait,
+            loads: None,
+        }
+    }
 }
 
 /// What each reply of an AI turn counts as in the ledger, fixed when the
@@ -934,6 +959,9 @@ struct LiveTurn {
     provider: Arc<dyn Provider>,
     control: Arc<TurnControl>,
     bill: Arc<Bill>,
+    /// The model as detection keeps its answer; `None` for one the settings
+    /// do not name, such as a test's.
+    key: Option<ModelKey>,
 }
 
 /// The next reply of a turn whose calls ran: what [`Workbench::chat_finish`]
@@ -943,6 +971,8 @@ pub struct NextReply {
     /// The reply's message id.
     pub id: u64,
     pub request: ChatRequest,
+    /// How long to wait before the request goes out, as in [`ChatTurn`].
+    pub wait: Duration,
 }
 
 impl Default for Workbench {
@@ -1742,8 +1772,9 @@ impl Workbench {
     /// What detection of `provider`'s model, or of the model in use
     /// without one, needs: the settings, the adapter, the guard and the
     /// keychain. `None` when no model is picked, and with `again` unset,
-    /// when detection already answered for that model this session; a
-    /// detection that failed is tried again (F-302).
+    /// when detection already answered for that model this session. A
+    /// detection that failed is tried again, and so is one that left the
+    /// context window of a model open that was not loaded yet (F-302).
     #[allow(clippy::type_complexity)]
     pub fn detection_wanted(
         &self,
@@ -1770,11 +1801,8 @@ impl Workbench {
         let Some(kind) = kind else {
             return Ok(None);
         };
-        let key = crate::models::ModelKey::of(&self.settings.models, kind);
-        let answered = self
-            .detected
-            .iter()
-            .any(|d| d.key == key && d.result.is_ok());
+        let key = ModelKey::of(&self.settings.models, kind);
+        let answered = crate::models::settled(&self.settings.models, kind, &self.detected);
         if key.model.is_empty() || (answered && !again) {
             return Ok(None);
         }
@@ -1796,7 +1824,12 @@ impl Workbench {
         kind: ProviderKind,
         result: Result<acw_gateway::Detection, Failure>,
     ) {
-        let key = crate::models::ModelKey::of(settings, kind);
+        self.take_detected(ModelKey::of(settings, kind), result);
+    }
+
+    /// Takes in what detection found for the model `key`.
+    fn take_detected(&mut self, key: ModelKey, result: Result<acw_gateway::Detection, Failure>) {
+        let kind = key.provider;
         self.detected.retain(|d| d.key != key);
         self.detected
             .insert(0, crate::models::Detected { key, result });
@@ -1804,6 +1837,12 @@ impl Workbench {
         if self.settings.models.provider == Some(kind) {
             self.connect_model();
         }
+    }
+
+    /// Whether a larger context window set at the local server that runs
+    /// the model in use would be news to the app (F-307).
+    pub fn window_may_change(&self) -> bool {
+        crate::models::window_may_change(&self.settings.models, &self.detected)
     }
 
     /// Sets the capability `name` of `provider`'s model by hand to
@@ -3090,6 +3129,16 @@ impl Workbench {
             .provider
             .map_or("unknown", ProviderKind::name);
         self.chat.set_model(&format!("{kind}/{}", provider.model()));
+        self.chat.set_tries_again(provider.tries_again());
+        let key = self
+            .settings
+            .models
+            .provider
+            .map(|kind| ModelKey::of(&self.settings.models, kind));
+        // F-307: Ollama says the window only of a model it has loaded.
+        let loads = key
+            .clone()
+            .filter(|_| crate::models::loads_first(&self.settings.models, &self.detected));
         let Phase::Open(open) = &mut self.phase else {
             return Err(Failure::new("no_project", "no project is open"));
         };
@@ -3136,6 +3185,7 @@ impl Workbench {
                     provider: Arc::clone(&provider),
                     control: Arc::clone(&control),
                     bill: Arc::clone(&bill),
+                    key,
                 });
                 self.keep_conversation(at);
                 Ok(ChatTurn {
@@ -3144,6 +3194,8 @@ impl Workbench {
                     provider,
                     control,
                     bill,
+                    wait: Duration::ZERO,
+                    loads,
                 })
             }
             Err(err) => {
@@ -3185,6 +3237,13 @@ impl Workbench {
             let said = crate::scrub::unquoted(&err.to_string());
             self.problems
                 .error(&format!("the model's reply failed: {said}"));
+            if let GatewayError::TooLong {
+                window: Some(window),
+                ..
+            } = err
+            {
+                self.window_named(*window);
+            }
         }
         let control = self.live.as_ref().map(|t| Arc::clone(&t.control));
         let Phase::Open(open) = &mut self.phase else {
@@ -3194,6 +3253,72 @@ impl Workbench {
         let mut host = open.turn_host(at, control.as_deref(), &self.meter);
         let finished = self.chat.finish(turn, text, outcome, &mut host);
         self.settle(finished, &ctx, at)
+    }
+
+    /// The server has loaded the model `key` of the turn whose first reply
+    /// is `turn`, and says what it can do now, or why it did not load
+    /// ([`ChatTurn::loads`], F-307). Answers the reply to stream: `request`
+    /// cut to the window the server gave the model, or `request` as it is
+    /// where the server names none. `None` where the turn ends here: the
+    /// window cannot hold the user's message, or the model does not run.
+    pub fn chat_loaded(
+        &mut self,
+        turn: u64,
+        key: ModelKey,
+        request: ChatRequest,
+        answer: Result<acw_gateway::Detection, GatewayError>,
+        at: &str,
+    ) -> Option<NextReply> {
+        if self.chat.turn() != Some(turn) {
+            return None;
+        }
+        let window = match answer {
+            Ok(detection) => {
+                let window = detection.found.context_tokens;
+                self.take_detected(key, Ok(detection));
+                window
+            }
+            Err(
+                err @ (GatewayError::Network(_)
+                | GatewayError::Provider {
+                    status: 500..=599, ..
+                }),
+            ) => {
+                return self.chat_finish(turn, String::new(), Outcome::Failed(err), at);
+            }
+            // A server that lets nobody load a model may still answer.
+            Err(_) => None,
+        };
+        let Some(window) = window else {
+            return Some(NextReply {
+                id: turn,
+                request,
+                wait: Duration::ZERO,
+            });
+        };
+        let ctx = self.chat.context();
+        let control = self.live.as_ref().map(|t| Arc::clone(&t.control));
+        let Phase::Open(open) = &mut self.phase else {
+            return None;
+        };
+        let mut host = open.turn_host(at, control.as_deref(), &self.meter);
+        let finished = self.chat.sized(turn, window, &mut host);
+        self.settle(finished, &ctx, at)
+    }
+
+    /// The server runs the turn's model with a context window of `window`
+    /// tokens, as it said when it refused a request: the next turn goes by
+    /// that (F-307).
+    fn window_named(&mut self, window: u32) {
+        let key = self.live.as_ref().and_then(|turn| turn.key.as_ref());
+        if let Some(found) = self
+            .detected
+            .iter_mut()
+            .find(|d| Some(&d.key) == key)
+            .and_then(|d| d.result.as_mut().ok())
+        {
+            found.found.context_tokens = Some(window);
+        }
     }
 
     /// The user allows or declines the tool call that waits for their
@@ -3222,6 +3347,8 @@ impl Workbench {
             provider: turn.provider,
             control: turn.control,
             bill: turn.bill,
+            wait: next.wait,
+            loads: None,
         }))
     }
 
@@ -3234,7 +3361,12 @@ impl Workbench {
     fn settle(&mut self, finished: Finished, ctx: &Context, at: &str) -> Option<NextReply> {
         self.keep_conversation(at);
         match finished {
-            Finished::Next { id, request } => Some(NextReply { id, request }),
+            Finished::Next { id, request } => Some(NextReply {
+                id,
+                request,
+                wait: Duration::ZERO,
+            }),
+            Finished::Again { id, request, wait } => Some(NextReply { id, request, wait }),
             Finished::Idle => {
                 if let Some(turn) = &self.live {
                     turn.provider.end_turn();

@@ -28,12 +28,19 @@
 //! server fill in, then what Ollama, LM Studio or llama.cpp server say of
 //! it on their own endpoints. A server that does not stream can be told
 //! so: the request then asks for the whole answer at once.
+//!
+//! Two refusals of a local server have a name of their own. One is a tool
+//! call the model wrote wrongly: Ollama and llama.cpp server read the calls
+//! themselves, and answer one they cannot read with status 500
+//! ([`GatewayError::BadCall`]). The other is a request that is longer than
+//! the context window the server runs the model with
+//! ([`GatewayError::TooLong`]); the adapter then asks which one that is.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use acw_net::{Header, Net};
+use acw_net::{Header, Net, Secret};
 use base64::Engine;
 use serde_json::{Value, json};
 use zeroize::Zeroizing;
@@ -200,29 +207,9 @@ impl OpenAiCompatible {
     /// chat, if this adapter's [`Keys`] has one. A name with spaces or
     /// control characters is left out.
     pub async fn models(&self) -> Result<ModelList, GatewayError> {
-        let endpoint = acw_net::endpoint(&self.base_url).map_err(http::net_failure)?;
-        let key = match self.keys.read().await {
-            Ok(Some(key)) if may_carry_key(&endpoint) => Some(key),
-            // A local server takes no key; one that wants it says so.
-            _ => None,
-        };
-        let bearer = key
-            .as_ref()
-            .map(|k| Zeroizing::new(format!("Bearer {}", k.expose())));
-        let mut headers = Vec::new();
-        if let Some(bearer) = &bearer {
-            headers.push(Header::Secret("authorization", bearer.as_str()));
-        }
+        let key = self.key_to_ask().await?;
         let url = format!("{}/models", self.base_url);
-        let call = http::Call {
-            net: &self.net,
-            purpose: PROVIDER,
-            url: &url,
-            key: key.as_ref().map(|k| k.expose()),
-            wait: self.wait.min(LIST_TIMEOUT),
-            message_of: error_message,
-        };
-        let answer = http::get_json(&call, &headers).await?;
+        let answer = self.ask(key.as_ref(), &url, None, LIST_TIMEOUT).await?;
         let Some(data) = answer["data"].as_array() else {
             return Err(GatewayError::Protocol(
                 "the server's list of models has no data".into(),
@@ -245,6 +232,28 @@ impl OpenAiCompatible {
         Ok(ModelList { names, total })
     }
 
+    /// As [`OpenAiCompatible::detect`], with the context window of a model
+    /// Ollama has not loaded yet (F-307). Ollama picks the window as it
+    /// loads the model and says it only then, so the model is loaded first,
+    /// as its next request would do. That may take as long as a reply.
+    /// Every other server, and a model Ollama says the window of, is only
+    /// asked.
+    pub async fn load(&self) -> Result<Detection, GatewayError> {
+        let before = self.detect().await?;
+        if before.source != Some(Source::Ollama) || before.found.context_tokens.is_some() {
+            return Ok(before);
+        }
+        let Some(root) = self.base_url.strip_suffix("/v1") else {
+            return Ok(before);
+        };
+        // Without a prompt, Ollama loads the model and writes nothing.
+        let key = self.key_to_ask().await?;
+        let body = json!({ "model": self.model });
+        let url = format!("{root}/api/generate");
+        self.ask(key.as_ref(), &url, Some(body), self.wait).await?;
+        self.detect().await
+    }
+
     /// What the model can do, as the server says (F-302). The server's
     /// list of models goes first; while it leaves image input, tool
     /// calling or the context window open, Ollama's, LM Studio's and
@@ -253,40 +262,10 @@ impl OpenAiCompatible {
     /// be reached is a failure, and so is one that refused the key and
     /// said nothing; one that says nothing has nothing detected.
     pub async fn detect(&self) -> Result<Detection, GatewayError> {
-        let endpoint = acw_net::endpoint(&self.base_url).map_err(http::net_failure)?;
-        let key = match self.keys.read().await {
-            Ok(Some(key)) if may_carry_key(&endpoint) => Some(key),
-            _ => None,
-        };
-        let bearer = key
-            .as_ref()
-            .map(|k| Zeroizing::new(format!("Bearer {}", k.expose())));
-        let mut headers = Vec::new();
-        if let Some(bearer) = &bearer {
-            headers.push(Header::Secret("authorization", bearer.as_str()));
-        }
+        let key = self.key_to_ask().await?;
         let ask = |url: &str, body: Option<Value>| {
-            let url = url.to_string();
-            let key = key.as_ref().map(|k| k.expose());
-            let headers = &headers;
-            async move {
-                let call = http::Call {
-                    net: &self.net,
-                    purpose: PROVIDER,
-                    url: &url,
-                    key,
-                    wait: self.wait.min(LIST_TIMEOUT),
-                    message_of: error_message,
-                };
-                match body {
-                    Some(body) => {
-                        let body = serde_json::to_vec(&body)
-                            .map_err(|err| GatewayError::Setup(err.to_string()))?;
-                        http::post_json(&call, headers, body).await
-                    }
-                    None => http::get_json(&call, headers).await,
-                }
-            }
+            let (url, key) = (url.to_string(), key.as_ref());
+            async move { self.ask(key, &url, body, LIST_TIMEOUT).await }
         };
         let mut detection = Detection::default();
         // The first refusal of the key, named when nothing else answers.
@@ -382,8 +361,79 @@ impl OpenAiCompatible {
         answered(detection, refused)
     }
 
+    /// The key for a question to the server beside a chat, if this
+    /// adapter's [`Keys`] has one that may go there. A local server takes
+    /// none, and one that wants a key says so.
+    async fn key_to_ask(&self) -> Result<Option<Secret>, GatewayError> {
+        let endpoint = acw_net::endpoint(&self.base_url).map_err(http::net_failure)?;
+        Ok(match self.keys.read().await {
+            Ok(Some(key)) if may_carry_key(&endpoint) => Some(key),
+            _ => None,
+        })
+    }
+
+    /// The JSON answer to a GET of `url`, or to a POST of `body`, which may
+    /// take `wait`, or the adapter's own wait where that is shorter.
+    async fn ask(
+        &self,
+        key: Option<&Secret>,
+        url: &str,
+        body: Option<Value>,
+        wait: Duration,
+    ) -> Result<Value, GatewayError> {
+        let bearer = key.map(|k| Zeroizing::new(format!("Bearer {}", k.expose())));
+        let mut headers = Vec::new();
+        if let Some(bearer) = &bearer {
+            headers.push(Header::Secret("authorization", bearer.as_str()));
+        }
+        let call = http::Call {
+            net: &self.net,
+            purpose: PROVIDER,
+            url,
+            key: key.map(|k| k.expose()),
+            wait: self.wait.min(wait),
+            message_of: error_message,
+        };
+        match body {
+            Some(body) => {
+                let body = serde_json::to_vec(&body)
+                    .map_err(|err| GatewayError::Setup(err.to_string()))?;
+                http::post_json(&call, &headers, body).await
+            }
+            None => http::get_json(&call, &headers).await,
+        }
+    }
+
     fn is_openai(&self) -> bool {
         acw_net::endpoint(&self.base_url).is_ok_and(|e| e.host.eq_ignore_ascii_case(OPENAI_HOST))
+    }
+
+    /// The reply, or a failure that names a broken tool call and a request
+    /// that is too long as what they are.
+    async fn reply(
+        &self,
+        request: &ChatRequest,
+        sink: &mut Sink<'_>,
+    ) -> Result<Reply, GatewayError> {
+        match self.stream(request, sink).await {
+            Err(GatewayError::Provider { status, message }) if is_too_long(status, &message) => {
+                // The server has the model loaded now, so it can say the
+                // window that was too small.
+                let window = if self.is_openai() {
+                    None
+                } else {
+                    let asked = self.detect().await.ok();
+                    asked.and_then(|answer| answer.found.context_tokens)
+                };
+                Err(GatewayError::TooLong { message, window })
+            }
+            Err(GatewayError::Provider { status, message })
+                if !request.tools.is_empty() && is_bad_call(status, &message) =>
+            {
+                Err(GatewayError::BadCall(message))
+            }
+            other => other,
+        }
     }
 
     async fn stream(
@@ -451,6 +501,64 @@ impl OpenAiCompatible {
             content: read.content(),
         })
     }
+}
+
+/// Whether a server's error says that the request is longer than the
+/// model's context window, as each server words it: "the prompt is longer
+/// than the context length currently available to the model" (Ollama), "the
+/// request exceeds the available context size" (llama.cpp server), "this
+/// model's maximum context length is 4096 tokens" (vLLM, OpenAI), "greater
+/// than the context length" (LM Studio, inside the stream).
+fn is_too_long(status: u16, message: &str) -> bool {
+    let message = message.to_lowercase();
+    matches!(status, 400 | 413 | 422 | 500)
+        && ["context length", "context size", "context window"]
+            .iter()
+            .any(|words| message.contains(words))
+        && !of_the_server(&message)
+}
+
+/// Whether a server's error says that it could not read the tool call the
+/// model wrote. Ollama has a parser for each family of models, and answers
+/// with what the parser says, such as "invalid character ':' after array
+/// element". llama.cpp server says "Failed to parse input at pos 12". Any
+/// other 500 is the server's own trouble, such as too little memory.
+fn is_bad_call(status: u16, message: &str) -> bool {
+    /// What the parsers of Ollama 0.40 and llama.cpp server say, in lower
+    /// case.
+    const SAYS: [&str; 21] = [
+        "invalid character",
+        "unexpected end of json input",
+        "cannot unmarshal",
+        "json: ",
+        "xml syntax error",
+        "failed to parse",
+        "tool call",
+        "tool invocation",
+        "tool name",
+        "tool argument",
+        "tool parameter",
+        "function call",
+        "function name",
+        "invalid argument",
+        "argument name",
+        "arg_key",
+        "is not declared",
+        "undeclared",
+        "malformed",
+        "unterminated",
+        "tool '",
+    ];
+    let message = message.to_lowercase();
+    status == 500 && SAYS.iter().any(|words| message.contains(words)) && !of_the_server(&message)
+}
+
+/// Whether an error in lower case is about the program that runs the model,
+/// such as one that ended, and not about what the model wrote.
+fn of_the_server(message: &str) -> bool {
+    ["llama-server", "runner", "running the model", "memory"]
+        .iter()
+        .any(|words| message.contains(words))
 }
 
 /// `err`, and for a server that wants a key, why none came with the
@@ -525,9 +633,10 @@ pub fn from_listed(entry: &Value) -> Capabilities {
 /// as `vision`, `tools` and `thinking`, and its context window when its
 /// parameters set `num_ctx` or the server says the one it serves. The
 /// length the model was trained for is not the window: Ollama runs a
-/// model with a smaller one unless told otherwise. Every Ollama model
-/// that completes text takes a schema and streams. `None` for an answer
-/// that is not Ollama's.
+/// model with a smaller one unless told otherwise. Only a model that runs
+/// in Ollama's cloud has all of it, and is never loaded here. Every Ollama
+/// model that completes text takes a schema and streams. `None` for an
+/// answer that is not Ollama's.
 pub fn from_ollama(show: &Value) -> Option<Capabilities> {
     let listed = &show["capabilities"];
     listed.as_array()?;
@@ -542,6 +651,12 @@ pub fn from_ollama(show: &Value) -> Option<Capabilities> {
                 .filter(|n| *n > 0)
         })
     });
+    let remote = show["remote_host"].as_str().filter(|h| !h.is_empty());
+    let trained = remote.and_then(|_| {
+        let info = &show["model_info"];
+        let family = info["general.architecture"].as_str()?;
+        capabilities::tokens(&info[format!("{family}.context_length")])
+    });
     let completes = has("completion") == Some(true);
     Some(Capabilities {
         tools: has("tools"),
@@ -549,7 +664,7 @@ pub fn from_ollama(show: &Value) -> Option<Capabilities> {
         structured_output: Some(completes),
         streaming: Some(true),
         thinking: has("thinking"),
-        context_tokens: set.or(serving),
+        context_tokens: set.or(serving).or(trained),
         output_tokens: None,
     })
 }
@@ -635,11 +750,15 @@ impl Provider for OpenAiCompatible {
     }
 
     fn chat<'a>(&'a self, request: &'a ChatRequest, sink: &'a mut Sink<'_>) -> Chat<'a> {
-        http::boxed(self.stream(request, sink))
+        http::boxed(self.reply(request, sink))
     }
 
     fn capabilities(&self) -> Detect<'_> {
         Box::pin(self.detect())
+    }
+
+    fn load(&self) -> Detect<'_> {
+        Box::pin(OpenAiCompatible::load(self))
     }
 }
 
@@ -975,6 +1094,59 @@ mod tests {
             assert_eq!(err.code(), "model_setup", "{bad}");
             assert!(!err.to_string().contains("secret"), "{err}");
         }
+    }
+
+    #[test]
+    fn a_broken_tool_call_is_told_from_the_servers_own_trouble() {
+        for broken in [
+            "invalid character ':' after array element",
+            "unexpected end of JSON input",
+            "json: cannot unmarshal string into Go value of type parsers.call",
+            "failed to parse JSON: invalid character '}' looking for beginning of value",
+            "invalid tool call: no matching closing parenthesis",
+            "tool \"add_hole@1\" is not declared",
+            "mismatched arg_key and arg_value counts: 2 keys, 1 values",
+            "XML syntax error on line 3: element <parameter> closed by </function>",
+            "Failed to parse input at pos 118: <tool_call>",
+        ] {
+            assert!(is_bad_call(500, broken), "{broken}");
+            assert!(!is_bad_call(400, broken), "{broken}");
+            assert!(!is_too_long(500, broken), "{broken}");
+        }
+        for other in [
+            "model requires more system memory (6.1 GiB) than is available (3.2 GiB)",
+            "llama-server process has terminated: signal: killed",
+            "llama-server completion error: invalid character in grammar",
+            "model runner has unexpectedly stopped, this may be due to resource limitations",
+            "an error was encountered while running the model: unexpected EOF",
+            "error unmarshalling llama-server response: invalid character 'e'",
+            "no message",
+        ] {
+            assert!(!is_bad_call(500, other), "{other}");
+            assert!(!is_too_long(500, other), "{other}");
+        }
+    }
+
+    #[test]
+    fn a_request_over_the_window_is_known_in_every_servers_words() {
+        for long in [
+            "the prompt is longer than the context length currently available to the model; \
+             shorten the prompt, adjust the context length in settings, or use a model with a \
+             longer context length",
+            "the request exceeds the available context size, try increasing it",
+            "This model's maximum context length is 4096 tokens. However, you requested 9000 \
+             tokens.",
+            "Your input exceeds the context window of this model.",
+        ] {
+            assert!(is_too_long(400, long), "{long}");
+            assert!(!is_too_long(404, long), "{long}");
+            assert!(!is_bad_call(400, long), "{long}");
+        }
+        assert!(is_too_long(
+            500,
+            "The number of tokens to keep from the initial prompt is greater than the context length."
+        ));
+        assert!(!is_too_long(400, "model is required"));
     }
 
     #[test]

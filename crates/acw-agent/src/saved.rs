@@ -37,8 +37,8 @@ use serde_json::Value;
 
 use crate::{
     Answer, Approval, Attached, Called, Conversation, Correction, Entry, Limit, Phase, Plan,
-    PlanInput, PlanState, Proposal, ProposalInput, ProposalState, Ran, Reached, Selected, Spent,
-    State, Tally, Unsaved, Waiting,
+    PlanInput, PlanState, Proposal, ProposalInput, ProposalState, Ran, Reached, Retry, Selected,
+    Spent, State, Tally, Unsaved, Waiting,
 };
 
 /// The version of the file's lines.
@@ -165,6 +165,7 @@ enum SavedEnd {
     CutOff,
     Stopped,
     Failed,
+    Retried,
     Limit,
     Interrupted,
 }
@@ -183,6 +184,9 @@ struct SavedEntry {
     selection: Vec<SavedSelected>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     error: Option<SavedError>,
+    /// The try that followed a reply that failed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    retry: Option<SavedRetry>,
     /// The reply's text and calls in the order the model gave them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     content: Vec<SavedPart>,
@@ -238,7 +242,18 @@ struct SavedError {
     kind: SavedErrorKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     status: Option<u16>,
+    /// The context window a request was too long for, in tokens.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    window: Option<u32>,
     detail: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SavedRetry {
+    number: u32,
+    of: u32,
+    wait_s: u64,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
@@ -247,6 +262,8 @@ enum SavedErrorKind {
     Network,
     Provider,
     Protocol,
+    BadCall,
+    TooLong,
     Setup,
 }
 
@@ -321,6 +338,7 @@ enum SavedLimit {
     Cost,
     Budget,
     Context,
+    Window,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -401,7 +419,8 @@ macro_rules! pairs {
 
 pairs!(Waiting, SavedWaiting: Answers, Approval, ProjectPlan, Review, Confirmation);
 pairs!(Role, SavedRole: User, Assistant);
-pairs!(Limit, SavedLimit: ToolCalls, Stalled, Repeated, Time, Tokens, Cost, Budget, Context);
+pairs!(Limit, SavedLimit: ToolCalls, Stalled, Repeated, Time, Tokens, Cost, Budget, Context,
+    Window);
 pairs!(PlanState, SavedPlanState:
     Proposed, SetAside, Building, Review, Accepted, Rejected, Unchanged, Stopped, Lost);
 
@@ -416,6 +435,7 @@ impl SavedEnd {
             State::CutOff => Self::CutOff,
             State::Stopped => Self::Stopped,
             State::Failed => Self::Failed,
+            State::Retried => Self::Retried,
             State::Limit => Self::Limit,
             State::Interrupted => Self::Interrupted,
         })
@@ -427,6 +447,7 @@ impl SavedEnd {
             Self::CutOff => State::CutOff,
             Self::Stopped => State::Stopped,
             Self::Failed => State::Failed,
+            Self::Retried => State::Retried,
             Self::Limit => State::Limit,
             Self::Interrupted => State::Interrupted,
         }
@@ -441,11 +462,18 @@ impl From<&GatewayError> for SavedError {
                 (SavedErrorKind::Provider, Some(*status), message)
             }
             GatewayError::Protocol(detail) => (SavedErrorKind::Protocol, None, detail),
+            GatewayError::BadCall(detail) => (SavedErrorKind::BadCall, None, detail),
+            GatewayError::TooLong { message, .. } => (SavedErrorKind::TooLong, None, message),
             GatewayError::Setup(detail) => (SavedErrorKind::Setup, None, detail),
+        };
+        let window = match error {
+            GatewayError::TooLong { window, .. } => *window,
+            _ => None,
         };
         Self {
             kind,
             status,
+            window,
             detail: detail.clone(),
         }
     }
@@ -460,6 +488,11 @@ impl From<SavedError> for GatewayError {
                 message: saved.detail,
             },
             SavedErrorKind::Protocol => Self::Protocol(saved.detail),
+            SavedErrorKind::BadCall => Self::BadCall(saved.detail),
+            SavedErrorKind::TooLong => Self::TooLong {
+                message: saved.detail,
+                window: saved.window,
+            },
             SavedErrorKind::Setup => Self::Setup(saved.detail),
         }
     }
@@ -512,6 +545,11 @@ fn save_entry(entry: &Entry, before: u64) -> Option<SavedEntry> {
             })
             .collect(),
         error: entry.error.as_ref().map(SavedError::from),
+        retry: entry.retry.map(|r| SavedRetry {
+            number: r.number,
+            of: r.of,
+            wait_s: r.wait_s,
+        }),
         content: entry
             .content
             .iter()
@@ -608,6 +646,11 @@ fn read_entry(saved: SavedEntry, ids: &Ids) -> Result<Entry, Unreadable> {
         })
         .collect();
     entry.error = saved.error.map(GatewayError::from);
+    entry.retry = saved.retry.map(|r| Retry {
+        number: r.number,
+        of: r.of,
+        wait_s: r.wait_s,
+    });
     let mut calls = Vec::new();
     for part in saved.content {
         entry.content.push(match part {
