@@ -124,9 +124,10 @@ impl Screen {
 
 /// The screen on which a window at `place` opens as it was, if there still
 /// is one: it holds the title bar, and the window is no larger than all
-/// screens together. Of two screens it is the one that shows more of it, as
-/// for the system.
-fn screen_of(place: &WindowPlace, screens: &[Screen]) -> Option<Screen> {
+/// screens together, or than its smallest size (`least`), which a small
+/// screen may not hold either. Of two screens it is the one that shows more
+/// of it, as for the system.
+fn screen_of(place: &WindowPlace, screens: &[Screen], least: LogicalSize<f64>) -> Option<Screen> {
     let over = |from: fn(&Screen) -> f64, to: fn(&Screen) -> f64| {
         let start = screens.iter().map(from).fold(f64::INFINITY, f64::min);
         let end = screens.iter().map(to).fold(f64::NEG_INFINITY, f64::max);
@@ -136,8 +137,10 @@ fn screen_of(place: &WindowPlace, screens: &[Screen]) -> Option<Screen> {
         .iter()
         .filter(|screen| screen.holds(place))
         .max_by(|a, b| a.shows(place).total_cmp(&b.shows(place)))?;
-    let fits = f64::from(place.width) * screen.scale <= over(|s| s.left, |s| s.right)
-        && f64::from(place.height) * screen.scale <= over(|s| s.top, |s| s.bottom);
+    let (width, height) = (f64::from(place.width), f64::from(place.height));
+    let fits = width * screen.scale
+        <= over(|s| s.left, |s| s.right).max(least.width * screen.scale)
+        && height * screen.scale <= over(|s| s.top, |s| s.bottom).max(least.height * screen.scale);
     fits.then_some(*screen)
 }
 
@@ -157,7 +160,11 @@ pub fn open<R: Runtime>(app: &App<R>, kept: Option<WindowPlace>) -> tauri::Resul
     // Only who works on the app reloads its page, or looks into it.
     config.browser_accelerator_keys |= cfg!(debug_assertions);
     let screens: Vec<Screen> = app.available_monitors()?.iter().map(Screen::from).collect();
-    let screen = kept.and_then(|place| screen_of(&place, &screens));
+    let least = LogicalSize::new(
+        config.min_width.unwrap_or_default(),
+        config.min_height.unwrap_or_default(),
+    );
+    let screen = kept.and_then(|place| screen_of(&place, &screens, least));
     if let Some(place) = kept {
         config.width = f64::from(place.width);
         config.height = f64::from(place.height);
@@ -355,6 +362,12 @@ mod tests {
         scale: 1.5,
     };
 
+    /// The smallest size of the window (`tauri.conf.json`).
+    const LEAST: LogicalSize<f64> = LogicalSize {
+        width: 1024.0,
+        height: 640.0,
+    };
+
     fn at(x: i32, y: i32, width: u32, height: u32) -> WindowPlace {
         WindowPlace {
             x,
@@ -386,19 +399,45 @@ mod tests {
             (at(0, 0, u32::MAX, u32::MAX), None),
             (at(i32::MIN, i32::MAX, 1440, 900), None),
         ] {
-            assert_eq!(screen_of(&place, &[MAIN]), screen, "{place:?}");
+            assert_eq!(screen_of(&place, &[MAIN], LEAST), screen, "{place:?}");
         }
     }
 
     #[test]
     fn a_place_belongs_to_the_screen_it_is_on() {
         let both = [MAIN, LEFT];
-        assert_eq!(screen_of(&at(-3000, 100, 1440, 900), &both), Some(LEFT));
-        assert_eq!(screen_of(&at(240, 60, 1440, 900), &both), Some(MAIN));
+        assert_eq!(
+            screen_of(&at(-3000, 100, 1440, 900), &both, LEAST),
+            Some(LEFT)
+        );
+        assert_eq!(screen_of(&at(240, 60, 1440, 900), &both, LEAST), Some(MAIN));
         // Over both screens, and larger than one of them.
-        assert_eq!(screen_of(&at(-1500, 60, 2200, 900), &both), Some(LEFT));
+        assert_eq!(
+            screen_of(&at(-1500, 60, 2200, 900), &both, LEAST),
+            Some(LEFT)
+        );
         // A computer that names no screen.
-        assert_eq!(screen_of(&at(240, 60, 1440, 900), &[]), None);
+        assert_eq!(screen_of(&at(240, 60, 1440, 900), &[], LEAST), None);
+    }
+
+    /// A laptop's screen of 1366 x 768 at 125 % is lower than the smallest
+    /// window. That is no reason to move the window at each start.
+    #[test]
+    fn a_window_that_cannot_get_smaller_stays_on_a_small_screen() {
+        let small = Screen {
+            left: 0.0,
+            top: 0.0,
+            right: 1366.0,
+            bottom: 720.0,
+            scale: 1.25,
+        };
+        for (place, screen) in [
+            (at(30, 12, 1024, 640), Some(small)),
+            (at(30, 12, 1024, 641), None),
+            (at(30, 12, 1100, 640), None),
+        ] {
+            assert_eq!(screen_of(&place, &[small], LEAST), screen, "{place:?}");
+        }
     }
 
     /// The user maximized the window on another screen than the one it goes
@@ -413,7 +452,7 @@ mod tests {
         // One that is larger than the screen gets smaller.
         let taken = MAIN.take(at(-3000, 100, 2400, 1300));
         assert_eq!(taken, at(0, 0, 1920, 1032));
-        assert_eq!(screen_of(&taken, &[MAIN]), Some(MAIN));
+        assert_eq!(screen_of(&taken, &[MAIN], LEAST), Some(MAIN));
     }
 
     #[test]

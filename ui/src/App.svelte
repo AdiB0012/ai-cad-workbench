@@ -351,9 +351,10 @@
 
   // The installed app has no reload by a key (tauri.conf.json), and none by
   // the browser's menu either: it would drop a message half written and show
-  // the hidden parts again. Who works on the app keeps both.
+  // the hidden parts again. A debug build keeps both for who works on the app.
+  const debug = import.meta.env.DEV || import.meta.env.TAURI_ENV_DEBUG === 'true';
   function oncontextmenu(event: MouseEvent): void {
-    if (!import.meta.env.DEV && offersReload(event.target, document.getSelection())) event.preventDefault();
+    if (!debug && offersReload(event.target, document.getSelection())) event.preventDefault();
   }
 
   // When an AI turn shows a preview, the assistant panel comes to the front
