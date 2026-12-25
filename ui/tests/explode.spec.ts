@@ -338,6 +338,8 @@ test('a right-click shows the part at the place it was clicked at', async ({ pag
   await page.keyboard.press('Escape');
   await expect(inspector(page).getByRole('heading', { level: 2 })).toHaveText('wheel_fr');
   await row(page, 'wheel_rl').click({ button: 'right' });
+  // Escape before the menu is there would take the selection back instead.
+  await expect(page.getByRole('menuitem', { name: 'Hide this part' })).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(inspector(page).getByRole('heading', { level: 2 })).toHaveText('wheel_rl');
 });

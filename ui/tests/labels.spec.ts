@@ -113,10 +113,16 @@ test('a name stays beside an open form, and with a face whose middle is out of t
   await clickAt(page, [60, 0, 4]);
   await expect(names(page)).toHaveText(['Edge base.end, base.side[right]']);
   await expect(names(page)).toBeVisible();
-  const [label, panel] = [(await names(page).boundingBox())!, (await form.boundingBox())!];
-  // The name stands beside the form, within its height.
-  expect(label.y).toBeLessThan(panel.y + panel.height);
-  expect(label.x > panel.x + panel.width || label.x + label.width < panel.x).toBe(true);
+  // The name stands beside the form, within its height. The form grows with the picked edge, and the name makes room a frame later.
+  await expect
+    .poll(async () => {
+      const [label, panel] = [(await names(page).boundingBox())!, (await form.boundingBox())!];
+      return {
+        beside: label.x > panel.x + panel.width || label.x + label.width < panel.x,
+        withinItsHeight: label.y < panel.y + panel.height,
+      };
+    })
+    .toEqual({ beside: true, withinItsHeight: true });
   await page.keyboard.press('Escape');
   await expect(form).toHaveCount(0);
 

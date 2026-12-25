@@ -16,7 +16,7 @@
 
 mod window;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
@@ -957,7 +957,7 @@ fn one_click_opens_a_checked_part_in_the_slicer() {
         .join(opened["measure"]["file"].as_str().unwrap());
     assert!(std::fs::read(&file).unwrap().starts_with(b"PK\x03\x04"));
     let (program, args) = started.try_recv().unwrap();
-    assert_eq!(program, bambu.as_os_str());
+    assert_eq!(Path::new(&program), bambu);
     assert_eq!(args.iter().map(PathBuf::from).collect::<Vec<_>>(), [&*file]);
     assert_eq!(run.status("plate"), "print_ready");
     assert_eq!(run.undo().as_array().unwrap().len(), 3, "no undo step");

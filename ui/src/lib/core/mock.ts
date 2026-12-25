@@ -1180,6 +1180,11 @@ export interface MockReply {
   /** Milliseconds between two pieces. Default 30; a fast cloud model sends one every few. */
   pieceMs?: number;
   /**
+   * The reply starts once this is done, so a test can look at what shows
+   * before it however slow its machine is. Default: at once.
+   */
+  after?: Promise<void>;
+  /**
    * The tool calls the reply ends with, as the core has run them. A reply
    * that ends `done` with calls goes on with the next scripted reply, as a
    * turn goes on with its calls' results, unless an `ask_questions` or a
@@ -2720,8 +2725,17 @@ export function createMockCore(
 
   /** Streams the reply `turn` piece by piece, as the core sends `agent:stream`. */
   function streamReply(turn: number, script: MockReply): void {
-    replying = { turn, said: '', script, timers: [] };
-    const reply = replying;
+    const reply: NonNullable<typeof replying> = { turn, said: '', script, timers: [] };
+    replying = reply;
+    if (!script.after) return streamPieces(reply);
+    void script.after.then(() => {
+      // Not once it was stopped meanwhile.
+      if (replying === reply) streamPieces(reply);
+    });
+  }
+
+  function streamPieces(reply: NonNullable<typeof replying>): void {
+    const { turn, script } = reply;
     const first = script.thinking ? 1 : 0;
     const every = script.pieceMs ?? PIECE_MS;
     if (script.thinking) {
