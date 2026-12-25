@@ -4,17 +4,26 @@ Dec 25, 2026
 
 ## Document information
 
-**Version.** 0.138, draft. It implements Pflichtenheft version 0.37. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.139, draft. It implements Pflichtenheft version 0.37. A change to this document bumps the version and adds a row to the change table.
 
-### Changes in version 0.138
+### Changes in version 0.139
 
-Version 0.138 leaves out a ledge too narrow to need support (ACW-207, F-504, F-505; Appendix A version 0.49). A collar that met a sloping wall 0.05 mm further out warned as an overhang, and in a paid run the model made a right wall thicker for it. That a ledge all round may be half as wide as one on one side, and how its width is measured, are agent choices; the owner can change them.
+Version 0.139 leaves out a ledge too narrow to need support (ACW-207, F-504, F-505; Appendix A version 0.49). A collar that met a sloping wall 0.05 mm further out warned as an overhang, and in a paid run the model made a right wall thicker for it. That a ledge all round may be half as wide as one on one side, and how its width is measured, are agent choices; the owner can change them.
 
 | Area | Change |
 | --- | --- |
 | Worker API | "Roofs" measures how far a ledge reaches out. `max_rim_mm` is a new limit of `check` and `orientations`. A flat face the mesh leaves open is meshed again with finer lines. |
 | Rules engine | The printability rules have a group of their own for the ledge, with two limits. |
 | Tests | `golden/printing` has a ledge on one side and one all round, at and past their limits. |
+
+### Changes in version 0.138
+
+Version 0.138 gives the fit-test coupon a peg and a key that are pieces of their own, so that each can be tried in every hole or slot, and shows how to hold them (ACW-225, F-501). On one base, the one stood on the plate while the other was tried. The steps, the 6 mm peg and the holes stay, so a calibration keeps its meaning. The shape of the grips is an agent choice; the owner can change it.
+
+| Area | Change |
+| --- | --- |
+| Rules engine, Calibration | The coupon has three pieces, its numbers are text (ACW-99), and the wizard shows how each piece is tried. |
+| Tests | The worker's test tries each piece in each of its openings, and the coupon passes the print checks. |
 
 ### Changes in version 0.137
 
@@ -2089,8 +2098,9 @@ The request gives the parts once, each as its `rebuild_part` request, and the pa
 The request is a `rebuild_part` request without `mesh_dir`, plus `format` (`step`, `3mf` or `stl`) and `out_dir`, the absolute path of a `.cache/export` folder ("Caches and meshes"). The worker replays the part and writes it:
 
 ```json
-{"part": "fit_coupon", "format": "3mf", "file": "<64 hex digits>.3mf", "bytes": 93482, "triangles": 7284,
- "bodies": {"pegs": {"triangles": 1192, "volume_mm3": 1912.39}, "plate": {"triangles": 6092, "volume_mm3": 13492.22}}}
+{"part": "fit_coupon", "format": "3mf", "file": "<64 hex digits>.3mf", "bytes": 402226, "triangles": 29628,
+ "bodies": {"key": {"triangles": 620, "volume_mm3": 3695.71}, "peg": {"triangles": 1728, "volume_mm3": 2636.71},
+            "plate": {"triangles": 27280, "volume_mm3": 13495.42}}}
 ```
 
 - The file is named by the SHA-256 of its bytes and the format, and the core reads it from the folder it named. It never takes a path from the worker.
@@ -2491,7 +2501,7 @@ The project plan lists what a whole build needs: the parts and the tasks between
   - A table holds four values, each in mm per side, as the fit-test coupon steps them. Press, sliding and loose are the clearances between a printed peg and a printed hole. The hole shrink is how much smaller a printed hole comes out than designed; fits against a metal part, such as a heat insert, add it to the part's own size. The table holds it for the coupon's 6 mm pin. A hole of another size shrinks along the curve Bambu Studio compensates holes by, 0.23415 − 0.008 × d mm per side held between 0.088 and 0.22 mm, scaled so it passes through the table's value at 6 mm: a larger hole shrinks less. The values assume the slicer adds no hole compensation of its own, as Bambu Studio does not by default; otherwise a hole would grow twice.
   - The default tables are TOML files in `crates/acw-rules/data/fits/`, one per built-in printer with a table for each built-in material, compiled into the app. Every value cites its sources the way printer profiles and materials do. A file that leaves out a built-in material, cites nothing, or breaks the order press < sliding < loose is refused.
   - Calibration reads the coupon report: the fit class of the printed peg in each hole step, and of a 6 mm steel pin in the same holes. Press, sliding and loose are the smallest step where the peg gives that fit. The hole shrink is the smallest step where the steel pin slides with no play. A report whose classes go back down from one step to the next, or that leaves a class out, is refused, since the table would then guess.
-  - The wizard in Settings, Printers and calibration takes a printer, built in or imported, and a built-in material. `acw-app` builds the coupon as a feature graph from the rules engine's steps, as the spike's coupon is laid out: a plate with a row of holes, a row of slots and engraved labels, and a piece with the peg and the key. The worker exports both as one 3MF, which the user saves where they pick and opens in a slicer. The user then classes the peg and the steel pin in each hole. The core answers each full report with the table it gives, or why it is refused, such as for a printer that has been removed, and keeps the table only when the user saves it. The slots show the same fits on flat faces; the report does not ask about them.
+  - The wizard in Settings, Printers and calibration takes a printer, built in or imported, and a built-in material. `acw-app` builds the coupon as a feature graph from the rules engine's steps, as the spike's coupon is laid out: a plate with a row of holes, a row of slots and the step engraved between them, a peg and a key. The peg and the key each stand on a grip of their own, a round one and an oblong one, so each goes into every hole or slot from the top with nothing else in the way. They print standing on their grips, without supports. The worker exports the three pieces as one 3MF, which the user saves where they pick and opens in a slicer. The wizard shows how each piece is held and what each fit feels like, and the user classes the peg and the steel pin in each hole. The core answers each full report with the table it gives, or why it is refused, such as for a printer that has been removed, and keeps the table only when the user saves it. The slots show the same fits on flat faces; the report does not ask about them.
   - A material the user adds gets no fit table of its own, so the wizard does not offer it. It builds with the fit tables of the built-in material it was copied from, default or calibrated, and names that material in `fit_material`. A copy of a copy names the same built-in material, and an edit never changes it (owner decisions on ACW-54). No other material has a `fit_material`.
   - An imported printer has no default table of its own, since no slicer states one. It names a built-in printer in `fit_printer` and builds with that printer's default tables until it is calibrated: the same printer when it is built in, such as a P1S set up in OrcaSlicer, otherwise the P1S. A calibration belongs to the imported printer's own id. This is a working choice on ACW-53; the owner can change it.
 - **Intent to numbers:** hole kinds, insert specs, bearing seats and pins turn into exact diameters and depths from the active fit table (F-503).

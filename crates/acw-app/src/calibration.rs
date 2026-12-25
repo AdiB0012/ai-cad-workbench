@@ -24,7 +24,7 @@ use crate::geometry::Exporter;
 use crate::workbench::Failure;
 
 /// The format the wizard saves the coupon in: one file that keeps the
-/// plate and the peg piece apart, which every slicer opens (AC-04).
+/// plate, the peg and the key apart, which every slicer opens (AC-04).
 pub const COUPON_FORMAT: &str = "3mf";
 /// The name the save dialog suggests.
 pub const COUPON_FILE: &str = "fit-coupon.3mf";
