@@ -729,7 +729,7 @@ fn joints_from_other_nozzles_say_what_needs_support() {
     let (plate, thicker) = (rect(-45.0, 0.0, 45.0, 5.0), rect(-45.0, 0.0, 45.0, 6.5));
     std::thread::scope(|scope| {
         for (section, nozzle_mm) in [(&plate, 0.2), (&plate, 0.6), (&thicker, 0.8)] {
-            scope.spawn(move || on_a_straight_cut(&[section.clone()], "+Z", nozzle_mm));
+            scope.spawn(move || on_a_straight_cut(std::slice::from_ref(section), "+Z", nozzle_mm));
         }
     });
 }
