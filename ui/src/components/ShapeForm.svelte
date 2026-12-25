@@ -17,7 +17,20 @@
   import { lockedBy } from '../lib/menu/design-bar';
   import type { EditMenu } from '../lib/menu/edit-menu.svelte';
   import { targetIn } from '../lib/menu/forms';
-  import { BASE_PLANES, nextSteps, shapeCalls, SHAPES, SIZES, startShape, type ShapeTarget, type ShapeValues } from '../lib/menu/shapes';
+  import {
+    BASE_PLANES,
+    nextSteps,
+    pointsOf,
+    RUNS,
+    shapeCalls,
+    SHAPES,
+    sizesOf,
+    startShape,
+    turns,
+    type PointField,
+    type ShapeTarget,
+    type ShapeValues,
+  } from '../lib/menu/shapes';
   import { selectionLabel } from '../lib/selection-label';
   import ActionButton from './ActionButton.svelte';
   import EditResultLine from './EditResultLine.svelte';
@@ -211,6 +224,33 @@
   />
 {/snippet}
 
+{#snippet point(field: PointField, value: [string, string], hint: MessageKey)}
+  <div class="field" role="group" aria-label={t(`shape.${field}`)}>
+    <span class="name">{t(`shape.${field}`)}</span>
+    <div class="value">
+      {#each ['X', 'Y'] as axis, i (axis)}
+        <input
+          type="text"
+          inputmode="decimal"
+          spellcheck="false"
+          autocomplete="off"
+          placeholder={axis}
+          title={t('form.quantityTitle')}
+          aria-label={t('form.axis', { field: t(`shape.${field}`), axis })}
+          aria-describedby={`shape-${field}-hint`}
+          value={value[i]}
+          oninput={(event) => {
+            const [x, y] = value;
+            set({ [field]: i === 0 ? [event.currentTarget.value, y] : [x, event.currentTarget.value] });
+          }}
+        />
+      {/each}
+      <span class="unit">mm</span>
+    </div>
+    <p class="hint" id={`shape-${field}-hint`}>{t(hint)}</p>
+  </div>
+{/snippet}
+
 <ToolPanel title={t('shape.title')} part={part?.id ?? null} onpart={goTo} oncancel={cancel}>
   {#if values && target}
     <!-- Enter in a field sends the form, as its button does. -->
@@ -242,7 +282,17 @@
           {/each}
         </div>
       </div>
-      {#each SIZES[values.shape] as field (field)}
+      {#if values.shape === 'slot'}
+        <div class="field">
+          <label for="shape-run">{t('shape.run')}</label>
+          <div class="value">
+            <select id="shape-run" value={values.run} onchange={(event) => set({ run: event.currentTarget.value as ShapeValues['run'] })}>
+              {#each RUNS as run (run)}<option value={run}>{t(`shape.run.${run}`)}</option>{/each}
+            </select>
+          </div>
+        </div>
+      {/if}
+      {#each sizesOf(values) as field (field)}
         {@render size(field, `shape.${field}`, values[field], (text) => set({ [field]: text }), field === 'sides' ? '' : 'mm')}
       {/each}
       {#if values.shape === 'polygon'}
@@ -266,31 +316,10 @@
           </div>
         </div>
       {/if}
-      <div class="field" role="group" aria-label={t('shape.centre')}>
-        <span class="name">{t('shape.centre')}</span>
-        <div class="value">
-          {#each ['X', 'Y'] as axis, i (axis)}
-            <input
-              type="text"
-              inputmode="decimal"
-              spellcheck="false"
-              autocomplete="off"
-              placeholder={axis}
-              title={t('form.quantityTitle')}
-              aria-label={t('form.axis', { field: t('shape.centre'), axis })}
-              aria-describedby="shape-centre-hint"
-              value={values.centre_mm[i]}
-              oninput={(event) => {
-                const [x, y] = values.centre_mm;
-                set({ centre_mm: i === 0 ? [event.currentTarget.value, y] : [x, event.currentTarget.value] });
-              }}
-            />
-          {/each}
-          <span class="unit">mm</span>
-        </div>
-        <p class="hint" id="shape-centre-hint">{t(values.on === 'face' ? 'form.positionHint' : 'shape.centreHint')}</p>
-      </div>
-      {#if values.shape !== 'circle'}{@render size('angle', 'shape.angle', values.angle_deg, (text) => set({ angle_deg: text }), '°', true)}{/if}
+      {#each pointsOf(values) as field (field)}
+        {@render point(field, values[field], field === 'to_mm' ? 'shape.endsHint' : values.on === 'face' ? 'form.positionHint' : 'shape.centreHint')}
+      {/each}
+      {#if turns(values)}{@render size('angle', 'shape.angle', values.angle_deg, (text) => set({ angle_deg: text }), '°', true)}{/if}
       <div class="then">
         <div class="ways" role="radiogroup" aria-label={t('shape.then')}>
           {#each nextSteps(target.body) as then (then)}

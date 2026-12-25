@@ -186,6 +186,26 @@ fn lines_arcs_circles_slots_and_polygons_have_sizes_and_points_have_none() {
     assert!(changed[3].faces(names.into_iter()).is_empty());
 }
 
+/// ACW-208: a slot between two points gets longer when one of them moves.
+#[test]
+fn a_slot_between_two_points_is_as_long_as_they_are_apart() {
+    let arm = |x: &str| {
+        let slot = json!({ "from": ["0 mm", "0 mm"], "to": [x, "40 mm"], "width": "6 mm" });
+        state(json!([
+            sketch(
+                "s",
+                json!({ "plane": "XY" }),
+                json!([{ "id": "arm", "slot": slot }])
+            ),
+            extrude("bar", "s", "5 mm", "new"),
+        ]))
+    };
+    let changed = changed(&arm("30 mm"), &arm("96 mm"));
+    assert_eq!(listed(&changed), ["s arm.between_centres_mm 50.00 104.00"]);
+    let names = ["bar.side[arm.south]", "bar.side[arm.east]"];
+    assert_eq!(changed[0].faces(names.into_iter()), ["bar.side[arm.east]"]);
+}
+
 #[test]
 fn holes_roundings_and_copies_act_at_their_own_faces() {
     let more = |d: &str, spacing: &str, r: &str, depth: &str| {

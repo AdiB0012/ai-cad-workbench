@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::graph::{Entity, Feature, PartGraph};
+use crate::graph::{Entity, Feature, PartGraph, SlotRun};
 use crate::names::{FaceName, Role, Tail};
 use crate::params::Evaluation;
 use crate::rebuild::part_build;
@@ -344,10 +344,28 @@ impl<'a> Side<'a> {
                     "north_east",
                 ),
             ]),
-            Entity::Slot(e) => shape(&[
-                ("between_centres_mm", Some(&e.slot.between_centres), "east"),
-                ("width_mm", Some(&e.slot.width), "north"),
-            ]),
+            // Between two points, its length is how far apart they are.
+            Entity::Slot(e) => {
+                let run = match e.slot.run() {
+                    Some(SlotRun::Around {
+                        between_centres, ..
+                    }) => self.length(between_centres),
+                    Some(SlotRun::Between { from, to }) => {
+                        let at = |[x, y]: &[String; 2]| Some([self.length(x)?, self.length(y)?]);
+                        let ends = at(from).zip(at(to));
+                        ends.map(|([ax, ay], [bx, by])| (bx - ax).hypot(by - ay))
+                    }
+                    None => None,
+                };
+                let width = self.length(&e.slot.width);
+                [
+                    ("between_centres_mm", run, "east"),
+                    ("width_mm", width, "north"),
+                ]
+                .into_iter()
+                .filter_map(|(name, mm, side)| Some((name, mm?, Some(side))))
+                .collect()
+            }
             Entity::Polygon(e) => shape(&[
                 ("across_flats_mm", e.polygon.across_flats.as_deref(), "s1"),
                 (

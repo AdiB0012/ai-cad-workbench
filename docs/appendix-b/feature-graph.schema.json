@@ -634,9 +634,26 @@
         "slot": {
           "type": "object",
           "required": [
-            "centre",
-            "between_centres",
             "width"
+          ],
+          "oneOf": [
+            {
+              "required": [
+                "centre",
+                "between_centres"
+              ],
+              "properties": {
+                "from": false,
+                "to": false
+              }
+            },
+            {
+              "required": [
+                "from",
+                "to"
+              ],
+              "maxProperties": 3
+            }
           ],
           "additionalProperties": false,
           "properties": {
@@ -646,10 +663,16 @@
             "between_centres": {
               "$ref": "#/$defs/quantity"
             },
-            "width": {
+            "angle": {
               "$ref": "#/$defs/quantity"
             },
-            "angle": {
+            "from": {
+              "$ref": "#/$defs/point"
+            },
+            "to": {
+              "$ref": "#/$defs/point"
+            },
+            "width": {
               "$ref": "#/$defs/quantity"
             }
           }

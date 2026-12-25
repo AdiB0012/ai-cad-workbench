@@ -23,8 +23,8 @@ export function usersOf({ features, parameters, elements, places }: Users): stri
 /** The word a name takes for a field, where the field's own would say too little. */
 const WORDS: Record<string, string> = { d: 'diameter', distance: 'height', distance2: 'distance_2' };
 
-/** A place in a sketch that is no corner of its outline: how far two slots or circles lie apart is no length of the part. */
-const BETWEEN = /\.(centre|at)_mm\[/;
+/** A place in a sketch that is no corner of its outline: how far two slots, circles or round ends of slots lie apart is no length of the part. */
+const BETWEEN = /\.(centre|at)_mm\[|\.slot\.(from|to)_mm\[/;
 
 /** The last field of a path such as `entities[r].circle.d_mm`, without its unit. */
 function word(field: string): string {

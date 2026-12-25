@@ -345,6 +345,8 @@ def size_bounds(
     found: list[str] = []
     for name, sub in schema.get("properties", {}).items():
         here = f"{path}/{name}" if path else name
+        if sub is False:  # a field that one way to give a shape rules out
+            continue
         if SIZE_FIELD.match(name) and "positive_length_mm" not in reachable(sub, defs):
             found.append(f"{here} is a size; it must use positive_length_mm")
         found += size_bounds(sub, defs, here, seen)

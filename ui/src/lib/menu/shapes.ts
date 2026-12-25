@@ -22,8 +22,14 @@ export type Then = 'extrude' | 'cut' | 'sketch';
 export type SizeField = 'length_mm' | 'width_mm' | 'corner_radius_mm' | 'd_mm' | 'between_centres_mm' | 'sides';
 export type Across = 'across_flats_mm' | 'across_corners_mm';
 
-/** What each shape is asked for. A polygon's width comes after its sides. */
-export const SIZES: Record<Shape, readonly SizeField[]> = {
+/** How a slot is given: around its centre by its length, or by the middles of its two round ends. */
+export const RUNS = ['around', 'between'] as const;
+export type Run = (typeof RUNS)[number];
+
+/** The points a shape can stand at, by their fields in `add_sketch`. */
+export type PointField = 'centre_mm' | 'from_mm' | 'to_mm';
+
+const SIZES: Record<Shape, readonly SizeField[]> = {
   rect: ['length_mm', 'width_mm'],
   rounded: ['length_mm', 'width_mm', 'corner_radius_mm'],
   circle: ['d_mm'],
@@ -31,8 +37,23 @@ export const SIZES: Record<Shape, readonly SizeField[]> = {
   polygon: ['sides'],
 };
 
+/** The sizes the shape is asked for. A polygon's width comes after its sides, and a slot between two points is as long as they are apart. */
+export function sizesOf({ shape, run }: Pick<ShapeValues, 'shape' | 'run'>): readonly SizeField[] {
+  return shape === 'slot' && run === 'between' ? ['width_mm'] : SIZES[shape];
+}
+
+/** The points the shape is asked for. */
+export function pointsOf({ shape, run }: Pick<ShapeValues, 'shape' | 'run'>): readonly PointField[] {
+  return shape === 'slot' && run === 'between' ? ['from_mm', 'to_mm'] : ['centre_mm'];
+}
+
+/** Whether the shape can be turned: a circle looks the same turned, and a slot between two points runs from one to the other. */
+export function turns(values: Pick<ShapeValues, 'shape' | 'run'>): boolean {
+  return values.shape !== 'circle' && pointsOf(values)[0] === 'centre_mm';
+}
+
 /** What the form holds, as the user typed it. */
-export interface ShapeValues extends Record<SizeField, string> {
+export interface ShapeValues extends Record<SizeField, string>, Record<PointField, [string, string]> {
   /** A base plane, or the face picked in the view. */
   on: (typeof BASE_PLANES)[number] | 'face';
   offset_mm: string;
@@ -40,7 +61,8 @@ export interface ShapeValues extends Record<SizeField, string> {
   /** A polygon's width, and what it is measured across. */
   polygon_mm: string;
   across: Across;
-  centre_mm: [string, string];
+  /** How a slot is given. */
+  run: Run;
   angle_deg: string;
   then: Then;
   /** How high an extrusion is or how deep a cut. */
@@ -96,7 +118,8 @@ export function nextSteps(body: string | null): Then[] {
 /**
  * What the form starts with, and what a field has that the user has not
  * touched. The shape stands on the picked face, or on the bottom plane in a
- * part without a body. No size has a value of its own. `reason` is why the
+ * part without a body. No size has a value of its own, and only the centre is
+ * a place that has one. `reason` is why the
  * feature exists until the user says better.
  */
 export function startShape(typed: Partial<ShapeValues>, target: ShapeTarget, features: FeatureView[], reason: (shape: Shape) => string): ShapeValues {
@@ -114,7 +137,10 @@ export function startShape(typed: Partial<ShapeValues>, target: ShapeTarget, fea
     sides: '',
     polygon_mm: '',
     across: 'across_flats_mm',
+    run: 'around',
     centre_mm: ['0', '0'],
+    from_mm: ['', ''],
+    to_mm: ['', ''],
     angle_deg: '',
     distance_mm: '',
     through: false,
@@ -127,12 +153,15 @@ export function startShape(typed: Partial<ShapeValues>, target: ShapeTarget, fea
   };
 }
 
-/** The entity the fields describe, as `add_sketch` takes it, or `null` while a size is empty. */
+/** The entity the fields describe, as `add_sketch` takes it, or `null` while a size or a point is empty. */
 function entityOf(values: ShapeValues, quantity: (text: string) => InputValue | null): Record<string, InputValue> | null {
-  const [x, y] = values.centre_mm.map(quantity);
-  if (x == null || y == null) return null;
-  const shape: Record<string, InputValue> = { centre_mm: [x, y] };
-  const asked: [string, string][] = SIZES[values.shape].map((field) => [field, values[field]]);
+  const shape: Record<string, InputValue> = {};
+  for (const field of pointsOf(values)) {
+    const [x, y] = values[field].map(quantity);
+    if (x == null || y == null) return null;
+    shape[field] = [x, y];
+  }
+  const asked: [string, string][] = sizesOf(values).map((field) => [field, values[field]]);
   if (values.shape === 'polygon') asked.push([values.across, values.polygon_mm]);
   for (const [field, text] of asked) {
     const size = quantity(text);
@@ -140,8 +169,7 @@ function entityOf(values: ShapeValues, quantity: (text: string) => InputValue | 
     shape[field] = size;
   }
   const angle = quantity(values.angle_deg);
-  // A circle looks the same turned.
-  if (angle !== null && values.shape !== 'circle') shape.angle_deg = angle;
+  if (angle !== null && turns(values)) shape.angle_deg = angle;
   return { id: ENTITY, [values.shape === 'rounded' ? 'rect' : values.shape]: shape };
 }
 

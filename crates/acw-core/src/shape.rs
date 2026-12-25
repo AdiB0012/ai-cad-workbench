@@ -83,6 +83,21 @@ impl Place {
         }
     }
 
+    /// A shape in the middle between two points, its first axis from the
+    /// first to the second, and how far apart they are (mm). `None` when they
+    /// are one point: that gives no direction. Only operations that every
+    /// system rounds alike work the direction out (NF-09, AD-14), and one
+    /// along an axis of the sketch is exact.
+    pub fn between(from: P, to: P) -> Option<(Self, f64)> {
+        let [x, y] = [to[0] - from[0], to[1] - from[1]];
+        let apart = (x * x + y * y).sqrt();
+        (apart >= MIN_MM).then(|| {
+            let centre = [(from[0] + to[0]) / 2.0, (from[1] + to[1]) / 2.0];
+            let east = [kept(x / apart), kept(y / apart)];
+            (Self { centre, east }, apart)
+        })
+    }
+
     /// A point of the shape's own frame in the sketch's.
     fn at(&self, [x, y]: P) -> P {
         let ([cx, cy], [cos, sin]) = (self.centre, self.east);
@@ -120,7 +135,6 @@ impl Place {
 /// AD-14). A shape or a text stays true to form all the same, since one
 /// vector turns all of it.
 pub(crate) fn direction(degrees: f64) -> P {
-    let kept = |v: f64| (v * 1e12).round() / 1e12;
     match degrees.rem_euclid(360.0) {
         0.0 => [1.0, 0.0],
         90.0 => [0.0, 1.0],
@@ -131,6 +145,11 @@ pub(crate) fn direction(degrees: f64) -> P {
             [kept(cos), kept(sin)]
         }
     }
+}
+
+/// A coordinate of a unit vector, to 12 decimals.
+fn kept(v: f64) -> f64 {
+    (v * 1e12).round() / 1e12
 }
 
 /// A corner radius that does not fit its rectangle.
@@ -455,6 +474,45 @@ mod tests {
         let (from, to) = ends(side(&sides, "east"));
         let middle = [(from[0] + to[0]) / 2.0, (from[1] + to[1]) / 2.0];
         assert!(close(middle, [10.0 * FRAC_1_SQRT_2, 10.0 * FRAC_1_SQRT_2]));
+    }
+
+    /// ACW-208: a slot between two points is the one that its middle, its
+    /// length and its turn give, with the same name on each side.
+    #[test]
+    fn a_slot_between_two_points_is_the_slot_with_that_length_and_turn() {
+        for deg in [0.0, 17.0, 90.0, 135.0, 180.0, -19.653_824, 270.0] {
+            let [cos, sin] = direction(deg);
+            let (from, to) = ([3.0, -4.0], [3.0 + 74.0 * cos, -4.0 + 74.0 * sin]);
+            let (place, apart) = Place::between(from, to).unwrap();
+            assert!((apart - 74.0).abs() < 1e-9, "{deg}: {apart}");
+            let sides = slot(place, apart, 6.0);
+            closed(&sides);
+            let middle = [3.0 + 37.0 * cos, -4.0 + 37.0 * sin];
+            let given = slot(Place::new(middle, deg), 74.0, 6.0);
+            assert_eq!(names(&sides), names(&given));
+            for (a, b) in sides.iter().zip(&given) {
+                let ((a, b), (c, d)) = (ends(a), ends(b));
+                assert!(
+                    close(a, c) && close(b, d),
+                    "{deg}: {a:?} {b:?}, {c:?} {d:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_slot_along_an_axis_ends_exactly_at_its_points() {
+        let (place, apart) = Place::between([70.0, 25.0], [70.0, -5.0]).unwrap();
+        let sides = slot(place, apart, 6.0);
+        // It runs down, so its south, on the right hand, is on the left.
+        assert_eq!(ends(side(&sides, "south")), ([67.0, 25.0], [67.0, -5.0]));
+        let Curve::Arc { through, .. } = side(&sides, "east").curve else {
+            panic!("a slot's end is an arc")
+        };
+        assert_eq!(through, [70.0, -8.0]);
+        for to in [[1.0, 2.0], [1.0 + 1e-9, 2.0]] {
+            assert_eq!(Place::between([1.0, 2.0], to), None);
+        }
     }
 
     #[test]

@@ -646,6 +646,7 @@ def test_an_edge_can_be_an_axis_and_any_axis_can_be_reversed() -> None:
 RAIL_SHAPES: dict[str, dict[str, Any]] = {
     "rect": {"centre": ["45 mm", "-34 mm"], "length": "50 mm", "width": "8 mm"},
     "slot": {"centre": ["45 mm", "-34 mm"], "between_centres": "42 mm", "width": "8 mm"},
+    "slot_between": {"from": ["24 mm", "-34 mm"], "to": ["66 mm", "-34 mm"], "width": "8 mm"},
     "polygon": {"centre": ["45 mm", "-34 mm"], "sides": 6, "across_flats": "8 mm"},
 }
 
@@ -655,7 +656,8 @@ def shaped_rail(shape: str, side: str, **patch: Any) -> dict[str, Any]:
     ``side``."""
     g = copy.deepcopy(SAMPLE)
     drawn = {k: v for k, v in (RAIL_SHAPES[shape] | patch).items() if v is not None}
-    feature(g, "rail_sketch")["entities"] = [{"id": "r", shape: drawn}]
+    kind = shape.removesuffix("_between")
+    feature(g, "rail_sketch")["entities"] = [{"id": "r", kind: drawn}]
     face = f"rail.side[{side}]"
     feature(g, "rail_round")["edges"] = [{"id": "rail", "edge": ["rail.end", face]}]
     return g
@@ -670,6 +672,9 @@ def shaped_rail(shape: str, side: str, **patch: Any) -> dict[str, Any]:
         ("rect", {}, "r", False),
         ("slot", {}, "r.east", True),
         ("slot", {}, "r.south_east", False),
+        # From point to point, the sides have the same names (F-106).
+        ("slot_between", {}, "r.east", True),
+        ("slot_between", {}, "r.south_east", False),
         ("polygon", {}, "r.s6", True),
         ("polygon", {}, "r.s7", False),
         ("polygon", {"sides": "bolts"}, "r.s7", True),
@@ -687,6 +692,12 @@ def test_a_shape_names_its_sides(shape: str, patch: dict[str, Any], side: str, o
     [
         ("rect", {"width": None}),
         ("slot", {"length": "9 mm"}),
+        ("slot", {"centre": None}),
+        # One way or the other, never both (section 4.2).
+        ("slot", {"to": ["9 mm", "0 mm"]}),
+        ("slot_between", {"to": None}),
+        ("slot_between", {"angle": "5 deg"}),
+        ("slot_between", {"centre": ["45 mm", "-34 mm"], "between_centres": "42 mm"}),
         ("polygon", {"across_corners": "9 mm"}),
         ("polygon", {"across_flats": None}),
         ("polygon", {"sides": 2}),
