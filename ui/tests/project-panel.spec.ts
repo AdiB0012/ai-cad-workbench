@@ -49,10 +49,10 @@ test('a car of thirty parts is one line each, and only the open part has its det
   // In a wider font too: there a long name gives way, never the status.
   const spacing = (width: string) =>
     rows(page).evaluateAll((all, value) => all.forEach((row) => ((row as HTMLElement).style.letterSpacing = value)), width);
-  await spacing('0.6px');
+  await spacing('1.5px');
   expect(await heights()).toEqual([28]);
-  const cut = await rows(page).locator('.status').evaluateAll((all) => all.filter((status) => status.scrollWidth > status.clientWidth).length);
-  expect(cut).toBe(0);
+  const past = await rows(page).evaluateAll((all) => all.filter((row) => row.scrollWidth > row.clientWidth).length);
+  expect(past).toBe(0);
   await spacing('');
   await expect(rows(page).nth(6)).toHaveText('Nose cone Printed');
   await expect(rows(page).nth(17)).toHaveText('Battery tray Modeled · 1 warning');

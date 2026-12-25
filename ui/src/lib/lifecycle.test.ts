@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Lifecycle, LifecycleStatus } from './core';
 import { setLocale, t } from './i18n/index.svelte';
-import { lifecycleLabel, lifecycleTitle } from './lifecycle';
+import { lifecycleLabel, lifecycleLines, lifecycleTitle } from './lifecycle';
 
 const life = (status: LifecycleStatus, more: Partial<Lifecycle> = {}): Lifecycle => ({
   status,
@@ -39,6 +39,15 @@ describe('the lifecycle status beside a part (F-900)', () => {
       'A print of this version is recorded. Check findings are open. The print stands, but fix them before you print again.',
     );
     expect(lifecycleTitle(life('fit_confirmed', { warnings: 2 }), t)).not.toContain('Modeled');
+  });
+
+  it('breaks into lines by its words, not by the font (ACW-216)', () => {
+    expect(lifecycleLines(life('fit_confirmed'), t)).toBe('Fit confirmed');
+    expect(lifecycleLines(life('modeled', { warnings: 12 }), t)).toBe('Modeled · 12 warnings');
+    expect(lifecycleLines(life('modeled', { failures: 1, warnings: 1 }), t)).toBe('Modeled ·\n1 failure, 1 warning');
+    expect(lifecycleLines(life('printed', { warnings: 1, accepted: 2, outdated: true }), t)).toBe('Printed · 1 warning ·\n2 accepted ·\nprint outdated');
+    setLocale('de');
+    expect(lifecycleLines(life('modeled', { warnings: 1 }), t)).toBe('Modelliert · 1 Warnung');
   });
 
   it('counts failures and warnings apart (ACW-216)', () => {
