@@ -1011,7 +1011,7 @@ fn find_faces_filters_the_worker_s_list_in_an_agent_turn() {
         Transactions::new(state, 1),
     );
     let mut log = MemoryLog::default();
-    // Clarify offers read tools: find_faces among them (F-203).
+    // Clarify offers the read tools: find_faces among them (F-203).
     let agent = Context::agent(Phase::Clarify);
     path.begin(&agent, 1, AT, &mut log).unwrap();
 

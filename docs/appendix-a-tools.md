@@ -4,7 +4,7 @@ Dec 24, 2026
 
 ## Document information
 
-**Version.** 0.48, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.49, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** F-201 and F-202, and the R1 requirements the tools serve. Appendix B is the feature graph the tools write. The R0 spike adds two lessons: what an untyped MCP server taught (ACW-13), and how names and references hold (ACW-17, ACW-18).
 
@@ -16,6 +16,16 @@ Dec 24, 2026
 - `spike/appendix-a/check_tools.py` checks every definition against the contract, the tool rules and Appendix B.
 
 From R1, each tool is defined once in Rust, and its schema, documentation and MCP descriptor are generated (NF-24). The generated schemas must accept the examples in this appendix.
+
+### Changes in version 0.49
+
+Version 0.49 lets a plain request export a part or open it in the slicer, without a plan (ACW-210, F-509, F-702).
+
+| Area | Change |
+| --- | --- |
+| 2.3 Phases and risk | Clarify and Plan offer the tools of the export group. |
+| 2.10, 2.21 | Which version a call of the assistant takes, in a build and outside one. |
+| 3. Catalogue | Shorter texts of `export`, `export_slicer_3mf`, `open_in_slicer`, `get_model_summary`, `submit_plan` and `suggest_joints` make room for them (F-307). `propose_project_plan` says what its entries and questions are, which the instructions said before. |
 
 ### Changes in version 0.48
 
@@ -522,7 +532,7 @@ This appendix adds the rules in section 2 and fills the catalogue in section 3.
 
 ### 2.3 Phases and risk
 
-- **By phase.** Clarify offers only `read` tools, `ask_questions`, `submit_plan` and `propose_project_plan` among them. Plan offers the same tools but `ask_questions`: the user has answered, so a request gets one round of questions (F-203). Act adds the `propose` and `io` tools, and offers none of those three: the user approved the plan, so Act builds it (F-204; architecture, "Agent phases"). Act alone offers `correct_checks`, since only a build under way has a plan whose checks can turn out wrong (2.8). The user's hand edits, a script, an MCP client and the right-click menu have no such plan, so they have no such tool either.
+- **By phase.** Clarify offers only tools that leave the model as it is: the `read` tools, `ask_questions`, `submit_plan` and `propose_project_plan` among them, and the export tools of 3.6, whose effect is `io`. A file of a part needs no plan (F-509, F-702). Plan offers the same tools but `ask_questions`: the user has answered, so a request gets one round of questions (F-203). Act adds the `propose` tools, and offers none of those three: the user approved the plan, so Act builds it (F-204; architecture, "Agent phases"). Act alone offers `correct_checks`, since only a build under way has a plan whose checks can turn out wrong (2.8). The user's hand edits, a script, an MCP client and the right-click menu have no such plan, so they have no such tool either.
 - **In a small window.** A build whose model has too little room for every tool of Act gets the ones that read, `set_feature`, `edit_sketch`, `set_parameter`, `delete_feature`, `create_part`, `add_sketch`, `add_extrude` and those its plan names (F-307; architecture, "Context builder"). It has `use_tool` for the others. `use_tool` is the assistant's own and not in this catalogue: with a tool's name it answers what that tool does and takes, and with an input too it is that tool's call, held to the same gate, click and log. Clarify and Plan leave out `propose_project_plan` when their instructions and tools take more than two fifths of the room: such a window holds no plan of a whole project.
 - **`confirm`** tools wait for the user's click.
 - **`never_ai`** tools are in no model's list. `record_print` and `report_fit` are the user's own statements about a print (F-900, F-904), and `set_project_plan` is their word on the plan (F-901). `start_print` (R2) stays out of reach (F-810).
@@ -634,7 +644,7 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 
 - **Name.** The file is `<name>-<version>.<format>`. `<name>` is what the part is called (D-03), with a hyphen for each character a file name cannot hold on Windows. `<version>` is the first 8 digits of the part's version, its geometry hash (AD-14), in the name and in the answer.
 - **No overwriting** (F-209). An export never replaces a file that differs. If such a file has the name, the export takes the next free one, `<name>-<version>-2.<format>`, and `file` says so. Exporting the same version again gives the same bytes and the same file.
-- **What is exported.** A call by hand exports the committed model. A call inside a turn exports the turn's workspace, and its file stays when the user rejects the change.
+- **What is exported.** A call by hand exports the committed model, and so does the assistant's call for a plain request, since no plan is under way. A call in a build exports the turn's workspace, and its file stays when the user rejects the change.
 - **Orientation.** The part goes out as modeled, also when it was laid on the plate: another CAD tool wants the model. `best` turns it as 2.24 says, and the file's name then says so: `<name>-<version>-laid<4 digits>.<format>`. The digits stand for the way the part lies.
 - **Measurements.** `volume_mm3` is the exact volume of the bodies. `triangles` is there for STL and 3MF only: a STEP file holds exact surfaces.
 - **Errors.** A part that does not rebuild is `INVALID_INPUT` and names the feature. A file that cannot be made or written is `CHECK_FAILED`. A failure of the worker itself is `WORKER_CRASHED`.
@@ -784,7 +794,7 @@ After a print, the user says how each hole, seat and joint of the part fits, and
 - **The slicer** is the one the user picked in Settings: Bambu Studio, OrcaSlicer, PrusaSlicer or a program they pointed at. Until they pick one, it is the first of the three that is installed, in that order. No call names a slicer or a program.
 - **A program of its own.** The slicer gets the file's path as one argument, and no shell reads it. The app never links or ships a slicer (NF-25). The slicer shows the part on its plate; the user picks the rest there, slices it and prints it. Nothing prints by this call (F-810).
 - **Whose click.** The tool is `confirm`: it leaves the project and starts a program. For the user's own call, the button that says "Open in Bambu Studio" is the click. A model's call shows the Allow card first, every time. The card names the part and the slicer, and says that a program starts.
-- **Which version, in a build.** A model's call opens the part as the build has it at that moment, which the user has not accepted yet. The slicer keeps that file if the user rejects the build or a later step changes the part. The card says so before the user allows it. The part's status never counts such a file for another version (AD-14).
+- **Which version.** A model's call opens the part as it is at that moment. For a plain request that is the accepted one. In a build it is the one the build has, which the user has not accepted yet, and the slicer keeps that file if the user rejects the build or a later step changes the part. The card says which of the two it is before the user allows it. The part's status never counts such a file for another version (AD-14).
 - **When no slicer opens it.** The file is written all the same. The answer then leaves out `slicer` and carries the warning `SLICER_NOT_OPENED` with the reason: no slicer was found, or it did not start. The user picks one in Settings, or opens the file by hand.
 - **What `slicer` says.** It names the slicer that was started with the file. Whether it shows the part, the app cannot see. No answer names a path on the user's computer (NF-13).
 - It fails as `export_slicer_3mf` does, and then no slicer starts.
@@ -995,7 +1005,7 @@ The project plan lists what a whole project needs: its parts, the tasks between 
 
 | Tool | Full | Effect | Risk | Does | Requirements |
 | --- | --- | --- | --- | --- | --- |
-| `get_model_summary@1` | yes | read | safe | The model summary as it is now, in the detail asked for (F-307). | F-307, F-110, F-117, F-901 |
+| `get_model_summary@1` | yes | read | safe | The model as it is now, in the detail asked for (F-307). | F-307, F-110, F-117, F-901 |
 | `measure@1` | yes | read | safe | Exact measurements of named faces and edges, a part or two parts (F-109). diameter also gives a hole's depth or a pin's length; axis_distance is between the centres of two holes, or from one to a side. | F-109, F-201 |
 | `find_faces@1` | yes | read | safe | The names of faces (F-106), by feature, role, surface type, normal or position. Those of a standard part or component only with the feature that added or copied it. | F-106, F-110 |
 
@@ -1046,7 +1056,7 @@ The project plan lists what a whole project needs: its parts, the tasks between 
 | `accept_warning@1` | yes | propose | never_ai | The user accepts a warning of a print check, such as an overhang to print with supports, so it no longer holds the part back; or takes that back. It holds for this finding on this target. A failure cannot be accepted. | F-900, F-504 |
 | `add_pin@1` | yes | propose | safe | Pin joints by size and fit class (F-503). Each end is a call on its own part, with the same diameter, length and fit: end pin builds the pins as given; end hole cuts the holes they go into, wider and deeper by the fit. | F-503, F-501, F-101 |
 | `add_snap_fit@1` | yes | propose | safe | Cantilever snap fits by size, use and fit class (F-503). Each end is a call on its own part, with the same length, width, undercut and fit: end hook builds arms with a barb, as thick as the part's material lets them bend; end catch cuts the pockets the barbs drop into, larger by the fit. | F-503, F-501, F-101 |
-| `suggest_joints@1` | yes | read | safe | The joints that fit where two pieces meet (F-507): how strong each is, whether it comes apart and what it needs. One is recommended. | F-507, F-503 |
+| `suggest_joints@1` | yes | read | safe | The joints that fit where two pieces meet (F-507), with their strength and what they need. One is recommended. | F-507, F-503 |
 | `add_joint@1` | yes | propose | safe | Joins two pieces where they meet, such as the halves of a split part (F-507): one call builds both sides. The app places the joint along the cut and sizes it, with its clearance. Ask suggest_joints first which kinds fit. | F-507, F-503, F-501 |
 | `add_dovetail@1` | yes | propose | safe | A dovetail joint by size and fit class (F-503). Each end is a call on its own part, with the same run, depth, width and fit: end tail builds a rail standing on the face, widening along 60 degree flanks; end slot cuts the slot it slides into, larger by the fit. | F-503, F-501, F-101 |
 | `add_alignment_pin@1` | yes | propose | safe | Alignment pin and socket pair by size and fit class (F-503). Each end is a call on its own part, with the same diameter, length and fit: end pin builds the pins, end hole the sockets, larger by the fit, both with the chamfer of a dowel pin of that size (ISO 8734). | F-503, F-501, F-101 |
@@ -1065,18 +1075,18 @@ The project plan lists what a whole project needs: its parts, the tasks between 
 
 | Tool | Full | Effect | Risk | Does | Requirements |
 | --- | --- | --- | --- | --- | --- |
-| `export@1` | yes | io | safe | Write a part as STEP, STL or 3MF to exports/ (F-702). The file name carries the part's version hash, so an export never overwrites another version (AD-14, F-209). | F-702, F-509, F-506 |
-| `export_slicer_3mf@1` | yes | io | safe | A 3MF for OrcaSlicer, Bambu Studio or PrusaSlicer in exports/: the part as it lies on the plate (set_orientation), clear of the no-go zones of its target's plate, with the target and the suggested settings in the file and the answer (F-509). The user picks them in the slicer. | F-509, F-800, F-506 |
-| `open_in_slicer@1` | yes | io | confirm | Opens a part in the user's slicer, such as Bambu Studio: writes the 3MF of export_slicer_3mf to exports/ and starts the slicer with it (F-509). The user picks the printer, filament and settings there, slices and prints; nothing prints by itself. In a build, call it after the last change. | F-509, section 4.8, F-800 |
+| `export@1` | yes | io | safe | Writes a part as STEP, STL or 3MF to exports/ (F-702), never over another version of it (AD-14, F-209). | F-702, F-509, F-506 |
+| `export_slicer_3mf@1` | yes | io | safe | A 3MF for a slicer in exports/: the part as it lies on its target's plate (F-509). The answer lists the settings to pick there. | F-509, F-800, F-506 |
+| `open_in_slicer@1` | yes | io | confirm | Opens a part in the user's slicer, such as Bambu Studio, with the file of export_slicer_3mf (F-509). The user slices and prints there. | F-509, section 4.8, F-800 |
 
 ### 3.7 Project and agent flow
 
 | Tool | Full | Effect | Risk | Does | Requirements |
 | --- | --- | --- | --- | --- | --- |
 | `ask_questions@1` | yes | read | safe | Asks the user (F-203). The turn ends and waits for the answers. | F-203 |
-| `submit_plan@1` | yes | read | safe | The plan card: key sizes, steps and the assertions that prove success, which the core measures (F-204, AD-18). | F-204 |
+| `submit_plan@1` | yes | read | safe | The plan card. The core measures its assertions (F-204, AD-18). | F-204 |
 | `correct_checks@1` | yes | read | safe | Another range or face for a check of the plan that fails though the part is right (F-204, AD-18). It has to hold on the build as it is, and the user decides. | F-204 |
-| `propose_project_plan@1` | yes | read | safe | Proposes the plan of a whole project to the user, or a change to it (F-901): what you leave out stays as it is. The turn ends and waits for the user. | F-901, UC-10 |
+| `propose_project_plan@1` | yes | read | safe | Proposes the plan of a whole project (F-901), or a change to it: what you leave out stays as it is. Give the parts to print and the tasks, and each open point as a question with your answer. The turn ends and waits for the user. | F-901, UC-10 |
 | `set_project_plan@1` | yes | propose | never_ai | Sets the project plan: parts, tasks, their order and open questions. The user's edit, or the plan card they accepted. | F-901, D-16 |
 | `create_part@1` | yes | propose | safe | Add an empty part file. Its own manufacturing target, if it needs one, comes from set_target. | F-100, D-03 |
 | `set_target@1` | yes | propose | confirm | Change the project's or a part's manufacturing target: printer, nozzle, plate and material. The fit table follows from the printer and the material. Lists the parts it changes and the hole and fit sizes that move. | F-800, F-805 |

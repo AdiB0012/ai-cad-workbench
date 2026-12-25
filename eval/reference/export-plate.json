@@ -1,0 +1,20 @@
+{
+  "replies": [
+    {
+      "text": "I export the plate as STL.",
+      "calls": [{"tool": "export", "input": {"part": "plate", "format": "stl"}}]
+    },
+    {
+      "text": "The plate is in the project's exports folder as an STL file. Nothing in the model changed.",
+      "calls": []
+    },
+    {
+      "text": "I open the plate in your slicer.",
+      "calls": [{"tool": "open_in_slicer", "input": {"part": "plate"}}]
+    },
+    {
+      "text": "The plate is open in your slicer. Pick your printer and your PLA there, then slice it.",
+      "calls": []
+    }
+  ]
+}

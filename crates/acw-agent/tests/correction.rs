@@ -141,6 +141,10 @@ impl Host for App {
         self.before.truncate(mark);
         true
     }
+
+    fn changed(&self) -> bool {
+        true
+    }
 }
 
 fn replying(calls: &[(&str, Value)]) -> Outcome {

@@ -530,7 +530,7 @@
       "executor": [
         "core"
       ],
-      "summary": "The model summary as it is now, in the detail asked for (F-307).",
+      "summary": "The model as it is now, in the detail asked for (F-307).",
       "requirements": [
         "F-307",
         "F-110",
@@ -1441,7 +1441,7 @@
       "executor": [
         "core"
       ],
-      "summary": "The plan card: key sizes, steps and the assertions that prove success, which the core measures (F-204, AD-18).",
+      "summary": "The plan card. The core measures its assertions (F-204, AD-18).",
       "requirements": [
         "F-204"
       ],
@@ -1782,7 +1782,7 @@
       "executor": [
         "core"
       ],
-      "summary": "Proposes the plan of a whole project to the user, or a change to it (F-901): what you leave out stays as it is. The turn ends and waits for the user.",
+      "summary": "Proposes the plan of a whole project (F-901), or a change to it: what you leave out stays as it is. Give the parts to print and the tasks, and each open point as a question with your answer. The turn ends and waits for the user.",
       "requirements": [
         "F-901",
         "UC-10"
@@ -7207,7 +7207,7 @@
         "rules"
       ],
       "fit_critical": true,
-      "summary": "The joints that fit where two pieces meet (F-507): how strong each is, whether it comes apart and what it needs. One is recommended.",
+      "summary": "The joints that fit where two pieces meet (F-507), with their strength and what they need. One is recommended.",
       "requirements": [
         "F-507",
         "F-503"
@@ -9751,7 +9751,7 @@
       "executor": [
         "worker"
       ],
-      "summary": "Write a part as STEP, STL or 3MF to exports/ (F-702). The file name carries the part's version hash, so an export never overwrites another version (AD-14, F-209).",
+      "summary": "Writes a part as STEP, STL or 3MF to exports/ (F-702), never over another version of it (AD-14, F-209).",
       "requirements": [
         "F-702",
         "F-509",
@@ -9840,7 +9840,7 @@
         "worker",
         "core"
       ],
-      "summary": "A 3MF for OrcaSlicer, Bambu Studio or PrusaSlicer in exports/: the part as it lies on the plate (set_orientation), clear of the no-go zones of its target's plate, with the target and the suggested settings in the file and the answer (F-509). The user picks them in the slicer.",
+      "summary": "A 3MF for a slicer in exports/: the part as it lies on its target's plate (F-509). The answer lists the settings to pick there.",
       "requirements": [
         "F-509",
         "F-800",
@@ -9978,7 +9978,7 @@
         "core",
         "program"
       ],
-      "summary": "Opens a part in the user's slicer, such as Bambu Studio: writes the 3MF of export_slicer_3mf to exports/ and starts the slicer with it (F-509). The user picks the printer, filament and settings there, slices and prints; nothing prints by itself. In a build, call it after the last change.",
+      "summary": "Opens a part in the user's slicer, such as Bambu Studio, with the file of export_slicer_3mf (F-509). The user slices and prints there.",
       "requirements": [
         "F-509",
         "section 4.8",

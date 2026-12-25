@@ -188,8 +188,9 @@ pub struct PlanView {
     /// The reply that proposed it.
     pub reply: u64,
     /// `proposed`, `set_aside`, `building`, `review`, `accepted`,
-    /// `rejected`, `stopped` or `lost`: the project closed before the user
-    /// accepted the change.
+    /// `rejected`, `unchanged`: the build left the model as it was, so
+    /// nothing waits, `stopped` or `lost`: the project closed before the
+    /// user accepted the change.
     pub state: &'static str,
     /// The plan as the model submitted it: `submit_plan`'s input.
     pub proposed: Value,
@@ -513,6 +514,7 @@ fn plan(card: &Plan, limits: Limits) -> PlanView {
             PlanState::Review => "review",
             PlanState::Accepted => "accepted",
             PlanState::Rejected => "rejected",
+            PlanState::Unchanged => "unchanged",
             PlanState::Stopped => "stopped",
             PlanState::Lost => "lost",
         },

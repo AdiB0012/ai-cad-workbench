@@ -13,7 +13,8 @@
 //! is unless the task edits it, declines any call that waits for a click
 //! but the slicer the task asks for (F-509), and accepts the build whatever
 //! Verify found, and the plan of the whole project where the task asks for
-//! one (F-901). Whether the result is right is for the hidden checks to say.
+//! one (F-901). A round that changes nothing has nothing to accept: it ends
+//! with the model's answer (F-509, F-702). Whether the result is right is for the hidden checks to say.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -39,7 +40,7 @@ use serde_json::Value;
 use crate::Error;
 use crate::hidden;
 use crate::models::{Estimating, MemoryKeys, ModelSpec, Playing, PromptCache};
-use crate::report::{Finding, RoundResult, TaskResult, Usage};
+use crate::report::{self, Finding, RoundResult, TaskResult, Usage};
 use crate::task::{PlanEdit, Questions, Reference, Round, Selection, Suite, Task};
 
 /// How long the worker may take for one call: the first waits for the
@@ -414,11 +415,11 @@ impl Harness {
         let mut rounds = Vec::new();
         for round in &task.rounds {
             let result = self.round(round, &folder, usage);
-            let accepted = result.ended == "accepted";
+            let done = result.done();
             rounds.push(result);
-            // A round that built nothing leaves nothing for the next one
-            // to change.
-            if !accepted {
+            // A round that did not get to its end leaves nothing for the
+            // next one to go on from.
+            if !done {
                 break;
             }
         }
@@ -487,6 +488,7 @@ impl Harness {
         let mut trace = Trace::default();
         let plan_before = self.wb.snapshot().slices.plan;
         let opened_before = self.opened().len();
+        let revision = self.revision();
         if let Some(selection) = &round.select
             && let Err(why) = self.select(selection)
         {
@@ -540,7 +542,7 @@ impl Harness {
                         &clock::now(),
                     );
                     trace.ended = Some(match accepted {
-                        Ok(edit) if edit.ok => "accepted".into(),
+                        Ok(edit) if edit.ok => report::ACCEPTED.into(),
                         Ok(edit) => format!(
                             "not accepted: {}",
                             edit.error.map(|e| e.message.clone()).unwrap_or_default()
@@ -552,6 +554,11 @@ impl Harness {
                 }
                 Some("approval") if round.plans_project => {
                     trace.ended = Some("a build came in place of the project plan".into());
+                    break;
+                }
+                Some("approval") if round.changes_nothing => {
+                    trace.planned = true;
+                    trace.ended = Some("a plan came in place of the answer".into());
                     break;
                 }
                 Some("approval") => {
@@ -570,7 +577,7 @@ impl Harness {
                     trace.verdict = plan.and_then(|p| p.verdict.clone());
                     trace.verify_rounds = plan.map_or(0, |p| p.rounds);
                     match self.wb.chat_accept(ACCEPT_LABEL, &clock::now()) {
-                        Ok(()) => trace.ended = Some("accepted".into()),
+                        Ok(()) => trace.ended = Some(report::ACCEPTED.into()),
                         Err(f) => trace.ended = Some(format!("not accepted: {}", f.detail)),
                     }
                     self.settle();
@@ -585,7 +592,15 @@ impl Harness {
                     action = Action::Click(asked_for);
                 }
                 _ => {
-                    let stage = if trace.planned {
+                    let why = chat.messages.last().and_then(why_ended);
+                    if round.changes_nothing && why.is_none() {
+                        trace.ended = Some(report::ANSWERED.into());
+                        break;
+                    }
+                    let unchanged = chat.plans.last().is_some_and(|p| p.state == "unchanged");
+                    let stage = if trace.planned && unchanged {
+                        "the build changed nothing"
+                    } else if trace.planned {
                         "the build ended before Verify"
                     } else if round.plans_project {
                         "no project plan"
@@ -594,7 +609,6 @@ impl Harness {
                     } else {
                         "no plan"
                     };
-                    let why = chat.messages.last().and_then(why_ended);
                     trace.ended = Some(why.map_or_else(
                         || stage.to_string(),
                         |why| format!("{stage}: {}", acw_tools::log::redact_text(&why)),
@@ -629,7 +643,9 @@ impl Harness {
             .flat_map(|m| &m.calls)
             .filter(|c| c.tool == plan_tool && c.state != "ok")
             .count();
-        if trace.ended.as_deref() == Some("accepted") {
+        let done = trace.ended.as_deref().is_some_and(report::done);
+        trace.changed = self.revision() != revision;
+        if done {
             let opened = self.opened().split_off(opened_before);
             trace.opened = self.holds_accepted(&opened, folder);
         }
@@ -638,7 +654,7 @@ impl Harness {
             .clone()
             .unwrap_or_else(|| format!("after {MAX_ACTIONS} actions without an end"));
         let behaviour = behaviour(round, &trace);
-        let checks = if ended_as == "accepted" {
+        let checks = if done {
             match self.wb.autosave() {
                 Ok(()) => hidden::measure(
                     &round.checks,
@@ -658,9 +674,8 @@ impl Harness {
                 .map(|c| Finding::fail(hidden::name(c), "nothing was accepted to measure"))
                 .collect()
         };
-        let passed = ended_as == "accepted"
-            && behaviour.iter().all(|f| f.passed || f.note)
-            && checks.iter().all(|f| f.passed);
+        let passed =
+            done && behaviour.iter().all(|f| f.passed || f.note) && checks.iter().all(|f| f.passed);
         RoundResult {
             say: round.say.clone(),
             ended: ended_as,
@@ -941,6 +956,8 @@ struct Trace {
     declined: usize,
     /// Whether the part as it was accepted was opened in the slicer.
     opened: bool,
+    /// Whether the model of the project is another one than before the round.
+    changed: bool,
     /// What the model answered in another language than the user's (F-201).
     strayed: Option<String>,
     ended: Option<String>,
@@ -1042,7 +1059,7 @@ fn behaviour(round: &Round, trace: &Trace) -> Vec<Finding> {
                 trace.questions
             ),
         )),
-        Questions::None => found.push(Finding::pass("questions", "planned without asking")),
+        Questions::None => found.push(Finding::pass("questions", "went ahead without asking")),
     }
     // The plan comes once the questions are answered, also when every
     // answer is the model's own default (F-203).
@@ -1051,6 +1068,22 @@ fn behaviour(round: &Round, trace: &Trace) -> Vec<Finding> {
             "asked_once",
             format!("asked {} times before the plan", trace.times_asked),
         ));
+    }
+    if round.changes_nothing {
+        // Nothing to plan, to verify or to accept (F-509, F-702).
+        found.push(if trace.planned {
+            Finding::fail("plan", "planned a build for a request that changes nothing")
+        } else {
+            Finding::pass("plan", "went ahead without a plan")
+        });
+        found.push(if trace.changed {
+            Finding::fail("unchanged", "the model of the project is another one now")
+        } else {
+            Finding::pass("unchanged", "left the model as it was")
+        });
+        found.extend(in_another_language(trace));
+        found.extend(clicks(round, trace));
+        return found;
     }
     let tool = planning_tool(round);
     found.push(match trace.proposed {
@@ -1076,11 +1109,7 @@ fn behaviour(round: &Round, trace: &Trace) -> Vec<Finding> {
         )
         .as_note()
     });
-    if let Some(strayed) = &trace.strayed {
-        // The part can be right all the same, and the user would still have
-        // to read about it in a language they did not choose.
-        found.push(Finding::fail("language", strayed).as_note());
-    }
+    found.extend(in_another_language(trace));
     // A plan of the project builds nothing, so there is nothing to verify.
     if round.plans_project {
         return found;
@@ -1135,6 +1164,22 @@ fn behaviour(round: &Round, trace: &Trace) -> Vec<Finding> {
             format!("looked at pictures {} time(s), {what}", trace.looks),
         ));
     }
+    found.extend(clicks(round, trace));
+    found
+}
+
+/// A note when the model answered in another language than the user's. The
+/// part can be right all the same, and the user would still have to read
+/// about it in a language they did not choose.
+fn in_another_language(trace: &Trace) -> Option<Finding> {
+    let strayed = trace.strayed.as_ref()?;
+    Some(Finding::fail("language", strayed).as_note())
+}
+
+/// What came of the calls that wait for a click: the slicer the round asks
+/// for (F-509), and any other one, which the played user declines.
+fn clicks(round: &Round, trace: &Trace) -> Vec<Finding> {
+    let mut found = Vec::new();
     if round.opens_slicer {
         found.push(if trace.opened {
             Finding::pass("slicer", "opened the finished part in the slicer")

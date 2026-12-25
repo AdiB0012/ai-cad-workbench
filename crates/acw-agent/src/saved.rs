@@ -348,6 +348,7 @@ enum SavedPlanState {
     Review,
     Accepted,
     Rejected,
+    Unchanged,
     Stopped,
     Lost,
 }
@@ -401,7 +402,7 @@ pairs!(Waiting, SavedWaiting: Answers, Approval, ProjectPlan, Review, Confirmati
 pairs!(Role, SavedRole: User, Assistant);
 pairs!(Limit, SavedLimit: ToolCalls, Stalled, Time, Tokens, Cost, Budget, Context);
 pairs!(PlanState, SavedPlanState:
-    Proposed, SetAside, Building, Review, Accepted, Rejected, Stopped, Lost);
+    Proposed, SetAside, Building, Review, Accepted, Rejected, Unchanged, Stopped, Lost);
 
 pairs!(ProposalState, SavedProposalState: Proposed, SetAside, Accepted, Declined);
 

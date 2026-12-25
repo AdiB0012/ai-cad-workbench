@@ -1,0 +1,32 @@
+# A part that is there, asked for as a file and then in the slicer, each in
+# one plain sentence (ACW-210; F-702, F-509). Neither changes the model, so
+# there is no plan and nothing to accept: the call is the answer.
+id = "export-plate"
+group = "exports"
+title = "The plate as an STL file, then in the slicer, without a plan"
+covers = ["F-509", "F-702", "F-204"]
+setup = "plate-four-holes"
+
+[[round]]
+say = "Export the plate as STL, please."
+questions = "none"
+changes_nothing = true
+
+  [[round.check]]
+  kind = "exported"
+  format = "stl"
+
+[[round]]
+say = "And now open it in my slicer, please."
+questions = "none"
+changes_nothing = true
+opens_slicer = true
+
+  [[round.check]]
+  kind = "exported"
+  format = "stl"
+
+  [[round.check]]
+  kind = "volume"
+  mm3 = 8795.8
+  tol_pct = 0.3

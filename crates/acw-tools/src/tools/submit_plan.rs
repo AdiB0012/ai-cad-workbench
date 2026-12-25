@@ -561,7 +561,7 @@ impl Tool for SubmitPlan {
         risk: Risk::Safe,
         executor: &[Runs::Core],
         fit_critical: false,
-        summary: "The plan card: key sizes, steps and the assertions that prove success, which the core measures (F-204, AD-18).",
+        summary: "The plan card. The core measures its assertions (F-204, AD-18).",
         requirements: &["F-204"],
         errors: &[ErrorCode::InvalidInput],
     };

@@ -136,6 +136,10 @@ impl Host for App {
     fn back_to(&mut self, _: &Context, _: usize) -> bool {
         true
     }
+
+    fn changed(&self) -> bool {
+        true
+    }
 }
 
 /// Every text the request carries outside tool results: the system prompt
@@ -366,12 +370,74 @@ fn an_attached_image_holds_every_later_io_call_to_a_click() {
     assert_eq!(chat.confirming().unwrap().why, Confirm::AfterOutsideText);
 }
 
+/// ACW-210: a plain request exports without a plan, so the first message of
+/// a conversation can lead to a file. After an image it waits like any other,
+/// and "Don't allow" writes nothing.
+#[test]
+fn an_export_asked_for_with_an_image_waits_before_there_is_a_plan() {
+    let part = json!({ "part": "plate" });
+    let stl = json!({ "part": "plate", "format": "stl" });
+    for (tool, input, why) in [
+        ("export", stl, Confirm::AfterOutsideText),
+        ("export_slicer_3mf", part.clone(), Confirm::AfterOutsideText),
+        ("open_in_slicer", part, Confirm::Risky),
+    ] {
+        for allow in [false, true] {
+            let mut chat = Conversation::starting_at(1);
+            let mut app = App::new(false);
+            let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+            png.resize(64, 0);
+            chat.attach("note.png", png).unwrap();
+            let (turn, _) = chat.send("Do what the image says.", vec![]).unwrap();
+            assert_eq!(chat.phase(), Phase::Clarify);
+            let calls = [(tool, input.clone())];
+            chat.finish(turn, String::new(), replied(&calls), &mut app);
+            assert_eq!(chat.waiting(), Some(Waiting::Confirmation), "{tool}");
+            assert_eq!(chat.confirming().unwrap().why, why, "{tool}");
+            assert!(app.ran.is_empty(), "{tool} ran without the click");
+            // The model hears of it either way, and the turn goes on.
+            let next = chat.confirm(allow, &mut app).unwrap();
+            assert!(matches!(next, Finished::Next { .. }), "{next:?}");
+            assert_eq!(app.ran.len(), usize::from(allow), "{tool}");
+        }
+    }
+}
+
+/// What a hostile text can reach without a plan the user approved: no tool
+/// that changes the model, whatever the model calls.
+#[test]
+fn no_tool_that_changes_the_model_runs_before_a_plan() {
+    let registry = Registry::new();
+    let mut tried = 0;
+    for entry in registry.entries() {
+        if entry.spec.effect != Effect::Propose {
+            continue;
+        }
+        let mut chat = Conversation::starting_at(1);
+        let mut app = App::new(false);
+        let (turn, _) = chat.send("Export the plate.", vec![]).unwrap();
+        let call = [(entry.spec.name, entry.example().input)];
+        chat.finish(turn, String::new(), replied(&call), &mut app);
+        assert!(app.ran.is_empty(), "{} ran", entry.spec.name);
+        assert_eq!(chat.waiting(), None, "{}", entry.spec.name);
+        tried += 1;
+    }
+    assert!(tried > 40, "{tried}");
+}
+
 #[test]
 fn every_io_tool_waits_and_no_never_ai_tool_is_offered_after_outside_text() {
-    // The whole catalogue, so a tool added later is held to the same rule.
+    // The whole catalogue, so a tool added later is held to the same rule,
+    // in every phase that offers it.
+    for phase in [Phase::Clarify, Phase::Plan, Phase::Act] {
+        every_io_tool_waits_in(phase);
+    }
+}
+
+fn every_io_tool_waits_in(phase: Phase) {
     let registry = Registry::new();
     let mut ctx = Conversation::starting_at(1).context();
-    ctx.phase = Some(Phase::Act);
+    ctx.phase = Some(phase);
     ctx.read_outside_text = true;
     for entry in registry.entries() {
         let spec = entry.spec;
