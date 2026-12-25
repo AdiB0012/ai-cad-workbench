@@ -9,7 +9,7 @@
 //! lists the places the change moves (F-119; `crate::geometry`).
 
 use acw_core::skeleton::FrameKind;
-use acw_core::{ChangeSet, Element, Error, Intent, Placement, ProjectState};
+use acw_core::{ChangeSet, Element, Error, Intent, Placement, ProjectState, Why};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
@@ -299,7 +299,9 @@ fn at_input(err: Error, element: &Element) -> ToolError {
         Error::Skeleton { message, .. } => message.clone(),
         other => other.to_string(),
     };
-    ToolError::invalid(field, message)
+    let mut out = ToolError::invalid(field, message);
+    out.why = Why::of(&err);
+    out
 }
 
 /// The core's error on a placement, at the input's own field.

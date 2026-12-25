@@ -582,7 +582,8 @@ test('a search for fixes that breaks off says so (F-505, NF-16)', async ({ page 
   // What it found so far is on offer.
   await expect(fixes(page)).toHaveCount(2);
   await expect(card(page).getByRole('status')).toContainText('there may be more than the ones here');
-  await expect(card(page).getByRole('status')).toContainText(reason);
+  await expect(card(page).getByRole('status')).toContainText('The geometry worker <b>stopped</b>.');
+  await expect(card(page).getByTitle(reason)).toBeVisible();
   await card(page).getByRole('button', { name: 'Back to the part' }).click();
   await expect(card(page).getByRole('button', { name: 'Save a problem report…' })).toBeVisible();
   await card(page).locator('.foot').getByRole('button', { name: 'Leave it as it is' }).click();

@@ -24,7 +24,7 @@ use crate::error::{ErrorCode, ToolError};
 use crate::policy::{self, Confirm, Context};
 use crate::spec::{Effect, ToolSpec};
 use crate::tools::Call;
-use crate::types::is_id;
+use crate::types::{self, is_id};
 
 /// A rule across fields that a schema cannot say well, such as "a plain
 /// hole takes a diameter, every other kind a size".
@@ -156,6 +156,7 @@ pub(crate) fn read_fields<I: DeserializeOwned + Validate>(
     }
     let typed: I = serde_path_to_error::deserialize(input).map_err(|err| {
         let mut message = err.inner().to_string();
+        let why = types::why(&message);
         let path = err.path().to_string();
         let field = field_of(&path, &message);
         // The sketch has an id and its entity has none: the name of the
@@ -163,7 +164,9 @@ pub(crate) fn read_fields<I: DeserializeOwned + Validate>(
         if path != "." && missing_in(&message).is_some() {
             message = format!("{message} in {path}");
         }
-        locate(ToolError::invalid(field, message))
+        let mut refused = ToolError::invalid(field, message);
+        refused.why = why;
+        locate(refused)
     })?;
     typed
         .validate()

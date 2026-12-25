@@ -32,6 +32,7 @@ const STATUS: Record<PrintCheckStatus, MessageKey> = {
 const ERRORS: Record<string, MessageKey> = {
   no_target: 'checks.error.noTarget',
   target_unusable: 'checks.error.targetUnusable',
+  no_shape: 'checks.error.noShape',
   not_built: 'checks.error.notBuilt',
   rebuild_stopped: 'checks.error.rebuildStopped',
   check_failed: 'checks.error.checkFailed',

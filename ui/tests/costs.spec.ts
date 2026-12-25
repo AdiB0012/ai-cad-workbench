@@ -116,6 +116,8 @@ test('a budget warns first, then stops the assistant until it is raised', async 
   // The next message is not sent, and stays in the box.
   await send(page, 'Go on.');
   await expect(page.getByRole('alert')).toContainText("This provider's budget for the month is used up.");
+  // Nothing is broken, so no problem report is offered (ACW-216).
+  await expect(page.getByRole('button', { name: 'Save a problem report…' })).toHaveCount(0);
   await expect(messages(page)).toHaveCount(3);
   await expect(assistant(page).getByRole('textbox', { name: 'Message to the assistant' })).toHaveValue('Go on.');
   await warning(page).getByRole('button', { name: 'AI providers' }).click();

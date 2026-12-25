@@ -39,7 +39,7 @@ test('a geometry edit outdates a print, an edit elsewhere leaves it, undo brings
   const features = panel(page).getByRole('listbox', { name: 'Features of Spur gear' });
   await features.getByRole('option', { name: /^Blank/ }).click();
   const properties = panel(page).getByRole('region', { name: 'Properties' });
-  const distance = properties.getByRole('textbox', { name: 'distance_mm of Spur gear · Blank' });
+  const distance = properties.getByRole('textbox', { name: 'Distance (mm) of Spur gear · Blank' });
   await distance.fill('10');
   await distance.press('Enter');
   // The gear's print is of the version before (F-903). Its checks pass, so
