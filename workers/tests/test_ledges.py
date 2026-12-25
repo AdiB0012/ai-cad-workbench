@@ -153,6 +153,29 @@ def test_a_wide_roof_near_what_holds_it_at_every_corner_is_no_ledge() -> None:
     assert "room.end" in {face for faces in found(answer).values() for face in faces}
 
 
+def test_a_groove_counts_by_its_middle() -> None:
+    # Every corner of the top of the groove lies on its walls. Those stand on
+    # a ceiling that nothing holds, 0.3 mm lower, so the top is no ledge but
+    # goes across from wall to wall.
+    points = [(0, 0), (20, 0), (20, 10), (24, 10), (24, 10.3), (25.2, 10.3), (25.2, 10), (30, 10), (30, 14), (0, 14)]
+    answer = checked([sketch("s", outline("e", points), plane="XZ"), extrude("bar", "s", 15.0)])
+    assert found(answer) == {"overhang": ["bar.side[e2]"], "island": ["bar.side[e6]"]}
+    assert answer["bridge"]["longest_mm"] == pytest.approx(1.2)
+
+
+@pytest.mark.parametrize(("apart", "over"), [(1.8, False), (2.4, True)])
+def test_a_ceiling_over_many_posts_counts_by_how_far_it_is_from_the_next(apart: float, over: bool) -> None:
+    # 144 posts, 1 mm wide. Between four of them the ceiling is 0.77 or 1.2 mm
+    # from the nearest.
+    end = 11 * apart + 0.5
+    posts = [circle(f"c{i}_{j}", i * apart, j * apart, 1.0) for i in range(12) for j in range(12)]
+    features = [sketch("b", rect("b", -1, -1, end + 1, end + 1)), extrude("base", "b", 2.0),
+                sketch("p", posts, offset_mm=2.0), extrude("posts", "p", 3.0, operation="add"),
+                sketch("t", rect("t", -0.5, -0.5, end, end), offset_mm=5.0),
+                extrude("top", "t", 2.0, operation="add")]
+    assert hangs(features) == over
+
+
 def test_what_starts_in_mid_air_stays_an_island_however_small() -> None:
     drop = block(*bore("tunnel", rect("t", 5, -1, 14, 20)),
                  sketch("b", [circle("c", 10, -10, 0.5)], offset_mm=19.5), extrude("drop", "b", 5.0, "add"))

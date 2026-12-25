@@ -28,6 +28,7 @@ edge.
 from __future__ import annotations
 
 import math
+from collections.abc import Iterator
 from dataclasses import dataclass
 
 import numpy as np
@@ -46,10 +47,15 @@ JOINED_MM = 1e-5
 CORNER_DEG = 30.0
 # A piece of a roof this small, in mm, needs no closer look.
 FINE_MM = 0.05
-# A roof cut into more pieces than this is no ledge.
-MAX_PIECES = 20_000
+# A roof whose pieces are cut more often than this is taken for no ledge, so
+# that a check ends. A ceiling over nearly 10,000 thin posts takes as many.
+MAX_CUTS = 1_000_000
 # How many distances are worked out at a time.
 AT_ONCE = 1_000_000
+# About how many points are held against the sides near them at a time.
+BLOCK = 64
+# No lines.
+NONE = np.zeros(0, dtype=np.int64)
 
 
 @dataclass(frozen=True)
@@ -108,22 +114,27 @@ class Ledges:
                  max_ledge_mm: float, max_rim_mm: float) -> None:
         """`pieces` are the triangles of the roofs, seen from above, each
         with the roof it belongs to."""
-        self._lines = lines
-        self._pieces = pieces
-        self._piece_roof = piece_roof
         self._max_ledge = max_ledge_mm
         self._max_rim = max_rim_mm
+        self._lines = lines
+        self._pieces = pieces
+        # Which of them belong to each roof, so that none is looked for among
+        # those of all the others.
+        self._pieces_of = _by_roof(piece_roof, np.arange(len(piece_roof)))
+        self._held_of = _by_roof(lines.roof, np.flatnonzero(lines.held))
+        self._free_of = _by_roof(lines.roof, np.flatnonzero(~lines.held))
+        # The box around the free lines of each roof: across, along and up.
+        self._edged = np.array(sorted(self._free_of), dtype=np.int64)
+        boxes = [_box(lines.only(self._free_of[int(roof)])) for roof in self._edged]
+        self._boxes = np.array(boxes).reshape(-1, 2, 3)
         # What holds the roofs that stand on another ledge.
         self._below: dict[int, Lines] = {}
 
     def narrow(self) -> set[int]:
         """The roofs that print by themselves."""
         found = set()
-        heights = {}
-        for roof in np.unique(self._piece_roof):
-            held = self._held(int(roof))
-            if len(held.ends):
-                heights[int(roof)] = float(held.heights.min())
+        heights = {roof: float(self._lines.heights[self._held_of[roof]].min())
+                   for roof in self._pieces_of if roof in self._held_of}
         # From the lowest up: one that stands on another comes after it.
         for roof in sorted(heights, key=lambda r: (heights[r], r)):
             held = self._held(roof)
@@ -140,22 +151,21 @@ class Ledges:
         return found
 
     def _held(self, roof: int) -> Lines:
-        return self._lines.only((self._lines.roof == roof) & self._lines.held)
+        return self._lines.only(self._held_of.get(roof, NONE))
 
     def _free(self, roof: int) -> Lines:
-        return self._lines.only((self._lines.roof == roof) & ~self._lines.held)
+        return self._lines.only(self._free_of.get(roof, NONE))
 
     def _width(self, roof: int, held: Lines) -> float | None:
         """How far `roof` reaches from the lines `held`, or None when that is
         more than a ledge may."""
         most = self._max_ledge + SLACK_MM
-        around = _Sides(held.drawn())
-        pieces = self._pieces[self._piece_roof == roof]
+        pieces = self._pieces[self._pieces_of[roof]]
         free = self._free(roof)
+        around = _Sides(held.drawn(), most)
         points = np.unique(np.concatenate([free.drawn().points(), pieces.reshape(-1, 2)]), axis=0)
         # Most roofs that are too wide show it at the first few points.
-        some = points[::max(1, len(points) // 32)]
-        if float(around.off(some).max()) > most:
+        if float(around.off(points[::max(1, len(points) // 32)]).max()) > most:
             return None
         width = float(around.off(points).max())
         if width > most:
@@ -165,61 +175,57 @@ class Ledges:
         # edge by the bulge, so that much is no width.
         every = Lines.joined([free, held])
         most += float(np.hypot(every.bulge[:, 0], every.bulge[:, 1]).max())
-        whole = _Sides(held)
-        looked = 0
-        while len(pieces):
-            looked += len(pieces)
-            if looked > MAX_PIECES:
-                return None
+        around, whole = _Sides(held.drawn(), most), _Sides(held, most)
+        middles = (pieces + pieces[:, [1, 2, 0]]).reshape(-1, 2) / 2.0
+        width = max(width, float(around.off(middles).max()))
+        cut = 0
+        while width <= most and len(pieces):
             # A side is as far from all of a piece as from its furthest
             # corner, at most.
-            corners = pieces.reshape(-1, 2)
-            pieces = pieces[whole.off_all(corners, 3) > most]
+            pieces = pieces[whole.off(pieces.reshape(-1, 2), 3) > most]
             side = pieces[:, [1, 2, 0]] - pieces
             length = np.hypot(side[:, :, 0], side[:, :, 1])
             longest = length.argmax(axis=1)
+            large = length.max(axis=1, initial=0.0) > FINE_MM
+            pieces, longest = pieces[large], longest[large]
+            cut += len(pieces)
+            if cut > MAX_CUTS:
+                return None
             row = np.arange(len(pieces))
-            large = length[row, longest] > FINE_MM
-            pieces, longest, row = pieces[large], longest[large], row[:int(large.sum())]
-            if not len(pieces):
-                break
             a, b = pieces[row, longest], pieces[row, (longest + 1) % 3]
             c, middle = pieces[row, (longest + 2) % 3], (a + b) / 2.0
-            if float(around.off(middle).max()) > most:
-                return None
+            width = max(width, float(around.off(middle).max(initial=0.0)))
             pieces = np.concatenate([np.stack([a, middle, c], axis=1), np.stack([middle, b, c], axis=1)])
-        return width
+        return width if width <= most else None
 
     def _standing_low(self, roof: int, held: Lines, wide: float) -> Lines | None:
         """What holds `roof`, which is `wide`, where a part of the lines
         `held` stands on a ledge less than that below it; None where none
         does."""
-        others = self._lines
-        z = held.heights
-        near = ((others.roof != roof) & ~others.held
-                & (others.heights.min(axis=1) < z.max()) & (others.heights.max(axis=1) > z.min() - wide))
-        box = held.points()
-        for axis in (0, 1):
-            low, high = box[:, axis].min() - wide, box[:, axis].max() + wide
-            near &= (others.ends[:, [axis, axis + 2]].min(axis=1) <= high) \
-                & (others.ends[:, [axis, axis + 2]].max(axis=1) >= low)
+        low, high = _box(held)
+        near = ((self._edged != roof)
+                & (self._boxes[:, 0, :2] <= high[:2] + wide).all(axis=1)
+                & (self._boxes[:, 1, :2] >= low[:2] - wide).all(axis=1)
+                & (self._boxes[:, 0, 2] < high[2]) & (self._boxes[:, 1, 2] > low[2] - wide))
         if not near.any():
             return None
+        edges = Lines.joined([self._free(int(other)) for other in self._edged[near]]).drawn()
         length = np.hypot(held.ends[:, 2] - held.ends[:, 0], held.ends[:, 3] - held.ends[:, 1])
         parts = held.cut(np.maximum(np.ceil(length / max(wide, FINE_MM * 10.0)), 1.0).astype(np.int64))
-        middle = (parts.ends[:, :2] + parts.ends[:, 2:]) / 2.0
         height = parts.heights.mean(axis=1)
-        edges = others.only(near).drawn()
-        off, share = _Sides(edges).nearest(middle)
-        drop = height[:, None] - (edges.heights[:, 0] + share * (edges.heights[:, 1] - edges.heights[:, 0]))
-        # The wall between them leans no more than prints by itself.
-        rests = (drop > SLACK_MM) & (drop < wide - SLACK_MM) & (off <= drop + SLACK_MM)
-        stands = ~rests.any(axis=1)
+        stands, under = np.ones(len(height), dtype=bool), np.zeros(len(edges.ends), dtype=bool)
+        below = _Sides(edges, wide)
+        for some, sides, off, share in below.nearest((parts.ends[:, :2] + parts.ends[:, 2:]) / 2.0):
+            z = edges.heights[sides]
+            drop = height[some][:, None] - (z[:, 0] + share * (z[:, 1] - z[:, 0]))
+            # The wall between them leans no more than prints by itself.
+            rests = (drop > SLACK_MM) & (drop < wide - SLACK_MM) & (off <= drop + SLACK_MM)
+            stands[some] = ~rests.any(axis=1)
+            under[sides[rests.any(axis=0)]] = True
         if bool(stands.all()):
             return None
-        under = np.unique(edges.roof[rests.any(axis=0)])
         return Lines.joined([parts.only(stands),
-                             *(self._below.get(int(r), self._held(int(r))) for r in under)])
+                             *(self._below.get(int(r), self._held(int(r))) for r in np.unique(edges.roof[under]))])
 
     def _floats(self, roof: int, held: Lines) -> bool:
         """Whether an edge of `roof` hangs free all round, further from the
@@ -227,59 +233,115 @@ class Ledges:
         free = self._free(roof)
         if not len(free.ends):
             return False
+        most = self._max_rim + SLACK_MM
         run = _runs(free)
         drawn = held.drawn()
+        sides, ends = _Sides(drawn, most), drawn.points()
         for number in np.unique(run):
             rim = free.only(run == number).drawn()
-            near = min(float(_Sides(drawn).nearest(rim.points())[0].min()),
-                       float(_Sides(rim).nearest(drawn.points())[0].min()))
-            if near > self._max_rim + SLACK_MM:
+            if not (sides.within(rim.points()) or _Sides(rim, most).within(ends)):
                 return True
         return False
 
 
 class _Sides:
-    """The straight sides that hold a roof, to measure from."""
+    """The straight sides that hold a roof, to measure from. What lies further
+    from one than `reach_mm` is too far to tell how far."""
 
-    def __init__(self, lines: Lines) -> None:
+    def __init__(self, lines: Lines, reach_mm: float) -> None:
         self._at = lines.ends[:, :2]
         step = lines.ends[:, 2:] - self._at
         self._length = np.hypot(step[:, 0], step[:, 1])
         short = self._length <= TINY_MM
         self._way = np.where(short[:, None], (1.0, 0.0), step / np.where(short, 1.0, self._length)[:, None])
         self._corner = _corners(lines.ends, self._way)
+        self._reach = reach_mm
+        # A place square off a corner lies further from it than it counts.
+        grown = reach_mm * math.sqrt(2.0) + SLACK_MM
+        self._low = np.minimum(self._at, lines.ends[:, 2:]) - grown
+        self._high = np.maximum(self._at, lines.ends[:, 2:]) + grown
 
-    def off(self, points: np.ndarray) -> np.ndarray:
-        """How far each of `points` lies out from the nearest side."""
-        return self.off_all(points, 1)
-
-    def off_all(self, points: np.ndarray, each: int) -> np.ndarray:
+    def off(self, points: np.ndarray, each: int = 1) -> np.ndarray:
         """How far out the furthest of every `each` points lies, from the side
-        where that is least."""
-        count = max(1, AT_ONCE // (each * max(1, len(self._at)))) * each
-        found = [self._matrix(points[i:i + count]).reshape(-1, each, len(self._at)).max(axis=1).min(axis=1)
-                 for i in range(0, len(points), count)]
-        return np.concatenate(found) if found else np.zeros(0)
+        where that is least: infinite where it is further than the reach."""
+        found = np.full(len(points) // each, np.inf)
+        for some, sides in self._near(points, each):
+            of = points.reshape(-1, each, 2)[some].reshape(-1, 2)
+            along, across = self._split(of, sides)
+            past = self._past(along, sides)
+            corner = np.where(along < 0.0, self._corner[sides, 0], self._corner[sides, 1])
+            off = np.where(corner, np.maximum(across, past), np.hypot(across, past))
+            found[some] = off.reshape(-1, each, len(sides)).max(axis=1).min(axis=1)
+        return found
 
-    def _matrix(self, points: np.ndarray) -> np.ndarray:
-        along, across = self._split(points)
-        past = np.maximum(np.maximum(-along, along - self._length), 0.0)
-        corner = np.where(along < 0.0, self._corner[:, 0], self._corner[:, 1])
-        return np.asarray(np.where(corner, np.maximum(across, past), np.hypot(across, past)))
+    def nearest(self, points: np.ndarray) -> Iterator[tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]]:
+        """Some of the `points` at a time, the sides near them, the plain
+        distance from each point to each side, and where on the side it is
+        met, as a share of its length."""
+        for some, sides in self._near(points):
+            along, across = self._split(points[some], sides)
+            share = np.clip(along / np.maximum(self._length[sides], TINY_MM), 0.0, 1.0)
+            yield some, sides, np.hypot(across, self._past(along, sides)), share
 
-    def nearest(self, points: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-        """The plain distance from each of `points` to each side, and where on
-        the side it is met, as a share of its length."""
-        along, across = self._split(points)
-        past = np.maximum(np.maximum(-along, along - self._length), 0.0)
-        share = np.clip(along / np.maximum(self._length, TINY_MM), 0.0, 1.0)
-        return np.hypot(across, past), share
+    def within(self, points: np.ndarray) -> bool:
+        """Whether any of `points` lies within the reach of a side."""
+        return any(bool((off <= self._reach).any()) for _, _, off, _ in self.nearest(points))
 
-    def _split(self, points: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-        x = points[:, 0][:, None] - self._at[:, 0]
-        y = points[:, 1][:, None] - self._at[:, 1]
-        return (x * self._way[:, 0] + y * self._way[:, 1],
-                np.abs(y * self._way[:, 0] - x * self._way[:, 1]))
+    def _near(self, points: np.ndarray, each: int = 1) -> Iterator[tuple[np.ndarray, np.ndarray]]:
+        """The `points`, every `each` of them as one, in blocks that lie side
+        by side, and the sides that may be within reach of a block. A block
+        with no such side is left out."""
+        first = points[::each]
+        for some in _blocks(first, self._reach):
+            low, high = first[some].min(axis=0), first[some].max(axis=0)
+            sides = np.flatnonzero((self._low[:, 0] <= high[0]) & (self._high[:, 0] >= low[0])
+                                   & (self._low[:, 1] <= high[1]) & (self._high[:, 1] >= low[1]))
+            if not len(sides):
+                continue
+            count = max(1, AT_ONCE // (each * len(sides)))
+            for i in range(0, len(some), count):
+                yield some[i:i + count], sides
+
+    def _past(self, along: np.ndarray, sides: np.ndarray) -> np.ndarray:
+        return np.asarray(np.maximum(np.maximum(-along, along - self._length[sides]), 0.0))
+
+    def _split(self, points: np.ndarray, sides: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        at, way = self._at[sides], self._way[sides]
+        x = points[:, 0][:, None] - at[:, 0]
+        y = points[:, 1][:, None] - at[:, 1]
+        return x * way[:, 0] + y * way[:, 1], np.abs(y * way[:, 0] - x * way[:, 1])
+
+
+def _blocks(points: np.ndarray, reach_mm: float) -> list[np.ndarray]:
+    """The places of `points` in blocks of about `BLOCK`, each in one square
+    of a grid no finer than `reach_mm`."""
+    if len(points) <= BLOCK:
+        return [np.arange(len(points))] if len(points) else []
+    low = points.min(axis=0)
+    size = points.max(axis=0) - low
+    cell = max(reach_mm, math.sqrt(float(size[0]) * float(size[1]) * BLOCK / len(points)),
+               float(size.max()) * BLOCK / len(points))
+    at = np.floor((points - low) / cell).astype(np.int64)
+    square = at[:, 0] * (int(at[:, 1].max()) + 1) + at[:, 1]
+    order = np.argsort(square, kind="stable")
+    return np.split(order, np.flatnonzero(np.diff(square[order])) + 1)
+
+
+def _by_roof(roof: np.ndarray, some: np.ndarray) -> dict[int, np.ndarray]:
+    """The places `some` in `roof`, by the roof that stands there."""
+    if not len(some):
+        return {}
+    order = some[np.argsort(roof[some], kind="stable")]
+    starts = np.flatnonzero(np.diff(roof[order])) + 1
+    return {int(roof[of[0]]): of for of in np.split(order, starts)}
+
+
+def _box(lines: Lines) -> np.ndarray:
+    """The lowest and the highest place of the edges `lines` are drawn along:
+    across, along and up."""
+    at, z = lines.points(), lines.heights
+    bulge = np.abs(lines.bulge).max(axis=0)
+    return np.array([[*(at.min(axis=0) - bulge), z.min()], [*(at.max(axis=0) + bulge), z.max()]])
 
 
 def _corners(ends: np.ndarray, way: np.ndarray) -> np.ndarray:
