@@ -646,9 +646,10 @@ fn a_failed_reply_says_why_and_the_conversation_goes_on() {
         [
             Script::fail(
                 &[],
+                // One that waiting does not cure, unlike a busy provider.
                 GatewayError::Provider {
-                    status: 429,
-                    message: "rate limited".into(),
+                    status: 402,
+                    message: "the credit is used up".into(),
                 },
             ),
             Script::reply(&["Now it works."]),
@@ -663,7 +664,7 @@ fn a_failed_reply_says_why_and_the_conversation_goes_on() {
         failed["messages"][1]["error"],
         json!({
             "code": "model_refused",
-            "detail": "the model refused the request (429): rate limited"
+            "detail": "the model refused the request (402): the credit is used up"
         })
     );
     s.invoke("chat_send", json!({ "text": "Two" })).unwrap();

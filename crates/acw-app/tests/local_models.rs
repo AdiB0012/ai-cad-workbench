@@ -37,6 +37,9 @@ enum Says {
     Look,
     /// The status and message of a failure.
     Error(&'static str, &'static str),
+    /// The model runs with this window from now on, and the request is
+    /// longer.
+    Shrinks(u32),
 }
 
 /// Ollama 0.40 for a tool call that is no valid JSON: the message of
@@ -143,10 +146,16 @@ impl Ollama {
                 let says = self.set(|s| {
                     s.loaded = true;
                     s.chats.push(body);
-                    s.says.pop_front().expect("no more requests")
+                    s.says.pop_front().unwrap()
                 });
                 match says {
                     Says::Error(status, why) => (status, error(why)),
+                    Says::Shrinks(window) => {
+                        self.set(|s| s.window = window);
+                        let why = "the prompt is longer than the context length currently \
+                                   available to the model";
+                        ("400 Bad Request", error(why))
+                    }
                     says => return stream(&mut socket, &says),
                 }
             }
@@ -420,33 +429,43 @@ fn after_the_last_try_the_message_says_what_happened() {
     assert_eq!(ollama.chats().len(), 4);
 }
 
+/// Ollama starts again with another window between two messages, or in the
+/// middle of a turn. For a model that reads no images it would cut a request
+/// that is too long and say nothing, so the app asks before each turn.
 #[test]
-fn a_window_that_shrank_since_is_learned_from_the_refusal() {
+fn the_app_goes_by_the_window_the_model_has_now() {
     let dir = tempfile::TempDir::new().unwrap();
-    let long = Says::Error(
-        "400 Bad Request",
-        "the prompt is longer than the context length currently available to the model",
-    );
-    let says = [Says::Words("One."), long, Says::Words("Two.")];
-    let (ollama, url) = Ollama::start(32_768, says);
+    let says = [
+        Says::Words("One."),
+        Says::Words("Two."),
+        Says::Look,
+        Says::Shrinks(12_288),
+        Says::Words("Three."),
+    ];
+    let (ollama, url) = Ollama::start(16_384, says);
     let run = Run::start(dir.path(), &url);
     run.send("What is in the project?").unwrap();
     run.ended();
-    // Ollama was started again with a smaller window.
-    ollama.set(|s| s.window = 12_288);
+    assert_eq!(run.window_known(), 16_384);
+    ollama.set(|s| (s.window, s.loaded) = (14_336, false));
     run.send("And now?").unwrap();
+    assert_eq!(run.ended().last().unwrap()["text"], "Two.");
+    assert_eq!(run.window_known(), 14_336);
+
+    run.send("Look again.").unwrap();
     let messages = run.ended();
     assert_eq!(
-        ends(&messages[2..]),
+        ends(&messages[4..]),
         [
+            ("done", None),
             ("done", None),
             ("retried", Some("model_too_long")),
             ("done", None)
         ]
     );
-    let chats = ollama.chats();
-    assert!(reply_tokens(&chats[2]) < reply_tokens(&chats[1]));
     assert_eq!(run.window_known(), 12_288, "the next turn goes by it");
+    let given: Vec<u64> = ollama.chats().iter().map(reply_tokens).collect();
+    assert!(given[1] < given[0] && given[4] < given[3], "{given:?}");
 }
 
 /// NF-05, F-309: a load may take minutes, and so may the wait for a server

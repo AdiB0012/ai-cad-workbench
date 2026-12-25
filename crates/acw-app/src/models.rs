@@ -231,15 +231,19 @@ pub struct Detected {
 }
 
 /// Whether detection has answered for the model `settings` give `kind`,
-/// with nothing left to ask for. An answer of Ollama or LM Studio without a
-/// context window means that the model is not loaded yet, and that the next
-/// answer may name it (F-307).
+/// with nothing left to ask for this session. The context window a local
+/// server names is never settled, unless the user set one by hand (F-307).
+/// Ollama and LM Studio choose it as they load the model, and drop the
+/// model after some minutes without a request, and the user may start any
+/// of them again with another one. A window that is too large by then costs
+/// the model the start of its instructions: for some models Ollama cuts a
+/// request that is too long and says nothing.
 pub fn settled(settings: &ModelSettings, kind: ProviderKind, detected: &[Detected]) -> bool {
     answer(settings, kind, detected).is_some_and(|found| {
-        !matches!(found.source, Some(Source::Ollama | Source::LmStudio))
-            || capabilities(settings, kind, detected)
-                .context_tokens
-                .is_some()
+        !matches!(
+            found.source,
+            Some(Source::Ollama | Source::LmStudio | Source::LlamaCpp)
+        ) || set_by_hand(settings, kind).context_tokens.is_some()
     })
 }
 
@@ -250,22 +254,9 @@ pub fn loads_first(settings: &ModelSettings, detected: &[Detected]) -> bool {
     let kind = ProviderKind::OpenaiCompatible;
     settings.provider == Some(kind)
         && answer(settings, kind, detected).is_some_and(|d| d.source == Some(Source::Ollama))
-        && !settled(settings, kind, detected)
-}
-
-/// Whether the context window the app goes by is the answer of a local
-/// server, which may run the model with another one since: the user set a
-/// larger one and started the server again (F-307).
-pub fn window_may_change(settings: &ModelSettings, detected: &[Detected]) -> bool {
-    let kind = ProviderKind::OpenaiCompatible;
-    settings.provider == Some(kind)
-        && set_by_hand(settings, kind).context_tokens.is_none()
-        && answer(settings, kind, detected).is_some_and(|found| {
-            matches!(
-                found.source,
-                Some(Source::Ollama | Source::LmStudio | Source::LlamaCpp)
-            )
-        })
+        && capabilities(settings, kind, detected)
+            .context_tokens
+            .is_none()
 }
 
 /// The values `kind`'s adapter decides itself, which no setting changes:

@@ -1774,8 +1774,9 @@ impl Workbench {
     /// without one, needs: the settings, the adapter, the guard and the
     /// keychain. `None` when no model is picked, and with `again` unset,
     /// when detection already answered for that model this session. A
-    /// detection that failed is tried again, and so is one that left the
-    /// context window of a model open that was not loaded yet (F-302).
+    /// detection that failed is tried again, and a local server is asked
+    /// each time, since its context window may change
+    /// ([`crate::models::settled`], F-302).
     #[allow(clippy::type_complexity)]
     pub fn detection_wanted(
         &self,
@@ -1838,12 +1839,6 @@ impl Workbench {
         if self.settings.models.provider == Some(kind) {
             self.connect_model();
         }
-    }
-
-    /// Whether a larger context window set at the local server that runs
-    /// the model in use would be news to the app (F-307).
-    pub fn window_may_change(&self) -> bool {
-        crate::models::window_may_change(&self.settings.models, &self.detected)
     }
 
     /// Sets the capability `name` of `provider`'s model by hand to
@@ -6419,10 +6414,18 @@ mod tests {
             source: Some(Source::Ollama),
         };
         wb.capabilities_detected(&settings, kind, Ok(found));
-        // Detection answered for this model: it is asked again only on
-        // the user's word.
+        // A server on this computer may run the model with another window
+        // by the next turn, so it is asked again, unless the user set the
+        // window by hand (F-307).
+        let set = |wb: &mut Workbench, value| {
+            wb.set_capability("openai_compatible", "context_tokens", value)
+                .unwrap();
+        };
+        assert!(wb.detection_wanted(None, false).unwrap().is_some());
+        set(&mut wb, Some(CapabilityValue::Tokens(32_768)));
         assert!(wb.detection_wanted(None, false).unwrap().is_none());
         assert!(wb.detection_wanted(None, true).unwrap().is_some());
+        set(&mut wb, None);
         assert_eq!(
             wb.detection_wanted(Some("ollama"), true).unwrap_err().code,
             "model_invalid"

@@ -595,7 +595,8 @@ impl Bench {
 
     /// Detects, before a turn starts, what the model in use can do, unless
     /// detection answered for it this session, so the turn's first
-    /// request goes by it (F-302). The turn waits [`DETECT_WAIT`] at most:
+    /// request goes by it (F-302). A local server is asked before every
+    /// turn, since its context window may have changed (F-307). The turn waits [`DETECT_WAIT`] at most:
     /// a slower detection goes on in the background and the turn goes by
     /// what the app knows, so a server that does not answer holds up no
     /// message for long (NF-05). A detection that fails leaves the turn to
@@ -608,38 +609,12 @@ impl Bench {
     /// Starts the AI turn that `start` answers, once detection has said
     /// what its model can do ([`Bench::detect_before_turn`]), and streams
     /// its first reply.
-    ///
-    /// F-307: a local server may run the model with a larger window since
-    /// it was last asked, as the app's own message tells the user to set.
-    /// So it is asked once more before a message is refused as too large.
     async fn start_turn<R: Runtime>(
-        &self,
-        app: &AppHandle<R>,
-        start: impl Fn(&mut Workbench, &str) -> Result<ChatTurn, Failure> + Clone + Send + 'static,
-    ) -> Result<Applied, Failure> {
-        self.detect_before_turn(app).await;
-        let started = self.try_turn(app, start.clone()).await;
-        let too_small = matches!(&started, Err(f) if f.code == "context_too_small");
-        if !too_small || !self.read_soon(Workbench::window_may_change).await? {
-            return started;
-        }
-        let (bench, window) = (self.clone(), app.clone());
-        let detecting = tauri::async_runtime::spawn(async move {
-            if let Err(err) = bench.detect_capabilities(&window, None, true).await {
-                crate::report!("the model's window was not asked again: {}", err.detail);
-            }
-        });
-        let _ = tokio::time::timeout(DETECT_WAIT, detecting).await;
-        self.try_turn(app, start).await
-    }
-
-    /// Starts the turn as [`Bench::start_turn`] does, by what the app knows
-    /// of the model now.
-    async fn try_turn<R: Runtime>(
         &self,
         app: &AppHandle<R>,
         start: impl FnOnce(&mut Workbench, &str) -> Result<ChatTurn, Failure> + Send + 'static,
     ) -> Result<Applied, Failure> {
+        self.detect_before_turn(app).await;
         let (bench, app) = (self.clone(), app.clone());
         tauri::async_runtime::spawn_blocking(move || {
             bench.change(&app, |wb, at| {
@@ -653,17 +628,6 @@ impl Bench {
         })
         .await
         .map_err(|err| Failure::new("io", err.to_string()))?
-    }
-
-    /// What `op` reads from the workbench, off the async runtime.
-    async fn read_soon<T: Send + 'static>(
-        &self,
-        op: impl FnOnce(&Workbench) -> T + Send + 'static,
-    ) -> Result<T, Failure> {
-        let bench = self.clone();
-        tauri::async_runtime::spawn_blocking(move || bench.read(op))
-            .await
-            .map_err(|err| Failure::new("io", err.to_string()))
     }
 
     /// Detects in the background what the model in use can do, as
