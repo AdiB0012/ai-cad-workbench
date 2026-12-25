@@ -10,9 +10,10 @@ import pytest
 from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeEdge, BRepBuilderAPI_MakeWire
 from OCP.gp import gp_Ax2, gp_Circ, gp_Dir, gp_Pln, gp_Pnt
 from test_loft import SLOT, through, tube
-from test_profiles import circle, loft
+from test_profiles import circle, line, loft
 from test_rebuild import part, rect, sketch
 
+from acw_geometry.kept import KEPT
 from acw_geometry.loft import smooth_loft
 from acw_geometry.rebuild import rebuild_part
 from acw_geometry.swing import Swing, calm_slopes
@@ -75,6 +76,16 @@ def test_the_calm_surface_takes_the_parabola_but_never_too_steep_for_the_flatter
     assert slopes([0, 1, 4], [0, 1, 16]) == pytest.approx([0, 2, 8])
     # Three times the flatter side at most.
     assert slopes([0, 1, 2], [0, 1, 10])[1] == pytest.approx(3)
+
+
+def test_a_run_that_turns_straight_back_is_level_whichever_way_it_goes() -> None:
+    # The cosine between the two ways is -1, and rounds to a digit past it for
+    # many of these.
+    ways = np.array([[math.cos(a), math.sin(a), 0.0] for a in np.linspace(0, 6, 200)])
+    points = np.array([20 * ways, 14 * ways, 20 * ways]) + [[[0.0, 0.0, z]] for z in (0, 30, 60)]
+    with np.errstate(all="raise"):
+        found = calm_slopes(np.array([0.0, 30.0, 60.0]), points)
+    assert found[1] == pytest.approx(np.tile([0.0, 0.0, 1.0], (200, 1)))
 
 
 def test_profiles_in_one_spot_have_no_slope() -> None:
@@ -149,7 +160,9 @@ def bend(degrees: list[float], radius_mm: float = 40.0) -> Swing:
         edge = BRepBuilderAPI_MakeEdge(gp_Circ(gp_Ax2(middle, along, across), 10.0)).Edge()
         wires.append(BRepBuilderAPI_MakeWire(edge).Wire())
         planes.append(gp_Pln(middle, along))
-    return smooth_loft(wires, planes[0], planes[-1], []).swing
+    found = smooth_loft(wires, planes[0], planes[-1], []).swing
+    assert found is not None
+    return found
 
 
 @pytest.mark.parametrize("degrees", [
@@ -194,6 +207,54 @@ def test_a_thin_fin_with_a_smooth_taper_stays_calm(profiles: int) -> None:
 ])
 def test_a_swing_to_both_sides_of_a_gap_is_seen(sizes: list[tuple[float, float]]) -> None:
     assert share(swing(bottle(sizes))) > LIMIT
+
+
+# ---- Profiles with corners ---------------------------------------------------
+
+
+def cornered(corners: int, sizes: list[tuple[float, float]]) -> list[dict[str, Any]]:
+    """Regular polygons, each with the diameter of the circle through its
+    corners and its height, and the loft `l` through them."""
+    ids = [f"s{i}" for i in range(len(sizes))]
+    turns = [2 * math.pi * k / corners for k in range(corners + 1)]
+    rings = [[[d / 2 * math.cos(t), d / 2 * math.sin(t)] for t in turns] for d, _ in sizes]
+    return [*(sketch(sid, [line(f"e{k}", ring[k], ring[k + 1]) for k in range(corners)],
+                     offset_mm=z)
+              for sid, ring, (_, z) in zip(ids, rings, sizes, strict=True)), loft("l", ids)]
+
+
+@pytest.mark.parametrize("corners", [4, 12, 16])
+@pytest.mark.parametrize("middle", [28, 52])
+def test_a_waist_or_a_belly_between_equal_profiles_with_corners_is_measured(
+        corners: int, middle: float) -> None:
+    # ACW-204: the measure failed, and took the loft with it.
+    even = [(40, 0), (middle, 30), (40, 60)]
+    assert share(swing(cornered(corners, even))) == share(swing(bottle(even))) == 0
+    # As a round loft of that shape does, it warns where the gaps are uneven.
+    uneven = [(40, 0), (middle, 60), (40, 80)]
+    found, round_one = swing(cornered(corners, uneven)), swing(bottle(uneven))
+    assert found is not None and round_one is not None
+    assert found["between"] == round_one["between"] == ["s0", "s1"]
+    assert share(found) == pytest.approx(share(round_one), rel=0.05)
+    assert share(found) > LIMIT
+
+
+def test_a_measure_that_fails_stops_no_loft(
+        monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    features = bottle([(60, 0), (60, 80), (30, 100)])
+    measured = rebuild_part(part(*features))
+
+    def broken(*_: Any) -> Swing:
+        raise ValueError("a bug in the measure")
+
+    KEPT.forget()
+    monkeypatch.setattr("acw_geometry.loft.worst_swing", broken)
+    result = rebuild_part(part(*features))
+    assert "swing" in measured["features"][-1]
+    assert "swing" not in result["features"][-1]
+    assert result["bodies"] == measured["bodies"]
+    # The log says why, for a problem report.
+    assert "ValueError: a bug in the measure" in capsys.readouterr().err
 
 
 def test_straight_sides_have_no_swing() -> None:
