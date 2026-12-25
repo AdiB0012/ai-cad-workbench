@@ -23,7 +23,7 @@ Version 0.53 takes a number without a unit where a length or an angle belongs (A
 
 | Area | Change |
 | --- | --- |
-| 2.1 Inputs | An expression without a unit and without a name counts in the unit of its field. A value that breaks a bound gets its error and no offered fixes. |
+| 2.1 Inputs | An expression without a unit and without a name counts in the unit of its field. A value that is wrong as it was typed gets its error without fixes. |
 | 2.25 Named sizes | `set_parameter` gives a number without a unit the one the parameter has. |
 
 ### Changes in version 0.52
@@ -537,7 +537,7 @@ This appendix adds the rules in section 2 and fills the catalogue in section 3.
 ### 2.1 Inputs
 
 - **Units in field names.** A length field ends in `_mm` and an angle in `_deg`, points included (`from_mm`, `at_mm`). A value is a number in that unit, or an expression with units such as `{"expr": "rail_h"}` (F-102, NF-21). The core writes it into the feature graph as a quantity with units under the name without the suffix: a `6` in `distance_mm` becomes `"distance": "6 mm"` (Appendix B, section 3). An expression without a unit and without a name counts in the unit of its field too, so `{"expr": "30 / 4"}` in `distance_mm` becomes `"(30 / 4) * 1 mm"`. An expression that names a parameter keeps its own meaning. Integer fields are counts and are named as counts.
-- **Bounds.** A radius, distance, thickness, spacing, diameter or depth is above zero. An angle of a revolve or a polar pattern lies above 0 and at most 360 degrees. A shape's length, width, corner radius and distance between centres are above zero too, and a polygon has 3 to 100 sides. The schema checks numbers, and the core checks an expression's resolved value against the same bounds (`INVALID_INPUT`). A value that no model could take, such as one out of its bounds, in the wrong unit or with a name that does not exist, is a slip: its error says what the field takes, and no fixes are searched for it (F-214; `docs/architecture.md`, "Guided recovery").
+- **Bounds.** A radius, distance, thickness, spacing, diameter or depth is above zero. An angle of a revolve or a polar pattern lies above 0 and at most 360 degrees. A shape's length, width, corner radius and distance between centres are above zero too, and a polygon has 3 to 100 sides. The schema checks numbers, and the core checks an expression's resolved value against the same bounds (`INVALID_INPUT`). A value that is wrong as it was typed, such as one out of its bounds, in the wrong unit or with a name that does not exist, is a slip: its error says what the field takes, and comes without fixes (F-214; `docs/architecture.md`, "Guided recovery").
 - **What a feature tool takes.** A tool that adds a feature takes the part, the feature's `id`, and `intent`: one sentence on why the feature exists. The core stores the sentence in `intent.jsonl` and writes its id into the graph (F-207).
   - The new feature goes at the end of its part. A part that already has a feature of that id refuses the call (`INVALID_INPUT`).
   - Its intent record is `feature.<part>.<feature>`. A feature of the same id that was deleted keeps its record, so the new one takes the first free `feature.<part>.<feature>.<n>`, from 2 on.
