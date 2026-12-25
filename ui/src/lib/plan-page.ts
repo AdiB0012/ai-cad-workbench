@@ -9,6 +9,7 @@ import { usedAt } from './chats';
 import type { CoreState } from './core-state.svelte';
 import { fitOrigin } from './fits';
 import { t, type MessageKey } from './i18n/index.svelte';
+import { findingsLabel } from './lifecycle';
 import { blockerEntries, entryText, type BlockerEntry } from './next-step';
 import { needOf, printedElsewhere, printedOn, rowNote } from './print-prep';
 import { heldText, short, toBeBuilt } from './project-plan';
@@ -147,11 +148,8 @@ export function upcoming(plan: ProjectPlanView, count = 2): { item: PlanItemView
   return [...free.map((item) => ({ item, held: null })), ...waiting.map((item) => ({ item, held: heldText(item, plan, t) }))].slice(0, count);
 }
 
-/** How many findings of the checks nobody accepted, or `null` for none. */
-function warned({ lifecycle: { warnings } }: PartView): string | null {
-  if (warnings === 0) return null;
-  return warnings === 1 ? t('lifecycle.warning') : t('lifecycle.warnings', { count: warnings });
-}
+/** What the checks found that nobody accepted, such as "1 failure, 1 warning", or `null` for nothing. */
+const warned = ({ lifecycle }: PartView): string | null => findingsLabel(lifecycle, t);
 
 /** The printer and the material of a part, or an empty text without them. */
 function madeFor(part: PartView): string {

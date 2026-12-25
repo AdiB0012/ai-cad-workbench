@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { costOf, costsNothing, monthName, price, usd } from './costs';
+import { costOf, costsNothing, monthName, price, usd, usedOf } from './costs';
 import { setLocale } from './i18n/index.svelte';
 
 // F-305: how the window words a cost.
@@ -18,6 +18,19 @@ describe('costs', () => {
     expect(usd(0.01)).toBe('$0.01');
     expect(price(0.1)).toBe('$0.10');
     expect(price(0.075)).toBe('$0.075');
+  });
+
+  it('shows what is left of a budget, however little (ACW-216)', () => {
+    // 9.7 cents of ten are not the whole budget: the assistant goes on.
+    expect(usedOf(0.097, 0.1)).toBe('$0.097');
+    expect(usedOf(0.0999996, 0.1)).toBe('$0.10');
+    expect(usedOf(0.0996, 0.1)).toBe('$0.0996');
+    expect(usedOf(0.085, 0.1)).toBe('$0.09');
+    expect(usedOf(0.1, 0.1)).toBe('$0.10');
+    expect(usedOf(0.12, 0.1)).toBe('$0.12');
+    expect(usedOf(0.004, 5)).toBe('< $0.01');
+    setLocale('de');
+    expect(usedOf(0.097, 0.1)).toMatch(/^0,097\s\$$/);
   });
 
   it('says when no price is known', () => {

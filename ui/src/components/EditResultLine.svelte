@@ -1,15 +1,23 @@
 <script lang="ts">
   // What the core answered for an edit or its preview: the refusal, the
-  // warnings, the measurements that say what changed (Appendix A, 2.2), and
-  // the parts it moves (F-119). When not the input but the kernel or its
-  // process failed, it offers a problem report (NF-16); two sides that meet
-  // only along an edge are the input's.
+  // notes, the measurements that say what changed (Appendix A, 2.2), and
+  // the parts it moves (F-119). Only a refusal is red: a note, such as a
+  // hole sized by a default fit table, has the badge it has in the Checks
+  // tab. The window words both, and the core's own words are the tooltip.
+  // When not the input but the kernel or its process failed, it offers a
+  // problem report (NF-16); two sides that meet only along an edge are the
+  // input's.
   // Text from the core is shown as text, never as HTML (F-810).
+  import { getContext } from 'svelte';
   import type { EditResult } from '../lib/core';
+  import type { CoreState } from '../lib/core-state.svelte';
   import { movedParts } from '../lib/assembly';
+  import { kernelBroke } from '../lib/failure';
   import { touchingFaces } from '../lib/fixes';
   import { t } from '../lib/i18n/index.svelte';
-  import { featureName, pathName, readable } from '../lib/names.svelte';
+  import { pathName } from '../lib/names.svelte';
+  import { refusalText } from '../lib/refusal';
+  import { warningNotes } from '../lib/warnings';
   import ReportLink from './ReportLink.svelte';
 
   let {
@@ -21,48 +29,44 @@
     layout?: boolean;
   } = $props();
 
-  const BROKEN = ['KERNEL_FAILED', 'WORKER_CRASHED', 'LIMIT_EXCEEDED'];
-  const broken = $derived(result.error !== null && BROKEN.includes(result.error.code) && touchingFaces(result.error).length === 0);
+  const broken = $derived(result.error !== null && kernelBroke(result.error) && touchingFaces(result.error).length === 0);
+
+  const core = getContext<CoreState>('core');
+  const notes = $derived(result.error ? [] : warningNotes(result.warnings, core));
 
   const lines = $derived.by(() => {
-    const out: { text: string; bad: boolean }[] = [];
-    if (result.error) {
-      const { part, feature, field } = result.error;
-      const called = feature && (part ? featureName(part, feature) : readable(feature));
-      const where = [called, field].filter(Boolean).join(' · ');
-      const message = where ? `${result.error.message} (${where})` : result.error.message;
-      out.push({ text: t('edit.refused', { message }), bad: true });
-      return out;
-    }
-    for (const warning of result.warnings) {
-      out.push({ text: t('edit.warning', { code: warning.code, message: warning.message ?? '' }), bad: true });
-    }
+    const out: string[] = [];
+    if (result.error) return out;
     const m = result.measure;
     if (typeof m.volume_mm3 === 'number' && typeof m.volume_change_mm3 === 'number') {
-      out.push({
-        text: t('edit.volume', { volume: m.volume_mm3.toFixed(1), change: m.volume_change_mm3.toFixed(1) }),
-        bad: false,
-      });
+      out.push(t('edit.volume', { volume: m.volume_mm3.toFixed(1), change: m.volume_change_mm3.toFixed(1) }));
     }
     if (Array.isArray(m.used_by)) {
       const used = m.used_by.map((user) => pathName(String(user)));
       // The layout may use it alone: then the line below says what it does.
-      if (used.length > 0) out.push({ text: t('edit.usedBy', { features: used.join(', ') }), bad: false });
-      else if (result.moves.length === 0) out.push({ text: t('edit.unused'), bad: false });
+      if (used.length > 0) out.push(t('edit.usedBy', { features: used.join(', ') }));
+      else if (result.moves.length === 0) out.push(t('edit.unused'));
     }
     if (result.moves.length > 0) {
-      out.push({ text: t('edit.moves', { parts: movedParts(result.moves) }), bad: false });
+      out.push(t('edit.moves', { parts: movedParts(result.moves) }));
     } else if (layout) {
-      out.push({ text: t('edit.movesNone'), bad: false });
+      out.push(t('edit.movesNone'));
     }
     return out;
   });
 </script>
 
-{#if lines.length > 0}
+{#if result.error || notes.length > 0 || lines.length > 0}
   <ul class="result" role="status">
+    {#if result.error}<li class="bad" title={result.error.message}>{refusalText(result.error)}</li>{/if}
+    {#each notes as note, i (i)}
+      <li class="told" title={note.said || undefined}>
+        <span class={['badge', note.tone]} aria-hidden="true"></span>
+        <span><strong>{note.label}.</strong> {note.text}</span>
+      </li>
+    {/each}
     {#each lines as line, i (i)}
-      <li class:bad={line.bad}>{line.text}</li>
+      <li>{line}</li>
     {/each}
   </ul>
 {/if}
@@ -79,5 +83,27 @@
   }
   .bad {
     color: var(--bad);
+  }
+  .told {
+    display: flex;
+    gap: 6px;
+    margin: 2px 0;
+  }
+  .told strong {
+    font-weight: 600;
+  }
+  /* The badges of the Checks tab. */
+  .badge {
+    flex: none;
+    box-sizing: border-box;
+    width: 8px;
+    height: 8px;
+    margin-top: 4px;
+    border-radius: 50%;
+    border: 1.5px solid var(--muted);
+  }
+  .badge.warn {
+    border-color: transparent;
+    background: var(--warn);
   }
 </style>

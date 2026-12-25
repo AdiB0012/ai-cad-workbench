@@ -22,6 +22,7 @@
   import type { Actions } from '../lib/actions';
   import type { ChatCall, ChatConfirming, ChatImage, ChatMessage, ChatReached } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
+  import { broke } from '../lib/failure';
   import { fixText } from '../lib/fixes';
   import { failureMessage, locale, t } from '../lib/i18n/index.svelte';
   import { featureName, partName, partNames } from '../lib/names.svelte';
@@ -518,7 +519,7 @@
             {failureMessage(message.error.code)}
             <span class="detail">{message.error.detail}</span>
           </p>
-          <ReportLink />
+          {#if broke(message.error.code)}<ReportLink />{/if}
         {/if}
       </li>
     {:else}

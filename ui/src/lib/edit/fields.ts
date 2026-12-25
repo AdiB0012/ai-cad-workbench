@@ -8,7 +8,7 @@ export function isQuantity(name: string): boolean {
   return name.endsWith('_mm') || name.endsWith('_deg') || name === 'count' || name === 'sides';
 }
 
-function isExpr(value: InputValue): value is { expr: string } {
+export function isExpr(value: InputValue): value is { expr: string } {
   return typeof value === 'object' && value !== null && !Array.isArray(value) && typeof (value as { expr?: unknown }).expr === 'string' && Object.keys(value).length === 1;
 }
 
@@ -17,15 +17,9 @@ export function isScalar(value: InputValue): boolean {
   return typeof value === 'number' || typeof value === 'string' || isExpr(value);
 }
 
-/** The field's value as the panel shows it. */
+/** The value of a field that is edited as text, as it is typed. What the panel only shows is in words: `describe`. */
 export function fieldText(value: InputValue): string {
-  if (typeof value === 'number' || typeof value === 'string') {
-    return String(value);
-  }
-  if (isExpr(value)) {
-    return value.expr;
-  }
-  return JSON.stringify(value);
+  return isExpr(value) ? value.expr : String(value);
 }
 
 /** A number, with a decimal point or a decimal comma. */
@@ -62,8 +56,8 @@ function isGroup(value: InputValue): value is { [key: string]: InputValue } {
 
 /** One row of the properties panel: a field, or one field of a group. */
 export interface PropertyRow {
-  /** What the panel names it: `distance_mm`, or `linear.count` in a group. */
-  label: string;
+  /** Its path in the inputs: `distance_mm`, or `linear.count` in a group. `fieldLabel` gives it a name. */
+  path: string;
   field: string;
   /** The field inside the group, or `null` for a field of its own. */
   key: string | null;
@@ -83,10 +77,10 @@ export function propertyRows(inputs: Record<string, InputValue>): PropertyRow[] 
     }
     if (isGroup(value)) {
       for (const [key, inner] of Object.entries(value)) {
-        rows.push({ label: `${field}.${key}`, field, key, value: inner });
+        rows.push({ path: `${field}.${key}`, field, key, value: inner });
       }
     } else {
-      rows.push({ label: field, field, key: null, value });
+      rows.push({ path: field, field, key: null, value });
     }
   }
   return rows;

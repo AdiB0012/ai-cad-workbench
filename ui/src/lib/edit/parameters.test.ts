@@ -52,9 +52,9 @@ describe('a name for a parameter', () => {
 it('a size is named by its axis, its entry or its field', () => {
   expect(sizeLabel(size('entities[r].line.from_mm[0]', { axis: 'x', centred: true }), t)).toBe('Span along X');
   expect(sizeLabel(size('at[h1].at_mm[1]', { axis: 'y' }), t)).toBe('Position along Y');
-  expect(sizeLabel(size('entities[c].circle.d_mm'), t)).toBe('c: d_mm');
-  expect(sizeLabel(size('distance_mm'), t)).toBe('distance_mm');
-  expect(sizeLabel(size('linear.count'), t)).toBe('linear.count');
+  expect(sizeLabel(size('entities[c].circle.d_mm'), t)).toBe('C: Diameter');
+  expect(sizeLabel(size('distance_mm'), t)).toBe('Distance');
+  expect(sizeLabel(size('linear.count'), t)).toBe('Count');
 });
 
 it('the users of a parameter stand with the features first', () => {

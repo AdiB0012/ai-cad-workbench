@@ -124,7 +124,7 @@ test('a part made for no printer is refused, and the form says why', async ({ pa
   await prints(page).getByRole('button', { name: 'Mark as printed…' }).click();
   await form(page, 'motor_mount').getByRole('button', { name: 'Record' }).click();
   await expect(form(page, 'motor_mount').getByRole('status')).toContainText(
-    'the part is made for no printer and material yet; set a target first (F-800)',
+    'The part is made for no printer and material yet; set a target first.',
   );
   await expect(prints(page)).toContainText('No print of Motor mount is recorded yet.');
   expect(errors).toEqual([]);

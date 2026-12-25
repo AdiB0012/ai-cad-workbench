@@ -185,14 +185,14 @@ test('a refusal shows in the form, which keeps what was typed', async ({ page })
   await form.getByLabel('Radius').fill('0');
   await form.getByLabel('Name').fill('corners');
   await form.getByRole('button', { name: 'Add' }).click();
-  await expect(form.getByRole('status')).toContainText('motor_mount has a feature corners already');
+  await expect(form.getByRole('status')).toHaveText('Refused: Motor mount · Corners · Name. Motor mount has a feature corners already.');
   // It is the form's, not the properties' of the feature with that name.
   await expect(panel(page).locator('.result, [role="status"]').filter({ hasText: 'already' })).toHaveCount(0);
   await form.getByLabel('Name').fill('nose');
   // The refusal was about the call before.
   await expect(form.getByRole('status')).toHaveCount(0);
   await form.getByRole('button', { name: 'Add' }).click();
-  await expect(form.getByRole('status')).toContainText('radius_mm must be more than 0 mm');
+  await expect(form.getByRole('status')).toHaveText('Refused: Motor mount · Nose · Radius. It must be above zero, not 0 mm.');
   await expect(form.getByLabel('Radius')).toHaveValue('0');
   // A command that does not reach the tool says why too.
   await page.evaluate(() => {
@@ -496,7 +496,7 @@ test('a feature opens its own menu, which edits, suppresses and deletes it', asy
   await openGearbox(page);
   await feature(page, 'motor_mount.corners').click({ button: 'right' });
   await expect(feature(page, 'motor_mount.corners')).toHaveAttribute('aria-selected', 'true');
-  await expect(menu(page)).toHaveAccessibleName('Actions for Motor mount · Corners · fillet');
+  await expect(menu(page)).toHaveAccessibleName('Actions for Motor mount · Corners · Fillet');
   await expect(entries(page)).toHaveText(['Edit', 'Rename… F2', 'Suppress', 'Delete']);
 
   // The keys move through the menu; Enter runs an entry.
@@ -506,7 +506,7 @@ test('a feature opens its own menu, which edits, suppresses and deletes it', asy
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('Enter');
   await expect(menu(page)).toHaveCount(0);
-  await expect(panel(page).getByRole('textbox', { name: 'radius_mm of Motor mount · Corners' })).toBeFocused();
+  await expect(panel(page).getByRole('textbox', { name: 'Radius (mm) of Motor mount · Corners' })).toBeFocused();
 
   await feature(page, 'motor_mount.corners').click({ button: 'right' });
   await menu(page).getByRole('menuitemcheckbox', { name: 'Suppress' }).click();
@@ -519,7 +519,7 @@ test('a feature opens its own menu, which edits, suppresses and deletes it', asy
   // What another feature uses stays, and the panel says why.
   await feature(page, 'motor_mount.outline').click({ button: 'right' });
   await menu(page).getByRole('menuitem', { name: 'Delete' }).click();
-  await expect(panel(page).getByRole('region', { name: 'Properties' })).toContainText('base uses outline');
+  await expect(panel(page).getByRole('region', { name: 'Properties' })).toContainText('Refused: Motor mount · Base still uses it. Change or delete that first.');
   await expect(feature(page, 'motor_mount.outline')).toHaveCount(1);
   expect((await sent(page, 'edit_call')).map((c) => (c as { tool: string; label: string }).label)).toEqual([
     'Suppress Motor mount · Corners',

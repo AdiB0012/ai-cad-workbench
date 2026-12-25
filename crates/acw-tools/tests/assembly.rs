@@ -725,6 +725,41 @@ fn an_input_error_names_the_field_as_the_call_wrote_it() {
     }
 }
 
+/// NF-19: a value of the layout that does not resolve gives its reason as
+/// data too, for the window to say in the user's language.
+#[test]
+fn a_refused_value_of_the_layout_says_why_as_data() {
+    let mut path = car(&Kernel::default());
+    let on = json!({ "skeleton": "deck" });
+    for (tool, input, why) in [
+        (
+            "set_skeleton",
+            json!({ "name": "deck", "point_mm": [0, 0, { "expr": "3 deg" }] }),
+            json!({ "kind": "wrong_unit", "needs": "length" }),
+        ),
+        (
+            "set_skeleton",
+            json!({ "name": "deck", "point_mm": [{ "expr": "wide" }, 0, 0] }),
+            json!({ "kind": "no_parameter", "name": "wide" }),
+        ),
+        (
+            "place_part",
+            json!({ "part": "nose", "on": on, "turn_deg": [0, 0, { "expr": "3 mm" }] }),
+            json!({ "kind": "wrong_unit", "needs": "angle" }),
+        ),
+        (
+            "place_part",
+            json!({ "part": "nose", "on": on, "flip": true }),
+            json!(null),
+        ),
+    ] {
+        let err = refused(&mut path, tool, input.clone());
+        assert_eq!(serde_json::to_value(&err.why).unwrap(), why, "{input}");
+        // The assistant reads the message alone.
+        assert!(serde_json::to_value(&err).unwrap().get("why").is_none());
+    }
+}
+
 #[test]
 fn a_deleted_part_leaves_its_places() {
     let mut path = car(&Kernel::default());

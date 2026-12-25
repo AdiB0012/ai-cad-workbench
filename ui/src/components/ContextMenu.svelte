@@ -7,6 +7,7 @@
   import { getContext, tick, untrack } from 'svelte';
   import type { Action, Actions } from '../lib/actions';
   import type { CoreState } from '../lib/core-state.svelte';
+  import { kindName } from '../lib/gist';
   import { t } from '../lib/i18n/index.svelte';
   import { fullName } from '../lib/names.svelte';
   import { FEATURE_ENTRIES, registerFeatureEntries, selectionEntries } from '../lib/menu/actions';
@@ -56,7 +57,7 @@
   const about = $derived.by(() => {
     const picked = core.selection;
     if (menu.open?.about === 'feature') {
-      return picked ? `${fullName(picked.part, picked.feature.id)} · ${picked.feature.kind}` : '';
+      return picked ? `${fullName(picked.part, picked.feature.id)} · ${kindName(picked.feature)}` : '';
     }
     const [first, ...others] = core.selectedRefs;
     if (!first) return '';
