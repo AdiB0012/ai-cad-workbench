@@ -14,7 +14,7 @@ from OCP.BRepExtrema import BRepExtrema_DistShapeShape
 from test_profiles import arc, circle, line, loft
 from test_rebuild import main, part, rect, sketch, stops
 
-from acw_geometry.loft import spline_rows
+from acw_geometry.loft import spline_rows, spline_weights
 from acw_geometry.naming import edges_of
 from acw_geometry.rebuild import Body, rebuild_part, replay
 
@@ -87,6 +87,14 @@ def test_the_spline_keeps_a_constant_a_line_and_a_parabola(curve: Any) -> None:
     values = [curve(t) for t in UNEVEN]
     for i in range(41):
         assert value(UNEVEN, values, i / 40) == pytest.approx(curve(i / 40))
+
+
+def test_the_weights_of_the_spline_give_its_values() -> None:
+    values = [3.0, -1.0, 4.0, 1.0, -5.0, 9.0]
+    places = [a + (b - a) * k / 4 for a, b in zip(UNEVEN, UNEVEN[1:], strict=False)
+              for k in range(4)] + [1.0]
+    assert spline_weights(UNEVEN, spline_rows(UNEVEN), 4) @ values == pytest.approx(
+        [value(UNEVEN, values, t) for t in places])
 
 
 def test_the_spline_bends_without_a_jump() -> None:
@@ -237,8 +245,8 @@ def test_a_loft_that_runs_through_itself_is_refused() -> None:
         loft("l", ["s0", "s1", "s2", "s3"]),
     ))
     assert (err.code, err.detail) == ("KERNEL_FAILED", (
-        "the loft runs through itself; it swings out most between 's1' and 's2', so give it "
-        "straight sides, or make it as lofts that meet at these two"))
+        "the loft runs through itself between 's0' and 's1'; give it straight sides, or make it "
+        "as lofts that meet at these two"))
 
 
 def test_what_the_message_advises_makes_the_loft() -> None:

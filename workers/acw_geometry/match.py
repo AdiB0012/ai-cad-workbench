@@ -13,20 +13,20 @@ one it fails, for two reasons (ACW-226):
   it gives up, or turns the profile round and the loft twists through itself.
 
 So its match counts only when it is whole and every profile runs the same way
-round. Otherwise the profiles are matched here, by the length of their
-outlines: a point goes to the one at the same share of the way round. That
-holds for any profile, however flat, and for one that is not convex, where
-lines from the middle would cross the outline more than once. A corner goes to
-the corner that is clearly beside it, else a new cut meets it. The seam of a
-circle is no corner, so nothing is cut there. Two profiles with deep notches,
-such as a C and a T, can be too unlike for any of this: the sides between
-them would run through each other, and the match is refused.
+round. The profiles are matched here too, by the length of their outlines: a
+point goes to the one at the same share of the way round. That holds for any
+profile, however flat, and for one that is not convex, where lines from the
+middle would cross the outline more than once. A corner goes to the corner that
+is clearly beside it, else a new cut meets it. The seam of a circle is no
+corner, so nothing is cut there. This match takes the place of the kernel's
+where that does not count, or where the loft would run through itself on it
+(ACW-228).
 """
 
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 
 import numpy as np
@@ -37,7 +37,7 @@ from OCP.BRepFill import BRepFill_CompatibleWires
 from OCP.BRepTools import BRepTools_WireExplorer
 from OCP.collections import Sequence_TopoDS_Shape
 from OCP.GCPnts import GCPnts_AbscissaPoint
-from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt, gp_Quaternion, gp_Vec
+from OCP.gp import gp_Quaternion, gp_Vec
 from OCP.TopAbs import TopAbs_FORWARD, TopAbs_REVERSED
 from OCP.TopExp import TopExp
 from OCP.TopoDS import TopoDS, TopoDS_Edge, TopoDS_Vertex, TopoDS_Wire
@@ -53,38 +53,28 @@ BESIDE = 1 / 36
 # How far each corner may move, in turns, where two profiles have as many
 # corners as each other and are joined corner to corner: 45 degrees.
 TWIST = 1 / 8
-# Where the sides between two profiles are looked at: points on each edge, and
-# shares of the way from one profile to the next.
+# Points on each edge that say whether a plane cuts through a profile.
 ALONG_EDGE = 8
-ACROSS = (0.25, 0.5, 0.75)
 # A cut nearer to an end of an edge than this share of it is at that end.
 AT_END = 1e-9
-
-
-class Unlike(Exception):
-    """The sides between profile `gap` and the next one, counted from 0,
-    would run through each other."""
-
-    def __init__(self, gap: int) -> None:
-        super().__init__("two profiles in a row are too unlike")
-        self.gap = gap
 
 
 @dataclass
 class Matched:
     """The profiles cut into the same number of edges, one ring for each, all
     the same way round: edge k of every ring belongs to one side of the loft.
-    `sources[k]` is the edge of the first wire that edge k was cut from.
-    `kernels` says that the match is the kernel's."""
+    `sources[k]` is the edge of the first wire that edge k was cut from."""
 
     rings: list[list[TopoDS_Edge]]
     sources: list[TopoDS_Edge]
-    kernels: bool
 
 
-def match(wires: Sequence[TopoDS_Wire]) -> Matched:
-    """Match closed flat wires that a loft runs through in this order."""
-    return _by_kernel(wires) or _by_length(wires)
+def matches(wires: Sequence[TopoDS_Wire]) -> Iterator[Matched]:
+    """The ways to match closed flat wires that a loft runs through in this
+    order, the one to take first."""
+    if (kernels := _by_kernel(wires)) is not None:
+        yield kernels
+    yield _by_length(wires)
 
 
 def edges_round(wire: TopoDS_Wire) -> list[TopoDS_Edge]:
@@ -147,7 +137,7 @@ def _by_kernel(wires: Sequence[TopoDS_Wire]) -> Matched | None:
         if source is None:
             return None
         sources.append(source)
-    return Matched(rings, sources, True)
+    return Matched(rings, sources)
 
 
 def _senses(rings: Sequence[Sequence[TopoDS_Edge]]) -> list[int]:
@@ -200,12 +190,8 @@ def _by_length(wires: Sequence[TopoDS_Wire]) -> Matched:
         # Closed curves alone still need a place to start.
         corners[0] = [rings[0].start]
     pieces = [_cut(ring, places) for ring, places in zip(rings, _places(corners), strict=True)]
-    matched = Matched([[piece for piece, _ in ring] for ring in pieces],
-                      [source for _, source in pieces[0]], False)
-    for gap, (near, far) in enumerate(zip(matched.rings, matched.rings[1:], strict=False)):
-        if _crossing(near, far):
-            raise Unlike(gap)
-    return matched
+    return Matched([[piece for piece, _ in ring] for ring in pieces],
+                   [source for _, source in pieces[0]])
 
 
 def _rings(rings: list[list[TopoDS_Edge]]) -> list[_Ring]:
@@ -413,60 +399,33 @@ def _piece(edge: TopoDS_Edge, start: tuple[float, TopoDS_Vertex],
     return TopoDS.Edge(piece.Oriented(edge.Orientation()))
 
 
-# ---- Profiles that are too unlike ------------------------------------------
+# ---- Points on the profiles -------------------------------------------------
 
 
-def _crossing(near: Sequence[TopoDS_Edge], far: Sequence[TopoDS_Edge]) -> bool:
-    """Whether straight sides between two matched rings run through each other:
-    whether a ring part of the way between them crosses itself, as seen along
-    the way both of them face."""
-    facing = sum((outline(ring)[1].Normalized() for ring in (near, far)), gp_Vec())
-    if facing.Magnitude() < TOLERANCE_MM:
-        return False
-    plane = gp_Ax2(gp_Pnt(), gp_Dir(facing))
-    axes = np.array([[way.X(), way.Y(), way.Z()]
-                     for way in (plane.XDirection(), plane.YDirection())])
-    a, b = (_points(ring) @ axes.T for ring in (near, far))
-    return any(crosses_itself(a + (b - a) * share) for share in ACROSS)
-
-
-def _points(ring: Sequence[TopoDS_Edge]) -> Floats:
+def points_on(ring: Sequence[TopoDS_Edge], count: int) -> Floats:
+    """`count` points on each edge of a ring, from its start on. The end of an
+    edge is the start of the next."""
     out = []
     for edge in ring:
         curve = BRepAdaptor_Curve(edge)
         first, last = _ends(edge, curve)
-        for i in range(ALONG_EDGE):
-            point = curve.Value(first + (last - first) * i / ALONG_EDGE)
+        for i in range(count):
+            point = curve.Value(first + (last - first) * i / count)
             out.append((point.X(), point.Y(), point.Z()))
     return np.array(out)
 
 
 def cut_through(wires: Sequence[TopoDS_Wire]) -> tuple[int, int] | None:
-    """A profile, counted from 0, and the neighbour of it whose plane cuts
-    through it, or None. Straight sides between two profiles without notches
-    run through each other only where there is such a pair."""
+    """A wire, counted from 0, and the neighbour of it whose plane cuts through
+    it, or None. Straight sides between two profiles without notches run
+    through each other only where there is such a pair."""
     rings = [edges_round(wire) for wire in wires]
     for gap in range(len(rings) - 1):
         for cut, by in ((gap, gap + 1), (gap + 1, gap)):
             middle, area = outline(rings[by])
             normal = area.Normalized()
             base, way = ([v.X(), v.Y(), v.Z()] for v in (middle, normal))
-            off = (_points(rings[cut]) - base) @ way
+            off = (points_on(rings[cut], ALONG_EDGE) - base) @ way
             if off.min() < -TOLERANCE_MM and off.max() > TOLERANCE_MM:
                 return cut, by
     return None
-
-
-def crosses_itself(points: Floats) -> bool:
-    """Whether two sides of a closed polygon cross, not only touch."""
-    ends = np.roll(points, -1, axis=0)
-
-    def beside(p: Floats, q: Floats, others: Floats) -> Floats:
-        """On which side of each line from `p` to `q`, one a row, each of the
-        other points lies, one a column."""
-        way, to = q - p, others[None] - p[:, None]
-        side: Floats = way[:, None, 0] * to[..., 1] - way[:, None, 1] * to[..., 0]
-        return side
-
-    apart = beside(points, ends, points) * beside(points, ends, ends) < -AT_END
-    return bool((apart & apart.T).any())

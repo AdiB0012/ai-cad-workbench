@@ -113,7 +113,7 @@ from acw_geometry.loft import (
     smooth_loft,
     straight_loft,
 )
-from acw_geometry.match import Unlike, cut_through
+from acw_geometry.match import cut_through
 from acw_geometry.mesh import tessellate, write
 from acw_geometry.naming import (
     BuilderHistory,
@@ -893,9 +893,28 @@ def do_revolve(replay: Replay, f: dict[str, Any]) -> None:
     combine(replay, fid, f.get("body", "main"), f["operation"], tool, names)
 
 
-# What helps where the sides of a loft would run through each other.
-STRAIGHTER = "give it straight sides, or make it as lofts that meet at these two"
-NOTCHES = "loft the profiles without their notches, and cut those with a loft of their own"
+def _runs_through_itself(err: RunsThroughItself, ids: Sequence[str],
+                         wires: Sequence[TopoDS_Wire]) -> str:
+    """Which profiles of a loft make it run through itself, and what helps."""
+    near, far = ids[err.first], ids[err.first + 1]
+    beyond, last = ids[err.second], ids[err.second + 1]
+    alone = err.first == err.second
+    if err.straight:
+        helps = "give it straight sides"
+        if alone:
+            helps += ", or make it as lofts that meet at these two"
+        return f"the loft runs through itself between {near!r} and {last!r}; {helps}"
+    pair = cut_through(wires[err.first:err.second + 2])
+    if pair is not None:
+        cut, by = (ids[err.first + k] for k in pair)
+        return (f"the loft runs through itself; the plane of {by!r} cuts through {cut!r}, so "
+                "move or turn one of them until it does not")
+    if alone:
+        return (f"loft profiles {near!r} and {far!r} are too unlike: the sides between them "
+                "would run through each other; loft the profiles without their notches, and cut "
+                "those with a loft of their own")
+    return (f"the loft runs through itself: the sides from {near!r} to {far!r} meet those from "
+            f"{beyond!r} to {last!r}; move these profiles apart, or make it as separate lofts")
 
 
 def do_loft(replay: Replay, f: dict[str, Any]) -> None:
@@ -935,15 +954,8 @@ def do_loft(replay: Replay, f: dict[str, Any]) -> None:
                            f"the same side of {ids[err.at]!r}, so the loft would run back "
                            "through itself; put the profiles in the order the loft runs "
                            "through them") from err
-    except Unlike as err:
-        raise RebuildError("KERNEL_FAILED", fid,
-                           f"loft profiles {ids[err.gap]!r} and {ids[err.gap + 1]!r} are too "
-                           f"unlike: the sides between them would run through each other; {NOTCHES}"
-                           ) from err
     except RunsThroughItself as err:
-        raise RebuildError("KERNEL_FAILED", fid,
-                           f"the loft runs through itself between {ids[err.gap]!r} and "
-                           f"{ids[err.gap + 1]!r}; {STRAIGHTER}") from err
+        raise RebuildError("KERNEL_FAILED", fid, _runs_through_itself(err, ids, wires)) from err
     except (LoftError, Standard_Failure) as err:
         raise RebuildError("KERNEL_FAILED", fid, f"the loft failed: {err}") from err
     names = Names()
@@ -960,25 +972,19 @@ def do_loft(replay: Replay, f: dict[str, Any]) -> None:
     if abs(volume) <= MIN_VOLUME_MM3:
         raise RebuildError("INVALID_INPUT", fid,
                            "the profiles span no volume; place them on different planes")
-    # A surface that runs through itself can enclose less than nothing, or
-    # count all of space as its inside. The check of the shape passes both,
-    # since it looks at each face by itself.
-    crossed = volume < 0
-    if not crossed:
+    # Whatever else is wrong with it, a loft encloses more than nothing and not
+    # all of space. The check of the shape passes both, since it looks at each
+    # face by itself.
+    broken = volume < 0
+    if not broken:
         _check(tool, fid)
         space = BRepClass3d_SolidClassifier(tool)
         space.PerformInfinitePoint(PLACE_MM)
-        crossed = space.State() == TopAbs_IN
-    if crossed:
-        helps = NOTCHES
-        if swing is not None:
-            helps = (f"it swings out most between {ids[swing.gap]!r} and {ids[swing.gap + 1]!r}, "
-                     f"so {STRAIGHTER}")
-        elif (pair := cut_through(wires)) is not None:
-            cut, by = pair
-            helps = (f"the plane of {ids[by]!r} cuts through {ids[cut]!r}, so move or turn one "
-                     "of them until it does not")
-        raise RebuildError("KERNEL_FAILED", fid, f"the loft runs through itself; {helps}")
+        broken = space.State() == TopAbs_IN
+    if broken:
+        raise RebuildError("KERNEL_FAILED", fid,
+                           "the loft encloses no space; move its profiles further apart, or make "
+                           "it as separate lofts")
     combine(replay, fid, f.get("body", "main"), f["operation"], tool, names)
 
 

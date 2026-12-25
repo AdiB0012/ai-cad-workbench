@@ -105,6 +105,8 @@ export function fixText(part: string, fix: Fix, t: Translate): string {
       return t('fix.join', { sizes: sizes(fix.sizes) });
     case 'grow':
       return t('fix.grow', { face: fix.face, mm: numberText(fix.by_mm) });
+    case 'straighten':
+      return t('fix.straighten', { feature: name(fix.feature) });
     case 'repick':
       return t('fix.repick', { features: listed(fix.features.map(name)), face: fix.face, reference: fix.reference });
     case 'all_pieces':

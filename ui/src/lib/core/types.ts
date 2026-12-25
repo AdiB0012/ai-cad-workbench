@@ -1018,6 +1018,8 @@ export type FixAction =
   // For two sides of a part that meet only along an edge (F-101): other sizes, or more material at one side of a drawn rectangle.
   | { kind: 'join'; sizes: FixSize[] }
   | { kind: 'grow'; face: string; by_mm: number }
+  // For a smooth loft that runs through itself (F-101).
+  | { kind: 'straighten'; feature: string }
   // For what a print check finds (F-505).
   | { kind: 'roof'; holes: string[]; shape: 'teardrop' | 'flat' }
   | { kind: 'chamfer'; fillets: string[] }

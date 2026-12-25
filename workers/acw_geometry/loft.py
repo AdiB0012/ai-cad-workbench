@@ -45,17 +45,13 @@ from OCP.TopAbs import TopAbs_FORWARD, TopAbs_REVERSED
 from OCP.TopoDS import TopoDS, TopoDS_Edge, TopoDS_Face, TopoDS_Shape, TopoDS_Solid, TopoDS_Wire
 
 from acw_geometry import stitch
-from acw_geometry.match import Matched, crosses_itself, edges_round, match, outline
+from acw_geometry.crossing import Floats, Net, crossing
+from acw_geometry.match import Matched, edges_round, matches, outline, points_on
 from acw_geometry.stitch import TOLERANCE_MM
 from acw_geometry.swing import Swing, worst_swing
 
 # How many points on each curve of a section say how far apart two sections lie.
 SPREAD = 16
-# Where a smooth loft is looked at for a surface that crosses itself: rings in
-# each gap, and points round each ring, with at least so many on each face.
-HEIGHTS = 15
-AROUND = 64
-AROUND_FACE = 8
 
 
 class LoftError(Exception):
@@ -80,12 +76,13 @@ class DoublesBack(LoftError):
 
 
 class RunsThroughItself(LoftError):
-    """A smooth surface crosses itself between section `gap` and the next one,
-    counted from 0."""
+    """The sides from section `first` to the next run through those from section
+    `second` to the next, counted from 0: the same two sections where one
+    stretch crosses itself. `straight` says that straight sides would not."""
 
-    def __init__(self, gap: int) -> None:
+    def __init__(self, first: int, second: int, straight: bool) -> None:
         super().__init__("the loft runs through itself")
-        self.gap = gap
+        self.first, self.second, self.straight = first, second, straight
 
 
 @dataclass
@@ -212,10 +209,10 @@ def _points(curve: Geom_BSplineCurve) -> list[gp_Pnt]:
     return [curve.Pole(i) for i in range(1, curve.NbPoles() + 1)]
 
 
-def _spread(curve: Geom_BSplineCurve) -> list[gp_Pnt]:
+def _spread(curve: Geom_BSplineCurve, count: int) -> list[gp_Pnt]:
     """Points spread evenly over the curve. Its end is the start of the next."""
     first, last = curve.FirstParameter(), curve.LastParameter()
-    return [curve.Value(first + (last - first) * i / SPREAD) for i in range(SPREAD)]
+    return [curve.Value(first + (last - first) * i / count) for i in range(count)]
 
 
 def _parameters(sections: Sequence[Sequence[gp_Pnt]]) -> list[float]:
@@ -281,33 +278,57 @@ def _swing(surfaces: Sequence[Geom_BSplineSurface], at: Sequence[float]) -> Swin
         return None
 
 
-def _crossing(surfaces: Sequence[Geom_BSplineSurface], at: Sequence[float]) -> int | None:
-    """The first gap between two sections where the surface runs through
-    itself, or None. A thin loft can swing out so far that its two long sides
-    pass through each other. A ring round the loft crosses itself there."""
-    count = max(AROUND_FACE, AROUND // len(surfaces))
+def _straight_net(matched: Matched) -> Net:
+    """The net over the straight sides between matched sections."""
+    def net(points: int, rings: int) -> Floats:
+        sections = np.array([points_on(ring, points) for ring in matched.rings])
+        near, far = sections[:-1, None], sections[1:, None]
+        shares = np.arange(rings)[None, :, None, None] / rings
+        between = (near + (far - near) * shares).reshape(-1, *sections.shape[1:])
+        return np.concatenate([between, sections[-1:]])
+    return net
+
+
+def _smooth_net(strips: Sequence[Sequence[Geom_BSplineCurve]], at: Sequence[float],
+                rows: Sequence[Sequence[float]]) -> Net:
+    """The net over the smooth surface through `strips`. A line along the loft
+    is the spline through its points on the sections, as the control points
+    are, so no surface has to be asked."""
+    def net(points: int, rings: int) -> Floats:
+        sections = np.array([[(p.X(), p.Y(), p.Z()) for strip in strips
+                              for p in _spread(strip[i], points)] for i in range(len(at))])
+        return np.tensordot(spline_weights(at, rows, rings), sections, axes=1)
+    return net
+
+
+def spline_weights(at: Sequence[float], rows: Sequence[Sequence[float]], count: int) -> Floats:
+    """The spline of `spline_rows`, `rows`, as weights of the values: one row for
+    each of `count` places in every gap, from its start on, and one for the end
+    (de Boor's algorithm)."""
+    knots = [at[0]] * 3 + list(at) + [at[-1]] * 3
+    out = []
     for gap, (near, far) in enumerate(zip(at, at[1:], strict=False)):
-        for k in range(1, HEIGHTS + 1):
-            along = near + (far - near) * k / (HEIGHTS + 1)
-            ring = []
-            for surface in surfaces:
-                first, last = surface.UKnot(1), surface.UKnot(surface.NbUKnots())
-                for i in range(count):
-                    point = surface.Value(first + (last - first) * i / count, along)
-                    ring.append((point.X(), point.Y(), point.Z()))
-            points = np.array(ring)
-            points -= points.mean(axis=0)
-            # Seen square to the plane that the ring lies in, or nearly so.
-            _, _, axes = np.linalg.svd(points, full_matrices=False)
-            if crosses_itself(points @ axes[:2].T):
-                return gap
-    return None
+        last = gap == len(at) - 2
+        t = near + (far - near) * np.arange(count + last)[:, None] / count
+        points = [np.array(row) for row in rows[gap:gap + 4]]
+        for step in (1, 2, 3):
+            for j in range(3, step - 1, -1):
+                low, high = knots[gap + j], knots[gap + j + 4 - step]
+                share = (t - low) / (high - low)
+                points[j] = (1 - share) * points[j - 1] + share * points[j]
+        out.append(points[3])
+    return np.concatenate(out)
 
 
 def straight_loft(wires: Sequence[TopoDS_Wire], asked: Sequence[TopoDS_Edge]) -> Loft:
     """The kernel's loft through closed wires, with straight sides from each
     one to the next and a flat cap at each end. `asked` as in `smooth_loft`."""
-    matched = match(wires)
+    for matched in matches(wires):
+        crossed = crossing(_straight_net(matched), len(matched.sources))
+        if crossed is None:
+            break
+    else:
+        raise RunsThroughItself(*crossed, straight=False)
     builder = BRepOffsetAPI_ThruSections(True, True)
     # The kernel would match the wires again.
     builder.CheckCompatibility(False)
@@ -343,12 +364,19 @@ def smooth_loft(wires: Sequence[TopoDS_Wire], start: gp_Pln, end: gp_Pln,
     `asked` the edges of the first wire whose side faces the caller names.
     """
     _in_order(wires)
-    matched = match(wires)
-    count = len(matched.sources)
-    strips = _strips(matched.rings)
-    at = _parameters([[p for strip in strips for p in _spread(strip[i])]
-                      for i in range(len(wires))])
-    rows = spline_rows(at)
+    straight = False
+    for matched in matches(wires):
+        count = len(matched.sources)
+        strips = _strips(matched.rings)
+        at = _parameters([[p for strip in strips for p in _spread(strip[i], SPREAD)]
+                          for i in range(len(wires))])
+        rows = spline_rows(at)
+        crossed = crossing(_smooth_net(strips, at, rows), count)
+        if crossed is None:
+            break
+        straight = straight or crossing(_straight_net(matched), count) is None
+    else:
+        raise RunsThroughItself(*crossed, straight=straight)
     knots, mults = stitch.doubles(at), stitch.ints([4] + [1] * (len(at) - 2) + [4])
 
     # `nets[k][i]` holds the control points along the loft that start at
@@ -370,8 +398,6 @@ def smooth_loft(wires: Sequence[TopoDS_Wire], start: gp_Pln, end: gp_Pln,
             stitch.ints([section.Multiplicity(i) for i in across]), mults, section.Degree(), 3)
         surfaces.append(surface)
         faces.append(stitch.side(surface, firsts[k], lasts[k], rails[k], rails[(k + 1) % count]))
-    if not matched.kernels and (gap := _crossing(surfaces, at)) is not None:
-        raise RunsThroughItself(gap)
 
     try:
         caps = [stitch.cap(start, firsts, TopAbs_REVERSED), stitch.cap(end, lasts, TopAbs_FORWARD)]
