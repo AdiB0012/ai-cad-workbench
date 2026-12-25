@@ -3,7 +3,7 @@ import MENU_TOOLS from '../core/mock-tools.json';
 import { mockSuggested } from '../core/mock-joints';
 import type { AddedJoint, JointKind, JointOption, MenuTool, PartMesh, PartView, Selected } from '../core/types';
 import { setLocale } from '../i18n/index.svelte';
-import { afterwards, asks, freeJointId, holds, inputFor, listed, mm, MOST_PLACES, needs, pickedOf, whyNot, type Typed } from './choice';
+import { afterwards, asks, freeJointId, holds, inputFor, listed, mm, MOST_PLACES, needs, pickedOf, supports, supportWhy, whyNot, type Typed } from './choice';
 import { jointPicture, PICTURED } from './pictures';
 import { apart, offersJoints, startOf, wrongFace } from './pieces';
 
@@ -112,9 +112,10 @@ describe('the choice of a joint', () => {
         expect(u! >= x && u! <= x + width && v! >= y && v! <= y + height, `${kind} at ${u} ${v}`).toBe(true);
       }
     }
-    // The key is drawn as a part of its own, the screws as metal.
+    // The key and the pins are drawn as parts of their own, the screws as metal.
     const roles = (kind: JointKind) => new Set(jointPicture(kind).shapes.map((shape) => shape.role));
     expect(roles('bow_tie')).toContain('key');
+    expect(roles('pins')).toContain('key');
     expect(roles('screw_flange')).toContain('metal');
     expect(MOST_PLACES).toBe(JOINT.count.maximum);
   });
@@ -129,7 +130,7 @@ describe('the choice of a joint', () => {
 
   it('keeps the pick while it fits, and shows the recommended kind otherwise', () => {
     expect(pickedOf(cut(), null)?.kind).toBe('screw_flange');
-    expect(pickedOf(cut(false), null)?.kind).toBe('scarf');
+    expect(pickedOf(cut(false), null)?.kind).toBe('pins');
     expect(pickedOf(cut(), 'lap')?.kind).toBe('lap');
     expect(pickedOf(cut(), 'v_guide')?.kind).toBe('screw_flange');
     expect(pickedOf(listed(cut(true), true), 'lap')?.kind).toBe('screw_flange');
@@ -147,10 +148,29 @@ describe('the choice of a joint', () => {
     expect(needs(joint('screw_flange'))).toBe('screws and heat inserts');
     expect(needs(joint('dovetail'))).toBe('nothing');
     expect(needs(joint('bow_tie'))).toContain(', ');
+    expect(needs(joint('pins'))).toBe('printed pins, glue');
     expect(whyNot(joint('v_guide'), 5)).toBe('The cut is 5 mm thick. This joint needs 8 mm.');
     expect(whyNot({ ...joint('v_guide'), why_not: 'too_thick', most_mm: 12.5 }, 20)).toContain('12.5 mm');
     expect(whyNot({ ...joint('v_guide'), why_not: 'no_access' }, 5)).toBe('A screwdriver does not reach the screws.');
     expect(whyNot({ ...joint('v_guide'), why_not: null } as unknown as JointOption, 5)).toBe('It does not fit this cut.');
+  });
+
+  it('says which piece needs support as it lies, on the side of the cut that is chosen (F-504)', () => {
+    expect((['screw_flange', 'pins', 'lap', 'tongue_groove'] as const).map((kind) => supports(joint(kind), false))).toEqual([[], [], ['a'], ['a', 'b']]);
+    // A kind with no other side stays as it is when the box for it is ticked.
+    expect((['screw_flange', 'pins', 'lap', 'tongue_groove'] as const).map((kind) => supports(joint(kind), true))).toEqual([['a', 'b'], [], ['b'], ['a', 'b']]);
+    // One that does not fit says nothing.
+    expect(supports(joint('v_guide'), false)).toEqual([]);
+
+    const why = (kind: JointKind, flip: boolean) => supportWhy(joint(kind), flip, A, B);
+    expect(why('screw_flange', false)).toBe('');
+    expect(why('lap', false)).toBe('As Front lies on the plate, this joint needs support on it.');
+    expect(why('lap', true)).toBe('As Rear lies on the plate, this joint needs support on it.');
+    expect(why('screw_flange', true)).toBe('As the two pieces lie on the plate, this joint needs support on both. Without “Other side” it needs none.');
+    // The other side is named only where it helps.
+    const other = { ...joint('lap'), needs_support_flipped: [] };
+    expect(supportWhy(other, false, A, B)).toMatch(/With “Other side” it needs none\.$/);
+    expect(why('tongue_groove', false)).toBe('As the two pieces lie on the plate, this joint needs support on both.');
   });
 
   it('writes a length as the window\'s language does', () => {
@@ -210,11 +230,14 @@ describe('the call that adds a joint', () => {
       print: [{ part: 'joint_1_key', count: 2 }],
       glue: 'for_strength',
       adds_mm: 0,
+      needs_support: [],
     } as unknown as AddedJoint;
     expect(afterwards(built, A, B)).toEqual(['To print as well: 2 × Joint 1 key.', expect.stringContaining('without glue')]);
     const nothing = afterwards({ ...built, print: [], glue: 'none', adds_mm: 3, adds_b_mm: 4 }, A, B);
     expect(nothing).toHaveLength(3);
     expect(nothing[1]).toBe('Front got 3 mm longer.');
     expect(nothing[2]).toBe('Rear got 4 mm longer.');
+    const hanging = afterwards({ ...built, print: [], glue: 'needed', needs_support: ['b'] }, A, B);
+    expect(hanging[0]).toBe('Print Rear with supports: the joint hangs over as the part lies.');
   });
 });

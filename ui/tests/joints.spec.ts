@@ -72,7 +72,16 @@ test('the picker finds the other half, recommends a joint and builds both sides 
   await expect(kinds(page).locator('label').last()).toContainText('The cut is 5 mm thick. This joint needs 8 mm.');
   const about = picker(page).getByRole('region', { name: 'Screw flange' });
   await expect(about).toContainText('screws and heat inserts');
-  await expect(about).toContainText('Floor front gets 4.5 mm longer.');
+  await expect(about).toContainText('Floor front gets 2 mm longer.');
+  // F-504: what needs support says so before it is added, and the flange as it stands needs none.
+  await expect(kinds(page).getByText('Needs support')).toHaveCount(4);
+  await expect(kinds(page).locator('[data-joint="screw_flange"]')).not.toContainText('Needs support');
+  await expect(about).toContainText('Up to M4, the holes print without support.');
+  await about.getByLabel('Other side').check();
+  await expect(kinds(page).locator('[data-joint="screw_flange"]')).toContainText('Needs support');
+  await expect(about).toContainText('this joint needs support on both. Without “Other side” it needs none.');
+  await about.getByLabel('Other side').uncheck();
+  await expect(about).not.toContainText('needs support');
 
   await about.getByLabel('How many').fill('3');
   await about.getByLabel('Fit').selectOption('loose');
@@ -113,13 +122,14 @@ test('what the user needs changes the list and the recommendation, and the piece
   const apart = picker(page).getByRole('radiogroup', { name: 'Must the pieces come apart again?' });
 
   await apart.getByRole('radio', { name: 'No, glue is fine' }).check();
-  await expect(kinds(page).getByRole('radio', { name: /Scarf joint/ })).toBeChecked();
+  await expect(kinds(page).getByRole('radio', { name: /Alignment pins/ })).toBeChecked();
+  await expect(picker(page).getByRole('region', { name: 'Alignment pins' })).toContainText('printed pins, glue');
   // The last answer stands until the core has given the next one.
   const answer = await page.evaluateHandle(() => window.__acwMockCore!.hold('read_call'));
   await apart.getByRole('radio', { name: 'Yes' }).check();
   await expect(kinds(page)).toHaveAttribute('aria-busy', 'true');
   await expect(picker(page)).not.toContainText('No joint fits this cut');
-  await expect(picker(page).getByRole('region', { name: 'Scarf joint' })).toBeVisible();
+  await expect(picker(page).getByRole('region', { name: 'Alignment pins' })).toBeVisible();
   await expect(picker(page).getByRole('button', { name: 'Add the joint' })).toBeDisabled();
   await answer.evaluate((release) => release());
   await expect(kinds(page).getByRole('radio', { name: /Screw flange/ })).toBeChecked();
@@ -128,18 +138,23 @@ test('what the user needs changes the list and the recommendation, and the piece
   await expect(kinds(page).getByRole('radio', { name: /Lap joint/ })).toHaveCount(0);
 
   await apart.getByRole('radio', { name: 'No, glue is fine' }).check();
-  await expect(kinds(page).getByRole('radio', { name: /Scarf joint/ })).toBeChecked();
+  await expect(kinds(page).getByRole('radio', { name: /Alignment pins/ })).toBeChecked();
+  await kinds(page).getByRole('radio', { name: /Scarf joint/ }).check();
   const scarf = picker(page).getByRole('region', { name: 'Scarf joint' });
   await expect(scarf).toContainText('glue');
   // It runs along the whole seam, so there is no number of places to choose.
   await expect(scarf.getByLabel('How many')).toHaveCount(0);
   await expect(scarf.getByLabel('Screw')).toHaveCount(0);
+  await expect(scarf).toContainText('As Floor front lies on the plate, this joint needs support on it.');
   await scarf.getByLabel('Other side').check();
+  await expect(scarf).toContainText('As Floor rear lies on the plate, this joint needs support on it.');
 
   await picker(page).getByRole('button', { name: 'Swap the pieces' }).click();
-  await expect(scarf).toContainText('Floor rear gets 11.2 mm longer.');
+  await expect(scarf).toContainText('Floor rear gets 10.45 mm longer.');
   await picker(page).getByRole('button', { name: 'Add the joint' }).click();
-  await expect(page.getByRole('dialog', { name: 'Scarf joint added' })).toContainText('Glue the pieces');
+  const after = page.getByRole('dialog', { name: 'Scarf joint added' });
+  await expect(after).toContainText('Glue the pieces');
+  await expect(after).toContainText('Print Floor front with supports');
   expect(await sent(page, 'edit_call', 'add_joint')).toMatchObject([{ input: { a: REAR, b: FRONT, kind: 'scarf', flip: true } }]);
 });
 

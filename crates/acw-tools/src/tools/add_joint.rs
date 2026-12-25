@@ -26,7 +26,7 @@ pub struct AddJointInput {
     /// The joint's id; its features' ids start with it.
     pub id: Id,
     pub intent: Intent,
-    /// The piece with the pins, tails or tabs.
+    /// The piece with the tails or tabs.
     pub a: Piece,
     /// The piece they go into.
     pub b: Piece,

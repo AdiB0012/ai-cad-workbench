@@ -100,17 +100,23 @@ const SOLIDS: Record<JointKind, () => Solid[]> = {
         round('metal', y - 3, thin + 5, 1.4, -13, -4.5),
         lug('a', -4.5, y),
         round('metal', y - 3, thin + 5, 1.4, 0, 6),
-        round('a', y + 4, thin + 5, 1.5, 0, 4),
+        // The cone that lines the two lugs up.
+        { ...round('a', y + 4, thin + 5, 3, 0, 2.4), tip: circle([y + 4, thin + 5], 1) },
       ]),
       plate('b', rect(APART, 0, REACH + APART, WIDTH), 0, thin),
       ...[far, near].map((y) => lug('b', APART, y)),
     ];
   },
-  pins: () => [
-    plate('a', rect(-REACH, 0, 0, WIDTH)),
-    ...[0.2, 0.5, 0.8].map((y) => round('a', WIDTH * y, THICK / 2, 2.2, 0, 8)),
-    plate('b', rect(APART, 0, REACH + APART, WIDTH)),
-  ],
+  pins: () => {
+    const [r, z] = [2.2, THICK / 2];
+    return [
+      plate('a', rect(-REACH, 0, 0, WIDTH)),
+      ...TWO.map((y): Solid => ({ role: 'a', pocket: circle([y, z], r + 0.3), axis: 0, top: 0, floor: -6 })),
+      // The pins lie loose between the holes, each on the flat it prints on.
+      ...TWO.map((y): Solid => ({ role: 'key', axis: 0, outline: arc([y, z], r, -44, 224, 22), from: 3, to: 13 })),
+      plate('b', rect(APART, 0, REACH + APART, WIDTH)),
+    ];
+  },
   glue_tabs: () => {
     const thin = 2.6;
     return [
