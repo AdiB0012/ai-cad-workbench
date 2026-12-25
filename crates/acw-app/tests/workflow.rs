@@ -537,8 +537,10 @@ fn a_rib_on_the_wrong_side() -> Vec<(String, Vec<u8>)> {
 
     chats.turn(&run, "chat_send", json!({ "text": "How thick is it?" }));
     let planned = chats.turn(&run, "chat_send", json!({ "text": "Check it again." }));
+    // Nothing changed: no picture, and nothing to accept or reject (F-205).
     let left = approve(planned);
-    assert_eq!(left["waiting"], "review", "{left}");
+    assert_eq!(left["waiting"], Value::Null, "{left}");
+    assert_eq!(left["plans"][1]["state"], "unchanged", "{left}");
     assert_eq!(left["plans"][1]["seen"], Value::Null, "{left}");
     assert_eq!(looked(&left).len(), 2, "{left}");
     let after: Vec<usize> = model.requests()[6..]
