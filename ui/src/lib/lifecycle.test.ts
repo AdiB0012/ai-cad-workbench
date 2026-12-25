@@ -5,6 +5,7 @@ import { lifecycleLabel, lifecycleTitle } from './lifecycle';
 
 const life = (status: LifecycleStatus, more: Partial<Lifecycle> = {}): Lifecycle => ({
   status,
+  failures: 0,
   warnings: 0,
   accepted: 0,
   failed: false,
@@ -38,6 +39,15 @@ describe('the lifecycle status beside a part (F-900)', () => {
       'A print of this version is recorded. Check findings are open. The print stands, but fix them before you print again.',
     );
     expect(lifecycleTitle(life('fit_confirmed', { warnings: 2 }), t)).not.toContain('Modeled');
+  });
+
+  it('counts failures and warnings apart (ACW-216)', () => {
+    expect(lifecycleLabel(life('modeled', { failures: 1, warnings: 1 }), t)).toBe('Modeled · 1 failure, 1 warning');
+    expect(lifecycleLabel(life('modeled', { failures: 2, warnings: 3, accepted: 1 }), t)).toBe('Modeled · 2 failures, 3 warnings · 1 accepted');
+    expect(lifecycleLabel(life('modeled', { failures: 1 }), t)).toBe('Modeled · 1 failure');
+    expect(lifecycleTitle(life('modeled', { failures: 1 }), t)).toContain('hold the part at Modeled');
+    setLocale('de');
+    expect(lifecycleLabel(life('modeled', { failures: 1, warnings: 1 }), t)).toBe('Modelliert · 1 Fehler, 1 Warnung');
   });
 
   it('counts the warnings the user accepted, which hold nothing (F-900)', () => {

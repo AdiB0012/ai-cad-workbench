@@ -44,6 +44,7 @@ pub mod problems;
 pub mod project_plan;
 pub mod rebuild_time;
 pub mod recent;
+pub mod refusal;
 pub mod report;
 pub mod scrub;
 pub mod selection;

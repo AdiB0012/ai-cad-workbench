@@ -13,7 +13,7 @@
   import type { Actions } from '../lib/actions';
   import type { FeatureView } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
-  import { gistText } from '../lib/gist';
+  import { gistText, kindName } from '../lib/gist';
   import { t } from '../lib/i18n/index.svelte';
   import { menuPoint, type EditMenu } from '../lib/menu/edit-menu.svelte';
   import { changedFeatures, openedPart } from '../lib/project-tree';
@@ -46,7 +46,7 @@
   function says(feature: FeatureView): string {
     const change = changes?.get(feature.id);
     return [
-      feature.gist ? gistText(feature.gist) : feature.kind,
+      feature.gist ? gistText(feature.gist) : kindName(feature),
       ...(feature.suppressed ? [t('feature.suppressedMark')] : []),
       ...(feature.intent ? [] : [t('feature.noReasonMark')]),
       ...(change === undefined ? [] : [t(change === 'removed' ? 'feature.removedMark' : 'feature.changedMark')]),

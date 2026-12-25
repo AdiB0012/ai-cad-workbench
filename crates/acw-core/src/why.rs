@@ -1,0 +1,89 @@
+//! Why a typed value is refused, as data (F-107, NF-19).
+//!
+//! An [`Error`] says it in English, for the assistant and the logs. The
+//! window says it in the user's language, so it gets the reason in parts and
+//! never reads it out of the message.
+
+use serde::Serialize;
+
+use crate::error::Error;
+use crate::units::Dimension;
+
+/// What is wrong with a value. A number is written as the core reads it, in
+/// millimetres or degrees.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Why {
+    /// A length that must be above zero is `value`, in mm.
+    NotAboveZero { value: String },
+    /// An angle that must be above 0 and at most 360 deg is `value`.
+    NotATurn { value: String },
+    /// A count is `value`, which is no whole number of 1 or more.
+    NotACount { value: String },
+    /// A polygon cannot have that many sides.
+    NotSides { least: u32, most: u32 },
+    /// A corner radius does not fit its rectangle; `largest` does, in mm.
+    RadiusTooLarge { largest: String },
+    /// The text is no value and no expression.
+    NotReadable,
+    /// The expression names a parameter that does not exist.
+    NoParameter { name: String },
+    /// The value has the wrong unit for its place, which takes `needs`.
+    WrongUnit { needs: Needs },
+    /// The expression adds or compares values with different units.
+    MixedUnits,
+    /// A function got the wrong number or kind of values.
+    BadArguments { function: String },
+    /// No number comes out, as after a division by zero.
+    NoNumber,
+    /// The parameters of `names` depend on each other, in a loop.
+    Loop { names: Vec<String> },
+    /// A field that takes one of a few words got another one.
+    NotAChoice { choices: Vec<String> },
+    /// It uses a parameter that has an error itself.
+    Upstream { name: String },
+}
+
+/// What a place takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Needs {
+    Length,
+    Angle,
+    /// A number without a unit.
+    Number,
+}
+
+impl Why {
+    /// What an expression's error says about the value it was typed for.
+    /// `None` for an error that is about no value.
+    pub fn of(err: &Error) -> Option<Self> {
+        Some(match err {
+            Error::Feature { why, .. }
+            | Error::Skeleton { why, .. }
+            | Error::Placement { why, .. } => return why.as_deref().cloned(),
+            Error::Parse { .. } => Self::NotReadable,
+            Error::UnknownName { name } => Self::NoParameter { name: name.clone() },
+            Error::UnitMismatch { .. } => Self::MixedUnits,
+            Error::WrongDimension { expected, .. } => Self::WrongUnit {
+                needs: match *expected {
+                    Dimension::LENGTH => Needs::Length,
+                    Dimension::ANGLE => Needs::Angle,
+                    Dimension::NONE => Needs::Number,
+                    _ => return None,
+                },
+            },
+            Error::WrongArguments { function, .. } => Self::BadArguments {
+                function: (*function).to_string(),
+            },
+            Error::DivisionByZero | Error::NotFinite | Error::PowerOutOfRange => Self::NoNumber,
+            Error::Cycle { path } => Self::Loop {
+                names: path.clone(),
+            },
+            Error::Upstream { failed } => Self::Upstream {
+                name: failed.clone(),
+            },
+            _ => return None,
+        })
+    }
+}

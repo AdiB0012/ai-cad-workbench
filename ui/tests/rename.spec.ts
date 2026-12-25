@@ -163,7 +163,7 @@ test('a feature is renamed from its menu, by F2 and by a double-click on its nam
   await page.keyboard.press('Escape');
   // Elsewhere in the row a double-click edits the feature, as before.
   await feature(page, 'motor_mount.base').getByText('extrude').dblclick();
-  await expect(panel(page).getByRole('textbox', { name: 'profile of Motor mount · Base' })).toBeFocused();
+  await expect(panel(page).getByRole('textbox', { name: 'Sketch of Motor mount · Base' })).toBeFocused();
   expect((await sent(page)).map((c) => (c as { input: unknown }).input)).toEqual([
     { part: 'motor_mount', id: 'bolt_holes', name: 'Schraubenlöcher' },
     { part: 'motor_mount', id: 'corners', name: 'Schraubenlöcher' },

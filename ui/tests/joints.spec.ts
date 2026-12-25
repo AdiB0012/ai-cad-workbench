@@ -188,7 +188,7 @@ test('two faces picked on two parts open the picker, and a refusal shows in it',
   // What the tool refuses, it says in the dialog, and nothing is lost.
   await picker(page).getByLabel('Name').fill('Joint 1');
   await picker(page).getByRole('button', { name: 'Add the joint' }).click();
-  await expect(picker(page).getByRole('status')).toContainText('an id is lower case letters');
+  await expect(picker(page).getByRole('status')).toContainText('Refused: An id is lower case letters');
   await expect(picker(page).getByLabel('Name')).toHaveValue('Joint 1');
   await picker(page).getByLabel('Name').fill('seam');
   await expect(picker(page).getByRole('status')).toHaveCount(0);

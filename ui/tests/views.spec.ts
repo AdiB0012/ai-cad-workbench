@@ -452,7 +452,7 @@ test('the ghost of a hidden part takes no room in the cut or the view', async ({
 test('another fix for a hidden part shows it again (F-214)', async ({ page }) => {
   await openProject(page, 'gearbox');
   await project(page).getByRole('option', { name: /Corners/ }).click();
-  const radius = project(page).getByRole('textbox', { name: 'radius_mm of Motor mount · Corners' });
+  const radius = project(page).getByRole('textbox', { name: 'Radius (mm) of Motor mount · Corners' });
   await radius.fill('30');
   await radius.press('Enter');
   const previews = page.getByRole('region', { name: 'Guided recovery' }).getByRole('button', { name: 'Preview fix' });

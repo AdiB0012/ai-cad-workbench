@@ -8,7 +8,7 @@
   import type { Actions } from '../lib/actions';
   import type { Failure, ModelProvider, Price } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
-  import { costOf, count, monthName, price as priceText, usd } from '../lib/costs';
+  import { costOf, count, monthName, price as priceText, usedOf } from '../lib/costs';
   import { failureMessage, t } from '../lib/i18n/index.svelte';
   import { modelLabel, sourceName } from '../lib/project-actions';
   import ActionButton from './ActionButton.svelte';
@@ -184,7 +184,7 @@
         {@render field('budget', t('costs.budgetNone'))}
         {#if own.budget}
           <span class={['muted', own.budget.state !== 'ok' && 'warn']} data-testid={`budget-${provider}`}>
-            {t('costs.used', { used: usd(own.budget.used_usd) })}
+            {t('costs.used', { used: usedOf(own.budget.used_usd, own.budget.allowed_usd) })}
           </span>
         {/if}
       </div>

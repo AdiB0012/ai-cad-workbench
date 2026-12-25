@@ -14,6 +14,7 @@
   import { failureText, fateText, fixedPart, fixText, stepText, touchingFaces } from '../lib/fixes';
   import { t } from '../lib/i18n/index.svelte';
   import { partName } from '../lib/names.svelte';
+  import { plainMessage, reasonText } from '../lib/refusal';
   import ActionButton from './ActionButton.svelte';
   import Icon from './Icon.svelte';
   import PreviewList from './PreviewList.svelte';
@@ -90,7 +91,7 @@
     {#if finding}<p class="what">{resultDetail(finding.result)}</p>{/if}
     {#if view.error}
       <p class="what" role="alert">{failureText(view.error, t)}</p>
-      <p class="detail">{view.error.message}</p>
+      <p class="detail" title={view.error.message}>{reasonText(view.error)}</p>
     {/if}
     {#if view.change !== null}<p class="detail">{t('fix.notMade', { change: view.change })}</p>{/if}
   </div>
@@ -117,7 +118,8 @@
       {t('fix.searching')}
     {:else if view.stopped}
       {t(count === 0 ? 'fix.stoppedNone' : 'fix.stoppedFinding')}
-      <span class="reason">{view.stopped}</span>
+      <!-- The core's words, without the code in front, which is the tooltip's. -->
+      <span class="reason" title={view.stopped}>{plainMessage(view.stopped.replace(/^[A-Z_]+: /, ''), fixedPart(view))}</span>
     {:else if count === 0}
       {t(finding ? 'fix.noneFinding' : broken ? 'fix.noneBroken' : 'fix.none')}
     {:else}

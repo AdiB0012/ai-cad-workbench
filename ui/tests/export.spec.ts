@@ -147,7 +147,7 @@ test('a part made for no printer gets no file for the slicer, and the row says w
   const { errors } = await openGearbox(page, '/projects/no-target');
   await trigger(page).click();
   await menu(page).getByRole('menuitem', { name: /^For the slicer/ }).click();
-  await expect(panel(page).getByText(/motor_mount is made for no printer, so the file has no plate to go on/)).toBeVisible();
+  await expect(panel(page).getByText(/Motor mount is made for no printer, so the file has no plate to go on/)).toBeVisible();
   await expect(panel(page).getByText(/^Saved /)).toBeHidden();
   expect(errors).toEqual([]);
 });

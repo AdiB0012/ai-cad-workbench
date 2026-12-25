@@ -11,10 +11,10 @@
 //! accepts one.
 
 use acw_checks::CheckResult;
-use acw_tools::{
-    ChangeFate, CommandPath, FindingSearch, Fix, FixAction, FixCall, Search, ToolError,
-};
+use acw_tools::{ChangeFate, CommandPath, FindingSearch, Fix, FixAction, FixCall, Search};
 use serde::Serialize;
+
+use crate::refusal::Refusal;
 
 /// What the fixes are for.
 enum For {
@@ -46,7 +46,7 @@ pub(crate) struct Failed {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct FixesView {
     /// What failed, and where. `None` for a finding.
-    pub error: Option<ToolError>,
+    pub error: Option<Refusal>,
     /// The finding of a print check (F-505). `None` for a failure.
     pub finding: Option<FindingView>,
     /// The hand edit that was not made, as the history would have named
@@ -164,7 +164,7 @@ impl Failed {
 
     pub(crate) fn view(&self) -> FixesView {
         let (error, finding, stopped) = match &self.search {
-            For::Failure(search) => (Some(search.error().clone()), None, None),
+            For::Failure(search) => (Some(search.error().clone().into()), None, None),
             For::Finding(search) => (
                 None,
                 Some(FindingView {
