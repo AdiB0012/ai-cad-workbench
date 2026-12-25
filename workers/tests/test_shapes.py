@@ -8,7 +8,9 @@ The core sends a shape as its lines and arcs, each under `<shape>.<side>`
 - a plate with two slots, and the same plate with longer slots;
 - a bar with the largest corner radius that fits, turned, with a hexagon and
   a triangle on it;
-- a knob, turned about the inner side of its section.
+- a knob, turned about the inner side of its section;
+- a wishbone whose two arms run from eye to eye, and the same one with its
+  outer eye further out and swept back (ACW-208).
 
 The areas are worked out by hand from the sizes in the project's
 `params.toml`, not read from the lines and arcs.
@@ -113,6 +115,49 @@ def test_a_fillet_beside_a_shape_stays_when_its_size_changes(
     # The fillet takes material off both, so it did not come out empty.
     for name in (part, changed):
         assert body(name)["volume_mm3"] < body(name, without=(fillet,))["volume_mm3"] - 1.0
+
+
+WISHBONES = [("wishbone", (70.0, 0.0)), ("wishbone_swept", (78.0, 12.0))]
+
+
+@pytest.mark.parametrize(("part", "outer"), WISHBONES)
+@pytest.mark.parametrize(("arm", "inner"), [("rear", 25.0), ("front", -25.0)])
+def test_an_arm_reaches_from_eye_to_eye(
+    part: str, outer: tuple[float, float], arm: str, inner: float
+) -> None:
+    """An arm is as long as its two eyes stand apart, wherever the outer one
+    is, and its round ends lie round them (ACW-208)."""
+    made = request(part)
+    made["features"] = [f for f in made["features"] if f["id"] in (f"{arm}_line", f"{arm}_arm")]
+    made["features"][1]["operation"] = "new"
+    alone = rebuild_part(made)["bodies"]["main"]
+    want = slot_area(math.hypot(outer[0], outer[1] - inner), 6.0)
+    assert alone["volume_mm3"] / 5.0 == pytest.approx(want, rel=AREA)
+    low, high = sorted((inner, outer[1]))
+    assert alone["bbox_mm"]["min"] == pytest.approx([-3.0, low - 3.0, 0.0])
+    assert alone["bbox_mm"]["max"] == pytest.approx([outer[0] + 3.0, high + 3.0, 5.0])
+
+
+def test_a_fillet_on_an_arm_stays_when_the_arm_turns() -> None:
+    """The outer eye goes 8 mm out and 12 mm back: both arms turn, and the
+    round edges along them turn with them (F-106, ACW-208)."""
+    before, after = (rebuild_part(request(part)) for part, _ in WISHBONES)
+    names = before["bodies"]["main"]["names"]
+    assert after["bodies"]["main"]["names"] == names
+    assert names["soft.face[rear]"] == names["soft.face[front]"] == 1
+    for made, (part, (x, y)) in zip((before, after), WISHBONES, strict=True):
+        assert made["bodies"]["main"]["solids"] == 1
+        sharp = body(part, without=("soft",))
+        # What a quarter round of 1 mm takes off, along each arm's free side.
+        off = (sharp["volume_mm3"] - made["bodies"]["main"]["volume_mm3"]) / (1.0 - math.pi / 4.0)
+        arms = math.hypot(x, y - 25.0) + math.hypot(x, y + 25.0)
+        assert arms - 2 * (4.5 + 6.5) < off < arms
+        facing = {r["reference"]: r["facing"] for r in made["references"]}
+        for side, inner in (("rear_arm.side[arm.north]", 25.0), ("front_arm.side[arm.south]", -25.0)):
+            along = math.hypot(x, y - inner)
+            turn = math.copysign(1.0, inner)
+            want = [-turn * (y - inner) / along, turn * x / along, 0.0]
+            assert facing[side] == pytest.approx(want)
 
 
 def test_a_side_the_largest_radius_takes_up_has_no_face() -> None:

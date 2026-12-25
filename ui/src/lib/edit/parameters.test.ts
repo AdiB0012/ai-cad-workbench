@@ -28,6 +28,8 @@ describe('a name for a parameter', () => {
     expect(suggestName('plate', sketch, size('entities[c].circle.centre_mm[0]', { axis: 'x' }), [])).toBe('outline_x');
     // Two slots of a sketch, and the shapes' own sizes (ACW-93).
     expect(suggestName('plate', sketch, size('entities[l].slot.centre_mm[0]', x), [])).toBe('outline_spacing_x');
+    expect(suggestName('plate', sketch, size('entities[l].slot.from_mm[1]', y), [])).toBe('outline_spacing_y');
+    expect(suggestName('plate', sketch, size('entities[l].slot.to_mm[0]', { axis: 'x' }), [])).toBe('outline_x');
     expect(suggestName('plate', sketch, size('entities[p].rect.corner_radius_mm'), [])).toBe('outline_corner_radius');
     expect(suggestName('plate', sketch, size('entities[n].polygon.sides'), [])).toBe('outline_sides');
     expect(suggestName('plate', holes, size('at[a].at_mm[0]', x), [])).toBe('holes_spacing_x');

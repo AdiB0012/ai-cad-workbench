@@ -45,6 +45,12 @@ describe('the shape form', () => {
     // A circle has no turn, also when one was typed for the shape before.
     expect(shape({ shape: 'circle', d_mm: '8,5', centre_mm: ['10', '-5'], angle_deg: '30' })).toEqual({ circle: { centre_mm: [10, -5], d_mm: 8.5 } });
     expect(shape({ shape: 'slot', between_centres_mm: '10', width_mm: '4.5' })).toEqual({ slot: { centre_mm, between_centres_mm: 10, width_mm: 4.5 } });
+    // From point to point, a slot has no centre, length or turn, also when they were typed before.
+    const arm: Partial<ShapeValues> = { shape: 'slot', run: 'between', from_mm: ['0', '25'], to_mm: ['reach', '0'], width_mm: '6' };
+    expect(shape({ ...arm, between_centres_mm: '10', centre_mm: ['5', '5'], angle_deg: '30' }, ['reach'])).toEqual({
+      slot: { from_mm: [0, 25], to_mm: [{ expr: 'reach' }, 0], width_mm: 6 },
+    });
+    expect(shape({ ...arm, run: 'around', between_centres_mm: '10' })).toEqual({ slot: { centre_mm, between_centres_mm: 10, width_mm: 6 } });
     expect(shape({ shape: 'polygon', sides: '6', polygon_mm: '5.5' })).toEqual({ polygon: { centre_mm, sides: 6, across_flats_mm: 5.5 } });
     expect(shape({ shape: 'polygon', sides: '6', polygon_mm: '5.5', across: 'across_corners_mm' })).toEqual({
       polygon: { centre_mm, sides: 6, across_corners_mm: 5.5 },
@@ -58,6 +64,10 @@ describe('the shape form', () => {
       expect(calls({ ...whole, ...missing }), JSON.stringify(missing)).toBeNull();
     }
     for (const one of SHAPES) expect(calls({ shape: one, distance_mm: '5' }), one).toBeNull();
+    const arm: Partial<ShapeValues> = { shape: 'slot', run: 'between', width_mm: '6', distance_mm: '5' };
+    expect(calls({ ...arm, from_mm: ['0', '0'], to_mm: ['9', '0'] })).toHaveLength(2);
+    expect(calls({ ...arm, from_mm: ['0', '0'] })).toBeNull();
+    expect(calls({ ...arm, from_mm: ['0', '0'], to_mm: ['9', ''] })).toBeNull();
     // On a face, one has to be picked.
     expect(calls(whole, { ...ON_FACE, face: null })).toBeNull();
     expect(calls({ ...whole, on: 'XY' }, { ...ON_FACE, face: null })).toHaveLength(2);
@@ -100,14 +110,14 @@ describe('the shape form', () => {
   });
 
   it('sends calls the schemas take, for every shape', () => {
-    const sizes: Partial<ShapeValues> = { length_mm: '60', width_mm: '4', corner_radius_mm: '1', d_mm: '8', between_centres_mm: '10', sides: '6', polygon_mm: 'w' };
+    const sizes: Partial<ShapeValues> = { length_mm: '60', width_mm: '4', corner_radius_mm: '1', d_mm: '8', between_centres_mm: '10', sides: '6', polygon_mm: 'w', from_mm: ['0', '25'], to_mm: ['w', '0'] };
     for (const target of [PART, ON_FACE]) {
       for (const then of nextSteps(target.body)) {
-        for (const one of SHAPES) {
-          const sent = calls({ ...sizes, shape: one, then, distance_mm: '5', through: true, angle_deg: '15', intent: 'A test' }, target, [], ['w']);
+        for (const [one, run] of [...SHAPES.map((one) => [one, 'around'] as const), ['slot', 'between'] as const]) {
+          const sent = calls({ ...sizes, shape: one, run, then, distance_mm: '5', through: true, angle_deg: '15', intent: 'A test' }, target, [], ['w']);
           for (const { tool, input } of sent ?? []) {
             const { input: schema } = (tools as unknown as MenuTool[]).find(({ name }) => name === tool)!;
-            expect(holds(schema, input), `${one}, ${then}: ${JSON.stringify(input)}`).toBe(true);
+            expect(holds(schema, input), `${one}, ${run}, ${then}: ${JSON.stringify(input)}`).toBe(true);
           }
           expect(sent).toHaveLength(then === 'sketch' ? 1 : 2);
         }

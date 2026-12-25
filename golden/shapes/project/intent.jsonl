@@ -26,3 +26,19 @@
 {"at":"2026-12-23T00:00:00Z","author":"user","feature":"knob","id":"t26","part":"knob","schema_version":1,"text":"Turned about the section's inner side"}
 {"at":"2026-12-23T00:00:00Z","author":"user","feature":"grip","id":"t27","part":"knob","schema_version":1,"text":"The section of a groove in the rim"}
 {"at":"2026-12-23T00:00:00Z","author":"user","feature":"groove","id":"t28","part":"knob","schema_version":1,"text":"A groove for the fingers"}
+{"at":"2026-12-24T00:00:00Z","author":"user","feature":"rear_line","id":"t29","part":"wishbone","schema_version":1,"text":"The rear arm, from eye to eye"}
+{"at":"2026-12-24T00:00:00Z","author":"user","feature":"rear_arm","id":"t30","part":"wishbone","schema_version":1,"text":"The rear arm itself"}
+{"at":"2026-12-24T00:00:00Z","author":"user","feature":"front_line","id":"t31","part":"wishbone","schema_version":1,"text":"The front arm, from eye to eye"}
+{"at":"2026-12-24T00:00:00Z","author":"user","feature":"front_arm","id":"t32","part":"wishbone","schema_version":1,"text":"The front arm itself"}
+{"at":"2026-12-24T00:00:00Z","author":"user","feature":"eye_outline","id":"t33","part":"wishbone","schema_version":1,"text":"The three eyes"}
+{"at":"2026-12-24T00:00:00Z","author":"user","feature":"eyes","id":"t34","part":"wishbone","schema_version":1,"text":"The eyes hold the pins"}
+{"at":"2026-12-24T00:00:00Z","author":"user","feature":"pins","id":"t35","part":"wishbone","schema_version":1,"text":"The pins on the chassis side"}
+{"at":"2026-12-24T00:00:00Z","author":"user","feature":"soft","id":"t36","part":"wishbone","schema_version":1,"text":"Soft edges on the outside of both arms"}
+{"at":"2026-12-24T00:00:00Z","author":"user","feature":"rear_line","id":"t37","part":"wishbone_swept","schema_version":1,"text":"The rear arm, from eye to eye"}
+{"at":"2026-12-24T00:00:00Z","author":"user","feature":"rear_arm","id":"t38","part":"wishbone_swept","schema_version":1,"text":"The rear arm itself"}
+{"at":"2026-12-24T00:00:00Z","author":"user","feature":"front_line","id":"t39","part":"wishbone_swept","schema_version":1,"text":"The front arm, from eye to eye"}
+{"at":"2026-12-24T00:00:00Z","author":"user","feature":"front_arm","id":"t40","part":"wishbone_swept","schema_version":1,"text":"The front arm itself"}
+{"at":"2026-12-24T00:00:00Z","author":"user","feature":"eye_outline","id":"t41","part":"wishbone_swept","schema_version":1,"text":"The three eyes"}
+{"at":"2026-12-24T00:00:00Z","author":"user","feature":"eyes","id":"t42","part":"wishbone_swept","schema_version":1,"text":"The eyes hold the pins"}
+{"at":"2026-12-24T00:00:00Z","author":"user","feature":"pins","id":"t43","part":"wishbone_swept","schema_version":1,"text":"The pins on the chassis side"}
+{"at":"2026-12-24T00:00:00Z","author":"user","feature":"soft","id":"t44","part":"wishbone_swept","schema_version":1,"text":"Soft edges on the outside of both arms"}

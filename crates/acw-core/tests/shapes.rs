@@ -134,8 +134,41 @@ fn a_slot_and_a_polygon_reach_the_worker_as_their_curves() {
     assert_eq!(curves[0]["line"]["from_mm"], json!([5.0, 0.0]));
 }
 
+/// ACW-208: a slot between two points runs from one to the other, so it
+/// follows both, and its sides have the names they have in any slot.
+#[test]
+fn a_slot_between_two_points_follows_them() {
+    let arm = |to: Value| json!({ "id": "arm", "slot": { "from": ["0 mm", "0 mm"], "to": to, "width": "w / 10" } });
+    let (curves, ids) = drawn(arm(json!(["w", "0 mm"])));
+    assert_eq!(ids, ["arm.south", "arm.east", "arm.north", "arm.west"]);
+    assert_eq!(
+        curves[1]["arc"],
+        json!({ "from_mm": [40.0, -2.0], "through_mm": [42.0, 0.0], "to_mm": [40.0, 2.0] })
+    );
+    // The same numbers as by its middle and its length.
+    let (around, _) = drawn(json!({ "id": "arm", "slot": { "centre": ["w / 2", "0 mm"],
+        "between_centres": "w", "width": "w / 10" } }));
+    assert_eq!(curves, around);
+    // The other end moves up, 3 to 4 to 5: the arm turns with it.
+    let (curves, turned) = drawn(arm(json!(["w * 3 / 4", "w"])));
+    assert_eq!(turned, ids);
+    let end = &curves[1]["arc"]["through_mm"];
+    let [x, y] = [0, 1].map(|i| end[i].as_f64().unwrap());
+    assert!(
+        (x - 31.2).abs() < 1e-9 && (y - 41.6).abs() < 1e-9,
+        "{x}, {y}"
+    );
+}
+
 #[test]
 fn a_size_that_cannot_be_names_its_field() {
+    let between = |to: Value, patch: Value| {
+        let mut slot = json!({ "from": ["w", "0 mm"], "to": to, "width": "4 mm" });
+        for (key, value) in patch.as_object().unwrap() {
+            slot[key] = value.clone();
+        }
+        json!({ "id": "a", "slot": slot })
+    };
     let cases = [
         (
             rect(json!({ "corner_radius": "25 mm" })),
@@ -168,6 +201,34 @@ fn a_size_that_cannot_be_names_its_field() {
                     "between_centres": "-1 mm", "width": "4 mm" } }),
             "slot.between_centres",
             "above zero",
+        ),
+        (
+            between(json!(["40 mm", "0 mm"]), json!({})),
+            "slot.to",
+            "from and to are the same point",
+        ),
+        (
+            between(json!(["0 mm", "5 deg"]), json!({})),
+            "slot.to[1]",
+            "this needs a length",
+        ),
+        (
+            between(json!(["0 mm", "0 mm"]), json!({ "angle": "5 deg" })),
+            "slot",
+            "never both",
+        ),
+        (
+            between(
+                json!(["0 mm", "0 mm"]),
+                json!({ "centre": ["0 mm", "0 mm"] }),
+            ),
+            "slot",
+            "never both",
+        ),
+        (
+            json!({ "id": "a", "slot": { "from": ["0 mm", "0 mm"], "width": "4 mm" } }),
+            "slot",
+            "or from and to",
         ),
         (
             hexagon(json!({ "sides": 2, "across_flats": "4 mm" })),
@@ -216,6 +277,11 @@ fn a_face_is_named_after_a_side_of_the_shape() {
         (rect(json!({})), "plate.side[r.north]"),
         (round.clone(), "plate.side[r.south_east]"),
         (hex.clone(), "plate.side[p.s6]"),
+        (
+            json!({ "id": "a", "slot": { "from": ["0 mm", "0 mm"], "to": ["9 mm", "5 mm"],
+                    "width": "4 mm" } }),
+            "plate.side[a.south]",
+        ),
     ] {
         let request = request(json!([entity]), on(face)).unwrap();
         assert_eq!(request["features"][2]["on"]["face"], face);

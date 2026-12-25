@@ -316,6 +316,36 @@ test('a sketch alone is one call, for a revolve or a loft later', async ({ page 
   await expect(page.getByRole('dialog', { name: 'Extrude' }).getByLabel('Sketch')).toHaveValue('sketch_1');
 });
 
+test('a slot runs from point to point, and follows the parameter one of them moves by (F-102)', async ({ page }) => {
+  await openGearbox(page);
+  await clickAt(page, [55, 0, 4]);
+  await button(page, 'Sketch').click();
+  await shape(page).getByRole('radio', { name: 'Slot' }).check();
+  await fill(page, { 'Between centres': '20', Width: '6', Height: '5' });
+  await expect(shape(page).getByLabel('Centre X')).toHaveValue('0');
+  await expect(canvas(page)).toHaveAttribute('data-ghost', '1');
+
+  // Its two ends take the place of its centre, length and angle, and neither starts somewhere.
+  await shape(page).getByLabel('Drawn').selectOption('Point to point');
+  for (const gone of ['Between centres', 'Centre X', 'Turned by']) await expect(shape(page).getByLabel(gone)).toHaveCount(0);
+  await expect(shape(page).getByLabel('Width')).toHaveValue('6');
+  await expect(shape(page).getByLabel('From X')).toHaveValue('');
+  await expect(add(page)).toBeDisabled();
+  await expect(canvas(page)).toHaveAttribute('data-ghost', '0');
+  await fill(page, { 'From X': '0', 'From Y': '9', 'To X': '10 * base_t', 'To Y': '0' });
+  await expect(canvas(page)).toHaveAttribute('data-ghost', '1');
+  // 41 mm from middle to middle: √(40² + 9²) mm, 6 mm wide and 5 mm high, and its two round ends.
+  await expect(shape(page).getByRole('status').last()).toContainText('change 1371.4 mm³');
+
+  await fill(page, { Name: 'arm' });
+  await add(page).click();
+  await expect(feature(page, 'motor_mount.arm')).toHaveAttribute('aria-selected', 'true');
+  const made = await steps(page);
+  expect(made).toHaveLength(1);
+  const { entities } = made[0]!.calls[0]!.input as { entities: unknown[] };
+  expect(entities).toEqual([{ id: 'outline', slot: { from_mm: [0, 9], to_mm: [{ expr: '10 * base_t' }, 0], width_mm: 6 } }]);
+});
+
 test('a new part needs a name no other part has, and Escape leaves it', async ({ page }) => {
   await openGearbox(page);
   await panel(page).getByRole('button', { name: 'New part' }).click();

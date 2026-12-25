@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from check_tools import APPENDIX, REPO, check, load, to_feature, validate_edit, validator
+from check_tools import APPENDIX, FULL_COUNT, REPO, check, load, to_feature, validate_edit, validator
 
 DOC = load()
 
@@ -113,7 +113,7 @@ CASES: dict[str, tuple[Callable[[dict[str, Any]], None], str]] = {
     "a name defined twice": (_duplicate_name, "defined twice"),
     "a feature type without a tool": (_missing_feature_tool, "no add_boolean"),
     "a read tool that asks for confirmation": (_confirming_read, "needs no confirmation"),
-    "one full definition too many": (_one_too_many, "56 full definitions"),
+    "one full definition too many": (_one_too_many, f"{FULL_COUNT + 1} full definitions"),
 }
 
 
