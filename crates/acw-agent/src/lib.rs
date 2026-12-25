@@ -340,8 +340,8 @@ user approves the plan, edited or not.
 A question about the model needs no plan: answer it. Nor does exporting a part as it is, or \
 opening it in the slicer: call that tool at once. After a change, it is the plan's last step. \
 Answer in plain text without markup, in the language of the user's own messages unless they \
-ask for another. The approval of a plan and the user's answers reach you as notes of the app, \
-which say what language the user writes in.";
+ask for another. The approval of a plan and the user's answers come as notes of the app; one \
+on that language ends each turn's message.";
 
 /// What the instructions say besides [`SYSTEM`] while a build runs. Clarify
 /// and Plan do without it: a small window has little room there (F-307).
@@ -2710,8 +2710,7 @@ impl Conversation {
     /// and once more after them, so that each cut costs only a sum.
     fn costs(&self, head: usize, kept: &BTreeSet<u64>) -> Vec<Cost> {
         let count = |at: usize, noted: bool| -> u64 {
-            let opaque = at > head && !self.fit.cut;
-            self.entry_messages(at, kept, opaque, noted)
+            self.entry_messages(at, head, kept, noted)
                 .iter()
                 .map(|(_, parts)| context::parts_tokens(parts))
                 .sum()
@@ -2865,9 +2864,8 @@ impl Conversation {
             if self.fit.dropped.contains(&entry.id) {
                 continue;
             }
-            let opaque = at > head && !self.fit.cut;
             let noted = self.fit.noted.contains(&entry.id);
-            let mut added = self.entry_messages(at, kept, opaque, noted);
+            let mut added = self.entry_messages(at, head, kept, noted);
             if at == head
                 && let Some((_, parts)) = added.first_mut()
             {
@@ -2892,14 +2890,15 @@ impl Conversation {
     }
 
     /// The messages the entry at `at` adds: the user's message, or a reply
-    /// with its tool results and the notes after it. `opaque`: the reply's
-    /// opaque pieces go with it. `noted`: its tool results and the pictures
-    /// after it go as notes (F-307).
+    /// with its tool results and the notes after it. The turn's message is
+    /// the one at `head`. A reply's opaque pieces go only after it, and only
+    /// until a cut. `noted`: its tool results and the pictures after it go
+    /// as notes (F-307).
     fn entry_messages(
         &self,
         at: usize,
+        head: usize,
         kept: &BTreeSet<u64>,
-        opaque: bool,
         noted: bool,
     ) -> Vec<(Role, Vec<Part>)> {
         let entry = &self.entries[at];
@@ -2911,19 +2910,26 @@ impl Conversation {
             Role::User => {
                 let images = self.turn_abilities.images;
                 let mut parts = user_parts(entry, kept, images, &self.plans);
-                // F-201: a click has no words of the user, so the app's note
-                // on it ends with the language the user writes in.
+                // F-201: the turn's message ends with the language the user
+                // writes in. A click has no words of theirs, so the app's
+                // note on it says so in later turns too. A message they
+                // typed does without it then, as without the summary.
                 let clicked = entry.approval.is_some() || !entry.answers.is_empty();
-                if clicked
-                    && let Some(Part::Text(note)) = parts.last_mut()
-                    && let Some(language) = self.language_at(at)
+                if (clicked || at == head)
+                    && let Some(language) = self.language_at(at, !clicked)
                 {
-                    note.push('\n');
-                    note.push_str(&language);
+                    match parts.last_mut() {
+                        Some(Part::Text(note)) if clicked => {
+                            note.push('\n');
+                            note.push_str(&language);
+                        }
+                        _ => parts.push(Part::Text(language)),
+                    }
                 }
                 out.push((Role::User, parts));
             }
             Role::Assistant => {
+                let opaque = at > head && !self.fit.cut;
                 let parts = reply_parts(entry, opaque);
                 if !parts.is_empty() {
                     out.push((Role::Assistant, parts));
@@ -2992,11 +2998,12 @@ impl Conversation {
         out
     }
 
-    /// What the note on the click at `at` says about the user's language,
-    /// from what they wrote until then. It never changes, so the request
-    /// still only grows at its end.
-    fn language_at(&self, at: usize) -> Option<String> {
-        language::told((0..=at).rev().filter_map(|at| self.typed(at)))
+    /// What a note at `at` says about the user's language, from what they
+    /// wrote until then, that message included. `below` it: the note stands
+    /// right after their own words. It never changes, so the request still
+    /// only grows at its end.
+    fn language_at(&self, at: usize, below: bool) -> Option<String> {
+        language::told((0..=at).rev().filter_map(|at| self.typed(at)), below)
     }
 
     /// What the user typed at the entry `at`: the message, or the answers
@@ -3469,6 +3476,13 @@ mod tests {
 
     use super::*;
 
+    /// What the turn's message ends with for a user who writes English, and
+    /// where its words leave a doubt (F-201, [`language`]).
+    const ENGLISH: &str = "The user writes in English. Write in English whatever they will \
+                           read, unless they asked for another language.";
+    const IN_DOUBT: &str = "Write whatever the user will read in the language of their own \
+                            words, unless they asked for another.";
+
     fn png(bytes: usize) -> Vec<u8> {
         let mut data = b"\x89PNG\r\n\x1a\n".to_vec();
         data.resize(bytes.max(8), 0);
@@ -3596,12 +3610,13 @@ mod tests {
 
     /// The owner's run on 2026-12-19 and the paid one of 2026-12-24: after
     /// the app's English approval note, a model answered in German though
-    /// the user wrote English. The notes name the language since, so the
-    /// instructions do not hint at a user who writes another one.
+    /// the user wrote English. On 2026-12-25 one did after a typed message
+    /// too. The notes name the language since, so the instructions do not
+    /// hint at a user who writes another one.
     #[test]
     fn the_reply_language_follows_the_users_own_messages() {
         assert!(SYSTEM.contains("in the language of the user's own messages"));
-        assert!(SYSTEM.contains("which say what language the user writes in"));
+        assert!(SYSTEM.contains("one on that language ends each turn's message"));
         assert!(!SYSTEM.contains("English"), "no language stands out");
     }
 
@@ -3678,6 +3693,7 @@ mod tests {
                  - the whole part upright",
                 "<100 bytes>",
                 "Make this 3 mm thicker.",
+                ENGLISH,
             ]
         );
         assert_eq!(chat.entries()[0].images[0].id, sketch);
@@ -3706,7 +3722,7 @@ mod tests {
         let roles: Vec<Role> = request.messages.iter().map(|m| m.role).collect();
         assert_eq!(roles, [Role::User, Role::Assistant, Role::User]);
         assert_eq!(texts(&request.messages[1]), ["The plate is 4 mm thick."]);
-        assert_eq!(texts(&request.messages[2]), ["Why?"]);
+        assert_eq!(texts(&request.messages[2]), ["Why?", ENGLISH]);
     }
 
     #[test]
@@ -3751,7 +3767,14 @@ mod tests {
                 (Role::Assistant, vec!["Par".to_string()]),
                 (Role::User, vec!["two".to_string()]),
                 (Role::Assistant, vec!["Long".to_string()]),
-                (Role::User, vec!["three".to_string(), "four".to_string()]),
+                (
+                    Role::User,
+                    vec![
+                        "three".to_string(),
+                        "four".to_string(),
+                        IN_DOUBT.to_string()
+                    ]
+                ),
             ]
         );
     }
@@ -3836,7 +3859,10 @@ mod tests {
         let mut chat = Conversation::starting_at(1);
         chat.attach("sketch.png", png(100)).unwrap();
         let (turn, request) = chat.send("Like this.", vec![]).unwrap();
-        assert_eq!(texts(&request.messages[0]), ["<100 bytes>", "Like this."]);
+        assert_eq!(
+            texts(&request.messages[0]),
+            ["<100 bytes>", "Like this.", IN_DOUBT]
+        );
         chat.finish(turn, "A plate.".into(), ended(Stop::End), &mut no_calls);
 
         chat.set_abilities(text_only());
@@ -3866,7 +3892,7 @@ mod tests {
                 .all(|p| !matches!(p, Part::Image(_))),
             "no image goes to the model"
         );
-        assert_eq!(texts(&request.messages[2]), ["Thicker, please."]);
+        assert_eq!(texts(&request.messages[2]), ["Thicker, please.", IN_DOUBT]);
     }
 
     #[test]
@@ -3879,7 +3905,8 @@ mod tests {
             texts(&request.messages[0]),
             [
                 "[1 image(s) the user attached here are not sent: this model reads no images.]",
-                "Like this."
+                "Like this.",
+                IN_DOUBT,
             ]
         );
         // The image stays in the conversation: a model that reads images
@@ -4086,7 +4113,10 @@ mod tests {
         assert_eq!(
             sent,
             [
-                (Role::User, vec!["How thick is the base?".to_string()]),
+                (
+                    Role::User,
+                    vec!["How thick is the base?".to_string(), ENGLISH.to_string()]
+                ),
                 (
                     Role::Assistant,
                     vec![
@@ -4702,7 +4732,8 @@ mod tests {
         // Every call the model made gets its result at the next message.
         let (_, request) = chat.send("Why?", vec![]).unwrap();
         let results = texts(&request.messages[2]);
-        assert_eq!(results.len(), 3, "{results:?}");
+        assert_eq!(results.len(), 4, "{results:?}");
+        assert_eq!(results[2..], ["Why?", IN_DOUBT]);
     }
 
     #[test]

@@ -1,7 +1,8 @@
-//! The assistant answers in the user's language (ACW-209, F-201). The
-//! conversation of `car-upright` of 2026-12-24 is played here with scripted
-//! replies: the user wrote English, and every answer after the first
-//! approval was German. No test can hold a real model to a language; these
+//! The assistant answers in the user's language (ACW-209, ACW-224, F-201).
+//! Two real conversations are played here with scripted replies. In both the
+//! user wrote English: in `car-upright` of 2026-12-24 every answer after the
+//! first approval was German, and in the one of 2026-12-25 the answer to a
+//! typed message was. No test can hold a real model to a language; these
 //! hold what it reads.
 
 #![allow(clippy::unwrap_used)]
@@ -10,7 +11,7 @@ use acw_agent::context::{self, Window};
 use acw_agent::language::{self, Language};
 use acw_agent::{
     Answered, Assertion, Cause, Check, Confirm, Conversation, Depth, Finished, Host, Look,
-    MAX_TOKENS, Outcome, PlanInput, Verdict, Waiting,
+    MAX_TOKENS, Outcome, PlanInput, Summary, Verdict, Waiting,
 };
 use acw_gateway::{Abilities, ChatRequest, Part, Reply, Role, Stop, ToolCall, Usage};
 use acw_tools::Context;
@@ -216,10 +217,123 @@ fn the_answers_to_questions_say_it_too() {
     let note = last_text(&request);
     assert!(note.starts_with("The user's answers to your questions:"));
     assert!(note.ends_with(ENGLISH), "{note}");
-    // A message the user types speaks for itself.
+    // The words of a click are the app's, so its note keeps the line in the
+    // turns after it.
     chat.finish(id, String::new(), Outcome::Stopped(Cause::User), &mut app());
     let (_, request) = chat.send(BEARING, vec![]).unwrap();
-    assert_eq!(last_text(&request), BEARING);
+    assert_eq!(said(&request, ENGLISH), 2);
+}
+
+/// Every word of `request` that the user did not write: the instructions and
+/// the notes, the results and the answers.
+fn all_but(request: &ChatRequest, typed: &[&str]) -> String {
+    let parts = request.messages.iter().flat_map(|m| &m.parts);
+    let texts = parts.filter_map(|p| match p {
+        Part::Text(t) if typed.contains(&t.as_str()) => None,
+        Part::Text(t) => Some(t.clone()),
+        Part::ToolCall(call) => Some(call.input.to_string()),
+        Part::ToolResult(result) => Some(result.content.clone()),
+        Part::Image(_) | Part::Opaque(_) => None,
+    });
+    let tools = request.tools.iter().map(|t| t.description.clone());
+    let all = [request.system.clone()].into_iter().chain(tools);
+    all.chain(texts).collect::<Vec<_>>().join("\n")
+}
+
+/// The done-when of ACW-224: the conversation of 2026-12-25, whose fifth
+/// typed message got a German answer. Four typed requests, two approvals and
+/// one edited plan came before it, and two edits by hand, which the model
+/// sees in the core's summary alone.
+#[test]
+fn a_typed_message_says_that_the_user_writes_english() {
+    const PLATE: &str = "Make a plate of 60 x 40 x 4 mm with four M3 holes, 5 mm from the edges.";
+    const THICKER: &str = "Make the plate 2 mm thicker, please.";
+    const WHY: &str = "Why is there a warning at that hole?";
+    const RIB: &str = "Then put a rib along its back edge, and round the corners.";
+    const EXPORT: &str = "The picture shows an older bracket, only so that you know it. Please \
+                          export the plate as STL.";
+    let summary = |thick: &str| {
+        let parts = json!({ "parts": [{ "id": "plate", "status": "checked" }],
+            "parameters": { "plate_thickness": thick }, "warnings": [] });
+        Some(Summary {
+            features: parts.clone(),
+            outline: parts,
+        })
+    };
+    let mut chat = Conversation::starting_at(1);
+    for (text, edited) in [(PLATE, false), (THICKER, false), (RIB, true)] {
+        let id = sent(&mut chat, text);
+        let ended = chat.finish(id, String::new(), plan(), &mut app());
+        assert_eq!(ended, Finished::Idle);
+        let card = chat.plans().last().unwrap();
+        let (card, mut other) = (card.reply, card.proposed.clone());
+        other.steps.0.pop();
+        let (id, _) = chat.approve(card, edited.then_some(other), vec![]).unwrap();
+        chat.finish(id, "Done.".into(), replying("Done.", None), &mut app());
+        chat.accept().unwrap();
+        if text == THICKER {
+            let id = sent(&mut chat, WHY);
+            let because = "The bearing is close to the edge there.";
+            chat.finish(id, because.into(), replying(because, None), &mut app());
+        }
+    }
+    chat.set_summary(summary("7.5 mm"));
+    let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+    png.resize(100, 0);
+    chat.attach("alte-halterung.png", png).unwrap();
+    let (id, request) = chat.send(EXPORT, vec![]).unwrap();
+
+    // The turn's message: the summary, the picture, their words, the line.
+    let [
+        ..,
+        Part::Text(core),
+        Part::Image(_),
+        Part::Text(typed),
+        Part::Text(note),
+    ] = &request.messages.last().unwrap().parts[..]
+    else {
+        panic!("{:?}", request.messages.last());
+    };
+    assert!(core.starts_with("The model as it stood"), "{core}");
+    assert_eq!((typed.as_str(), note.as_str()), (EXPORT, ENGLISH));
+
+    // Nothing else the model reads is in another language, or names one: not
+    // the picture's file name either.
+    let read = all_but(&request, &[PLATE, THICKER, WHY, RIB, EXPORT]);
+    assert!(!language::is_another(&read, Language::English));
+    for word in ["German", "Deutsch", "whatever the user writes", "halterung"] {
+        assert!(!read.contains(word), "{word}");
+    }
+
+    // What the turn reads next leaves its message as it was.
+    let export = ("export", json!({ "part": "plate", "format": "stl" }));
+    let next = chat.finish(id, String::new(), replying("", Some(export)), &mut app());
+    let Finished::Next { id, request: next } = next else {
+        panic!("the result goes to the model");
+    };
+    assert!(next.messages.starts_with(&request.messages));
+
+    // In the next turn the line stands at the new message only, as the
+    // summary does; the approvals keep theirs.
+    let before = said(&next, ENGLISH);
+    chat.finish(id, "Done.".into(), replying("Done.", None), &mut app());
+    let (_, request) = chat.send("Now round the edges.", vec![]).unwrap();
+    assert_eq!(last_text(&request), ENGLISH);
+    assert_eq!(said(&request, ENGLISH), before);
+}
+
+/// A message too short to tell its language says the one of an earlier
+/// message, and so does a picture alone.
+#[test]
+fn a_short_message_goes_by_the_ones_before_it() {
+    for text in ["ok", "5 mm", ""] {
+        let mut chat = Conversation::starting_at(1);
+        let id = sent(&mut chat, ACHSSCHENKEL);
+        chat.finish(id, "Fertig.".into(), replying("Fertig.", None), &mut app());
+        chat.attach("a.png", b"\x89PNG\r\n\x1a\n".to_vec()).unwrap();
+        let (_, request) = chat.send(text, vec![]).unwrap();
+        assert_eq!(last_text(&request), GERMAN, "{text:?}");
+    }
 }
 
 /// An answer the user typed is their newest word, there and in the approval

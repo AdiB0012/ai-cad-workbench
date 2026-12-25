@@ -6115,7 +6115,7 @@ mod tests {
 
         let turn = wb.chat_send("Make this face 2 mm thicker.", AT).unwrap();
         let sent = &turn.request.messages[0].parts;
-        assert_eq!(sent.len(), 4);
+        assert_eq!(sent.len(), 5);
         // F-307: the turn's message starts with the core's summary.
         assert!(matches!(&sent[0], Part::Text(text) if text.starts_with("The model as it stood")));
         assert_eq!(
@@ -6128,6 +6128,10 @@ mod tests {
         );
         assert!(matches!(&sent[2], Part::Image(image) if image.bytes.len() == 15));
         assert_eq!(sent[3], Part::Text("Make this face 2 mm thicker.".into()));
+        // F-201: it ends with the language the user writes in.
+        assert!(
+            matches!(&sent[4], Part::Text(text) if text.starts_with("The user writes in English."))
+        );
         wb.publish();
         let chat = serde_json::to_value(&wb.snapshot().slices.chat).unwrap();
         assert_eq!(chat["model"], "scripted");
