@@ -24,10 +24,19 @@ jobs:
         with:
           shared-key: probe-acw-214
           save-if: true
+          cache-on-failure: true
       - working-directory: ui
         run: npm ci
       # The app as installed, and the same one with the browser's keys on.
+      - id: exes
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            app-keys-off.exe
+            app-keys-on.exe
+          key: exes-${{ hashFiles('crates/**', 'ui/src/**', 'ui/index.html', 'Cargo.lock') }}
       - name: Build
+        if: steps.exes.outputs.cache-hit != 'true'
         working-directory: ui
         shell: bash
         run: |
@@ -40,12 +49,21 @@ jobs:
             require('fs').writeFileSync('keys-on.json', JSON.stringify({ app: { windows: c.app.windows } }));"
           npm run tauri -- build --ci --no-bundle --config keys-on.json
           cp ../target/release/acw-app.exe ../app-keys-on.exe
+      - if: steps.exes.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            app-keys-off.exe
+            app-keys-on.exe
+          key: ${{ steps.exes.outputs.cache-primary-key }}
       - name: Try the window
         working-directory: ui
         shell: bash
         run: |
           powershell -Command "Set-DisplayResolution -Width 1920 -Height 1080 -Force" || true
           sleep 3
+          # The runner is elevated, so WebView2 reads this and not the variable.
+          powershell -Command "New-Item -Force -Path 'HKLM:\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments' | New-ItemProperty -Name '*' -Value '--remote-debugging-port=9222 --remote-debugging-address=127.0.0.1' -PropertyType String -Force"
           cp ../.github/probe/window.mjs ../.github/probe/win.py .
           node window.mjs
       - if: always()

@@ -12,13 +12,24 @@ const kept = () => { const s = settings(); return JSON.stringify({ window: s?.wi
 const shot = (name) => {
   execFileSync('powershell', ['-Command', `Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $i=New-Object System.Drawing.Bitmap $b.Width,$b.Height; [System.Drawing.Graphics]::FromImage($i).CopyFromScreen(0,0,0,0,$i.Size); $i.Save("$PWD\\shots\\${name}.png")`]);
 };
+// The picture in the log, since the artifact's host is not reachable for everyone.
+const inline = (name) => {
+  const jpg = execFileSync('powershell', ['-Command', `Add-Type -AssemblyName System.Drawing; $a=[System.Drawing.Image]::FromFile("$PWD\\shots\\${name}.png"); $b=New-Object System.Drawing.Bitmap $a,1280,([int](1280*$a.Height/$a.Width)); $m=New-Object System.IO.MemoryStream; $b.Save($m,[System.Drawing.Imaging.ImageFormat]::Jpeg); [Convert]::ToBase64String($m.ToArray())`], { encoding: 'utf8', maxBuffer: 1e8 }).trim();
+  console.log(`JPEG ${name} ${jpg}`);
+};
 async function start(exe) {
-  const app = spawn(exe, [], { env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--remote-debugging-port=9222 --remote-debugging-address=127.0.0.1' }, stdio: 'inherit' });
+  const app = spawn(exe, [], { env: process.env, stdio: 'inherit' });
   app.ended = new Promise((done) => app.on('exit', done));
   for (let i = 0; i < 60 && !win(app.pid, 'state'); i++) await wait(500);
   let browser;
   for (let i = 0; i < 40 && !browser; i++) {
-    try { browser = await chromium.connectOverCDP('http://127.0.0.1:9222'); } catch { await wait(500); }
+    try { browser = await chromium.connectOverCDP('http://127.0.0.1:9222'); } catch (e) { if (i === 39) console.log(String(e).slice(0, 600)); await wait(500); }
+  }
+  if (!browser) {
+    console.log(execFileSync('powershell', ['-Command', "Get-CimInstance Win32_Process -Filter \"name='msedgewebview2.exe'\" | Select-Object -ExpandProperty CommandLine"], { encoding: 'utf8' }).slice(0, 4000));
+    shot('no-browser'); inline('no-browser');
+    app.kill();
+    throw new Error('the page cannot be reached');
   }
   const page = browser.contexts()[0].pages()[0];
   await page.getByRole('contentinfo').waitFor();
@@ -68,7 +79,7 @@ async function keys(exe, name, list) {
     await run.page.evaluate(() => (window.mark = 'here'));
     win(run.app.pid, 'click', at.rect[0] + 250, at.rect[1] + 60, 'right');
     await wait(1000);
-    shot('off-right-click');
+    shot('off-right-click'); inline('off-right-click');
     say('right-click windows', win(run.app.pid, 'windows').filter((x) => x[0]));
   } else {
     shot('on-end');
@@ -96,12 +107,12 @@ say('moved', moved); say('assistant', await width(run.page)); say('kept', kept()
 win(run.app.pid, 'show', 'max');
 await wait(2500);
 say('maximized', win(run.app.pid, 'state')); say('kept', kept());
-shot('before-close');
+shot('before-close'); inline('before-close');
 await close(run);
 run = await start(exe);
 const again = win(run.app.pid, 'state');
 say('again', again); say('assistant', await width(run.page)); say('kept', kept());
-shot('after-start');
+shot('after-start'); inline('after-start');
 win(run.app.pid, 'show', 'restore');
 await wait(2500);
 const small = win(run.app.pid, 'state');
@@ -132,7 +143,7 @@ for (const [what, place] of [
   const s = settings(); s.window = place; writeFileSync(FILE, JSON.stringify(s));
   run = await start(exe);
   say('opens', win(run.app.pid, 'state'));
-  shot(what.replaceAll(/[ ,]+/g, '-'));
+  shot(what.replaceAll(/[ ,]+/g, '-')); inline(what.replaceAll(/[ ,]+/g, '-'));
   await close(run);
 }
 process.exit(0);
