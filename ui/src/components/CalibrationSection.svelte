@@ -2,19 +2,22 @@
   // Settings > Printers and calibration, the fit tables (F-501). It shows
   // the fit table of a printer and material: the default, with where its
   // values come from, until the user calibrates that pair. An imported
-  // printer shows the defaults of the built-in one it falls back to (F-500). The wizard saves the
-  // fit-test coupon as a 3MF, takes the user's report of how the printed
-  // peg and a steel pin fit each hole, and shows the table the core's rules
-  // engine gives for it (AD-04). The window computes no fit: it shows the
-  // core's numbers and sends the report back. The report is the user's
-  // input, like a typed field, until it is saved.
+  // printer shows the defaults of the built-in one it falls back to
+  // (F-500). The wizard saves the fit-test coupon as a 3MF, shows how each
+  // of its pieces is tried and what each fit feels like, takes the user's
+  // report of how the printed peg and a steel pin fit each hole, and shows
+  // the table the core's rules engine gives for it (AD-04). The window
+  // computes no fit: it shows the core's numbers and sends the report back.
+  // The report is the user's input, like a typed field, until it is saved.
   import { getContext, tick, untrack } from 'svelte';
   import type { Actions } from '../lib/actions';
   import type { CouponReport, Failure, FitTableView, SavedCoupon, StepFit } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
+  import { couponNumbers, couponPicture, type Tried } from '../lib/coupon-pictures';
   import { failureMessage, locale, t, type MessageKey } from '../lib/i18n/index.svelte';
   import type { View } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
+  import SolidPicture from './SolidPicture.svelte';
 
   const core = getContext<CoreState>('core');
   const actions = getContext<Actions>('actions');
@@ -24,6 +27,12 @@
   const ROWS: { key: keyof CouponReport; label: MessageKey }[] = [
     { key: 'peg', label: 'calibration.peg' },
     { key: 'steel', label: 'calibration.steel' },
+  ];
+  /** What the user tries, as the pictures show it: the key goes into the slots, which the report leaves out. */
+  const TRIED: { tried: Tried; name: MessageKey; about: MessageKey }[] = [
+    { tried: 'peg', name: 'calibration.peg', about: 'calibration.pegAbout' },
+    { tried: 'steel', name: 'calibration.steel', about: 'calibration.steelAbout' },
+    { tried: 'key', name: 'calibration.key', about: 'calibration.keyAbout' },
   ];
   const VALUES: { key: 'press_mm' | 'sliding_mm' | 'loose_mm' | 'hole_shrink_mm'; label: MessageKey }[] = [
     { key: 'press_mm', label: 'calibration.press' },
@@ -47,6 +56,9 @@
   const table = $derived(core.fits.tables.find((x) => x.printer === printer && x.material === material) ?? null);
   const steps = $derived(core.fits.coupon.steps_mm);
   const peg = $derived(String(core.fits.coupon.peg_mm));
+  /** The columns the pictures show, and the step the text explains the numbers by. */
+  const shownSteps = $derived(steps.slice(2, 5));
+  const example = $derived(shownSteps[1] ?? steps.at(-1) ?? 0);
 
   /** The wizard, while it is open: the report so far, and what came of it. */
   let wizard = $state(false);
@@ -318,7 +330,32 @@
       </div>
 
       <h4>{t('calibration.step2')}</h4>
-      <p class="note">{t('calibration.step2About', { peg })}</p>
+      <p class="note">
+        {t('calibration.step2About', {
+          first: label(steps[0] ?? 0),
+          last: label(steps.at(-1) ?? 0),
+          number: label(example),
+          step: mm(example, 2),
+        })}
+      </p>
+      <ul class="tries">
+        {#each TRIED as { tried, name, about } (tried)}
+          <li>
+            <div class="picture">
+              <SolidPicture picture={couponPicture(tried)} texts={couponNumbers(shownSteps.map(label))} />
+            </div>
+            <strong>{t(name, { peg })}</strong>
+            <span class="note">{t(about)}</span>
+          </li>
+        {/each}
+      </ul>
+      <p class="note">{t('calibration.feel')}</p>
+      <dl class="feels">
+        {#each FITS as fit (fit)}
+          <dt>{t(`calibration.fit.${fit}`)}</dt>
+          <dd>{t(`calibration.feel.${fit}`)}</dd>
+        {/each}
+      </dl>
       <table class="report">
         <thead>
           <tr>
@@ -355,7 +392,6 @@
           {/each}
         </tbody>
       </table>
-      <p class="note">{t('calibration.legend')}</p>
 
       <h4>{t('calibration.step3')}</h4>
       {#if !complete}
@@ -454,6 +490,37 @@
   .values th[scope='row'] {
     color: var(--muted);
     width: 110px;
+  }
+  .tries {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    font-size: 12px;
+  }
+  .tries li {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .tries .picture {
+    height: 150px;
+  }
+  .feels {
+    display: grid;
+    grid-template-columns: max-content 1fr;
+    gap: 2px 12px;
+    margin: 0;
+    font-size: 12px;
+  }
+  .feels dt {
+    font-weight: 600;
+  }
+  .feels dd {
+    margin: 0;
+    color: var(--muted);
   }
   .report {
     border-collapse: collapse;
