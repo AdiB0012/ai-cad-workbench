@@ -86,6 +86,8 @@ describe('a value typed for a parameter', () => {
   it('leaves a number without a unit, a new parameter and an expression as typed', () => {
     expect(typedValue('24', '20.00')).toBe('24');
     expect(typedValue('60', null)).toBe('60');
+    // An area has no unit a number could take.
+    expect(typedValue('5', '12.00 mm²')).toBe('5');
     expect(typedValue(' wall / 2 ', '2.00 mm')).toBe('wall / 2');
     // The core gives such an expression its unit.
     expect(typedValue('1 / 2', '2.00 mm')).toBe('1 / 2');

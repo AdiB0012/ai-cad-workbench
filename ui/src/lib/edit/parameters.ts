@@ -21,15 +21,17 @@ const NUMBER = /^([+-]?)(\d+(?:[.,]\d*)?|[.,]\d+)\s*([A-Za-z]+)?$/;
 /**
  * The expression `text` stands for when it is typed for a parameter whose
  * value shows as `value`, such as `2.00 mm`. A number without a unit is in
- * the parameter's own (F-107, NF-21); the core reads it the same way. A
- * parameter without a unit, or a new one, keeps the number as it is.
+ * the parameter's own, for a length or an angle (F-107, NF-21); the core
+ * reads it the same way. Any other parameter, or a new one, keeps the number
+ * as it is.
  */
 export function typedValue(text: string, value: string | null): string {
   const typed = text.trim();
   const [, sign, digits, own] = NUMBER.exec(typed) ?? [];
   if (digits === undefined) return typed;
   const number = digits.replace(',', '.').replace(/^\./, '0.').replace(/\.$/, '');
-  const unit = own ?? value?.split(' ')[1];
+  const its = value?.split(' ')[1];
+  const unit = own ?? (its === 'mm' || its === 'deg' ? its : undefined);
   return `${sign === '-' ? '-' : ''}${number}${unit ? ` ${unit}` : ''}`;
 }
 
