@@ -302,9 +302,10 @@
     toEnd();
   }
 
-  // Another conversation shows its end. The slice also comes again with each
-  // step of the one that is open, for its time, so what counts is which it is.
-  const conversation = $derived(core.chats.current);
+  // Another conversation shows its end. It is known by its first message: the
+  // list of conversations changes with each step of the open one, and names it
+  // anew when its file had to be written anew.
+  const conversation = $derived(chat.messages[0]?.id);
   $effect(() => {
     void conversation;
     toReply();

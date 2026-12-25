@@ -45,17 +45,23 @@ const BLOCK_CHARS = 400;
 const MAX_DEPTH = 6;
 
 // Each of these is tried on one line, without the blanks at its end.
-const FENCE = /^[ \t]*(`{3,}|~{3,})[^`]*$/;
+const FENCE = /^[ \t]*(`{3,}(?!`)|~{3,}(?!~))[^`]*$/;
 const RULE = /^ {0,3}(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$/;
 const HEADING = /^ {0,3}(#{1,6})[ \t]+(\S.*)$/s;
 /** `+` starts no item: it reads as a sum. */
 const ITEM = /^([ \t]*)(?:[-*]|(\d{1,9})[.)])(?:[ \t]+(\S.*))?$/s;
 
 /** While a reply streams, a last line of such signs alone waits for what comes behind them. */
-const HELD = /^[ \t]*(?:-+|\*+|#{1,6}|`{1,2})$/;
+const HELD = /^[ \t]*(?:-+|\*+|_+|#{1,6}|`{1,2}|~{1,2})$/;
 
 /** Stars right behind one of these are a product or a power, not the start of bold text. */
 const FACTOR = /[\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}\p{N})\]]/u;
+/** And with one of these behind them they do not end it either: `2**3`, `(a + b)*(c + d)`. */
+const TIMES = /[\p{N}(]/u;
+/** Behind one of these stands no end of bold text: `exports/*.stl`, `(*.3mf)`. */
+const OPENING = /[([{/\\]/;
+/** Behind a single star, these make it a star: `*.stl`, `(*)`. */
+const ENDING = /[.,;:!?)\]}]/;
 const LETTER = /[\p{L}\p{N}]/u;
 const BLANK = /\s/;
 
@@ -107,8 +113,10 @@ export function spansOf(text: string, open = false): Span[] {
     return -1;
   };
 
-  const signs = /\\[*_`]|`+|\*+/g;
+  const signs = /\\[*_`]?|`+|\*+/g;
   let at = 0;
+  /** Behind the last backslash of a path. */
+  let path = -1;
   for (let found = signs.exec(text); found; found = signs.exec(text)) {
     const [sign] = found;
     const start = found.index;
@@ -117,7 +125,12 @@ export function spansOf(text: string, open = false): Span[] {
     at = end;
 
     if (sign[0] === '\\') {
-      spans.push({ text: sign.slice(1) });
+      // A backslash says that a sign is text. In a path, such as
+      // `C:\parts\_old`, it is text itself.
+      if (path >= 0 && BLANK.test(text.slice(path, start))) path = -1;
+      const inPath = sign.length === 1 || text[start - 1] === ':' || path >= 0;
+      if (inPath) path = end;
+      spans.push({ text: inPath ? sign : sign.slice(1) });
       continue;
     }
 
@@ -139,7 +152,8 @@ export function spansOf(text: string, open = false): Span[] {
     const before = text[start - 1] ?? ' ';
     const after = text[end] ?? ' ';
     let left = sign.length;
-    if (left <= 3 && !BLANK.test(before)) {
+    const product = left > 3 || (FACTOR.test(before) && TIMES.test(after));
+    if (!product && !BLANK.test(before) && !OPENING.test(before)) {
       if (left >= 2 && bold !== null) {
         style(bold, 'bold');
         bold = null;
@@ -151,7 +165,7 @@ export function spansOf(text: string, open = false): Span[] {
         left -= 1;
       }
     }
-    if (left === sign.length && left <= 3 && !BLANK.test(after) && !FACTOR.test(before)) {
+    if (!product && left === sign.length && !BLANK.test(after) && !FACTOR.test(before) && !(left === 1 && ENDING.test(after))) {
       // The sign nearest to the one that closes it counts; one before it is text.
       if (left >= 2) bold = spans.push({ text: '**' }) - 1;
       if (left % 2 === 1) italic = spans.push({ text: '*' }) - 1;
@@ -281,9 +295,9 @@ function listAt(text: string, at: number, open: boolean): { block: Block; end: n
  * Reads a reply as it grows. Each time it gives the blocks of the whole text.
  *
  * NF-05: what is read stays the same object, so a piece that streams in costs
- * the reading of the last block, and changes the page only there. A block is
- * kept once the line that starts the next one is whole: from then on nothing
- * that comes can change it.
+ * the reading of the last two blocks at most, and changes the page only there.
+ * A block is kept once the line that starts the next one is whole: from then
+ * on nothing that comes can change it.
  */
 export class ReplyReader {
   private kept: Block[] = [];

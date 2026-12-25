@@ -93,15 +93,25 @@ describe('spansOf (F-200)', () => {
       '****',
       '** spaced **',
       'C:\\parts\\mount',
+      'C:\\Users\\me\\_drafts\\*.stl and C:\\_old',
+      'files *.step, exports/*.stl',
+      '*.stl, *.step and (*.3mf)',
+      '*approx. (w-2)*(h-2)',
+      'M3 (*) and M4 (*)',
     ]) {
       expect(said(text)).toBe(text);
     }
+    // Nor does a power end bold text: the number would be another one.
+    expect(said('**Width: 2**3 mm**')).toBe('B(Width: 2**3 mm)');
+    expect(said('**Area = r**2**, *A = (w-2)*(h-2)*')).toBe('B(Area = r**2), I(A = (w-2)*(h-2))');
+    expect(said('**5**mm, **Wall:**2 mm, (**a**)')).toBe('B(5)mm, B(Wall:)2 mm, (B(a))');
     // Bold text may hold a product.
     expect(said('**60*40 mm** and *60*40 mm*')).toBe('B(60*40 mm) and I(60*40 mm)');
     // The sign nearest to the one that closes it counts.
     expect(said('**kwargs and **bold**')).toBe('**kwargs and B(bold)');
     // A sign with a backslash is meant as text.
     expect(said('5 \\* 3, motor\\_mount, \\`x\\`')).toBe('5 * 3, motor_mount, `x`');
+    expect(said('C:\\parts and 5 \\* 3')).toBe('C:\\parts and 5 * 3');
   });
 
   it('shows HTML, links and pictures as the text they are (F-810)', () => {
@@ -218,7 +228,7 @@ describe('ReplyReader (F-200, NF-05)', () => {
     '## Result\n\nThe link is **79 mm** long, not `70 mm`:\n\n',
     '- **Length:** 79 mm, *measured*\n- **Eyes:** 9 mm\n  - with `eye_d`\n\n',
     '1. Accept the change\n2. Export it:\n\n```sh\n# all of it\nexport **all**\n```\n\n3. Print it\n\n---\n\n',
-    `**Then:** ${'print it, look at it, and print it again. '.repeat(12)}\nEnd of ***it***.`,
+    `___\n\n~~~\nx\n~~~\n\n**Then:** ${'print it, look at it, and print it again. '.repeat(12)}\nEnd of ***it***.`,
   ].join('');
 
   it('shows no sign at any moment while a reply streams', () => {
@@ -226,7 +236,7 @@ describe('ReplyReader (F-200, NF-05)', () => {
       for (const block of new ReplyReader().blocks(reply.slice(0, length), true)) {
         if (block.kind === 'code') continue;
         // The letters that `shown` marks styles with are words here, so what is left are the signs.
-        expect(JSON.stringify(shown(block)).replace(/^"---"$/, ''), reply.slice(0, length)).not.toMatch(/[*`#]|"- |\d\.\d\.|--/);
+        expect(JSON.stringify(shown(block)).replace(/^"---"$/, ''), reply.slice(0, length)).not.toMatch(/[*`#~]|"- |\d\.\d\.|--|"_/);
       }
     }
   });
@@ -262,8 +272,8 @@ describe('ReplyReader (F-200, NF-05)', () => {
   it('stays quick with a text made of signs', () => {
     // Read again and again from each sign, any of these would take minutes.
     const many = 60_000;
-    for (const piece of ['**a ', '*a ', '` `` ', '**a*b', '- ', '* * ', '# ', '\\*', ' ', '\t', '```', '1. ', 'a*', '***']) {
-      const text = piece.repeat(many);
+    for (const piece of ['**a ', '*a ', '` `` ', '**a*b', '- ', '* * ', '# ', '\\*', ' ', '\t', '```', '1. ', 'a*', '***', '\\', '\\_', '~', '_ ']) {
+      const text = `${piece.repeat(many)}\``;
       for (const open of [true, false]) expect(new ReplyReader().blocks(text, open).length).toBeGreaterThan(0);
     }
     const deep = Array.from({ length: 2000 }, (_, i) => `${' '.repeat(2 * i)}- a`).join('\n');

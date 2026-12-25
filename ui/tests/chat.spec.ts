@@ -158,6 +158,75 @@ test('the chat follows a reply until the user scrolls up, and a new message goes
   await expect.poll(fromEnd).toBeLessThan(2);
 });
 
+test('what starts or goes on with a reply brings the chat to its end, and so does another conversation (F-200)', async ({ page }) => {
+  await open(page);
+  await openGearbox(page);
+  const list = conversation(page);
+  const fromEnd = () => list.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight);
+  const long = Array.from({ length: 60 }, (_, n) => `Line ${n}.\n\n`);
+  /** The user reads the start of the conversation. */
+  const readStart = async () => {
+    await expect.poll(fromEnd).toBeLessThan(2);
+    await list.evaluate((el) => new Promise((done) => {
+      el.addEventListener('scroll', () => requestAnimationFrame(done), { once: true });
+      el.scrollTo({ top: 0 });
+    }));
+    expect(await fromEnd()).toBeGreaterThan(200);
+  };
+  /** From the palette, since a click on the card would scroll to it first. */
+  const fromPalette = async (id: string) => {
+    await page.keyboard.press('Control+k');
+    await page.getByRole('dialog', { name: 'Command palette' }).locator(`[data-action-id="${id}"]`).click();
+  };
+  // A short conversation, and then the long one.
+  await box(page).fill('Hello.');
+  await box(page).press('Enter');
+  await expect(messages(page).nth(1)).toHaveAttribute('data-state', 'done');
+  await fromPalette('chat.new');
+  await expect(messages(page)).toHaveCount(0);
+  await page.evaluate(
+    (scripts) => scripts.forEach((script) => window.__acwMockCore?.scriptReply(script)),
+    [
+      { ...ASKING, pieces: long, pieceMs: 1 },
+      PLANNING,
+      { pieces: ['Exporting.'], calls: [call('export', { part: 'motor_mount', format: 'step' })], confirm: { call: 'call-1', why: 'risky' as const } },
+      { pieces: ['Exported.'] },
+    ],
+  );
+  await box(page).fill('Make a motor mount.');
+  await box(page).press('Enter');
+  await expect(messages(page).nth(1).getByRole('group', { name: 'Questions from the assistant' })).toBeAttached();
+
+  await readStart();
+  await fromPalette('chat.answerDefaults');
+  await expect(messages(page).nth(3)).toContainText('Here is the plan.');
+  await expect.poll(fromEnd).toBeLessThan(2);
+
+  await readStart();
+  await fromPalette('chat.approve');
+  await expect(messages(page).nth(5).getByRole('group', { name: 'A tool waits for your OK' })).toBeAttached();
+  await expect.poll(fromEnd).toBeLessThan(2);
+
+  await readStart();
+  await fromPalette('chat.allow');
+  await expect(messages(page).nth(6)).toContainText('Exported.');
+  await expect.poll(fromEnd).toBeLessThan(2);
+
+  // The build waits for the user's word: without a reply to come, a decision moves nothing.
+  await readStart();
+  await fromPalette('chat.reject');
+  await expect(box(page)).toBeEnabled();
+  await frames(page);
+  expect(await list.evaluate((el) => el.scrollTop)).toBe(0);
+
+  // To the short conversation and back: the long one shows its end, not where the user left it.
+  await fromPalette('chat.open.chat-1');
+  await expect(messages(page)).toHaveCount(2);
+  await fromPalette('chat.open.chat-2');
+  await expect(messages(page).nth(0)).toContainText('Make a motor mount.');
+  await expect.poll(fromEnd).toBeLessThan(2);
+});
+
 test('a reply shows the tools it called, and the turn goes on with their results', async ({ page }) => {
   const { errors, outside } = await open(page);
   await openGearbox(page);
