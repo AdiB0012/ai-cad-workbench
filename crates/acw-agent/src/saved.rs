@@ -315,6 +315,7 @@ struct SavedReached {
 enum SavedLimit {
     ToolCalls,
     Stalled,
+    Repeated,
     Time,
     Tokens,
     Cost,
@@ -400,7 +401,7 @@ macro_rules! pairs {
 
 pairs!(Waiting, SavedWaiting: Answers, Approval, ProjectPlan, Review, Confirmation);
 pairs!(Role, SavedRole: User, Assistant);
-pairs!(Limit, SavedLimit: ToolCalls, Stalled, Time, Tokens, Cost, Budget, Context);
+pairs!(Limit, SavedLimit: ToolCalls, Stalled, Repeated, Time, Tokens, Cost, Budget, Context);
 pairs!(PlanState, SavedPlanState:
     Proposed, SetAside, Building, Review, Accepted, Rejected, Unchanged, Stopped, Lost);
 

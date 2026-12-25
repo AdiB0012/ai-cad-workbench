@@ -4,6 +4,7 @@
 use std::fmt;
 
 use serde::Serialize;
+use serde_json::Value;
 
 use crate::recovery::Fix;
 
@@ -112,6 +113,10 @@ pub struct ErrorDetail {
     /// `at[1].at_mm`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub field: Option<String>,
+    /// For a model: a right value for the place at fault, to copy. The user
+    /// has no use for it, so no window shows it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub example: Option<Value>,
     pub fixes: Vec<Fix>,
     /// The message quotes text from outside, such as an imported printer's
     /// name (NF-12). It is never serialised: the command path reads it.
@@ -147,6 +152,7 @@ impl ToolError {
             feature: None,
             reference: None,
             field: None,
+            example: None,
             fixes: Vec::new(),
             quotes_outside_text: false,
             slip: false,

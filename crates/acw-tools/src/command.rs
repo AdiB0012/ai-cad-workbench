@@ -34,6 +34,7 @@ use acw_checks::{Check, CheckResult};
 use acw_core::{ChangeSet, Journal, ProjectState, Source, Transactions, transaction::Savepoint};
 use serde_json::Value;
 
+use crate::advice;
 use crate::core_executor::{CoreExecutor, from_core, no_executor};
 use crate::edit::position;
 use crate::envelope::{Envelope, Outcome, Warning};
@@ -1003,14 +1004,26 @@ impl CommandPath {
     /// A call inside the open workspace. It runs against the workspace, so
     /// it sees the turn's earlier calls, and its change is staged, not
     /// committed. When a part's failure refuses a model's call, the error
-    /// carries the fixes the core tried on the workspace (F-214).
+    /// carries the fixes the core tried on the workspace (F-214), and a
+    /// refused input what is right in its place (F-201).
     pub fn call(
         &mut self,
         ctx: &Context,
         request: Request<'_>,
         log: &mut dyn ActionLog,
     ) -> Envelope {
-        let envelope = self.call_inner(ctx, request);
+        let mut envelope = self.call_inner(ctx, request);
+        // A model that reads what is right sends that, where one that reads
+        // only what is wrong sends the same call again (F-201).
+        if let Some(err) = envelope.error.as_mut().filter(|_| ctx.actor.is_model()) {
+            advice::advise(
+                err,
+                &self.registry,
+                request.tool,
+                request.input,
+                self.transactions.view(),
+            );
+        }
         log.record(&Event::Call {
             at: request.at.to_string(),
             actor: ctx.actor,
@@ -1552,7 +1565,9 @@ fn same_outcome(envelope: &Envelope, logged: &Value) -> Result<(), String> {
     redact(&mut then);
     for side in [&mut now, &mut then] {
         if let Some(error) = side.get_mut("error").and_then(Value::as_object_mut) {
+            // Advice, not the outcome: another version words it otherwise.
             error.remove("fixes");
+            error.remove("example");
         }
     }
     if now == then {

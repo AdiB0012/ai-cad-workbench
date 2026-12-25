@@ -194,10 +194,14 @@ pub fn gate(spec: &ToolSpec, ctx: &Context) -> Result<Option<Confirm>, ToolError
                 )));
             }
         };
+        // By its name alone: a small model that reads `add_hole@1` here writes
+        // the version into its plan. And it says what to send instead, or
+        // such a model goes on to the next building tool.
         return Err(ToolError::denied(format!(
-            "{} changes the model, and {phase} only reads and exports: a change needs a plan \
-             the user approved (F-204)",
-            spec.id()
+            "{0} changes the model, and that takes a plan the user approved (F-204). This is \
+             {phase}: send submit_plan now, with {0} among its `tools`. Once the user approves \
+             it, {0} runs",
+            spec.name
         )));
     }
     if spec.risk == Risk::Confirm {

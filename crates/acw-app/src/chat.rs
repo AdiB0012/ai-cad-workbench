@@ -146,6 +146,7 @@ impl From<Limits> for LimitsView {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct ReachedView {
     /// `tool_calls`, `stalled`: so many of them got the build no further,
+    /// `repeated`: so many replies had a call refused for the same reason,
     /// `time`, `tokens`, `cost`, `budget`: the provider's budget for the
     /// month (F-305), or `context`: the model's window (F-307).
     pub limit: &'static str,
@@ -477,6 +478,7 @@ fn reached(reached: &Reached) -> ReachedView {
         limit: match reached.limit {
             Limit::ToolCalls => "tool_calls",
             Limit::Stalled => "stalled",
+            Limit::Repeated => "repeated",
             Limit::Time => "time",
             Limit::Tokens => "tokens",
             Limit::Cost => "cost",
