@@ -80,16 +80,21 @@ test('a slider drag previews the values and commits once on release', async ({ p
 
 test('a slow core gets only the newest value of a drag (architecture, "Live edits")', async ({ page }) => {
   await openGearbox(page);
-  // The core works on the drag's first value until the mouse has come to its last.
-  const answer = await page.evaluateHandle(() => window.__acwMockCore!.hold('edit_preview'));
+  const hold = () => page.evaluateHandle(() => window.__acwMockCore!.hold('edit_preview'));
   const previewed = async () =>
     (await sent(page, 'edit_preview')).map((args) => (args as { input: { value: string } }).input.value);
-  const slider = panel(page).getByRole('slider', { name: 'Value of base_t' });
+  const base = panel(page).getByRole('group', { name: 'base_t' });
+  const slider = base.getByRole('slider', { name: 'Value of base_t' });
+  const expression = base.getByRole('textbox', { name: 'Expression of base_t' });
+  const set = (value: string) => expect.objectContaining({ input: { name: 'base_t', value } });
   // The mouse reaches only what the panel shows: scroll the slider to it.
   await slider.scrollIntoViewIfNeeded();
   const box = await slider.boundingBox();
   if (!box) throw new Error('the slider has no box');
   const y = box.y + box.height / 2;
+
+  // The core works on the drag's first value until the mouse has come to its last.
+  let answer = await hold();
   await page.mouse.move(box.x + box.width / 2, y);
   await page.mouse.down();
   await page.mouse.move(box.x + box.width - 10, y, { steps: 20 });
@@ -100,11 +105,22 @@ test('a slow core gets only the newest value of a drag (architecture, "Live edit
   await answer.evaluate((go) => go());
   await expect.poll(previewed).toEqual([expect.any(String), newest]);
   await page.mouse.up();
-  await expect(page.getByRole('textbox', { name: 'Expression of base_t' })).toHaveValue(newest);
-  expect(await sent(page, 'edit_call')).toEqual([
-    expect.objectContaining({ input: { name: 'base_t', value: newest } }),
-  ]);
-  expect(await previewed()).toHaveLength(2);
+  await expect(expression).toHaveValue(newest);
+  expect(await sent(page, 'edit_call')).toEqual([set(newest)]);
+
+  // Let go while the core works on a value and a newer one waits: only the release goes in.
+  answer = await hold();
+  await page.mouse.move(box.x + box.width / 2, y);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 4, y, { steps: 20 });
+  const released = `${await slider.inputValue()} mm`;
+  await expect.poll(previewed).toEqual([expect.any(String), newest, expect.not.stringContaining(released)]);
+  await page.mouse.up();
+  await answer.evaluate((go) => go());
+  await expect(expression).toHaveValue(released);
+  expect(await sent(page, 'edit_call')).toEqual([set(newest), set(released)]);
+  expect(await previewed()).toHaveLength(3);
+  await expect(base.getByText(/^Preview:/)).toHaveCount(0);
 });
 
 test('the keyboard moves a slider one step and commits it', async ({ page }) => {

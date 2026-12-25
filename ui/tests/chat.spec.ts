@@ -688,7 +688,7 @@ function longReply(): void {
   });
 }
 
-/** A slow computer has drawn the first 3D view before it shows a reply's first pieces. */
+/** A slow computer may still be drawing the first 3D view, and shows a reply's first pieces only after that. */
 const FIRST_PIECES = { timeout: 15_000 };
 
 test('a reply that grows changes only its last block, and Stop keeps the blocks (NF-05)', async ({ page }) => {

@@ -126,6 +126,8 @@ test('among four overlapping parts, two clicks leave only the wheel, and its hub
   // The nose cone stands over the wheels.
   await clickAt(page, HUB);
   await expect(selection(page).getByRole('listitem')).toHaveText(['Nose cone: body.end']);
+  // The picture of the project comes on its own time, and once.
+  await expect.poll(() => commands(page), { timeout: 15_000 }).toContain('project_picture');
   const before = await commands(page);
   const saved = await page.evaluate(() => window.__acwMockCore?.invoke('project_snapshot'));
 
@@ -138,9 +140,8 @@ test('among four overlapping parts, two clicks leave only the wheel, and its hub
   // The front wheel has the same mesh in the same place: the click is on the one that shows.
   await expect(selection(page).getByRole('listitem')).toHaveText([/^Wheel rear: hub\[c\]\.wall/]);
 
-  // The core heard of the two clicks on a part and a face, and of nothing else. The picture of the project comes on its own time.
-  const heard = (await commands(page)).slice(before.length).filter((command) => command !== 'project_picture');
-  expect(heard).toEqual(['project_snapshot', 'selection_set', 'selection_set']);
+  // The core heard of the two clicks on a part and a face, and of nothing else.
+  expect((await commands(page)).slice(before.length)).toEqual(['project_snapshot', 'selection_set', 'selection_set']);
   const now = await page.evaluate(() => window.__acwMockCore?.invoke('project_snapshot'));
   expect(now?.slices.project).toEqual(saved?.slices.project);
   expect(now?.slices.parts).toEqual(saved?.slices.parts);
