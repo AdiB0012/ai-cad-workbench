@@ -996,11 +996,10 @@ fn a_corner_radius_too_large_gets_a_fix_that_rebuilds() {
 #[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
 fn a_loft_that_runs_through_itself_gets_straight_sides() {
     let scratch = tempfile::tempdir().unwrap();
-    // Round ends of 20 mm, and between them two bars of 40 mm by `bar_w`.
-    // The smooth surface swings in between the bars by about 1.5 mm a side.
+    // On the block, round ends of 20 mm, and between them two bars of 40 mm
+    // by `bar_w`. The smooth surface swings in there by about 1 mm a side.
     let sections = |bar_w: &str| {
         let mut made = block(json!(60), json!(0));
-        made.truncate(2);
         made.push(("set_parameter", json!({ "name": "bar_w", "value": bar_w })));
         let bar = json!({ "centre_mm": [0, 0], "length_mm": 40, "width_mm": { "expr": "bar_w" } });
         for (i, id) in ["foot", "low", "high", "top"].into_iter().enumerate() {
@@ -1015,7 +1014,7 @@ fn a_loft_that_runs_through_itself_gets_straight_sides() {
         made
     };
     let loft = json!({ "part": "block", "id": "body", "intent": "The body",
-                       "profiles": ["foot_s", "low_s", "high_s", "top_s"], "operation": "new" });
+                       "profiles": ["foot_s", "low_s", "high_s", "top_s"], "operation": "add" });
     let case = |name, before, tool, input, fixes| Case {
         name,
         project: "blends",
