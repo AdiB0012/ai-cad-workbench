@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { open } from './app';
+import { open, viewPicture } from './app';
 
 // Command palette, keyboard shortcuts and the settings dialog (spec section
 // 7, key interactions and settings; NF-05, NF-20).
@@ -156,8 +156,8 @@ test('F fits the view again from where it looks, and 0 goes back to iso (F-109)'
   await open(page);
   const canvas = page.locator('canvas');
   await expect(page.getByRole('button', { name: 'Fit view' })).toBeVisible();
-  const fitted = await canvas.screenshot();
-  const shows = async (picture: Buffer) => (await canvas.screenshot()).equals(picture);
+  const fitted = await viewPicture(canvas);
+  const shows = async (picture: Buffer) => (await viewPicture(canvas)).equals(picture);
 
   // After a zoom, F brings the same picture back.
   const box = await canvas.boundingBox();
@@ -174,7 +174,7 @@ test('F fits the view again from where it looks, and 0 goes back to iso (F-109)'
   await page.mouse.up();
   await expect.poll(() => shows(fitted)).toBe(false);
   await page.keyboard.press('f');
-  const turned = await canvas.screenshot();
+  const turned = await viewPicture(canvas);
   expect(turned.equals(fitted)).toBe(false);
   await page.mouse.wheel(0, 400);
   await expect.poll(() => shows(turned)).toBe(false);
