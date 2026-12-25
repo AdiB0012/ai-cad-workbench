@@ -33,8 +33,13 @@ pub(super) fn advise(err: &mut ToolError, input: &Value, at: usize, model: &Proj
             parts(model)
         );
     } else if let Some(name) = missing {
+        let own = if name == "id" {
+            ": each assertion has an id of its own, beside its part"
+        } else {
+            ""
+        };
         err.message = format!(
-            "missing field `{name}` in {}",
+            "missing field `{name}` in {}{own}",
             places("assertions", &lacking(items, &name))
         );
     } else if field.ends_with(".id") && sent["id"].as_str().is_some_and(is_id) {

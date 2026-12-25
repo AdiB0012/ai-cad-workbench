@@ -272,6 +272,25 @@ fn an_assertion_without_a_part_says_which_and_shows_one() {
     );
 }
 
+/// What the local model made of the refusal above: the part in the place of
+/// the id.
+#[test]
+fn an_assertion_without_an_id_says_that_it_has_both() {
+    let size = |axis: &str| json!({ "kind": "size", "part": "plate", "axis": axis, "min_mm": 5 });
+    let input = plan(json!([size("X"), size("Y")]));
+    let err = refused(planned(&input));
+    assert_eq!(err.field.as_deref(), Some("assertions[0].id"));
+    assert_eq!(
+        err.message,
+        "missing field `id` in assertions[0] and assertions[1]: each assertion has an id of \
+         its own, beside its part"
+    );
+    assert_eq!(
+        err.example,
+        Some(json!({ "id": "size_1", "kind": "size", "part": "plate", "axis": "X", "min_mm": 5 }))
+    );
+}
+
 #[test]
 fn an_assertion_id_used_twice_names_all_that_have_it() {
     let size = |axis: &str| json!({ "id": "size", "kind": "size", "part": "plate", "axis": axis, "min_mm": 5 });
