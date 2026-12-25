@@ -3,7 +3,8 @@
   // core keeps, the reply as it streams, and the box to write the next
   // message with its images and the current selection. The model menu
   // beside the send button switches the model and where it runs (F-300,
-  // F-313). Messages show as text, never as HTML (F-810). The assistant's
+  // F-313). Messages show as text, never as HTML (F-810); a reply's bold
+  // text, lists, headings and code show as such (`ReplyText`). The assistant's
   // questions wait in a card under the reply that asked them, each with its
   // proposed answer (F-203). A plan waits in a card under the reply that
   // submitted it; once it is built and checked, its change waits there for
@@ -27,7 +28,6 @@
   import { failureMessage, locale, t } from '../lib/i18n/index.svelte';
   import { featureName, partName, partNames } from '../lib/names.svelte';
   import { costWarnings } from '../lib/costs';
-  import { textBlocks } from '../lib/reply-text';
   import { modelLabel } from '../lib/project-actions';
   import { selectionLabel } from '../lib/selection-label';
   import { turnWait } from '../lib/turn-wait';
@@ -37,6 +37,7 @@
   import ModelMenu from './ModelMenu.svelte';
   import PlanCard from './PlanCard.svelte';
   import ProposalCard from './ProposalCard.svelte';
+  import ReplyText from './ReplyText.svelte';
   import ReportLink from './ReportLink.svelte';
   import Working from './Working.svelte';
 
@@ -48,8 +49,8 @@
   let sending = $state(false);
   let box = $state<HTMLTextAreaElement>();
   let list = $state<HTMLElement>();
-  /** Whether the list follows new text: until the user scrolls up. */
-  let following = $state(true);
+  /** Whether the list follows the reply: until the user scrolls up. */
+  let following = true;
   /** The answers typed into the questions card, one per question. */
   let answers = $state<string[]>([]);
   let answering = $state(false);
@@ -74,7 +75,7 @@
   async function confirm(allow: boolean): Promise<void> {
     clicking = true;
     try {
-      if (await core.confirmCall(allow)) following = true;
+      if (await core.confirmCall(allow)) toReply();
     } finally {
       clicking = false;
     }
@@ -96,7 +97,8 @@
   async function decide(accept: boolean): Promise<void> {
     deciding = true;
     try {
-      if (await (accept ? core.acceptBuild(buildLabel()) : core.rejectBuild())) following = true;
+      // No reply comes of it, so the card stays where the user clicked it.
+      await (accept ? core.acceptBuild(buildLabel()) : core.rejectBuild());
     } finally {
       deciding = false;
     }
@@ -116,7 +118,7 @@
     answering = true;
     try {
       const given = answers.map((a) => (proposals || a.trim() === '' ? null : a));
-      if (await core.answerQuestions(given)) following = true;
+      if (await core.answerQuestions(given)) toReply();
     } finally {
       answering = false;
     }
@@ -136,7 +138,7 @@
       if (await core.sendMessage(message)) {
         // A message the user changed while it was sent stays in the box.
         if (text === message) text = '';
-        following = true;
+        toReply();
       }
     } finally {
       sending = false;
@@ -268,27 +270,59 @@
     }
   }
 
+  /** Where the list stood when it last scrolled. */
+  let stood = 0;
   function onscroll(): void {
-    if (list) following = list.scrollHeight - list.scrollTop - list.clientHeight < 24;
+    if (!list) return;
+    const { scrollTop, scrollHeight, clientHeight } = list;
+    // Only a way up is the user's: the browser reports the list's own scroll
+    // late, and a fast reply has grown past that place by then.
+    if (scrollHeight - scrollTop - clientHeight < 24) following = true;
+    else if (scrollTop < stood) following = false;
+    stood = scrollTop;
   }
 
-  // The list follows the reply as it grows, unless the user scrolled up.
   // NF-05: at most once a frame. Reading the list's height lays the whole
   // conversation out, and a fast model sends many pieces in one frame.
   let follow = 0;
-  // Another conversation shows its end, wherever the last one was scrolled to.
-  $effect.pre(() => {
-    void core.chats.current;
-    following = true;
-  });
-  $effect(() => {
-    void chat.messages.length;
-    void core.streamed?.text;
-    if (!following || follow !== 0) return;
+  function toEnd(): void {
+    if (follow !== 0) return;
     follow = requestAnimationFrame(() => {
       follow = 0;
-      list?.scrollTo({ top: list.scrollHeight });
+      // The user may have scrolled up since.
+      if (!list || !following) return;
+      list.scrollTo({ top: list.scrollHeight });
+      stood = list.scrollTop;
     });
+  }
+
+  /** What the user just sent, or a click, starts a reply: the list shows it, wherever it was scrolled to. */
+  function toReply(): void {
+    following = true;
+    toEnd();
+  }
+
+  // Another conversation shows its end. It is known by its first message: the
+  // list of conversations changes with each step of the open one, and names it
+  // anew when its file had to be written anew.
+  const conversation = $derived(chat.messages[0]?.id);
+  $effect(() => {
+    void conversation;
+    toReply();
+  });
+
+  // The list follows the turn under way, unless the user scrolled up: each
+  // reply as it grows, its tools, and the card the turn ends with. Without a
+  // turn nothing moves it: the user reads there, or clicked something in a
+  // card, such as the yes to a corrected check, and wants to see that card.
+  const count = $derived(chat.messages.length);
+  $effect(() => {
+    void count;
+    if (replying) {
+      void core.chat;
+      void core.streamed?.text;
+    }
+    if (following) toEnd();
   });
   $effect(() => () => cancelAnimationFrame(follow));
 
@@ -404,18 +438,18 @@
         {#if message.approval}
           <p class="text">{t(message.approval.edited ? 'chat.approvedEdited' : 'chat.approved')}</p>
         {/if}
-        {#if message.state === 'streaming' || message.text !== ''}
+        {#if message.role === 'user' && message.text !== ''}
+          <!-- What the user typed shows as they typed it. -->
+          <p class="text">{message.text}</p>
+        {:else if message.state === 'streaming' || message.text !== ''}
           {@const streaming = message.state === 'streaming'}
-          {@const blocks = textBlocks(core.textOf(message))}
-          <!-- NF-05: a piece that streams in changes the last block alone,
-               and the blocks stay as they are when the reply ends or stops. -->
-          <p class="text" aria-busy={streaming || undefined}>
-            {#each blocks as block, i (i)}<span class="block"
-                >{block}{#if streaming && i === blocks.length - 1}{#if core.thinkingOf(message)}<span class="thinking"
-                      >{t('chat.thinking')}</span
-                    >{/if}<span class="caret" aria-hidden="true"></span>{/if}</span
-              >{/each}
-          </p>
+          <div class="text" aria-busy={streaming || undefined}>
+            <ReplyText text={core.textOf(message)} open={message.state !== 'done'}>
+              {#snippet end()}
+                {#if streaming}{#if core.thinkingOf(message)}<span class="thinking">{t('chat.thinking')}</span>{/if}<span class="caret" aria-hidden="true"></span>{/if}
+              {/snippet}
+            </ReplyText>
+          </div>
         {/if}
         {#if message.calls.length > 0}
           <!-- F-202: the tools the reply called, and what came of each. -->
@@ -455,7 +489,7 @@
         {/if}
         {#if message.taken_back}<p class="note taken-back">{t('chat.takenBack')}</p>{/if}
         {#each chat.plans.filter((p) => p.reply === message.id) as plan (plan.reply)}
-          <PlanCard {plan} onstart={() => (following = true)} />
+          <PlanCard {plan} onstart={toReply} />
         {/each}
         {#each chat.proposals.filter((p) => p.reply === message.id) as proposal (proposal.reply)}
           <ProposalCard {proposal} />
@@ -693,12 +727,11 @@
   }
   .text {
     margin: 0;
-    white-space: pre-wrap;
     overflow-wrap: anywhere;
     line-height: 1.45;
   }
-  .block {
-    display: block;
+  p.text {
+    white-space: pre-wrap;
   }
   .caret {
     display: inline-block;
