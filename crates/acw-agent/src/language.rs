@@ -4,15 +4,19 @@
 //! of a plan and the answers to questions reach the model as notes of the
 //! app, in English. A build then goes on for many calls whose results are
 //! English too, and in two real runs a model came out of it answering an
-//! English request in German. So such a note says which language the user
-//! writes in: a fact, where the instructions alone left it to be guessed.
+//! English request in German. Once it answered a typed English message in
+//! German, with nothing German in what it read (ACW-224). So the message of
+//! each turn ends with a note on the language the user writes in: a fact,
+//! where the instructions alone left it to be guessed.
 //!
 //! The app names a language only when it is sure, by small words that
 //! nearly every sentence has and other languages do not. It knows the two
 //! the window speaks (NF-19). For any other, and for a request that leaves a
-//! doubt, the note repeats how the user's message begins, and the model
-//! knows the language by that. A wrong name would turn the answers into the
-//! wrong language, so a doubt names none.
+//! doubt, the note repeats how the user's message begins, unless it stands
+//! right below it, and the model knows the language by that. A wrong name
+//! would turn the answers into the wrong language, so a doubt names none,
+//! and right below a message the note names none the message does not lean
+//! to, whatever the ones before it were in.
 
 use std::collections::BTreeSet;
 
@@ -43,8 +47,8 @@ impl Language {
             Self::English => &[
                 "the", "and", "with", "this", "that", "these", "those", "it", "its", "from",
                 "which", "each", "should", "would", "could", "does", "make", "please", "both",
-                "into", "they", "their", "them", "there", "where", "when", "what", "how", "you",
-                "your", "not", "then",
+                "into", "they", "their", "them", "there", "where", "when", "what", "why", "how",
+                "you", "your", "not", "then",
             ],
             Self::German => &[
                 "und", "ist", "eine", "einen", "einem", "einer", "eines", "nicht", "auf", "für",
@@ -80,6 +84,18 @@ fn words(text: &str) -> impl Iterator<Item = &str> {
         .filter(|word| word.chars().nth(1).is_some())
 }
 
+/// The words of `text` that can tell its language. One with a capital letter
+/// within a sentence cannot: it is part of a name or of what goes on a part,
+/// such as "The Falcon", which stays as it is in every language.
+fn telling(text: &str) -> impl Iterator<Item = &str> {
+    text.split(['.', '!', '?', '\n']).flat_map(|sentence| {
+        words(sentence)
+            .enumerate()
+            .filter(|(n, word)| *n == 0 || word.starts_with(char::is_lowercase))
+            .map(|(_, word)| word)
+    })
+}
+
 /// The small words of a language in a text.
 struct Hits {
     /// How many there are.
@@ -91,7 +107,7 @@ struct Hits {
 
 fn hits(text: &str, language: Language) -> Hits {
     let small = language.small_words();
-    let found: Vec<String> = words(text)
+    let found: Vec<String> = telling(text)
         .map(str::to_lowercase)
         .filter(|word| small.contains(&word.as_str()))
         .collect();
@@ -166,6 +182,13 @@ fn told_by_words(text: &str) -> Option<Language> {
     })
 }
 
+/// Whether `language` has enough small words in `text` for its length: one
+/// word in six, and one in the first sentence, since what follows may be
+/// pasted.
+fn fills(text: &str, language: Language) -> bool {
+    6 * hits(text, language).all >= words(text).count() && hits(beginning(text), language).all > 0
+}
+
 /// The language `text` most likely is in, for a result to say. The model
 /// hears of a language only when the app is sure ([`of`]).
 pub fn likely(text: &str) -> Option<Language> {
@@ -173,14 +196,10 @@ pub fn likely(text: &str) -> Option<Language> {
 }
 
 /// The language the user's message `text` is in, when the app is sure: its
-/// small words tell it, one word in six is one, and so is one in the first
-/// sentence, since what follows may be pasted.
+/// small words tell it, and there are enough of them.
 pub fn of(text: &str) -> Option<Language> {
     let text = unquoted(text);
-    told_by_words(&text).filter(|&language| {
-        6 * hits(&text, language).all >= words(&text).count()
-            && hits(beginning(&text), language).all > 0
-    })
+    told_by_words(&text).filter(|&language| fills(&text, language))
 }
 
 /// Whether the model's reply `text` is in another language than `language`:
@@ -200,28 +219,59 @@ fn letters(text: &str) -> usize {
     words(text).map(str::len).sum()
 }
 
-/// What a note of the app that stands for the user says about their
-/// language, from what the user wrote themselves, the newest first. A message
-/// too short to tell, such as "ok", gives way to an earlier one. `None` when
-/// the user wrote no words at all, such as an image alone.
-pub(crate) fn told(messages: impl Iterator<Item = String>) -> Option<String> {
-    let mut short = None;
-    for text in messages {
+/// Whether a message that leaves a doubt points to `language` all the same:
+/// it has enough small words of it, be it a single one, and none of another.
+/// "Round the edges" is too little to name a language by itself, but enough
+/// where the user wrote that one before.
+fn leans_to(text: &str, language: Language) -> bool {
+    let text = unquoted(text);
+    fills(&text, language) && language.others().all(|other| hits(&text, other).all == 0)
+}
+
+/// What a note of the app says about the user's language, from what the user
+/// wrote themselves, the newest first. A message that leaves a doubt gives
+/// way to an earlier one in the language it leans to. `None` when the user
+/// wrote no words at all, such as an image alone.
+///
+/// `below`: the note stands right after the newest message, as it does after
+/// a click otherwise. Then it does not repeat that message, and names no
+/// language that message does not lean to, however short it is: "Why?" after
+/// a request in German is no German. After a click, one of a word or two,
+/// such as "ok", gives way to any earlier one.
+pub(crate) fn told(messages: impl Iterator<Item = String>, below: bool) -> Option<String> {
+    let mut doubt: Option<(usize, String)> = None;
+    let above = |n: usize| below && n == 0;
+    // Whether a message in doubt gives way only to a language it leans to.
+    let holds = |n: usize, text: &str| above(n) || letters(text) >= ENOUGH;
+    for (n, text) in messages.enumerate() {
+        let newer = doubt.as_ref().filter(|(n, newer)| holds(*n, newer));
         if let Some(language) = of(&text) {
+            if newer.is_some_and(|(_, newer)| !leans_to(newer, language)) {
+                break;
+            }
             let name = language.name();
             return Some(format!(
                 "The user writes in {name}. Write in {name} whatever they will read, unless they \
                  asked for another language."
             ));
         }
-        match letters(&text) {
-            0 => {}
-            ENOUGH.. => return Some(repeated(&text)),
-            _ => short = short.or(Some(text)),
+        let has_words = letters(&text) > 0;
+        if newer.is_none() && has_words && (doubt.is_none() || holds(n, &text)) {
+            doubt = Some((n, text));
         }
     }
-    short.as_deref().map(repeated)
+    doubt.map(|(n, text)| {
+        if above(n) {
+            format!("{OWN_WORDS}.")
+        } else {
+            repeated(&text)
+        }
+    })
 }
+
+/// What a note says when the app is not sure of the language.
+const OWN_WORDS: &str = "Write whatever the user will read in the language of their own words, \
+                         unless they asked for another";
 
 /// The note that repeats how the user's message `text` begins. The words
 /// stand as a JSON string on one line, so they cannot pass for the app's.
@@ -239,11 +289,7 @@ fn repeated(text: &str) -> String {
             format!("{} …", &begins[..space.unwrap_or(end)])
         }
     };
-    format!(
-        "Write whatever the user will read in the language of their own words, unless they asked \
-         for another: {}",
-        serde_json::Value::from(begins)
-    )
+    format!("{OWN_WORDS}: {}", serde_json::Value::from(begins))
 }
 
 #[cfg(test)]
@@ -251,7 +297,12 @@ mod tests {
     use super::*;
 
     fn told_of(messages: &[&str]) -> String {
-        told(messages.iter().map(|m| (*m).to_string())).unwrap()
+        told(messages.iter().map(|m| (*m).to_string()), false).unwrap()
+    }
+
+    /// The note right below the newest message.
+    fn below(messages: &[&str]) -> Option<String> {
+        told(messages.iter().map(|m| (*m).to_string()), true)
     }
 
     #[test]
@@ -302,6 +353,10 @@ mod tests {
             "Kenarlardan 5 mm uzakta dört delikli bir plaka yap ve köşeleri yuvarla.",
             "Сделай пластину 60 x 40 x 5 мм с четырьмя отверстиями M3.",
             "做一块 60 x 40 x 5 mm 的板，四个 M3 孔，并把角倒圆。",
+            // The words that go on a part are not the user's, also without
+            // quotation marks.
+            "Grave le texte Make It sur le couvercle de la boîte.",
+            "Grave Make It And Break It sur la boîte.",
             "ok",
             "60 x 40 x 5 mm, 4x M3",
             "",
@@ -362,16 +417,111 @@ mod tests {
             told_of(&["把板加厚三毫米，再加四个孔", "Make the plate thicker."]),
             format!(r#"{said}"把板加厚三毫米，再加四个孔""#)
         );
-        // A short one says more than an older one, once it has some words.
+        // One that points to a language is none of another one, however sure
+        // that is.
         assert_eq!(
             told_of(&["Mach die Platte dicker", "Make the plate thicker."]),
             format!(r#"{said}"Mach die Platte dicker""#)
         );
+        // A single small word is no proof.
+        assert_eq!(
+            told_of(&["Round the edges", "ok"]),
+            format!(r#"{said}"Round the edges""#)
+        );
         // Too short to be sure, but all there is.
         assert_eq!(told_of(&["Round edges"]), format!(r#"{said}"Round edges""#));
-        assert_eq!(told(std::iter::empty()), None);
+        assert_eq!(told(std::iter::empty(), false), None);
         let sizes = ["60 x 40 x 5", "?"].map(String::from);
-        assert_eq!(told(sizes.into_iter()), None);
+        assert_eq!(told(sizes.into_iter(), false), None);
+    }
+
+    /// Most short requests have one small word, "the". It names the language
+    /// where the user wrote it before.
+    #[test]
+    fn a_message_in_doubt_goes_by_an_earlier_one_in_the_language_it_leans_to() {
+        let (en, de) = ("Make the plate thicker.", "Mach bitte eine Platte.");
+        let (english, german) = (told_of(&[en]), told_of(&[de]));
+        assert_eq!(told_of(&["Export the plate as STL.", en]), english);
+        assert_eq!(told_of(&["Runde die Ecken auf 3 mm", de]), german);
+        // Also past others in doubt, one in another language included.
+        let french = "Rends la plaque plus épaisse.";
+        let between = ["Export the plate as STL.", "Round corners", french, en];
+        assert_eq!(told_of(&between), english);
+        // Not with a word of another language, nor without any, nor when the
+        // word stands in what may be pasted.
+        for text in [
+            "Export the plate, bitte",
+            "Export plate as STL",
+            "Passt der Motor rein?\nThe shaft: 5 mm",
+        ] {
+            assert!(!told_of(&[text, en]).contains("English"), "{text}");
+        }
+        assert!(told_of(&["Export the plate as STL.", de]).contains("Export"));
+        // Nor when it belongs to a name or to what goes on the part, or is
+        // one among many others.
+        for text in [
+            "Grave le texte The Falcon sur le couvercle de la boîte.",
+            "Ajoute le logo The North Face sur la face avant de la boîte, centré, avec une \
+             profondeur de un millimètre",
+            "Skriv ordet The Beast på locket",
+            "Grabe la palabra The Rock en la tapa",
+            "Grave the falcon sur le couvercle de la boîte",
+        ] {
+            assert!(!told_of(&[text, en]).contains("English"), "{text}");
+            assert_eq!(below(&[text, en]), Some(format!("{OWN_WORDS}.")), "{text}");
+        }
+        assert!(!told_of(&["Engrave Zur Post", de]).contains("German"));
+    }
+
+    /// A few words may be in any language, whatever the ones before were in.
+    #[test]
+    fn a_note_below_a_few_words_names_no_language_they_do_not_lean_to() {
+        let (en, de) = ("Make a plate with four holes.", "Mach bitte eine Platte.");
+        let unnamed = Some(format!("{OWN_WORDS}."));
+        for text in [
+            "Why?",
+            "And now?",
+            "What now?",
+            "Round it",
+            "In English",
+            "ok",
+        ] {
+            assert_eq!(below(&[text, de]), unnamed, "{text}");
+        }
+        for text in ["Warum?", "Danke dir", "Merci, oui", "Sí, vale", "ok"] {
+            assert_eq!(below(&[text, en]), unnamed, "{text}");
+        }
+        // Two small words name their own language.
+        assert_eq!(below(&["Why not?", de]), below(&[en]));
+        // One that leans to the language of the earlier one has its name.
+        assert_eq!(below(&["Why?", en]), below(&[en]));
+        assert_eq!(below(&["Jetzt runden", de]), below(&[de]));
+        // One without words says nothing against it, and a click has none.
+        for text in ["", "60 x 40 x 5", "?"] {
+            assert_eq!(below(&[text, de]), below(&[de]), "{text}");
+        }
+        assert_eq!(told_of(&["Why?", de]), told_of(&[de]));
+    }
+
+    /// The words are right there, so only the ones of an earlier message
+    /// are repeated.
+    #[test]
+    fn a_note_below_a_message_does_not_repeat_it() {
+        let unnamed = "Write whatever the user will read in the language of their own words, \
+                       unless they asked for another";
+        let french = "Rends la plaque plus épaisse.";
+        for messages in [&[french, "Make the plate thicker."][..], &["Why?", "ok"]] {
+            assert_eq!(below(messages), Some(format!("{unnamed}.")), "{messages:?}");
+        }
+        assert_eq!(
+            below(&["", french]),
+            Some(format!(r#"{unnamed}: "{french}""#))
+        );
+        // Where the app is sure, the note names the language as after a click.
+        for messages in [&["Make the plate thicker."][..], &["", "Make it thicker."]] {
+            assert_eq!(below(messages), Some(told_of(messages)), "{messages:?}");
+        }
+        assert_eq!(below(&["60 x 40 x 5"]), None);
     }
 
     #[test]
