@@ -31,13 +31,13 @@ jobs:
       - if: always()
         run: python tools/run_tests.py commit --kind rust,kernel,python
   ui:
-    if: contains(github.event.head_commit.message, '[probe-ui]')
+    if: contains(github.event.head_commit.message, '[probe-')&& !contains(github.event.head_commit.message, '[probe-core]')
     runs-on: windows-2025
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        run: [all-1, all-2, speed]
+        run: ${{ fromJSON(contains(github.event.head_commit.message, '[probe-speed]') && '["speed-1","speed-2","speed-3","speed-4"]' || '["all-1","all-2"]') }}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -51,15 +51,15 @@ jobs:
       - working-directory: ui
         run: npm ci
       - name: As on a commit
-        if: matrix.run != 'busy'
+        if: startsWith(matrix.run, 'all')
         run: python tools/run_tests.py commit --kind ui
       - name: Time limits, alone
-        if: matrix.run == 'speed'
+        if: startsWith(matrix.run, 'speed')
         working-directory: ui
         shell: bash
         run: npx playwright test -g "within 100 ms|cost a frame|Stop reaches" --workers=1 --repeat-each=12 --reporter=list
       - name: Time limits, beside a second window
-        if: always() && matrix.run == 'speed'
+        if: always() && startsWith(matrix.run, 'speed')
         working-directory: ui
         shell: bash
-        run: npx playwright test chat labels explode next-step --workers=2 --repeat-each=4 --reporter=list
+        run: npx playwright test chat edit project labels --workers=2 --repeat-each=3 --reporter=list
