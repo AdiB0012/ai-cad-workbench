@@ -36,6 +36,10 @@ export async function heldReply(page: Page, reply: Omit<MockReply, 'after'>): Pr
   return () => start.evaluate((go) => go());
 }
 
+/** Waits until the page has drawn what it has now: a scroll the app asks for comes with the next frame. */
+export const frames = (page: Page): Promise<void> =>
+  page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => done())))));
+
 /**
  * What the viewport draws, without the buttons and names that stand over it.
  * The same view gives the same picture to the last bit; a button whose text

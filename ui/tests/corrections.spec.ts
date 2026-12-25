@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { MockReply } from '../src/lib/core/mock';
-import { open } from './app';
+import { frames, open } from './app';
 
 // A check of the assistant's own plan can be wrong while the part is right
 // (F-204, AD-18). The card of the waiting build shows the old check, the new
@@ -151,6 +151,40 @@ test('a wrong check waits for the user with both checks, both numbers and the re
   await expect(corrections(page).first()).toContainText('You corrected this check.');
   expect(errors).toEqual([]);
   expect(outside).toEqual([]);
+});
+
+test('a click on a card leaves it where it is, also once the change is accepted (F-200, F-204)', async ({ page }) => {
+  await build(page, [LENGTH, INSET, GAP, THICK], [ALL]);
+  const list = assistant(page).getByRole('list', { name: 'Conversation' });
+  const first = corrections(page).first();
+  const answer = first.getByRole('button');
+  // The card is longer than the panel: the user scrolls to its first check.
+  await list.evaluate((el) => new Promise((done) => {
+    el.addEventListener('scroll', () => requestAnimationFrame(done), { once: true });
+    const check = el.querySelector('[data-testid="plan-correction"]')!;
+    el.scrollBy({ top: check.getBoundingClientRect().top - el.getBoundingClientRect().top - 40 });
+  }));
+  const place = () => answer.evaluate((el) => el.getBoundingClientRect().top);
+  const before = await place();
+  expect(await list.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight)).toBeGreaterThan(200);
+
+  await answer.click();
+  await expect(answer).toHaveText('Take it back');
+  await frames(page);
+  // The text above it changes, so it may move by a line or two.
+  expect(Math.abs((await place()) - before)).toBeLessThan(60);
+  await expect(first).toBeInViewport({ ratio: 1 });
+
+  await answer.click();
+  await expect(answer).toHaveText('Yes, correct the check');
+  await frames(page);
+  expect(Math.abs((await place()) - before)).toBeLessThan(60);
+
+  // Accept has nothing to show at the end: no reply comes of it.
+  await assistant(page).getByRole('group', { name: 'The assistant\'s change' }).getByRole('button', { name: 'Accept' }).click();
+  await expect(first).toContainText('Not corrected: the check stays failed.');
+  await frames(page);
+  await expect(first).toBeInViewport({ ratio: 1 });
 });
 
 test('without the user\'s yes the check stays failed, also once the change is accepted (F-204, AD-18)', async ({ page }) => {

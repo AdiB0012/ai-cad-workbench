@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { heldReply, open, steps } from './app';
+import { frames, heldReply, open, steps } from './app';
 
 // The assistant panel (F-200, F-309): the conversation the core keeps, the
 // reply as it streams, images and the selection on a message. The mocked
@@ -61,6 +61,101 @@ test('a message gets a reply that streams in and stays in the conversation', asy
   await expect(messages(page).nth(5).locator('b')).toHaveCount(0);
   expect(errors).toEqual([]);
   expect(outside).toEqual([]);
+});
+
+test('a reply shows bold text, lists and code without their signs, also while it streams (F-200, F-810)', async ({ page }) => {
+  const { errors, outside } = await open(page);
+  await openGearbox(page);
+  const reply = [
+    '## Result\n\nThe link is **79 mm** long:\n',
+    '- **Length:** 79 mm\n- Eyes of *9 mm*, from `eye_d`\n  - 60*40 mm apart\n\n',
+    '1. Accept it\n\n```\nplate_t + 2 mm\n```\n\n2. Print it\n\n',
+    '<b>Not bold</b> <script>document.title = "taken"</script> <img src="https://example.com/x.png">\n',
+    '[the plan](https://example.com/plan) ![a picture](https://example.com/y.png)',
+  ].join('');
+  const stream = await heldReply(page, { pieces: reply.match(/[^]{1,3}/g)!, pieceMs: 2 });
+  // What the user typed stays as it is.
+  await box(page).fill('Is it **79 mm**?\n- and `eye_d`?');
+  await box(page).press('Enter');
+  await expect(messages(page).nth(0).locator('.text')).toHaveText('Is it **79 mm**?\n- and `eye_d`?');
+  const answer = messages(page).nth(1);
+  await expect(answer).toHaveAttribute('data-state', 'streaming');
+
+  // Each state the page was in, as the pieces came.
+  const states = await page.evaluateHandle(() => {
+    const text = document.querySelector('li.message[data-state="streaming"] .text')!;
+    const seen: string[] = [];
+    new MutationObserver(() => seen.push(text.textContent ?? '')).observe(text, { characterData: true, childList: true, subtree: true });
+    return seen;
+  });
+  await stream();
+  await expect(answer).toHaveAttribute('data-state', 'done');
+  const seen = await states.evaluate((all) => all);
+  expect(seen.length).toBeGreaterThan(50);
+  // The one star that belongs there is that of 60*40.
+  expect(seen.filter((text) => /\*(?!4)|[`#]/.test(text))).toEqual([]);
+
+  const text = answer.locator('.text');
+  await expect(text.getByRole('heading')).toHaveText('Result');
+  await expect(text.locator('strong')).toHaveText(['79 mm', 'Length:']);
+  await expect(text.locator('strong').first()).toHaveCSS('font-weight', '600');
+  await expect(text.locator('em')).toHaveText('9 mm');
+  await expect(text.locator('.line code')).toHaveText('eye_d');
+  await expect(text.locator('pre')).toHaveText('plate_t + 2 mm');
+  await expect(text.locator('ul').first().locator(':scope > li')).toHaveText(['Length: 79 mm', /^Eyes of 9 mm, from eye_d\s*60\*40 mm apart$/]);
+  await expect(text.locator('ul ul > li')).toHaveText('60*40 mm apart');
+  // The second numbered list goes on where the first one ended.
+  await expect(text.locator('ol > li')).toHaveText(['Accept it', 'Print it']);
+  expect(await text.locator('ol > li').evaluateAll((all) => all.map((li) => (li as HTMLLIElement).value))).toEqual([1, 2]);
+
+  // HTML, a script, a link and a picture are text, and nothing is loaded.
+  await expect(text.locator('p').last()).toHaveText(
+    '<b>Not bold</b> <script>document.title = "taken"</script> <img src="https://example.com/x.png">\n' +
+      '[the plan](https://example.com/plan) ![a picture](https://example.com/y.png)',
+  );
+  await expect(answer.locator('a, b, script, img')).toHaveCount(0);
+  await expect(page).not.toHaveTitle('taken');
+  expect(errors).toEqual([]);
+  expect(outside).toEqual([]);
+});
+
+test('the chat follows a reply until the user scrolls up, and a new message goes back to its end (F-200)', async ({ page }) => {
+  await open(page);
+  await openGearbox(page);
+  const list = conversation(page);
+  const fromEnd = () => list.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight);
+  const paragraphs = (name: string) => Array.from({ length: 60 }, (_, n) => `${name} ${n}.\n\n`);
+  // The reply ends with questions: their card is what the user has to see.
+  await page.evaluate((script) => window.__acwMockCore?.scriptReply(script), { ...ASKING, pieces: paragraphs('First'), pieceMs: 4 });
+  await box(page).fill('Make a motor mount.');
+  await box(page).press('Enter');
+  await expect(messages(page).nth(1)).toHaveAttribute('data-state', 'done');
+  await expect(messages(page).nth(1).getByRole('button', { name: 'Send answers' })).toBeInViewport();
+  expect(await list.evaluate((el) => el.scrollHeight > 2 * el.clientHeight)).toBe(true);
+  await expect.poll(fromEnd).toBeLessThan(2);
+
+  // The user reads the start while the next reply comes: it stays in sight,
+  // through each step the conversation's file takes.
+  const stream = await heldReply(page, { ...PLANNING, pieces: paragraphs('Second'), pieceMs: 4 });
+  await box(page).fill('Take the proposals.');
+  await box(page).press('Enter');
+  await expect(messages(page)).toHaveCount(4);
+  await expect.poll(fromEnd).toBeLessThan(2);
+  await list.evaluate((el) => new Promise((done) => {
+    el.addEventListener('scroll', () => requestAnimationFrame(done), { once: true });
+    el.scrollTo({ top: 0 });
+  }));
+  await stream();
+  await expect(messages(page).nth(3)).toHaveAttribute('data-state', 'done');
+  await expect(messages(page).nth(3).getByRole('region', { name: 'Plan from the assistant' })).toBeAttached();
+  await frames(page);
+  expect(await list.evaluate((el) => el.scrollTop)).toBe(0);
+
+  // What the user sends goes to the end again.
+  await box(page).fill('And now?');
+  await box(page).press('Enter');
+  await expect(messages(page)).toHaveCount(6);
+  await expect.poll(fromEnd).toBeLessThan(2);
 });
 
 test('a reply shows the tools it called, and the turn goes on with their results', async ({ page }) => {
