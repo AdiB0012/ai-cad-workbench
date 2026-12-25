@@ -1002,6 +1002,8 @@ export interface FixSize {
 /** What a fix does, as data: the window words it in the user's language (NF-19). */
 export type FixAction =
   | { kind: 'smaller'; sizes: FixSize[] }
+  /** The parameter that was changed goes only a part of the way; no unit for a plain number, such as a count. */
+  | { kind: 'nearer'; parameter: string; was: number; value: number; unit?: 'mm' | 'deg' }
   | { kind: 'repick'; features: string[]; reference: string; face: string }
   | { kind: 'all_pieces'; feature: string; reference: string }
   | { kind: 'order'; feature: string; place: 'before' | 'after'; other: string }

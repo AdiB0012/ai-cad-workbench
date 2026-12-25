@@ -17,7 +17,7 @@ use acw_core::{Dimension, Evaluation, ProjectState};
 use serde_json::{Value, json};
 
 use super::{
-    FixAction, Place, Search, Size, Way, expression, features_of, position, suppressed, text,
+    Drawn, FixAction, Place, Search, Size, Way, expression, features_of, position, suppressed, text,
 };
 use crate::error::ErrorCode;
 use crate::geometry::Gate;
@@ -123,16 +123,20 @@ impl Search {
         ways
     }
 
-    /// Whether the shapes that `faces` are swept from were both in their
-    /// sketch before the change. The part rebuilt then, so they lay apart.
+    /// Whether the feature was built from both of the shapes that `faces` are
+    /// swept from before the change. The part rebuilt then, so they lay
+    /// apart.
     fn stood_apart(&self, at: &Place, faces: &[FaceName; 2]) -> bool {
         let features = features_of(&self.base, &at.part);
         let drawn = |face: &FaceName| {
             let Tail::Role(Role::Side(side)) = &face.tail else {
                 return None;
             };
-            let profile = text(&features[position(features, &face.feature)?], "profile")?;
-            let sketch = &features[position(features, profile)?];
+            let built = |id: &str| {
+                let feature = &features[position(features, id)?];
+                (!suppressed(feature)).then_some(feature)
+            };
+            let sketch = built(text(built(&face.feature)?, "profile")?)?;
             position(sketch.get("entities")?.as_array()?, shape_of(side))
         };
         self.change.is_some() && faces.iter().all(|face| drawn(face).is_some())
@@ -434,10 +438,14 @@ impl Mover {
             }
         };
         Some(Way::Redraw {
-            sketch: self.number.owner.clone(),
-            entity: self.entity.clone(),
-            shape: self.shape.clone(),
-            set,
+            shapes: vec![Drawn {
+                part: numbers.part.to_string(),
+                sketch: self.number.owner.clone(),
+                entity: self.entity.clone(),
+                shape: self.shape.clone(),
+                set,
+            }],
+            parameters: Vec::new(),
             action,
         })
     }

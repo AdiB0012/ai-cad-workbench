@@ -726,6 +726,7 @@
   "fix.failed.part": "{part} could not be rebuilt.",
   "fix.list": "Fixes",
   "fix.smaller": "Set {sizes}",
+  "fix.nearer": "Set {name} to {value} instead of {was}",
   "fix.join": "Set {sizes}, so that the two sides hold together",
   "fix.grow": "Add {mm} mm of material at {face}, so that the two sides hold together",
   "fix.size": "{name} to {value} mm instead of {was} mm",

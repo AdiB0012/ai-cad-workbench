@@ -1165,6 +1165,60 @@ fn corners_follow_a_rectangle_that_gets_smaller() {
     assert_eq!(rect["width"], "wide");
 }
 
+/// Every corner that a narrower rectangle makes too large follows it, in one
+/// fix: in the same sketch and in another part.
+#[test]
+fn the_corners_of_all_rectangles_follow_a_shared_width() {
+    let mut path = slab(json!(15));
+    let rect = |width: &str, radius: Value| {
+        json!({ "centre_mm": [0, 0], "length_mm": 50, "width_mm": { "expr": width },
+                "corner_radius_mm": radius })
+    };
+    let hollow = json!({ "part": "plate", "id": "slab_s",
+                         "upsert": [{ "id": "i", "rect": rect("wide - 10 mm", json!(12)) }] });
+    made(&mut path, "edit_sketch", &hollow);
+    made(&mut path, "create_part", &json!({ "part": "lid" }));
+    let lid = json!({ "part": "lid", "id": "lid_s", "intent": "A lid with round corners",
+                      "on": { "plane": "XY" },
+                      "entities": [{ "id": "o", "rect": rect("wide", json!({ "expr": "corner_r * 3" })) }] });
+    made(&mut path, "add_sketch", &lid);
+    // This one still fits, so it stays.
+    let small = json!({ "part": "lid", "id": "small_s", "intent": "A small one",
+                        "on": { "plane": "XY" },
+                        "entities": [{ "id": "o", "rect": rect("wide", json!(3)) }] });
+    made(&mut path, "add_sketch", &small);
+
+    let (_, search) = refused(&mut path, "set_parameter", &parameter("wide", "24 mm"));
+    let fixes = search.fixes();
+    assert_eq!(
+        fixes[0].label,
+        "Set lid_s's corner radius to 12 mm instead of corner_r * 3 (15 mm), slab_s's corner \
+         radius to 12 mm instead of 15 mm and slab_s's corner radius to 7 mm instead of 12 mm, \
+         and make the change"
+    );
+    // One call for each sketch, and the change.
+    let tools: Vec<&str> = fixes[0].calls.iter().map(|c| c.tool.as_str()).collect();
+    assert_eq!(tools, ["edit_sketch", "edit_sketch", "set_parameter"]);
+    every_fix_works(&mut path, &search);
+}
+
+/// Two rectangles whose radius is one parameter stay tied to it.
+#[test]
+fn a_radius_two_rectangles_share_follows_the_narrower_one() {
+    let mut path = slab(json!({ "expr": "corner_r" }));
+    made(&mut path, "set_parameter", &parameter("corner_r", "14 mm"));
+    let rect = json!({ "centre_mm": [0, 0], "length_mm": 50, "width_mm": { "expr": "wide - 10 mm" },
+                       "corner_radius_mm": { "expr": "corner_r" } });
+    let hollow =
+        json!({ "part": "plate", "id": "slab_s", "upsert": [{ "id": "i", "rect": rect }] });
+    made(&mut path, "edit_sketch", &hollow);
+    let (_, search) = refused(&mut path, "set_parameter", &parameter("wide", "24 mm"));
+    let set = "Set corner_r to 7 mm instead of 14 mm, and make the change";
+    assert_eq!(search.fixes()[0].label, set);
+    every_fix_works(&mut path, &search);
+    assert_eq!(drawn(&path, "slab_s")["corner_radius"], "corner_r");
+}
+
 /// One value for every rectangle that follows the parameter, in any part.
 #[test]
 fn a_radius_two_rectangles_share_fits_both() {
@@ -1248,5 +1302,39 @@ fn a_parameter_goes_part_of_the_way_before_a_feature_goes() {
         ]
     );
     assert_eq!(fixes[0].change, Some(ChangeFate::Corrected));
+    every_fix_works(&mut path, &search);
+}
+
+/// The same for a count, which stays whole, and for an angle.
+#[test]
+fn a_count_and_an_angle_go_part_of_the_way_too() {
+    let mut path = plate(&Kernel::default(), &[]);
+    for (name, value) in [("n", "6"), ("turn", "90 deg")] {
+        made(&mut path, "set_parameter", &parameter(name, value));
+    }
+    let nut = json!({ "centre_mm": [0, 0], "sides": { "expr": "n" }, "across_flats_mm": 8 });
+    let sketch = json!({ "part": "plate", "id": "nut_s", "intent": "A pocket for a nut",
+                         "on": { "plane": "XY" }, "entities": [{ "id": "h", "polygon": nut }] });
+    made(&mut path, "add_sketch", &sketch);
+    let (_, search) = refused(&mut path, "set_parameter", &parameter("n", "2"));
+    let fixes = search.fixes();
+    let gone = "Remove nut_s, and make the change";
+    assert_eq!(labels(&fixes), ["Set n to 4 instead of 2", gone]);
+    assert_eq!(fixes[0].change, Some(ChangeFate::Corrected));
+    assert_eq!(fixes[0].calls[0].input["value"], "4");
+    every_fix_works(&mut path, &search);
+
+    let ring = json!({ "part": "plate", "id": "ring", "intent": "A piece of a ring",
+                       "profile": "nut_s", "axis": { "axis": "Y" }, "operation": "new",
+                       "body": "ring", "angle_deg": { "expr": "turn" } });
+    made(&mut path, "add_revolve", &ring);
+    let (_, search) = refused(&mut path, "set_parameter", &parameter("turn", "400 deg"));
+    let fixes = search.fixes();
+    let gone = "Remove ring, and make the change";
+    assert_eq!(
+        labels(&fixes),
+        ["Set turn to 245 deg instead of 400 deg", gone]
+    );
+    assert_eq!(fixes[0].calls[0].input["value"], "245 deg");
     every_fix_works(&mut path, &search);
 }

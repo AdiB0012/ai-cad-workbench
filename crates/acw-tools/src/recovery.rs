@@ -39,7 +39,7 @@ use std::collections::{BTreeSet, VecDeque};
 use acw_checks::CheckResult;
 use acw_checks::orientation::Way as Lay;
 use acw_core::graph::RoofShape;
-use acw_core::{ChangeSet, Dimension, ProjectState};
+use acw_core::{ChangeSet, Dimension, ProjectState, Quantity};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -115,6 +115,16 @@ pub struct Size {
 pub enum FixAction {
     /// Smaller sizes.
     Smaller { sizes: Vec<Size> },
+    /// The parameter the change sets goes only a part of the way, from the
+    /// value that worked to the refused one. It may be a count or an angle.
+    Nearer {
+        parameter: String,
+        was: f64,
+        value: f64,
+        /// `mm` or `deg`; left out for a plain number.
+        #[serde(skip_serializing_if = "str::is_empty")]
+        unit: String,
+    },
     /// `features` refer to `face` instead of `reference`.
     Repick {
         features: Vec<String>,
@@ -261,8 +271,6 @@ enum Group {
 struct Candidate {
     way: Way,
     grown: usize,
-    /// Only tried when no other fix was found.
-    last_resort: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -278,14 +286,18 @@ enum Way {
         size: Size,
         joins: bool,
     },
-    /// The rectangle, circle or other `shape` that `entity` of `sketch`
-    /// draws gets the fields `set`.
+    /// Shapes of sketches get other fields, and `parameters` other values.
     Redraw {
-        sketch: String,
-        entity: String,
-        shape: String,
-        set: Vec<(&'static str, Value)>,
+        shapes: Vec<Drawn>,
+        parameters: Vec<Size>,
         action: FixAction,
+    },
+    /// The parameter `name`, which the change sets, takes `value`, between the
+    /// one that worked and `was`, the refused one.
+    Nearer {
+        name: String,
+        was: Quantity,
+        value: Quantity,
     },
     AllPieces,
     /// Ask the worker which faces are like the lost one, then try them.
@@ -310,18 +322,32 @@ enum Way {
     },
 }
 
+/// The rectangle, circle or other `shape` that `entity` of `sketch` draws,
+/// with the fields it gets.
+#[derive(Debug, Clone, PartialEq)]
+struct Drawn {
+    part: String,
+    sketch: String,
+    entity: String,
+    shape: String,
+    set: Vec<(&'static str, Value)>,
+}
+
 impl Candidate {
     fn new(way: Way) -> Self {
-        Self {
-            way,
-            grown: 0,
-            last_resort: false,
-        }
+        Self { way, grown: 0 }
+    }
+
+    /// Whether it is only tried when no other fix was found.
+    fn is_last_resort(&self) -> bool {
+        matches!(self.way, Way::Nearer { .. })
     }
 
     fn group(&self) -> Group {
         match self.way {
-            Way::Smaller { .. } | Way::Set { .. } | Way::Redraw { .. } => Group::Size,
+            Way::Smaller { .. } | Way::Set { .. } | Way::Redraw { .. } | Way::Nearer { .. } => {
+                Group::Size
+            }
             Way::AllPieces | Way::LookForFaces | Way::Repick { .. } => Group::Reference,
             Way::Before { .. } | Way::Aside { .. } => Group::Order,
             Way::Remove { .. } => Group::Remove,
@@ -433,7 +459,7 @@ impl Search {
     fn next_trial(&mut self, bench: &mut dyn Bench) -> Option<Trial> {
         while self.is_searching() {
             let candidate = self.waiting.pop_front()?;
-            if candidate.last_resort && !self.found.is_empty() {
+            if candidate.is_last_resort() && !self.found.is_empty() {
                 continue;
             }
             if candidate.way == Way::LookForFaces {
@@ -554,12 +580,8 @@ impl Search {
             }
             _ => return Vec::new(),
         }
-        let nearer: Vec<Way> = self.nearer().filter(|way| !ways.contains(way)).collect();
+        ways.extend(self.nearer());
         let mut candidates: Vec<Candidate> = ways.into_iter().map(Candidate::new).collect();
-        candidates.extend(nearer.into_iter().map(|way| Candidate {
-            last_resort: true,
-            ..Candidate::new(way)
-        }));
         // A new feature that fails is not in the model: the last good
         // state is the one without it.
         if self.relation(at) != Relation::New {
@@ -572,37 +594,48 @@ impl Search {
 
     /// The parameter the change sets, at values between the one that worked
     /// and the refused one, the nearest to the refused one first. It may have
-    /// grown or shrunk.
-    fn nearer(&self) -> impl Iterator<Item = Way> {
-        let size = |factor: f64| {
+    /// grown or shrunk, and may be a length, an angle or a plain number.
+    fn nearer(&self) -> Vec<Way> {
+        let refused = || {
             let name = self.parameter_set()?;
-            let length = |state: &ProjectState| {
-                let values = state.params().evaluate();
-                values.resolve(name, Dimension::LENGTH).ok()
-            };
-            let (worked_mm, was_mm) = (length(&self.base)?, length(&self.after)?);
-            let value_mm = worked_mm + (was_mm - worked_mm) * factor;
-            // Whole hundredths, as values show (NF-21), toward what worked.
-            let value_mm = if was_mm > worked_mm {
-                (value_mm * 100.0 + 1e-6).floor() / 100.0
-            } else {
-                (value_mm * 100.0 - 1e-6).ceil() / 100.0
-            };
-            (value_mm != worked_mm && value_mm != was_mm).then(|| Size {
-                part: None,
-                feature: None,
-                parameter: Some(name.to_string()),
-                field: "value",
-                was_mm,
-                value_mm,
-                expression: None,
-            })
+            let value = |state: &ProjectState| state.params().evaluate().value(name);
+            let (worked, was) = (value(&self.base)?, value(&self.after)?);
+            // An expression can write no other unit.
+            let known = [Dimension::LENGTH, Dimension::ANGLE, Dimension::NONE];
+            (worked.dimension == was.dimension && known.contains(&was.dimension)).then_some((
+                name,
+                worked.value,
+                was,
+            ))
         };
-        let ways = SMALLER.map(|factor| {
-            let sizes = vec![size(factor)?];
-            Some(Way::Smaller { factor, sizes })
-        });
-        ways.into_iter().flatten()
+        let Some((name, worked, was)) = refused() else {
+            return Vec::new();
+        };
+        // Whole hundredths, as values show (NF-21), toward what worked. A
+        // plain number may be a count: a whole one is tried first.
+        let whole = |value: f64| value.fract() == 0.0;
+        let counts = was.dimension == Dimension::NONE && whole(worked) && whole(was.value);
+        let steps: &[f64] = if counts { &[1.0, 100.0] } else { &[100.0] };
+        let mut values: Vec<f64> = Vec::new();
+        for factor in SMALLER {
+            let value = worked + (was.value - worked) * factor;
+            for step in steps {
+                let value = if was.value > worked {
+                    (value * step + 1e-6).floor() / step
+                } else {
+                    (value * step - 1e-6).ceil() / step
+                };
+                if value != worked && value != was.value && !values.contains(&value) {
+                    values.push(value);
+                }
+            }
+        }
+        let way = |value| Way::Nearer {
+            name: name.to_string(),
+            was,
+            value: Quantity::new(value, was.dimension),
+        };
+        values.into_iter().map(way).collect()
     }
 
     /// How the change stands to the feature at `place`.
@@ -853,33 +886,19 @@ impl Search {
             }
             Way::Set { size, .. } => self.set_size(size, &mut change, &mut calls)?,
             Way::Redraw {
-                sketch,
-                entity,
-                shape,
-                set,
-                ..
+                shapes, parameters, ..
             } => {
-                let numbers = Numbers {
-                    state: &self.after,
-                    part: &at.part,
-                };
-                let in_change = change
-                    .as_mut()
-                    .and_then(|change| change.drawn(&at.part, sketch, entity));
-                let mut own = None;
-                let drawn = match in_change {
-                    Some(drawn) => drawn,
-                    None => own.insert(numbers.entity_input(sketch, entity)?),
-                };
-                for (key, value) in set {
-                    drawn[shape.as_str()][*key] = value.clone();
+                for size in parameters {
+                    self.set_size(size, &mut change, &mut calls)?;
                 }
-                if let Some(drawn) = own {
-                    calls.push(FixCall {
-                        tool: "edit_sketch".into(),
-                        input: json!({ "part": at.part, "id": sketch, "upsert": [drawn] }),
-                    });
+                for shape in shapes {
+                    self.draw(shape, &mut change, &mut calls)?;
                 }
+            }
+            Way::Nearer { value, .. } => {
+                let unit = value.dimension.unit_symbol();
+                let value = format!("{} {unit}", value.value);
+                change.as_mut()?.input["value"] = json!(value.trim_end());
             }
             Way::AllPieces | Way::Repick { .. } => {
                 let fields = self.rewritten(at, &at.feature, way)?;
@@ -1029,6 +1048,52 @@ impl Search {
         Some(())
     }
 
+    /// Draws `shape` with its new fields in the refused change where that
+    /// draws it, or else in `calls`, which come before the change: one call
+    /// for each sketch.
+    fn draw(
+        &self,
+        shape: &Drawn,
+        change: &mut Option<FixCall>,
+        calls: &mut Vec<FixCall>,
+    ) -> Option<()> {
+        let Drawn {
+            part,
+            sketch,
+            entity,
+            ..
+        } = shape;
+        let redraw = |drawn: &mut Value| {
+            for (key, value) in &shape.set {
+                drawn[shape.shape.as_str()][*key] = value.clone();
+            }
+        };
+        let in_change = change.as_mut();
+        if let Some(drawn) = in_change.and_then(|change| change.drawn(part, sketch, entity)) {
+            redraw(drawn);
+            return Some(());
+        }
+        let numbers = Numbers {
+            state: &self.after,
+            part,
+        };
+        let mut drawn = numbers.entity_input(sketch, entity)?;
+        redraw(&mut drawn);
+        let known = calls.iter_mut().find(|call| {
+            call.name() == "edit_sketch"
+                && call.input["part"] == json!(part)
+                && call.input["id"] == json!(sketch)
+        });
+        match known.and_then(|call| call.input["upsert"].as_array_mut()) {
+            Some(upsert) => upsert.push(drawn),
+            None => calls.push(FixCall {
+                tool: "edit_sketch".into(),
+                input: json!({ "part": part, "id": sketch, "upsert": [drawn] }),
+            }),
+        }
+        Some(())
+    }
+
     /// `ids` in the part's order of features.
     fn in_order(&self, part: &str, ids: &[String]) -> Vec<String> {
         features_of(&self.base, part)
@@ -1055,6 +1120,12 @@ impl Search {
                 }
             }
             Way::Redraw { action, .. } => action.clone(),
+            Way::Nearer { name, was, value } => FixAction::Nearer {
+                parameter: name.clone(),
+                was: was.value,
+                value: value.value,
+                unit: was.dimension.unit_symbol(),
+            },
             Way::AllPieces => FixAction::AllPieces {
                 feature,
                 reference: reference()?,
@@ -1134,11 +1205,7 @@ impl Search {
             }
             _ => return None,
         };
-        Some(Candidate {
-            way,
-            grown,
-            last_resort: candidate.last_resort,
-        })
+        Some(Candidate { way, grown })
     }
 
     /// The name of the face the failed reference means: from the error, or
@@ -1514,6 +1581,15 @@ pub(crate) fn label(action: &FixAction, change: Option<ChangeFate>) -> String {
     };
     let what = match action {
         FixAction::Smaller { sizes } | FixAction::Thicker { sizes } => set(sizes),
+        FixAction::Nearer {
+            parameter,
+            was,
+            value,
+            unit,
+        } => {
+            let [value, was] = [value, was].map(|n| format!("{n} {unit}").trim_end().to_string());
+            format!("Set {parameter} to {value} instead of {was}")
+        }
         FixAction::Join { sizes } => {
             format!("{}, so that the two sides hold together", set(sizes))
         }

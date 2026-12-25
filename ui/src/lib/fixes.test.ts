@@ -77,6 +77,14 @@ describe('what a fix does (F-214)', () => {
       'Radius von Rounds auf 11,5 mm statt wall / 2 (30 mm) setzen',
     ],
     [
+      { kind: 'nearer', parameter: 'reach', was: 0, value: 2.5, unit: 'mm' },
+      'Set reach to 2.5 mm instead of 0 mm',
+      'reach auf 2,5 mm statt 0 mm setzen',
+    ],
+    [{ kind: 'nearer', parameter: 'turn', was: 400, value: 245, unit: 'deg' }, 'Set turn to 245° instead of 400°', 'turn auf 245° statt 400° setzen'],
+    // A count has no unit.
+    [{ kind: 'nearer', parameter: 'n', was: 2, value: 4 }, 'Set n to 4 instead of 2', 'n auf 4 statt 2 setzen'],
+    [
       { kind: 'repick', features: ['boss', 'rib'], reference: 'pad.end', face: 'base.end' },
       'Put Boss and Rib on base.end instead of pad.end',
       'Boss und Rib auf base.end statt pad.end setzen',

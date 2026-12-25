@@ -726,6 +726,7 @@
   "fix.failed.part": "{part} konnte nicht neu aufgebaut werden.",
   "fix.list": "Lösungen",
   "fix.smaller": "{sizes} setzen",
+  "fix.nearer": "{name} auf {value} statt {was} setzen",
   "fix.join": "{sizes} setzen, damit die beiden Seiten zusammenhalten",
   "fix.grow": "Bei {face} {mm} mm Material ergänzen, damit die beiden Seiten zusammenhalten",
   "fix.size": "{name} auf {value} mm statt {was} mm",

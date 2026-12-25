@@ -738,6 +738,7 @@ fn shapes_of_one_sketch_that_touch_get_a_fix_that_rebuilds() {
         ])
     };
     let set = |value: &str| json!({ "name": "size", "value": value });
+    let left_out = |out: bool| json!({ "part": "block", "id": "two", "suppressed": out });
     let case = |name, before, tool, input, code, fixes| Case {
         name,
         project: "blends",
@@ -864,6 +865,22 @@ fn shapes_of_one_sketch_that_touch_get_a_fix_that_rebuilds() {
               and make the change",
             ],
         ),
+        // They were not built while they lay apart, so nobody knows whether
+        // they are meant as one.
+        case(
+            "two bosses that were left out while they grew",
+            all(vec![
+                two("16 mm", diagonal(size()), "add"),
+                vec![
+                    ("set_feature", left_out(true)),
+                    ("set_parameter", set("20 mm")),
+                ],
+            ]),
+            "set_feature",
+            left_out(false),
+            ErrorCode::KernelFailed,
+            &["Remove two, and leave the change out"],
+        ),
         // No rule says how far two shapes that run into each other must go.
         case(
             "two pockets that run into each other",
@@ -905,6 +922,15 @@ fn a_corner_radius_too_large_gets_a_fix_that_rebuilds() {
                     "radius_mm": 1 }),
         )]
     };
+    // The plate without its pull, with a window in it.
+    let mut frame = plate(json!(15));
+    frame.pop();
+    let window = json!({ "centre_mm": [0, 0], "length_mm": 40, "corner_radius_mm": 12,
+                         "width_mm": { "expr": "plate_w - 10 mm" } });
+    frame.push((
+        "edit_sketch",
+        json!({ "part": "block", "id": "base_s", "upsert": [{ "id": "w", "rect": window }] }),
+    ));
     const GONE: &str = "Remove base_s and base, and make the change";
     let case = |name, before, set, value, fixes| Case {
         name,
@@ -936,6 +962,17 @@ fn a_corner_radius_too_large_gets_a_fix_that_rebuilds() {
                 GONE,
             ],
         ),
+        case(
+            "a frame too narrow for its corners, inside and outside",
+            all(vec![frame, vec![("add_extrude", extruded("base", "new"))]]),
+            "plate_w",
+            "24 mm",
+            &[
+                "Set base_s's corner radius to 12 mm instead of 15 mm and base_s's corner radius \
+                 to 7 mm instead of 12 mm, and make the change",
+                GONE,
+            ],
+        ),
         // At 20 mm the east side has no straight piece, so its edge is gone.
         case(
             "a corner radius that would take an edge that is used",
@@ -949,6 +986,71 @@ fn a_corner_radius_too_large_gets_a_fix_that_rebuilds() {
         ),
     ];
     for case in cases {
+        check(case, scratch.path());
+    }
+}
+
+/// ACW-218: a count and an angle that no rule corrects go part of the way
+/// too, so that a feature does not have to go.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn a_count_or_an_angle_gets_a_value_that_rebuilds() {
+    let scratch = tempfile::tempdir().unwrap();
+    let with = |parameter: Value, entities: Value, add: Value| {
+        let mut made = block(json!(60), json!(0));
+        made.push(("set_parameter", parameter));
+        made.extend(sketched("two", entities, 0));
+        made.push(match add.get("axis") {
+            Some(_) => ("add_revolve", add),
+            None => ("add_extrude", add),
+        });
+        made
+    };
+    let nut = json!([{ "id": "h", "polygon": { "centre_mm": [0, 10], "across_flats_mm": 8,
+                                               "sides": { "expr": "n" } } }]);
+    let rim = json!([{ "id": "r", "rect": { "centre_mm": [30, 40], "length_mm": 10,
+                                            "width_mm": 10 } }]);
+    let ring = json!({ "part": "block", "id": "two", "intent": "A round rim", "profile": "two_s",
+                       "axis": { "axis": "X" }, "operation": "new", "body": "rim",
+                       "angle_deg": { "expr": "turn" } });
+    let cases = [
+        (
+            "a pocket with too few sides",
+            with(
+                json!({ "name": "n", "value": "6" }),
+                nut,
+                extruded("two", "cut"),
+            ),
+            json!({ "name": "n", "value": "2" }),
+            "two_s",
+            &[
+                "Set n to 4 instead of 2",
+                "Remove two_s and two, and make the change",
+            ][..],
+        ),
+        (
+            "a rim that goes round more than once",
+            with(json!({ "name": "turn", "value": "90 deg" }), rim, ring),
+            json!({ "name": "turn", "value": "400 deg" }),
+            "two",
+            &[
+                "Set turn to 245 deg instead of 400 deg",
+                "Remove two, and make the change",
+            ][..],
+        ),
+    ];
+    for (name, before, input, feature, fixes) in cases {
+        let case = Case {
+            name,
+            project: "blends",
+            before,
+            tool: "set_parameter",
+            input,
+            code: ErrorCode::InvalidInput,
+            part: "block",
+            feature,
+            fixes,
+        };
         check(case, scratch.path());
     }
 }
