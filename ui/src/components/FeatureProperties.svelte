@@ -214,7 +214,7 @@
           {#if !fixed(row)}
             <ExpressionField
               value={fieldText(row.value)}
-              label={t('properties.field', { field: label, feature: name })}
+              label={t('properties.field', { field: unit ? `${label} (${unit})` : label, feature: name })}
               commit={(text) => setField(row, text)}
             />
           {:else}

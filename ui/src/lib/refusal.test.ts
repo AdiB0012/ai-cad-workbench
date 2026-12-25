@@ -73,6 +73,16 @@ describe('a refused edit in plain words (F-107, ACW-216)', () => {
     expect(refusalText(refusal({ message: 'the name "x" is taken' }))).toBe('Refused: The name "x" is taken.');
   });
 
+  it('names the field of a skeleton element, which is of no part, and none where the form holds one', () => {
+    const why: Why = { kind: 'no_parameter', name: 'wb' };
+    const element = refusal({ tool: 'set_skeleton@1', field: 'point_mm[1]', message: 'there is no parameter named "wb"', why });
+    expect(refusalText(element)).toBe('Refused: At Y. There is no parameter wb.');
+    const place = refusal({ tool: 'place_part@1', part: 'cover', field: 'offset_mm[1]', message: 'there is no parameter named "wb"', why });
+    expect(refusalText(place)).toBe('Refused: Front cover · Offset Y. There is no parameter wb.');
+    const parameter = refusal({ tool: 'set_parameter@1', field: 'value', message: 'there is no parameter named "wb"', why });
+    expect(refusalText(parameter)).toBe('Refused: There is no parameter wb.');
+  });
+
   it('says what a failure of the kernel or a lost face means, as guided recovery does', () => {
     const lost = refusal({ code: 'REF_NOT_FOUND', message: 'no face "rib.end"', part: 'cover', feature: 'screw_holes', reference: 'rib.end' });
     expect(refusalText(lost)).toContain('M3 holes');

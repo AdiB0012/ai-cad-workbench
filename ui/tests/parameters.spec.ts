@@ -109,7 +109,7 @@ test('a new name follows to everything that uses the parameter', async ({ page }
   await expect(parameter(page, 'thickness').getByRole('button', { name: 'Rename thickness' })).toBeFocused();
   await expect(parameter(page, 'plate_h').getByRole('textbox', { name: 'Expression of plate_h' })).toHaveValue('thickness * 12');
   await pick(page, /^Base/);
-  await expect(properties(page).getByRole('textbox', { name: 'Distance of Motor mount · Base' })).toHaveValue('thickness');
+  await expect(properties(page).getByRole('textbox', { name: 'Distance (mm) of Motor mount · Base' })).toHaveValue('thickness');
   expect(await sent(page, 'edit_call')).toEqual([
     { tool: 'rename_parameter', input: { name: 'base_t', to: 'thickness' }, label: 'Rename base_t to thickness', based_on: 0 },
   ]);
@@ -131,7 +131,7 @@ test('a number of a feature becomes a parameter, with the numbers in line with i
   await expect(diameter).toBeFocused();
   await expect(diameter).toHaveValue('bolt_holes_diameter');
   await diameter.press('Enter');
-  await expect(props.getByRole('textbox', { name: 'Diameter of Motor mount · Bolt holes' })).toHaveValue('bolt_holes_diameter');
+  await expect(props.getByRole('textbox', { name: 'Diameter (mm) of Motor mount · Bolt holes' })).toHaveValue('bolt_holes_diameter');
   await expect(props.getByRole('button', { name: 'Make a parameter: Diameter' })).toHaveCount(0);
   // The button went with the size, so the focus stays with the feature.
   await expect(props).toBeFocused();

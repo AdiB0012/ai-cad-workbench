@@ -2408,7 +2408,7 @@
   "property.sides": "Sides",
   "property.through_mm": "Through",
   "property.wall_mm": "Distance from the wall",
-  "property.point": "X {x}, Y {y}",
+  "property.xy": "X {x}, Y {y}",
   "property.edgeOf": "between {a} and {b}",
   "property.lineOf": "{line} of {sketch}",
   "property.shaftOf": "the shaft of {component}",

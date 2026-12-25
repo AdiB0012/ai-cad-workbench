@@ -4,7 +4,7 @@
 // sentence, which is English, with names in place of ids. The message as the
 // assistant reads it is the tooltip.
 import type { ToolError, Why } from './core/types';
-import { fieldPlace } from './edit/describe';
+import { fieldPlace, layoutPlace } from './edit/describe';
 import { failureText } from './fixes';
 import { locale, t, type MessageKey } from './i18n/index.svelte';
 import { fullName, nameOf, partName } from './names.svelte';
@@ -64,9 +64,13 @@ export function plainMessage(message: string, part = ''): string {
 /** What a tool takes beside a feature's fields: the part itself, all its changes, and its place in the list. */
 const NO_FIELDS = ['part', 'set', 'move_after', 'suppressed'];
 
-/** The part, the feature and the field at fault, such as "Cover · Rib outline · Width"; empty without a part. */
+/**
+ * The part, the feature and the field at fault, such as "Cover · Rib outline
+ * · Width". An element of the skeleton is of no part: its field alone, such
+ * as "At Y". Empty where the form holds one field only.
+ */
 function place({ part, feature, field }: ToolError): string {
-  if (!part) return '';
+  if (!part) return (field && layoutPlace(field)) || '';
   const name = feature ? fullName(part, feature) : partName(part);
   return field && !NO_FIELDS.includes(field) ? `${name} · ${fieldPlace(field)}` : name;
 }

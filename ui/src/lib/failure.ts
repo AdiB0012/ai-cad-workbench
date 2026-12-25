@@ -34,10 +34,12 @@ export const REFUSED = [
   'not_empty',
   // The assistant.
   'no_model',
+  'model_invalid',
   'local_only',
   'turn_running',
   'empty_message',
   'no_questions',
+  'answers_mismatch',
   'plan_invalid',
   'no_plan',
   'budget_reached',

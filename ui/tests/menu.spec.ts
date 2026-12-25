@@ -506,7 +506,7 @@ test('a feature opens its own menu, which edits, suppresses and deletes it', asy
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('Enter');
   await expect(menu(page)).toHaveCount(0);
-  await expect(panel(page).getByRole('textbox', { name: 'Radius of Motor mount · Corners' })).toBeFocused();
+  await expect(panel(page).getByRole('textbox', { name: 'Radius (mm) of Motor mount · Corners' })).toBeFocused();
 
   await feature(page, 'motor_mount.corners').click({ button: 'right' });
   await menu(page).getByRole('menuitemcheckbox', { name: 'Suppress' }).click();

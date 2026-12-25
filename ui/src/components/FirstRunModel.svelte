@@ -8,6 +8,7 @@
   import type { Actions } from '../lib/actions';
   import type { Failure, ModelProvider } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
+  import { broke } from '../lib/failure';
   import { firstWay, modelGap } from '../lib/first-run';
   import { failureMessage, t, type MessageKey } from '../lib/i18n/index.svelte';
   import { foundAt, planStatus, serverStatus } from '../lib/model-status';
@@ -192,7 +193,7 @@
   <div class="row end"><ActionButton id="firstRun.connect" variant="text" tone="secondary" /></div>
   {#if refused?.way === way}
     <p class="bad" role="alert">{failureMessage(refused.failure.code)} {refused.failure.detail}</p>
-    <ReportLink />
+    {#if broke(refused.failure.code)}<ReportLink />{/if}
   {/if}
 </div>
 

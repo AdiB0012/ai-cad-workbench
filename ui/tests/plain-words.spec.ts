@@ -57,7 +57,7 @@ test('a feature shows its inputs by name, positions as X and Y, and a default fi
 test('a refusal says where and why in the window’s language, in red', async ({ page }) => {
   await openProject(page, '/projects/gearbox');
   await panel(page).getByRole('option', { name: /^Base/ }).click();
-  const distance = properties(page).getByRole('textbox', { name: 'Distance of Motor mount · Base' });
+  const distance = properties(page).getByRole('textbox', { name: 'Distance (mm) of Motor mount · Base' });
   await distance.fill('0');
   await distance.press('Enter');
   const refusal = properties(page).getByRole('status').locator('li');

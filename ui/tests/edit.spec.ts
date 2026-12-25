@@ -267,9 +267,9 @@ test('a picked feature shows its inputs and changes through set_feature', async 
 
   const props = properties(page);
   await expect(props).toContainText('Motor mount · Bolt holes');
-  const diameter = props.getByRole('textbox', { name: 'Diameter of Motor mount · Bolt holes' });
+  const diameter = props.getByRole('textbox', { name: 'Diameter (mm) of Motor mount · Bolt holes' });
   await expect(diameter).toHaveValue('3.2');
-  await expect(props.getByRole('textbox', { name: 'Depth of Motor mount · Bolt holes' })).toHaveValue('through');
+  await expect(props.getByRole('textbox', { name: 'Depth (mm) of Motor mount · Bolt holes' })).toHaveValue('through');
   // The hole positions are a list: shown, not edited here.
   await expect(props.getByRole('textbox', { name: /^Position of/ })).toHaveCount(0);
   await expect(props).toContainText('X -24 mm, Y -14 mm');
@@ -290,7 +290,7 @@ test('a picked feature shows its inputs and changes through set_feature', async 
   // the tool checks both.
   await features.getByRole('option', { name: /^Base/ }).click();
   await expect(props.getByRole('status')).toHaveCount(0);
-  const distance = props.getByRole('textbox', { name: 'Distance of Motor mount · Base' });
+  const distance = props.getByRole('textbox', { name: 'Distance (mm) of Motor mount · Base' });
   await expect(distance).toHaveValue('base_t');
   await distance.fill('plate_h / 8');
   await distance.press('Enter');
@@ -361,7 +361,7 @@ test('the feature list works from the keyboard, and double-click edits', async (
   await page.keyboard.press('End');
   await expect(properties(page)).toContainText('Motor mount · Corners');
   await page.keyboard.press('Enter');
-  await expect(properties(page).getByRole('textbox', { name: 'Radius of Motor mount · Corners' })).toBeFocused();
+  await expect(properties(page).getByRole('textbox', { name: 'Radius (mm) of Motor mount · Corners' })).toBeFocused();
 
   await features.getByRole('option', { name: /^Bolt holes/ }).dblclick();
   await expect(properties(page).getByRole('textbox').first()).toBeFocused();

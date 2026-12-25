@@ -29,6 +29,23 @@ export function fieldKey(path: string): MessageKey | null {
   return null;
 }
 
+/** The fields of the layout's elements and places, named as their form names them (F-111). */
+const LAYOUT: [RegExp, MessageKey][] = [
+  [/^plane\.offset(?:_mm)?$/, 'layout.offset'],
+  [/^axis\.through(?:_mm)?\[/, 'layout.through'],
+  [/^point_mm\[/, 'layout.at'],
+  [/^offset(?:_mm)?\[/, 'layout.offset'],
+  [/^turn(?:_deg)?\[/, 'layout.turn'],
+];
+
+/** A field of the layout, such as "At Y"; null for any other. */
+export function layoutPlace(path: string): string | null {
+  const field = LAYOUT.find(([names]) => names.test(path))?.[1];
+  if (!field) return null;
+  const axis = /\[([012])\]$/.exec(path)?.[1];
+  return axis === undefined ? t(field) : t('layout.field', { field: t(field), axis: ['X', 'Y', 'Z'][Number(axis)]! });
+}
+
 /** What a field is called. One without a name, such as a later version's, has the words of its path. */
 export function fieldLabel(path: string): string {
   const key = fieldKey(path);
@@ -48,8 +65,10 @@ export function fieldUnit(path: string): string {
  */
 export function fieldPlace(path: string): string {
   const field = path.replace(/^set\./, '');
+  const placed = layoutPlace(field);
+  if (placed !== null) return placed;
   const point = /^at\[(\d+)\]\./.exec(field)?.[1];
-  const along = /(?:^|\.)(?:at|centre|from|to|through|offset|turn)(?:_mm|_deg)?\[([012])\]$/.exec(field)?.[1];
+  const along = /(?:^|\.)(?:at|centre|from|to|through)(?:_mm)?\[([012])\]$/.exec(field)?.[1];
   const name = fieldLabel(field) + (point === undefined ? '' : ` ${Number(point) + 1}`);
   return along === undefined ? name : `${name}, ${['X', 'Y', 'Z'][Number(along)]}`;
 }
@@ -71,7 +90,7 @@ function quantity(field: string, value: InputValue): string {
 const isPoint = (field: string, value: InputValue): value is [InputValue, InputValue] =>
   Array.isArray(value) && value.length === 2 && /_mm$/.test(field) && value.every((v) => typeof v === 'number' || isExpr(v));
 
-const point = ([x, y]: [InputValue, InputValue]) => t('property.point', { x: quantity('x_mm', x), y: quantity('y_mm', y) });
+const point = ([x, y]: [InputValue, InputValue]) => t('property.xy', { x: quantity('x_mm', x), y: quantity('y_mm', y) });
 
 /** The fields that name a feature of the part. */
 const FEATURES = ['profile', 'profiles', 'features', 'path', 'hole', 'sketch', 'component'];

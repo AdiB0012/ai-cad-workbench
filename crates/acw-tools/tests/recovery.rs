@@ -1375,6 +1375,11 @@ fn a_refusal_carries_its_reason_as_data() {
         ("wall", json!({ "kind": "no_parameter", "name": "wall" })),
         ("5 mm + 2", json!({ "kind": "mixed_units" })),
         ("5 mm / 0", json!({ "kind": "no_number" })),
+        // The function takes an angle, the field a length.
+        (
+            "sin(5 mm) * 10 mm",
+            json!({ "kind": "bad_arguments", "function": "sin" }),
+        ),
         (
             "sqrt(5 mm)",
             json!({ "kind": "bad_arguments", "function": "sqrt" }),

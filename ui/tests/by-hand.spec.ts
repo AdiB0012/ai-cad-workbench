@@ -281,7 +281,7 @@ test('a shape asked for again starts on what is selected', async ({ page }) => {
 test('the preview keeps its legend while the fixes of an earlier edit show (F-214)', async ({ page }) => {
   await openGearbox(page);
   await panel(page).getByRole('option', { name: /Corners/ }).click();
-  const radius = panel(page).getByRole('textbox', { name: 'Radius of Motor mount · Corners' });
+  const radius = panel(page).getByRole('textbox', { name: 'Radius (mm) of Motor mount · Corners' });
   await radius.fill('30');
   await radius.press('Enter');
   await expect(page.getByRole('region', { name: 'Guided recovery' })).toBeVisible();

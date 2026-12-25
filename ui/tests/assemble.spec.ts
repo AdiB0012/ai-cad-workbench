@@ -143,7 +143,7 @@ test('an element comes, changes and goes, and one that parts stand on stays', as
   await expect(nose.getByRole('status')).toHaveText('Moves Nose');
   // A value that does not evaluate says so and cannot be applied unseen.
   await nose.getByLabel('At X').fill('wheel_base / 2');
-  await expect(nose.getByRole('status')).toHaveText('Refused: There is no parameter wheel_base.');
+  await expect(nose.getByRole('status')).toHaveText('Refused: At X. There is no parameter wheel_base.');
 
   // The nose stands on it: the core refuses to take it away, and the form stays.
   await nose.getByRole('button', { name: 'Remove' }).click();

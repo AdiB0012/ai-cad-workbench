@@ -125,6 +125,19 @@ suite('values in words', () => {
     expect(fieldPlace('entities[0].rect.width')).toBe('Width');
   });
 
+  it('names the fields of the layout as their form does', () => {
+    const named = ['point_mm[1]', 'axis.through_mm[0]', 'plane.offset_mm', 'offset_mm[1]', 'offset[2]', 'turn_deg[2]'].map(fieldPlace);
+    expect(named).toEqual(['At Y', 'Through X', 'Offset', 'Offset Y', 'Offset Z', 'Turn Z']);
+    // A sketch's own distance from its face is another one.
+    expect(fieldPlace('on.offset_mm')).toBe('Offset from the plane');
+    setLocale('de');
+    expect(fieldPlace('offset_mm[1]')).toBe('Versatz Y');
+  });
+
+  it('takes no sentence of the panel for a name of a field', () => {
+    expect(fieldPlace('entities[0].point')).toBe('Point');
+  });
+
   it('has a text for every key it asks for', () => {
     expect(['property.item.mount.holes', 'property.item.shaft', 'property.expect.all'].every(isMessageKey)).toBe(true);
   });
