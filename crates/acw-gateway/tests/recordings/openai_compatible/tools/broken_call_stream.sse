@@ -1,0 +1,12 @@
+: Recorded from Ollama 0.40.26 with a small Qwen3 model that was asked to
+: copy a broken tool call (ACW-213). The text before the call has gone out, so
+: the error comes inside the stream. The id is made up.
+
+data: {"id":"chatcmpl-MadeUp","object":"chat.completion.chunk","created":1798229098,"model":"acw-test","system_fingerprint":"fp_ollama","choices":[{"index":0,"delta":{"role":"assistant","content":"\u003cthink\u003e"},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-MadeUp","object":"chat.completion.chunk","created":1798229098,"model":"acw-test","system_fingerprint":"fp_ollama","choices":[{"index":0,"delta":{"content":"\n\n\u003c/think\u003e"},"finish_reason":null}]}
+
+data: {"error":{"message":"invalid character ':' after array element","type":"api_error","param":null,"code":null}}
+
+data: [DONE]
+

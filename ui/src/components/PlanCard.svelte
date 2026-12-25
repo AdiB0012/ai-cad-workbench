@@ -122,7 +122,8 @@
         title: () => 'chat.editPlanTitle',
         enabled: () => approvable && !editing,
         run: () => {
-          draft = structuredClone($state.snapshot(plan.proposed));
+          // A card that came back after its approval keeps the user's edits (F-307).
+          draft = structuredClone($state.snapshot(plan.approved ?? plan.proposed));
           editing = true;
         },
       }),

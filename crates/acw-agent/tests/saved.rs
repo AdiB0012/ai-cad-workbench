@@ -310,6 +310,57 @@ fn a_call_through_use_tool_comes_back_as_the_tool_that_ran() {
     assert_eq!(next_request(&back).messages, next_request(&s.chat).messages);
 }
 
+/// ACW-213: a reply that failed and was asked for again, and a turn whose
+/// window turned out too small.
+#[test]
+fn a_reply_that_was_asked_for_again_comes_back_as_one() {
+    let mut s = Saving::new();
+    let first = s.send("Make a plate.");
+    let broken = || {
+        Outcome::Failed(GatewayError::BadCall {
+            why: "invalid character ':'".into(),
+            usage: Usage::default(),
+        })
+    };
+    let mut app = App::default();
+    let Finished::Again { id, .. } = s.chat.finish(first, "Let me".into(), broken(), &mut app)
+    else {
+        panic!("asked for once more");
+    };
+    s.save();
+    s.finish(id, "Which size?", &[]);
+
+    let second = s.send("60 x 40 mm.");
+    let long = |window| {
+        Outcome::Failed(GatewayError::TooLong {
+            message: "longer than the context length".into(),
+            window,
+        })
+    };
+    let again = s
+        .chat
+        .finish(second, String::new(), long(Some(16_384)), &mut app);
+    let Finished::Again { id, .. } = again else {
+        panic!("asked for once more");
+    };
+    s.save();
+    assert_eq!(s.chat.sized(id, 4_096, &mut app), Finished::Idle);
+    s.save();
+
+    let back = s.reopened();
+    let ends = |chat: &Conversation| -> Vec<_> {
+        let entries = chat.entries().iter();
+        entries
+            .map(|e| (e.state, e.error.clone(), e.retry, e.limit))
+            .collect()
+    };
+    assert_eq!(ends(&back), ends(&s.chat));
+    let states: Vec<State> = back.entries().iter().map(|e| e.state).collect();
+    use State::{Done, Limit, Retried};
+    assert_eq!(states, [Done, Retried, Done, Done, Retried, Limit]);
+    assert_eq!(next_request(&back).messages, next_request(&s.chat).messages);
+}
+
 /// ACW-192: the change set of a call holds every part it touched, in full.
 /// It is in the action log and not in the conversation.
 #[test]

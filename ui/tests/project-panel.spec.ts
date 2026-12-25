@@ -12,6 +12,15 @@ const section = (page: Page, name: string) => panel(page).getByRole('region', { 
 /** The line that folds a section and says how much it holds. */
 const head = (page: Page, name: string) => section(page, name).getByRole('heading').getByRole('button').first();
 const rows = (page: Page) => section(page, 'Parts').locator('.part');
+/** Each part's line: its height, the room its name has, and whether something runs past it. */
+const lines = (page: Page) =>
+  rows(page).evaluateAll((all) =>
+    all.map((row) => ({
+      height: Math.round(row.getBoundingClientRect().height),
+      name: Math.round(row.querySelector('button')!.getBoundingClientRect().width),
+      cut: [row, row.querySelector('.status')!].some((el) => el.scrollWidth > el.clientWidth),
+    })),
+  );
 const part = (page: Page, id: string) => panel(page).getByRole('button', { name: called(id), exact: true });
 const eye = (page: Page, id: string) => panel(page).getByRole('button', { name: new RegExp(`^(Hide|Show) ${called(id)}$`) });
 const details = (page: Page) => section(page, 'Parts').getByRole('group', { name: /^Details of/ });
@@ -44,16 +53,7 @@ test('a car of thirty parts is one line each, and only the open part has its det
   await expect(rows(page)).toHaveCount(30);
   await expect(head(page, 'Parts')).toHaveText(/Parts\s*30/);
   // Every line is as high as the next, so none carries a part's details.
-  const heights = () => rows(page).evaluateAll((all) => [...new Set(all.map((row) => Math.round(row.getBoundingClientRect().height)))]);
-  expect(await heights()).toEqual([28]);
-  // In a wider font too: there a long name gives way, never the status.
-  const spacing = (width: string) =>
-    rows(page).evaluateAll((all, value) => all.forEach((row) => ((row as HTMLElement).style.letterSpacing = value)), width);
-  await spacing('0.6px');
-  expect(await heights()).toEqual([28]);
-  const cut = await rows(page).locator('.status').evaluateAll((all) => all.filter((status) => status.scrollWidth > status.clientWidth).length);
-  expect(cut).toBe(0);
-  await spacing('');
+  expect([...new Set((await lines(page)).map((line) => line.height))]).toEqual([28]);
   await expect(rows(page).nth(6)).toHaveText('Nose cone Printed');
   await expect(rows(page).nth(17)).toHaveText('Battery tray Modeled · 1 warning');
 
@@ -78,6 +78,26 @@ test('a car of thirty parts is one line each, and only the open part has its det
   await expect(details(page)).toBeInViewport({ ratio: 1 });
   expect(errors).toEqual([]);
   expect(outside).toEqual([]);
+});
+
+test('the status of a part is whole in any font, and its name keeps a few letters in the narrowest panel', async ({ page }) => {
+  await openProject(page);
+  await expect(rows(page).nth(17)).toHaveText('Battery tray Modeled · 1 warning');
+  // Letters set apart until this status is 140 px wide stand for the widest
+  // font, whatever the fonts of this computer are.
+  const status = rows(page).nth(17).locator('.status');
+  const spacing = await status.evaluate((el) => (140 - el.getBoundingClientRect().width) / el.textContent.length);
+  await rows(page).evaluateAll((all, px) => all.forEach((row) => ((row as HTMLElement).style.letterSpacing = `${px}px`)), spacing);
+  await expect.poll(() => status.evaluate((el) => Math.round(el.getBoundingClientRect().width))).toBe(140);
+  const wide = await lines(page);
+  expect([...new Set(wide.map((line) => line.height))]).toEqual([28]);
+  expect(Math.min(...wide.map((line) => line.name))).toBeGreaterThan(50);
+
+  await page.getByRole('separator', { name: 'Resize the project panel' }).press('Home');
+  const narrow = await lines(page);
+  expect(narrow[17]!.height).toBeGreaterThan(28);
+  expect(Math.min(...narrow.map((line) => line.name))).toBeGreaterThan(50);
+  expect(narrow.filter((line) => line.cut)).toEqual([]);
 });
 
 test('the features say what they are with their main size, and why in the tooltip', async ({ page }) => {

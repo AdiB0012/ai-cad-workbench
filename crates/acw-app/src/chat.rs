@@ -303,11 +303,14 @@ pub struct MessageView {
     pub images: Vec<ImageView>,
     /// What the user had selected when sending it, as the model got it.
     pub selection: Vec<SelectedView>,
-    /// `done`, `streaming`, `cut_off`, `stopped`, `failed`, `limit` or
-    /// `interrupted`: the project closed before the reply ended.
+    /// `done`, `streaming`, `cut_off`, `stopped`, `failed`, `retried`,
+    /// `limit` or `interrupted`: the project closed before the reply ended.
     pub state: &'static str,
     /// Why a reply failed.
     pub error: Option<Failure>,
+    /// The try that followed a reply that failed; the state is then
+    /// `retried`.
+    pub retry: Option<RetryView>,
     /// The reply's tool calls, in order (F-202).
     pub calls: Vec<CallView>,
     /// The user's answers to the model's questions (F-203).
@@ -330,6 +333,17 @@ pub struct MessageView {
     /// The id of the model that gave the reply; `None` for the user's
     /// message. The user can switch models in mid-conversation (UC-08).
     pub model: Option<String>,
+}
+
+/// Which try of a reply came after one that failed (F-309).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct RetryView {
+    /// 1 for the first.
+    pub number: u32,
+    /// How many there are at most.
+    pub of: u32,
+    /// How long the app waited before it, in seconds.
+    pub wait_s: u64,
 }
 
 /// The user's approval of a plan card.
@@ -484,6 +498,7 @@ fn reached(reached: &Reached) -> ReachedView {
             Limit::Cost => "cost",
             Limit::Budget => "budget",
             Limit::Context => "context",
+            Limit::Window => "window",
         },
         allowed: reached.allowed,
         used: reached.used,
@@ -621,6 +636,7 @@ fn message(entry: &Entry) -> MessageView {
             State::CutOff => "cut_off",
             State::Stopped => "stopped",
             State::Failed => "failed",
+            State::Retried => "retried",
             State::Limit => "limit",
             State::Interrupted => "interrupted",
         },
@@ -628,6 +644,11 @@ fn message(entry: &Entry) -> MessageView {
             .error
             .as_ref()
             .map(|e| Failure::new(e.code(), e.to_string())),
+        retry: entry.retry.map(|retry| RetryView {
+            number: retry.number,
+            of: retry.of,
+            wait_s: retry.wait_s,
+        }),
         calls: entry.calls.iter().map(call).collect(),
         answers: entry
             .answers
