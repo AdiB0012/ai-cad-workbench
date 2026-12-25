@@ -26,7 +26,7 @@ pub const SUFFIX: &str = "print";
 #[serde(deny_unknown_fields)]
 pub struct ExportSlicer3mfInput {
     pub part: Id,
-    /// Default: as set_orientation laid the part down, or as modeled.
+    /// Default: as laid down, or as modeled.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub orientation: Option<Orientation>,
 }
@@ -200,7 +200,7 @@ impl Tool for ExportSlicer3mf {
         risk: Risk::Safe,
         executor: &[Runs::Worker, Runs::Core],
         fit_critical: false,
-        summary: "A 3MF for OrcaSlicer, Bambu Studio or PrusaSlicer in exports/: the part as it lies on the plate (set_orientation), clear of the no-go zones of its target's plate, with the target and the suggested settings in the file and the answer (F-509). The user picks them in the slicer.",
+        summary: "A 3MF for a slicer in exports/: the part as it lies on its target's plate (F-509). The answer lists the settings to pick there.",
         requirements: &["F-509", "F-800", "F-506"],
         errors: &[
             ErrorCode::InvalidInput,

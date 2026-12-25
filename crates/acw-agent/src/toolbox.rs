@@ -1,7 +1,8 @@
 //! The tool list each phase offers the model (docs/architecture.md, "Agent
 //! phases"): the tool list enforces the phases. Clarify and Plan offer only
-//! `read` tools, and Plan none to ask the user again; Act adds the rest; no
-//! model sees a `never_ai` tool.
+//! what leaves the model as it is, the `read` tools and the exports, and
+//! Plan none to ask the user again; Act adds the rest; no model sees a
+//! `never_ai` tool.
 //!
 //! The lists are the largest part of a request that never changes, so they
 //! decide how small a model's window can be (F-307). Each tool goes in a
@@ -499,15 +500,19 @@ mod tests {
     }
 
     #[test]
-    fn clarify_and_plan_offer_only_read_tools() {
+    fn clarify_and_plan_offer_only_what_leaves_the_model_as_it_is() {
         let registry = Registry::new();
         for phase in [Phase::Clarify, Phase::Plan] {
             let names = names(phase);
             assert!(names.contains(&"submit_plan".to_string()), "{names:?}");
             assert!(names.contains(&"get_model_summary".to_string()));
+            // F-509, F-702: a part goes out as it is without a plan.
+            for export in ["export", "export_slicer_3mf", "open_in_slicer"] {
+                assert!(names.contains(&export.to_string()), "{names:?}");
+            }
             for name in &names {
                 let spec = registry.find(name).unwrap().spec;
-                assert_eq!(spec.effect, acw_tools::spec::Effect::Read, "{name}");
+                assert_ne!(spec.effect, Effect::Propose, "{name}");
             }
         }
         // F-203: Clarify asks; Plan follows the answers and asks no more.
@@ -635,15 +640,22 @@ mod tests {
                 assert!(!text.contains(said), "{} says {said:?}: {text}", tool.name);
             }
         }
-        // The instructions say it all.
+        // The instructions say it all. Only a build gives intents.
         for said in [
             "an id has lowercase letters, digits and _, and starts with a letter",
             "A face goes by its name or an alias",
             "expect: \"all\" lets one name stand for several faces",
-            "An intent says in one sentence why the thing is there",
             "the object is an expression with units: {\"expr\": \"plate_length / 2 - 5 mm\"}",
         ] {
             assert!(crate::SYSTEM.contains(said), "{said}");
+        }
+        let intent = "An intent says in one sentence why the thing is there";
+        assert!(crate::instructions(Phase::Act).contains(intent));
+        for phase in [Phase::Clarify, Phase::Plan] {
+            for tool in offered(phase) {
+                let fields = &tool.input_schema["properties"];
+                assert!(fields.get("intent").is_none(), "{}", tool.name);
+            }
         }
     }
 

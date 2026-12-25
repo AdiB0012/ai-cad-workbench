@@ -21,7 +21,7 @@ pub use acw_checks::{Check as PrintCheck, CheckResult, NotChecked, Status as Che
 #[schemars(inline)]
 pub enum Orientation {
     AsModeled,
-    /// As laid down, else the way score_orientations puts first.
+    /// As laid down, else score_orientations' first way.
     Best,
 }
 

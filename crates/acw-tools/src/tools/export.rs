@@ -9,7 +9,6 @@ use crate::registry::{Example, Tool, Validate};
 use crate::spec::{Effect, Group, Risk, Runs, ToolSpec};
 use crate::types::*;
 
-/// The file format.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 #[schemars(inline)]
@@ -92,7 +91,7 @@ impl Tool for Export {
         risk: Risk::Safe,
         executor: &[Runs::Worker],
         fit_critical: false,
-        summary: "Write a part as STEP, STL or 3MF to exports/ (F-702). The file name carries the part's version hash, so an export never overwrites another version (AD-14, F-209).",
+        summary: "Writes a part as STEP, STL or 3MF to exports/ (F-702), never over another version of it (AD-14, F-209).",
         requirements: &["F-702", "F-509", "F-506"],
         errors: &[
             ErrorCode::InvalidInput,

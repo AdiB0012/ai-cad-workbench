@@ -4,11 +4,11 @@
 //!
 //! A task is what a user would do: messages to the assistant, in rounds,
 //! with the answers to its questions and an edit of its plan where the
-//! task says so. Each round ends with the user's Accept. The hidden checks
-//! of a round measure the saved project after it; the model never sees
-//! them. The reference solution in `eval/reference/<id>.json` and the
-//! starting project in `eval/setup/` are the task's too, and never reach a
-//! model either.
+//! task says so. A round ends with the user's Accept, or with the model's
+//! answer where it asks for no change. The hidden checks of a round measure
+//! the saved project after it; the model never sees them. The reference
+//! solution in `eval/reference/<id>.json` and the starting project in
+//! `eval/setup/` are the task's too, and never reach a model either.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -43,7 +43,8 @@ pub struct Task {
 /// and AC-02 count, the parts with key sizes to change, the shapes of a
 /// sketch, the assemblies of R2, what only a picture shows, sizes taken from
 /// a part that is there, mounts for bought components, the plan of a whole
-/// project, and the harder tasks from the reference car.
+/// project, a part asked for as a file, and the harder tasks from the
+/// reference car.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Group {
@@ -72,6 +73,9 @@ pub enum Group {
     /// The plan of a whole project: its parts, their order and what is still
     /// open (F-901). Nothing is built.
     Planning,
+    /// A part that is there, asked for as a file or in the slicer (F-509,
+    /// F-702). It takes no plan, and nothing in the model changes.
+    Exports,
     /// Parts of the reference car (spec section 2): bodywork, longer builds
     /// and two changes each. A second set, harder than the others, so that a
     /// better model or a better prompt still has room to show.
@@ -79,7 +83,7 @@ pub enum Group {
 }
 
 impl Group {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::Simple,
         Self::Fits,
         Self::PrintFix,
@@ -90,6 +94,7 @@ impl Group {
         Self::Measuring,
         Self::Components,
         Self::Planning,
+        Self::Exports,
         Self::Car,
     ];
 
@@ -111,6 +116,7 @@ impl Group {
             Self::Measuring => "measuring",
             Self::Components => "components",
             Self::Planning => "planning",
+            Self::Exports => "exports",
             Self::Car => "car",
         }
     }
@@ -156,6 +162,12 @@ pub struct Round {
     /// proposed, and nothing is built.
     #[serde(default)]
     pub plans_project: bool,
+    /// Whether the user asks for something that leaves the model as it is,
+    /// such as a file of a part (F-702): the round ends with the model's
+    /// answer, without a plan and without an Accept, and nothing in the
+    /// model may be different after it.
+    #[serde(default)]
+    pub changes_nothing: bool,
     /// The hidden checks of the saved project after the round.
     #[serde(default, rename = "check")]
     pub checks: Vec<Check>,
@@ -368,6 +380,14 @@ pub enum Check {
         check: String,
         status: String,
     },
+    /// The project's `exports/` has the file `export` makes of the part as
+    /// it is saved (F-702): its name holds the part's version (AD-14), so a
+    /// file of an earlier one does not count.
+    Exported {
+        #[serde(default)]
+        part: PartName,
+        format: FileFormat,
+    },
     /// The placed parts whose box in the project is `mm` along X, Y and Z
     /// have the middles of their boxes at exactly these points, in any
     /// order (F-111). It counts places, so four wheels may be one part in
@@ -404,6 +424,28 @@ pub enum Check {
         to_mm: f64,
         then: Vec<Check>,
     },
+}
+
+/// The formats `export` writes (Appendix A).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+pub enum FileFormat {
+    #[serde(rename = "step")]
+    Step,
+    #[serde(rename = "stl")]
+    Stl,
+    #[serde(rename = "3mf")]
+    ThreeMf,
+}
+
+impl FileFormat {
+    /// The ending of the file's name.
+    pub fn ending(self) -> &'static str {
+        match self {
+            Self::Step => "step",
+            Self::Stl => "stl",
+            Self::ThreeMf => "3mf",
+        }
+    }
 }
 
 /// The ways to name one thing, such as `["rear wing", "spoiler"]`. One of
@@ -513,6 +555,7 @@ impl Check {
             Self::ChecksPass { .. } => "checks_pass",
             Self::FitsTarget { .. } => "fits_target",
             Self::PrintCheck { .. } => "print_check",
+            Self::Exported { .. } => "exported",
             Self::Placed { .. } => "placed",
             Self::ProjectPlan { .. } => "project_plan",
             Self::Parameter { .. } => "parameter",
@@ -674,6 +717,12 @@ impl Suite {
             }
             if round.checks.is_empty() {
                 return Err(bad(format!("round {} has no hidden check", n + 1)));
+            }
+            if round.changes_nothing && (round.plans_project || round.edit_plan.is_some()) {
+                return Err(bad(format!(
+                    "round {}: a round that changes nothing has no plan",
+                    n + 1
+                )));
             }
             // A round either plans the project or builds something.
             let of_plan = |c: &Check| matches!(c, Check::ProjectPlan { .. });

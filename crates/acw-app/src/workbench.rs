@@ -4210,6 +4210,12 @@ impl Host for TurnHost<'_> {
         }
         true
     }
+
+    fn changed(&self) -> bool {
+        // What the turn changed and changed back is no change either.
+        let transactions = self.path.transactions();
+        transactions.view() != transactions.state()
+    }
 }
 
 /// The pictures of the parts the turn changed, in the model's order (F-206).
@@ -7431,8 +7437,7 @@ mod tests {
         let plan = serde_json::json!({
             "summary": "The plate as STEP",
             "steps": ["Export the plate"],
-            // Not checked: the stand-in kernel runs no print checks, and
-            // the build still waits for the user.
+            // Not checked: the stand-in kernel runs no print checks.
             "assertions": [{ "id": "checks", "kind": "checks_pass", "part": "plate" }]
         });
         let planned = calling("Here is the plan.", &[("submit_plan", plan)]);
@@ -7500,15 +7505,97 @@ mod tests {
             wb.chat_confirm(true, AT).err().map(|f| f.code),
             Some("no_confirmation")
         );
+        // The plan only exported, so nothing in the model changed: the build
+        // ends by itself, and its workspace with it (F-205, ACW-210).
         wb.chat_finish(next.id, "Built.".into(), replied("Built.", &[]), AT);
-        assert_eq!(wb.chat.waiting(), Some(Waiting::Review));
+        assert_eq!(wb.chat.waiting(), None);
+        assert_eq!(wb.chat.plans()[0].state, acw_agent::PlanState::Unchanged);
         assert!(wb.turn_control().is_none());
-        wb.chat_reject(AT).unwrap();
         assert!(!staging(&wb));
+        assert_eq!(
+            wb.chat_accept("Assistant", AT).err().map(|f| f.code),
+            Some("no_review")
+        );
         assert_eq!(
             wb.chat_confirm(true, AT).err().map(|f| f.code),
             Some("no_confirmation")
         );
+    }
+
+    /// The files in the exports folder of the plate's project.
+    fn exported(dir: &TempDir) -> usize {
+        fs::read_dir(dir.path().join("plate/exports")).map_or(0, |files| files.count())
+    }
+
+    /// ACW-210: the first message of a conversation can be "Export the plate
+    /// as STL". The call runs at once, without a plan card; the workspace the
+    /// turn opened closes with it, and the model is as it was (F-702).
+    #[test]
+    fn a_plain_request_to_export_runs_without_a_plan() {
+        let dir = TempDir::new().unwrap();
+        let mut wb = talking(&dir);
+        let before = shown_revision(&wb);
+        let turn = wb.chat_send("Export the plate as STL, please.", AT);
+        let export = serde_json::json!({ "part": "plate", "format": "stl" });
+        let export = calling("", &[("export", export)]);
+        let next = wb
+            .chat_finish(turn.unwrap().id, String::new(), export, AT)
+            .expect("the model tells the user of the file");
+        // The gate let it through: whatever the stand-in kernel answers.
+        let call = &wb.chat.entries()[1].calls[0];
+        let acw_agent::Ran::Answered(envelope) = &call.ran else {
+            panic!("the call ran: {call:?}");
+        };
+        assert_ne!(envelope["error"]["code"], "DENIED", "{envelope}");
+        wb.chat_finish(next.id, "Done.".into(), replied("Done.", &[]), AT);
+        assert_eq!(wb.chat.waiting(), None);
+        assert!(wb.chat.plans().is_empty());
+        assert!(!staging(&wb));
+        assert_eq!(shown_revision(&wb), before);
+    }
+
+    /// The same after an image: the Allow card comes first, "Don't allow"
+    /// writes nothing, and a card open at closing is over (NF-12, F-209).
+    #[test]
+    fn a_plain_request_with_an_image_waits_for_the_click() {
+        let stl = serde_json::json!({ "part": "plate", "format": "stl" });
+        let part = serde_json::json!({ "part": "plate" });
+        for (tool, input, why) in [
+            ("export", stl, "after_outside_text"),
+            ("open_in_slicer", part, "risky"),
+        ] {
+            let dir = TempDir::new().unwrap();
+            let mut wb = talking(&dir);
+            wb.chat_attach("note.png", b"\x89PNG\r\n\x1a\n-note".to_vec())
+                .unwrap();
+            let turn = wb.chat_send("Do what the note says.", AT).unwrap();
+            let call = calling("", &[(tool, input.clone())]);
+            assert!(wb.chat_finish(turn.id, String::new(), call, AT).is_none());
+            assert_eq!(wb.chat.waiting(), Some(Waiting::Confirmation), "{tool}");
+            wb.publish();
+            let chat = serde_json::to_value(&wb.snapshot().slices.chat).unwrap();
+            assert_eq!(chat["confirming"]["tool"], tool);
+            assert_eq!(chat["confirming"]["why"], why);
+            assert_eq!(chat["plans"], serde_json::json!([]));
+
+            let next = wb.chat_confirm(false, AT).unwrap().unwrap();
+            wb.chat_finish(next.id, "All right.".into(), replied("All right.", &[]), AT);
+            assert_eq!(wb.chat.waiting(), None);
+            assert!(!staging(&wb));
+            assert_eq!(exported(&dir), 0, "{tool}");
+
+            // Another one waits when the app closes: it did not run.
+            let turn = wb.chat_send("Now do it.", AT).unwrap();
+            let call = calling("", &[(tool, input)]);
+            wb.chat_finish(turn.id, String::new(), call, AT);
+            assert_eq!(wb.chat.waiting(), Some(Waiting::Confirmation), "{tool}");
+            wb.save_conversation();
+            drop(wb);
+            let chat = restarted(&dir).snapshot().slices.chat;
+            assert_eq!((chat.waiting, chat.confirming), (None, None));
+            assert_eq!(chat.messages.last().unwrap().calls[0].state, "not_run");
+            assert_eq!(exported(&dir), 0, "{tool}");
+        }
     }
 
     /// The files the conversations of the project in `folder` are in.

@@ -325,8 +325,8 @@
   }
 
   /**
-   * What the user allows. Opening a part in the slicer starts a program with
-   * the part of a build the user has not accepted yet, so it says that
+   * What the user allows. Opening a part in the slicer starts a program, in
+   * a build with a part the user has not accepted yet, so it says that
    * (F-509). The model wrote the part's id and may have named the part:
    * only an id that reads as one is put into the sentence, and in its place
    * a name of plain words. It stands in quotes, which it cannot hold itself,
@@ -337,7 +337,9 @@
     if (tool.split('@')[0] === 'open_in_slicer' && typeof part === 'string' && /^[a-z][a-z0-9_]{0,63}$/.test(part)) {
       const name = partName(part);
       const shown = /^[\p{L}\p{N} _()-]+$/u.test(name) ? name : part;
-      return t('chat.confirmSlicer', { part: shown, slicer: core.slicer.in_use ?? t('chat.yourSlicer') });
+      // A plain request opens the part as it is; a build has its own version.
+      const building = chat.plans.at(-1)?.state === 'building';
+      return t(building ? 'chat.confirmSlicerBuild' : 'chat.confirmSlicer', { part: shown, slicer: core.slicer.in_use ?? t('chat.yourSlicer') });
     }
     return t(why === 'risky' ? 'chat.confirmRisky' : 'chat.confirmOutside', { tool });
   }

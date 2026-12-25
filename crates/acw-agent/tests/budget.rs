@@ -11,8 +11,8 @@ use std::collections::BTreeSet;
 use acw_agent::context::{self, Window};
 use acw_agent::{
     Answered, Assertion, Cause, Check, Confirm, Conversation, Depth, Finished, Host, Limits, Look,
-    MAX_TOKENS, Outcome, Phase, PlanInput, SYSTEM, State, Status, Summary, USE_TOOL, Verdict,
-    Waiting, offered,
+    MAX_TOKENS, Outcome, Phase, PlanInput, State, Status, Summary, USE_TOOL, Verdict, Waiting,
+    instructions, offered,
 };
 use acw_gateway::{Abilities, ChatRequest, Part, Price, Reply, Stop, ToolCall, Usage};
 use acw_tools::{Context, Registry};
@@ -55,9 +55,9 @@ fn the_fixed_part_of_each_phase_stays_within_its_budget() {
         .into_iter()
         .flat_map(|(phase, small, whole)| {
             let mut tools = offered(phase);
-            let every = context::fixed_tokens(SYSTEM, &tools);
+            let every = context::fixed_tokens(instructions(phase), &tools);
             tools.retain(|tool| tool.name != FOR_LARGE);
-            let fewer = context::fixed_tokens(SYSTEM, &tools);
+            let fewer = context::fixed_tokens(instructions(phase), &tools);
             [(phase, fewer, small), (phase, every, whole)]
         })
         .collect();
@@ -166,6 +166,10 @@ impl Host for Building {
     }
 
     fn back_to(&mut self, _: &Context, _: usize) -> bool {
+        true
+    }
+
+    fn changed(&self) -> bool {
         true
     }
 }

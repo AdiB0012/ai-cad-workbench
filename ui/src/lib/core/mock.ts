@@ -1213,6 +1213,12 @@ export interface MockReply {
    */
   corrections?: Omit<ChatCorrection, 'was' | 'accepted'>[];
   /**
+   * In a build that ends with this reply: it changed nothing in the model,
+   * such as one that only exported a part, so nothing waits for the user
+   * (F-205).
+   */
+  unchanged?: boolean;
+  /**
    * The parts the assistant gets pictures of once Verify has passed the
    * build at this reply, when the switch is on and the model reads images
    * (F-206): the next scripted reply answers them. Default: none, so a
@@ -2665,14 +2671,15 @@ export function createMockCore(
       const failed = measured.some((c) => c.status === 'failed' && !corrections.some((o) => o.was === c));
       const retry = failed && rounds < 3;
       if (!failed && looks && abilitiesNow().images) looked = script?.looks ?? [];
+      const unchanged = script?.unchanged === true;
       if (retry || looked.length > 0) next = chatIds++;
+      else if (unchanged) staged = null;
       else waiting = 'review';
       const seen = looked.length > 0 || built.seen;
-      plans = plans.map((p) =>
-        p === built
-          ? { ...p, verdict, rounds, seen, ...(next === null ? { state: 'review', corrections, ended: turn } : {}) }
-          : p,
-      );
+      const end: Partial<ChatPlan> = unchanged
+        ? { state: 'unchanged', ended: turn }
+        : { state: 'review', corrections, ended: turn };
+      plans = plans.map((p) => (p === built ? { ...p, verdict, rounds, seen, ...(next === null ? end : {}) } : p));
     }
     if (project) {
       proposed.set(turn, structuredClone(project.input));
