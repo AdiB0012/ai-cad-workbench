@@ -78,6 +78,50 @@ describe('view state', () => {
     expect(view.showsFit).toBe(false);
   });
 
+  it('shows the assistant beside the plan by itself, and leaves the panels of the workspace as they were (F-901)', () => {
+    const view = new View();
+    view.minimize('project');
+    view.openPlan();
+    // The plan opens alone.
+    expect([view.shows('project'), view.shows('assistant'), view.shows('checks')]).toEqual(['hidden', 'hidden', 'hidden']);
+    view.togglePanel('assistant');
+    expect([view.planOpen, view.shows('assistant')]).toEqual([true, 'open']);
+    view.minimize('assistant');
+    expect(view.shows('assistant')).toBe('hidden');
+    view.writeRequest('Plan a car');
+    expect([view.planOpen, view.shows('assistant')]).toEqual([true, 'open']);
+    // Opened again, it is alone again.
+    view.editPlan('nose');
+    view.openPlan();
+    expect([view.shows('assistant'), view.planEditing, view.planEntry]).toEqual(['hidden', false, null]);
+    expect(view.panels).toEqual({ project: 'minimized', assistant: 'open', checks: 'open' });
+    // The other panels are in the workspace, so that shows.
+    view.togglePanel('project');
+    expect([view.planOpen, view.shows('project')]).toEqual([false, 'open']);
+  });
+
+  it('goes to the workspace to show a part, a print or the results of a mode (F-901)', () => {
+    const ways: ((view: View) => void)[] = [
+      (view) => view.show({ part: 'nose', check: 'overhang' }),
+      (view) => view.frame('nose', null),
+      (view) => view.showPrints(),
+      (view) => view.showInspector(),
+      (view) => view.showResults(),
+    ];
+    for (const way of ways) {
+      const view = new View();
+      view.openPlan();
+      way(view);
+      expect(view.planOpen, String(way)).toBe(false);
+    }
+    // Beside the plan stands the assistant, whatever the mode has in its place.
+    const view = new View();
+    view.showResults();
+    expect(view.showsResults).toBe(true);
+    view.openPlan();
+    expect(view.showsResults).toBe(false);
+  });
+
   it('has a tab for the print records in Print prep alone (F-903)', () => {
     const view = new View();
     view.mode = 'print';

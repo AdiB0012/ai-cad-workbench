@@ -1,7 +1,7 @@
 <script lang="ts">
-  // The window's head (spec section 7): the project and the part in view,
-  // the modes, the search, the panels' buttons, the project plan, the component library and
-  // the settings.
+  // The window's head (spec section 7): the project and the part in view, the
+  // tabs of the project, Plan and Workspace, the modes of the workspace, the
+  // search, the panels' buttons, the component library and the settings.
   import { getContext } from 'svelte';
   import { t } from '../lib/i18n/index.svelte';
   import { partName, partNames } from '../lib/names.svelte';
@@ -26,6 +26,20 @@
   });
   /** The start page has no modes, no panels and nothing to undo. */
   const starting = $derived(showsStart(core));
+  /** On its plan a project has two tabs. The modes are the workspace's: there they take the place of its tab (F-901). */
+  const planning = $derived(view.planOpen && core.project !== null);
+
+  // A tab that went takes the focus along, so it moves to the one that is picked now.
+  let tabs = $state<HTMLElement>();
+  let within = false;
+  $effect.pre(() => {
+    void planning;
+    within = tabs?.contains(document.activeElement) ?? false;
+  });
+  $effect(() => {
+    void planning;
+    if (within) tabs?.querySelector<HTMLElement>('[aria-pressed="true"]')?.focus();
+  });
 </script>
 
 <header class="header">
@@ -35,7 +49,7 @@
     {#if core.project && !core.project.saved}
       <span class="unsaved" role="img" aria-label={t('header.unsaved')} title={t('header.unsaved')}></span>
     {/if}
-    {#if !starting && parts.length > 0}
+    {#if !starting && !planning && parts.length > 0}
       <span class="slash" aria-hidden="true">/</span>
       <span class="part" data-testid="selected-part">
         {#if parts.length === 1}
@@ -47,10 +61,18 @@
     {/if}
   </div>
   {#if !starting}
-    <nav class="modes" aria-label={t('mode.label')}>
-      {#each availableModes() as mode (mode.id)}
-        <ActionButton id={`mode.${mode.id}`} variant="text" />
-      {/each}
+    <nav class="modes" aria-label={t('mode.label')} bind:this={tabs}>
+      {#if core.project}
+        <ActionButton id="project.plan.open" variant="text">{t('planPage.tab')}</ActionButton>
+        {#if !planning}<span class="rule" aria-hidden="true"></span>{/if}
+      {/if}
+      {#if planning}
+        <ActionButton id="project.workspace" variant="text" />
+      {:else}
+        {#each availableModes() as mode (mode.id)}
+          <ActionButton id={`mode.${mode.id}`} variant="text" />
+        {/each}
+      {/if}
     </nav>
   {/if}
   <div class="end">
@@ -65,14 +87,15 @@
     </span>
     {#if !starting}
       <span class="sep"></span>
-      <ActionButton id="panel.project.toggle"><Icon name="panelLeft" /></ActionButton>
-      <ActionButton id="panel.checks.toggle"><Icon name="panelBottom" /></ActionButton>
+      {#if !planning}
+        <ActionButton id="panel.project.toggle"><Icon name="panelLeft" /></ActionButton>
+        <ActionButton id="panel.checks.toggle"><Icon name="panelBottom" /></ActionButton>
+      {/if}
       <ActionButton id="panel.assistant.toggle"><Icon name="panelRight" /></ActionButton>
       <span class="sep"></span>
       <ActionButton id="edit.undo"><Icon name="undo" /></ActionButton>
       <ActionButton id="edit.redo"><Icon name="redo" /></ActionButton>
       <span class="sep"></span>
-      <ActionButton id="project.plan.toggle"><Icon name="plan" /></ActionButton>
     {/if}
     <ActionButton id="library.open"><Icon name="library" /></ActionButton>
     <ActionButton id="settings.open"><Icon name="settings" /></ActionButton>
@@ -172,6 +195,11 @@
     padding: 2px;
     background: var(--sunken);
     border-radius: 8px;
+  }
+  .rule {
+    width: 1px;
+    margin: 5px 1px;
+    background: var(--border);
   }
   .modes :global(.tb) {
     padding: 5px 12px;

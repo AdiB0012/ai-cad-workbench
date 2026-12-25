@@ -184,7 +184,7 @@ test('after a crash the app says so and offers the report, and a saved one close
 test('the note after a crash is on the start page too, and an error there offers the report', async ({ page }) => {
   const { errors } = await open(page);
   await page.evaluate(() => {
-    const opened = { opened_at: '2026-12-22T10:46:30Z', picture: null, missing: false };
+    const opened = { opened_at: '2026-12-22T10:46:30Z', opened_before: null, picture: null, missing: false };
     window.__acwMockCore?.recent([
       { folder: '/projects/gearbox', name: 'gearbox', ...opened },
       { folder: '/projects/car', name: 'car', ...opened },

@@ -47,6 +47,23 @@ describe('window shortcuts', () => {
     expect(runShortcut(press('z', ctrl), window, actions, view)).toBe(true);
   });
 
+  it('leave the hidden model alone while the plan shows, but not the window (F-901)', () => {
+    const { actions, view } = shell();
+    let fitted = 0;
+    actions.register({ id: 'test.letter', label: () => 'viewport.fit', shortcut: 'F', run: () => fitted++ });
+    view.openPlan();
+    expect(runShortcut(press('f'), window, actions, view)).toBe(false);
+    expect(fitted).toBe(0);
+    expect(runShortcut(press('k', ctrl), window, actions, view)).toBe(true);
+    expect(view.dialog).toBe('palette');
+    view.dialog = null;
+    // A mode is in the workspace, and so is every key once that shows.
+    expect(runShortcut(press('1', ctrl), window, actions, view)).toBe(true);
+    expect(view.planOpen).toBe(false);
+    expect(runShortcut(press('f'), window, actions, view)).toBe(true);
+    expect(fitted).toBe(1);
+  });
+
   it('leave text editing keys to a text field, but not window keys', () => {
     const { actions, view } = shell();
     let undone = 0;

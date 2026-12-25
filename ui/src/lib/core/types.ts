@@ -641,6 +641,8 @@ export interface RecentItem {
   name: string;
   /** When it was last opened, as RFC 3339 in UTC. */
   opened_at: string;
+  /** When it was opened the time before; `null` for one not opened since the app started, or opened the first time (F-901). */
+  opened_before: string | null;
   /** Names its picture's content, which `recent_picture` answers; `null` while it has none. */
   picture: string | null;
   /** The folder holds no project, or cannot be reached. */

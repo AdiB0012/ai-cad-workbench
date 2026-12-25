@@ -2,21 +2,17 @@
   // The next step of the part in view, in the bottom panel's bar, as the
   // mockup draws it: "Next step: pass the print checks, blocked by
   // Overhang 62°" (F-906). The core derives the step and its blockers with
-  // the lifecycle (AD-14). Each blocker links to its cause: a finding to
-  // its row in the issues panel and its faces, the checks without a result
-  // to the part's checks, as does a rebuild that stopped, since they say why;
-  // a part that does not rebuild to its fixes, a missing target to the
-  // picker, and a print to its record. A running rebuild links nowhere: the
-  // user waits it out. A click also shows the part when it was hidden (F-109).
+  // the lifecycle (AD-14). Each blocker links to its cause (lib/go-to-blocker.ts).
   //
   // While the step is to export the part or to print it, and nothing blocks
   // it, the bar offers the button that does it: the part opens in the
   // user's slicer (F-509).
   import { getContext } from 'svelte';
   import type { Actions } from '../lib/actions';
-  import { showFaces } from '../lib/checks';
   import type { CoreState } from '../lib/core-state.svelte';
+  import { goToBlocker } from '../lib/go-to-blocker';
   import { t } from '../lib/i18n/index.svelte';
+  import { lockedBy } from '../lib/menu/design-bar';
   import { partName } from '../lib/names.svelte';
   import { blockerEntries, entryText, stepText, type BlockerEntry } from '../lib/next-step';
   import { partShown } from '../lib/print-prep';
@@ -56,13 +52,6 @@
     }
   }
 
-  /** Brings a finding's row into view, and selects and frames its faces, as its Show button does. */
-  function finding(part: string, check: string): void {
-    const result = core.checks.find((c) => c.part === part)?.results.find((r) => r.check === check);
-    view.show({ part, check: result?.check ?? null });
-    if (result?.faces?.length) void showFaces(core, view, part, result.faces);
-  }
-
   // Each blocker is an action, so the palette lists it (NF-20). They are
   // registered before the bar draws its buttons, which look them up.
   $effect.pre(() => {
@@ -71,6 +60,7 @@
     const removes = entries.map((entry) => {
       const action = actionId(id, entry);
       if (action === null) return () => {};
+      const run = () => goToBlocker({ actions, core, view }, id, entry);
       switch (entry.kind) {
         case 'fixes':
           return actions.register({
@@ -78,48 +68,39 @@
             label: () => 'fix.searchTitle',
             params: () => ({ part: partName(id) }),
             // While a change waits as a preview, the search has no model of its own.
-            enabled: () => core.pendingChange === null && core.chat.turn === null,
-            run: () => {
-              view.setHidden([id], false);
-              void core.searchFixes(id);
-            },
+            enabled: () => lockedBy(core) === null,
+            why: () => lockedBy(core),
+            run,
           });
         case 'target':
           return actions.register({
             id: action,
             label: () => 'target.chooseOf',
             params: () => ({ part: partName(id) }),
-            run: () => {
-              view.setHidden([id], false);
-              if (actions.has(`target.choose.${id}`)) actions.run(`target.choose.${id}`);
-            },
+            run,
           });
-        case 'finding': {
-          const check = entry.check;
+        case 'finding':
           return actions.register({
             id: action,
             label: () => 'next.findingTitle',
             params: () => ({ part: partName(id), finding: entryText(entry, core.checks.find((c) => c.part === id)?.results ?? [], t) }),
-            run: () => finding(id, check),
+            run,
           });
-        }
         case 'checks':
         case 'stopped':
           return actions.register({
             id: action,
             label: () => 'next.checksTitle',
             params: () => ({ part: partName(id) }),
-            run: () => view.show({ part: id, check: null }),
+            run,
           });
-        case 'print': {
-          const print = entry.print;
+        case 'print':
           return actions.register({
             id: action,
             label: () => (entry.failed ? 'next.printFailedTitle' : 'next.fitTitle'),
             params: () => ({ part: partName(id) }),
-            run: () => view.show({ part: id, print }),
+            run,
           });
-        }
         case 'building':
           return () => {};
       }

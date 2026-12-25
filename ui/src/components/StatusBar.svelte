@@ -2,12 +2,16 @@
   // The bar at the bottom of the window (spec section 7): whether the
   // project is saved, its revision, what the last rebuild took (NF-02), in
   // Assemble mode how many parts stand in their places (F-111), the model in use and where it runs, and the connections under way, with a
-  // click to their log (F-304). It shows the core's slices as they are.
+  // click to their log (F-304). On the project's plan, what the assistant
+  // cost this month (F-305) takes the place of the rebuild and the places. It
+  // shows the core's slices as they are.
   import { getContext } from 'svelte';
   import type { Actions } from '../lib/actions';
   import type { AppInfo } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
+  import { count, monthName, usd } from '../lib/costs';
   import { failureMessage, t } from '../lib/i18n/index.svelte';
+  import { monthCost } from '../lib/plan-page';
   import { modelInUse, openHosts, rebuildLine, rebuildTitle } from '../lib/status';
   import type { View } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
@@ -20,6 +24,8 @@
   const model = $derived(modelInUse(core));
   /** How many parts stand somewhere, each at every one of its places (F-111). */
   const placed = $derived(core.places.filter((place) => place.pose !== null).length);
+  /** What the assistant cost this month, on the project's plan (F-901). */
+  const cost = $derived(view.planOpen && core.project ? monthCost(core.costs) : null);
   const open = $derived(core.privacy.connections.filter((c) => c.open));
 
   $effect.pre(() =>
@@ -48,10 +54,10 @@
       </span>
     {/if}
     <span class="num" title={t('status.revisionTitle')}>{t('status.revision', { revision: core.project.revision })}</span>
-    {#if core.rebuild}
+    {#if core.rebuild && !view.planOpen}
       <span class="num" title={rebuildTitle(core.rebuild)}>{rebuildLine(core.rebuild)}</span>
     {/if}
-    {#if view.mode === 'assemble' && placed > 0}
+    {#if view.mode === 'assemble' && placed > 0 && !view.planOpen}
       <span class="num">{placed === 1 ? t('status.placedOne') : t('status.placed', { count: placed })}</span>
     {/if}
   {:else}
@@ -60,6 +66,15 @@
   <!-- The live region stays in the page, so a screen reader announces the text when it appears. -->
   <span class="live" role="status">{core.pending > 0 ? t('status.working') : ''}</span>
   <span class="fill"></span>
+  {#if cost}
+    <span
+      class="num"
+      title={[
+        t('status.monthTitle', { month: monthName(core.costs.month) }),
+        ...(cost.unpriced_tokens > 0 ? [t('cost.unpriced', { count: count(cost.unpriced_tokens) })] : []),
+      ].join(' ')}>{t('status.month', { cost: usd(cost.cost_usd) })}</span
+    >
+  {/if}
   <span class="model" title={model?.id}>
     {#if model}
       {t('status.model')} <span class="name">{model.name}</span>{#if model.where}<span class="where">· {t(model.where)}</span>{/if}

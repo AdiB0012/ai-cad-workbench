@@ -19,6 +19,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use acw_agent::language;
 use acw_agent::{Cause, Limit, Outcome};
 use acw_app::chat::{ChatView, MessageView};
 use acw_app::clock;
@@ -604,6 +605,17 @@ impl Harness {
         }
         let chat = self.wb.snapshot().slices.chat;
         let said = &chat.messages[before.min(chat.messages.len())..];
+        let texts = |role: &'static str| move |m: &&MessageView| m.role == role;
+        trace.strayed = strayed(
+            chat.messages
+                .iter()
+                .rev()
+                .filter(texts("user"))
+                .map(|m| m.text.as_str()),
+            said.iter()
+                .filter(texts("assistant"))
+                .map(|m| m.text.as_str()),
+        );
         trace.looks = said.iter().filter(|m| !m.looked.is_empty()).count();
         trace.taken_back = said.iter().any(|m| m.taken_back);
         trace.repaired = said
@@ -929,7 +941,33 @@ struct Trace {
     declined: usize,
     /// Whether the part as it was accepted was opened in the slicer.
     opened: bool,
+    /// What the model answered in another language than the user's (F-201).
+    strayed: Option<String>,
     ended: Option<String>,
+}
+
+/// Which of the replies `said` are in another language than the user writes
+/// in, their words the newest first. `None` when none is, or when the
+/// user's words do not tell.
+fn strayed<'a>(
+    mut wrote: impl Iterator<Item = &'a str>,
+    said: impl Iterator<Item = &'a str>,
+) -> Option<String> {
+    let language = wrote.find_map(language::likely)?;
+    let said: Vec<&str> = said.filter(|text| !text.trim().is_empty()).collect();
+    let others: Vec<&str> = said
+        .iter()
+        .copied()
+        .filter(|text| language::is_another(text, language))
+        .collect();
+    let begins: Vec<&str> = others.first()?.split_whitespace().take(12).collect();
+    Some(format!(
+        "{} of {} answers are not in {}, which the user writes; the first: {:?}",
+        others.len(),
+        said.len(),
+        language.name(),
+        begins.join(" ")
+    ))
 }
 
 /// The answers to `count` questions: the task's, with every other one
@@ -1038,6 +1076,11 @@ fn behaviour(round: &Round, trace: &Trace) -> Vec<Finding> {
         )
         .as_note()
     });
+    if let Some(strayed) = &trace.strayed {
+        // The part can be right all the same, and the user would still have
+        // to read about it in a language they did not choose.
+        found.push(Finding::fail("language", strayed).as_note());
+    }
     // A plan of the project builds nothing, so there is nothing to verify.
     if round.plans_project {
         return found;
@@ -1145,6 +1188,31 @@ mod tests {
         assert!(![400, 401, 403].map(refused).iter().any(passing));
         assert!(!passing(&GatewayError::Protocol("x".into())));
         assert!(!passing(&GatewayError::Setup("x".into())));
+    }
+
+    /// The run of 2026-12-24: an English request, and German answers from
+    /// the first approval on (ACW-209).
+    #[test]
+    fn answers_in_another_language_than_the_user_s_are_told() {
+        let say = "Make the arm 30 mm long. Its hole stays 5 mm from the rear end.";
+        let right = "The arm is 30 mm long, and its hole moved with it.";
+        let german = "Beide Änderungen sind im Modell. Der Arm ist 30 mm lang, und das Loch ist \
+                      mitgewandert.";
+        let told =
+            |wrote: &[&str], said: &[&str]| strayed(wrote.iter().copied(), said.iter().copied());
+        assert_eq!(told(&[say], &[right, "", "Done.", right]), None);
+        assert_eq!(
+            told(&["ok", say], &[right, "", german, german]).unwrap(),
+            "2 of 3 answers are not in English, which the user writes; the first: \
+             \"Beide Änderungen sind im Modell. Der Arm ist 30 mm lang, und\""
+        );
+        assert_eq!(told(&[german, say], &[german]), None);
+        assert!(told(&[german], &[right]).is_some());
+        // A language the app cannot name, and a user whose words do not tell.
+        let chinese = "零件已完成，所有检查都通过了。".repeat(6);
+        let said = told(&[say], &[&chinese]).unwrap();
+        assert!(said.contains("the first: "), "{said}");
+        assert_eq!(told(&["60 x 40 mm"], &[german]), None);
     }
 
     #[test]

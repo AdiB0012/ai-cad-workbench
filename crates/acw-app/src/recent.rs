@@ -50,6 +50,10 @@ pub struct RecentItem {
     pub name: String,
     /// When it was last opened, as RFC 3339 in UTC.
     pub opened_at: String,
+    /// When it was opened the time before, for a project opened since the
+    /// app started: the start page of a project names its last session
+    /// (F-901). The library keeps the last opening alone.
+    pub opened_before: Option<String>,
     /// The SHA-256 of its picture, once it has one: a new one means that
     /// the picture is another.
     pub picture: Option<String>,
@@ -59,6 +63,8 @@ pub struct RecentItem {
 
 struct Entry {
     row: RecentRow,
+    /// When it was opened before `row.opened_at`, where that is known.
+    before: Option<String>,
     missing: bool,
     /// Which opening since the app started put it here, or 0: a look at
     /// the folder from before it says nothing any more.
@@ -72,6 +78,7 @@ impl Entry {
     fn written(row: RecentRow) -> Self {
         Self {
             row,
+            before: None,
             missing: false,
             opening: 0,
             unwritten: false,
@@ -127,6 +134,7 @@ impl Recent {
                     folder: e.row.folder.clone(),
                     name: e.row.name.clone(),
                     opened_at: e.row.opened_at.clone(),
+                    opened_before: e.before.clone(),
                     picture: e.row.picture.clone(),
                     missing: e.missing,
                 })
@@ -138,18 +146,39 @@ impl Recent {
     /// Reads the list once the library is open, and writes the projects
     /// opened before that.
     pub fn load(&mut self, library: Result<&Library, &str>) {
-        let read = library.map_err(str::to_string).and_then(|library| {
-            self.write(library)
-                .and_then(|()| library.recent_projects())
-                .map_err(|err| err.to_string())
-        });
+        let read = library
+            .map_err(str::to_string)
+            .and_then(|library| self.read(library).map_err(|err| err.to_string()));
         match read {
-            Ok(rows) => {
-                self.entries = rows.into_iter().map(Entry::written).take(MOST).collect();
+            Ok(entries) => {
+                self.entries = entries;
                 self.error = None;
             }
             Err(why) => self.error = Some(why),
         }
+    }
+
+    fn read(&mut self, library: &Library) -> Result<Vec<Entry>, acw_store::Error> {
+        // Writing a project opened meanwhile takes the place of its last opening.
+        let last = library.recent_projects()?;
+        for entry in self.entries.iter_mut().filter(|e| e.unwritten) {
+            let known = last.iter().find(|row| row.key == entry.row.key);
+            entry.before = entry
+                .before
+                .take()
+                .or(known.map(|row| row.opened_at.clone()));
+        }
+        self.write(library)?;
+        let rows = library.recent_projects()?.into_iter().take(MOST);
+        Ok(rows
+            .map(|row| {
+                let opened = self.entries.iter().find(|e| e.row.key == row.key);
+                Entry {
+                    before: opened.and_then(|e| e.before.clone()),
+                    ..Entry::written(row)
+                }
+            })
+            .collect())
     }
 
     /// Puts the project that was just opened first. A list that cannot be
@@ -160,8 +189,10 @@ impl Recent {
             return;
         };
         let key = key_of(project.root());
-        let before = self.entries.iter().position(|e| e.row.key == key);
-        let picture = before.and_then(|index| self.entries.remove(index).row.picture);
+        let known = self.entries.iter().position(|e| e.row.key == key);
+        let known = known.map(|at| self.entries.remove(at).row);
+        let (before, picture) =
+            known.map_or((None, None), |row| (Some(row.opened_at), row.picture));
         self.entries.retain(|e| e.row.folder != folder);
         let row = RecentRow {
             key,
@@ -172,6 +203,7 @@ impl Recent {
         };
         self.openings += 1;
         let unwritten = Entry {
+            before,
             opening: self.openings,
             unwritten: true,
             ..Entry::written(row)
@@ -220,9 +252,10 @@ impl Recent {
 
     /// The user looked for the project of `from` and opened the one in
     /// `root`. If it has the same name it is the same project: the entry of
-    /// `from` goes, and its picture stays with the project. Another one
-    /// leaves `from` on the list, still missing. The project is open, so a
-    /// list that cannot be written is no failure: the slice says why.
+    /// `from` goes, and its picture and the time of its last session stay
+    /// with the project. Another one leaves `from` on the list, still
+    /// missing. The project is open, so a list that cannot be written is no
+    /// failure: the slice says why.
     pub fn moved(&mut self, library: Result<&Library, &str>, from: &str, root: &Path) {
         let key = key_of(root);
         let (Ok(old), Some(new)) = (
@@ -240,9 +273,12 @@ impl Recent {
             self.error = Some(err.to_string());
             return;
         }
-        let picture = self.entries[old].row.picture.clone();
-        let row = &mut self.entries[new].row;
-        row.picture = row.picture.take().or(picture);
+        let RecentRow {
+            opened_at, picture, ..
+        } = self.entries[old].row.clone();
+        let entry = &mut self.entries[new];
+        entry.row.picture = entry.row.picture.take().or(picture);
+        entry.before = entry.before.take().or(Some(opened_at));
         self.entries.remove(old);
     }
 
@@ -352,6 +388,7 @@ mod tests {
     use super::*;
 
     const AT: &str = "2026-12-23T19:00:00Z";
+    const LATER: &str = "2026-12-24T08:00:00Z";
     const NOT_OPEN: Result<&Library, &str> = Err("the library is not open");
 
     fn project(dir: &TempDir, folder: &str, name: &str) -> Project {
@@ -364,6 +401,15 @@ mod tests {
 
     fn folder(project: &Project) -> &str {
         project.root().to_str().unwrap()
+    }
+
+    /// The list as the next start reads it, when no project is open yet.
+    fn kept(recent: &Recent) -> RecentView {
+        let mut view = recent.view();
+        for item in &mut view.items {
+            item.opened_before = None;
+        }
+        view
     }
 
     #[test]
@@ -385,7 +431,44 @@ mod tests {
         assert_eq!(names(&recent), ["wheel", "nose", "wing"]);
         let mut again = Recent::default();
         again.load(Ok(&library));
-        assert_eq!(again.view(), recent.view());
+        assert_eq!(again.view(), kept(&recent));
+    }
+
+    /// The start page of a project says when its last session was (F-901).
+    #[test]
+    fn a_project_knows_its_opening_before_this_one() {
+        let dir = TempDir::new().unwrap();
+        let library = Library::in_memory().unwrap();
+        let before = |recent: &Recent| recent.view().items[0].opened_before.clone();
+        let mut recent = Recent::default();
+        let wing = project(&dir, "wing", "wing");
+        recent.opened(Ok(&library), &wing, AT);
+        assert_eq!(before(&recent), None);
+
+        // The app starts again: nothing of the list is open yet.
+        let mut again = Recent::default();
+        again.load(Ok(&library));
+        assert_eq!(before(&again), None);
+        again.opened(Ok(&library), &wing, LATER);
+        assert_eq!(before(&again).as_deref(), Some(AT));
+
+        // Opened while the library still opens, it is the same.
+        let library = Library::in_memory().unwrap();
+        recent.load(Ok(&library));
+        recent.opened(Ok(&library), &wing, AT);
+        let mut early = Recent::default();
+        early.opened(NOT_OPEN, &wing, LATER);
+        assert_eq!(before(&early), None);
+        early.load(Ok(&library));
+        assert_eq!(before(&early).as_deref(), Some(AT));
+
+        // Found in another folder, it is still the same project.
+        let new = project(&dir, "new", "wing");
+        let last = "2026-12-24T09:00:00Z";
+        early.opened(Ok(&library), &new, last);
+        early.moved(Ok(&library), folder(&wing), new.root());
+        assert_eq!(names(&early), ["wing"]);
+        assert_eq!(before(&early).as_deref(), Some(LATER));
     }
 
     #[test]
@@ -422,7 +505,7 @@ mod tests {
         assert_eq!(listed.last().unwrap(), "p2");
         let mut again = Recent::default();
         again.load(Ok(&library));
-        assert_eq!(again.view(), recent.view());
+        assert_eq!(again.view(), kept(&recent));
     }
 
     #[test]
@@ -456,7 +539,7 @@ mod tests {
         );
         let mut again = Recent::default();
         again.load(Ok(&library));
-        assert_eq!(again.view(), recent.view());
+        assert_eq!(again.view(), kept(&recent));
     }
 
     /// The one that is gone is often the oldest, and a full list drops the
@@ -490,7 +573,7 @@ mod tests {
             );
             let mut again = Recent::default();
             again.load(Ok(&library));
-            assert_eq!(again.view(), recent.view());
+            assert_eq!(again.view(), kept(&recent));
 
             // The user picked another project: the list is as long as ever.
             let from = dir.path().join("p1").to_str().unwrap().to_string();
@@ -502,7 +585,7 @@ mod tests {
             assert_eq!(names(&recent).len(), MOST);
             let mut again = Recent::default();
             again.load(Ok(&library));
-            assert_eq!(again.view(), recent.view());
+            assert_eq!(again.view(), kept(&recent));
         }
     }
 

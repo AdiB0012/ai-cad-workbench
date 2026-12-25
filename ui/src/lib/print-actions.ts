@@ -179,6 +179,8 @@ export function registerPrintRows(actions: Actions, core: CoreState, view: View)
       pressed: () => partShown(core, view)?.id === id,
       run: () => {
         view.mode = 'print';
+        // The start page's next step leads here too (F-901).
+        view.planOpen = false;
         void core.selectTarget({ part: { part: id } }, false);
         const part = core.parts.find((p) => p.id === id);
         if (part && needOf(part) === 'report') view.showPrints();
