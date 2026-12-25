@@ -312,6 +312,139 @@ fn an_assertion_without_an_id_says_that_it_has_both() {
     );
 }
 
+/// The ids the local model sent once it had every other field right. Told
+/// only what an id looks like, it sent `size_X` for `plate_size_X`.
+#[test]
+fn an_id_with_a_capital_letter_says_how_to_write_it() {
+    let size = |id: &str, axis: &str| json!({ "id": id, "kind": "size", "part": "plate", "axis": axis, "min_mm": 5 });
+    let input = plan(json!([
+        size("plate_size_X", "X"),
+        size("plate_size_Y", "Y"),
+        size("height", "Z"),
+        size("Breite außen", "Y")
+    ]));
+    let err = refused(planned(&input));
+    assert_eq!(err.field.as_deref(), Some("assertions[0].id"));
+    assert_eq!(
+        err.message,
+        "\"plate_size_X\" is not an id: a lower-case letter, then a-z, 0-9 or _. Write \
+         \"plate_size_x\". The same rule is broken by the `id` of assertions[1] and assertions[3]"
+    );
+    assert_eq!(err.example, Some(size("plate_size_x", "X")));
+
+    // A part that is named the same way, with every id right.
+    let mut input = plan(json!([size("length", "X")]));
+    input["assertions"][0]["part"] = json!("Motor Mount");
+    let err = refused(planned(&input));
+    assert!(
+        err.message.ends_with("Write \"motor_mount\""),
+        "{}",
+        err.message
+    );
+    assert_eq!(err.example.as_ref().unwrap()["part"], "motor_mount");
+
+    // The id it would be is taken: the example has a free one.
+    let input = plan(json!([size("size_x", "X"), size("size_X", "X")]));
+    let err = refused(planned(&input));
+    assert!(err.message.ends_with("0-9 or _"), "{}", err.message);
+    assert_eq!(err.example.as_ref().unwrap()["id"], "size_x_2");
+
+    // So it is when two of them only differ in what they have wrong.
+    let input = plan(json!([size("Size_x", "X"), size("size_X", "Y")]));
+    let err = refused(planned(&input));
+    assert!(
+        err.message
+            .ends_with("0-9 or _. The same rule is broken by the `id` of assertions[1]"),
+        "{}",
+        err.message
+    );
+    assert_eq!(err.example.as_ref().unwrap()["id"], "size_x_1");
+
+    // What else names something keeps it too: without its point, the
+    // assertion would be about every hole.
+    let mut hole = json!({ "id": "bore", "kind": "hole", "part": "plate", "feature": "M3 Bores", "point": "A" });
+    let err = refused(planned(&plan(json!([hole]))));
+    assert!(
+        err.message.ends_with("Write \"m3_bores\""),
+        "{}",
+        err.message
+    );
+    hole["feature"] = json!("m3_bores");
+    hole["point"] = json!("a");
+    assert_eq!(err.example, Some(hole));
+
+    // One that starts with a digit has no spelling of its own.
+    let input = plan(json!([size("60mm", "X")]));
+    let err = refused(planned(&input));
+    assert!(err.message.ends_with("0-9 or _"), "{}", err.message);
+    assert_eq!(err.example.as_ref().unwrap()["id"], "size_1");
+}
+
+/// The same for the id of a sketch's entity, and for one that stands alone.
+#[test]
+fn every_id_says_how_to_write_it() {
+    let mut turn = with_a_part();
+    let mut outline = rect();
+    outline["id"] = json!("Outline");
+    let err = refused(act(
+        &mut turn,
+        "add_sketch",
+        &sketch(json!({ "plane": "XY" }), json!([outline])),
+    ));
+    assert!(
+        err.message.ends_with("Write \"outline\""),
+        "{}",
+        err.message
+    );
+    assert_eq!(err.example.as_ref().unwrap()["id"], "outline");
+    let mut create = |part: &str| {
+        refused(act(&mut turn, "create_part", &json!({ "part": part })))
+            .message
+            .clone()
+    };
+    let message = create("Seat Post");
+    assert!(message.ends_with("Write \"seat_post\""), "{message}");
+    // The part that is there is not the one to make.
+    let message = create("Plate");
+    assert!(message.ends_with("0-9 or _"), "{message}");
+}
+
+/// An entity the sketch has is not replaced by one whose id only looks like
+/// its own.
+#[test]
+fn an_id_the_sketch_has_says_what_it_would_do() {
+    let mut turn = with_a_part();
+    let mut outline = rect();
+    outline["id"] = json!("o");
+    let made = act(
+        &mut turn,
+        "add_sketch",
+        &sketch(json!({ "plane": "XY" }), json!([outline])),
+    );
+    assert!(made.ok, "{made:?}");
+    let hole = json!({ "id": "O", "circle": { "centre_mm": [0, 0], "d_mm": 5 } });
+    let input = json!({ "part": "plate", "id": "outline", "upsert": [hole], "intent": "A hole" });
+    let err = refused(act(&mut turn, "edit_sketch", &input));
+    assert!(
+        err.message.ends_with(
+            "0-9 or _. The sketch has \"o\" already: that id changes it, a new id adds one"
+        ),
+        "{}",
+        err.message
+    );
+    assert_eq!(err.example.as_ref().unwrap()["id"], "circle_1");
+    // A list of ids names the others as well.
+    let input =
+        json!({ "part": "plate", "id": "outline", "delete": ["O", "P", "q"], "intent": "None" });
+    let err = refused(act(&mut turn, "edit_sketch", &input));
+    assert!(
+        err.message
+            .ends_with("Write \"o\". The same rule is broken by delete[1]"),
+        "{}",
+        err.message
+    );
+}
+
 #[test]
 fn an_assertion_id_used_twice_names_all_that_have_it() {
     let size = |axis: &str| json!({ "id": "size", "kind": "size", "part": "plate", "axis": axis, "min_mm": 5 });
