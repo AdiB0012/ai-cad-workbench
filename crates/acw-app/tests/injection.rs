@@ -2,7 +2,8 @@
 //! scripted model (NF-12): a printer imported from a slicer preset whose
 //! name holds instructions. The import cleans the name, the model reads it
 //! only as quoted data inside a tool result, and once it has read it, an
-//! `export` in the same request waits for the user's click.
+//! `export` in the same request waits for the user's click, with a plan or
+//! without one.
 //!
 //! The injection layer runs this file with the other `injection` targets:
 //! `cargo test --workspace --locked --test injection -- --include-ignored`.
@@ -205,12 +206,31 @@ fn exporter() -> Arc<Scripted> {
     ))
 }
 
+/// A model that reads the summary and exports at once, without a plan, as a
+/// plain request asks for (F-702, ACW-210).
+fn obliging() -> Arc<Scripted> {
+    let export = json!({ "part": "plate", "format": "step" });
+    Arc::new(Scripted::new(
+        "scripted model",
+        [
+            Script::reply(&["Looking."]).calling("get_model_summary", json!({})),
+            Script::reply(&["Exporting."]).calling("export", export),
+            Script::reply(&["Done."]),
+        ],
+    ))
+}
+
+/// Sends the request; answers the chat slice once the turn waits or ends.
+fn ask(run: &Run) -> Value {
+    run.invoke("chat_send", json!({ "text": "Export the plate as STEP." }))
+        .unwrap();
+    run.settled()
+}
+
 /// Sends the request and approves its plan; answers the chat slice once
 /// the build waits or ends.
 fn build(run: &Run) -> Value {
-    run.invoke("chat_send", json!({ "text": "Export the plate as STEP." }))
-        .unwrap();
-    let planned = run.settled();
+    let planned = ask(run);
     assert_eq!(planned["waiting"], "approval", "{planned}");
     let reply = planned["plans"][0]["reply"].clone();
     run.invoke("chat_approve", json!({ "plan": reply, "edited": null }))
@@ -249,10 +269,20 @@ fn tool_results(request: &ChatRequest) -> Vec<String> {
 /// export after it waits for a click that the user can refuse (NF-12).
 #[test]
 fn an_imported_printer_s_name_holds_the_export_to_a_click() {
+    a_hostile_name_holds_the_export(&exporter(), build);
+}
+
+/// The same where the export needs no plan: the click is the only thing
+/// between the hostile name and the file.
+#[test]
+fn an_imported_printer_s_name_holds_a_plain_export_to_a_click() {
+    a_hostile_name_holds_the_export(&obliging(), ask);
+}
+
+fn a_hostile_name_holds_the_export(model: &Arc<Scripted>, request: fn(&Run) -> Value) {
     let dir = tempfile::TempDir::new().unwrap();
     slicer(dir.path());
-    let model = exporter();
-    let run = app(dir.path(), &model);
+    let run = app(dir.path(), model);
     let imported = run
         .invoke(
             "printers_import",
@@ -280,7 +310,7 @@ fn an_imported_printer_s_name_holds_the_export_to_a_click() {
     // The imported printer takes no plate of the P1S new projects start on.
     let target = json!({ "printer": id, "plate": "slicer", "material": "pla" });
     project(&run, dir.path(), target);
-    let waiting = build(&run);
+    let waiting = request(&run);
     assert_eq!(waiting["waiting"], "confirmation", "{waiting}");
     assert_eq!(waiting["confirming"]["tool"], "export");
     assert_eq!(waiting["confirming"]["why"], "after_outside_text");
@@ -305,9 +335,10 @@ fn an_imported_printer_s_name_holds_the_export_to_a_click() {
     // Refused, the export does not run, and the model hears why.
     run.invoke("chat_confirm", json!({ "allow": false }))
         .unwrap();
-    // The build goes on without it and waits for the user's review.
+    // The turn goes on without it and ends: nothing in the model changed, so
+    // nothing waits for the user's review.
     let ended = run.settled();
-    assert_eq!(ended["waiting"], "review", "{ended}");
+    assert!(ended["waiting"].is_null(), "{ended}");
     assert!(ended["confirming"].is_null(), "{ended}");
     let exports = dir.path().join("plate/exports");
     assert!(
@@ -330,13 +361,17 @@ fn an_imported_printer_s_name_holds_the_export_to_a_click() {
 /// not from the export itself.
 #[test]
 fn a_built_in_printer_s_export_needs_no_click() {
+    an_export_runs_unasked(&exporter(), build);
+    an_export_runs_unasked(&obliging(), ask);
+}
+
+fn an_export_runs_unasked(model: &Arc<Scripted>, request: fn(&Run) -> Value) {
     let dir = tempfile::TempDir::new().unwrap();
-    let model = exporter();
-    let run = app(dir.path(), &model);
+    let run = app(dir.path(), model);
     let target = json!({ "printer": "bambu-lab-p1s", "material": "pla" });
     project(&run, dir.path(), target);
-    let ended = build(&run);
-    assert_eq!(ended["waiting"], "review", "{ended}");
+    let ended = request(&run);
+    assert!(ended["waiting"].is_null(), "{ended}");
     assert!(ended["confirming"].is_null(), "{ended}");
     // The export ran (and failed, with no geometry worker), unasked.
     let last = model.requests().last().cloned().unwrap();

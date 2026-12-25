@@ -2110,9 +2110,20 @@ export interface Verdict {
 /**
  * Where a plan card stands: it waits for approval, was set aside by another
  * message, is being built, waits for the user's Accept or Reject, or ended.
+ * `unchanged`: the build left the model as it was, such as one that only
+ * exports a part, so nothing waited for the user (F-205).
  * `lost`: the project closed before the user accepted the change (D-11).
  */
-export type PlanState = 'proposed' | 'set_aside' | 'building' | 'review' | 'accepted' | 'rejected' | 'stopped' | 'lost';
+export type PlanState =
+  | 'proposed'
+  | 'set_aside'
+  | 'building'
+  | 'review'
+  | 'accepted'
+  | 'rejected'
+  | 'unchanged'
+  | 'stopped'
+  | 'lost';
 
 /** The limits per request a plan raises for its own build once approved, each `null` when the user's own is enough (F-209). */
 export interface PlanRaises {

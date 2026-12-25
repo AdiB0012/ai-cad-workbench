@@ -709,7 +709,7 @@ impl JsonSchema for FaceOrEdge {
     }
 }
 
-/// One of the three base axes.
+// No doc comment: X, Y and Z say it all, and every schema would repeat it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[schemars(inline)]
 pub enum BaseAxis {

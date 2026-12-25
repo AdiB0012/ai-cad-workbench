@@ -63,6 +63,10 @@ impl Host for App {
     fn back_to(&mut self, _: &Context, _: usize) -> bool {
         true
     }
+
+    fn changed(&self) -> bool {
+        true
+    }
 }
 
 /// The app with results as short as most are.

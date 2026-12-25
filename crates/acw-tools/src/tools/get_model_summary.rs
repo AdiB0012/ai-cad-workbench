@@ -110,7 +110,7 @@ impl Tool for GetModelSummary {
         risk: Risk::Safe,
         executor: &[Runs::Core],
         fit_critical: false,
-        summary: "The model summary as it is now, in the detail asked for (F-307).",
+        summary: "The model as it is now, in the detail asked for (F-307).",
         requirements: &["F-307", "F-110", "F-117", "F-901"],
         errors: &[ErrorCode::InvalidInput],
     };

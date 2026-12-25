@@ -55,18 +55,41 @@ impl Finding {
     }
 }
 
+/// How a round ends whose build or project plan the user accepted.
+pub const ACCEPTED: &str = "accepted";
+
+/// How a round ends that changes nothing, with the model's answer.
+pub const ANSWERED: &str = "answered";
+
+/// How a round ends whose build left the model as it was, so the user had
+/// nothing to accept (F-205). The hidden checks say whether it was right to.
+pub const UNCHANGED: &str = "unchanged";
+
+/// Whether a round that ended with `ended` got to its end.
+pub fn done(ended: &str) -> bool {
+    [ACCEPTED, ANSWERED, UNCHANGED].contains(&ended)
+}
+
 /// One round of a task.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RoundResult {
     /// The user's message.
     pub say: String,
-    /// How the round ended: `accepted`, or why nothing was.
+    /// How the round ended: [`ACCEPTED`], [`ANSWERED`], [`UNCHANGED`], or
+    /// why none of them.
     pub ended: String,
     /// How the model went about it: questions, plan, Verify.
     pub behaviour: Vec<Finding>,
     /// The hidden checks of the saved project.
     pub checks: Vec<Finding>,
     pub passed: bool,
+}
+
+impl RoundResult {
+    /// Whether the round got to its end, right or wrong.
+    pub fn done(&self) -> bool {
+        done(&self.ended)
+    }
 }
 
 /// What a task used.
@@ -500,7 +523,7 @@ pub fn summary(run: &RunResult, comparison: Option<&Comparison>, min_pass: Optio
                         let _ = writeln!(out, "- Round {}: {}: {}", n + 1, f.name, f.detail);
                     }
                 }
-                if round.ended != "accepted" {
+                if !round.done() {
                     let _ = writeln!(out, "- Round {}: ended with {}", n + 1, round.ended);
                 }
             }
@@ -652,7 +675,7 @@ mod tests {
         let mut t = task("a", Group::Fits, true, 1);
         t.rounds = vec![RoundResult {
             say: "x".into(),
-            ended: "accepted".into(),
+            ended: ACCEPTED.into(),
             behaviour: vec![Finding::fail("plan_first_try", "refused 1 plan(s)").as_note()],
             checks: vec![Finding::pass("box", "ok")],
             passed: true,

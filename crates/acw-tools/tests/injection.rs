@@ -132,18 +132,31 @@ fn turn(printer: &str) -> (CommandPath, Context) {
 }
 
 fn turn_with(catalog: SharedCatalog, printer: &str) -> (CommandPath, Context) {
+    turn_in(Phase::Act, catalog, printer)
+}
+
+/// An agent's turn in `phase` on a project made for `printer`.
+fn turn_in(phase: Phase, catalog: SharedCatalog, printer: &str) -> (CommandPath, Context) {
     let mut path = project(catalog);
     user_sets(&mut path, printer);
-    let agent = Context::agent(Phase::Act);
+    let agent = Context::agent(phase);
     let revision = path.transactions().revision();
     path.begin(&agent, revision, AT, &mut MemoryLog::default())
         .unwrap();
     (path, agent)
 }
 
+/// A plain request exports before there is a plan (F-702), so the click has
+/// to hold there as it does in a build.
 #[test]
 fn a_summary_that_quotes_an_imported_printer_holds_the_turn_to_clicks() {
-    let (mut path, agent) = turn(IMPORTED_ID);
+    for phase in [Phase::Clarify, Phase::Plan, Phase::Act] {
+        a_quoted_name_holds_the_turn_in(phase);
+    }
+}
+
+fn a_quoted_name_holds_the_turn_in(phase: Phase) {
+    let (mut path, agent) = turn_in(phase, catalog(), IMPORTED_ID);
     assert_eq!(path.confirm_needed(&agent, "export", &export()), None);
 
     let summary = call(&mut path, &agent, "get_model_summary", &json!({}));

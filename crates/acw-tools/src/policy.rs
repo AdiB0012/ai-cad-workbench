@@ -8,7 +8,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::error::ToolError;
-use crate::spec::{Effect, Risk, ToolSpec};
+use crate::spec::{Effect, Group, Risk, ToolSpec};
 
 /// Who makes a call. Every call carries one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -116,6 +116,13 @@ fn asks_the_user(spec: &ToolSpec) -> bool {
     [ASK_QUESTIONS, SUBMIT_PLAN, PROPOSE_PROJECT_PLAN].contains(&spec.name)
 }
 
+/// Whether the tool writes a file of a part as it is, for the user or their
+/// slicer. That changes nothing in the model, so it needs no plan (F-509,
+/// F-702); the click it may wait for is the same in every phase.
+fn exports(spec: &ToolSpec) -> bool {
+    spec.group == Group::Export && spec.effect == Effect::Io
+}
+
 /// True when a model in this context may see the tool in its tool list.
 pub fn offered(spec: &ToolSpec, ctx: &Context) -> bool {
     if spec.risk == Risk::NeverAi && ctx.actor.is_model() {
@@ -126,10 +133,13 @@ pub fn offered(spec: &ToolSpec, ctx: &Context) -> bool {
         return ctx.phase == Some(Phase::Act);
     }
     match (ctx.actor, ctx.phase) {
-        // Clarify and Plan offer only read tools; Act adds the rest.
-        (_, Some(Phase::Clarify)) => spec.effect == Effect::Read,
+        // Clarify and Plan offer what leaves the model as it is: the read
+        // tools and the exports. Act adds the rest.
+        (_, Some(Phase::Clarify)) => spec.effect == Effect::Read || exports(spec),
         // Plan follows the user's answers, so it asks no more (F-203).
-        (_, Some(Phase::Plan)) => spec.effect == Effect::Read && spec.name != ASK_QUESTIONS,
+        (_, Some(Phase::Plan)) => {
+            (spec.effect == Effect::Read || exports(spec)) && spec.name != ASK_QUESTIONS
+        }
         // Act builds the plan the user approved: it neither asks nor plans
         // again (F-204).
         (_, Some(Phase::Act)) => !asks_the_user(spec),
@@ -175,12 +185,18 @@ pub fn gate(spec: &ToolSpec, ctx: &Context) -> Result<Option<Confirm>, ToolError
     }
     if !offered(spec, ctx) {
         let phase = match ctx.phase {
-            Some(Phase::Clarify) => "the clarify phase offers",
-            Some(Phase::Plan) => "the plan phase offers",
-            _ => "an agent outside a phase gets",
+            Some(Phase::Clarify) => "the clarify phase",
+            Some(Phase::Plan) => "the plan phase",
+            _ => {
+                return Err(ToolError::denied(format!(
+                    "{} is not a read tool; an agent outside a phase gets only read tools",
+                    spec.id()
+                )));
+            }
         };
         return Err(ToolError::denied(format!(
-            "{} is not a read tool; {phase} only read tools",
+            "{} changes the model, and {phase} only reads and exports: a change needs a plan \
+             the user approved (F-204)",
             spec.id()
         )));
     }
@@ -197,13 +213,13 @@ pub fn gate(spec: &ToolSpec, ctx: &Context) -> Result<Option<Confirm>, ToolError
 mod tests {
     use super::*;
     use crate::error::ErrorCode;
-    use crate::spec::{Group, Runs};
+    use crate::spec::Runs;
 
-    const fn spec(name: &'static str, effect: Effect, risk: Risk) -> ToolSpec {
+    const fn spec(name: &'static str, group: Group, effect: Effect, risk: Risk) -> ToolSpec {
         ToolSpec {
             name,
             version: 1,
-            group: Group::Project,
+            group,
             effect,
             risk,
             executor: &[Runs::Core],
@@ -214,11 +230,27 @@ mod tests {
         }
     }
 
-    const RECORD_PRINT: ToolSpec = spec("record_print", Effect::Propose, Risk::NeverAi);
-    const DELETE_PART: ToolSpec = spec("delete_part", Effect::Propose, Risk::Confirm);
-    const EXPORT: ToolSpec = spec("export", Effect::Io, Risk::Safe);
-    const SUMMARY: ToolSpec = spec("get_model_summary", Effect::Read, Risk::Safe);
-    const ASK: ToolSpec = spec("ask_questions", Effect::Read, Risk::Safe);
+    const RECORD_PRINT: ToolSpec = spec(
+        "record_print",
+        Group::Project,
+        Effect::Propose,
+        Risk::NeverAi,
+    );
+    const DELETE_PART: ToolSpec = spec(
+        "delete_part",
+        Group::Project,
+        Effect::Propose,
+        Risk::Confirm,
+    );
+    const EXPORT: ToolSpec = spec("export", Group::Export, Effect::Io, Risk::Safe);
+    const SLICER: ToolSpec = spec("open_in_slicer", Group::Export, Effect::Io, Risk::Confirm);
+    const SUMMARY: ToolSpec = spec(
+        "get_model_summary",
+        Group::Project,
+        Effect::Read,
+        Risk::Safe,
+    );
+    const ASK: ToolSpec = spec("ask_questions", Group::Project, Effect::Read, Risk::Safe);
 
     /// The agent in its act phase; every other actor outside phases.
     fn ctx(actor: Actor, read_outside_text: bool) -> Context {
@@ -271,11 +303,18 @@ mod tests {
 
     #[test]
     fn phases_offer_read_tools_first() {
-        let plan = Context::agent(Phase::Plan);
-        assert!(offered(&SUMMARY, &plan));
-        assert!(!offered(&EXPORT, &plan));
-        let err = gate(&DELETE_PART, &Context::agent(Phase::Clarify)).unwrap_err();
-        assert!(err.message.contains("clarify phase"), "{}", err.message);
+        for (phase, name) in [
+            (Phase::Clarify, "clarify phase"),
+            (Phase::Plan, "plan phase"),
+        ] {
+            let ctx = Context::agent(phase);
+            assert!(offered(&SUMMARY, &ctx));
+            assert!(!offered(&DELETE_PART, &ctx));
+            let err = gate(&DELETE_PART, &ctx).unwrap_err();
+            assert_eq!(err.code, ErrorCode::Denied);
+            assert!(err.message.contains(name), "{}", err.message);
+            assert!(err.message.contains("a plan the user approved"));
+        }
         let lost = Context {
             actor: Actor::Agent,
             phase: None,
@@ -285,6 +324,30 @@ mod tests {
         assert!(!offered(&EXPORT, &lost));
         assert!(offered(&EXPORT, &Context::mcp_client()));
         assert!(offered(&EXPORT, &Context::agent(Phase::Act)));
+    }
+
+    #[test]
+    fn an_export_needs_no_plan_and_keeps_its_click() {
+        // F-509, F-702: a file of the part as it is changes no model.
+        for phase in [Phase::Clarify, Phase::Plan] {
+            let read = Context::agent(phase);
+            let outside = Context {
+                read_outside_text: true,
+                ..read
+            };
+            assert!(offered(&EXPORT, &read), "{phase:?}");
+            assert_eq!(gate(&EXPORT, &read), Ok(None), "{phase:?}");
+            // NF-12 and F-209 hold in every phase.
+            assert_eq!(
+                gate(&EXPORT, &outside),
+                Ok(Some(Confirm::AfterOutsideText)),
+                "{phase:?}"
+            );
+            assert_eq!(gate(&SLICER, &read), Ok(Some(Confirm::Risky)), "{phase:?}");
+            // Another tool that acts outside the model still waits for Act.
+            const FETCH: ToolSpec = spec("fetch", Group::Project, Effect::Io, Risk::Safe);
+            assert!(!offered(&FETCH, &read), "{phase:?}");
+        }
     }
 
     #[test]
@@ -301,10 +364,15 @@ mod tests {
     #[test]
     fn act_builds_the_approved_plan_without_asking_or_planning() {
         // F-204: the user approved the plan; Act builds it.
-        const PLAN: ToolSpec = spec("submit_plan", Effect::Read, Risk::Safe);
+        const PLAN: ToolSpec = spec("submit_plan", Group::Project, Effect::Read, Risk::Safe);
         let act = Context::agent(Phase::Act);
         assert!(offered(&SUMMARY, &act));
-        const PROJECT: ToolSpec = spec("propose_project_plan", Effect::Read, Risk::Safe);
+        const PROJECT: ToolSpec = spec(
+            "propose_project_plan",
+            Group::Project,
+            Effect::Read,
+            Risk::Safe,
+        );
         for tool in [&ASK, &PLAN, &PROJECT] {
             assert!(!offered(tool, &act), "{}", tool.name);
             let err = gate(tool, &act).unwrap_err();

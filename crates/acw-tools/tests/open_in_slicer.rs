@@ -246,11 +246,18 @@ fn a_part_without_a_file_opens_no_slicer() {
 
 #[test]
 fn a_model_s_call_waits_for_the_user_s_click() {
-    // Once outside text was read, it still waits (NF-12).
-    for outside in [false, true] {
+    // Before a plan as in a build (F-204), and once outside text was read
+    // it still waits (NF-12).
+    let turns = [Phase::Clarify, Phase::Plan, Phase::Act]
+        .into_iter()
+        .flat_map(|phase| [false, true].map(|outside| (phase, outside)));
+    for (phase, outside) in turns {
         let studio = Studio::default();
         let mut path = project(Files::default(), &studio);
-        let agent = begin(&mut path, outside);
+        let agent = Context {
+            phase: Some(phase),
+            ..begin(&mut path, outside)
+        };
         assert_eq!(
             path.confirm_needed(&agent, TOOL, &plate()),
             Some(Confirm::Risky)
@@ -263,14 +270,11 @@ fn a_model_s_call_waits_for_the_user_s_click() {
         let done = call(&mut path, &agent, Some(&click));
         assert!(done.ok, "{done:?}");
         assert_eq!(studio.opened.lock().unwrap().len(), 1);
+        assert!(done.change.is_none(), "{done:?}");
     }
-    // No model reaches it before the build, and the window's own call needs
-    // the click on its button too.
+    // The window's own call needs the click on its button too.
     let studio = Studio::default();
     let mut path = project(Files::default(), &studio);
-    let plan = Context::agent(Phase::Plan);
-    let refused = path.registry().check(&plan, TOOL, &plate()).unwrap_err();
-    assert_eq!(refused.code, ErrorCode::Denied);
     let refused = hand(&mut path, false, &mut MemoryLog::default());
     assert_eq!(refused.error.unwrap().code, ErrorCode::Denied);
     assert!(studio.opened.lock().unwrap().is_empty());

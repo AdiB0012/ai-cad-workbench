@@ -128,6 +128,10 @@ impl Host for App {
         }
         !self.no_way_back
     }
+
+    fn changed(&self) -> bool {
+        true
+    }
 }
 
 fn verdict(status: Status) -> Verdict {
