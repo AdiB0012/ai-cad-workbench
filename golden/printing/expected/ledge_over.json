@@ -1,0 +1,85 @@
+{
+  "bodies": {
+    "main": {
+      "area_centre_mm": [
+        6.300416,
+        -20.0,
+        12.129376
+      ],
+      "area_inertia_mm4": [
+        896991.016438,
+        361147.850658,
+        730130.167553,
+        0.0,
+        -5191.18417,
+        0.0
+      ],
+      "area_mm2": 3547.8,
+      "bbox_mm": {
+        "max": [
+          12.85,
+          0.0,
+          24.0
+        ],
+        "min": [
+          0.0,
+          -40.0,
+          0.0
+        ],
+        "size": [
+          12.85,
+          40.0,
+          24.0
+        ]
+      },
+      "centre_mm": [
+        6.254943,
+        -20.0,
+        12.198399
+      ],
+      "edges": 18,
+      "faces": 8,
+      "inertia_mm5": [
+        2171629.142603,
+        729301.019465,
+        1756605.210195,
+        0.0,
+        -14684.734912,
+        0.0
+      ],
+      "names": {
+        "block.end": 1,
+        "block.side[e0]": 1,
+        "block.side[e1]": 1,
+        "block.side[e2]": 1,
+        "block.side[e3]": 1,
+        "block.side[e4]": 1,
+        "block.side[e5]": 1,
+        "block.start": 1
+      },
+      "solids": 1,
+      "volume_mm3": 11996.0
+    }
+  },
+  "features": [
+    {
+      "faces_made": [],
+      "id": "section"
+    },
+    {
+      "faces_made": [
+        "block.end",
+        "block.side[e0]",
+        "block.side[e1]",
+        "block.side[e2]",
+        "block.side[e3]",
+        "block.side[e4]",
+        "block.side[e5]",
+        "block.start"
+      ],
+      "id": "block"
+    }
+  ],
+  "part": "ledge_over",
+  "references": []
+}

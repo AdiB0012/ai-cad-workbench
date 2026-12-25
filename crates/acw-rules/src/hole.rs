@@ -132,7 +132,7 @@ pub fn sacrificial_mm(layer_mm: Option<f64>, nozzle_mm: f64) -> f64 {
 
 /// How much of a step's edge may hang over the opening of a seat, in nozzle
 /// diameters: what the printability checks allow a ledge
-/// (`data/printability.toml`, `bridge.ledge_nozzles`).
+/// (`data/printability.toml`, `ledge.nozzles`).
 const STEP_LEDGE_NOZZLES: f64 = 2.0;
 
 /// How far each side of a step reaches into the round opening, in mm. A side

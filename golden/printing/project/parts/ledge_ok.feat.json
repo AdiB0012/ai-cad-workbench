@@ -1,0 +1,106 @@
+{
+  "aliases": {},
+  "bodies": [
+    "main"
+  ],
+  "features": [
+    {
+      "entities": [
+        {
+          "id": "e0",
+          "line": {
+            "from": [
+              "0 mm",
+              "0 mm"
+            ],
+            "to": [
+              "12 mm",
+              "0 mm"
+            ]
+          }
+        },
+        {
+          "id": "e1",
+          "line": {
+            "from": [
+              "12 mm",
+              "0 mm"
+            ],
+            "to": [
+              "12 mm",
+              "10 mm"
+            ]
+          }
+        },
+        {
+          "id": "e2",
+          "line": {
+            "from": [
+              "12 mm",
+              "10 mm"
+            ],
+            "to": [
+              "12.8 mm",
+              "10 mm"
+            ]
+          }
+        },
+        {
+          "id": "e3",
+          "line": {
+            "from": [
+              "12.8 mm",
+              "10 mm"
+            ],
+            "to": [
+              "12.8 mm",
+              "24 mm"
+            ]
+          }
+        },
+        {
+          "id": "e4",
+          "line": {
+            "from": [
+              "12.8 mm",
+              "24 mm"
+            ],
+            "to": [
+              "0 mm",
+              "24 mm"
+            ]
+          }
+        },
+        {
+          "id": "e5",
+          "line": {
+            "from": [
+              "0 mm",
+              "24 mm"
+            ],
+            "to": [
+              "0 mm",
+              "0 mm"
+            ]
+          }
+        }
+      ],
+      "id": "section",
+      "intent": "p37",
+      "on": {
+        "plane": "XZ"
+      },
+      "type": "sketch"
+    },
+    {
+      "distance": "40 mm",
+      "id": "block",
+      "intent": "p37",
+      "operation": "new",
+      "profile": "section",
+      "type": "extrude"
+    }
+  ],
+  "part": "ledge_ok",
+  "schema_version": 1
+}

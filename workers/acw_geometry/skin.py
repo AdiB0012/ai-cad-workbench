@@ -23,11 +23,13 @@ import numpy as np
 from OCP.BRep import BRep_Tool
 from OCP.BRepAdaptor import BRepAdaptor_Surface
 from OCP.BRepClass3d import BRepClass3d
+from OCP.BRepGProp import BRepGProp
 from OCP.BRepLib import BRepLib_ToolTriangulatedShape
 from OCP.BRepMesh import BRepMesh_IncrementalMesh
 from OCP.BRepTools import BRepTools
 from OCP.GeomAbs import GeomAbs_Cone, GeomAbs_Cylinder, GeomAbs_Plane, GeomAbs_Sphere, GeomAbs_Torus
 from OCP.gp import gp_Ax1, gp_Pnt
+from OCP.GProp import GProp_GProps
 from OCP.TopAbs import TopAbs_EDGE, TopAbs_REVERSED, TopAbs_SHELL, TopAbs_SOLID
 from OCP.TopExp import TopExp_Explorer
 from OCP.TopLoc import TopLoc_Location
@@ -45,6 +47,13 @@ Vec = tuple[float, float, float]
 AXIS_SLACK = 1e-9
 # A point of a round face this close to its axis, in mm, is its tip.
 TIP_MM = 1e-6
+# The triangles of a flat face cover it when their area is off by less than
+# this share of it.
+COVERS_SHARE = 0.1
+# How often a mesh that leaves a flat face open is made finer, and by how much
+# each time.
+FINER_TRIES = 3
+FINER = 4.0
 
 
 @dataclass(frozen=True)
@@ -66,6 +75,8 @@ class SkinFace:
     # How far a side of a text's letters juts out of the face the text is on,
     # or lies back in it, in mm. 0 for any other face.
     juts_mm: float
+    # Whether the mesh covers it.
+    covered: bool
 
 
 @dataclass(frozen=True)
@@ -122,12 +133,8 @@ def skin_of(bodies: list[Body]) -> Skin:
     stray = 0.0
     for place, body in enumerate(bodies):
         shape = body.shape
-        # A triangulation the shape carries would make the points depend on
-        # what was meshed before (NF-09).
-        BRepTools.Clean_s(shape)
-        fine = deflection(shape)
+        fine, open_ = _meshed(shape)
         stray = max(stray, fine)
-        BRepMesh_IncrementalMesh(shape, fine, False, ANGULAR_RAD, False)
         inside = _closed_in(shape)
         edges = _Edges()
         # The sides of a text's letters, by the way IsSame tells faces apart.
@@ -157,7 +164,7 @@ def skin_of(bodies: list[Body]) -> Skin:
                 along += [(0.0, 0.0, 0.0)] * (len(points) - base)
             juts = next((mm for side, mm in sides.get(hash(face), []) if side.IsSame(face)), 0.0)
             faces.append(SkinFace(place, face, surface.GetType() == GeomAbs_Plane, around, alike, hollow,
-                                  juts))
+                                  juts, open_.find(face) is None))
         hollows += len(inside)
     triangles = np.concatenate(corners) if corners else np.zeros((0, 3), dtype=np.int64)
     pairs = np.array(joined, dtype=np.int64).reshape(-1, 2)
@@ -174,6 +181,47 @@ def skin_of(bodies: list[Body]) -> Skin:
         hollows=hollows,
         deflection_mm=stray,
     )
+
+
+def _meshed(shape: TopoDS_Shape) -> tuple[float, ShapeSet]:
+    """Meshes `shape` with the display mesh's tolerances. Answers how far the
+    mesh may stray, and the flat faces it leaves open.
+
+    The mesher draws a face's outline as straight lines first. Where a face
+    is narrower than those stray, as a ledge of a tenth of a millimetre round
+    a wide body, its two sides can cross, and most of the face stays empty.
+    Finer lines set that right."""
+    fine = deflection(shape)
+    for tries in range(FINER_TRIES):
+        # A triangulation the shape carries would make the points depend on
+        # what was meshed before (NF-09).
+        BRepTools.Clean_s(shape)
+        BRepMesh_IncrementalMesh(shape, fine, False, ANGULAR_RAD, False)
+        open_ = [face for face in faces_of(shape) if not _covered(face)]
+        if not open_ or tries == FINER_TRIES - 1:
+            break
+        fine /= FINER
+    return fine, ShapeSet(open_)
+
+
+def _covered(face: TopoDS_Face) -> bool:
+    """Whether the triangles of `face` cover it. Only a flat face is asked: no
+    round one was found open, and a band of one may be a tenth off by its
+    straight outline alone."""
+    if BRepAdaptor_Surface(face).GetType() != GeomAbs_Plane:
+        return True
+    mesh = BRep_Tool.Triangulation_s(face, TopLoc_Location())
+    if mesh is None or mesh.NbTriangles() == 0:
+        return False
+    at = [mesh.Node(i) for i in range(1, mesh.NbNodes() + 1)]
+    points = np.array([(p.X(), p.Y(), p.Z()) for p in at])
+    corners = np.array([mesh.Triangle(t).Get() for t in range(1, mesh.NbTriangles() + 1)]) - 1
+    a, b, c = points[corners[:, 0]], points[corners[:, 1]], points[corners[:, 2]]
+    across = np.cross(b - a, c - a)
+    drawn = float(np.sqrt((across * across).sum(axis=1)).sum()) / 2.0
+    held = GProp_GProps()
+    BRepGProp.SurfaceProperties_s(face, held)
+    return abs(drawn - held.Mass()) <= COVERS_SHARE * held.Mass()
 
 
 def _face(face: TopoDS_Face, points: list[Vec], normals: list[Vec]) -> np.ndarray | None:
