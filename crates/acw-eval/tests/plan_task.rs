@@ -22,6 +22,11 @@ fn root() -> PathBuf {
 /// Runs the task with `change` made to the calls of its reference
 /// solution, the first round's and the second's.
 fn run(change: impl FnOnce(&mut Value, &mut Value)) -> TaskResult {
+    run_replies(|first, second| change(&mut first["calls"][0], &mut second["calls"][0]))
+}
+
+/// [`run`], with `change` made to the replies as a whole.
+fn run_replies(change: impl FnOnce(&mut Value, &mut Value)) -> TaskResult {
     let dir = tempfile::tempdir().unwrap();
     for (folder, file) in [("tasks", "toml"), ("reference", "json")] {
         std::fs::create_dir(dir.path().join(folder)).unwrap();
@@ -34,7 +39,7 @@ fn run(change: impl FnOnce(&mut Value, &mut Value)) -> TaskResult {
     let [first, second] = &mut solution["replies"].as_array_mut().unwrap()[..] else {
         panic!("two replies, one for each round");
     };
-    change(&mut first["calls"][0], &mut second["calls"][0]);
+    change(first, second);
     std::fs::write(&answer, solution.to_string()).unwrap();
 
     let suite = Suite::load(dir.path()).unwrap();
@@ -159,6 +164,28 @@ fn a_plan_with_a_mistake_fails_and_says_which() {
     );
     let lost = why(&|_, second| second["input"]["remove"] = json!(["body_shell"]));
     assert_eq!(lost, "no part for body");
+}
+
+/// A right plan with a German answer to an English request passes, and the
+/// result says so (ACW-209).
+#[test]
+fn an_answer_in_another_language_is_a_note() {
+    let result = run_replies(|_, second| {
+        second["text"] = json!("Der Motor ist jetzt fest, und die Halterung wartet auf nichts.");
+    });
+    assert!(result.passed, "{:#?}", result.rounds);
+    let notes = |round: usize| -> Vec<&Finding> {
+        let all = result.rounds[round].behaviour.iter();
+        all.filter(|f| f.note && !f.passed).collect()
+    };
+    assert!(notes(0).is_empty());
+    assert_eq!(notes(1).len(), 1);
+    assert_eq!(notes(1)[0].name, "language");
+    let detail = &notes(1)[0].detail;
+    assert!(
+        detail.starts_with("1 of 1 answers are not in English"),
+        "{detail}"
+    );
 }
 
 /// A model that builds a part in place of the plan does not get through.
