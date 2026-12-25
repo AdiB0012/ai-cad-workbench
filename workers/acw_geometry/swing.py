@@ -68,6 +68,9 @@ def _held(before: Floats, after: Floats, gap: float, following: float) -> Floats
     slope = (following * before + gap * after) / (gap + following)
     steep = np.linalg.norm(slope, axis=1)
     along = np.divide((before * after).sum(axis=1), a * b, out=np.zeros_like(a), where=a * b > 0)
+    # Rounding takes two opposed slopes a last digit past -1, and with them
+    # the limit below 0: the share of a slope of 0 would then be infinite.
+    along = np.clip(along, -1, 1)
     most = STEEPEST * np.minimum(a, b) * (1 + along) / 2
     share = np.divide(most, steep, out=np.ones_like(steep), where=steep > most)
     held: Floats = slope * share[:, None]
