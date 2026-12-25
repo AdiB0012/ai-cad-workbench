@@ -6393,7 +6393,9 @@ mod tests {
             AppSettings::default(),
             None,
         );
-        wb.set_model("openai_compatible", "qwen3:8b", None).unwrap();
+        let local = Some("http://localhost:11434/v1");
+        wb.set_model("openai_compatible", "qwen3:8b", local)
+            .unwrap();
         let of = |context_tokens| Detection {
             found: Capabilities {
                 tools: Some(true),
