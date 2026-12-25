@@ -4,7 +4,15 @@ Dec 25, 2026
 
 ## Document information
 
-**Version.** 0.148, draft. It implements Pflichtenheft version 0.38. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.149, draft. It implements Pflichtenheft version 0.38. A change to this document bumps the version and adds a row to the change table.
+
+### Changes in version 0.149
+
+Version 0.149 says how to write an id that breaks the rule for ids (ACW-212, F-201; Appendix A version 0.56). With the answers of version 0.147 the local model mended every other mistake of its plan, and then sent `size_X` for the refused `plate_size_X`.
+
+| Area | Change |
+| --- | --- |
+| Error codes | "What is right": an id gets its right spelling. |
 
 ### Changes in version 0.148
 
@@ -1748,6 +1756,7 @@ Every error names where it happened (part, feature, reference). An error of a pa
 **What is right.** A small model that reads only what is wrong sends the same call again. So the refusal of a model's call says what is right as well (F-201). The command path adds it to an `INVALID_INPUT` or a face that is not found, from the call, the tool's types and the model as it stands, by rules (`crates/acw-tools/src/advice.rs`). It changes nothing about what is refused. A hand edit gets none of it.
 
 - **Every place at once.** The message names each place that has the mistake, such as `missing field `id` in entities[0] and entities[2]`: at most four one by one, and how many more.
+- **An id that breaks the rule for ids** gets its right spelling, such as `plate_size_x` for `plate_size_X`, unless something else has that id already: another item of the list, or a part, feature or entity of the model where the call makes a new one. The other items of the list that break the rule are named.
 - **`example`** is a right value for what was refused: the whole entity or assertion, the object in a list that lacks a field, or the field of the input alone. It keeps what the call had right and fills in the rest: the sent entity with an id that is still free, or the sent assertion with a part, an id of its own and its length as a range. For a field that lacks anywhere else, it has the value of the tool's own example.
   - A number or a name that the call does not say is made up, so the message names those fields as the model's to fill in.
   - Only what reads is shown. A call that reads and is refused for a value, such as a corner radius too large for its shape, gets no example: its message says what would do.

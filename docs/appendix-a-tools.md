@@ -4,7 +4,7 @@ Dec 25, 2026
 
 ## Document information
 
-**Version.** 0.55, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.56, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** F-201 and F-202, and the R1 requirements the tools serve. Appendix B is the feature graph the tools write. The R0 spike adds two lessons: what an untyped MCP server taught (ACW-13), and how names and references hold (ACW-17, ACW-18).
 
@@ -16,6 +16,14 @@ Dec 25, 2026
 - `spike/appendix-a/check_tools.py` checks every definition against the contract, the tool rules and Appendix B.
 
 From R1, each tool is defined once in Rust, and its schema, documentation and MCP descriptor are generated (NF-24). The generated schemas must accept the examples in this appendix.
+
+### Changes in version 0.56
+
+Version 0.56 says how to write an id that breaks the rule for ids (ACW-212, F-201).
+
+| Area | Change |
+| --- | --- |
+| 2.2 Results | The refusal of such an id holds its right spelling. |
 
 ### Changes in version 0.55
 
@@ -572,7 +580,7 @@ This appendix adds the rules in section 2 and fills the catalogue in section 3.
 
 - **The envelope** is the architecture's: `ok`, `change`, `measure`, `warnings`, `affected`, `moves`.
 - **What the model gets.** The envelope without its `change` and its empty fields. A change set holds the whole graph of every part it touches, so a build of many steps would send the part again with each of them (F-307). The staged workspace and the action log keep it. The measurements say what the call made, and `get_model_summary` reads the rest (2.27).
-- **An error a model gets** says what is right, not only what is wrong (F-201). Its message names each place with the mistake, such as `missing field `id` in entities[0]`. `example` is a right value for what was refused: the whole entity or assertion, the object in a list that lacks a field, or a field of the input. What the call had right stays, and the message names the fields the model fills in itself. A value that only the message can put right comes without one, and so does a hand edit's error. The architecture has the rules, "Error codes".
+- **An error a model gets** says what is right, not only what is wrong (F-201). Its message names each place with the mistake, such as `missing field `id` in entities[0]`, and how to write an id that breaks the rule for ids. `example` is a right value for what was refused: the whole entity or assertion, the object in a list that lacks a field, or a field of the input. What the call had right stays, and the message names the fields the model fills in itself. A value that only the message can put right comes without one, and so does a hand edit's error. The architecture has the rules, "Error codes".
 - **`moves`** lists each place whose part stands elsewhere after the change, with the part (F-119). A part that only moves is not in `affected`: it is not rebuilt and keeps its version (2.22).
 - **Measurements.** Each definition fixes its `measure` fields, with their units in their names, so Verify can compare them with the plan's assertions (AD-18). A name that ends in `score` is a number from 0 to 100, 100 the best.
 - **Feature tools** report the part's volume and its change, the bounding box, and `faces_made`: the names the feature made. The agent refers to faces by those names in later calls.
