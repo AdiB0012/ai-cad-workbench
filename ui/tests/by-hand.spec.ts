@@ -326,7 +326,7 @@ test('a slot runs from point to point, and follows the parameter one of them mov
   await expect(canvas(page)).toHaveAttribute('data-ghost', '1');
 
   // Its two ends take the place of its centre, length and angle, and neither starts somewhere.
-  await shape(page).getByLabel('Drawn').selectOption('From point to point');
+  await shape(page).getByLabel('Drawn').selectOption('Point to point');
   for (const gone of ['Between centres', 'Centre X', 'Turned by']) await expect(shape(page).getByLabel(gone)).toHaveCount(0);
   await expect(shape(page).getByLabel('Width')).toHaveValue('6');
   await expect(shape(page).getByLabel('From X')).toHaveValue('');
