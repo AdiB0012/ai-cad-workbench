@@ -77,12 +77,19 @@ impl From<&Monitor> for Screen {
 }
 
 impl Screen {
+    /// How much of the width of a window at `place` is on this screen, in
+    /// the desktop's pixels.
+    fn shows(&self, place: &WindowPlace) -> f64 {
+        let left = f64::from(place.x);
+        let right = left + f64::from(place.width) * self.scale;
+        right.min(self.right) - left.max(self.left)
+    }
+
     /// Whether the user can see and reach the title bar of a window at
     /// `place` on this screen.
     fn holds(&self, place: &WindowPlace) -> bool {
-        let (x, y) = (f64::from(place.x), f64::from(place.y));
-        let right = x + f64::from(place.width) * self.scale;
-        right.min(self.right) - x.max(self.left) >= TITLE_WIDTH * self.scale
+        let y = f64::from(place.y);
+        self.shows(place) >= TITLE_WIDTH * self.scale
             && y >= self.top - BORDER * self.scale
             && y + TITLE_HEIGHT * self.scale <= self.bottom
     }
@@ -117,14 +124,18 @@ impl Screen {
 
 /// The screen on which a window at `place` opens as it was, if there still
 /// is one: it holds the title bar, and the window is no larger than all
-/// screens together.
+/// screens together. Of two screens it is the one that shows more of it, as
+/// for the system.
 fn screen_of(place: &WindowPlace, screens: &[Screen]) -> Option<Screen> {
     let over = |from: fn(&Screen) -> f64, to: fn(&Screen) -> f64| {
         let start = screens.iter().map(from).fold(f64::INFINITY, f64::min);
         let end = screens.iter().map(to).fold(f64::NEG_INFINITY, f64::max);
         end - start
     };
-    let screen = screens.iter().find(|screen| screen.holds(place))?;
+    let screen = screens
+        .iter()
+        .filter(|screen| screen.holds(place))
+        .max_by(|a, b| a.shows(place).total_cmp(&b.shows(place)))?;
     let fits = f64::from(place.width) * screen.scale <= over(|s| s.left, |s| s.right)
         && f64::from(place.height) * screen.scale <= over(|s| s.top, |s| s.bottom);
     fits.then_some(*screen)
