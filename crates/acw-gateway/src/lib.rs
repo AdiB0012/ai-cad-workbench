@@ -316,9 +316,10 @@ pub enum GatewayError {
     /// The provider's answer could not be read.
     Protocol(String),
     /// The model wrote a tool call that nobody can read, such as one that
-    /// is no valid JSON. The reply is lost, and none of its calls ran. The
-    /// text says what was wrong with it.
-    BadCall(String),
+    /// is no valid JSON. The reply is lost, and none of its calls ran. `why`
+    /// says what was wrong with it, and `usage` holds the tokens the
+    /// provider reported for it all the same, and bills (F-305).
+    BadCall { why: String, usage: Usage },
     /// The request is longer than the model's context window (F-307).
     /// `window` is the one the server runs the model with now, in tokens,
     /// where it says so.
@@ -338,7 +339,7 @@ impl GatewayError {
             Self::Network(_) => "model_unreachable",
             Self::Provider { .. } => "model_refused",
             Self::Protocol(_) => "model_garbled",
-            Self::BadCall(_) => "model_bad_call",
+            Self::BadCall { .. } => "model_bad_call",
             Self::TooLong { .. } => "model_too_long",
             Self::Setup(_) => "model_setup",
         }
@@ -353,11 +354,8 @@ impl fmt::Display for GatewayError {
                 write!(f, "the model refused the request ({status}): {message}")
             }
             Self::Protocol(detail) => write!(f, "the model's answer could not be read: {detail}"),
-            Self::BadCall(detail) => {
-                write!(
-                    f,
-                    "the model wrote a tool call that cannot be read: {detail}"
-                )
+            Self::BadCall { why, .. } => {
+                write!(f, "the model wrote a tool call that cannot be read: {why}")
             }
             Self::TooLong { message, .. } => write!(
                 f,
@@ -412,7 +410,11 @@ mod tests {
             "model_unreachable"
         );
         assert_eq!(GatewayError::Protocol("bad".into()).code(), "model_garbled");
-        assert_eq!(GatewayError::BadCall("bad".into()).code(), "model_bad_call");
+        let bad = GatewayError::BadCall {
+            why: "bad".into(),
+            usage: Usage::default(),
+        };
+        assert_eq!(bad.code(), "model_bad_call");
         let long = GatewayError::TooLong {
             message: "too long".into(),
             window: Some(4096),

@@ -430,7 +430,11 @@ impl OpenAiCompatible {
             Err(GatewayError::Provider { status, message })
                 if !request.tools.is_empty() && is_bad_call(status, &message) =>
             {
-                Err(GatewayError::BadCall(message))
+                // Such an answer names no tokens.
+                Err(GatewayError::BadCall {
+                    why: message,
+                    usage: Usage::default(),
+                })
             }
             other => other,
         }
@@ -526,7 +530,7 @@ fn is_too_long(status: u16, message: &str) -> bool {
 fn is_bad_call(status: u16, message: &str) -> bool {
     /// What the parsers of Ollama 0.40 and llama.cpp server say, in lower
     /// case.
-    const SAYS: [&str; 21] = [
+    const SAYS: [&str; 23] = [
         "invalid character",
         "unexpected end of json input",
         "cannot unmarshal",
@@ -540,7 +544,10 @@ fn is_bad_call(status: u16, message: &str) -> bool {
         "tool parameter",
         "function call",
         "function name",
-        "invalid argument",
+        // Not alone: a graphics card's driver says "invalid argument" too.
+        "invalid argument: ",
+        "invalid argument format",
+        "invalid arguments in call",
         "argument name",
         "arg_key",
         "is not declared",
@@ -556,9 +563,17 @@ fn is_bad_call(status: u16, message: &str) -> bool {
 /// Whether an error in lower case is about the program that runs the model,
 /// such as one that ended, and not about what the model wrote.
 fn of_the_server(message: &str) -> bool {
-    ["llama-server", "runner", "running the model", "memory"]
-        .iter()
-        .any(|words| message.contains(words))
+    [
+        "llama-server",
+        "runner",
+        "running the model",
+        "memory",
+        "cuda",
+        "vulkan",
+        "ggml",
+    ]
+    .iter()
+    .any(|words| message.contains(words))
 }
 
 /// `err`, and for a server that wants a key, why none came with the
@@ -1108,6 +1123,8 @@ mod tests {
             "mismatched arg_key and arg_value counts: 2 keys, 1 values",
             "XML syntax error on line 3: element <parameter> closed by </function>",
             "Failed to parse input at pos 118: <tool_call>",
+            "invalid argument: missing value",
+            "invalid arguments in call to tool \"add_hole\": unexpected end of JSON input",
         ] {
             assert!(is_bad_call(500, broken), "{broken}");
             assert!(!is_bad_call(400, broken), "{broken}");
@@ -1120,6 +1137,8 @@ mod tests {
             "model runner has unexpectedly stopped, this may be due to resource limitations",
             "an error was encountered while running the model: unexpected EOF",
             "error unmarshalling llama-server response: invalid character 'e'",
+            "CUDA error: invalid argument",
+            "ggml_metal_graph_compute: invalid argument: buffer is nil",
             "no message",
         ] {
             assert!(!is_bad_call(500, other), "{other}");

@@ -936,7 +936,7 @@ impl ChatTurn {
             control: Arc::clone(&self.control),
             bill: Arc::clone(&self.bill),
             wait: next.wait,
-            loads: None,
+            loads: next.loads,
         }
     }
 }
@@ -974,6 +974,9 @@ pub struct NextReply {
     pub request: ChatRequest,
     /// How long to wait before the request goes out, as in [`ChatTurn`].
     pub wait: Duration,
+    /// The model to load first, as in [`ChatTurn`]: a server that was too
+    /// busy to load it is asked to once more.
+    pub loads: Option<ModelKey>,
 }
 
 impl Default for Workbench {
@@ -1459,14 +1462,14 @@ impl Workbench {
     /// reported its tokens and bills them (F-305). A reply that is still
     /// the conversation's turn is left to [`Workbench::chat_finish`].
     pub fn chat_count_late(&mut self, reply: u64, bill: &Bill, outcome: &Outcome, at: &str) {
-        let Outcome::Ended(ended) = outcome else {
+        let Some(usage) = outcome.usage() else {
             return;
         };
         if self.chat.turn() == Some(reply) {
             return;
         }
-        self.record_usage(bill, ended.usage, at);
-        self.chat.count_late(reply, ended.usage, bill.price);
+        self.record_usage(bill, usage, at);
+        self.chat.count_late(reply, usage, bill.price);
         self.keep_conversation(at);
     }
 
@@ -3223,10 +3226,10 @@ impl Workbench {
         let ctx = self.chat.context();
         // F-305: the reply's tokens go in the ledger before its calls run.
         if self.chat.turn() == Some(turn)
-            && let Outcome::Ended(reply) = &outcome
+            && let Some(usage) = outcome.usage()
             && let Some(live) = self.live.clone()
         {
-            self.record_usage(&live.bill, reply.usage, at);
+            self.record_usage(&live.bill, usage, at);
         }
         if let Outcome::Failed(err) = &outcome {
             // The provider may quote the conversation in its answer.
@@ -3280,7 +3283,10 @@ impl Workbench {
                     status: 500..=599, ..
                 }),
             ) => {
-                return self.chat_finish(turn, String::new(), Outcome::Failed(err), at);
+                // Its window is still not known: another try loads it first.
+                let mut next = self.chat_finish(turn, String::new(), Outcome::Failed(err), at)?;
+                next.loads = Some(key);
+                return Some(next);
             }
             // A server that lets nobody load a model may still answer.
             Err(_) => None,
@@ -3290,6 +3296,7 @@ impl Workbench {
                 id: turn,
                 request,
                 wait: Duration::ZERO,
+                loads: None,
             });
         };
         let ctx = self.chat.context();
@@ -3344,7 +3351,7 @@ impl Workbench {
             control: turn.control,
             bill: turn.bill,
             wait: next.wait,
-            loads: None,
+            loads: next.loads,
         }))
     }
 
@@ -3361,8 +3368,14 @@ impl Workbench {
                 id,
                 request,
                 wait: Duration::ZERO,
+                loads: None,
             }),
-            Finished::Again { id, request, wait } => Some(NextReply { id, request, wait }),
+            Finished::Again { id, request, wait } => Some(NextReply {
+                id,
+                request,
+                wait,
+                loads: None,
+            }),
             Finished::Idle => {
                 if let Some(turn) = &self.live {
                     turn.provider.end_turn();
@@ -6364,6 +6377,54 @@ mod tests {
         assert!(wb.detection_wanted(None, false).unwrap().is_some());
     }
 
+    /// F-307: a server that is too busy to load the model is asked to once
+    /// more, since the turn's request may not go out before the window is
+    /// known: for some models Ollama would cut it and say nothing.
+    #[test]
+    fn a_model_the_server_was_too_busy_to_load_is_loaded_on_the_next_try() {
+        use acw_gateway::testing::Scripted;
+        use acw_gateway::{Capabilities, Detection, Source};
+
+        let dir = TempDir::new().unwrap();
+        let mut wb = plate(&dir);
+        wb.set_net(
+            None,
+            Some(dir.path().join("config")),
+            AppSettings::default(),
+            None,
+        );
+        wb.set_model("openai_compatible", "qwen3:8b", None).unwrap();
+        let of = |context_tokens| Detection {
+            found: Capabilities {
+                tools: Some(true),
+                context_tokens,
+                ..Capabilities::default()
+            },
+            source: Some(Source::Ollama),
+        };
+        let (settings, kind, _, _) = wb.detection_wanted(None, false).unwrap().unwrap();
+        wb.capabilities_detected(&settings, kind, Ok(of(None)));
+        wb.set_provider(Some(Arc::new(Scripted::new("qwen3:8b", []))));
+
+        let turn = wb.chat_send("How thick is it?", AT).unwrap();
+        let key = turn.loads.clone().unwrap();
+        let busy = GatewayError::Provider {
+            status: 503,
+            message: "server busy, please try again".into(),
+        };
+        let request = turn.request.clone();
+        let next = wb.chat_loaded(turn.id, key.clone(), request, Err(busy), AT);
+        let turn = turn.then(next.unwrap());
+        assert_eq!(turn.wait, Duration::from_secs(10));
+        assert_eq!(turn.loads.as_ref(), Some(&key));
+
+        let request = turn.request.clone();
+        let next = wb.chat_loaded(turn.id, key, request, Ok(of(Some(4_096))), AT);
+        assert!(next.is_none(), "the window holds no turn");
+        let last = wb.chat.entries().last().unwrap();
+        assert_eq!(last.limit.unwrap().limit, acw_agent::Limit::Window);
+    }
+
     #[test]
     fn after_a_switch_to_a_model_without_images_the_conversation_goes_on() {
         use acw_gateway::testing::{Script, Scripted};
@@ -7513,6 +7574,27 @@ mod tests {
             wb.chat.entries().last().unwrap().state,
             acw_agent::State::Stopped
         );
+        // One lost to a broken tool call, which its turn asks for again.
+        let lost = |tokens: u64| {
+            Outcome::Failed(GatewayError::BadCall {
+                why: "the input of measure is not JSON".into(),
+                usage: acw_gateway::Usage {
+                    output_tokens: tokens,
+                    ..acw_gateway::Usage::default()
+                },
+            })
+        };
+        let turn = wb.chat_send("Thick?", AT).unwrap();
+        end(&mut wb, &turn, lost(100));
+        assert_eq!(totals(&wb), (1_600, 1_600));
+        let next = wb.chat_turn().unwrap();
+        assert_ne!(next, turn.id, "the turn goes on");
+        wb.chat_stop(next, String::new(), |_| String::new(), Cause::User, AT);
+        // The stop came first there too.
+        let turn = wb.chat_send("Thick?", AT).unwrap();
+        wb.chat_stop(turn.id, String::new(), |_| String::new(), Cause::User, AT);
+        end(&mut wb, &turn, lost(50));
+        assert_eq!(totals(&wb), (1_650, 1_650));
         // The project closed first, and another one opened.
         let turn = wb.chat_send("Thick?", AT).unwrap();
         wb.close().unwrap();
@@ -7521,7 +7603,7 @@ mod tests {
         assert_eq!(totals(&wb), (0, 0), "the other project paid nothing");
         wb.close().unwrap();
         wb.open(Path::new(&turn.bill.project), AT).unwrap();
-        assert_eq!(totals(&wb).0, 1_750);
+        assert_eq!(totals(&wb).0, 1_900);
     }
 
     /// F-305: a used-up budget does not hold a model that costs nothing.

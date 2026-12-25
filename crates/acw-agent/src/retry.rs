@@ -11,7 +11,9 @@
 //! - **A broken tool call** ([`GatewayError::BadCall`]) is the model's own
 //!   mistake, so it is asked again at once, and hears what was wrong. A
 //!   small local model makes this mistake often, and the same request again
-//!   may well give the same broken call.
+//!   may well give the same broken call. The tokens of the lost reply count
+//!   towards the turn's limits, the costs and the budget where the provider
+//!   names them (F-305), and a turn at one of its limits asks no more.
 //! - **A busy provider** gets time: 10, 30 and 60 seconds.
 //! - **A lost connection or a fault of the server** gets the same, but only
 //!   once the turn has a reply. Before that the likely reason is that no
@@ -68,7 +70,7 @@ pub(crate) fn next(
     tried: bool,
 ) -> Option<Retry> {
     let wait_s = match error {
-        GatewayError::BadCall(_) => 0,
+        GatewayError::BadCall { .. } => 0,
         _ if tried => return None,
         GatewayError::Provider { status, message } if is_busy(*status, message) => {
             *WAITS.get(failed as usize)?
@@ -126,7 +128,10 @@ mod tests {
 
     #[test]
     fn a_broken_call_is_asked_for_again_at_once_a_few_times() {
-        let broken = GatewayError::BadCall("invalid character ':' after array element".into());
+        let broken = GatewayError::BadCall {
+            why: "invalid character ':' after array element".into(),
+            usage: acw_gateway::Usage::default(),
+        };
         for (answered, tried) in [(false, false), (true, false), (true, true)] {
             assert_eq!(waits(&broken, answered, tried), [0, 0, 0]);
         }

@@ -316,7 +316,12 @@ fn a_call_through_use_tool_comes_back_as_the_tool_that_ran() {
 fn a_reply_that_was_asked_for_again_comes_back_as_one() {
     let mut s = Saving::new();
     let first = s.send("Make a plate.");
-    let broken = || Outcome::Failed(GatewayError::BadCall("invalid character ':'".into()));
+    let broken = || {
+        Outcome::Failed(GatewayError::BadCall {
+            why: "invalid character ':'".into(),
+            usage: Usage::default(),
+        })
+    };
     let mut app = App::default();
     let Finished::Again { id, .. } = s.chat.finish(first, "Let me".into(), broken(), &mut app)
     else {

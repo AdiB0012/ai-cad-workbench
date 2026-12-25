@@ -346,16 +346,20 @@
     }
     if (message.state === 'cut_off') return t('chat.cutOff');
     if (message.state === 'limit' && message.limit) return limitNote(message.limit);
-    if (message.state === 'retried' && message.retry) return retryNote(message.error?.code, message.retry);
+    if (message.state === 'retried' && message.retry) return retryNote(message, message.retry);
     return null;
   }
 
   /** Why the app asked for a reply again, and which try that was (F-309). */
-  function retryNote(code: string | undefined, { number, of, wait_s }: ChatRetry): string {
+  function retryNote(message: ChatMessage, { number, of, wait_s }: ChatRetry): string {
+    const code = message.error?.code;
     const tries = { number: number.toString(), of: of.toString() };
     if (code === 'model_bad_call') return t('chat.retried.badCall', tries);
     if (code === 'model_too_long') return t('chat.retried.tooLong', tries);
-    return t('chat.retried.busy', { ...tries, seconds: wait_s.toString() });
+    // The note stays in the conversation, also when the user stopped the wait.
+    const next = chat.messages[chat.messages.findIndex((m) => m.id === message.id) + 1];
+    const waits = next?.state === 'streaming' && core.textOf(next) === '';
+    return t(waits ? 'chat.retried.busy' : 'chat.retried.wasBusy', { ...tries, seconds: wait_s.toString() });
   }
 
   /** What the turn's limit allowed, in the UI's language: a count, minutes, or US dollars. */

@@ -882,6 +882,27 @@ pub enum Outcome {
     Failed(GatewayError),
 }
 
+impl Outcome {
+    /// The tokens the provider reported for the reply, and bills: also for
+    /// one that was lost to a broken tool call (F-305).
+    pub fn usage(&self) -> Option<Usage> {
+        match self {
+            Self::Ended(reply) => Some(reply.usage),
+            Self::Failed(GatewayError::BadCall { usage, .. }) => Some(*usage),
+            Self::Stopped(_) | Self::Failed(_) => None,
+        }
+    }
+}
+
+/// What waited for the user when they started a turn (F-307): a turn whose
+/// message never reached the model gives it back.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Left {
+    waiting: Waiting,
+    /// The reply of the plan card or the proposal that waited.
+    reply: Option<u64>,
+}
+
 /// Why the conversation refused a request.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AgentError {
@@ -1135,6 +1156,8 @@ pub struct Conversation {
     estimated: u64,
     /// The window a request needed that did not fit, in tokens.
     needed: u64,
+    /// What the message of the turn under way answered ([`Left`]).
+    left: Option<Left>,
     /// The id before the conversation's first: its file counts from 1.
     before: u64,
     /// What the conversation's file does not hold yet.
@@ -1196,6 +1219,7 @@ impl Conversation {
             scale: 1.0,
             estimated: 0,
             needed: 0,
+            left: None,
             before: next_id.saturating_sub(1),
             unsaved: Unsaved::default(),
             origin: saved::Origin::Own,
@@ -1617,8 +1641,11 @@ impl Conversation {
         else {
             return Err(AgentError::NoPlan);
         };
-        // An edit that changes nothing is no edit.
-        let edited = edited.filter(|e| *e != card.proposed);
+        // A card that came back after its approval shows the user's edits
+        // (F-307). An edit that changes nothing is no edit.
+        let edited = edited
+            .or_else(|| card.approved.take())
+            .filter(|e| *e != card.proposed);
         card.state = PlanState::Building;
         card.approved = Some(edited.clone().unwrap_or_else(|| card.proposed.clone()));
         self.plan_changed(plan);
@@ -1689,7 +1716,10 @@ impl Conversation {
         before: Self,
     ) -> Result<(u64, ChatRequest), AgentError> {
         match self.start_turn(entry, phase) {
-            Some(started) => Ok(started),
+            Some(started) => {
+                self.left = before.left_waiting();
+                Ok(started)
+            }
             None => {
                 let refused = AgentError::ContextTooSmall {
                     window: self.turn_abilities.context_tokens.map_or(0, u64::from),
@@ -1699,6 +1729,67 @@ impl Conversation {
                 Err(refused)
             }
         }
+    }
+
+    /// What waits for the user and would end with their next message.
+    fn left_waiting(&self) -> Option<Left> {
+        let waiting = self.waiting()?;
+        let reply = match waiting {
+            Waiting::Answers => None,
+            Waiting::Approval => Some(self.plans.last()?.reply),
+            Waiting::ProjectPlan => Some(self.proposal_waiting()?.reply),
+            Waiting::Review | Waiting::Confirmation => return None,
+        };
+        Some(Left { waiting, reply })
+    }
+
+    /// The turn's message never reached the model, since its window is too
+    /// small: what the message answered waits for the user again, as when
+    /// the app knew the window before (F-307). An edited plan keeps the
+    /// user's edits.
+    fn give_back(&mut self) {
+        let Some(left) = self.left.take() else {
+            return;
+        };
+        match left.waiting {
+            Waiting::Approval => {
+                let Some(card) = self
+                    .plans
+                    .last_mut()
+                    .filter(|p| Some(p.reply) == left.reply)
+                else {
+                    return;
+                };
+                card.state = PlanState::Proposed;
+                card.ended = None;
+                let reply = card.reply;
+                self.plan_changed(reply);
+            }
+            Waiting::ProjectPlan => {
+                if !left.reply.is_some_and(|reply| self.propose_again(reply)) {
+                    return;
+                }
+            }
+            Waiting::Answers | Waiting::Review | Waiting::Confirmation => {}
+        }
+        self.waiting = Some(left.waiting);
+    }
+
+    /// Whether the user made the click of the entry at `at`, an approval or
+    /// answers, once more in their next message: the first one did not fit
+    /// the model's window ([`Self::give_back`]).
+    fn clicked_again(&self, at: usize) -> bool {
+        let entry = &self.entries[at];
+        let next = self.entries[at + 1..].iter().find(|e| e.role == Role::User);
+        next.is_some_and(|next| match (&entry.approval, &next.approval) {
+            (Some(first), Some(again)) => first.plan == again.plan,
+            _ => {
+                let asked = |e: &Entry| -> Vec<String> {
+                    e.answers.iter().map(|a| a.question.clone()).collect()
+                };
+                !entry.answers.is_empty() && asked(entry) == asked(next)
+            }
+        })
     }
 
     /// Adds the user's message and starts its turn in `phase`. A plan that
@@ -1871,6 +1962,10 @@ impl Conversation {
     /// The reply `id` failed with `error`: the turn asks for it again where
     /// that may help, and otherwise ends there ([`retry`]).
     fn failed(&mut self, id: u64, error: GatewayError, host: &mut impl Host) -> Finished {
+        // F-305: a lost reply the provider bills counts as any other.
+        if let GatewayError::BadCall { usage, .. } = &error {
+            self.spend(*usage);
+        }
         let answered = self.answered();
         let failed = self.entries.iter().rev().skip(1);
         let failed = failed.take_while(|e| e.state == State::Retried).count();
@@ -1900,6 +1995,13 @@ impl Conversation {
             self.build_stopped(id, host);
             return Finished::Idle;
         };
+        if let Some(limit) = self.over_budget() {
+            if let Some(entry) = self.entry_mut(id) {
+                (entry.error, entry.retry) = (None, None);
+            }
+            self.halt(id, Cause::Limit(limit), host);
+            return Finished::Idle;
+        }
         if let Some(window) = window {
             self.size_turn(window);
         }
@@ -1953,7 +2055,8 @@ impl Conversation {
 
     /// The turn's next request does not fit its model's context window, even
     /// with every cut (F-307): the turn ends at the reply `id`, which says
-    /// so.
+    /// so. A message that got no reply yet never reached the model, so what
+    /// it answered waits again.
     fn outgrown(&mut self, id: u64, host: &mut impl Host) {
         let limit = if self.answered() {
             Limit::Context
@@ -1961,10 +2064,12 @@ impl Conversation {
             Limit::Window
         };
         if let Some(entry) = self.entry_mut(id) {
-            entry.error = None;
-            entry.retry = None;
+            (entry.error, entry.retry) = (None, None);
         }
         self.halt(id, Cause::Limit(limit), host);
+        if limit == Limit::Window {
+            self.give_back();
+        }
     }
 
     /// The user allows or declines the tool call that waits for their
@@ -3068,13 +3173,17 @@ impl Conversation {
         // broken call.
         if entry.state == State::Retried {
             if at > head
-                && let Some(GatewayError::BadCall(why)) = &entry.error
+                && let Some(GatewayError::BadCall { why, .. }) = &entry.error
             {
                 out.push((Role::User, vec![Part::Text(retry::note(why))]));
             }
             return out;
         }
         match entry.role {
+            Role::User if self.clicked_again(at) => {
+                // The same plan again would take the room twice (F-307).
+                out.push((Role::User, vec![Part::Text(CLICKED_AGAIN.into())]));
+            }
             Role::User => {
                 let images = self.turn_abilities.images;
                 let mut parts = user_parts(entry, kept, images, &self.plans);
@@ -3614,6 +3723,9 @@ fn summary_note(can_read: bool) -> &'static str {
         "[The core's summary of the model is left out to fit the model's context window.]"
     }
 }
+
+/// In place of an approval or answers the user gave once more.
+const CLICKED_AGAIN: &str = "[The user's click here got no reply. They clicked again below.]";
 
 /// The note in front of a conversation whose earlier turns are left out
 /// (F-307).

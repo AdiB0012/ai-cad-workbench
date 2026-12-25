@@ -9,9 +9,11 @@ use std::time::Duration;
 
 use acw_agent::{
     AgentError, Answered, Assertion, Cause, Check, Confirm, Conversation, Depth, Entry, Finished,
-    Host, Limit, Look, Outcome, PlanInput, PlanState, Retry, State, Verdict, Waiting,
+    Host, Limit, Limits, Look, Outcome, PlanInput, PlanState, Retry, State, Verdict, Waiting,
 };
-use acw_gateway::{Abilities, ChatRequest, GatewayError, Part, Reply, Role, Stop, ToolCall, Usage};
+use acw_gateway::{
+    Abilities, ChatRequest, GatewayError, Part, Price, Reply, Role, Stop, ToolCall, Usage,
+};
 use acw_tools::Context;
 use serde_json::{Value, json};
 
@@ -81,8 +83,19 @@ fn reading() -> Outcome {
 
 const WHY: &str = "invalid character ':' after array element";
 
+/// A broken call in a reply its provider counts as `tokens`.
+fn bad_call(tokens: u64) -> GatewayError {
+    GatewayError::BadCall {
+        why: WHY.into(),
+        usage: Usage {
+            output_tokens: tokens,
+            ..Usage::default()
+        },
+    }
+}
+
 fn broken() -> Outcome {
-    Outcome::Failed(GatewayError::BadCall(WHY.into()))
+    Outcome::Failed(bad_call(0))
 }
 
 fn failed(status: u16) -> Outcome {
@@ -154,7 +167,7 @@ fn a_broken_tool_call_is_asked_for_again_and_the_model_hears_why() {
         wait_s: 0,
     };
     assert_eq!(lost.retry, Some(retry));
-    assert_eq!(lost.error, Some(GatewayError::BadCall(WHY.into())));
+    assert_eq!(lost.error, Some(bad_call(0)));
     assert_eq!(chat.turn(), Some(second));
 
     // The request grew by the note alone: what the reply said before its
@@ -198,7 +211,7 @@ fn the_failure_stands_after_the_last_try_and_a_good_reply_starts_the_count_again
     assert_eq!(ended, Finished::Idle);
     let last = entry(&chat, id);
     assert_eq!((last.state, last.retry), (State::Failed, None));
-    assert_eq!(last.error, Some(GatewayError::BadCall(WHY.into())));
+    assert_eq!(last.error, Some(bad_call(0)));
     assert_eq!(chat.turn(), None);
     // The user can go on.
     chat.send("Try again.", vec![]).unwrap();
@@ -296,6 +309,29 @@ fn a_build_goes_on_after_a_broken_call() {
     chat.reject().unwrap();
 }
 
+/// F-209, F-305: the provider bills a reply that is lost to a broken call,
+/// so it counts towards the turn's limits, and a turn at one asks no more.
+#[test]
+fn a_lost_reply_that_is_billed_counts_towards_the_limits() {
+    let mut chat = chat(None);
+    chat.set_price(Some(Price::flat(2.0, 10.0)));
+    chat.set_limits(Limits {
+        cost_usd: 0.03,
+        ..Limits::DEFAULT
+    });
+    let (id, _) = chat.send("A plate.", vec![]).unwrap();
+    // 0.02 US dollars each.
+    let billed = || Outcome::Failed(bad_call(2_000));
+    let (id, _, _) = again(&mut chat, id, billed());
+    let ended = chat.finish(id, String::new(), billed(), &mut App::default());
+    assert_eq!(ended, Finished::Idle);
+    let last = entry(&chat, id);
+    assert_eq!((last.state, last.retry), (State::Limit, None));
+    let reached = last.limit.unwrap();
+    assert_eq!(reached.limit, Limit::Cost);
+    assert!((reached.used - 0.04).abs() < 1e-9, "{reached:?}");
+}
+
 /// What the app says of a message that the window of 4,096 tokens cannot
 /// hold, when it knows the window.
 fn refused() -> (u64, u64) {
@@ -345,6 +381,101 @@ fn a_window_too_small_for_the_first_message_ends_the_turn_with_both_sizes() {
     let (_, request) = late.send("A plate.", vec![]).unwrap();
     let said = format!("{:?}", request.messages);
     assert!(said.contains("got no reply"), "{said}");
+}
+
+fn plan() -> Value {
+    json!({
+        "steps": ["A plate"],
+        "assertions": [{ "id": "t", "kind": "size", "part": "plate", "axis": "Z", "min_mm": 4 }]
+    })
+}
+
+/// A conversation whose last reply made the call `name`, which waits for
+/// the user, and that reply.
+fn waiting_on(name: &str, input: Value) -> (Conversation, u64) {
+    let mut chat = chat(None);
+    let (id, _) = chat.send("A plate.", vec![]).unwrap();
+    let asked = calling(&[(name, input)]);
+    let ended = chat.finish(id, String::new(), asked, &mut App::default());
+    assert_eq!(ended, Finished::Idle);
+    (chat, id)
+}
+
+/// The user started Ollama again with a larger window.
+fn enlarge(chat: &mut Conversation) {
+    chat.set_abilities(Abilities {
+        context_tokens: Some(32_768),
+        ..Abilities::default()
+    });
+}
+
+/// F-307: Ollama drops an idle model, so its window may be known only once
+/// the turn has started. A plan the user approved waits again then, as when
+/// the app knew the window before.
+#[test]
+fn a_plan_whose_approval_the_window_cannot_hold_waits_again() {
+    let mut edited = plan();
+    edited["steps"] = json!(["A thicker plate"]);
+    let edited: PlanInput = serde_json::from_value(edited).unwrap();
+    for edit in [None, Some(edited.clone())] {
+        let (mut chat, card) = waiting_on("submit_plan", plan());
+        let (id, _) = chat.approve(card, edit.clone(), vec![]).unwrap();
+        assert_eq!(chat.sized(id, 4_096, &mut App::default()), Finished::Idle);
+        assert_eq!(entry(&chat, id).limit.unwrap().limit, Limit::Window);
+        assert_eq!(chat.waiting(), Some(Waiting::Approval));
+        let back = &chat.plans()[0];
+        assert_eq!((back.state, back.ended), (PlanState::Proposed, None));
+
+        // The file says so too, for a project that is opened again.
+        let text = chat.unsaved_step("2026-12-25T20:00:00Z").unwrap();
+        let opened = Conversation::restore(&text, 1).unwrap();
+        assert_eq!(opened.waiting(), Some(Waiting::Approval));
+
+        // Approved once more, it builds, and goes to the model once.
+        enlarge(&mut chat);
+        let (_, request) = chat.approve(card, None, vec![]).unwrap();
+        assert_eq!(chat.plans()[0].state, PlanState::Building);
+        let built = edit
+            .clone()
+            .unwrap_or_else(|| chat.plans()[0].proposed.clone());
+        assert_eq!(chat.plans()[0].approved.as_ref(), Some(&built));
+        let said = format!("{:?}", request.messages);
+        assert_eq!(
+            said.matches("approved your plan").count()
+                + said.matches("edited your plan and approved").count(),
+            1,
+            "{said}"
+        );
+        assert!(said.contains("They clicked again below"), "{said}");
+    }
+}
+
+#[test]
+fn answers_and_a_plan_that_a_message_set_aside_wait_again_too() {
+    let questions = json!({ "questions": [
+        { "question": "How thick?", "default": "4 mm" }
+    ] });
+    let (mut chat, _) = waiting_on("ask_questions", questions);
+    let (id, _) = chat.answer(&[Some("6 mm".into())], vec![]).unwrap();
+    assert_eq!(chat.sized(id, 4_096, &mut App::default()), Finished::Idle);
+    assert_eq!(chat.waiting(), Some(Waiting::Answers));
+    assert!(chat.questions().is_some());
+    enlarge(&mut chat);
+    let mut other = chat.clone();
+    let (_, request) = chat.answer(&[Some("8 mm".into())], vec![]).unwrap();
+    let said = format!("{:?}", request.messages);
+    assert!(said.contains("8 mm") && !said.contains("6 mm"), "{said}");
+    // A message in place of the answers: the ones given still hold.
+    let (_, request) = other.send("Go on.", vec![]).unwrap();
+    assert!(format!("{:?}", request.messages).contains("6 mm"));
+
+    let (mut chat, card) = waiting_on("submit_plan", plan());
+    let (id, _) = chat.send("With a hole.", vec![]).unwrap();
+    assert_eq!(chat.plans()[0].state, PlanState::SetAside);
+    assert_eq!(chat.sized(id, 4_096, &mut App::default()), Finished::Idle);
+    assert_eq!(chat.waiting(), Some(Waiting::Approval));
+    enlarge(&mut chat);
+    assert!(chat.approve(card, None, vec![]).is_ok());
 }
 
 #[test]

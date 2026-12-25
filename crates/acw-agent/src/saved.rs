@@ -29,7 +29,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use acw_gateway::{GatewayError, MediaType, Part, Role, ToolCall};
+use acw_gateway::{GatewayError, MediaType, Part, Role, ToolCall, Usage};
 use acw_tools::log::{redact, redact_text};
 use acw_tools::verify::{Check, Verdict};
 use serde::{Deserialize, Serialize};
@@ -462,7 +462,7 @@ impl From<&GatewayError> for SavedError {
                 (SavedErrorKind::Provider, Some(*status), message)
             }
             GatewayError::Protocol(detail) => (SavedErrorKind::Protocol, None, detail),
-            GatewayError::BadCall(detail) => (SavedErrorKind::BadCall, None, detail),
+            GatewayError::BadCall { why, .. } => (SavedErrorKind::BadCall, None, why),
             GatewayError::TooLong { message, .. } => (SavedErrorKind::TooLong, None, message),
             GatewayError::Setup(detail) => (SavedErrorKind::Setup, None, detail),
         };
@@ -488,7 +488,11 @@ impl From<SavedError> for GatewayError {
                 message: saved.detail,
             },
             SavedErrorKind::Protocol => Self::Protocol(saved.detail),
-            SavedErrorKind::BadCall => Self::BadCall(saved.detail),
+            // Its tokens are in the turn's and the conversation's sums.
+            SavedErrorKind::BadCall => Self::BadCall {
+                why: saved.detail,
+                usage: Usage::default(),
+            },
             SavedErrorKind::TooLong => Self::TooLong {
                 message: saved.detail,
                 window: saved.window,

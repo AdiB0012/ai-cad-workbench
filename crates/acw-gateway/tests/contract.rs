@@ -297,6 +297,10 @@ async fn replay_one(
         (Err(err), Some(error)) => {
             assert_eq!(err.code(), error["code"], "{name}: code");
             assert_eq!(err.to_string(), error["detail"], "{name}: detail");
+            // F-305: a reply lost to a broken call is billed all the same.
+            if let GatewayError::BadCall { usage, .. } = err {
+                assert_eq!(common::usage_json(*usage), error["usage"], "{name}: usage");
+            }
         }
         (result, _) => panic!("{name}: {result:?} is not what {} expects", case.display()),
     }

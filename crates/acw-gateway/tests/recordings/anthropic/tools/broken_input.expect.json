@@ -2,6 +2,7 @@
   "text": "",
   "error": {
     "code": "model_bad_call",
-    "detail": "the model wrote a tool call that cannot be read: the input of measure is not JSON: EOF while parsing a string at line 1 column 13"
+    "detail": "the model wrote a tool call that cannot be read: the input of measure is not JSON: EOF while parsing a string at line 1 column 13",
+    "usage": { "input_tokens": 412, "output_tokens": 12 }
   }
 }

@@ -744,16 +744,18 @@ impl Harness {
         while let Some((id, request)) = next.take() {
             let (outcome, said) = self.reply(&provider, &request, deadline);
             usage.requests += 1;
+            if let Some(used) = outcome.usage() {
+                usage.count(used);
+                if let (Some(price), Some(cost)) = (self.price, usage.cost_usd.as_mut()) {
+                    *cost += price.cost_usd(used);
+                }
+            }
             if let Outcome::Ended(reply) = &outcome {
-                usage.count(reply.usage);
                 usage.tool_calls += reply
                     .content
                     .iter()
                     .filter(|p| matches!(p, Part::ToolCall(_)))
                     .count() as u64;
-                if let (Some(price), Some(cost)) = (self.price, usage.cost_usd.as_mut()) {
-                    *cost += price.cost_usd(reply.usage);
-                }
             }
             let failed = match &outcome {
                 Outcome::Failed(err) => Some(err.clone()),
@@ -878,7 +880,7 @@ fn by_the_model(err: &GatewayError) -> bool {
         err,
         GatewayError::Provider { status: 200, .. }
             | GatewayError::Protocol(_)
-            | GatewayError::BadCall(_)
+            | GatewayError::BadCall { .. }
     )
 }
 
@@ -1211,7 +1213,10 @@ mod tests {
         };
         assert!(by_the_model(&refused(200)));
         assert!(by_the_model(&GatewayError::Protocol("x".into())));
-        assert!(by_the_model(&GatewayError::BadCall("x".into())));
+        assert!(by_the_model(&GatewayError::BadCall {
+            why: "x".into(),
+            usage: acw_gateway::Usage::default(),
+        }));
         assert!(![402, 429, 500, 529].map(refused).iter().any(by_the_model));
         // The window it runs with is the setup's, not the model's.
         assert!(!by_the_model(&GatewayError::TooLong {

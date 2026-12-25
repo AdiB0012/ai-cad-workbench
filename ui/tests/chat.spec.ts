@@ -768,7 +768,7 @@ test('a reply that failed is asked for again, and the chat says so (F-309)', asy
   await expect(messages(page).nth(1)).toContainText(
     'The model wrote a tool call that could not be read. Nothing of this reply ran, and the app asked again (1 of 3).',
   );
-  await expect(messages(page).nth(2)).toContainText('The app waits 30 seconds and asks again (2 of 3).');
+  await expect(messages(page).nth(2)).toContainText('so the app set out to ask again after 30 seconds (2 of 3).');
   await expect(messages(page).nth(3)).toContainText('The app shortened it and asked again (3 of 3).');
   await expect(messages(page).getByRole('alert')).toHaveCount(0);
 
@@ -786,6 +786,22 @@ test('a reply that failed is asked for again, and the chat says so (F-309)', asy
     "The model's context window is too small: this request needs 7,424 tokens, and the model runs with 4,096.",
   );
   await expect(messages(page).nth(8)).toContainText('OLLAMA_CONTEXT_LENGTH=32768');
+
+  // The app says that it waits only while it does, so not after Stop.
+  await page.evaluate(
+    (replies) => replies.forEach((reply) => window.__acwMockCore?.scriptReply(reply)),
+    [
+      { pieces: [], end: { fail: busy }, retry: { number: 1, of: 3, wait_s: 10 } },
+      { pieces: [], end: 'hang' as const },
+    ],
+  );
+  await box(page).fill('Are you there?');
+  await box(page).press('Enter');
+  await expect(messages(page).nth(10)).toContainText('The app waits 10 seconds and asks again (1 of 3).');
+  await page.getByRole('button', { name: 'Stop', exact: true }).click();
+  await expect(messages(page).nth(11)).toHaveAttribute('data-state', 'stopped');
+  await expect(messages(page).nth(10)).toContainText('so the app set out to ask again after 10 seconds (1 of 3).');
+  await expect(messages(page).nth(10)).not.toContainText('The app waits');
   expect(errors).toEqual([]);
 });
 

@@ -2,6 +2,7 @@
   "text": "<think>\n\n</think>",
   "error": {
     "code": "model_bad_call",
-    "detail": "the model wrote a tool call that cannot be read: invalid character ':' after array element"
+    "detail": "the model wrote a tool call that cannot be read: invalid character ':' after array element",
+    "usage": { "input_tokens": 0, "output_tokens": 0 }
   }
 }
