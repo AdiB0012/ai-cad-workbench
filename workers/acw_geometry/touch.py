@@ -6,6 +6,10 @@ wall just reaches the outside. The kernel calls such a body valid. It cannot
 be made, since the joint has no width, and its export mesh has sides that
 four triangles share, which a slicer would have to repair (AC-04).
 
+Two loops of one sketch that touch would leave the same, or no wall at all
+where they share a side. The sketch refuses them before there is a body, and
+names the place the same way (ACW-218).
+
 Around an ordinary edge the body has two sides, one on each face there, or
 both on one face where that face closes on itself. A body that touches
 itself has more. So counting the sides of every edge finds it without a mesh.
@@ -13,7 +17,8 @@ itself has more. So counting the sides of every edge finds it without a mesh.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
 
 from OCP.Bnd import Bnd_Box
 from OCP.BRep import BRep_Tool
@@ -42,6 +47,8 @@ SIDES = {TopAbs_FORWARD: 1, TopAbs_REVERSED: 1, TopAbs_INTERNAL: 2, TopAbs_EXTER
 
 # A point this close to an edge lies on it (mm).
 ON_EDGE_MM = 1e-4
+# Two curves this close touch (mm), as two sketch points this close are one.
+TOUCH_MM = 1e-6
 
 
 def touching(shape: TopoDS_Shape) -> list[TopoDS_Edge]:
@@ -148,3 +155,36 @@ def reference(shape: TopoDS_Shape, names: Names, edge: TopoDS_Edge, feature: str
         return None
     first = pick(named, True)
     return f"edge({first}, {pick([name for name in named if name != first] or [first], False)})"
+
+
+@dataclass(frozen=True)
+class LoopsTouch:
+    """Where two loops of a sketch touch."""
+
+    # The entity of each loop there.
+    entities: tuple[str, str]
+    # For a message: at a point, or along a side the two share.
+    where: str
+
+
+def where_loops_touch(
+        one: Mapping[str, TopoDS_Edge], other: Mapping[str, TopoDS_Edge]) -> LoopsTouch:
+    """Where two loops that touch do so, each by its entities. Two sides that
+    lie on each other come before the corners at their ends, the longest
+    stretch first. At a corner, each loop gives the first of its two sides by
+    name, as `reference` does for an edge."""
+    found = []
+    for a, a_edge in one.items():
+        for b, b_edge in other.items():
+            gap = BRepExtrema_DistShapeShape(a_edge, b_edge)
+            if gap.Value() > TOUCH_MM:
+                continue
+            points = [gap.PointOnShape1(i + 1) for i in range(gap.NbSolution())]
+            ends = max(((p, q) for p in points for q in points), key=lambda pq: pq[0].Distance(pq[1]))
+            # A corner within the tolerance of a side is no stretch of it.
+            long = ends[0].Distance(ends[1])
+            found.append((-long if long > ON_EDGE_MM else 0.0, a, b, ends))
+    long, a, b, (first, last) = min(found, key=lambda f: f[:3])
+    p, q = sorted(((c.X(), c.Y(), c.Z()) for c in (first, last)), key=lambda c: c[::-1])
+    where = f"from {_point(p)} to {_point(q)} mm" if long else f"at {_point(p)} mm"
+    return LoopsTouch((a, b), where)

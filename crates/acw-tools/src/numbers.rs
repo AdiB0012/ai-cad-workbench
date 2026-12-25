@@ -2,12 +2,13 @@
 //! extrusion's distance, or those of the shape its sketch draws, such as a
 //! rectangle's width. The searches for fixes change them: a wall that is too
 //! thin ([`crate::print_fixes`], F-505), and two sides of a part that meet
-//! only along an edge ([`crate::recovery`], F-214).
+//! only along an edge or a corner radius that does not fit
+//! ([`crate::recovery`], F-214).
 
 use std::collections::BTreeSet;
 
 use acw_core::names::{FaceName, Tail};
-use acw_core::{Dimension, ProjectState};
+use acw_core::{Dimension, Evaluation, ProjectState};
 use serde_json::Value;
 
 use crate::core_executor::{features_using, layout_using};
@@ -206,6 +207,50 @@ pub(crate) fn copied(name: FaceName) -> FaceName {
         Tail::Copy(inner) => copied(*inner),
         _ => name,
     }
+}
+
+/// The parameter `name` as the size at which `lack` comes up to zero: how
+/// much of something there is with given values of the parameters, below what
+/// it takes. It goes in a straight line with the parameter. None when it does
+/// not follow the parameter.
+pub(crate) fn solved(
+    state: &ProjectState,
+    name: &str,
+    lack: impl Fn(&Evaluation) -> Option<f64>,
+) -> Option<Size> {
+    let source = state.params().source(name)?;
+    let values = state.params().evaluate();
+    let was_mm = values.resolve(name, Dimension::LENGTH).ok()?;
+    let mut larger = state.params().clone();
+    larger.set(name, &format!("{} mm", was_mm + 1.0)).ok()?;
+    let now = lack(&values)?;
+    let rate = lack(&larger.evaluate())? - now;
+    let value_mm = past(was_mm, was_mm - now / rate)?;
+    Some(Size {
+        part: None,
+        feature: None,
+        parameter: Some(name.to_string()),
+        field: "value",
+        was_mm,
+        value_mm,
+        expression: expression(source),
+    })
+}
+
+/// Up to the next whole hundredth, as values show (NF-21).
+pub(crate) fn hundredths_up(mm: f64) -> f64 {
+    (mm * 100.0 - 1e-6).ceil() / 100.0
+}
+
+/// `value_mm` in whole hundredths, a little further from `was_mm` rather than
+/// nearer. None for a size that vanishes or cannot be worked out.
+pub(crate) fn past(was_mm: f64, value_mm: f64) -> Option<f64> {
+    let value_mm = if value_mm > was_mm {
+        hundredths_up(value_mm)
+    } else {
+        (value_mm * 100.0 + 1e-6).floor() / 100.0
+    };
+    (value_mm.is_finite() && value_mm > 0.0).then_some(value_mm)
 }
 
 /// Whether `value`, a feature or a piece of one, uses the sketch `id`.
