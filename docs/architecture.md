@@ -4,11 +4,11 @@ Dec 25, 2026
 
 ## Document information
 
-**Version.** 0.146, draft. It implements Pflichtenheft version 0.38. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.148, draft. It implements Pflichtenheft version 0.38. A change to this document bumps the version and adds a row to the change table.
 
-### Changes in version 0.146
+### Changes in version 0.148
 
-Version 0.146 lets the joints between two pieces print without support, or says beforehand on which piece they do not (ACW-219, F-507, F-504; Appendix A version 0.54, Appendix B version 0.27). In the checks on Windows of 2026-12-25, the screw flange the app recommends gave two flat plates the warning "Overhang 90°": its alignment pins hung in the air. The shapes and the order are agent choices from published practice; the owner can change them.
+Version 0.148 lets the joints between two pieces print without support, or says beforehand on which piece they do not (ACW-219, F-507, F-504; Appendix A version 0.56, Appendix B version 0.27). In the checks on Windows of 2026-12-25, the screw flange the app recommends gave two flat plates the warning "Overhang 90°": its alignment pins hung in the air. The shapes and the order are agent choices from published practice; the owner can change them.
 
 | Area | Change |
 | --- | --- |
@@ -16,6 +16,26 @@ Version 0.146 lets the joints between two pieces print without support, or says 
 | Rules engine | Cones line up a screw flange, and `pins` are loose ones that print lying down. A joint that prints on both pieces as they lie is recommended first. The tips of a V, a scarf and a catch are two lines wide. |
 | Layout, modes and languages | "Joint picker": which piece needs support, on either side of the cut, and from which screw on. |
 | Tests | Every kind on both sides of a cut, against the print checks: plates that lie, stand and lean, slanted cuts, and nozzles from 0.2 to 0.8 mm. |
+
+### Changes in version 0.147
+
+Version 0.147 says what is right when a tool refuses a model's call, and ends a turn that makes one mistake over and over (ACW-212, F-201, F-209, F-214; Appendix A version 0.55). On 2026-12-25 a local model of 8B passed none of the evaluation tasks: 680 of its 808 tool calls were refused, and 358 of them were the refused call before, sent again. What the example of a refusal keeps of the call, and the third and the fifth time as the limits, are agent choices; the owner can change them.
+
+| Area | Change |
+| --- | --- |
+| Result shape | An error reaches the model without the tool's name and version. |
+| Error codes | New: "What is right". `example` holds a right value for the place at fault. |
+| Agent phases | A tool that builds, called before there is a plan, is refused with what to send instead. |
+| Guardrails | New: "A mistake made again and again". |
+| Tests | One test for each kind of mistake of that run. |
+
+### Changes in version 0.146
+
+Version 0.146 lets no smooth loft fail because of the measure of how far it swings out (ACW-204, F-101; Appendix A version 0.54). A loft with a waist or a belly between two equal profiles with corners was refused, since rounding made the measure fail there.
+
+| Area | Change |
+| --- | --- |
+| Worker API | A smooth loft whose swing cannot be measured has no `swing`, and the rebuild still counts. |
 
 ### Changes in version 0.145
 
@@ -1696,7 +1716,7 @@ Every tool returns the same envelope. The values below are illustrative only.
 
 A change that moves placed parts also has `moves`, such as `[{ "place": "wheel_fl", "part": "wheel" }]` (F-119; "Skeleton and placed parts"). `affected` lists only the parts that were rebuilt or changed in the graph.
 
-The model gets the envelope without `change` and without its empty fields. A change set holds the whole graph of every part it touches, so a build of many steps would send the part again with each of them (F-307). The staged workspace and the action log keep it, the conversation does not. The measurements say what the call made, and `get_model_summary` says what a feature was made with (Appendix A, 2.2 and 2.27).
+The model gets the envelope without `change` and without its empty fields. A change set holds the whole graph of every part it touches, so a build of many steps would send the part again with each of them (F-307). The staged workspace and the action log keep it, the conversation does not. The measurements say what the call made, and `get_model_summary` says what a feature was made with (Appendix A, 2.2 and 2.27). An error goes to the model without the tool's name and version: it knows what it called, and a small model that reads `add_hole@1` writes the version into its next plan.
 
 A warning names its part, feature and reference where they apply, as an error does, and may carry a message: for example `REF_MOVED` with the reference that moved and what changed (Appendix B, 5.4), or `CORRECTION_WAITS` with the feature whose correction from a print does not hold at its new size (Appendix A, 2.20).
 
@@ -1704,13 +1724,13 @@ A warning names its part, feature and reference where they apply, as an error do
 
 | Code | Meaning | Recovery offered |
 | --- | --- | --- |
-| `INVALID_INPUT` | Schema, range or unit check failed before dispatch | Corrected input |
+| `INVALID_INPUT` | Schema, range or unit check failed before dispatch | For a model, a right value to copy ("What is right" below) |
 | `REF_NOT_FOUND`, `REF_AMBIGUOUS` | A named face or edge resolves to none or several | Re-pick the face, or remove the feature |
 | `KERNEL_FAILED` | An OpenCascade operation failed at a named feature, or left a body that cannot be made | Another size, other feature order, remove the feature |
 | `CHECK_FAILED` | The rebuild worked but a size, clearance or print check failed | Fix suggestions or accept with a warning |
 | `LIMIT_EXCEEDED` | A turn budget or a worker time limit was reached | Stop, or raise the limit |
 | `WORKER_CRASHED` | The worker died; it restarts with the last committed state | One automatic retry; after a second crash at the same feature, the fixes for `KERNEL_FAILED` |
-| `DENIED` | Policy refused the call, e.g. an AI asking to start a print | None; the user acts |
+| `DENIED` | Policy refused the call, e.g. an AI asking to start a print | None; the user acts. Before there is a plan, the message says to submit one |
 
 Every error names where it happened (part, feature, reference). An error of a part that does not rebuild carries up to three fixes for guided recovery when it answers a model; a hand edit's fixes follow in the fixes slice (F-214, "Guided recovery"). A fix looks like this:
 
@@ -1725,6 +1745,14 @@ Every error names where it happened (part, feature, reference). An error of a pa
 ```
 
 `label` says in English what the fix does. `kind` and its fields say the same as data, so the window words it in the user's language (NF-19). `change` says what becomes of the refused call. `calls` are the tool calls that make the fix.
+
+**What is right.** A small model that reads only what is wrong sends the same call again. So the refusal of a model's call says what is right as well (F-201). The command path adds it to an `INVALID_INPUT` or a face that is not found, from the call, the tool's types and the model as it stands, by rules (`crates/acw-tools/src/advice.rs`). It changes nothing about what is refused. A hand edit gets none of it.
+
+- **Every place at once.** The message names each place that has the mistake, such as `missing field `id` in entities[0] and entities[2]`: at most four one by one, and how many more.
+- **`example`** is a right value for what was refused: the whole entity or assertion, the object in a list that lacks a field, or the field of the input alone. It keeps what the call had right and fills in the rest: the sent entity with an id that is still free, or the sent assertion with a part, an id of its own and its length as a range. For a field that lacks anywhere else, it has the value of the tool's own example.
+  - A number or a name that the call does not say is made up, so the message names those fields as the model's to fill in.
+  - Only what reads is shown. A call that reads and is refused for a value, such as a corner radius too large for its shape, gets no example: its message says what would do.
+- **A face in a part without a body** cannot be right, whatever its name. The message says that the first sketch goes on a base plane, and `example` holds one. In a part with a body, it names the two ends of the last extrusion that added to the part, unless the refused face is one of them, and `find_faces`.
 
 ### Rules
 
@@ -2046,7 +2074,7 @@ The result describes each body and the names each feature made:
    "facing": [0.0, 0.0, 1.0]}]}
 ```
 
-A smooth loft's entry in `features` also holds `"swing": {"mm": 1.846, "thickness_mm": 19.9, "between": ["s2", "s3"]}`: how far the surface leaves the calm one between these two sections. The core holds `mm` against its limit, 5 % of the thickness (AD-04), and warns with `LOFT_SWINGS` (AD-17; Appendix A, 2.2). In the trials for ACW-188, tubes bent evenly, a vase, a nose, a smoothly tapered fin and a can stayed below 4.3 %. Bellies and necks that should be straight, a section well out of line and sudden steps gave 5.5 % and more.
+A smooth loft's entry in `features` also holds `"swing": {"mm": 1.846, "thickness_mm": 19.9, "between": ["s2", "s3"]}`: how far the surface leaves the calm one between these two sections. The core holds `mm` against its limit, 5 % of the thickness (AD-04), and warns with `LOFT_SWINGS` (AD-17; Appendix A, 2.2). In the trials for ACW-188, tubes bent evenly, a vase, a nose, a smoothly tapered fin and a can stayed below 4.3 %. Bellies and necks that should be straight, a section well out of line and sudden steps gave 5.5 % and more. The measure only warns, so when it fails the rebuild still counts: the entry has no `swing`, the core gives no warning, and the worker's log says why.
 
 Each body also gives what the mass estimate needs (F-600), each for a density of 1: `centre_mm` and `inertia_mm5`, the centre of its volume and the volume's inertia tensor about it, and `area_centre_mm` and `area_inertia_mm4`, the same for its surface. A tensor lists Ixx, Iyy, Izz, Ixy, Ixz and Iyz along the model's axes, with the tensor's sign, Ixy = −∫xy dV. Standard parts are not bodies, so they give none. `names` maps each face name to the number of faces that carry it. `frames` gives the one plane or axis that all faces of a name share: the outward normal of flat faces, or the axis of round ones, and its point nearest the origin. A name whose faces share none has no entry ("Skeleton and placed parts"). `references` lists each face reference once per feature, in the order the rebuild met them, with what it resolved to: the number of faces, their kind and, for planar faces that all face one way, the outward normal (Appendix B, 5.4). With `mesh_dir`, each body also holds its `mesh` (step 7):
 
@@ -2422,6 +2450,7 @@ The turn loop:
 - A project plan waits in a card of its own under the reply that proposed it (F-901, UC-10). A reply that proposes one asks nothing else: `ask_questions`, `submit_plan` or a second proposal in it does not run, and the model hears why. The user edits it, accepts it or declines it, and a message instead sets it aside. No turn follows by itself. The model hears what came of it at the next message, and the core's summary has the plan then ("Project plan").
 - **The user's language.** The instructions ask for answers in the language of the user's messages, or in one they ask for. The approval of a plan and the answers to questions are clicks: they reach the model as notes of the app, in English, and a build goes on for many calls whose results are English too. So such a note ends with the language the user writes in, as a fact. A message the user typed gets a note of its own that says so, below their words, since a model answered one in another language too. It stands there only while that message is the turn's, as the summary does; in later turns the message goes without both. The language comes from what the user typed, answers included, the newest first. The app names English and German, the two languages of the window (NF-19), and only when it is sure: by small words that other languages do not share, one word in six at least, in the first sentence too. What stands in quotation marks does not count, since a user may paste a line of a datasheet, and neither does a word with a capital letter within a sentence, which belongs to a name or to a text for the part, such as "The Falcon". A message with a single small word, such as "Round the edges", goes by an earlier one that is surely in the language of that word. After a click, a message too short to tell, such as "ok", gives way to any earlier one. Right below a typed message it does not, since "Why?" after a request in German is not German. For any other language, or in doubt, the note asks for the language of the user's own words and names none. Unless it stands right below those words, it repeats how they begin, 120 characters at most. The note stays with the turn's message, so it is there when the request itself was left out to fit the model's window. It cannot force a model to follow.
 - A plan names the part's key sizes: up to 12 parameters, each with its value, that the user gave or will want to change (F-102). The instructions ask for them, and for features that use them, so one slider moves what belongs together. Sizes the app's rules decide are never among them (AD-04).
+- A tool that changes the model, called in Clarify or Plan, is refused with what comes first: `submit_plan`, with that tool among its `tools`. The message names no version, since the model copies the name into its plan.
 - A plan names the tools its steps need (F-307). The plan phase offers none of those that change the model, so `submit_plan` lists their names. The card does not show them, and an edit keeps them.
 - A plan says about how many tool calls its build takes, since one step may take many (F-209). The build's limits follow that count ("Guardrails").
 - Act builds the plan step by step. After each call that changed the model, the core checks the assertions about the parts it changed and adds the result to the call's result (Appendix A, 2.8). The model reads what the call changed about them, and the ids of those that still fail. When the result that held a check's numbers gives way to a note ("Context builder"), the next result says them again.
@@ -2516,6 +2545,9 @@ The model never sees raw geometry (F-307). Each request carries the instructions
   - No plan raises them past what the user can set. A plan that says it takes more than 1,000 calls is refused.
   - The card says what the build may use, next to the user's own limits, while the plan waits for approval. A plan that fits the limits says nothing. The build gets what the card said: an edit to the plan before the approval changes none of it.
 - **A build that goes in circles** stops, whatever its plan allows. A call gets the build no further when it changes nothing in the model, such as one that fails or only reads, or when it repeats a change the turn made before, with the same input; another reason in `intent` does not make it another change. The turn stops after as many of these as the user's limit on tool calls, 50 by default, or as many as the plan's room for repairs where that is more. By then the plan's own calls no longer fit its limit either, so this ends no build that would have come through.
+- **A mistake made again and again** ends the turn (F-201). From the third reply on whose call is refused for the same reason, the refusal says so and what to do. After the fifth, the turn stops, as at a limit, and the window says why.
+  - The reason is what counts, not the input: the tool, the code, the field and the message. A tool the phase does not offer is the same mistake whichever tool it is. A failure of the kernel counts only for the same input, since a model that looks for a radius that works tries several.
+  - A reply counts once, however many of its calls make the mistake: it has not read the refusal yet. A call that works clears the refusals of its tool, also later in the same reply. What a reply gets right beside the fifth refusal still counts, such as a plan.
 - A turn counts from what starts it, a message, the answers to questions or the approval of a plan, to its end, through every reply. Tokens are input and output tokens of every reply. Cost is the tokens times the model's price. Claude on the plan and a server on this computer cost nothing per token. A model without a known price, such as one on another server, is held to the other limits only. Time runs while the turn runs and stops while it waits for the user's click; the app's clock ends the turn when it runs out.
 - A budget holds one provider's replies, over all projects, for a calendar month in UTC (F-305). The user sets it per adapter in Settings, AI providers, from 0.01 to 100,000 US dollars; there is none by default. A turn keeps the budget and the price it started with. It is a limit of the turn like the others: once the month's cost reaches the budget, the turn ends cleanly and says so. While the budget is used up, a message, answers or an approval start no turn and are refused with `budget_reached`. A model that costs nothing, also by a price the user set to zero, is never held. An app left open over the end of the month starts the new month's count by itself. A model without a known price cannot count during a turn, but a used-up budget holds it, since it may cost money.
 - A look at the pictures of a build takes from the turn's limits like any other reply (F-206): its tokens and cost count, and so do the calls of a repair. The pictures show the app's own geometry, so they are no outside text and hold no later call to a click.
@@ -3234,6 +3266,7 @@ ai-cad-workbench/
 | A message beside the checks | While the real worker of the print checks is held for up to a minute, a message right after Accept starts within a second and its whole reply comes. An edit goes through, the check of the older version stops, and the part is checked as it is. The app ends at once (`crates/acw-app/tests/message_after_accept.rs`; NF-05) | cargo test with the geometry worker, in the workflow layer | Every commit |
 | The user's language | The conversation of the paid run of 2026-12-24, with a scripted model: the approval names English, also when the answers before were German and after the request was left out, and a German request names German. The one of 2026-12-25: a typed message names English, and nothing else the model reads is in another language or names one (`crates/acw-agent/tests/language.rs`). A check for the owner's computer sees what the installed Claude Code adds on a German system, without an account (`crates/acw-gateway/tests/live_claude_code.rs`). No text of the window is taken for its other language. A German answer to an English task is noted (`crates/acw-eval/tests/plan_task.rs`). Only a paid run shows whether a real model follows | cargo test | Every commit |
 | A wrong check | Three right parts whose plans hold a wrong check, as in the paid run of 2026-12-24: a length added up wrongly, a distance to the wall of a hole the app sizes, and a face of another part. With the user's yes the task passes, and a wrong part with a corrected check still fails its hidden checks (`crates/acw-eval/tests/eval_tasks.rs`). Without the yes the check stays failed (`crates/acw-agent/tests/correction.rs`; F-204, AD-18) | cargo test; the first with the geometry worker, in the workflow layer | Every commit |
+| A refused call | Each mistake a local model made over and over on 2026-12-25 gets the place, the reason and a right value, and the call with that value in place is taken; so is the line shown for some twenty other wrong assertions (`crates/acw-tools/tests/advice.rs`). The same mistake in five replies ends the turn, mistakes that differ do not (`crates/acw-agent/tests/refusals.rs`; F-201, F-209) | cargo test | Every commit |
 | Recovery, workflow | Planted failures, end-to-end flows; hostile text in STEP metadata and datasheets once R2 imports them | acw-eval scenarios | Every release |
 | Pictures of a build | The same mesh gives the same pixels: a test holds the SHA-256 of a part's five pictures, so every computer has to agree (`crates/acw-picture/`). With a scripted model and the real geometry worker, a rib on the wrong side passes Verify, shows in the pictures and is repaired; a turn that changed nothing gets none (`crates/acw-app/tests/workflow.rs`). A repair that fails, stops or reaches a limit gives the passed build back (`crates/acw-agent/tests/look.rs`; F-206, NF-09) | cargo test; the flow with the geometry worker, in the workflow layer | Every commit |
 | Evaluation tasks, scripted | Each task's reference solution passes its hidden checks on the real geometry worker, and planted mistakes fail the check that names them (`crates/acw-eval/tests/eval_tasks.rs`). The task for a project plan does the same without the worker, on every commit in the unit layer (`crates/acw-eval/tests/plan_task.rs`; F-901) | cargo test with the geometry worker | Every commit, in the workflow layer |

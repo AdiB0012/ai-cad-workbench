@@ -6,6 +6,7 @@ version = 4
 name = "acw-agent"
 version = "0.1.0"
 dependencies = [
+ "acw-core",
  "acw-gateway",
  "acw-picture",
  "acw-tools",

@@ -942,9 +942,9 @@ def do_loft(replay: Replay, f: dict[str, Any]) -> None:
             if faces:
                 names.add(f"{fid}.side[{eid}]", faces)
         tool = made.solid
-        swing = made.swing
-        replay.swings[fid] = {"mm": swing.mm, "thickness_mm": swing.thickness_mm,
-                              "between": [ids[swing.gap], ids[swing.gap + 1]]}
+        if (swing := made.swing) is not None:
+            replay.swings[fid] = {"mm": swing.mm, "thickness_mm": swing.thickness_mm,
+                                  "between": [ids[swing.gap], ids[swing.gap + 1]]}
     if _volume(tool) <= MIN_VOLUME_MM3:
         raise RebuildError("INVALID_INPUT", fid,
                            "the profiles span no volume; place them on different planes")
@@ -3188,7 +3188,8 @@ def rebuild_part(params: dict[str, Any]) -> dict[str, Any]:
 
     A smooth loft's entry in `features` has its `swing`: how far its surface
     swings out where it does so most for the loft's thickness, and between
-    which two profiles (`acw_geometry.swing`).
+    which two profiles (`acw_geometry.swing`). Where that cannot be measured
+    there is no `swing`, and the rebuild still counts.
 
     With an `orientation`, the result says beside the bodies as modeled how
     the part prints: which way is up and the box of the turned part, or why
