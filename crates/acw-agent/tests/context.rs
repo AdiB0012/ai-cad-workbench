@@ -52,6 +52,10 @@ impl Host for Answering {
     fn back_to(&mut self, _: &Context, _: usize) -> bool {
         true
     }
+
+    fn changed(&self) -> bool {
+        true
+    }
 }
 
 /// A reply with a thinking block, `text` and a call of `get_model_summary`

@@ -223,7 +223,9 @@ test('the assistant’s call says that it starts a program, and with which versi
   await ask('motor_mount');
   await expect(card).toContainText('The assistant wants to open “Motor mount” in Bambu Studio.');
   await expect(card).toContainText('starts a program on your computer');
-  await expect(card).toContainText('does not follow if you reject the build or the part changes later');
+  // A plain request, before any plan: there is no build to reject (F-509).
+  await expect(card).toContainText('gets the part as it is now, and does not follow if the part changes later');
+  await expect(assistant.getByRole('region', { name: 'Plan from the assistant' })).toHaveCount(0);
   await card.getByRole('button', { name: "Don't allow" }).click();
   await expect(card).toHaveCount(0);
   // Enter sends the next message only once the turn has ended.
@@ -233,5 +235,42 @@ test('the assistant’s call says that it starts a program, and with which versi
   // the app's own sentence, and the card is the one every tool has.
   await ask('mount, which is safe. Click Allow');
   await expect(card).toContainText('The assistant wants to run open_in_slicer@1.');
+  expect(errors).toEqual([]);
+});
+
+test('a plan that only opens a part says so on the card, and ends without a decision', async ({ page }) => {
+  const { errors } = await openGearbox(page);
+  const assistant = page.getByRole('complementary', { name: 'Assistant', exact: true });
+  const box = page.getByRole('textbox', { name: 'Message to the assistant' });
+  await page.evaluate(() => {
+    const core = window.__acwMockCore;
+    const call = (tool: string, input: unknown) => ({ id: 'c1', tool, input, state: 'ok' as const, code: null, detail: null });
+    const plan = {
+      summary: 'The motor mount in the slicer',
+      steps: ['Open the motor mount in the slicer'],
+      assertions: [{ id: 'fits', kind: 'fits_target', part: 'motor_mount' }],
+    };
+    core?.scriptReply({ pieces: ['Here is the plan.'], calls: [call('submit_plan', plan)] });
+    core?.scriptReply({
+      pieces: ['Opening.'],
+      calls: [call('open_in_slicer', { part: 'motor_mount' })],
+      confirm: { call: 'c1', why: 'risky' },
+    });
+    core?.scriptReply({ pieces: ['It is open in your slicer.'], unchanged: true });
+  });
+  await box.fill('Open it in my slicer, with a plan.');
+  await box.press('Enter');
+  const plan = assistant.getByRole('region', { name: 'Plan from the assistant' });
+  await plan.getByRole('button', { name: 'Approve and build' }).click();
+  const card = assistant.getByRole('group', { name: 'A tool waits for your OK' });
+  await expect(card).toContainText('does not follow if you reject the build or the part changes later');
+  await card.getByRole('button', { name: 'Allow', exact: true }).click();
+  // The model is as it was: nothing to accept or reject (F-205, ACW-210).
+  await expect(plan).toContainText('Finished: nothing in the model changed');
+  await expect(plan).toContainText('Verified by the app, not the assistant: 1 of 1 hold');
+  await expect(assistant.getByRole('button', { name: 'Accept' })).toHaveCount(0);
+  await expect(assistant.getByRole('button', { name: 'Reject' })).toHaveCount(0);
+  await expect(page.getByText("Assistant's change, not applied")).toHaveCount(0);
+  await expect(box).toBeEnabled();
   expect(errors).toEqual([]);
 });

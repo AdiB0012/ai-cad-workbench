@@ -102,7 +102,7 @@ impl Tool for OpenInSlicer {
         risk: Risk::Confirm,
         executor: &[Runs::Worker, Runs::Core, Runs::Program],
         fit_critical: false,
-        summary: "Opens a part in the user's slicer, such as Bambu Studio: writes the 3MF of export_slicer_3mf to exports/ and starts the slicer with it (F-509). The user picks the printer, filament and settings there, slices and prints; nothing prints by itself. In a build, call it after the last change.",
+        summary: "Opens a part in the user's slicer, such as Bambu Studio, with the file of export_slicer_3mf (F-509). The user slices and prints there.",
         requirements: &["F-509", "section 4.8", "F-800"],
         errors: &[
             ErrorCode::InvalidInput,

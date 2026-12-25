@@ -17,9 +17,10 @@ use std::sync::Arc;
 use acw_core::fits::Fits;
 use acw_core::project_plan::{Item, ProjectPlan};
 use acw_core::units::Dimension;
-use acw_core::{ChangeSet, ProjectState, Transactions};
+use acw_core::{ChangeSet, ProjectState, Transactions, display, rebuild};
 use acw_store::session::load_state;
 use acw_store::{Project, layout};
+use acw_tools::tools::export::VERSION_DIGITS;
 use acw_tools::tools::submit_plan::SubmitPlanInput;
 use acw_tools::verify::{Depth, Status};
 use acw_tools::{CommandPath, CoreExecutor, Placed, Registry};
@@ -27,9 +28,10 @@ use acw_workers::Supervisor;
 use serde_json::{Value, json};
 
 use acw_app::geometry::WorkerGeometry;
+use acw_app::lifecycle;
 
 use crate::report::Finding;
-use crate::task::{Asks, Axis, Before, Check, HoleKind, PartName, Wordings};
+use crate::task::{Asks, Axis, Before, Check, FileFormat, HoleKind, PartName, Wordings};
 
 /// How far a measured hole's diameter may be from the one it should have:
 /// the kernel's rounding, far below what a print shows (NF-21).
@@ -82,6 +84,7 @@ pub fn name(check: &Check) -> String {
         Check::ChecksPass { .. } => "checks_pass".into(),
         Check::FitsTarget { .. } => "fits_target".into(),
         Check::PrintCheck { check, status, .. } => format!("print_check {check} {status}"),
+        Check::Exported { format, .. } => format!("exported {}", format.ending()),
         Check::Placed { mm, middles_mm, .. } => format!(
             "placed {} x {} x {} mm x{}",
             mm[0],
@@ -132,7 +135,8 @@ pub fn measure(
             Transactions::new(state.clone(), 1),
         )
     };
-    let mut measurer = Measurer::new(&path_of, state);
+    let files = lifecycle::exports(root);
+    let mut measurer = Measurer::new(&path_of, state, &files);
     checks.iter().map(|c| measurer.check(c)).collect()
 }
 
@@ -226,6 +230,8 @@ struct Measurer<'a> {
     path_of: &'a dyn Fn(&ProjectState) -> CommandPath,
     path: CommandPath,
     state: ProjectState,
+    /// The names of the files in the project's `exports/`.
+    files: &'a [String],
 }
 
 /// What one part showed: what was measured, or why it failed.
@@ -251,11 +257,16 @@ impl Holes {
 }
 
 impl<'a> Measurer<'a> {
-    fn new(path_of: &'a dyn Fn(&ProjectState) -> CommandPath, state: ProjectState) -> Self {
+    fn new(
+        path_of: &'a dyn Fn(&ProjectState) -> CommandPath,
+        state: ProjectState,
+        files: &'a [String],
+    ) -> Self {
         Self {
             path_of,
             path: path_of(&state),
             state,
+            files,
         }
     }
 
@@ -323,6 +334,7 @@ impl<'a> Measurer<'a> {
             | Check::ChecksPass { part }
             | Check::FitsTarget { part }
             | Check::PrintCheck { part, .. }
+            | Check::Exported { part, .. }
             | Check::Section { part, .. }
             | Check::Slot { part, .. } => part,
         };
@@ -375,7 +387,7 @@ impl<'a> Measurer<'a> {
                 failures.push(format!("{name}: {err}"));
                 continue;
             }
-            let mut moved = Measurer::new(self.path_of, after);
+            let mut moved = Measurer::new(self.path_of, after, self.files);
             let missed: Vec<String> = then
                 .iter()
                 .map(|check| moved.check(check))
@@ -544,6 +556,28 @@ impl<'a> Measurer<'a> {
                     Err(format!("{check} is {}: {result}", result["status"]))
                 }
             }
+            Check::Exported { format, .. } => self.exported(part, *format),
+        }
+    }
+
+    /// The file `export` makes of `part` as it is saved, by its name:
+    /// `<name>-<version>.<format>` (F-702, AD-14).
+    fn exported(&self, part: &str, format: FileFormat) -> Shown {
+        let values = self.state.params().evaluate();
+        let request = rebuild::part_request(&self.state, part, &values)
+            .map_err(|e| e.to_string())?
+            .ok_or("the part has no shape to export")?;
+        let mut version = rebuild::version(&request);
+        version.truncate(VERSION_DIGITS);
+        let name = display::file_stem(&display::of_part(&self.state, part), part);
+        let file = format!("{name}-{version}.{}", format.ending());
+        if self.files.contains(&file) {
+            Ok(format!("exports/{file}"))
+        } else {
+            Err(format!(
+                "there is no exports/{file}; the folder has [{}]",
+                self.files.join(", ")
+            ))
         }
     }
 
@@ -734,7 +768,7 @@ impl<'a> Measurer<'a> {
         sliced
             .apply(&ChangeSet::default().set_part(part, graph))
             .map_err(|e| e.to_string())?;
-        let mut slice = Measurer::new(self.path_of, sliced);
+        let mut slice = Measurer::new(self.path_of, sliced, self.files);
         let [from, to] = slice.box_of(part, None)?;
         let read = slice.read("mass_properties", json!({ "part": part }))?;
         let volume = read["volume_mm3"]

@@ -9,6 +9,7 @@ use std::cell::RefCell;
 use std::time::Instant;
 
 use acw_core::ProjectState;
+use acw_tools::spec::Effect;
 use acw_tools::tools::{HoleKind, SetParameterInput};
 use acw_tools::types::Value as Quantity;
 use acw_tools::{
@@ -250,30 +251,41 @@ fn tools_are_found_by_name_or_name_and_version() {
 }
 
 #[test]
-fn plan_and_clarify_offer_only_read_tools() {
+fn plan_and_clarify_offer_only_what_leaves_the_model_as_it_is() {
     let registry = Registry::new();
     let ids =
         |ctx: &Context| -> Vec<String> { registry.offered(ctx).iter().map(|s| s.id()).collect() };
-    // Appendix A, 2.3: Clarify offers only read tools, ask_questions,
-    // submit_plan and propose_project_plan among them. Plan follows the
-    // answers and asks no more (F-203).
-    let read = [
+    // Appendix A, 2.3: Clarify offers the read tools, ask_questions,
+    // submit_plan and propose_project_plan among them, and the exports,
+    // which write a file of a part as it is (F-509, F-702). Plan follows
+    // the answers and asks no more (F-203).
+    let early = [
         "ask_questions@1",
         "check_collisions@1",
         "check_printability@1",
+        "export@1",
+        "export_slicer_3mf@1",
         "find_components@1",
         "find_faces@1",
         "get_model_summary@1",
         "mass_properties@1",
         "measure@1",
+        "open_in_slicer@1",
         "propose_project_plan@1",
         "score_orientations@1",
         "submit_plan@1",
         "suggest_joints@1",
     ];
-    assert_eq!(ids(&Context::agent(Phase::Clarify)), read);
-    assert_eq!(ids(&Context::agent(Phase::Plan)), read[1..]);
-    // Act adds the propose and io tools, and builds the approved plan
+    assert_eq!(ids(&Context::agent(Phase::Clarify)), early);
+    assert_eq!(ids(&Context::agent(Phase::Plan)), early[1..]);
+    // None of them can change the model: the registry drops a change from
+    // a tool that does not propose one.
+    for phase in [Phase::Clarify, Phase::Plan] {
+        for spec in registry.offered(&Context::agent(phase)) {
+            assert_ne!(spec.effect, Effect::Propose, "{}", spec.id());
+        }
+    }
+    // Act adds the propose tools, and builds the approved plan
     // without asking or planning again (F-204); it alone corrects a check of
     // that plan. So it has every other tool but
     // record_print, report_fit, accept_warning, set_project_plan and
@@ -296,14 +308,18 @@ fn plan_and_clarify_offer_only_read_tools() {
     assert_eq!(err.code, ErrorCode::Denied);
     assert_eq!(err.tool.as_deref(), Some("add_extrude@1"));
 
-    // An agent without a phase fails closed; an MCP client has no phases
-    // and gets the full list but those five and `correct_checks`, which
+    // An agent without a phase fails closed, with the read tools alone; an
+    // MCP client has no phases and gets the full list but those five and `correct_checks`, which
     // needs a plan under way, its changes staged like the agent's (F-902).
     let no_phase = Context {
         actor: Actor::Agent,
         phase: None,
         read_outside_text: false,
     };
+    let read: Vec<&str> = early
+        .into_iter()
+        .filter(|id| !id.contains("export") && !id.contains("slicer"))
+        .collect();
     assert_eq!(ids(&no_phase), read);
     assert_eq!(ids(&Context::mcp_client()).len(), all - 6);
 }

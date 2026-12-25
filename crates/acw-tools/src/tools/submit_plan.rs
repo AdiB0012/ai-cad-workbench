@@ -330,9 +330,9 @@ fn build_tools() -> Vec<&'static str> {
         .collect()
 }
 
-/// The name of a tool a plan's steps need. The schema lists every tool that
-/// builds, since the plan phase offers none of them. A tool that reads is no
-/// mistake: every build has it. A plan read back from a kept conversation may
+/// The name of a tool a plan's steps need. The schema lists every tool of
+/// Act that does more than read, since the plan phase offers none of those
+/// that change the model. A tool that reads is no mistake: every build has it. A plan read back from a kept conversation may
 /// name one this app no longer has, so only a new plan is checked.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -561,7 +561,7 @@ impl Tool for SubmitPlan {
         risk: Risk::Safe,
         executor: &[Runs::Core],
         fit_critical: false,
-        summary: "The plan card: key sizes, steps and the assertions that prove success, which the core measures (F-204, AD-18).",
+        summary: "The plan card. The core measures its assertions (F-204, AD-18).",
         requirements: &["F-204"],
         errors: &[ErrorCode::InvalidInput],
     };

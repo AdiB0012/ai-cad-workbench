@@ -92,7 +92,7 @@ impl Tool for ProposeProjectPlan {
         risk: Risk::Safe,
         executor: &[Runs::Core],
         fit_critical: false,
-        summary: "Proposes the plan of a whole project to the user, or a change to it (F-901): what you leave out stays as it is. The turn ends and waits for the user.",
+        summary: "Proposes the plan of a whole project (F-901), or a change to it: what you leave out stays as it is. Give the parts to print and the tasks, and each open point as a question with your answer. The turn ends and waits for the user.",
         requirements: &["F-901", "UC-10"],
         errors: &[ErrorCode::InvalidInput],
     };

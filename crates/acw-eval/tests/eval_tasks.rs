@@ -162,6 +162,48 @@ fn a_size_taken_from_another_part_is_the_one_measured_there() {
     h.shutdown();
 }
 
+/// A file of the plate, then the plate in the slicer, each in one plain
+/// sentence and without a plan (F-509, F-702). A model that only says so, or
+/// that writes another file, fails on the file; one that says so of the
+/// slicer fails on that; and one that asks for a plan first does not get
+/// through, which is what this group is for.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn a_part_asked_for_as_a_file_needs_no_plan() {
+    right_answers_pass(Group::Exports);
+    let planted = Planted::new();
+    let dir = TempDir::new().unwrap();
+    let mut h = harness(dir.path());
+    let claims = planted.run(&mut h, "export-plate", |a| a.replies[0].calls.clear());
+    assert_eq!(failed(&claims), ["exported stl"]);
+    let other = planted.run(&mut h, "export-plate", |a| {
+        input(a, "export", None)["format"] = json!("step");
+    });
+    assert_eq!(failed(&other), ["exported stl"]);
+    let unopened = planted.run_rounds(&mut h, "export-plate", 2, |a| {
+        a.replies[2].calls.clear();
+    });
+    assert_eq!(unopened.rounds.len(), 2);
+    assert_eq!(failed(&unopened), ["slicer"]);
+    let planned = planted.run(&mut h, "export-plate", |a| {
+        a.replies[0].calls = vec![Call {
+            tool: "submit_plan".into(),
+            input: json!({
+                "summary": "An STL of the plate",
+                "steps": ["Export the plate as STL"],
+                "tools": ["export"],
+                "assertions": [{ "id": "prints", "kind": "checks_pass", "part": "plate" }],
+            }),
+        }];
+    });
+    assert_eq!(
+        planned.rounds[0].ended,
+        "a plan came in place of the answer"
+    );
+    assert!(!planned.passed);
+    h.shutdown();
+}
+
 /// The bracket's reference drills the cable's hole at the wrong end of the
 /// wall. Its own Verify passes, and it sees the mistake in the pictures and
 /// moves the hole (F-206). With the pictures off, the same model says that
@@ -425,7 +467,7 @@ fn failed(result: &TaskResult) -> Vec<&str> {
         let all = earlier.behaviour.iter().chain(&earlier.checks);
         assert!(all.clone().all(|f| f.passed), "{}: {earlier:#?}", result.id);
     }
-    assert_eq!(round.ended, "accepted", "{}: {round:#?}", result.id);
+    assert!(round.done(), "{}: {round:#?}", result.id);
     round
         .behaviour
         .iter()
