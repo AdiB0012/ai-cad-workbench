@@ -10,6 +10,8 @@
 //!
 //! - Two points closer than [`JOIN_MM`] are one point.
 //! - A circle is a closed loop by itself.
+//! - A shape, such as a rectangle, is a closed loop by itself, also where
+//!   it touches another one.
 //! - Lines and arcs that meet form chains. A chain whose every point joins
 //!   exactly two curves is a closed loop; any other chain is open.
 //! - A loop inside an odd number of other loops is a hole, so the area is
@@ -23,6 +25,7 @@
 //! be measured: an arc whose three points lie on one line cannot. The
 //! rebuild refuses such a sketch anyway.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::PI;
 
 use serde_json::Value;
@@ -69,10 +72,14 @@ impl Curve {
 /// it is made of, for the test of what lies inside it.
 #[derive(Debug, Clone)]
 struct Loop {
+    /// The circle or the shape it is; None for lines and arcs.
+    shape: Option<String>,
     area: f64,
     boundary: Boundary,
-    /// A point on the loop, for the test against the other loops.
-    on: P,
+    /// A point of the loop, for the test against the other loops: the middle
+    /// of a circle or a shape, so that it lies off a loop it touches, or else
+    /// a point on the loop.
+    at: P,
 }
 
 /// What a loop is made of.
@@ -87,11 +94,10 @@ enum Boundary {
 }
 
 impl Boundary {
-    /// Whether `drawn` is a piece of this loop, or all of it.
+    /// Whether `drawn` is a piece of this loop of lines and arcs.
     fn has(&self, drawn: &Drawn) -> bool {
         match (self, drawn) {
-            (Self::Circle { centre, r }, Drawn::Circle(c, d)) => centre == c && *r == d / 2.0,
-            // Two curves of a sketch never meet away from their ends.
+            // Two of them never meet away from their ends.
             (Self::Curves(all), Drawn::Curve(curve)) => {
                 all.iter().any(|one| one.middle() == curve.middle())
             }
@@ -100,8 +106,7 @@ impl Boundary {
     }
 
     /// Whether `p` lies inside, by the angle the loop turns about it: a
-    /// full turn inside, none outside. `p` lies off the loop, since the
-    /// rebuild refuses loops that touch.
+    /// full turn inside, none outside. `p` lies off the loop.
     fn holds(&self, p: P) -> bool {
         match self {
             Self::Circle { centre, r } => distance(*centre, p) < *r,
@@ -154,20 +159,32 @@ struct Loops {
 
 impl Loops {
     fn of(feature: &Value) -> Self {
-        let mut curves = Vec::new();
+        let shapes = shapes(feature);
+        // The curves of each shape apart, and those of no shape.
+        let mut curves: BTreeMap<Option<&str>, Vec<Curve>> = BTreeMap::new();
         let mut closed = Vec::new();
         let mut complete = true;
         for entity in entities(feature) {
+            let id = id_of(entity);
             match Drawn::of(entity) {
-                Some(Some(Drawn::Curve(curve))) => curves.push(curve),
-                Some(Some(Drawn::Circle(c, d))) => closed.push(Some(circle_loop(c, d / 2.0))),
+                Some(Some(Drawn::Curve(curve))) => {
+                    let shape = Some(shape_of(id)).filter(|shape| shapes.contains(shape));
+                    curves.entry(shape).or_default().push(curve);
+                }
+                Some(Some(Drawn::Circle(c, d))) => {
+                    closed.push(Some(circle_loop(id, c, d / 2.0)));
+                }
                 Some(None) if entity.get("circle").is_some() => closed.push(None),
                 Some(None) => complete = false,
                 None => {}
             }
         }
-        let (chains, open_chains) = chains(&curves);
-        closed.extend(chains.iter().map(|chain| closed_loop(chain)));
+        let mut open_chains = 0;
+        for (shape, curves) in curves {
+            let (chains, open) = chains(&curves);
+            closed.extend(chains.iter().map(|chain| closed_loop(shape, chain)));
+            open_chains += open;
+        }
         Self {
             closed,
             open_chains,
@@ -185,6 +202,23 @@ impl Loops {
 fn entities(feature: &Value) -> &[Value] {
     let entities = feature.get("entities").and_then(Value::as_array);
     entities.map(Vec::as_slice).unwrap_or_default()
+}
+
+fn id_of(entity: &Value) -> &str {
+    entity.get("id").and_then(Value::as_str).unwrap_or_default()
+}
+
+/// The shape a side belongs to: `plate` for `plate.north`. Any other entity's
+/// own id.
+pub(crate) fn shape_of(id: &str) -> &str {
+    id.split_once('.').map_or(id, |(shape, _)| shape)
+}
+
+/// The shapes of a resolved sketch whose sides the core drew. The round side
+/// of a circle with a roof has no name of its own.
+fn shapes(feature: &Value) -> BTreeSet<&str> {
+    let sides = entities(feature).iter().map(id_of);
+    sides.filter(|id| id.contains('.')).map(shape_of).collect()
 }
 
 /// The measurements of a resolved sketch feature, as the rebuild request
@@ -205,11 +239,19 @@ pub fn measure(feature: &Value) -> SketchMeasure {
 /// face around it, such as the inner circle of a ring. None when it is no
 /// piece of a closed loop, or the sketch cannot be measured.
 pub(crate) fn is_hole(feature: &Value, id: &str) -> Option<bool> {
-    let named = |e: &&Value| e.get("id").and_then(Value::as_str) == Some(id);
-    let drawn = Drawn::of(entities(feature).iter().find(named)?)??;
+    Some(!loops_around(feature, id)?.is_multiple_of(2))
+}
+
+/// How many other loops of a resolved sketch feature the loop of the entity
+/// `id` lies inside. None as for [`is_hole`].
+pub(crate) fn loops_around(feature: &Value, id: &str) -> Option<usize> {
+    let drawn = Drawn::of(entities(feature).iter().find(|e| id_of(e) == id)?)??;
     let loops = Loops::of(feature).measured()?;
-    let own = loops.iter().position(|one| one.boundary.has(&drawn))?;
-    Some(!depth(&loops, own).is_multiple_of(2))
+    let own = |one: &Loop| match &one.shape {
+        Some(shape) => shape == shape_of(id),
+        None => one.boundary.has(&drawn),
+    };
+    Some(depth(&loops, loops.iter().position(own)?))
 }
 
 fn point(value: Option<&Value>) -> Option<P> {
@@ -311,11 +353,12 @@ fn walk(curves: &[Curve], ends: &[(usize, usize)], at: &[Vec<usize>], start: usi
     out
 }
 
-fn circle_loop(centre: P, r: f64) -> Loop {
+fn circle_loop(id: &str, centre: P, r: f64) -> Loop {
     Loop {
+        shape: Some(id.to_string()),
         area: PI * r * r,
         boundary: Boundary::Circle { centre, r },
-        on: [centre[0] + r, centre[1]],
+        at: centre,
     }
 }
 
@@ -411,7 +454,7 @@ fn turn_about(curve: Curve, p: P) -> f64 {
 /// (each line's chord term, and each arc's chord term plus the circular
 /// segment between the arc and its chord). None when an arc's three
 /// points lie on one line.
-fn closed_loop(curves: &[Curve]) -> Option<Loop> {
+fn closed_loop(shape: Option<&str>, curves: &[Curve]) -> Option<Loop> {
     let mut area = 0.0;
     for curve in curves {
         let (a, b) = curve.ends();
@@ -423,9 +466,22 @@ fn closed_loop(curves: &[Curve]) -> Option<Loop> {
             area += r * r / 2.0 * turn_less_sine(theta);
         }
     }
+    let first = curves.first()?.middle();
+    let at = match shape {
+        // Every shape is convex, so the mean of its corners lies inside it.
+        Some(_) => {
+            let sum = curves.iter().fold([0.0, 0.0], |[x, y], curve| {
+                let ([a, b], _) = curve.ends();
+                [x + a, y + b]
+            });
+            sum.map(|c| c / curves.len() as f64)
+        }
+        None => first,
+    };
     Some(Loop {
+        shape: shape.map(str::to_string),
         area,
-        on: curves.first()?.middle(),
+        at,
         boundary: Boundary::Curves(curves.to_vec()),
     })
 }
@@ -435,7 +491,7 @@ fn closed_loop(curves: &[Curve]) -> Option<Loop> {
 fn depth(loops: &[Loop], i: usize) -> usize {
     let this = &loops[i];
     let holds = |(j, other): &(usize, &Loop)| {
-        *j != i && other.area.abs() > this.area.abs() && other.boundary.holds(this.on)
+        *j != i && other.area.abs() > this.area.abs() && other.boundary.holds(this.at)
     };
     loops.iter().enumerate().filter(holds).count()
 }
@@ -555,6 +611,51 @@ mod tests {
         feature["entities"][3]["line"]["to_mm"] = json!([-5.0, -4.0]);
         assert_eq!(is_hole(&feature, "window_a"), None);
         assert_eq!(is_hole(&feature, "pin"), Some(true));
+    }
+
+    /// ACW-218: the rebuild refuses shapes that touch, and guided recovery
+    /// asks which one lies inside the other.
+    #[test]
+    fn a_shape_is_a_loop_by_itself_where_it_touches_another() {
+        let shape = |id: &str, x0: f64, y0: f64, x1: f64, y1: f64| {
+            vec![
+                line(&format!("{id}.south"), [x0, y0], [x1, y0]),
+                line(&format!("{id}.east"), [x1, y0], [x1, y1]),
+                line(&format!("{id}.north"), [x1, y1], [x0, y1]),
+                line(&format!("{id}.west"), [x0, y1], [x0, y0]),
+            ]
+        };
+        let around = |entities: &[Value], id: &str| {
+            loops_around(
+                &json!({ "id": "s", "type": "sketch", "entities": entities }),
+                id,
+            )
+        };
+        // Four lines meet at the corner of the two.
+        let mut corner = shape("a", 0.0, 0.0, 10.0, 10.0);
+        corner.extend(shape("b", 10.0, 10.0, 20.0, 20.0));
+        let m = sketch(corner.clone());
+        assert_eq!((m.closed_loops, m.open_chains), (2, 0));
+        assert!(close(m.area_mm2.unwrap(), 200.0), "{m:?}");
+        assert_eq!(around(&corner, "a.north"), Some(0));
+        assert_eq!(around(&corner, "b.south"), Some(0));
+
+        // A window that ends at the side of its frame, and a hole at another.
+        let mut frame = shape("frame", 0.0, 0.0, 40.0, 40.0);
+        frame.extend(shape("window", 0.0, 10.0, 10.0, 20.0));
+        frame.push(circle("hole", [35.0, 20.0], 10.0));
+        let m = sketch(frame.clone());
+        assert_eq!((m.closed_loops, m.open_chains), (3, 0));
+        assert!(close(m.area_mm2.unwrap(), 1500.0 - PI * 25.0), "{m:?}");
+        assert_eq!(around(&frame, "frame.west"), Some(0));
+        assert_eq!(around(&frame, "window.west"), Some(1));
+        assert_eq!(around(&frame, "hole"), Some(1));
+
+        // Lines that belong to no shape still close with each other alone.
+        let mut mixed = rect("own", 10.0, 0.0, 20.0, 10.0);
+        mixed.extend(shape("a", 0.0, 0.0, 10.0, 10.0));
+        let m = sketch(mixed);
+        assert_eq!((m.closed_loops, m.open_chains), (2, 0));
     }
 
     #[test]

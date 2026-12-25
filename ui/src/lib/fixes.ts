@@ -31,6 +31,11 @@ export function touchingFaces(error: Pick<ToolError, 'code' | 'reference'>): str
   return pair ? [...new Set(pair.slice(1))] : [];
 }
 
+/** Whether both `faces` are sides of `feature` itself: two shapes of its own sketch that touch. */
+function ownShapes(faces: string[], feature: string): boolean {
+  return faces.length === 2 && faces.every((face) => face.startsWith(`${feature}.side[`));
+}
+
 /** What failed and where, in one plain sentence. */
 export function failureText(error: Pick<ToolError, 'code' | 'part' | 'feature' | 'field' | 'reference'>, t: Translate): string {
   const part = partName(error.part ?? '');
@@ -41,7 +46,10 @@ export function failureText(error: Pick<ToolError, 'code' | 'part' | 'feature' |
   }
   const where = { part, feature: featureName(error.part ?? '', error.feature) };
   const touching = touchingFaces(error);
-  if (touching.length > 0) return t('fix.failed.touches', { ...where, faces: listed(touching) });
+  if (touching.length > 0) {
+    const failed = ownShapes(touching, error.feature) ? 'fix.failed.shapesTouch' : 'fix.failed.touches';
+    return t(failed, { ...where, faces: listed(touching) });
+  }
   if (error.code === 'KERNEL_FAILED') return t('fix.failed.kernel', where);
   if (error.code === 'REF_AMBIGUOUS') return t('fix.failed.ambiguous', where);
   if (error.code === 'REF_NOT_FOUND' || REFERENCE_FIELD.test(error.field ?? '')) return t('fix.failed.reference', where);
@@ -62,6 +70,7 @@ function sizeText(part: string, size: FixSize, t: Translate): string {
     length: 'fix.size.length',
     d: 'fix.size.diameter',
     across_flats: 'fix.size.acrossFlats',
+    corner_radius: 'fix.size.cornerRadius',
     height: 'fix.size.height',
     depth: 'fix.size.depth',
   };

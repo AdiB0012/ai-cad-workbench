@@ -17,6 +17,9 @@
 //!   feature. Within a kind the first that rebuilds is taken.
 //! - **Two sides that meet only along an edge** get a joint as wide as the
 //!   thinnest wall that prints, by one size that decides where the edge lies.
+//!   So do two shapes of one sketch that touch.
+//! - **Removing something is never the only fix while another works.** When no
+//!   other was found, the parameter the change sets goes part of the way.
 //! - **A fix grows when it has to.** When a change makes a second feature
 //!   fail, the fix takes that one in too, [`MAX_GROWN`] times at most.
 //! - **A geometric signature only proposes** (Appendix B, 5.1, rule 6). A
@@ -47,6 +50,7 @@ use crate::error::{ErrorCode, MAX_FIXES, ToolError};
 use crate::numbers::Numbers;
 use crate::policy::Context;
 
+mod corner;
 mod touch;
 
 /// The factors a size is made smaller by, the mildest first.
@@ -93,8 +97,8 @@ pub struct Size {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parameter: Option<String>,
     /// `radius`, `distance`, `distance2` or `thickness`, a text's `height` or
-    /// `depth`, or of a sketch's shape `width`, `length`, `d` or
-    /// `across_flats`; `value` for a parameter.
+    /// `depth`, or of a sketch's shape `width`, `length`, `d`,
+    /// `across_flats` or `corner_radius`; `value` for a parameter.
     pub field: &'static str,
     pub was_mm: f64,
     pub value_mm: f64,
@@ -257,6 +261,8 @@ enum Group {
 struct Candidate {
     way: Way,
     grown: usize,
+    /// Only tried when no other fix was found.
+    last_resort: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -265,13 +271,15 @@ enum Way {
         factor: f64,
         sizes: Vec<Size>,
     },
-    /// The parameter `size` moves one of two sides that meet only along an
-    /// edge, or both.
-    Join {
+    /// The parameter `size` takes a value worked out for the failure. Where
+    /// it `joins`, it moves one of two sides that meet only along an edge, or
+    /// both.
+    Set {
         size: Size,
+        joins: bool,
     },
     /// The rectangle, circle or other `shape` that `entity` of `sketch`
-    /// draws gets the fields `set`, which moves one of the two sides.
+    /// draws gets the fields `set`.
     Redraw {
         sketch: String,
         entity: String,
@@ -304,12 +312,16 @@ enum Way {
 
 impl Candidate {
     fn new(way: Way) -> Self {
-        Self { way, grown: 0 }
+        Self {
+            way,
+            grown: 0,
+            last_resort: false,
+        }
     }
 
     fn group(&self) -> Group {
         match self.way {
-            Way::Smaller { .. } | Way::Join { .. } | Way::Redraw { .. } => Group::Size,
+            Way::Smaller { .. } | Way::Set { .. } | Way::Redraw { .. } => Group::Size,
             Way::AllPieces | Way::LookForFaces | Way::Repick { .. } => Group::Reference,
             Way::Before { .. } | Way::Aside { .. } => Group::Order,
             Way::Remove { .. } => Group::Remove,
@@ -421,6 +433,9 @@ impl Search {
     fn next_trial(&mut self, bench: &mut dyn Bench) -> Option<Trial> {
         while self.is_searching() {
             let candidate = self.waiting.pop_front()?;
+            if candidate.last_resort && !self.found.is_empty() {
+                continue;
+            }
             if candidate.way == Way::LookForFaces {
                 let Ok(faces) = self.faces_like_the_lost_one(bench) else {
                     // As in a trial: a worker that dies ends the search.
@@ -521,6 +536,7 @@ impl Search {
                 ways.extend(self.places(at));
             }
             ErrorCode::InvalidInput => {
+                ways.extend(self.radii(at));
                 // A text longer than its face fits on it when it is
                 // smaller, and one deeper than its part when it is
                 // shallower.
@@ -538,14 +554,55 @@ impl Search {
             }
             _ => return Vec::new(),
         }
+        let nearer: Vec<Way> = self.nearer().filter(|way| !ways.contains(way)).collect();
+        let mut candidates: Vec<Candidate> = ways.into_iter().map(Candidate::new).collect();
+        candidates.extend(nearer.into_iter().map(|way| Candidate {
+            last_resort: true,
+            ..Candidate::new(way)
+        }));
         // A new feature that fails is not in the model: the last good
         // state is the one without it.
         if self.relation(at) != Relation::New {
-            ways.push(Way::Remove {
+            candidates.push(Candidate::new(Way::Remove {
                 features: vec![at.clone()],
-            });
+            }));
         }
-        ways.into_iter().map(Candidate::new).collect()
+        candidates
+    }
+
+    /// The parameter the change sets, at values between the one that worked
+    /// and the refused one, the nearest to the refused one first. It may have
+    /// grown or shrunk.
+    fn nearer(&self) -> impl Iterator<Item = Way> {
+        let size = |factor: f64| {
+            let name = self.parameter_set()?;
+            let length = |state: &ProjectState| {
+                let values = state.params().evaluate();
+                values.resolve(name, Dimension::LENGTH).ok()
+            };
+            let (worked_mm, was_mm) = (length(&self.base)?, length(&self.after)?);
+            let value_mm = worked_mm + (was_mm - worked_mm) * factor;
+            // Whole hundredths, as values show (NF-21), toward what worked.
+            let value_mm = if was_mm > worked_mm {
+                (value_mm * 100.0 + 1e-6).floor() / 100.0
+            } else {
+                (value_mm * 100.0 - 1e-6).ceil() / 100.0
+            };
+            (value_mm != worked_mm && value_mm != was_mm).then(|| Size {
+                part: None,
+                feature: None,
+                parameter: Some(name.to_string()),
+                field: "value",
+                was_mm,
+                value_mm,
+                expression: None,
+            })
+        };
+        let ways = SMALLER.map(|factor| {
+            let sizes = vec![size(factor)?];
+            Some(Way::Smaller { factor, sizes })
+        });
+        ways.into_iter().flatten()
     }
 
     /// How the change stands to the feature at `place`.
@@ -794,7 +851,7 @@ impl Search {
                     self.set_size(size, &mut change, &mut calls)?;
                 }
             }
-            Way::Join { size } => self.set_size(size, &mut change, &mut calls)?,
+            Way::Set { size, .. } => self.set_size(size, &mut change, &mut calls)?,
             Way::Redraw {
                 sketch,
                 entity,
@@ -990,9 +1047,13 @@ impl Search {
             Way::Smaller { sizes, .. } => FixAction::Smaller {
                 sizes: sizes.clone(),
             },
-            Way::Join { size } => FixAction::Join {
-                sizes: vec![size.clone()],
-            },
+            Way::Set { size, joins } => {
+                let sizes = vec![size.clone()];
+                match joins {
+                    true => FixAction::Join { sizes },
+                    false => FixAction::Smaller { sizes },
+                }
+            }
             Way::Redraw { action, .. } => action.clone(),
             Way::AllPieces => FixAction::AllPieces {
                 feature,
@@ -1073,7 +1134,11 @@ impl Search {
             }
             _ => return None,
         };
-        Some(Candidate { way, grown })
+        Some(Candidate {
+            way,
+            grown,
+            last_resort: candidate.last_resort,
+        })
     }
 
     /// The name of the face the failed reference means: from the error, or
@@ -1286,6 +1351,7 @@ impl FixCall {
             return None;
         }
         let list = match self.name() {
+            "add_sketch" => self.input.get_mut("entities")?,
             "edit_sketch" => self.input.get_mut("upsert")?,
             "set_feature" => self.input.get_mut("set")?.get_mut("entities")?,
             _ => return None,
@@ -1433,7 +1499,7 @@ pub(crate) fn label(action: &FixAction, change: Option<ChangeFate>) -> String {
     let set = |sizes: &[Size]| {
         let each = sizes.iter().map(|s| {
             let name = match (&s.feature, &s.parameter) {
-                (Some(feature), _) => format!("{feature}'s {}", s.field),
+                (Some(feature), _) => format!("{feature}'s {}", s.field.replace('_', " ")),
                 (None, parameter) => parameter.clone().unwrap_or_default(),
             };
             match &s.expression {

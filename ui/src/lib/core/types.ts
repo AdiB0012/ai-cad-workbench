@@ -991,7 +991,7 @@ export interface FixSize {
   part?: string;
   feature?: string;
   parameter?: string;
-  /** `radius`, `distance`, `distance2` or `thickness`, or of a sketch's shape `width`, `length`, `d` or `across_flats`; `value` for a parameter. */
+  /** `radius`, `distance`, `distance2` or `thickness`, or of a sketch's shape `width`, `length`, `d`, `across_flats` or `corner_radius`; `value` for a parameter. */
   field: string;
   was_mm: number;
   value_mm: number;

@@ -1089,3 +1089,164 @@ fn a_part_that_touched_itself_before_gets_a_joint() {
     assert_eq!(fixes[0].change, None);
     every_fix_works(&mut path, &search);
 }
+
+/// The plate with a slab on it: a rectangle of 60 mm by `wide`, which is
+/// 40 mm, with corners of `radius`. `corner_r` is 5 mm.
+fn slab(radius: Value) -> CommandPath {
+    let mut path = plate(&Kernel::default(), &[]);
+    for (name, value) in [("corner_r", "5 mm"), ("wide", "40 mm")] {
+        let set = json!({ "name": name, "value": value });
+        made(&mut path, "set_parameter", &set);
+    }
+    let rect = json!({ "centre_mm": [0, 0], "length_mm": 60, "width_mm": { "expr": "wide" },
+                       "corner_radius_mm": radius });
+    let sketch = json!({ "part": "plate", "id": "slab_s", "intent": "A rounded slab",
+                         "on": { "plane": "XY" }, "entities": [{ "id": "o", "rect": rect }] });
+    let extrude = json!({ "part": "plate", "id": "slab", "intent": "Moves the slab up",
+                          "profile": "slab_s", "distance_mm": 5, "operation": "add" });
+    made(&mut path, "add_sketch", &sketch);
+    made(&mut path, "add_extrude", &extrude);
+    path
+}
+
+fn parameter(name: &str, value: &str) -> Value {
+    json!({ "name": name, "value": value })
+}
+
+/// The change of `name` to `value` is refused for the slab's corners, and
+/// its fixes are `wanted`. The first one stays.
+fn corners_get(path: &mut CommandPath, name: &str, value: &str, wanted: &[&str]) -> Vec<Fix> {
+    let (err, search) = refused(path, "set_parameter", &parameter(name, value));
+    assert_eq!(err.code, ErrorCode::InvalidInput, "{err}");
+    assert_eq!(err.feature.as_deref(), Some("slab_s"), "{err}");
+    assert_eq!(labels(&search.fixes()), wanted);
+    every_fix_works(path, &search);
+    search.fixes()
+}
+
+/// ACW-218, F-101: a corner radius that is too large goes down to the largest
+/// that fits, half the shorter side, by the parameter that was changed.
+#[test]
+fn a_corner_radius_too_large_gets_the_largest_that_fits() {
+    let gone = "Remove slab_s and slab, and make the change";
+    let mut path = slab(json!({ "expr": "corner_r" }));
+    let set = "Set corner_r to 20 mm instead of 25 mm";
+    let fixes = corners_get(&mut path, "corner_r", "25 mm", &[set, gone]);
+    assert_eq!(fixes[0].change, Some(ChangeFate::Corrected));
+    assert_eq!(fixes[0].calls.len(), 1);
+    assert_eq!(drawn(&path, "slab_s")["corner_radius"], "corner_r");
+
+    // The radius need not be the parameter itself.
+    let mut path = slab(json!({ "expr": "corner_r * 1.5 + 1 mm" }));
+    let set = "Set corner_r to 12.66 mm instead of 14 mm";
+    corners_get(&mut path, "corner_r", "14 mm", &[set, gone]);
+}
+
+/// A rectangle that got smaller keeps its new size, and its corners follow.
+#[test]
+fn corners_follow_a_rectangle_that_gets_smaller() {
+    let gone = "Remove slab_s and slab, and make the change";
+    // A parameter that is the radius and nothing else keeps being it.
+    let mut path = slab(json!({ "expr": "corner_r" }));
+    made(&mut path, "set_parameter", &parameter("corner_r", "15 mm"));
+    let set = "Set corner_r to 12 mm instead of 15 mm, and make the change";
+    let fixes = corners_get(&mut path, "wide", "24 mm", &[set, gone]);
+    assert_eq!(fixes[0].change, Some(ChangeFate::Kept));
+    let params = path.transactions().state().params();
+    assert_eq!(params.source("wide"), Some("24 mm"));
+    assert_eq!(drawn(&path, "slab_s")["corner_radius"], "corner_r");
+
+    let mut path = slab(json!(15));
+    let set = "Set slab_s's corner radius to 12 mm instead of 15 mm, and make the change";
+    let fixes = corners_get(&mut path, "wide", "24 mm", &[set, gone]);
+    assert_eq!(fixes[0].change, Some(ChangeFate::Kept));
+    let rect = drawn(&path, "slab_s");
+    assert_eq!(rect["corner_radius"], "12 mm");
+    assert_eq!(rect["width"], "wide");
+}
+
+/// One value for every rectangle that follows the parameter, in any part.
+#[test]
+fn a_radius_two_rectangles_share_fits_both() {
+    let mut path = slab(json!({ "expr": "corner_r" }));
+    made(&mut path, "create_part", &json!({ "part": "lid" }));
+    let rect = json!({ "centre_mm": [0, 0], "length_mm": 30, "width_mm": 50,
+                       "corner_radius_mm": { "expr": "corner_r" } });
+    let sketch = json!({ "part": "lid", "id": "lid_s", "intent": "A lid with round corners",
+                         "on": { "plane": "XY" }, "entities": [{ "id": "o", "rect": rect }] });
+    made(&mut path, "add_sketch", &sketch);
+    let (_, search) = refused(&mut path, "set_parameter", &parameter("corner_r", "25 mm"));
+    let fixes = search.fixes();
+    assert_eq!(fixes[0].label, "Set corner_r to 15 mm instead of 25 mm");
+    every_fix_works(&mut path, &search);
+}
+
+/// At the largest radius the two shorter sides are gone. A feature that uses
+/// the face of one gets a radius that leaves a piece of it.
+#[test]
+fn a_side_that_is_used_keeps_a_straight_piece() {
+    let mut path = slab(json!({ "expr": "corner_r" }));
+    let edge = json!([{ "id": "e", "edge": ["slab.end", "slab.side[o.east]"] }]);
+    let rim = json!({ "part": "plate", "id": "rim", "intent": "A soft edge", "edges": edge,
+                      "radius_mm": 1 });
+    made(&mut path, "add_fillet", &rim);
+    let (_, search) = refused(&mut path, "set_parameter", &parameter("corner_r", "25 mm"));
+    let fixes = search.fixes();
+    assert_eq!(fixes[0].label, "Set corner_r to 19 mm instead of 25 mm");
+    every_fix_works(&mut path, &search);
+}
+
+/// The assistant hears the size that fits with the error, also for a sketch
+/// it is only drawing.
+#[test]
+fn a_turn_hears_the_radius_that_fits() {
+    let mut path = slab(json!(5));
+    let agent = Context::agent(Phase::Act);
+    let mut log = MemoryLog::default();
+    let revision = path.transactions().revision();
+    path.begin(&agent, revision, AT, &mut log).unwrap();
+    let rect = json!({ "centre_mm": [0, 0], "length_mm": 30, "width_mm": 50,
+                       "corner_radius_mm": 16 });
+    let entities = json!([{ "id": "o", "rect": rect }]);
+    let new = json!({ "part": "plate", "id": "lid_s", "intent": "A lid", "on": { "plane": "XY" },
+                      "entities": entities });
+    let edit = json!({ "part": "plate", "id": "slab_s", "upsert": entities });
+    for (tool, input, sketch) in [
+        ("add_sketch", new, "lid_s"),
+        ("edit_sketch", edit, "slab_s"),
+    ] {
+        let err = path.call(&agent, request(tool, &input), &mut log).error;
+        let err = err.unwrap();
+        assert_eq!(err.field.as_deref(), Some("entities[0].rect.corner_radius"));
+        let set = format!("Set {sketch}'s corner radius to 15 mm instead of 16 mm");
+        assert_eq!(err.fixes[0].label, set, "{tool}: {err:?}");
+        assert_eq!(err.fixes[0].calls.len(), 1);
+        let call = &err.fixes[0].calls[0];
+        let done = path.call(&agent, request(&call.tool, &call.input), &mut log);
+        assert!(done.ok, "{:?}", done.error);
+    }
+}
+
+/// F-214: where no rule finds the size that works, a parameter goes part of
+/// the way, so that removing something is not all there is.
+#[test]
+fn a_parameter_goes_part_of_the_way_before_a_feature_goes() {
+    let mut path = plate(&Kernel::default(), &[]);
+    made(&mut path, "set_parameter", &parameter("between", "10 mm"));
+    let slot = json!({ "centre_mm": [0, 0], "between_centres_mm": { "expr": "between" },
+                       "width_mm": 4 });
+    let sketch = json!({ "part": "plate", "id": "slot_s", "intent": "A slot",
+                         "on": { "plane": "XY" }, "entities": [{ "id": "s", "slot": slot }] });
+    made(&mut path, "add_sketch", &sketch);
+    let (_, search) = refused(&mut path, "set_parameter", &parameter("between", "0 mm"));
+    let fixes = search.fixes();
+    assert_eq!(
+        labels(&fixes),
+        [
+            "Set between to 5 mm instead of 0 mm",
+            "Remove slot_s, and make the change"
+        ]
+    );
+    assert_eq!(fixes[0].change, Some(ChangeFate::Corrected));
+    every_fix_works(&mut path, &search);
+}

@@ -703,6 +703,256 @@ fn a_joint_inside_a_ring_or_a_cutter_fills_the_gap() {
     }
 }
 
+/// ACW-218: two shapes of one sketch that touch get the fixes that two
+/// features get. The part would be cut through between them, or its pieces
+/// would hold together along an edge alone.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn shapes_of_one_sketch_that_touch_get_a_fix_that_rebuilds() {
+    let scratch = tempfile::tempdir().unwrap();
+    let circle = |id: &str, centre: Value, d: Value| json!({ "id": id, "circle": { "centre_mm": centre, "d_mm": d } });
+    let square = |id: &str, centre: Value, side: &Value| json!({ "id": id, "rect": { "centre_mm": centre, "length_mm": side, "width_mm": side } });
+    // A block of 60 x 60 x 10 mm, and `size` for what stands on it.
+    let slab = |value: &str| {
+        let mut made = block(json!(60), json!(0));
+        made.truncate(2);
+        let base = json!([square("r", json!([0, 0]), &json!(60))]);
+        made.extend(sketched("base", base, 0));
+        made.push(("add_extrude", extruded("base", "new")));
+        made.push(("set_parameter", json!({ "name": "size", "value": value })));
+        made
+    };
+    let size = || json!({ "expr": "size" });
+    let diagonal = |side: Value| {
+        json!([
+            square("a", json!([-10, -10]), &side),
+            square("b", json!([10, 10]), &side),
+        ])
+    };
+    let two = |value: &str, entities: Value, operation: &str| {
+        let high = if operation == "add" { 10 } else { 0 };
+        all(vec![
+            slab(value),
+            sketched("two", entities, high),
+            vec![("add_extrude", extruded("two", operation))],
+        ])
+    };
+    let set = |value: &str| json!({ "name": "size", "value": value });
+    let case = |name, before, tool, input, code, fixes| Case {
+        name,
+        project: "blends",
+        before,
+        tool,
+        input,
+        code,
+        part: "block",
+        feature: "two",
+        fixes,
+    };
+    let touches = |name, before, value, fixes| {
+        let failed = ErrorCode::KernelFailed;
+        case(name, before, "set_parameter", set(value), failed, fixes)
+    };
+    const GONE: &str = "Remove two, and make the change";
+    let cases = [
+        // The case of the ticket: 0.84 mm between the two, by the parameter
+        // that was changed.
+        touches(
+            "two square pockets that meet at a corner",
+            two("16 mm", diagonal(size()), "cut"),
+            "20 mm",
+            &[
+                "Set size to 19.16 mm instead of 20 mm, so that the two sides hold together",
+                GONE,
+            ],
+        ),
+        touches(
+            "two bosses that meet at a corner",
+            two("16 mm", diagonal(size()), "add"),
+            "20 mm",
+            &["Set size to 19.16 mm instead of 20 mm", GONE],
+        ),
+        touches(
+            "two holes that grow until they touch",
+            two(
+                "8 mm",
+                json!([
+                    circle("a", json!([-5, 0]), size()),
+                    circle("b", json!([5, 0]), size()),
+                ]),
+                "cut",
+            ),
+            "10 mm",
+            &[
+                "Set size to 9.16 mm instead of 10 mm, so that the two sides hold together",
+                GONE,
+            ],
+        ),
+        touches(
+            "two holes that come closer until they touch",
+            two(
+                "12 mm",
+                json!([
+                    circle("a", json!([0, 0]), json!(10)),
+                    circle("b", json!([size(), 0]), json!(10)),
+                ]),
+                "cut",
+            ),
+            "10 mm",
+            &[
+                "Set size to 10.84 mm instead of 10 mm, so that the two sides hold together",
+                GONE,
+            ],
+        ),
+        // Where the two meet is worked out for a slanted way too.
+        touches(
+            "two holes in a row that turns until they touch",
+            two(
+                "16 mm",
+                json!([
+                    circle("a", json!([0, 0]), json!(10)),
+                    circle("b", json!([{ "expr": "size / 2" }, 8]), json!(10)),
+                ]),
+                "cut",
+            ),
+            "12 mm",
+            &[
+                "Set size to 14.8 mm instead of 12 mm, so that the two sides hold together",
+                GONE,
+            ],
+        ),
+        touches(
+            "a hole that moves to the outline it lies in",
+            two(
+                "4 mm",
+                json!([
+                    square("o", json!([0, 0]), &json!(40)),
+                    circle("h", json!([0, size()]), json!(20)),
+                ]),
+                "add",
+            ),
+            "10 mm",
+            &[
+                "Set size to 9.16 mm instead of 10 mm, so that the two sides hold together",
+                GONE,
+            ],
+        ),
+        touches(
+            "a hole that reaches the outline it lies in",
+            two(
+                "16 mm",
+                json!([
+                    square("o", json!([0, 0]), &json!(40)),
+                    circle("h", json!([0, 10]), size()),
+                ]),
+                "add",
+            ),
+            "20 mm",
+            &[
+                "Set size to 18.32 mm instead of 20 mm, so that the two sides hold together",
+                GONE,
+            ],
+        ),
+        case(
+            "two pockets drawn so that they meet",
+            all(vec![slab("20 mm"), sketched("two", diagonal(json!(20)), 0)]),
+            "add_extrude",
+            extruded("two", "cut"),
+            ErrorCode::KernelFailed,
+            &[
+                "Add 0.84 mm of material at two.side[b.south], so that the two sides hold together, \
+              and make the change",
+            ],
+        ),
+        // No rule says how far two shapes that run into each other must go.
+        case(
+            "two pockets that run into each other",
+            two("16 mm", diagonal(size()), "cut"),
+            "set_parameter",
+            set("22 mm"),
+            ErrorCode::InvalidInput,
+            &["Set size to 19 mm instead of 22 mm", GONE],
+        ),
+    ];
+    for case in cases {
+        check(case, scratch.path());
+    }
+}
+
+/// ACW-218: a corner radius that no longer fits its rectangle gets the
+/// largest one that does, and the part stays.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn a_corner_radius_too_large_gets_a_fix_that_rebuilds() {
+    let scratch = tempfile::tempdir().unwrap();
+    let plate = |radius: Value| {
+        let mut made = block(json!(60), json!(0));
+        made.truncate(2);
+        for (name, value) in [("round_r", "5 mm"), ("plate_w", "40 mm")] {
+            made.push(("set_parameter", json!({ "name": name, "value": value })));
+        }
+        let rect = json!({ "centre_mm": [0, 0], "length_mm": 60,
+                           "width_mm": { "expr": "plate_w" }, "corner_radius_mm": radius });
+        made.extend(sketched("base", json!([{ "id": "r", "rect": rect }]), 0));
+        made.push(("add_extrude", extruded("base", "new")));
+        made
+    };
+    let soft = |side: &str| {
+        let edge = json!([{ "id": "e", "edge": ["base.end", format!("base.side[r.{side}]")] }]);
+        vec![(
+            "add_fillet",
+            json!({ "part": "block", "id": "soft", "intent": "A soft edge", "edges": edge,
+                    "radius_mm": 1 }),
+        )]
+    };
+    const GONE: &str = "Remove base_s and base, and make the change";
+    let case = |name, before, set, value, fixes| Case {
+        name,
+        project: "blends",
+        before,
+        tool: "set_parameter",
+        input: json!({ "name": set, "value": value }),
+        code: ErrorCode::InvalidInput,
+        part: "block",
+        feature: "base_s",
+        fixes,
+    };
+    let cases = [
+        // The case of the ticket: 20 mm is half the plate's width.
+        case(
+            "a corner radius over half the width",
+            plate(json!({ "expr": "round_r" })),
+            "round_r",
+            "25 mm",
+            &["Set round_r to 20 mm instead of 25 mm", GONE],
+        ),
+        case(
+            "a plate too narrow for its corners",
+            plate(json!(15)),
+            "plate_w",
+            "24 mm",
+            &[
+                "Set base_s's corner radius to 12 mm instead of 15 mm, and make the change",
+                GONE,
+            ],
+        ),
+        // At 20 mm the east side has no straight piece, so its edge is gone.
+        case(
+            "a corner radius that would take an edge that is used",
+            all(vec![plate(json!({ "expr": "round_r" })), soft("east")]),
+            "round_r",
+            "25 mm",
+            &[
+                "Set round_r to 19 mm instead of 25 mm",
+                "Remove base_s, base and soft, and make the change",
+            ],
+        ),
+    ];
+    for case in cases {
+        check(case, scratch.path());
+    }
+}
+
 /// ACW-99: a text that runs off its face, or through the part, is refused
 /// with its size and gets one that fits.
 #[test]
