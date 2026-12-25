@@ -245,8 +245,8 @@ def test_a_loft_that_runs_through_itself_is_refused() -> None:
         loft("l", ["s0", "s1", "s2", "s3"]),
     ))
     assert (err.code, err.detail) == ("KERNEL_FAILED", (
-        "the loft runs through itself between 's0' and 's1'; give it straight sides, or make it "
-        "as lofts that meet at these two"))
+        "loft profiles 's0' and 's1' lie beside each other in one plane, so the sides between them "
+        "would enclose nothing; move one of them out of that plane"))
 
 
 def test_what_the_message_advises_makes_the_loft() -> None:

@@ -33,12 +33,14 @@ import numpy as np
 from numpy.typing import NDArray
 from OCP.BRep import BRep_Builder, BRep_Tool
 from OCP.BRepAdaptor import BRepAdaptor_Curve
+from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
+from OCP.BRepClass import BRepClass_FaceClassifier
 from OCP.BRepFill import BRepFill_CompatibleWires
 from OCP.BRepTools import BRepTools_WireExplorer
 from OCP.collections import Sequence_TopoDS_Shape
 from OCP.GCPnts import GCPnts_AbscissaPoint
-from OCP.gp import gp_Quaternion, gp_Vec
-from OCP.TopAbs import TopAbs_FORWARD, TopAbs_REVERSED
+from OCP.gp import gp_Pnt, gp_Quaternion, gp_Vec
+from OCP.TopAbs import TopAbs_FORWARD, TopAbs_OUT, TopAbs_REVERSED
 from OCP.TopExp import TopExp
 from OCP.TopoDS import TopoDS, TopoDS_Edge, TopoDS_Vertex, TopoDS_Wire
 
@@ -53,7 +55,7 @@ BESIDE = 1 / 36
 # How far each corner may move, in turns, where two profiles have as many
 # corners as each other and are joined corner to corner: 45 degrees.
 TWIST = 1 / 8
-# Points on each edge that say whether a plane cuts through a profile.
+# Points on each edge that say how a profile lies to a plane.
 ALONG_EDGE = 8
 # A cut nearer to an end of an edge than this share of it is at that end.
 AT_END = 1e-9
@@ -413,6 +415,29 @@ def points_on(ring: Sequence[TopoDS_Edge], count: int) -> Floats:
             point = curve.Value(first + (last - first) * i / count)
             out.append((point.X(), point.Y(), point.Z()))
     return np.array(out)
+
+
+def side_by_side(wires: Sequence[TopoDS_Wire]) -> int | None:
+    """The first wire, counted from 0, that lies in one plane with the next one
+    though neither surrounds the other, or None. Straight sides between such a
+    pair lie on each other and enclose nothing. Where one surrounds the other
+    they are a rim, as at the top of a cup."""
+    for gap, (one, other) in enumerate(zip(wires, wires[1:], strict=False)):
+        middle, area = outline(edges_round(one))
+        base, way = ([v.X(), v.Y(), v.Z()] for v in (middle, area.Normalized()))
+        off = (points_on(edges_round(other), ALONG_EDGE) - base) @ way
+        if (abs(off).max() < TOLERANCE_MM
+                and not (_surrounds(one, other) or _surrounds(other, one))):
+            return gap
+    return None
+
+
+def _surrounds(outer: TopoDS_Wire, inner: TopoDS_Wire) -> bool:
+    """Whether no point of `inner` lies outside `outer`, in the same plane."""
+    face = BRepBuilderAPI_MakeFace(outer, True).Face()
+    points = points_on(edges_round(inner), ALONG_EDGE)
+    return all(BRepClass_FaceClassifier(face, gp_Pnt(*map(float, point)), TOLERANCE_MM).State()
+               != TopAbs_OUT for point in points)
 
 
 def cut_through(wires: Sequence[TopoDS_Wire]) -> tuple[int, int] | None:

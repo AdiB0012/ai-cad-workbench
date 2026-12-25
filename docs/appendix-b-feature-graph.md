@@ -470,6 +470,7 @@ A loft that would run through itself stops with `KERNEL_FAILED`, and the message
 
 - Two profiles with notches in different places, such as a C and a T, can be too unlike: the sides between them would run through each other. Loft the profiles without their notches, and cut the notches with a loft of their own.
 - A smooth loft can swing out by more than it is thick, or past one of its profiles where they are spaced unevenly. Straight sides make it.
+- Two profiles in a row may lie in one plane when one surrounds the other, as at the top of a cup. Beside each other they would leave a fin without thickness. Move one of them out of that plane.
 - Where the plane of one profile cuts through its neighbour, sides would pass through a flat end. Move or turn one of the two.
 - A loft that comes back to where it was can meet itself there. Move the profiles apart, or make it as separate lofts.
 

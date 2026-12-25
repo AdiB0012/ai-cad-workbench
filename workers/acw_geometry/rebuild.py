@@ -113,7 +113,7 @@ from acw_geometry.loft import (
     smooth_loft,
     straight_loft,
 )
-from acw_geometry.match import cut_through
+from acw_geometry.match import cut_through, side_by_side
 from acw_geometry.mesh import tessellate, write
 from acw_geometry.naming import (
     BuilderHistory,
@@ -904,6 +904,10 @@ def _runs_through_itself(err: RunsThroughItself, ids: Sequence[str],
         if alone:
             helps += ", or make it as lofts that meet at these two"
         return f"the loft runs through itself between {near!r} and {last!r}; {helps}"
+    if (beside := side_by_side(wires)) is not None:
+        return (f"loft profiles {ids[beside]!r} and {ids[beside + 1]!r} lie beside each other in "
+                "one plane, so the sides between them would enclose nothing; move one of them out "
+                "of that plane")
     pair = cut_through(wires[err.first:err.second + 2])
     if pair is not None:
         cut, by = (ids[err.first + k] for k in pair)

@@ -46,7 +46,14 @@ from OCP.TopoDS import TopoDS, TopoDS_Edge, TopoDS_Face, TopoDS_Shape, TopoDS_So
 
 from acw_geometry import stitch
 from acw_geometry.crossing import Floats, Net, crossing
-from acw_geometry.match import Matched, edges_round, matches, outline, points_on
+from acw_geometry.match import (
+    Matched,
+    edges_round,
+    matches,
+    outline,
+    points_on,
+    side_by_side,
+)
 from acw_geometry.stitch import TOLERANCE_MM
 from acw_geometry.swing import Swing, worst_swing
 
@@ -323,6 +330,8 @@ def spline_weights(at: Sequence[float], rows: Sequence[Sequence[float]], count: 
 def straight_loft(wires: Sequence[TopoDS_Wire], asked: Sequence[TopoDS_Edge]) -> Loft:
     """The kernel's loft through closed wires, with straight sides from each
     one to the next and a flat cap at each end. `asked` as in `smooth_loft`."""
+    if (beside := side_by_side(wires)) is not None:
+        raise RunsThroughItself(beside, beside, straight=False)
     for matched in matches(wires):
         crossed = crossing(_straight_net(matched), len(matched.sources))
         if crossed is None:
@@ -364,6 +373,7 @@ def smooth_loft(wires: Sequence[TopoDS_Wire], start: gp_Pln, end: gp_Pln,
     `asked` the edges of the first wire whose side faces the caller names.
     """
     _in_order(wires)
+    # Whether straight sides work instead, on any of the matches.
     straight = False
     for matched in matches(wires):
         count = len(matched.sources)
@@ -376,7 +386,7 @@ def smooth_loft(wires: Sequence[TopoDS_Wire], start: gp_Pln, end: gp_Pln,
             break
         straight = straight or crossing(_straight_net(matched), count) is None
     else:
-        raise RunsThroughItself(*crossed, straight=straight)
+        raise RunsThroughItself(*crossed, straight=straight and side_by_side(wires) is None)
     knots, mults = stitch.doubles(at), stitch.ints([4] + [1] * (len(at) - 2) + [4])
 
     # `nets[k][i]` holds the control points along the loft that start at

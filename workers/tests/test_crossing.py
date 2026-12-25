@@ -14,7 +14,7 @@ from test_profiles import circle, loft
 from test_rebuild import part, sketch, stops
 
 from acw_geometry import loft as lofts
-from acw_geometry.crossing import Floats, crossing
+from acw_geometry.crossing import Floats, _close, crossing
 from acw_geometry.facets import triangles
 from acw_geometry.kept import KEPT
 from acw_geometry.rebuild import Body
@@ -138,6 +138,35 @@ def test_a_side_through_a_flat_end_is_found() -> None:
     assert volume(between(20)) > 0
 
 
+@pytest.mark.parametrize("ruled", [False, True])
+def test_profiles_beside_each_other_in_one_plane_are_named(ruled: bool) -> None:
+    def last(x: float, z: float, diameter: float = 10) -> Features:
+        return [sketch("a", [circle("c", [0, 0], 20)]),
+                sketch("b", [circle("c", [0, 0], 30)], offset_mm=20),
+                sketch("d", [circle("c", [x, 0], diameter)], offset_mm=z)]
+
+    # Straight sides from `b` to `d` would be a fin without thickness, so a
+    # smooth loft is not told to take them.
+    for x in (12, 40):
+        err = stops(part(*last(x, 20), loft("l", ["a", "b", "d"], ruled=ruled)))
+        assert (err.code, err.detail) == (
+            "KERNEL_FAILED",
+            "loft profiles 'b' and 'd' lie beside each other in one plane, so the sides between "
+            "them would enclose nothing; move one of them out of that plane")
+    # What it advises makes the loft.
+    assert volume([*last(40, 50), loft("l", ["a", "b", "d"], ruled=ruled)]) > 0
+
+
+@pytest.mark.parametrize("x", [0, 9, 10])
+def test_a_profile_inside_the_one_before_makes_a_rim(x: float) -> None:
+    # The last one touches the circle around it from inside.
+    features = [sketch("a", [circle("c", [0, 0], 20)]),
+                sketch("b", [circle("c", [0, 0], 30)], offset_mm=20),
+                sketch("d", [circle("c", [x, 0], 10)], offset_mm=20),
+                loft("l", ["a", "b", "d"], ruled=True)]
+    assert volume(features) == pytest.approx(math.pi / 12 * 20 * (400 + 600 + 900), rel=1e-4)
+
+
 # ---- Lofts that only come close ----------------------------------------------
 
 
@@ -207,3 +236,20 @@ def test_what_only_a_coarse_net_finds_does_not_count() -> None:
 
     assert crossing(net, 1) is None
     assert len(asked) == 2 and asked[1] > asked[0]
+
+
+@pytest.mark.parametrize("count", [5, 16, 33, 200])
+def test_the_cells_that_come_close_are_all_found_once(count: int) -> None:
+    rng = np.random.default_rng(228)
+    low = rng.uniform(0, 40, (9, count, 3))
+    high = low + rng.uniform(1, 9, low.shape)
+    meet = ((low[:, :, None, None] <= high) & (low <= high[:, :, None, None])).all(axis=-1)
+    row, one, other, two = np.nonzero(meet)
+    way = (one - two) % count
+    share_a_corner = (other - row <= 1) & ((way <= 1) | (way == count - 1))
+    wanted = {pair for pair, leave in zip(zip(row, one, other, two, strict=True),
+                                          (other < row) | share_a_corner, strict=True) if not leave}
+    found = [(a, i, b, j) for rows, others, places, beside in _close(low, high)
+             for a, b, i, j in zip(rows, others, places, beside, strict=True)]
+    assert len(found) == len(set(found))
+    assert set(found) == wanted and wanted

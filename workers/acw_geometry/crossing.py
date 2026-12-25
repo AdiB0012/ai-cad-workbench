@@ -45,7 +45,10 @@ PER_SIDE = 3
 RINGS = 12
 # How much finer the net is that confirms a crossing, both ways.
 FINER = 3
-# How many pairs of rows are looked at in one step.
+# How many cells side by side are looked at as one before each of them is.
+BLOCK = 16
+# How many pairs of rows are looked at in one step, and the square of it for
+# pairs of blocks.
 AT_ONCE = 64
 
 # Lays the net: how many points on each side, and how many rings from each
@@ -70,7 +73,8 @@ def crossing(net: Net, sides: int) -> tuple[int, int] | None:
 def _crossing(net: Floats) -> tuple[int, int] | None:
     """The rows of two cells of the net that run through each other."""
     near, far = net[:-1], net[1:]
-    # From one ring to the next, each point stays on its side of the middle.
+    # Between two rings the net turns inside out where most of it changes sides
+    # of the middle. One point alone may, as on the way round a deep notch.
     spokes = net - net.mean(axis=1, keepdims=True)
     turned = np.nonzero(np.einsum("ijk,ijk->i", spokes[:-1], spokes[1:]) <= 0)[0]
     if len(turned):
@@ -90,22 +94,47 @@ def _crossing(net: Floats) -> tuple[int, int] | None:
 
 
 def _close(low: Floats, high: Floats) -> Iterator[tuple[Ints, Ints, Ints, Ints]]:
-    """The pairs of cells whose boxes overlap, a few rows at a time. Cells that
-    share a corner are left out: they meet there, and most pairs are such."""
+    """The pairs of cells whose boxes overlap, some at a time. Cells that share
+    a corner are left out: they meet there, and most pairs are such. Whole rows
+    are looked at first, then blocks of cells, so that a loft with hundreds of
+    sides takes neither minutes nor gigabytes."""
     count = low.shape[1]
     row_low, row_high = low.min(axis=1), high.max(axis=1)
-    meet = (row_low[:, None] <= row_high[None]) & (row_low[None] <= row_high[:, None])
-    rows, others = np.nonzero(np.triu(meet.all(axis=2)))
-    way = (np.arange(count)[:, None] - np.arange(count)) % count
-    apart = (way > 1) & (way < count - 1)
-    for start in range(0, len(rows), AT_ONCE):
-        a, b = rows[start:start + AT_ONCE], others[start:start + AT_ONCE]
-        boxes = (b - a > 1)[:, None, None] | apart
-        for axis in range(3):
-            boxes &= low[a, :, None, axis] <= high[b, None, :, axis]
-            boxes &= low[b, None, :, axis] <= high[a, :, None, axis]
-        pair, i, j = np.nonzero(boxes)
-        yield a[pair], b[pair], i, j
+    rows, others = np.nonzero(np.triu(
+        _overlap(row_low[:, None], row_high[:, None], row_low[None], row_high[None])))
+    starts = np.arange(0, count, BLOCK)
+    block_low = np.minimum.reduceat(low, starts, axis=1)
+    block_high = np.maximum.reduceat(high, starts, axis=1)
+    inside = np.arange(BLOCK)
+    for first in range(0, len(rows), AT_ONCE):
+        a, b = rows[first:first + AT_ONCE], others[first:first + AT_ONCE]
+        pairs, ones, twos = np.nonzero(_overlap(block_low[a, :, None], block_high[a, :, None],
+                                                block_low[b, None], block_high[b, None]))
+        for at in range(0, len(pairs), AT_ONCE * AT_ONCE):
+            part = slice(at, at + AT_ONCE * AT_ONCE)
+            row, other = a[pairs[part], None], b[pairs[part], None]
+            i, j = starts[ones[part], None] + inside, starts[twos[part], None] + inside
+            # The last block can be shorter than the others.
+            here, there = np.minimum(i, count - 1), np.minimum(j, count - 1)
+            boxes = _overlap(low[row, here][:, :, None], high[row, here][:, :, None],
+                             low[other, there][:, None], high[other, there][:, None])
+            boxes &= (i < count)[:, :, None] & (j < count)[:, None]
+            k, u, v = np.nonzero(boxes)
+            way = (i[k, u] - j[k, v]) % count
+            apart = (other[k, 0] - row[k, 0] > 1) | ((way > 1) & (way < count - 1))
+            k, u, v = k[apart], u[apart], v[apart]
+            yield row[k, 0], other[k, 0], i[k, u], j[k, v]
+
+
+def _overlap(low: Floats, high: Floats, others_low: Floats,
+             others_high: Floats) -> NDArray[np.bool_]:
+    """Whether boxes overlap, given their lowest and their highest corners."""
+    found: NDArray[np.bool_] = low[..., 0] <= others_high[..., 0]
+    found = found & (others_low[..., 0] <= high[..., 0])
+    for axis in (1, 2):
+        found &= low[..., axis] <= others_high[..., axis]
+        found &= others_low[..., axis] <= high[..., axis]
+    return found
 
 
 def _pierces(cells: Floats, others: Floats) -> NDArray[np.bool_]:
