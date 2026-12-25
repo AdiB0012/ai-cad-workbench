@@ -94,6 +94,9 @@ pub enum Error {
         id: String,
         reason: &'static str,
     },
+    /// The air asked for between the placed parts is no length above zero
+    /// (F-112).
+    BadClearance,
     /// The project plan of `plan.json` is not allowed (F-901).
     BadPlan {
         reason: String,
@@ -224,6 +227,9 @@ impl fmt::Display for Error {
             Self::BadPrint { id, reason } => write!(f, "print record {id}: {reason}"),
             Self::BadElement { name, reason } => write!(f, "skeleton element {name:?}: {reason}"),
             Self::BadPlacement { id, reason } => write!(f, "placement {id:?}: {reason}"),
+            Self::BadClearance => {
+                write!(f, "the clearance between parts is a length above 0 mm")
+            }
             Self::BadPlan { reason } => write!(f, "the project plan cannot be kept: {reason}"),
             Self::NoWorkspace => write!(f, "nothing is staged"),
             Self::Stale { based_on, current } => write!(

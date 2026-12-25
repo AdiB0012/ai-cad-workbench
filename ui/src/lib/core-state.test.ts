@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { NO_COLLISIONS } from './collisions';
 import { createMockCore, defaultModels, emptyChat } from './core/mock';
 import { noAnalysis } from './core/mock-analysis';
 import { mockFits } from './core/mock-fits';
@@ -16,6 +17,7 @@ const EMPTY: Slices = {
   analysis: noAnalysis(),
   skeleton: [],
   places: [],
+  collisions: NO_COLLISIONS,
   plates: [],
   plan: { items: [], questions: [], next: [], unplanned: [] },
   history: { undo: [], redo: [], stamp: 0, reading: false },

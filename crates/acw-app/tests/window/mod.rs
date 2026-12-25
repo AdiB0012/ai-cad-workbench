@@ -1,6 +1,6 @@
 //! The app's window for the tests that need the real geometry worker
-//! (`workflow.rs`, `feedback.rs`, `print_fixes.rs` and
-//! `message_after_accept.rs`): the app on Tauri's mock runtime with the
+//! (`workflow.rs`, `feedback.rs`, `print_fixes.rs`,
+//! `message_after_accept.rs` and `placed_parts.rs`): the app on Tauri's mock runtime with the
 //! worker and a library, driven through its IPC commands as the UI drives
 //! them.
 

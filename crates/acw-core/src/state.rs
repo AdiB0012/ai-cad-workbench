@@ -88,6 +88,14 @@ pub struct ChangeSet {
     /// The placements of `assembly.json`, by id (F-111).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub placements: BTreeMap<String, Option<Placement>>,
+    /// The air the user wants between the placed parts, in mm, when the
+    /// change sets it: `Some(None)` to ask for none (F-112).
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    pub clearance_mm: Option<Option<f64>>,
     /// The project plan of `plan.json`, whole, when the change sets it
     /// (F-901). An empty one takes it away.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -129,7 +137,9 @@ mod print_ids {
 
 /// Reads a field that is there, so a `null` stays apart from a field the
 /// change set leaves out.
-fn present<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Option<String>>, D::Error> {
+fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+    deserializer: D,
+) -> Result<Option<Option<T>>, D::Error> {
     Option::deserialize(deserializer).map(Some)
 }
 
@@ -144,6 +154,7 @@ impl ChangeSet {
             && self.prints.is_empty()
             && self.skeleton.is_empty()
             && self.placements.is_empty()
+            && self.clearance_mm.is_none()
             && self.plan.is_none()
     }
 
@@ -227,6 +238,12 @@ impl ChangeSet {
         self
     }
 
+    /// Ask for this much air between the placed parts (F-112), or for none.
+    pub fn set_clearance(mut self, mm: Option<f64>) -> Self {
+        self.clearance_mm = Some(mm);
+        self
+    }
+
     /// Make `plan` the project's plan (F-901).
     pub fn set_plan(mut self, plan: ProjectPlan) -> Self {
         self.plan = Some(plan);
@@ -263,6 +280,9 @@ impl ChangeSet {
         for (k, v) in &later.placements {
             self.placements.insert(k.clone(), v.clone());
         }
+        if later.clearance_mm.is_some() {
+            self.clearance_mm = later.clearance_mm;
+        }
         if later.plan.is_some() {
             self.plan.clone_from(&later.plan);
         }
@@ -283,6 +303,7 @@ pub struct ProjectState {
     prints: BTreeMap<u64, PrintRecord>,
     skeleton: BTreeMap<String, Element>,
     placements: BTreeMap<String, Placement>,
+    clearance_mm: Option<f64>,
     plan: ProjectPlan,
 }
 
@@ -404,6 +425,13 @@ impl ProjectState {
     /// Every placement, by id.
     pub fn placements(&self) -> impl Iterator<Item = (&str, &Placement)> {
         self.placements.iter().map(|(k, v)| (k.as_str(), v))
+    }
+
+    /// The air the user wants between the placed parts, in mm: nearer than
+    /// that is a finding of the collision check (F-112). None asks only that
+    /// no two parts overlap.
+    pub fn clearance_mm(&self) -> Option<f64> {
+        self.clearance_mm
     }
 
     /// The project plan (F-901). A project without one has an empty plan.
@@ -552,6 +580,14 @@ impl ProjectState {
                 inverse.placements.insert(id.clone(), before);
             }
         }
+        if let Some(clearance) = change.clearance_mm {
+            if clearance.is_some_and(|mm| !(mm.is_finite() && mm > 0.0)) {
+                return Err(Error::BadClearance);
+            }
+            if clearance != self.clearance_mm {
+                inverse.clearance_mm = Some(self.clearance_mm);
+            }
+        }
         if let Some(plan) = &change.plan {
             if let Some(reason) = plan.problem() {
                 return Err(Error::BadPlan { reason });
@@ -606,6 +642,9 @@ impl ProjectState {
                 None => self.placements.remove(id),
             };
         }
+        if let Some(clearance) = change.clearance_mm {
+            self.clearance_mm = clearance;
+        }
         if let Some(plan) = &change.plan {
             self.plan.clone_from(plan);
         }
@@ -636,6 +675,9 @@ impl ProjectState {
         diff_maps(&self.prints, &after.prints, &mut change.prints);
         diff_maps(&self.skeleton, &after.skeleton, &mut change.skeleton);
         diff_maps(&self.placements, &after.placements, &mut change.placements);
+        if self.clearance_mm != after.clearance_mm {
+            change.clearance_mm = Some(after.clearance_mm);
+        }
         if self.plan != after.plan {
             change.plan = Some(after.plan.clone());
         }
@@ -740,11 +782,17 @@ mod tests {
                 element(json!({"kind": "point", "at": ["1 mm", "2 mm", "3 mm"]})),
             )
             .remove_placement("wheel_l")
-            .set_placement("wheel_r", placement(on.clone()));
+            .set_placement("wheel_r", placement(on.clone()))
+            .set_clearance(Some(0.5));
         let mut after = state.clone();
         let inverse = after.apply(&change).unwrap();
         assert_eq!(before.diff(&after), change);
         assert!(after.placement("wheel_l").is_none() && after.placement("wheel_r").is_some());
+        assert_eq!(after.clearance_mm(), Some(0.5));
+        // A clearance the user takes back is told from one nobody set.
+        let none = ChangeSet::default().set_clearance(None);
+        assert!(before.clone().apply(&none).unwrap().is_empty());
+        assert_eq!(change.clone().then(&none).clearance_mm, Some(None));
         for set in [&first, &change, &inverse] {
             let text = serde_json::to_string(set).unwrap();
             let back: ChangeSet = serde_json::from_str(&text).unwrap();
@@ -765,6 +813,10 @@ mod tests {
             "placement \"Wheel\": its name is a lower-case letter, then a-z, 0-9 or _"
         );
         assert_eq!(state, before);
+        for clearance in [0.0, -0.5, f64::NAN, f64::INFINITY] {
+            let wrong = ChangeSet::default().set_clearance(Some(clearance));
+            assert_eq!(state.apply(&wrong), Err(Error::BadClearance));
+        }
     }
 
     #[test]

@@ -355,6 +355,13 @@ pub fn request_key(request: &Value) -> String {
     key
 }
 
+/// What the shape of the part as modeled depends on, its bought parts
+/// included: the SHA-256 of its request key, as lowercase hex. Unlike the
+/// part's [`version`], it changes with a screw that is only placed in it.
+pub fn shape_key(request: &Value) -> String {
+    sha256_hex(request_key(&as_modeled(request)).as_bytes())
+}
+
 /// A part's version: the SHA-256 of its request key, as lowercase hex
 /// (AD-14). The key holds the part and the hash of each feature's resolved
 /// inputs in order, fit values included, so the version follows what the

@@ -68,7 +68,6 @@ test('the tool bar has the six buttons of the mockup, and those to come say why 
   for (const [name, why] of [
     ['Joint', 'Joints that move, such as an axle in its bearings, cannot be set up yet.'],
     ['Interface', 'Interfaces, which say how two parts meet, cannot be set up yet.'],
-    ['Interference', 'The app cannot look for parts that run into each other yet.'],
   ] as const) {
     await expect(tool(page, name)).toBeDisabled();
     await expect(tool(page, name)).toHaveAttribute('title', why);
@@ -381,7 +380,12 @@ test('the assistant keeps its place beside the inspector, and comes forward when
 
 test('the Checks tab says of the assembly what is checked, and what is not yet', async ({ page }) => {
   const { errors } = await openCar(page);
-  await expect(checks(page).getByRole('listitem')).toHaveText([/Places\s*Every part has its place: 13 in all\s*Pass/, /Not checked yet\s*Collisions, clearances, wheelbase and gear mesh\s*Not checked/]);
+  await expect(checks(page).getByRole('listitem')).toHaveText([
+    /Places\s*Every part has its place: 13 in all\s*Pass/,
+    /Collisions\s*No two parts run into each other\s*Clearance\s*mm\s*Pass/,
+    /Touching\s*Without an overlap: .*Chassis and Motor mount.*Pass/,
+    /Not checked yet\s*Wheelbase and gear mesh\s*Not checked/,
+  ]);
   await mode(page, 'Design').click();
   await expect(checks(page)).toHaveCount(0);
 

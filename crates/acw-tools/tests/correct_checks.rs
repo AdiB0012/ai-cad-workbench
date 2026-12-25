@@ -26,7 +26,8 @@ fn plan() -> SubmitPlanInput {
             { "id": "eye", "kind": "hole", "part": "wishbone", "feature": "eyes",
               "hole_kind": "plain", "min_mm": 3.15, "max_mm": 3.25 },
             { "id": "checks", "kind": "checks_pass", "part": "wishbone" },
-            { "id": "fits", "kind": "fits_target", "part": "nose" }
+            { "id": "fits", "kind": "fits_target", "part": "nose" },
+            { "id": "free", "kind": "no_collisions", "min_mm": 2 }
         ]
     }))
     .unwrap()
@@ -107,6 +108,8 @@ fn a_correction_follows_the_rules_of_a_plan() {
             json!({ "kind": "axis_distance" }),
             "only a clearance",
         ),
+        // What collides does so whatever the plan says (F-112).
+        ("free", json!({ "min_mm": 0 }), "move the parts"),
         // Nothing to correct: neither a range nor a face.
         ("checks", json!({ "min_mm": 1 }), "Only the user can accept"),
         ("fits", json!({ "max_mm": 256 }), "fix the part"),

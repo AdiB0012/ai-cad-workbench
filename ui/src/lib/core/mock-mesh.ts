@@ -183,7 +183,8 @@ export function partMeshes(
     const max: Vec3 = [min[0] + w, min[1] + h, depth];
     if (!placed) x += w + GAP_MM;
     const marked = holeMarks(part, extrude.id, min, max, parameters);
-    boxes.set(part.id, { feature: extrude.id, min, max, holes: new Map(marked.map(({ name, hole }) => [name, hole])) });
+    const bought: NonNullable<MockBox['bought']> = [];
+    boxes.set(part.id, { feature: extrude.id, min, max, holes: new Map(marked.map(({ name, hole }) => [name, hole])), bought });
     // The box shows no rounding, but the shape is another one, as in the core.
     const rounding = part.features
       .filter((f) => f.kind === 'fillet' && !f.suppressed)
@@ -201,10 +202,12 @@ export function partMeshes(
         const side = [`${placed.id}[${at.id}].outer`];
         const faces = [[`${placed.id}[${at.id}].bottom`], [`${placed.id}[${at.id}].top`], side, side, side, side];
         bodies.push(meshOf(placed.id, low, top, faces, true));
+        bought.push({ item: `${placed.id}[${at.id}]`, min: low, max: top, faces: faces.map(([name]) => name!) });
       }
     }
     for (const { id, low, high } of componentBoxes(part, kept, [min[0] + w / 2, min[1] + h / 2, depth], parameters)) {
       bodies.push(meshOf(id, low, high, componentFaces(id), true));
+      bought.push({ item: id, min: low, max: high, faces: componentFaces(id).map(([name]) => name!) });
     }
     return { part: part.id, state: 'ready', bodies, error: null };
   });
@@ -298,6 +301,8 @@ export interface MockBox {
   max: Vec3;
   /** The holes marked on it, by the names of their walls. */
   holes?: ReadonlyMap<string, MockHole>;
+  /** The bought parts in it, each with the names of its faces (F-401, F-404). */
+  bought?: { item: string; min: Vec3; max: Vec3; faces: string[] }[];
 }
 
 /** The faces of a box by name: the axis it faces along, and which way. */
@@ -331,7 +336,7 @@ export function mockSide(box: MockBox, name: string): [0 | 1 | 2, 1 | -1] | unde
 }
 
 /** A box in space, from `min` to `max`. */
-interface Region {
+export interface Region {
   min: Vec3;
   max: Vec3;
 }
@@ -345,7 +350,7 @@ interface Named extends Region {
 }
 
 /** `region` where a part that stands at `pose` has it. The mocked parts turn by quarter turns, so a box stays one. */
-function placed({ min, max }: Region, pose: Pose | null): Region {
+export function placed({ min, max }: Region, pose: Pose | null): Region {
   if (!pose) return { min, max };
   const ends = [min, max].map((v) => pose.rotation.map((row, i) => row.reduce((sum, c, j) => sum + c * v[j]!, pose.move_mm[i]!)));
   const side = (pick: (a: number, b: number) => number) => [0, 1, 2].map((i) => rounded(pick(ends[0]![i]!, ends[1]![i]!))) as Vec3;

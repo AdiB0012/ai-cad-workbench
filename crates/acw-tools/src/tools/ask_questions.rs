@@ -46,7 +46,7 @@ impl Tool for AskQuestions {
         risk: Risk::Safe,
         executor: &[Runs::Core],
         fit_critical: false,
-        summary: "Asks the user at most 3 focused questions (F-203). The turn ends and waits for the answers.",
+        summary: "Asks the user (F-203). The turn ends and waits for the answers.",
         requirements: &["F-203"],
         errors: &[ErrorCode::InvalidInput],
     };

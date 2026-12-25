@@ -18,6 +18,7 @@ use serde_json::Value;
 
 use super::Gate;
 use super::checks::{Failed, check_error, core_error};
+use super::collisions::PairsQuestion;
 use super::orientation::{self, ways_key};
 use crate::error::{ErrorCode, ToolError};
 
@@ -41,9 +42,12 @@ pub enum Method {
     Check,
     /// As [`super::Geometry::query`].
     Query,
+    /// As [`super::Geometry::collide`].
+    Collide,
 }
 
-/// What the worker is asked about one part, with the part as it is then.
+/// What the worker is asked about one part, or about pairs of them, with the
+/// parts as they are then.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Question {
     part: String,
@@ -63,6 +67,8 @@ enum About {
     /// The ways to lay the part on the plate, or the one on `face`, kept
     /// under `key` (F-506).
     Ways { key: String, face: Option<String> },
+    /// What these pairs of placed parts come to (F-112).
+    Collisions(PairsQuestion),
 }
 
 impl Question {
@@ -107,6 +113,15 @@ impl Question {
         }
     }
 
+    /// What `call` asks about some pairs, of which `part` is in the first.
+    pub(super) fn collisions(part: &str, pairs: PairsQuestion, call: Value) -> Self {
+        Self {
+            part: part.to_string(),
+            about: About::Collisions(pairs),
+            call,
+        }
+    }
+
     pub fn part(&self) -> &str {
         &self.part
     }
@@ -115,6 +130,7 @@ impl Question {
         match self.about {
             About::Checks { .. } => Method::Check,
             About::Ways { .. } => Method::Query,
+            About::Collisions(_) => Method::Collide,
         }
     }
 
@@ -134,6 +150,9 @@ impl Gate {
     /// Whether `state` would ask `question` now: its part is as it was then,
     /// is made for the same limits, and nobody has the answer yet.
     pub fn still_asked(&mut self, state: &ProjectState, question: &Question) -> bool {
+        if let About::Collisions(pairs) = &question.about {
+            return self.still_asks_pairs(state, pairs);
+        }
         let part = question.part.as_str();
         let (Ok(request), Ok(limits)) = (self.wanted(state, part), Self::limits_now(state, part))
         else {
@@ -164,6 +183,8 @@ impl Gate {
                     && ways_key(&request, &limits, face.as_deref()) == *key
                     && !matches!(self.ways.get(key), Some(Ok(_)))
             }
+            // Answered above: they are about no one part.
+            About::Collisions(_) => false,
         }
     }
 
@@ -174,6 +195,9 @@ impl Gate {
         question: &Question,
         answer: Result<Value, ToolError>,
     ) -> Result<(), ToolError> {
+        if let About::Collisions(pairs) = &question.about {
+            return self.pairs_answered(pairs, answer);
+        }
         let part = question.part.as_str();
         let answer = answer.map_err(|err| check_error(part, err));
         match &question.about {
@@ -219,6 +243,7 @@ impl Gate {
                 }
                 failed.map_or(Ok(()), Err)
             }
+            About::Collisions(_) => Ok(()),
         }
     }
 }

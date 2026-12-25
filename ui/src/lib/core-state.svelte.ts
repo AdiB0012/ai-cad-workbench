@@ -10,6 +10,7 @@ import type {
   ChatMessage,
   CheckName,
   ChatsView,
+  CollisionsView,
   ChatView,
   Commands,
   CostsView,
@@ -74,6 +75,7 @@ import type {
   TreeSection,
   WindowInfo,
 } from './core';
+import { NO_COLLISIONS } from './collisions';
 import { learnNames } from './names.svelte';
 import { planOf, samePlan, tidy, type PlanChange } from './project-plan';
 import { Timeline } from './timeline.svelte';
@@ -109,6 +111,8 @@ export class CoreState {
   skeleton = $state<ElementView[]>([]);
   /** Where the parts stand in the project (F-111): the core's places slice. */
   places = $state<PlaceView[]>([]);
+  /** Which placed parts run into each other (F-112): the core's collisions slice. */
+  collisions = $state<CollisionsView>(NO_COLLISIONS);
   /** How each part lies on the plate it is made for (F-506, F-801): the core's plates slice. */
   plates = $state<OnPlate[]>([]);
   /** The parts' sizes and masses, and what they are together (F-600): the core's analysis slice. */
@@ -398,6 +402,7 @@ export class CoreState {
     if (set.bought !== undefined) this.bought = set.bought;
     if (set.skeleton !== undefined) this.skeleton = set.skeleton;
     if (set.places !== undefined) this.places = set.places;
+    if (set.collisions !== undefined) this.collisions = set.collisions;
     if (set.plates !== undefined) this.plates = set.plates;
     if (set.analysis !== undefined) this.analysis = set.analysis;
     if (set.plan !== undefined) this.plan = set.plan;

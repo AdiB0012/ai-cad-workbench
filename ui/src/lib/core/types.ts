@@ -436,6 +436,8 @@ export interface Slices {
   skeleton: ElementView[];
   /** The places the parts stand at, by name (F-111). A part in no place is not in it. */
   places: PlaceView[];
+  /** Which placed parts run into each other or come too near (F-112). */
+  collisions: CollisionsView;
   /** How each part lies on its target's plate (F-506, F-801). A part without a target that can be used is not in it. */
   plates: OnPlate[];
   /** The parts' sizes and masses, and what they are together (F-600). */
@@ -1293,6 +1295,57 @@ export interface PlaceView {
   intent: IntentView | null;
 }
 
+/** One of two things that meet: a placed part's body, or a bought part in it (F-112). */
+export interface CollisionSide {
+  place: string;
+  part: string;
+  /** The bought part, such as `screws[a]`, or `null` for the part's body. */
+  item: string | null;
+  /** The body, by its id, since a part may hold several; `null` for a bought part. */
+  body: string | null;
+  /** Its faces there, the one with the most to do with it first. */
+  faces: string[];
+}
+
+/**
+ * Two things that do not go together: they share room, or stand nearer to
+ * each other than the clearance. With one place on both sides, it is a
+ * bought part in the way of its own part, at every place of that. Every
+ * point is in the project's space.
+ */
+export type Collision = { a: CollisionSide; b: CollisionSide } & (
+  | {
+      kind: 'overlap';
+      /** How much they share in all, which may be several pieces. */
+      volume_mm3: number;
+      /** The largest piece, the longest side first, how deep the one is in the other there, and its middle. */
+      size_mm: Vec3;
+      deep_mm: number;
+      at_mm: Vec3;
+      /** The display mesh of all pieces, by handle, and where that stands. */
+      shape: { mesh: string; pose: Pose } | null;
+    }
+  | { kind: 'close'; gap_mm: number; from_mm: Vec3; to_mm: Vec3 }
+);
+
+/** How the placed parts go together, as far as they were compared (F-112). */
+export interface CollisionsView {
+  /** `nothing`: no part has a place. */
+  state: 'nothing' | 'checking' | 'checked';
+  /** The air the user wants between two parts, or `null` when only overlaps count. */
+  clearance_mm: number | null;
+  /** The overlaps, the largest first, then the gaps, the smallest first. */
+  findings: Collision[];
+  /** What touches: that is as it should be. */
+  touching: { a: CollisionSide; b: CollisionSide }[];
+  not_compared: { places: string[]; message: string }[];
+  /** How many pairs are near enough to be compared, and how many of them wait. */
+  pair_count: number;
+  waiting_count: number;
+  /** The placed parts that wait for their rebuild. */
+  waiting_parts: string[];
+}
+
 /** A part on the plate it is made for (F-506, F-801, F-802). */
 export interface OnPlate {
   part: string;
@@ -2012,7 +2065,7 @@ export interface PlanParameter {
 /** One check the core measures in Verify (F-204, AD-18). The fields beyond `id`, `kind` and `part` depend on the kind. */
 export interface PlanAssertion {
   id: string;
-  kind: 'size' | 'hole' | 'clearance' | 'axis_distance' | 'checks_pass' | 'fits_target';
+  kind: 'size' | 'hole' | 'clearance' | 'axis_distance' | 'checks_pass' | 'fits_target' | 'no_collisions';
   part?: string;
   axis?: 'X' | 'Y' | 'Z';
   /** hole: the feature that makes the holes. */
