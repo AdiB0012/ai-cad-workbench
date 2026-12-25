@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: probe-acw-211
+  group: probe-acw-211-${{ github.sha }}
   cancel-in-progress: true
 env:
   CARGO_TERM_COLOR: always
@@ -37,7 +37,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        run: [all-1, all-2, busy]
+        run: [all-1, all-2, speed]
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -53,8 +53,13 @@ jobs:
       - name: As on a commit
         if: matrix.run != 'busy'
         run: python tools/run_tests.py commit --kind ui
-      - name: Labels and views on a busy computer
-        if: matrix.run == 'busy'
+      - name: Time limits, alone
+        if: matrix.run == 'speed'
         working-directory: ui
         shell: bash
-        run: npx playwright test labels views keyboard collisions costs --workers=10 --repeat-each=6 --reporter=list
+        run: npx playwright test -g "within 100 ms|cost a frame|Stop reaches" --workers=1 --repeat-each=12 --reporter=list
+      - name: Time limits, beside a second window
+        if: always() && matrix.run == 'speed'
+        working-directory: ui
+        shell: bash
+        run: npx playwright test chat labels explode next-step --workers=2 --repeat-each=4 --reporter=list
