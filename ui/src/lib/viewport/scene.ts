@@ -32,6 +32,7 @@ import type { Spread } from './apart.svelte';
 import { ClashLayer, type ClashDrawing } from './clash';
 import { Cover } from './cover';
 import { GhostLayer } from './ghost';
+import { inTheWay, type StandingBody } from './hiding';
 import type { Point } from './label-places';
 import { MarkLayer, type Marks } from './marks';
 import { edgeLines, LIGHTER_SHARE, type ParsedMesh, type SmoothLines } from './mesh';
@@ -908,7 +909,7 @@ export class ViewportScene {
     if (this.transparent) {
       return true;
     }
-    const reach = 1 - (COVER_SLACK_PX * 2 * Math.tan((this.camera.fov * Math.PI) / 360)) / this.renderer.domElement.clientHeight;
+    const reach = this.reach;
     const section = this.section;
     const gone = section ? (share: number) => eye[section.axis] + share * way[section.axis] > section.at : undefined;
     const before = this.shown().filter(([key, d]) => (!ghost && key === body) || !(d.waiting || this.replaced.has(key)));
@@ -916,6 +917,37 @@ export class ViewportScene {
       const back = group.matrixWorld.clone().invert();
       return this.coverOf(parsed).crosses(eye.clone().applyMatrix4(back).toArray(), point.clone().applyMatrix4(back).toArray(), reach, gone);
     });
+  }
+
+  /** Up to which share of the way to a point something in front of it counts as covering it. */
+  private get reach(): number {
+    return 1 - (COVER_SLACK_PX * 2 * Math.tan((this.camera.fov * Math.PI) / 360)) / this.renderer.domElement.clientHeight;
+  }
+
+  /**
+   * The bodies in view that hide too much of the ghost's bodies `keys`,
+   * those of one part, from where the camera looks now (F-205). Those that
+   * `through` names are see-through already and hide nothing, nor does a
+   * part that waits for its rebuild.
+   */
+  hiding(keys: ReadonlySet<string>, through: ReadonlySet<string>): string[] {
+    const standing = (key: string, { group, parsed }: { group: Group; parsed: ParsedMesh }): StandingBody => ({ key, mesh: parsed, matrix: group.matrixWorld });
+    const part = [...keys].flatMap((key) => {
+      const body = this.ghost.body(key);
+      return body ? [standing(key, body)] : [];
+    });
+    const others = this.shown().filter(([key, { waiting }]) => !waiting && !through.has(key));
+    const section = this.section;
+    return inTheWay(
+      part,
+      others.map(([key, drawn]) => standing(key, drawn)),
+      {
+        eye: this.camera.position,
+        reach: this.reach,
+        cut: (point) => section !== null && point[section.axis] > section.at,
+        coverOf: (mesh) => this.coverOf(mesh),
+      },
+    );
   }
 
   /** Where `spot` lies on the canvas, in CSS pixels, or `null` off it. */

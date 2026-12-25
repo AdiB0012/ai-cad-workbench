@@ -1,8 +1,9 @@
 // When the view frames parts by itself (F-109, docs/architecture.md,
 // "Viewport"): the first time each part shows a shape, saved or as a
-// preview. The camera is the user's otherwise, so what they do with it
-// ends that. It says which parts to frame and moves no camera, so it can be
-// tested without WebGL.
+// preview, and when a change pushes out of the picture what it held. The
+// camera is the user's otherwise, so what they do with it ends that. It
+// says which parts to frame and moves no camera, so it can be tested
+// without WebGL.
 
 /** Whether all of `parts` that shows is inside the picture. */
 export type Whole = (parts: string[]) => boolean;
@@ -63,8 +64,30 @@ export class Framing {
     this.framed = [];
   }
 
-  /** The parts to frame now that the model shows `parts`; `building` says whether some still wait for a rebuild. */
-  showModel(parts: Iterable<string>, building: boolean, whole: Whole): string[] {
+  /** The user put the view where it is: they moved it since the app last framed something. */
+  get users(): boolean {
+    return this.placed;
+  }
+
+  /**
+   * The change the view moved for was rejected, and the view is back where
+   * it was before: as if the change had never shown. `users` says that the
+   * user had put it there.
+   */
+  undone(users: boolean): void {
+    for (const part of this.seen) {
+      if (!this.saved.has(part)) this.seen.delete(part);
+    }
+    this.fitted();
+    if (users) this.move();
+  }
+
+  /**
+   * The parts to frame now that the model shows `parts`; `building` says
+   * whether some still wait for a rebuild, and `held` which ones the picture
+   * held whole until now.
+   */
+  showModel(parts: Iterable<string>, building: boolean, whole: Whole, held: string[] = []): string[] {
     this.model = new Set(parts);
     for (const part of this.model) this.saved.add(part);
     if (this.opening) {
@@ -75,24 +98,43 @@ export class Framing {
     // A part that comes back, as with an undo, has shown before. A shape made
     // by hand shows at once: there was no wait to move the view in.
     const first = [...this.model].filter((part) => !this.seen.has(part));
-    return this.next([...first, ...this.drafted()], first.length > 0 || !this.moved, whole);
+    const next = this.next([...first, ...this.drafted()], first.length > 0 || !this.moved, whole);
+    return next.length > 0 ? next : this.outgrown(held, whole);
   }
 
-  /** The parts to frame now that the ghost shows `parts`. */
-  showGhost(parts: Iterable<string>, whole: Whole): string[] {
+  /** The parts to frame now that the ghost shows `parts`; `held` are those the picture held whole until now. */
+  showGhost(parts: Iterable<string>, whole: Whole, held: string[] = []): string[] {
     this.ghost = new Set(parts);
-    return this.next(this.drafted(), !this.moved, whole);
+    const next = this.next(this.drafted(), !this.moved, whole);
+    return next.length > 0 ? next : this.outgrown(held, whole);
   }
 
   /**
    * The parts to frame again now that the picture has another shape: those
-   * framed last, when some of them no longer shows. A saved part is framed
-   * again only while its project opens.
+   * framed last, when some of them no longer shows, and what the picture
+   * `held` until now, when it cuts a part that a waiting change alters. A
+   * saved part is framed again only while its project opens.
    */
-  resized(whole: Whole): string[] {
+  resized(whole: Whole, held: string[] = []): string[] {
     const drafted = this.drafted();
     const parts = this.framed.filter((part) => this.opening || drafted.includes(part));
-    return this.placed || parts.length === 0 || whole(parts) ? [] : parts;
+    if (!this.placed && parts.length > 0 && !whole(parts)) return parts;
+    const altered = held.filter((part) => this.ghost.has(part) && this.model.has(part));
+    return altered.length === 0 || whole(altered) ? [] : this.outgrown(held, whole);
+  }
+
+  /**
+   * All that the picture `held`, when a change made some of it too large for
+   * it or moved it away, as a motor does that is put on a plate. So the view
+   * steps back and loses nothing. A view the user moved since the start of
+   * what is under way stays, and so does one that did not hold the part
+   * before, such as one close to a hole.
+   */
+  private outgrown(held: string[], whole: Whole): string[] {
+    if (this.moved || held.length === 0 || whole(held)) return [];
+    this.fitted();
+    this.framed = held;
+    return held;
   }
 
   /** The ghost's parts that the model has no shape of yet. */
