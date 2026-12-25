@@ -286,6 +286,29 @@ test('in the smallest window the header keeps one row, and in a narrower one the
   await expect(palette(page)).toBeVisible();
 });
 
+test('over the plan of a project the header and the status bar keep one row too (F-901)', async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 640 });
+  await openProject(page, 'rc-f1');
+  await status(page).getByRole('button', { name: 'EN', exact: true }).click();
+  await expect(header(page).getByRole('navigation').getByRole('button')).toHaveText(['Plan', 'Arbeitsbereich']);
+  await expect(status(page)).toContainText('Diesen Monat:');
+  const spaced = (by: string) => header(page).evaluate((bar, by) => bar.querySelectorAll<HTMLElement>('*').forEach((part) => (part.style.letterSpacing = by)), by);
+  for (const by of ['', '1px']) {
+    await spaced(by);
+    for (const width of [1024, 1280]) {
+      await page.setViewportSize({ width, height: 640 });
+      expect((await header(page).boundingBox())!.height, `${width} px ${by}`).toBeLessThan(56);
+      expect((await status(page).boundingBox())!.height, `${width} px ${by}`).toBeLessThan(36);
+    }
+  }
+  // The workspace has the plan's tab beside its modes, with the longest words of them.
+  await page.setViewportSize({ width: 1024, height: 640 });
+  await header(page).getByRole('button', { name: 'Arbeitsbereich' }).click();
+  await expect(header(page).getByRole('navigation').getByRole('button')).toHaveCount(5);
+  await spaced('1px');
+  expect((await header(page).boundingBox())!.height).toBeLessThan(56);
+});
+
 test('the search and the status bar speak German', async ({ page }) => {
   await openProject(page, 'car');
   await status(page).getByRole('button', { name: 'EN', exact: true }).click();

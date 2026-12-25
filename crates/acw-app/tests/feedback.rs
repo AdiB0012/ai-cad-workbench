@@ -1,8 +1,9 @@
 //! The flow "Print feedback" (spec section 2, R1; UC-09), end to end
 //! through the app's IPC with the real geometry worker: a printed part that
 //! does not fit, the user's report, the app's correction and the reprint of
-//! what is outdated (F-904, AC-17). No AI takes part: the report is the
-//! user's word, and the rules engine works out the correction (AD-04).
+//! what is outdated (F-904, AC-17), also in the next session, which opens
+//! with the project's plan (F-901, AC-20). No AI takes part: the report is
+//! the user's word, and the rules engine works out the correction (AD-04).
 //!
 //! The test needs the worker's Python in `ACW_PYTHON` (tests/rebuild.rs says
 //! how to get it). `python tools/run_tests.py feedback` finds or stages one
@@ -184,6 +185,100 @@ fn a_hole_too_tight_is_corrected_in_the_part_and_the_reprint_fits() {
         (&json!("front"), &json!("too_tight"), &json!(4.1)),
         "{mount}"
     );
+    run.stop();
+}
+
+/// AC-20: a new session opens the project with its plan, every part at its
+/// true status, and an edit puts a printed part on the reprint list with the
+/// edit's name. The window's own test shows the page
+/// (`ui/tests/start-page.spec.ts`).
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn a_new_session_opens_with_the_plan_and_what_to_print_again() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let run = window::start(dir.path(), None);
+    for part in ["mount", "arm", "lid"] {
+        plate(&run, part, &[("front", "M3", [15.0, 20.0])]);
+    }
+    run.edit(
+        "set_project_plan",
+        json!({
+            "items": [
+                { "id": "coupon", "name": "Print the fit coupon", "task": true, "done": true },
+                { "id": "nose" },
+                { "id": "mount", "needs": ["coupon"] },
+                { "id": "lid", "needs": ["mount"] },
+                { "id": "arm", "needs": ["mount"] }
+            ],
+            "questions": [
+                { "id": "tip", "question": "Is the tip soft?", "proposal": "Yes, of TPU", "blocks": ["nose"] }
+            ]
+        }),
+    );
+    let fits = json!([{ "feature": "front", "fit": "fits" }]);
+    let first = print(&run, "mount");
+    report(&run, first, fits);
+    print(&run, "arm");
+    checked(&run, "lid");
+    run.close_for_good();
+    run.stop();
+
+    let run = window::launch(dir.path(), None);
+    let folder = run.project.to_str().unwrap().to_string();
+    run.invoke("project_open", json!({ "folder": &folder }))
+        .unwrap();
+    checked(&run, "lid");
+    let plan = |run: &Run| {
+        let plan = run.slices()["plan"].clone();
+        let status = |item: &Value| (item["id"].clone(), item["status"].clone());
+        let items = plan["items"].as_array().unwrap().iter().map(status);
+        (items.collect::<Vec<_>>(), plan["next"].clone())
+    };
+    let kept = (
+        vec![
+            (json!("coupon"), Value::Null),
+            (json!("nose"), json!("planned")),
+            (json!("mount"), json!("fit_confirmed")),
+            (json!("lid"), json!("checked")),
+            (json!("arm"), json!("printed")),
+        ],
+        // How the arm fits is asked first. The nose waits for an answer.
+        json!(["arm", "lid"]),
+    );
+    assert_eq!(plan(&run), kept);
+    let recent = run.slices()["recent"]["items"][0].clone();
+    assert!(recent["opened_before"].is_string(), "{recent}");
+
+    // The user makes the mount thicker.
+    run.edit(
+        "set_feature",
+        json!({ "part": "mount", "id": "body", "set": { "distance_mm": 12 } }),
+    );
+    checked(&run, "mount");
+    let reprint = |run: &Run| {
+        let parts = run.slices()["parts"].clone();
+        let parts = parts.as_array().unwrap();
+        let old = parts.iter().filter(|p| p["lifecycle"]["outdated"] == true);
+        old.map(|p| (p["id"].clone(), p["prints"][0]["outdated_by"].clone()))
+            .collect::<Vec<_>>()
+    };
+    let changed = [(json!("mount"), json!("set_feature"))];
+    assert_eq!(reprint(&run), changed);
+    assert_eq!(plan(&run).1, json!(["arm", "mount", "lid"]));
+    let based_on = run.slices()["project"]["revision"].clone();
+    run.invoke("edit_undo", json!({ "based_on": based_on }))
+        .unwrap();
+    assert_eq!((reprint(&run), plan(&run)), (Vec::new(), kept));
+
+    // The session after it knows both, too.
+    let based_on = run.slices()["project"]["revision"].clone();
+    run.invoke("edit_redo", json!({ "based_on": based_on }))
+        .unwrap();
+    run.invoke("project_close", json!({})).unwrap();
+    run.invoke("project_open", json!({ "folder": &folder }))
+        .unwrap();
+    checked(&run, "mount");
+    assert_eq!(reprint(&run), changed);
     run.stop();
 }
 

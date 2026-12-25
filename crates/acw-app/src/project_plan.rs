@@ -73,6 +73,7 @@ pub fn view(plan: &ProjectPlan, parts: &[PartView]) -> ProjectPlanView {
         part(id).map(|part| PartAt {
             status: part.lifecycle.status,
             busy: is_busy(&part.lifecycle),
+            to_try_on: part.prints.iter().any(|p| p.asks && !p.outdated),
         })
     });
     ProjectPlanView {

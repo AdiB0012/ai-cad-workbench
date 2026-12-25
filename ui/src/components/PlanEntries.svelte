@@ -42,6 +42,7 @@
     shown,
     marks,
     more,
+    picked = $bindable(null),
     onchange,
     onrename,
   }: {
@@ -56,6 +57,8 @@
     marks?: Marks;
     /** What else an open entry offers. */
     more?: Snippet<[PlanItemView]>;
+    /** The open entry, by its id. */
+    picked?: string | null;
     onchange: (change: PlanChange, label: string) => void;
     /** Gives a part of the project another name. Without it such a part keeps its name here. */
     onrename?: (id: string, name: string) => void;
@@ -65,7 +68,6 @@
   const actions = getContext<Actions>('actions');
   const uid = $props.id();
 
-  let picked = $state<string | null>(null);
   /** The open entry, while the plan has it. */
   const open = $derived(plan.items.some((item) => item.id === picked) ? picked : null);
 
