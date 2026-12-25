@@ -24,6 +24,7 @@ import traceback
 from collections.abc import Sequence
 from dataclasses import dataclass
 
+import numpy as np
 from OCP.BRep import BRep_Tool
 from OCP.BRepAdaptor import BRepAdaptor_Curve
 from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeWire
@@ -44,12 +45,17 @@ from OCP.TopAbs import TopAbs_FORWARD, TopAbs_REVERSED
 from OCP.TopoDS import TopoDS, TopoDS_Edge, TopoDS_Face, TopoDS_Shape, TopoDS_Solid, TopoDS_Wire
 
 from acw_geometry import stitch
-from acw_geometry.match import Matched, edges_round, match, outline
+from acw_geometry.match import Matched, crosses_itself, edges_round, match, outline
 from acw_geometry.stitch import TOLERANCE_MM
 from acw_geometry.swing import Swing, worst_swing
 
 # How many points on each curve of a section say how far apart two sections lie.
 SPREAD = 16
+# Where a smooth loft is looked at for a surface that crosses itself: rings in
+# each gap, and points round each ring, with at least so many on each face.
+HEIGHTS = 15
+AROUND = 64
+AROUND_FACE = 8
 
 
 class LoftError(Exception):
@@ -71,6 +77,15 @@ class DoublesBack(LoftError):
     def __init__(self, before: int, at: int, after: int) -> None:
         super().__init__("the sections run back past each other")
         self.before, self.at, self.after = before, at, after
+
+
+class RunsThroughItself(LoftError):
+    """A smooth surface crosses itself between section `gap` and the next one,
+    counted from 0."""
+
+    def __init__(self, gap: int) -> None:
+        super().__init__("the loft runs through itself")
+        self.gap = gap
 
 
 @dataclass
@@ -266,6 +281,29 @@ def _swing(surfaces: Sequence[Geom_BSplineSurface], at: Sequence[float]) -> Swin
         return None
 
 
+def _crossing(surfaces: Sequence[Geom_BSplineSurface], at: Sequence[float]) -> int | None:
+    """The first gap between two sections where the surface runs through
+    itself, or None. A thin loft can swing out so far that its two long sides
+    pass through each other. A ring round the loft crosses itself there."""
+    count = max(AROUND_FACE, AROUND // len(surfaces))
+    for gap, (near, far) in enumerate(zip(at, at[1:], strict=False)):
+        for k in range(1, HEIGHTS + 1):
+            along = near + (far - near) * k / (HEIGHTS + 1)
+            ring = []
+            for surface in surfaces:
+                first, last = surface.UKnot(1), surface.UKnot(surface.NbUKnots())
+                for i in range(count):
+                    point = surface.Value(first + (last - first) * i / count, along)
+                    ring.append((point.X(), point.Y(), point.Z()))
+            points = np.array(ring)
+            points -= points.mean(axis=0)
+            # Seen square to the plane that the ring lies in, or nearly so.
+            _, _, axes = np.linalg.svd(points, full_matrices=False)
+            if crosses_itself(points @ axes[:2].T):
+                return gap
+    return None
+
+
 def straight_loft(wires: Sequence[TopoDS_Wire], asked: Sequence[TopoDS_Edge]) -> Loft:
     """The kernel's loft through closed wires, with straight sides from each
     one to the next and a flat cap at each end. `asked` as in `smooth_loft`."""
@@ -332,6 +370,8 @@ def smooth_loft(wires: Sequence[TopoDS_Wire], start: gp_Pln, end: gp_Pln,
             stitch.ints([section.Multiplicity(i) for i in across]), mults, section.Degree(), 3)
         surfaces.append(surface)
         faces.append(stitch.side(surface, firsts[k], lasts[k], rails[k], rails[(k + 1) % count]))
+    if not matched.kernels and (gap := _crossing(surfaces, at)) is not None:
+        raise RunsThroughItself(gap)
 
     try:
         caps = [stitch.cap(start, firsts, TopAbs_REVERSED), stitch.cap(end, lasts, TopAbs_FORWARD)]

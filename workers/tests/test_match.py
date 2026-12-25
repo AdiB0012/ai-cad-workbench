@@ -206,6 +206,44 @@ def test_profiles_too_unlike_are_named_with_what_helps(ruled: bool) -> None:
         "their own")
 
 
+# ---- Lofts that run through themselves ------------------------------------
+
+
+def test_a_smooth_loft_whose_long_sides_pass_through_each_other_is_refused() -> None:
+    # Between the two rectangles the smooth surface swings in by more than
+    # half of their 2 mm. A solid with a volume and a closed mesh comes of it.
+    sections = [ROUND, flat(40, 2), flat(40, 2), ROUND]
+    err = stops(part(*through(sections)))
+    assert (err.code, err.detail) == (
+        "KERNEL_FAILED",
+        "the loft runs through itself between 's1' and 's2'; give it straight sides, or make it "
+        "as lofts that meet at these two")
+    # What it advises makes the loft.
+    assert volume(through(sections, ruled=True)) > 0
+    for piece in (sections[:2], sections[1:3], sections[2:]):
+        assert volume(through(piece)) > 0
+    # Twice as thick, the same swing leaves a wall.
+    assert volume(through([ROUND, flat(40, 4), flat(40, 4), ROUND])) > 0
+
+
+def test_a_straight_loft_through_a_plane_that_cuts_a_profile_says_so() -> None:
+    corners = [(35.2, 5.0), (51.7, -3.5), (50.8, 15.1)]
+    leaning = [
+        line("s", [8.9, -24.0], [-0.8, 1.1]), arc("e", [-0.8, 1.1], [-5.8, 3.4], [-8.0, -1.7]),
+        line("n", [-8.0, -1.7], [1.6, -26.8]), arc("w", [1.6, -26.8], [6.6, -29.0], [8.9, -24.0])]
+
+    def between(offset: float) -> dict[str, Any]:
+        return part(sketch("a", outline(corners)),
+                    sketch("b", leaning, plane="YZ", offset_mm=offset), loft("l", ["a", "b"]))
+
+    err = stops(between(41.8))
+    assert (err.code, err.detail) == (
+        "KERNEL_FAILED",
+        "the loft runs through itself; the plane of 'b' cuts through 'a', so move or turn one "
+        "of them until it does not")
+    assert main(rebuild_part(between(60.0)))["volume_mm3"] > 0
+
+
 # ---- The places of the cuts ------------------------------------------------
 
 

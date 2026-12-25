@@ -74,10 +74,12 @@ class Unlike(Exception):
 class Matched:
     """The profiles cut into the same number of edges, one ring for each, all
     the same way round: edge k of every ring belongs to one side of the loft.
-    `sources[k]` is the edge of the first wire that edge k was cut from."""
+    `sources[k]` is the edge of the first wire that edge k was cut from.
+    `kernels` says that the match is the kernel's."""
 
     rings: list[list[TopoDS_Edge]]
     sources: list[TopoDS_Edge]
+    kernels: bool
 
 
 def match(wires: Sequence[TopoDS_Wire]) -> Matched:
@@ -145,7 +147,7 @@ def _by_kernel(wires: Sequence[TopoDS_Wire]) -> Matched | None:
         if source is None:
             return None
         sources.append(source)
-    return Matched(rings, sources)
+    return Matched(rings, sources, True)
 
 
 def _senses(rings: Sequence[Sequence[TopoDS_Edge]]) -> list[int]:
@@ -199,7 +201,7 @@ def _by_length(wires: Sequence[TopoDS_Wire]) -> Matched:
         corners[0] = [rings[0].start]
     pieces = [_cut(ring, places) for ring, places in zip(rings, _places(corners), strict=True)]
     matched = Matched([[piece for piece, _ in ring] for ring in pieces],
-                      [source for _, source in pieces[0]])
+                      [source for _, source in pieces[0]], False)
     for gap, (near, far) in enumerate(zip(matched.rings, matched.rings[1:], strict=False)):
         if _crossing(near, far):
             raise Unlike(gap)
@@ -425,7 +427,7 @@ def _crossing(near: Sequence[TopoDS_Edge], far: Sequence[TopoDS_Edge]) -> bool:
     axes = np.array([[way.X(), way.Y(), way.Z()]
                      for way in (plane.XDirection(), plane.YDirection())])
     a, b = (_points(ring) @ axes.T for ring in (near, far))
-    return any(_crosses_itself(a + (b - a) * share) for share in ACROSS)
+    return any(crosses_itself(a + (b - a) * share) for share in ACROSS)
 
 
 def _points(ring: Sequence[TopoDS_Edge]) -> Floats:
@@ -439,7 +441,23 @@ def _points(ring: Sequence[TopoDS_Edge]) -> Floats:
     return np.array(out)
 
 
-def _crosses_itself(points: Floats) -> bool:
+def cut_through(wires: Sequence[TopoDS_Wire]) -> tuple[int, int] | None:
+    """A profile, counted from 0, and the neighbour of it whose plane cuts
+    through it, or None. Straight sides between two profiles without notches
+    run through each other only where there is such a pair."""
+    rings = [edges_round(wire) for wire in wires]
+    for gap in range(len(rings) - 1):
+        for cut, by in ((gap, gap + 1), (gap + 1, gap)):
+            middle, area = outline(rings[by])
+            normal = area.Normalized()
+            base, way = ([v.X(), v.Y(), v.Z()] for v in (middle, normal))
+            off = (_points(rings[cut]) - base) @ way
+            if off.min() < -TOLERANCE_MM and off.max() > TOLERANCE_MM:
+                return cut, by
+    return None
+
+
+def crosses_itself(points: Floats) -> bool:
     """Whether two sides of a closed polygon cross, not only touch."""
     ends = np.roll(points, -1, axis=0)
 

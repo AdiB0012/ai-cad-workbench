@@ -105,8 +105,15 @@ from acw_geometry.component import generate as build_component
 from acw_geometry.facets import free_form, open_faces
 from acw_geometry.hollow import NoTube, NoWall, hollow
 from acw_geometry.kept import KEPT, keys
-from acw_geometry.loft import DoublesBack, LoftError, SamePlace, smooth_loft, straight_loft
-from acw_geometry.match import Unlike
+from acw_geometry.loft import (
+    DoublesBack,
+    LoftError,
+    RunsThroughItself,
+    SamePlace,
+    smooth_loft,
+    straight_loft,
+)
+from acw_geometry.match import Unlike, cut_through
 from acw_geometry.mesh import tessellate, write
 from acw_geometry.naming import (
     BuilderHistory,
@@ -887,6 +894,7 @@ def do_revolve(replay: Replay, f: dict[str, Any]) -> None:
 
 
 # What helps where the sides of a loft would run through each other.
+STRAIGHTER = "give it straight sides, or make it as lofts that meet at these two"
 NOTCHES = "loft the profiles without their notches, and cut those with a loft of their own"
 
 
@@ -932,6 +940,10 @@ def do_loft(replay: Replay, f: dict[str, Any]) -> None:
                            f"loft profiles {ids[err.gap]!r} and {ids[err.gap + 1]!r} are too "
                            f"unlike: the sides between them would run through each other; {NOTCHES}"
                            ) from err
+    except RunsThroughItself as err:
+        raise RebuildError("KERNEL_FAILED", fid,
+                           f"the loft runs through itself between {ids[err.gap]!r} and "
+                           f"{ids[err.gap + 1]!r}; {STRAIGHTER}") from err
     except (LoftError, Standard_Failure) as err:
         raise RebuildError("KERNEL_FAILED", fid, f"the loft failed: {err}") from err
     names = Names()
@@ -961,8 +973,11 @@ def do_loft(replay: Replay, f: dict[str, Any]) -> None:
         helps = NOTCHES
         if swing is not None:
             helps = (f"it swings out most between {ids[swing.gap]!r} and {ids[swing.gap + 1]!r}, "
-                     "so give it straight sides, or make it as two lofts that meet at one of "
-                     "these two")
+                     f"so {STRAIGHTER}")
+        elif (pair := cut_through(wires)) is not None:
+            cut, by = pair
+            helps = (f"the plane of {ids[by]!r} cuts through {ids[cut]!r}, so move or turn one "
+                     "of them until it does not")
         raise RebuildError("KERNEL_FAILED", fid, f"the loft runs through itself; {helps}")
     combine(replay, fid, f.get("body", "main"), f["operation"], tool, names)
 
