@@ -52,7 +52,7 @@ pub(crate) fn advise(
     let Some(field) = err.field.clone().filter(|_| entry.refusal(input).is_some()) else {
         return;
     };
-    spell_id(err, input, &field);
+    spell_id(err, entry.spec.name, input, &field, model);
     let shown = match (entry.spec.name, item(&field)) {
         (submit_plan::NAME, Some(("assertions", at))) => assertion::advise(err, input, at, model),
         ("add_sketch", Some(("entities", at))) => entity::advise(err, input, "entities", at, &[]),
@@ -144,9 +144,9 @@ fn and(names: &[String]) -> String {
 }
 
 /// How to write an id that breaks the rule for ids, such as `size_X`, and
-/// which items of its list need the same. Told only the rule, the local
-/// model of ACW-212 sent another id with the same capital letter.
-fn spell_id(err: &mut ToolError, input: &Value, field: &str) {
+/// which items of its list break it too. Told only the rule, the local model
+/// of ACW-212 sent another id with the same capital letter.
+fn spell_id(err: &mut ToolError, tool: &str, input: &Value, field: &str, model: &ProjectState) {
     let sent = input.pointer(&pointer(field)).and_then(Value::as_str);
     let Some(sent) = sent.filter(|id| !is_id(id)) else {
         return;
@@ -154,31 +154,77 @@ fn spell_id(err: &mut ToolError, input: &Value, field: &str) {
     if !err.message.starts_with(&format!("{sent:?} is not an id")) {
         return;
     }
+    // The items of its list, and the field that has the id in each: none in
+    // a list of ids.
     let list = item(field).and_then(|(list, at)| {
-        let name = field.strip_prefix(&format!("{list}[{at}]."))?;
-        Some((list, at, name, input[list].as_array()?))
+        let name = field.strip_prefix(&format!("{list}[{at}]"))?;
+        Some((list, at, name.trim_start_matches('.')))
     });
-    // An id that another item has already is not the one to write: the
-    // example shows a free one.
-    let taken = |id: &str| {
-        list.is_some_and(|(_, _, name, items)| name == "id" && items.iter().any(|i| i[name] == id))
+    let ids = match list {
+        Some((list, _, name)) => ids_of(input[list].as_array().map_or(&[], Vec::as_slice), name),
+        None => vec![Some(sent)],
     };
-    if let Some(id) = id_like(sent).filter(|id| !taken(id)) {
+    let (at, own) = list.map_or((0, true), |(_, at, name)| (at, name == "id"));
+    let id = if own {
+        own_spelling(&ids, at, &there(tool, field, input, model))
+    } else {
+        id_like(sent)
+    };
+    if let Some(id) = id {
         err.message.push_str(&format!(". Write {id:?}"));
     }
-    let Some((list, at, name, items)) = list else {
-        return;
-    };
-    let same: Vec<usize> = (at + 1..items.len())
-        .filter(|i| items[*i][name].as_str().is_some_and(|id| !is_id(id)))
+    let too: Vec<usize> = (at + 1..ids.len())
+        .filter(|i| ids[*i].is_some_and(|id| !is_id(id)))
         .collect();
-    if !same.is_empty() {
-        let needs = if same.len() == 1 { "needs" } else { "need" };
+    if let Some((list, _, name)) = list.filter(|_| !too.is_empty()) {
+        let of = if name.is_empty() {
+            String::new()
+        } else {
+            format!("the `{name}` of ")
+        };
         err.message.push_str(&format!(
-            ". The `{name}` of {} {needs} the same",
-            places(list, &same)
+            ". The same rule is broken by {of}{}",
+            places(list, &too)
         ));
     }
+}
+
+/// The text each item of `list` has as its `name`, or is itself when `name`
+/// is empty.
+fn ids_of<'v>(list: &'v [Value], name: &str) -> Vec<Option<&'v str>> {
+    list.iter()
+        .map(|item| if name.is_empty() { item } else { &item[name] })
+        .map(Value::as_str)
+        .collect()
+}
+
+/// The ids that the model has already where a call makes something new.
+fn there(tool: &str, field: &str, input: &Value, model: &ProjectState) -> Vec<String> {
+    match (tool, field) {
+        ("create_part", "part") => model.part_ids().map(str::to_string).collect(),
+        ("edit_sketch", field) if field.starts_with("upsert") => entities_of(input, model),
+        (tool, "id") if tool.starts_with("add_") => features_of(input, model)
+            .iter()
+            .filter_map(|feature| feature["id"].as_str().map(str::to_string))
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// The id at `at` as it was meant, if it is its own: no other of the `ids`
+/// says the same, and an id that only gets its spelling here is none that is
+/// `there`.
+fn own_spelling(ids: &[Option<&str>], at: usize, there: &[String]) -> Option<String> {
+    let sent = (*ids.get(at)?)?;
+    let id = id_like(sent)?;
+    let others = || ids.iter().enumerate().filter(|(i, _)| *i != at);
+    let free = if is_id(sent) {
+        others().all(|(_, other)| *other != Some(sent))
+    } else {
+        let mut others = others().filter_map(|(_, other)| id_like((*other)?));
+        others.all(|other| other != id) && !there.contains(&id)
+    };
+    free.then_some(id)
 }
 
 /// The id that `text` was meant to be: `plate_size_x` for `plate_size_X`.
@@ -281,13 +327,20 @@ fn left_of(usual: &Map<String, Value>, fields: &Map<String, Value>) -> Vec<Strin
         .collect()
 }
 
-/// The ids of the entities the sketch an `edit_sketch` call names has.
-fn entities_of(input: &Value, model: &ProjectState) -> Vec<String> {
-    let sketch = input["part"]
+/// The features of the part a call names.
+fn features_of<'m>(input: &Value, model: &'m ProjectState) -> &'m [Value] {
+    input["part"]
         .as_str()
         .and_then(|part| model.part(part))
         .and_then(|graph| graph["features"].as_array())
-        .and_then(|features| features.iter().find(|f| f["id"] == input["id"]));
+        .map_or(&[], Vec::as_slice)
+}
+
+/// The ids of the entities the sketch an `edit_sketch` call names has.
+fn entities_of(input: &Value, model: &ProjectState) -> Vec<String> {
+    let sketch = features_of(input, model)
+        .iter()
+        .find(|f| f["id"] == input["id"]);
     sketch
         .and_then(|sketch| sketch["entities"].as_array())
         .into_iter()

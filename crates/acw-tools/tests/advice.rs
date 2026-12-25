@@ -328,7 +328,7 @@ fn an_id_with_a_capital_letter_says_how_to_write_it() {
     assert_eq!(
         err.message,
         "\"plate_size_X\" is not an id: a lower-case letter, then a-z, 0-9 or _. Write \
-         \"plate_size_x\". The `id` of assertions[1] and assertions[3] need the same"
+         \"plate_size_x\". The same rule is broken by the `id` of assertions[1] and assertions[3]"
     );
     assert_eq!(err.example, Some(size("plate_size_x", "X")));
 
@@ -348,6 +348,30 @@ fn an_id_with_a_capital_letter_says_how_to_write_it() {
     let err = refused(planned(&input));
     assert!(err.message.ends_with("0-9 or _"), "{}", err.message);
     assert_eq!(err.example.as_ref().unwrap()["id"], "size_x_2");
+
+    // So it is when two of them only differ in what they have wrong.
+    let input = plan(json!([size("Size_x", "X"), size("size_X", "Y")]));
+    let err = refused(planned(&input));
+    assert!(
+        err.message
+            .ends_with("0-9 or _. The same rule is broken by the `id` of assertions[1]"),
+        "{}",
+        err.message
+    );
+    assert_eq!(err.example.as_ref().unwrap()["id"], "size_x_1");
+
+    // What else names something keeps it too: without its point, the
+    // assertion would be about every hole.
+    let mut hole = json!({ "id": "bore", "kind": "hole", "part": "plate", "feature": "M3 Bores", "point": "A" });
+    let err = refused(planned(&plan(json!([hole]))));
+    assert!(
+        err.message.ends_with("Write \"m3_bores\""),
+        "{}",
+        err.message
+    );
+    hole["feature"] = json!("m3_bores");
+    hole["point"] = json!("a");
+    assert_eq!(err.example, Some(hole));
 
     // One that starts with a digit has no spelling of its own.
     let input = plan(json!([size("60mm", "X")]));
@@ -373,10 +397,49 @@ fn every_id_says_how_to_write_it() {
         err.message
     );
     assert_eq!(err.example.as_ref().unwrap()["id"], "outline");
-    let input = json!({ "part": "Seat Post" });
-    let err = refused(act(&mut turn, "create_part", &input));
+    let mut create = |part: &str| {
+        refused(act(&mut turn, "create_part", &json!({ "part": part })))
+            .message
+            .clone()
+    };
+    let message = create("Seat Post");
+    assert!(message.ends_with("Write \"seat_post\""), "{message}");
+    // The part that is there is not the one to make.
+    let message = create("Plate");
+    assert!(message.ends_with("0-9 or _"), "{message}");
+}
+
+/// An entity the sketch has is not replaced by one whose id only looks like
+/// its own.
+#[test]
+fn an_id_the_sketch_has_says_what_it_would_do() {
+    let mut turn = with_a_part();
+    let mut outline = rect();
+    outline["id"] = json!("o");
+    let made = act(
+        &mut turn,
+        "add_sketch",
+        &sketch(json!({ "plane": "XY" }), json!([outline])),
+    );
+    assert!(made.ok, "{made:?}");
+    let hole = json!({ "id": "O", "circle": { "centre_mm": [0, 0], "d_mm": 5 } });
+    let input = json!({ "part": "plate", "id": "outline", "upsert": [hole], "intent": "A hole" });
+    let err = refused(act(&mut turn, "edit_sketch", &input));
     assert!(
-        err.message.ends_with("Write \"seat_post\""),
+        err.message.ends_with(
+            "0-9 or _. The sketch has \"o\" already: that id changes it, a new id adds one"
+        ),
+        "{}",
+        err.message
+    );
+    assert_eq!(err.example.as_ref().unwrap()["id"], "circle_1");
+    // A list of ids names the others as well.
+    let input =
+        json!({ "part": "plate", "id": "outline", "delete": ["O", "P", "q"], "intent": "None" });
+    let err = refused(act(&mut turn, "edit_sketch", &input));
+    assert!(
+        err.message
+            .ends_with("Write \"o\". The same rule is broken by delete[1]"),
         "{}",
         err.message
     );

@@ -2,10 +2,10 @@
 
 use serde_json::{Map, Value, json};
 
-use super::{Shown, free_id, id_like, keep_right, lacking, left_of, places};
+use super::{Shown, free_id, id_like, ids_of, keep_right, lacking, left_of, own_spelling, places};
 use crate::error::ToolError;
 use crate::registry::missing_in;
-use crate::types::Entity;
+use crate::types::{Entity, is_id};
 
 /// What is right at the entity `at` of `list`, for a sketch that has the
 /// entities `there`.
@@ -29,6 +29,14 @@ pub(super) fn advise(
                 ". The id of an entity the sketch has changes that one, a new id adds one",
             );
         }
+    }
+    // Written right, it may be one the sketch has: whether that one is meant
+    // only the model knows.
+    let sent = items.get(at)?["id"].as_str().filter(|id| !is_id(id));
+    if let Some(id) = sent.and_then(id_like).filter(|id| there.contains(id)) {
+        err.message.push_str(&format!(
+            ". The sketch has {id:?} already: that id changes it, a new id adds one"
+        ));
     }
     let (value, own) = right(items.get(at)?, at, items, there);
     Some(Shown {
@@ -55,20 +63,12 @@ fn right(sent: &Value, at: usize, items: &[Value], there: &[String]) -> (Value, 
                 .map(|shape| (shape, sent))
         })
         .unwrap_or(("rect", &none));
-    let others = |id: &str| {
-        let mut others = items.iter().enumerate().filter(|(i, _)| *i != at);
-        others.any(|(_, e)| e["id"] == id)
-    };
-    let id = sent
-        .get("id")
-        .and_then(Value::as_str)
-        .and_then(id_like)
-        .filter(|id| !others(id))
-        .unwrap_or_else(|| {
-            free_id(shape, at + 1, |id| {
-                others(id) || there.iter().any(|e| e == id)
-            })
-        });
+    let ids = ids_of(items, "id");
+    let id = own_spelling(&ids, at, there).unwrap_or_else(|| {
+        free_id(shape, at + 1, |id| {
+            ids.contains(&Some(id)) || there.iter().any(|e| e == id)
+        })
+    });
     let reads = |fields: &Map<String, Value>| {
         serde_json::from_value::<Entity>(json!({ "id": "e", shape: fields })).is_ok()
     };
