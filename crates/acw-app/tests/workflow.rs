@@ -548,8 +548,8 @@ fn a_rib_on_the_wrong_side() -> Vec<(String, Vec<u8>)> {
         .map(|r| pictures(r).len())
         .collect();
     assert_eq!(after, [0, 0, 0]);
-    let none = run.invoke("build_pictures", json!({})).unwrap();
-    assert_eq!(none, json!({ "parts": [], "others": [] }));
+    let none = run.invoke("build_pictures", json!({})).unwrap_err();
+    assert_eq!(none["code"], "no_review", "{none}");
     run.stop();
     seen.into_iter().flatten().collect()
 }

@@ -61,9 +61,13 @@ pub const ACCEPTED: &str = "accepted";
 /// How a round ends that changes nothing, with the model's answer.
 pub const ANSWERED: &str = "answered";
 
+/// How a round ends whose build left the model as it was, so the user had
+/// nothing to accept (F-205). The hidden checks say whether it was right to.
+pub const UNCHANGED: &str = "unchanged";
+
 /// Whether a round that ended with `ended` got to its end.
 pub fn done(ended: &str) -> bool {
-    [ACCEPTED, ANSWERED].contains(&ended)
+    [ACCEPTED, ANSWERED, UNCHANGED].contains(&ended)
 }
 
 /// One round of a task.
@@ -71,7 +75,8 @@ pub fn done(ended: &str) -> bool {
 pub struct RoundResult {
     /// The user's message.
     pub say: String,
-    /// How the round ended: [`ACCEPTED`], [`ANSWERED`], or why neither.
+    /// How the round ended: [`ACCEPTED`], [`ANSWERED`], [`UNCHANGED`], or
+    /// why none of them.
     pub ended: String,
     /// How the model went about it: questions, plan, Verify.
     pub behaviour: Vec<Finding>,

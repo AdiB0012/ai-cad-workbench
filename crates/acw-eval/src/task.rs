@@ -4,11 +4,11 @@
 //!
 //! A task is what a user would do: messages to the assistant, in rounds,
 //! with the answers to its questions and an edit of its plan where the
-//! task says so. Each round ends with the user's Accept. The hidden checks
-//! of a round measure the saved project after it; the model never sees
-//! them. The reference solution in `eval/reference/<id>.json` and the
-//! starting project in `eval/setup/` are the task's too, and never reach a
-//! model either.
+//! task says so. A round ends with the user's Accept, or with the model's
+//! answer where it asks for no change. The hidden checks of a round measure
+//! the saved project after it; the model never sees them. The reference
+//! solution in `eval/reference/<id>.json` and the starting project in
+//! `eval/setup/` are the task's too, and never reach a model either.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

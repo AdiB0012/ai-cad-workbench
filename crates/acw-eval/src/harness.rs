@@ -597,10 +597,14 @@ impl Harness {
                         trace.ended = Some(report::ANSWERED.into());
                         break;
                     }
-                    let unchanged = chat.plans.last().is_some_and(|p| p.state == "unchanged");
-                    let stage = if trace.planned && unchanged {
-                        "the build changed nothing"
-                    } else if trace.planned {
+                    let unchanged = chat.plans.last().filter(|p| p.state == "unchanged");
+                    if let Some(plan) = unchanged.filter(|_| trace.planned) {
+                        trace.verdict.clone_from(&plan.verdict);
+                        trace.verify_rounds = plan.rounds;
+                        trace.ended = Some(report::UNCHANGED.into());
+                        break;
+                    }
+                    let stage = if trace.planned {
                         "the build ended before Verify"
                     } else if round.plans_project {
                         "no project plan"
