@@ -17,7 +17,7 @@ export default defineConfig({
     launchOptions: {
       // WebGL 2 in software, so the viewport tests run the same with or
       // without a GPU.
-      args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
+      args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', ...(process.env.ACW_PROBE_ARGS?.split(' ') ?? [])],
       ...(process.env.ACW_CHROMIUM ? { executablePath: process.env.ACW_CHROMIUM } : {}),
     },
   },

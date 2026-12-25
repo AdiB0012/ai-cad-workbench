@@ -37,7 +37,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        run: ${{ fromJSON(contains(github.event.head_commit.message, '[probe-speed]') && '["speed-1","speed-2","speed-3"]' || '["all-1","all-2"]') }}
+        run: ${{ fromJSON(contains(github.event.head_commit.message, '[probe-speed]') && '["speed-chrome","speed-software","speed-shell","speed-shell-software"]' || '["all-1","all-2"]') }}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -53,8 +53,15 @@ jobs:
       - name: As on a commit
         if: startsWith(matrix.run, 'all')
         run: python tools/run_tests.py commit --kind ui
+      - if: startsWith(matrix.run, 'speed-shell')
+        working-directory: ui
+        run: npx playwright install chromium
       - name: Time limits, alone
         if: startsWith(matrix.run, 'speed')
         working-directory: ui
         shell: bash
-        run: npx playwright test tests/probe.spec.ts --workers=1 --repeat-each=8 --reporter=list
+        run: |
+          case "${{ matrix.run }}" in *shell*) unset ACW_CHROMIUM;; esac
+          case "${{ matrix.run }}" in *software) export ACW_PROBE_ARGS=--disable-gpu-compositing;; esac
+          npx playwright test tests/probe.spec.ts --workers=1 --repeat-each=6 --reporter=list
+          time npx playwright test views viewport labels --workers=2 --reporter=dot
