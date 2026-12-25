@@ -26,6 +26,18 @@ export function isTextField(target: EventTarget | null): boolean {
 }
 
 /**
+ * Whether the webview's own right-click menu on `target` is the one of the
+ * page, which offers Back, Reload and Print. A text field, selected text and
+ * a picture have menus of their own, such as to copy and paste.
+ */
+export function offersReload(target: EventTarget | null, selection: Selection | null): boolean {
+  if (isTextField(target) || target instanceof HTMLImageElement) {
+    return false;
+  }
+  return !(selection && !selection.isCollapsed && target instanceof Node && selection.containsNode(target, true));
+}
+
+/**
  * Runs the action that `press` is the shortcut of. Returns whether the key
  * press was used, so the caller can stop the webview's own handling.
  *

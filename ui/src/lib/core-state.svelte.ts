@@ -208,8 +208,8 @@ export class CoreState {
   lastRun = $state<LastRunView | null>(null);
   /** The projects opened last (ACW-96): the core's recent slice. */
   recent = $state<RecentView>({ items: [], error: null });
-  /** How the user left the project panel, for the window's start: the core's panel slice. */
-  panel = $state<PanelView>({ closed: [] });
+  /** How the user left the panels, for the window's start: the core's panel slice. */
+  panel = $state<PanelView>({ closed: [], sizes: {} });
   /** The recent project that opens now: its drive may take some seconds to answer. */
   openingRecent = $state<string | null>(null);
   /** What the open project and its parts can be made for (F-800): the core's targets slice. */
@@ -582,13 +582,14 @@ export class CoreState {
   }
 
   /**
-   * Keeps which sections of the project tree are folded away, for the next
-   * start. No command waits for it, and a failure stops nothing: the window
-   * shows them as the user left them all the same.
+   * Keeps which sections of the project tree are folded away and how large
+   * the panels are, for the next start. No command waits for it, and a
+   * failure stops nothing: the window shows them as the user left them all
+   * the same.
    */
-  keepClosed(closed: TreeSection[]): void {
+  keepPanel(panel: PanelView): void {
     this.keeping = this.keeping
-      .then(() => this.core.invoke('panel_set', { closed }))
+      .then(() => this.core.invoke('panel_set', { ...panel }))
       .catch((err: unknown) => console.error('panel_set failed:', err));
   }
 

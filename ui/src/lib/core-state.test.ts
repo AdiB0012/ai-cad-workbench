@@ -44,7 +44,7 @@ const EMPTY: Slices = {
   slicer: { looked: false, found: [], chosen: null, in_use: null },
   last_run: null,
   recent: { items: [], error: null },
-  panel: { closed: [] },
+  panel: { closed: [], sizes: {} },
 };
 
 function project(name: string, revision = 0): Slices['project'] {

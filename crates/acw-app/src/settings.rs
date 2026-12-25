@@ -4,9 +4,10 @@
 //! set by hand of what each model can do (F-302), the limits of an AI turn
 //! (F-209), whether the assistant looks at pictures of what it built
 //! (F-206), the prices and monthly budgets the user set (F-305), the
-//! printer new projects start with (F-500), the first-run guide (NF-18)
-//! and the slicer that opens the user's parts (F-509) live here. No secret
-//! does: keys stay in the OS keychain (F-306).
+//! printer new projects start with (F-500), the first-run guide (NF-18),
+//! the slicer that opens the user's parts (F-509), and how the user left
+//! the window and its panels live here. No secret does: keys stay in the
+//! OS keychain (F-306).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -16,6 +17,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::first_run::FirstRun;
 use crate::outside::SlicerChoice;
+use crate::window::WindowPlace;
 use crate::workbench::Failure;
 
 /// The settings file's name in the app's config folder.
@@ -30,9 +32,10 @@ pub const SET_ASIDE: &str = "settings.unreadable.json";
 /// no Claude subscription, version 3 no capabilities set by hand, version
 /// 4 no turn limits, version 5 no prices or budgets, version 6 no printer,
 /// version 7 no first-run guide, version 8 no slicer, version 9 no switch
-/// for the assistant's pictures and version 10 no folded sections; each
-/// reads as version 11 with the defaults of what it lacked.
-const SCHEMA_VERSION: u32 = 11;
+/// for the assistant's pictures, version 10 no folded sections and version
+/// 11 no window and no panel sizes; each reads as version 12 with the
+/// defaults of what it lacked.
+const SCHEMA_VERSION: u32 = 12;
 
 /// The app's own settings.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -64,29 +67,50 @@ pub struct AppSettings {
     /// then, and in files before version 9: the first one found opens them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub slicer: Option<SlicerChoice>,
-    /// How the user left the project panel. Missing until they fold a
-    /// section, and from files before version 11: every section is open.
-    #[serde(default, skip_serializing_if = "PanelSettings::is_open")]
+    /// How the user left the panels. Missing until they fold a section or
+    /// resize a panel, and from files before version 11: every section is
+    /// open.
+    #[serde(default, skip_serializing_if = "PanelSettings::is_first")]
     pub panel: PanelSettings,
+    /// Where the window was last. `None` until it has been open once, and
+    /// in files before version 12.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window: Option<WindowPlace>,
 }
 
 fn yes() -> bool {
     true
 }
 
-/// How the user left the project panel (spec section 7, "Layout").
+/// How the user left the panels (spec section 7, "Layout").
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PanelSettings {
-    /// The sections that are folded away.
+    /// The sections of the project panel that are folded away.
+    #[serde(default)]
     pub closed: BTreeSet<Section>,
+    /// The size of each panel the user resized, in CSS pixels: the width
+    /// of a side panel, the height of the bottom panel's list. The window
+    /// keeps them within its own limits. Missing from files before version
+    /// 12.
+    #[serde(default)]
+    pub sizes: BTreeMap<Panel, u32>,
 }
 
 impl PanelSettings {
-    /// Whether every section is open.
-    fn is_open(&self) -> bool {
-        self.closed.is_empty()
+    /// Whether the panels are as the app first shows them.
+    fn is_first(&self) -> bool {
+        *self == Self::default()
     }
+}
+
+/// A panel the user can resize.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Panel {
+    Project,
+    Assistant,
+    Checks,
 }
 
 /// A section of the project panel.
@@ -112,6 +136,7 @@ impl Default for AppSettings {
             first_run: None,
             slicer: None,
             panel: PanelSettings::default(),
+            window: None,
         }
     }
 }
@@ -133,7 +158,8 @@ impl AppSettings {
             && (v >= 8 || self.first_run.is_none())
             && (v >= 9 || self.slicer.is_none())
             && (v >= 10 || self.looks_at_pictures)
-            && (v >= 11 || self.panel.is_open())
+            && (v >= 11 || self.panel.closed.is_empty())
+            && (v >= 12 || (self.panel.sizes.is_empty() && self.window.is_none()))
     }
 }
 
@@ -718,7 +744,7 @@ mod tests {
         assert_eq!(
             text,
             r#"{
-  "schema_version": 11,
+  "schema_version": 12,
   "local_only": true,
   "models": {
     "provider": null,
@@ -860,6 +886,7 @@ mod tests {
         let folded = AppSettings {
             panel: PanelSettings {
                 closed: BTreeSet::from([Section::Components, Section::Parameters]),
+                ..PanelSettings::default()
             },
             ..loaded.settings
         };
@@ -871,6 +898,47 @@ mod tests {
             r#"{"schema_version": 11, "local_only": false, "panel": {"closed": ["cellar"]}}"#,
         ] {
             assert!(read(text).unreadable.is_some(), "{text}");
+        }
+    }
+
+    #[test]
+    fn the_window_and_the_panels_sizes_are_kept_and_a_version_11_file_has_none() {
+        let dir = TempDir::new().unwrap();
+        let read = |text: &str| {
+            fs::write(dir.path().join(FILE), text).unwrap();
+            load(dir.path())
+        };
+        // As version 11 wrote it.
+        let loaded =
+            read(r#"{"schema_version": 11, "local_only": false, "panel": {"closed": ["parts"]}}"#);
+        assert_eq!(loaded.unreadable, None);
+        assert_eq!(loaded.settings.panel.closed, [Section::Parts].into());
+        assert!(loaded.settings.panel.sizes.is_empty());
+        assert_eq!(loaded.settings.window, None);
+        let left = AppSettings {
+            panel: PanelSettings {
+                sizes: [(Panel::Assistant, 520), (Panel::Checks, 96)].into(),
+                ..loaded.settings.panel.clone()
+            },
+            window: Some(WindowPlace {
+                x: -1920,
+                y: 40,
+                width: 1500,
+                height: 880,
+                maximized: true,
+            }),
+            ..loaded.settings
+        };
+        save(dir.path(), &left).unwrap();
+        assert_eq!(load(dir.path()).settings, left);
+        let place = r#"{"x": 0, "y": 0, "width": 1440, "height": 900, "maximized": false}"#;
+        for text in [
+            // A version 11 file cannot say what only version 12 knows.
+            format!(r#"{{"schema_version": 11, "local_only": false, "window": {place}}}"#),
+            r#"{"schema_version": 11, "local_only": false, "panel": {"closed": [], "sizes": {"checks": 90}}}"#.into(),
+            r#"{"schema_version": 12, "local_only": false, "panel": {"sizes": {"cellar": 90}}}"#.into(),
+        ] {
+            assert!(read(&text).unreadable.is_some(), "{text}");
         }
     }
 

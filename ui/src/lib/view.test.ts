@@ -36,8 +36,13 @@ describe('view state', () => {
     expect(view.sizes.assistant).toBe(PANEL_SIZES.assistant.max);
     view.resize('checks', 300);
     expect(view.sizes.checks).toBe(300);
+    // What the app keeps of them is what the user changed.
+    expect(view.resized).toEqual({ project: PANEL_SIZES.project.min, assistant: PANEL_SIZES.assistant.max, checks: 300 });
+    view.resize('checks', initial.checks);
+    expect(view.resized).toEqual({ project: PANEL_SIZES.project.min, assistant: PANEL_SIZES.assistant.max });
     view.resetSizes();
     expect(view.sizes).toEqual(initial);
+    expect(view.resized).toEqual({});
   });
 
   it('never gives a panel more than the window leaves it', () => {
