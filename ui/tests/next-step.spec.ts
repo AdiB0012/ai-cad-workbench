@@ -15,6 +15,15 @@ const checksOf = (page: Page, part: string) => bottom(page).getByRole('region', 
 const prints = (page: Page) => project(page).getByRole('region', { name: 'Prints' });
 
 async function openProject(page: Page, name: string) {
+  // A flash is over after 1.6 s, before a slow machine has looked at it: here each one stands still at its start.
+  await page.addInitScript(() => {
+    const animate = Element.prototype.animate;
+    Element.prototype.animate = function (...how) {
+      const flash = animate.apply(this, how);
+      flash.pause();
+      return flash;
+    };
+  });
   const opened = await open(page);
   await page.evaluate((n) => window.__acwMockCore?.pickFolder(`/projects/${n}`), name);
   await project(page).getByRole('button', { name: 'Open project…' }).click();
@@ -22,7 +31,7 @@ async function openProject(page: Page, name: string) {
   return opened;
 }
 
-/** How many flashes play on `row` now: one right after a jump to it, none when it is only drawn again. */
+/** How many flashes `row` has: one after a jump to it, none when it is only drawn again. */
 const flashes = (row: Locator) => row.evaluate((element) => element.getAnimations().length);
 
 const select = (page: Page, part: string) => project(page).getByRole('button', { name: called(part), exact: true }).click();
