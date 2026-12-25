@@ -12,7 +12,7 @@ use crate::spec::{Effect, Group, Risk, Runs, ToolSpec};
 use crate::tools::add_extrude::FEATURE_ERRORS;
 use crate::tools::add_hole::Size;
 use crate::tools::add_pin::FitClass;
-use crate::tools::suggest_joints::{Glue, JointKind, Piece};
+use crate::tools::suggest_joints::{Glue, JointKind, Piece, Side};
 use crate::types::{Id, Intent};
 
 pub struct AddJoint;
@@ -103,7 +103,7 @@ pub struct Bought {
     pub count: u32,
 }
 
-/// A part of its own that the joint needs, such as a bow-tie key.
+/// A part of its own that the joint needs, such as a bow-tie key or a pin.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(inline)]
@@ -123,9 +123,11 @@ pub struct JointMeasure {
     pub in_place: bool,
     /// How much longer piece a got past the cut.
     pub adds_mm: f64,
-    /// How much longer piece b got, when its lugs carry the pins.
+    /// How much longer piece b got, when its lugs carry the cones.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub adds_b_mm: Option<f64>,
+    /// The pieces that need support for it as they lie on the plate now.
+    pub needs_support: Vec<Side>,
     pub glue: Glue,
     /// What was added to each part.
     pub added: Vec<JointFeatures>,
@@ -166,16 +168,17 @@ impl Tool for AddJoint {
                 "kind": "screw_flange",
                 "count": 3,
                 "in_place": true,
-                "adds_mm": 4.5,
+                "adds_mm": 2.0,
+                "needs_support": [],
                 "glue": "none",
                 "added": [
                     {
                         "part": "floor_front",
-                        "features": ["seam_head_lugs", "seam_screw_holes", "seam_pins"]
+                        "features": ["seam_head_lugs", "seam_screw_holes", "seam_cones"]
                     },
                     {
                         "part": "floor_rear",
-                        "features": ["seam_insert_lugs", "seam_inserts", "seam_pin_holes"]
+                        "features": ["seam_insert_lugs", "seam_inserts", "seam_cone_holes"]
                     }
                 ],
                 "buy": [

@@ -3,14 +3,15 @@ with the worker's own Python.
 
 It reads a list of pairs from stdin: for each, the pieces `a` and `b`, each a
 `rebuild_part` request and a body's id. A piece drawn apart brings `turn`:
-the place and the direction of the axis that half a turn about brings it to
-the other one. A bow-tie joint brings its `key`, with the place its top's
-middle goes to. The pieces meet on a plane square to X.
+the place and the direction of the axis that half a turn about, or `deg`
+degrees, brings it to the other one. A joint with a loose piece, the key of a
+bow-tie or a pin, brings it as `key`, with the place its top's middle goes
+to. The pieces meet on a plane square to X.
 
 For each pair it answers how far the halves reach into each other, in mm3,
 with the key between them if there is one, and how many solids each piece is.
 `axes` lists where the round walls along X of each piece have their middles,
-which the holes and pins of a joint share. With `play`, a list of distances
+which the holes of a joint share. With `play`, a list of distances
 in mm, `moved` gives for each how far the halves reach into each other once
 the second one is moved by it along +Y, -Y, +Z and -Z.
 """
@@ -39,7 +40,8 @@ def solid(piece):
     if turn is None:
         return shape
     move = gp_Trsf()
-    move.SetRotation(gp_Ax1(gp_Pnt(*turn["at_mm"]), gp_Dir(*turn["axis"])), math.pi)
+    move.SetRotation(gp_Ax1(gp_Pnt(*turn["at_mm"]), gp_Dir(*turn["axis"])),
+                     math.radians(turn.get("deg", 180.0)))
     return BRepBuilderAPI_Transform(shape, move, True).Shape()
 
 

@@ -204,6 +204,41 @@ fn each_shape_takes_its_own_numbers() {
     assert_eq!(ask(twice).0, "at[1].id");
 }
 
+/// F-507: a cone is half a section turned about its point, so it runs
+/// nowhere. Its hole keeps the fit from the flank, square to it.
+#[test]
+fn a_cone_is_turned_and_takes_no_length() {
+    let cone = |patch: Value| {
+        let mut fields = json!({ "shape": "cone", "end": "plug", "length": null, "depth": null });
+        for (key, value) in patch.as_object().unwrap() {
+            fields[key] = value.clone();
+        }
+        fields
+    };
+    let plug = built(cone(json!({})));
+    let feature = &plug.request["features"][2];
+    assert_eq!(feature["turned"], json!(true));
+    for left_out in ["length_mm", "extend_mm", "trim"] {
+        assert!(feature.get(left_out).is_none(), "{left_out}");
+    }
+    let half = [[0.0, 0.0], [3.0, 0.0], [1.0, 2.0], [0.0, 2.0]];
+    assert_eq!(corners(feature), half.map(|p| json!(p)));
+
+    let socket = built(cone(json!({ "end": "socket" })));
+    let hole = corners(&socket.request["features"][2]);
+    let [r, _] = [0, 1].map(|i| hole[1][i].as_f64().unwrap());
+    assert!(((r - 3.0) / 2f64.sqrt() - 0.2).abs() < 1e-3, "{hole:?}");
+    assert!(socket.request["features"][2].get("turned").is_some());
+
+    let ask = |patch: Value| refused(&state(graph(joint(patch)), Some(&table())));
+    let (field, message) = ask(cone(json!({ "length": "20 mm" })));
+    assert_eq!(field, "length");
+    assert!(message.contains("a cone takes no length"), "{message}");
+    let (field, message) = ask(json!({ "length": null }));
+    assert_eq!(field, "length");
+    assert!(message.contains("a tongue needs a length"), "{message}");
+}
+
 #[test]
 fn a_socket_needs_a_target_and_a_plug_does_not() {
     let (field, message) = refused(&state(graph(joint(json!({}))), None));
@@ -262,12 +297,15 @@ fn a_joints_names_are_checked_before_the_rebuild() {
     };
     let plug = json!({ "end": "plug" });
     let lap = json!({ "end": "plug", "shape": "lap" });
+    let cone = json!({ "end": "plug", "shape": "cone", "length": null, "depth": null });
     for (patch, alias) in [
         (json!({}), "j[a].floor"),
         (json!({}), "j[b].side[front]"),
         (json!({}), "j[b].start"),
         (plug.clone(), "j[a].top"),
         (lap.clone(), "j[a].outer"),
+        (cone.clone(), "j[a].outer"),
+        (cone.clone(), "j[b].top"),
     ] {
         let state = with(patch, alias);
         let values = state.params().evaluate();
@@ -277,6 +315,7 @@ fn a_joints_names_are_checked_before_the_rebuild() {
         (json!({}), "j[a].top", "the socket of a tongue makes"),
         (plug, "j[a].floor", "the plug of a tongue makes"),
         (lap, "j[a].side[front]", "the plug of a lap makes"),
+        (cone, "j[a].start", "the plug of a cone makes"),
         (json!({}), "j[c].floor", "it has no point \"c\""),
         (json!({}), "j.floor", "the socket of a tongue makes"),
     ] {

@@ -14,7 +14,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{puzzle_height, puzzle_widths, scarf_length, step, v_height};
+use super::{cone_height, puzzle_height, puzzle_widths, scarf_length, step, v_height};
 use crate::error::Error;
 use crate::joint::ALIGNMENT_PINS;
 use crate::standard::{Head, StandardParts};
@@ -24,9 +24,9 @@ use crate::standard::{Head, StandardParts};
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
     /// Lugs beside the wall, screwed into heat inserts and lined up by
-    /// alignment pins.
+    /// cones.
     ScrewFlange,
-    /// Alignment pins in the cut, glued.
+    /// Loose pins in holes on both sides of the cut, glued.
     Pins,
     /// Strips behind the seam, glued: the joint for thin bodywork.
     GlueTabs,
@@ -140,8 +140,10 @@ impl Kind {
         let any = f64::INFINITY;
         match self {
             Self::ScrewFlange | Self::GlueTabs => (0.8, any),
-            // The smallest dowel pin, 2 mm, takes at most half of the cut.
-            Self::Pins => (2.0 * ALIGNMENT_PINS[0].0, any),
+            // The smallest pin's hole keeps two lines on each side of the
+            // bevel at its mouth: 2 + 2 x (0.2 + 0.35 + 0.84) mm at a
+            // sliding fit.
+            Self::Pins => (5.0, any),
             // Each half keeps about three lines after the gap.
             Self::Lap => (3.0, 15.0),
             // Between two tips there is as much slope as tip.
@@ -183,23 +185,63 @@ pub fn puzzle_room_mm(neck_mm: f64) -> (f64, f64) {
     (puzzle_widths(neck_mm).1, puzzle_height(neck_mm))
 }
 
-/// The dowel pin for a cut: the widest one that is at most a third of the
-/// cut, as woodworking's dowel rule has it, and 6 mm at most; the smallest
-/// one where the cut takes only that, at up to half of it. None where the
-/// cut is too thin for a pin.
+/// The widest pin a cut gets. Its holes lie on their side when the pieces
+/// print flat, and at a loose fit a 5 mm pin's hole is 5.8 mm wide, under
+/// the 6.35 mm a round roof prints without support (`printability.toml`).
+const WIDEST_PIN_MM: f64 = 5.0;
+
+/// The pin for a cut: the widest one that is at most a third of the cut, as
+/// woodworking's dowel rule has it, and [`WIDEST_PIN_MM`] at most; the
+/// smallest one where the cut takes only that. None where the cut is too
+/// thin for a pin.
 pub fn pin_diameter_mm(thickness_mm: f64) -> Option<f64> {
     let smallest = ALIGNMENT_PINS[0].0;
     ALIGNMENT_PINS
         .iter()
         .map(|(d, _)| *d)
-        .rfind(|d| *d <= 6.0 && *d <= thickness_mm / 3.0 + 1e-9)
-        .or_else(|| (smallest <= thickness_mm / 2.0 + 1e-9).then_some(smallest))
+        .rfind(|d| *d <= WIDEST_PIN_MM && *d <= thickness_mm / 3.0 + 1e-9)
+        .or_else(|| (thickness_mm >= Kind::Pins.thickness_mm().0 - 1e-9).then_some(smallest))
 }
 
-/// How far a pin stands out of the cut: twice its diameter, the engagement
-/// of a dowel.
+/// How far a pin reaches into each piece: twice its diameter, the
+/// engagement of a dowel.
 pub fn pin_length_mm(diameter_mm: f64) -> f64 {
     step(2.0 * diameter_mm)
+}
+
+/// How far below its middle a loose pin is cut flat, as a part of its
+/// radius: from there on its round sides lean less than 45 degrees, so it
+/// prints lying down without support.
+const PIN_FLAT: f64 = 0.7;
+
+/// The pin of a `pins` joint, a part of its own that goes into a hole in
+/// each piece.
+///
+/// A pin that grows out of a cut hangs in the air when its piece prints
+/// flat, and its layers lie across it when the piece prints on end, where it
+/// snaps. A loose one prints lying down, with its layers along it, which is
+/// also what a slicer's dowel does: it "subtracts the pin from both sides
+/// and generates an extra object to print as the connector" (Prusa, "Cut
+/// tool", <https://help.prusa3d.com/article/cut-tool_1779>, read
+/// 2026-12-25). Its flat takes a tenth off its section and lets the air and
+/// the glue out of a hole that has no other way out.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PinSize {
+    pub diameter_mm: f64,
+    /// The whole pin, both ends.
+    pub length_mm: f64,
+    /// From its middle to its flat.
+    pub flat_mm: f64,
+}
+
+/// The loose pin of `diameter_mm` that reaches [`pin_length_mm`] into each
+/// piece.
+pub fn loose_pin(diameter_mm: f64) -> PinSize {
+    PinSize {
+        diameter_mm,
+        length_mm: step(2.0 * pin_length_mm(diameter_mm)),
+        flat_mm: step(PIN_FLAT * diameter_mm / 2.0),
+    }
 }
 
 /// How deep a dovetail across a plate is: half the plate's thickness, from
@@ -282,20 +324,27 @@ pub struct LugSize {
     /// The screw's centre: how far from the wall, and along it from the
     /// lug's middle.
     pub screw_at_mm: [f64; 2],
-    /// The alignment pin's centre, the same way.
-    pub pin_at_mm: [f64; 2],
-    pub pin_diameter_mm: f64,
-    pub pin_length_mm: f64,
+    /// The centre of the cone that lines the lugs up, the same way.
+    pub cone_at_mm: [f64; 2],
+    /// The cone's diameter at the face, and how far it stands out.
+    pub cone_width_mm: f64,
+    pub cone_height_mm: f64,
     /// The length of the socket head screw to buy.
     pub screw_length_mm: f64,
 }
+
+/// What stays of a lug beside its cone's hole at least, before the fit: the
+/// hole's mouth takes 0.3 mm of it at a sliding fit, and three lines of a
+/// 0.4 mm nozzle are left.
+const CONE_EDGE_MM: f64 = 1.5;
 
 /// The lugs for screws of `thread`, such as `M3`. A screw's centre lies two
 /// diameters from the lug's edges: joint guides for plastics ask for a hole
 /// diameter of material beside a screw, and for a boss two to two and a half
 /// times as wide as an insert (Lanxess, "Joining Guide"; BASF, "Design
 /// Solutions Guide"). The lug behind the head is one and a half diameters
-/// thick; the other holds the insert's hole and a floor under it.
+/// thick; the other holds the insert's hole and a floor under it. The cone
+/// beside the screw is twice the screw's diameter wide at its foot.
 pub fn lug(thread: &str, parts: &StandardParts) -> Result<LugSize, Error> {
     let d = parts.thread(thread)?.1.d_mm;
     let insert = parts.insert(thread)?.1;
@@ -311,9 +360,9 @@ pub fn lug(thread: &str, parts: &StandardParts) -> Result<LugSize, Error> {
         .ok_or_else(|| Error::Joint {
             message: format!("no {thread} screw is short enough for a screw flange"),
         })?;
-    let pin_diameter_mm = pin_for(d);
-    let (screw_zone, pin_zone) = (4.0 * d, 3.0 * pin_diameter_mm);
-    let length = screw_zone + pin_zone;
+    let cone = 2.0 * d;
+    let (screw_zone, cone_zone) = (4.0 * d, cone + 2.0 * (d / 2.0).max(CONE_EDGE_MM));
+    let length = screw_zone + cone_zone;
     let reach = 4.0 * d;
     Ok(LugSize {
         thread: thread.to_string(),
@@ -322,19 +371,9 @@ pub fn lug(thread: &str, parts: &StandardParts) -> Result<LugSize, Error> {
         clearance_lug_mm: clearance_lug,
         insert_lug_mm: step(insert.hole_depth_mm + 1.2),
         screw_at_mm: [step(2.0 * d), step(-length / 2.0 + screw_zone / 2.0)],
-        pin_at_mm: [step(2.0 * d), step(length / 2.0 - pin_zone / 2.0)],
-        pin_diameter_mm,
-        pin_length_mm: step(clearance_lug.min(pin_length_mm(pin_diameter_mm))),
+        cone_at_mm: [step(2.0 * d), step(length / 2.0 - cone_zone / 2.0)],
+        cone_width_mm: step(cone),
+        cone_height_mm: step(cone_height(cone)),
         screw_length_mm,
     })
-}
-
-/// The alignment pin beside a screw: the dowel nearest to the screw's own
-/// diameter, not above it.
-fn pin_for(d_mm: f64) -> f64 {
-    ALIGNMENT_PINS
-        .iter()
-        .map(|(d, _)| *d)
-        .rfind(|d| *d <= d_mm + 1e-9)
-        .unwrap_or(ALIGNMENT_PINS[0].0)
 }

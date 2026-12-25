@@ -30,9 +30,9 @@ pub struct Piece {
 #[serde(rename_all = "snake_case")]
 #[schemars(inline)]
 pub enum JointKind {
-    // Lugs beside the wall with screws, heat inserts and alignment pins.
+    // Lugs beside the wall with screws, heat inserts and cones.
     ScrewFlange,
-    // Alignment pins in the cut, glued.
+    // Loose pins in holes on both sides of the cut, glued.
     Pins,
     // Strips behind the seam, glued: for thin bodywork.
     GlueTabs,
@@ -153,6 +153,15 @@ pub struct SuggestJointsInput {
 // two bodies of one part.
 impl Validate for SuggestJointsInput {}
 
+/// One of the two pieces, by its place in the call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[schemars(inline)]
+pub enum Side {
+    A,
+    B,
+}
+
 /// One kind of joint on this cut.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -186,9 +195,18 @@ pub struct JointOption {
     /// How much longer piece a gets past the cut.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub adds_mm: Option<f64>,
-    /// How much longer piece b gets, when its lugs carry the pins.
+    /// How much longer piece b gets, when its lugs carry the cones.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub adds_b_mm: Option<f64>,
+    /// The pieces that need support for it as they lie on the plate now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub needs_support: Option<Vec<Side>>,
+    /// The same with `flip`, for a kind that has another side here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub needs_support_flipped: Option<Vec<Side>>,
+    /// A flange with a larger screw than this needs support in the holes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub widest_screw: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -245,12 +263,14 @@ impl Tool for SuggestJoints {
                     {
                         "kind": "screw_flange", "fits": true, "recommended": true,
                         "strength": 3, "comes_apart": true, "glue": "none", "screws": true,
-                        "avoid": false, "count": 3, "adds_mm": 4.5
+                        "avoid": false, "count": 3, "adds_mm": 2.0, "needs_support": [],
+                        "needs_support_flipped": ["a", "b"], "widest_screw": "M4"
                     },
                     {
                         "kind": "lap", "fits": true, "recommended": false,
                         "strength": 3, "comes_apart": false, "glue": "needed", "screws": false,
-                        "avoid": false, "count": 1, "adds_mm": 12.0
+                        "avoid": false, "count": 1, "adds_mm": 12.0, "needs_support": ["a"],
+                        "needs_support_flipped": ["b"]
                     },
                     {
                         "kind": "v_guide", "fits": false, "recommended": false,

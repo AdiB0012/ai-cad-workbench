@@ -1079,8 +1079,10 @@ feature_type!(
         pub end: SplitEnd,
         pub on: FaceRef,
         pub at: Vec<JointPoint>,
-        /// The run, square to the way each point points.
-        pub length: Quantity,
+        /// The run, square to the way each point points. Every shape but a
+        /// cone, which is turned about the face's normal.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub length: Option<Quantity>,
         /// The way each point points: how wide the profile is there. The
         /// rules engine says which shapes take it, `depth` and `wall`.
         #[serde(default, skip_serializing_if = "Option::is_none")]

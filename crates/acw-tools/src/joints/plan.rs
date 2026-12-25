@@ -10,8 +10,8 @@
 //! The features are laid out in the cut's frame, with every point rounded
 //! to the micrometre, so the same cut always gives the same joint (NF-09).
 
-use acw_core::graph::{DovetailEnd, PinEnd, SplitEnd, SplitShape};
-use acw_rules::split::kind::{self, Kind, LugSize};
+use acw_core::graph::{DovetailEnd, SplitEnd, SplitShape};
+use acw_rules::split::kind::{self, Kind, LugSize, PinSize};
 
 use super::section::{Cut, P, Strip, Wall, along, dot, left, len, sub};
 
@@ -132,7 +132,6 @@ enum Lay {
     },
     Pins {
         diameter: f64,
-        length: f64,
     },
     /// A dovetail across the strip, from one place to another, measured
     /// from the spot along the way it points.
@@ -178,13 +177,17 @@ pub enum What {
         shape: SplitShape,
         end: SplitEnd,
         places: Vec<Place>,
-        length: f64,
+        /// None for a cone, which runs nowhere.
+        length: Option<f64>,
         width: Option<f64>,
         depth: Option<f64>,
         wall: Option<f64>,
     },
-    Pins {
-        end: PinEnd,
+    /// Holes for loose pins. `held` ones take them at a press fit, so they
+    /// stay in their piece while the other one goes on at the joint's own
+    /// fit, as a dowel is set.
+    PinHoles {
+        held: bool,
         places: Vec<Place>,
         diameter: f64,
         length: f64,
@@ -212,6 +215,14 @@ pub struct Key {
     pub thickness_mm: f64,
 }
 
+/// What a joint takes that is printed as a part of its own, one at each of
+/// its places.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Loose {
+    Key(Key),
+    Pin(PinSize),
+}
+
 /// A joint laid out on a cut.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Joint {
@@ -224,7 +235,7 @@ pub struct Joint {
     pub adds_b_mm: f64,
     /// The screw size of a flange.
     pub lug: Option<LugSize>,
-    pub key: Option<Key>,
+    pub loose: Option<Loose>,
 }
 
 /// What a joint is planned from.
@@ -241,6 +252,20 @@ pub struct Ask<'a> {
     pub flip: bool,
     /// The way up in the cut's frame, so lugs on a plate stand on its top.
     pub up: P,
+}
+
+/// Whether `kind` has another side to stand on or to open to, which a flip
+/// takes first.
+pub fn flips(kind: Kind) -> bool {
+    matches!(
+        kind,
+        Kind::ScrewFlange
+            | Kind::GlueTabs
+            | Kind::Lap
+            | Kind::Scarf
+            | Kind::BowTie
+            | Kind::SlideCatch
+    )
 }
 
 /// The ways to build `kind` on the cut, the best first.
@@ -354,6 +379,19 @@ fn seam(kind: Kind, thickness: f64, ask: &Ask<'_>) -> Result<Draft, WhyNot> {
             depth,
         },
     })
+}
+
+/// What a hole `reach` deep in both pieces at `at` needs: material under
+/// both floors.
+fn holds_both(at: P, reach: f64, gap: f64) -> [Probe; 2] {
+    let [behind, floor] = stands(at, reach, gap);
+    [
+        Probe {
+            out: -floor.out,
+            ..behind
+        },
+        floor,
+    ]
 }
 
 /// What a plug that reaches `reach` out at `at` needs: material behind it in
@@ -641,15 +679,7 @@ fn bow_ties(thickness: f64, ask: &Ask<'_>) -> Result<Draft, WhyNot> {
         for dx in [-wide / 2.0, 0.0, wide / 2.0] {
             for y in [0.1, 0.9] {
                 let at = strip.at(x + dx, open + inward * deep * y);
-                let [behind, floor] = stands(at, reach, ask.gap_mm);
-                // Both pieces are cut here.
-                probes.extend([
-                    Probe {
-                        out: -floor.out,
-                        ..behind
-                    },
-                    floor,
-                ]);
+                probes.extend(holds_both(at, reach, ask.gap_mm));
             }
         }
         spots.push(Spot {
@@ -678,7 +708,7 @@ pub fn key_width_mm(reach_mm: f64) -> f64 {
     step(reach_mm + 2.0 * reach_mm / flank.tan())
 }
 
-/// Alignment pins where the cut has the most material round them.
+/// Loose pins where the cut has the most material round them.
 fn pins(thickness: f64, ask: &Ask<'_>) -> Result<Draft, WhyNot> {
     let diameter = kind::pin_diameter_mm(thickness).ok_or(WhyNot::TooThin {
         needs_mm: Kind::Pins.thickness_mm().0,
@@ -728,7 +758,7 @@ fn pins(thickness: f64, ask: &Ask<'_>) -> Result<Draft, WhyNot> {
                 toward: [1.0, 0.0],
                 probes: ways
                     .iter()
-                    .flat_map(|way| stands(along(at, *way, round), length, ask.gap_mm))
+                    .flat_map(|way| holds_both(along(at, *way, round), length, ask.gap_mm))
                     .collect(),
             }
         })
@@ -740,7 +770,7 @@ fn pins(thickness: f64, ask: &Ask<'_>) -> Result<Draft, WhyNot> {
         want,
         least,
         apart: 4.0 * diameter,
-        lay: Lay::Pins { diameter, length },
+        lay: Lay::Pins { diameter },
     })
 }
 
@@ -1090,7 +1120,7 @@ impl Draft {
             adds_mm: 0.0,
             adds_b_mm: 0.0,
             lug: None,
-            key: None,
+            loose: None,
         };
         let mut put = |piece, suffix: &str, what| {
             joint.features.push(Made {
@@ -1117,7 +1147,7 @@ impl Draft {
                             shape: *shape,
                             end,
                             places: own.clone(),
-                            length: step(*length),
+                            length: Some(step(*length)),
                             width: Some(*width),
                             depth: *depth,
                             wall: None,
@@ -1139,7 +1169,7 @@ impl Draft {
                         shape: SplitShape::Tab,
                         end: SplitEnd::Plug,
                         places: own,
-                        length: kind::TAB_LENGTH_MM,
+                        length: Some(kind::TAB_LENGTH_MM),
                         width: Some(kind::TAB_THICKNESS_MM),
                         depth: Some(kind::TAB_OVERLAP_MM),
                         wall: Some(*wall),
@@ -1147,23 +1177,20 @@ impl Draft {
                 );
                 joint.adds_mm = kind::TAB_OVERLAP_MM;
             }
-            Lay::Pins { diameter, length } => {
-                for (piece, suffix, end) in [
-                    (Piece::First, "pins", PinEnd::Pin),
-                    (Piece::Second, "pin_holes", PinEnd::Hole),
-                ] {
+            Lay::Pins { diameter } => {
+                for (piece, suffix) in [(Piece::First, "holes_a"), (Piece::Second, "holes_b")] {
                     put(
                         piece,
                         suffix,
-                        What::Pins {
-                            end,
+                        What::PinHoles {
+                            held: piece == Piece::First,
                             places: own.clone(),
                             diameter: *diameter,
-                            length: *length,
+                            length: kind::pin_length_mm(*diameter),
                         },
                     );
                 }
-                joint.adds_mm = *length;
+                joint.loose = Some(Loose::Pin(kind::loose_pin(*diameter)));
             }
             Lay::Dovetail {
                 from,
@@ -1203,7 +1230,7 @@ impl Draft {
                                 shape: SplitShape::Catch,
                                 end,
                                 places: places(&at),
-                                length: kind::CATCH_LENGTH_MM,
+                                length: Some(kind::CATCH_LENGTH_MM),
                                 width: None,
                                 depth: None,
                                 wall: None,
@@ -1229,15 +1256,15 @@ impl Draft {
                         );
                     }
                 }
-                joint.key = Some(Key {
+                joint.loose = Some(Loose::Key(Key {
                     reach_mm: *reach,
                     thickness_mm: *thickness,
-                });
+                }));
             }
             Lay::Flange { heads, wall, size } => {
                 let beside = |s: &Spot, at| beside_wall(along(s.at, s.toward, *wall), s.toward, at);
                 let screws = places(&|s| beside(s, size.screw_at_mm));
-                let pins = places(&|s| beside(s, size.pin_at_mm));
+                let cones = places(&|s| beside(s, size.cone_at_mm));
                 let other = match heads {
                     Piece::First => Piece::Second,
                     Piece::Second => Piece::First,
@@ -1253,7 +1280,7 @@ impl Draft {
                             shape: SplitShape::Lug,
                             end: SplitEnd::Plug,
                             places: own.clone(),
-                            length: size.length_mm,
+                            length: Some(size.length_mm),
                             width: Some(size.reach_mm),
                             depth: Some(depth),
                             wall: Some(*wall),
@@ -1274,25 +1301,28 @@ impl Draft {
                     );
                 }
                 for (piece, suffix, end) in [
-                    (*heads, "pins", PinEnd::Pin),
-                    (other, "pin_holes", PinEnd::Hole),
+                    (*heads, "cones", SplitEnd::Plug),
+                    (other, "cone_holes", SplitEnd::Socket),
                 ] {
                     put(
                         piece,
                         suffix,
-                        What::Pins {
+                        What::Split {
+                            shape: SplitShape::Cone,
                             end,
-                            places: pins.clone(),
-                            diameter: size.pin_diameter_mm,
-                            length: size.pin_length_mm,
+                            places: cones.clone(),
+                            length: None,
+                            width: Some(size.cone_width_mm),
+                            depth: None,
+                            wall: None,
                         },
                     );
                 }
-                // The pins stand on the lugs the screws go in through: the
-                // other lugs are thick enough for a pin's hole.
+                // The cones stand on the lugs the screws go in through: the
+                // other lugs are thick enough for a cone's hole.
                 match heads {
-                    Piece::First => joint.adds_mm = size.pin_length_mm,
-                    Piece::Second => joint.adds_b_mm = size.pin_length_mm,
+                    Piece::First => joint.adds_mm = size.cone_height_mm,
+                    Piece::Second => joint.adds_b_mm = size.cone_height_mm,
                 }
                 joint.lug = Some(size.clone());
             }

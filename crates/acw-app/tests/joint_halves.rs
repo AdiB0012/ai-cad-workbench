@@ -242,6 +242,9 @@ fn forms() -> Vec<Form> {
 /// sliding fit of 0.2 mm lets it, and more, but less than twice the fit,
 /// would. A V's flanks at 45 degrees let it move by 0.28 mm.
 const PLAY_MM: [f64; 2] = [0.15, 0.35];
+/// The same for a loose pin, which the first piece holds at a press fit,
+/// 0.1 mm.
+const PIN_PLAY_MM: [f64; 2] = [0.08, 0.15];
 
 /// The halves of `kind` on a cut named `name`, as [`go_together`] takes
 /// them.
@@ -257,12 +260,25 @@ fn pair(bench: &Bench, name: &str, kind: &str, a: Value, b: Value) -> (String, V
         key["top_mm"] = json!([0.0, y, z]);
         pair["key"] = key;
     }
+    if kind == "pins" {
+        // The pin lies along Y on its flat, as it prints. A quarter turn
+        // brings it along X, into the first hole.
+        let features = pair["a"]["request"]["features"].as_array().unwrap();
+        let holes = features.iter().find(|f| f["id"] == "j_holes_a").unwrap();
+        let [y, z] = [0, 1].map(|i| holes["points"][0]["at_mm"][i].as_f64().unwrap());
+        let across = holes["diameter_mm"].as_f64().unwrap() - 2.0 * 0.1;
+        let mut pin = bench.half("j_pin", "main");
+        pin["turn"] = json!({ "at_mm": [0.0, 0.0, 0.0], "axis": [0.0, 0.0, 1.0], "deg": 90.0 });
+        pin["top_mm"] = json!([0.0, y, z + across / 2.0]);
+        pair["key"] = pin;
+        pair["play"] = json!(PIN_PLAY_MM);
+    }
     (format!("{name}: {kind}"), pair)
 }
 
 /// Whether the halves of each pair go together: no material of one inside
 /// the other, each piece still one solid, the clearance of the fit between
-/// them, and every pin and screw hole on one axis with its other half.
+/// them, and the holes for pins and screws on one axis with their other half.
 fn go_together(pairs: &[(String, Value)]) {
     let python = std::env::var_os("ACW_PYTHON").expect("set ACW_PYTHON to the worker's Python");
     let mut child = Command::new(python)
@@ -471,4 +487,137 @@ fn a_wall_behind_the_lugs_keeps_the_screws_out() {
         assert!(y.abs() > 30.0 || !(0.0..=40.0).contains(&z), "{point}");
     }
     go_together(&[pair(&bench, "can", "screw_flange", a, b)]);
+}
+
+/// What the print checks find on `part` as it lies: every result that does
+/// not pass.
+fn findings(bench: &mut Bench, part: &str) -> Vec<Value> {
+    let checked = bench.call("check_printability", json!({ "part": part }));
+    let results = checked["results"].as_array().unwrap().iter();
+    results
+        .filter(|result| result["status"] != "pass")
+        .cloned()
+        .collect()
+}
+
+/// Whether `found` was there `before` the joint: the same check at no other
+/// face.
+fn known(before: &[Value], found: &Value) -> bool {
+    let faces = |result: &Value| result["faces"].as_array().cloned().unwrap_or_default();
+    before.iter().any(|old| {
+        old["check"] == found["check"] && faces(found).iter().all(|f| faces(old).contains(f))
+    })
+}
+
+/// Adds every joint that fits the cut, on either side of it, to two pieces
+/// that print with `up` upward, and holds what the picker said about
+/// supports against the print checks of the pieces that are there then: a
+/// piece has a new finding exactly where the picker says that it needs
+/// support, and a part printed beside them has none. Returns what the
+/// picker said, by kind.
+fn supports_are_foretold(section: &[Vec<[f64; 2]>], up: &str) -> Vec<(String, Value, Value)> {
+    let mut bench = Bench::new();
+    bench.pieces("cut", section, false);
+    let parts = ["cut_a", "cut_b"];
+    for part in parts {
+        bench.call("set_orientation", json!({ "part": part, "up": up }));
+    }
+    let before = parts.map(|part| findings(&mut bench, part));
+    let [a, b] = parts.map(|part| json!({ "part": part, "face": "base.start" }));
+    let found = bench.call("suggest_joints", json!({ "a": a, "b": b }));
+    let mut said = Vec::new();
+    for option in found["joints"].as_array().unwrap() {
+        if option["fits"] != json!(true) {
+            continue;
+        }
+        let kind = option["kind"].as_str().unwrap();
+        let sides = [&option["needs_support"], &option["needs_support_flipped"]];
+        for (flip, needs) in [false, true].into_iter().zip(sides) {
+            // A joint that is the same on both sides has no other one.
+            if needs.is_null() {
+                continue;
+            }
+            let mut input = joint(kind, &a, &b);
+            input["flip"] = json!(flip);
+            let made = bench.call("add_joint", input);
+            let name = format!("{kind}, flip {flip}, up {up}");
+            assert_eq!(&made["needs_support"], needs, "{name}");
+            for ((side, part), before) in ["a", "b"].iter().zip(parts).zip(&before) {
+                let mut new = findings(&mut bench, part);
+                new.retain(|result| !known(before, result));
+                let foretold = needs.as_array().unwrap().contains(&json!(side));
+                assert_eq!(!new.is_empty(), foretold, "{name}: {part}: {new:?}");
+            }
+            for loose in made["print"].as_array().unwrap() {
+                let own = findings(&mut bench, loose["part"].as_str().unwrap());
+                assert_eq!(own, Vec::<Value>::new(), "{name}");
+            }
+            bench
+                .path
+                .step_back(&bench.agent, AT, &mut bench.log)
+                .unwrap();
+        }
+        said.push((kind.to_string(), sides[0].clone(), sides[1].clone()));
+    }
+    said
+}
+
+/// The two plates of ACW-219, 5 mm thick and flat on the bed. The flange
+/// the app recommends and six more print without support; the others say on
+/// which piece they do not.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn joints_between_flat_plates_say_what_needs_support() {
+    let plate = [rect(-45.0, 0.0, 45.0, 5.0)];
+    let said = supports_are_foretold(&plate, "+Z");
+    let said: Vec<(&str, Value, Value)> = said
+        .iter()
+        .map(|(kind, needs, flipped)| (kind.as_str(), needs.clone(), flipped.clone()))
+        .collect();
+    let (none, one) = (Value::Null, |side: &str| json!([side]));
+    assert_eq!(
+        said,
+        [
+            ("screw_flange", json!([]), json!(["a", "b"])),
+            ("pins", json!([]), none.clone()),
+            ("glue_tabs", one("a"), one("a")),
+            ("lap", one("a"), one("b")),
+            ("scarf", one("a"), one("b")),
+            ("finger", json!([]), none.clone()),
+            ("puzzle", json!([]), none.clone()),
+            ("bow_tie", json!([]), json!(["a", "b"])),
+            ("dovetail", json!([]), none.clone()),
+            ("tongue_groove", json!(["a", "b"]), none),
+        ]
+    );
+}
+
+/// The same plates on their long side, on their end and upside down, where
+/// other faces of a joint hang over.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn joints_between_standing_plates_say_what_needs_support() {
+    let plate = [rect(-45.0, 0.0, 45.0, 5.0)];
+    std::thread::scope(|scope| {
+        for up in ["+Y", "+X", "-Z"] {
+            let plate = &plate;
+            scope.spawn(move || supports_are_foretold(plate, up));
+        }
+    });
+}
+
+/// Every form of the other tests as it is modeled, and the block, which
+/// takes the joints that only a thick cut does, on its side too.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn joints_on_any_cut_say_what_needs_support() {
+    let forms = forms();
+    std::thread::scope(|scope| {
+        for form in &forms {
+            scope.spawn(move || supports_are_foretold(&form.section, "+Z"));
+            if form.name == "block" {
+                scope.spawn(move || supports_are_foretold(&form.section, "+Y"));
+            }
+        }
+    });
 }

@@ -98,7 +98,7 @@ impl Pieces {
 fn places(joint: &Joint, suffix: &str) -> Vec<Place> {
     let made = joint.features.iter().find(|f| f.suffix == suffix).unwrap();
     match &made.what {
-        What::Split { places, .. } | What::Pins { places, .. } | What::Holes { places, .. } => {
+        What::Split { places, .. } | What::PinHoles { places, .. } | What::Holes { places, .. } => {
             places.clone()
         }
         What::Dovetail { .. } => panic!("{suffix} is a dovetail"),
@@ -194,16 +194,16 @@ fn the_screws_of_a_flange_go_in_from_the_open_side() {
         heads(&tube.joint(Kind::ScrewFlange).unwrap()),
         Some(Piece::First)
     );
-    // The pins stand beside the heads, and count for the piece they are on.
+    // The cones stand beside the heads, and count for the piece they are on.
     let joint = tube.joint(Kind::ScrewFlange).unwrap();
-    assert_eq!((joint.adds_mm, joint.adds_b_mm), (4.5, 0.0));
+    assert_eq!((joint.adds_mm, joint.adds_b_mm), (2.0, 0.0));
     // A bulkhead behind the first piece's cut keeps the screwdriver out of
     // it, however thin and far it is, and so the heads go to the second.
     for wall in [20.0, 59.6] {
         tube.walls[0] = Some(wall);
         let joint = tube.joint(Kind::ScrewFlange).unwrap();
         assert_eq!(heads(&joint), Some(Piece::Second));
-        assert_eq!((joint.adds_mm, joint.adds_b_mm), (0.0, 4.5));
+        assert_eq!((joint.adds_mm, joint.adds_b_mm), (0.0, 2.0));
     }
     tube.walls[1] = Some(30.0);
     assert_eq!(tube.joint(Kind::ScrewFlange), Err(WhyNot::NoAccess));
@@ -255,9 +255,9 @@ fn a_round_wall_as_thin_as_a_pin_takes_still_takes_it() {
             .map(|(sin, cos)| [r * cos, r * sin])
             .collect()
     };
-    let pipe = Pieces::new(vec![circle(30.0), circle(26.0)]);
+    let pipe = Pieces::new(vec![circle(30.0), circle(25.0)]);
     let thickness = pipe.cut.thickness(None);
-    assert!(thickness < 4.0 && thickness > 3.98, "{thickness}");
+    assert!(thickness < 5.0 && thickness > 4.98, "{thickness}");
     assert!(pipe.joint(Kind::Pins).is_ok());
 }
 
@@ -287,24 +287,24 @@ fn lugs_and_tabs_hide_inside_a_shell_and_stand_on_top_of_a_plate() {
 }
 
 #[test]
-fn a_flanges_screws_and_pins_lie_in_its_lugs() {
+fn a_flanges_screws_and_cones_lie_in_its_lugs() {
     let joint = Pieces::plate(150.0, 3.0).joint(Kind::ScrewFlange).unwrap();
     let size = joint.lug.clone().unwrap();
-    let (lugs, screws, pins) = (
+    let (lugs, screws, cones) = (
         places(&joint, "head_lugs"),
         places(&joint, "screw_holes"),
-        places(&joint, "pins"),
+        places(&joint, "cones"),
     );
     assert_eq!(places(&joint, "inserts"), screws);
-    assert_eq!(places(&joint, "pin_holes"), pins);
-    for ((lug, screw), pin) in lugs.iter().zip(&screws).zip(&pins) {
-        for place in [screw, pin] {
+    assert_eq!(places(&joint, "cone_holes"), cones);
+    for ((lug, screw), cone) in lugs.iter().zip(&screws).zip(&cones) {
+        for place in [screw, cone] {
             let from = sub(place.at, lug.at);
             let (out, run) = (dot(from, lug.toward), dot(from, left(lug.toward)));
             assert!(out > 1.5 && out < 1.5 + size.reach_mm, "{out}");
             assert!(run.abs() < size.length_mm / 2.0, "{run}");
         }
-        assert!(len(sub(screw.at, pin.at)) > 5.0);
+        assert!(len(sub(screw.at, cone.at)) > 5.0);
     }
 }
 
@@ -402,7 +402,44 @@ fn bow_tie_keys_go_in_from_the_top() {
         assert_eq!(*end, DovetailEnd::Slot);
         assert_eq!((from[1], to[1]), (6.0, 3.0));
     }
-    assert_eq!(joint.key.unwrap().thickness_mm, 3.0);
+    let Some(Loose::Key(key)) = joint.loose else {
+        panic!("{:?}", joint.loose)
+    };
+    assert_eq!(key.thickness_mm, 3.0);
+}
+
+/// A pin of its own goes half its length into each piece, so neither gets
+/// longer, and each needs the depth of its hole and a floor under it.
+#[test]
+fn a_pin_joint_has_a_hole_in_each_piece_and_a_loose_pin() {
+    let joint = Pieces::plate(120.0, 9.0).joint(Kind::Pins).unwrap();
+    let [first, second] = &joint.features[..] else {
+        panic!("{:?}", joint.features)
+    };
+    assert_eq!((first.piece, second.piece), (Piece::First, Piece::Second));
+    let hole = |made: &Made| match &made.what {
+        What::PinHoles {
+            held,
+            diameter,
+            length,
+            ..
+        } => (*held, *diameter, *length),
+        other => panic!("{other:?}"),
+    };
+    // The first piece holds the pin; the second goes on at the joint's fit.
+    assert_eq!(hole(first), (true, 3.0, 6.0));
+    assert_eq!(hole(second), (false, 3.0, 6.0));
+    assert_eq!(places(&joint, "holes_a"), places(&joint, "holes_b"));
+    assert_eq!((joint.adds_mm, joint.adds_b_mm), (0.0, 0.0));
+    let Some(Loose::Pin(pin)) = joint.loose else {
+        panic!("{:?}", joint.loose)
+    };
+    assert_eq!((pin.diameter_mm, pin.length_mm), (3.0, 12.0));
+    for piece in 0..2 {
+        let mut shallow = Pieces::plate(120.0, 9.0);
+        shallow.deep[piece] = 7.0;
+        assert_eq!(shallow.joint(Kind::Pins), Err(WhyNot::NoDepth), "{piece}");
+    }
 }
 
 #[test]

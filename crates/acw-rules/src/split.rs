@@ -12,7 +12,8 @@
 //! third: `a` runs the way the feature points along the face, `h` along the
 //! face's normal, out of the piece, and the sweep runs square to both. So
 //! the geometry worker needs one operation for all of them, and receives
-//! finished numbers.
+//! finished numbers. A cone is the one shape that is turned about the
+//! face's normal instead: its outline is half of its section.
 //!
 //! | Shape | Plug | Socket |
 //! | --- | --- | --- |
@@ -25,6 +26,7 @@
 //! | catch | a ridge that stands above the joint's play | its groove |
 //! | tab | a strip behind the seam, for glue; it keeps the fit from the other piece's wall | none: the other piece is not cut |
 //! | lug | a block beside the wall that a screw goes through | none: both pieces carry a lug |
+//! | cone | a blunt cone with a 45 degree flank, which lines two faces up | the same cone, its flank and floor the fit away |
 //!
 //! These are agent choices from published practice (ACW-112); each constant
 //! names its source, and the owner can change them.
@@ -48,6 +50,7 @@ pub enum Shape {
     Catch,
     Tab,
     Lug,
+    Cone,
 }
 
 impl Shape {
@@ -63,6 +66,7 @@ impl Shape {
             Self::Catch => "catch",
             Self::Tab => "tab",
             Self::Lug => "lug",
+            Self::Cone => "cone",
         }
     }
 
@@ -71,11 +75,17 @@ impl Shape {
     pub fn takes(self) -> Takes {
         let (width, depth, wall) = match self {
             Self::Tongue | Self::Lap | Self::Finger => (true, true, false),
-            Self::V | Self::Scarf | Self::Puzzle => (true, false, false),
+            Self::V | Self::Scarf | Self::Puzzle | Self::Cone => (true, false, false),
             Self::Catch => (false, false, false),
             Self::Tab | Self::Lug => (true, true, true),
         };
         Takes { width, depth, wall }
+    }
+
+    /// Whether the shape is turned about the face's normal, and so has no
+    /// length. Every other one is swept along its run.
+    pub fn turned(self) -> bool {
+        self == Self::Cone
     }
 
     /// Whether the shape has a socket. A tab and a lug stand beside the
@@ -105,7 +115,7 @@ impl Shape {
 /// The faces one point of a joint's end makes, by the roles that name them.
 /// `start` and `end`, at the ends of its run, and a plug's `outer`, where it
 /// is trimmed to its face's outline, are there where the end stops inside
-/// the piece, or is trimmed.
+/// the piece, or is trimmed. A cone's `outer` is its flank.
 pub fn roles(shape: Shape, end: End) -> &'static [&'static str] {
     let socket = end == End::Socket;
     match shape {
@@ -131,6 +141,8 @@ pub fn roles(shape: Shape, end: End) -> &'static [&'static str] {
         Shape::Lap | Shape::Scarf => &["side[back]", "top", "outer", "start", "end"],
         Shape::Tab => &["side[front]", "side[back]", "top", "bottom", "start", "end"],
         Shape::Lug => &["side[front]", "top", "bottom", "start", "end"],
+        Shape::Cone if socket => &["wall", "floor"],
+        Shape::Cone => &["outer", "top"],
     }
 }
 
@@ -157,8 +169,8 @@ pub enum End {
 pub struct Layout {
     /// Along the way the feature points: a tongue's, a finger's or a V's
     /// width at the face, the thickness of the cut a lap or a scarf goes
-    /// through, a puzzle head's neck, a tab's thickness, or how far a lug
-    /// stands out of the wall.
+    /// through, a puzzle head's neck, a tab's thickness, how far a lug
+    /// stands out of the wall, or a cone's diameter at the face.
     pub width_mm: Option<f64>,
     /// Along the face's normal: a tongue's or a finger's height, how far a
     /// lap or a tab reaches over the other piece, or how thick a lug is.
@@ -188,7 +200,8 @@ pub struct SplitSize {
     pub shape: Shape,
     pub end: End,
     pub fit: FitClass,
-    /// The closed outline the worker sweeps.
+    /// The closed outline the worker sweeps, or turns about the face's
+    /// normal through its point.
     pub outline: Vec<Corner>,
     /// How far the sweep runs past each end of the run.
     pub extend_mm: f64,
@@ -216,9 +229,10 @@ pub const PAST_MM: f64 = 1.0;
 pub const SCARF_DEG: f64 = 15.0;
 
 /// How thick a scarf's tips are left. A sharp tip is thinner than one line;
-/// 1 mm is two lines of a 0.4 mm nozzle and a little more, and the other
-/// piece's tip keeps two after the gap.
-pub const SCARF_TIP_MM: f64 = 1.0;
+/// 1.1 mm is two lines of a 0.4 mm nozzle and a little more, and the other
+/// piece's tip keeps two after the gap, so neither is a thin wall when the
+/// pieces stand on their side (F-504).
+pub const SCARF_TIP_MM: f64 = 1.1;
 
 /// A puzzle head's locking angle: how far its arcs undercut. It must stay
 /// under 60 degrees, where the neck closes. Of the printed jigsaw joints
@@ -228,8 +242,24 @@ pub const SCARF_TIP_MM: f64 = 1.0;
 /// pieces of a cut drop in from the side, so none has to slide out.
 pub const PUZZLE_DEG: f64 = 35.0;
 
-/// The flat at a V's tip: two lines of a 0.4 mm nozzle.
-pub const V_TIP_MM: f64 = 0.8;
+/// The flat at a V's tip: two lines of 0.42 mm, a 0.4 mm nozzle's, and a
+/// little more.
+pub const V_TIP_MM: f64 = 0.9;
+
+/// How much of a cone's diameter at the face its height is: with a flank at
+/// 45 degrees that leaves a tip a third of it wide, which is five lines of a
+/// 0.4 mm nozzle on an M3 flange.
+///
+/// A cone lines two printed faces up where a pin would hang in the air. Its
+/// flank leans 45 degrees whichever way the face prints, the most an overhang
+/// may (`printability.toml`, after Prusa), as a V's does. Chamfered pins and
+/// holes are the published cure: that "allows the object to be printed in a
+/// different orientations without compromising the fit", and "makes the
+/// features less brittle" (Slant 3D's advice in Hackaday, "Alternatives To
+/// Pins And Holes For 3D Printed Assemblies",
+/// <https://hackaday.com/2023/04/29/alternatives-to-pins-and-holes-for-3d-printed-assemblies>,
+/// read 2026-12-25).
+pub const CONE_HEIGHT_PER_WIDTH: f64 = 1.0 / 3.0;
 
 /// The interference a catch's ridge has beyond the joint's play: the middle
 /// of the 0.05 to 0.15 mm a printed press fit holds with; beyond 0.2 mm
@@ -238,8 +268,8 @@ pub const V_TIP_MM: f64 = 0.8;
 /// read 2026-12-23).
 pub const CATCH_INTERFERENCE_MM: f64 = 0.1;
 
-/// The flat on a catch's ridge: one line of a 0.4 mm nozzle.
-pub const CATCH_TOP_MM: f64 = 0.4;
+/// The flat on a catch's ridge: as wide as a V's.
+pub const CATCH_TOP_MM: f64 = V_TIP_MM;
 
 /// One end of a joint of `shape`, laid out by `layout`, with the fit `fit`.
 /// A socket, a tab and a catch need `table`; the other plugs do not.
@@ -304,9 +334,11 @@ pub fn split(
         Shape::V => {
             let height = v_height(width)?;
             // The flanks move out by c, square to themselves, so they meet
-            // the face c x sqrt(2) further out.
-            let half = width / 2.0 + if socket { c * 2f64.sqrt() } else { 0.0 };
-            let deep = height + if socket { c } else { 0.0 };
+            // the face c x sqrt(2) further out. Both sizes are rounded
+            // before the tip is taken from them, so a flank leans 45 degrees
+            // and not a hair more, which the overhang check would list.
+            let half = step(width / 2.0 + if socket { c * 2f64.sqrt() } else { 0.0 });
+            let deep = step(height + if socket { c } else { 0.0 });
             let tip = half - deep;
             let outline = vec![
                 line(-half, 0.0, None),
@@ -352,8 +384,9 @@ pub fn split(
             let play = c / crate::joint::DOVETAIL_FLANK_DEG.to_radians().cos();
             let height = play + CATCH_INTERFERENCE_MM;
             // Its flanks lie at 45 degrees, as a V's do.
-            let half = height + CATCH_TOP_MM / 2.0 + if socket { c * 2f64.sqrt() } else { 0.0 };
-            let deep = height + if socket { c } else { 0.0 };
+            let open = if socket { c * 2f64.sqrt() } else { 0.0 };
+            let half = step(height + CATCH_TOP_MM / 2.0 + open);
+            let deep = step(height + if socket { c } else { 0.0 });
             let outline = vec![
                 line(-half, 0.0, None),
                 line(half, 0.0, Some("side[front]")),
@@ -376,6 +409,19 @@ pub fn split(
             ];
             (outline, width, depth)
         }
+        Shape::Cone => {
+            // As a V's, its flank moves out by c, square to itself.
+            let base = step(width / 2.0 + if socket { c * 2f64.sqrt() } else { 0.0 });
+            let deep = step(cone_height(width) + if socket { c } else { 0.0 });
+            let side = if socket { "wall" } else { "outer" };
+            let outline = vec![
+                line(0.0, 0.0, None),
+                line(base, 0.0, Some(side)),
+                line(base - deep, deep, Some(far)),
+                line(0.0, deep, None),
+            ];
+            (outline, 2.0 * base, deep)
+        }
         Shape::Lug => {
             let outer = wall + width;
             let outline = vec![
@@ -389,7 +435,7 @@ pub fn split(
     };
     let extend_mm = if shape.runs_through() {
         PAST_MM
-    } else if socket {
+    } else if socket && !shape.turned() {
         step(c)
     } else {
         0.0
@@ -444,6 +490,11 @@ pub fn v_height(width_mm: f64) -> Result<f64, Error> {
         )));
     }
     Ok(height)
+}
+
+/// How far a cone of `width_mm` at the face stands out of it.
+pub fn cone_height(width_mm: f64) -> f64 {
+    width_mm * CONE_HEIGHT_PER_WIDTH
 }
 
 /// How long a scarf through a cut `thickness_mm` thick is: at
