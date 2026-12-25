@@ -123,6 +123,18 @@ impl Conversation {
         }
     }
 
+    /// The message that set the last proposal, of the reply `reply`, aside
+    /// never reached the model: the proposal waits again (F-307). Whether
+    /// there is one.
+    pub(crate) fn propose_again(&mut self, reply: u64) -> bool {
+        let Some(proposal) = self.proposals.last_mut().filter(|p| p.reply == reply) else {
+            return false;
+        };
+        proposal.state = ProposalState::Proposed;
+        self.proposal_changed(reply);
+        true
+    }
+
     fn proposal_changed(&mut self, reply: u64) {
         self.unsaved.any = true;
         self.unsaved.proposals.insert(reply);

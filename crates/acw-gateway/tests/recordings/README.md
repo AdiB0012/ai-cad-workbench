@@ -55,6 +55,12 @@ documented format, not recorded from a live server. The first lines of each
 stream say so in an SSE comment, which every client skips. They name the
 server whose shape they follow, such as Ollama, OpenRouter or vLLM.
 
+A `.json` file holds no comment, so this is where one comes from:
+`openai_compatible/tools/broken_call.json` was recorded from Ollama 0.40.26,
+whose own parser could not read the tool call a small model wrote (ACW-213).
+`broken_call_stream.sse` beside it is the same failure once a piece of the
+reply had gone out: the error then comes inside the stream.
+
 The weekly live check can add real recordings:
 
 ```text

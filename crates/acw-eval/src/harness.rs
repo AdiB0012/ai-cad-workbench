@@ -52,15 +52,6 @@ const WORKER_CALL: Duration = Duration::from_secs(180);
 /// going in circles.
 const MAX_ACTIONS: usize = 8;
 
-/// How long to wait before each new try of a reply that the provider could
-/// not give: it was overloaded, limited the rate, or did not answer. A user
-/// would send the message again, and it says nothing about the model.
-const RETRY_AFTER: [Duration; 3] = [
-    Duration::from_secs(10),
-    Duration::from_secs(30),
-    Duration::from_secs(60),
-];
-
 /// The undo step a round's Accept makes.
 const ACCEPT_LABEL: &str = "Assistant: evaluation task";
 
@@ -260,7 +251,7 @@ impl Harness {
                 if let Some((settings, kind, net, keychain)) = wanted {
                     let found = self
                         .runtime
-                        .block_on(acw_app::models::detect(&settings, kind, net, keychain));
+                        .block_on(acw_app::models::load(&settings, kind, net, keychain));
                     if let Err(f) = &found {
                         acw_app::report::line(&format!(
                             "the model's capabilities were not detected, the run goes by \
@@ -742,63 +733,63 @@ impl Harness {
     }
 
     /// Streams the turn's replies until it ends or waits for the user, as
-    /// the window's turn driver does. The turn's time limit holds (F-209).
+    /// the window's turn driver does. The turn's time limit holds (F-209),
+    /// also while the turn waits to ask for a reply again
+    /// ([`acw_agent::retry`]).
     fn drive(&mut self, turn: ChatTurn, usage: &mut Usage) {
         let minutes = self.wb.turn_limits().minutes;
         let deadline = Instant::now() + Duration::from_secs(u64::from(minutes) * 60);
         let provider = Arc::clone(&turn.provider);
         let mut next = Some((turn.id, turn.request));
-        while let Some((id, request)) = next {
-            let (outcome, said) = self.reply_or_retry(&provider, &request, deadline);
-            if let Outcome::Failed(err) = &outcome
-                && !by_the_model(err)
-            {
-                self.provider_failed = Some(err.to_string());
+        while let Some((id, request)) = next.take() {
+            let (outcome, said) = self.reply(&provider, &request, deadline);
+            usage.requests += 1;
+            if let Some(used) = outcome.usage() {
+                usage.count(used);
+                if let (Some(price), Some(cost)) = (self.price, usage.cost_usd.as_mut()) {
+                    *cost += price.cost_usd(used);
+                }
             }
             if let Outcome::Ended(reply) = &outcome {
-                usage.requests += 1;
-                usage.count(reply.usage);
                 usage.tool_calls += reply
                     .content
                     .iter()
                     .filter(|p| matches!(p, Part::ToolCall(_)))
                     .count() as u64;
-                if let (Some(price), Some(cost)) = (self.price, usage.cost_usd.as_mut()) {
-                    *cost += price.cost_usd(reply.usage);
-                }
-            } else {
-                usage.requests += 1;
             }
-            next = self
-                .wb
-                .chat_finish(id, said, outcome, &clock::now())
-                .map(|n| (n.id, n.request));
+            let failed = match &outcome {
+                Outcome::Failed(err) => Some(err.clone()),
+                _ => None,
+            };
+            let going_on = self.wb.chat_finish(id, said, outcome, &clock::now());
             self.settle();
+            match (going_on, failed) {
+                (Some(reply), failed) => {
+                    if let Some(err) = failed {
+                        acw_app::report::line(&format!(
+                            "{} Next try in {} s.",
+                            acw_tools::log::redact_text(&err.to_string()),
+                            reply.wait.as_secs()
+                        ));
+                    }
+                    let left = deadline.saturating_duration_since(Instant::now());
+                    std::thread::sleep(reply.wait.min(left));
+                    next = Some((reply.id, reply.request));
+                }
+                (None, Some(err)) if !by_the_model(&err) && !self.outgrew() => {
+                    self.provider_failed = Some(err.to_string());
+                }
+                (None, _) => {}
+            }
         }
     }
 
-    /// One reply, tried again while the provider cannot give it.
-    fn reply_or_retry(
-        &self,
-        provider: &Arc<dyn Provider>,
-        request: &ChatRequest,
-        deadline: Instant,
-    ) -> (Outcome, String) {
-        for wait in RETRY_AFTER {
-            let (outcome, said) = self.reply(provider, request, deadline);
-            match &outcome {
-                Outcome::Failed(err) if passing(err) && Instant::now() + wait < deadline => {
-                    acw_app::report::line(&format!(
-                        "{} Next try in {} s.",
-                        acw_tools::log::redact_text(&err.to_string()),
-                        wait.as_secs()
-                    ));
-                    std::thread::sleep(wait);
-                }
-                _ => return (outcome, said),
-            }
-        }
-        self.reply(provider, request, deadline)
+    /// Whether the last turn ended because what the model did in it outgrew
+    /// its context window.
+    fn outgrew(&self) -> bool {
+        let chat = self.wb.snapshot().slices.chat;
+        let limit = chat.messages.last().and_then(|m| m.limit.as_ref());
+        limit.is_some_and(|reached| reached.limit == "context")
     }
 
     /// One reply, with what it said, ended early at the turn's deadline.
@@ -881,22 +872,15 @@ pub fn reference_model(reference: &Reference, cache: &Arc<PromptCache>) -> Arc<d
     ))
 }
 
-/// Whether a failure is the provider's and may pass by itself.
-fn passing(err: &GatewayError) -> bool {
-    match err {
-        GatewayError::Network(_) => true,
-        GatewayError::Provider { status, .. } => matches!(status, 429 | 500..=599),
-        GatewayError::Protocol(_) | GatewayError::Setup(_) => false,
-    }
-}
-
 /// Whether a failed reply is the model's own doing: it declined to answer,
 /// which the adapters report with the status 200 of the answer, or wrote
 /// something that cannot be read, such as a tool call that is not JSON.
 fn by_the_model(err: &GatewayError) -> bool {
     matches!(
         err,
-        GatewayError::Provider { status: 200, .. } | GatewayError::Protocol(_)
+        GatewayError::Provider { status: 200, .. }
+            | GatewayError::Protocol(_)
+            | GatewayError::BadCall { .. }
     )
 }
 
@@ -1222,21 +1206,23 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn only_a_failure_that_may_pass_is_tried_again() {
+    fn a_reply_nobody_can_read_is_the_model_s_and_a_used_up_credit_is_not() {
         let refused = |status| GatewayError::Provider {
             status,
             message: "x".into(),
         };
-        assert!([429, 500, 529].map(refused).iter().all(passing));
-        assert!(passing(&GatewayError::Network("x".into())));
-        // A refusal is the model's answer, and so is a reply nobody can
-        // read; a used-up credit is not.
         assert!(by_the_model(&refused(200)));
         assert!(by_the_model(&GatewayError::Protocol("x".into())));
-        assert!(![402, 429, 529].map(refused).iter().any(by_the_model));
-        assert!(![400, 401, 403].map(refused).iter().any(passing));
-        assert!(!passing(&GatewayError::Protocol("x".into())));
-        assert!(!passing(&GatewayError::Setup("x".into())));
+        assert!(by_the_model(&GatewayError::BadCall {
+            why: "x".into(),
+            usage: acw_gateway::Usage::default(),
+        }));
+        assert!(![402, 429, 500, 529].map(refused).iter().any(by_the_model));
+        // The window it runs with is the setup's, not the model's.
+        assert!(!by_the_model(&GatewayError::TooLong {
+            message: "x".into(),
+            window: None,
+        }));
     }
 
     /// The run of 2026-12-24: an English request, and German answers from

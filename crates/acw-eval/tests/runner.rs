@@ -27,8 +27,8 @@ fn setup(out: &Path, model: &str) -> Setup {
 }
 
 /// A server on this computer that answers every request with `status` and
-/// an error, and its address.
-fn refusing(status: &'static str) -> String {
+/// an error that says `why`, and its address.
+fn refusing(status: &'static str, why: &'static str) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
     std::thread::spawn(move || {
@@ -53,7 +53,7 @@ fn refusing(status: &'static str) -> String {
                     break;
                 }
             }
-            let body = r#"{"error":{"message":"the credit is used up"}}"#;
+            let body = format!(r#"{{"error":{{"message":"{why}"}}}}"#);
             let _ = write!(
                 stream,
                 "HTTP/1.1 {status}\r\ncontent-type: application/json\r\n\
@@ -102,7 +102,8 @@ fn claude_without_a_key_does_not_start() {
 #[test]
 fn a_provider_that_refuses_is_not_the_model_s_failure() {
     let dir = tempfile::tempdir().unwrap();
-    let model = format!("openai-compatible:m@{}", refusing("402 Payment Required"));
+    let server = refusing("402 Payment Required", "the credit is used up");
+    let model = format!("openai-compatible:m@{server}");
     let mut harness = Harness::start(&setup(dir.path(), &model)).unwrap();
     let suite = Suite::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../eval")).unwrap();
     let tasks = suite.select(&["open-box".to_string()]).unwrap();
@@ -116,4 +117,27 @@ fn a_provider_that_refuses_is_not_the_model_s_failure() {
         "{:?}",
         result.rounds
     );
+}
+
+/// The run goes by the app's own rule for a reply that failed (ACW-213):
+/// a broken tool call is asked for again, and after the last try the task
+/// has failed. That is the model's result, and the run goes on.
+#[test]
+fn a_broken_tool_call_is_asked_for_again_as_in_the_app() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = refusing(
+        "500 Internal Server Error",
+        "invalid character ':' after array element",
+    );
+    let model = format!("openai-compatible:m@{server}");
+    let mut harness = Harness::start(&setup(dir.path(), &model)).unwrap();
+    let suite = Suite::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../eval")).unwrap();
+    let tasks = suite.select(&["open-box".to_string()]).unwrap();
+    let result = harness.run_task(&suite, tasks[0]);
+    harness.shutdown();
+    assert!(!result.passed);
+    assert_eq!(result.error, None);
+    assert_eq!(result.usage.requests, 4);
+    let ended = &result.rounds[0].ended;
+    assert!(ended.contains("cannot be read"), "{ended}");
 }

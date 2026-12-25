@@ -234,7 +234,7 @@ impl Build {
                 true
             }
             Finished::Idle => false,
-            Finished::Stale => panic!("the reply was under way"),
+            Finished::Again { .. } | Finished::Stale => panic!("the reply was under way"),
         }
     }
 
@@ -411,7 +411,8 @@ fn a_build_that_verify_passed_is_never_lost_to_a_look() {
     let endings = [
         Outcome::Stopped(Cause::User),
         Outcome::Stopped(Cause::Limit(Limit::Time)),
-        Outcome::Failed(GatewayError::Network("gone".into())),
+        // One that no second try is worth, unlike a lost connection.
+        Outcome::Failed(GatewayError::Protocol("half an event".into())),
         match replied("Half a", &[("add_rib", json!({}))]) {
             Outcome::Ended(reply) => Outcome::Ended(Reply {
                 stop: Stop::MaxTokens,
@@ -444,7 +445,9 @@ fn a_build_that_verify_passed_is_never_lost_to_a_look() {
     assert!(build.reply(step("a repair")));
     assert!(build.reply(done()));
     assert_eq!(pictures(&build.request), 10);
-    assert!(!build.reply(Outcome::Failed(GatewayError::Network("gone".into()))));
+    assert!(!build.reply(Outcome::Failed(GatewayError::Protocol(
+        "half an event".into()
+    ))));
     build.waits_with(2, Some(false));
 
     // Before Verify passed it, a build that stops keeps nothing, as before.
