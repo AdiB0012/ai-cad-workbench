@@ -1,4 +1,5 @@
 import { expect, type Locator, type Page } from '@playwright/test';
+import type { MockReply } from '../src/lib/core/mock';
 
 // Opens the app against the mocked core and records every request that
 // leaves the app and every error the page logs.
@@ -18,6 +19,21 @@ export async function open(page: Page) {
   await page.goto('/');
   await expect(page.getByRole('navigation', { name: 'Mode' })).toBeVisible();
   return { outside, errors };
+}
+
+/**
+ * Scripts the model's next reply, which starts to stream only once the
+ * returned function is called: until then a test can look at what shows
+ * before its end, however slow its machine is.
+ */
+export async function heldReply(page: Page, reply: Omit<MockReply, 'after'>): Promise<() => Promise<void>> {
+  const start = await page.evaluateHandle((script) => {
+    let go = () => {};
+    const after = new Promise<void>((resolve) => (go = resolve));
+    window.__acwMockCore?.scriptReply({ ...script, after });
+    return go;
+  }, reply);
+  return () => start.evaluate((go) => go());
 }
 
 /**

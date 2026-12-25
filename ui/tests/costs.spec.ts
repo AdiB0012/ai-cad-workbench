@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { open } from './app';
+import { heldReply, open } from './app';
 
 // F-305: the conversation's cost in the assistant panel's head, each provider's
 // costs, budget and price in Settings, and a budget that warns first and
@@ -93,27 +93,20 @@ test('a budget warns first, then stops the assistant until it is raised', async 
   await page.keyboard.press('Escape');
   await expect(warning(page)).toHaveCount(0);
 
-  // The second reply starts once the test has seen the warning, which the end of the turn takes away.
-  const goOn = await page.evaluateHandle(() => {
-    let start = () => {};
-    const after = new Promise<void>((resolve) => (start = resolve));
-    const call = { id: 'c1', tool: 'measure', input: {}, state: 'ok', code: null, detail: null } as const;
-    window.__acwMockCore?.scriptReply({
-      pieces: ['Measuring.'],
-      calls: [call],
-      usage: { input_tokens: 25_000, output_tokens: 80_000 },
-    });
-    window.__acwMockCore?.scriptReply({
-      pieces: ['Measuring once more.'],
-      calls: [call],
-      usage: { input_tokens: 50_000, output_tokens: 10_000 },
-      after,
-    });
-    return start;
+  const call = { id: 'c1', tool: 'measure', input: {}, state: 'ok', code: null, detail: null } as const;
+  await page.evaluate(
+    (first) => window.__acwMockCore?.scriptReply({ pieces: ['Measuring.'], calls: [first], usage: { input_tokens: 25_000, output_tokens: 80_000 } }),
+    call,
+  );
+  // The end of the turn takes the warning away.
+  const goOn = await heldReply(page, {
+    pieces: ['Measuring once more.'],
+    calls: [call],
+    usage: { input_tokens: 50_000, output_tokens: 10_000 },
   });
   await send(page, 'Measure the base.');
   await expect(warning(page)).toContainText('Claude API: $0.85 of the $1.00 budget for December is used.');
-  await goOn.evaluate((start) => start());
+  await goOn();
   await expect(messages(page).nth(2)).toHaveAttribute('data-state', 'limit');
   await expect(messages(page).nth(2)).toContainText(
     "The assistant stopped: the provider's budget of 1.00 US dollars for this month is used up.",

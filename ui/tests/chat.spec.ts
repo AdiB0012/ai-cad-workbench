@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { open, steps } from './app';
+import { heldReply, open, steps } from './app';
 
 // The assistant panel (F-200, F-309): the conversation the core keeps, the
 // reply as it streams, images and the selection on a message. The mocked
@@ -26,9 +26,7 @@ test('a message gets a reply that streams in and stays in the conversation', asy
   await openGearbox(page);
   await expect(assistant(page).getByTestId('model-menu')).toHaveText('Mock model');
 
-  await page.evaluate(() =>
-    window.__acwMockCore?.scriptReply({ pieces: ['The base ', 'is 4 mm ', 'thick.'] }),
-  );
+  const stream = await heldReply(page, { pieces: ['The base ', 'is 4 mm ', 'thick.'] });
   await box(page).fill('How thick is the base?');
   await expect(assistant(page).getByRole('button', { name: 'Send' })).toBeEnabled();
   await box(page).press('Enter');
@@ -36,6 +34,7 @@ test('a message gets a reply that streams in and stays in the conversation', asy
   await expect(messages(page)).toHaveCount(2);
   await expect(messages(page).nth(0)).toContainText('How thick is the base?');
   await expect(messages(page).nth(1)).toHaveAttribute('data-state', 'streaming');
+  await stream();
   await expect(messages(page).nth(1)).toHaveAttribute('data-state', 'done');
   await expect(messages(page).nth(1)).toHaveText(/Assistant:\s*Mock model\s*The base is 4 mm thick\./);
 
