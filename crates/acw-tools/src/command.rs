@@ -281,9 +281,11 @@ impl CommandPath {
     /// feature than the call's own, as when a deletion would leave a later
     /// feature without its face (Appendix A, 2.7).
     fn elsewhere(err: &ToolError, input: &Value) -> bool {
-        err.feature
-            .as_deref()
-            .is_some_and(|f| input.get("id").and_then(Value::as_str) != Some(f))
+        !err.slip
+            && err
+                .feature
+                .as_deref()
+                .is_some_and(|f| input.get("id").and_then(Value::as_str) != Some(f))
     }
 
     /// Refuse `change` if it breaks a part: on top of the committed state
@@ -913,6 +915,9 @@ impl CommandPath {
             Err(err) => (Self::failed(&id, err), Proposed::Nothing),
             Ok(None) => (envelope, Proposed::Nothing),
             Ok(Some(change)) => match self.gated(false, &change, &id, &mut envelope) {
+                // The user's own typing slip is told at the field and
+                // starts no search (F-107).
+                Err(err) if err.slip => (Self::failed(&id, err), Proposed::Nothing),
                 Err(err) => (Self::failed(&id, err), refused(Some(change))),
                 Ok(warnings) => (envelope, Proposed::Change(change, warnings)),
             },
@@ -1087,7 +1092,10 @@ impl CommandPath {
         change: Option<ChangeSet>,
         envelope: &mut Envelope,
     ) {
-        let Some(error) = envelope.error.as_mut().filter(|_| ctx.actor.is_model()) else {
+        // A value no model could take is mended by another value, never by a
+        // change of the model.
+        let wanted = |err: &&mut ToolError| ctx.actor.is_model() && !err.slip;
+        let Some(error) = envelope.error.as_mut().filter(wanted) else {
             return;
         };
         let refused = Refused {

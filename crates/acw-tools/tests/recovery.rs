@@ -669,6 +669,15 @@ fn the_search_takes_one_call_a_step_and_starts_only_for_a_part_s_failure() {
     let wrong = json!({ "name": "rim_r", "value": "wide" });
     assert!(!hand(&mut path, "set_parameter", &wrong).ok);
     assert!(path.take_search().is_none());
+    // Neither has a value no fillet could take, though the fillet is what
+    // refuses it: a fix could only remove it (F-107).
+    for slip in ["0 mm", "-3 mm", "30 deg", "0"] {
+        let answer = hand(&mut path, "set_parameter", &rim_r(slip));
+        let err = answer.error.unwrap();
+        assert_eq!(err.code, ErrorCode::InvalidInput, "{slip}: {err}");
+        assert_eq!(err.feature.as_deref(), Some("rim"), "{slip}");
+        assert!(path.take_search().is_none(), "{slip}");
+    }
     // A slider's preview asks for no fixes, and neither does an edit made
     // on an older model.
     let revision = path.transactions().revision();
@@ -802,6 +811,13 @@ fn a_turn_hears_of_the_fixes_and_stays_in_its_last_good_state() {
             .ok
     );
     let staged = path.transactions().view().clone();
+    // A value no fillet could take has no fix, for a model as for the user:
+    // the message says what it must be.
+    let slip = path.call(&agent, request("set_parameter", &rim_r("0 mm")), &mut log);
+    let err = slip.error.unwrap();
+    assert_eq!(err.feature.as_deref(), Some("rim"));
+    assert!(err.message.contains("above zero"), "{}", err.message);
+    assert_eq!(labels(&err.fixes), Vec::<&str>::new());
     let (tool, input) = feature("hollow");
     let failed = path.call(&agent, request(tool, &input), &mut log);
     let err = failed.error.unwrap();

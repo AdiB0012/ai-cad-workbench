@@ -203,6 +203,7 @@ fn orientation(graph: &PartGraph) -> Result<Option<Value>, Error> {
         feature: String::new(),
         field: field.to_owned(),
         message,
+        slip: false,
     };
     match (&orientation.face, orientation.up) {
         (Some(_), Some(_)) => Err(error(
@@ -274,6 +275,7 @@ pub fn part_build(
         feature: String::new(),
         field: String::new(),
         message: format!("the feature graph does not read: {e}"),
+        slip: false,
     })?;
     // Reading the target costs a little, so only a part with a feature
     // that takes the fit table reads it.
@@ -299,6 +301,7 @@ pub fn part_build(
                      it exists (F-207)",
                     common.intent
                 ),
+                slip: false,
             });
         }
     }
@@ -877,7 +880,19 @@ impl<'g> Resolver<'g> {
             feature: feature.to_owned(),
             field: field.to_owned(),
             message: message.into(),
+            slip: false,
         }
+    }
+
+    /// As [`Self::error`], for a value that no model could take there, such
+    /// as an angle for a length, zero for a thickness or a screw size that
+    /// does not exist. Only another value mends it (F-107, F-214).
+    fn slip(&self, feature: &str, field: &str, message: impl Into<String>) -> Error {
+        let mut err = self.error(feature, field, message);
+        if let Error::Feature { slip, .. } = &mut err {
+            *slip = true;
+        }
+        err
     }
 
     fn quantity(
@@ -889,7 +904,7 @@ impl<'g> Resolver<'g> {
     ) -> Result<f64, Error> {
         self.values
             .resolve(source, dim)
-            .map_err(|err| self.error(feature, field, format!("{source:?}: {err}")))
+            .map_err(|err| self.slip(feature, field, format!("{source:?}: {err}")))
     }
 
     fn positive(&self, feature: &str, field: &str, source: &str) -> Result<f64, Error> {
@@ -897,7 +912,7 @@ impl<'g> Resolver<'g> {
         if value > 0.0 {
             Ok(value)
         } else {
-            Err(self.error(
+            Err(self.slip(
                 feature,
                 field,
                 format!("{source:?} is {value} mm; it must be above zero"),
@@ -1866,7 +1881,7 @@ impl<'g> Resolver<'g> {
                 shape::Place::between(from, to).ok_or_else(|| {
                     let why = "from and to are the same point; a slot runs between two, and a \
                                round shape alone is a circle";
-                    self.error(id, &at, why)
+                    self.slip(id, &at, why)
                 })?
             }
             None => {
@@ -1890,7 +1905,7 @@ impl<'g> Resolver<'g> {
             .filter(|n| shape::POLYGON_SIDES.contains(n))
             .ok_or_else(|| {
                 let (least, most) = (shape::POLYGON_SIDES.start(), shape::POLYGON_SIDES.end());
-                self.error(
+                self.slip(
                     id,
                     &at,
                     format!("a polygon has a whole number of sides from {least} to {most}"),
@@ -2186,14 +2201,14 @@ impl<'g> Resolver<'g> {
             None => {
                 let diameter = match (&f.diameter, &f.size) {
                     (_, Some(_)) => {
-                        return Err(self.error(
+                        return Err(self.slip(
                             id,
                             "size",
                             "a plain hole takes a diameter, not a size",
                         ));
                     }
                     (None, None) => {
-                        return Err(self.error(id, "diameter", "a plain hole needs a diameter"));
+                        return Err(self.slip(id, "diameter", "a plain hole needs a diameter"));
                     }
                     (Some(source), None) => self.positive(id, "diameter", source)?,
                 };
@@ -2418,7 +2433,7 @@ impl<'g> Resolver<'g> {
         let id = f.id.as_str();
         let name = kind.name();
         if f.diameter.is_some() {
-            return Err(self.error(
+            return Err(self.slip(
                 id,
                 "diameter",
                 format!(
@@ -2428,14 +2443,14 @@ impl<'g> Resolver<'g> {
             ));
         }
         let Some(size) = f.size.as_deref() else {
-            return Err(self.error(
+            return Err(self.slip(
                 id,
                 "size",
                 format!("a {name} hole needs a size, such as M3"),
             ));
         };
         if depth_from_rules(f.kind) && f.depth.is_some() {
-            return Err(self.error(
+            return Err(self.slip(
                 id,
                 "depth",
                 format!("a {name} hole takes its depth from the rules engine; leave depth out"),
@@ -2455,7 +2470,7 @@ impl<'g> Resolver<'g> {
         };
         let parts =
             acw_rules::standard::builtin().map_err(|e| self.error(id, "size", e.to_string()))?;
-        let refused = |e: acw_rules::Error| self.error(id, "size", e.to_string());
+        let refused = |e: acw_rules::Error| self.slip(id, "size", e.to_string());
         let mut sized = hole::hole(parts, kind, size, table).map_err(refused)?;
         let mut basis = FitBasis::hole(&sized, table);
         let held = sized.held_mm;
@@ -2600,7 +2615,7 @@ impl<'g> Resolver<'g> {
                 acw_rules::Error::UnknownSize { .. } => "diameter",
                 _ => "length",
             };
-            self.error(id, field, e.to_string())
+            self.slip(id, field, e.to_string())
         })?;
         let mut out = json!({
             "id": id, "type": p.type_name(), "body": body, "on": on, "end": pin_end(p.end),
@@ -2670,7 +2685,7 @@ impl<'g> Resolver<'g> {
                     .strain_limit(material)
                     .map_err(|e| self.error(id, "end", e.to_string()))?;
                 let sized = snap::hook(length, width, undercut, f.use_, limit, &material.id)
-                    .map_err(|e| self.error(id, "length", e.to_string()))?;
+                    .map_err(|e| self.slip(id, "length", e.to_string()))?;
                 // Only the numbers the worker builds go out: the use, the
                 // strain and the material are no geometry, and the request
                 // hashes into the part's version (AD-14).
@@ -2736,7 +2751,7 @@ impl<'g> Resolver<'g> {
         let from = self.point(id, "from", &f.from)?;
         let to = self.point(id, "to", &f.to)?;
         if from == to {
-            return Err(self.error(
+            return Err(self.slip(
                 id,
                 "to",
                 "a dovetail runs from one point to another, and from and to are the same point",
@@ -2763,7 +2778,7 @@ impl<'g> Resolver<'g> {
         };
         let sized_by = table.as_ref().map(|(_, _, t, _)| t);
         let sized = joint::dovetail(f.end, depth, width, f.fit, sized_by)
-            .map_err(|e| self.error(id, "depth", e.to_string()))?;
+            .map_err(|e| self.slip(id, "depth", e.to_string()))?;
         let out = json!({
             "id": id, "type": "dovetail", "body": body, "on": on, "end": dovetail_end(f.end),
             "from_mm": from, "to_mm": to, "neck_mm": sized.neck_mm, "wide_mm": sized.wide_mm,
@@ -2800,7 +2815,7 @@ impl<'g> Resolver<'g> {
         };
         let layout = lettering::builtin()
             .and_then(|l| l.lay_out(&f.text, height, f.align.unwrap_or_default()))
-            .map_err(|e| self.error(id, "text", e.to_string()))?;
+            .map_err(|e| self.slip(id, "text", e.to_string()))?;
         let [cos, sin] = shape::direction(angle);
         let turned = |[x, y]: [f64; 2]| [to_nm(x * cos - y * sin), to_nm(x * sin + y * cos)];
         let outline = |outline: &lettering::Outline| {
@@ -3001,7 +3016,7 @@ impl<'g> Resolver<'g> {
             PlaneRef::Base(base) => self.base_plane(id, "on", base)?,
             PlaneRef::Face(face) => self.face(id, "on.face", face)?,
         };
-        let refused = |err: standard::Refused| self.error(id, err.field, err.message);
+        let refused = |err: standard::Refused| self.slip(id, err.field, err.message);
         let size = standard::size(f.kind, f.style, &f.size).map_err(refused)?;
         let length = match &f.length {
             Some(source) => Some(self.positive(id, "length", source)?),
@@ -3264,10 +3279,10 @@ impl<'g> Resolver<'g> {
         };
         let whole = n.round();
         if (n - whole).abs() > WHOLE_EPS {
-            return Err(self.error(id, field, format!("{n} is not a whole number")));
+            return Err(self.slip(id, field, format!("{n} is not a whole number")));
         }
         if !(1.0..=f64::from(u32::MAX)).contains(&whole) {
-            return Err(self.error(
+            return Err(self.slip(
                 id,
                 field,
                 format!("{whole} instances; a pattern makes one or more, the original included"),
@@ -3289,7 +3304,7 @@ impl<'g> Resolver<'g> {
         } else if deg > 0.0 && deg < FULL_TURN_DEG {
             Ok(deg)
         } else {
-            Err(self.error(
+            Err(self.slip(
                 id,
                 field,
                 format!("{source:?} is {deg} deg; {rule} above 0 and at most 360 deg"),
@@ -5070,6 +5085,7 @@ mod tests {
             feature: err.0,
             field: err.1,
             message: err.2,
+            slip: false,
         }
         .to_string();
         assert_eq!(
@@ -5081,6 +5097,7 @@ mod tests {
             feature: String::new(),
             field: "aliases.top".into(),
             message: "m".into(),
+            slip: false,
         }
         .to_string();
         assert_eq!(shown, "part \"plate\", aliases.top: m");
@@ -5126,6 +5143,7 @@ mod tests {
                 feature,
                 field,
                 message,
+                ..
             } => {
                 assert_eq!((part.as_str(), field.as_str()), ("plate", "intent"));
                 assert_eq!(feature, "s2");

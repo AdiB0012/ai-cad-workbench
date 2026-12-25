@@ -15,7 +15,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use acw_core::error::Fault;
-use acw_core::{Author, ChangeSet, Intent, ProjectState, display};
+use acw_core::{Author, ChangeSet, Intent, ProjectState, display, expr};
 use serde_json::{Map, Value, json};
 
 use crate::add;
@@ -170,7 +170,14 @@ fn set_parameter(
     if model.params().source(name).is_none() {
         parameter::check_new_name(name).map_err(|why| invalid("name", why))?;
     }
-    let mut change = ChangeSet::default().set_parameter(name, input.value.as_str());
+    let before = model.params().evaluate();
+    // A plain number for a length is in mm, one for an angle in degrees, as
+    // in a feature's field. It is stored with its unit (NF-21).
+    let value = before
+        .value(name)
+        .and_then(|was| expr::with_unit(input.value.as_str(), was.dimension))
+        .unwrap_or_else(|| input.value.as_str().to_string());
+    let mut change = ChangeSet::default().set_parameter(name, &value);
     if let Some(intent) = &input.intent {
         change = change.add_intent(
             &parameter::intent_record(name),
@@ -194,7 +201,6 @@ fn set_parameter(
         };
         invalid(field, e.to_string())
     })?;
-    let before = model.params().evaluate();
     let evaluation = after.params().evaluate();
     if let Some(err) = evaluation.errors.get(name) {
         return Err(invalid("value", err.to_string()));
@@ -596,6 +602,9 @@ pub fn from_core(err: acw_core::Error) -> ToolError {
         _ => ErrorCode::InvalidInput,
     };
     let message = err.to_string();
+    // A place takes nothing but typed values, so one that does not resolve
+    // is mended by another value (F-111).
+    let slip = matches!(err, E::Feature { slip: true, .. } | E::Placement { .. });
     // F-214: a feature's error names the part, the feature, the field and
     // the reference, so recovery can point at them.
     let (part, feature, field, reference) = match err {
@@ -622,6 +631,7 @@ pub fn from_core(err: acw_core::Error) -> ToolError {
         _ => return ToolError::new(code, message),
     };
     let mut out = ToolError::new(code, message).in_part(part);
+    out.slip = slip;
     if !feature.is_empty() {
         out = out.at_feature(feature);
     }
@@ -664,7 +674,9 @@ mod tests {
             feature: "pocket".into(),
             field: "distance".into(),
             message: "it must be above zero".into(),
+            slip: true,
         });
+        assert!(err.slip);
         assert_eq!(err.code, ErrorCode::InvalidInput);
         assert_eq!(err.part.as_deref(), Some("plate"));
         assert_eq!(err.feature.as_deref(), Some("pocket"));
@@ -676,7 +688,9 @@ mod tests {
             feature: String::new(),
             field: "aliases.top".into(),
             message: "m".into(),
+            slip: false,
         });
+        assert!(!err.slip);
         assert_eq!(err.feature, None);
         assert_eq!(err.field.as_deref(), Some("aliases.top"));
     }

@@ -125,6 +125,11 @@ pub enum Error {
         feature: String,
         field: String,
         message: String,
+        /// The value itself is at fault, whatever the rest of the model is:
+        /// an angle for a length, zero for a thickness, a screw size that
+        /// does not exist. Only another value mends it, so a refused edit
+        /// that made it so starts no search for fixes (F-107, F-214).
+        slip: bool,
     },
     /// A face reference names faces that do not exist at its feature: the
     /// feature that makes them is suppressed (Appendix B, section 5.4). The
@@ -244,6 +249,7 @@ impl fmt::Display for Error {
                 feature,
                 field,
                 message,
+                ..
             } => {
                 write!(f, "part {part:?}")?;
                 if !feature.is_empty() {
