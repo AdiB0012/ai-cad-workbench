@@ -3,7 +3,7 @@
 use acw_core::ProjectState;
 use serde_json::{Map, Value, json};
 
-use super::{Shown, free_id, keep_right, left_of, places};
+use super::{Shown, free_id, id_like, keep_right, left_of, places};
 use crate::error::ToolError;
 use crate::registry::missing_in;
 use crate::tools::submit_plan::{Assertion, AssertionKind};
@@ -121,7 +121,7 @@ fn right(sent: &Value, at: usize, items: &[Value], model: &ProjectState) -> (Val
     line.insert("id".into(), json!(own_id(sent, kind, at, items)));
     line.insert("kind".into(), json!(kind));
     if kind != AssertionKind::NoCollisions {
-        let named = |a: &Value| a["part"].as_str().filter(|p| is_id(p)).map(str::to_string);
+        let named = |a: &Value| a["part"].as_str().and_then(id_like);
         let mut there = model.part_ids();
         let only = there.next().filter(|_| there.next().is_none());
         let part = items
@@ -161,9 +161,9 @@ fn own_id(sent: &Map<String, Value>, kind: AssertionKind, at: usize, items: &[Va
             .any(|(i, a)| i != at && a["id"] == id)
     };
     let given = sent.get("id").and_then(Value::as_str);
-    match given.filter(|id| is_id(id)) {
-        Some(id) if !taken(id) => id.to_string(),
-        given => free_id(given.unwrap_or(kind.name()), at + 1, taken),
+    match given.and_then(id_like) {
+        Some(id) if !taken(&id) => id,
+        given => free_id(given.as_deref().unwrap_or(kind.name()), at + 1, taken),
     }
 }
 

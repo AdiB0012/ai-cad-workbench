@@ -2,10 +2,10 @@
 
 use serde_json::{Map, Value, json};
 
-use super::{Shown, free_id, keep_right, lacking, left_of, places};
+use super::{Shown, free_id, id_like, keep_right, lacking, left_of, places};
 use crate::error::ToolError;
 use crate::registry::missing_in;
-use crate::types::{Entity, is_id};
+use crate::types::Entity;
 
 /// What is right at the entity `at` of `list`, for a sketch that has the
 /// entities `there`.
@@ -55,19 +55,20 @@ fn right(sent: &Value, at: usize, items: &[Value], there: &[String]) -> (Value, 
                 .map(|shape| (shape, sent))
         })
         .unwrap_or(("rect", &none));
+    let others = |id: &str| {
+        let mut others = items.iter().enumerate().filter(|(i, _)| *i != at);
+        others.any(|(_, e)| e["id"] == id)
+    };
     let id = sent
         .get("id")
         .and_then(Value::as_str)
-        .filter(|id| is_id(id))
-        .filter(|id| items.iter().filter(|e| e["id"] == **id).count() == 1)
-        .map_or_else(
-            || {
-                free_id(shape, at + 1, |id| {
-                    items.iter().any(|e| e["id"] == id) || there.iter().any(|e| e == id)
-                })
-            },
-            str::to_string,
-        );
+        .and_then(id_like)
+        .filter(|id| !others(id))
+        .unwrap_or_else(|| {
+            free_id(shape, at + 1, |id| {
+                others(id) || there.iter().any(|e| e == id)
+            })
+        });
     let reads = |fields: &Map<String, Value>| {
         serde_json::from_value::<Entity>(json!({ "id": "e", shape: fields })).is_ok()
     };

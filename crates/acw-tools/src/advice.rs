@@ -19,6 +19,7 @@ use crate::error::{ErrorCode, ToolError};
 use crate::registry::{Registry, missing_in};
 use crate::spec::ToolSpec;
 use crate::tools::submit_plan;
+use crate::types::is_id;
 
 mod assertion;
 mod entity;
@@ -51,6 +52,7 @@ pub(crate) fn advise(
     let Some(field) = err.field.clone().filter(|_| entry.refusal(input).is_some()) else {
         return;
     };
+    spell_id(err, input, &field);
     let shown = match (entry.spec.name, item(&field)) {
         (submit_plan::NAME, Some(("assertions", at))) => assertion::advise(err, input, at, model),
         ("add_sketch", Some(("entities", at))) => entity::advise(err, input, "entities", at, &[]),
@@ -139,6 +141,54 @@ fn and(names: &[String]) -> String {
         Some((last, before)) => format!("{} and {last}", before.join(", ")),
         None => String::new(),
     }
+}
+
+/// How to write an id that breaks the rule for ids, such as `size_X`, and
+/// which items of its list need the same. Told only the rule, the local
+/// model of ACW-212 sent another id with the same capital letter.
+fn spell_id(err: &mut ToolError, input: &Value, field: &str) {
+    let sent = input.pointer(&pointer(field)).and_then(Value::as_str);
+    let Some(sent) = sent.filter(|id| !is_id(id)) else {
+        return;
+    };
+    if !err.message.starts_with(&format!("{sent:?} is not an id")) {
+        return;
+    }
+    let list = item(field).and_then(|(list, at)| {
+        let name = field.strip_prefix(&format!("{list}[{at}]."))?;
+        Some((list, at, name, input[list].as_array()?))
+    });
+    // An id that another item has already is not the one to write: the
+    // example shows a free one.
+    let taken = |id: &str| {
+        list.is_some_and(|(_, _, name, items)| name == "id" && items.iter().any(|i| i[name] == id))
+    };
+    if let Some(id) = id_like(sent).filter(|id| !taken(id)) {
+        err.message.push_str(&format!(". Write {id:?}"));
+    }
+    let Some((list, at, name, items)) = list else {
+        return;
+    };
+    let same: Vec<usize> = (at + 1..items.len())
+        .filter(|i| items[*i][name].as_str().is_some_and(|id| !is_id(id)))
+        .collect();
+    if !same.is_empty() {
+        let needs = if same.len() == 1 { "needs" } else { "need" };
+        err.message.push_str(&format!(
+            ". The `{name}` of {} {needs} the same",
+            places(list, &same)
+        ));
+    }
+}
+
+/// The id that `text` was meant to be: `plate_size_x` for `plate_size_X`.
+/// An id stays as it is. `None` when the text starts with a digit or has no
+/// letter from a to z.
+fn id_like(text: &str) -> Option<String> {
+    if is_id(text) {
+        return Some(text.to_string());
+    }
+    Some(acw_rules::edit::id_words(text, '_')).filter(|id| is_id(id))
 }
 
 /// The items of a list that lack the field `name`.

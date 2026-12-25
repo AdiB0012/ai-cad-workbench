@@ -312,6 +312,76 @@ fn an_assertion_without_an_id_says_that_it_has_both() {
     );
 }
 
+/// The ids the local model sent once it had every other field right. Told
+/// only what an id looks like, it sent `size_X` for `plate_size_X`.
+#[test]
+fn an_id_with_a_capital_letter_says_how_to_write_it() {
+    let size = |id: &str, axis: &str| json!({ "id": id, "kind": "size", "part": "plate", "axis": axis, "min_mm": 5 });
+    let input = plan(json!([
+        size("plate_size_X", "X"),
+        size("plate_size_Y", "Y"),
+        size("height", "Z"),
+        size("Breite außen", "Y")
+    ]));
+    let err = refused(planned(&input));
+    assert_eq!(err.field.as_deref(), Some("assertions[0].id"));
+    assert_eq!(
+        err.message,
+        "\"plate_size_X\" is not an id: a lower-case letter, then a-z, 0-9 or _. Write \
+         \"plate_size_x\". The `id` of assertions[1] and assertions[3] need the same"
+    );
+    assert_eq!(err.example, Some(size("plate_size_x", "X")));
+
+    // A part that is named the same way, with every id right.
+    let mut input = plan(json!([size("length", "X")]));
+    input["assertions"][0]["part"] = json!("Motor Mount");
+    let err = refused(planned(&input));
+    assert!(
+        err.message.ends_with("Write \"motor_mount\""),
+        "{}",
+        err.message
+    );
+    assert_eq!(err.example.as_ref().unwrap()["part"], "motor_mount");
+
+    // The id it would be is taken: the example has a free one.
+    let input = plan(json!([size("size_x", "X"), size("size_X", "X")]));
+    let err = refused(planned(&input));
+    assert!(err.message.ends_with("0-9 or _"), "{}", err.message);
+    assert_eq!(err.example.as_ref().unwrap()["id"], "size_x_2");
+
+    // One that starts with a digit has no spelling of its own.
+    let input = plan(json!([size("60mm", "X")]));
+    let err = refused(planned(&input));
+    assert!(err.message.ends_with("0-9 or _"), "{}", err.message);
+    assert_eq!(err.example.as_ref().unwrap()["id"], "size_1");
+}
+
+/// The same for the id of a sketch's entity, and for one that stands alone.
+#[test]
+fn every_id_says_how_to_write_it() {
+    let mut turn = with_a_part();
+    let mut outline = rect();
+    outline["id"] = json!("Outline");
+    let err = refused(act(
+        &mut turn,
+        "add_sketch",
+        &sketch(json!({ "plane": "XY" }), json!([outline])),
+    ));
+    assert!(
+        err.message.ends_with("Write \"outline\""),
+        "{}",
+        err.message
+    );
+    assert_eq!(err.example.as_ref().unwrap()["id"], "outline");
+    let input = json!({ "part": "Seat Post" });
+    let err = refused(act(&mut turn, "create_part", &input));
+    assert!(
+        err.message.ends_with("Write \"seat_post\""),
+        "{}",
+        err.message
+    );
+}
+
 #[test]
 fn an_assertion_id_used_twice_names_all_that_have_it() {
     let size = |axis: &str| json!({ "id": "size", "kind": "size", "part": "plate", "axis": axis, "min_mm": 5 });
