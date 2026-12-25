@@ -13,12 +13,14 @@
     "windows": [
       {
         "label": "main",
+        "create": false,
         "title": "AI CAD Workbench",
         "width": 1440,
         "height": 900,
         "minWidth": 1024,
         "minHeight": 640,
         "center": true,
+        "browserAcceleratorKeys": false,
         "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --disable-background-networking --disable-component-update --disable-domain-reliability --no-pings"
       }
     ],

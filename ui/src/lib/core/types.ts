@@ -490,7 +490,7 @@ export interface Slices {
   last_run: LastRunView | null;
   /** The projects opened last, for the start page and the project menu (ACW-96). */
   recent: RecentView;
-  /** How the user left the project panel, for the next start. */
+  /** How the user left the panels, for the next start. */
   panel: PanelView;
 }
 
@@ -568,10 +568,15 @@ export interface PlanQuestionView {
 export const TREE_SECTIONS = ['parts', 'components', 'features', 'prints', 'parameters'] as const;
 export type TreeSection = (typeof TREE_SECTIONS)[number];
 
-/** How the user left the project panel. The window takes it once, at its start, and tells the core of each change. */
+/** The panels the user can resize (spec section 7, "Layout"). */
+export type PanelId = 'project' | 'assistant' | 'checks';
+
+/** How the user left the panels. The window takes it once, at its start, and tells the core of each change. */
 export interface PanelView {
-  /** The sections that are folded away. */
+  /** The sections of the project panel that are folded away. */
   closed: TreeSection[];
+  /** The size of each panel the user resized, in CSS pixels. */
+  sizes: Partial<Record<PanelId, number>>;
 }
 
 /** What the last change that rebuilt something took (NF-02). A change that needs no rebuild, such as most undos, leaves it. */
@@ -991,7 +996,7 @@ export interface FixSize {
   part?: string;
   feature?: string;
   parameter?: string;
-  /** `radius`, `distance`, `distance2` or `thickness`, or of a sketch's shape `width`, `length`, `d` or `across_flats`; `value` for a parameter. */
+  /** `radius`, `distance`, `distance2` or `thickness`, or of a sketch's shape `width`, `length`, `d`, `across_flats` or `corner_radius`; `value` for a parameter. */
   field: string;
   was_mm: number;
   value_mm: number;
@@ -1002,6 +1007,8 @@ export interface FixSize {
 /** What a fix does, as data: the window words it in the user's language (NF-19). */
 export type FixAction =
   | { kind: 'smaller'; sizes: FixSize[] }
+  /** The parameter that was changed goes only a part of the way; no unit for a plain number, such as a count. */
+  | { kind: 'nearer'; parameter: string; was: number; value: number; unit?: 'mm' | 'deg' }
   | { kind: 'repick'; features: string[]; reference: string; face: string }
   | { kind: 'all_pieces'; feature: string; reference: string }
   | { kind: 'order'; feature: string; place: 'before' | 'after'; other: string }
@@ -2665,7 +2672,7 @@ export interface Commands {
   /** Whether the assistant looks at pictures of what it built before it says done, from the next turn on; the core keeps it in the app's settings (F-206). */
   looks_set: { args: { on: boolean }; result: Applied };
   /** Keeps which sections of the project tree are folded away, in the app's settings. */
-  panel_set: { args: { closed: TreeSection[] }; result: Applied };
+  panel_set: { args: { closed: TreeSection[]; sizes: Partial<Record<PanelId, number>> }; result: Applied };
   /** The pictures of the build that waits for the user's Accept or Reject (`no_review`, F-205, F-206). */
   build_pictures: { args: NoArgs; result: BuildPictures };
   /** Sets the price of an adapter's model, or goes back to the built-in one with `null` (F-305). */

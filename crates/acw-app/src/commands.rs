@@ -3,7 +3,7 @@
 //! `ui/src/lib/core/types.ts`; `ui/src/lib/core/mock.ts` answers them in
 //! UI tests.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -29,7 +29,7 @@ use crate::pictures::LookView;
 use crate::problem_report::{ReportView, Reports, SavedReport, WindowInfo};
 use crate::recent::Look;
 use crate::selection::Target;
-use crate::settings::{LimitSettings, PanelSettings, PriceSettings, Section};
+use crate::settings::{LimitSettings, Panel, PanelSettings, PriceSettings, Section};
 use crate::startup::SmokeReport;
 use crate::turn::TurnControl;
 use crate::workbench::{
@@ -2086,15 +2086,17 @@ pub async fn looks_set<R: Runtime>(
     in_background(app, bench, move |wb, _| wb.set_looks(on)).await
 }
 
-/// Keeps which sections of the project panel are folded away.
+/// Keeps which sections of the project panel are folded away, and the size
+/// of each panel the user resized.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn panel_set<R: Runtime>(
     app: AppHandle<R>,
     bench: State<'_, Bench>,
     closed: BTreeSet<Section>,
+    sizes: BTreeMap<Panel, u32>,
 ) -> Result<Applied, Failure> {
     in_background(app, bench, move |wb, _| {
-        wb.set_panel(PanelSettings { closed });
+        wb.set_panel(PanelSettings { closed, sizes });
         Ok(())
     })
     .await

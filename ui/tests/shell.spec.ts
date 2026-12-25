@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { open } from './app';
 
 // The app shell against the mocked core (docs/architecture.md, "Tests").
@@ -225,4 +225,80 @@ test('the bottom panel resizes from its top edge', async ({ page }) => {
   // A minimized panel has no edge to drag.
   await page.getByRole('button', { name: 'Minimize checks and history' }).click();
   await expect(grip).toBeHidden();
+});
+
+const kept = (page: Page) =>
+  page.evaluate(() => window.__acwMockCore?.calls.filter((c) => c.command === 'panel_set').map((c) => c.args) ?? []);
+
+test('the core hears once of a dragged edge, and of panels put back', async ({ page }) => {
+  await open(page);
+  const grip = page.getByRole('separator', { name: 'Resize the assistant' });
+  const box = (await grip.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2 - 60, box.y + box.height / 2, { steps: 12 });
+  await page.mouse.up();
+  await expect.poll(() => kept(page)).toEqual([{ closed: [], sizes: { assistant: 400 } }]);
+  await grip.dblclick();
+  await expect.poll(() => kept(page)).toEqual([
+    { closed: [], sizes: { assistant: 400 } },
+    { closed: [], sizes: {} },
+  ]);
+});
+
+test('the window starts with the panels as large as they were left', async ({ page }) => {
+  // What the core kept from the last start is there before the window asks.
+  await page.addInitScript(() => {
+    let mock: Window['__acwMockCore'];
+    Object.defineProperty(window, '__acwMockCore', {
+      get: () => mock,
+      set: (made: NonNullable<Window['__acwMockCore']>) => {
+        mock = made;
+        // The project panel's is of a wider window: it gets what this one leaves it.
+        void made.invoke('panel_set', { closed: [], sizes: { project: 540, assistant: 410, checks: 96 } });
+      },
+    });
+  });
+  await open(page);
+  const third = Math.floor(page.viewportSize()!.width / 3);
+  const size = (name: string) => page.getByRole('separator', { name }).getAttribute('aria-valuenow');
+  await expect.poll(() => size('Resize the assistant')).toBe('410');
+  expect(await size('Resize the project panel')).toBe(String(third));
+  expect(await size('Resize checks and history')).toBe('96');
+  // Nothing of it is sent back, and another change keeps the wider window's size.
+  await page.getByRole('separator', { name: 'Resize the assistant' }).press('ArrowRight');
+  await expect
+    .poll(() => kept(page))
+    .toEqual([
+      { closed: [], sizes: { project: 540, assistant: 410, checks: 96 } },
+      { closed: [], sizes: { project: 540, assistant: 394, checks: 96 } },
+    ]);
+});
+
+test('the browser offers no reload on a right-click, and still copies and pastes', async ({ page }) => {
+  await open(page);
+  await page.evaluate(() => {
+    const menus: boolean[] = [];
+    Object.assign(window, { menus });
+    // After the app's own listener, which the window has first.
+    window.addEventListener('contextmenu', (event) => {
+      menus.push(!event.defaultPrevented);
+      event.preventDefault();
+    });
+  });
+  const offered = () => page.evaluate(() => (window as unknown as { menus: boolean[] }).menus);
+  const title = page.getByRole('complementary', { name: 'Assistant', exact: true }).getByRole('heading', { name: 'Assistant' });
+  await title.click({ button: 'right' });
+  await page.getByRole('contentinfo', { name: 'Status' }).click({ button: 'right' });
+  await page.getByRole('main').locator('canvas').click({ button: 'right' });
+  expect(await offered()).toEqual([false, false, false]);
+
+  await page.keyboard.press('Control+K');
+  await page.getByRole('combobox', { name: 'Command palette' }).click({ button: 'right' });
+  await page.keyboard.press('Escape');
+  await title.evaluate((heading) => document.getSelection()?.selectAllChildren(heading));
+  await title.click({ button: 'right' });
+  // Elsewhere the selection does not count.
+  await page.getByRole('contentinfo', { name: 'Status' }).click({ button: 'right' });
+  expect((await offered()).slice(3)).toEqual([true, true, false]);
 });
