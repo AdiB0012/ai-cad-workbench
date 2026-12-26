@@ -1,5 +1,5 @@
 // The Design tool bar above the model (spec section 7, "Modes"; F-101,
-// F-902; docs/architecture.md, "Design tool bar"): its nine buttons as
+// F-902; docs/architecture.md, "Design tool bar"): its ten buttons as
 // registered actions, so the palette lists them too (NF-20), and the tools
 // each one offers. A button opens a form beside the view, which makes the
 // same calls as the right-click menu and the AI (AC-23). "New part" is here
@@ -41,10 +41,14 @@ export const DESIGN_TOOLS = {
   component: [{ tool: 'add_component', group: null, label: 'tool.add_component' }],
 } as const satisfies Record<string, readonly Way[]>;
 
-export type DesignTool = keyof typeof DESIGN_TOOLS;
+/** The buttons whose form asks for the values of the core's tools. */
+export type FormTool = keyof typeof DESIGN_TOOLS;
+
+/** `import` brings in a file, whose tools are the user's alone, so the core names none of them (F-700). */
+export type DesignTool = FormTool | 'import';
 
 /** The buttons' ids, in order. */
-export const DESIGN_BUTTONS = Object.keys(DESIGN_TOOLS) as DesignTool[];
+export const DESIGN_BUTTONS = [...(Object.keys(DESIGN_TOOLS) as FormTool[]), 'import'] as const satisfies readonly DesignTool[];
 
 /**
  * Why the core takes no hand edit now, or `null` when it does: a change
@@ -82,8 +86,9 @@ export function openTool({ actions, view, menu }: { actions: Actions; view: View
  */
 export function registerDesignActions(actions: Actions, core: CoreState, view: View, menu: EditMenu): void {
   for (const id of DESIGN_BUTTONS) {
-    const tools: readonly Way[] = DESIGN_TOOLS[id];
-    const why = (): MessageKey | null => whyNot(core) ?? (menu.sending ? 'design.sending' : null);
+    const tools: readonly Way[] = id === 'import' ? [] : DESIGN_TOOLS[id];
+    // A file may be the first thing in a project.
+    const why = (): MessageKey | null => (id === 'import' ? lockedBy(core) : whyNot(core)) ?? (menu.sending ? 'design.sending' : null);
     actions.register({
       id: `design.${id}`,
       label: () => `design.${id}`,

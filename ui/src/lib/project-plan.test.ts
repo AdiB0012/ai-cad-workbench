@@ -40,7 +40,7 @@ const ids = ({ items }: Plan) => items.map((item) => item.id);
 
 /** A part as the window gets it, as far as the plan reads it. */
 function part(id: string, name: string, status = 'modeled', blockers: { kind: string }[] = []): PartView {
-  return { id, name, lifecycle: { status, next: { blockers } } } as unknown as PartView;
+  return { id, name, features: [], lifecycle: { status, next: { blockers } } } as unknown as PartView;
 }
 
 /** Texts as `key name=value …`, so a test reads what was said and with what. */

@@ -310,7 +310,7 @@ fn broken_or_wrong_files_name_the_file_and_the_problem() {
         ),
         (
             "schema_version = 1\nname = \"car\"\nunits = \"mm\"\nscale = 0.0\n",
-            "must be above 0",
+            "must be 0.001 to 100",
         ),
         (
             "schema_version = 1\nname = \"  \"\nunits = \"mm\"\n",

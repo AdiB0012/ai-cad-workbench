@@ -62,6 +62,25 @@ export async function viewPicture(canvas: Locator): Promise<Buffer> {
   return picture;
 }
 
+/**
+ * How dark the darkest pixel within 3 pixels of the model's point `at` is,
+ * beside what most of them show: 0 without a line there, up to 255.
+ */
+export async function lineAt(canvas: Locator, at: [number, number, number]): Promise<number> {
+  const page = canvas.page();
+  const [x, y] = await page.evaluate((p) => window.__acwScene?.screenPoint(p) ?? [0, 0], at);
+  const box = (await canvas.boundingBox())!;
+  const shot = await page.screenshot({ clip: { x: Math.round(box.x + x) - 3, y: Math.round(box.y + y) - 3, width: 7, height: 7 } });
+  return page.evaluate(async (png) => {
+    const image = await createImageBitmap(new Blob([Uint8Array.from(atob(png), (c) => c.charCodeAt(0))]));
+    const context = new OffscreenCanvas(image.width, image.height).getContext('2d')!;
+    context.drawImage(image, 0, 0);
+    const { data } = context.getImageData(0, 0, image.width, image.height);
+    const greys = Array.from({ length: data.length / 4 }, (_, i) => (data[4 * i]! + data[4 * i + 1]! + data[4 * i + 2]!) / 3).sort((a, b) => a - b);
+    return greys[Math.floor(greys.length / 2)]! - greys[0]!;
+  }, shot.toString('base64'));
+}
+
 /** What the window calls a part or a feature that was given no name (D-03): `motor_mount` is "Motor mount". */
 export const called = (id: string) => (id.charAt(0).toUpperCase() + id.slice(1)).replaceAll('_', ' ');
 

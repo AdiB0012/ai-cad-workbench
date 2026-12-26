@@ -2787,6 +2787,54 @@ pub async fn slicer_pick<R: Runtime>(
     .map(Some)
 }
 
+/// The system's file picker for a file to bring into the open project, over
+/// the window: a STEP or STL model, or an image for a blueprint (F-700,
+/// F-704). The core reads the file and looks at it, and the window gets
+/// what the form shows; it never names a path (F-810). `title` and `filter`
+/// come from the UI, in its language (NF-19). `None` when the user cancels.
+///
+/// The project does not change, except when the file is one it lists and
+/// lacks: that one goes back to its place.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn import_pick<R: Runtime>(
+    window: WebviewWindow<R>,
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    looker: State<'_, crate::imports::Looker>,
+    title: String,
+    filter: String,
+) -> Result<Option<crate::imports::Picked>, Failure> {
+    use crate::imports;
+    let root = bench
+        .project_folder()
+        .ok_or_else(|| Failure::new("no_project", "no project is open"))?;
+    let picker = window
+        .dialog()
+        .file()
+        .set_title(title)
+        .add_filter(filter, &imports::EXTENSIONS)
+        .set_parent(&window);
+    let picked = blocking(move || {
+        let Some(picked) = picker.blocking_pick_file() else {
+            return Ok(None);
+        };
+        let path = picked
+            .into_path()
+            .map_err(|err| Failure::new("io", err.to_string()))?;
+        imports::read(&path).map(Some)
+    })
+    .await??;
+    let Some((name, bytes)) = picked else {
+        return Ok(None);
+    };
+    let mut found = imports::take(&looker, root, name, bytes).await?;
+    let (bench, file) = (bench.inner().clone(), found.file.clone());
+    found.restored = blocking(move || bench.change_with(&app, |wb, _| wb.import_back(&file)))
+        .await??
+        .0;
+    Ok(Some(found))
+}
+
 /// The installed slicers and their printer presets, each with the profile
 /// an import would keep, or why it cannot be imported (F-500). It changes
 /// nothing. A slicer that is not installed is not in the list.

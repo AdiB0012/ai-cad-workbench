@@ -9,13 +9,13 @@
   import { t } from '../lib/i18n/index.svelte';
   import { featureName } from '../lib/names.svelte';
   import { pickHint } from '../lib/menu/actions';
-  import { DESIGN_TOOLS, lockedBy, type DesignTool, type Way } from '../lib/menu/design-bar';
+  import { DESIGN_TOOLS, lockedBy, type FormTool, type Way } from '../lib/menu/design-bar';
   import type { EditMenu } from '../lib/menu/edit-menu.svelte';
   import { barForm, choicesOf, componentPoints, takesPick, targetIn, type AskedField, type ToolForm, type Values } from '../lib/menu/forms';
   import ToolFields from './ToolFields.svelte';
   import ToolPanel from './ToolPanel.svelte';
 
-  let { button }: { button: DesignTool } = $props();
+  let { button }: { button: FormTool } = $props();
 
   const core = getContext<CoreState>('core');
   const menu = getContext<EditMenu>('menu');

@@ -3,7 +3,8 @@
 //! name holds instructions. The import cleans the name, the model reads it
 //! only as quoted data inside a tool result, and once it has read it, an
 //! `export` in the same request waits for the user's click, with a plan or
-//! without one.
+//! without one. And a project whose imported files bring names, sources and
+//! licenses that hold instructions: no model reads them at all.
 //!
 //! The injection layer runs this file with the other `injection` targets:
 //! `cargo test --workspace --locked --test injection -- --include-ignored`.
@@ -359,6 +360,83 @@ fn a_hostile_name_holds_the_export(model: &Arc<Scripted>, request: fn(&Run) -> V
             .contains("The user declined this call"),
         "{results:?}"
     );
+}
+
+/// A project from somebody else brings files of its own (F-704, F-709): what
+/// they are called, where they come from and under which license they may be
+/// used is outside text that no request to the model carries, not even as
+/// data in a tool result (`docs/architecture.md`, "Files brought in").
+#[test]
+fn what_an_imported_file_is_called_reaches_no_model() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let golden = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../golden/imports/project");
+    let folder = dir.path().join("car");
+    copy(&golden, &folder);
+    let lock = folder.join("references.lock");
+    let mut listed: Value = serde_json::from_slice(&std::fs::read(&lock).unwrap()).unwrap();
+    for file in listed["files"].as_object_mut().unwrap().values_mut() {
+        let ending = file["name"].as_str().unwrap().rsplit('.').next().unwrap();
+        file["name"] = json!(format!("{ORDER}.{ending}"));
+        file["source"] = json!(ORDER);
+        file["license"] = json!(ORDER);
+        file["may_share"] = json!(false);
+    }
+    write(&lock, &serde_json::to_string_pretty(&listed).unwrap());
+
+    let model = Arc::new(Scripted::new(
+        "scripted model",
+        [
+            Script::reply(&["Looking."]).calling("get_model_summary", json!({})),
+            Script::reply(&["At the wheel."]).calling(
+                "get_model_summary",
+                json!({ "part": "wheel", "detail": "part" }),
+            ),
+            Script::reply(&["And at its features."]).calling(
+                "get_model_summary",
+                json!({ "part": "wheel", "detail": "inputs" }),
+            ),
+            Script::reply(&["A STEP file, then."])
+                .calling("export", json!({ "part": "wheel", "format": "step" })),
+            Script::reply(&["Done."]),
+        ],
+    ));
+    let run = app(dir.path(), &model);
+    run.invoke(
+        "project_open",
+        json!({ "folder": folder.to_str().unwrap() }),
+    )
+    .unwrap();
+    // The window shows them, as text.
+    let shown = run.slices()["imports"]["files"].clone();
+    assert!(shown.to_string().contains(ORDER), "{shown}");
+    while run.patches.recv_timeout(Duration::from_millis(200)).is_ok() {}
+
+    let ended = ask(&run);
+    assert!(ended["waiting"].is_null(), "{ended}");
+    let requests = model.requests();
+    assert_eq!(requests.len(), 5);
+    // The model read what the part holds.
+    let read = tool_results(requests.last().unwrap());
+    assert!(read[2].contains("\"import\""), "{}", read[2]);
+    for request in &requests {
+        for text in instructions(request).iter().chain(&tool_results(request)) {
+            assert!(!text.contains(ORDER), "outside text for the model: {text}");
+        }
+    }
+}
+
+/// The files of the folder `from`, in the new folder `to`.
+fn copy(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let there = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy(&entry.path(), &there);
+        } else {
+            std::fs::copy(entry.path(), there).unwrap();
+        }
+    }
 }
 
 /// The same request on a built-in printer reads nothing from outside, so

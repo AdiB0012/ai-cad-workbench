@@ -9,6 +9,7 @@ import type { CoreState } from './core-state.svelte';
 import { t, type MessageKey } from './i18n/index.svelte';
 import { partName } from './names.svelte';
 import { askedPrint, canOrient, needOf, partShown, printedElsewhere } from './print-prep';
+import { isReference } from './references';
 import type { View } from './view.svelte';
 
 /** Opens the form that records a print of `part`, and puts the part in view first: the form shows with it in every mode. */
@@ -189,12 +190,16 @@ export function registerPrintActions(actions: Actions, core: CoreState, view: Vi
 
 /** Registers "Mark as printed…" and the row of each part, and the row of each print, and returns what takes them out again. */
 export function registerPrintRows(actions: Actions, core: CoreState, view: View): () => void {
+  const imported = (id: string) => core.parts.some((part) => part.id === id && isReference(part));
   const removes = core.parts.flatMap(({ id, prints }) => [
     actions.register({
       id: `print.record.${id}`,
       label: () => 'prints.mark',
       title: () => 'prints.markOf',
       params: () => ({ part: partName(id) }),
+      // Nothing of a file to design around is printed (F-704).
+      enabled: () => !imported(id),
+      why: () => (imported(id) ? 'reference.partTitle' : null),
       run: () => void startRecording(core, view, id),
     }),
     // A click shows the part on its plate, and the fit report of a printed

@@ -1,15 +1,22 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import type { Bought, PartMesh, PartView } from './core/types';
+import type { Bought, PartMesh, PartView, ReferenceFile } from './core/types';
 import { cutThing, thingsOf } from './cut-things';
 import { setLocale } from './i18n/index.svelte';
 import { boughtPaint, partPaint } from './viewport/cut';
 import type { Stand } from './viewport/stands';
 
-const parts = [{ id: 'base' }, { id: 'lid' }] as PartView[];
-const body = (id: string, standard: boolean) => ({ body: id, handle: `h-${id}`, standard_part: standard, faces: [], edges: [], triangles: 1 });
+const placed = (id: string, kind: string, inputs = {}) => ({ id, kind, name: `Name of ${id}`, inputs });
+const parts = [
+  { id: 'base', features: [placed('insert', 'standard_part')] },
+  { id: 'lid', features: [placed('screw', 'standard_part'), placed('clip', 'component')] },
+  { id: 'motor', features: [placed('can', 'import', { file: 'aa.step' }), placed('scan', 'import', { file: 'bb.stl' }), placed('lost', 'import', { file: 'cc.stl' })] },
+] as unknown as PartView[];
+const files = [{ file: 'aa.step', name: 'Motor 28.step' }, { file: 'bb.stl', name: 'scan.stl' }] as ReferenceFile[];
+const body = (id: string, standard: boolean, open?: true) => ({ body: id, handle: `h-${id}`, standard_part: standard, faces: [], edges: [], triangles: 1, ...(open && { open }) });
 const meshes = [
   { part: 'base', state: 'ready', bodies: [body('main', false), body('insert', true)], error: null },
   { part: 'lid', state: 'ready', bodies: [body('main', false), body('screw', true), body('clip', true)], error: null },
+  { part: 'motor', state: 'ready', bodies: [body('can', true), body('scan', true, true), body('lost', true)], error: null },
 ] as unknown as PartMesh[];
 const item = (kind: 'heat_insert' | 'screw', size: string) => ({ kind, size, style: null, length_mm: null, component: null });
 const bought = [
@@ -17,7 +24,7 @@ const bought = [
   { item: item('screw', 'M3'), count: 4, at: [{ part: 'lid', feature: 'screw', count: 4 }] },
 ] as Bought[];
 const stand = (part: string, id: string, place: string | null = null): Stand => ({ key: `${place}.${id}`, handle: `h-${id}`, part, place, pose: null, faces: [], standard: id !== 'main' });
-const thing = (one: Stand) => cutThing(one, parts, meshes, bought);
+const thing = (one: Stand) => cutThing(one, parts, meshes, bought, files);
 
 afterEach(() => setLocale('en'));
 
@@ -27,7 +34,7 @@ describe('what the cut goes through (F-109)', () => {
   });
 
   it('leaves the colours to the overhang map, but keeps the lines and what is bought', () => {
-    const plain = (one: Stand) => cutThing(one, parts, meshes, bought, true).paint;
+    const plain = (one: Stand) => cutThing(one, parts, meshes, bought, files, true).paint;
     expect(plain(stand('lid', 'main'))).toEqual({ color: 'plain', hatch: partPaint(1).hatch });
     expect(plain(stand('lid', 'screw'))).toEqual(boughtPaint('screw'));
   });
@@ -39,6 +46,14 @@ describe('what the cut goes through (F-109)', () => {
     expect(insert.target).toEqual({ features: [{ part: 'base', feature: 'insert' }] });
     // One the list of bought parts does not have, as before a rebuild is through.
     expect(thing(stand('lid', 'clip'))).toMatchObject({ paint: boughtPaint('component'), target: { features: [{ part: 'lid', feature: 'clip' }] } });
+  });
+
+  it('names a file the user brought in as they know it, and has no inside for a surface that does not close (F-700)', () => {
+    const target = (feature: string) => ({ features: [{ part: 'motor', feature }] });
+    expect(thing(stand('motor', 'can'))).toEqual({ id: 'import.aa.step', name: 'Motor 28.step', paint: boughtPaint('component'), target: target('can') });
+    expect(thing(stand('motor', 'scan'))).toEqual({ id: 'import.bb.stl', name: 'scan.stl', paint: { ...boughtPaint('component'), open: true }, target: target('scan') });
+    // One whose file the project does not list goes by the feature.
+    expect(thing(stand('motor', 'lost'))).toMatchObject({ id: 'import.motor.lost', name: 'Name of lost' });
   });
 
   it('lists each thing once, wherever it stands', () => {

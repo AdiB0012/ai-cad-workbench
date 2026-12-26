@@ -14,7 +14,7 @@
 
   let {
     title,
-    part,
+    part = null,
     onpart,
     oncancel,
     lead,
@@ -22,8 +22,9 @@
   }: {
     title: string;
     /** The part the form works on, or `null` until the user picks one. */
-    part: string | null;
-    onpart: (part: string) => void;
+    part?: string | null;
+    /** Works on another part. A form without it asks for the part itself, or for none. */
+    onpart?: (part: string) => void;
     /** The user's way out of the form. */
     oncancel: () => void;
     /** What stands above the choice of the part. */
@@ -67,7 +68,7 @@
   <h2 id="design-form-title">{title}</h2>
   <div class="body">
     {@render lead?.()}
-    {#if core.parts.length > 1 || part === null}
+    {#if onpart && (core.parts.length > 1 || part === null)}
       <div class="part">
         <label for="design-part">{t('design.part')}</label>
         <select id="design-part" bind:this={partSelect} value={part ?? ''} onchange={(event) => onpart(event.currentTarget.value)}>

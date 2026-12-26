@@ -9,7 +9,7 @@ The AI CAD Workbench is a desktop app where an AI agent builds parametric CAD mo
 | Item | Value |
 | --- | --- |
 | Product | AI CAD Workbench (working title) |
-| Document | Pflichtenheft, version 0.42, draft |
+| Document | Pflichtenheft, version 0.43, draft |
 | Architecture and specification | Drafted by Claude as senior architect and developer |
 | Basis | No separate Lastenheft exists. This document covers both the owner's wishes and the technical answer to them. |
 
@@ -18,6 +18,17 @@ The AI CAD Workbench is a desktop app where an AI agent builds parametric CAD mo
 **Priority.** Must, Should or Could. Anything the product will not do is listed under non-goals in section 1.
 
 **Releases.** R0 spike, R1 MVP (one part that prints and fits), R2 build-around, R3 optimize, R4 later. Section 9 has the plan and the effort.
+
+### Changes in version 0.43
+
+Version 0.43 says how the user brings in a STEP file, an STL file or an image, and what the project keeps of it (ACW-98). It changes no priority and no release: F-103, F-700, F-704 and F-709 stay requirements of R2, and the owner's ticket builds them now. An agent worded it from the ticket; the owner can change it.
+
+| Area | Change |
+| --- | --- |
+| Modeling and geometry | F-103: what the scale applies to, and that parameters, fits and components stay as they are. |
+| Import, export and build documents | F-700, F-704 and F-709: how a blueprint gets its size, what an import is good for, and when the app warns of a license. |
+| Data and file formats | `references/`, `references.lock`, `blueprints.json` and the new D-18: a file the user brought in. |
+| User interface | Section 7: the project tree lists the files, and the tool bar of Design brings one in. |
 
 ### Changes in version 0.42
 
@@ -533,7 +544,7 @@ The app has 117 functional requirements in nine areas. Each table gives every re
 | F-100 | A project is a folder of text files that works with git. | Must | R1 |
 | F-101 | Parametric features per part: sketch, extrude, revolve, loft, sweep, fillet, chamfer, shell, boolean, pattern, mirror, hole. | Must | R1 |
 | F-102 | Named parameters with units and expressions, for example `wheelbase = 3400 mm / scale`. | Must | R1 |
-| F-103 | One project scale factor for reference and body geometry. Components always keep their real size. | Must | R2 |
+| F-103 | One project scale factor for reference and body geometry. Components always keep their real size. The scale applies to what the user brought in and marked as large as the real thing, such as a 1:1 side view for the 1:7 car. It never changes a parameter or a fit. | Must | R2 |
 | F-104 | The model rebuilds the same way every time from its history. A failure is shown at the feature that broke, and guided recovery takes over (F-214). | Must | R1 |
 | F-105 | Undo and redo for every action. One AI turn is one undo step. | Must | R1 |
 | F-106 | Stable references: features point at named faces and edges such as `motor_mount.top`, not raw indices, so upstream edits do not break them. References between parts follow F-119. | Must | R1 |
@@ -668,16 +679,16 @@ STEP is the exchange format for exact geometry, and 3MF is the format for printi
 
 | ID | Requirement | Priority | Release |
 | --- | --- | --- | --- |
-| F-700 | Import STEP and STL, plus images as scaled reference planes (a blueprint scaled by two known points). | Must | R2 |
+| F-700 | Import STEP and STL, plus images as scaled reference planes (a blueprint scaled by two known points). The user clicks the two points on the image and types how far apart they are. A blueprint has an opacity and can be locked. A file that is broken or too large gives a message and leaves the project as it was. | Must | R2 |
 | F-701 | Import 3MF, OBJ, DXF and SVG. | Should | R2 |
 | F-702 | Export STEP, STL and 3MF. | Must | R1 |
 | F-703 | Export DXF, SVG and glTF. | Should | R2 |
-| F-704 | Meshes as references: an imported mesh becomes a reference body to design around, not an editable feature. | Should | R2 |
+| F-704 | Meshes as references: an imported mesh becomes a reference body to design around, not an editable feature. It is seen, selected and measured, and a sketch or a part can stand on its flat faces. It is in no volume, no check and no export. A STEP file is brought in the same way. | Should | R2 |
 | F-705 | Drawing or photo as input: the AI reads a dimensioned sketch and proposes features. | Could | R3 |
 | F-706 | Bill of materials: printed parts (material, grams, time), bought components and automatically counted fasteners. Export as CSV and XLSX. | Must | R2 |
 | F-707 | Technical drawings: 2D views with key dimensions, as PDF or SVG. | Should | R3 |
 | F-708 | Assembly instructions: ordered steps with exploded views and the fasteners for each step, as PDF or HTML. | Could | R3 |
-| F-709 | License tracking: every imported model or component stores its source and license. The app warns before export or sharing when the license forbids it. | Must | R2 |
+| F-709 | License tracking: every imported model or component stores its source and license. The app asks for both on import. It warns before export or sharing when the license forbids it, or when nobody said that it allows it, and leaves such a file out of the project's versions in git. | Must | R2 |
 
 ### 4.8 Target printer and Bambu Lab connection
 
@@ -755,6 +766,9 @@ my-f1-car/
   plan.json             # project plan: parts, tasks, order, open questions
   decisions.json        # what the user decided for the whole project
   prices.json           # prices, packs and suppliers the user typed in, and the currency
+  references/           # STEP, STL and image files the user brought in
+  references.lock       # their names, sources and licenses, by file hash
+  blueprints.json       # images at true scale: plane, position, size, opacity
   prints.jsonl          # print records and fit feedback, one per line
   components.lock       # component ids, versions, file hashes
   targets.lock          # fit table, material and printer profile the project builds with, values included
@@ -787,6 +801,7 @@ my-f1-car/
 | D-15 | Print record | Part version, target, material, date, result, fit feedback, outdated flag | Part; fit table |
 | D-16 | Plan item | Part or task, order, dependencies, whether a task is done, open questions. A part's status is derived (F-900) | Project plan; part |
 | D-17 | Decision | What the user decided for the whole project, why, date | Project; every turn of the assistant |
+| D-18 | Reference file | The file, its name, source, license, and whether it may be passed on | The features and blueprints that use it |
 
 ### Component spec example
 
@@ -879,10 +894,11 @@ One window with four areas. The chat sits beside the model, never on top of it, 
 ### Layout
 
 - **Top, header:** the project and the selected part, the tabs Plan and Workspace with the modes, a search field, the panels' buttons, undo and redo, the component library, and the settings.
-- **Left, project tree:** parts, components, features, parameters, and what the user decided for the whole project (F-212). Each part shows its lifecycle status (F-900). Click to select, double-click to edit.
+- **Left, project tree:** parts, components, features, parameters, the files the user brought in with their blueprints (F-700), and what the user decided for the whole project (F-212). Each part shows its lifecycle status (F-900). Click to select, double-click to edit.
   - Each of these is a section with its count that opens and closes. The app remembers which are closed.
   - A part is one line: its name and its status. What it is made for, its mass, its export and its print records show for the selected part only, and so do the features, each with its kind and main size, such as "Hole Ø13".
   - Components are the screws, nuts, inserts, bearings, motors and other bought parts of the whole project, each kind once with how many there are. A click selects them in the model.
+  - Each file the user brought in shows its name, its source and whether it may be passed on. A blueprint is shown, hidden, locked and changed there.
   - Parts and features show by their name. Without a name of its own, a part or a feature is called after its id: `motor_mount` reads "Motor mount".
   - A double-click on a name, F2 or the right-click menu renames it. That is one undo step and changes neither the geometry nor what refers to it. Two parts never share a name.
   - Exported files, print records, the checks and the assistant use the name. A print record keeps the name the part had then.
@@ -916,6 +932,15 @@ In the left panel, a mode puts its own items above the project tree: the skeleto
 8. When a change fails, pick one of the offered fixes or return to the last good state (F-214).
 9. Right-click a face, an edge, a feature or a part to pick an action for it by hand, such as a fillet on the selected edges (F-120).
 10. Switch the model from the small menu above the button beside Send: Claude on the user's plan, Claude with an API key, or a local model. The conversation goes on with the new model (UC-08).
+
+### Bringing in a file
+
+"Import" in the tool bar of Design mode opens the system's file dialog (F-700). The app looks at the file first, so the form that follows already says what is in it.
+
+- **A STEP or STL file:** the form asks which part it goes into, what it stands on, and whether it is as large as the real thing. The view shows it there before the user adds it. An STL file has no unit, so the form asks for one and shows the size that gives.
+- **An image:** the form shows it. The user clicks two points on it, types how far apart they are, and picks the plane. The view shows the image at that size.
+- **Source and license:** both forms ask where the file comes from, its license, and whether it may be passed on (F-709).
+- One import is one undo step.
 
 ### Project plan
 

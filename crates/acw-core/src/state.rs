@@ -4,9 +4,9 @@
 //! A [`ChangeSet`] says what each touched item becomes: a parameter's
 //! expression, a part's feature graph, an intent record, a manufacturing
 //! target, a bought component, a print record, an element of the skeleton,
-//! a placement, or nothing when it goes away. The project plan is one item,
-//! replaced whole, and so are the user's decisions and the prices of the
-//! shopping list. Applying a change set returns its exact inverse, so undo
+//! a placement, a file brought in, a blueprint, or nothing when it goes away.
+//! The project plan is one item, replaced whole, and so are the user's
+//! decisions and the prices of the shopping list. Applying a change set returns its exact inverse, so undo
 //! restores the state before it, item by item (F-105).
 //!
 //! The core keeps a manufacturing target as `targets.lock` holds it: a
@@ -21,6 +21,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
 use crate::assembly::Placement;
+use crate::blueprint::Blueprint;
 use crate::decisions::{self, Decision};
 use crate::error::Error;
 use crate::names::is_identifier;
@@ -28,6 +29,7 @@ use crate::params::ParameterSet;
 use crate::prices::Prices;
 use crate::prints::PrintRecord;
 use crate::project_plan::ProjectPlan;
+use crate::reference::{ReferenceFile, SCALES};
 use crate::skeleton::Element;
 
 /// Who wrote an intent record (D-09).
@@ -103,6 +105,17 @@ pub struct ChangeSet {
     /// (F-901). An empty one takes it away.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plan: Option<ProjectPlan>,
+    /// How large the project's reference and body geometry is beside the
+    /// real thing, when the change sets it: 1/7 for a 1:7 car (F-103).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scale: Option<f64>,
+    /// The files of `references.lock`, by their names in `references/`
+    /// (F-700, F-709).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub references: BTreeMap<String, Option<ReferenceFile>>,
+    /// The blueprints of `blueprints.json`, by id (F-704).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub blueprints: BTreeMap<String, Option<Blueprint>>,
     /// The decisions of `decisions.json`, all of them, when the change sets
     /// them (F-212). An empty list takes them away.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -166,6 +179,9 @@ impl ChangeSet {
             && self.placements.is_empty()
             && self.clearance_mm.is_none()
             && self.plan.is_none()
+            && self.scale.is_none()
+            && self.references.is_empty()
+            && self.blueprints.is_empty()
             && self.decisions.is_none()
             && self.prices.is_none()
     }
@@ -268,6 +284,34 @@ impl ChangeSet {
         self
     }
 
+    /// Make the project's reference and body geometry this large beside the
+    /// real thing (F-103).
+    pub fn set_scale(mut self, scale: f64) -> Self {
+        self.scale = Some(scale);
+        self
+    }
+
+    /// Keep what is known of the file `file` in `references/` (F-709).
+    pub fn set_reference(mut self, file: &str, record: ReferenceFile) -> Self {
+        self.references.insert(file.to_string(), Some(record));
+        self
+    }
+
+    pub fn remove_reference(mut self, file: &str) -> Self {
+        self.references.insert(file.to_string(), None);
+        self
+    }
+
+    pub fn set_blueprint(mut self, id: &str, blueprint: Blueprint) -> Self {
+        self.blueprints.insert(id.to_string(), Some(blueprint));
+        self
+    }
+
+    pub fn remove_blueprint(mut self, id: &str) -> Self {
+        self.blueprints.insert(id.to_string(), None);
+        self
+    }
+
     /// Make `decisions` what the user decided for the project (F-212).
     pub fn set_decisions(mut self, decisions: Vec<Decision>) -> Self {
         self.decisions = Some(decisions);
@@ -310,6 +354,15 @@ impl ChangeSet {
         if later.plan.is_some() {
             self.plan.clone_from(&later.plan);
         }
+        if later.scale.is_some() {
+            self.scale = later.scale;
+        }
+        for (k, v) in &later.references {
+            self.references.insert(k.clone(), v.clone());
+        }
+        for (k, v) in &later.blueprints {
+            self.blueprints.insert(k.clone(), v.clone());
+        }
         if later.decisions.is_some() {
             self.decisions.clone_from(&later.decisions);
         }
@@ -335,6 +388,10 @@ pub struct ProjectState {
     placements: BTreeMap<String, Placement>,
     clearance_mm: Option<f64>,
     plan: ProjectPlan,
+    /// None for a project as large as the real thing.
+    scale: Option<f64>,
+    references: BTreeMap<String, ReferenceFile>,
+    blueprints: BTreeMap<String, Blueprint>,
     decisions: Vec<Decision>,
     prices: Prices,
 }
@@ -474,6 +531,31 @@ impl ProjectState {
     /// The project plan (F-901). A project without one has an empty plan.
     pub fn plan(&self) -> &ProjectPlan {
         &self.plan
+    }
+
+    /// How large the project's reference and body geometry is beside the
+    /// real thing (F-103): 1 unless the user set it.
+    pub fn scale(&self) -> f64 {
+        self.scale.unwrap_or(1.0)
+    }
+
+    /// What `references.lock` holds of the file `file` (F-709).
+    pub fn reference(&self, file: &str) -> Option<&ReferenceFile> {
+        self.references.get(file)
+    }
+
+    /// Every file of `references.lock`, by its name in `references/`.
+    pub fn references(&self) -> impl Iterator<Item = (&str, &ReferenceFile)> {
+        self.references.iter().map(|(k, v)| (k.as_str(), v))
+    }
+
+    pub fn blueprint(&self, id: &str) -> Option<&Blueprint> {
+        self.blueprints.get(id)
+    }
+
+    /// Every blueprint, by id (F-704).
+    pub fn blueprints(&self) -> impl Iterator<Item = (&str, &Blueprint)> {
+        self.blueprints.iter().map(|(k, v)| (k.as_str(), v))
     }
 
     /// What the user decided for the whole project, oldest first (F-212).
@@ -639,6 +721,57 @@ impl ProjectState {
                 inverse.plan = Some(self.plan.clone());
             }
         }
+        if let Some(scale) = change.scale {
+            if !SCALES.contains(&scale) {
+                return Err(Error::BadScale);
+            }
+            if scale != self.scale() {
+                inverse.scale = Some(self.scale());
+            }
+        }
+        for (file, record) in &change.references {
+            if let Some(reason) = record.as_ref().and_then(|record| record.problem(file)) {
+                return Err(Error::BadReference { reason });
+            }
+            let before = self.references.get(file).cloned();
+            if before.as_ref() != record.as_ref() {
+                inverse.references.insert(file.clone(), before);
+            }
+        }
+        let pixels = |file: &str| match change.references.get(file) {
+            Some(record) => record.as_ref()?.pixels,
+            None => self.references.get(file)?.pixels,
+        };
+        for (id, blueprint) in &change.blueprints {
+            let reason = if is_identifier(id) {
+                blueprint.as_ref().and_then(|b| b.problem(pixels(&b.file)))
+            } else {
+                Some(NOT_AN_ID)
+            };
+            if let Some(reason) = reason {
+                return Err(Error::BadBlueprint {
+                    id: id.clone(),
+                    reason,
+                });
+            }
+            let before = self.blueprints.get(id).cloned();
+            if before.as_ref() != blueprint.as_ref() {
+                inverse.blueprints.insert(id.clone(), before);
+            }
+        }
+        // An image a blueprint shows stays: without it, the project's files
+        // could not be read again.
+        for (id, blueprint) in &self.blueprints {
+            if !change.blueprints.contains_key(id)
+                && change.references.contains_key(&blueprint.file)
+                && let Some(reason) = blueprint.problem(pixels(&blueprint.file))
+            {
+                return Err(Error::BadBlueprint {
+                    id: id.clone(),
+                    reason,
+                });
+            }
+        }
         // F-212: tidy whichever way they come, also from a file somebody
         // wrote by hand, so that the same words are the same decision.
         let decisions: Option<Vec<Decision>> = match &change.decisions {
@@ -713,6 +846,21 @@ impl ProjectState {
         if let Some(plan) = &change.plan {
             self.plan.clone_from(plan);
         }
+        if let Some(scale) = change.scale {
+            self.scale = (scale != 1.0).then_some(scale);
+        }
+        for (file, record) in &change.references {
+            match record {
+                Some(record) => self.references.insert(file.clone(), record.clone()),
+                None => self.references.remove(file),
+            };
+        }
+        for (id, blueprint) in &change.blueprints {
+            match blueprint {
+                Some(blueprint) => self.blueprints.insert(id.clone(), blueprint.clone()),
+                None => self.blueprints.remove(id),
+            };
+        }
         if let Some(decisions) = decisions {
             self.decisions = decisions;
         }
@@ -752,6 +900,11 @@ impl ProjectState {
         if self.plan != after.plan {
             change.plan = Some(after.plan.clone());
         }
+        if self.scale != after.scale {
+            change.scale = Some(after.scale());
+        }
+        diff_maps(&self.references, &after.references, &mut change.references);
+        diff_maps(&self.blueprints, &after.blueprints, &mut change.blueprints);
         if self.decisions != after.decisions {
             change.decisions = Some(after.decisions.clone());
         }
@@ -762,7 +915,7 @@ impl ProjectState {
     }
 }
 
-/// Why a name of the skeleton or of a placement is refused.
+/// Why a name of the skeleton, a placement or a blueprint is refused.
 const NOT_AN_ID: &str = "its name is a lower-case letter, then a-z, 0-9 or _";
 
 /// Whether `id` can name a component: words of a-z and 0-9 joined by single

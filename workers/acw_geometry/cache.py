@@ -19,6 +19,10 @@ MESH = "mesh"
 EXPORT = "export"
 BREP = "brep"
 CACHE = ".cache"
+IMPORT = "import"
+# The folder in a project that keeps its imported files (architecture,
+# "Files").
+REFERENCES = "references"
 # The formats `export` writes, by their file extension.
 EXPORT_FORMATS = ("step", "3mf", "stl")
 # The file every project folder holds (spec section 5).
@@ -94,6 +98,43 @@ def brep_folder() -> Path | None:
     except ValueError as err:
         print(f"no solids are kept on the disk: {err}", file=sys.stderr, flush=True)
         return None
+
+
+# The folder that holds the imported files of the request that runs (F-700).
+_files: tuple[Path, ...] = ()
+
+
+def files_folder(value: object) -> Path:
+    """A folder a request's `files_dirs` names, which this worker only reads:
+    a project's `references`, or its `.cache/import`, where a file waits that
+    was not imported yet. Raises `ValueError` otherwise."""
+    if isinstance(value, str) and value and Path(value).name == REFERENCES:
+        folder = Path(value)
+        if not folder.is_absolute() or ".." in folder.parts:
+            raise ValueError("files_dirs must be absolute paths without '..'")
+        if not (folder.parent / PROJECT_FILE).is_file():
+            raise ValueError(f"files_dirs must lie in a project folder, which holds {PROJECT_FILE}")
+        if _linked(folder):
+            raise ValueError("files_dirs must not be links")
+        return folder
+    return cache_folder(value, IMPORT, "files_dirs")
+
+
+def set_files(value: object) -> None:
+    """Name the folders with imported files for the request that runs next, in
+    the order they are searched; None for none."""
+    global _files  # noqa: PLW0603 - set once for each request
+    _files = ()
+    if value is None:
+        return
+    if not isinstance(value, list):
+        raise ValueError("files_dirs must be a list of folders")
+    _files = tuple(files_folder(folder) for folder in value)
+
+
+def files() -> tuple[Path, ...]:
+    """The folders with the imported files of the request that runs."""
+    return _files
 
 
 def sweep(folder: Path, now: float | None = None) -> None:

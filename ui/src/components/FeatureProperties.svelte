@@ -27,6 +27,7 @@
   import { fullName } from '../lib/names.svelte';
   import { byline } from '../lib/intent';
   import { openedPart, openPart } from '../lib/project-tree';
+  import { originText } from '../lib/references';
   import type { View } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
   import EditResultLine from './EditResultLine.svelte';
@@ -43,7 +44,9 @@
   const key = $derived(selection ? `${selection.part}.${selection.feature.id}` : '');
   const name = $derived(selection ? fullName(selection.part, selection.feature.id) : '');
   /** The inputs the panel lists, a group's fields each on a row of their own. */
-  const rows = $derived(selection ? propertyRows(selection.feature.inputs) : []);
+  const rows = $derived(selection ? propertyRows(selection.feature.inputs).filter((row) => imported === null || row.field !== 'file') : []);
+  /** The file an import holds, as the project knows it (F-709): it stands there by the name it came with, not by its hash. */
+  const imported = $derived(selection?.feature.kind === 'import' ? (core.imports.files.find((known) => known.file === selection.feature.inputs.file) ?? null) : null);
   /** Whether a row is shown as text only: lists, and anything else the panel cannot edit as one line. */
   const fixed = (row: PropertyRow) => !selection?.feature.settable || !isScalar(row.value);
   const sizes = $derived(selection?.feature.sizes ?? []);
@@ -255,6 +258,9 @@
         <span class="name">{bought.name}</span>
         {#if bought.unmeasured.length > 0}<br /><span class="note">{unmeasuredText(bought.unmeasured)}</span>{/if}
       </p>
+    {/if}
+    {#if imported}
+      <p class="bought"><span class="name">{imported.name}</span><br /><span class="note">{originText(imported)}</span></p>
     {/if}
     <div class="actions">
       <ActionButton id="feature.suppress" variant="text" />

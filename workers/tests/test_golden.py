@@ -11,7 +11,8 @@ This test rebuilds each request and compares the result with
 - solids, faces and edges exactly;
 - every face name and its number of pieces exactly, and the names each
   feature made;
-- the same of the standard parts, which stand beside the bodies (F-401);
+- the same of the standard parts, which stand beside the bodies (F-401), and
+  of imported files, without what is not worked out for them (F-700);
 - the reference report: each reference in the order the rebuild met it,
   with its number of faces and their kind exactly, and the way a planar
   one faces within 1e-9.
@@ -85,9 +86,13 @@ def assert_same_shapes(got: dict[str, Any], want: dict[str, Any], where: str) ->
     assert sorted(got) == sorted(want), where
     for name, w in want.items():
         g = got[name]
-        for key in ("solids", "faces", "edges", "names"):
+        # An import is described by what the file holds: no edges are counted
+        # and nothing is weighed (F-700).
+        imported = w.get("imported", False)
+        assert g.get("imported", False) == imported, f"{where} {name}: imported"
+        for key in ("solids", "faces", "names") if imported else ("solids", "faces", "edges", "names"):
             assert g[key] == w[key], f"{where} {name}: {key}"
-        for key in ("volume_mm3", "area_mm2"):
+        for key in () if imported else ("volume_mm3", "area_mm2"):
             assert g[key] == pytest.approx(w[key], rel=TOLERANCE), f"{where} {name}: {key}"
         assert g["bbox_mm"]["size"] == pytest.approx(w["bbox_mm"]["size"], rel=TOLERANCE), \
             f"{where} {name}: size"

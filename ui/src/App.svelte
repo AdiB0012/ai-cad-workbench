@@ -52,6 +52,7 @@
   import { registerBoughtActions, registerTreeActions } from './lib/project-tree';
   import { registerExportActions, registerLastRunAction, registerProjectActions } from './lib/project-actions';
   import { registerRecentActions, showsStart } from './lib/recent';
+  import { registerReferenceActions } from './lib/reference-actions';
   import { registerRename } from './lib/rename';
   import { registerShellActions } from './lib/shell-actions';
   import { registerShoppingActions, registerShoppingRows } from './lib/shopping';
@@ -111,6 +112,8 @@
   // And the bought parts of the project (F-401, F-407).
   $effect.pre(() => registerBoughtActions(actions, coreState, view));
 
+  // And the files the user brought in, with their blueprints (F-700).
+  $effect.pre(() => registerReferenceActions(actions, coreState, view, menu));
   // And the rows of the shopping list (F-706).
   $effect.pre(() => registerShoppingRows(actions, coreState, view));
 
@@ -205,6 +208,8 @@
     void folder;
     untrack(() => {
       view.hidden.clear();
+      view.hiddenSheets.clear();
+      view.describing = null;
       menu.bar = null;
       menu.naming = false;
       view.layoutForm = null;

@@ -56,6 +56,15 @@ describe('the cut (F-109)', () => {
     expect(layer(null).cutting).toEqual([]);
   });
 
+  it('draws the lines of a surface that does not close, and fills nothing (F-704)', () => {
+    const cut = layer(middle, [cutBody(base, partPaint(0)), cutBody(screw, { ...boughtPaint('component'), open: true })]);
+    expect(cut.cutting).toEqual(['base.main', 'lid.screw']);
+    expect(fills(cut)).toHaveLength(1);
+    expect(cut.group.children.filter((o) => o instanceof LineSegments2)).toHaveLength(2);
+    // Nobody can tell its inside, so a click there goes on to what lies behind.
+    expect(at(cut, 0, 8)).toBeNull();
+  });
+
   it('moves with the plane, and cuts again only when it moves', () => {
     const list = bodies();
     const cut = layer(middle, list);

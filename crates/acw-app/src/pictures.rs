@@ -151,6 +151,7 @@ mod tests {
                     triangles: 12,
                     faces: Vec::new(),
                     edges: Vec::new(),
+                    open: false,
                 })
                 .collect(),
             error: error.map(str::to_string),

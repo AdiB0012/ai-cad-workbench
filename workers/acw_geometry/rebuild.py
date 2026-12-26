@@ -108,6 +108,7 @@ from acw_geometry.component import generate as build_component
 from acw_geometry.facets import free_form, open_faces
 from acw_geometry.flat import plane_of
 from acw_geometry.hollow import NoTube, NoWall, hollow
+from acw_geometry.imported import ORIGINS, UP, Import, Stands, Unreadable
 from acw_geometry.kept import KEPT, keys
 from acw_geometry.loft import (
     DoublesBack,
@@ -155,7 +156,7 @@ from acw_geometry.wall import fault as wall_fault
 
 # Feature types this worker build replays (F-101).
 SUPPORTED = ("sketch", "extrude", "revolve", "loft", "sweep", "fillet", "chamfer", "shell",
-             "boolean", "pattern", "mirror", "hole", "standard_part", "component", "pin",
+             "boolean", "pattern", "mirror", "hole", "standard_part", "component", "import", "pin",
              "alignment_pin", "dovetail", "snap_fit", "split_joint", "text")
 
 
@@ -338,6 +339,9 @@ class Replay:
     standard: dict[str, Body] = field(default_factory=dict)
     # Where each component stands, for the holes at its points.
     components: dict[str, Placed] = field(default_factory=dict)
+    # Where each imported file stands (F-700). It is a reference too, and is
+    # read only when something asks for its faces (`acw_geometry.imported`).
+    imported: dict[str, Stands] = field(default_factory=dict)
     # Where each hole feature drilled, for the parts that stand in its holes.
     holes: dict[str, Drilled] = field(default_factory=dict)
     # Each sketch's frame and its feature. `sketch` draws it.
@@ -369,6 +373,19 @@ class Replay:
         return [*(body for _, body in sorted(self.bodies.items())),
                 *(body for _, body in sorted(self.standard.items()))]
 
+    def imports(self) -> list[Import]:
+        """The imported files, in the order of their features. This reads
+        those that were not read yet."""
+        return [stands.body() for _, stands in sorted(self.imported.items())]
+
+    def import_of(self, name: str) -> Import | None:
+        """The imported file whose face is named `name`."""
+        feature, dot, _ = name.partition(".")
+        if not dot or feature not in self.imported:
+            return None
+        found = self.imported[feature].body()
+        return found if name in found.names.faces else None
+
     def faces(self, name: str, expect: Expect, feature: str) -> list[TopoDS_Face]:
         """The faces named `name` in whichever body or standard part
         carries it.
@@ -381,10 +398,21 @@ class Replay:
         for body in self.bodies.values():
             if name in body.names.lost:
                 return self.named(body, name, expect, feature)
+        held = self._held(name, feature)
+        if held is not None:
+            return self.named(held, name, expect, feature)
         raise RebuildError("REF_NOT_FOUND", feature, "no feature made a face with this name",
                            reference=name)
 
-    def named(self, body: Body, name: str, expect: Expect, feature: str) -> list[TopoDS_Face]:
+    def _held(self, name: str, feature: str) -> Import | None:
+        """`import_of` for a feature that uses the face."""
+        try:
+            return self.import_of(name)
+        except Unreadable as err:
+            raise RebuildError("INVALID_INPUT", feature, str(err), reference=name) from err
+
+    def named(self, body: Body | Import, name: str, expect: Expect,
+              feature: str) -> list[TopoDS_Face]:
         """The faces named `name` in `body`, noted in the reference report."""
         faces = body.names.resolve(name, expect, feature)
         self.references.setdefault(
@@ -439,6 +467,7 @@ class Replay:
                          for sid, (frame, _) in self.sketches.items()},
             "references": list(self.references.values()),
             "swings": self.swings,
+            "imported": {fid: stands.plain() for fid, stands in self.imported.items()},
             "features": self.features,
         }
         return {"plain": json.dumps(plain, separators=(",", ":")).encode(),
@@ -466,6 +495,7 @@ class Replay:
         for entry in plain["references"]:
             state.references[entry["feature"], entry["reference"]] = entry
         state.swings = plain["swings"]
+        state.imported = {fid: Stands.of(stands) for fid, stands in plain["imported"].items()}
         state.features = plain["features"]
         return state
 
@@ -631,9 +661,11 @@ def do_sketch(replay: Replay, f: dict[str, Any]) -> None:
             raise RebuildError("INVALID_INPUT", fid, f"unknown base plane {on['plane']!r}")
         frame = base_frame(on["plane"], on.get("offset_mm", 0.0))
     else:
-        if any(on["face"] in held.names.faces for held in replay.standard.values()):
-            # Only the plane of a standard part's face counts: it lies in no
-            # body, so it cannot lie in another body than the sketch's.
+        if (any(on["face"] in held.names.faces for held in replay.standard.values())
+                or on["face"].partition(".")[0] in replay.imported):
+            # Only the plane of a reference's face counts, a standard part's
+            # or an imported file's: it lies in no body, so it cannot lie in
+            # another body than the sketch's.
             faces = replay.faces(on["face"], _expect(on, fid), fid)
         else:
             body = replay.body(f.get("body", "main"), fid)
@@ -2062,6 +2094,35 @@ def do_component(replay: Replay, f: dict[str, Any]) -> None:
     _stand(replay, fid, [mover.Shape()], names)
 
 
+def do_import(replay: Replay, f: dict[str, Any]) -> None:
+    """A STEP or STL file, as a reference beside the bodies (F-700, F-704).
+
+    It stands on a base plane or a planar face, at `at_mm` in the plane's
+    frame. `up` is the axis of the file that points out of the plane, or into
+    it with `reverse`, and `origin` what of the file lies at the point: its
+    own origin or the middle of its underside. `turn_deg` turns it about the
+    outward normal, and `offset_mm` moves it along that normal. A face is
+    named `f.face[n]` by its place in the file.
+
+    The file is read where the part is shown, not here, so a check or an
+    export of the part does without it.
+    """
+    fid = f["id"]
+    if f["up"] not in UP or f["origin"] not in ORIGINS:
+        raise RebuildError("INVALID_INPUT", fid, "up is an axis of the file, such as +Z or -Y, and "
+                           "origin is file or base")
+    frame = _standing(replay, f["on"], fid)
+    normal = gp_Dir(*frame.normal)
+    along = gp_Dir(*frame.x).Rotated(gp_Ax1(gp_Pnt(*frame.origin), normal),
+                                     math.radians(f.get("turn_deg", 0.0)))
+    at = frame.point(f["at_mm"]).Translated(
+        gp_Vec(normal).Multiplied(f.get("offset_mm", 0.0)))
+    out = normal.Reversed() if f.get("reverse", False) else normal
+    replay.imported[fid] = Stands(
+        fid, f["file"], f["scale"], f["up"], f["origin"], (at.X(), at.Y(), at.Z()),
+        (out.X(), out.Y(), out.Z()), (along.X(), along.Y(), along.Z()))
+
+
 def _standing(replay: Replay, on: dict[str, Any], fid: str) -> Frame:
     """The frame of the base plane or the planar face a reference stands
     on."""
@@ -3090,6 +3151,7 @@ HANDLERS: dict[str, Callable[[Replay, dict[str, Any]], None]] = {
     "hole": do_hole,
     "standard_part": do_standard_part,
     "component": do_component,
+    "import": do_import,
     "pin": do_pin,
     "alignment_pin": do_pin,
     "dovetail": do_dovetail,
@@ -3306,6 +3368,17 @@ def _mesh(body: Body, folder: Path) -> dict[str, Any]:
     }}
 
 
+def _imports(state: Replay, folder: Path | None) -> dict[str, Any]:
+    """The imported files of the part, each under its feature."""
+    out = {}
+    for fid, stands in sorted(state.imported.items()):
+        try:
+            out[fid] = stands.body().described(folder)
+        except Unreadable as err:
+            raise RebuildError("INVALID_INPUT", fid, str(err)) from err
+    return out
+
+
 def rebuild_part(params: dict[str, Any]) -> dict[str, Any]:
     """Replay the features of `params` and describe the result. With a
     `mesh_dir`, each body's display mesh is written there and the body gains
@@ -3315,7 +3388,8 @@ def rebuild_part(params: dict[str, Any]) -> dict[str, Any]:
 
     Standard parts are no bodies of the part: `standard_parts` describes
     them the same way, under the feature that placed them, when there are
-    any (F-401).
+    any (F-401). An imported file is described there too, with `imported`
+    and without a volume, since it may be no solid (F-700).
 
     `frames` says beside a body's `names` which plane or axis each named
     face lies on, by which the core places the part (F-111).
@@ -3348,8 +3422,8 @@ def rebuild_part(params: dict[str, Any]) -> dict[str, Any]:
 
     result = {"part": params["part"], "bodies": described(state.bodies), "features": features,
               "references": list(state.references.values())}
-    if state.standard:
-        result["standard_parts"] = described(state.standard)
+    if state.standard or state.imported:
+        result["standard_parts"] = {**described(state.standard), **_imports(state, folder)}
     if params.get("orientation") is not None:
         # orient.py builds on this module.
         from acw_geometry import orient  # noqa: PLC0415

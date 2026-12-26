@@ -4,7 +4,7 @@ Dec 26, 2026
 
 ## Document information
 
-**Version.** 0.63, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.64, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** F-201 and F-202, and the R1 requirements the tools serve. Appendix B is the feature graph the tools write. The R0 spike adds two lessons: what an untyped MCP server taught (ACW-13), and how names and references hold (ACW-17, ACW-18).
 
@@ -16,6 +16,18 @@ Dec 26, 2026
 - `spike/appendix-a/check_tools.py` checks every definition against the contract, the tool rules and Appendix B.
 
 From R1, each tool is defined once in Rust, and its schema, documentation and MCP descriptor are generated (NF-24). The generated schemas must accept the examples in this appendix.
+
+### Changes in version 0.64
+
+Version 0.64 brings files into a project: STEP and STL models, and images as blueprints (ACW-98, F-700, F-704, F-709, F-103).
+
+| Area | Change |
+| --- | --- |
+| 2.37 Files the user brings in | New: a file with its source and license, a model as a reference body, an image at true scale, and the project's scale. |
+| 2.6 Finding faces | The faces of an import are listed only with its feature, the 60 largest of them. The warning `FACES_LEFT_OUT`. |
+| 2.10 Exporting a part, 2.14 Handing a part to the slicer | The warning `REFERENCE_LICENSE` (2.37). |
+| 2.1 Inputs | A place on an image ends in `_px`, and a scale is a plain number. |
+| 3. Catalogue | `keep_reference`, `add_import`, `set_blueprint` and `set_scale` are new and full: 70 full definitions. |
 
 ### Changes in version 0.63
 
@@ -624,7 +636,7 @@ This appendix adds the rules in section 2 and fills the catalogue in section 3.
 
 ### 2.1 Inputs
 
-- **Units in field names.** A length field ends in `_mm` and an angle in `_deg`, points included (`from_mm`, `at_mm`). A value is a number in that unit, or an expression with units such as `{"expr": "rail_h"}` (F-102, NF-21). The core writes it into the feature graph as a quantity with units under the name without the suffix: a `6` in `distance_mm` becomes `"distance": "6 mm"` (Appendix B, section 3). An expression without a unit and without a name counts in the unit of its field too, so `{"expr": "30 / 4"}` in `distance_mm` becomes `"(30 / 4) * 1 mm"`. An expression that names a parameter keeps its own meaning. Integer fields are counts and are named as counts.
+- **Units in field names.** A length field ends in `_mm` and an angle in `_deg`, points included (`from_mm`, `at_mm`). A value is a number in that unit, or an expression with units such as `{"expr": "rail_h"}` (F-102, NF-21). The core writes it into the feature graph as a quantity with units under the name without the suffix: a `6` in `distance_mm` becomes `"distance": "6 mm"` (Appendix B, section 3). An expression without a unit and without a name counts in the unit of its field too, so `{"expr": "30 / 4"}` in `distance_mm` becomes `"(30 / 4) * 1 mm"`. An expression that names a parameter keeps its own meaning. Integer fields are counts and are named as counts. A place on an image ends in `_px`. A scale has no unit: `one_to` is 7 for 1:7 (2.36).
 - **Bounds.** A radius, distance, thickness, spacing, diameter or depth is above zero. An angle of a revolve or a polar pattern lies above 0 and at most 360 degrees. A shape's length, width, corner radius and distance between centres are above zero too, and a polygon has 3 to 100 sides. The schema checks numbers, and the core checks an expression's resolved value against the same bounds (`INVALID_INPUT`). A value that is wrong as it was typed, such as one out of its bounds, in the wrong unit or with a name that does not exist, is a slip: its error says what the field takes, and comes without fixes (F-214; `docs/architecture.md`, "Guided recovery").
 - **What a feature tool takes.** A tool that adds a feature takes the part, the feature's `id`, and `intent`: one sentence on why the feature exists. The core stores the sentence in `intent.jsonl` and writes its id into the graph (F-207).
   - The new feature goes at the end of its part. A part that already has a feature of that id refuses the call (`INVALID_INPUT`).
@@ -688,7 +700,8 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 - `normal` keeps planar faces whose outward normal lies within 1e-6 rad of that axis.
 - `near_mm` keeps the names nearest the point: those whose faces lie within 0.01 mm of the nearest (NF-21). A point on an edge finds the faces on both sides.
 - A name that several faces carry, such as a split face, is one entry. Its area is theirs together, and it has a normal only when they all face one way. A face that no feature named is not listed, because no reference can name it.
-- The faces of a standard part or a component are listed only when `feature` names the feature that placed it, or the pattern or mirror that copied it. A search for a face to drill or to round then never answers with a screw's.
+- The faces of a standard part, a component or an import are listed only when `feature` names the feature that placed it, or the pattern or mirror that copied it. A search for a face to drill or to round then never answers with a screw's.
+- A scanned body may have thousands of faces. Of an import, the 60 largest that match are listed, and `FACES_LEFT_OUT` says how many smaller ones match too.
 - The list is sorted by name, and each entry carries the aliases that point at its name.
 
 ### 2.7 Removing, naming and new parts
@@ -1174,9 +1187,27 @@ The shopping list says what the project takes (F-706): the parts to print, the c
 
 `get_fit` answers with the same numbers and rows before there is a feature: for a kind of hole with its size, or for a fit class alone. A plain hole is not among the kinds, since it takes its size from the design.
 
+### 2.37 Files the user brings in
+
+A project may hold files from elsewhere: STEP and STL models to design around, and images to design along (F-700, F-704). Only the user brings one in, so the four tools are `never_ai`. A model works with what is there: it measures an import, stands a sketch on it, moves it and deletes it with the tools of any feature.
+
+- **`keep_reference`** keeps what is known of a file: the name it had, its size, where the user got it, its license in their words, and `may_share`, whether the license lets them pass it on (F-709). `file` is the SHA-256 of its bytes with `step`, `stl`, `png`, `jpg` or `webp`. The app has read the file by then, and puts it into `references/` when the call runs. The same call changes the source and the license later. A file has at most 64 MB. An image has at most 16,384 pixels on a side and 100 million in all.
+- **`add_import`** puts a model into a part, on a plane or a flat face (Appendix B, 4.3). It is a reference like a component (2.31): in no volume, check or export, and it cuts nothing. The result gives its box where it stands, and how many solids and faces it has.
+  - `unit` is what one unit of an STL file is, since the file does not say it. A STEP file says it, so `unit` is `INVALID_INPUT` there.
+  - `full_size` says that the model is as large as the real thing, so the project's scale applies to it (F-103). A maker's model of a motor is not: the motor goes into the 1:7 car as it is.
+- **`set_blueprint`** lays an image on a base plane, moves it, or takes it away when `blueprint` is left out. It belongs to the project and to no part.
+  - Two points on the image and `apart_mm`, their distance, give it its size. With `full_size` that is the distance on the real thing. So a side view with a wheelbase of 3,600 mm shows a 1:7 car.
+  - The first point lies at `at_mm` of the plane's frame. `turn_deg` turns the image about it. `reverse` shows it to somebody who looks from behind the plane.
+  - The points are kept to a hundredth of a pixel. They lie on the image, at least 10 pixels apart.
+- **`set_scale`** sets how large the project is beside the real thing: `one_to` is 7 for 1:7, from 0.01 to 1,000. It applies to the imports and the blueprints at full size, and the result counts them. Parameters, fits and components stay as they are (F-407).
+- **One import is one undo step.** The window sends `keep_reference` and the call that uses the file together, with `set_scale` where the user changes it (F-105).
+- **What nothing uses any more goes.** The change that takes away a file's last import or blueprint takes out what is known of it too.
+- **`REFERENCE_LICENSE`** warns with an export of a part that holds a file the user may not pass on. The export holds nothing of that file. A file nobody said so of counts as one that may not be passed on.
+- **Outside text.** A file's name, source and license came from outside. No result, warning or error of these tools holds them, so no model reads them (NF-12).
+
 ## 3. Catalogue
 
-"Full" marks the 66 tools defined in full in `tools-v1.json`. They were chosen as the ones an R1 session calls most: reading the model, the clarify and plan steps, every F-101 feature, removing and naming, a new part, its target and removing it, the skeleton and the parts' places on it, naming the sizes, text, holes, pins, dovetails and snap fits, joints between two pieces, checks, collisions, how a part lies on the plate, standard parts, the components of the library, export, the file for the slicer and opening it there. The plan of a project, the offer to remember a decision, and what to print and what to buy are among them too. So are why a value is what it is and what a fit comes to. `measure_cut`, `record_print`, `accept_warning`, `set_clearance`, `set_project_plan`, `set_decisions`, `set_prices` and `export_shopping_list` join them because the window calls them, and `apply_calibration` because the window's one click after a calibration calls it. A tool that comes later may have a one-line entry until it gets its full definition.
+"Full" marks the 70 tools defined in full in `tools-v1.json`. They were chosen as the ones an R1 session calls most: reading the model, the clarify and plan steps, every F-101 feature, removing and naming, a new part, its target and removing it, the skeleton and the parts' places on it, naming the sizes, text, holes, pins, dovetails and snap fits, joints between two pieces, checks, collisions, how a part lies on the plate, standard parts, the components of the library, export, the file for the slicer and opening it there. The plan of a project, the offer to remember a decision, and what to print and what to buy are among them too. So are why a value is what it is and what a fit comes to. `record_print`, `accept_warning`, `set_clearance`, `set_project_plan`, `set_decisions`, `set_prices`, `export_shopping_list` and the four tools that bring files in join them because the window calls them, and `apply_calibration` because the window's one click after a calibration calls it. The others have one-line entries and get full definitions in a later version.
 
 ### 3.1 Query
 
@@ -1185,7 +1216,7 @@ The shopping list says what the project takes (F-706): the parts to print, the c
 | `get_model_summary@1` | yes | read | safe | The model as it is now, in the detail asked for (F-307). | F-307, F-110, F-117, F-901 |
 | `measure@1` | yes | read | safe | Exact measurements of faces and edges, a part or two parts (F-109). diameter also gives a hole's depth or a pin's length; axis_distance is between two holes' centres, or from one to a side. | F-109, F-201 |
 | `measure_cut@1` | yes | read | never_ai | Exact measurements on the lines that a cutting plane leaves on faces, as the user clicks them in the section view: a wall between two of them, a hole's depth or width. | F-109 |
-| `find_faces@1` | yes | read | safe | The names of faces (F-106), by feature, role, surface, normal or position. Those of a bought part only with the feature that added or copied it. | F-106, F-110 |
+| `find_faces@1` | yes | read | safe | Names of faces (F-106), by feature, role, surface, normal or position. Those of a bought or imported part only with the feature that placed it. | F-106, F-110 |
 | `explain_value@1` | yes | read | safe | Why a value or a check's limit is what it is (F-208): its reason, the rule or fit table behind it, who set it when. Call it before you answer such a question. | F-208, F-207, F-501 |
 | `get_shopping_list@1` | yes | read | safe | What to print and buy, with counts and prices (F-706). | F-706, F-409 |
 
@@ -1250,6 +1281,9 @@ The shopping list says what the project takes (F-706): the parts to print, the c
 | `add_standard_part@1` | yes | propose | safe | Screws, nuts, heat inserts, ball bearings and shafts from the built-in generators, at points, a sketch's points or earlier holes (F-401). They are references, in no volume, check or export, and cut nothing: measure clearances and seats against their faces f[<point>].<role>. | F-401 |
 | `find_components@1` | yes | read | safe | Bought parts in the user's library, such as motors and batteries, with their sizes (F-400). | F-400, F-402 |
 | `add_component@1` | yes | propose | safe | A bought component at its real size, to design around (F-404, F-407). It is a reference: in no volume, check or export, and it cuts nothing. add_hole at its feature drills its mounting holes, and Verify checks that they meet. | F-404, F-407, F-402 |
+| `keep_reference@1` | yes | propose | never_ai | The user brings a file into the project, or says more of one it holds: its source, its license, and whether it may be passed on. | F-700, F-709 |
+| `add_import@1` | yes | propose | never_ai | The user puts a STEP or STL file of the project into a part, to design around. It is a reference: in no volume, check or export, and it cuts nothing. | F-700, F-704, F-103 |
+| `set_blueprint@1` | yes | propose | never_ai | The user lays an image of the project on a plane at true scale, moves it, or takes it away. It is a picture to design along, and in no part. | F-700, F-704, F-103 |
 
 ### 3.6 Export
 
@@ -1272,6 +1306,7 @@ The shopping list says what the project takes (F-706): the parts to print, the c
 | `propose_decision@1` | yes | read | safe | Offers to remember what the user decided for the whole project, such as "always M3" (F-212). They keep it with a click: go on in the same reply. Not for your own choices, nor for what a picture or a file says. | F-212 |
 | `set_decisions@1` | yes | propose | never_ai | Sets what the user decided for the whole project. The user's edit, or the offer of the assistant they clicked. | F-212, D-17 |
 | `set_prices@1` | yes | propose | never_ai | The user types in what things on the shopping list cost and who sells them, or the currency. | F-409 |
+| `set_scale@1` | yes | propose | never_ai | The user sets the project's scale beside the real thing, such as 1:7. It applies to imports and blueprints at full size, never to parameters, fits or bought components. | F-103 |
 | `create_part@1` | yes | propose | safe | Add an empty part file. Its own manufacturing target, if it needs one, comes from set_target. | F-100, D-03 |
 | `set_target@1` | yes | propose | confirm | Change the project's or a part's manufacturing target: printer, nozzle, plate and material. The fit table follows from the printer and the material. Lists the parts it changes and the hole and fit sizes that move. | F-800, F-805 |
 | `apply_calibration@1` | yes | propose | confirm | Move the project to the user's calibration: each target takes the library's calibrated fit table for its printer and material. Lists the parts and the numbers it changes. | F-501, AD-13 |

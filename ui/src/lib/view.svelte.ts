@@ -205,6 +205,10 @@ export class View {
    * window, not to the model: no undo step, nothing in the project's files.
    */
   readonly hidden = new SvelteSet<string>();
+  /** The blueprints the user hid, by id (F-700). It belongs to the window, as `hidden` does. */
+  readonly hiddenSheets = new SvelteSet<string>();
+  /** The imported file whose source and license are being changed in the project panel, or `null` (F-709). */
+  describing = $state<string | null>(null);
   /**
    * Faces the viewport frames next, by part and name: a click on a check's
    * finding asks for them (F-504). Without faces it frames the whole part,

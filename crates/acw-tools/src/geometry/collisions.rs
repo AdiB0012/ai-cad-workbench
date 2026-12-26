@@ -28,7 +28,7 @@ use serde_json::{Map, Value, json};
 
 use super::checks::Failed;
 use super::places::Placed;
-use super::{Gate, Request, Run, point};
+use super::{Gate, Request, Run, is_imported, point};
 use crate::error::{ErrorCode, ToolError};
 
 /// Parts this near each other touch (mm), as the worker sees it
@@ -494,6 +494,9 @@ impl Gate {
                 .and_then(Value::as_object)
                 .into_iter()
                 .flat_map(Map::values)
+                // A file brought in is something to design around, and no
+                // thing that stands there (F-700).
+                .filter(|one| !is_imported(one))
                 .filter_map(|one| {
                     let bbox = one.get("bbox_mm")?;
                     Some((point(bbox.get("min")?)?, point(bbox.get("max")?)?))

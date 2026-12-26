@@ -1,0 +1,20 @@
+{
+  "bodies": [],
+  "features": [
+    {
+      "file": "8ecbc1b16fadd6f5b6ef4699c27c8f071e49701872e512e6cea99bf42f3adb8a.stl",
+      "full_size": true,
+      "id": "tyre",
+      "intent": "feature.wheel.tyre",
+      "on": {
+        "plane": "XZ"
+      },
+      "origin": "file",
+      "type": "import",
+      "unit": "m"
+    }
+  ],
+  "name": "Wheel",
+  "part": "wheel",
+  "schema_version": 1
+}

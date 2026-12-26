@@ -83,7 +83,7 @@ test('the tool bar has the six buttons of the mockup, and those to come say why 
   await expect(heads).toHaveText([/Skeleton\s*7/, /Interfaces\s*0/, /Components\s*2/, /Parts\s*13/]);
   await expect(page.getByRole('contentinfo', { name: 'Status' })).toContainText('13 items placed');
   // What is drawn how, below the model.
-  await expect(page.getByRole('list', { name: 'What the colours mean' }).getByRole('listitem')).toHaveText(['Printed part', 'Bought part', 'Skeleton']);
+  await expect(page.getByRole('list', { name: 'What the colours mean' }).getByRole('listitem')).toHaveText(['Printed part', 'Bought or imported', 'Skeleton']);
 
   // One part alone has nothing to come off.
   await row(page, 'Chassis').click({ button: 'right' });

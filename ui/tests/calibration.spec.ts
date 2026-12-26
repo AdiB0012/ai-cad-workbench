@@ -163,7 +163,7 @@ test('saving the coupon reports a missing worker, and a closed dialog says nothi
   await page.evaluate(() => window.__acwMockCore?.saveCouponAs({ code: 'no_geometry', detail: '' }));
   await wizard(page).getByRole('button', { name: 'Save coupon…' }).click();
   await expect(wizard(page).getByRole('alert')).toContainText(
-    'The geometry worker is not running, so the coupon cannot be built.',
+    'The geometry worker is not running, so nothing can be built or read.',
   );
 });
 

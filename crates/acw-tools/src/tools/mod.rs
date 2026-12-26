@@ -14,6 +14,7 @@ pub mod add_dovetail;
 mod add_extrude;
 pub mod add_fillet;
 mod add_hole;
+pub mod add_import;
 pub mod add_joint;
 pub mod add_loft;
 pub mod add_mirror;
@@ -45,6 +46,7 @@ pub mod find_faces;
 pub mod get_fit;
 mod get_model_summary;
 pub mod get_shopping_list;
+pub mod keep_reference;
 pub mod make_parameter;
 pub mod mass_properties;
 pub mod measure;
@@ -59,6 +61,7 @@ pub mod rename_parameter;
 pub mod report_fit;
 pub mod score_orientations;
 pub mod set_alias;
+pub mod set_blueprint;
 pub mod set_clearance;
 pub mod set_decisions;
 pub mod set_feature;
@@ -67,6 +70,7 @@ pub mod set_orientation;
 mod set_parameter;
 pub mod set_prices;
 pub mod set_project_plan;
+pub mod set_scale;
 pub mod set_skeleton;
 pub mod set_target;
 pub mod split_joint;
@@ -162,6 +166,7 @@ catalogue! {
     SetProjectPlan => set_project_plan::SetProjectPlan,
     ProposeDecision => propose_decision::ProposeDecision,
     SetDecisions => set_decisions::SetDecisions,
+    SetScale => set_scale::SetScale,
     SetPrices => set_prices::SetPrices,
     CreatePart => create_part::CreatePart,
     SetTarget => set_target::SetTarget,
@@ -212,6 +217,9 @@ catalogue! {
     AddStandardPart => add_standard_part::AddStandardPart,
     FindComponents => find_components::FindComponents,
     AddComponent => add_component::AddComponent,
+    KeepReference => keep_reference::KeepReference,
+    AddImport => add_import::AddImport,
+    SetBlueprint => set_blueprint::SetBlueprint,
     // Export
     Export => export::Export,
     ExportSlicer3mf => export_slicer_3mf::ExportSlicer3mf,

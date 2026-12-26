@@ -1,0 +1,24 @@
+{
+  "blueprints": {
+    "side_view": {
+      "apart_mm": 3600.0,
+      "at_mm": [
+        0.0,
+        0.0
+      ],
+      "file": "1fd156ac32deab56b63b12ec4fad3289d2246c0e01591522e7419c1af580f8d5.png",
+      "from_px": [
+        200.0,
+        220.0
+      ],
+      "full_size": true,
+      "opacity_pct": 60.0,
+      "plane": "XZ",
+      "to_px": [
+        700.0,
+        220.0
+      ]
+    }
+  },
+  "schema_version": 1
+}

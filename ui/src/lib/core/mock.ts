@@ -44,6 +44,7 @@ import type {
   Limits,
   MadeFor,
   MenuTool,
+  PickedFile,
   ParameterView,
   PartChecks,
   PartMesh,
@@ -149,6 +150,22 @@ import {
   type MockFeedback,
 } from './mock-feedback';
 import { CAR_PLAN, F1_PLAN, mockMerged, mockPlanProblem, mockPlanView, mockWithoutPart, NO_PLAN } from './mock-plan';
+import {
+  BROUGHT,
+  importBoxes,
+  MOCK_FILES,
+  mockBlueprints,
+  mockImage,
+  mockImports,
+  mockKeep,
+  mockLay,
+  mockReads,
+  mockScale,
+  NOTHING_BROUGHT,
+  withoutUnused,
+  type Brought,
+  type BroughtChange,
+} from './mock-imports';
 import { decisionOf } from '../decisions';
 import { DECIDED, mockDecided, mockKept, mockOffer, MockOwn, type MockDecision } from './mock-decisions';
 import { samePlan, whole, type Plan } from '../project-plan';
@@ -209,6 +226,10 @@ export interface MockProject {
   decisions?: MockDecision[];
   /** The decisions, by their place, that came with the project and that the user has not confirmed (NF-12). */
   unconfirmed?: number[];
+  /** The files the project brought in, its blueprints and its scale (F-700, F-103). */
+  brought?: Brought;
+  /** Those of the files its folder lacks (F-709). */
+  lacks?: string[];
   /** What the user noted about prices (F-409). */
   prices?: MockPrices;
 }
@@ -237,6 +258,8 @@ interface Model {
   plan?: Plan;
   /** What the user decided for the whole project (F-212). */
   decided?: MockDecision[];
+  /** The files the project brought in, its blueprints and its scale (F-700, F-103). */
+  brought?: Brought;
   /** What the user noted about prices, as prices.json holds it (F-409). */
   prices?: MockPrices;
 }
@@ -283,7 +306,7 @@ function refusal(
 const refused = (...args: Parameters<typeof refusal>) => ({ model: null, result: refusal(...args).result });
 
 /** The tools that add a feature the mocked core makes, as the forms of the menu and the tool bar call them (F-120, F-902). */
-const ADDS = ['add_fillet', 'add_chamfer', 'add_hole', 'add_pin', 'add_alignment_pin', 'add_snap_fit', 'add_standard_part', 'add_component', 'add_text', 'add_shell', 'add_mirror', 'add_revolve', 'add_extrude', 'add_loft', 'add_pattern', 'add_sketch'];
+const ADDS = ['add_fillet', 'add_chamfer', 'add_hole', 'add_pin', 'add_alignment_pin', 'add_snap_fit', 'add_standard_part', 'add_component', 'add_import', 'add_text', 'add_shell', 'add_mirror', 'add_revolve', 'add_extrude', 'add_loft', 'add_pattern', 'add_sketch'];
 
 /** The tools the mocked core runs for a hand edit. */
 const EDITS = [
@@ -310,6 +333,9 @@ const EDITS = [
   'set_name',
   'set_project_plan',
   'set_decisions',
+  'keep_reference',
+  'set_blueprint',
+  'set_scale',
   'set_prices',
   ...ADDS,
 ];
@@ -403,6 +429,15 @@ function setClearance({ clearance_mm }: Record<string, unknown>, model: Model): 
   };
 }
 
+/** `keep_reference`, `set_blueprint` and `set_scale` (F-700, F-709, F-103). A new scale rebuilds what is as large as the real thing. */
+function bring(tool: string, change: BroughtChange, model: Model): Proposed {
+  if ('why' in change) return refusal(tool, 'INVALID_INPUT', change.why, { field: change.field });
+  const affected = tool === 'set_scale' ? model.parts.filter((p) => p.features.some((f) => f.inputs.full_size === true)).map((p) => p.id) : [];
+  // What brings a file in stands before what uses it.
+  const brought = tool === 'set_blueprint' ? withoutUnused(change.brought, model.parts) : change.brought;
+  return { model: { ...model, brought }, result: { ok: true, measure: change.measure, warnings: [], affected, moves: [], error: null } };
+}
+
 /** `set_prices` (F-409). */
 function setPrices(args: Record<string, unknown>, model: Model, { toBuy }: EditContext): Proposed {
   const prices = mockSetPrices(args, model.prices ?? NO_PRICES, toBuy);
@@ -410,7 +445,7 @@ function setPrices(args: Record<string, unknown>, model: Model, { toBuy }: EditC
   return { model: { ...model, prices }, result: { ok: true, measure: {}, warnings: [], affected: [], moves: [], error: null } };
 }
 
-/** Runs a tool of `EDITS` on `model` (Appendix A, 2.1, 2.2, 2.9, 2.22, 2.32, 2.34 and 2.35). */
+/** Runs a tool of `EDITS` on `model` (Appendix A, 2.1, 2.2, 2.9, 2.22, 2.32, 2.34, 2.35 and 2.37). */
 function runEdit(tool: string, input: unknown, model: Model, context: EditContext): Proposed {
   const args = (typeof input === 'object' && input !== null ? input : {}) as Record<string, unknown>;
   switch (tool) {
@@ -450,6 +485,12 @@ function runEdit(tool: string, input: unknown, model: Model, context: EditContex
       return setPlan(args, model);
     case 'set_decisions':
       return setDecisions(args, model);
+    case 'keep_reference':
+      return bring(tool, mockKeep(args, model.brought ?? NOTHING_BROUGHT), model);
+    case 'set_blueprint':
+      return bring(tool, mockLay(args, model.brought ?? NOTHING_BROUGHT), model);
+    case 'set_scale':
+      return bring(tool, mockScale(args, model.brought ?? NOTHING_BROUGHT), model);
     case 'set_prices':
       return setPrices(args, model, context);
     case 'add_joint':
@@ -476,17 +517,24 @@ function withFeatures(tool: string, part: PartView, features: FeatureView[], mod
   const change = Math.round((after - volume(part, model.parameters)) * 10) / 10;
   // A feature that is new or changed says when a default table sized it, as in the core (F-501).
   const sized = part.made_for?.target?.calibrated === false ? features.filter((f) => takesFits(f) && !part.features.includes(f)) : [];
+  const brought = features.find((f) => f.kind === 'import' && !part.features.includes(f));
   return {
     model: next,
     result: {
       ok: true,
-      measure: { volume_mm3: after, volume_change_mm3: change, faces_made: [] },
+      measure: brought ? importMeasure(brought, changed, next) : { volume_mm3: after, volume_change_mm3: change, faces_made: [] },
       warnings: sized.map((f) => ({ code: 'FIT_UNCALIBRATED', part: part.id, feature: f.id, message: `"${f.id}" is sized by a default fit table` })),
       affected: [part.id],
       moves: [],
       error: null,
     },
   };
+}
+
+/** What the core measures of a file that comes into a part: it adds no volume, but it has a size (F-700). */
+function importMeasure({ id }: FeatureView, part: PartView, { brought, parameters }: Model): Record<string, unknown> {
+  const box = importBoxes(part, brought?.one_to ?? 1, [0, 0, 0], parameters).find((made) => made.id === id);
+  return box ? { bbox_mm: { min: box.low, max: box.high, size: box.high.map((v, i) => v - box.low[i]!) }, solid_count: 1, face_count: box.faces.length } : {};
 }
 
 /** Every face name in a tool's input: `{face}`, and the two of an `{edge}`. */
@@ -896,7 +944,13 @@ function deleteFeature(args: Record<string, unknown>, model: Model): Proposed {
   if (user) {
     return refusal(tool, 'REF_NOT_FOUND', `${user.id} uses ${old.id}`, { part: part.id, feature: user.id });
   }
-  return withFeatures(tool, part, left, model);
+  return dropped(withFeatures(tool, part, left, model));
+}
+
+/** `made` without the files nothing of it uses any more: they go with their last import. */
+function dropped(made: Proposed): Proposed {
+  if (!made.model?.brought) return made;
+  return { ...made, model: { ...made.model, brought: withoutUnused(made.model.brought, made.model.parts) } };
 }
 
 function deletePart(args: Record<string, unknown>, model: Model): Proposed {
@@ -906,7 +960,7 @@ function deletePart(args: Record<string, unknown>, model: Model): Proposed {
   }
   // Its places go with it (F-111).
   const places = Object.entries(model.layout?.places ?? {}).filter(([, place]) => place.part !== part.id);
-  return {
+  return dropped({
     model: {
       ...model,
       parts: model.parts.filter((p) => p !== part),
@@ -921,7 +975,7 @@ function deletePart(args: Record<string, unknown>, model: Model): Proposed {
       moves: [],
       error: null,
     },
-  };
+  });
 }
 
 function setTarget(args: Record<string, unknown>, model: Model, { targets, library }: EditContext): Proposed {
@@ -1171,6 +1225,8 @@ export interface MockCore extends Core {
    * while it still slices, or why it gives none (F-510).
    */
   sliceAs(says: 'numbers' | 'waits' | NotSliced): void;
+  /** What the next picks of a file to import answer: the file as the core read it, `null` for a cancelled dialog, or why it cannot come in (F-700). */
+  pickImport(file: PickedFile | null | Failure): void;
   /** The program the next pick of a slicer returns; `null` cancels it (F-509). */
   pickProgram(program: MockProgram | null): void;
   /** The app starts after a run that did not end as it should (NF-16). */
@@ -1941,6 +1997,10 @@ export function mockProjects(): Record<string, MockProject> {
     '/projects/rc-f1': rcF1,
     // The user decided some things for all of it, and one came from somebody else (F-212, NF-12).
     '/projects/decided': { ...racer, name: 'decided', parts: racer.parts.slice(0, 3), layout: undefined, decisions: DECIDED, unconfirmed: [2] },
+    // A car's side view to design along, and a motor beside its mount (F-700, F-704).
+    '/projects/traced': tracedCar(gearbox),
+    // The same without the files Git left out, as on another computer (F-709).
+    '/projects/cloned': { ...tracedCar(gearbox), name: 'cloned', lacks: [MOCK_FILES.motor.file, MOCK_FILES.sideView.file] },
     '/projects/buggy': buggy,
     '/projects/hinges': hinges,
     '/projects/axle': axle,
@@ -2065,6 +2125,19 @@ export function mockProjects(): Record<string, MockProject> {
   };
 }
 
+/** `project` at 1:7 with a car's side view as a blueprint, and a motor somebody else drew on its first part. */
+function tracedCar(project: MockProject): MockProject {
+  const [mount, ...others] = project.parts;
+  const motor = feature('motor', 'import', { file: MOCK_FILES.motor.file, on: { face: 'base.end' }, origin: 'base', at_mm: [0, 12] }, 'The motor this mount holds', 'user');
+  return {
+    ...project,
+    name: 'traced',
+    history: { undo: [], redo: [] },
+    parts: [{ ...mount!, features: [...mount!.features, motor] }, ...others],
+    brought: BROUGHT,
+  };
+}
+
 /** When the mock's features were written, as the core stamps intent records. */
 const WRITTEN_AT = '2026-12-18T09:00:00Z';
 
@@ -2153,6 +2226,7 @@ function emptySlices(): Slices {
     shopping: noShopping(),
     plan: NO_PLAN,
     decisions: [],
+    imports: { one_to: 1, files: [], blueprints: [] },
     history: { undo: [], redo: [], stamp: 0, reading: false },
     recovery: null,
     meshes: [],
@@ -2372,6 +2446,12 @@ export function createMockCore(
   let plan: Plan = whole(null);
   /** What the open project remembers (F-212); undo brings back what it was. */
   let decided: MockDecision[] = [];
+  /** The files the open project brought in, its blueprints and its scale (F-700, F-103); undo brings back what they were. */
+  let brought: Brought = NOTHING_BROUGHT;
+  /** Those of the files its folder lacks (F-709). */
+  let lacking: ReadonlySet<string> = new Set();
+  /** What the next pick of a file to import answers (F-700). */
+  let importing = null as PickedFile | null | Failure;
   /** Which decisions are the user's: the app's library knows, whatever project is open (NF-12). */
   const own = new MockOwn();
   /** What the user noted about prices (F-409). */
@@ -2942,7 +3022,7 @@ export function createMockCore(
   /** What `change` would do to the model, with its ghost (F-205). */
   function previewOf(change: Model): PreviewView {
     const stagedBoxes = new Map<string, MockBox>();
-    const ghost = partMeshes(change.parts, change.parameters, meshFiles, stagedBoxes, asSketched, change.kept);
+    const ghost = partMeshes(change.parts, change.parameters, meshFiles, stagedBoxes, asSketched, change.kept, change.brought?.one_to);
     const compared = mockPreview({ ...modelNow(), meshes: state.meshes }, change, ghost, boxes, stagedBoxes, materials.view());
     const altered = mockChecks(ghost, change.parts, stagedBoxes, usableOf, new Map(), new Set(), walls, change.laid ?? {}, wayChanges, accepted)
       .filter(({ part }) => compared.parts.some((p) => p.part === part))
@@ -2956,8 +3036,15 @@ export function createMockCore(
       slicing: slicing.view(weighed, altered, slicer.view()).parts,
       skeleton: mockElementChanges(state.skeleton, laidOut(change).skeleton),
       places: mockPlaceChanges(state.places, laidOut(change).places),
+      blueprints: movedBlueprints(change.brought ?? NOTHING_BROUGHT),
       plates: mockPlates(change.parts, ghost, stagedBoxes, change.laid ?? {}, usableOf),
     };
+  }
+
+  /** All blueprints as a change leaves them, or `null` when it moves none (F-700). */
+  function movedBlueprints(after: Brought): PreviewView['blueprints'] {
+    const [was, now] = [mockBlueprints(brought), mockBlueprints(after)];
+    return JSON.stringify(was) === JSON.stringify(now) ? null : now;
   }
 
   /**
@@ -2996,7 +3083,7 @@ export function createMockCore(
     const stopped = new Set(
       state.parts.filter((p) => crashes.get(p.id)?.version === mockVersion(p, state.parameters, sizesOf(p))).map((p) => p.id),
     );
-    state.meshes = partMeshes(state.parts, state.parameters, meshFiles, boxes, asSketched, kept).map((mesh) => {
+    state.meshes = partMeshes(state.parts, state.parameters, meshFiles, boxes, asSketched, kept, brought.one_to).map((mesh) => {
       if (stopped.has(mesh.part)) return { part: mesh.part, state: 'failed', bodies: [], error: crashes.get(mesh.part)!.error };
       const drawn = drawnAs.get(mesh.part);
       if (drawn) return { part: mesh.part, state: 'ready', bodies: structuredClone(drawn), error: null };
@@ -3057,6 +3144,7 @@ export function createMockCore(
     // F-901: where each entry of the plan stands, and what a waiting proposal would make of it.
     state.plan = mockPlanView(plan, state.parts);
     state.decisions = own.view(decided);
+    state.imports = mockImports(brought, state.parts, lacking);
     state.chat = {
       ...state.chat,
       proposals: state.chat.proposals.map((p) => ({ ...p, plan: p.state === 'proposed' ? mockMerged(plan, proposed.get(p.reply)) : null })),
@@ -3146,7 +3234,7 @@ export function createMockCore(
 
   /** The committed model: what an edit starts from and undo keeps. */
   function modelNow(): Model {
-    return { parts: state.parts, parameters: state.parameters, made_for: state.project?.made_for ?? null, pins, feedback, layout, asSketched, laid, accepted, kept, plan, decided, prices };
+    return { parts: state.parts, parameters: state.parameters, made_for: state.project?.made_for ?? null, pins, feedback, layout, asSketched, laid, accepted, kept, plan, decided, prices, brought };
   }
 
   function showModel(model: Model): void {
@@ -3158,6 +3246,7 @@ export function createMockCore(
     kept = model.kept ?? {};
     plan = model.plan ?? whole(null);
     decided = model.decided ?? [];
+    brought = model.brought ?? NOTHING_BROUGHT;
     prices = model.prices ?? NO_PRICES;
     state.parts = model.parts;
     state.parameters = model.parameters;
@@ -3176,6 +3265,8 @@ export function createMockCore(
     kept = typeof taken === 'string' ? {} : taken;
     plan = whole(structuredClone(project.plan) ?? null);
     decided = structuredClone(project.decisions ?? []);
+    brought = structuredClone(project.brought ?? NOTHING_BROUGHT);
+    lacking = new Set(project.lacks);
     own.add(decided.filter((_, i) => !project.unconfirmed?.includes(i)));
     prices = structuredClone(project.prices) ?? NO_PRICES;
     const { defaultOf } = editContext();
@@ -3211,6 +3302,7 @@ export function createMockCore(
       shopping: noShopping(),
       plan: NO_PLAN,
       decisions: [],
+      imports: { one_to: 1, files: [], blueprints: [] },
       history: { ...structuredClone(project.history), stamp: 0, reading: false },
       recovery: null,
       meshes: [],
@@ -4000,6 +4092,15 @@ export function createMockCore(
       if (picked === null) return Promise.resolve(null);
       return picked === 'picked' ? savedSettings() : Promise.reject(picked);
     },
+    import_pick: () => {
+      if (!state.project) return fail('no_project', 'no project is open');
+      if (importing === null) return Promise.resolve(null);
+      if ('code' in importing) return Promise.reject(importing);
+      mockReads(importing);
+      const restored = lacking.has(importing.file);
+      if (restored) lacking = new Set([...lacking].filter((file) => file !== (importing as PickedFile).file));
+      return Promise.resolve({ ...structuredClone(importing), restored });
+    },
     slicing_set: ({ on }) => {
       slicing.on = on;
       return savedSettings();
@@ -4468,6 +4569,9 @@ export function createMockCore(
       slicing.fails = typeof says === 'string' ? null : says;
       publish();
     },
+    pickImport(file) {
+      importing = file;
+    },
     pickProgram(program) {
       slicer.picks = program;
     },
@@ -4619,6 +4723,10 @@ export function createMockCore(
       } finally {
         publish();
       }
+    },
+    image(file) {
+      const size = importing && 'file' in importing && importing.file === file ? importing.size_px : brought.files[file]?.size_px;
+      return size && !lacking.has(file) ? mockImage(size) : Promise.reject(new Error(`no image ${file}`));
     },
     mesh(handle) {
       const file = meshFiles.get(handle);

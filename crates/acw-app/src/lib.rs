@@ -25,6 +25,7 @@ pub mod fit_flag;
 pub mod fixes;
 pub mod geometry;
 pub mod history;
+pub mod imports;
 pub mod keys;
 pub mod lifecycle;
 pub mod materials;
@@ -163,6 +164,7 @@ pub fn builder<R: Runtime>(builder: tauri::Builder<R>, shell: Shell) -> tauri::B
         .manage(calibration::Coupons::default())
         .manage(printers::Slicers::default())
         .manage(problem_report::Reports::default())
+        .manage(imports::Looker::default())
         .invoke_handler(tauri::generate_handler![
             commands::app_info,
             commands::ui_ready,
@@ -250,6 +252,7 @@ pub fn builder<R: Runtime>(builder: tauri::Builder<R>, shell: Shell) -> tauri::B
             commands::slicer_look,
             commands::slicer_use,
             commands::slicer_pick,
+            commands::import_pick,
             commands::problem_note,
             commands::problem_report,
             commands::problem_report_save,
@@ -309,6 +312,8 @@ pub fn builder<R: Runtime>(builder: tauri::Builder<R>, shell: Shell) -> tauri::B
                 Ok(started) => {
                     rebuilder.set_geometry(started.make);
                     app.state::<calibration::Coupons>().set(started.exporter);
+                    app.state::<imports::Looker>()
+                        .set(Arc::clone(&started.worker));
                     app.state::<problem_report::Reports>()
                         .set_worker(started.worker);
                 }
