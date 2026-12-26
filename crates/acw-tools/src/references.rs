@@ -217,6 +217,19 @@ pub fn imported<'m>(model: &'m ProjectState, part: &str) -> Vec<&'m str> {
     files.into_iter().collect()
 }
 
+/// Whether `part` holds files the user brought in and nothing of its own,
+/// such as a motor to design around. Nothing of it is printed, so no list of
+/// what to print, to weigh or to plan names it.
+pub fn is_reference(model: &ProjectState, part: &str) -> bool {
+    let mut built = features(model)
+        .filter(|(of, feature)| {
+            *of == part && feature.get("suppressed") != Some(&Value::Bool(true))
+        })
+        .map(|(_, feature)| is_import(feature))
+        .peekable();
+    built.peek().is_some() && built.all(|import| import)
+}
+
 /// Those of them that may not be passed on (F-709), with their records.
 pub fn not_to_share<'m>(model: &'m ProjectState, part: &str) -> Vec<(&'m str, &'m ReferenceFile)> {
     let files = imported(model, part);

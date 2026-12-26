@@ -22,7 +22,7 @@
   import { showPartMenu, type EditMenu } from '../lib/menu/edit-menu.svelte';
   import { partName } from '../lib/names.svelte';
   import { openedPart } from '../lib/project-tree';
-  import { keptFiles } from '../lib/references';
+  import { keptFiles, showsReference } from '../lib/references';
   import { openRename } from '../lib/rename';
   import { keepInSight } from '../lib/reveal';
   import type { View } from '../lib/view.svelte';
@@ -160,7 +160,11 @@
                 onkeydown={(event) => onkeydown(event, part.id)}
               >
                 <ActionButton id={`selection.part.${part.id}`} variant="text">{part.name}</ActionButton>
-                <span class="status" data-status={part.lifecycle.status} title={lifecycleTitle(part.lifecycle, t)}>{lifecycleLines(part.lifecycle, t)}</span>
+                {#if showsReference(part)}
+                  <span class="status" data-status="reference" title={t('reference.partTitle')}>{t('reference.part')}</span>
+                {:else}
+                  <span class="status" data-status={part.lifecycle.status} title={lifecycleTitle(part.lifecycle, t)}>{lifecycleLines(part.lifecycle, t)}</span>
+                {/if}
               </span>
             {/if}
           </div>

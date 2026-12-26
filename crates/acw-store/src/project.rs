@@ -5,8 +5,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use acw_core::{
-    Blueprint, Decision, Element, Placement, Prices, ProjectPlan, ReferenceFile, assembly, blueprint,
-    decisions, prices, project_plan, reference, skeleton,
+    Blueprint, Decision, Element, Placement, Prices, ProjectPlan, ReferenceFile, assembly,
+    blueprint, decisions, prices, project_plan, reference, skeleton,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};

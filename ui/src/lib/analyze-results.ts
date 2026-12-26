@@ -9,6 +9,7 @@ import type { CoreState } from './core-state.svelte';
 import { locale, t, type MessageKey } from './i18n/index.svelte';
 import { partName, partNames } from './names.svelte';
 import { liesText } from './orientation';
+import { ownParts } from './references';
 import type { AnalyzeTool, View } from './view.svelte';
 
 /** A name and its value. */
@@ -242,7 +243,7 @@ function noOverhang(checks: PartChecks | undefined): string {
 
 function overhangResults(core: CoreState, subject: Subject): Results {
   const limit = overhangLimit(core);
-  const parts = subject.kind === 'part' ? [subject.part] : core.parts.map((p) => p.id);
+  const parts = subject.kind === 'part' ? [subject.part] : ownParts(core).map((p) => p.id);
   const found = parts.flatMap((part) => {
     const angle = overhangOf(checksOf(core, part))?.angle_deg;
     return angle === undefined ? [] : [{ part, angle }];
@@ -287,7 +288,7 @@ function supportCount(parts: CheckResult[][]): Line {
 function leftOut(core: CoreState, found: string[]): string[] {
   const grey = noDirection(core);
   // Without any result, the panel says so in place of the values.
-  const unknown = found.length === 0 ? [] : core.parts.map((p) => p.id).filter((part) => !found.includes(part) && !grey.includes(part));
+  const unknown = found.length === 0 ? [] : ownParts(core).map((p) => p.id).filter((part) => !found.includes(part) && !grey.includes(part));
   return [
     ...(grey.length > 0 ? [t('analyze.noDirection', { parts: list(partNames(grey)) })] : []),
     ...(unknown.length > 0 ? [t('analyze.noOverhang', { parts: list(partNames(unknown)) })] : []),

@@ -1145,6 +1145,8 @@
   "imports.title": "Importierte Dateien",
   "reference.scale": "Maßstab des Projekts",
   "reference.scaleWrong": "Ein Projekt ist 1 : 0,01 bis 1 : 1000.",
+  "reference.part": "Importiert",
+  "reference.partTitle": "Enthält nur importierte Dateien, um darum herum zu bauen. Davon wird nichts gedruckt und nichts geprüft.",
   "reference.unsaid": "Keine Quelle und keine Lizenz angegeben",
   "reference.shared": "Sie dürfen sie weitergeben.",
   "reference.kept": "Nicht weitergeben",

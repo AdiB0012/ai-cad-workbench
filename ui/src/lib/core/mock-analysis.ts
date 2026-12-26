@@ -3,6 +3,7 @@
 // parts are together. A part counts once for each place it stands at, and
 // once while it has none. The centre of mass is that of the parts at their
 // places, or of all of them as modeled while no part has one.
+import { isReference } from '../references';
 import type { MockBox } from './mock-mesh';
 import type { Analysed, Analysis, MissingMass, PartMesh, PartView, PlaceView, Vec3 } from './types';
 
@@ -21,7 +22,7 @@ export function mockAnalysis(
   const analysis: Analysis = { ...noAnalysis(), placed: places.length > 0 };
   const lumps: { mass: number; at: Vec3 }[] = [];
   let total = 0;
-  for (const part of parts) {
+  for (const part of parts.filter((one) => !isReference(one))) {
     const mesh = meshes.find((m) => m.part === part.id);
     const box = mesh?.state === 'ready' ? boxes.get(part.id) : undefined;
     const own = places.filter((p) => p.part === part.id);

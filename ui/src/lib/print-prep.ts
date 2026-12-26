@@ -10,6 +10,7 @@ import { locale, t, type MessageKey } from './i18n/index.svelte';
 import { featureName } from './names.svelte';
 import { lifecycleLabel } from './lifecycle';
 import { showsOrientation } from './orientation';
+import { isReference } from './references';
 import type { View } from './view.svelte';
 
 /** What a part needs next, as the list above the project tree groups the parts. */
@@ -52,9 +53,9 @@ export interface PrintGroup {
   parts: PartView[];
 }
 
-/** Every part once, by what it needs; a need without a part has no group. */
+/** Every part once, by what it needs; a need without a part has no group. A file to design around needs nothing (F-704). */
 export function printGroups(parts: readonly PartView[]): PrintGroup[] {
-  return NEEDS.map((group) => ({ ...group, parts: parts.filter((part) => needOf(part) === group.need) })).filter(
+  return NEEDS.map((group) => ({ ...group, parts: parts.filter((part) => !isReference(part) && needOf(part) === group.need) })).filter(
     (group) => group.parts.length > 0,
   );
 }

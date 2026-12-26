@@ -12,8 +12,8 @@ use std::time::{Duration, Instant};
 
 use acw_core::prints::Verdict;
 use acw_core::{
-    Author, Blueprint, ChangeSet, Element, FeatureFit, FitReport, Intent, Placement, Prices, PrintRecord,
-    PrintResult, ReferenceFile, Source, Transactions,
+    Author, Blueprint, ChangeSet, Element, FeatureFit, FitReport, Intent, Placement, Prices,
+    PrintRecord, PrintResult, ReferenceFile, Source, Transactions,
 };
 use acw_store::layout;
 use acw_store::session::{AUTOSAVE_EVERY, load_state};

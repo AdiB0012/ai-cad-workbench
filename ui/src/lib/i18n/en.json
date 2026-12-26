@@ -1145,6 +1145,8 @@
   "imports.title": "Imported files",
   "reference.scale": "Scale of the project",
   "reference.scaleWrong": "A project is 1 : 0.01 to 1 : 1000.",
+  "reference.part": "Imported",
+  "reference.partTitle": "Holds only imported files, to design around. Nothing of it is printed or checked.",
   "reference.unsaid": "No source and no license stated",
   "reference.shared": "You may pass it on.",
   "reference.kept": "Not to be passed on",

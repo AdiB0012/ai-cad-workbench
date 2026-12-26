@@ -2,6 +2,7 @@
 // and `acw-tools/src/project_plan.rs` do, as far as the window can tell.
 import { readable } from '../names.svelte';
 import { whole, type Plan } from '../project-plan';
+import { isReference } from '../references';
 import type { PartView, PlannedItem, PlannedQuestion, ProjectPlan, ProjectPlanView } from './types';
 
 /** What `propose_project_plan` takes: what it adds or changes, and what it drops. */
@@ -114,7 +115,7 @@ export function mockPlanView(planned: ProjectPlan, parts: PartView[]): ProjectPl
     items,
     questions: plan.questions.map((q) => ({ ...q, blocks: q.blocks ?? [], answer: q.answer ?? null })),
     next: [...(report ? [report] : []), ...rest.filter((item) => !later(item)), ...rest.filter(later)].map((item) => item.id),
-    unplanned: plan.items.length + plan.questions.length === 0 ? [] : parts.filter((part) => !plan.items.some((item) => !item.task && item.id === part.id)).map((part) => part.id),
+    unplanned: plan.items.length + plan.questions.length === 0 ? [] : parts.filter((part) => !isReference(part) && !plan.items.some((item) => !item.task && item.id === part.id)).map((part) => part.id),
   };
 }
 

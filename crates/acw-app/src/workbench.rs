@@ -227,6 +227,15 @@ pub struct PartView {
     pub fits_off: Vec<String>,
 }
 
+impl PartView {
+    /// As `acw_tools::references::is_reference`: the part holds files the
+    /// user brought in and nothing of its own, so nobody prints it (F-704).
+    pub fn is_reference(&self) -> bool {
+        let mut built = self.features.iter().filter(|f| !f.suppressed).peekable();
+        built.peek().is_some() && built.all(|f| f.kind == "import")
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct FeatureView {
     pub id: String,

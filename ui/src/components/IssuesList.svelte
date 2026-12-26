@@ -41,6 +41,7 @@
   import { FIX_CARD_PX, fixable } from '../lib/fixes';
   import { t } from '../lib/i18n/index.svelte';
   import { partName } from '../lib/names.svelte';
+  import { isReference } from '../lib/references';
   import { showsOrientation } from '../lib/orientation';
   import { jumpTo } from '../lib/reveal';
   import { madeForLine } from '../lib/target';
@@ -56,6 +57,11 @@
   const actions = getContext<Actions>('actions');
   const core = getContext<CoreState>('core');
   const view = getContext<View>('view');
+
+  /** The parts with something to check. One that only holds a file to design around has no shape and needs none (F-704). */
+  const checks = $derived(
+    core.checks.filter(({ part, error }) => error?.code !== 'no_shape' || !core.parts.some((one) => one.id === part && isReference(one))),
+  );
 
   const showId = (part: string, result: CheckResult) => `checks.show.${part}.${result.check}`;
   /**
@@ -361,14 +367,14 @@
   {#if (view.mode === 'assemble' && core.parts.length > 0) || core.collisions.findings.length > 0}
     <section class="part" aria-label={t('assembly.title')}><AssemblyChecks /></section>
   {/if}
-  {#if core.checks.length === 0}
+  {#if checks.length === 0}
     <p class="empty">{t('checks.empty')}</p>
   {:else}
     <TargetChange bind:this={change} />
     {#if refused}
       <div class="refused"><EditResultLine result={refused} /></div>
     {/if}
-    {#each core.checks as part (part.part)}
+    {#each checks as part (part.part)}
       {@const nothing = part.results.filter(foundNothing)}
       <section class="part" aria-label={partName(part.part)} data-part={part.part} data-state={part.state} tabindex="-1">
         <div class="head">

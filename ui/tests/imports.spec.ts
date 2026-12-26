@@ -141,6 +141,14 @@ test('an STL file asks for its unit, and one of the real thing comes in at the p
   await expect(model(page)).toHaveCount(0);
   expect((await lastCalls(page)).map(({ tool }) => tool)).toEqual(['set_scale', 'create_part', 'keep_reference', 'add_import']);
 
+  // A part that only holds a file is there to design around: it has no status to reach, no next step and no checks (F-704).
+  const row = panel(page).locator('li[data-part="reference"]');
+  await expect(row).toContainText('Imported');
+  await expect(row).not.toContainText('Planned');
+  await expect(page.locator('[data-next-step]')).toHaveCount(0);
+  await expect(page.locator('section[data-part="motor_mount"]')).toHaveCount(1);
+  await expect(page.locator('section[data-part="reference"]')).toHaveCount(0);
+
   // The project keeps its scale, and what is as large as the real thing follows it.
   const scale = panel(page).getByRole('textbox', { name: 'Scale of the project' });
   await expect(scale).toHaveValue('7');

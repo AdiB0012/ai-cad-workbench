@@ -281,3 +281,30 @@ fn a_part_that_holds_a_file_not_to_share_says_so() {
     }
     assert!(license_warning(&model, "elsewhere").is_none());
 }
+
+/// A part that only holds files is there to design around (F-704): its own
+/// first feature makes it a part like any other, and a suppressed one does
+/// not.
+#[test]
+fn a_part_that_only_holds_files_is_a_reference() {
+    let empty = kept(&with_part(), EXAMPLE_MODEL, true);
+    assert!(!is_reference(&empty, "mount"));
+    let mut model = import(&empty, "motor", json!({})).unwrap();
+    assert!(is_reference(&model, "mount"));
+    assert!(!is_reference(&model, "no_such_part"));
+    // Nothing of it is on the shopping list (F-706).
+    let list = |model: &ProjectState| {
+        crate::shopping::of(model, &mut |_| Err(crate::mass::Missing::Empty)).printed
+    };
+    assert_eq!((list(&empty).len(), list(&model).len()), (1, 0));
+    let mut part = model.part("mount").unwrap().clone();
+    let sketch = json!({ "type": "sketch", "id": "outline", "intent": "i-1",
+        "on": { "plane": "XY" }, "entities": [], "suppressed": true });
+    part["features"].as_array_mut().unwrap().push(sketch);
+    let with = |part: &Value| ChangeSet::default().set_part("mount", part.clone());
+    model.apply(&with(&part)).unwrap();
+    assert!(is_reference(&model, "mount"));
+    part["features"][1]["suppressed"] = json!(false);
+    model.apply(&with(&part)).unwrap();
+    assert!(!is_reference(&model, "mount"));
+}

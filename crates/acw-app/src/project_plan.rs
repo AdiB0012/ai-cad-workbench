@@ -101,7 +101,7 @@ pub fn view(plan: &ProjectPlan, parts: &[PartView]) -> ProjectPlanView {
         } else {
             parts
                 .iter()
-                .filter(|part| plan.part(&part.id).is_none())
+                .filter(|part| plan.part(&part.id).is_none() && !part.is_reference())
                 .map(|part| part.id.clone())
                 .collect()
         },
@@ -172,6 +172,8 @@ pub fn without_texts(plan: &mut Value) {
 mod tests {
     use super::*;
     use acw_core::lifecycle::{NextStep, Outcome};
+
+    use crate::workbench::FeatureView;
 
     fn part(id: &str, name: &str, status: Status, blockers: Vec<Blocker>) -> PartView {
         PartView {
@@ -313,5 +315,24 @@ mod tests {
         assert_eq!((task.name.as_str(), task.exists), ("Sand the floor", false));
         assert!(task.finished && task.status.is_none());
         assert_eq!(view.unplanned, ["floor"]);
+    }
+
+    /// A file to design around is no part of what the user builds (F-704).
+    #[test]
+    fn a_part_that_only_holds_a_file_is_not_missing_from_the_plan() {
+        let mut motor = part("motor", "Motor", Status::Planned, vec![]);
+        motor.features.push(FeatureView {
+            id: "file".into(),
+            name: "File".into(),
+            kind: "import".into(),
+            suppressed: false,
+            inputs: Value::Null,
+            settable: true,
+            sizes: Vec::new(),
+            intent: None,
+            gist: None,
+        });
+        let fan = part("fan", "Fan", Status::Planned, vec![]);
+        assert_eq!(view(&car(), &[motor, fan]).unplanned, ["fan"]);
     }
 }
