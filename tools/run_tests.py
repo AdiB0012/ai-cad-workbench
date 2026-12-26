@@ -94,6 +94,7 @@ IGNORED = {
     "message_after_accept": "kernel",
     "placed_parts": "kernel",
     "problem_report": "kernel",
+    "shopping": "kernel",
     "live": "live",
     # Claude Code signed in with a Claude plan, or on this computer.
     "live_claude_code": "manual",
@@ -180,9 +181,9 @@ LAYERS: tuple[Layer, ...] = (
     ),
     Layer(
         "workflow",
-        "The Single part flow of spec section 2, a message beside running print checks (NF-05) and the evaluation suite's tasks, with a scripted model and the real worker",
+        "The Single part flow of spec section 2, a message beside running print checks (NF-05), the shopping list of a car (AC-09) and the evaluation suite's tasks, with a scripted model and the real worker",
         COMMIT,
-        rust=("workflow", "message_after_accept", "eval_tasks"),
+        rust=("workflow", "message_after_accept", "shopping", "eval_tasks"),
     ),
     Layer(
         "ui",

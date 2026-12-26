@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { NO_COLLISIONS } from './collisions';
 import { createMockCore, defaultModels, emptyChat } from './core/mock';
 import { noAnalysis } from './core/mock-analysis';
+import { noShopping } from './core/mock-shopping';
 import { mockFits } from './core/mock-fits';
 import { MockPrinters } from './core/mock-printers';
 import type { CommandName, Core, Patch, Slices, Snapshot } from './core/types';
@@ -15,6 +16,7 @@ const EMPTY: Slices = {
   parameters: [],
   bought: [],
   analysis: noAnalysis(),
+  shopping: noShopping(),
   skeleton: [],
   places: [],
   collisions: NO_COLLISIONS,

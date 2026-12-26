@@ -13,6 +13,8 @@ pub const SKELETON: &str = "skeleton.json";
 pub const ASSEMBLY: &str = "assembly.json";
 /// The project plan: parts, tasks, their order and open questions (F-901).
 pub const PLAN: &str = "plan.json";
+/// What the things on the shopping list cost, typed in by hand (F-409).
+pub const PRICES: &str = "prices.json";
 pub const GITIGNORE: &str = ".gitignore";
 
 pub const PARTS: &str = "parts";

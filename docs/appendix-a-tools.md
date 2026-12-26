@@ -4,7 +4,7 @@ Dec 26, 2026
 
 ## Document information
 
-**Version.** 0.58, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.59, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** F-201 and F-202, and the R1 requirements the tools serve. Appendix B is the feature graph the tools write. The R0 spike adds two lessons: what an untyped MCP server taught (ACW-13), and how names and references hold (ACW-17, ACW-18).
 
@@ -16,6 +16,15 @@ Dec 26, 2026
 - `spike/appendix-a/check_tools.py` checks every definition against the contract, the tool rules and Appendix B.
 
 From R1, each tool is defined once in Rust, and its schema, documentation and MCP descriptor are generated (NF-24). The generated schemas must accept the examples in this appendix.
+
+### Changes in version 0.59
+
+Version 0.59 adds the shopping list (ACW-129, F-706, F-409).
+
+| Area | Change |
+| --- | --- |
+| 2.34 The shopping list | New: `get_shopping_list`, `set_prices` and `export_shopping_list`. |
+| 3. Catalogue | They are full: 61 full definitions. |
 
 ### Changes in version 0.58
 
@@ -1083,23 +1092,36 @@ The project plan lists what a whole project needs: its parts, the tasks between 
 - **`not_placed`** names the parts without a place, at most 20, with their count. Nothing was compared with them, so they are not free of collisions either. The warning `PARTS_NOT_PLACED` says so in a sentence the model can repeat: "nose has no place yet, so nothing was compared with it: whether it runs into another part is not known". `places` changes nothing about it.
 - **`set_clearance`** is the user's own setting, and `never_ai`: a model that lowers it would pass its own work (AD-18). It goes from above 0 to 100 mm. Without a value, only overlaps count. It is one undo step and stands in `assembly.json`.
 
+### 2.34 The shopping list
+
+The shopping list says what the project takes (F-706): the parts to print, the components to buy, and the screws, nuts, inserts, bearings and shafts. How it counts is in the architecture, "Shopping list". The window, the assistant and the file show the same list.
+
+- **`get_shopping_list`** reads it. A part counts once for each place it stands at, and so does what it holds. `printed` gives each part's count, its material and the grams of all its pieces, `to_buy` each thing's count, the parts that need it, and what the user noted about its price.
+- **`notes`** says what the list lacks: what has no price, screws whose length nobody chose, threads with more clearance holes than screws, parts without a mass, and that the print times are not known. It also says where the user types in prices and exports the list. So the assistant can answer without making anything up.
+- **`set_prices`** is the user's, and `never_ai`: the app looks no price up, and a model that gives one would make it up (AD-04). Each entry takes the place of what was noted for that thing: the price of one pack, `pack_count` for the pieces in it, and who sells it. An entry with nothing but its `item` takes the note away. `item` is the key the list gives a thing, such as `screw.M3.8`; one that is neither on the list nor noted is `INVALID_INPUT`.
+- **`currency`** counts for every price of the project. A new one converts none. The default is EUR.
+- **Money** is a number to the hundredth, and its name ends in `price` or `cost`. Whole packs are bought: four screws in packs of three are two packs. `total_cost` adds up what has a price. Filament is not in it.
+- **`export_shopping_list`** writes the list to `exports/shopping-list.csv` or `.xlsx`, in the language it is asked for, and never over a file that differs (F-209). It is `never_ai`, as the window's two buttons call it: the assistant tells the user where they are.
+- **No text runs as a formula.** Names of parts and suppliers may come with a project from somebody else (NF-12). Every one is a text cell in XLSX. In a CSV it stands in quotes, and one that begins like a formula gets a `'` in front.
+
 ## 3. Catalogue
 
-"Full" marks the 58 tools defined in full in `tools-v1.json`. They were chosen as the ones an R1 session calls most: reading the model, the clarify and plan steps, every F-101 feature, removing and naming, a new part, its target and removing it, the skeleton and the parts' places on it, naming the sizes, text, holes, pins, dovetails and snap fits, joints between two pieces, checks, collisions, how a part lies on the plate, standard parts, the components of the library, export, the file for the slicer and opening it there. The plan of a project is among them too. `record_print`, `accept_warning`, `set_clearance` and `set_project_plan` join them because the window calls them, and `apply_calibration` because the window's one click after a calibration calls it. The others have one-line entries and get full definitions in a later version.
+"Full" marks the 61 tools defined in full in `tools-v1.json`. They were chosen as the ones an R1 session calls most: reading the model, the clarify and plan steps, every F-101 feature, removing and naming, a new part, its target and removing it, the skeleton and the parts' places on it, naming the sizes, text, holes, pins, dovetails and snap fits, joints between two pieces, checks, collisions, how a part lies on the plate, standard parts, the components of the library, export, the file for the slicer and opening it there. The plan of a project is among them too. What to print and what to buy is among them as well. `record_print`, `accept_warning`, `set_clearance`, `set_project_plan`, `set_prices` and `export_shopping_list` join them because the window calls them, and `apply_calibration` because the window's one click after a calibration calls it. The others have one-line entries and get full definitions in a later version.
 
 ### 3.1 Query
 
 | Tool | Full | Effect | Risk | Does | Requirements |
 | --- | --- | --- | --- | --- | --- |
 | `get_model_summary@1` | yes | read | safe | The model as it is now, in the detail asked for (F-307). | F-307, F-110, F-117, F-901 |
-| `measure@1` | yes | read | safe | Exact measurements of named faces and edges, a part or two parts (F-109). diameter also gives a hole's depth or a pin's length; axis_distance is between the centres of two holes, or from one to a side. | F-109, F-201 |
-| `find_faces@1` | yes | read | safe | The names of faces (F-106), by feature, role, surface type, normal or position. Those of a standard part or component only with the feature that added or copied it. | F-106, F-110 |
+| `measure@1` | yes | read | safe | Exact measurements of faces and edges, a part or two parts (F-109). diameter also gives a hole's depth or a pin's length; axis_distance is between two holes' centres, or from one to a side. | F-109, F-201 |
+| `find_faces@1` | yes | read | safe | The names of faces (F-106), by feature, role, surface, normal or position. Those of a bought part only with the feature that added or copied it. | F-106, F-110 |
+| `get_shopping_list@1` | yes | read | safe | What to print and buy, with counts and prices (F-706). | F-706, F-409 |
 
 ### 3.2 Analysis
 
 | Tool | Full | Effect | Risk | Does | Requirements |
 | --- | --- | --- | --- | --- | --- |
-| `mass_properties@1` | yes | read | safe | Volume, and an estimate of mass, centre of mass and inertia for the part's material, walls and infill (F-600). | F-600, F-502 |
+| `mass_properties@1` | yes | read | safe | Volume, and estimated mass, centre of mass and inertia for the part's material, walls and infill (F-600). | F-600, F-502 |
 | `check_collisions@1` | yes | read | safe | Which placed parts overlap, or are nearer than the clearance (F-112). | F-112 |
 
 ### 3.3 Modeling
@@ -1136,13 +1158,13 @@ The project plan lists what a whole project needs: its parts, the tasks between 
 | Tool | Full | Effect | Risk | Does | Requirements |
 | --- | --- | --- | --- | --- | --- |
 | `add_hole@1` | yes | propose | safe | Holes by kind (F-503). The rules engine takes the diameter from the part's fit table, and for inserts, tapped holes, captive nuts and bearing seats the depth too (AD-04, AD-13). Only a plain hole takes a diameter. | F-503, F-501, F-101, F-505 |
-| `check_printability@1` | yes | read | safe | Print checks of a part against its target, as it lies on the plate (F-504, F-505, F-802). | F-504, F-802, F-801, F-506, F-505 |
-| `score_orientations@1` | yes | read | safe | The best ways to lay a part on the plate, with their scores (F-506). set_orientation takes a way by its face, or by its up if none. | F-506 |
+| `check_printability@1` | yes | read | safe | Print checks of a part for its target, as it lies on the plate (F-504, F-505, F-802). | F-504, F-802, F-801, F-506, F-505 |
+| `score_orientations@1` | yes | read | safe | The best ways to lay a part on the plate, with their scores (F-506). set_orientation takes a way by its face, else by its up. | F-506 |
 | `set_orientation@1` | yes | propose | safe | Lay a part on the plate for printing: on a flat face, or with a direction of the model up (F-506). It turns the finished part, not the model: the print checks, the fit in the printer and export_slicer_3mf use it. score_orientations says which way is best. | F-506 |
 | `accept_warning@1` | yes | propose | never_ai | The user accepts a warning of a print check, such as an overhang to print with supports, so it no longer holds the part back; or takes that back. It holds for this finding on this target. A failure cannot be accepted. | F-900, F-504 |
 | `add_pin@1` | yes | propose | safe | Pin joints by size and fit class (F-503). Each end is a call on its own part, with the same diameter, length and fit: end pin builds the pins as given; end hole cuts the holes they go into, wider and deeper by the fit. | F-503, F-501, F-101 |
 | `add_snap_fit@1` | yes | propose | safe | Cantilever snap fits by size, use and fit class (F-503). Each end is a call on its own part, with the same length, width, undercut and fit: end hook builds arms with a barb, as thick as the part's material lets them bend; end catch cuts the pockets the barbs drop into, larger by the fit. | F-503, F-501, F-101 |
-| `suggest_joints@1` | yes | read | safe | The joints that fit where two pieces meet (F-507), with their strength and what they need. One is recommended. | F-507, F-503 |
+| `suggest_joints@1` | yes | read | safe | Joints that fit where two pieces meet (F-507), with their strength and needs. One is recommended. | F-507, F-503 |
 | `add_joint@1` | yes | propose | safe | Joins two pieces where they meet, such as the halves of a split part (F-507): one call builds both sides. The app places the joint along the cut and sizes it, with its clearance. Ask suggest_joints first which kinds fit. | F-507, F-503, F-501 |
 | `add_dovetail@1` | yes | propose | safe | A dovetail joint by size and fit class (F-503). Each end is a call on its own part, with the same run, depth, width and fit: end tail builds a rail standing on the face, widening along 60 degree flanks; end slot cuts the slot it slides into, larger by the fit. | F-503, F-501, F-101 |
 | `add_alignment_pin@1` | yes | propose | safe | Alignment pin and socket pair by size and fit class (F-503). Each end is a call on its own part, with the same diameter, length and fit: end pin builds the pins, end hole the sockets, larger by the fit, both with the chamfer of a dowel pin of that size (ISO 8734). | F-503, F-501, F-101 |
@@ -1162,8 +1184,9 @@ The project plan lists what a whole project needs: its parts, the tasks between 
 | Tool | Full | Effect | Risk | Does | Requirements |
 | --- | --- | --- | --- | --- | --- |
 | `export@1` | yes | io | safe | Writes a part as STEP, STL or 3MF to exports/ (F-702), never over another version of it (AD-14, F-209). | F-702, F-509, F-506 |
-| `export_slicer_3mf@1` | yes | io | safe | A 3MF for a slicer in exports/: the part as it lies on its target's plate (F-509). The answer lists the settings to pick there. | F-509, F-800, F-506 |
-| `open_in_slicer@1` | yes | io | confirm | Opens a part in the user's slicer, such as Bambu Studio, with the file of export_slicer_3mf (F-509). The user slices and prints there. | F-509, section 4.8, F-800 |
+| `export_slicer_3mf@1` | yes | io | safe | A 3MF for a slicer in exports/: the part as it lies on its plate (F-509). The answer lists the settings to pick. | F-509, F-800, F-506 |
+| `open_in_slicer@1` | yes | io | confirm | Opens a part in the user's slicer, such as Bambu Studio, as export_slicer_3mf writes it (F-509). The user prints there. | F-509, section 4.8, F-800 |
+| `export_shopping_list@1` | yes | io | never_ai | Writes the shopping list as CSV or XLSX to exports/, never over a file that differs (F-706, F-209). | F-706, F-409 |
 
 ### 3.7 Project and agent flow
 
@@ -1172,8 +1195,9 @@ The project plan lists what a whole project needs: its parts, the tasks between 
 | `ask_questions@1` | yes | read | safe | Asks the user (F-203). The turn ends and waits for the answers. | F-203 |
 | `submit_plan@1` | yes | read | safe | The plan card. The core measures its assertions (F-204, AD-18). | F-204 |
 | `correct_checks@1` | yes | read | safe | Another range or face for a check of the plan that fails though the part is right (F-204, AD-18). It has to hold on the build as it is, and the user decides. | F-204 |
-| `propose_project_plan@1` | yes | read | safe | Proposes the plan of a whole project (F-901), or a change to it: what you leave out stays as it is. Give the parts to print and the tasks, and each open point as a question with your answer. The turn ends and waits for the user. | F-901, UC-10 |
+| `propose_project_plan@1` | yes | read | safe | Proposes the plan of a whole project (F-901), or a change to it: what you leave out stays as it is. Give the parts to print, the tasks, and each open point as a question with your answer. The turn ends and waits for the user. | F-901, UC-10 |
 | `set_project_plan@1` | yes | propose | never_ai | Sets the project plan: parts, tasks, their order and open questions. The user's edit, or the plan card they accepted. | F-901, D-16 |
+| `set_prices@1` | yes | propose | never_ai | The user types in what things on the shopping list cost and who sells them, or the currency. | F-409 |
 | `create_part@1` | yes | propose | safe | Add an empty part file. Its own manufacturing target, if it needs one, comes from set_target. | F-100, D-03 |
 | `set_target@1` | yes | propose | confirm | Change the project's or a part's manufacturing target: printer, nozzle, plate and material. The fit table follows from the printer and the material. Lists the parts it changes and the hole and fit sizes that move. | F-800, F-805 |
 | `apply_calibration@1` | yes | propose | confirm | Move the project to the user's calibration: each target takes the library's calibrated fit table for its printer and material. Lists the parts and the numbers it changes. | F-501, AD-13 |

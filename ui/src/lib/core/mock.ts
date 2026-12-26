@@ -114,6 +114,7 @@ import { MockSlicer, type MockProgram } from './mock-slicer';
 import { mockPlates } from './mock-plate';
 import { mockAnalysis, noAnalysis } from './mock-analysis';
 import { mockPreview } from './mock-preview';
+import { mockSetPrices, mockShopping, NO_PRICES, noShopping, type MockPrices } from './mock-shopping';
 import { mockDefaultTarget, mockSetTarget, mockTargets } from './mock-targets';
 import { mockChecks, type Found, type MockAccepted } from './mock-checks';
 import { flatFace, liesKey, type Laid, type WayChange } from './mock-orientation';
@@ -195,6 +196,8 @@ export interface MockProject {
   laid?: Record<string, Laid>;
   /** The project plan (F-901). */
   plan?: ProjectPlan;
+  /** What the user noted about prices (F-409). */
+  prices?: MockPrices;
 }
 
 /** The model as the mocked core keeps it: what an edit changes and undo puts back. */
@@ -219,6 +222,8 @@ interface Model {
   kept?: KeptComponents;
   /** The project plan (F-901). */
   plan?: Plan;
+  /** What the user noted about prices, as prices.json holds it (F-409). */
+  prices?: MockPrices;
 }
 
 /** Where the parts of `model` stand, with the elements they stand on (F-111). */
@@ -289,6 +294,7 @@ const EDITS = [
   'create_part',
   'set_name',
   'set_project_plan',
+  'set_prices',
   ...ADDS,
 ];
 
@@ -304,6 +310,8 @@ interface EditContext {
   boxes: Map<string, MockBox>;
   /** The component library (F-400). */
   components: ComponentView[];
+  /** The keys of what is on the shopping list (F-706). */
+  toBuy: string[];
 }
 
 /** `proposed` with the components its parts hold, or the refusal of one that is nowhere (F-402). */
@@ -379,7 +387,14 @@ function setClearance({ clearance_mm }: Record<string, unknown>, model: Model): 
   };
 }
 
-/** Runs a tool of `EDITS` on `model` (Appendix A, 2.1, 2.2, 2.9, 2.22 and 2.32). */
+/** `set_prices` (F-409). */
+function setPrices(args: Record<string, unknown>, model: Model, { toBuy }: EditContext): Proposed {
+  const prices = mockSetPrices(args, model.prices ?? NO_PRICES, toBuy);
+  if ('field' in prices) return refusal('set_prices', 'INVALID_INPUT', prices.message, { field: prices.field });
+  return { model: { ...model, prices }, result: { ok: true, measure: {}, warnings: [], affected: [], moves: [], error: null } };
+}
+
+/** Runs a tool of `EDITS` on `model` (Appendix A, 2.1, 2.2, 2.9, 2.22, 2.32 and 2.34). */
 function runEdit(tool: string, input: unknown, model: Model, context: EditContext): Proposed {
   const args = (typeof input === 'object' && input !== null ? input : {}) as Record<string, unknown>;
   switch (tool) {
@@ -417,6 +432,8 @@ function runEdit(tool: string, input: unknown, model: Model, context: EditContex
       return setName(args, model);
     case 'set_project_plan':
       return setPlan(args, model);
+    case 'set_prices':
+      return setPrices(args, model, context);
     case 'add_joint':
       return addJoint(args, model);
     case 'set_skeleton':
@@ -2051,6 +2068,7 @@ function emptySlices(): Slices {
     collisions: NO_COLLISIONS,
     plates: [],
     analysis: noAnalysis(),
+    shopping: noShopping(),
     plan: NO_PLAN,
     history: { undo: [], redo: [], stamp: 0, reading: false },
     recovery: null,
@@ -2266,6 +2284,8 @@ export function createMockCore(
   let kept: KeptComponents = {};
   /** The open project's plan (F-901); undo brings back what it was. */
   let plan: Plan = whole(null);
+  /** What the user noted about prices (F-409). */
+  let prices = NO_PRICES;
   /** What each reply proposed for the project plan, by its id. */
   const proposed = new Map<number, unknown>();
   /** What a hand edit reads beside the model. */
@@ -2274,7 +2294,7 @@ export function createMockCore(
     const library = fitLibrary();
     const defaultOf = (target: TargetView) =>
       defaults.find((t) => t.printer === target.printer.id && t.material === fitKey(target, library));
-    return { targets: state.targets, library, defaultOf, checks: state.checks, meshes: state.meshes, boxes, components: components.view().components };
+    return { targets: state.targets, library, defaultOf, checks: state.checks, meshes: state.meshes, boxes, components: components.view().components, toBuy: state.shopping.bought.map((row) => row.key) };
   }
   function fitLibrary(): Library {
     return { calibrated, materials: materials.view().materials };
@@ -2928,6 +2948,8 @@ export function createMockCore(
     }));
     // F-600: the masses together, and where the parts balance.
     state.analysis = mockAnalysis(state.parts, state.meshes, boxes, state.places, (part) => volume(part, state.parameters));
+    // F-706: what to print and what to buy.
+    state.shopping = mockShopping(state.parts, state.analysis, state.places.map((place) => place.part), state.parameters, kept, prices);
     // F-805: what a new target did to the parts. A project just opened has
     // nothing to compare with.
     const now = state.project ? structuredClone({ revision: modelRevision, model: modelNow(), checks: state.checks }) : null;
@@ -3023,7 +3045,7 @@ export function createMockCore(
 
   /** The committed model: what an edit starts from and undo keeps. */
   function modelNow(): Model {
-    return { parts: state.parts, parameters: state.parameters, made_for: state.project?.made_for ?? null, pins, feedback, layout, asSketched, laid, accepted, kept, plan };
+    return { parts: state.parts, parameters: state.parameters, made_for: state.project?.made_for ?? null, pins, feedback, layout, asSketched, laid, accepted, kept, plan, prices };
   }
 
   function showModel(model: Model): void {
@@ -3034,6 +3056,7 @@ export function createMockCore(
     accepted = model.accepted ?? {};
     kept = model.kept ?? {};
     plan = model.plan ?? whole(null);
+    prices = model.prices ?? NO_PRICES;
     state.parts = model.parts;
     state.parameters = model.parameters;
     if (state.project) state.project = { ...state.project, made_for: model.made_for };
@@ -3050,6 +3073,7 @@ export function createMockCore(
     const taken = keptFor(project.parts, {}, components.view().components, null);
     kept = typeof taken === 'string' ? {} : taken;
     plan = whole(structuredClone(project.plan) ?? null);
+    prices = structuredClone(project.prices) ?? NO_PRICES;
     const { defaultOf } = editContext();
     const sizesOf = (part: PartView) => drawnSizes(pointsOf(part, { pins, parameters: state.parameters }, defaultOf));
     // A project's check results are its own, as the core keeps them by version.
@@ -3080,6 +3104,7 @@ export function createMockCore(
       collisions: NO_COLLISIONS,
       plates: [],
       analysis: noAnalysis(),
+      shopping: noShopping(),
       plan: NO_PLAN,
       history: { ...structuredClone(project.history), stamp: 0, reading: false },
       recovery: null,
@@ -3237,8 +3262,10 @@ export function createMockCore(
     }
   }
 
-  function tellExport(tool: string, part: string, format: string | null, file: string, slicer: string | null): void {
-    timeline.exported({ kind: 'export', tool, format, file, slicer, at: RECORDED_AT, parts: [{ part, features: [] }] });
+  /** Tells the timeline of a file made of `part`, or of the whole project. */
+  function tellExport(tool: string, part: string | null, format: string | null, file: string, slicer: string | null): void {
+    const parts = part === null ? [] : [{ part, features: [] }];
+    timeline.exported({ kind: 'export', tool, format, file, slicer, at: RECORDED_AT, parts });
   }
 
   type Answer<C extends CommandName> = (args: Commands[C]['args']) => Promise<Commands[C]['result']>;
@@ -4060,6 +4087,14 @@ export function createMockCore(
       }
       if (!state.project) {
         return fail('no_project', 'no project is open');
+      }
+      if (tool === 'export_shopping_list') {
+        const { format } = input as { format: string };
+        const file = `exports/shopping-list.${format}`;
+        tellExport(tool, null, format, file, null);
+        publish();
+        const row_count = state.shopping.printed.length + state.shopping.bought.length;
+        return Promise.resolve({ ok: true, measure: { file, bytes: 7_412, row_count }, warnings: [], affected: [], moves: [], error: null });
       }
       const opens = tool === 'open_in_slicer';
       if (tool !== 'export' && tool !== 'export_slicer_3mf' && !opens) {

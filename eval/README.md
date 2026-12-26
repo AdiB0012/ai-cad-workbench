@@ -1,6 +1,6 @@
 # The agent evaluation suite
 
-33 tasks that measure how well a model builds parts with the app (spec section 10, "Agent evaluation suite"; AC-01, AC-02): the 20 of R1, two about key sizes, four with shapes, an assembly, a question about collisions, one whose likely mistake only a picture shows, one that takes a size from a part that is there, a mount for a motor from the component library, the plan of a whole car, and a part asked for as a file and in the slicer. A second set has ten harder tasks from the reference car. How the runner works, and what passes a task, is in `docs/architecture.md`, "Evaluation".
+34 tasks that measure how well a model builds parts with the app (spec section 10, "Agent evaluation suite"; AC-01, AC-02): the 20 of R1, two about key sizes, four with shapes, an assembly, a question about collisions, one whose likely mistake only a picture shows, one that takes a size from a part that is there, a mount for a motor from the component library, a question about what to buy for a car, the plan of a whole car, and a part asked for as a file and in the slicer. A second set has ten harder tasks from the reference car. How the runner works, and what passes a task, is in `docs/architecture.md`, "Evaluation".
 
 | Folder | Holds |
 | --- | --- |

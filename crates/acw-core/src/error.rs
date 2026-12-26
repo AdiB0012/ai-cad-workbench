@@ -102,6 +102,10 @@ pub enum Error {
     BadPlan {
         reason: String,
     },
+    /// The prices of `prices.json` are not allowed (F-409).
+    BadPrices {
+        reason: String,
+    },
     /// There is no open workspace to stage into, accept or reject.
     NoWorkspace,
     /// The command was based on an older revision than the current one.
@@ -245,6 +249,7 @@ impl fmt::Display for Error {
                 write!(f, "the clearance between parts is a length above 0 mm")
             }
             Self::BadPlan { reason } => write!(f, "the project plan cannot be kept: {reason}"),
+            Self::BadPrices { reason } => write!(f, "the prices cannot be kept: {reason}"),
             Self::NoWorkspace => write!(f, "nothing is staged"),
             Self::Stale { based_on, current } => write!(
                 f,

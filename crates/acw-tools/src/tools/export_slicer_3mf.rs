@@ -200,7 +200,7 @@ impl Tool for ExportSlicer3mf {
         risk: Risk::Safe,
         executor: &[Runs::Worker, Runs::Core],
         fit_critical: false,
-        summary: "A 3MF for a slicer in exports/: the part as it lies on its target's plate (F-509). The answer lists the settings to pick there.",
+        summary: "A 3MF for a slicer in exports/: the part as it lies on its plate (F-509). The answer lists the settings to pick.",
         requirements: &["F-509", "F-800", "F-506"],
         errors: &[
             ErrorCode::InvalidInput,

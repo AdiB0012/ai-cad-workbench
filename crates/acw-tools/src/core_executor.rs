@@ -72,6 +72,8 @@ impl Executor for CoreExecutor {
             // what the user says is kept.
             Call::ProposeProjectPlan(input) => project_plan::propose(input, model),
             Call::SetProjectPlan(input) => project_plan::set(input),
+            // What things on the shopping list cost (F-409).
+            Call::SetPrices(input) => crate::shopping::set_prices(input, model),
             // Modeling (F-101, F-107).
             Call::AddSketch(input) => add::add_sketch(input, ctx, model),
             Call::EditSketch(input) => add::edit_sketch(input, ctx, model),

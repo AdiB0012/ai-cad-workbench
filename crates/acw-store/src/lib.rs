@@ -9,12 +9,14 @@
 //! components.lock the spec of each bought component the project uses, once it has one
 //! skeleton.json   shared planes, axes and points, once the project has one
 //! assembly.json   where each part stands, once one is placed
+//! plan.json       the plan of the whole build, once there is one
+//! prices.json     what the things on the shopping list cost, once one has a price
 //! parts/          one <part>.feat.json per part, and its generated <part>.py
 //! intent.jsonl    design intent, one record per line
 //! prints.jsonl    print records and fit feedback, one per line
 //! checks/         latest check results
 //! logs/agent/     tool-call log per session, and the conversations in chats/
-//! exports/        STEP, STL, 3MF
+//! exports/        STEP, STL, 3MF, the shopping list
 //! .acw/           journal and project lock; not versioned
 //! .cache/         meshes, solids and renders; safe to delete; not versioned
 //! ```

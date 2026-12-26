@@ -43,6 +43,7 @@ pub mod print_record;
 pub mod project_plan;
 pub mod recovery;
 pub mod registry;
+pub mod shopping;
 pub mod sketch;
 pub mod slicer;
 pub mod spec;

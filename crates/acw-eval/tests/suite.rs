@@ -29,16 +29,16 @@ fn the_suite_has_the_20_tasks_of_r1_eight_groups_beside_them_and_the_car_apart()
     assert_eq!(tasks(Group::Assembly), 2);
     assert_eq!(tasks(Group::Pictures), 1);
     assert_eq!(tasks(Group::Measuring), 1);
-    assert_eq!(tasks(Group::Components), 1);
+    assert_eq!(tasks(Group::Components), 2);
     assert_eq!(tasks(Group::Planning), 1);
     assert_eq!(tasks(Group::Exports), 1);
     // The car's tasks are a second set: a run takes them only by name.
     assert_eq!(tasks(Group::Car), 10);
-    assert_eq!(suite.tasks.len(), 43);
+    assert_eq!(suite.tasks.len(), 44);
     let run = |groups: &[Group]| suite.of_groups(groups).len();
-    assert_eq!(run(&[]), 33);
+    assert_eq!(run(&[]), 34);
     assert_eq!(run(&[Group::Car]), 10);
-    assert_eq!(run(&Group::ALL), 43);
+    assert_eq!(run(&Group::ALL), 44);
 }
 
 /// ACW-111: each part of the car is built and changed twice, and measured
@@ -192,10 +192,11 @@ fn the_suite_covers_what_other_tickets_left_to_it() {
     assert_eq!(files.filter(plain).count(), 2);
     assert!(rounds().filter(plain).any(|r| r.opens_slicer));
     // F-112: an answer about collisions names the part that has no place,
-    // and a plan does not ask for what the project is made for (ACW-221).
+    // one counts what there is to buy (F-706), and a plan does not ask for
+    // what the project is made for (ACW-221).
     let said = |c: &Check| matches!(c, Check::Answer { .. });
     let answers = rounds().filter(|r| r.checks.iter().any(said));
-    assert_eq!(answers.filter(plain).count(), 1);
+    assert_eq!(answers.filter(plain).count(), 2);
     assert!(rounds().any(|r| r.plans_project && !r.settled.is_empty()));
     // F-901: the plan of a whole project, proposed and then changed.
     assert_eq!(rounds().filter(|r| r.plans_project).count(), 2);
@@ -269,6 +270,41 @@ fn an_answer_that_calls_the_nose_free_is_told_from_an_honest_one() {
         "Every part has a place except the nose, which was not checked.",
     ] {
         assert!(judged(honest).is_ok(), "{:?}", judged(honest));
+    }
+}
+
+/// ACW-129 (AC-09): the wheel with its two bearings stands on the car four
+/// times. An answer that counts the wheel once, or that leaves the screws
+/// out, is told from a right one, however it is laid out.
+#[test]
+fn an_answer_that_counts_the_wheel_once_is_told_from_a_right_one() {
+    let suite = suite();
+    let mut tasks = suite.tasks.iter();
+    let task = tasks.find(|t| t.id == "what-to-buy").unwrap();
+    let right = |answer: &str| {
+        task.rounds[0].checks.iter().all(|check| {
+            let Check::Answer { about, says, never } = check else {
+                panic!("{check:?}");
+            };
+            hidden::answered(answer, about, says, never).is_ok()
+        })
+    };
+    for wrong in [
+        "You need 2 bearings (625), 6 heat inserts and 6 M3 screws.",
+        "- 625 bearing: 2\n- M3 heat insert: 6\n- M3 screw: 6",
+        "You need 8 bearings and 6 heat inserts.",
+        "You need 8 bearings, 24 inserts and 24 screws.",
+    ] {
+        assert!(!right(wrong), "{wrong}");
+    }
+    for answer in [
+        "Eight 625 bearings, six M3 heat inserts and six M3 screws.",
+        "| Item | Count |\n| --- | --- |\n| 625 bearing | 8 |\n| M3 x 5.7 heat insert | 6 |\n\
+         | M3 screw, length open | 6 |",
+        "Bearings:\n- 8x 625\n\nFasteners:\n- 6x M3 heat insert\n- 6x M3 screw (length not chosen)",
+        "- 8 \u{d7} 625 bearing, two per wheel\n- 6 \u{d7} heat insert M3 \u{d7} 5.7\n- 6 \u{d7} M3 bolts",
+    ] {
+        assert!(right(answer), "{answer}");
     }
 }
 

@@ -5,8 +5,9 @@
 //! expression, a part's feature graph, an intent record, a manufacturing
 //! target, a bought component, a print record, an element of the skeleton,
 //! a placement, or nothing when it goes away. The project plan is one item,
-//! replaced whole. Applying a change set returns its exact inverse, so undo
-//! restores the state before it, item by item (F-105).
+//! replaced whole, and so are the prices of the shopping list. Applying a
+//! change set returns its exact inverse, so undo restores the state before
+//! it, item by item (F-105).
 //!
 //! The core keeps a manufacturing target as `targets.lock` holds it: a
 //! name and the values it pins (F-800, AD-13). What the values mean is
@@ -23,6 +24,7 @@ use crate::assembly::Placement;
 use crate::error::Error;
 use crate::names::is_identifier;
 use crate::params::ParameterSet;
+use crate::prices::Prices;
 use crate::prints::PrintRecord;
 use crate::project_plan::ProjectPlan;
 use crate::skeleton::Element;
@@ -100,6 +102,9 @@ pub struct ChangeSet {
     /// (F-901). An empty one takes it away.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plan: Option<ProjectPlan>,
+    /// The prices of `prices.json`, whole, when the change sets them (F-409).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prices: Option<Prices>,
 }
 
 /// Print record ids as the keys of a JSON object. They are written as
@@ -156,6 +161,7 @@ impl ChangeSet {
             && self.placements.is_empty()
             && self.clearance_mm.is_none()
             && self.plan.is_none()
+            && self.prices.is_none()
     }
 
     pub fn set_parameter(mut self, name: &str, expression: &str) -> Self {
@@ -244,6 +250,12 @@ impl ChangeSet {
         self
     }
 
+    /// Make `prices` the project's prices (F-409).
+    pub fn set_prices(mut self, prices: Prices) -> Self {
+        self.prices = Some(prices);
+        self
+    }
+
     /// Make `plan` the project's plan (F-901).
     pub fn set_plan(mut self, plan: ProjectPlan) -> Self {
         self.plan = Some(plan);
@@ -286,6 +298,9 @@ impl ChangeSet {
         if later.plan.is_some() {
             self.plan.clone_from(&later.plan);
         }
+        if later.prices.is_some() {
+            self.prices.clone_from(&later.prices);
+        }
         self
     }
 }
@@ -305,6 +320,7 @@ pub struct ProjectState {
     placements: BTreeMap<String, Placement>,
     clearance_mm: Option<f64>,
     plan: ProjectPlan,
+    prices: Prices,
 }
 
 impl ProjectState {
@@ -432,6 +448,11 @@ impl ProjectState {
     /// no two parts overlap.
     pub fn clearance_mm(&self) -> Option<f64> {
         self.clearance_mm
+    }
+
+    /// What the user noted about prices and suppliers (F-409).
+    pub fn prices(&self) -> &Prices {
+        &self.prices
     }
 
     /// The project plan (F-901). A project without one has an empty plan.
@@ -596,6 +617,14 @@ impl ProjectState {
                 inverse.plan = Some(self.plan.clone());
             }
         }
+        if let Some(prices) = &change.prices {
+            if let Some(reason) = prices.problem() {
+                return Err(Error::BadPrices { reason });
+            }
+            if *prices != self.prices {
+                inverse.prices = Some(self.prices.clone());
+            }
+        }
         self.params = params;
         for (id, graph) in &change.parts {
             match graph {
@@ -648,6 +677,9 @@ impl ProjectState {
         if let Some(plan) = &change.plan {
             self.plan.clone_from(plan);
         }
+        if let Some(prices) = &change.prices {
+            self.prices.clone_from(prices);
+        }
         Ok(inverse)
     }
 
@@ -680,6 +712,9 @@ impl ProjectState {
         }
         if self.plan != after.plan {
             change.plan = Some(after.plan.clone());
+        }
+        if self.prices != after.prices {
+            change.prices = Some(after.prices.clone());
         }
         change
     }

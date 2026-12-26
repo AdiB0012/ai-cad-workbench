@@ -359,9 +359,9 @@ impl ActionLog for SessionLog {
 /// The fields of the tools that hold what somebody wrote, in words. A test
 /// goes through every tool: a new field without a pattern goes here, or
 /// into [`PLAIN`] when it holds an id, a number or an expression.
-const WRITTEN: [&str; 11] = [
+const WRITTEN: [&str; 12] = [
     "answer", "default", "intent", "note", "options", "proposal", "question", "reason", "steps",
-    "summary", "text",
+    "summary", "supplier", "text",
 ];
 
 /// The tools whose `name` is what the user calls a part, a feature or an
@@ -378,10 +378,11 @@ const CALLED: [&str; 4] = [
 /// The other fields of the tools that take any text: ids, sizes and
 /// expressions. A sentence in one of them is left out all the same.
 #[cfg(test)]
-const PLAIN: [&str; 8] = [
+const PLAIN: [&str; 9] = [
     "component",
     "expr",
     "field",
+    "item",
     "material",
     "plate",
     "printer",
