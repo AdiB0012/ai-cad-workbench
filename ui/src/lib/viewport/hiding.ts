@@ -42,12 +42,12 @@ export function inTheWay(part: StandingBody[], others: StandingBody[], look: Loo
   const before = others.map((body) => ({ key: body.key, hides: coverAt(body, look) }));
   const found = new Set<string>();
   let [seen, hidden] = [0, 0];
-  for (const point of pointsOf(part, look.eye)) {
+  for (const { point, share } of pointsOf(part, look.eye)) {
     // What the part hides itself, or a cut takes away, is not there to be seen.
     if (look.cut(point) || own.some((hides) => hides(point))) continue;
-    seen += 1;
+    seen += share;
     const hiders = before.filter(({ hides }) => hides(point));
-    if (hiders.length > 0) hidden += 1;
+    if (hiders.length > 0) hidden += share;
     for (const { key } of hiders) found.add(key);
   }
   return hidden > MOST_HIDDEN * seen ? [...found] : [];
@@ -69,9 +69,10 @@ const vec = ({ x, y, z }: Vector3): Vec3 => [x, y, z];
 /**
  * {@link POINTS} points on the faces of `bodies` that look at `eye`, as
  * dense as they show from there: a face twice as large in the picture gets
- * twice as many.
+ * twice as many. `share` says how much of the picture each stands for, as
+ * the near end of a large triangle shows larger than its far end.
  */
-function pointsOf(bodies: StandingBody[], eye: Vector3): Vector3[] {
+function pointsOf(bodies: StandingBody[], eye: Vector3): { point: Vector3; share: number }[] {
   const [a, u, v, normal, way] = Array.from({ length: 5 }, () => new Vector3()) as [Vector3, Vector3, Vector3, Vector3, Vector3];
   /** Reads triangle `i` of a mesh: its first corner into `a`, its sides from there into `u` and `v`. */
   const read = ({ positions, triangles }: ParsedMesh, i: number) => {
@@ -94,7 +95,7 @@ function pointsOf(bodies: StandingBody[], eye: Vector3): Vector3[] {
     return sums;
   });
   if (total === 0) return [];
-  const points: Vector3[] = [];
+  const points: { point: Vector3; share: number }[] = [];
   let [body, triangle] = [0, 0];
   for (let i = 0; i < POINTS; i += 1) {
     const upTo = ((i + 0.5) / POINTS) * total;
@@ -108,7 +109,9 @@ function pointsOf(bodies: StandingBody[], eye: Vector3): Vector3[] {
     // Spread evenly over a triangle that holds several (Roberts' R2 sequence).
     let [s, t] = [(0.5 + i * 0.7548776662466927) % 1, (0.5 + i * 0.5698402909980532) % 1];
     if (s + t > 1) [s, t] = [1 - s, 1 - t];
-    points.push(a.clone().addScaledVector(u, s).addScaledVector(v, t).applyMatrix4(matrix));
+    const middle = a.clone().addScaledVector(u, 1 / 3).addScaledVector(v, 1 / 3).applyMatrix4(matrix);
+    const point = a.clone().addScaledVector(u, s).addScaledVector(v, t).applyMatrix4(matrix);
+    points.push({ point, share: (middle.distanceTo(eye) / point.distanceTo(eye)) ** 3 });
   }
   return points;
 }
