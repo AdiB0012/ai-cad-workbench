@@ -2,15 +2,17 @@
 //! timeline reads (F-213), so nothing keeps a second record of it.
 //!
 //! Each call in a log carries the part graph it left and the parameters it
-//! wrote. A field's value was set by the first of the newest entries that
-//! hold it as it is now: the one before holds another value, or does not have
-//! the feature yet. Entries that were undone or lost do not count. An entry
-//! that only gave a parameter another name set nothing, so the search goes on
-//! to the entry before it.
+//! wrote. A field's value was set by the first of the newest calls that hold
+//! it as it is now: the one before holds another value, or does not have the
+//! feature yet. Entries that were undone or lost do not count. A call that
+//! gave a parameter another name set nothing, so the search goes on before
+//! it.
 //!
-//! The answer is never a guess. When the newest entry holds another value
-//! than the model, the project was edited outside the app or its logs are
-//! gone, and nobody is named.
+//! The answer is never a guess. A project can be edited outside the app
+//! between two sessions, and logs can be gone. So nobody is named when the
+//! newest call holds another value than the model, and the first call of a
+//! session that wrote the part is named only when its own input gives the
+//! value.
 
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
@@ -19,12 +21,13 @@ use std::io::{BufRead, BufReader, Seek, SeekFrom};
 use std::path::Path;
 use std::sync::Arc;
 
-use acw_core::Source;
+use acw_core::{Source, expr};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::edit::{field_at, position, to_input};
+use crate::edit::{position, value_at};
+use crate::fit_feedback::FIT_CORRECTION;
 use crate::parameter::intent_record;
 use crate::timeline::{Made, Place, Timeline};
 
@@ -140,83 +143,113 @@ impl Trace {
                 path,
                 now,
             } => {
-                let value = |call: &Call| call.field(part, feature, path);
-                let (entry, now) = self.field(&mut logs, part, now, &value)?;
-                // The call of the entry that did it, for its reason.
-                let mut by = None;
-                for place in entry.wrote.parts.get(part)?.iter().rev() {
-                    let call = logs.call(place)?;
-                    if value(&call).as_ref() != Some(&now) {
-                        break;
-                    }
-                    by = Some(call);
-                }
-                let by = by?;
-                let reason = by.reason(|_, about| {
+                let field = Field {
+                    part,
+                    feature,
+                    path,
+                };
+                let (entry, call) = self.field(&mut logs, field, now)?;
+                let reason = call.reason(|_, about| {
                     about.part.as_deref() == Some(part) && about.feature.as_deref() == Some(feature)
                 });
-                Some(entry.set_by(&by, reason))
+                Some(entry.set_by(&call, reason))
             }
             Asked::Parameter { name, now } => self.parameter(&mut logs, name, now),
         }
     }
 
-    /// The entry since which a field holds `now`, and what it held then: the
-    /// same, but for the names of parameters.
-    fn field(
-        &self,
-        logs: &mut Logs,
-        part: &str,
-        now: &Value,
-        value: &impl Fn(&Call) -> Option<Value>,
-    ) -> Option<(&Made, Value)> {
+    /// The call since which `field` holds `now`, but for the names of
+    /// parameters, and its entry.
+    fn field(&self, logs: &mut Logs, field: Field<'_>, now: &Value) -> Option<(&Made, Call)> {
         let mut now = now.clone();
-        let mut since: Option<&Made> = None;
-        for entry in &self.entries {
-            let last = entry.wrote.parts.get(part)?.last()?;
-            let Some(then) = value(&logs.call(last)?) else {
-                break;
-            };
-            if then != now {
-                if !since.is_some_and(|entry| entry.wrote.renames) {
-                    break;
-                }
-                now = then;
-            }
-            since = Some(entry);
+        let mut entries = self.entries.iter().peekable();
+        // What the newest entry left has to be what the model holds.
+        let newest = entries.peek()?.wrote.parts.get(field.part)?.last()?;
+        if logs.call(newest)?.value(field).as_ref() != Some(&now) {
+            return None;
         }
-        Some((since?, now))
+        while let Some(entry) = entries.next() {
+            let calls = entry.wrote.parts.get(field.part)?;
+            // What the entry before left, and where that is logged.
+            let before = match entries.peek() {
+                Some(older) => {
+                    let last = older.wrote.parts.get(field.part)?.last()?;
+                    Some((last, logs.call(last)?.value(field)))
+                }
+                None => None,
+            };
+            if matches!(&before, Some((_, Some(then))) if *then == now) {
+                continue;
+            }
+            // The entry changed it, or came upon it: the calls from the last
+            // to the first.
+            let mut later: Option<Call> = None;
+            for place in calls.iter().rev() {
+                let call = logs.call(place)?;
+                let then = call.value(field);
+                if then.as_ref() != Some(&now) {
+                    let set = later?;
+                    if !set.renames() {
+                        return Some((entry, set));
+                    }
+                    now = then?;
+                }
+                later = Some(call);
+            }
+            let first = later?;
+            match before {
+                // Only names were other ones.
+                Some((_, Some(then))) if then == now || first.renames() => now = then,
+                // Nothing comes between two calls of one session.
+                Some((last, _)) if last.log == calls.first()?.log => {
+                    return Some((entry, first));
+                }
+                _ => return first.gives(field, &now).then_some((entry, first)),
+            }
+        }
+        None
     }
 
     fn parameter(&self, logs: &mut Logs, name: &str, now: &str) -> Option<SetBy> {
         let mut name = name.to_owned();
-        let mut set = None;
+        let mut newest = true;
         for entry in &self.entries {
-            let Some(places) = entry.wrote.parameters.get(&name) else {
-                continue;
+            // The calls of the entry from the last to the first, under the
+            // name the parameter had then.
+            let mut until = u64::MAX;
+            let last = |name: &str, until: u64| {
+                let places = entry.wrote.parameters.get(name)?;
+                places.iter().rev().find(|place| place.at < until)
             };
-            let call = logs.call(places.last()?)?;
-            let Some(Some(text)) = call.parameters().get(&name) else {
-                break;
-            };
-            if set.is_none() && text != now {
-                return None;
-            }
-            let record = intent_record(&name);
-            let reason = call.reason(|id, _| *id == record);
-            set = Some(entry.set_by(&call, reason));
-            if !entry.wrote.renames {
-                break;
-            }
-            let named = |key: &str| call.input.get(key).and_then(Value::as_str);
-            if named("to") == Some(&name)
-                && let Some(before) = named("name")
-            {
-                name = before.to_owned();
+            while let Some(place) = last(&name, until) {
+                let call = logs.call(place)?;
+                let text = call.parameters().get(&name)?.as_deref()?;
+                if newest && text != now {
+                    return None;
+                }
+                newest = false;
+                if !call.renames() {
+                    let record = intent_record(&name);
+                    let reason = call.reason(|id, _| *id == record);
+                    return Some(entry.set_by(&call, reason));
+                }
+                // It got its name here, or a parameter it uses did.
+                if call.given("to") == Some(&name) {
+                    call.given("name")?.clone_into(&mut name);
+                }
+                until = place.at;
             }
         }
-        set
+        None
     }
+}
+
+/// A field of a feature, by its path in the feature's inputs.
+#[derive(Clone, Copy)]
+struct Field<'a> {
+    part: &'a str,
+    feature: &'a str,
+    path: &'a str,
 }
 
 impl Made {
@@ -224,7 +257,7 @@ impl Made {
         SetBy {
             by: self.by.into(),
             at: self.at.clone(),
-            made_parameter: call.tool.split('@').next() == Some("make_parameter"),
+            made_parameter: call.name() == "make_parameter",
             reason,
         }
     }
@@ -261,6 +294,8 @@ struct Call {
 #[derive(Deserialize)]
 struct Answer {
     change: Change,
+    #[serde(default)]
+    measure: Value,
 }
 
 #[derive(Deserialize)]
@@ -288,13 +323,69 @@ impl Call {
         &self.result.change.parameters
     }
 
-    /// The field at `path` of a feature, as its add tool takes it, after the
-    /// call.
-    fn field(&self, part: &str, feature: &str, path: &str) -> Option<Value> {
-        let graph = self.result.change.parts.get(part)?;
+    /// The tool, without its version.
+    fn name(&self) -> &str {
+        self.tool.split('@').next().unwrap_or_default()
+    }
+
+    /// Whether it only gave a parameter another name.
+    fn renames(&self) -> bool {
+        self.name() == "rename_parameter"
+    }
+
+    fn given(&self, key: &str) -> Option<&str> {
+        self.input.get(key)?.as_str()
+    }
+
+    /// The value of `field` after the call.
+    fn value(&self, field: Field<'_>) -> Option<Value> {
+        let graph = self.result.change.parts.get(field.part)?;
         let features = graph.get("features")?.as_array()?;
-        let feature = features.get(position(features, feature)?)?;
-        field_at(&to_input(feature), path).cloned()
+        let feature = features.get(position(features, field.feature)?)?;
+        value_at(feature, field.path)
+    }
+
+    /// Whether the call's own input gives `field` its value `now`. A call
+    /// that does not only came upon it.
+    fn gives(&self, field: Field<'_>, now: &Value) -> bool {
+        let Field {
+            part,
+            feature,
+            path,
+        } = field;
+        match self.name() {
+            "add_joint" => {
+                let added = self.result.measure.get("added").and_then(Value::as_array);
+                added.into_iter().flatten().any(|added| {
+                    let made = added.get("features").and_then(Value::as_array);
+                    added.get("part").and_then(Value::as_str) == Some(part)
+                        && made.is_some_and(|ids| ids.iter().any(|id| id == feature))
+                })
+            }
+            "propose_fit_correction" => self.given("part") == Some(part) && path == FIT_CORRECTION,
+            _ if self.given("part") != Some(part) || self.given("id") != Some(feature) => false,
+            "set_feature" => {
+                let key = path.split(['.', '[']).next().unwrap_or(path);
+                let set = self.input.get("set");
+                set.is_some_and(|set| set.get(key).is_some())
+            }
+            "edit_sketch" => {
+                let entity = path.strip_prefix("entities[");
+                let entity = entity.and_then(|rest| rest.split(']').next());
+                let upsert = self.input.get("upsert").and_then(Value::as_array);
+                upsert.into_iter().flatten().any(|given| {
+                    given.get("id").and_then(Value::as_str) == entity && entity.is_some()
+                })
+            }
+            // It stands in the number, and in those in line with it.
+            "make_parameter" => {
+                let text = now.get("expr").and_then(Value::as_str);
+                let names = text.and_then(|text| expr::parse(text).ok());
+                self.given("name")
+                    .is_some_and(|name| names.is_some_and(|e| e.names().contains(name)))
+            }
+            tool => tool.starts_with("add_"),
+        }
     }
 
     /// The reason the call wrote for what `wanted` picks.

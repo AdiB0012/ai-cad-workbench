@@ -97,9 +97,6 @@ pub(crate) struct Place {
 pub(crate) struct Wrote {
     pub parts: BTreeMap<String, Vec<Place>>,
     pub parameters: BTreeMap<String, Vec<Place>>,
-    /// The entry gave parameters other names and did nothing else, so it set
-    /// no value.
-    pub renames: bool,
 }
 
 /// An entry the project holds, as far as who set a value goes.
@@ -242,7 +239,6 @@ impl Changed {
             .iter()
             .flat_map(|c| c.parameters.keys().cloned())
             .collect();
-        changed.wrote.renames = tool == "rename_parameter";
         changed
     }
 
@@ -554,7 +550,6 @@ impl Reader {
                     && let Some(revision) = line.revision
                 {
                     let mut all = Changed::default();
-                    all.wrote.renames = workspace.calls.iter().all(|call| call.wrote.renames);
                     workspace.calls.into_iter().for_each(|call| all.add(call));
                     let at = self.push(line.at, workspace.by, What::Change, line.label);
                     self.entries[at].chat = line.chat;

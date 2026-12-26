@@ -406,6 +406,15 @@ pub fn field_at<'v>(inputs: &'v Value, path: &str) -> Option<&'v Value> {
     })
 }
 
+/// The value at `path` of a feature of the graph, as [`field_at`] names it,
+/// or its own fit correction, which is no input.
+pub(crate) fn value_at(feature: &Value, path: &str) -> Option<Value> {
+    if path == FIT_CORRECTION {
+        return feature.get(path).cloned();
+    }
+    field_at(&to_input(feature), path).cloned()
+}
+
 fn input_field(key: &str, value: &Value) -> (String, Value) {
     let point = |v: &Value| v.as_array().is_some_and(|a| a.iter().all(Value::is_string));
     if LENGTHS.contains(&key) || (key == "at" && point(value)) {

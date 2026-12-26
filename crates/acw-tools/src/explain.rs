@@ -16,7 +16,7 @@
 
 use std::collections::BTreeSet;
 
-use acw_core::explain::{Drawn, drawn};
+use acw_core::explain::{Drawn, Rule, drawn};
 use acw_core::params::Evaluation;
 use acw_core::{Author, Intent, ProjectState, expr};
 use acw_print::Target;
@@ -25,11 +25,11 @@ use acw_rules::worked::{Row, Worked};
 use acw_rules::{hole, standard, worked};
 use serde_json::Value;
 
-use crate::edit::{field_at, position, to_input};
+use crate::edit::{field_at, position, to_input, value_at};
 use crate::envelope::{Outcome, Warning};
 use crate::error::ToolError;
 use crate::parameter::{intent_record, unit_of};
-use crate::story::{Asked, By, Story};
+use crate::story::{Asked, By, SetBy, Story};
 use crate::target;
 use crate::tools::ParameterUnit;
 use crate::tools::add_pin::FitClass;
@@ -40,9 +40,42 @@ use crate::tools::explain_value::{
 };
 use crate::tools::get_fit::{FitFor, FoundFit, GetFitInput};
 
-/// The choices a number of the rules engine follows from: what kind of hole
+/// The choices that decide all the numbers of a feature: what kind of hole
 /// or joint, for which part, and how tight.
 const CHOICES: [&str; 3] = ["kind", "size", "fit"];
+
+/// The inputs of a feature that a number of the rules engine follows from,
+/// as its add tool names them, as far as the feature has them. A
+/// `fit_correction` is what the user's own print gave the feature (F-904).
+fn follows(rule: Rule, number: &str) -> &'static [&'static str] {
+    match (rule, number) {
+        (Rule::Hole(_), "depth_mm" | "nut_depth_mm") => &["kind", "size"],
+        (Rule::Hole(_), _) => &["kind", "size", "fit_correction"],
+        (Rule::CorrectedHole, _) => &["diameter_mm", "fit_correction"],
+        (Rule::Pin | Rule::AlignmentPin, "chamfer_mm") => &["end", "diameter_mm"],
+        (Rule::Pin | Rule::AlignmentPin, "length_mm") => {
+            &["end", "length_mm", "fit", "fit_correction"]
+        }
+        (Rule::Pin | Rule::AlignmentPin, _) => &["end", "diameter_mm", "fit", "fit_correction"],
+        (Rule::Dovetail, "extend_mm") => &["end", "fit", "fit_correction"],
+        (Rule::Dovetail, "depth_mm") => &["end", "depth_mm", "fit", "fit_correction"],
+        (Rule::Dovetail, _) => &["end", "depth_mm", "width_mm", "fit", "fit_correction"],
+        (Rule::SnapHook, _) => &["end", "length_mm", "undercut_mm", "use"],
+        (Rule::SnapCatch, "width_mm") => &["end", "width_mm", "fit", "fit_correction"],
+        (Rule::SnapCatch, _) => &["end", "undercut_mm", "fit", "fit_correction"],
+        (Rule::SplitJoint, "gap_mm") => &["end", "shape", "fit", "fit_correction"],
+        (Rule::SplitJoint, "width_mm") => &["end", "shape", "width_mm", "fit", "fit_correction"],
+        // A shape that takes no depth goes by its width.
+        (Rule::SplitJoint, _) => &[
+            "end",
+            "shape",
+            "width_mm",
+            "depth_mm",
+            "fit",
+            "fit_correction",
+        ],
+    }
+}
 
 fn invalid(field: &str, message: impl Into<String>) -> ToolError {
     ToolError::invalid(field, message)
@@ -156,7 +189,10 @@ impl About<'_> {
                 .map(reason_of),
             ..Explanation::default()
         };
-        let mut outside = false;
+        // An entry of a target that does not read is quoted by its error
+        // (NF-12).
+        let mut outside = refused.is_some() && self.for_imported(part);
+        let mut inputs_behind: BTreeSet<&'static str> = BTreeSet::new();
         if let Some(drawn) = drawn {
             // The size, the kind and the fit decide all the numbers, any
             // other field the one of its own name.
@@ -169,6 +205,8 @@ impl About<'_> {
                 .cloned()
                 .collect();
             if !numbers.is_empty() {
+                let behind = numbers.iter().flat_map(|n| follows(drawn.rule, n.name));
+                inputs_behind.extend(behind);
                 answer.numbers = numbers.into_iter().map(number).collect();
                 outside = self.made_for(part, &mut answer);
                 explain_drawn(drawn, &mut answer);
@@ -184,13 +222,21 @@ impl About<'_> {
                     now,
                 });
             }
-            // The number follows from the feature's choices: the last of
-            // them that was made.
+            // Nobody typed the number: the last of the inputs and parameters
+            // it follows from that was set. With one that the history does
+            // not tell of, no other can be called the last.
             None => {
-                let choices = CHOICES
-                    .iter()
-                    .filter_map(|path| Some((path, inputs.get(path)?)));
-                let set = choices.filter_map(|(path, now)| {
+                let given = inputs_behind
+                    .into_iter()
+                    .filter_map(|path| Some((path, value_at(feature, path)?)));
+                let given: Vec<(&str, Value)> = given.collect();
+                let names = given.iter().filter_map(|(path, now)| {
+                    let (written, quantity) = written(path, now)?;
+                    let parsed = expr::parse(&written).ok().filter(|_| quantity)?;
+                    Some(parsed.names())
+                });
+                answer.parameters = self.behind_all(names.flatten().collect());
+                let set = given.iter().map(|(path, now)| {
                     self.story.set_by(&Asked::Field {
                         part,
                         feature: id,
@@ -198,7 +244,9 @@ impl About<'_> {
                         now,
                     })
                 });
-                answer.set_by = set.max_by(|a, b| a.at.cmp(&b.at));
+                let named = answer.parameters.iter().map(|p| p.set_by.clone());
+                let all: Option<Vec<SetBy>> = set.chain(named).collect();
+                answer.set_by = all.and_then(|all| all.into_iter().max_by(|a, b| a.at.cmp(&b.at)));
             }
         }
         if let (Some(set), Some(reason)) = (&mut answer.set_by, &answer.reason)
@@ -264,6 +312,13 @@ impl About<'_> {
         };
         answer.made_for = Some(target.made_for());
         target::imported_printer(self.model, &name)
+    }
+
+    /// Whether `part` is made for an imported printer, also when its target
+    /// does not read.
+    fn for_imported(&self, part: &str) -> bool {
+        let name = self.model.target_of(part);
+        name.is_some_and(|name| target::imported_printer(self.model, name))
     }
 
     /// What a field's value is: as it is written, and what that comes to.
