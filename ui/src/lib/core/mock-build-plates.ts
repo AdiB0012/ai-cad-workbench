@@ -35,6 +35,9 @@ type Answer = { plates: MockBuildPlate[]; measure: Record<string, unknown> } | {
 
 const APART_MM = 6;
 const SUPPORT_REACH_MM = 12;
+/** What a part keeps to a zone, and the least a slicer takes there. */
+const ZONE_APART_MM = 1;
+const HAIR_MM = 0.01;
 /** A part may grow by this much before two pieces count as too near. */
 const PLAY_MM = 0.5;
 const NOISE = 1e-6;
@@ -87,14 +90,15 @@ interface Lying {
   reach: number;
 }
 
-function outside(rect: Rect, { size_mm, edge_margin_mm: edge, zones }: PlateArea): boolean {
+/** Whether a box is past the plate's edge or nearer than `apart` to a zone. */
+function outside(rect: Rect, { size_mm, edge_margin_mm: edge, zones }: PlateArea, apart: number): boolean {
   const past = [0, 1].some((i) => rect.low[i]! < edge - NOISE || rect.high[i]! > size_mm[i]! - edge + NOISE);
-  return past || zones.some((zone) => meet(rect, { low: zone.min_mm, high: zone.max_mm }, 0));
+  return past || zones.some((zone) => meet(rect, { low: zone.min_mm, high: zone.max_mm }, apart));
 }
 
 /** The places worth trying for a box of `size`: beside each other piece and each zone, at the plate's edges, and at `wish`. */
 function places({ size, reach }: { size: Two; reach: number }, plate: PlateArea, others: Lying[], wish: Two | null): Two[] {
-  const near = [...others.map(({ rect, reach: own }) => ({ rect, apart: own + reach })), ...plate.zones.map((z) => ({ rect: { low: z.min_mm, high: z.max_mm }, apart: 0 }))];
+  const near = [...others.map(({ rect, reach: own }) => ({ rect, apart: own + reach })), ...plate.zones.map((z) => ({ rect: { low: z.min_mm, high: z.max_mm }, apart: ZONE_APART_MM }))];
   const [xs, ys] = [0, 1].map((i) => {
     const [from, to] = [plate.edge_margin_mm + size[i]! / 2, plate.size_mm[i]! - plate.edge_margin_mm - size[i]! / 2];
     const at = near.flatMap(({ rect, apart }) => [rect.high[i]! + apart + size[i]! / 2, rect.low[i]! - apart - size[i]! / 2]);
@@ -102,7 +106,7 @@ function places({ size, reach }: { size: Two; reach: number }, plate: PlateArea,
   }) as [number[], number[]];
   const free = (at: Two) => {
     const rect = rectAt(at, size);
-    return !outside(rect, plate) && !others.some((other) => meet(rect, other.rect, other.reach + reach));
+    return !outside(rect, plate, ZONE_APART_MM) && !others.some((other) => meet(rect, other.rect, other.reach + reach));
   };
   return xs.flatMap((x) => ys.map((y): Two => [x, y])).filter(free);
 }
@@ -212,7 +216,7 @@ function middle(plate: MockBuildPlate, laying: Laying): void {
   const area = laidOf(laying, plate.pieces[0]!.part)!.plate;
   const rects = lyingOn(plate.pieces, laying).map(({ rect }) => rect);
   const [dx, dy] = [0, 1].map((i) => (area.size_mm[i]! - Math.min(...rects.map((r) => r.low[i]!)) - Math.max(...rects.map((r) => r.high[i]!))) / 2) as Two;
-  if (rects.some(({ low, high }) => outside({ low: [low[0] + dx, low[1] + dy], high: [high[0] + dx, high[1] + dy] }, area))) return;
+  if (rects.some(({ low, high }) => outside({ low: [low[0] + dx, low[1] + dy], high: [high[0] + dx, high[1] + dy] }, area, ZONE_APART_MM))) return;
   for (const piece of plate.pieces) {
     piece.x += dx;
     piece.y += dy;
@@ -326,7 +330,7 @@ export function mockBuildPlates(
         turn_deg: piece.turn,
         pose: movedTo(pose, laid.plate, piece.turn, at_mm),
         in_the_way: [
-          ...(outside(rect, laid.plate) ? [{ what: 'plate' as const, piece: null }] : []),
+          ...(outside(rect, laid.plate, HAIR_MM) ? [{ what: 'plate' as const, piece: null }] : []),
           ...hits.map((o) => ({ what: 'piece' as const, piece: o.piece })),
           ...near.map((o) => ({ what: 'too_near' as const, piece: o.piece })),
         ],

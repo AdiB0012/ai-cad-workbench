@@ -14,8 +14,11 @@
 //!   in `Arrange.cpp`, `update_selected_items_inflation`; Bambu Studio at
 //!   9d78c04, OrcaSlicer 2.5.4 at 74449c7).
 //! - **The plate** is the usable area less its margin and its exclusion
-//!   zones (F-802). A piece with supports keeps its reach from them too, as
-//!   long as it finds a place that way.
+//!   zones (F-802). A piece stays [`ZONE_APART_MM`] off a zone, as Bambu
+//!   Studio's own arranging does (`Arrange.cpp`, `exclusion_gap`), and one
+//!   with supports keeps its reach from the edge and the zones too. Where no
+//!   place is left that way, a hair from the zone will do: OrcaSlicer refuses
+//!   a plate where a part touches one.
 //! - **As few plates as it finds**: the pieces go down one after the other,
 //!   each on the first plate with room, as far to the front as it goes. That
 //!   is tried with the pieces in several orders, and the pieces that needed
@@ -36,6 +39,12 @@ pub const APART_MM: f64 = 6.0;
 /// there.
 pub const SUPPORT_REACH_MM: f64 = 12.0;
 
+/// What a piece keeps to an exclusion zone, in mm.
+pub const ZONE_APART_MM: f64 = 1.0;
+
+/// The least a slicer takes between a piece and an exclusion zone, in mm.
+pub(crate) const HAIR_MM: f64 = 0.01;
+
 /// How much less than its distance a piece may keep before anyone says so, in
 /// mm. A part that grew by a hair need not be laid out again.
 const PLAY_MM: f64 = 0.5;
@@ -47,6 +56,9 @@ const RETRIES: usize = 24;
 type Units = i64;
 
 const UNITS_PER_MM: f64 = 100.0;
+
+/// [`HAIR_MM`], the shortest length there is.
+const HAIR: Units = 1;
 
 /// Longer than any plate, and far from where a sum could overflow.
 const LONGEST_MM: f64 = 1e9;
@@ -124,8 +136,10 @@ struct Sized {
     size: [Units; 2],
     /// What it keeps free around it.
     reach: Units,
-    /// What it keeps free to the plate's edge and to the zones.
+    /// What it keeps free to the plate's edge.
     edge: Units,
+    /// What it keeps free to the zones.
+    zone: Units,
 }
 
 impl Sized {
@@ -145,6 +159,7 @@ struct Put {
     rect: Rect,
     reach: Units,
     edge: Units,
+    zone: Units,
 }
 
 /// The area pieces lie on.
@@ -233,7 +248,7 @@ impl Area {
 
     /// Where the corner of `piece` may not be, beside `others`.
     fn blocked(&self, piece: &Sized, others: &[Put]) -> Vec<[[Units; 2]; 2]> {
-        let zones = self.zones.iter().map(|z| z.blocks(piece.size, piece.edge));
+        let zones = self.zones.iter().map(|z| z.blocks(piece.size, piece.zone));
         let pieces = others
             .iter()
             .map(|o| o.rect.blocks(piece.size, gap(piece.reach, o.reach)));
@@ -285,6 +300,7 @@ impl Area {
                     },
                     reach: piece.reach,
                     edge: piece.edge,
+                    zone: piece.zone,
                 })
             })
             .min_by_key(|put| (put.rect.end(1), put.rect.end(0), put.turned))
@@ -363,7 +379,7 @@ impl Area {
             .iter()
             .flat_map(|put| {
                 self.zones.iter().map(|zone| {
-                    let taken = zone.blocks(put.rect.size, put.edge);
+                    let taken = zone.blocks(put.rect.size, put.zone);
                     [0, 1].map(|i| taken[i].map(|v| v - put.rect.at[i]))
                 })
             })
@@ -478,6 +494,7 @@ impl Usable {
                         size: [0; 2],
                         reach: 0,
                         edge: 0,
+                        zone: 0,
                     }
                 }
             })
@@ -585,9 +602,8 @@ impl Usable {
             })
         };
         let mut piece = as_sized(piece)?;
-        // With its supports clear of the edge first, else as near as it goes.
-        for edge in edges(&piece) {
-            piece.edge = edge;
+        for (edge, zone) in margins(&piece) {
+            (piece.edge, piece.zone) = (edge, zone);
             if let Some(at) = area.nearest(&piece, &others, wish(&piece)) {
                 return Some(middle(Rect {
                     at,
@@ -611,7 +627,7 @@ impl Usable {
         let outside = [0, 1]
             .iter()
             .any(|&i| own.rect.at[i] < area.low[i] || own.rect.end(i) > area.high[i]);
-        if outside || area.zones.iter().any(|zone| meet(zone, &own.rect, 0)) {
+        if outside || area.zones.iter().any(|zone| meet(zone, &own.rect, HAIR)) {
             found.push(InTheWay::Plate);
         }
         let others: Vec<(usize, Put)> = others
@@ -633,12 +649,12 @@ impl Usable {
         found
     }
 
-    /// `piece` with the distance to the plate's edge it can keep. `None` when
-    /// it fits the plate neither way round.
+    /// `piece` with the distance to the plate's edge and zones it can keep.
+    /// `None` when it fits the plate neither way round.
     fn sized(&self, area: &Area, piece: &Piece) -> Option<Sized> {
         let mut piece = as_sized(piece)?;
-        for edge in edges(&piece) {
-            piece.edge = edge;
+        for (edge, zone) in margins(&piece) {
+            (piece.edge, piece.zone) = (edge, zone);
             if area.add(0, &piece, &[]).is_some() {
                 return Some(piece);
             }
@@ -654,9 +670,10 @@ fn meet(a: &Rect, b: &Rect, apart: Units) -> bool {
         .all(|&i| a.at[i] < b.end(i) + apart && b.at[i] < a.end(i) + apart)
 }
 
-/// What a piece keeps to the plate's edge: its supports' reach first.
-fn edges(piece: &Sized) -> [Units; 2] {
-    [piece.edge, 0]
+/// What a piece keeps to the plate's edge and to a zone, the best first: room
+/// for its supports, then none for them, then as near as a slicer takes it.
+fn margins(piece: &Sized) -> [(Units, Units); 3] {
+    [(piece.edge, piece.zone), (0, up(ZONE_APART_MM)), (0, HAIR)]
 }
 
 fn as_sized(piece: &Piece) -> Option<Sized> {
@@ -666,6 +683,11 @@ fn as_sized(piece: &Piece) -> Option<Sized> {
         size: piece.size_mm.map(up),
         reach,
         edge: if piece.supports { reach } else { 0 },
+        zone: if piece.supports {
+            reach
+        } else {
+            up(ZONE_APART_MM)
+        },
     })
 }
 
@@ -691,6 +713,7 @@ fn puts(lying: &[Lying]) -> Vec<Put> {
                 },
                 reach: piece.reach,
                 edge: piece.edge,
+                zone: piece.zone,
             })
         })
         .collect()
@@ -767,11 +790,11 @@ mod tests {
                 assert!(a[0] >= margin && a[1] >= margin, "{a:?}");
                 assert!(a[2] <= usable.x_mm - margin && a[3] <= usable.y_mm - margin);
                 for zone in &usable.exclusion_zones {
-                    let clear = a[0] >= zone.x_max_mm - 1e-6
-                        || a[2] <= zone.x_min_mm + 1e-6
-                        || a[1] >= zone.y_max_mm - 1e-6
-                        || a[3] <= zone.y_min_mm + 1e-6;
-                    assert!(clear, "{a:?} lies on {}", zone.name);
+                    let apart = (a[0] - zone.x_max_mm)
+                        .max(zone.x_min_mm - a[2])
+                        .max(a[1] - zone.y_max_mm)
+                        .max(zone.y_min_mm - a[3]);
+                    assert!(apart >= ZONE_APART_MM - 1e-6, "{a:?} by {}", zone.name);
                 }
                 for (b, other) in &boxes[..i] {
                     let keep = |s: bool| if s { SUPPORT_REACH_MM } else { APART_MM / 2.0 };
@@ -790,7 +813,7 @@ mod tests {
     #[test]
     fn one_piece_lies_where_its_own_file_puts_it() {
         let usable = p1s();
-        for (x, y) in [(40.0, 20.0), (256.0, 200.0), (150.0, 230.0), (12.345, 7.0)] {
+        for (x, y) in [(40.0, 20.0), (256.0, 195.0), (150.0, 230.0), (12.345, 7.0)] {
             let packed = usable.pack(&[plain(x, y)]);
             let spot = packed.plates[0][0];
             let alone = usable.spot_on_plate(x, y).unwrap();
@@ -850,6 +873,19 @@ mod tests {
             .nearest_free(&supported(20.0, 20.0), &[], [0.0, 256.0])
             .unwrap();
         assert_eq!(corner, [22.0, 234.0]);
+    }
+
+    #[test]
+    fn a_piece_stays_off_the_zones_as_far_as_it_can() {
+        let usable = p1s();
+        // Behind the cutter's corner, which is 18 mm wide and 28 mm deep.
+        let front = usable.nearest_free(&plain(180.0, 50.0), &[], [0.0, 0.0]);
+        assert_eq!(front, Some([90.0, 54.0]));
+        // One that is 237.5 mm wide and as deep as the plate leaves less.
+        let packed = usable.pack(&[plain(237.5, 256.0)]);
+        assert_eq!(packed.plates[0][0].center_mm, [136.76, 128.0]);
+        // One that has to touch the corner is refused by the slicer.
+        assert_eq!(usable.pack(&[plain(238.0, 256.0)]).left, [0]);
     }
 
     #[test]
@@ -960,7 +996,7 @@ mod tests {
         assert_eq!(at([128.0, 100.0]), [128.0, 92.0]);
         // Dropped beside the plate, or into the cutter's corner.
         assert_eq!(at([400.0, -20.0]), [246.0, 10.0]);
-        assert_eq!(at([12.0, 30.0]), [12.0, 38.0]);
+        assert_eq!(at([12.0, 30.0]), [12.0, 39.0]);
         // A full plate has no place.
         let full = [Lying {
             piece: plain(230.0, 230.0),
@@ -985,6 +1021,10 @@ mod tests {
         assert_eq!(found(60.0, 60.0), []);
         assert_eq!(found(10.0, 10.0), [InTheWay::Plate]);
         assert_eq!(found(250.0, 100.0), [InTheWay::Plate]);
+        // OrcaSlicer refuses a part that touches the cutter's corner, 18 mm
+        // wide, and takes one that lies a hair beside it.
+        assert_eq!(found(28.0, 10.0), [InTheWay::Plate]);
+        assert_eq!(found(28.01, 10.0), []);
         assert_eq!(
             found(100.0, 110.0),
             [InTheWay::Piece(0), InTheWay::TooNear(1)]
