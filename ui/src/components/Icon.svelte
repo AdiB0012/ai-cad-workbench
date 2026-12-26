@@ -51,6 +51,7 @@
     hole: ['M2.5 4.5 8 2l5.5 2.5v7L8 14l-5.5-2.5z'],
     pattern: ['M2.5 2.5h4v4h-4z', 'M9.5 9.5h4v4h-4z'],
     mirror: ['M5.5 4v8l-4-1.5v-5z', 'M10.5 4v8l4-1.5v-5z'],
+    why: ['M6.2 6.4a1.8 1.8 0 1 1 2.7 1.5c-.6.4-.9.7-.9 1.4', 'M8 11.3v.1'],
     library: ['M2.5 2.5h3v11h-3z', 'M5.5 2.5h3v11h-3z', 'M9.6 3.6l2.4-.7 2.8 9.7-2.4.7z'],
     component: ['M4.5 4.5h7v9h-7z', 'M8 4.5v-3M6.5 7v4M9.5 7v4M4.5 13.5H2.5M11.5 13.5h2'],
   } as const;
@@ -78,6 +79,7 @@
     eye: [[8, 8, 2]],
     only: [[8, 8, 4]],
     hole: [[8, 8, 2.5]],
+    why: [[8, 8, 6]],
   };
 
   export type IconName = keyof typeof PATHS;

@@ -10,13 +10,16 @@
   // a parameter (F-102): then a slider changes it, and with it every number
   // in line with it. The core says which numbers those are, also inside the
   // lists. A bought component shows its name, and which of its sizes nobody
-  // has measured (F-414).
+  // has measured (F-414). The sizes the rules engine worked out, such as an
+  // insert's hole, stand below the inputs, and every value has a button that
+  // asks why it is what it is (F-208).
   import { getContext, tick } from 'svelte';
   import type { Actions } from '../lib/actions';
   import { componentTitle, unmeasuredText } from '../lib/component-text';
   import type { CoreState } from '../lib/core-state.svelte';
   import type { EditResult, Size } from '../lib/core';
   import { describe, describeOne, fieldLabel, fieldUnit } from '../lib/edit/describe';
+  import { numberName, sizeText } from '../lib/explain';
   import { fieldText, fieldValue, isScalar, type PropertyRow, propertyRows, setFor } from '../lib/edit/fields';
   import { kindName } from '../lib/gist';
   import { nameProblem, sizeLabel, suggestName } from '../lib/edit/parameters';
@@ -29,6 +32,7 @@
   import EditResultLine from './EditResultLine.svelte';
   import ExpressionField from './ExpressionField.svelte';
   import Icon from './Icon.svelte';
+  import WhyAnswer from './WhyAnswer.svelte';
 
   const core = getContext<CoreState>('core');
   const actions = getContext<Actions>('actions');
@@ -56,6 +60,21 @@
     const held = core.components.components.find((c) => c.id === id)?.spec;
     return { name: note?.name ?? (held ? componentTitle(held) : id), unmeasured: note?.unmeasured ?? [] };
   });
+  /** What the user can ask "Why?" about (F-208): each value of its own, a size in a list, and what the rules engine worked out. */
+  const whys = $derived.by(() => {
+    if (!selection) return [];
+    const { part, feature } = selection;
+    return [
+      ...rows
+        .filter((row) => isScalar(row.value))
+        .map((row) => ({ id: row.path, field: row.path, what: fieldLabel(row.path), value: describeOne(row.path, row.value, part) })),
+      ...inLists.map((size) => ({ id: size.field, field: size.field, what: sizeLabel(size, t), value: size.value })),
+      ...feature.worked.map(({ name, value }) => ({ id: `worked.${name}`, field: name, what: numberName(name), value: sizeText(name, value) })),
+    ];
+  });
+  /** The value whose answer shows, of the feature it was asked about. */
+  let asking = $state<{ feature: string; id: string } | null>(null);
+  const answering = $derived(asking?.feature === key ? asking.id : null);
   const taken = $derived(core.parameters.map((p) => p.name));
   /** The number that is getting a name, with the name so far. */
   let naming = $state<{ feature: string; field: string; name: string } | null>(null);
@@ -110,6 +129,32 @@
     return () => removes.forEach((remove) => remove());
   });
 
+  // Each "Why?" is one too.
+  $effect.pre(() => {
+    const removes = whys.map(({ id, what, value }) =>
+      actions.register({
+        id: `feature.why.${id}`,
+        label: () => 'why.askTitle',
+        params: () => ({ what, value }),
+        pressed: () => answering === id,
+        run: () => {
+          const sel = selection;
+          if (!sel) return;
+          asking = answering === id ? null : { feature: key, id };
+          openPart(core, view, sel.part);
+          view.showTree('features');
+        },
+      }),
+    );
+    return () => removes.forEach((remove) => remove());
+  });
+
+  /** Puts the answer away, and the focus back on the button that asked. */
+  function endWhy(id: string): void {
+    asking = null;
+    panel?.querySelector<HTMLElement>(`[data-action="feature.why.${CSS.escape(id)}"]`)?.focus();
+  }
+
   async function make(event: SubmitEvent): Promise<void> {
     event.preventDefault();
     const sel = selection;
@@ -146,6 +191,22 @@
 
 {#snippet makeButton(size: Size)}
   <ActionButton id={`feature.makeParameter.${size.field}`}><Icon name="slider" size={14} /></ActionButton>
+{/snippet}
+
+{#snippet whyButton(id: string)}
+  <ActionButton id={`feature.why.${id}`}><Icon name="why" size={14} /></ActionButton>
+{/snippet}
+
+{#snippet whyAnswer(id: string)}
+  {@const why = answering === id ? whys.find((one) => one.id === id) : undefined}
+  {#if why && selection}
+    <WhyAnswer
+      id={`feature.${id}`}
+      question={{ part: selection.part, feature: selection.feature.id, field: why.field }}
+      what={`${why.what} ${why.value}`}
+      onclose={() => endWhy(id)}
+    />
+  {/if}
 {/snippet}
 
 {#snippet nameForm(size: Size)}
@@ -210,7 +271,8 @@
         {@const unit = fixed(row) ? '' : fieldUnit(row.path)}
         {@const size = sizeOf(row)}
         <dt title={row.path}>{label}{#if unit}{' '}<span class="unit">({unit})</span>{/if}</dt>
-        <dd class:sized={size}>
+        {@const single = isScalar(row.value)}
+        <dd class:sized={single}>
           {#if !fixed(row)}
             <ExpressionField
               value={fieldText(row.value)}
@@ -229,8 +291,11 @@
               </ol>
             {/if}
           {/if}
-          {#if size}{@render makeButton(size)}{@render nameForm(size)}{/if}
+          {#if size}{@render makeButton(size)}{/if}
+          {#if single}{@render whyButton(row.path)}{/if}
+          {#if size}{@render nameForm(size)}{/if}
         </dd>
+        {#if answering === row.path}<dd class="answer">{@render whyAnswer(row.path)}</dd>{/if}
       {/each}
     </dl>
     {#if inLists.length > 0}
@@ -241,7 +306,23 @@
             <span class="what">{sizeLabel(size, t)}</span>
             <span class="value">{size.value}</span>
             {@render makeButton(size)}
+            {@render whyButton(size.field)}
             {@render nameForm(size)}
+            {@render whyAnswer(size.field)}
+          </li>
+        {/each}
+      </ul>
+    {/if}
+    {#if selection.feature.worked.length > 0}
+      <!-- F-503: the sizes no input holds. Nobody types them, so they are no fields. -->
+      <h5 id="feature-worked">{t('why.workedOut')}</h5>
+      <ul class="sizes" aria-labelledby="feature-worked">
+        {#each selection.feature.worked as size (size.name)}
+          <li title={size.name}>
+            <span class="what">{numberName(size.name)}</span>
+            <span class="value">{sizeText(size.name, size.value)}</span>
+            {@render whyButton(`worked.${size.name}`)}
+            {@render whyAnswer(`worked.${size.name}`)}
           </li>
         {/each}
       </ul>
@@ -365,6 +446,10 @@
     background: var(--card);
     color: inherit;
   }
+  /* The answer takes the whole width below its row. */
+  .answer {
+    grid-column: 1 / -1;
+  }
   .sized,
   .sizes li {
     display: flex;
@@ -373,6 +458,7 @@
     gap: 4px;
   }
   .sized > :global(input),
+  .sized > .fixed,
   .sizes .what {
     flex: 1;
     min-width: 0;

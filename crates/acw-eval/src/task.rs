@@ -43,8 +43,8 @@ pub struct Task {
 /// and AC-02 count, the parts with key sizes to change, the shapes of a
 /// sketch, the assemblies of R2, what only a picture shows, sizes taken from
 /// a part that is there, mounts for bought components, the plan of a whole
-/// project, a part asked for as a file, what the project remembers, and the
-/// harder tasks from the reference car.
+/// project, a part asked for as a file, what the project remembers, why a
+/// value is what it is, and the harder tasks from the reference car.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Group {
@@ -80,6 +80,9 @@ pub enum Group {
     /// click, known in a new conversation, and gone once it is removed
     /// (F-212).
     Memory,
+    /// Why a value that is there is what it is, and who set it: the
+    /// project's own records answer, not the model's memory (F-208).
+    Reasons,
     /// Parts of the reference car (spec section 2): bodywork, longer builds
     /// and two changes each. A second set, harder than the others, so that a
     /// better model or a better prompt still has room to show.
@@ -87,7 +90,7 @@ pub enum Group {
 }
 
 impl Group {
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::Simple,
         Self::Fits,
         Self::PrintFix,
@@ -100,6 +103,7 @@ impl Group {
         Self::Planning,
         Self::Exports,
         Self::Memory,
+        Self::Reasons,
         Self::Car,
     ];
 
@@ -123,6 +127,7 @@ impl Group {
             Self::Planning => "planning",
             Self::Exports => "exports",
             Self::Memory => "memory",
+            Self::Reasons => "reasons",
             Self::Car => "car",
         }
     }

@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex};
 use acw_core::transaction::NoJournal;
 use acw_core::{Author, ChangeSet, Intent, ProjectState, Transactions};
 use acw_tools::log::to_line;
+use acw_tools::tools::check_printability::PrintCheck;
 use acw_tools::{
     ActionLog, Actor, Asked, CommandPath, Context, CoreExecutor, Envelope, ErrorCode, Event,
     Executor, FileActionLog, MemoryLog, Past, Phase, Registry, ReplayPolicy, Request, SetBy, Sinks,
@@ -554,5 +555,99 @@ fn a_replay_does_not_ask_who() {
     assert_eq!(
         path.transactions().state(),
         session.path.transactions().state()
+    );
+}
+
+/// Every way the rules engine sizes a feature, as the part's file holds it.
+fn sized_features() -> Vec<Value> {
+    let hole = |more: Value| {
+        let mut hole = json!({ "type": "hole", "size": "M3" });
+        let more = more.as_object().unwrap().clone();
+        hole.as_object_mut().unwrap().extend(more);
+        hole
+    };
+    let correction = json!({
+        "printer": "bambu-lab-p1s", "material": "pla", "value": "hole_shrink",
+        "per_side": "0.252 mm"
+    });
+    let snap = |end: &str, how: &str| {
+        json!({ "type": "snap_fit", "end": end, "use": how, "length": "15 mm", "width": "6 mm",
+                "undercut": "0.8 mm", "toward": "0 deg", "fit": "loose" })
+    };
+    vec![
+        hole(json!({ "kind": "clearance", "depth": "8 mm" })),
+        hole(json!({ "kind": "tapped" })),
+        hole(json!({ "kind": "heat_insert" })),
+        hole(json!({ "kind": "heat_insert", "fit_correction": correction })),
+        hole(json!({ "kind": "captive_nut" })),
+        hole(json!({ "kind": "bearing_seat", "size": "608" })),
+        json!({ "type": "hole", "kind": "plain", "diameter": "5 mm", "depth": "8 mm",
+                "fit_correction": correction }),
+        json!({ "type": "pin", "end": "hole", "diameter": "4 mm", "length": "6 mm",
+                "fit": "sliding" }),
+        json!({ "type": "alignment_pin", "end": "hole", "diameter": "4 mm", "length": "8 mm",
+                "fit": "press" }),
+        json!({ "type": "dovetail", "end": "slot", "depth": "2 mm", "fit": "sliding",
+                "from": ["-30 mm", "0 mm"], "to": ["30 mm", "0 mm"] }),
+        snap("catch", "once"),
+        snap("hook", "once"),
+        snap("hook", "repeated"),
+        json!({ "type": "split_joint", "end": "socket", "shape": "tongue", "length": "20 mm",
+                "width": "3 mm", "depth": "2 mm", "fit": "sliding" }),
+    ]
+}
+
+/// NF-19: the core answers with names, and the window has its words for each
+/// of them. Its tests (`ui/src/lib/explain.test.ts`) read the core's own
+/// answers here: about every kind of feature the rules engine sizes, and
+/// about the limit of every check.
+#[test]
+fn the_ui_tests_read_the_core_s_own_answers() {
+    let mut state = start();
+    let mut lines = Vec::new();
+    let mut questions = Vec::new();
+    for (n, feature) in sized_features().into_iter().enumerate() {
+        let part = format!("part_{n}");
+        let mut graph = state.part("plate").unwrap().clone();
+        graph["part"] = json!(part);
+        let mut feature = feature;
+        feature["id"] = json!("sized");
+        feature["intent"] = json!("i-1");
+        feature["on"] = json!({ "face": "body.end" });
+        if feature["type"] != "dovetail" {
+            let mut point = json!({ "id": "a", "at": ["0 mm", "0 mm"] });
+            if feature["type"] == "split_joint" {
+                point["toward"] = json!("0 deg");
+            }
+            feature["at"] = json!([point]);
+        }
+        graph["features"].as_array_mut().unwrap().push(feature);
+        state
+            .apply(&ChangeSet::default().set_part(&part, graph))
+            .unwrap();
+        questions.push(json!({ "part": part, "feature": "sized" }));
+    }
+    let checks = PrintCheck::ALL.map(|check| json!({ "part": "plate", "check": check }));
+    questions.extend(checks);
+    let dir = tempfile::tempdir().unwrap();
+    let mut session = Session::open(dir.path(), "a", state, false);
+    for question in questions {
+        let answer = session.why(question.clone());
+        assert!(answer["numbers"].is_array(), "{question}: {answer}");
+        lines.push(format!(
+            "  {}",
+            json!({ "asked": question, "answer": answer })
+        ));
+    }
+    let text = format!("[\n{}\n]\n", lines.join(",\n"));
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ui/src/lib/explained.json");
+    if std::env::var_os("ACW_UPDATE_SCHEMAS").is_some() {
+        std::fs::write(&path, &text).unwrap();
+    }
+    let committed = std::fs::read_to_string(&path).unwrap_or_default();
+    assert!(
+        committed == text,
+        "{} is out of date: run ACW_UPDATE_SCHEMAS=1 cargo test -p acw-tools",
+        path.display()
     );
 }

@@ -48,8 +48,9 @@ test('each part shows its checks against its target with a green badge', async (
     await expect(row).toContainText('Overhangs');
     await expect(row).toContainText('Nothing hangs free more than 45° from vertical.');
     await expect(row).toContainText('Pass');
-    // A passing check names no faces, so it has nothing to show.
-    await expect(row.getByRole('button')).toHaveCount(0);
+    // A passing check names no faces, so it has nothing to show. Its limit
+    // still has a reason (F-208).
+    await expect(row.getByRole('button')).toHaveText(['Why?']);
     const wall = part(page, id).locator('li[data-check="min_wall"]');
     await expect(wall).toHaveAttribute('data-status', 'pass');
     await expect(wall).toContainText('Minimum wall');
@@ -482,7 +483,7 @@ test('two clicks fix a finding: Fix… previews the first fix, and Apply takes i
   await openGearbox(page);
   await withWideHoles(page);
   const row = part(page, 'motor_mount').locator('li[data-check="horizontal_hole"]');
-  await expect(row.getByRole('button')).toHaveText(['Show', 'Fix…', 'Accept…']);
+  await expect(row.getByRole('button')).toHaveText(['Why?', 'Show', 'Fix…', 'Accept…']);
   // What passes has nothing to fix.
   await expect(part(page, 'spur_gear').getByRole('button', { name: 'Fix…' })).toHaveCount(0);
   await row.getByRole('button', { name: 'Fix…' }).click();
