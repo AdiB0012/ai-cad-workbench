@@ -1742,6 +1742,7 @@ impl Executor for Routed<'_> {
     fn run(&self, call: &Call, ctx: &Context, model: &ProjectState) -> Result<Outcome, ToolError> {
         match call {
             Call::Measure(input) => self.gate.borrow_mut().measure_part(model, input),
+            Call::MeasureCut(input) => self.gate.borrow_mut().measure_cut(model, input),
             Call::FindFaces(input) => self.gate.borrow_mut().find_faces(model, input),
             Call::Export(input) => self.gate.borrow_mut().export_part(model, input),
             Call::ExportSlicer3mf(input) => self.gate.borrow_mut().export_slicer_part(model, input),

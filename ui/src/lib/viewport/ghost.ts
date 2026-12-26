@@ -197,6 +197,11 @@ export class GhostLayer {
     return body?.group.visible ? body : null;
   }
 
+  /** The bodies it shows, for the cut of the section view (F-109). */
+  cuttable(): { key: string; group: Group; mesh: Mesh; parsed: ParsedMesh }[] {
+    return [...this.bodies].filter(([, { group }]) => group.visible).map(([key, { group, mesh, parsed }]) => ({ key, group, mesh, parsed }));
+  }
+
   /** How many of them wait for a rebuild, for tests. */
   get waiting(): number {
     return this.shown().filter((b) => b.waiting).length;
