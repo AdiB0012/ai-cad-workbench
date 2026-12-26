@@ -31,13 +31,14 @@ use crate::envelope::{FeatureAt, Outcome, Warning};
 use crate::error::ToolError;
 use crate::fit_feedback::{FIT_CORRECTION, keep_correction};
 use crate::policy::Context;
+use crate::references;
 use crate::registry::{Tool, read_fields, read_input};
 use crate::tools::set_feature::SetFeatureInput;
 use crate::tools::split_joint::SplitJointInput;
 use crate::tools::{
     AddExtrude, AddHole, add_alignment_pin, add_boolean, add_chamfer, add_component, add_dovetail,
-    add_fillet, add_loft, add_mirror, add_pattern, add_pin, add_revolve, add_shell, add_sketch,
-    add_snap_fit, add_standard_part, add_sweep, add_text,
+    add_fillet, add_import, add_loft, add_mirror, add_pattern, add_pin, add_revolve, add_shell,
+    add_sketch, add_snap_fit, add_standard_part, add_sweep, add_text,
 };
 
 /// `move_after` this, and the feature moves to the start of the part.
@@ -111,7 +112,7 @@ pub fn set_feature(
     if let Some(named) = named {
         change = component::taken(change, model, library, named)?;
     }
-    change = component::without_unused(change, model);
+    change = references::without_unused(component::without_unused(change, model), model);
     if let Some(intent) = &input.intent {
         change = change.add_intent(
             &edit_record(model, part, id),
@@ -263,7 +264,7 @@ pub(crate) fn apply_set(
 /// The feature types whose inputs `set` can change: every type of Appendix
 /// B, 4.3. Each has an add tool, but a split part's joint, whose two ends
 /// `add_joint` writes.
-pub const SETTABLE: [&str; 20] = [
+pub const SETTABLE: [&str; 21] = [
     "sketch",
     "extrude",
     "revolve",
@@ -278,6 +279,7 @@ pub const SETTABLE: [&str; 20] = [
     "hole",
     "standard_part",
     "component",
+    "import",
     "pin",
     "alignment_pin",
     "dovetail",
@@ -312,6 +314,7 @@ fn read_as(kind: &str, input: &Value) -> Result<Value, ToolError> {
         "hole" => read::<AddHole>(input),
         "standard_part" => read::<add_standard_part::AddStandardPart>(input),
         "component" => read::<add_component::AddComponent>(input),
+        "import" => read::<add_import::AddImport>(input),
         "pin" => read::<add_pin::AddPin>(input),
         "alignment_pin" => read::<add_alignment_pin::AddAlignmentPin>(input),
         "dovetail" => read::<add_dovetail::AddDovetail>(input),

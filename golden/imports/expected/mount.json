@@ -1,0 +1,217 @@
+{
+  "bodies": {
+    "cap": {
+      "area_centre_mm": [
+        10.0,
+        0.0,
+        32.0
+      ],
+      "area_inertia_mm4": [
+        22669.372614,
+        22669.372614,
+        44055.928228,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "area_mm2": 746.128255,
+      "bbox_mm": {
+        "max": [
+          20.0,
+          10.0,
+          33.0
+        ],
+        "min": [
+          0.0,
+          -10.0,
+          31.0
+        ],
+        "size": [
+          20.0,
+          20.0,
+          2.0
+        ]
+      },
+      "centre_mm": [
+        10.0,
+        0.0,
+        32.0
+      ],
+      "edges": 6,
+      "faces": 4,
+      "inertia_mm5": [
+        15842.953577,
+        15842.953577,
+        31293.208073,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "names": {
+        "cap.end": 1,
+        "cap.side[bore]": 1,
+        "cap.side[rim]": 1,
+        "cap.start": 1
+      },
+      "solids": 1,
+      "volume_mm3": 589.048623
+    },
+    "main": {
+      "area_centre_mm": [
+        0.0,
+        0.0,
+        2.5
+      ],
+      "area_inertia_mm4": [
+        965416.666667,
+        2012083.333333,
+        2913333.333333,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "area_mm2": 5800.0,
+      "bbox_mm": {
+        "max": [
+          30.0,
+          20.0,
+          5.0
+        ],
+        "min": [
+          -30.0,
+          -20.0,
+          0.0
+        ],
+        "size": [
+          60.0,
+          40.0,
+          5.0
+        ]
+      },
+      "centre_mm": [
+        0.0,
+        0.0,
+        2.5
+      ],
+      "edges": 12,
+      "faces": 6,
+      "inertia_mm5": [
+        1625000.0,
+        3625000.0,
+        5200000.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "names": {
+        "plate.end": 1,
+        "plate.side[outline.east]": 1,
+        "plate.side[outline.north]": 1,
+        "plate.side[outline.south]": 1,
+        "plate.side[outline.west]": 1,
+        "plate.start": 1
+      },
+      "solids": 1,
+      "volume_mm3": 12000.0
+    }
+  },
+  "features": [
+    {
+      "faces_made": [],
+      "id": "plate_outline"
+    },
+    {
+      "faces_made": [
+        "plate.end",
+        "plate.side[outline.east]",
+        "plate.side[outline.north]",
+        "plate.side[outline.south]",
+        "plate.side[outline.west]",
+        "plate.start"
+      ],
+      "id": "plate"
+    },
+    {
+      "faces_made": [],
+      "id": "motor"
+    },
+    {
+      "faces_made": [],
+      "id": "cap_outline"
+    },
+    {
+      "faces_made": [
+        "cap.end",
+        "cap.side[bore]",
+        "cap.side[rim]",
+        "cap.start"
+      ],
+      "id": "cap"
+    }
+  ],
+  "part": "mount",
+  "references": [
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "feature": "motor",
+      "kind": "plane",
+      "reference": "plate.end"
+    },
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "feature": "cap_outline",
+      "kind": "plane",
+      "reference": "motor.face[4]"
+    }
+  ],
+  "standard_parts": {
+    "motor": {
+      "bbox_mm": {
+        "max": [
+          24.0,
+          14.0,
+          43.0
+        ],
+        "min": [
+          -4.0,
+          -14.0,
+          5.0
+        ],
+        "size": [
+          28.0,
+          28.0,
+          38.0
+        ]
+      },
+      "faces": 14,
+      "imported": true,
+      "names": {
+        "motor.face[10]": 1,
+        "motor.face[11]": 1,
+        "motor.face[12]": 1,
+        "motor.face[13]": 1,
+        "motor.face[14]": 1,
+        "motor.face[1]": 1,
+        "motor.face[2]": 1,
+        "motor.face[3]": 1,
+        "motor.face[4]": 1,
+        "motor.face[5]": 1,
+        "motor.face[6]": 1,
+        "motor.face[7]": 1,
+        "motor.face[8]": 1,
+        "motor.face[9]": 1
+      },
+      "solids": 1
+    }
+  }
+}

@@ -14,15 +14,16 @@
 
   let {
     title,
-    part,
+    part = null,
     onpart,
     oncancel,
     lead,
     children,
   }: {
     title: string;
-    /** The part the form works on, or `null` until the user picks one. Left out by a form that makes a part. */
+    /** The part the form works on, or `null` until the user picks one. */
     part?: string | null;
+    /** Works on another part. A form without it makes a part, asks for one itself, or needs none. */
     onpart?: (part: string) => void;
     /** The user's way out of the form. */
     oncancel: () => void;
@@ -67,7 +68,7 @@
   <h2 id="design-form-title">{title}</h2>
   <div class="body">
     {@render lead?.()}
-    {#if part !== undefined && (core.parts.length > 1 || part === null)}
+    {#if onpart && (core.parts.length > 1 || part === null)}
       <div class="part">
         <label for="design-part">{t('design.part')}</label>
         <select id="design-part" bind:this={partSelect} value={part ?? ''} onchange={(event) => onpart?.(event.currentTarget.value)}>

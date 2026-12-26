@@ -8,13 +8,12 @@
   // (AC-23). A refusal shows here and the form stays open.
   import { getContext, onMount, tick, untrack } from 'svelte';
   import type { Actions } from '../lib/actions';
-  import type { EditCall, EditResult } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
-  import { Coalescer } from '../lib/edit/coalesce';
   import { t, type MessageKey } from '../lib/i18n/index.svelte';
   import { partName, readable } from '../lib/names.svelte';
   import { optionName } from '../lib/menu/actions';
   import { lockedBy } from '../lib/menu/design-bar';
+  import { Draft } from '../lib/menu/draft.svelte';
   import type { EditMenu } from '../lib/menu/edit-menu.svelte';
   import { targetIn } from '../lib/menu/forms';
   import {
@@ -54,45 +53,15 @@
 
   /** The faces picked in the view, and the one of them a shape can lie on. */
   const picks = $derived(part ? targetIn(part, core.selectedRefs, core.meshes) : null);
-  const face = $derived.by(() => {
-    const only = picks?.references.length === 1 ? picks.references[0]! : null;
-    if (!part || !only || !('face' in only)) return null;
-    return (menu.flat?.({ part: part.id, face: only.face }) ?? true) ? only : null;
-  });
+  const face = $derived(picks && menu.flatFace(picks));
   const target = $derived<ShapeTarget | null>(part && picks ? { part: part.id, body: picks.body, face } : null);
   const values = $derived(target && part ? startShape(typed, target, part.features, (shape) => t(`shape.${shape}`)) : null);
   const calls = $derived(target && values ? shapeCalls(values, target, core.parameters.map((p) => p.name)) : null);
-  const key = $derived(calls && JSON.stringify(calls));
   const locked = $derived(lockedBy(core));
 
-  /** The form is gone, such as after a change of mode: a late answer shows nowhere. */
-  let gone = false;
-  /** The core's newest answer, the calls it is about, or `null` for its result when they did not reach a tool. */
-  let answer = $state.raw<{ key: string; result: EditResult | null } | null>(null);
-  const shown = $derived(answer && answer.key === key ? answer : null);
-
-  const live = new Coalescer<string>(async (asked) => {
-    const draft = await core.previewAll(JSON.parse(asked) as EditCall[]);
-    if (gone || menu.sending || asked !== key) return;
-    // A sketch alone changes nothing the view draws.
-    menu.draft = (values?.then !== 'sketch' && draft?.preview) || null;
-    answer = draft && { key: asked, result: draft.result };
-  });
-  $effect(() => {
-    // The ghost follows the fields, and the model below them. While the
-    // form's own calls are made, it stays until the part shows them.
-    void core.project?.revision;
-    const [asked, sending] = [locked === null ? key : null, menu.sending];
-    untrack(() => {
-      if (sending) return;
-      if (asked) {
-        live.push(asked);
-      } else {
-        live.drop();
-        menu.draft = null;
-      }
-    });
-  });
+  // A sketch alone changes nothing the view draws.
+  const draft = new Draft(core, menu, () => calls, (preview) => (values?.then === 'sketch' ? null : preview));
+  const shown = $derived(draft.shown);
 
   // A flat face picked in the view is where the shape goes, and its part the
   // one to work on. "Add a shape…" for what is selected already says so again.
@@ -150,22 +119,12 @@
   }
 
   async function apply(): Promise<void> {
-    if (!calls || !key || !part || menu.sending || locked !== null) return;
-    const [sent, at, id] = [key, part.id, values!.id.trim()];
-    const label = t('edit.add', { feature: `${partName(at)} · ${readable(id)}` });
-    menu.sending = true;
-    live.drop();
-    const [first, ...more] = calls;
-    const result = more.length === 0 ? await core.edit(first!.tool, first!.input, label) : await core.editAll(calls, label);
-    menu.sending = false;
-    if (gone) return;
-    if (result?.ok) {
-      // The new feature is picked, so its properties show what changed.
-      core.select(at, id);
-      close();
-    } else {
-      answer = { key: sent, result };
-    }
+    if (!part || !values) return;
+    const [at, id] = [part.id, values.id.trim()];
+    if (!(await draft.send(t('edit.add', { feature: `${partName(at)} · ${readable(id)}` })))) return;
+    // The new feature is picked, so its properties show what changed.
+    core.select(at, id);
+    close();
   }
 
   $effect.pre(() => {
@@ -174,7 +133,7 @@
         id: 'design.sketch.apply',
         label: () => 'form.add',
         palette: false,
-        enabled: () => calls !== null && !menu.sending && locked === null,
+        enabled: () => draft.ready,
         why: () => locked,
         run: () => void apply(),
       }),
@@ -183,14 +142,7 @@
     return () => removes.forEach((remove) => remove());
   });
 
-  onMount(() => {
-    focus();
-    return () => {
-      gone = true;
-      live.drop();
-      menu.draft = null;
-    };
-  });
+  onMount(focus);
 
   function onkeydown(event: KeyboardEvent): void {
     if (event.key === 'Enter' && !event.isComposing && event.target instanceof HTMLInputElement) {

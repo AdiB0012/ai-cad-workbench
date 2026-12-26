@@ -358,6 +358,7 @@ mod tests {
                 triangles: 12,
                 faces: names(faces),
                 edges: edges.to_vec(),
+                open: false,
             }],
             error: None,
         }]
@@ -585,6 +586,7 @@ mod tests {
                 triangles: 12,
                 faces: names(faces),
                 edges: Vec::new(),
+                open: false,
             }],
             error: None,
         };

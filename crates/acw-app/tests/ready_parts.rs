@@ -102,6 +102,7 @@ impl Run {
 fn filled(
     recipe: &Recipe,
     run: Run,
+    typed: bool,
     path: &CommandPath,
     library: &[Component],
 ) -> BTreeMap<String, ReadyValue> {
@@ -117,8 +118,7 @@ fn filled(
         ) else {
             continue;
         };
-        // What the library or another part gives stays as it is.
-        if now.origin == Origin::Given {
+        if now.origin == Origin::Given && !typed {
             continue;
         }
         let value = match (&field.ask, now.range_mm) {
@@ -148,9 +148,14 @@ fn faults(recipe: &Recipe, path: &mut CommandPath, library: &[Component]) -> Vec
         let target = json!({ "printer": "bambu-lab-p1s", "material": material });
         assert!(hand(path, "set_target", &target).ok);
         let mut seen = Vec::new();
-        for run in &runs {
+        // What the library or another part gives stays as it is, and is then
+        // typed over like any other field.
+        for (typed, run) in [false, true]
+            .into_iter()
+            .flat_map(|typed| runs.iter().map(move |run| (typed, run)))
+        {
             // A bound can follow the fit table, so each material has its own.
-            let values = filled(recipe, *run, path, library);
+            let values = filled(recipe, *run, typed, path, library);
             if seen.contains(&values) {
                 continue;
             }

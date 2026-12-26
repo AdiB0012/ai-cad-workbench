@@ -3,8 +3,9 @@
   // sections that open and close, each with its count. The parts, one line
   // each; the bought parts of the whole project; then the features and the
   // prints (F-903) of the part that is open, which is the one last in view;
-  // the parameters (F-102); and what the user decided for all of it (F-212). It shows the core's slices as they are, and
-  // the window remembers what is folded away. Assemble mode and Print prep
+  // the parameters (F-102); the files the user brought in (F-700); and what
+  // the user decided for all of it (F-212). It shows the core's slices as
+  // they are, and the window remembers what is folded away. Assemble mode and Print prep
   // fold the tree away below their own lists; folded, its actions stay in
   // the palette. Assemble mode has the bought parts in its list, and Print
   // prep the prints beside the assistant.
@@ -20,6 +21,7 @@
   import ParameterList from './ParameterList.svelte';
   import PartList from './PartList.svelte';
   import PartPrints from './PartPrints.svelte';
+  import ReferenceList from './ReferenceList.svelte';
 
   const core = getContext<CoreState>('core');
   const view = getContext<View>('view');
@@ -57,6 +59,7 @@
     <FeatureList />
     {#if prints}<PartPrints section />{/if}
     <ParameterList />
+    <ReferenceList />
     <DecisionList />
   </div>
 {:else}

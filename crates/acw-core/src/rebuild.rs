@@ -28,16 +28,18 @@ use crate::error::Error;
 use crate::expr::parse;
 use crate::fits::{ArmUse, FitPoint, FitSize, FitUse, Fits};
 use crate::graph::{
-    AlignmentPin, AxisRef, BaseAxis, BasePlane, BasePlaneRef, Boolean, BooleanOperation, Chamfer,
-    Circle, CircleEntity, Component, Count, CrossPartRef, Direction, Dovetail, DovetailEnd, Entity,
-    Expect, Extrude, FaceRef, Feature, Fillet, FitClass, FitCorrection, Hole, HoleAt, HoleKind,
-    HolePoint, Loft, MAIN_BODY, Mirror, NamedEdgeRef, Operation, PartGraph, Pattern, Pin, PinEnd,
-    PlaneRef, Point, Polygon, Rect, Revolve, Roof, RoofShape, SCHEMA_VERSION, Shell,
-    ShellDirection, Sketch, Slot, SlotRun, SnapEnd, SnapFit, SplitEnd, SplitJoint, SplitShape,
-    StandardAt, StandardPart, Sweep, Text, TextStyle, Up,
+    self, AlignmentPin, AxisRef, BaseAxis, BasePlane, BasePlaneRef, Boolean, BooleanOperation,
+    Chamfer, Circle, CircleEntity, Component, Count, CrossPartRef, Direction, Dovetail,
+    DovetailEnd, Entity, Expect, Extrude, FaceRef, Feature, FileUnit, Fillet, FitClass,
+    FitCorrection, Hole, HoleAt, HoleKind, HolePoint, Import, Loft, MAIN_BODY, Mirror,
+    NamedEdgeRef, Operation, PartGraph, Pattern, Pin, PinEnd, PlaneRef, Point, Polygon, Rect,
+    Revolve, Roof, RoofShape, SCHEMA_VERSION, Shell, ShellDirection, Sketch, Slot, SlotRun,
+    SnapEnd, SnapFit, SplitEnd, SplitJoint, SplitShape, StandardAt, StandardPart, Sweep, Text,
+    TextStyle, Up,
 };
 use crate::names::{FaceName, Key, Role, Tail, is_identifier};
 use crate::params::Evaluation;
+use crate::reference::Format;
 use crate::shape::{self, Across, Curve};
 use crate::standard;
 use crate::state::ProjectState;
@@ -93,26 +95,55 @@ pub fn request(graph: &PartGraph, values: &Evaluation) -> Result<Value, Error> {
     let fits = Fits::Missing(
         "the request is made outside a project, so the part has no manufacturing target".into(),
     );
-    build(graph, values, &fits, &Pinned::new()).map(|b| b.request)
+    build(graph, values, &fits, &Pinned::default()).map(|b| b.request)
 }
 
-/// The components `components.lock` pins, by id, each read or with why it
-/// cannot be (F-402).
-pub type Pinned = BTreeMap<String, Result<component::Spec, String>>;
+/// What a part takes from the project beside its parameters and its target.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pinned {
+    /// The components `components.lock` pins, by id, each read or with why
+    /// it cannot be (F-402).
+    pub components: BTreeMap<String, Result<component::Spec, String>>,
+    /// The files `references.lock` lists, by their names in `references/`
+    /// (F-700).
+    pub files: BTreeSet<String>,
+    /// The project's scale, for the files of a thing at its real size
+    /// (F-103).
+    pub scale: f64,
+}
 
-/// The pinned components that `graph` places. What the lock does not have
-/// is left out: the rebuild says so.
+impl Default for Pinned {
+    fn default() -> Self {
+        Self {
+            components: BTreeMap::new(),
+            files: BTreeSet::new(),
+            scale: 1.0,
+        }
+    }
+}
+
+/// What `graph` takes from the project: the components and files it places.
+/// What a lock does not have is left out: the rebuild says so.
 fn pinned(state: &ProjectState, graph: &PartGraph) -> Pinned {
-    graph
-        .features
-        .iter()
-        .filter_map(|feature| match feature {
-            Feature::Component(f) => Some(f.component.as_str()),
-            _ => None,
-        })
-        .filter_map(|id| Some((id, state.component(id)?)))
-        .map(|(id, spec)| (id.to_string(), component::pinned(id, spec)))
-        .collect()
+    let mut pinned = Pinned {
+        scale: state.scale(),
+        ..Pinned::default()
+    };
+    for feature in &graph.features {
+        match feature {
+            Feature::Component(f) => {
+                if let Some(spec) = state.component(&f.component) {
+                    let spec = component::pinned(&f.component, spec);
+                    pinned.components.insert(f.component.clone(), spec);
+                }
+            }
+            Feature::Import(f) if state.reference(&f.file).is_some() => {
+                pinned.files.insert(f.file.clone());
+            }
+            _ => {}
+        }
+    }
+    pinned
 }
 
 /// A part's `rebuild_part` request, and what its target decided: the
@@ -131,14 +162,15 @@ pub struct Build {
 
 /// The `rebuild_part` parameters for `graph`, with `values` from the
 /// project's parameters, `fits` for the features that take their numbers
-/// from the fit table (F-503), and the project's `components` (F-407).
+/// from the fit table (F-503), and what the project has `pinned` for it: its
+/// components and its files (F-407, F-700).
 pub fn build(
     graph: &PartGraph,
     values: &Evaluation,
     fits: &Fits,
-    components: &Pinned,
+    pinned: &Pinned,
 ) -> Result<Build, Error> {
-    let mut r = Resolver::new(graph, values, fits, components)?;
+    let mut r = Resolver::new(graph, values, fits, pinned)?;
     let mut features = Vec::new();
     for (at, feature) in graph.features.iter().enumerate() {
         let common = feature.common();
@@ -161,6 +193,7 @@ pub fn build(
             Feature::Hole(f) => r.hole(f)?,
             Feature::StandardPart(f) => r.standard_part(f)?,
             Feature::Component(f) => r.component(f)?,
+            Feature::Import(f) => r.import(f)?,
             Feature::Pin(f) => r.pin(&PinView::joint(f))?,
             Feature::AlignmentPin(f) => r.pin(&PinView::alignment(f))?,
             Feature::Dovetail(f) => r.dovetail(f)?,
@@ -382,7 +415,7 @@ pub fn shape_key(request: &Value) -> String {
 /// a feature that counts names a face of it, such as a sketch on a
 /// bearing's top. A bought component is a reference too, and counts once a
 /// feature that counts uses it, such as holes at its mounting points
-/// (F-404). How the part lies on the plate turns the finished part
+/// (F-404). The same holds for an imported file (F-700). How the part lies on the plate turns the finished part
 /// and changes nothing of it, so it does not count either (F-506).
 pub fn version(request: &Value) -> String {
     let mut made = as_modeled(request);
@@ -404,13 +437,13 @@ pub fn version(request: &Value) -> String {
 }
 
 /// The ids of the features that place references and nothing else: standard
-/// parts and components, and the patterns and mirrors of nothing but them.
+/// parts, components and imported files, and the patterns and mirrors of nothing but them.
 /// It reads the features of a graph as well as those of a request.
 pub fn standard_features(features: &[Value]) -> BTreeSet<String> {
     let mut standard: BTreeSet<String> = BTreeSet::new();
     for feature in features {
         let only = match text(feature, "type") {
-            Some("standard_part" | "component") => true,
+            Some("standard_part" | "component" | "import") => true,
             Some("pattern" | "mirror") => feature
                 .get("features")
                 .and_then(Value::as_array)
@@ -800,8 +833,8 @@ struct Resolver<'g> {
     /// The features resolved so far that place references and nothing else
     /// ([`standard_features`]). They work on no body.
     standard: BTreeSet<&'g str>,
-    /// The project's components, by their library ids (F-402).
-    components: &'g Pinned,
+    /// What the project holds for the part (F-402, F-700).
+    pinned: &'g Pinned,
 }
 
 impl<'g> Resolver<'g> {
@@ -809,7 +842,7 @@ impl<'g> Resolver<'g> {
         graph: &'g PartGraph,
         values: &'g Evaluation,
         fits: &'g Fits,
-        components: &'g Pinned,
+        pinned: &'g Pinned,
     ) -> Result<Self, Error> {
         if graph.schema_version != SCHEMA_VERSION {
             return Err(Error::BadPart {
@@ -830,7 +863,7 @@ impl<'g> Resolver<'g> {
             arm_uses: Vec::new(),
             fit_points: Vec::new(),
             standard: BTreeSet::new(),
-            components,
+            pinned,
         };
         // Rule 1: ids are identifiers and unique.
         let mut bodies = BTreeSet::new();
@@ -1079,6 +1112,7 @@ impl<'g> Resolver<'g> {
             Feature::Hole(f) => return self.hole_faces(f, name),
             Feature::StandardPart(f) => return self.standard_faces(f, name),
             Feature::Component(f) => return self.component_faces(f, name),
+            Feature::Import(_) => return Self::import_faces(name),
             Feature::Pin(f) => return self.pin_faces(&PinView::joint(f), name),
             Feature::AlignmentPin(f) => return self.pin_faces(&PinView::alignment(f), name),
             Feature::Dovetail(f) => return Self::dovetail_faces(f, name),
@@ -1430,7 +1464,7 @@ impl<'g> Resolver<'g> {
     /// holes. Without the spec nothing can be said: the rebuild then says
     /// that `components.lock` does not have it.
     fn component_faces(&self, f: &Component, name: &FaceName) -> Result<(), String> {
-        let Some(Ok(spec)) = self.components.get(&f.component) else {
+        let Some(Ok(spec)) = self.pinned.components.get(&f.component) else {
             return Ok(());
         };
         let solid = spec.solid().map_err(|e| e.to_string())?;
@@ -1444,14 +1478,27 @@ impl<'g> Resolver<'g> {
         }
     }
 
-    /// Whether `name` is a face of a standard part or a component, or of a
-    /// copy of one. They are references: they stand beside the bodies.
+    /// An imported file's names: `f.face[n]`, by the face's place in the
+    /// file (F-700). How many it has is known once the worker has read it,
+    /// which then finds a number past the last one missing.
+    fn import_faces(name: &FaceName) -> Result<(), String> {
+        match (&name.key, &name.tail) {
+            (None, Tail::Role(Role::FaceNumber(_))) => Ok(()),
+            _ => Err("an imported file makes face[<number>], counted from 1".into()),
+        }
+    }
+
+    /// Whether `name` is a face of a standard part, a component or an
+    /// imported file, or of a copy of one. They are references: they stand beside the bodies.
     fn is_standard(&self, name: &FaceName) -> bool {
         match &name.tail {
             Tail::Copy(inner) => self.is_standard(inner),
             Tail::Role(_) => matches!(
                 self.index.get(name.feature.as_str()),
-                Some((_, Feature::StandardPart(_) | Feature::Component(_)))
+                Some((
+                    _,
+                    Feature::StandardPart(_) | Feature::Component(_) | Feature::Import(_)
+                ))
             ),
         }
     }
@@ -1597,7 +1644,7 @@ impl<'g> Resolver<'g> {
         let roles = split::roles(f.shape, f.end);
         let made = |role: &Role| match role {
             Role::Side(side) => roles.contains(&format!("side[{side}]").as_str()),
-            Role::Face | Role::FaceOf(_) | Role::Inner(_) => false,
+            Role::Face | Role::FaceOf(_) | Role::FaceNumber(_) | Role::Inner(_) => false,
             role => roles.contains(&role.word()),
         };
         match (&name.key, &name.tail) {
@@ -3194,38 +3241,112 @@ impl<'g> Resolver<'g> {
             ));
         }
         self.standard.insert(id);
-        let on = match &f.on {
-            PlaneRef::Base(base) => self.base_plane(id, "on", base)?,
-            PlaneRef::Face(face) => self.face(id, "on.face", face)?,
-        };
+        let mut out = self.stands(
+            id,
+            "component",
+            (&f.on, &f.at, &f.turn, &f.offset),
+            f.reverse,
+        )?;
         let solid = self
             .spec(id, "component", f)?
             .solid()
             .map_err(|e| self.error(id, "component", e.to_string()))?;
-        let turn = match &f.turn {
+        out["solid"] = json!(solid);
+        Ok(out)
+    }
+
+    /// The request of a reference that stands on a plane: its type and
+    /// where it is, from its `on`, `at`, `turn` and `offset`.
+    fn stands(
+        &mut self,
+        id: &str,
+        kind: &str,
+        (on, at, turn, offset): (
+            &'g PlaneRef,
+            &Option<Point>,
+            &Option<graph::Quantity>,
+            &Option<graph::Quantity>,
+        ),
+        reverse: bool,
+    ) -> Result<Value, Error> {
+        let on = match on {
+            PlaneRef::Base(base) => self.base_plane(id, "on", base)?,
+            PlaneRef::Face(face) => self.face(id, "on.face", face)?,
+        };
+        let turn = match turn {
             Some(source) => self
                 .quantity(id, "turn", source, Dimension::ANGLE)?
                 .rem_euclid(FULL_TURN_DEG),
             None => 0.0,
         };
-        let offset = match &f.offset {
+        let offset = match offset {
             Some(source) => self.quantity(id, "offset", source, Dimension::LENGTH)?,
             None => 0.0,
         };
-        let at = match &f.at {
+        let at = match at {
             Some(at) => self.place(id, "at", at)?,
             None => [0.0, 0.0],
         };
         Ok(json!({
-            "id": id, "type": "component", "on": on, "at_mm": at,
-            "turn_deg": turn, "offset_mm": offset, "reverse": f.reverse, "solid": solid,
+            "id": id, "type": kind, "on": on, "at_mm": at,
+            "turn_deg": turn, "offset_mm": offset, "reverse": reverse,
         }))
+    }
+
+    /// An imported file (F-700, F-704): which file, how large it is made,
+    /// and where it stands. It works on no body, as a component. The
+    /// worker reads the file where the part is shown; its scale is finished
+    /// here (AD-04).
+    fn import(&mut self, f: &'g Import) -> Result<Value, Error> {
+        let id = f.id.as_str();
+        if f.body.is_some() {
+            return Err(self.error(
+                id,
+                "body",
+                "an imported file is a reference and belongs to no body; leave body out",
+            ));
+        }
+        self.standard.insert(id);
+        let mut out = self.stands(id, "import", (&f.on, &f.at, &f.turn, &f.offset), f.reverse)?;
+        // What the file is stands in its name. Nothing here quotes a name
+        // the rules do not allow: it came with the project's files (NF-12).
+        let format = match Format::of(&f.file) {
+            Some(format) if !format.is_image() => format,
+            _ => {
+                return Err(self.slip(
+                    id,
+                    "file",
+                    "a file is named by its SHA-256 and step or stl",
+                ));
+            }
+        };
+        if !self.pinned.files.contains(&f.file) {
+            return Err(self.error(
+                id,
+                "file",
+                "references.lock does not list this file; bring it in again",
+            ));
+        }
+        if f.unit.is_some() && format != Format::Stl {
+            return Err(self.slip(
+                id,
+                "unit",
+                "only an STL file takes a unit; a STEP file says its own",
+            ));
+        }
+        let unit = f.unit.map_or(1.0, FileUnit::mm);
+        let scale = if f.full_size { self.pinned.scale } else { 1.0 };
+        out["file"] = json!(f.file);
+        out["scale"] = json!(unit * scale);
+        out["up"] = json!(f.up.unwrap_or_default().name());
+        out["origin"] = json!(f.origin.unwrap_or_default());
+        Ok(out)
     }
 
     /// The spec of the component that feature `f` places. An error names
     /// `field` of feature `id`, which asks for it.
     fn spec(&self, id: &str, field: &str, f: &Component) -> Result<&'g component::Spec, Error> {
-        match self.components.get(&f.component) {
+        match self.pinned.components.get(&f.component) {
             Some(Ok(spec)) => Ok(spec),
             Some(Err(why)) => Err(self.error(id, field, why.clone())),
             None => Err(self.error(
@@ -3327,6 +3448,16 @@ impl<'g> Resolver<'g> {
                     ),
                 });
             }
+            if let Feature::Import(_) = feature {
+                return Err(self.error(
+                    id,
+                    &field,
+                    format!(
+                        "{target:?} is an imported file, which is not copied; place each one \
+                         with a feature of its own"
+                    ),
+                ));
+            }
             if let Feature::Component(_) = feature {
                 return Err(self.error(
                     id,
@@ -3349,7 +3480,8 @@ impl<'g> Resolver<'g> {
                 Feature::Hole(_) | Feature::Pattern(_) | Feature::Mirror(_) => None,
                 Feature::Pin(_) | Feature::AlignmentPin(_) | Feature::Dovetail(_) => None,
                 Feature::SnapFit(_) | Feature::SplitJoint(_) => None,
-                Feature::StandardPart(_) | Feature::Component(_) | Feature::Text(_) => None,
+                Feature::StandardPart(_) | Feature::Component(_) => None,
+                Feature::Import(_) | Feature::Text(_) => None,
                 other => {
                     return Err(self.error(
                         id,

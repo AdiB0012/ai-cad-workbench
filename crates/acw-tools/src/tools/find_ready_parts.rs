@@ -1,5 +1,5 @@
 //! `find_ready_parts@1`: the ready-made parts and what each asks (ACW-150;
-//! Appendix A, 2.37). The model reads here which fields a part takes and
+//! Appendix A, 2.38). The model reads here which fields a part takes and
 //! what they may be, so it never guesses a value the form refuses. The
 //! window reads its form here too, with the values typed so far: what a
 //! field may be can depend on the others.

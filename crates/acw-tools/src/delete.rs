@@ -41,6 +41,7 @@ use crate::envelope::{FeatureAt, Outcome, Warning};
 use crate::error::ToolError;
 use crate::geometry::feature_of;
 use crate::policy::Context;
+use crate::references;
 use crate::target::without_unused;
 use crate::tools::delete_feature::DeleteFeatureInput;
 use crate::tools::delete_part::{DeletePartInput, DeletedPartMeasure};
@@ -117,7 +118,7 @@ pub fn delete_feature(
     }
 
     let change = ChangeSet::default().set_part(part, graph);
-    let mut change = component::without_unused(change, model);
+    let mut change = references::without_unused(component::without_unused(change, model), model);
     if let Some(intent) = &input.intent {
         change = change.add_intent(
             &edit_record(model, part, id),
@@ -186,6 +187,7 @@ pub fn delete_part(
         .apply(&change)
         .map_err(|e| ToolError::invalid("part", e.to_string()))?;
     change = component::without_unused(without_unused(change, model, &after), model);
+    change = references::without_unused(change, model);
     // F-901: its entry in the project plan stays, Planned again.
     if let Some(plan) = crate::project_plan::without_part(model, part) {
         change = change.set_plan(plan);

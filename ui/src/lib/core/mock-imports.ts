@@ -1,0 +1,186 @@
+// The files the mocked core's project brought in (F-700, F-704, F-709,
+// F-103): what `acw-tools/src/references.rs`, `acw-core/src/blueprint.rs` and
+// `acw-app/src/imports.rs` do, as far as the window can tell.
+import type { Blueprint, BlueprintView, FeatureView, ImportsView, ParameterView, PartView, PickedFile, PickedModel, ReferenceFile, Sheet, Vec3 } from './types';
+import { resolve } from './mock-model';
+
+/** What `references.lock`, `blueprints.json` and the scale in `project.toml` hold. */
+export interface Brought {
+  one_to: number;
+  files: Record<string, Omit<ReferenceFile, 'file' | 'missing' | 'parts'>>;
+  blueprints: Record<string, Blueprint>;
+}
+
+export const NOTHING_BROUGHT: Brought = { one_to: 1, files: {}, blueprints: {} };
+
+/** Files a user may pick in a test, those of the golden project `imports`: a motor as STEP, a wheel as STL whose numbers are metres, and a car's side view. */
+export const MOCK_FILES = {
+  motor: {
+    file: '4c13b192e9de9955e5f04619261cccd9a6e08049841d82848c9001b374e4111b.step',
+    name: 'motor.step',
+    bytes: 28_079,
+    size_px: null,
+    model: { size_mm: [28, 28, 38], solids: 1, faces: 14, triangles: 1_204 },
+    restored: false,
+  },
+  wheel: {
+    file: '8ecbc1b16fadd6f5b6ef4699c27c8f071e49701872e512e6cea99bf42f3adb8a.stl',
+    name: 'wheel.stl',
+    bytes: 24_484,
+    size_px: null,
+    model: { size_mm: [0.66, 0.3, 0.66], solids: 0, faces: 4, triangles: 488 },
+    restored: false,
+  },
+  sideView: {
+    file: '1fd156ac32deab56b63b12ec4fad3289d2246c0e01591522e7419c1af580f8d5.png',
+    name: 'side view.png',
+    bytes: 7_031,
+    size_px: [900, 300],
+    model: null,
+    restored: false,
+  },
+} as const satisfies Record<string, PickedFile>;
+
+/** What the models of the files are, by file: the mocked worker reads them there. */
+const MODELS = new Map<string, PickedModel>(
+  [MOCK_FILES.motor, MOCK_FILES.wheel].map(({ file, model }) => [file, { ...model, size_mm: [...model.size_mm] as Vec3 }]),
+);
+
+/** Adds a file the worker of the mock can read from now on. */
+export function mockReads({ file, model }: PickedFile): void {
+  if (model) MODELS.set(file, model);
+}
+
+/** A project that holds all three: a motor on its mount and a side view behind the car, at 1:7. */
+export const BROUGHT: Brought = {
+  one_to: 7,
+  files: {
+    [MOCK_FILES.motor.file]: { name: 'motor.step', bytes: 28_079, size_px: null, source: 'The maker’s download page', license: 'For own use only', may_share: false },
+    [MOCK_FILES.sideView.file]: { name: 'side view.png', bytes: 7_031, size_px: [900, 300], source: 'Drawn for this project', license: 'CC BY 4.0', may_share: true },
+  },
+  blueprints: {
+    side_view: { file: MOCK_FILES.sideView.file, plane: 'XZ', from_px: [200, 220], to_px: [700, 220], apart_mm: 3600, full_size: true, at_mm: [0, 0], opacity_pct: 60, locked: true },
+  },
+};
+
+/** What a tool made of `brought`, or why it refuses. */
+export type BroughtChange = { brought: Brought; measure: Record<string, unknown> } | { why: string; field: string };
+
+/** `keep_reference`. */
+export function mockKeep(args: Record<string, unknown>, brought: Brought): BroughtChange {
+  const { file, name, bytes, size_px, source, license, may_share } = args as { file: string; name: string; bytes: number; size_px?: [number, number]; source?: string; license?: string; may_share: boolean };
+  if (!/^[0-9a-f]{64}\.(step|stl|png|jpg|webp)$/.test(file)) return { why: 'a file is named by its hash', field: 'file' };
+  const known = { name, bytes, size_px: size_px ?? null, source: source ?? null, license: license ?? null, may_share };
+  const files = { ...brought.files, [file]: known };
+  return { brought: { ...brought, files }, measure: { file, file_count: Object.keys(files).length } };
+}
+
+/** `set_scale`. */
+export function mockScale({ one_to }: Record<string, unknown>, brought: Brought): BroughtChange {
+  if (!(typeof one_to === 'number' && one_to >= 0.01 && one_to <= 1000)) return { why: 'a scale is 1:0.01 to 1:1000', field: 'one_to' };
+  return { brought: { ...brought, one_to }, measure: { one_to, import_count: 0, blueprint_count: Object.values(brought.blueprints).filter((b) => b.full_size).length } };
+}
+
+/** `set_blueprint`. */
+export function mockLay({ id, blueprint }: Record<string, unknown>, brought: Brought): BroughtChange {
+  const { [String(id)]: _was, ...others } = brought.blueprints;
+  if (blueprint === undefined) return { brought: { ...brought, blueprints: others }, measure: { id } };
+  const laid = blueprint as Blueprint;
+  const size = brought.files[laid.file]?.size_px;
+  if (!size) return { why: 'references.lock has no such image', field: 'blueprint' };
+  if (Math.hypot(laid.to_px[0] - laid.from_px[0], laid.to_px[1] - laid.from_px[1]) < 10) return { why: 'the two points are at least 10 pixels apart', field: 'blueprint' };
+  if (!(laid.apart_mm > 0 && laid.apart_mm <= 1e7)) return { why: 'the distance is above 0 mm and at most 10 km', field: 'blueprint' };
+  const { mm_per_px } = mockSheet(laid, brought.one_to);
+  return { brought: { ...brought, blueprints: { ...others, [String(id)]: laid } }, measure: { id, size_mm: size.map((px) => px * mm_per_px) } };
+}
+
+/** `brought` without the files that neither an import of `parts` nor a blueprint uses any more, as each tool leaves it. */
+export function withoutUnused(brought: Brought, parts: PartView[]): Brought {
+  const used = new Set([...Object.values(brought.blueprints).map((b) => b.file), ...parts.flatMap(importsOf).map((f) => String(f.inputs.file))]);
+  return { ...brought, files: Object.fromEntries(Object.entries(brought.files).filter(([file]) => used.has(file))) };
+}
+
+const importsOf = (part: PartView): FeatureView[] => part.features.filter((f) => f.kind === 'import');
+
+const AXES: Record<Blueprint['plane'], [Vec3, Vec3, Vec3]> = {
+  XY: [[1, 0, 0], [0, 1, 0], [0, 0, 1]],
+  XZ: [[1, 0, 0], [0, 0, 1], [0, -1, 0]],
+  YZ: [[0, 1, 0], [0, 0, 1], [1, 0, 0]],
+};
+
+/** Where the image lies, as `Blueprint::sheet` of the core has it. */
+export function mockSheet(b: Blueprint, oneTo: number): Sheet {
+  const [x, y, facing] = AXES[b.plane];
+  const mm_per_px = (b.apart_mm / (b.full_size ? oneTo : 1)) / Math.hypot(b.to_px[0] - b.from_px[0], b.to_px[1] - b.from_px[1]);
+  const across = x.map((c) => (b.reverse ? -c : c));
+  const turn = ((b.turn_deg ?? 0) * Math.PI) / 180;
+  const [sin, cos] = [Math.sin(turn), Math.cos(turn)];
+  const right = across.map((c, i) => c * cos + y[i]! * sin) as Vec3;
+  const down = across.map((c, i) => c * sin - y[i]! * cos) as Vec3;
+  const [px, py] = b.from_px.map((p) => p * mm_per_px) as [number, number];
+  const [ax, ay] = b.at_mm ?? [0, 0];
+  const corner_mm = facing.map((c, i) => c * (b.offset_mm ?? 0) + x[i]! * ax + y[i]! * ay - right[i]! * px - down[i]! * py) as Vec3;
+  return { corner_mm, right, down, mm_per_px };
+}
+
+export function mockBlueprints({ blueprints, one_to }: Brought): BlueprintView[] {
+  return Object.entries(blueprints)
+    .sort(([a], [b]) => (a < b ? -1 : 1))
+    .map(([id, blueprint]) => ({ id, blueprint, sheet: mockSheet(blueprint, one_to) }));
+}
+
+/** The imports slice. `missing` are the files the folder lacks. */
+export function mockImports(brought: Brought, parts: PartView[], missing: ReadonlySet<string>): ImportsView {
+  return {
+    one_to: brought.one_to,
+    files: Object.entries(brought.files)
+      .sort(([a], [b]) => (a < b ? -1 : 1))
+      .map(([file, known]) => ({
+        file,
+        ...known,
+        missing: missing.has(file),
+        parts: parts.filter((part) => importsOf(part).some((f) => f.inputs.file === file)).map((part) => part.id),
+      })),
+    blueprints: mockBlueprints(brought),
+  };
+}
+
+const UNITS: Record<string, number> = { mm: 1, cm: 10, m: 1000, inch: 25.4 };
+
+/** The box each import of `part` stands for, on `origin`, with its faces' names. */
+export function importBoxes(part: PartView, oneTo: number, origin: Vec3, parameters: ParameterView[]): { id: string; low: Vec3; high: Vec3; faces: string[][] }[] {
+  return importsOf(part)
+    .filter((f) => !f.suppressed)
+    .flatMap(({ id, inputs }) => {
+      const read = MODELS.get(String(inputs.file));
+      if (!read) return [];
+      const factor = (UNITS[String(inputs.unit ?? 'mm')] ?? 1) / (inputs.full_size === true ? oneTo : 1);
+      const [x, y, z] = read.size_mm.map((n) => n * factor) as Vec3;
+      const axis = String(inputs.up ?? '+Z')[1];
+      const [across, deep, tall] = axis === 'X' ? [y, z, x] : axis === 'Y' ? [z, x, y] : [x, y, z];
+      const [dx, dy] = Array.isArray(inputs.at_mm) ? inputs.at_mm.map((v) => resolve(v, parameters) ?? 0) : [0, 0];
+      const low: Vec3 = [origin[0] + (dx ?? 0) - across / 2, origin[1] + (dy ?? 0) - deep / 2, origin[2] + (resolve(inputs.offset_mm, parameters) ?? 0)];
+      const faces = [1, 2, 3, 4, 5, 6].map((n) => [`${id}.face[${n}]`]);
+      return [{ id, low, high: [low[0] + across, low[1] + deep, low[2] + tall] as Vec3, faces }];
+    });
+}
+
+/** A side view of a car as a PNG: its axles are 500 px apart, at the points the blueprint of {@link BROUGHT} names. */
+export async function mockImage([wide, high]: [number, number]): Promise<Blob> {
+  const canvas = new OffscreenCanvas(wide, high);
+  const pen = canvas.getContext('2d')!;
+  pen.scale(wide / 900, high / 300);
+  pen.fillStyle = '#ffffff';
+  pen.fillRect(0, 0, 900, 300);
+  pen.strokeStyle = '#1d3557';
+  pen.lineWidth = 3;
+  pen.stroke(new Path2D('M40 210 L60 190 L300 175 L380 120 L430 95 L500 100 L560 150 L760 160 L800 110 L860 110 L860 150 L840 215 L765 215 M635 215 L265 215 M135 215 L40 210'));
+  for (const x of [200, 700]) {
+    for (const r of [62, 30, 4]) {
+      pen.beginPath();
+      pen.arc(x, 220, r, 0, 2 * Math.PI);
+      pen.stroke();
+    }
+  }
+  return canvas.convertToBlob({ type: 'image/png' });
+}

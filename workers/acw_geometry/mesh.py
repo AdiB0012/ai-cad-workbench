@@ -35,10 +35,11 @@ import math
 import os
 import struct
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import numpy as np
+from numpy.typing import NDArray
 from OCP.Bnd import Bnd_Box
 from OCP.BRep import BRep_Tool
 from OCP.BRepAdaptor import BRepAdaptor_Curve2d
@@ -47,7 +48,7 @@ from OCP.BRepGProp import BRepGProp_Face
 from OCP.BRepLib import BRepLib_ToolTriangulatedShape
 from OCP.BRepMesh import BRepMesh_IncrementalMesh
 from OCP.BRepTools import BRepTools
-from OCP.gp import gp, gp_Pnt, gp_Vec
+from OCP.gp import gp, gp_Pnt, gp_Trsf, gp_Vec
 from OCP.TopAbs import TopAbs_EDGE, TopAbs_REVERSED
 from OCP.TopExp import TopExp_Explorer
 from OCP.TopLoc import TopLoc_Location
@@ -164,8 +165,59 @@ def _smooth(edge: TopoDS_Edge, first: TopoDS_Face, second: TopoDS_Face) -> bool:
     return measured
 
 
+@dataclass(frozen=True)
+class Arrays:
+    """A mesh in numbers, before it is packed: each face's own vertices with
+    their normals, the triangles by face, and the edges as lines of points."""
+
+    positions: NDArray[np.float64]
+    normals: NDArray[np.float64]
+    triangles: NDArray[np.int64]
+    face_start: list[int]
+    # The two faces of each edge, whether they meet smoothly there, and where
+    # its points start.
+    edges: list[tuple[int, int]]
+    edge_smooth: list[int]
+    edge_start: list[int]
+    points: NDArray[np.float64]
+
+    def moved(self, to: gp_Trsf) -> Arrays:
+        """The same mesh moved and turned by `to`, which keeps sizes."""
+        rows = np.array([[to.Value(i, j) for j in range(1, 5)] for i in range(1, 4)])
+        turn, move = rows[:, :3], rows[:, 3]
+
+        def turned(vectors: NDArray[np.float64]) -> NDArray[np.float64]:
+            return np.stack([vectors[:, 0] * row[0] + vectors[:, 1] * row[1]
+                             + vectors[:, 2] * row[2] for row in turn], axis=1)
+
+        return replace(self, positions=turned(self.positions) + move,
+                       normals=turned(self.normals), points=turned(self.points) + move)
+
+    def packed(self) -> bytes:
+        """The file's bytes (architecture, "Caches and meshes")."""
+        header = HEADER.pack(MAGIC, VERSION, len(self.positions), len(self.triangles),
+                             len(self.face_start) - 1, len(self.edges), len(self.points), 0)
+        return b"".join([
+            header,
+            np.asarray(self.positions, dtype="<f4").tobytes(),
+            np.asarray(self.normals, dtype="<f4").tobytes(),
+            np.asarray(self.triangles, dtype="<u4").tobytes(),
+            np.asarray(self.face_start, dtype="<u4").tobytes(),
+            np.asarray(self.edges, dtype="<u4").tobytes(),
+            np.asarray(self.edge_smooth, dtype="<u4").tobytes(),
+            np.asarray(self.edge_start, dtype="<u4").tobytes(),
+            np.asarray(self.points, dtype="<f4").tobytes(),
+        ])
+
+
 def tessellate(shape: TopoDS_Shape) -> Mesh:
     """The display mesh of `shape`."""
+    faces, mesh = arrays(shape)
+    return Mesh(data=mesh.packed(), faces=faces, triangles=len(mesh.triangles), edges=mesh.edges)
+
+
+def arrays(shape: TopoDS_Shape) -> tuple[list[TopoDS_Face], Arrays]:
+    """The faces of `shape` in the mesh's order, and its display mesh."""
     BRepTools.Clean_s(shape)
     BRepMesh_IncrementalMesh(shape, deflection(shape), False, ANGULAR_RAD, False)
     faces = faces_of(shape)
@@ -202,7 +254,7 @@ def tessellate(shape: TopoDS_Shape) -> Mesh:
             triangles += (base + a - 1, base + b - 1, base + c - 1)
         face_start.append(len(triangles) // 3)
 
-    edge_faces: list[int] = []
+    edge_faces: list[tuple[int, int]] = []
     edge_smooth: list[int] = []
     edge_start = [0]
     points: list[float] = []
@@ -217,26 +269,16 @@ def tessellate(shape: TopoDS_Shape) -> Mesh:
             for i in range(nodes.Lower(), nodes.Upper() + 1):
                 point = triangulation.Node(nodes.Value(i)).Transformed(transform)
                 points += (point.X(), point.Y(), point.Z())
-        edge_faces += (first, second)
+        edge_faces.append((first, second))
         edge_smooth.append(int(_smooth(edge, faces[first], faces[second])))
         edge_start.append(len(points) // 3)
 
-    count = len(triangles) // 3
-    header = HEADER.pack(MAGIC, VERSION, len(positions) // 3, count, len(faces),
-                         len(edge_faces) // 2, len(points) // 3, 0)
-    data = b"".join([
-        header,
-        np.asarray(positions, dtype="<f4").tobytes(),
-        np.asarray(normals, dtype="<f4").tobytes(),
-        np.asarray(triangles, dtype="<u4").tobytes(),
-        np.asarray(face_start, dtype="<u4").tobytes(),
-        np.asarray(edge_faces, dtype="<u4").tobytes(),
-        np.asarray(edge_smooth, dtype="<u4").tobytes(),
-        np.asarray(edge_start, dtype="<u4").tobytes(),
-        np.asarray(points, dtype="<f4").tobytes(),
-    ])
-    pairs = [(edge_faces[i], edge_faces[i + 1]) for i in range(0, len(edge_faces), 2)]
-    return Mesh(data=data, faces=faces, triangles=count, edges=pairs)
+    return faces, Arrays(
+        positions=np.array(positions, dtype=np.float64).reshape(-1, 3),
+        normals=np.array(normals, dtype=np.float64).reshape(-1, 3),
+        triangles=np.array(triangles, dtype=np.int64).reshape(-1, 3),
+        face_start=face_start, edges=edge_faces, edge_smooth=edge_smooth, edge_start=edge_start,
+        points=np.array(points, dtype=np.float64).reshape(-1, 3))
 
 
 _swept: set[Path] = set()

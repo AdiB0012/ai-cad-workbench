@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex};
 use acw_core::transaction::NoJournal;
 use acw_core::{Author, ChangeSet, ProjectState, Transactions};
 use acw_tools::edit::to_input;
-use acw_tools::spec::{Effect, Group};
+use acw_tools::spec::{Effect, Group, Risk};
 use acw_tools::{
     Actor, CommandPath, Context, CoreExecutor, Envelope, ErrorCode, Executor, Geometry, MemoryLog,
     Phase, Registry, Request, Shown, Sinks, ToolError, Unchecked,
@@ -581,7 +581,6 @@ fn every_modeling_tool_writes_what_set_feature_reads_back() {
     // `add_ready_part` writes no feature of its own: `ready_parts.rs` tests
     // the ones it makes with the other tools.
     let registry = Registry::new();
-    let ctx = Context::agent(Phase::Act);
     let adds: Vec<_> = registry
         .entries()
         .filter(|e| {
@@ -592,7 +591,7 @@ fn every_modeling_tool_writes_what_set_feature_reads_back() {
         .collect();
     assert_eq!(
         adds.len(),
-        14,
+        15,
         "{:?}",
         adds.iter().map(|e| e.spec.name).collect::<Vec<_>>()
     );
@@ -607,6 +606,24 @@ fn every_modeling_tool_writes_what_set_feature_reads_back() {
                 json!({ "schema_version": 1, "part": part, "bodies": [], "features": [] }),
             ))
             .unwrap();
+        // A file is the user's to bring in, and the project holds it by then
+        // (F-700).
+        let ctx = match entry.spec.risk {
+            Risk::NeverAi => Context::user(),
+            _ => Context::agent(Phase::Act),
+        };
+        if let Some(file) = input.get("file").and_then(Value::as_str) {
+            let kept = json!({
+                "file": file, "name": "a.step", "bytes": 9, "may_share": true
+            });
+            let kept = registry
+                .check(&Context::user(), "keep_reference", &kept)
+                .unwrap();
+            let kept = CoreExecutor.run(kept.call(), &ctx, &model).unwrap();
+            model
+                .apply(&serde_json::from_value(kept.change.unwrap()).unwrap())
+                .unwrap();
+        }
         let checked = registry.check(&ctx, name, &input).unwrap();
         let outcome = CoreExecutor.run(checked.call(), &ctx, &model).unwrap();
         let change: ChangeSet = serde_json::from_value(outcome.change.unwrap()).unwrap();

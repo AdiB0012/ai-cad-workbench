@@ -1,5 +1,5 @@
 //! `add_ready_part@1`: a ready-made part to start from, such as a servo
-//! mount or a wheel (ACW-150; Appendix A, 2.37). One call makes the whole
+//! mount or a wheel (ACW-150; Appendix A, 2.38). One call makes the whole
 //! part from the app's own tools, so one undo takes it back, and what it
 //! makes is a part like any other: every feature and every size of it can be
 //! changed.

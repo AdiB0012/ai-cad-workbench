@@ -63,6 +63,11 @@ export function withNotes(core: Core, now: () => number = () => performance.now(
         sent.catch((err: unknown) => note(saidBy(err)));
         return sent;
       },
+      image: (file) => {
+        const sent = core.image(file);
+        sent.catch((err: unknown) => note(saidBy(err)));
+        return sent;
+      },
     },
     note,
   };
