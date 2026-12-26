@@ -1,10 +1,10 @@
 # Appendix B – Feature-graph schema
 
-Dec 25, 2026
+Dec 26, 2026
 
 ## Document information
 
-**Version.** 0.29, draft for review. It completes Pflichtenheft version 0.3, section 5, and architecture version 0.2, "Geometry worker, feature graph and stable references". A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.30, draft for review. It completes Pflichtenheft version 0.3, section 5, and architecture version 0.2, "Geometry worker, feature graph and stable references". A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** The R0 reference tests ACW-17 (inside one part) and ACW-18 (between two parts), in `spike/references/`. Their README has the measurements behind the rules in section 5.
 
@@ -15,6 +15,15 @@ Dec 25, 2026
 - `spike/appendix-b/check_graph.py` checks a part file against the schema and the rules in section 6.
 
 From R1, the schema in `schemas/` is generated from the Rust definition, and it must accept the same files (NF-24).
+
+### Changes in version 0.30
+
+Version 0.30 says which sides of a loft are flat faces (ACW-201, F-101).
+
+| Area | Change |
+| --- | --- |
+| 4.3 | A side of a loft that comes out flat is a flat face, for smooth lofts too, so it takes a sketch, a hole and a place in the assembly. |
+| 5.4 | A position may lie where two pieces of one flat face meet. |
 
 ### Changes in version 0.29
 
@@ -466,6 +475,8 @@ A loft runs through its profiles in their order. With `ruled`, and through two p
 
 The profiles of a loft need neither the same shape nor as many corners. A corner runs to the corner beside it on the next profile, or to a point of its outline where there is none, so a circle can become a rectangle of 40 x 2 mm and a circle again.
 
+A side of a loft is a flat face when it comes out flat, as the back of a side pod does whose profiles all end at the same line. It then takes a sketch, a hole and a place in the assembly, like any other flat face, and its name is the same as that of a curved side. A side that is off by a thousandth of a millimetre is curved: give the profiles the same coordinate there. With straight sides through three profiles or more, each side has one face for each gap between two profiles, all under one name. A reference to such a side needs `"expect": "all"` (section 5.2), and the faces must lie in one plane.
+
 A loft that would run through itself stops with `KERNEL_FAILED`, and the message says what would work:
 
 - Two profiles with notches in different places, such as a C and a T, can be too unlike: the sides between them would run through each other. Loft the profiles without their notches, and cut the notches with a loft of their own.
@@ -681,7 +692,7 @@ A reference resolves to the faces or edges that carry its name at that point in 
 
 - **None:** the rebuild stops at the feature with `REF_NOT_FOUND`. The error names the feature that deleted the faces, or says that no feature made them. A reference to a suppressed feature's names is `REF_NOT_FOUND` too.
 - **Several, when it expects one:** the rebuild stops with `REF_AMBIGUOUS` and the number of pieces.
-- **A position off its face:** every boss centre, hole centre and pattern copy must lie inside the face it is placed on. A hole, or a copy of one, may also start over a round hole of the face that it covers: centred on its point and no wider than the new hole, as a second bearing seat starts over the first one's opening. Such a copy may cut nothing new. Otherwise the rebuild stops with `INVALID_INPUT` at the feature. A copy is placed on whichever face of the body it lands on: a copied hole must start inside a planar face that faces the copy's way. The right face is not enough: after an upstream edit, a point can fall into a slot or an earlier hole. ACW-17 found this; see rule 7 in `spike/references/README.md`. A copy that adds must join the body rather than stand apart from it, and a copy that cuts must take material away.
+- **A position off its face:** every boss centre, hole centre and pattern copy must lie inside the face it is placed on. Where a face has several pieces in one plane, a place on the line between two of them lies inside, and one on their outline does not. A hole, or a copy of one, may also start over a round hole of the face that it covers: centred on its point and no wider than the new hole, as a second bearing seat starts over the first one's opening. Such a copy may cut nothing new. Otherwise the rebuild stops with `INVALID_INPUT` at the feature. A copy is placed on whichever face of the body it lands on: a copied hole must start inside a planar face that faces the copy's way. The right face is not enough: after an upstream edit, a point can fall into a slot or an earlier hole. ACW-17 found this; see rule 7 in `spike/references/README.md`. A copy that adds must join the body rather than stand apart from it, and a copy that cuts must take material away.
 - **A text off its face:** every letter must lie on the face as a whole, up to a thousandth of its area, and so must every letter of a copy, on the faces in the text's plane. Otherwise the rebuild stops with `INVALID_INPUT` at the text, or at the pattern that copied it, and the message gives the text's size and its face's, or the letters that reach past the edge or over a hole. An engraved text whose floor would not exist is refused the same way.
 - **A blind hole that runs out of the part:** its floor would not exist, and a feature that uses the floor would fail far from the cause. The rebuild stops with `INVALID_INPUT` at the hole, or at the pattern or mirror that copied it. Drill it through, or make it shallower.
 
@@ -690,7 +701,7 @@ Both start guided recovery (F-214). Nothing falls back to the nearest face (F-10
 **The reference check after each rebuild.** A reference can still resolve after an upstream edit and yet mean something else: a face split in two, a flat face become curved, or a face that now points another way. So every rebuild reports, for each reference it resolved, the feature and the name, and what the name resolved to there:
 
 - how many faces;
-- their kind: `plane`, `cylinder`, `cone`, `sphere`, `torus`, `bspline` and so on, or `mixed`;
+- their kind: `plane` for every flat face, `cylinder`, `cone`, `sphere`, `torus`, `bspline` and so on, or `mixed`;
 - for planar faces that all face one way, that way, as an outward unit normal. Pieces face one way when every two of their outward normals lie within 1e-6 rad of each other. The way reported is the first of their normals in sorted order, so the order of the faces does not decide it.
 
 The core compares the report with the part's last good rebuild. A reference that now resolves to another number of faces, a face of another kind, or a planar face turned by more than 1e-6 rad, is reported with a `REF_MOVED` warning. The warning names the part, the feature and the reference, and says what changed. The change still goes through: only a failed rebuild blocks a commit (AD-17). A face that only moves or grows, as an edit of a dimension makes it, is not reported. A reference that a feature added, removed or rewrote in the same change has nothing to be compared with. A reference that vanished stops the rebuild with `REF_NOT_FOUND`, as above. A report entry that lacks a field says nothing and is not compared. If the part as it was cannot be rebuilt for the comparison, because the worker crashed or ran out of time, the change says so with a `REF_CHECK_SKIPPED` warning.
