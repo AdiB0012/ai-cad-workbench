@@ -490,6 +490,8 @@ export interface Slices {
   first_run: FirstRunView;
   /** The slicer that opens the user's parts, and what else could (F-509). */
   slicer: SlicerInUse;
+  /** What each part takes to print, as the slicer works it out, and what filament costs (F-510). */
+  slicing: SlicingView;
   /** How the run of the app before this one ended, when it did not end as it should, until the user closes the notice (NF-16). */
   last_run: LastRunView | null;
   /** The projects opened last, for the start page and the project menu (ACW-96). */
@@ -1307,6 +1309,79 @@ export interface PreviewView {
   plates: OnPlate[];
   /** The print checks of each part of `parts` that the change adds or alters, as it leaves the part (F-504). */
   checks: PartChecks[];
+  /** What each part of `parts` that the change adds or alters takes to print then (F-510). */
+  slicing: PartSlicing[];
+}
+
+/** What the parts take to print (F-510). */
+export interface SlicingView {
+  /** Whether the app has the slicer work it out in the background, as the user set it. */
+  on: boolean;
+  /** The currency of the prices, as an ISO 4217 code. */
+  currency: string;
+  /** What a kilogram of each material costs, by the material's id, where the user entered it. */
+  prices: Record<string, number>;
+  /** The parts that are sliced. None without a slicer, and none that is made for nothing or does not rebuild. */
+  parts: PartSlicing[];
+}
+
+/** What a slicer says of one part. While neither `sliced` nor `not_sliced` is there, the part waits for it. */
+export interface PartSlicing {
+  part: string;
+  /** It is sliced with support, since a print check says that it needs some. */
+  supports: boolean;
+  sliced: SlicedPart | null;
+  not_sliced: NotSliced | null;
+}
+
+export interface SlicedPart {
+  /** The whole print, with what the printer does before and after it. */
+  time_s: number;
+  /** All the filament it takes, support included. */
+  grams: number;
+  support_grams: number;
+  support_cm3: number;
+  profile: SliceProfile;
+  /** `null` while the user entered no price for the material. */
+  cost: PriceOf | null;
+}
+
+/** The slicer's own presets a part was sliced with. The user can pick others in the slicer. */
+export interface SliceProfile {
+  slicer: SlicerApp;
+  printer: string;
+  process: string;
+  filament: string;
+  layer_height_mm: number;
+  /** The print settings of the part's target took the place of some of the preset's. */
+  adjusted: boolean;
+}
+
+export interface PriceOf {
+  amount: number;
+  /** An ISO 4217 code. */
+  currency: string;
+}
+
+export type NotSlicedCode =
+  | 'too_big'
+  | 'no_file'
+  | 'unknown_slicer'
+  | 'no_presets'
+  | 'no_printer'
+  | 'no_filament'
+  | 'presets_unreadable'
+  | 'not_started'
+  | 'failed'
+  | 'too_slow';
+
+/** Why a part has no print time. */
+export interface NotSliced {
+  code: NotSlicedCode;
+  /** The slicer's name. */
+  slicer: string | null;
+  /** What went wrong, where the code does not say it: in English, and without a path (NF-13). */
+  detail: string | null;
 }
 
 /** One connection the core asked for: sent, or refused by the guard. */
@@ -2835,6 +2910,12 @@ export interface Commands {
   slicer_use: { args: { slicer: SlicerApp }; result: Applied };
   /** The system's file picker for a slicer's program, which opens the parts from then on; `null` when the user cancels (F-509). */
   slicer_pick: { args: { title: string; filter: string }; result: Applied | null };
+  /** Whether the slicer works out what each part takes to print, in the background; the core keeps it in the app's settings (F-510). */
+  slicing_set: { args: { on: boolean }; result: Applied };
+  /** Slices every part again, after a look for the slicers (F-510). */
+  slicing_again: { args: NoArgs; result: Applied };
+  /** Keeps what a kilogram of `material` costs, or nothing with `null`, and the currency of every price (`material_unknown`, `price_invalid`, F-510). */
+  filament_price_set: { args: { material: string; per_kg: number | null; currency: string }; result: Applied };
   /** Keeps an error of the window in the app's error log (NF-16). */
   problem_note: { args: { text: string }; result: null };
   /** Makes a problem report and shows it: nothing is saved, and nothing is sent (NF-16). */
@@ -2903,6 +2984,9 @@ export type ChangeCommand =
   | 'first_run_set'
   | 'slicer_look'
   | 'slicer_use'
+  | 'slicing_set'
+  | 'slicing_again'
+  | 'filament_price_set'
   | 'problem_dismiss';
 
 export type CommandName = keyof Commands;

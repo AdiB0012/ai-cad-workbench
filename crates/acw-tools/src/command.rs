@@ -559,6 +559,41 @@ impl CommandPath {
         self.gate.ways_question(self.transactions.state(), part)
     }
 
+    /// `part` of the committed model as a slicer gets it (F-510): see
+    /// [`Gate::to_slice`].
+    pub fn to_slice(&mut self, part: &str) -> Option<crate::geometry::ToSlice> {
+        self.gate.to_slice(self.transactions.state(), part)
+    }
+
+    /// [`CommandPath::to_slice`] on the model a turn sees: the staged
+    /// workspace while one is open (F-205).
+    pub fn staged_to_slice(&mut self, part: &str) -> Option<crate::geometry::ToSlice> {
+        self.gate.to_slice(self.transactions.view(), part)
+    }
+
+    /// What the worker is to be asked for the file of `part` of the
+    /// committed model for a slicer: see [`Gate::slicer_file_question`].
+    pub fn slicer_file_question(&mut self, part: &str) -> Option<crate::geometry::Question> {
+        self.gate
+            .slicer_file_question(self.transactions.state(), part)
+    }
+
+    /// [`CommandPath::slicer_file_question`] on the model a turn sees.
+    pub fn staged_slicer_file_question(&mut self, part: &str) -> Option<crate::geometry::Question> {
+        self.gate
+            .slicer_file_question(self.transactions.view(), part)
+    }
+
+    /// Lets go of the files for a slicer: see [`Gate::forget_slicer_files`].
+    pub fn forget_slicer_files(&mut self) {
+        self.gate.forget_slicer_files();
+    }
+
+    /// Lets go of one file for a slicer: see [`Gate::forget_slicer_file`].
+    pub fn forget_slicer_file(&mut self, key: &str) {
+        self.gate.forget_slicer_file(key);
+    }
+
     /// Whether the committed model or an open staged workspace would still
     /// ask `question`: see [`Gate::still_asked`].
     pub fn still_asked(&mut self, question: &crate::geometry::Question) -> bool {

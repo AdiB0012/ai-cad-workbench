@@ -2,9 +2,10 @@
   // The parts of the project, one line each: the name and the lifecycle
   // status, which the core derives (F-900, AD-14). One part is open: the one
   // last in view. Below its line stand what it is made for (F-800), its
-  // estimated mass for that target once its rebuild is known (F-600), and
-  // the buttons that show it alone, open it in the slicer and export it
-  // (F-109, F-509, F-702). So a project with many parts stays a short list.
+  // estimated mass for that target once its rebuild is known (F-600), the
+  // buttons that show it alone, open it in the slicer and export it
+  // (F-109, F-509, F-702), and what the slicer says it takes to print
+  // (F-510). So a project with many parts stays a short list.
   // A click selects a part (F-110); a double-click, or F2, gives it another
   // name (D-03), and the tooltip says its id. A right-click, or the
   // keyboard's menu key, opens its menu (F-120). The eye at the start of a
@@ -30,6 +31,7 @@
   import Icon from './Icon.svelte';
   import NewPart from './NewPart.svelte';
   import RenameField from './RenameField.svelte';
+  import SliceFacts from './SliceFacts.svelte';
   import TargetLine from './TargetLine.svelte';
   import TreeSection from './TreeSection.svelte';
 
@@ -177,6 +179,7 @@
                   {/snippet}
                 </ExportMenu>
               </div>
+              <SliceFacts part={part.id} place="tree" />
             </div>
           {:else}
             <!-- An export the palette started says how it went, whichever part is open. -->

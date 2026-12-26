@@ -70,6 +70,7 @@ import type {
   Slicer,
   SlicerApp,
   SlicerInUse,
+  SlicingView,
   SlicerView,
   Slices,
   TargetChangeView,
@@ -209,6 +210,8 @@ export class CoreState {
   firstRun = $state<FirstRunView>({ open: false, printer_picked: false, printable_s: null });
   /** The slicer that opens the user's parts, and what else could (F-509): the core's slicer slice. */
   slicer = $state<SlicerInUse>({ looked: false, found: [], chosen: null, in_use: null });
+  /** What the parts take to print, as the slicer works it out, and what filament costs (F-510): the core's slicing slice. */
+  slicing = $state<SlicingView>({ on: true, currency: 'EUR', prices: {}, parts: [] });
   /** How the run before this one ended, when it did not end as it should (NF-16): the core's last_run slice. */
   lastRun = $state<LastRunView | null>(null);
   /** The projects opened last (ACW-96): the core's recent slice. */
@@ -443,6 +446,7 @@ export class CoreState {
     if (set.target_change !== undefined) this.targetChange = set.target_change;
     if (set.first_run !== undefined) this.firstRun = set.first_run;
     if (set.slicer !== undefined) this.slicer = set.slicer;
+    if (set.slicing !== undefined) this.slicing = set.slicing;
     if (set.last_run !== undefined) this.lastRun = set.last_run;
     if (set.recent !== undefined) this.recent = set.recent;
     if (set.panel !== undefined) this.panel = set.panel;
@@ -1280,6 +1284,21 @@ export class CoreState {
   /** Opens the user's parts in `slicer`, which the last look found, from now on (F-509). */
   useSlicer(slicer: SlicerApp): Promise<boolean> {
     return this.run('slicer_use', { slicer });
+  }
+
+  /** Whether the slicer works out what each part takes to print, in the background (F-510). */
+  setSlicing(on: boolean): Promise<boolean> {
+    return this.run('slicing_set', { on });
+  }
+
+  /** Slices every part again: the user changed something in the slicer, or it failed (F-510). */
+  sliceAgain(): Promise<boolean> {
+    return this.run('slicing_again');
+  }
+
+  /** What a kilogram of `material` costs, or nothing with `null`, and the currency of every price (F-510). */
+  setFilamentPrice(material: string, perKg: number | null, currency: string): Promise<boolean> {
+    return this.run('filament_price_set', { material, per_kg: perKg, currency });
   }
 
   /**

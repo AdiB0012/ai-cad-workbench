@@ -1,0 +1,7 @@
+{
+  "type": "machine",
+  "name": "Bambu Lab P1P 0.4 nozzle",
+  "instantiation": "true",
+  "inherits": "machine_common",
+  "default_print_profile": "0.20mm Gone @P1P"
+}

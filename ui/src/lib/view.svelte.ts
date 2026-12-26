@@ -228,6 +228,8 @@ export class View {
    * start. The calibration section takes it and clears it.
    */
   calibrate = $state<{ printer: string; material: string } | null>(null);
+  /** The material whose price Print prep asks for (F-510). The materials section takes it and clears it. */
+  priceOf = $state<string | null>(null);
 
   constructor(theme: Theme = 'light') {
     this.theme = theme;
@@ -452,6 +454,12 @@ export class View {
   openCalibration(printer: string, material: string): void {
     this.calibrate = { printer, material };
     this.openSettings('printers');
+  }
+
+  /** Opens the settings at the price of `material` (F-510). */
+  openPrice(material: string): void {
+    this.priceOf = material;
+    this.openSettings('materials');
   }
 
   /** Opens the command palette, or closes it when it is open. */

@@ -5,7 +5,8 @@
 //! (F-209), whether the assistant looks at pictures of what it built
 //! (F-206), the prices and monthly budgets the user set (F-305), the
 //! printer new projects start with (F-500), the first-run guide (NF-18),
-//! the slicer that opens the user's parts (F-509), and how the user left
+//! the slicer that opens the user's parts (F-509), what filament costs and
+//! whether parts are sliced in the background (F-510), and how the user left
 //! the window and its panels live here. No secret does: keys stay in the
 //! OS keychain (F-306).
 
@@ -32,10 +33,10 @@ pub const SET_ASIDE: &str = "settings.unreadable.json";
 /// no Claude subscription, version 3 no capabilities set by hand, version
 /// 4 no turn limits, version 5 no prices or budgets, version 6 no printer,
 /// version 7 no first-run guide, version 8 no slicer, version 9 no switch
-/// for the assistant's pictures, version 10 no folded sections and version
-/// 11 no window and no panel sizes; each reads as version 12 with the
-/// defaults of what it lacked.
-const SCHEMA_VERSION: u32 = 12;
+/// for the assistant's pictures, version 10 no folded sections, version 11
+/// no window and no panel sizes and version 12 no filament prices; each
+/// reads as version 13 with the defaults of what it lacked.
+const SCHEMA_VERSION: u32 = 13;
 
 /// The app's own settings.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -76,6 +77,78 @@ pub struct AppSettings {
     /// in files before version 12.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub window: Option<WindowPlace>,
+    /// What filament costs, and whether parts are sliced in the background
+    /// (F-510). Missing until the user changes one, and from files before
+    /// version 13.
+    #[serde(default, skip_serializing_if = "PrintingSettings::is_first")]
+    pub printing: PrintingSettings,
+}
+
+/// What a print costs, and whether the slicer works its time out by itself
+/// (F-510).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PrintingSettings {
+    /// Whether the app runs the slicer in the background on each part that
+    /// changed.
+    pub slices: bool,
+    /// The currency of the prices, as an ISO 4217 code, such as `EUR`.
+    pub currency: String,
+    /// What a kilogram costs, by the material's id. A material the user
+    /// entered no price for has none: the app ships no prices.
+    pub prices_per_kg: BTreeMap<String, f64>,
+}
+
+impl Default for PrintingSettings {
+    fn default() -> Self {
+        Self {
+            slices: true,
+            currency: "EUR".into(),
+            prices_per_kg: BTreeMap::new(),
+        }
+    }
+}
+
+/// The range a kilogram's price takes. A currency with small units, such as
+/// the yen, needs large numbers.
+pub const PRICE_PER_KG: std::ops::RangeInclusive<f64> = 0.0..=1_000_000.0;
+
+impl PrintingSettings {
+    /// Whether the user changed nothing.
+    fn is_first(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// What `grams` of `material` cost, if the user entered its price.
+    pub fn cost(&self, material: &str, grams: f64) -> Option<crate::slicing::Cost> {
+        let price = self.prices_per_kg.get(material)?;
+        Some(crate::slicing::Cost {
+            amount: price * grams / 1000.0,
+            currency: self.currency.clone(),
+        })
+    }
+
+    /// The settings, if every price lies in its range and the currency is a
+    /// code; else why not.
+    pub fn checked(self) -> Result<Self, Failure> {
+        let invalid = |detail: String| Err(Failure::new("price_invalid", detail));
+        if self.currency.len() != 3 || !self.currency.bytes().all(|b| b.is_ascii_uppercase()) {
+            return invalid("a currency is a code of three letters, such as EUR".into());
+        }
+        // NaN lies in no range.
+        if !self
+            .prices_per_kg
+            .values()
+            .all(|price| PRICE_PER_KG.contains(price))
+        {
+            return invalid(format!(
+                "a kilogram takes a price of {} to {}",
+                PRICE_PER_KG.start(),
+                PRICE_PER_KG.end()
+            ));
+        }
+        Ok(self)
+    }
 }
 
 fn yes() -> bool {
@@ -137,6 +210,7 @@ impl Default for AppSettings {
             slicer: None,
             panel: PanelSettings::default(),
             window: None,
+            printing: PrintingSettings::default(),
         }
     }
 }
@@ -160,6 +234,7 @@ impl AppSettings {
             && (v >= 10 || self.looks_at_pictures)
             && (v >= 11 || self.panel.closed.is_empty())
             && (v >= 12 || (self.panel.sizes.is_empty() && self.window.is_none()))
+            && (v >= 13 || self.printing == PrintingSettings::default())
     }
 }
 
@@ -617,6 +692,7 @@ pub fn load(folder: &Path) -> Loaded {
                 .limits
                 .checked()
                 .and_then(|_| settings.models.check_costs())
+                .and_then(|()| settings.printing.clone().checked().map(|_| ()))
             {
                 Ok(_) => Loaded {
                     settings: AppSettings {
@@ -744,7 +820,7 @@ mod tests {
         assert_eq!(
             text,
             r#"{
-  "schema_version": 12,
+  "schema_version": 13,
   "local_only": true,
   "models": {
     "provider": null,
@@ -1141,7 +1217,7 @@ mod tests {
         // A version 3 file cannot name what only a later version knows.
         fs::write(
             dir.path().join(FILE),
-            text.replace("\"schema_version\": 12", "\"schema_version\": 3"),
+            text.replace("\"schema_version\": 13", "\"schema_version\": 3"),
         )
         .unwrap();
         assert!(load(dir.path()).unreadable.is_some());
@@ -1226,6 +1302,57 @@ mod tests {
         assert_eq!(load(dir.path()).unreadable, None);
     }
 
+    /// F-510: no price ships with the app, and it slices until the user says
+    /// no.
+    #[test]
+    fn filament_prices_are_kept_and_a_version_12_file_has_none() {
+        let dir = TempDir::new().unwrap();
+        let read = |text: &str| {
+            fs::write(dir.path().join(FILE), text).unwrap();
+            load(dir.path())
+        };
+        let loaded = read(r#"{"schema_version": 12, "local_only": false}"#);
+        assert_eq!(loaded.unreadable, None);
+        let first = loaded.settings.printing.clone();
+        assert!(first.slices);
+        assert_eq!(first.cost("pla", 1000.0), None);
+
+        let priced = AppSettings {
+            printing: PrintingSettings {
+                slices: false,
+                currency: "CHF".into(),
+                prices_per_kg: [("pla".to_string(), 20.0)].into(),
+            },
+            ..loaded.settings
+        };
+        save(dir.path(), &priced).unwrap();
+        let printing = load(dir.path()).settings.printing;
+        assert_eq!(printing, priced.printing);
+        let cost = printing.cost("pla", 18.9).unwrap();
+        assert!((cost.amount - 0.378).abs() < 1e-9, "{}", cost.amount);
+        assert_eq!(cost.currency, "CHF");
+        assert_eq!(printing.cost("petg", 18.9), None);
+
+        let printing = |version: u32, currency: &str, price: &str| {
+            format!(
+                r#"{{"schema_version": {version}, "local_only": false, "printing":
+                {{"slices": true, "currency": "{currency}", "prices_per_kg": {{"pla": {price}}}}}}}"#
+            )
+        };
+        assert_eq!(read(&printing(13, "EUR", "0")).unreadable, None);
+        for text in [
+            // A version 12 file cannot say what only version 13 knows.
+            printing(12, "EUR", "20"),
+            // Values outside their ranges.
+            printing(13, "EUR", "-1"),
+            printing(13, "EUR", "1000001"),
+            printing(13, "euro", "20"),
+            printing(13, "", "20"),
+        ] {
+            assert!(read(&text).unreadable.is_some(), "{text}");
+        }
+    }
+
     #[test]
     fn each_limit_lies_in_its_range() {
         let limits = LimitSettings::default();
@@ -1288,7 +1415,7 @@ mod tests {
             "{ not json",
             "{\"schema_version\": 1}",
             "{\"schema_version\": 0, \"local_only\": false}",
-            "{\"schema_version\": 13, \"local_only\": false}",
+            "{\"schema_version\": 14, \"local_only\": false}",
             "{\"schema_version\": 6, \"local_only\": false, \"printer\": \"bambu-lab-p1s\"}",
             "{\"schema_version\": 1, \"local_only\": false, \"extra\": 1}",
             "{\"schema_version\": 2, \"local_only\": false, \"models\": {\"provider\": \"ollama\"}}",

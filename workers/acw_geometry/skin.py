@@ -35,6 +35,7 @@ from OCP.TopExp import TopExp_Explorer
 from OCP.TopLoc import TopLoc_Location
 from OCP.TopoDS import TopoDS, TopoDS_Face, TopoDS_Shape
 
+from acw_geometry.flat import plane_of
 from acw_geometry.mesh import ANGULAR_RAD, deflection
 from acw_geometry.naming import ShapeSet, faces_of
 from acw_geometry.rebuild import Body
@@ -163,8 +164,8 @@ def skin_of(bodies: list[Body]) -> Skin:
             else:
                 along += [(0.0, 0.0, 0.0)] * (len(points) - base)
             juts = next((mm for side, mm in sides.get(hash(face), []) if side.IsSame(face)), 0.0)
-            faces.append(SkinFace(place, face, surface.GetType() == GeomAbs_Plane, around, alike, hollow,
-                                  juts, open_.find(face) is None))
+            faces.append(SkinFace(place, face, plane_of(face) is not None, around, alike,
+                                  hollow, juts, open_.find(face) is None))
         hollows += len(inside)
     triangles = np.concatenate(corners) if corners else np.zeros((0, 3), dtype=np.int64)
     pairs = np.array(joined, dtype=np.int64).reshape(-1, 2)
@@ -233,10 +234,10 @@ def _face(face: TopoDS_Face, points: list[Vec], normals: list[Vec]) -> np.ndarra
         return None
     moved = location.Transformation()
     reverse = face.Orientation() == TopAbs_REVERSED
-    surface = BRepAdaptor_Surface(face)
+    plane = plane_of(face)
     flat: Vec | None = None
-    if surface.GetType() == GeomAbs_Plane:
-        x, y, z = outward_normal(face, surface.Plane())
+    if plane is not None:
+        x, y, z = outward_normal(face, plane)
         flat = _snapped((x, y, z))
     else:
         BRepLib_ToolTriangulatedShape.ComputeNormals_s(face, mesh)

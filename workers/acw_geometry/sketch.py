@@ -25,7 +25,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from OCP.BRep import BRep_Tool
-from OCP.BRepAdaptor import BRepAdaptor_Curve, BRepAdaptor_Surface
+from OCP.BRepAdaptor import BRepAdaptor_Curve
 from OCP.BRepAlgoAPI import BRepAlgoAPI_Common
 from OCP.BRepBuilderAPI import (
     BRepBuilderAPI_MakeEdge,
@@ -37,7 +37,6 @@ from OCP.BRepClass import BRepClass_FaceClassifier
 from OCP.BRepExtrema import BRepExtrema_DistShapeShape
 from OCP.BRepGProp import BRepGProp
 from OCP.GC import GC_MakeArcOfCircle
-from OCP.GeomAbs import GeomAbs_Plane
 from OCP.gp import gp_Ax2, gp_Ax3, gp_Circ, gp_Dir, gp_Pln, gp_Pnt, gp_Vec
 from OCP.GProp import GProp_GProps
 from OCP.ShapeFix import ShapeFix_Face
@@ -46,6 +45,7 @@ from OCP.TopExp import TopExp
 from OCP.TopoDS import TopoDS, TopoDS_Edge, TopoDS_Face, TopoDS_Shape, TopoDS_Vertex, TopoDS_Wire
 
 from acw_geometry.errors import RebuildError
+from acw_geometry.flat import plane_of
 from acw_geometry.touch import where_loops_touch
 
 # Two sketch points closer than this are one point (mm).
@@ -139,11 +139,11 @@ def outward_normal(face: TopoDS_Face, plane: gp_Pln) -> Vec3:
 
 def face_frame(face: TopoDS_Face, feature: str, reference: str) -> Frame:
     """The frame of a sketch on a planar face, by the rules of Appendix B, 4.2."""
-    surface = BRepAdaptor_Surface(face)
-    if surface.GetType() != GeomAbs_Plane:
-        raise RebuildError("INVALID_INPUT", feature, "a sketch needs a planar face",
+    plane = plane_of(face)
+    if plane is None:
+        raise RebuildError("INVALID_INPUT", feature,
+                           "this face is not flat, and only a flat one holds a sketch or a feature",
                            reference=reference)
-    plane = surface.Plane()
     normal = outward_normal(face, plane)
     loc = plane.Location()
     origin = _scale(normal, _dot((loc.X(), loc.Y(), loc.Z()), normal))

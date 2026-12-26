@@ -49,6 +49,7 @@ pub mod report;
 pub mod scrub;
 pub mod selection;
 pub mod settings;
+pub mod slicing;
 pub mod startup;
 pub mod target;
 pub mod target_change;
@@ -211,6 +212,9 @@ pub fn builder<R: Runtime>(builder: tauri::Builder<R>, shell: Shell) -> tauri::B
             commands::limits_set,
             commands::looks_set,
             commands::panel_set,
+            commands::slicing_set,
+            commands::slicing_again,
+            commands::filament_price_set,
             commands::price_set,
             commands::budget_set,
             commands::chat_attach_image,

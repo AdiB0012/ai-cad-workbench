@@ -15,6 +15,7 @@ import type {
   ChatProposal,
   CheckResult,
   NotChecked,
+  NotSliced,
   ChatReached,
   ChatRetry,
   ChatQuestion,
@@ -111,6 +112,7 @@ import { MockPrinters } from './mock-printers';
 import { MockProblems } from './mock-problems';
 import { MockRecent } from './mock-recent';
 import { MockSlicer, type MockProgram } from './mock-slicer';
+import { MockSlicing } from './mock-slicing';
 import { mockPlates } from './mock-plate';
 import { mockAnalysis, noAnalysis } from './mock-analysis';
 import { mockPreview } from './mock-preview';
@@ -1139,6 +1141,11 @@ export interface MockCore extends Core {
   installApps(apps: SlicerApp[]): void;
   /** Whether the slicer in use starts when a part is opened in it (F-509). */
   startSlicer(starts: boolean): void;
+  /**
+   * What the slicer says of each part from now on: its numbers, nothing yet
+   * while it still slices, or why it gives none (F-510).
+   */
+  sliceAs(says: 'numbers' | 'waits' | NotSliced): void;
   /** The program the next pick of a slicer returns; `null` cancels it (F-509). */
   pickProgram(program: MockProgram | null): void;
   /** The app starts after a run that did not end as it should (NF-16). */
@@ -2095,6 +2102,7 @@ function emptySlices(): Slices {
     // test or the user opens it (see `firstStart`).
     first_run: { open: false, printer_picked: false, printable_s: null },
     slicer: new MockSlicer().view(),
+    slicing: { on: true, currency: 'EUR', prices: {}, parts: [] },
     last_run: null,
     recent: { items: [], error: null },
     panel: { closed: [], sizes: {} },
@@ -2250,6 +2258,8 @@ export function createMockCore(
   const printers = new MockPrinters();
   /** The slicers of this mocked computer and the user's pick (F-509). They belong to the app too. */
   const slicer = new MockSlicer();
+  /** What a slicer says of the parts, and what filament costs (F-510). */
+  const slicing = new MockSlicing();
   /** The problem report, and how the last run of the app ended (NF-16). */
   const problems = new MockProblems();
   const recent = new MockRecent();
@@ -2850,13 +2860,16 @@ export function createMockCore(
     const stagedBoxes = new Map<string, MockBox>();
     const ghost = partMeshes(change.parts, change.parameters, meshFiles, stagedBoxes, asSketched, change.kept);
     const compared = mockPreview({ ...modelNow(), meshes: state.meshes }, change, ghost, boxes, stagedBoxes, materials.view());
-    const checks = mockChecks(ghost, change.parts, stagedBoxes, usableOf, new Map(), new Set(), walls, change.laid ?? {}, wayChanges, accepted);
+    const altered = mockChecks(ghost, change.parts, stagedBoxes, usableOf, new Map(), new Set(), walls, change.laid ?? {}, wayChanges, accepted)
+      .filter(({ part }) => compared.parts.some((p) => p.part === part))
+      .map((own) => ({ ...own, fits: null, waiting_corrections: [], components: [] }));
+    const weighed = change.parts.map((part) => ({ part, weight: compared.parts.find((p) => p.part === part.id)?.after?.weight ?? null }));
     return {
       ...compared,
       // F-504: how each part the change adds or alters comes out of the checks.
-      checks: checks
-        .filter(({ part }) => compared.parts.some((p) => p.part === part))
-        .map((own) => ({ ...own, fits: null, waiting_corrections: [], components: [] })),
+      checks: altered,
+      // F-510: and what it takes to print then.
+      slicing: slicing.view(weighed, altered, slicer.view()).parts,
       skeleton: mockElementChanges(state.skeleton, laidOut(change).skeleton),
       places: mockPlaceChanges(state.places, laidOut(change).places),
       plates: mockPlates(change.parts, ghost, stagedBoxes, change.laid ?? {}, usableOf),
@@ -2977,6 +2990,9 @@ export function createMockCore(
     // F-205: a change, a build's or a fix's, waits with its ghost and what it alters.
     const change = state.chat.waiting === 'review' || (failed && failed.previewing !== null) ? staged : null;
     state.preview = change ? previewOf(change) : null;
+    // F-510: what each part takes to print, once its checks are done.
+    state.slicer = slicer.view();
+    state.slicing = slicing.view(state.parts.map((part) => ({ part, weight: part.weight })), state.checks, state.slicer);
     // As in the core: Claude has a price, and a server on this computer costs nothing.
     const priced = model !== null && (models.provider === null || costs.price(models, models.provider).state !== 'unknown');
     const live = state.chat.turn !== null || state.chat.waiting === 'confirmation';
@@ -3011,7 +3027,6 @@ export function createMockCore(
     const printable = state.parts.some((p) => ['print_ready', 'printed', 'fit_confirmed'].includes(p.lifecycle.status));
     if (firstTook !== null && firstRun.printable_s === null && printable) firstRun = { ...firstRun, printable_s: firstTook };
     state.first_run = { ...firstRun };
-    state.slicer = slicer.view();
     state.last_run = problems.lastRun;
     state.recent = recent.view();
     const set: Partial<Record<SliceName, unknown>> = {};
@@ -3128,6 +3143,7 @@ export function createMockCore(
       target_change: null,
       first_run: { ...firstRun },
       slicer: slicer.view(),
+      slicing: slicing.view([], [], slicer.view()),
       last_run: problems.lastRun,
       recent: recent.view(),
       panel: state.panel,
@@ -3808,6 +3824,7 @@ export function createMockCore(
     },
     materials_remove: ({ id }) => {
       const failure = materials.remove(id);
+      slicing.keep(materials.view());
       return failure ? Promise.reject(failure) : applied();
     },
     components_save: async ({ id, draft }) => {
@@ -3867,6 +3884,18 @@ export function createMockCore(
       const picked = slicer.pick();
       if (picked === null) return Promise.resolve(null);
       return picked === 'picked' ? savedSettings() : Promise.reject(picked);
+    },
+    slicing_set: ({ on }) => {
+      slicing.on = on;
+      return savedSettings();
+    },
+    slicing_again: () => {
+      slicer.look();
+      return applied();
+    },
+    filament_price_set: ({ material, per_kg, currency }) => {
+      const failure = slicing.price(materials.view(), material, per_kg, currency);
+      return failure ? Promise.reject(failure) : savedSettings();
     },
     first_run_set: ({ open }) => {
       firstRun = { ...firstRun, open };
@@ -4294,6 +4323,11 @@ export function createMockCore(
     },
     startSlicer(starts) {
       slicer.starts = starts;
+    },
+    sliceAs(says) {
+      slicing.waits = says === 'waits';
+      slicing.fails = typeof says === 'string' ? null : says;
+      publish();
     },
     pickProgram(program) {
       slicer.picks = program;

@@ -5,7 +5,8 @@
   // another place the user points at the program in the system's file
   // picker, which the core opens: the window never names a program to
   // start. The first slicer found is in use until the user picks one, and
-  // while the picked one cannot be used.
+  // while the picked one cannot be used. The same slicer works out what each
+  // part takes to print, unless the user turns that off (F-510).
   import { getContext } from 'svelte';
   import type { Actions } from '../lib/actions';
   import type { ChosenSlicer, Failure } from '../lib/core';
@@ -62,6 +63,15 @@
         palette: false,
         enabled: () => !busy,
         run: () => void run(() => pickSlicer(core)),
+      }),
+      actions.register({
+        id: 'slicing.switch',
+        label: () => 'slicing.switch',
+        title: () => 'slicing.switchTitle',
+        palette: false,
+        enabled: () => !busy,
+        pressed: () => core.slicing.on,
+        run: () => void run(() => core.setSlicing(!core.slicing.on)),
       }),
       ...core.slicer.found.map(({ app, name }) =>
         actions.register({
@@ -127,6 +137,8 @@
       {/each}
     </ul>
   {/if}
+  <p class="note">{t('slicing.onAbout')}</p>
+  <div class="switch"><ActionButton id="slicing.switch" variant="text" /></div>
 </section>
 
 <style>
@@ -185,6 +197,22 @@
     white-space: nowrap;
     color: var(--accent);
     background: var(--accent-soft);
+  }
+  .switch {
+    display: flex;
+    width: fit-content;
+    margin-bottom: 12px;
+    padding: 2px;
+    border-radius: 8px;
+    background: var(--sunken);
+  }
+  .switch :global(.tb) {
+    color: var(--muted);
+  }
+  .switch :global(.tb[aria-pressed='true']) {
+    color: var(--text);
+    background: var(--raised);
+    box-shadow: var(--elev-1);
   }
   .bad {
     margin: 0 0 8px;

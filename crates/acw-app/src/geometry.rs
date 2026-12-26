@@ -533,6 +533,9 @@ struct CheckWorker {
     runtime: tokio::runtime::Handle,
     /// As [`WorkerGeometry`]'s.
     meshes: Option<String>,
+    /// The project's folder, whose cache takes the files for a slicer
+    /// (F-510).
+    project: Option<PathBuf>,
 }
 
 impl Aside for CheckWorker {
@@ -551,12 +554,17 @@ impl Aside for CheckWorker {
             Method::Check => CHECK,
             Method::Query => QUERY,
             Method::Collide => COLLIDE,
+            Method::Export => EXPORT,
+        };
+        let call = match question.method() {
+            Method::Collide => with_meshes(question.call(), self.meshes.as_deref()),
+            Method::Check | Method::Query => question.call().clone(),
+            Method::Export => match self.export_call(question.call()) {
+                Ok(call) => call,
+                Err(err) => return Some(Err(err)),
+            },
         };
         let answer = self.runtime.block_on(async {
-            let call = match question.method() {
-                Method::Collide => with_meshes(question.call(), self.meshes.as_deref()),
-                Method::Check | Method::Query => question.call().clone(),
-            };
             let call = self.supervisor.call_with_retry(CHECKS, method, call);
             tokio::pin!(call);
             loop {
@@ -572,8 +580,34 @@ impl Aside for CheckWorker {
         });
         match answer {
             Err(WorkerError::Cancelled { .. }) => None,
-            answer => Some(answer.map_err(|err| tool_error(&err))),
+            Err(err) => Some(Err(tool_error(&err))),
+            Ok(answer) if question.method() == Method::Export => {
+                // The name goes into a path later.
+                Some(
+                    named_file(&answer, PRINT_FORMAT)
+                        .map(|_| ())
+                        .map(|()| answer),
+                )
+            }
+            Ok(answer) => Some(Ok(answer)),
         }
+    }
+}
+
+/// The format a slicer gets a part in (F-509).
+const PRINT_FORMAT: &str = "3mf";
+
+impl CheckWorker {
+    /// `call` with the format and the folder in the project's cache that the
+    /// worker writes a file for a slicer to.
+    fn export_call(&self, call: &Value) -> Result<Value, ToolError> {
+        let root = self.project.as_deref().ok_or_else(|| {
+            ToolError::new(
+                ErrorCode::InvalidInput,
+                "this part belongs to no project folder, so its file has no place to go to",
+            )
+        })?;
+        export_params(call, PRINT_FORMAT, &layout::export_cache_dir(root))
     }
 }
 
@@ -748,7 +782,7 @@ impl Geometry for WorkerGeometry {
         layout: &Value,
         label: &FileLabel,
     ) -> Result<Exported, ToolError> {
-        self.write_export(request, "3mf", label, Some(layout))
+        self.write_export(request, PRINT_FORMAT, label, Some(layout))
     }
 
     fn aside(&self) -> Option<Arc<dyn Aside>> {
@@ -757,6 +791,7 @@ impl Geometry for WorkerGeometry {
                 supervisor: Arc::clone(&self.supervisor),
                 runtime: self.runtime.clone(),
                 meshes: self.meshes.clone(),
+                project: self.project.clone(),
             }) as Arc<dyn Aside>
         })
     }

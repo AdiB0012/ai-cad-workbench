@@ -3,11 +3,12 @@
 // compares the two models; this only words and formats what it sent.
 // Lengths show to 0.01 mm (NF-21); units come from the message files
 // (NF-19).
-import type { ElementChange, FieldChange, InputValue, Measured, PlaceChange, PreviewView, TargetChange, Valued, Vec3, Weight } from './core';
+import type { ElementChange, FieldChange, InputValue, Measured, PartSlicing, PlaceChange, PreviewView, SlicedPart, TargetChange, Valued, Vec3, Weight } from './core';
 import { grams } from './mass';
 import type { MessageKey } from './i18n/index.svelte';
 import { featureName, fullName, partName, placeName } from './names.svelte';
 import { liesText, loadText } from './orientation';
+import { difference, filament, money, printTime, slicerName, sliceState, whyNotSliced } from './slicing';
 import { madeForLine } from './target';
 
 /** One row of the preview's list. */
@@ -18,7 +19,7 @@ export interface PreviewRow {
   before: string | null;
   /** The value after the change, or `null` for something gone. */
   after: string | null;
-  /** A word for what happened, such as "new", "removed" or "moved". */
+  /** A word for what happened, such as "new", "removed" or "moved", or the difference, such as "+43 s". */
   note: string | null;
   /** Set when the row says that something may be wrong. */
   warning?: true;
@@ -84,6 +85,34 @@ function massRow(part: string, was: Weight | null, now: Weight | null, t: Transl
   if (was && show(was) === show(now)) return null;
   const label = same ? t('preview.mass', { part: partName(part), material: now.material }) : t('preview.massOnly', { part: partName(part) });
   return { label, before: was ? show(was) : null, after: show(now), note: null };
+}
+
+/**
+ * What a part takes to print before and after, as the slicer worked it out
+ * (F-510): the time, the filament with the support, and the cost, where they
+ * change. It waits until the slicer said both.
+ */
+function sliceRows(part: string, was: PartSlicing | undefined, now: PartSlicing | undefined, t: Translate): PreviewRow[] {
+  if (!now) return [];
+  const name = partName(part);
+  const time = (note: string): PreviewRow => ({ label: t('preview.printTime', { part: name }), before: null, after: null, note });
+  if (sliceState(now) === 'waiting' || (was && sliceState(was) === 'waiting')) return [time(t('preview.slicing'))];
+  const [old, next] = [was?.sliced ?? null, now.sliced];
+  // A part that had no numbers before says why beside its name in the project panel.
+  if (!next) return old && now.not_sliced ? [time(whyNotSliced(now.not_sliced))] : [];
+  const row = (label: string, value: (sliced: SlicedPart) => number, text: (n: number) => string): PreviewRow[] => {
+    const [a, b] = [old && value(old), value(next)];
+    if (a !== null && text(a) === text(b)) return [];
+    return [{ label, before: a === null ? null : text(a), after: text(b), note: a === null ? null : difference(b - a, text) }];
+  };
+  const { cost } = next;
+  return [
+    ...row(t('preview.printTimeIn', { part: name, slicer: slicerName(next.profile.slicer) }), (s) => s.time_s, printTime),
+    ...row(t('preview.filament', { part: name }), (s) => s.grams, filament),
+    // Support that comes or goes is worth a line; a new part without any is not.
+    ...(old || next.support_grams > 0 ? row(t('preview.support', { part: name }), (s) => s.support_grams, filament) : []),
+    ...(cost && (!old || old.cost) ? row(t('preview.cost', { part: name }), (s) => s.cost?.amount ?? 0, (amount) => money({ ...cost, amount })) : []),
+  ];
 }
 
 /** A field's row: before and after, or a word when the value is a list. */
@@ -164,12 +193,13 @@ function placeRows(p: PlaceChange, t: Translate): PreviewRow[] {
  * The rows of the preview: the named parameters first, then what the
  * project and its parts are made for, then the elements of the skeleton and
  * the places that change or move, then each part with
- * its size along each axis, its volume and its estimated mass where they
- * change, its own fields and its features. A new part shows its whole size.
+ * its size along each axis, its volume, its estimated mass and what it takes
+ * to print where they change, its own fields and its features. A new part
+ * shows its whole size. `slicing` says what the parts take as they are.
  * First of all come the lofts that swing out between two profiles: nothing
  * else in the list shows it (F-101).
  */
-export function previewRows(preview: PreviewView, t: Translate): PreviewRow[] {
+export function previewRows(preview: PreviewView, t: Translate, slicing: readonly PartSlicing[] = []): PreviewRow[] {
   const rows: PreviewRow[] = preview.swings.map(({ part, feature, stray_mm, between: [a, b] }) => ({
     label: t('preview.swing', { feature: fullName(part, feature), a: featureName(part, a), b: featureName(part, b) }),
     before: null,
@@ -222,6 +252,8 @@ export function previewRows(preview: PreviewView, t: Translate): PreviewRow[] {
     }
     const mass = massRow(part.part, was?.weight ?? null, now?.weight ?? null, t);
     if (mass) rows.push(mass);
+    const sliced = (all: readonly PartSlicing[]) => all.find((s) => s.part === part.part);
+    rows.push(...sliceRows(part.part, was ? sliced(slicing) : undefined, sliced(preview.slicing), t));
     for (const field of part.fields) {
       rows.push(fieldRow(name, field, t));
     }
