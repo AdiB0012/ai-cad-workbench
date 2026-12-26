@@ -27,6 +27,8 @@
 //!   table to the diameters and depths a hole is drilled with.
 //! - [`joint`]: pins, alignment pins and dovetails (F-503), from a fit
 //!   class and the call's layout to the numbers of each end.
+//! - [`slope`]: the ends of a lug, a glue tab and a dovetail that lean at 45
+//!   degrees, so that they print without support (F-504).
 //! - [`snap`]: cantilever snap fits (F-503), from the call's layout, the
 //!   material's strain limit and the fit table to the numbers of the hook
 //!   and its catch.
@@ -41,6 +43,8 @@
 //!   such as the steepest overhang that prints without support.
 //! - [`orientation`]: the four points that score a way to lay a part on
 //!   the plate (F-506).
+//! - [`worked`]: how a number of the rules engine comes about, term by
+//!   term, for the user who asks why (F-208).
 //! - [`mass`]: a printed part's mass, centre of mass and inertia from the
 //!   kernel's measurements, the material's density and the print
 //!   settings, as an estimate (F-600).
@@ -63,10 +67,12 @@ pub mod mass;
 pub mod material;
 pub mod orientation;
 pub mod printability;
+pub mod slope;
 pub mod snap;
 pub mod source;
 pub mod split;
 pub mod standard;
+pub mod worked;
 
 pub use catalog::{Entry, Origin, catalog};
 pub use edit::{HeatValues, ShrinkageValues, Values};

@@ -2864,8 +2864,8 @@ impl<'g> Resolver<'g> {
         let on = self.face(id, "on.face", &f.on)?;
         let body = self.worked_on(id, f.body.as_deref())?;
         self.lies_on(id, "on.face", &on["face"], body)?;
-        let from = self.point(id, "from", &f.from)?;
-        let to = self.point(id, "to", &f.to)?;
+        let from = self.place(id, "from", &f.from)?;
+        let to = self.place(id, "to", &f.to)?;
         if from == to {
             let ends = [&f.from[0], &f.from[1], &f.to[0], &f.to[1]].map(String::as_str);
             return Err(self.at_odds(
@@ -2897,11 +2897,25 @@ impl<'g> Resolver<'g> {
         let sized_by = table.as_ref().map(|(_, _, t, _)| t);
         let sized = joint::dovetail(f.end, depth, width, f.fit, sized_by)
             .map_err(|e| self.error(id, "depth", e.to_string()))?;
-        let out = json!({
+        let mut out = json!({
             "id": id, "type": "dovetail", "body": body, "on": on, "end": dovetail_end(f.end),
             "from_mm": from, "to_mm": to, "neck_mm": sized.neck_mm, "wide_mm": sized.wide_mm,
             "depth_mm": sized.depth_mm, "extend_mm": sized.extend_mm,
         });
+        if let Some(end) = f.sloped {
+            let [dx, dy] = [to[0] - from[0], to[1] - from[1]];
+            if dx.hypot(dy) <= sized.depth_mm {
+                let ends = [&f.from[0], &f.from[1], &f.to[0], &f.to[1]].map(String::as_str);
+                return Err(self.at_odds(
+                    id,
+                    "sloped",
+                    &ends,
+                    "a dovetail with an end that leans at 45 degrees runs further than it is deep",
+                ));
+            }
+            out["sloped"] = json!(end.name());
+            out["slope"] = json!(sized.sloped());
+        }
         if let Some((target, table, sized_by, own)) = table {
             let basis = FitBasis::dovetail(&sized, &sized_by);
             self.fit_point(id, "dovetail", None, basis, Some(neck), own);
@@ -3011,7 +3025,16 @@ impl<'g> Resolver<'g> {
                     Dimension::ANGLE,
                 )?
                 .rem_euclid(FULL_TURN_DEG);
-            points.push(json!({ "id": point.id, "at_mm": at, "toward_deg": toward }));
+            let mut out = json!({ "id": point.id, "at_mm": at, "toward_deg": toward });
+            if let Some(end) = point.sloped {
+                if !f.shape.slopes() {
+                    let what =
+                        format!("only a tab and a lug have an end that slopes, not a {shape}");
+                    return Err(self.error(id, &format!("{field}.sloped"), what));
+                }
+                out["sloped"] = json!(end.name());
+            }
+            points.push(out);
         }
         let given = |field: &str, source: &Option<String>| match source {
             Some(source) => self.positive(id, field, source).map(Some),
@@ -3031,6 +3054,7 @@ impl<'g> Resolver<'g> {
             width_mm: given("width", &f.width)?,
             depth_mm: given("depth", &f.depth)?,
             wall_mm: given("wall", &f.wall)?,
+            tip_mm: given("tip", &f.tip)?,
         };
         let fit = match (f.fit, f.shape) {
             (Some(_), SplitShape::Lug) => {
@@ -3070,6 +3094,9 @@ impl<'g> Resolver<'g> {
         }
         if sized.trim {
             out["trim"] = json!(true);
+        }
+        if f.at.iter().any(|p| p.sloped.is_some()) {
+            out["slope"] = json!(sized.sloped(layout.wall_mm.unwrap_or_default()));
         }
         if let Some((target, table, sized_by, own)) = table {
             // Only a socket takes the other piece in, so only its fit can be

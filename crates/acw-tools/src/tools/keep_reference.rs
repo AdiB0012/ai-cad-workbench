@@ -1,5 +1,5 @@
 //! `keep_reference@1`: a file the user brought into the project, with its
-//! source and its license (F-700, F-709; Appendix A, 2.36).
+//! source and its license (F-700, F-709; Appendix A, 2.37).
 //!
 //! The app has read the file by then, and puts it in the project's
 //! `references/` folder as it runs the call. `add_import` and

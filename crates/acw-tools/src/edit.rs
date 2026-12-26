@@ -340,7 +340,7 @@ pub(crate) fn plain_name(key: &str) -> &str {
 
 /// Graph fields that hold a length, a point or a list of points, which the
 /// add tools name with `_mm`.
-const LENGTHS: [&str; 22] = [
+const LENGTHS: [&str; 23] = [
     "across_corners",
     "across_flats",
     "between_centres",
@@ -359,6 +359,7 @@ const LENGTHS: [&str; 22] = [
     "spacing",
     "thickness",
     "through",
+    "tip",
     "to",
     "undercut",
     "wall",
@@ -388,6 +389,34 @@ pub fn to_input(feature: &Value) -> Value {
         }
     }
     Value::Object(out)
+}
+
+/// The value at `path` in a feature's inputs, as `make_parameter` and the
+/// window name it: `distance_mm`, `on.offset_mm`, or
+/// `entities[outline].rect.length_mm`. An entry of a list goes by its id, and
+/// a coordinate of a point by its place.
+pub fn field_at<'v>(inputs: &'v Value, path: &str) -> Option<&'v Value> {
+    path.split('.').try_fold(inputs, |value, step| {
+        let mut keys = step.split('[');
+        let value = value.get(keys.next()?)?;
+        keys.try_fold(value, |value, key| {
+            let key = key.strip_suffix(']')?;
+            let list = value.as_array()?;
+            let by_id = |item: &&Value| item.get("id").and_then(Value::as_str) == Some(key);
+            list.iter()
+                .find(by_id)
+                .or_else(|| list.get(key.parse::<usize>().ok()?))
+        })
+    })
+}
+
+/// The value at `path` of a feature of the graph, as [`field_at`] names it,
+/// or its own fit correction, which is no input.
+pub(crate) fn value_at(feature: &Value, path: &str) -> Option<Value> {
+    if path == FIT_CORRECTION {
+        return feature.get(path).cloned();
+    }
+    field_at(&to_input(feature), path).cloned()
 }
 
 fn input_field(key: &str, value: &Value) -> (String, Value) {

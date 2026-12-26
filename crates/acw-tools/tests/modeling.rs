@@ -1324,6 +1324,7 @@ fn the_query_group_is_read_only_and_offered_in_every_phase() {
         assert_eq!(
             offered,
             [
+                "explain_value",
                 "find_faces",
                 "get_model_summary",
                 "get_shopping_list",

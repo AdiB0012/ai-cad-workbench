@@ -79,7 +79,7 @@ test('the picker finds the other half, recommends a joint and builds both sides 
   await expect(about).toContainText('Up to M4, the holes print without support.');
   await about.getByLabel('Other side').check();
   await expect(kinds(page).locator('[data-joint="screw_flange"]')).toContainText('Needs support');
-  await expect(about).toContainText('this joint needs support on both. Without “Other side” it needs none.');
+  await expect(about).toContainText('this joint needs support on both: it reaches lower than the piece itself. Without “Other side” it needs none.');
   await about.getByLabel('Other side').uncheck();
   await expect(about).not.toContainText('needs support');
 
@@ -145,16 +145,17 @@ test('what the user needs changes the list and the recommendation, and the piece
   // It runs along the whole seam, so there is no number of places to choose.
   await expect(scarf.getByLabel('How many')).toHaveCount(0);
   await expect(scarf.getByLabel('Screw')).toHaveCount(0);
-  await expect(scarf).toContainText('As Floor front lies on the plate, this joint needs support on it.');
+  // The other side only moves the support to the other piece, so turning a piece over is what helps.
+  await expect(scarf).toContainText('As Floor front lies on the plate, this joint needs support on it: part of it hangs in the air. Laid on the plate the other way up, Floor front needs none.');
   await scarf.getByLabel('Other side').check();
-  await expect(scarf).toContainText('As Floor rear lies on the plate, this joint needs support on it.');
+  await expect(scarf).toContainText('Laid on the plate the other way up, Floor rear needs none.');
 
   await picker(page).getByRole('button', { name: 'Swap the pieces' }).click();
   await expect(scarf).toContainText('Floor rear gets 10.45 mm longer.');
   await picker(page).getByRole('button', { name: 'Add the joint' }).click();
   const after = page.getByRole('dialog', { name: 'Scarf joint added' });
   await expect(after).toContainText('Glue the pieces');
-  await expect(after).toContainText('Print Floor front with supports');
+  await expect(after).toContainText('Print Floor front with supports, or the other way up, where it needs none.');
   expect(await sent(page, 'edit_call', 'add_joint')).toMatchObject([{ input: { a: REAR, b: FRONT, kind: 'scarf', flip: true } }]);
 });
 

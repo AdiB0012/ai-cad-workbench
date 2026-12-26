@@ -49,6 +49,95 @@ export interface FeatureView {
   intent: IntentView | null;
   /** What it is in one line, for the project panel's list; `null` for a feature this version cannot read. */
   gist: Gist | null;
+  /** The sizes the rules engine worked out for it, such as an insert's hole, which no input holds (F-503). */
+  worked: WorkedSize[];
+}
+
+/** A size the rules engine worked out. Its `name` is the `field` that `explain_value` takes, with its unit: `diameter_mm`. */
+export interface WorkedSize {
+  name: string;
+  value: number;
+}
+
+/** Whose step it was: the user's, the assistant's, a script's or another program's. */
+export type SetByWhom = 'user' | 'ai' | 'script' | 'program';
+
+/** Who set a value, and when (F-208). */
+export interface SetBy {
+  by: SetByWhom;
+  /** RFC 3339 in UTC, the time of the step's entry in the History tab. */
+  at: string;
+  /** The step made a number that was there into a parameter. */
+  made_parameter?: boolean;
+  /** The reason given for the step. */
+  reason?: string;
+}
+
+/** A reason as it was written down (F-207). */
+export interface GivenReason {
+  text: string;
+  by: SetByWhom;
+  at: string;
+}
+
+/** What a number is the sum of: `times` (1 when left out) the value of `what`. */
+export interface NumberTerm {
+  what: string;
+  times?: number;
+  value_resolved: number;
+  sources?: string[];
+}
+
+/** A number that rules worked out, in the unit its name ends with. */
+export interface WorkedNumber {
+  name: string;
+  value_resolved: number;
+  from?: NumberTerm[];
+}
+
+/** A row of the fit table, as a number uses it. */
+export interface UsedFit {
+  value: string;
+  table_mm: number;
+  per_side_mm: number;
+  at_mm?: number;
+  sources?: string[];
+}
+
+/** A parameter that a value follows. */
+export interface ParameterBehind {
+  name: string;
+  written: string;
+  value_resolved?: number;
+  unit?: 'mm' | 'deg' | '1';
+  reason?: GivenReason;
+  set_by?: SetBy;
+}
+
+/** What `explain_value` asks about: a feature's field, a check's limit or a parameter (Appendix A, 2.35). */
+export type WhyQuestion = { part: string; feature: string; field?: string } | { part: string; check: CheckName } | { parameter: string };
+
+/** Every record behind a value, as `explain_value` measures it. What does not apply is left out. */
+export interface Explanation {
+  written?: string;
+  value_resolved?: number;
+  unit?: 'mm' | 'deg' | '1';
+  reason?: GivenReason;
+  rule?: string;
+  standard_part?: string;
+  made_for?: string;
+  numbers?: WorkedNumber[];
+  fits?: UsedFit[];
+  fit_source?: string;
+  /** False: the fit is a published default, not the user's own print. */
+  calibrated?: boolean;
+  /** The user's own print corrected this feature alone. */
+  corrected?: boolean;
+  hook?: { strain_pct: number; repeated: boolean };
+  /** The parameters the value follows, the nearest first. */
+  parameters?: ParameterBehind[];
+  /** Left out when the project's history does not tell. */
+  set_by?: SetBy;
 }
 
 /** What a feature is, as the core works it out: the feature type, or what its inputs make of it. */
@@ -2777,6 +2866,18 @@ export type JointKind =
 /** One of the two pieces of a joint, by its place in the call. */
 export type JointSide = 'a' | 'b';
 
+/**
+ * A piece that needs support for a joint as it lies on the plate now (F-504), and why: the joint
+ * reaches below the piece, part of it hangs in the air, its holes lie on their side and are too
+ * wide, or an end has no room to slope by 45 degrees.
+ */
+export interface NeedsSupport {
+  piece: JointSide;
+  why: 'below' | 'over' | 'wide_hole' | 'no_slope';
+  /** Laid on the plate the other way up, the piece needs none. */
+  turn_over?: boolean;
+}
+
 /** One kind of joint on a cut, as `suggest_joints@1` lists it (Appendix A, 2.23). */
 export interface JointOption {
   kind: JointKind;
@@ -2800,10 +2901,10 @@ export interface JointOption {
   /** How much longer each piece gets past the cut; `b` only where it is not zero. */
   adds_mm?: number;
   adds_b_mm?: number;
-  /** The pieces that need support for it as they lie on the plate now (F-504), where it fits. */
-  needs_support?: JointSide[];
+  /** The pieces that need support for it as they lie on the plate now, where it fits. */
+  needs_support?: NeedsSupport[];
   /** The same on the other side of the cut, for a kind that has one here. */
-  needs_support_flipped?: JointSide[];
+  needs_support_flipped?: NeedsSupport[];
   /** The holes for a larger screw than this need support. */
   widest_screw?: string;
 }
@@ -2825,7 +2926,7 @@ export interface AddedJoint {
   adds_mm: number;
   adds_b_mm?: number;
   /** The pieces that need support for it as they lie on the plate now. */
-  needs_support: JointSide[];
+  needs_support: NeedsSupport[];
   glue: JointOption['glue'];
   added: { part: string; features: string[] }[];
   buy: { what: 'screw' | 'heat_insert'; size: string; count: number }[];

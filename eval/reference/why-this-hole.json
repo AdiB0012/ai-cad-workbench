@@ -1,0 +1,24 @@
+{
+  "replies": [
+    {
+      "text": "I look it up in the project.",
+      "calls": [
+        {"tool": "explain_value", "input": {"part": "block", "feature": "insert_hole", "field": "diameter_mm"}}
+      ]
+    },
+    {
+      "text": "The maker of the insert asks for a hole of 4.0 mm. A printed hole comes out smaller than drawn, so the app adds the hole shrink of the fit table: 0.202 mm on each side, which makes 4.404 mm. That table holds default values for PLA on your printer. It is not calibrated, so a fit coupon would tell whether your printer needs more or less.",
+      "calls": []
+    },
+    {
+      "text": "I look at the project's history.",
+      "calls": [
+        {"tool": "explain_value", "input": {"part": "block", "feature": "block", "field": "distance_mm"}}
+      ]
+    },
+    {
+      "text": "You set it yourself when you made the block. The reason you gave was that the screw should not come out below.",
+      "calls": []
+    }
+  ]
+}

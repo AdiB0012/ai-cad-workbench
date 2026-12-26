@@ -305,6 +305,30 @@ def test_each_joint_makes_its_own_faces(joint: str, role: str, made: bool) -> No
 
 
 @pytest.mark.parametrize(
+    ("joint", "fields", "ok"),
+    [
+        ("dovetail", {"sloped": "end"}, True),
+        ("dovetail", {"sloped": "lower"}, False),
+        ("lug", {"at": [{"id": "a", "at": ["40 mm", "-34 mm"], "toward": "90 deg",
+                         "sloped": "start"}]}, True),
+        ("groove", {"at": [{"id": "a", "at": ["40 mm", "-34 mm"], "toward": "90 deg",
+                            "sloped": "start"}]}, False),
+        ("groove", {"shape": "catch", "width": None, "depth": None, "tip": "1.7 mm"}, True),
+        ("groove", {"tip": "1.7 mm"}, False),
+    ],
+)
+def test_only_some_joints_have_a_slope_or_a_tip(
+    joint: str, fields: dict[str, Any], ok: bool
+) -> None:
+    # F-504: ends that lean at 45 degrees, and tips for a wide nozzle.
+    g = copy.deepcopy(SAMPLE)
+    at = g["features"].index(feature(g, "insert_chamfer"))
+    made = {"id": "j", "intent": "i-0015", "on": {"face": "rail.end"}, **JOINTS[joint], **fields}
+    g["features"].insert(at, {key: value for key, value in made.items() if value is not None})
+    assert (check(g).errors == []) == ok
+
+
+@pytest.mark.parametrize(
     ("joint", "value", "ok"),
     [
         ("alignment_pin", "press", True),

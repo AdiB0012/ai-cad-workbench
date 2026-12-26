@@ -37,11 +37,13 @@ pub mod delete_feature;
 pub mod delete_parameter;
 pub mod delete_part;
 pub mod edit_sketch;
+pub mod explain_value;
 pub mod export;
 pub mod export_shopping_list;
 pub mod export_slicer_3mf;
 pub mod find_components;
 pub mod find_faces;
+pub mod get_fit;
 mod get_model_summary;
 pub mod get_shopping_list;
 pub mod keep_reference;
@@ -149,6 +151,7 @@ catalogue! {
     GetModelSummary => GetModelSummary,
     Measure => measure::Measure,
     FindFaces => find_faces::FindFaces,
+    ExplainValue => explain_value::ExplainValue,
     // Analysis
     MassProperties => mass_properties::MassProperties,
     CheckCollisions => check_collisions::CheckCollisions,
@@ -202,6 +205,7 @@ catalogue! {
     AddSnapFit => add_snap_fit::AddSnapFit,
     SuggestJoints => suggest_joints::SuggestJoints,
     AddJoint => add_joint::AddJoint,
+    GetFit => get_fit::GetFit,
     ProposeFitCorrection => propose_fit_correction::ProposeFitCorrection,
     CheckPrintability => check_printability::CheckPrintability,
     ScoreOrientations => score_orientations::ScoreOrientations,

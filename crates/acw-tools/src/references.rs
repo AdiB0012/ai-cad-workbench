@@ -1,5 +1,5 @@
 //! Files the user brings into a project (F-700, F-704, F-709, F-103;
-//! Appendix A, 2.36): `keep_reference@1` keeps what is known of one,
+//! Appendix A, 2.37): `keep_reference@1` keeps what is known of one,
 //! `add_import@1` puts a model into a part, `set_blueprint@1` lays an image
 //! on a plane, and `set_scale@1` says how large the project is beside the
 //! real thing.

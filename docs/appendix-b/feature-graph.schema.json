@@ -2013,6 +2013,13 @@
       },
       "unevaluatedProperties": false
     },
+    "run_end": {
+      "description": "One end of the run of a joint (section 4.3).",
+      "enum": [
+        "start",
+        "end"
+      ]
+    },
     "dovetail": {
       "description": "A dovetail (F-503): a tail standing on a planar face, or the slot it slides into, from `from` to `to` in the face's frame. The core sizes a slot from the fit table (AD-04).",
       "allOf": [
@@ -2049,6 +2056,10 @@
         },
         "width": {
           "$ref": "#/$defs/quantity"
+        },
+        "sloped": {
+          "$ref": "#/$defs/run_end",
+          "description": "The end of the run that leans at 45 degrees, start being at `from`: where a slot stops inside its part, so that it prints without support (F-504). Both ends are flat when absent."
         },
         "fit": {
           "enum": [
@@ -2295,6 +2306,47 @@
               "length"
             ]
           }
+        },
+        {
+          "if": {
+            "properties": {
+              "shape": {
+                "enum": [
+                  "v",
+                  "scarf",
+                  "catch"
+                ]
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "tip": false
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "shape": {
+                "enum": [
+                  "tab",
+                  "lug"
+                ]
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "at": {
+                "items": {
+                  "properties": {
+                    "sloped": false
+                  }
+                }
+              }
+            }
+          }
         }
       ],
       "required": [
@@ -2326,6 +2378,10 @@
               },
               "toward": {
                 "$ref": "#/$defs/quantity"
+              },
+              "sloped": {
+                "$ref": "#/$defs/run_end",
+                "description": "The end of a tab's or a lug's run that leans at 45 degrees into its wall: the lower one as the part prints, so that it needs no support (F-504). Both ends are flat when absent."
               }
             }
           },
@@ -2362,6 +2418,10 @@
         },
         "wall": {
           "$ref": "#/$defs/quantity"
+        },
+        "tip": {
+          "$ref": "#/$defs/quantity",
+          "description": "How thick the tip of a v, a scarf or a catch is; the rules engine's own, for a 0.4 mm nozzle, when absent."
         },
         "fit": {
           "enum": [

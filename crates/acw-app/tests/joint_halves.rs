@@ -543,17 +543,47 @@ fn known(before: &[Value], found: &Value) -> bool {
     })
 }
 
+/// The way up opposite to `up`, such as `-Z` for `+Z`.
+fn turned_over(up: &str) -> String {
+    let sign = if up.starts_with('+') { '-' } else { '+' };
+    format!("{sign}{}", &up[1..])
+}
+
 /// Adds every joint that fits the cut between two pieces, on either side of
 /// it, and holds what the picker said about supports against the print checks
 /// of the pieces that are there then: a piece has a new finding exactly where
 /// the picker says that it needs support, and a part printed beside them has
-/// none. Returns what the picker said, by kind.
+/// none. Where the picker says that a piece needs none once it is turned over,
+/// it is laid down that way, and has none. `up` is the way up of each piece;
+/// None when it lies on a face that is square to no axis. Returns what the
+/// picker said, by kind.
 fn supports_are_foretold(
     bench: &mut Bench,
     cut: &str,
     faces: [(&str, &str); 2],
+    up: [Option<&str>; 2],
 ) -> Vec<(String, Value, Value)> {
     let before = faces.map(|(part, _)| findings(bench, part));
+    let over = up.map(|up| up.map(turned_over));
+    let lay = |bench: &mut Bench, part: &str, up: &str| {
+        bench.call("set_orientation", json!({ "part": part, "up": up }));
+    };
+    let back = |bench: &mut Bench| {
+        let Bench {
+            path, agent, log, ..
+        } = bench;
+        path.step_back(agent, AT, log).unwrap();
+    };
+    let mut turned = Vec::new();
+    for ((part, _), over) in faces.into_iter().zip(&over) {
+        let mut found = Vec::new();
+        if let Some(over) = over {
+            lay(bench, part, over);
+            found = findings(bench, part);
+            back(bench);
+        }
+        turned.push((over, found));
+    }
     let [a, b] = faces.map(|(part, face)| json!({ "part": part, "face": face }));
     let found = bench.call("suggest_joints", json!({ "a": a, "b": b }));
     let mut said = Vec::new();
@@ -573,20 +603,32 @@ fn supports_are_foretold(
             let made = bench.call("add_joint", input);
             let name = format!("{cut}: {kind}, flip {flip}");
             assert_eq!(&made["needs_support"], needs, "{name}");
-            for ((side, (part, _)), before) in ["a", "b"].iter().zip(faces).zip(&before) {
+            let pieces = ["a", "b"].iter().zip(faces).zip(before.iter().zip(&turned));
+            for ((side, (part, _)), (before, turned)) in pieces {
                 let mut new = findings(bench, part);
                 new.retain(|result| !known(before, result));
-                let foretold = needs.as_array().unwrap().contains(&json!(side));
-                assert_eq!(!new.is_empty(), foretold, "{name}: {part}: {new:?}");
+                let needs = needs.as_array().unwrap().iter();
+                let need = needs.clone().find(|need| need["piece"] == json!(side));
+                assert_eq!(!new.is_empty(), need.is_some(), "{name}: {part}: {new:?}");
+                // No reason of the picker's stands for a wall that is too thin.
+                let thin = |found: &&Value| {
+                    ["min_wall", "smallest_feature"].contains(&found["check"].as_str().unwrap())
+                };
+                assert_eq!(new.iter().find(thin), None, "{name}: {part}");
+                if need.is_some_and(|need| need["turn_over"] == json!(true)) {
+                    let (over, before) = turned;
+                    lay(bench, part, over.as_ref().unwrap());
+                    let mut new = findings(bench, part);
+                    new.retain(|result| !known(before, result));
+                    assert_eq!(new, Vec::<Value>::new(), "{name}: {part}, turned over");
+                    back(bench);
+                }
             }
             for loose in made["print"].as_array().unwrap() {
                 let own = findings(bench, loose["part"].as_str().unwrap());
                 assert_eq!(own, Vec::<Value>::new(), "{name}");
             }
-            bench
-                .path
-                .step_back(&bench.agent, AT, &mut bench.log)
-                .unwrap();
+            back(bench);
         }
         said.push((kind.to_string(), sides[0].clone(), sides[1].clone()));
     }
@@ -607,7 +649,7 @@ fn on_a_straight_cut(
     }
     let faces = [("cut_a", "base.start"), ("cut_b", "base.start")];
     let cut = format!("{section:?}, up {up}, nozzle {nozzle_mm}");
-    supports_are_foretold(&mut bench, &cut, faces)
+    supports_are_foretold(&mut bench, &cut, faces, [Some(up); 2])
 }
 
 /// [`supports_are_foretold`] on two pieces 60 mm long and `thick` mm thick,
@@ -626,7 +668,7 @@ fn on_a_slanted_cut(thick: f64, deg: f64) {
     );
     let faces = [("cut_a", "base.side[l1]"), ("cut_b", "base.side[l1]")];
     let cut = format!("{thick} mm thick, cut at {deg} degrees");
-    supports_are_foretold(&mut bench, &cut, faces);
+    supports_are_foretold(&mut bench, &cut, faces, [Some("+Z"); 2]);
 }
 
 /// [`supports_are_foretold`] on a flat plate and one that lies on an
@@ -658,7 +700,8 @@ fn on_a_leaning_piece(thick: f64, deg: f64, first: bool) {
     );
     let faces = [("cut_a", "base.side[l1]"), ("cut_b", "base.side[l1]")];
     let cut = format!("{thick} mm thick, {leans} leaning by {deg} degrees");
-    supports_are_foretold(&mut bench, &cut, faces);
+    let up = faces.map(|(part, _)| (part == flat).then_some("+Z"));
+    supports_are_foretold(&mut bench, &cut, faces, up);
 }
 
 /// The two plates of ACW-219, 5 mm thick and flat on the bed. The flange
@@ -673,20 +716,30 @@ fn joints_between_flat_plates_say_what_needs_support() {
         .iter()
         .map(|(kind, needs, flipped)| (kind.as_str(), needs.clone(), flipped.clone()))
         .collect();
-    let (none, one) = (Value::Null, |side: &str| json!([side]));
+    let none = || Value::Null;
+    let one = |side: &str, why: &str| json!([{ "piece": side, "why": why }]);
+    // A plate prints as well on its other side, and some joints only there.
+    let turned = |sides: &[&str], why: &str| -> Value {
+        let side = |side| json!({ "piece": side, "why": why, "turn_over": true });
+        sides.iter().map(side).collect()
+    };
     assert_eq!(
         said,
         [
-            ("screw_flange", json!([]), json!(["a", "b"])),
-            ("pins", json!([]), none.clone()),
-            ("glue_tabs", one("a"), one("a")),
-            ("lap", one("a"), one("b")),
-            ("scarf", one("a"), one("b")),
-            ("finger", json!([]), none.clone()),
-            ("puzzle", json!([]), none.clone()),
-            ("bow_tie", json!([]), json!(["a", "b"])),
-            ("dovetail", json!([]), none.clone()),
-            ("tongue_groove", json!(["a", "b"]), none),
+            ("screw_flange", json!([]), turned(&["a", "b"], "below")),
+            ("pins", json!([]), none()),
+            ("glue_tabs", one("a", "over"), one("a", "below")),
+            ("lap", turned(&["a"], "over"), turned(&["b"], "over")),
+            ("scarf", turned(&["a"], "over"), turned(&["b"], "over")),
+            ("finger", json!([]), none()),
+            ("puzzle", json!([]), none()),
+            ("bow_tie", json!([]), turned(&["a", "b"], "over")),
+            ("dovetail", json!([]), none()),
+            (
+                "tongue_groove",
+                json!([{ "piece": "a", "why": "over" }, { "piece": "b", "why": "over" }]),
+                none()
+            ),
         ]
     );
 }
@@ -730,6 +783,42 @@ fn joints_from_other_nozzles_say_what_needs_support() {
     std::thread::scope(|scope| {
         for (section, nozzle_mm) in [(&plate, 0.2), (&plate, 0.6), (&thicker, 0.8)] {
             scope.spawn(move || on_a_straight_cut(std::slice::from_ref(section), "+Z", nozzle_mm));
+        }
+    });
+}
+
+/// Pieces from wide nozzles that print on their side or on their end, where
+/// the tips and the walls of a joint are walls of the print, and forms with
+/// lugs on their side walls. A wall that is too thin would be a new finding
+/// the picker did not name.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn joints_from_wide_nozzles_leave_no_wall_too_thin() {
+    let (plate, thicker) = (rect(-45.0, 0.0, 45.0, 6.0), rect(-45.0, 0.0, 45.0, 7.5));
+    let forms = forms();
+    let section = |name: &str| {
+        let form = forms.iter().find(|form| form.name == name);
+        form.unwrap().section.clone()
+    };
+    let cases = [
+        (vec![plate.clone()], "+Y", 0.6),
+        (vec![plate.clone()], "+X", 0.6),
+        // Its lugs come within a micrometre of the plate.
+        (vec![plate], "+Y", 0.8),
+        (vec![thicker.clone()], "+Y", 0.8),
+        (vec![thicker], "+X", 0.8),
+        (section("block"), "+Z", 0.8),
+        (section("block"), "+Y", 0.6),
+        (section("block"), "+Y", 0.8),
+        (section("block"), "+X", 0.8),
+        (section("tub"), "+Z", 0.6),
+        (section("tub"), "+Z", 0.8),
+        // Its surface curves away behind the end of a lug that leans.
+        (section("wing"), "+Y", 0.4),
+    ];
+    std::thread::scope(|scope| {
+        for (section, up, nozzle_mm) in &cases {
+            scope.spawn(move || on_a_straight_cut(section, up, *nozzle_mm));
         }
     });
 }

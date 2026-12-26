@@ -137,6 +137,8 @@ impl Executor for CoreExecutor {
             Call::RecordPrint(input) => crate::print_record::record_print(input, model),
             // How the print fits, and what follows from it (F-904).
             Call::ReportFit(input) => crate::fit_feedback::report_fit(input, model),
+            // What a fit comes to, before a feature uses it (F-501, F-503).
+            Call::GetFit(input) => crate::explain::get_fit(input, model),
             Call::ProposeFitCorrection(input) => {
                 let catalog =
                     acw_print::Catalog::builtin().map_err(|e| ToolError::denied(e.to_string()))?;
@@ -264,7 +266,7 @@ fn set_parameter(
 /// parameter names, so an operation such as `cut` or an entity id is never
 /// taken for a parameter of the same name. A test holds the list against
 /// the add tools' schemas, so a new field cannot be missed.
-pub const QUANTITY_FIELDS: [&str; 30] = [
+pub const QUANTITY_FIELDS: [&str; 31] = [
     "across_corners",
     "across_flats",
     "angle",
@@ -289,6 +291,7 @@ pub const QUANTITY_FIELDS: [&str; 30] = [
     "spacing",
     "thickness",
     "through",
+    "tip",
     "to",
     "toward",
     "turn",
