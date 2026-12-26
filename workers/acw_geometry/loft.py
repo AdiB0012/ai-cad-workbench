@@ -352,7 +352,6 @@ def straight_loft(wires: Sequence[TopoDS_Wire], asked: Sequence[TopoDS_Edge]) ->
     # Every ring but the last has a row of faces, one from each of its edges.
     rows = [[TopoDS.Face(builder.GeneratedFace(edge)) for edge in ring]
             for ring in matched.rings[:-1]]
-    stitch.flatten([face for row in rows for face in row])
     return Loft(builder.Shape(), TopoDS.Face(builder.FirstShape()),
                 TopoDS.Face(builder.LastShape()), _sides(matched, rows, asked), None)
 
@@ -409,7 +408,6 @@ def smooth_loft(wires: Sequence[TopoDS_Wire], start: gp_Pln, end: gp_Pln,
             stitch.ints([section.Multiplicity(i) for i in across]), mults, section.Degree(), 3)
         surfaces.append(surface)
         faces.append(stitch.side(surface, firsts[k], lasts[k], rails[k], rails[(k + 1) % count]))
-    stitch.flatten(faces)
 
     try:
         caps = [stitch.cap(start, firsts, TopAbs_REVERSED), stitch.cap(end, lasts, TopAbs_FORWARD)]

@@ -22,7 +22,7 @@ Version 0.30 says which sides of a loft are flat faces (ACW-201, F-101).
 
 | Area | Change |
 | --- | --- |
-| 4.3 | A side of a loft that comes out flat is a plane, for smooth lofts too, so it takes a sketch, a hole and a place in the assembly. |
+| 4.3 | A side of a loft that comes out flat is a flat face, for smooth lofts too, so it takes a sketch, a hole and a place in the assembly. |
 | 5.4 | A position may lie where two pieces of one flat face meet. |
 
 ### Changes in version 0.29
@@ -701,7 +701,7 @@ Both start guided recovery (F-214). Nothing falls back to the nearest face (F-10
 **The reference check after each rebuild.** A reference can still resolve after an upstream edit and yet mean something else: a face split in two, a flat face become curved, or a face that now points another way. So every rebuild reports, for each reference it resolved, the feature and the name, and what the name resolved to there:
 
 - how many faces;
-- their kind: `plane`, `cylinder`, `cone`, `sphere`, `torus`, `bspline` and so on, or `mixed`;
+- their kind: `plane` for every flat face, `cylinder`, `cone`, `sphere`, `torus`, `bspline` and so on, or `mixed`;
 - for planar faces that all face one way, that way, as an outward unit normal. Pieces face one way when every two of their outward normals lie within 1e-6 rad of each other. The way reported is the first of their normals in sorted order, so the order of the faces does not decide it.
 
 The core compares the report with the part's last good rebuild. A reference that now resolves to another number of faces, a face of another kind, or a planar face turned by more than 1e-6 rad, is reported with a `REF_MOVED` warning. The warning names the part, the feature and the reference, and says what changed. The change still goes through: only a failed rebuild blocks a commit (AD-17). A face that only moves or grows, as an edit of a dimension makes it, is not reported. A reference that a feature added, removed or rewrote in the same change has nothing to be compared with. A reference that vanished stops the rebuild with `REF_NOT_FOUND`, as above. A report entry that lacks a field says nothing and is not compared. If the part as it was cannot be rebuilt for the comparison, because the worker crashed or ran out of time, the change says so with a `REF_CHECK_SKIPPED` warning.

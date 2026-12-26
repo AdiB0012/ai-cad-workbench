@@ -106,6 +106,7 @@ from acw_geometry.errors import RebuildError
 from acw_geometry.cache import mesh_folder
 from acw_geometry.component import generate as build_component
 from acw_geometry.facets import free_form, open_faces
+from acw_geometry.flat import plane_of
 from acw_geometry.hollow import NoTube, NoWall, hollow
 from acw_geometry.kept import KEPT, keys
 from acw_geometry.loft import (
@@ -542,11 +543,15 @@ def _resolved(faces: list[TopoDS_Face], pieces: int = 1) -> dict[str, Any]:
     it changed (Appendix B, 5.4). A face that only moves or grows, as an
     edit of a dimension makes it, keeps its kind and its facing.
     """
-    kinds = {SURFACE_KINDS.get(BRepAdaptor_Surface(f).GetType(), "other") for f in faces}
+    planes = [plane_of(face) for face in faces]
+    kinds = {"plane" if plane is not None
+             else SURFACE_KINDS.get(BRepAdaptor_Surface(face).GetType(), "other")
+             for face, plane in zip(faces, planes, strict=True)}
     kind = kinds.pop() if len(kinds) == 1 else "mixed"
     report: dict[str, Any] = {"faces": 1 if len(faces) <= pieces else len(faces), "kind": kind}
     if kind == "plane":
-        normals = sorted(tuple(outward_normal(f, BRepAdaptor_Surface(f).Plane())) for f in faces)
+        normals = sorted(tuple(outward_normal(face, plane))
+                         for face, plane in zip(faces, planes, strict=True) if plane is not None)
         if all(_angle(a, b) < SAME_FACING_RAD
                for i, a in enumerate(normals) for b in normals[i + 1:]):
             report["facing"] = [c + 0.0 for c in normals[0]]
@@ -1489,10 +1494,9 @@ def _lands(shape: TopoDS_Shape, anchor: Anchor) -> str | None:
     `"in"` or `"around"`, as `_starts_in` says, or None when it lands on
     none."""
     for face in faces_of(shape):
-        surface = BRepAdaptor_Surface(face)
-        if surface.GetType() != GeomAbs_Plane:
+        plane = plane_of(face)
+        if plane is None:
             continue
-        plane = surface.Plane()
         normal = gp_Dir(*outward_normal(face, plane))
         if normal.IsEqual(anchor.normal, 1e-9) and plane.Distance(anchor.point) <= PLACE_MM:
             landed = _starts_in([face], anchor.point, anchor.radius)
@@ -2903,10 +2907,9 @@ def _copy_on_face(fid: str, what: str, letters: Letters, body: Body, body_name: 
     at = BRepAdaptor_Surface(letters.drawn[0][1][0]).Plane().Location()
     faces = []
     for face in faces_of(body.shape):
-        surface = BRepAdaptor_Surface(face)
-        if surface.GetType() != GeomAbs_Plane:
+        plane = plane_of(face)
+        if plane is None:
             continue
-        plane = surface.Plane()
         if (gp_Dir(*outward_normal(face, plane)).IsEqual(letters.normal, 1e-9)
                 and plane.Distance(at) <= PLACE_MM):
             faces.append(face)

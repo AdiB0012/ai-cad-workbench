@@ -1570,7 +1570,7 @@ fn a_loft_with_a_sharp_turn_warns_and_a_calm_one_does_not() {
 }
 
 /// ACW-201, "Done when": a hole, a sketch and `place_part` work on the flat
-/// side of a smooth side pod, which was a spline surface before.
+/// side of a smooth side pod, though the loft makes it as a spline surface.
 #[test]
 #[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
 fn the_flat_side_of_a_smooth_side_pod_takes_a_hole_a_sketch_and_a_place() {

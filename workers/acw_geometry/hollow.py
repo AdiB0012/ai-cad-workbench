@@ -692,7 +692,6 @@ def _assemble(form: Tube, columns: list[int], wall: float, ss: list[Array],
             face = TopoDS.Face(face.Oriented(sense))
             offsets.append((row[k].face, face))
             faces.append(face)
-    stitch.flatten(faces)
     rims = []
     back = TopAbs_FORWARD if sense == TopAbs_REVERSED else TopAbs_REVERSED
     for end, ring, low in zip(form.ends, (rings[0], rings[-1]), (True, False), strict=True):
