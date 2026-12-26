@@ -1,12 +1,11 @@
 <!--
 Title: "ACW-<n>: <what changes>", with the requirement IDs it covers.
-Setup work without a ticket: "Setup: <what changes>".
 Names: CLAUDE.md, "Workflow"
 -->
 
 ## Ticket
 
-<!-- ACW-<n>, or "Setup" for repository setup work without a ticket. -->
+<!-- ACW-<n> -->
 
 ## Requirements
 

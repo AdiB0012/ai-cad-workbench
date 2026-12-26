@@ -26,14 +26,11 @@ How the owner wants agents to work. Only the owner changes this list.
 | Build, and run checks and tests | `.claude/skills/run-tests/SKILL.md` |
 | Start the real app, click through it, take pictures, slice a part | `.claude/skills/drive-app/SKILL.md` |
 
-**Names.** One ticket per branch and pull request.
+**Names.** Every change has a ticket, also one of documents, rules or tooling: create it if there is none. One ticket per branch and pull request.
 
-| | For a ticket | Setup that belongs to no ticket: documents, rules, tooling |
-| --- | --- | --- |
-| Branch | `ACW-<n>-<short-description>`, lowercase words with hyphens. Also in a cloud session: a `claude/...` name it was given is not used | `setup/<short-description>` |
-| Pull request | `ACW-<n>: <what changes>`, with the requirement IDs, such as `ACW-25: named parameters with units (F-102)` | `Setup: <what changes>` |
-
-Commits cite the requirement IDs they implement. Product code always has a ticket.
+- Branch: `ACW-<n>-<short-description>`, lowercase words with hyphens. A cloud session renames the `claude/...` branch it was given before the first push.
+- Pull request: `ACW-<n>: <what changes>`, with the requirement IDs, such as `ACW-25: named parameters with units (F-102)`.
+- Commits cite the requirement IDs they implement.
 
 ## 0. Where the truth lives
 
