@@ -400,8 +400,17 @@ function edgeOf(a: Named, b: Named): Region {
   return { min: side(a.min, b.min, Math.max), max: side(a.max, b.max, Math.min) };
 }
 
+/** The line that the plane of `cut` leaves on a face, or `null` when it goes past it. The mocked core cuts only along the axes, and no wall of a hole. */
+function cutOf({ min, max, hole }: Named, { at_mm, normal_unit }: { at_mm: Vec3; normal_unit: Vec3 }): Named | null {
+  const across = main(normal_unit);
+  const at = at_mm[across]!;
+  if (hole || Math.abs(normal_unit[across]!) < 1 - 1e-9 || at < min[across]! - 1e-6 || at > max[across]! + 1e-6) return null;
+  const on = (corner: Vec3) => corner.map((c, i) => (i === across ? at : c)) as Vec3;
+  return { min: on(min), max: on(max) };
+}
+
 /**
- * `measure@1` as the mocked core answers it, on the boxes {@link partMeshes}
+ * `measure@1` and `measure_cut@1` as the mocked core answers them, on the boxes {@link partMeshes}
  * made and the holes marked on them: what the kernel would measure on such
  * parts, as modeled or at their places, alone or between two. A box has no
  * other round thing, so nothing else has a radius.
@@ -413,7 +422,7 @@ export function mockMeasure(input: unknown, boxes: Map<string, MockBox>, places:
     to_part?: string;
     to_place?: string;
     what?: string;
-    refs?: { face?: string; edge?: [string, string] }[];
+    refs?: { face?: string; edge?: [string, string]; cut?: { at_mm: Vec3; normal_unit: Vec3 } }[];
   };
   const about = (part: string | undefined, place: string | undefined) => {
     const box = boxes.get(part ?? '');
@@ -439,10 +448,12 @@ export function mockMeasure(input: unknown, boxes: Map<string, MockBox>, places:
       faces.push(face);
     }
     const [a, b] = faces;
-    refs.push(a && b ? edgeOf(a, b) : a!);
+    const cut = ref.cut && cutOf(a!, ref.cut);
+    if (cut === null) return refuse('INVALID_INPUT', `the plane does not cut ${ref.face}`, ref.face);
+    refs.push(cut ?? (a && b ? edgeOf(a, b) : a!));
   }
   const [a, b] = refs;
-  const isEdge = args.refs?.[0]?.edge !== undefined;
+  const isEdge = args.refs?.[0]?.edge !== undefined || args.refs?.[0]?.cut !== undefined;
   const label = args.refs?.[0]?.face;
   const areaOf = (size: number[]) => 2 * (size[0]! * size[1]! + size[1]! * size[2]! + size[0]! * size[2]!);
   switch (args.what) {

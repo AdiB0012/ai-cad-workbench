@@ -1259,9 +1259,10 @@ export interface MockCore extends Core {
   /**
    * The mesh the worker answers for `part` from now on, in the layout of its
    * mesh files, and the names of its faces: for a shape a box cannot be,
-   * such as one with leaning faces (F-600).
+   * such as one with leaning faces (F-600). `bought` are the standard parts
+   * that stand in it, by the feature that places them (F-401).
    */
-  drawAs(part: string, bytes: ArrayBuffer, faces: string[]): void;
+  drawAs(part: string, bytes: ArrayBuffer, faces: string[], bought?: { body: string; bytes: ArrayBuffer; faces: string[] }[]): void;
   /** What the ways to lay `part` on the plate come to from now on, by the face that lies there (F-506). */
   waysAs(part: string, ways: Record<string, WayChange>): void;
   /**
@@ -1529,6 +1530,45 @@ export function mockProjects(): Record<string, MockProject> {
           }, 'The axle runs in a 608 bearing'),
         ],
       },
+    ],
+    parameters: [],
+    history: { undo: [], redo: [] },
+    before: {},
+  };
+  // A lid screwed on a block: the screw ends in a heat insert, with air below it (F-109, F-401).
+  const screwed = (id: string, name: string, extrude: string, distance_mm: number, offset_mm: number, ...more: FeatureView[]): PartView => ({
+    id,
+    name,
+    made_for,
+    weight: null,
+    lifecycle: MOCK_MODELED,
+    aliases: {},
+    prints: [],
+    fits_off: [],
+    features: [
+      feature('outline', 'sketch', {
+        on: { plane: 'XY', offset_mm },
+        entities: [{ id: 'r', rect: { centre_mm: [0, 0], length_mm: 30, width_mm: 20 } }],
+      }, `Footprint of the ${id}`, 'user'),
+      feature(extrude, 'extrude', { profile: 'outline', distance_mm, operation: 'new' }, 'The part itself'),
+      ...more,
+    ],
+  });
+  const middle = [{ id: 'a', at_mm: [0, 0] }];
+  const screwedLid: MockProject = {
+    name: 'box',
+    made_for,
+    parts: [
+      screwed(
+        'base', 'Base', 'block', 10, 0,
+        feature('seat', 'hole', { face: 'block.end', kind: 'heat_insert', size: 'M3', at: middle }, 'Seat of the insert'),
+        feature('insert', 'standard_part', { kind: 'heat_insert', size: 'M3x5.7', on: { face: 'block.end' }, at: middle }, 'A thread that lasts'),
+      ),
+      screwed(
+        'lid', 'Lid', 'cover', 3, 10,
+        feature('way', 'hole', { face: 'cover.end', kind: 'clearance', size: 'M3', at: middle }, 'The screw goes through'),
+        feature('screw', 'standard_part', { kind: 'screw', size: 'M3', length_mm: 8, on: { face: 'cover.end' }, at: middle }, 'Holds the lid'),
+      ),
     ],
     parameters: [],
     history: { undo: [], redo: [] },
@@ -1963,6 +2003,7 @@ export function mockProjects(): Record<string, MockProject> {
     '/projects/buggy': buggy,
     '/projects/hinges': hinges,
     '/projects/axle': axle,
+    '/projects/box': screwedLid,
     '/projects/enclosure': enclosure,
     '/projects/crashed': {
       ...gearbox,
@@ -2434,7 +2475,7 @@ export function createMockCore(
   /** What a test made each part's checks find (F-504). */
   const found = new Map<string, Found>();
   /** The bodies a test draws parts with, by part. */
-  const drawnAs = new Map<string, BodyMesh>();
+  const drawnAs = new Map<string, BodyMesh[]>();
   /** The thinnest wall a test gave each part, in mm. */
   const walls = new Map<string, number>();
   /** What a test made of the ways a part can lie, by part and face (F-506). */
@@ -3044,7 +3085,7 @@ export function createMockCore(
     state.meshes = partMeshes(state.parts, state.parameters, meshFiles, boxes, asSketched, kept, brought.one_to).map((mesh) => {
       if (stopped.has(mesh.part)) return { part: mesh.part, state: 'failed', bodies: [], error: crashes.get(mesh.part)!.error };
       const drawn = drawnAs.get(mesh.part);
-      if (drawn) return { part: mesh.part, state: 'ready', bodies: [structuredClone(drawn)], error: null };
+      if (drawn) return { part: mesh.part, state: 'ready', bodies: structuredClone(drawn), error: null };
       return builtParts && !builtParts.has(mesh.part) ? { part: mesh.part, state: 'building', bodies: [], error: null } : mesh;
     });
     state.rebuild = state.project && (rebuiltNow(sizesOf) ?? state.rebuild);
@@ -4284,7 +4325,7 @@ export function createMockCore(
           }),
         );
       }
-      if (tool !== 'measure') {
+      if (tool !== 'measure' && tool !== 'measure_cut') {
         return Promise.resolve({
           ok: false,
           measure: {},
@@ -4559,10 +4600,14 @@ export function createMockCore(
       }
       publish();
     },
-    drawAs(part, bytes, faces) {
-      const handle = mockHandle(`${part} ${faces.join()}`);
-      meshFiles.set(handle, bytes);
-      drawnAs.set(part, { body: 'main', standard_part: false, handle, triangles: 2 * faces.length, faces: faces.map((name) => [name]), edges: [] });
+    drawAs(part, bytes, faces, bought = []) {
+      const drawn = [{ body: 'main', bytes, faces }, ...bought].map(({ body, bytes, faces }): BodyMesh => {
+        const handle = mockHandle(`${part} ${body} ${faces.join()}`);
+        meshFiles.set(handle, bytes);
+        const triangles = new Uint32Array(bytes)[3] ?? 0;
+        return { body, standard_part: body !== 'main', handle, triangles, faces: faces.map((name) => [name]), edges: [] };
+      });
+      drawnAs.set(part, drawn);
       publish();
     },
     wallAs(part, mm) {

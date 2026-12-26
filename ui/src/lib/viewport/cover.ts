@@ -4,7 +4,8 @@
 // may hold a million triangles (NF-01), so the triangles lie in boxes and
 // the boxes in larger ones. The geometry worker writes a mesh face by face,
 // so triangles that follow each other lie close together: runs of them make
-// good boxes without any sorting.
+// good boxes without any sorting. The section view finds the triangles its
+// plane cuts in the same boxes.
 import type { ParsedMesh } from './mesh';
 
 export type Vec3 = [number, number, number];
@@ -77,6 +78,38 @@ export class Cover {
     return false;
   }
 
+  /**
+   * Calls `visit` with each triangle that has corners on both sides of the
+   * plane across `normal` at `at`, and with how far each corner lies past it.
+   * A corner on the plane counts as before it.
+   */
+  cut(normal: Vec3, at: number, visit: (triangle: number, past: Vec3) => void): void {
+    const top = this.levels.length - 1;
+    this.cutWithin(top, 0, this.levels[top]!.length / 6, normal, at, visit);
+  }
+
+  private cutWithin(level: number, first: number, last: number, normal: Vec3, at: number, visit: (triangle: number, past: Vec3) => void): void {
+    const boxes = this.levels[level]!;
+    for (let i = first; i < last; i += 1) {
+      if (!meets(boxes, 6 * i, normal, at)) continue;
+      if (level > 0) {
+        const inside = this.levels[level - 1]!.length / 6;
+        this.cutWithin(level - 1, i * GROUP, Math.min((i + 1) * GROUP, inside), normal, at, visit);
+        continue;
+      }
+      const { positions: p, triangles } = this.mesh;
+      const past = (corner: number) => {
+        const v = 3 * triangles[corner]!;
+        return normal[0] * p[v]! + normal[1] * p[v + 1]! + normal[2] * p[v + 2]! - at;
+      };
+      const end = Math.min((i + 1) * RUN, triangles.length / 3);
+      for (let triangle = i * RUN; triangle < end; triangle += 1) {
+        const [a, b, c] = [past(3 * triangle), past(3 * triangle + 1), past(3 * triangle + 2)];
+        if (a > 0 !== b > 0 || b > 0 !== c > 0) visit(triangle, [a, b, c]);
+      }
+    }
+  }
+
   /** At which share of the way it meets the triangle from either side, or -1 (Möller and Trumbore, 1997). */
   private hit(triangle: number, from: Vec3, way: Vec3): number {
     const { positions: p, triangles } = this.mesh;
@@ -127,4 +160,15 @@ function enters(boxes: Boxes, box: number, from: Vec3, way: Vec3, reach: number)
     if (near > far) return false;
   }
   return true;
+}
+
+/** Whether the box has corners on both sides of the plane across `normal` at `at`, or on it. */
+function meets(boxes: Boxes, box: number, normal: Vec3, at: number): boolean {
+  let [low, high] = [-at, -at];
+  for (let axis = 0; axis < 3; axis += 1) {
+    const [a, b] = [normal[axis]! * boxes[box + axis]!, normal[axis]! * boxes[box + axis + 3]!];
+    low += Math.min(a, b);
+    high += Math.max(a, b);
+  }
+  return low <= 0 && high >= 0;
 }

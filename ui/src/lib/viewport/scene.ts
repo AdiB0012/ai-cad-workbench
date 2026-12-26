@@ -2,7 +2,6 @@
 // sends and computes no geometry of its own: each body's mesh comes from the
 // geometry worker through the mesh:// scheme (AD-05, F-109).
 import {
-  BackSide,
   Box3,
   BufferAttribute,
   BufferGeometry,
@@ -19,6 +18,7 @@ import {
   MeshStandardMaterial,
   PerspectiveCamera,
   Plane,
+  Ray,
   Raycaster,
   Scene,
   Sphere,
@@ -27,20 +27,27 @@ import {
   WebGLRenderer,
 } from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import type { Pose, Sheet } from '../core';
+import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
+import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
+import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
+import type { BoughtItem, Pose, Sheet, Vec3 } from '../core';
 import type { Spread } from './apart.svelte';
 import { BlueprintLayer, facingOf, placeOf, type Px, shrink, type SheetDrawing, type SheetImage } from './blueprints';
 import { ClashLayer, type ClashDrawing } from './clash';
 import { Cover } from './cover';
+import { boughtPaint, CutLayer, partPaint, spanOf, type CutBody, type CutColors, type CutPaint } from './cut';
 import { GhostLayer } from './ghost';
 import { inTheWay, type StandingBody } from './hiding';
+import { shapeOf, type FaceShape } from './face-shape';
 import type { Point } from './label-places';
+import { pixelAt } from './label';
 import { MarkLayer, type Marks } from './marks';
-import { edgeLines, LIGHTER_SHARE, type ParsedMesh, type SmoothLines } from './mesh';
+import { edgeLines, faceOf, LIGHTER_SHARE, type ParsedMesh, type SmoothLines } from './mesh';
 import { OverhangMap, type PrintWay } from './overhang';
 import { PICTURE_HEIGHT, PICTURE_WIDTH, pictureImage, pictureScene, pictureTarget } from './picture';
 import { PlateLayer, type PlateDrawing } from './plate';
-import { stand } from './pose';
+import { matrixOf, stand } from './pose';
+import { type Axis, clipPlane, hides, type Section, wayOf } from './section';
 import { SkeletonLayer, type SkeletonMark } from './skeleton';
 import { edgeSpots, faceSpots, type Spot } from './spots';
 import { TrailLayer } from './trails';
@@ -56,8 +63,8 @@ export interface SceneColors {
   standardPart: string;
   /** The lines where two faces meet. */
   modelEdge: string;
-  /** The inside of a body where the section view cuts it. */
-  modelCut: string;
+  /** What the section view fills a cut with, by part and by kind of bought part. */
+  cut: CutColors;
   /** A face picked for measuring. */
   picked: string;
   /** The ghost of a change that waits for the user (F-205). */
@@ -120,16 +127,12 @@ const COVER_SLACK_PX = 1.5;
 /** How near to an edge, in CSS pixels, a click picks the edge and not the face. */
 const EDGE_PICK_PX = 5;
 
-export type Axis = 'x' | 'y' | 'z';
-
-/** A cut across the model: what lies above `at` along `axis` is hidden. */
-export interface Section {
-  axis: Axis;
-  /** In mm, along the axis. */
-  at: number;
+/** One line around a cut: the face of the body it lies on, and the point of it that was clicked, where the body stands. */
+export interface CutLineAt {
+  body: string;
+  face: number;
+  at: Vec3;
 }
-
-const AXES: Record<Axis, Vector3> = { x: new Vector3(1, 0, 0), y: new Vector3(0, 1, 0), z: new Vector3(0, 0, 1) };
 
 /** Where the camera is: what it looks at, the way from there to it, of length 1, and how far away it is, in mm. */
 export interface Viewpoint {
@@ -158,14 +161,13 @@ interface DrawnEdges {
   segmentEdge: Uint32Array;
 }
 
-/** What the scene keeps of one body: its faces, its edges and the inside a cut shows. */
+/** What the scene keeps of one body: its faces and its edges. */
 interface Drawn {
   group: Group;
   mesh: Mesh;
   sharp: DrawnEdges;
   /** The borders between smoothly joined faces, which the view may draw lighter or not at all (F-109). */
   smooth: DrawnEdges;
-  cut: Mesh;
   parsed: ParsedMesh;
   /** Where it stands while the parts are not apart. */
   pose: Pose | null;
@@ -177,6 +179,10 @@ interface Drawn {
 
 /** How see-through a body is while its part waits for a rebuild. */
 const WAITING_OPACITY = 0.4;
+
+/** How solid the fill of a cut is in a body that is drawn see-through, and in the ghost: it has to be read there too. */
+const SEE_THROUGH_CUT = 0.55;
+const GHOST_CUT = 0.45;
 
 /** How see-through every body is in the transparent view. */
 const TRANSPARENT_OPACITY = 0.3;
@@ -196,6 +202,9 @@ const CLASH_ROOM = 1.5;
 const LIGHTER_ORDER = -2;
 const MARK_ORDER = -1;
 
+/** Where a picked line of a cut is drawn: after the cuts. */
+const CUT_MARK_ORDER = 1;
+
 /** A face, or edges, drawn over their body. */
 type Mark = Mesh | LineSegments;
 
@@ -210,6 +219,9 @@ const FIX_ROOM = 2;
 
 /** A card over the view is taken to cover this share of its width at most: in a narrow window it covers the faces whatever the camera does. */
 const CARD_MOST = 0.6;
+
+/** Which bought part's cut lies over which: a component holds shafts and bearings, and a screw goes through all the others. */
+const LAID_OVER: BoughtItem['kind'][] = ['component', 'bearing', 'heat_insert', 'nut', 'shaft', 'screw'];
 
 /** The build plane: at least 300 mm across, in 10 mm squares. Lengths are millimetres (NF-21). */
 const GRID_SIZE_MM = 300;
@@ -274,15 +286,19 @@ export class ViewportScene {
   /** The bodies a collision in view is not about (F-112). */
   private readonly faintFaces = this.faces.clone();
   private readonly faintEdges = this.edges.clone();
-  /**
-   * The inside faces a cut shows. Drawing a body's back faces in their own
-   * colour closes the cut to the eye; the core computes no cap.
-   */
-  private readonly cut = new MeshBasicMaterial({ side: BackSide });
-  private readonly waitingCut = this.cut.clone();
   /** The one clipping plane, moved in place as the cut moves. */
   private readonly plane = new Plane();
   private section: Section | null = null;
+  /** What fills the cuts the section view makes (F-109). */
+  private readonly cut = new CutLayer(this.plane);
+  /** How the cut of each body is filled, by its key. One without an entry is a part's. */
+  private paints: ReadonlyMap<string, CutPaint> = new Map();
+  /** What shows, or where, has changed since the cuts were worked out: they are before the next frame, or once somebody asks. */
+  private cutStale = false;
+  /** The bodies the plane went through when `oncut` was told last. */
+  private cutTold = '';
+  /** Called when the plane goes through other bodies than before, with their keys. */
+  oncut: ((bodies: string[]) => void) | null = null;
   private transparent = false;
   /** What is picked to be measured, drawn over its bodies. */
   private readonly pickedFaces = new MeshBasicMaterial({
@@ -303,6 +319,8 @@ export class ViewportScene {
   });
   /** Selected and picked edges. Solid, but drawn with the see-through lines: a lighter line lies under the mark, not over it. */
   private readonly selectedEdges = new LineBasicMaterial({ transparent: true });
+  /** Picked lines around a cut, over its outline and over what is cut beside them. Not clipped: they lie on the plane that clips the rest. */
+  private readonly pickedCuts = new LineMaterial({ linewidth: 3, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -64 });
   private selectionMarks: Mark[] = [];
   private readonly raycaster = new Raycaster();
   /**
@@ -343,15 +361,15 @@ export class ViewportScene {
   private hidden = new Set<string>();
   /** Called when the camera moved: by the user, or by the scene for a view or a fit. */
   onmove: ((byUser: boolean) => void) | null = null;
-  /** Called after a frame was drawn: what stands over the canvas follows it. */
-  onrender: (() => void) | null = null;
+  /** Called after a frame was drawn. */
+  private readonly followers = new Set<() => void>();
   /** What hides a label's spot, by the mesh, made when the first label asks. */
   private readonly covers = new WeakMap<ParsedMesh, Cover>();
   /** The scene places the camera now, so the move is not the user's. */
   private placing = false;
 
   constructor(canvas: HTMLCanvasElement, colors: SceneColors) {
-    this.renderer = new WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
+    this.renderer = new WebGLRenderer({ canvas, antialias: true, alpha: true, stencil: true, powerPreference: 'high-performance' });
     this.renderer.setClearColor(new Color(0x000000), 0);
     // Sharp on high-DPI screens (NF-20).
     this.renderer.setPixelRatio(window.devicePixelRatio);
@@ -372,7 +390,7 @@ export class ViewportScene {
     headlight.position.set(0.3, 0.5, 1);
     this.camera.add(headlight);
     this.scene.add(this.camera);
-    this.scene.add(this.blueprints.group, this.ghost.group, this.skeleton.group, this.plate.group, this.trails.lines, this.marks.group, this.clash.group);
+    this.scene.add(this.blueprints.group, this.ghost.group, this.skeleton.group, this.plate.group, this.trails.lines, this.marks.group, this.clash.group, this.cut.group);
 
     // Cuts apply to the model only, not to the build plane.
     this.renderer.localClippingEnabled = true;
@@ -442,6 +460,7 @@ export class ViewportScene {
     }
     this.trails.set(this.spreads, this.share, this.spreads.length > 0 ? this.box().getSize(new Vector3()).length() : 0);
     this.showGrid();
+    this.cutStale = true;
     this.requestRender();
   }
 
@@ -463,11 +482,12 @@ export class ViewportScene {
    * faint while one is about others.
    */
   private dress(key: string, drawn: Drawn): void {
+    this.cutStale = true;
     const clash = this.clash.shown;
     if (clash && !clash.things.some((keys) => keys.has(key))) {
       drawn.mesh.material = this.faintFaces;
       drawn.sharp.lines.material = this.faintEdges;
-      drawn.smooth.lines.visible = drawn.cut.visible = false;
+      drawn.smooth.lines.visible = false;
       drawn.group.visible = !this.hidden.has(key);
       return;
     }
@@ -487,8 +507,6 @@ export class ViewportScene {
       drawn.smooth.lines.material = drawn.sharp.lines.material;
     }
     drawn.smooth.lines.visible = this.smoothLines !== 'hidden';
-    drawn.cut.material = dim ? this.waitingCut : this.cut;
-    drawn.cut.visible = this.showsCut();
     drawn.group.visible = !this.hidden.has(key);
   }
 
@@ -528,6 +546,7 @@ export class ViewportScene {
    */
   setGhost(bodies: SceneBody[]): void {
     this.ghost.set(bodies);
+    this.cutStale = true;
     this.requestRender();
   }
 
@@ -717,11 +736,117 @@ export class ViewportScene {
       // Moving the cut changes only the plane: no material is rebuilt.
       this.plane.copy(clipPlane(section));
     }
+    this.cutStale = true;
     if (was !== (section !== null)) {
       this.look();
     } else {
       this.requestRender();
     }
+  }
+
+  /** Says how the cut of each body is filled, by its key. */
+  setPaints(paints: ReadonlyMap<string, CutPaint>): void {
+    this.paints = paints;
+    this.cutStale = true;
+    this.requestRender();
+  }
+
+  /** Works the cuts out for what shows now, if anything changed since. */
+  private cutNow(): CutLayer {
+    if (!this.cutStale) return this.cut;
+    this.cutStale = false;
+    const clash = this.clash.shown;
+    const bodies: CutBody[] = [];
+    if (this.section) {
+      // A collision in view is about two things: the faint ones beside them have no cut to look at.
+      const model = this.shown().filter(([key]) => !clash || clash.things.some((keys) => keys.has(key)));
+      for (const [key, { mesh, group, parsed, waiting, standard }] of model) {
+        const seeThrough = this.transparent || waiting || this.replaced.has(key) || clash !== null;
+        bodies.push({
+          key,
+          mesh: parsed,
+          geometry: mesh.geometry,
+          matrix: group.matrixWorld,
+          cover: () => this.coverOf(parsed),
+          paint: this.paints.get(key) ?? (standard ? boughtPaint('component') : partPaint(0)),
+          opacity: seeThrough ? SEE_THROUGH_CUT : 1,
+          ghost: false,
+        });
+      }
+      // The smallest things last, so a screw shows in its insert and both show in the part.
+      const rank = ({ paint: { color } }: CutBody) => (typeof color === 'number' || color === 'plain' ? -1 : LAID_OVER.indexOf(color));
+      bodies.sort((a, b) => rank(a) - rank(b));
+      for (const { key, mesh, group, parsed } of this.ghost.cuttable()) {
+        bodies.push({ key: `ghost|${key}`, mesh: parsed, geometry: mesh.geometry, matrix: group.matrixWorld, cover: () => this.coverOf(parsed), paint: partPaint(1), opacity: GHOST_CUT, ghost: true });
+      }
+    }
+    this.cut.set(this.section, bodies, this.box());
+    const told = this.cut.cutting;
+    if (told.join('\n') !== this.cutTold) {
+      this.cutTold = told.join('\n');
+      this.oncut?.(told);
+    }
+    return this.cut;
+  }
+
+  /** The bodies the plane goes through, by key, or none without a cut. */
+  get cutting(): string[] {
+    return this.cutNow().cutting;
+  }
+
+  /** The corners of the frame around the plane, in turn, or `null` without a cut. */
+  get frameAround(): Vec3[] | null {
+    return this.cutNow().around;
+  }
+
+  /** Where the way from the camera through the point `x`, `y` of the canvas meets the plane of the cut, or `null` when it does not. */
+  private onCut(x: number, y: number): Vector3 | null {
+    if (!this.section) return null;
+    this.aimRay(x, y);
+    return this.raycaster.ray.intersectPlane(this.plane, new Vector3());
+  }
+
+  /** Points the raycaster from the camera through the point `x`, `y` of the canvas. */
+  private aimRay(x: number, y: number): void {
+    const { clientWidth, clientHeight } = this.renderer.domElement;
+    // The camera may have moved since the last frame was drawn.
+    this.camera.updateMatrixWorld();
+    this.raycaster.setFromCamera(new Vector2((x / clientWidth) * 2 - 1, 1 - (y / clientHeight) * 2), this.camera);
+  }
+
+  /** Whether the filled cut of a body, but for those `besides` answers true for, lies on the way from the camera to `point`, clearly before it. */
+  private behindCut(point: Vector3, slack: number, besides?: (key: string) => boolean): boolean {
+    if (!this.section) return false;
+    const eye = this.camera.position;
+    const way = point.clone().sub(eye);
+    const depth = way.length();
+    const met = new Ray(eye.clone(), way.normalize()).intersectPlane(this.plane, new Vector3());
+    return met !== null && met.distanceTo(eye) < depth - slack && this.cutNow().bodyAt(met, besides) !== null;
+  }
+
+  /** The body whose cut shows under the point `x`, `y` of the canvas, or `null`. */
+  pickCut(x: number, y: number): string | null {
+    const met = this.onCut(x, y);
+    if (!met) return null;
+    const body = this.cutNow().bodyAt(met);
+    const front = body === null ? null : this.hitAt(x, y);
+    return front && front.distance < met.distanceTo(this.camera.position) ? null : body;
+  }
+
+  /** The line around a cut within a few pixels of the point `x`, `y` of the canvas, or `null`. */
+  pickCutLine(x: number, y: number): CutLineAt | null {
+    if (!this.section) return null;
+    this.camera.updateMatrixWorld();
+    const height = this.renderer.domElement.clientHeight;
+    let best: (CutLineAt & { distance: number }) | null = null;
+    this.cutNow().lines((body, face, from, to) => {
+      const near = this.nearLine(x, y, from, to);
+      if (!near || (best && near.distance >= best.distance) || this.covered(near.point, height)) return;
+      best = { body, face, at: near.point.toArray(), distance: near.distance };
+    });
+    // The closure sets it, which the compiler does not follow.
+    const found = best as (CutLineAt & { distance: number }) | null;
+    return found && { body: found.body, face: found.face, at: found.at };
   }
 
   /** Draws every body see-through, or solid again. */
@@ -753,8 +878,13 @@ export class ViewportScene {
 
   /** Where the bodies drawn begin and end along `axis`, in mm, or `null` with none. */
   extent(axis: Axis): [number, number] | null {
+    return this.extentAlong(wayOf(axis));
+  }
+
+  /** The same along any `way`, of length 1. */
+  extentAlong(way: Vec3): [number, number] | null {
     const box = this.box();
-    return box.isEmpty() ? null : [box.min[axis], box.max[axis]];
+    return box.isEmpty() ? null : spanOf(box, way);
   }
 
   /** Where each body in view is drawn: the box around it, in mm. Tests look whether two of them are apart. */
@@ -771,19 +901,22 @@ export class ViewportScene {
    * body.
    */
   pick(x: number, y: number): FaceAt | null {
-    const canvas = this.renderer.domElement;
-    const width = canvas.clientWidth;
-    const height = canvas.clientHeight;
-    if (width === 0 || height === 0) {
+    const hit = this.hitAt(x, y);
+    // The solid inside of a part that is cut open lies before what is behind it.
+    return hit && this.pickCut(x, y) === null ? { body: hit.body, face: hit.face } : null;
+  }
+
+  /** The nearest face the section does not hide under the point `x`, `y` of the canvas, as if a cut were open. */
+  private hitAt(x: number, y: number): (FaceAt & { distance: number }) | null {
+    const { clientWidth, clientHeight } = this.renderer.domElement;
+    if (clientWidth === 0 || clientHeight === 0) {
       return null;
     }
-    // The camera may have moved since the last frame was drawn.
-    this.camera.updateMatrixWorld();
-    this.raycaster.setFromCamera(new Vector2((x / width) * 2 - 1, 1 - (y / height) * 2), this.camera);
+    this.aimRay(x, y);
     const shown = this.shown();
     const meshes = shown.map(([, d]) => d.mesh);
     for (const hit of this.raycaster.intersectObjects(meshes, false)) {
-      if (this.section && hit.point[this.section.axis] > this.section.at) {
+      if (this.section && hides(this.section, hit.point)) {
         continue;
       }
       const drawn = shown.find(([, d]) => d.mesh === hit.object);
@@ -791,7 +924,7 @@ export class ViewportScene {
         continue;
       }
       const [body, { parsed }] = drawn;
-      return { body, face: faceOf(parsed.faceStart, hit.faceIndex) };
+      return { body, face: faceOf(parsed.faceStart, hit.faceIndex), distance: hit.distance };
     }
     return null;
   }
@@ -813,10 +946,6 @@ export class ViewportScene {
     }
     const a = new Vector3();
     const b = new Vector3();
-    const onScreen = (v: Vector3): [number, number, number] => {
-      const p = v.clone().project(this.camera);
-      return [((p.x + 1) / 2) * width, ((1 - p.y) / 2) * height, p.z];
-    };
     let best: { body: string; edge: number; distance: number } | null = null;
     const edges = this.shown().flatMap(([body, { group, sharp, smooth }]) =>
       [sharp, smooth].filter(({ lines }) => lines.visible).map((drawn) => ({ body, matrixWorld: group.matrixWorld, ...drawn })),
@@ -826,27 +955,16 @@ export class ViewportScene {
       for (let segment = 0; 2 * segment + 1 < points.count; segment += 1) {
         a.fromBufferAttribute(points, 2 * segment).applyMatrix4(matrixWorld);
         b.fromBufferAttribute(points, 2 * segment + 1).applyMatrix4(matrixWorld);
-        const [ax, ay, az] = onScreen(a);
-        const [bx, by, bz] = onScreen(b);
-        // Behind the camera or beyond its far plane.
-        if (Math.abs(az) > 1 || Math.abs(bz) > 1) {
+        const near = this.nearLine(x, y, a, b);
+        if (!near || (best && near.distance >= best.distance)) {
           continue;
         }
-        const dx = bx - ax;
-        const dy = by - ay;
-        const length = dx * dx + dy * dy;
-        const along = length > 0 ? Math.min(Math.max(((x - ax) * dx + (y - ay) * dy) / length, 0), 1) : 0;
-        const distance = Math.hypot(ax + along * dx - x, ay + along * dy - y);
-        if (distance > EDGE_PICK_PX || (best && distance >= best.distance)) {
-          continue;
-        }
-        const point = a.clone().lerp(b, along);
-        if ((this.section && point[this.section.axis] > this.section.at) || this.covered(point, height)) {
+        if ((this.section && hides(this.section, near.point)) || this.covered(near.point, height)) {
           continue;
         }
         const edge = segmentEdge[segment];
         if (edge !== undefined) {
-          best = { body, edge, distance };
+          best = { body, edge, distance: near.distance };
         }
       }
     }
@@ -857,8 +975,29 @@ export class ViewportScene {
     return { body: best.body, faces: [edgeFaces[2 * best.edge]!, edgeFaces[2 * best.edge + 1]!] };
   }
 
+  /** The point of the line from `a` to `b` next to the point `x`, `y` of the canvas, when it is within a few pixels of it on the screen. */
+  private nearLine(x: number, y: number, a: Vector3, b: Vector3): { point: Vector3; distance: number } | null {
+    const { clientWidth, clientHeight } = this.renderer.domElement;
+    const onScreen = (v: Vector3): [number, number, number] => {
+      const p = v.clone().project(this.camera);
+      return [((p.x + 1) / 2) * clientWidth, ((1 - p.y) / 2) * clientHeight, p.z];
+    };
+    const [ax, ay, az] = onScreen(a);
+    const [bx, by, bz] = onScreen(b);
+    // Behind the camera or beyond its far plane.
+    if (Math.abs(az) > 1 || Math.abs(bz) > 1) {
+      return null;
+    }
+    const dx = bx - ax;
+    const dy = by - ay;
+    const length = dx * dx + dy * dy;
+    const along = length > 0 ? Math.min(Math.max(((x - ax) * dx + (y - ay) * dy) / length, 0), 1) : 0;
+    const distance = Math.hypot(ax + along * dx - x, ay + along * dy - y);
+    return distance > EDGE_PICK_PX ? null : { point: a.clone().lerp(b, along), distance };
+  }
+
   /**
-   * Whether a face the section does not hide lies in front of `point`. An
+   * Whether a face the section does not hide, or a filled cut, lies in front of `point`. An
    * edge lies on its own faces, so a face counts only when it is nearer by
    * more than about a pixel and a half: a thin wall's far edge stays hidden.
    */
@@ -867,12 +1006,46 @@ export class ViewportScene {
     const towards = point.clone().sub(eye);
     const depth = towards.length();
     const pixel = (2 * depth * Math.tan((this.camera.fov * Math.PI) / 360)) / height;
+    if (this.behindCut(point, 1.5 * pixel)) {
+      return true;
+    }
     this.raycaster.set(eye, towards.normalize());
     const meshes = this.shown().map(([, d]) => d.mesh);
     const nearest = this.raycaster
       .intersectObjects(meshes, false)
-      .find((hit) => !this.section || hit.point[this.section.axis] <= this.section.at);
+      .find((hit) => !this.section || !hides(this.section, hit.point));
     return nearest !== undefined && nearest.distance < depth - 1.5 * pixel;
+  }
+
+  /** The plane or the axis of a face where its body is drawn, or `null` for one that has neither. */
+  shapeAt({ body, face }: FaceAt): FaceShape | null {
+    const drawn = this.bodies.get(body);
+    const shape = drawn && shapeOf(drawn.parsed, face);
+    if (!shape) return null;
+    const point = new Vector3(...shape.point).applyMatrix4(drawn.group.matrixWorld).toArray();
+    const turned = (way: Vec3) => new Vector3(...way).transformDirection(drawn.group.matrixWorld).toArray();
+    return shape.kind === 'flat' ? { kind: 'flat', point, normal: turned(shape.normal) } : { kind: 'round', point, axis: turned(shape.axis) };
+  }
+
+  /** How far along the line through `point` in the direction `way`, of length 1, it is nearest to the point `x`, `y` of the canvas, in mm. */
+  alongLine(point: Vec3, way: Vec3, x: number, y: number): number {
+    this.aimRay(x, y);
+    const { origin, direction } = this.raycaster.ray;
+    const line = new Vector3(...way);
+    const apart = new Vector3(...point).sub(origin);
+    const across = direction.dot(line);
+    return (across * direction.dot(apart) - line.dot(apart)) / Math.max(1 - across * across, 1e-6);
+  }
+
+  /** How many millimetres one CSS pixel covers at `point`, square to the view. */
+  mmAt(point: Vec3): number {
+    const depth = new Vector3(...point).applyMatrix4(this.camera.matrixWorldInverse).z;
+    return -depth * pixelAt(this.renderer.domElement.clientHeight, this.camera.fov);
+  }
+
+  /** Where the plane of the cut shows under the point `x`, `y` of the canvas, or `null`. */
+  planeAt(x: number, y: number): Vec3 | null {
+    return this.onCut(x, y)?.toArray() ?? null;
   }
 
   /** A face drawn over its body in `material`, or `null` when the view does not have it. */
@@ -919,6 +1092,37 @@ export class ViewportScene {
     return mark;
   }
 
+  /** A picked line around a cut, or `null` once the plane does not go through its face any more. */
+  private cutMark({ body, face, at }: CutLineAt): Mark | null {
+    const line = this.cutNow().lineOn(body, face, at);
+    if (!line) return null;
+    const mark = new LineSegments2(new LineSegmentsGeometry().setPositions(line.points), this.pickedCuts);
+    mark.renderOrder = CUT_MARK_ORDER;
+    this.bodies.get(body)!.group.add(mark);
+    return mark;
+  }
+
+  /** The line of the cut as it is now on the face of `line`, next to where that was picked, or `null` when the plane goes past the face. */
+  cutLineAt({ body, face, at }: CutLineAt): CutLineAt | null {
+    if (!this.section) return null;
+    const line = this.cutNow().lineOn(body, face, at);
+    return line && { body, face, at: line.at };
+  }
+
+  /** The plane of the cut at `line` as the core takes it: where the part stands at its place, or with `asModeled` in the part's own space. */
+  planeOf({ body, at }: CutLineAt, asModeled: boolean): { at_mm: Vec3; normal_unit: Vec3 } | null {
+    const drawn = this.bodies.get(body);
+    if (!drawn || !this.section) return null;
+    const { way, at: along } = this.section;
+    const normal = new Vector3(...way);
+    // The line's point comes from the mesh. The plane itself is exact.
+    const point = new Vector3(...at);
+    point.addScaledVector(normal, along - point.dot(normal));
+    // Back from where the view shows the part: on its plate, or away from the others.
+    const back = matrixOf(asModeled ? null : drawn.pose).multiply(drawn.group.matrixWorld.clone().invert());
+    return { at_mm: point.applyMatrix4(back).toArray(), normal_unit: normal.transformDirection(back).toArray() };
+  }
+
   /** Draws the selection: faces, and the edges between two sets of faces. */
   setSelected(faces: FaceAt[], edges: EdgesBetween[]): void {
     this.selectionMarks.forEach(dropMark);
@@ -940,10 +1144,12 @@ export class ViewportScene {
   }
 
   /** Draws the faces and edges in `picked` over their bodies, in the picked colour. */
-  setPicked(picked: (FaceAt | EdgeAt)[]): void {
+  setPicked(picked: (FaceAt | EdgeAt | CutLineAt)[]): void {
     this.highlights.forEach(dropMark);
+    const drawn = (at: FaceAt | EdgeAt | CutLineAt) =>
+      'at' in at ? this.cutMark(at) : 'face' in at ? this.faceMark(at, this.pickedFaces) : this.edgeMark(betweenFaces(at), this.selectedEdges);
     this.highlights = picked
-      .map((at) => ('face' in at ? this.faceMark(at, this.pickedFaces) : this.edgeMark(betweenFaces(at), this.selectedEdges)))
+      .map(drawn)
       .filter((mark) => mark !== null);
     this.requestRender();
   }
@@ -974,7 +1180,7 @@ export class ViewportScene {
     const point = new Vector3(...at).applyMatrix4(own.group.matrixWorld);
     const eye = this.camera.position;
     const way = point.clone().sub(eye);
-    if (this.section && point[this.section.axis] > this.section.at) {
+    if (this.section && hides(this.section, point)) {
       return false;
     }
     if (normal && new Vector3(...normal).transformDirection(own.group.matrixWorld).dot(way) > -FACING * way.length()) {
@@ -984,9 +1190,13 @@ export class ViewportScene {
       return true;
     }
     const reach = this.reach;
+    const through = (key: string) => (ghost || key !== body) && (this.bodies.get(key)?.waiting === true || this.replaced.has(key));
+    if (this.behindCut(point, (1 - reach) * way.length(), through)) {
+      return false;
+    }
     const section = this.section;
-    const gone = section ? (share: number) => eye[section.axis] + share * way[section.axis] > section.at : undefined;
-    const before = this.shown().filter(([key, d]) => (!ghost && key === body) || !(d.waiting || this.replaced.has(key)));
+    const gone = section ? (share: number) => hides(section, eye.clone().addScaledVector(way, share)) : undefined;
+    const before = this.shown().filter(([key]) => !through(key));
     return ![...(ghost ? [own] : []), ...before.map(([, drawn]) => drawn)].some(({ group, parsed }) => {
       const back = group.matrixWorld.clone().invert();
       return this.coverOf(parsed).crosses(eye.clone().applyMatrix4(back).toArray(), point.clone().applyMatrix4(back).toArray(), reach, gone);
@@ -1018,7 +1228,7 @@ export class ViewportScene {
       {
         eye: this.camera.position,
         reach: this.reach,
-        cut: (point) => section !== null && point[section.axis] > section.at,
+        cut: (point) => section !== null && hides(section, point),
         coverOf: (mesh) => this.coverOf(mesh),
       },
     );
@@ -1072,14 +1282,6 @@ export class ViewportScene {
     return [((p.x + 1) / 2) * canvas.clientWidth, ((1 - p.y) / 2) * canvas.clientHeight];
   }
 
-  /**
-   * Whether the inside a cut shows is drawn: while cutting, and not in
-   * the transparent view, where the bodies' own back faces show through.
-   */
-  private showsCut(): boolean {
-    return this.section !== null && !this.transparent;
-  }
-
   /** Sets every material for the section and the transparency, then redraws. */
   private look(): void {
     const planes = this.section ? [this.plane] : null;
@@ -1091,7 +1293,6 @@ export class ViewportScene {
       [this.waitingEdges, faceLook(false, true)],
       [this.lighterEdges, lighterLook(false)],
       [this.waitingLighterEdges, lighterLook(true)],
-      [this.waitingCut, faceLook(false, true)],
       [this.faintFaces, { transparent: true, opacity: FAINT_OPACITY, depthWrite: false }],
       [this.faintEdges, { transparent: true, opacity: FAINT_EDGE_OPACITY, depthWrite: false }],
     ];
@@ -1107,8 +1308,6 @@ export class ViewportScene {
       this.waitingEdges,
       this.lighterEdges,
       this.waitingLighterEdges,
-      this.cut,
-      this.waitingCut,
       this.pickedFaces,
       this.selectedFaces,
       this.selectedEdges,
@@ -1144,10 +1343,8 @@ export class ViewportScene {
     smooth.lines.renderOrder = LIGHTER_ORDER;
     const group = new Group();
     const mesh = new Mesh(geometry, this.faces);
-    const cut = new Mesh(geometry, this.cut);
-    cut.visible = this.showsCut();
-    group.add(mesh, cut, sharp.lines, smooth.lines);
-    return { group, mesh, sharp, smooth, cut, parsed, pose: null, waiting: false, standard: false };
+    group.add(mesh, sharp.lines, smooth.lines);
+    return { group, mesh, sharp, smooth, parsed, pose: null, waiting: false, standard: false };
   }
 
   /**
@@ -1203,11 +1400,11 @@ export class ViewportScene {
     for (const material of [this.edges, this.waitingEdges, this.lighterEdges, this.waitingLighterEdges, this.faintEdges]) {
       material.color.set(colors.modelEdge);
     }
-    this.cut.color.set(colors.modelCut);
+    this.cut.setColors(colors.cut);
     this.pickedFaces.color.set(colors.picked);
     this.selectedFaces.color.set(colors.picked);
     this.selectedEdges.color.set(colors.picked);
-    this.waitingCut.color.set(colors.modelCut);
+    this.pickedCuts.color.set(colors.picked);
     this.ghost.setColor(colors.ghost);
     this.skeleton.setColors(colors.skeleton, colors.picked, colors.label);
     this.blueprints.setColors(colors.picked, colors.label);
@@ -1318,6 +1515,11 @@ export class ViewportScene {
     return viewOf(this.camera.quaternion);
   }
 
+  /** The way from the model to the viewer, of length 1. */
+  get towards(): Vec3 {
+    return this.direction().toArray();
+  }
+
   /** The way from what the camera looks at to the camera, of length 1. */
   private direction(): Vector3 {
     const direction = this.camera.position.clone().sub(this.controls.target);
@@ -1418,6 +1620,7 @@ export class ViewportScene {
       return;
     }
     this.renderer.setPixelRatio(window.devicePixelRatio);
+    this.cut.setRatio(window.devicePixelRatio);
     this.renderer.setSize(width, height, false);
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
@@ -1470,14 +1673,26 @@ export class ViewportScene {
     return flat && copy;
   }
 
+  /** Calls `follow` after each frame that is drawn, until the function it returns is called. */
+  followFrames(follow: () => void): () => void {
+    this.followers.add(follow);
+    return () => this.followers.delete(follow);
+  }
+
+  /** Tells what stands over the canvas that a frame was drawn. */
+  drew(): void {
+    for (const follow of this.followers) follow();
+  }
+
   private requestRender(): void {
     if (this.frame !== 0) {
       return;
     }
     this.frame = requestAnimationFrame(() => {
       this.frame = 0;
+      this.cutNow();
       this.renderer.render(this.scene, this.camera);
-      this.onrender?.();
+      this.drew();
     });
   }
 
@@ -1500,6 +1715,7 @@ export class ViewportScene {
     this.plate.dispose();
     this.marks.dispose();
     this.overhang.dispose();
+    this.cut.dispose();
     this.setPicked([]);
     this.setSelected([], []);
     for (const material of [
@@ -1511,8 +1727,6 @@ export class ViewportScene {
       this.waitingEdges,
       this.lighterEdges,
       this.waitingLighterEdges,
-      this.cut,
-      this.waitingCut,
       this.pickedFaces,
       this.selectedFaces,
       this.selectedEdges,
@@ -1526,21 +1740,6 @@ export class ViewportScene {
   }
 }
 
-/** The face a triangle belongs to: the range of `faceStart` it falls in. */
-export function faceOf(faceStart: Uint32Array, triangle: number): number {
-  let low = 0;
-  let high = faceStart.length - 2;
-  while (low < high) {
-    const middle = (low + high + 1) >> 1;
-    if (faceStart[middle]! <= triangle) {
-      low = middle;
-    } else {
-      high = middle - 1;
-    }
-  }
-  return low;
-}
-
 /**
  * Takes a mark out of the view and frees what it owns. A face's positions
  * are its body's: they are detached first, so freeing the mark leaves the
@@ -1548,15 +1747,10 @@ export function faceOf(faceStart: Uint32Array, triangle: number): number {
  */
 function dropMark(mark: Mark): void {
   mark.removeFromParent();
-  if (mark instanceof Mesh) {
+  if (mark instanceof Mesh && !(mark instanceof LineSegments2)) {
     mark.geometry.deleteAttribute('position');
   }
   mark.geometry.dispose();
-}
-
-/** The clipping plane of `section`: Three.js hides what lies on its negative side, above the cut. */
-export function clipPlane(section: Section): Plane {
-  return new Plane(AXES[section.axis].clone().negate(), section.at);
 }
 
 /**

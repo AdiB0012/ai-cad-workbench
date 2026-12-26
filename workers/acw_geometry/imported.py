@@ -34,7 +34,7 @@ from typing import Any
 import numpy as np
 from numpy.typing import NDArray
 from OCP.Bnd import Bnd_Box
-from OCP.BRep import BRep_Builder
+from OCP.BRep import BRep_Builder, BRep_Tool
 from OCP.BRepBndLib import BRepBndLib
 from OCP.BRepBuilderAPI import (
     BRepBuilderAPI_MakeEdge,
@@ -47,7 +47,7 @@ from OCP.Geom import Geom_BSplineCurve
 from OCP.gp import gp_Ax2, gp_Ax3, gp_Circ, gp_Cylinder, gp_Dir, gp_Pln, gp_Pnt, gp_Trsf
 from OCP.IFSelect import IFSelect_RetDone
 from OCP.STEPControl import STEPControl_Reader
-from OCP.TopAbs import TopAbs_SOLID
+from OCP.TopAbs import TopAbs_SHELL, TopAbs_SOLID
 from OCP.TopLoc import TopLoc_Location
 from OCP.TopoDS import TopoDS, TopoDS_Compound, TopoDS_Edge, TopoDS_Face, TopoDS_Shape
 
@@ -103,6 +103,9 @@ class Loaded:
     low: Floats
     high: Floats
     solids: int
+    # Whether its surfaces close round what they hold, so that a cut through
+    # them has an inside.
+    closed: bool
     # The triangles of an STL file, whose faces only say what they fit.
     meshed: stl.Meshed | None = None
     # The display mesh, once it was drawn.
@@ -199,7 +202,15 @@ def _step(data: bytes, scale: float) -> Loaded:
         raise Unreadable("the STEP file holds no surface", "empty")
     low, high = box.CornerMin(), box.CornerMax()
     return Loaded(shape, faces_of(shape), _round(low.X(), low.Y(), low.Z()),
-                  _round(high.X(), high.Y(), high.Z()), len(subshapes(shape, TopAbs_SOLID)))
+                  _round(high.X(), high.Y(), high.Z()), len(subshapes(shape, TopAbs_SOLID)),
+                  _closed(shape))
+
+
+def _closed(shape: TopoDS_Shape) -> bool:
+    """Whether each face lies in a shell that leaves no edge open."""
+    shells = subshapes(shape, TopAbs_SHELL)
+    held = sum(len(faces_of(shell)) for shell in shells)
+    return held >= len(faces_of(shape)) and all(BRep_Tool.IsClosed_s(shell) for shell in shells)
 
 
 def _round(*point: float) -> Floats:
@@ -222,7 +233,8 @@ def _stl(data: bytes, scale: float) -> Loaded:
     for face in faces:
         builder.Add(whole, face)
     used = found.points[np.unique(found.triangles)]
-    return Loaded(whole, faces, _round(*used.min(axis=0)), _round(*used.max(axis=0)), 0, found)
+    return Loaded(whole, faces, _round(*used.min(axis=0)), _round(*used.max(axis=0)), 0,
+                  not found.open, found)
 
 
 def _direction(way: Floats) -> gp_Dir:
@@ -420,7 +432,7 @@ class Import:
             return []
         pair = (min(a, b), max(a, b))
         if pair not in self._lines:
-            self._lines[pair] = [_edge(moved(meshed.points[border.line], self.move))
+            self._lines[pair] = [edge_through(moved(meshed.points[border.line], self.move))
                                  for border in meshed.borders if border.faces == pair]
         return self._lines[pair]
 
@@ -457,6 +469,7 @@ class Import:
         return {**self._described, "mesh": {
             "handle": handle, "triangles": len(mesh.triangles),
             "faces": [[name] for name in self.names.faces],
+            **({} if self.loaded.closed else {"open": True}),
             "edges": [list(pair) for pair in mesh.edges]}}
 
 
@@ -471,8 +484,9 @@ def moved(points: Floats, to: gp_Trsf) -> Floats:
                      + row[3] for row in rows], axis=-1)
 
 
-def _edge(line: Floats) -> TopoDS_Edge:
-    """The line through the points `line` of a border."""
+def edge_through(line: Floats) -> TopoDS_Edge:
+    """The line through the points `line` of a border or of a cut: straight, an
+    arc, a circle, or a row of straight lines."""
     reach = float(np.linalg.norm(line - line[0], axis=1).max())
     limit = max(stl.FIT_MM, stl.FIT_SHARE * reach)
     closed = bool((line[0] == line[-1]).all())

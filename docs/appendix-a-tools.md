@@ -4,7 +4,7 @@ Dec 26, 2026
 
 ## Document information
 
-**Version.** 0.63, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.64, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** F-201 and F-202, and the R1 requirements the tools serve. Appendix B is the feature graph the tools write. The R0 spike adds two lessons: what an untyped MCP server taught (ACW-13), and how names and references hold (ACW-17, ACW-18).
 
@@ -17,9 +17,9 @@ Dec 26, 2026
 
 From R1, each tool is defined once in Rust, and its schema, documentation and MCP descriptor are generated (NF-24). The generated schemas must accept the examples in this appendix.
 
-### Changes in version 0.63
+### Changes in version 0.64
 
-Version 0.63 brings files into a project: STEP and STL models, and images as blueprints (ACW-98, F-700, F-704, F-709, F-103).
+Version 0.64 brings files into a project: STEP and STL models, and images as blueprints (ACW-98, F-700, F-704, F-709, F-103).
 
 | Area | Change |
 | --- | --- |
@@ -27,7 +27,16 @@ Version 0.63 brings files into a project: STEP and STL models, and images as blu
 | 2.6 Finding faces | The faces of an import are listed only with its feature, the 60 largest of them. The warning `FACES_LEFT_OUT`. |
 | 2.10 Exporting a part, 2.14 Handing a part to the slicer | The warning `REFERENCE_LICENSE` (2.37). |
 | 2.1 Inputs | A place on an image ends in `_px`, and a scale is a plain number. |
-| 3. Catalogue | `keep_reference`, `add_import`, `set_blueprint` and `set_scale` are new and full: 69 full definitions. |
+| 3. Catalogue | `keep_reference`, `add_import`, `set_blueprint` and `set_scale` are new and full: 70 full definitions. |
+
+### Changes in version 0.63
+
+Version 0.63 measures on the cut of the section view (ACW-152, F-109).
+
+| Area | Change |
+| --- | --- |
+| 2.30 Measuring | New: `measure_cut`, which measures the lines a cutting plane leaves on faces. |
+| 3. Catalogue | It is full: 66 full definitions. |
 
 ### Changes in version 0.62
 
@@ -662,7 +671,7 @@ This appendix adds the rules in section 2 and fills the catalogue in section 3.
 - **By phase.** Clarify offers only tools that leave the model as it is: the `read` tools, `ask_questions`, `submit_plan`, `propose_project_plan` and `propose_decision` among them, and the export tools of 3.6, whose effect is `io`. A file of a part needs no plan (F-509, F-702). Plan offers the same tools but `ask_questions`: the user has answered, so a request gets one round of questions (F-203). Act adds the `propose` tools, and offers none of those four: the user approved the plan, so Act builds it (F-204; architecture, "Agent phases"). Act alone offers `correct_checks`, since only a build under way has a plan whose checks can turn out wrong (2.8). The user's hand edits, a script, an MCP client and the right-click menu have no such plan, so they have no such tool either.
 - **In a small window.** A build whose model has too little room for every tool of Act gets the ones that read, `set_feature`, `edit_sketch`, `set_parameter`, `delete_feature`, `create_part`, `add_sketch`, `add_extrude` and those its plan names (F-307; architecture, "Context builder"). It has `use_tool` for the others. `use_tool` is the assistant's own and not in this catalogue: with a tool's name it answers what that tool does and takes, and with an input too it is that tool's call, held to the same gate, click and log. Clarify and Plan leave out `propose_project_plan` and `propose_decision` when their instructions and tools take more than two fifths of the room. Such a window holds no plan of a whole project, and the user can still write a decision in the project panel.
 - **`confirm`** tools wait for the user's click.
-- **`never_ai`** tools are in no model's list. `record_print` and `report_fit` are the user's own statements about a print (F-900, F-904), `set_project_plan` is their word on the plan (F-901), and `set_decisions` on what holds for the whole project (F-212). `start_print` (R2) stays out of reach (F-810).
+- **`never_ai`** tools are in no model's list. `measure_cut` measures what the user clicked in a view that no model has (2.30). `record_print` and `report_fit` are the user's own statements about a print (F-900, F-904), `set_project_plan` is their word on the plan (F-901), and `set_decisions` on what holds for the whole project (F-212). `start_print` (R2) stays out of reach (F-810).
 - **After outside text.** Once a turn has read text from outside, every `io` tool and every settings change needs a click. The tool gate enforces this, not the catalogue (NF-12).
 
 ### 2.4 Not tools
@@ -1083,6 +1092,7 @@ A warning of a print check holds a part at Modeled (AD-17). Some parts are fine 
 - **Two parts.** `to_part` says which part the second reference is of, and `to_place` where it stands. `to_place` alone means another place of the same part. `distance` without references is the gap between the two whole parts; it is 0 when they touch or overlap. Only `distance`, `angle` and `axis_distance` take two parts.
 - **`AS_MODELED`.** A call about two parts that names no place for a part that has one warns with this code and lists its places. What it measured is then not how the parts are built.
 - **Errors.** A place the part does not have is `INVALID_INPUT` at `place` or `to_place`, with the places it has. A reference that does not resolve names its part.
+- **On a cut.** `measure_cut` takes the same quantities on the lines around a cut, as the user clicks them in the section view. Such a line has no name: its reference is the face it lies on with `cut`, a point `at_mm` on the plane next to the line that is meant, and `normal_unit`, the way square to the plane. Both are where the part stands, or in the part's own space without a `place`. The worker cuts the face itself, so the number is as exact as any other. A line counts as an edge, and a whole face or edge can be the second reference. From the middle of a round line, an axis distance goes to a straight line within the plane, whichever way its face leans. A plane that goes past the face is `INVALID_INPUT`. The tool is `never_ai`, as only a click says which plane and which line: a model measures named faces.
 
 ### 2.31 Components
 
@@ -1197,7 +1207,7 @@ A project may hold files from elsewhere: STEP and STL models to design around, a
 
 ## 3. Catalogue
 
-"Full" marks the 69 tools defined in full in `tools-v1.json`. They were chosen as the ones an R1 session calls most: reading the model, the clarify and plan steps, every F-101 feature, removing and naming, a new part, its target and removing it, the skeleton and the parts' places on it, naming the sizes, text, holes, pins, dovetails and snap fits, joints between two pieces, checks, collisions, how a part lies on the plate, standard parts, the components of the library, export, the file for the slicer and opening it there. The plan of a project, the offer to remember a decision, and what to print and what to buy are among them too. So are why a value is what it is and what a fit comes to. `record_print`, `accept_warning`, `set_clearance`, `set_project_plan`, `set_decisions`, `set_prices`, `export_shopping_list` and the four tools that bring files in join them because the window calls them, and `apply_calibration` because the window's one click after a calibration calls it. The others have one-line entries and get full definitions in a later version.
+"Full" marks the 70 tools defined in full in `tools-v1.json`. They were chosen as the ones an R1 session calls most: reading the model, the clarify and plan steps, every F-101 feature, removing and naming, a new part, its target and removing it, the skeleton and the parts' places on it, naming the sizes, text, holes, pins, dovetails and snap fits, joints between two pieces, checks, collisions, how a part lies on the plate, standard parts, the components of the library, export, the file for the slicer and opening it there. The plan of a project, the offer to remember a decision, and what to print and what to buy are among them too. So are why a value is what it is and what a fit comes to. `record_print`, `accept_warning`, `set_clearance`, `set_project_plan`, `set_decisions`, `set_prices`, `export_shopping_list` and the four tools that bring files in join them because the window calls them, and `apply_calibration` because the window's one click after a calibration calls it. The others have one-line entries and get full definitions in a later version.
 
 ### 3.1 Query
 
@@ -1205,6 +1215,7 @@ A project may hold files from elsewhere: STEP and STL models to design around, a
 | --- | --- | --- | --- | --- | --- |
 | `get_model_summary@1` | yes | read | safe | The model as it is now, in the detail asked for (F-307). | F-307, F-110, F-117, F-901 |
 | `measure@1` | yes | read | safe | Exact measurements of faces and edges, a part or two parts (F-109). diameter also gives a hole's depth or a pin's length; axis_distance is between two holes' centres, or from one to a side. | F-109, F-201 |
+| `measure_cut@1` | yes | read | never_ai | Exact measurements on the lines that a cutting plane leaves on faces, as the user clicks them in the section view: a wall between two of them, a hole's depth or width. | F-109 |
 | `find_faces@1` | yes | read | safe | Names of faces (F-106), by feature, role, surface, normal or position. Those of a bought or imported part only with the feature that placed it. | F-106, F-110 |
 | `explain_value@1` | yes | read | safe | Why a value or a check's limit is what it is (F-208): its reason, the rule or fit table behind it, who set it when. Call it before you answer such a question. | F-208, F-207, F-501 |
 | `get_shopping_list@1` | yes | read | safe | What to print and buy, with counts and prices (F-706). | F-706, F-409 |

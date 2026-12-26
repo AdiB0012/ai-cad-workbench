@@ -33,6 +33,12 @@ reference takes no `expect`, as the tool's input type says: two faces that
 share more than one edge are `REF_AMBIGUOUS`; name a face of each edge
 instead.
 
+For `measure_cut@1` a face reference may have a `cut`: a point `at_mm` on a
+plane, and `normal_unit`, the way square to it. It then stands for the line
+that the plane leaves on the face, the one nearest to the point, and is
+measured as an edge; see `cuts.py`. The plane is given where the part stands,
+after `at`.
+
 A measurement is made on the part as it was modeled. With `at`, a pose the
 core worked out, the part stands there first, so that a box and what lies
 along X, Y and Z follow the project's axes. With `to`, the second reference
@@ -111,10 +117,10 @@ from OCP.TopAbs import TopAbs_IN, TopAbs_REVERSED, TopAbs_SOLID, TopAbs_VERTEX, 
 from OCP.TopLoc import TopLoc_Location
 from OCP.TopoDS import TopoDS, TopoDS_Compound, TopoDS_Edge, TopoDS_Face, TopoDS_Shape
 
-from acw_geometry import mounting, near
+from acw_geometry import cuts, mounting, near
 from acw_geometry.errors import RebuildError
 from acw_geometry.flat import plane_of
-from acw_geometry.imported import Import, Unreadable
+from acw_geometry.imported import Import, Unreadable, edge_through
 from acw_geometry.imported import moved as points_moved
 from acw_geometry.naming import ShapeSet, edges_of, faces_of, subshapes, unique
 from acw_geometry.orient import Lost, Unsupported, orientations, orientations_request
@@ -183,11 +189,13 @@ class QueryError(Exception):
 class Ref:
     """One resolved reference: its shapes, all faces or all edges, and for
     each face the body it lies in. An edge comes with the faces `beside` it,
-    and `bodies` are theirs."""
+    and `bodies` are theirs. A straight line of a cut has the plane that
+    stands `upright` on it."""
 
     def __init__(self, label: str, faces: list[TopoDS_Face], edges: list[TopoDS_Edge],
                  bodies: list[TopoDS_Shape], beside: list[TopoDS_Face] | None = None,
-                 triangles: NDArray[np.float64] | None = None) -> None:
+                 triangles: NDArray[np.float64] | None = None,
+                 upright: TopoDS_Face | None = None) -> None:
         self.label = label
         self.faces = faces
         self.edges = edges
@@ -196,6 +204,7 @@ class Ref:
         # The triangles of a face of an STL file, which say where it ends
         # (F-704). Its shape in `faces` only says what they fit.
         self.triangles = triangles
+        self.upright = upright
 
     def standing(self, at: TopLoc_Location) -> Ref:
         """The same faces and edges with their part standing at `at`."""
@@ -207,6 +216,11 @@ class Ref:
                    [body.Moved(at) for body in self.bodies], moved(self.beside),
                    None if self.triangles is None
                    else points_moved(self.triangles, at.Transformation()))
+
+    @property
+    def axes(self) -> tuple[list[TopoDS_Face], list[TopoDS_Edge]]:
+        """What the axis, the line or the plane of it is read from."""
+        return ([self.upright], []) if self.upright is not None else (self.faces, self.edges)
 
     @property
     def shapes(self) -> list[TopoDS_Shape]:
@@ -244,6 +258,11 @@ def check(spec: Any) -> str | None:
                 face is None and isinstance(edge, list) and len(edge) == 2
                 and all(isinstance(name, str) for name in edge)):
             return "a reference is {\"face\": name} or {\"edge\": [face, face]}"
+        if "cut" in ref:
+            if face is None:
+                return "a cut leaves a line on a face, not on an edge"
+            if why := cuts.refused(ref["cut"]):
+                return why
     return None
 
 
@@ -370,6 +389,7 @@ def query(params: dict[str, Any]) -> dict[str, Any]:
         at = _location(spec["at"])
         refs = [ref.standing(at) for ref in refs]
         whole = [body.Moved(at) for body in whole]
+    refs = [_on_cut(ref, asked) for ref, asked in zip(refs, spec.get("refs") or [], strict=True)]
     if what == "bbox":
         if refs and refs[0].triangles is not None:
             return {"bbox_mm": _box_of(refs[0].triangles)}
@@ -411,7 +431,7 @@ def _between(what: str, a: Ref, b: Ref) -> dict[str, Any]:
     if what == "angle":
         return {"angle_deg": _angle(a, b)}
     try:
-        distance, along = between_axes((a.faces, a.edges), (b.faces, b.edges))
+        distance, along = between_axes(a.axes, b.axes)
     except NotRound as err:
         raise QueryError("INVALID_INPUT", str(err), a.label) from err
     return {"distance_mm": distance, "along_mm": list(along)}
@@ -423,11 +443,11 @@ def _to_another(state: Replay, spec: dict[str, Any]) -> dict[str, Any]:
     gap between the two parts."""
     to, refs = spec["to"], spec.get("refs") or []
     here, there = _location(spec.get("at")), _location(to.get("at"))
-    a = _resolve(state, refs[0]).standing(here) if refs else None
+    a = _on_cut(_resolve(state, refs[0]).standing(here), refs[0]) if refs else None
     other = to.get("part")
     try:
         second = state if other is None else replay(other)[0]
-        b = _resolve(second, refs[1]).standing(there) if refs else None
+        b = _on_cut(_resolve(second, refs[1]).standing(there), refs[1]) if refs else None
         if b is None and not second.bodies:
             raise QueryError("INVALID_INPUT", "the part has no body to measure")
     except (RebuildError, QueryError) as err:
@@ -696,6 +716,28 @@ def _of_mesh(state: Replay, held: Import, names: list[str]) -> Ref:
     return Ref(label, [], lines, [held.shape], faces)
 
 
+def _on_cut(ref: Ref, asked: dict[str, Any]) -> Ref:
+    """`ref` as it is, or for a reference with a `cut` the line that the
+    plane leaves on its faces, as the edges it is made of beside the face
+    they lie on."""
+    if "cut" not in asked:
+        return ref
+    at, normal = asked["cut"]["at_mm"], asked["cut"]["normal_unit"]
+    past = QueryError("INVALID_INPUT", f"the plane does not cut {ref.label}", ref.label)
+    if ref.triangles is not None:
+        row = cuts.row_on(ref.triangles, at, normal)
+        if row is None:
+            raise past
+        line = [edge_through(cuts.rounded(row, ref.faces[0]))]
+        return Ref(ref.label, [], line, ref.bodies, ref.faces, None, cuts.upright(line, normal))
+    found = cuts.line_on(ref.faces, at, normal)
+    if found is None:
+        raise past
+    line, face = found
+    body = next(body for mine, body in zip(ref.faces, ref.bodies, strict=True) if mine is face)
+    return Ref(ref.label, [], line, [body], [face], None, cuts.upright(line, normal))
+
+
 def _body_of(state: Replay, face: TopoDS_Face) -> TopoDS_Shape:
     """The body `face` lies in, or the standard parts or the imported file it
     is one of."""
@@ -808,7 +850,7 @@ def _diameter(ref: Ref) -> dict[str, float]:
         raise QueryError("INVALID_INPUT", "its faces lie in several bodies", ref.label)
     try:
         if ref.edges:
-            return across_edge(ref.edges[0], ref.beside, ref.bodies[0])
+            return across_edge(ref.edges, ref.beside, ref.bodies[0])
         return across(ref.faces, ref.bodies[0])
     except NotRound as err:
         raise QueryError("INVALID_INPUT", str(err), ref.label) from err

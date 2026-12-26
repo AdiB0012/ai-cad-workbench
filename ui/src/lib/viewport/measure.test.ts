@@ -171,4 +171,43 @@ describe('measure', () => {
   it('says once when the core did not answer', async () => {
     expect(await measure([top], () => Promise.resolve(null))).toEqual([{ key: 'viewport.measureNoAnswer', params: {}, tone: 'failed' }]);
   });
+
+  describe('on a cut', () => {
+    const cut = { at_mm: [0, 0, 5] as [number, number, number], normal_unit: [0, 1, 0] as [number, number, number] };
+    const floor: Picked = { part: 'plate', ref: { face: 'plate.start', cut } };
+    const wall: Picked = { part: 'plate', ref: { face: 'bore.wall', cut } };
+
+    /** The core above, with the tools it was asked with. */
+    function tools(answers: Parameters<typeof core>[0]) {
+      const { asked, read, whats } = core(answers);
+      const used = new Set<string>();
+      return { asked, whats, used, read: (input: unknown, tool: string) => (used.add(tool), read(input)) };
+    }
+
+    it('gives one line its length, or its diameter where the plane goes across a hole', async () => {
+      const straight = tools({ length: { length_mm: 12 }, bbox: { bbox_mm: { size: [12, 0, 0] } } });
+      expect(texts(await measure([floor], straight.read))).toEqual([['Length', '12.00 mm']]);
+      expect([...straight.used]).toEqual(['measure_cut']);
+      expect(straight.asked[0]).toEqual({ part: 'plate', what: 'length', refs: [{ face: 'plate.start', cut }] });
+      const round = tools({ length: { length_mm: 13.7 }, radius: { radius_mm: 2.2 }, diameter: { diameter_mm: 4.4, depth_mm: 8 } });
+      expect(texts(await measure([wall], round.read))).toEqual([['Length', '13.70 mm'], ['Diameter', '4.40 mm'], ['Depth', '8.00 mm']]);
+    });
+
+    it('gives a wall between two lines, and leaves out the gap between the whole parts', async () => {
+      const { read, used, whats } = tools({ distance: { distance_mm: 2 }, angle: { angle_deg: 90 }, gap: { distance_mm: 0.1 } });
+      const other: Picked = { part: 'lid', place: 'lid', ref: { face: 'lid.start', cut } };
+      expect(texts(await measure([{ ...floor, place: 'plate' }, other], read))).toEqual([['Distance', '2.00 mm'], ['Angle', '90.00 deg']]);
+      expect(whats()).toEqual(['axis_distance', 'distance', 'angle']);
+      expect([...used]).toEqual(['measure_cut']);
+    });
+
+    it('takes a line of the cut together with a face', async () => {
+      const { read, used } = tools({ distance: { distance_mm: 3 } });
+      expect(texts(await measure([wall, bottom], read))).toEqual([['Distance', '3.00 mm']]);
+      expect([...used]).toEqual(['measure_cut']);
+      const faces = tools({ distance: { distance_mm: 3 } });
+      await measure([top, bottom], faces.read);
+      expect([...faces.used]).toEqual(['measure']);
+    });
+  });
 });

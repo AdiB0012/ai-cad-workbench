@@ -360,6 +360,10 @@ pub struct BodyMesh {
     pub faces: Vec<Vec<String>>,
     /// The two faces of each edge, by their numbers: which faces meet.
     pub edges: Vec<[usize; 2]>,
+    /// An imported file whose surface ends somewhere: a cut through it has
+    /// no inside to fill (F-109, F-704).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub open: bool,
 }
 
 impl PartMesh {
@@ -445,6 +449,7 @@ impl BodyMesh {
             triangles: mesh.get("triangles").and_then(Value::as_u64).unwrap_or(0),
             faces,
             edges,
+            open: mesh.get("open").and_then(Value::as_bool).unwrap_or(false),
         })
     }
 }
@@ -11495,6 +11500,24 @@ mod tests {
         assert_eq!(bodies, [("main", false, "h1"), ("axle", true, "h2")]);
         assert_eq!(shown.bodies[1].faces, [["axle[c].outer"]]);
         assert_eq!(shown.error.as_deref(), Some("bolt: the disk is full"));
+    }
+
+    /// An imported file whose surface ends somewhere says so, and a body
+    /// that closes says nothing of it (F-704).
+    #[test]
+    fn an_imported_surface_that_does_not_close_is_open() {
+        let mesh = |more: Value| {
+            let mut mesh =
+                serde_json::json!({ "handle": "h1", "triangles": 4, "faces": [], "edges": [] });
+            mesh.as_object_mut()
+                .unwrap()
+                .extend(more.as_object().unwrap().clone());
+            BodyMesh::read("scan", true, &mesh).unwrap()
+        };
+        let open = mesh(serde_json::json!({ "open": true }));
+        assert_eq!(serde_json::to_value(open).unwrap()["open"], true);
+        let closed = mesh(serde_json::json!({}));
+        assert!(serde_json::to_value(closed).unwrap().get("open").is_none());
     }
 
     /// Standard parts are not made with the part (F-401): a part that

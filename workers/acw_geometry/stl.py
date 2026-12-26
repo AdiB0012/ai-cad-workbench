@@ -108,6 +108,8 @@ class Meshed:
     starts: Ints
     fits: list[Fit | None]
     borders: list[Border] = field(default_factory=list)
+    # Whether the surface ends somewhere, so that it bounds no volume.
+    open: bool = False
 
     @property
     def faces(self) -> int:
@@ -246,6 +248,17 @@ def _edges(triangles: Ints) -> _Edges:
     return _Edges(ends[start], count, np.column_stack([owner[start], second]))
 
 
+def _open(triangles: Ints) -> bool:
+    """Whether the triangles leave an edge that is not run along as often one
+    way as the other: there the surface ends, or turns inside out."""
+    one = np.concatenate([triangles[:, 0], triangles[:, 1], triangles[:, 2]])
+    other = np.concatenate([triangles[:, 1], triangles[:, 2], triangles[:, 0]])
+    count = int(triangles.max()) + 1
+    _, edge = np.unique(np.minimum(one, other) * count + np.maximum(one, other),
+                        return_inverse=True)
+    return bool(np.bincount(edge, weights=np.where(one < other, 1, -1)).any())
+
+
 def meshed(corners: Floats, scale: float) -> Meshed:
     """The faces of the triangles `corners`, made `scale` times as large.
 
@@ -273,6 +286,7 @@ def meshed(corners: Floats, scale: float) -> Meshed:
     found = Meshed(points * scale, triangles, starts,
                    [_scaled(fits.get(int(i)), scale) for i in order])
     found.borders = list(_borders(points, triangles, face_of))
+    found.open = _open(triangles)
     return found
 
 

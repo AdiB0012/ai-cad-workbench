@@ -14,6 +14,7 @@ import numpy as np
 import pytest
 from OCP.Interface import Interface_Static
 from OCP.STEPControl import STEPControl_AsIs, STEPControl_Writer
+from OCP.TopoDS import TopoDS_Shape
 from test_collide import at, pair
 from test_component import MOTOR
 from test_rebuild import extrude, main, part, plate, rect, sketch, stops
@@ -23,6 +24,7 @@ from acw_geometry.checks import check
 from acw_geometry.component import build
 from acw_geometry.export import export_part
 from acw_geometry.kept import KEPT
+from acw_geometry.naming import faces_of
 from acw_geometry.query import QueryError, query
 from acw_geometry.rebuild import rebuild_part, replay
 
@@ -48,27 +50,31 @@ def keep(project: Path, data: bytes, kind: str) -> str:
     return name
 
 
-def step_of_motor(tmp: Path, unit: str = "MM") -> bytes:
-    """A motor as a STEP file: a can of 28 mm, with four holes of 3 mm."""
+def step_of_motor(tmp: Path, unit: str = "MM", shape: TopoDS_Shape | None = None) -> bytes:
+    """A motor as a STEP file: a can of 28 mm, with four holes of 3 mm. Or
+    another `shape`."""
     Interface_Static.SetCVal_s("write.step.unit", unit)
     try:
         writer = STEPControl_Writer()
-        writer.Transfer(build(MOTOR).shape, STEPControl_AsIs)
+        writer.Transfer(shape or build(MOTOR).shape, STEPControl_AsIs)
         writer.Write(str(tmp / "motor.step"))
     finally:
         Interface_Static.SetCVal_s("write.step.unit", "MM")
     return (tmp / "motor.step").read_bytes()
 
 
-def stl_of_plate(project: Path) -> bytes:
-    """The plate of 40 x 20 x 6 mm as an STL file, with a hole of 5 mm at
-    10, 0."""
+def plate_as(project: Path, file_format: str) -> bytes:
+    """The plate of 40 x 20 x 6 mm as a file, with a hole of 5 mm at 10, 0."""
     features = [*plate(), sketch("s", [{"id": "c", "circle": {"centre_mm": [10.0, 0.0],
                                                               "d_mm": 5.0}}], face="plate.end"),
                 extrude("bore", "s", 6.0, "cut", "reverse")]
     out = project / ".cache" / "export"
-    made = export_part({**part(*features), "format": "stl", "out_dir": str(out)})
+    made = export_part({**part(*features), "format": file_format, "out_dir": str(out)})
     return bytes((out / made["file"]).read_bytes())
+
+
+def stl_of_plate(project: Path) -> bytes:
+    return plate_as(project, "stl")
 
 
 def feature(file: str, fid: str = "motor", **more: Any) -> dict[str, Any]:
@@ -233,6 +239,58 @@ def test_a_distance_runs_from_a_mesh_to_the_part_and_to_another_mesh(plate_file:
         "distance_mm": pytest.approx(4.0, abs=1e-6)}
     assert ask(params, "distance", {"face": under}, {"face": above}) == {
         "distance_mm": pytest.approx(20.0, abs=1e-6)}
+
+
+def cut(name: str, at: tuple[float, float, float], normal: tuple[float, float, float],
+        ) -> dict[str, Any]:
+    """The line the plane through `at`, square to `normal`, leaves on a face."""
+    return {"face": name, "cut": {"at_mm": list(at), "normal_unit": list(normal)}}
+
+
+@pytest.mark.parametrize("file_format", ["stl", "step"])
+def test_a_cut_through_an_imported_file_is_measured(project: Path, file_format: str) -> None:
+    # A plate of 40 x 20 x 6 mm with a hole of 5 mm at 10, 0 (F-109).
+    params = part(feature(keep(project, plate_as(project, file_format), file_format)))
+    listed = {tuple(face.get("facing", ())): face["name"] for face in faces(params)}
+    top, side, bore = listed[0.0, 0.0, 1.0], listed[1.0, 0.0, 0.0], listed[()]
+    along, level = (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)
+    # Cut lengthwise through the hole: 7.5 mm are left on its right.
+    [left, right] = [cut(bore, (x, 0.0, 3.0), along) for x in (7.6, 12.4)]
+    assert ask(params, "distance", right, cut(side, (20.0, 0.0, 3.0), along)) == {
+        "distance_mm": pytest.approx(7.5, abs=1e-3)}
+    assert ask(params, "distance", left, right) == {"distance_mm": pytest.approx(5.0, abs=2e-3)}
+    assert ask(params, "length", right) == {"length_mm": pytest.approx(6.0, abs=1e-6)}
+    # The hole takes the middle out of the top: the click says which half.
+    assert ask(params, "length", cut(top, (-10.0, 0.0, 6.0), along)) == {
+        "length_mm": pytest.approx(27.5, abs=1e-3)}
+    assert ask(params, "angle", cut(top, (-10.0, 0.0, 6.0), along), right) == {
+        "angle_deg": pytest.approx(90.0)}
+    # Level, the hole is a circle, and its middle lies 10 mm from the side.
+    round_ = cut(bore, (12.5, 0.0, 2.0), level)
+    assert ask(params, "radius", round_) == {"radius_mm": pytest.approx(2.5, abs=1e-4)}
+    assert ask(params, "diameter", round_) == {
+        "diameter_mm": pytest.approx(5.0, abs=1e-4), "depth_mm": pytest.approx(6.0, abs=1e-6)}
+    assert ask(params, "axis_distance", round_, cut(side, (20.0, 0.0, 2.0), level),
+               )["distance_mm"] == pytest.approx(10.0, abs=1e-4)
+    for past in (cut(top, (0.0, 0.0, 6.0), level), cut(side, (20.0, 11.0, 3.0), along)):
+        with pytest.raises(QueryError, match="does not cut"):
+            ask(params, "length", past)
+
+
+def test_a_file_whose_surface_ends_somewhere_is_open(project: Path, tmp_path: Path) -> None:
+    whole = stl_of_plate(project)
+    # The same file without its first triangle.
+    count = int.from_bytes(whole[80:84], "little") - 1
+    torn = whole[:80] + count.to_bytes(4, "little") + whole[84 + 50:]
+    for data, open_ in ((whole, None), (torn, True)):
+        file = keep(project, data, "stl")
+        params = {**part(feature(file)), "mesh_dir": str(project / ".cache" / "mesh")}
+        assert held(rebuild_part(params))["mesh"].get("open") is open_
+    can = build(MOTOR).shape
+    for shape, open_ in ((can, None), (faces_of(can)[0], True)):
+        file = keep(project, step_of_motor(tmp_path, shape=shape), "step")
+        params = {**part(feature(file)), "mesh_dir": str(project / ".cache" / "mesh")}
+        assert held(rebuild_part(params))["mesh"].get("open") is open_
 
 
 def test_a_mesh_has_no_thickness(plate_file: str) -> None:

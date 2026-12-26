@@ -336,3 +336,11 @@ test('a file Git left out is asked for, and picked again it is back (F-709)', as
   // There was nothing to undo: the project was right all along.
   await expect(page.getByRole('button', { name: 'Undo' })).toBeDisabled();
 });
+
+test('a cut names the imported file it goes through, in the colour of a component (F-109, F-700)', async ({ page }) => {
+  await start(page, '/projects/traced', 3);
+  await page.getByRole('button', { name: 'Section view' }).click();
+  const cut = page.getByRole('group', { name: 'Section' }).getByRole('list', { name: 'The cut goes through' });
+  await expect(cut).toContainText('motor.step');
+  await expect(cut.locator('[data-cut-color="component"]')).toHaveCount(1);
+});

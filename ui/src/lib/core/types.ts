@@ -480,6 +480,8 @@ export interface BodyMesh {
   faces: string[][];
   /** The two faces of each edge, by their numbers: which faces meet. */
   edges: [number, number][];
+  /** An imported file whose surface ends somewhere: a cut through it has no inside to fill (F-109, F-704). */
+  open?: true;
 }
 
 /** What the viewport shows of one part (F-109). */

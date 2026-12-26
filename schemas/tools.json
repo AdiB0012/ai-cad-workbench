@@ -9098,6 +9098,251 @@
       "version": 1
     },
     {
+      "effect": "read",
+      "errors": [
+        "INVALID_INPUT",
+        "DENIED",
+        "LIMIT_EXCEEDED",
+        "WORKER_CRASHED",
+        "REF_NOT_FOUND",
+        "REF_AMBIGUOUS"
+      ],
+      "example": {
+        "input": {
+          "part": "motor_mount",
+          "refs": [
+            {
+              "cut": {
+                "at_mm": [
+                  12.0,
+                  0.0,
+                  4.0
+                ],
+                "normal_unit": [
+                  0.0,
+                  1.0,
+                  0.0
+                ]
+              },
+              "face": "base.end"
+            },
+            {
+              "cut": {
+                "at_mm": [
+                  12.0,
+                  0.0,
+                  0.0
+                ],
+                "normal_unit": [
+                  0.0,
+                  1.0,
+                  0.0
+                ]
+              },
+              "face": "base.start"
+            }
+          ],
+          "what": "distance"
+        },
+        "measure": {
+          "distance_mm": 4.0
+        }
+      },
+      "executor": [
+        "worker"
+      ],
+      "fit_critical": false,
+      "group": "query",
+      "id": "measure_cut@1",
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "part": {
+            "$ref": "#/$defs/id"
+          },
+          "place": {
+            "$ref": "#/$defs/id",
+            "description": "Where the part stands. Default: as modeled."
+          },
+          "refs": {
+            "description": "One line for its length or how round it is; two for what lies\nbetween them.",
+            "items": {
+              "oneOf": [
+                {
+                  "additionalProperties": false,
+                  "description": "The line that a plane leaves on a face.",
+                  "properties": {
+                    "cut": {
+                      "additionalProperties": false,
+                      "description": "A cutting plane, and where on it was clicked.",
+                      "properties": {
+                        "at_mm": {
+                          "description": "A point of the plane, next to the line that is meant: a plane can\nleave several on one face. It is where the part stands, or in the\npart's own space when it has no place in the call.",
+                          "items": {
+                            "format": "double",
+                            "type": "number"
+                          },
+                          "maxItems": 3,
+                          "minItems": 3,
+                          "type": "array"
+                        },
+                        "normal_unit": {
+                          "description": "The way square to the plane.",
+                          "items": {
+                            "format": "double",
+                            "type": "number"
+                          },
+                          "maxItems": 3,
+                          "minItems": 3,
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "at_mm",
+                        "normal_unit"
+                      ],
+                      "type": "object"
+                    },
+                    "expect": {
+                      "description": "How many faces the name must stand for.",
+                      "oneOf": [
+                        {
+                          "const": "one",
+                          "description": "Exactly one, or the call fails.",
+                          "type": "string"
+                        },
+                        {
+                          "const": "all",
+                          "description": "All of them.",
+                          "type": "string"
+                        }
+                      ]
+                    },
+                    "face": {
+                      "$ref": "#/$defs/face_name"
+                    }
+                  },
+                  "required": [
+                    "face",
+                    "cut"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "$ref": "#/$defs/face_ref"
+                },
+                {
+                  "additionalProperties": false,
+                  "description": "An edge, by its two faces.",
+                  "properties": {
+                    "edge": {
+                      "$ref": "#/$defs/edge_pair"
+                    }
+                  },
+                  "required": [
+                    "edge"
+                  ],
+                  "type": "object"
+                }
+              ]
+            },
+            "maxItems": 2,
+            "minItems": 1,
+            "type": "array"
+          },
+          "to_part": {
+            "$ref": "#/$defs/id",
+            "description": "The second reference's part, when another."
+          },
+          "to_place": {
+            "$ref": "#/$defs/id",
+            "description": "Its place, or another place of the same part."
+          },
+          "what": {
+            "enum": [
+              "bbox",
+              "distance",
+              "angle",
+              "radius",
+              "area",
+              "thickness",
+              "length",
+              "diameter",
+              "axis_distance"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "part",
+          "what",
+          "refs"
+        ],
+        "type": "object"
+      },
+      "measure": {
+        "additionalProperties": false,
+        "description": "One measurement, in the field its quantity names.",
+        "properties": {
+          "along_mm": {
+            "description": "An axis_distance along X, Y and Z.",
+            "items": {
+              "format": "double",
+              "type": "number"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          },
+          "angle_deg": {
+            "format": "double",
+            "type": "number"
+          },
+          "area_mm2": {
+            "format": "double",
+            "type": "number"
+          },
+          "bbox_mm": {
+            "$ref": "#/$defs/bbox_mm"
+          },
+          "depth_mm": {
+            "description": "How deep the hole whose diameter was asked for goes.",
+            "format": "double",
+            "type": "number"
+          },
+          "diameter_mm": {
+            "format": "double",
+            "type": "number"
+          },
+          "distance_mm": {
+            "format": "double",
+            "type": "number"
+          },
+          "length_mm": {
+            "description": "Of an edge, or of the pin whose diameter was asked for.",
+            "format": "double",
+            "type": "number"
+          },
+          "radius_mm": {
+            "format": "double",
+            "type": "number"
+          },
+          "thickness_mm": {
+            "format": "double",
+            "type": "number"
+          }
+        },
+        "type": "object"
+      },
+      "name": "measure_cut",
+      "requirements": [
+        "F-109"
+      ],
+      "risk": "never_ai",
+      "summary": "Exact measurements on the lines that a cutting plane leaves on faces, as the user clicks them in the section view: a wall between two of them, a hole's depth or width.",
+      "version": 1
+    },
+    {
       "effect": "io",
       "errors": [
         "INVALID_INPUT",

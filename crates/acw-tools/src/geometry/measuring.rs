@@ -1,4 +1,4 @@
-//! `measure@1` on the gate's worker (F-109).
+//! `measure@1` and `measure_cut@1` on the gate's worker (F-109).
 //!
 //! The numbers come from the kernel, never from the mesh. The core says what
 //! is measured and where it stands: a part that the call names a place of is
@@ -14,6 +14,7 @@ use super::{Gate, Request, kernel_as_input};
 use crate::envelope::{Outcome as Envelope, Warning};
 use crate::error::ToolError;
 use crate::tools::measure::MeasureInput;
+use crate::tools::measure_cut::MeasureCutInput;
 use crate::types::Id;
 
 /// The places a message names before it only counts them.
@@ -28,12 +29,32 @@ impl Gate {
         state: &ProjectState,
         input: &MeasureInput,
     ) -> Result<Envelope, ToolError> {
+        self.measured(state, input, input.refs.as_ref().map(|refs| json!(refs)))
+    }
+
+    /// `measure_cut@1`, which measures lines that a plane leaves on faces:
+    /// each goes along with its face (architecture, "Worker API").
+    pub fn measure_cut(
+        &mut self,
+        state: &ProjectState,
+        input: &MeasureCutInput,
+    ) -> Result<Envelope, ToolError> {
+        self.measured(state, &input.whole(), Some(json!(input.refs)))
+    }
+
+    /// What `input` asks for, on `refs` as the worker takes them.
+    fn measured(
+        &mut self,
+        state: &ProjectState,
+        input: &MeasureInput,
+        refs: Option<Value>,
+    ) -> Result<Envelope, ToolError> {
         let (part, second) = (input.part.as_str(), input.second_part().as_str());
         let layout = Layout::of(state);
         let mut request = Self::asked_for(&layout, part, "part")?;
         let mut what = Map::from_iter([("what".to_string(), json!(input.what))]);
-        if let Some(refs) = &input.refs {
-            what.insert("refs".into(), json!(refs));
+        if let Some(refs) = refs {
+            what.insert("refs".into(), refs);
         }
         if let Some(pose) = self.standing(&layout, part, input.place.as_ref(), "place")? {
             what.insert("at".into(), pose);

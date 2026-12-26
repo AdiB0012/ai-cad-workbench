@@ -9,7 +9,7 @@ The AI CAD Workbench is a desktop app where an AI agent builds parametric CAD mo
 | Item | Value |
 | --- | --- |
 | Product | AI CAD Workbench (working title) |
-| Document | Pflichtenheft, version 0.42, draft |
+| Document | Pflichtenheft, version 0.43, draft |
 | Architecture and specification | Drafted by Claude as senior architect and developer |
 | Basis | No separate Lastenheft exists. This document covers both the owner's wishes and the technical answer to them. |
 
@@ -19,9 +19,9 @@ The AI CAD Workbench is a desktop app where an AI agent builds parametric CAD mo
 
 **Releases.** R0 spike, R1 MVP (one part that prints and fits), R2 build-around, R3 optimize, R4 later. Section 9 has the plan and the effort.
 
-### Changes in version 0.42
+### Changes in version 0.43
 
-Version 0.42 says how the user brings in a STEP file, an STL file or an image, and what the project keeps of it (ACW-98). It changes no priority and no release: F-103, F-700, F-704 and F-709 stay requirements of R2, and the owner's ticket builds them now. An agent worded it from the ticket; the owner can change it.
+Version 0.43 says how the user brings in a STEP file, an STL file or an image, and what the project keeps of it (ACW-98). It changes no priority and no release: F-103, F-700, F-704 and F-709 stay requirements of R2, and the owner's ticket builds them now. An agent worded it from the ticket; the owner can change it.
 
 | Area | Change |
 | --- | --- |
@@ -29,6 +29,14 @@ Version 0.42 says how the user brings in a STEP file, an STL file or an image, a
 | Import, export and build documents | F-700, F-704 and F-709: how a blueprint gets its size, what an import is good for, and when the app warns of a license. |
 | Data and file formats | `references/`, `references.lock`, `blueprints.json` and the new D-18: a file the user brought in. |
 | User interface | Section 7: the project tree lists the files, and the tool bar of Design brings one in. |
+
+### Changes in version 0.42
+
+Version 0.42 says that the section view shows solid cuts (ACW-152). It adds no requirement ID and changes no priority or release. An agent worded it from the ticket; the owner can change it.
+
+| Area | Change |
+| --- | --- |
+| Modeling | F-109: the section view fills what it cuts, in a colour for each part and each kind of bought part. Its plane goes on a face or through an axis too, and can be dragged. The lines of a cut can be measured. |
 
 ### Changes in version 0.41
 
@@ -542,7 +550,7 @@ The app has 117 functional requirements in nine areas. Each table gives every re
 | F-106 | Stable references: features point at named faces and edges such as `motor_mount.top`, not raw indices, so upstream edits do not break them. References between parts follow F-119. | Must | R1 |
 | F-107 | Edit by hand: parameter values, feature properties, suppressing and reordering features. Hand edits use the same tools as the AI (F-902). | Must | R1 |
 | F-108 | Sketch editor with constraints: coincident, tangent, distance, angle. | Should | R2 |
-| F-109 | 3D viewport with orbit, pan, zoom, section view, measuring and transparency. Seven standard views, front, back, left, right, top, bottom and isometric, from a menu and from keys. Each part can be hidden, or shown alone; what is hidden belongs to the window, not to the model. The view frames a new part, a project that opens and a part that a change makes outgrow the picture by itself, and stays where the user put it. A line between two faces that meet without a crease is lighter than a sharp edge; a setting of the view draws it like one or hides it. Labels on the model name the picked face or edge, say by how much a waiting change alters each size, and mark each open warning and failure at its face, where a click opens its row in the checks; one setting hides them. Measuring takes one or two picked faces or edges: the length of an edge, the diameter and depth of a hole, the distance between two axes, also along X, Y and Z, the shortest distance and the angle, and the gap between two parts where they stand. Every value comes from the kernel and can be copied. In R2, with assemblies, an exploded view: a slider moves the parts apart, each along the way it comes off, and back again. It changes the view only, never the model. | Must | R1 |
+| F-109 | 3D viewport with orbit, pan, zoom, section view, measuring and transparency. Seven standard views, front, back, left, right, top, bottom and isometric, from a menu and from keys. Each part can be hidden, or shown alone; what is hidden belongs to the window, not to the model. The view frames a new part, a project that opens and a part that a change makes outgrow the picture by itself, and stays where the user put it. A line between two faces that meet without a crease is lighter than a sharp edge; a setting of the view draws it like one or hides it. Labels on the model name the picked face or edge, say by how much a waiting change alters each size, and mark each open warning and failure at its face, where a click opens its row in the checks; one setting hides them. The section view fills what it cuts, with a colour for each part and for each kind of bought part, so a wall, an insert and the air below it read as three things. Its plane stands across an axis of the model, on a flat face or through the axis of a round one, and can be dragged. Measuring takes one or two picked faces or edges, or lines of a cut: the length of an edge, the diameter and depth of a hole, the distance between two axes, also along X, Y and Z, the shortest distance and the angle, and the gap between two parts where they stand. Every value comes from the kernel and can be copied. In R2, with assemblies, an exploded view: a slider moves the parts apart, each along the way it comes off, and back again. It changes the view only, never the model. | Must | R1 |
 | F-110 | Selection as context: a clicked face, edge or part goes to the AI as a stable reference, so "make this face 2 mm thicker" works. | Must | R1 |
 | F-111 | Assemblies with placements and joints: fixed, revolute, slider, ball. | Must | R2 |
 | F-112 | Interference and clearance check across the whole assembly. | Must | R2 |

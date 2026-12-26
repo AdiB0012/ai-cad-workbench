@@ -326,9 +326,9 @@ test('fifty findings keep apart and cost a frame little time (NF-01)', async ({ 
   // How long the labels take of each frame while the view turns.
   await page.evaluate(() => {
     const scene = window.__acwScene!;
-    const follow = scene.onrender!;
+    const follow = scene.drew.bind(scene);
     const spent: number[] = [];
-    scene.onrender = () => {
+    scene.drew = () => {
       const from = performance.now();
       follow();
       spent.push(performance.now() - from);
