@@ -1720,7 +1720,7 @@
   "materials.price": "Price",
   "materials.perKg": "For 1 kg",
   "materials.currency": "Currency",
-  "materials.priceNone": "No price",
+  "materials.priceNone": "None",
   "materials.priceAbout": "With a price the app shows what the filament of a print costs. The currency is the same for all materials.",
   "materials.priceNumber": "Enter a price from 0 to 1,000,000, such as 19.99, or leave it empty.",
   "materials.notKnown": "Not known. A check that needs it says so and never guesses.",

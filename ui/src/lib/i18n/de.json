@@ -1720,7 +1720,7 @@
   "materials.price": "Preis",
   "materials.perKg": "Für 1 kg",
   "materials.currency": "Währung",
-  "materials.priceNone": "Kein Preis",
+  "materials.priceNone": "Keiner",
   "materials.priceAbout": "Mit einem Preis zeigt die App, was das Filament eines Drucks kostet. Die Währung gilt für alle Materialien.",
   "materials.priceNumber": "Geben Sie einen Preis von 0 bis 1.000.000 ein, etwa 19,99, oder lassen Sie das Feld leer.",
   "materials.notKnown": "Nicht bekannt. Eine Prüfung, die den Wert braucht, sagt das und rät nie.",

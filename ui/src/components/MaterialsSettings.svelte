@@ -509,9 +509,12 @@
             bind:value={() => text('price'), (value) => setField('price', value)}
             onkeydown={onKeydown}
           />
+        </div>
+        <div class="field">
+          <label for="material-currency">{t('materials.currency')}</label>
           <select
+            id="material-currency"
             class="currency"
-            aria-label={t('materials.currency')}
             disabled={!core.materials.editable}
             bind:value={() => text('currency'), (value) => setField('currency', value)}
           >
