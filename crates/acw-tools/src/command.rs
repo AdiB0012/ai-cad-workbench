@@ -658,9 +658,10 @@ impl CommandPath {
             .map_or_else(|| tool.to_string(), |entry| entry.spec.id())
     }
 
-    /// The change an envelope proposes, with every new intent record,
-    /// print record and fit report stamped with the time of the call. The envelope gets the stamped
-    /// change too, so the caller, the log and the journal hold the same.
+    /// The change an envelope proposes, with every new intent record, print
+    /// record, fit report and decision stamped with the time of the call. The
+    /// envelope gets the stamped change too, so the caller, the log and the
+    /// journal hold the same.
     fn change_of(envelope: &mut Envelope, at: &str) -> Result<Option<ChangeSet>, ToolError> {
         let Some(change) = &envelope.change else {
             return Ok(None);
@@ -682,6 +683,11 @@ impl CommandPath {
                 && fit.at.is_empty()
             {
                 fit.at = at.to_string();
+            }
+        }
+        for decision in change.decisions.iter_mut().flatten() {
+            if decision.made.is_empty() {
+                decision.made = at.to_string();
             }
         }
         envelope.change = serde_json::to_value(&change).ok();

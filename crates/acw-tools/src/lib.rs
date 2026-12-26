@@ -23,6 +23,7 @@ pub mod collisions;
 pub mod command;
 pub mod component;
 pub mod core_executor;
+pub mod decisions;
 pub mod delete;
 pub mod edit;
 pub mod envelope;

@@ -6,7 +6,7 @@
 use acw_agent::context::{self, Window};
 use acw_agent::{
     AgentError, Answered, Assertion, Cause, Check, Confirm, Conversation, Depth, Finished, Limit,
-    Look, Outcome, PlanInput, State, Summary, Verdict,
+    Look, Memory, Outcome, PlanInput, State, Summary, Verdict,
 };
 use acw_agent::{Host, Limits};
 use acw_gateway::{Abilities, ChatRequest, Message, Opaque, Part, Reply, Stop, ToolCall, Usage};
@@ -120,6 +120,7 @@ fn summary() -> Summary {
         }),
         outline: json!({ "parts": [{ "part": "plate" }], "parameters": {}, "warnings": [] }),
         made_for: Some("Bambu Lab P1S, 0.4 mm nozzle, PLA".into()),
+        memory: Memory::default(),
     }
 }
 

@@ -61,7 +61,7 @@ fn joins(c: char) -> bool {
 
 /// A control character, or one that shows nothing or turns the text around
 /// it: two names could look the same with it, or one could read as another.
-fn unseen(c: char) -> bool {
+pub(crate) fn unseen(c: char) -> bool {
     c.is_control()
         || matches!(c,
             '\u{00AD}' | '\u{061C}' | '\u{180E}' | '\u{200B}' | '\u{200E}' | '\u{200F}'

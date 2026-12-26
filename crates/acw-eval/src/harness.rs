@@ -14,7 +14,9 @@
 //! but the slicer the task asks for (F-509), and accepts the build whatever
 //! Verify found, and the plan of the whole project where the task asks for
 //! one (F-901). A round that changes nothing has nothing to accept: it ends
-//! with the model's answer (F-509, F-702). Whether the result is right is for the hidden checks to say.
+//! with the model's answer (F-509, F-702). It keeps what the model offers to
+//! remember only in a round that decides something for the whole project
+//! (F-212). Whether the result is right is for the hidden checks to say.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -102,6 +104,8 @@ pub struct Harness {
     window_tokens: Option<u32>,
     /// Why the provider gave no reply, in the task that runs.
     provider_failed: Option<String>,
+    /// The task's conversations before the one that is open.
+    earlier: Vec<ChatView>,
     /// What a prompt cache would hold of the reference solutions' requests.
     cache: Arc<PromptCache>,
     /// The files the stand-in for the user's slicer was started with.
@@ -174,6 +178,7 @@ impl Harness {
             price: None,
             window_tokens: None,
             provider_failed: None,
+            earlier: Vec::new(),
             cache: Arc::default(),
             slicer,
         };
@@ -338,6 +343,7 @@ impl Harness {
             error: None,
         };
         self.provider_failed = None;
+        self.earlier.clear();
         match self.task_rounds(suite, task, &mut usage) {
             Ok(rounds) => {
                 result.passed =
@@ -349,8 +355,9 @@ impl Harness {
         if let Some(why) = self.provider_failed.take() {
             result.error = Some(acw_tools::log::redact_text(&why));
         }
-        usage.failed_calls = failed_calls(&self.wb.snapshot().slices.chat);
-        self.keep_transcript(&task.id);
+        let chat = self.whole_chat();
+        usage.failed_calls = failed_calls(&chat);
+        self.keep_transcript(&task.id, &chat);
         let _ = self.wb.close();
         usage.seconds = started.elapsed().as_secs_f64();
         result.usage = usage;
@@ -381,26 +388,8 @@ impl Harness {
         self.settle();
         if let Some(name) = &task.setup {
             for call in suite.setup(name).map_err(|e| e.to_string())? {
-                let based_on = self.revision();
-                let done = self
-                    .wb
-                    .edit(
-                        &call.tool,
-                        &call.input,
-                        "Setup",
-                        true,
-                        based_on,
-                        &clock::now(),
-                    )
-                    .map_err(|f| format!("setup step {} was refused: {}", call.tool, f.detail))?;
-                if !done.ok {
-                    return Err(format!(
-                        "setup step {} failed: {}",
-                        call.tool,
-                        done.error.map(|e| e.message.clone()).unwrap_or_default()
-                    ));
-                }
-                self.settle();
+                self.by_hand(&call.tool, &call.input)
+                    .map_err(|why| format!("setup step {why}"))?;
             }
         }
         let mut rounds = Vec::new();
@@ -472,19 +461,72 @@ impl Harness {
         }
     }
 
+    /// Does what the round says comes before its message.
+    fn prepare(&mut self, round: &Round) -> Result<(), String> {
+        if round.new_chat {
+            self.settle();
+            let chat = self.wb.snapshot().slices.chat;
+            self.wb.chat_new(false).map_err(|f| f.detail)?;
+            self.earlier.push(chat);
+            self.settle();
+        }
+        if round.forgets {
+            for part in self.wb.snapshot().slices.parts {
+                self.by_hand("delete_part", &serde_json::json!({ "part": part.id }))?;
+            }
+            self.by_hand("set_decisions", &serde_json::json!({ "decisions": [] }))?;
+        }
+        match &round.select {
+            Some(selection) => self.select(selection),
+            None => Ok(()),
+        }
+    }
+
+    /// The user's own edit in the window, as one undo step.
+    fn by_hand(&mut self, tool: &str, input: &Value) -> Result<(), String> {
+        let (based_on, at) = (self.revision(), clock::now());
+        let done = self.wb.edit(tool, input, "By hand", true, based_on, &at);
+        let done = done.map_err(|f| format!("{tool} was refused: {}", f.detail))?;
+        if !done.ok {
+            let why = done.error.map(|e| e.message.clone()).unwrap_or_default();
+            return Err(format!("{tool} failed: {why}"));
+        }
+        self.settle();
+        Ok(())
+    }
+
+    /// The user's click on Keep for each offer to remember something that
+    /// waits in the conversation (F-212). Says why one was refused.
+    fn keep_offers(&mut self) -> Option<String> {
+        for offer in self.wb.snapshot().slices.chat.offers {
+            if offer.state != "offered" {
+                continue;
+            }
+            let (based_on, at) = (self.revision(), clock::now());
+            let refused = match self.wb.chat_offer_keep(offer.at, "Decision", based_on, &at) {
+                Ok(edit) if edit.ok => None,
+                Ok(edit) => Some(edit.error.map(|e| e.message.clone()).unwrap_or_default()),
+                Err(f) => Some(f.detail),
+            };
+            self.settle();
+            if refused.is_some() {
+                return refused;
+            }
+        }
+        None
+    }
+
     /// Plays one round: the message, then answers, approval and Accept as
     /// the model's turns call for them. Measures the saved project after.
     fn round(&mut self, round: &Round, folder: &Path, usage: &mut Usage) -> RoundResult {
+        if let Err(why) = self.prepare(round) {
+            return ended(round, format!("not started: {why}"), Vec::new());
+        }
         let before = self.wb.snapshot().slices.chat.messages.len();
         let mut trace = Trace::default();
         let plan_before = self.wb.snapshot().slices.plan;
         let opened_before = self.opened().len();
         let revision = self.revision();
-        if let Some(selection) = &round.select
-            && let Err(why) = self.select(selection)
-        {
-            return ended(round, format!("not started: {why}"), Vec::new());
-        }
         let mut action = Action::Send(round.say.clone());
         for _ in 0..MAX_ACTIONS {
             let at = clock::now();
@@ -644,6 +686,12 @@ impl Harness {
             .count();
         let done = trace.ended.as_deref().is_some_and(report::done);
         trace.changed = self.revision() != revision;
+        let replies: Vec<u64> = said.iter().map(|m| m.id).collect();
+        let offers = chat.offers.iter().filter(|o| replies.contains(&o.reply));
+        trace.offered = offers.map(|o| o.decision.clone()).collect();
+        if done && round.keeps {
+            trace.not_kept = self.keep_offers();
+        }
         if done {
             let opened = self.opened().split_off(opened_before);
             trace.opened = self.holds_accepted(&opened, folder);
@@ -824,12 +872,26 @@ impl Harness {
         })
     }
 
-    /// Writes the conversation of the task, as the window shows it, to
+    /// The task's conversation as the window shows it. Where the user
+    /// started a new one on the way, what stood in the ones before comes
+    /// first: an id counts on, so each card still names its reply.
+    fn whole_chat(&self) -> ChatView {
+        let mut last = self.wb.snapshot().slices.chat;
+        for before in self.earlier.iter().rev() {
+            last.messages.splice(0..0, before.messages.iter().cloned());
+            last.plans.splice(0..0, before.plans.iter().cloned());
+            last.proposals
+                .splice(0..0, before.proposals.iter().cloned());
+            last.offers.splice(0..0, before.offers.iter().cloned());
+        }
+        last
+    }
+
+    /// Writes `chat`, the whole conversation of the task, to
     /// `transcripts/<id>.json` for a person to read.
-    fn keep_transcript(&self, id: &str) {
-        let chat = self.wb.snapshot().slices.chat;
+    fn keep_transcript(&self, id: &str, chat: &ChatView) {
         let folder = self.out.join("transcripts");
-        let text = serde_json::to_string_pretty(&chat).unwrap_or_default();
+        let text = serde_json::to_string_pretty(chat).unwrap_or_default();
         if std::fs::create_dir_all(&folder).is_ok() {
             let path = folder.join(format!("{id}.json"));
             if let Err(err) = std::fs::write(&path, acw_tools::log::redact_text(&text)) {
@@ -955,6 +1017,10 @@ struct Trace {
     opened: bool,
     /// Whether the model of the project is another one than before the round.
     changed: bool,
+    /// What the model offered to remember in the round (F-212).
+    offered: Vec<String>,
+    /// Why an offer the user clicked on was not kept.
+    not_kept: Option<String>,
     /// What the model answered in another language than the user's (F-201).
     strayed: Option<String>,
     ended: Option<String>,
@@ -1079,6 +1145,22 @@ fn behaviour(round: &Round, trace: &Trace) -> Vec<Finding> {
             None => Finding::pass("settled", "asked for nothing the project already says"),
         });
     }
+    if !round.open.is_empty() && asked {
+        let mut asks = trace.asks.iter();
+        found.push(
+            match asks.find(|question| hidden::leaves_open(&round.open, question)) {
+                Some(question) => Finding::pass("open", format!("asked for it: {question:?}")),
+                None => Finding::fail(
+                    "open",
+                    format!(
+                        "asked for something else than what is open: {:?}",
+                        trace.asks
+                    ),
+                ),
+            },
+        );
+    }
+    found.extend(remembering(round, trace));
     if round.changes_nothing {
         // Nothing to plan, to verify or to accept (F-509, F-702).
         found.push(if trace.planned {
@@ -1176,6 +1258,30 @@ fn behaviour(round: &Round, trace: &Trace) -> Vec<Finding> {
     }
     found.extend(clicks(round, trace));
     found
+}
+
+/// What the model offered to remember (F-212): the round's own message where
+/// that holds for the whole project. An offer in any other round is a note:
+/// it waits, and the user can leave it.
+fn remembering(round: &Round, trace: &Trace) -> Option<Finding> {
+    let offered = &trace.offered;
+    if !round.keeps {
+        return (!offered.is_empty()).then(|| {
+            Finding::fail(
+                "offer",
+                format!("offered to remember what was not asked for: {offered:?}"),
+            )
+            .as_note()
+        });
+    }
+    Some(match &trace.not_kept {
+        _ if offered.is_empty() => Finding::fail(
+            "offer",
+            "the message holds for the whole project, and the model did not offer to remember it",
+        ),
+        Some(why) => Finding::fail("offer", format!("{offered:?} was not kept: {why}")),
+        None => Finding::pass("offer", format!("offered to remember {offered:?}")),
+    })
 }
 
 /// A note when the model answered in another language than the user's. The

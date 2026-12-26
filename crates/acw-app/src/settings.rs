@@ -122,6 +122,7 @@ pub enum Section {
     Features,
     Prints,
     Parameters,
+    Decisions,
 }
 
 impl Default for AppSettings {

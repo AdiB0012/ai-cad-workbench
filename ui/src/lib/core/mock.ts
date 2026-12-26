@@ -7,6 +7,7 @@ import type {
   Applied,
   CapabilityName,
   ComponentView,
+  DecisionInput,
   ChatAbilities,
   ChatCall,
   ChatConfirming,
@@ -141,6 +142,8 @@ import {
   type MockFeedback,
 } from './mock-feedback';
 import { CAR_PLAN, F1_PLAN, mockMerged, mockPlanProblem, mockPlanView, mockWithoutPart, NO_PLAN } from './mock-plan';
+import { decisionOf } from '../decisions';
+import { DECIDED, mockDecided, mockKept, mockOffer, MockOwn, type MockDecision } from './mock-decisions';
 import { samePlan, whole, type Plan } from '../project-plan';
 import {
   CAPABILITY_NAMES,
@@ -195,6 +198,10 @@ export interface MockProject {
   laid?: Record<string, Laid>;
   /** The project plan (F-901). */
   plan?: ProjectPlan;
+  /** What the user decided for the whole project (F-212). */
+  decisions?: MockDecision[];
+  /** The decisions, by their place, that came with the project and that the user has not confirmed (NF-12). */
+  unconfirmed?: number[];
 }
 
 /** The model as the mocked core keeps it: what an edit changes and undo puts back. */
@@ -219,6 +226,8 @@ interface Model {
   kept?: KeptComponents;
   /** The project plan (F-901). */
   plan?: Plan;
+  /** What the user decided for the whole project (F-212). */
+  decided?: MockDecision[];
 }
 
 /** Where the parts of `model` stand, with the elements they stand on (F-111). */
@@ -289,6 +298,7 @@ const EDITS = [
   'create_part',
   'set_name',
   'set_project_plan',
+  'set_decisions',
   ...ADDS,
 ];
 
@@ -417,6 +427,8 @@ function runEdit(tool: string, input: unknown, model: Model, context: EditContex
       return setName(args, model);
     case 'set_project_plan':
       return setPlan(args, model);
+    case 'set_decisions':
+      return setDecisions(args, model);
     case 'add_joint':
       return addJoint(args, model);
     case 'set_skeleton':
@@ -537,6 +549,14 @@ function setPlan(args: Record<string, unknown>, model: Model): Proposed {
     open_question_count: plan.questions.filter((q) => !q.answer).length,
   };
   return { model: { ...model, plan }, result: { ok: true, measure, warnings: [], affected: [], moves: [], error: null } };
+}
+
+/** `set_decisions`: what the project remembers, as it is to be (F-212). */
+function setDecisions(args: Record<string, unknown>, model: Model): Proposed {
+  const decided = mockDecided(args.decisions as DecisionInput[], model.decided ?? [], new Date().toISOString());
+  if (typeof decided === 'string') return refusal('set_decisions', 'INVALID_INPUT', decided, { field: 'decisions' });
+  const measure = { decision_count: decided.length };
+  return { model: { ...model, decided }, result: { ok: true, measure, warnings: [], affected: [], moves: [], error: null } };
 }
 
 /** `create_part`: a part without features, made for the project's target. The plan names one it has (F-901). */
@@ -1844,6 +1864,8 @@ export function mockProjects(): Record<string, MockProject> {
     '/projects/planned-car': { ...racer, name: 'planned-car', parts: racer.parts.slice(0, 3), layout: undefined, plan: CAR_PLAN },
     // A car half done: parts at every step of their lifecycle, and the plan for the rest (F-901).
     '/projects/rc-f1': rcF1,
+    // The user decided some things for all of it, and one came from somebody else (F-212, NF-12).
+    '/projects/decided': { ...racer, name: 'decided', parts: racer.parts.slice(0, 3), layout: undefined, decisions: DECIDED, unconfirmed: [2] },
     '/projects/buggy': buggy,
     '/projects/hinges': hinges,
     '/projects/axle': axle,
@@ -2025,6 +2047,7 @@ export function emptyChat(model: string | null, abilities: ChatAbilities = mockA
     questions: null,
     plans: [],
     proposals: [],
+    offers: [],
     waiting: null,
     confirming: null,
     limits: { ...DEFAULT_LIMITS },
@@ -2052,6 +2075,7 @@ function emptySlices(): Slices {
     plates: [],
     analysis: noAnalysis(),
     plan: NO_PLAN,
+    decisions: [],
     history: { undo: [], redo: [], stamp: 0, reading: false },
     recovery: null,
     meshes: [],
@@ -2266,6 +2290,10 @@ export function createMockCore(
   let kept: KeptComponents = {};
   /** The open project's plan (F-901); undo brings back what it was. */
   let plan: Plan = whole(null);
+  /** What the open project remembers (F-212); undo brings back what it was. */
+  let decided: MockDecision[] = [];
+  /** Which decisions are the user's: the app's library knows, whatever project is open (NF-12). */
+  const own = new MockOwn();
   /** What each reply proposed for the project plan, by its id. */
   const proposed = new Map<number, unknown>();
   /** What a hand edit reads beside the model. */
@@ -2735,6 +2763,9 @@ export function createMockCore(
       proposed.set(turn, structuredClone(project.input));
       waiting = 'project_plan';
     }
+    // F-212: an offer waits on its card, and the turn goes on.
+    const read = state.chats.foreign || state.chat.messages.some((m) => m.images.length > 0);
+    const offered = ended === 'done' ? calls.filter((c) => c.tool === 'propose_decision' && c.state === 'ok') : [];
     if (ended === 'done' && calls.length > 0 && !asked && !submitted && !project) next = chatIds++;
     changeChat((chat) => ({
       ...chat,
@@ -2742,6 +2773,7 @@ export function createMockCore(
       questions: asked ? { reply: turn, items: questionsOf(asked.input) } : null,
       plans,
       proposals: project ? [...chat.proposals, proposalOf(turn, project.input)] : chat.proposals,
+      offers: [...chat.offers, ...offered.map((call, i) => mockOffer(call.input, chat.offers.length + i, turn, decided, read))],
       waiting,
       messages: [
         ...chat.messages.map((m) =>
@@ -2937,6 +2969,7 @@ export function createMockCore(
     shownModel = now;
     // F-901: where each entry of the plan stands, and what a waiting proposal would make of it.
     state.plan = mockPlanView(plan, state.parts);
+    state.decisions = own.view(decided);
     state.chat = {
       ...state.chat,
       proposals: state.chat.proposals.map((p) => ({ ...p, plan: p.state === 'proposed' ? mockMerged(plan, proposed.get(p.reply)) : null })),
@@ -3023,7 +3056,7 @@ export function createMockCore(
 
   /** The committed model: what an edit starts from and undo keeps. */
   function modelNow(): Model {
-    return { parts: state.parts, parameters: state.parameters, made_for: state.project?.made_for ?? null, pins, feedback, layout, asSketched, laid, accepted, kept, plan };
+    return { parts: state.parts, parameters: state.parameters, made_for: state.project?.made_for ?? null, pins, feedback, layout, asSketched, laid, accepted, kept, plan, decided };
   }
 
   function showModel(model: Model): void {
@@ -3034,6 +3067,7 @@ export function createMockCore(
     accepted = model.accepted ?? {};
     kept = model.kept ?? {};
     plan = model.plan ?? whole(null);
+    decided = model.decided ?? [];
     state.parts = model.parts;
     state.parameters = model.parameters;
     if (state.project) state.project = { ...state.project, made_for: model.made_for };
@@ -3050,6 +3084,8 @@ export function createMockCore(
     const taken = keptFor(project.parts, {}, components.view().components, null);
     kept = typeof taken === 'string' ? {} : taken;
     plan = whole(structuredClone(project.plan) ?? null);
+    decided = structuredClone(project.decisions ?? []);
+    own.add(decided.filter((_, i) => !project.unconfirmed?.includes(i)));
     const { defaultOf } = editContext();
     const sizesOf = (part: PartView) => drawnSizes(pointsOf(part, { pins, parameters: state.parameters }, defaultOf));
     // A project's check results are its own, as the core keeps them by version.
@@ -3081,6 +3117,7 @@ export function createMockCore(
       plates: [],
       analysis: noAnalysis(),
       plan: NO_PLAN,
+      decisions: [],
       history: { ...structuredClone(project.history), stamp: 0, reading: false },
       recovery: null,
       meshes: [],
@@ -3543,6 +3580,31 @@ export function createMockCore(
       }
       return Promise.resolve({ revision, result });
     },
+    chat_offer_keep: ({ offer, label, based_on }) => {
+      const refused = editable('set_decisions', based_on);
+      if (refused) return refused;
+      const card = state.chat.offers[offer];
+      if (card?.state !== 'offered') return fail('no_offer', 'no offer of the assistant waits for the user there');
+      const { model, result } = proposeEdit('set_decisions', { decisions: mockKept(decided, card) }, modelNow(), editContext());
+      if (model) {
+        own.add([decisionOf(card.decision, card.why)]);
+        state.chat = { ...state.chat, offers: state.chat.offers.map((o) => (o === card ? { ...o, state: 'kept' } : o)) };
+        commit(model, label);
+      }
+      return Promise.resolve({ revision, result });
+    },
+    chat_offer_decline: ({ offer }) => {
+      const card = state.chat.offers[offer];
+      if (card?.state !== 'offered') return fail('no_offer', 'no offer of the assistant waits for the user there');
+      state.chat = { ...state.chat, offers: state.chat.offers.map((o) => (o === card ? { ...o, state: 'declined' } : o)) };
+      return applied();
+    },
+    decision_confirm: ({ decision }) => {
+      const entry = decided.find((it) => it.decision === decision);
+      if (!entry) return fail('no_decision', 'the project has no such decision');
+      own.add([entry]);
+      return applied();
+    },
     chat_proposal_decline: ({ reply }) => {
       if (state.chat.waiting !== 'project_plan' || state.chat.proposals.at(-1)?.reply !== reply) {
         return fail('no_plan', 'no plan of the assistant waits for the user');
@@ -3984,6 +4046,8 @@ export function createMockCore(
         publish();
         return Promise.resolve({ revision, result });
       }
+      // F-212: what a hand edit adds or words anew is the user's.
+      if (tool === 'set_decisions') own.add(own.anew(decided, model.decided ?? []));
       commit(model, label);
       return Promise.resolve({ revision, result });
     },

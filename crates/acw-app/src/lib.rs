@@ -28,6 +28,7 @@ pub mod history;
 pub mod keys;
 pub mod lifecycle;
 pub mod materials;
+pub mod memory;
 pub mod mesh;
 pub mod models;
 pub mod navigation;
@@ -198,6 +199,9 @@ pub fn builder<R: Runtime>(builder: tauri::Builder<R>, shell: Shell) -> tauri::B
             commands::chat_correct,
             commands::chat_proposal_accept,
             commands::chat_proposal_decline,
+            commands::chat_offer_keep,
+            commands::chat_offer_decline,
+            commands::decision_confirm,
             commands::fix_search,
             commands::fix_finding,
             commands::fix_preview,
