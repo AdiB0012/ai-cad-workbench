@@ -244,6 +244,20 @@ pub struct FeatureView {
     /// What it is in one line, with its main size worked out, for the
     /// project panel's list. `None` for a feature this version cannot read.
     pub gist: Option<Gist>,
+    /// The sizes the rules engine worked out for it, such as an insert's
+    /// hole (F-503), which no input holds. Empty where it works out none,
+    /// and for a part the core refuses.
+    pub worked: Vec<WorkedSize>,
+}
+
+/// A size the rules engine worked out, for the feature's properties. Why it
+/// is what it is comes from `explain_value` (F-208).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct WorkedSize {
+    /// Its name with its unit, such as `diameter_mm`: the `field` of
+    /// `explain_value`.
+    pub name: &'static str,
+    pub value: f64,
 }
 
 /// An intent record as the window shows it (D-09).
@@ -753,7 +767,8 @@ impl Open {
                 geometry,
                 opened.transactions,
             )
-            .with_slicer(Box::new(slicer)),
+            .with_slicer(Box::new(slicer))
+            .with_story(Box::new(log.timeline.clone())),
             session: opened.session,
             log,
         }
@@ -2184,9 +2199,11 @@ impl Workbench {
                 // The stamps of two projects never meet: the switch between
                 // them is in their upper half.
                 let from = self.switches << 32;
-                *self.timeline.lock() = Timeline::new(from);
                 let timeline = self.timeline.clone();
-                let log = |file| SessionLog::new(file, timeline, problems);
+                let log = |file: FileActionLog| {
+                    *timeline.lock() = Timeline::new(from).in_log(file.path());
+                    SessionLog::new(file, timeline, problems)
+                };
                 let open = Open::new(*opened, at, geometry, catalog, programs, log);
                 let unread = Unread {
                     project: root,
@@ -3783,10 +3800,11 @@ impl Workbench {
                         exports,
                     ),
                     aliases: aliases_of(state.part(id)),
-                    features: features_of(
-                        state.part(id),
+                    features: sized(
+                        features_of(state.part(id), state, gist::of_part(state, id, evaluation)),
+                        id,
                         state,
-                        gist::of_part(state, id, evaluation),
+                        evaluation,
                     ),
                     prints: printed.prints,
                     fits_off: printed.off,
@@ -4868,12 +4886,46 @@ pub(crate) fn features_of(
                         },
                         intent: intent_of(records, &text(f, "intent")),
                         gist: gists.next().flatten(),
+                        worked: Vec::new(),
                         kind,
                     }
                 })
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// `features` of `part` with the sizes the rules engine worked out for them.
+/// The part's build is made ready for it only when one of them can have any.
+fn sized(
+    mut features: Vec<FeatureView>,
+    part: &str,
+    state: &ProjectState,
+    values: &Evaluation,
+) -> Vec<FeatureView> {
+    const SIZED: [&str; 6] = [
+        "hole",
+        "pin",
+        "alignment_pin",
+        "dovetail",
+        "snap_fit",
+        "split_joint",
+    ];
+    if !features.iter().any(|f| SIZED.contains(&f.kind.as_str())) {
+        return features;
+    }
+    for drawn in acw_core::explain::drawn(state, part, values).unwrap_or_default() {
+        if let Some(feature) = features.iter_mut().find(|f| f.id == drawn.feature) {
+            let sizes = drawn.numbers.iter();
+            feature.worked = sizes
+                .map(|size| WorkedSize {
+                    name: size.name,
+                    value: size.value,
+                })
+                .collect();
+        }
+    }
+    features
 }
 
 /// The record `id` of why something exists, as the window shows it (F-207).
@@ -9701,6 +9753,51 @@ mod tests {
         wb.open(&folder, AT).unwrap();
         wb.publish();
         wb
+    }
+
+    /// The done-whens of ACW-133 (F-208), with no model connected: an
+    /// insert's hole names the insert, the material, the table's row and
+    /// that it is a default, and a size the user typed says who and when,
+    /// also after a restart.
+    #[test]
+    fn a_size_says_where_it_comes_from_and_who_set_it_also_after_a_restart() {
+        let dir = TempDir::new().unwrap();
+        let mut wb = inserts(&dir);
+        let holes = |wb: &Workbench| wb.snapshot().slices.parts[0].features[2].clone();
+        // The window lists the sizes that no input holds.
+        let worked = holes(&wb).worked;
+        let worked: Vec<(&str, f64)> = worked.iter().map(|w| (w.name, w.value)).collect();
+        assert_eq!(worked, [("diameter_mm", 4.404), ("depth_mm", 6.7)]);
+        let why = |wb: &mut Workbench, feature: &str, field: &str| {
+            let about = serde_json::json!({ "part": "plate", "feature": feature, "field": field });
+            let answer = wb.read("explain_value", &about, AT).unwrap();
+            assert!(answer.ok, "{:?}", answer.error);
+            answer.measure
+        };
+        let hole = why(&mut wb, "inserts", "diameter_mm");
+        assert_eq!(hole["standard_part"], "M3x5.7");
+        assert!(hole["made_for"].as_str().unwrap().contains("PLA"));
+        assert_eq!(hole["fits"][0]["value"], "hole_shrink");
+        assert_eq!(hole["calibrated"], false);
+        assert_eq!(hole["reason"]["text"], "A plate with inserts");
+        // Older than the app's history of it.
+        assert_eq!(hole.get("set_by"), None);
+
+        let typed = "2026-12-26T14:30:00Z";
+        let thicker = serde_json::json!({ "part": "plate", "id": "body",
+                                          "set": { "distance_mm": 12 } });
+        let based_on = shown_revision(&wb);
+        let done = wb.edit("set_feature", &thicker, "Thicker", false, based_on, typed);
+        assert!(done.unwrap().ok);
+        let you = serde_json::json!({ "by": "user", "at": typed });
+        assert_eq!(why(&mut wb, "body", "distance_mm")["set_by"], you);
+        let folder = dir.path().join("inserts");
+        wb.close().unwrap();
+        wb.open(&folder, "2026-12-27T09:00:00Z").unwrap();
+        // The earlier sessions are read beside the first look at the project.
+        assert_eq!(why(&mut wb, "body", "distance_mm").get("set_by"), None);
+        assert!(wb.take_unread().unwrap().read());
+        assert_eq!(why(&mut wb, "body", "distance_mm")["set_by"], you);
     }
 
     fn fit_flag(wb: &Workbench) -> Option<crate::fit_flag::FitFlag> {
