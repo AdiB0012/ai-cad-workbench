@@ -911,6 +911,10 @@ impl Bench {
     /// other, on a thread of its own (F-510). No command waits for it. At
     /// most one such thread runs.
     fn slice<R: Runtime>(&self, app: &AppHandle<R>) {
+        // A system that names no folder the app may write to slices nothing.
+        let Some(workshop) = self.workshop(app) else {
+            return;
+        };
         let Some(mut working) = self.slicing.start() else {
             return;
         };
@@ -919,7 +923,7 @@ impl Bench {
             .name("slicing".into())
             .spawn(move || {
                 loop {
-                    while bench.slice_next(&app) {}
+                    while bench.slice_next(&app, &workshop) {}
                     drop(working);
                     // As for the checks: what came in between was left to
                     // this thread.
@@ -938,13 +942,10 @@ impl Bench {
     }
 
     /// Slices one part that waits, and says whether there was one.
-    fn slice_next<R: Runtime>(&self, app: &AppHandle<R>) -> bool {
+    fn slice_next<R: Runtime>(&self, app: &AppHandle<R>, workshop: &Workshop) -> bool {
         if self.slicing.ended() {
             return false;
         }
-        let Some(workshop) = self.workshop(app) else {
-            return false;
-        };
         // Noted while the workbench is held, so the next change finds it.
         let next = self.read(|wb| {
             wb.next_slice()
@@ -954,8 +955,8 @@ impl Bench {
             return false;
         };
         let needed = || running.needed();
-        let outcome = if self.is_left_alone(&needed) {
-            slicing::slice(running.question(), &by, &workshop, &needed)
+        let outcome = if self.is_left_alone(workshop.quiet, &needed) {
+            slicing::slice(running.question(), &by, workshop, &needed)
         } else {
             None
         };
@@ -980,12 +981,12 @@ impl Bench {
         kept.is_ok()
     }
 
-    /// Waits until the window asked for nothing for a moment, and says
-    /// whether the wait was worth it: `needed` still says yes.
-    fn is_left_alone(&self, needed: &dyn Fn() -> bool) -> bool {
+    /// Waits until the window asked for nothing for as long as `quiet`, and
+    /// says whether the wait was worth it: `needed` still says yes.
+    fn is_left_alone(&self, quiet: Duration, needed: &dyn Fn() -> bool) -> bool {
         while needed() {
             let touched = *self.touched.lock().unwrap_or_else(PoisonError::into_inner);
-            let left = slicing::QUIET.saturating_sub(touched.elapsed());
+            let left = quiet.saturating_sub(touched.elapsed());
             if left.is_zero() {
                 return true;
             }
@@ -1010,6 +1011,7 @@ impl Bench {
             cache: app.path().app_cache_dir().ok()?.join(".cache"),
             run: Arc::new(slicing::run),
             limit: slicing::LIMIT,
+            quiet: slicing::QUIET,
         }))
     }
 
@@ -2848,6 +2850,7 @@ mod tests {
     use acw_tools::{ErrorCode, Geometry, ToolError};
 
     use crate::checks::ChecksState;
+    use crate::slicing::Ended;
 
     /// A worker that takes `REBUILD` for each part and writes its mesh. It
     /// counts the rebuilds it finished, and panics on the first if asked.
@@ -2869,6 +2872,8 @@ mod tests {
     /// and the thickness of each it is asked for, and the ones stopped.
     #[derive(Default)]
     struct HeldChecks {
+        /// The project it writes a part's file for a slicer to.
+        root: Mutex<PathBuf>,
         go: AtomicBool,
         asked: Mutex<Vec<(Method, String, f64)>>,
         stopped: AtomicU32,
@@ -2904,6 +2909,13 @@ mod tests {
             }
             if question.method() == Method::Query {
                 return Some(Err(ToolError::new(ErrorCode::KernelFailed, "no ways")));
+            }
+            if question.method() == Method::Export {
+                let folder = acw_store::layout::export_cache_dir(&self.root.lock().unwrap());
+                std::fs::create_dir_all(&folder).unwrap();
+                let name = format!("{}-{}.3mf", question.part(), thick.unwrap());
+                std::fs::write(folder.join(&name), &name).unwrap();
+                return Some(Ok(serde_json::json!({ "file": name })));
             }
             let none = |key: &str| serde_json::json!({ key: null, "faces": [], "unnamed": 0 });
             let count = serde_json::json!({ "count": 0, "faces": [], "unnamed": 0 });
@@ -2949,6 +2961,7 @@ mod tests {
 
         fn aside(&self) -> Option<Arc<dyn Aside>> {
             let checks = self.checks.clone()?;
+            checks.root.lock().unwrap().clone_from(&self.root);
             Some(checks)
         }
     }
@@ -3180,6 +3193,164 @@ mod tests {
             bench.checker.start().is_none(),
             "nothing is checked any more"
         );
+    }
+
+    /// What a stand-in slicer was given to slice, in turn: the part's file
+    /// as [`HeldChecks`] wrote it. It ends a job once `go` says so.
+    #[derive(Default)]
+    struct HeldSlicer {
+        go: AtomicBool,
+        started: Mutex<Vec<String>>,
+        stopped: AtomicU32,
+    }
+
+    impl HeldSlicer {
+        fn started(&self) -> Vec<String> {
+            self.started.lock().unwrap().clone()
+        }
+
+        fn run(&self, command: &std::process::Command, needed: &dyn Fn() -> bool) -> Ended {
+            let folder = command.get_current_dir().unwrap();
+            let part = std::fs::read_to_string(folder.join(acw_print::slice::PART)).unwrap();
+            self.started.lock().unwrap().push(part);
+            while !self.go.load(Ordering::SeqCst) {
+                if !needed() {
+                    self.stopped.fetch_add(1, Ordering::SeqCst);
+                    return Ended::Stopped;
+                }
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            let gcode = "; total estimated time: 2m 0s\n; total filament weight [g] : 5.00\n";
+            std::fs::write(folder.join("out/plate_1.gcode"), gcode).unwrap();
+            Ended::Itself
+        }
+    }
+
+    /// The plates `parts` on a bench with a second worker, on a computer
+    /// with Bambu Studio, whose presets are those made up for the tests of
+    /// `acw-print`.
+    fn being_sliced(
+        app: &AppHandle<tauri::test::MockRuntime>,
+        dir: &Path,
+        parts: &[&str],
+        bench: &Bench,
+    ) -> Arc<HeldSlicer> {
+        let program = dir.join("programs/Bambu Studio/bambu-studio.exe");
+        std::fs::create_dir_all(program.parent().unwrap()).unwrap();
+        std::fs::write(program, "").unwrap();
+        let slicers = bench.read(Workbench::programs);
+        let roots = acw_print::open::Roots {
+            programs: vec![dir.join("programs")],
+            ..Default::default()
+        };
+        slicers.stand_in(roots, Arc::new(|_| panic!("nothing opens a slicer")));
+        slicers.look();
+        let held = Arc::new(HeldSlicer::default());
+        let slicer = Arc::clone(&held);
+        bench.slice_at(Workshop {
+            places: acw_print::slicer::Places {
+                config: Some(
+                    Path::new(env!("CARGO_MANIFEST_DIR")).join("../acw-print/tests/slicer"),
+                ),
+                home: None,
+            },
+            cache: dir.join("cache"),
+            run: Arc::new(move |command, _, needed| slicer.run(&command, needed)),
+            limit: slicing::LIMIT,
+            quiet: Duration::ZERO,
+        });
+        let checks = HeldChecks {
+            go: AtomicBool::new(true),
+            ..HeldChecks::default()
+        };
+        let geometry = Slow {
+            checks: Some(Arc::new(checks)),
+            ..Slow::default()
+        };
+        opened(bench, app, dir, parts, &geometry);
+        until("no part is sliced", || held.started().len() == 1);
+        held
+    }
+
+    /// Each part's print time, in seconds.
+    fn print_times(bench: &Bench) -> Vec<Option<u64>> {
+        let parts = bench.snapshot().slices.slicing.parts;
+        let time = |p: &slicing::PartSlicing| p.sliced.as_ref().map(|s| s.sliced.time_s);
+        parts.iter().map(time).collect()
+    }
+
+    /// F-510, NF-05: a slicer that takes minutes holds up no command. It
+    /// stops at once when its part changes, and goes on when another does.
+    #[test]
+    fn no_command_waits_for_the_slicer_and_a_changed_part_stops_it() {
+        let app = tauri::test::mock_app();
+        let bench = Bench::default();
+        let dir = tempfile::tempdir().unwrap();
+        let held = being_sliced(app.handle(), dir.path(), &["a", "b"], &bench);
+        let asked = Instant::now();
+        for _ in 0..10 {
+            bench.change(app.handle(), |_, _| Ok(())).unwrap();
+        }
+        assert!(asked.elapsed() < Duration::from_secs(1));
+        assert_eq!(print_times(&bench), [None, None]);
+
+        thicken(&bench, app.handle(), "b", 5.0);
+        assert_eq!(held.stopped.load(Ordering::SeqCst), 0);
+        thicken(&bench, app.handle(), "a", 9.0);
+        until("the old part is still sliced", || {
+            held.stopped.load(Ordering::SeqCst) == 1
+        });
+        held.go.store(true, Ordering::SeqCst);
+        until("the parts are never sliced", || {
+            print_times(&bench) == [Some(120), Some(120)]
+        });
+        until("the thread never ends", || {
+            bench.slicing.gone(Duration::ZERO)
+        });
+        let started = held.started();
+        assert_eq!(started[0], "a-4.3mf");
+        assert!(started.contains(&"a-9.3mf".to_string()), "{started:?}");
+        assert!(started.contains(&"b-5.3mf".to_string()), "{started:?}");
+        assert!(!started.contains(&"b-4.3mf".to_string()), "{started:?}");
+
+        // The user changed something in the slicer.
+        let again = started.len() + 2;
+        bench
+            .change(app.handle(), |wb, _| {
+                wb.slice_again();
+                Ok(())
+            })
+            .unwrap();
+        until("nothing is sliced again", || {
+            print_times(&bench) == [Some(120), Some(120)] && held.started().len() == again
+        });
+    }
+
+    /// F-510: a slicer never goes on without the project or the app it
+    /// works for.
+    #[test]
+    fn a_closed_project_and_the_end_of_the_app_stop_the_slicer() {
+        let app = tauri::test::mock_app();
+        let bench = Bench::default();
+        let dir = tempfile::tempdir().unwrap();
+        let held = being_sliced(app.handle(), dir.path(), &["a"], &bench);
+        bench.change(app.handle(), |wb, _| wb.close()).unwrap();
+        until("the slicer goes on", || {
+            held.stopped.load(Ordering::SeqCst) == 1
+        });
+        assert!(bench.slicing.gone(Duration::from_secs(5)));
+        assert_eq!(
+            std::fs::read_dir(dir.path().join("cache")).unwrap().count(),
+            0
+        );
+
+        let bench = Bench::default();
+        let dir = tempfile::tempdir().unwrap();
+        let held = being_sliced(app.handle(), dir.path(), &["a"], &bench);
+        bench.close_for_good(app.handle()).unwrap();
+        assert_eq!(held.stopped.load(Ordering::SeqCst), 1);
+        assert!(bench.slicing.gone(Duration::ZERO));
+        assert!(bench.slicing.start().is_none());
     }
 
     /// A geometry with one worker checks as part of a command, as the

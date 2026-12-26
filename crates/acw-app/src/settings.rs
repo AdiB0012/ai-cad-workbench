@@ -820,7 +820,7 @@ mod tests {
         assert_eq!(
             text,
             r#"{
-  "schema_version": 12,
+  "schema_version": 13,
   "local_only": true,
   "models": {
     "provider": null,
@@ -1217,7 +1217,7 @@ mod tests {
         // A version 3 file cannot name what only a later version knows.
         fs::write(
             dir.path().join(FILE),
-            text.replace("\"schema_version\": 12", "\"schema_version\": 3"),
+            text.replace("\"schema_version\": 13", "\"schema_version\": 3"),
         )
         .unwrap();
         assert!(load(dir.path()).unreadable.is_some());
@@ -1302,6 +1302,57 @@ mod tests {
         assert_eq!(load(dir.path()).unreadable, None);
     }
 
+    /// F-510: no price ships with the app, and it slices until the user says
+    /// no.
+    #[test]
+    fn filament_prices_are_kept_and_a_version_12_file_has_none() {
+        let dir = TempDir::new().unwrap();
+        let read = |text: &str| {
+            fs::write(dir.path().join(FILE), text).unwrap();
+            load(dir.path())
+        };
+        let loaded = read(r#"{"schema_version": 12, "local_only": false}"#);
+        assert_eq!(loaded.unreadable, None);
+        let first = loaded.settings.printing.clone();
+        assert!(first.slices);
+        assert_eq!(first.cost("pla", 1000.0), None);
+
+        let priced = AppSettings {
+            printing: PrintingSettings {
+                slices: false,
+                currency: "CHF".into(),
+                prices_per_kg: [("pla".to_string(), 20.0)].into(),
+            },
+            ..loaded.settings
+        };
+        save(dir.path(), &priced).unwrap();
+        let printing = load(dir.path()).settings.printing;
+        assert_eq!(printing, priced.printing);
+        let cost = printing.cost("pla", 18.9).unwrap();
+        assert!((cost.amount - 0.378).abs() < 1e-9, "{}", cost.amount);
+        assert_eq!(cost.currency, "CHF");
+        assert_eq!(printing.cost("petg", 18.9), None);
+
+        let printing = |version: u32, currency: &str, price: &str| {
+            format!(
+                r#"{{"schema_version": {version}, "local_only": false, "printing":
+                {{"slices": true, "currency": "{currency}", "prices_per_kg": {{"pla": {price}}}}}}}"#
+            )
+        };
+        assert_eq!(read(&printing(13, "EUR", "0")).unreadable, None);
+        for text in [
+            // A version 12 file cannot say what only version 13 knows.
+            printing(12, "EUR", "20"),
+            // Values outside their ranges.
+            printing(13, "EUR", "-1"),
+            printing(13, "EUR", "1000001"),
+            printing(13, "euro", "20"),
+            printing(13, "", "20"),
+        ] {
+            assert!(read(&text).unreadable.is_some(), "{text}");
+        }
+    }
+
     #[test]
     fn each_limit_lies_in_its_range() {
         let limits = LimitSettings::default();
@@ -1364,7 +1415,7 @@ mod tests {
             "{ not json",
             "{\"schema_version\": 1}",
             "{\"schema_version\": 0, \"local_only\": false}",
-            "{\"schema_version\": 13, \"local_only\": false}",
+            "{\"schema_version\": 14, \"local_only\": false}",
             "{\"schema_version\": 6, \"local_only\": false, \"printer\": \"bambu-lab-p1s\"}",
             "{\"schema_version\": 1, \"local_only\": false, \"extra\": 1}",
             "{\"schema_version\": 2, \"local_only\": false, \"models\": {\"provider\": \"ollama\"}}",

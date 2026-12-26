@@ -11,11 +11,11 @@ use std::sync::{Arc, Mutex};
 use acw_core::transaction::NoJournal;
 use acw_core::{Author, ChangeSet, Intent, ProjectState, Transactions};
 use acw_print::{Catalog, NozzleChoice, NozzleMaterial, Selection, Target};
-use acw_tools::geometry::FileLabel;
+use acw_tools::geometry::{FileLabel, Method};
 use acw_tools::tools::export::{Exported, VERSION_DIGITS};
 use acw_tools::{
-    CommandPath, Context, CoreExecutor, Envelope, ErrorCode, Geometry, MemoryLog, Phase, Registry,
-    Request, Sinks, ToolError,
+    CommandPath, Confirmation, Context, CoreExecutor, Envelope, ErrorCode, Geometry, MemoryLog,
+    Phase, Registry, Request, Sinks, ToolError,
 };
 use serde_json::{Value, json};
 
@@ -451,4 +451,133 @@ fn failures_keep_to_the_tool_s_error_codes() {
         assert_eq!(err.part.as_deref(), Some("plate"));
         assert!(err.message.ends_with("why"), "{}", err.message);
     }
+}
+
+/// The file of the plate for a slicer, as the second worker answers for it.
+fn written(name: &str) -> Result<Value, ToolError> {
+    Ok(json!({ "file": name, "bytes": 10 }))
+}
+
+/// F-510: what a slicer works the print time out from is the file of the
+/// tool, asked beside the model and kept in the project's cache alone.
+#[test]
+fn a_slicer_s_file_is_the_tool_s_and_is_asked_once() {
+    let files = Files {
+        box_mm: Some([20.0, 20.0, 4.0]),
+        ..Files::default()
+    };
+    let p1s = target("bambu-lab-p1s", "pla");
+    let mut path = project(&files, Some(&p1s), None);
+    // Nothing of the part is worked out yet, and this look works out nothing.
+    assert_eq!(path.to_slice("plate"), None);
+    let question = path.slicer_file_question("plate").unwrap();
+    assert_eq!(question.part(), "plate");
+    assert_eq!(question.method(), Method::Export);
+    assert!(files.asked.lock().unwrap().is_empty(), "it asks nobody");
+    let waits = path.to_slice("plate").unwrap();
+    assert_eq!(waits.target, p1s);
+    assert!(waits.fits);
+    assert_eq!(waits.file, None);
+    assert!(path.still_asked(&question));
+
+    path.answered(&question, written("plate.3mf")).unwrap();
+    assert!(!path.still_asked(&question));
+    assert_eq!(path.slicer_file_question("plate"), None);
+    let there = path.to_slice("plate").unwrap();
+    assert_eq!(there.file, Some(Ok("plate.3mf".into())));
+    assert_eq!(there.key, waits.key);
+
+    // The tool writes the same.
+    let done = hand(&mut path, &plate());
+    assert!(done.ok, "{done:?}");
+    let (request, layout, _) = files.asked.lock().unwrap()[0].clone();
+    let mut call = question.call().clone();
+    let print = call.as_object_mut().unwrap().remove("print").unwrap();
+    assert_eq!((call, print), (request, layout));
+
+    // One that is gone from the cache is written again.
+    path.forget_slicer_files();
+    assert_eq!(path.to_slice("plate").unwrap().file, None);
+    assert!(path.still_asked(&question));
+}
+
+/// F-510: the file goes by what the part is and what it is made for.
+#[test]
+fn a_slicer_s_file_counts_for_its_version_and_target_only() {
+    let files = Files {
+        box_mm: Some([20.0, 20.0, 4.0]),
+        ..Files::default()
+    };
+    let p1s = target("bambu-lab-p1s", "pla");
+    let mut path = project(&files, Some(&p1s), None);
+    let old = path.slicer_file_question("plate").unwrap();
+    path.answered(&old, written("old.3mf")).unwrap();
+    let edit = |path: &mut CommandPath, tool: &str, input: &Value| {
+        let based_on = path.transactions().revision();
+        let checked = path
+            .registry()
+            .check(&Context::user(), tool, input)
+            .unwrap();
+        let clicked = Confirmation::user_clicked(&checked);
+        let request = Request {
+            tool,
+            input,
+            confirmation: Some(&clicked),
+            at: AT,
+        };
+        let sinks = &mut Sinks {
+            journal: &mut NoJournal,
+            log: &mut MemoryLog::default(),
+        };
+        let done = path.hand(request, "edit", based_on, sinks);
+        assert!(done.ok, "{done:?}");
+    };
+    let thick = |t: f64| json!({ "part": "plate", "id": "body", "set": { "distance_mm": t } });
+    edit(&mut path, "set_feature", &thick(6.0));
+    assert_eq!(path.to_slice("plate").unwrap().file, None);
+    let new = path.slicer_file_question("plate").unwrap();
+    assert!(!path.still_asked(&old));
+
+    // An answer that comes late is the old part's.
+    path.answered(&old, written("late.3mf")).unwrap();
+    assert_eq!(path.to_slice("plate").unwrap().file, None);
+    edit(&mut path, "set_feature", &thick(4.0));
+    assert!(!path.still_asked(&new));
+    let back = path.to_slice("plate").unwrap();
+    assert_eq!(back.file, Some(Ok("late.3mf".into())));
+
+    let petg = json!({ "printer": "bambu-lab-p1s", "material": "petg" });
+    edit(&mut path, "set_target", &petg);
+    let other = path.to_slice("plate").unwrap();
+    assert_eq!(other.file, None);
+    assert_eq!(other.target.material.id, "petg");
+}
+
+/// F-510: a file that could not be written is asked for once, and again
+/// when the user says so. A part that is made for nothing has no file.
+#[test]
+fn a_slicer_s_file_that_fails_waits_for_nobody() {
+    let files = Files {
+        box_mm: Some([300.0, 20.0, 4.0]),
+        ..Files::default()
+    };
+    let p1s = target("bambu-lab-p1s", "pla");
+    let mut path = project(&files, Some(&p1s), None);
+    let question = path.slicer_file_question("plate").unwrap();
+    let too_big = path.to_slice("plate").unwrap();
+    assert!(!too_big.fits);
+    let late = ToolError::new(ErrorCode::LimitExceeded, "it took too long");
+    path.answered(&question, Err(late)).unwrap_err();
+    assert_eq!(path.slicer_file_question("plate"), None);
+    let failed = path.to_slice("plate").unwrap().file.unwrap().unwrap_err();
+    assert_eq!(failed.code, ErrorCode::LimitExceeded);
+    path.forget_slicer_files();
+    assert!(path.slicer_file_question("plate").is_some());
+    // An answer without a file's name is none.
+    let nameless = path.answered(&question, Ok(json!({ "bytes": 10 })));
+    assert_eq!(nameless.unwrap_err().code, ErrorCode::WorkerCrashed);
+
+    let mut path = project(&files, None, None);
+    assert_eq!(path.slicer_file_question("plate"), None);
+    assert_eq!(path.to_slice("plate"), None);
 }

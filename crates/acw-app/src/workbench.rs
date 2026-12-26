@@ -3551,13 +3551,10 @@ impl Workbench {
             .view(&self.settings.models, self.project_folder().as_deref());
         slices.first_run = crate::first_run::view(&self.settings);
         slices.slicer = self.programs.view();
-        let printing = &self.settings.printing;
-        slices.slicing = SlicingView {
-            on: printing.slices,
-            currency: printing.currency.clone(),
-            prices: printing.prices_per_kg.clone(),
-            parts: self.slicing.parts(Of::Saved).to_vec(),
-        };
+        slices.slicing = SlicingView::new(
+            &self.settings.printing,
+            self.slicing.parts(Of::Saved).to_vec(),
+        );
         slices.last_run = self.last_run.clone();
         slices.recent = self.recent.view();
         slices.panel = self.settings.panel.clone();
@@ -4212,9 +4209,9 @@ impl Workbench {
         };
         match (open.path.aside(), question) {
             (Some(aside), Some(question)) => NextCheck::Ask(aside, Box::new(question)),
-            // The part does not rebuild any more: the next look at the model
-            // says so.
-            _ => NextCheck::Nothing,
+            // The gate had let go of the part's rebuild, and it fails now.
+            // The next look at the model says so.
+            _ => NextCheck::Done,
         }
     }
 
@@ -4917,6 +4914,40 @@ mod tests {
         measure_fails: Arc<std::sync::Mutex<Option<ToolError>>>,
         /// How many pairs of placed plates it compared (F-112).
         pairs: Arc<std::sync::Mutex<usize>>,
+        /// The second worker, which writes the files for a slicer, if there
+        /// is one (F-510).
+        exports: Option<Arc<Exports>>,
+    }
+
+    /// A second worker that writes a part's file for a slicer: one byte for
+    /// each tenth of a millimetre of the plate's thickness. It counts them,
+    /// and answers `fails` instead, if there is one.
+    #[derive(Default)]
+    struct Exports {
+        root: std::sync::Mutex<PathBuf>,
+        written: std::sync::Mutex<u32>,
+        fails: std::sync::Mutex<Option<ToolError>>,
+    }
+
+    impl acw_tools::geometry::Aside for Exports {
+        fn ask(
+            &self,
+            question: &Question,
+            _needed: &dyn Fn() -> bool,
+        ) -> Option<Result<Value, ToolError>> {
+            assert_eq!(question.method(), acw_tools::geometry::Method::Export);
+            *self.written.lock().unwrap() += 1;
+            if let Some(err) = self.fails.lock().unwrap().clone() {
+                return Some(Err(err));
+            }
+            let call = question.call();
+            let t = call["features"][1]["distance_mm"].as_f64().unwrap();
+            let folder = acw_store::layout::export_cache_dir(&self.root.lock().unwrap());
+            fs::create_dir_all(&folder).unwrap();
+            let name = format!("{}-{t}.3mf", question.part());
+            fs::write(folder.join(&name), vec![b'x'; (t * 10.0) as usize]).unwrap();
+            Some(Ok(serde_json::json!({ "file": name })))
+        }
     }
 
     impl Meshes {
@@ -4953,6 +4984,12 @@ mod tests {
     }
 
     impl Geometry for Meshes {
+        fn aside(&self) -> Option<Arc<dyn acw_tools::geometry::Aside>> {
+            let exports = self.exports.clone()?;
+            *exports.root.lock().unwrap() = self.root.clone()?;
+            Some(exports)
+        }
+
         fn rebuild_part(&mut self, request: &Value) -> Result<Value, ToolError> {
             *self.rebuilds.lock().unwrap() += 1;
             if let Some(err) = self.fail.lock().unwrap().clone() {
@@ -7387,6 +7424,290 @@ mod tests {
         let kept = checks_of(&wb);
         assert_eq!((kept.state, height(&kept)), (ChecksState::Checked, 5.0));
         assert!(wb.ghost_checks.is_empty());
+    }
+
+    /// A geometry with a second worker that writes files for a slicer.
+    fn exporting() -> (Meshes, Arc<Exports>) {
+        let exports = Arc::new(Exports::default());
+        let geometry = Meshes {
+            exports: Some(Arc::clone(&exports)),
+            ..Meshes::default()
+        };
+        (geometry, exports)
+    }
+
+    /// Has the app find Bambu Studio in a folder of `dir`.
+    fn install_slicer(wb: &mut Workbench, dir: &TempDir) {
+        let programs = dir.path().join("programs");
+        let program = programs.join("Bambu Studio/bambu-studio.exe");
+        fs::create_dir_all(program.parent().unwrap()).unwrap();
+        fs::write(program, "").unwrap();
+        let roots = acw_print::open::Roots {
+            programs: vec![programs],
+            ..Default::default()
+        };
+        let slicers = wb.programs();
+        slicers.stand_in(roots, Arc::new(|_| panic!("nothing opens a slicer")));
+        slicers.look();
+        wb.publish();
+    }
+
+    /// What the stand-in slicer says of `order`: a second for each byte of
+    /// the part's file, and a gram for each ten; support makes it a minute
+    /// longer.
+    fn print_of(order: &Order) -> Done {
+        let bytes = u32::try_from(fs::read(&order.file).unwrap().len()).unwrap();
+        let support = u32::from(order.supports);
+        Done {
+            sliced: acw_print::slice::Sliced {
+                time_s: u64::from(bytes + 60 * support),
+                grams: f64::from(bytes) / 10.0,
+                support_grams: f64::from(support),
+                support_cm3: f64::from(support),
+            },
+            profile: acw_print::slice::Profile {
+                slicer: acw_print::open::SlicerApp::BambuStudio,
+                printer: order.target.printer.name.clone(),
+                process: "0.20mm Standard".into(),
+                filament: order.target.material.name.clone(),
+                layer_height_mm: 0.2,
+                adjusted: false,
+            },
+        }
+    }
+
+    /// Ends every rebuild and check, then slices what waits as `with` says,
+    /// and answers the parts it sliced.
+    fn slice_with(
+        wb: &mut Workbench,
+        with: impl Fn(&Order) -> Result<Done, NotSliced>,
+    ) -> Vec<String> {
+        run_checks(wb);
+        loop {
+            match wb.next_check() {
+                NextCheck::Nothing => break,
+                NextCheck::Done => {}
+                NextCheck::Ask(aside, question) => {
+                    let answer = aside.ask(&question, &|| true).unwrap();
+                    wb.check_answered(&question, answer);
+                }
+            }
+            wb.publish();
+        }
+        let mut sliced = Vec::new();
+        while let Some((order, by)) = wb.next_slice() {
+            assert_eq!(by[0].name, "Bambu Studio");
+            assert!(wb.still_slices(&order));
+            wb.sliced(&order, with(&order));
+            sliced.push(order.part);
+            wb.publish();
+        }
+        assert!(!wb.slicing_ready());
+        sliced
+    }
+
+    fn slice_all(wb: &mut Workbench) -> Vec<String> {
+        slice_with(wb, |order| Ok(print_of(order)))
+    }
+
+    /// The one part's time in seconds and its cost.
+    fn time_and_cost(parts: &[crate::slicing::PartSlicing]) -> (u64, Option<f64>) {
+        assert_eq!(parts.len(), 1, "{parts:?}");
+        let sliced = parts[0].sliced.as_ref().unwrap();
+        (sliced.sliced.time_s, sliced.cost.as_ref().map(|c| c.amount))
+    }
+
+    /// A part shows what it takes to print once its checks are done, and a
+    /// waiting change what it makes of it (F-510, F-205). Accepting the
+    /// change slices nothing again, and neither does a price.
+    #[test]
+    fn a_waiting_change_shows_what_the_part_takes_to_print_before_and_after() {
+        let dir = TempDir::new().unwrap();
+        let (geometry, exports) = exporting();
+        let mut wb = reviewing(&dir, geometry);
+        wb.settings_folder = Some(dir.path().join("config"));
+        install_slicer(&mut wb, &dir);
+        let now = |wb: &Workbench| wb.snapshot().slices.slicing;
+        let after = |wb: &Workbench| wb.snapshot().slices.preview.unwrap().slicing;
+        // Both wait for the checks, which say whether support is needed.
+        let waits = &now(&wb).parts[0];
+        assert_eq!((&waits.sliced, &waits.not_sliced), (&None, &None));
+        assert_eq!(after(&wb).len(), 1);
+        assert!(!wb.slicing_ready());
+
+        // The change goes first: the user waits for it.
+        let mut asked = Vec::new();
+        run_checks(&mut wb);
+        while let NextCheck::Ask(aside, question) = wb.next_check() {
+            asked.push(question.call()["features"][1]["distance_mm"].clone());
+            let answer = aside.ask(&question, &|| true).unwrap();
+            wb.check_answered(&question, answer);
+            wb.publish();
+        }
+        assert_eq!(asked, [5.0, 4.0]);
+        assert_eq!(slice_all(&mut wb), ["plate", "plate"]);
+        // The plate's ledge takes support.
+        assert!(now(&wb).parts[0].supports);
+        assert_eq!(time_and_cost(&now(&wb).parts), (100, None));
+        assert_eq!(time_and_cost(&after(&wb)), (110, None));
+
+        wb.set_filament_price("pla", Some(20.0), "CHF".into())
+            .unwrap();
+        wb.publish();
+        assert_eq!(time_and_cost(&now(&wb).parts), (100, Some(0.08)));
+        assert_eq!(time_and_cost(&after(&wb)), (110, Some(0.1)));
+        assert_eq!(now(&wb).currency, "CHF");
+        assert_eq!(now(&wb).prices, BTreeMap::from([("pla".to_string(), 20.0)]));
+
+        wb.chat_accept("A thicker plate", AT).unwrap();
+        assert_eq!(slice_all(&mut wb), [""; 0]);
+        assert_eq!(time_and_cost(&now(&wb).parts), (110, Some(0.1)));
+        let undo = shown_revision(&wb);
+        wb.undo(undo, AT).unwrap();
+        assert_eq!(slice_all(&mut wb), [""; 0]);
+        assert_eq!(time_and_cost(&now(&wb).parts), (100, Some(0.08)));
+        assert_eq!(*exports.written.lock().unwrap(), 2);
+    }
+
+    /// F-510: the numbers are the part's as it is. A part that changed has
+    /// none until it is sliced again, and one too big for the plate is not
+    /// sliced at all.
+    #[test]
+    fn a_part_that_changed_waits_for_its_print_time() {
+        let dir = TempDir::new().unwrap();
+        let (geometry, exports) = exporting();
+        *geometry.flat.lock().unwrap() = true;
+        let mut wb = meshed(&dir, geometry);
+        install_slicer(&mut wb, &dir);
+        assert_eq!(slice_all(&mut wb), ["plate"]);
+        let now = |wb: &Workbench| wb.snapshot().slices.slicing.parts;
+        // Without a ledge there is no support.
+        assert_eq!(time_and_cost(&now(&wb)), (40, None));
+        assert!(!now(&wb)[0].supports);
+
+        run_checks(&mut wb);
+        assert!(wb.set_parameter("base_t", "6 mm", AT));
+        run_checks(&mut wb);
+        let (stale, waits) = (wb.next_slice(), &now(&wb)[0]);
+        assert!(stale.is_none(), "its file comes first");
+        assert_eq!((&waits.sliced, &waits.not_sliced), (&None, &None));
+        assert_eq!(slice_all(&mut wb), ["plate"]);
+        assert_eq!(time_and_cost(&now(&wb)), (60, None));
+
+        // The P1S takes 256 mm.
+        assert!(wb.set_parameter("base_t", "300 mm", AT));
+        assert_eq!(slice_all(&mut wb), [""; 0]);
+        let big = now(&wb)[0].not_sliced.clone().unwrap();
+        assert_eq!((big.code, big.slicer), ("too_big", None));
+        assert_eq!(*exports.written.lock().unwrap(), 2);
+    }
+
+    /// F-510: a slicer that fails is a note beside the part. It is not run
+    /// again by itself, only when the user asks.
+    #[test]
+    fn a_slicer_that_fails_blocks_nothing_and_runs_again_when_asked() {
+        let dir = TempDir::new().unwrap();
+        let (geometry, exports) = exporting();
+        let mut wb = meshed(&dir, geometry);
+        install_slicer(&mut wb, &dir);
+        let failed = NotSliced {
+            code: "failed",
+            slicer: Some("Bambu Studio".into()),
+            detail: Some("it wrote no G-code".into()),
+        };
+        assert_eq!(
+            slice_with(&mut wb, |_| Err(failed.clone())),
+            ["plate"],
+            "once"
+        );
+        let slices = wb.snapshot().slices;
+        assert_eq!(slices.slicing.parts[0].not_sliced, Some(failed));
+        // The part's own mass and status stay as they are.
+        assert!(slices.parts[0].weight.is_some());
+        assert_eq!(slices.checks[0].error, None);
+        assert_eq!(slice_all(&mut wb), [""; 0]);
+
+        // A worker that cannot write the file says so too.
+        *exports.fails.lock().unwrap() =
+            Some(ToolError::new(ErrorCode::WorkerCrashed, "the disk is full"));
+        wb.slice_again();
+        assert_eq!(slice_all(&mut wb), [""; 0]);
+        let slices = wb.snapshot().slices;
+        let why = slices.slicing.parts[0].not_sliced.clone().unwrap();
+        assert_eq!(
+            (why.code, why.detail.as_deref()),
+            ("no_file", Some("the disk is full"))
+        );
+
+        *exports.fails.lock().unwrap() = None;
+        wb.slice_again();
+        assert_eq!(slice_all(&mut wb), ["plate"]);
+        assert!(wb.snapshot().slices.slicing.parts[0].sliced.is_some());
+    }
+
+    /// F-510: nothing is sliced without a slicer, once the user turned it
+    /// off, or for a part that is made for nothing.
+    #[test]
+    fn nothing_is_sliced_without_a_slicer_or_once_the_user_says_no() {
+        let dir = TempDir::new().unwrap();
+        let (geometry, exports) = exporting();
+        let mut wb = meshed(&dir, geometry);
+        wb.settings_folder = Some(dir.path().join("config"));
+        assert_eq!(slice_all(&mut wb), [""; 0]);
+        let now = |wb: &Workbench| wb.snapshot().slices.slicing;
+        assert_eq!(now(&wb).parts, []);
+        assert!(now(&wb).on);
+
+        install_slicer(&mut wb, &dir);
+        wb.set_slicing(false).unwrap();
+        assert_eq!(slice_all(&mut wb), [""; 0]);
+        assert_eq!(now(&wb).parts, []);
+        assert!(!now(&wb).on);
+        assert_eq!(*exports.written.lock().unwrap(), 0);
+        wb.set_slicing(true).unwrap();
+        assert_eq!(slice_all(&mut wb), ["plate"]);
+        // A slicer that is gone takes its numbers along.
+        fs::remove_dir_all(dir.path().join("programs")).unwrap();
+        wb.programs().look();
+        wb.publish();
+        assert_eq!(now(&wb).parts, []);
+    }
+
+    /// F-510: prices are the user's, one for each material they have.
+    #[test]
+    fn a_filament_price_is_for_a_material_of_the_library() {
+        let dir = TempDir::new().unwrap();
+        let mut wb = Workbench::new();
+        wb.set_library(Ok(Library::in_memory().unwrap()));
+        wb.settings_folder = Some(dir.path().join("config"));
+        wb.publish();
+        let set = |wb: &mut Workbench, id: &str, price, currency: &str| {
+            wb.set_filament_price(id, price, currency.into())
+        };
+        let refused = set(&mut wb, "wood", Some(20.0), "EUR").unwrap_err();
+        assert_eq!(refused.code, "no_such_material");
+        for (price, currency) in [(-1.0, "EUR"), (f64::NAN, "EUR"), (20.0, "€")] {
+            let refused = set(&mut wb, "pla", Some(price), currency).unwrap_err();
+            assert_eq!(refused.code, "price_invalid");
+        }
+        assert!(wb.publish().is_none());
+        set(&mut wb, "pla", Some(19.99), "USD").unwrap();
+        set(&mut wb, "petg", Some(24.0), "USD").unwrap();
+        set(&mut wb, "pla", None, "USD").unwrap();
+        wb.publish();
+        let shown = wb.snapshot().slices.slicing;
+        assert_eq!(shown.currency, "USD");
+        let petg = BTreeMap::from([("petg".to_string(), 24.0)]);
+        assert_eq!(shown.prices, petg);
+
+        // The price of a material the user removes goes with it. One of the
+        // built-in ones stays, with its own values again.
+        let red = wb.material_add("pla", "Red PLA").unwrap();
+        set(&mut wb, &red, Some(30.0), "USD").unwrap();
+        wb.material_remove(&red).unwrap();
+        let _ = wb.material_remove("petg");
+        wb.publish();
+        assert_eq!(wb.snapshot().slices.slicing.prices, petg);
     }
 
     /// The mass of the parts together follows a rebuild as the part's own

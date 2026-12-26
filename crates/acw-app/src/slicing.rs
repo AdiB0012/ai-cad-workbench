@@ -43,7 +43,7 @@ const LOOK: Duration = Duration::from_millis(25);
 const ROOM: usize = 256;
 
 /// The slicing slice.
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct SlicingView {
     /// Whether the app slices in the background, as the user set it.
     pub on: bool,
@@ -55,6 +55,24 @@ pub struct SlicingView {
     /// order. A part that is made for nothing or does not rebuild is not
     /// among them, and no part is without a slicer.
     pub parts: Vec<PartSlicing>,
+}
+
+impl SlicingView {
+    /// What the window shows of `parts` with the user's settings.
+    pub fn new(printing: &PrintingSettings, parts: Vec<PartSlicing>) -> Self {
+        Self {
+            on: printing.slices,
+            currency: printing.currency.clone(),
+            prices: printing.prices_per_kg.clone(),
+            parts,
+        }
+    }
+}
+
+impl Default for SlicingView {
+    fn default() -> Self {
+        Self::new(&PrintingSettings::default(), Vec::new())
+    }
 }
 
 /// What a slicer says of one part. While neither `sliced` nor `not_sliced`
@@ -370,7 +388,10 @@ pub struct Workshop {
     /// goes with the job.
     pub cache: PathBuf,
     pub run: Runner,
+    /// How long a slicer may take, as [`LIMIT`], and how long it waits, as
+    /// [`QUIET`].
     pub limit: Duration,
+    pub quiet: Duration,
 }
 
 /// Slices `order` with the first of the slicers `by` that has presets for
@@ -504,4 +525,200 @@ pub fn run(mut command: Command, limit: Duration, needed: &dyn Fn() -> bool) -> 
         let _ = child.wait();
     }
     ended
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use acw_print::open::SlicerApp;
+    use acw_print::{Catalog, SelectionChange};
+
+    /// Never says that its answer is not needed any more.
+    fn always() -> bool {
+        true
+    }
+
+    /// This test program, which then runs only [`a_program_that_takes_long`].
+    fn takes(seconds: &str) -> Command {
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        command
+            .args(["--exact", "slicing::tests::a_program_that_takes_long"])
+            .env("ACW_TEST_TAKES_S", seconds);
+        command
+    }
+
+    /// No test by itself: a program that takes as long as it is told.
+    #[test]
+    fn a_program_that_takes_long() {
+        if let Ok(seconds) = std::env::var("ACW_TEST_TAKES_S") {
+            std::thread::sleep(Duration::from_secs(seconds.parse().unwrap()));
+        }
+    }
+
+    #[test]
+    fn a_program_ends_by_itself_at_the_limit_or_once_nobody_needs_it() {
+        let long = Duration::from_secs(60);
+        assert_eq!(run(takes("0"), long, &always), Ended::Itself);
+        let started = Instant::now();
+        assert_eq!(
+            run(takes("50"), Duration::from_millis(50), &always),
+            Ended::TooSlow
+        );
+        let until = Instant::now() + Duration::from_millis(50);
+        assert_eq!(
+            run(takes("50"), long, &|| Instant::now() < until),
+            Ended::Stopped
+        );
+        assert!(started.elapsed() < Duration::from_secs(20));
+        let missing = Command::new("acw-no-such-program");
+        assert!(matches!(
+            run(missing, long, &always),
+            Ended::NotStarted(kind) if kind.contains("not found")
+        ));
+    }
+
+    /// An AppImage and Flatpak start the slicer as a program of its own.
+    #[cfg(unix)]
+    #[test]
+    fn what_a_program_started_goes_with_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut command = Command::new("sh");
+        command
+            .args(["-c", "sleep 50 & echo $! > child; wait"])
+            .current_dir(dir.path());
+        let child = || std::fs::read_to_string(dir.path().join("child")).unwrap_or_default();
+        let ended = run(command, Duration::from_secs(20), &|| {
+            !child().ends_with('\n')
+        });
+        assert_eq!(ended, Ended::Stopped);
+        let pid = child().trim().parse().unwrap();
+        let pid = rustix::process::Pid::from_raw(pid).unwrap();
+        let since = Instant::now();
+        // Whoever takes in the orphan may leave it as a zombie for a moment.
+        while rustix::process::test_kill_process(pid).is_ok() && !is_zombie(pid) {
+            assert!(since.elapsed() < Duration::from_secs(5), "it goes on");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// Whether the process ended and only its entry is left.
+    #[cfg(unix)]
+    fn is_zombie(pid: rustix::process::Pid) -> bool {
+        let stat = std::fs::read_to_string(format!("/proc/{}/stat", pid.as_raw_nonzero()));
+        stat.is_ok_and(|stat| stat.contains(") Z "))
+    }
+
+    /// The made-up presets of `acw-print`'s tests.
+    fn places() -> Places {
+        Places {
+            config: Some(Path::new(env!("CARGO_MANIFEST_DIR")).join("../acw-print/tests/slicer")),
+            home: None,
+        }
+    }
+
+    fn installed(app: Option<SlicerApp>, name: &str) -> Installed {
+        Installed {
+            app,
+            name: name.into(),
+            program: acw_print::open::Program::File(name.into()),
+        }
+    }
+
+    fn order(dir: &Path) -> Order {
+        let catalog = Catalog::builtin().unwrap();
+        let change = SelectionChange {
+            printer: Some("bambu-lab-p1s".into()),
+            material: Some("pla".into()),
+            ..SelectionChange::default()
+        };
+        let file = dir.join("wedge.3mf");
+        std::fs::write(&file, "a 3MF").unwrap();
+        Order {
+            part: "wedge".into(),
+            key: "k".into(),
+            file,
+            target: catalog
+                .resolve(&catalog.select(None, &change).unwrap())
+                .unwrap(),
+            supports: false,
+        }
+    }
+
+    /// A slicer that ends as `ended` and leaves `gcode`, if any.
+    fn workshop(dir: &Path, ended: Ended, gcode: Option<&'static str>) -> Workshop {
+        Workshop {
+            places: places(),
+            cache: dir.join("cache"),
+            run: Arc::new(move |command: Command, _, _: &dyn Fn() -> bool| {
+                let folder = command.get_current_dir().unwrap();
+                assert_eq!(std::fs::read(folder.join(PART)).unwrap(), b"a 3MF");
+                if let Some(gcode) = gcode {
+                    std::fs::write(folder.join("out/plate_1.gcode"), gcode).unwrap();
+                }
+                ended.clone()
+            }),
+            limit: LIMIT,
+            quiet: Duration::ZERO,
+        }
+    }
+
+    const GCODE: &str = "; total estimated time: 58m 3s\n; total filament weight [g] : 18.90\n";
+
+    #[test]
+    fn the_first_slicer_with_presets_for_the_target_slices() {
+        let dir = tempfile::tempdir().unwrap();
+        let order = order(dir.path());
+        let own = installed(None, "My slicer");
+        let bambu = installed(Some(SlicerApp::BambuStudio), "Bambu Studio");
+        let works = workshop(dir.path(), Ended::Itself, Some(GCODE));
+        let by = [own.clone(), bambu.clone()];
+        let done = slice(&order, &by, &works, &always).unwrap().unwrap();
+        assert_eq!((done.sliced.time_s, done.sliced.grams), (3483, 18.9));
+        assert_eq!(done.profile.slicer, SlicerApp::BambuStudio);
+        assert_eq!(done.profile.printer, "Bambu Lab P1S 0.4 nozzle");
+        // Nothing of the job stays.
+        assert_eq!(
+            std::fs::read_dir(dir.path().join("cache")).unwrap().count(),
+            0
+        );
+
+        // Without one that can, the slicer in use says why.
+        let why = |by: &[Installed]| slice(&order, by, &works, &always).unwrap().unwrap_err();
+        let unknown = why(&[own]);
+        assert_eq!(unknown.code, "unknown_slicer");
+        assert_eq!(unknown.slicer.as_deref(), Some("My slicer"));
+        let prusa = installed(Some(SlicerApp::PrusaSlicer), "PrusaSlicer");
+        assert_eq!(why(&[prusa]).code, "no_presets");
+        assert_eq!(slice(&order, &[bambu], &works, &|| false), None);
+    }
+
+    #[test]
+    fn a_slicer_that_fails_says_so_and_names_no_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut order = order(dir.path());
+        let bambu = [installed(Some(SlicerApp::BambuStudio), "Bambu Studio")];
+        let ends = |ended, gcode, order: &Order| {
+            let shop = workshop(dir.path(), ended, gcode);
+            slice(order, &bambu, &shop, &always).map(|done| done.unwrap_err())
+        };
+        assert_eq!(ends(Ended::Stopped, None, &order), None);
+        for (ended, gcode, code, detail) in [
+            (Ended::TooSlow, None, "too_slow", None),
+            (
+                Ended::NotStarted("permission denied".into()),
+                None,
+                "not_started",
+                Some("permission denied"),
+            ),
+            (Ended::Itself, None, "failed", Some("it wrote no G-code")),
+        ] {
+            let why = ends(ended, gcode, &order).unwrap();
+            assert_eq!((why.code, why.detail.as_deref()), (code, detail));
+            assert_eq!(why.slicer.as_deref(), Some("Bambu Studio"));
+        }
+        order.file = dir.path().join("gone.3mf");
+        let why = ends(Ended::Itself, None, &order).unwrap();
+        assert_eq!(why.code, "no_file");
+        assert_eq!(why.detail.as_deref(), Some("entity not found"));
+    }
 }
