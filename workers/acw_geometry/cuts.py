@@ -8,8 +8,8 @@ surfaces, never from the mesh.
 
 A plane may leave several lines on one face, as on the wall of a hole that is
 cut lengthwise. The one nearest to the click counts, and all of it: the kernel
-gives a line in pieces where it crosses the seam of a round face or goes on
-over the next piece of the face, and the window draws it as one.
+gives a line in pieces where it crosses the seam of a round face, and the
+window draws it as one.
 """
 
 from __future__ import annotations
@@ -49,14 +49,14 @@ def refused(cut: object) -> str | None:
 
 
 def line_on(faces: Sequence[TopoDS_Face], at_mm: Sequence[float], normal: Sequence[float],
-            ) -> list[tuple[TopoDS_Edge, TopoDS_Face]]:
+            ) -> tuple[list[TopoDS_Edge], TopoDS_Face] | None:
     """The line that the plane through `at_mm`, square to `normal`, leaves on
-    `faces`: its pieces, the one nearest to `at_mm` first, each with the face
-    it lies on. Empty when the plane goes past the faces, or lies on them."""
+    one of `faces`, with that face: the pieces of the line nearest to `at_mm`,
+    or None when the plane goes past the faces or lies on them."""
     point = gp_Pnt(*at_mm)
     plane = gp_Pln(point, gp_Dir(*normal))
     vertex = BRepBuilderAPI_MakeVertex(point).Vertex()
-    pieces: list[tuple[float, TopoDS_Edge, TopoDS_Face]] = []
+    nearest: tuple[float, TopoDS_Edge, list[TopoDS_Edge], TopoDS_Face] | None = None
     for face in faces:
         if _lies_on(face, plane):
             continue
@@ -67,18 +67,21 @@ def line_on(faces: Sequence[TopoDS_Face], at_mm: Sequence[float], normal: Sequen
         section.Build()
         if not section.IsDone():
             continue
-        for edge in edges_of(section.Shape()):
+        pieces = edges_of(section.Shape())
+        for edge in pieces:
             away = BRepExtrema_DistShapeShape(vertex, edge)
-            if away.IsDone():
-                pieces.append((away.Value(), edge, face))
-    pieces.sort(key=lambda piece: piece[0])
-    line, rest = pieces[:1], pieces[1:]
-    for _, edge, _ in line:
+            if away.IsDone() and (nearest is None or away.Value() < nearest[0]):
+                nearest = (away.Value(), edge, pieces, face)
+    if nearest is None:
+        return None
+    _, first, pieces, face = nearest
+    line, rest = [first], [piece for piece in pieces if not piece.IsSame(first)]
+    for edge in line:
         # `line` grows while it is walked along: each piece brings the next.
-        joined = [_meet(edge, other) for _, other, _ in rest]
+        joined = [_meet(edge, other) for other in rest]
         line += [piece for piece, near in zip(rest, joined, strict=True) if near]
         rest = [piece for piece, near in zip(rest, joined, strict=True) if not near]
-    return [(edge, face) for _, edge, face in line]
+    return line, face
 
 
 def _lies_on(face: TopoDS_Face, plane: gp_Pln) -> bool:
