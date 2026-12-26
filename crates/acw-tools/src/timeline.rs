@@ -32,8 +32,9 @@ use crate::tools::export::VERSION_DIGITS;
 
 /// The tools whose calls write or open a file outside the model. A test
 /// holds them against the registry.
-const EXPORTS: [&str; 4] = [
+const EXPORTS: [&str; 5] = [
     "export",
+    "export_plate",
     "export_shopping_list",
     "export_slicer_3mf",
     "open_in_slicer",
@@ -119,6 +120,14 @@ pub enum What {
         note: Option<String>,
         /// The first digits of the part's version.
         version: String,
+        /// How many pieces of it, where the user said so.
+        pieces: Option<u32>,
+    },
+    /// The user's word on a whole build plate (F-511).
+    Plate {
+        plate: u32,
+        prints: Vec<PlatePrint>,
+        note: Option<String>,
     },
     /// A file written, or opened in the slicer (F-700, F-509).
     Export {
@@ -129,6 +138,16 @@ pub enum What {
         /// The slicer it was opened in.
         slicer: Option<String>,
     },
+}
+
+/// What came of a part on a build plate.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlatePrint {
+    pub part: String,
+    pub result: PrintResult,
+    #[serde(rename(deserialize = "piece_count"))]
+    pub pieces: u32,
+    pub version: String,
 }
 
 /// A part an entry changed.
@@ -366,6 +385,8 @@ struct Measured {
     this_part: Value,
     #[serde(default)]
     used_by: Value,
+    #[serde(default)]
+    prints: Value,
 }
 
 /// The staged workspace, as the log tells of it.
@@ -617,16 +638,35 @@ impl Reader {
         let Some(revision) = line.revision else {
             return;
         };
-        let result = line.input.get("result").filter(|_| tool == "record_print");
-        let result = result.and_then(|r| serde_json::from_value(r.clone()).ok());
-        let what = match result {
-            Some(result) => What::Print {
-                result,
-                note: field("note"),
-                version: text(&answer.measure.version).unwrap_or_default(),
-            },
-            None => What::Change,
+        let number = |key: &str| {
+            let n = line.input.get(key)?.as_u64()?;
+            u32::try_from(n).ok()
         };
+        let what = match tool {
+            "record_print" => {
+                let result = line.input.get("result");
+                result
+                    .and_then(|result| PrintResult::deserialize(result).ok())
+                    .map(|result| What::Print {
+                        result,
+                        note: field("note"),
+                        version: text(&answer.measure.version).unwrap_or_default(),
+                        pieces: number("piece_count"),
+                    })
+            }
+            "record_plate" => {
+                let prints = Vec::deserialize(&answer.measure.prints).ok();
+                prints
+                    .zip(number("plate"))
+                    .map(|(prints, plate)| What::Plate {
+                        plate,
+                        prints,
+                        note: field("note"),
+                    })
+            }
+            _ => None,
+        };
+        let what = what.unwrap_or(What::Change);
         let at = self.push(line.at, by, what, line.label);
         self.step(at, revision, changed);
     }
@@ -668,7 +708,7 @@ impl Past {
         let reader = &mut self.0;
         for print in prints {
             let known = reader.entries.iter().any(|entry| {
-                matches!(entry.what, What::Print { .. })
+                matches!(entry.what, What::Print { .. } | What::Plate { .. })
                     && entry.at == print.at
                     && entry.parts.iter().any(|t| t.part == print.part)
             });
@@ -679,6 +719,7 @@ impl Past {
                 result: print.result,
                 note: print.note.clone(),
                 version: print.version.chars().take(VERSION_DIGITS).collect(),
+                pieces: print.pieces,
             };
             let last = reader.push(print.at.clone(), Source::Hand, what, String::new());
             reader.entries[last].parts = vec![Touched {

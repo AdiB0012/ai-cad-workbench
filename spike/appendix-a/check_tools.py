@@ -89,9 +89,10 @@ UNIT_SUFFIX = re.compile(r"_(mm|mm2|mm3|deg|g|g_mm2|pct|unit)$|(^|_)score$")
 # `replaces` number rather than count: a tool's version, a print record's id
 # in prints.jsonl, and a decision's place in the list (F-212). `strength`
 # ranks the joints from 1 to 3 (F-507). `sides` is how many sides a polygon
-# has (F-101).
+# has (F-101). `plate` and `copy` are the numbers of a build plate and of a
+# piece of a part on it (F-511).
 COUNT_NAMES = re.compile(
-    r"^(count|copies|bytes|triangles|closed_loops|open_chains|sides|version|record|replaces|strength)$"
+    r"^(count|copies|bytes|triangles|closed_loops|open_chains|sides|version|record|replaces|strength|plate|copy)$"
     r"|_count$"
 )
 # Numbers that have no unit in their name. `value_resolved` stands beside its
@@ -126,7 +127,7 @@ LATER_REFERENCES = {"submit_plan", "correct_checks"}
 NO_SIZES = {"set_orientation", "accept_warning"}
 TABLE_KINDS = ["heat_insert", "tapped", "captive_nut", "bearing_seat"]
 REQ_ID = re.compile(r"^(F|NF|D|UC|AC)-\d+$|^AD-\d+$")
-FULL_COUNT = 65
+FULL_COUNT = 69
 
 
 def load() -> dict[str, Any]:

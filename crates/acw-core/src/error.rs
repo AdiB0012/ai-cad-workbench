@@ -110,6 +110,10 @@ pub enum Error {
     BadPrices {
         reason: String,
     },
+    /// The build plates of `plates.json` are not allowed (F-511).
+    BadPlates {
+        reason: String,
+    },
     /// There is no open workspace to stage into, accept or reject.
     NoWorkspace,
     /// The command was based on an older revision than the current one.
@@ -257,6 +261,7 @@ impl fmt::Display for Error {
                 write!(f, "the project's decisions cannot be kept: {reason}")
             }
             Self::BadPrices { reason } => write!(f, "the prices cannot be kept: {reason}"),
+            Self::BadPlates { reason } => write!(f, "the plates cannot be kept: {reason}"),
             Self::NoWorkspace => write!(f, "nothing is staged"),
             Self::Stale { based_on, current } => write!(
                 f,

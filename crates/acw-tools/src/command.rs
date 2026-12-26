@@ -598,6 +598,24 @@ impl CommandPath {
             .slicer_file_question(self.transactions.view(), part)
     }
 
+    /// The build plates of the committed model: see [`Gate::plates_now`].
+    pub fn plates_now(&mut self) -> Vec<crate::geometry::PlateNow> {
+        self.gate.plates_now(self.transactions.state())
+    }
+
+    /// The build plate `number` of the committed model as a slicer gets it:
+    /// see [`Gate::plate_to_slice`].
+    pub fn plate_to_slice(&mut self, number: u32) -> Option<crate::geometry::PlateToSlice> {
+        self.gate.plate_to_slice(self.transactions.state(), number)
+    }
+
+    /// What the worker is to be asked for the file of the build plate
+    /// `number`: see [`Gate::plate_file_question`].
+    pub fn plate_file_question(&mut self, number: u32) -> Option<crate::geometry::Question> {
+        self.gate
+            .plate_file_question(self.transactions.state(), number)
+    }
+
     /// Lets go of the files for a slicer: see [`Gate::forget_slicer_files`].
     pub fn forget_slicer_files(&mut self) {
         self.gate.forget_slicer_files();
@@ -1704,11 +1722,11 @@ pub(crate) fn runs(registry: &Registry, call: &Call) -> bool {
 /// The executor of every call on the command path: the tools that read the
 /// kernel's shapes, `measure`, `find_faces`, the exports,
 /// `check_printability`, `check_collisions`, `score_orientations`,
-/// `mass_properties`, the shopping list, `accept_warning` and the joints
-/// between two pieces, run
+/// `mass_properties`, the shopping list, `accept_warning`, the joints
+/// between two pieces and the build plates, run
 /// on the gate's worker (Appendix A: executor `worker`), for the user's
-/// window and for a turn alike; every other tool goes to the core's executor. `record_print` asks the gate first whether
-/// its part rebuilds with a body, and `open_in_slicer` hands the exported
+/// window and for a turn alike; every other tool goes to the core's executor. `record_print` and `record_plate` ask the gate
+/// first whether each part rebuilds with a body, and `open_in_slicer` hands the exported
 /// file to the user's slicer. A check that lists `fixes` tries them as the
 /// window does, with the registry's tools. `explain_value` asks the project's
 /// history who set a value.
@@ -1735,7 +1753,7 @@ impl Executor for Routed<'_> {
                     .export_slicer_part(model, &input.export())?;
                 Ok(open_in_slicer::open(
                     exported,
-                    input.part.as_str(),
+                    Some(input.part.as_str()),
                     self.slicer,
                 ))
             }
@@ -1786,6 +1804,28 @@ impl Executor for Routed<'_> {
                 self.gate
                     .borrow_mut()
                     .printable(model, input.part.as_str())?;
+                self.core.run(call, ctx, model)
+            }
+            // What lies on a plate follows from how each part lies and prints
+            // (F-511).
+            Call::ArrangePlates(input) => {
+                crate::plates::arrange(&mut self.gate.borrow_mut(), model, input)
+            }
+            Call::ChangePlates(input) => {
+                crate::plates::change(&mut self.gate.borrow_mut(), model, input)
+            }
+            Call::ExportPlate(input) => {
+                let exported = self.gate.borrow_mut().export_plate(model, input.plate)?;
+                Ok(if input.open {
+                    open_in_slicer::open(exported, None, self.slicer)
+                } else {
+                    exported
+                })
+            }
+            Call::RecordPlate(input) => {
+                for part in crate::plates::parts_on(model, input.plate) {
+                    self.gate.borrow_mut().printable(model, &part)?;
+                }
                 self.core.run(call, ctx, model)
             }
             // Who set the value is in no model, only in its history (F-208).

@@ -179,6 +179,10 @@ impl Geometry for Timed {
         self.geometry.export_for_slicer(request, layout, label)
     }
 
+    fn export_plate(&mut self, request: &Value, label: &FileLabel) -> Result<Exported, ToolError> {
+        self.geometry.export_plate(request, label)
+    }
+
     fn save_export(
         &mut self,
         name: &str,

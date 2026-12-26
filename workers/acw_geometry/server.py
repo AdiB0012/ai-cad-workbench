@@ -1,5 +1,5 @@
 """The worker's message loop: `rebuild_part`, `query`, `check`, `collide`,
-`export`, `health` and `shutdown` (Worker API).
+`export`, `export_plate`, `health` and `shutdown` (Worker API).
 
 The protocol has the pipe to itself. At start the worker keeps a private copy
 of standard output for messages and points file descriptor 1, and on Windows
@@ -8,7 +8,7 @@ supervisor sends to the worker's log file. A `print` in
 Python or in the kernel's C++ code then lands in the log and can never
 corrupt a reply.
 
-`rebuild_part`, `query`, `check`, `collide` and `export` wait until the kernel
+`rebuild_part`, `query`, `check`, `collide` and the exports wait until the kernel
 has loaded. `preview_change` follows; until then it answers "method not found".
 
 The core may name the app's own cache folder with `--app-cache`. Work
@@ -35,7 +35,7 @@ from acw_geometry import __version__, frame
 from acw_geometry import cache
 from acw_geometry.cache import EXPORT_FORMATS, brep_folder, export_folder, mesh_folder
 from acw_geometry.kept import KEPT, OCP_DISTRIBUTION
-from acw_geometry.slicer import print_layout
+from acw_geometry.slicer import plate_request, print_layout
 
 # JSON-RPC 2.0 error codes.
 PARSE_ERROR = -32700
@@ -302,20 +302,41 @@ def export(id_: Any, params: Any, kernel: Kernel) -> dict[str, Any]:
                 raise ValueError("print takes the 3mf format")
     except ValueError as err:
         return error(id_, INVALID_PARAMS, str(err))
+    return _written(id_, params, kernel, [params], "export_part")
+
+
+def export_plate(id_: Any, params: Any, kernel: Kernel) -> dict[str, Any]:
+    """The reply to `export_plate`: the parts of a plate as one 3MF for a
+    slicer in the cache folder the call names (F-511), or the error that
+    stopped it."""
+    try:
+        plate_request(params)
+        # It names where this worker may write (architecture rule 7).
+        export_folder(params.get("out_dir"))
+    except ValueError as err:
+        return error(id_, INVALID_PARAMS, str(err))
+    return _written(id_, params, kernel, params["parts"], "export_plate")
+
+
+def _written(id_: Any, params: dict[str, Any], kernel: Kernel, parts: list[dict[str, Any]],
+             function: str) -> dict[str, Any]:
+    """The reply with what the `function` of `export.py` made of `params`,
+    which hold `parts`."""
     kernel.wait()
     state, reason = kernel.status()
     if state != "ready":
         # The worker's own failure, not a finding about the part or its file.
         data = {"code": "WORKER_CRASHED", "feature": None, "message": f"the kernel did not load: {reason}"}
         return error(id_, REBUILD_FAILED, data["message"], data)
+    from acw_geometry import export as files  # noqa: PLC0415 - after the kernel
     from acw_geometry.errors import RebuildError  # noqa: PLC0415 - after the kernel
-    from acw_geometry.export import export_part  # noqa: PLC0415 - after the kernel
 
-    refused = _orientation_refused(params)
-    if refused:
-        return error(id_, INVALID_PARAMS, refused)
+    for part in parts:
+        refused = _orientation_refused(part)
+        if refused:
+            return error(id_, INVALID_PARAMS, refused)
     try:
-        return {"jsonrpc": "2.0", "id": id_, "result": export_part(params)}
+        return {"jsonrpc": "2.0", "id": id_, "result": getattr(files, function)(params)}
     except RebuildError as err:
         return error(id_, REBUILD_FAILED, str(err), err.data())
     except OSError as err:
@@ -364,6 +385,8 @@ def serve(inp: BinaryIO, out: BinaryIO, kernel: Kernel) -> int:
             frame.write(out, collisions(id_, message.get("params"), kernel))
         elif method == "export":
             frame.write(out, export(id_, message.get("params"), kernel))
+        elif method == "export_plate":
+            frame.write(out, export_plate(id_, message.get("params"), kernel))
         elif method == "shutdown":
             frame.write(out, {"jsonrpc": "2.0", "id": id_, "result": {}})
             return 0

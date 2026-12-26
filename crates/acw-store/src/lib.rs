@@ -12,6 +12,7 @@
 //! plan.json       the project plan, once the project has one
 //! decisions.json  what the user decided for the whole project, once they did
 //! prices.json     what the things on the shopping list cost, once one has a price
+//! plates.json     which part lies where on which build plate, once some do
 //! parts/          one <part>.feat.json per part, and its generated <part>.py
 //! intent.jsonl    design intent, one record per line
 //! prints.jsonl    print records and fit feedback, one per line

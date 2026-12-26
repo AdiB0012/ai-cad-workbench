@@ -12,8 +12,8 @@ use std::time::{Duration, Instant};
 
 use acw_core::prints::Verdict;
 use acw_core::{
-    Author, ChangeSet, Element, FeatureFit, FitReport, Intent, Placement, Prices, PrintRecord,
-    PrintResult, Source, Transactions,
+    Author, ChangeSet, Element, FeatureFit, FitReport, Intent, Placement, Plates, Prices,
+    PrintRecord, PrintResult, Source, Transactions,
 };
 use acw_store::layout;
 use acw_store::session::{AUTOSAVE_EVERY, load_state};
@@ -434,6 +434,7 @@ fn print(part: &str, result: PrintResult) -> PrintRecord {
         result,
         note: (result == PrintResult::Failed).then(|| "Warped corner".into()),
         at: "2026-12-22T15:00:00Z".into(),
+        pieces: None,
         drawn_mm: BTreeMap::from([("inserts".into(), 4.404)]),
         fit: (result == PrintResult::Ok).then(|| FitReport {
             features: vec![FeatureFit {
@@ -765,6 +766,67 @@ fn the_decisions_are_saved_and_read_back() {
     );
 }
 
+/// F-511: what lies on which plate is kept with the project, also through a
+/// crash, and undo brings back what lay there before.
+#[test]
+fn the_plates_are_saved_and_read_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = new_project(&dir);
+    let file = root.join(layout::PLATES);
+    let edit = |plates: Plates, opened: &mut Opened| {
+        let revision = opened.transactions.revision();
+        let journal = opened.session.journal();
+        let change = ChangeSet::default().set_plates(plates);
+        opened
+            .transactions
+            .edit(Source::Hand, "Plates", change, revision, journal)
+            .unwrap();
+    };
+    let plates: Plates = serde_json::from_value(json!([
+        { "number": 1, "locked": true, "pieces": [
+            { "part": "wheel", "copy": 1, "x_mm": 40.125, "y_mm": 60.0 },
+            { "part": "wheel", "copy": 2, "x_mm": 128.0, "y_mm": 60.0, "turn_deg": 90 }
+        ] },
+        { "number": 2, "pieces": [{ "part": "nose", "copy": 1, "x_mm": 128.0, "y_mm": 128.0 }] }
+    ]))
+    .unwrap();
+    let mut opened = ready(&root);
+    // Nothing on a plate, no file: every project from before looks like this.
+    opened.session.autosave(&opened.transactions).unwrap();
+    assert!(!file.exists());
+    edit(plates.clone(), &mut opened);
+    drop(opened);
+    let opened = recover(&root).restore().unwrap();
+    assert_eq!(opened.transactions.state().plates(), &plates);
+    drop(opened);
+    let text = fs::read_to_string(&file).unwrap();
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&text).unwrap(),
+        json!({ "plates": plates, "schema_version": 1 })
+    );
+    let mut opened = ready(&root);
+    assert_eq!(opened.transactions.state().plates(), &plates);
+    edit(Plates::default(), &mut opened);
+    let revision = opened.transactions.revision();
+    let journal = opened.session.journal();
+    opened
+        .transactions
+        .undo(Source::Hand, revision, journal)
+        .unwrap();
+    assert_eq!(opened.transactions.state().plates(), &plates);
+    let revision = opened.transactions.revision();
+    let journal = opened.session.journal();
+    opened
+        .transactions
+        .redo(Source::Hand, revision, journal)
+        .unwrap();
+    opened.session.autosave(&opened.transactions).unwrap();
+    assert_eq!(
+        fs::read_to_string(&file).unwrap(),
+        "{\n  \"plates\": [],\n  \"schema_version\": 1\n}\n"
+    );
+}
+
 /// F-409: the prices are kept with the project, also through a crash.
 #[test]
 fn the_prices_are_saved_and_read_back() {
@@ -912,6 +974,16 @@ fn a_broken_layout_file_names_the_file_and_the_problem() {
             layout::PRICES,
             r#"{"schema_version": 1, "prices": {"items": {"nut.M3": {"price": -1}}}}"#,
             "\"nut.M3\": a price is from 0",
+        ),
+        (
+            layout::PLATES,
+            r#"{"schema_version": 1, "plates": [{"number": 1, "pieces": [], "name": "x"}]}"#,
+            "name",
+        ),
+        (
+            layout::PLATES,
+            r#"{"schema_version": 1, "plates": [{"number": 1, "pieces": []}]}"#,
+            "plate 1 is empty",
         ),
     ] {
         fs::write(root.join(file), text).unwrap();

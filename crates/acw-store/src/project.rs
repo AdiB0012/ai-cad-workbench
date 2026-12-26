@@ -5,8 +5,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use acw_core::{
-    Decision, Element, Placement, Prices, ProjectPlan, assembly, decisions, prices, project_plan,
-    skeleton,
+    Decision, Element, Placement, Plates, Prices, ProjectPlan, assembly, decisions, plates, prices,
+    project_plan, skeleton,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -124,6 +124,14 @@ struct DecisionsFile {
 struct PricesFile {
     schema_version: u32,
     prices: Prices,
+}
+
+/// `plates.json`: which part lies where on which build plate (F-511).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PlatesFile {
+    schema_version: u32,
+    plates: Plates,
 }
 
 /// A project folder, opened.
@@ -464,6 +472,28 @@ impl Project {
         let file = PricesFile {
             schema_version: prices::SCHEMA_VERSION,
             prices,
+        };
+        write_atomic(&path, &to_json(&path, &file)?)
+    }
+
+    /// The build plates in `plates.json` (F-511). A project without the file
+    /// has none.
+    pub fn read_plates(&self) -> Result<Plates, Error> {
+        let path = self.root.join(layout::PLATES);
+        let file = read_versioned::<PlatesFile>(&path, plates::SCHEMA_VERSION)?;
+        Ok(file.map(|file| file.plates).unwrap_or_default())
+    }
+
+    /// Write `plates.json`, pretty. A project gets the file with its first
+    /// plate.
+    pub fn write_plates(&self, plates: Plates) -> Result<(), Error> {
+        let path = self.root.join(layout::PLATES);
+        if plates.is_empty() && !path.exists() {
+            return Ok(());
+        }
+        let file = PlatesFile {
+            schema_version: plates::SCHEMA_VERSION,
+            plates,
         };
         write_atomic(&path, &to_json(&path, &file)?)
     }

@@ -150,18 +150,27 @@ pub fn layout(
     plate_center_mm: [f64; 2],
     lies: &str,
 ) -> Value {
+    let lies = if lies.is_empty() { "as_modeled" } else { lies };
+    let mut metadata = made_for(name, target);
+    for (key, value) in [
+        ("part", part),
+        // The slicer lists the part by it.
+        ("name", called),
+        ("version", version),
+        ("orientation", lies),
+    ] {
+        metadata.insert(key.to_owned(), Value::String(value.to_owned()));
+    }
+    json!({ "plate_center_mm": plate_center_mm, "metadata": metadata })
+}
+
+/// What the metadata of a file for a slicer says of the target `name` it is
+/// made for, and of the settings to pick, each value as text.
+pub fn made_for(name: &str, target: &Target) -> Map<String, Value> {
     let mut metadata = Map::new();
     let mut put = |key: &str, value: String| {
         metadata.insert(key.to_owned(), Value::String(value));
     };
-    put("part", part.to_owned());
-    // The slicer lists the part by it.
-    put("name", called.to_owned());
-    put("version", version.to_owned());
-    put(
-        "orientation",
-        if lies.is_empty() { "as_modeled" } else { lies }.to_owned(),
-    );
     put("target", name.to_owned());
     put("made_for", target.made_for());
     put("printer", target.printer.id.clone());
@@ -186,7 +195,7 @@ pub fn layout(
         put("bottom_layer_count", s.bottom_layer_count.to_string());
         put("sparse_infill_pct", s.sparse_infill_pct.to_string());
     }
-    json!({ "plate_center_mm": plate_center_mm, "metadata": metadata })
+    metadata
 }
 
 pub struct ExportSlicer3mf;

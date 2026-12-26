@@ -56,7 +56,7 @@ pub struct Zone {
 }
 
 impl Plate {
-    fn of(usable: &Usable) -> Self {
+    pub(crate) fn of(usable: &Usable) -> Self {
         Self {
             size_mm: [usable.x_mm, usable.y_mm],
             height_mm: usable.height_mm,

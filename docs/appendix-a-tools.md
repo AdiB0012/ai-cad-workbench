@@ -4,7 +4,7 @@ Dec 26, 2026
 
 ## Document information
 
-**Version.** 0.62, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.63, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** F-201 and F-202, and the R1 requirements the tools serve. Appendix B is the feature graph the tools write. The R0 spike adds two lessons: what an untyped MCP server taught (ACW-13), and how names and references hold (ACW-17, ACW-18).
 
@@ -16,6 +16,17 @@ Dec 26, 2026
 - `spike/appendix-a/check_tools.py` checks every definition against the contract, the tool rules and Appendix B.
 
 From R1, each tool is defined once in Rust, and its schema, documentation and MCP descriptor are generated (NF-24). The generated schemas must accept the examples in this appendix.
+
+### Changes in version 0.63
+
+Version 0.63 defines the four tools of the build plates (ACW-177, F-511).
+
+| Area | Change |
+| --- | --- |
+| 2.37 Build plates | New: `arrange_plates`, `change_plates`, `export_plate` and `record_plate`. |
+| 2.16 Recording a print | `piece_count` says how many pieces a print was. |
+| 2.3 Phases and risk | The four are `never_ai`. |
+| 3. Catalogue | 69 full definitions. |
 
 ### Changes in version 0.62
 
@@ -650,7 +661,7 @@ This appendix adds the rules in section 2 and fills the catalogue in section 3.
 - **By phase.** Clarify offers only tools that leave the model as it is: the `read` tools, `ask_questions`, `submit_plan`, `propose_project_plan` and `propose_decision` among them, and the export tools of 3.6, whose effect is `io`. A file of a part needs no plan (F-509, F-702). Plan offers the same tools but `ask_questions`: the user has answered, so a request gets one round of questions (F-203). Act adds the `propose` tools, and offers none of those four: the user approved the plan, so Act builds it (F-204; architecture, "Agent phases"). Act alone offers `correct_checks`, since only a build under way has a plan whose checks can turn out wrong (2.8). The user's hand edits, a script, an MCP client and the right-click menu have no such plan, so they have no such tool either.
 - **In a small window.** A build whose model has too little room for every tool of Act gets the ones that read, `set_feature`, `edit_sketch`, `set_parameter`, `delete_feature`, `create_part`, `add_sketch`, `add_extrude` and those its plan names (F-307; architecture, "Context builder"). It has `use_tool` for the others. `use_tool` is the assistant's own and not in this catalogue: with a tool's name it answers what that tool does and takes, and with an input too it is that tool's call, held to the same gate, click and log. Clarify and Plan leave out `propose_project_plan` and `propose_decision` when their instructions and tools take more than two fifths of the room. Such a window holds no plan of a whole project, and the user can still write a decision in the project panel.
 - **`confirm`** tools wait for the user's click.
-- **`never_ai`** tools are in no model's list. `record_print` and `report_fit` are the user's own statements about a print (F-900, F-904), `set_project_plan` is their word on the plan (F-901), and `set_decisions` on what holds for the whole project (F-212). `start_print` (R2) stays out of reach (F-810).
+- **`never_ai`** tools are in no model's list. `record_print` and `report_fit` are the user's own statements about a print (F-900, F-904), `set_project_plan` is their word on the plan (F-901), and `set_decisions` on what holds for the whole project (F-212). The four tools of the build plates are theirs too: they are the last step before a print (F-511, F-810). `start_print` (R2) stays out of reach (F-810).
 - **After outside text.** Once a turn has read text from outside, every `io` tool and every settings change needs a click. The tool gate enforces this, not the catalogue (NF-12).
 
 ### 2.4 Not tools
@@ -850,7 +861,8 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 - **Which version.** The part as the committed model has it when the user records the print. It must rebuild with a body. A part whose features do not resolve has no version. One the kernel cannot make, or one with no body yet, is not what was printed. Each is `INVALID_INPUT` and names why. The core asks the rebuild gate, which answers from the result it keeps where it has one.
 - **A target is needed.** A part made for no target, or for one that breaks a rule, is `INVALID_INPUT`: set the target first (2.9).
 - **The result** is `ok` or `failed`. A failed print stays as history, but the part does not count as printed (F-900).
-- **One record per call.** Each record takes the next whole number from 1 as its id in `prints.jsonl`. Two prints of one version are two records. Recording is one undo step, like any change.
+- **How many.** `piece_count` says how many pieces of the part the print was, up to 300. Without it, it was all the project needs (2.35).
+- **One record per call.** Each record takes the next whole number from 1 as its id in `prints.jsonl`. Two prints of one version are two records. Recording is one undo step, like any change. A whole build plate is recorded with `record_plate` (2.37).
 - **Outdated is derived.** A record is outdated while its part has another version or is gone. Nothing marks it: undoing back to the printed geometry makes it current again (AD-14).
 
 ### 2.17 Mass properties
@@ -1164,9 +1176,23 @@ The shopping list says what the project takes (F-706): the parts to print, the c
 
 `get_fit` answers with the same numbers and rows before there is a feature: for a kind of hole with its size, or for a fit class alone. A plain hole is not among the kinds, since it takes its size from the design.
 
+### 2.37 Build plates
+
+A build plate holds several parts that print at once (F-511). `plates.json` holds which piece of which part lies where. How parts are laid out, and what follows from a change of a part, is in the architecture, "Several parts on one plate". All four tools are the user's, and `never_ai`: the window's print preparation calls them.
+
+- **A piece** is a part with a number: `part` and `copy`, from 1. A part needed four times lies there as four pieces. Its place, `at_mm`, is the middle of its box from the plate's front-left corner. `turn_deg` turns it about Z, counter-clockwise from above, by 0, 90, 180 or 270 degrees from the way the part lies (2.24).
+- **`arrange_plates`** lays out the parts it gets, each `count` times, on as few plates as it finds. It makes every plate anew that is not locked, so a part the call leaves out leaves its plate. Parts made for different targets never share a plate (F-800). A piece that fits no plate of its printer is in `left`, with a `DOES_NOT_FIT` warning, and the others are laid out.
+- **`change_plates`** makes one change: `place`, `take_off` or `lock`.
+    - `place` puts a piece at the free place nearest to `at_mm`, clear of the plate's edge, the exclusion zones and the other pieces. Without `copy` it adds one more piece of the part. A `plate` with a number no plate has makes a new one. A piece that finds no room as it lies is tried turned by 90 degrees, unless the call names `turn_deg`. A plate without room for it, or made for another target, is `INVALID_INPUT` at `place.plate`.
+    - `take_off` takes pieces off their plates. A plate with nothing on it is gone.
+    - `lock` keeps a plate as it is. Arranging leaves it alone, and a piece put on it or taken off it is `INVALID_INPUT` until it is unlocked.
+- **`export_plate`** writes the plate as one 3MF for a slicer to `exports/`, named `plate-<number>-<version>-print.3mf`. Each part is in it once, and each piece where the window shows it. The answer has the settings to pick, as in 2.14. `supports` is true when a piece on it hangs over. With `open` it opens the file in the user's slicer, as `open_in_slicer` does. A plate on which a piece runs into another, or reaches past the usable area, is `INVALID_INPUT` at `plate`: a part grew since it was laid there. Pieces that only lie nearer to each other than a slicer puts them are written with a `PIECES_TOO_NEAR` warning.
+- **The version** of a plate is the hash of what lies on it: each piece's part version, the way it lies and its place. It changes with any of them, so a file with the plate's version in its name shows the plate as it is.
+- **`record_plate`** records that the plate was printed. Each part on it gets one record with its `piece_count`, and a part of which some pieces are in `failed` gets two. The pieces that came out leave the plate, also a locked one, and the failed ones stay for the next print. A `note` goes with what failed, or with every part when nothing did. It is one change, so one undo step.
+
 ## 3. Catalogue
 
-"Full" marks the 65 tools defined in full in `tools-v1.json`. They were chosen as the ones an R1 session calls most: reading the model, the clarify and plan steps, every F-101 feature, removing and naming, a new part, its target and removing it, the skeleton and the parts' places on it, naming the sizes, text, holes, pins, dovetails and snap fits, joints between two pieces, checks, collisions, how a part lies on the plate, standard parts, the components of the library, export, the file for the slicer and opening it there. The plan of a project, the offer to remember a decision, and what to print and what to buy are among them too. So are why a value is what it is and what a fit comes to. `record_print`, `accept_warning`, `set_clearance`, `set_project_plan`, `set_decisions`, `set_prices` and `export_shopping_list` join them because the window calls them, and `apply_calibration` because the window's one click after a calibration calls it. A tool that comes later may have a one-line entry until it gets its full definition.
+"Full" marks the 69 tools defined in full in `tools-v1.json`. They were chosen as the ones an R1 session calls most: reading the model, the clarify and plan steps, every F-101 feature, removing and naming, a new part, its target and removing it, the skeleton and the parts' places on it, naming the sizes, text, holes, pins, dovetails and snap fits, joints between two pieces, checks, collisions, how a part lies on the plate, standard parts, the components of the library, export, the file for the slicer and opening it there. The plan of a project, the offer to remember a decision, and what to print and what to buy are among them too. So are why a value is what it is and what a fit comes to. `record_print`, `accept_warning`, `set_clearance`, `set_project_plan`, `set_decisions`, `set_prices`, `export_shopping_list` and the four tools of the build plates join them because the window calls them, and `apply_calibration` because the window's one click after a calibration calls it. A tool that comes later may have a one-line entry until it gets its full definition.
 
 ### 3.1 Query
 
@@ -1248,6 +1274,7 @@ The shopping list says what the project takes (F-706): the parts to print, the c
 | `export_slicer_3mf@1` | yes | io | safe | A 3MF for a slicer in exports/: the part as it lies on its plate (F-509). The answer lists the settings to pick. | F-509, F-800, F-506 |
 | `open_in_slicer@1` | yes | io | confirm | Opens a part in the user's slicer, such as Bambu Studio, as export_slicer_3mf writes it (F-509). The user prints there. | F-509, section 4.8, F-800 |
 | `export_shopping_list@1` | yes | io | never_ai | Writes the shopping list as CSV or XLSX to exports/, never over a file that differs (F-706, F-209). | F-706, F-409 |
+| `export_plate@1` | yes | io | never_ai | A 3MF for a slicer in exports/ with every piece of a build plate where it lies, opened in the slicer when asked (F-511). | F-511, F-509, F-800 |
 
 ### 3.7 Project and agent flow
 
@@ -1266,6 +1293,9 @@ The shopping list says what the project takes (F-706): the parts to print, the c
 | `apply_calibration@1` | yes | propose | confirm | Move the project to the user's calibration: each target takes the library's calibrated fit table for its printer and material. Lists the parts and the numbers it changes. | F-501, AD-13 |
 | `record_print@1` | yes | propose | never_ai | The user marks a part version as printed, with target, material and result. | F-903, F-900 |
 | `report_fit@1` | yes | propose | never_ai | The user reports for each hole, seat or joint of a print: fits, too tight or too loose, with the measured size if known. | F-904, F-900 |
+| `arrange_plates@1` | yes | propose | never_ai | Lays parts out on as few build plates as it finds, one printer and material per plate, as each part prints (F-511). | F-511, F-506, F-802 |
+| `change_plates@1` | yes | propose | never_ai | The user moves, turns or takes a piece off a build plate, or locks the plate (F-511). | F-511, F-802 |
+| `record_plate@1` | yes | propose | never_ai | The user marks a build plate as printed, with the pieces that failed (F-511). | F-511, F-903, F-900 |
 | `delete_part@1` | yes | propose | confirm | Remove a part file, and the part's places in the project. | F-209 |
 
 ## 4. Open points for the owner

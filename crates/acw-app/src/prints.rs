@@ -286,6 +286,7 @@ mod tests {
             result,
             note: None,
             at: "2026-12-22T10:00:00Z".into(),
+            pieces: None,
             drawn_mm: BTreeMap::new(),
             fit: None,
             outdated_by: None,

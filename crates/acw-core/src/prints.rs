@@ -151,6 +151,11 @@ pub struct PrintRecord {
     /// When it was recorded, as RFC 3339. The command path stamps it; no
     /// tool and no rebuild reads it (NF-09).
     pub at: String,
+    /// How many pieces of the part the record is of, when it says so: some of
+    /// those the project needs, from one plate (F-511). Without it, the
+    /// record is of all of them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pieces: Option<u32>,
     /// The size each hole, seat and joint was drawn at when it was
     /// printed, in mm, by feature id: [`FitPoint`]'s basis (F-904).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -220,6 +225,9 @@ impl PrintRecord {
         }
         if !self.pinned.is_object() {
             return Some("its pinned target values are not a JSON object");
+        }
+        if self.pieces == Some(0) {
+            return Some("it is a print of no piece");
         }
         let above_zero = |mm: f64| mm.is_finite() && mm > 0.0;
         if !self.drawn_mm.keys().all(|id| is_identifier(id)) {
@@ -415,6 +423,7 @@ mod tests {
             result,
             note: None,
             at: "2026-12-22T10:00:00Z".into(),
+            pieces: None,
             drawn_mm: BTreeMap::new(),
             fit: None,
             outdated_by: None,

@@ -39,6 +39,7 @@ pub mod naming;
 mod numbers;
 pub mod orientation;
 pub mod parameter;
+pub mod plates;
 pub mod policy;
 pub mod print_fixes;
 pub mod print_record;
