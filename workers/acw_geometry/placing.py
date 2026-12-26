@@ -30,11 +30,11 @@ from OCP.GeomAbs import (
     GeomAbs_Cone,
     GeomAbs_Cylinder,
     GeomAbs_Line,
-    GeomAbs_Plane,
 )
 from OCP.gp import gp_Ax1
 from OCP.TopoDS import TopoDS_Edge, TopoDS_Face
 
+from acw_geometry.flat import plane_of
 from acw_geometry.naming import Names
 from acw_geometry.sketch import Vec3, outward_normal
 
@@ -71,14 +71,14 @@ def _along(kind: str, axis: gp_Ax1) -> Place:
 
 def face_place(face: TopoDS_Face) -> Place | None:
     """The kind, point and direction of a flat or round face."""
-    surface = BRepAdaptor_Surface(face)
-    kind = surface.GetType()
-    if kind == GeomAbs_Plane:
-        plane = surface.Plane()
+    plane = plane_of(face)
+    if plane is not None:
         normal = outward_normal(face, plane)
         at = plane.Location()
         away = _dot((at.X(), at.Y(), at.Z()), normal)
         return "plane", (normal[0] * away, normal[1] * away, normal[2] * away), normal
+    surface = BRepAdaptor_Surface(face)
+    kind = surface.GetType()
     if kind == GeomAbs_Cylinder:
         return _along("axis", surface.Cylinder().Axis())
     if kind == GeomAbs_Cone:

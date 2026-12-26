@@ -76,7 +76,7 @@ export function registerPlanActions(actions: Actions, core: CoreState, view: Vie
 }
 
 /** What of the palette is in the assistant's panel, which opens beside the plan. */
-const BESIDE = ['chat', 'chats', 'cost', 'model.menu', 'pictures'];
+const BESIDE = ['chat', 'chats', 'cost', 'model.menu', 'offer', 'pictures'];
 /** What of the palette is neither there nor in the workspace: the plan's own, the header's and the status bar's, settings and dialogs. */
 const APART = [
   'assistant', 'component.library', 'edit', 'fits.coupon', 'language', 'lastRun', 'library', 'model', 'notice', 'panel',

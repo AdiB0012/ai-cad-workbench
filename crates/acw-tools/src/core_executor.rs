@@ -22,6 +22,7 @@ use crate::add;
 use crate::alias;
 use crate::assembly;
 use crate::component;
+use crate::decisions;
 use crate::delete;
 use crate::envelope::Outcome;
 use crate::error::{ErrorCode, ToolError};
@@ -36,7 +37,8 @@ use crate::tools::submit_plan::SubmitPlanInput;
 use crate::tools::{Call, Detail, GetModelSummaryInput, SetParameterInput};
 
 /// Runs `get_model_summary`, `set_parameter`, `set_feature`, `record_print`,
-/// `ask_questions`, `submit_plan`, the project plan's two tools, the modeling tools of Appendix A, 3.3
+/// `ask_questions`, `submit_plan`, the two tools of the project plan and
+/// the two of the project's memory, the modeling tools of Appendix A, 3.3
 /// that have full definitions, `set_skeleton`, `place_part`, and the
 /// manufacturing tools that add a
 /// feature. The measurements of `set_feature` and
@@ -72,6 +74,9 @@ impl Executor for CoreExecutor {
             // what the user says is kept.
             Call::ProposeProjectPlan(input) => project_plan::propose(input, model),
             Call::SetProjectPlan(input) => project_plan::set(input),
+            // The project's memory (F-212), the same way.
+            Call::ProposeDecision(input) => decisions::propose(input, model),
+            Call::SetDecisions(input) => decisions::set(input, model),
             // Modeling (F-101, F-107).
             Call::AddSketch(input) => add::add_sketch(input, ctx, model),
             Call::EditSketch(input) => add::edit_sketch(input, ctx, model),

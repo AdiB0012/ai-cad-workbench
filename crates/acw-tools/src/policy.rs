@@ -101,6 +101,9 @@ const SUBMIT_PLAN: &str = "submit_plan";
 /// The tool that proposes the project plan (F-901).
 const PROPOSE_PROJECT_PLAN: &str = "propose_project_plan";
 
+/// The tool that offers to remember a decision (F-212).
+const PROPOSE_DECISION: &str = "propose_decision";
+
 /// The tool that corrects a check of the plan under way (F-204).
 const CORRECT_CHECKS: &str = "correct_checks";
 
@@ -110,10 +113,16 @@ pub fn needs_a_build(spec: &ToolSpec) -> bool {
     spec.name == CORRECT_CHECKS
 }
 
-/// The tools whose turn ends with a word from the user. Act builds the plan
-/// the user approved, so it has none of them (F-204).
+/// The tools that ask for a word from the user, or answer what they said.
+/// Act builds the plan the user approved, so it has none of them (F-204).
 fn asks_the_user(spec: &ToolSpec) -> bool {
-    [ASK_QUESTIONS, SUBMIT_PLAN, PROPOSE_PROJECT_PLAN].contains(&spec.name)
+    [
+        ASK_QUESTIONS,
+        SUBMIT_PLAN,
+        PROPOSE_PROJECT_PLAN,
+        PROPOSE_DECISION,
+    ]
+    .contains(&spec.name)
 }
 
 /// Whether the tool writes a file of a part as it is, for the user or their
@@ -377,7 +386,8 @@ mod tests {
             Effect::Read,
             Risk::Safe,
         );
-        for tool in [&ASK, &PLAN, &PROJECT] {
+        const MEMORY: ToolSpec = spec("propose_decision", Group::Project, Effect::Read, Risk::Safe);
+        for tool in [&ASK, &PLAN, &PROJECT, &MEMORY] {
             assert!(!offered(tool, &act), "{}", tool.name);
             let err = gate(tool, &act).unwrap_err();
             assert_eq!(err.code, ErrorCode::Denied);
@@ -386,5 +396,6 @@ mod tests {
         // Plan still submits its plan, for a part or for the project.
         assert!(offered(&PLAN, &Context::agent(Phase::Plan)));
         assert!(offered(&PROJECT, &Context::agent(Phase::Plan)));
+        assert!(offered(&MEMORY, &Context::agent(Phase::Plan)));
     }
 }

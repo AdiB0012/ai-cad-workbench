@@ -56,6 +56,7 @@ const TITLES: Record<TreeSection, MessageKey> = {
   features: 'tree.features',
   prints: 'prints.title',
   parameters: 'project.parameters',
+  decisions: 'decisions.title',
 };
 
 export function sectionTitle(section: TreeSection): string {

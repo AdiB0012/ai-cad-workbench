@@ -33,7 +33,7 @@ function readBack(chat: ChatView): ChatView {
 }
 
 /** What of a conversation goes into its file. */
-const said = ({ messages, plans, proposals }: ChatView) => [messages, plans, proposals.map(({ reply, state }) => [reply, state])];
+const said = ({ messages, plans, proposals, offers }: ChatView) => [messages, plans, proposals.map(({ reply, state }) => [reply, state]), offers];
 
 export class MockChats {
   /** The files of each project folder, by id. */

@@ -333,7 +333,8 @@ test('the panel speaks German (NF-19)', async ({ page }) => {
   await openProject(page, 'gearbox');
   await page.getByRole('button', { name: 'EN', exact: true }).click();
   const tree = page.getByRole('complementary', { name: 'Projekt', exact: true });
-  await expect(tree.getByRole('region')).toHaveCount(5);
+  await expect(tree.getByRole('region')).toHaveCount(6);
+  await expect(tree.getByRole('region', { name: 'Entscheidungen' })).toContainText('etwa „immer M3“');
   await expect(tree.getByRole('region', { name: 'Komponenten' })).toContainText('Noch keine Schrauben');
   await expect(tree.getByRole('listbox', { name: 'Features von Motor mount' }).getByRole('option').nth(2)).toHaveAccessibleName(
     'Bolt holes Bohrung Ø3,2 × 4',

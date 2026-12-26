@@ -11,10 +11,10 @@ use std::collections::BTreeSet;
 use acw_agent::context::{self, Window};
 use acw_agent::{
     Answered, Assertion, Cause, Check, Confirm, Conversation, Depth, Finished, Host, Limits, Look,
-    MAX_TOKENS, Outcome, Phase, PlanInput, State, Status, Summary, USE_TOOL, Verdict, Waiting,
-    instructions, offered,
+    MAX_TOKENS, Memory, Outcome, Phase, PlanInput, State, Status, Summary, USE_TOOL, Verdict,
+    Waiting, instructions, offered,
 };
-use acw_gateway::{Abilities, ChatRequest, Part, Price, Reply, Stop, ToolCall, Usage};
+use acw_gateway::{Abilities, ChatRequest, Part, Price, Reply, Stop, ToolCall, ToolDef, Usage};
 use acw_tools::{Context, Registry};
 use serde_json::{Value, json};
 
@@ -32,14 +32,19 @@ const FREE: u64 = 6_000;
 /// first number is for what they send there, the second for every tool.
 /// Every tool of Act goes to a model whose request holds twice as much.
 const BUDGETS: [(Phase, u64, u64); 3] = [
-    (Phase::Clarify, 5_300, 5_750),
-    (Phase::Plan, 5_100, 5_550),
+    (Phase::Clarify, 5_300, 5_900),
+    (Phase::Plan, 5_100, 5_750),
     (Phase::Act, 18_500, 18_500),
 ];
 
-/// The tool a small window goes without: a project plan does not fit there
-/// either (F-901).
-const FOR_LARGE: &str = "propose_project_plan";
+/// The tools a small window goes without: a project plan does not fit there
+/// either (F-901), and the user adds what they decided by hand (F-212).
+const FOR_LARGE: [&str; 2] = ["propose_project_plan", "propose_decision"];
+
+fn for_small(mut tools: Vec<ToolDef>) -> Vec<ToolDef> {
+    tools.retain(|tool| !FOR_LARGE.contains(&tool.name.as_str()));
+    tools
+}
 
 fn fixed(request: &ChatRequest) -> u64 {
     context::fixed_tokens(&request.system, &request.tools)
@@ -54,10 +59,8 @@ fn the_fixed_part_of_each_phase_stays_within_its_budget() {
     let sizes: Vec<(Phase, u64, u64)> = BUDGETS
         .into_iter()
         .flat_map(|(phase, small, whole)| {
-            let mut tools = offered(phase);
-            let every = context::fixed_tokens(instructions(phase), &tools);
-            tools.retain(|tool| tool.name != FOR_LARGE);
-            let fewer = context::fixed_tokens(instructions(phase), &tools);
+            let every = context::fixed_tokens(instructions(phase), &offered(phase));
+            let fewer = context::fixed_tokens(instructions(phase), &for_small(offered(phase)));
             [(phase, fewer, small), (phase, every, whole)]
         })
         .collect();
@@ -75,10 +78,10 @@ fn the_fixed_part_of_each_phase_stays_within_its_budget() {
     assert!(BUDGETS[0].1 < small && BUDGETS[1].1 < small);
 }
 
-/// A window that holds no project plan does without the tool for one, and
-/// the window a local model builds in has it (F-901).
+/// A small window does without two tools of Clarify, and the window a local
+/// model builds in has them (F-901, F-212).
 #[test]
-fn a_small_window_leaves_out_the_tool_for_a_project_plan() {
+fn a_small_window_leaves_out_the_proposals_for_the_project() {
     for (tokens, there) in [
         (Some(8_192), false),
         (Some(16_384), false),
@@ -93,9 +96,10 @@ fn a_small_window_leaves_out_the_tool_for_a_project_plan() {
         });
         let (_, request) = chat.send("Plan a 1:7 F1 car.", vec![]).unwrap();
         let mut all = offered(Phase::Clarify);
-        assert!(all.iter().any(|tool| tool.name == FOR_LARGE));
+        let here = |name: &str| all.iter().any(|tool| tool.name == name);
+        assert!(FOR_LARGE.into_iter().all(here));
         if !there {
-            all.retain(|tool| tool.name != FOR_LARGE);
+            all = for_small(all);
         }
         assert_eq!(request.tools, all, "{tokens:?}");
     }
@@ -246,6 +250,7 @@ fn approved_at(
         features: json!({ "parts": [], "parameters": {}, "warnings": [] }),
         outline: json!({ "parts": [], "parameters": {}, "warnings": [] }),
         made_for: Some("Bambu Lab P1S, 0.4 mm nozzle, PLA".into()),
+        memory: Memory::default(),
     }));
     let (id, _) = chat
         .send("A chassis floor with eight rails and M3 inserts.", vec![])

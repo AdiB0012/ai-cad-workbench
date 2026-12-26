@@ -580,6 +580,50 @@ fn the_envelope_and_log_carry_the_stamped_intent() {
     assert_eq!(journalled.at, AT);
 }
 
+/// F-212: a decision is dated when the user makes it or words it anew, and
+/// only the user's hand puts one there.
+#[test]
+fn a_decision_is_the_users_and_carries_the_time_of_their_click() {
+    let mut path = motor_mount();
+    let (mut journal, mut log) = (Log::default(), MemoryLog::default());
+    let mut sinks = Sinks {
+        journal: &mut journal,
+        log: &mut log,
+    };
+    let first = json!({ "decisions": [{ "decision": "Always M3 in heat inserts" }] });
+    let envelope = path.hand(
+        request("set_decisions", &first),
+        "Remember",
+        128,
+        &mut sinks,
+    );
+    assert!(envelope.ok, "{:?}", envelope.error);
+    assert_eq!(envelope.change.unwrap()["decisions"][0]["made"], AT);
+    let later = "2026-12-26T12:00:00Z";
+    let more = json!({ "decisions": [
+        { "decision": "Always M3 in heat inserts" }, { "decision": "PLA only" }
+    ]});
+    let request_later = Request {
+        at: later,
+        ..request("set_decisions", &more)
+    };
+    assert!(path.hand(request_later, "More", 129, &mut sinks).ok);
+    let kept = path.transactions().state().decisions();
+    let made: Vec<&str> = kept.iter().map(|d| d.made.as_str()).collect();
+    assert_eq!(made, [AT, later]);
+    // One undo step each.
+    path.undo(Actor::User, 130, AT, &mut sinks).unwrap();
+    assert_eq!(path.transactions().state().decisions().len(), 1);
+    // No model writes one, in any phase; it can offer one.
+    for phase in [Phase::Clarify, Phase::Plan, Phase::Act] {
+        let ctx = Context::agent(phase);
+        path.begin(&ctx, 131, AT, sinks.log).unwrap();
+        let envelope = path.call(&ctx, request("set_decisions", &more), sinks.log);
+        assert_eq!(envelope.error.unwrap().code, ErrorCode::Denied, "{phase:?}");
+        path.reject(&ctx, AT, sinks.log).unwrap();
+    }
+}
+
 #[test]
 fn a_bad_parameter_name_is_named_as_the_name() {
     let mut path = motor_mount();

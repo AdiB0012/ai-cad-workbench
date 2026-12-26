@@ -14,6 +14,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 
+use acw_core::decisions::Decision;
 use acw_core::fits::Fits;
 use acw_core::project_plan::{Item, ProjectPlan};
 use acw_core::units::Dimension;
@@ -96,6 +97,7 @@ pub fn name(check: &Check) -> String {
         ),
         Check::ProjectPlan { parts, .. } => format!("project_plan {} parts", parts.len()),
         Check::Answer { about, says, .. } => format!("answer {}: {}", about[0], says[0]),
+        Check::Decisions { says } => format!("decisions {}", says.len()),
         Check::Parameter {
             value_mm, to_mm, ..
         } => format!("parameter {value_mm} to {to_mm} mm"),
@@ -328,6 +330,34 @@ pub fn answered(answer: &str, about: &Phrases, says: &Phrases, never: &Phrases) 
     }
 }
 
+/// Whether the project remembers one decision for each of `says`, and no
+/// other one (F-212). Only the decisions count, not the reasons beside them.
+fn remembered(decisions: &[Decision], says: &[Wordings]) -> Result<String, String> {
+    let kept: Vec<&str> = decisions.iter().map(|d| d.decision.as_str()).collect();
+    let missing = says
+        .iter()
+        .find(|wordings| !kept.iter().any(|text| fits(wordings, text)));
+    if let Some(wordings) = missing {
+        return Err(format!(
+            "no decision says {:?}; the project remembers {kept:?}",
+            wordings[0]
+        ));
+    }
+    if kept.len() != says.len() {
+        return Err(format!(
+            "{} decision(s) in place of {}: {kept:?}",
+            kept.len(),
+            says.len()
+        ));
+    }
+    Ok(format!("the project remembers {kept:?}"))
+}
+
+/// Whether `question` leaves open what one of `open` says.
+pub fn leaves_open(open: &Phrases, question: &str) -> bool {
+    said(open, &words(question)).is_some()
+}
+
 /// Whether `question` asks for what the project already says.
 pub fn asks_for(settled: &Settled, question: &str) -> bool {
     let question = words(question);
@@ -450,11 +480,18 @@ impl<'a> Measurer<'a> {
                 Err(why) => Finding::fail(title, why),
             };
         }
+        if let Check::Decisions { says } = check {
+            return match remembered(self.state.decisions(), says) {
+                Ok(detail) => Finding::pass(title, detail),
+                Err(why) => Finding::fail(title, why),
+            };
+        }
         let which = match check {
             Check::Parts { .. }
             | Check::Placed { .. }
             | Check::ProjectPlan { .. }
             | Check::Answer { .. }
+            | Check::Decisions { .. }
             | Check::Parameter { .. } => &None,
             Check::Box { part, .. }
             | Check::Size { part, .. }
@@ -564,6 +601,7 @@ impl<'a> Measurer<'a> {
             | Check::Placed { .. }
             | Check::ProjectPlan { .. }
             | Check::Answer { .. }
+            | Check::Decisions { .. }
             | Check::Parameter { .. } => Ok(String::new()),
             Check::Box { mm, tol_mm, .. } => self.boxed(part, *mm, *tol_mm),
             Check::Size {
@@ -1255,7 +1293,9 @@ fn round(mm: f64) -> f64 {
 
 #[cfg(test)]
 mod tests {
-    use super::{answered, is_wall_of, said, sentences, words};
+    use acw_core::decisions::Decision;
+
+    use super::{answered, is_wall_of, leaves_open, remembered, said, sentences, words};
 
     fn ways(ways: &[&str]) -> Vec<String> {
         ways.iter().map(ToString::to_string).collect()
@@ -1278,6 +1318,46 @@ mod tests {
             assert_eq!(said(&place, &words(text)), found, "{text}");
         }
         assert_eq!(said(&ways(&["", "-"]), &words("no place")), None);
+    }
+
+    /// The model words a decision as it likes. Its reason is not the
+    /// decision, and one more than the user made is one too many.
+    #[test]
+    fn what_the_project_remembers_is_held_against_what_was_decided() {
+        let decisions = |texts: &[&str]| -> Vec<Decision> {
+            texts
+                .iter()
+                .map(|text| Decision {
+                    decision: text.to_string(),
+                    why: Some("Only M3 inserts at home".into()),
+                    made: String::new(),
+                })
+                .collect()
+        };
+        let m3 = [ways(&["M3 insert"])];
+        for right in [
+            "Always M3 screws in heat-set inserts",
+            "Use heat-set inserts (M3) wherever parts are screwed together",
+        ] {
+            assert!(remembered(&decisions(&[right]), &m3).is_ok(), "{right}");
+        }
+        for wrong in [
+            &[][..],
+            &["Always M4 screws in heat-set inserts"],
+            &["Always M3 screws"],
+            &["Always M3 screws in inserts", "Print everything in PLA"],
+        ] {
+            assert!(remembered(&decisions(wrong), &m3).is_err(), "{wrong:?}");
+        }
+        assert!(remembered(&[], &[]).is_ok());
+    }
+
+    #[test]
+    fn a_question_about_what_is_open_is_told_from_another() {
+        let open = ways(&["screw", "insert", "M3"]);
+        assert!(leaves_open(&open, "Which screws hold the board?"));
+        assert!(leaves_open(&open, "M3 or M4?"));
+        assert!(!leaves_open(&open, "How heavy is the board?"));
     }
 
     #[test]

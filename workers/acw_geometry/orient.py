@@ -61,15 +61,14 @@ from typing import Any
 
 import numpy as np
 from OCP.Bnd import Bnd_Box
-from OCP.BRepAdaptor import BRepAdaptor_Surface
 from OCP.BRepBndLib import BRepBndLib
 from OCP.BRepGProp import BRepGProp
-from OCP.GeomAbs import GeomAbs_Plane
-from OCP.gp import gp_Trsf
+from OCP.gp import gp_Pln, gp_Trsf
 from OCP.GProp import GProp_GProps
 from OCP.TopLoc import TopLoc_Location
 from OCP.TopoDS import TopoDS, TopoDS_Face
 
+from acw_geometry.flat import plane_of
 from acw_geometry.naming import Names
 from acw_geometry.rebuild import SAME_FACING_RAD, Body, Replay, _angle
 from acw_geometry.roofs import Hang, needing_support, roofs_of
@@ -142,16 +141,16 @@ def up_of(state: Replay, spec: dict[str, Any]) -> Vec:
              for face in body.names.faces.get(name, [])]
     if not faces:
         raise Lost("REF_NOT_FOUND", _gone(state, name), name)
-    planes = [BRepAdaptor_Surface(face) for face in faces]
-    if any(surface.GetType() != GeomAbs_Plane for surface in planes):
+    planes = [plane for plane in map(plane_of, faces) if plane is not None]
+    if len(planes) < len(faces):
         raise Lost("INVALID_INPUT", "it is not flat", name)
-    normals = sorted(outward_normal(face, surface.Plane())
-                     for face, surface in zip(faces, planes, strict=True))
+    normals = sorted(outward_normal(face, plane)
+                     for face, plane in zip(faces, planes, strict=True))
     if any(_angle(normals[0], other) >= SAME_FACING_RAD for other in normals[1:]):
         raise Lost("INVALID_INPUT", "its pieces face different ways", name)
     up = _snapped(_scaled(normals[0], -1.0))
     lowest = _box([turned(body, up) for _, body in sorted(state.bodies.items())])[0][2]
-    height = min(_dot(_origin(surface), up) for surface in planes)
+    height = min(_dot(_origin(plane), up) for plane in planes)
     if height - lowest > REACH_MM:
         raise Lost("INVALID_INPUT", f"the part reaches {height - lowest:.2f} mm past it", name)
     return up
@@ -239,8 +238,8 @@ def _dot(a: Sequence[float], b: Sequence[float]) -> float:
     return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 
 
-def _origin(surface: BRepAdaptor_Surface) -> Vec:
-    at = surface.Plane().Location()
+def _origin(plane: gp_Pln) -> Vec:
+    at = plane.Location()
     return at.X(), at.Y(), at.Z()
 
 
@@ -301,13 +300,13 @@ class _Surface:
         number = np.full(len(skin.faces), -1, dtype=np.int64)
         for i, held in enumerate(skin.faces):
             names = bodies[held.body].names.names_of(held.face)
-            if not held.flat:
+            plane = plane_of(held.face)
+            if plane is None:
                 curved_names.update(names)
                 continue
-            surface = BRepAdaptor_Surface(held.face)
-            normal = _snapped(outward_normal(held.face, surface.Plane()))
+            normal = _snapped(outward_normal(held.face, plane))
             number[i] = len(flats)
-            flats.append(_Flat(normal, _dot(_origin(surface), normal), *_spread(held.face), names))
+            flats.append(_Flat(normal, _dot(_origin(plane), normal), *_spread(held.face), names))
         corners = skin.points[skin.corners]
         across = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
         length = np.sqrt((across * across).sum(axis=1))

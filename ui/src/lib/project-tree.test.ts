@@ -129,6 +129,6 @@ describe('the sections', () => {
     view.show({ parameter: 'wall' });
     expect(view.closed.has('parameters')).toBe(false);
     view.show({ part: 'mount', print: 1 });
-    expect([...view.closed]).toEqual(['parts', 'components']);
+    expect([...view.closed]).toEqual(['parts', 'components', 'decisions']);
   });
 });
