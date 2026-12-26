@@ -433,6 +433,26 @@ const CONE_MOUTH_MM: f64 = 0.3;
 /// nozzle.
 const INSERT_FLOOR_MM: f64 = 1.2;
 
+/// The length of the socket head screw a flange takes whose lug behind the head
+/// is `clearance_lug_mm` thick: the screw ends inside the insert's hole and
+/// fills most of the insert. Of the lengths that are sold, it is the longest.
+pub fn flange_screw_mm(
+    thread: &str,
+    parts: &StandardParts,
+    clearance_lug_mm: f64,
+) -> Result<f64, Error> {
+    let deepest = clearance_lug_mm + parts.insert(thread)?.1.hole_depth_mm;
+    let screw = parts.screw(Head::SocketHead, thread)?.1;
+    screw
+        .lengths_mm
+        .iter()
+        .copied()
+        .rfind(|l| *l <= deepest - 0.5)
+        .ok_or_else(|| Error::Joint {
+            message: format!("no {thread} screw is short enough for a screw flange"),
+        })
+}
+
 /// The lugs for screws of `thread`, such as `M3`. A screw's centre lies two
 /// diameters from the lug's edges: joint guides for plastics ask for a hole
 /// diameter of material beside a screw, and for a boss two to two and a half
@@ -448,17 +468,7 @@ pub fn lug(thread: &str, parts: &StandardParts, wall_mm: f64) -> Result<LugSize,
     let d = parts.thread(thread)?.1.d_mm;
     let insert = parts.insert(thread)?.1;
     let clearance_lug = step(1.5 * d);
-    // The screw ends inside the insert's hole and fills most of the insert.
-    let deepest = clearance_lug + insert.hole_depth_mm;
-    let screw = parts.screw(Head::SocketHead, thread)?.1;
-    let screw_length_mm = screw
-        .lengths_mm
-        .iter()
-        .copied()
-        .rfind(|l| *l <= deepest - 0.5)
-        .ok_or_else(|| Error::Joint {
-            message: format!("no {thread} screw is short enough for a screw flange"),
-        })?;
+    let screw_length_mm = flange_screw_mm(thread, parts, clearance_lug)?;
     let cone = 2.0 * d;
     let edge = CONE_EDGE_MM.max(wall_mm + CONE_MOUTH_MM);
     let (screw_zone, cone_zone) = (4.0 * d, cone + 2.0 * (d / 2.0).max(edge));

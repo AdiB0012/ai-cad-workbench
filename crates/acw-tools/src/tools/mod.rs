@@ -37,10 +37,12 @@ pub mod delete_parameter;
 pub mod delete_part;
 pub mod edit_sketch;
 pub mod export;
+pub mod export_shopping_list;
 pub mod export_slicer_3mf;
 pub mod find_components;
 pub mod find_faces;
 mod get_model_summary;
+pub mod get_shopping_list;
 pub mod make_parameter;
 pub mod mass_properties;
 pub mod measure;
@@ -60,6 +62,7 @@ pub mod set_feature;
 pub mod set_name;
 pub mod set_orientation;
 mod set_parameter;
+pub mod set_prices;
 pub mod set_project_plan;
 pub mod set_skeleton;
 pub mod set_target;
@@ -145,6 +148,7 @@ catalogue! {
     // Analysis
     MassProperties => mass_properties::MassProperties,
     CheckCollisions => check_collisions::CheckCollisions,
+    GetShoppingList => get_shopping_list::GetShoppingList,
     // Project and agent flow
     AskQuestions => ask_questions::AskQuestions,
     SubmitPlan => submit_plan::SubmitPlan,
@@ -153,6 +157,7 @@ catalogue! {
     SetProjectPlan => set_project_plan::SetProjectPlan,
     ProposeDecision => propose_decision::ProposeDecision,
     SetDecisions => set_decisions::SetDecisions,
+    SetPrices => set_prices::SetPrices,
     CreatePart => create_part::CreatePart,
     SetTarget => set_target::SetTarget,
     ApplyCalibration => apply_calibration::ApplyCalibration,
@@ -205,4 +210,5 @@ catalogue! {
     Export => export::Export,
     ExportSlicer3mf => export_slicer_3mf::ExportSlicer3mf,
     OpenInSlicer => open_in_slicer::OpenInSlicer,
+    ExportShoppingList => export_shopping_list::ExportShoppingList,
 }

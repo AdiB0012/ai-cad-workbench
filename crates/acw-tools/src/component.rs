@@ -18,6 +18,7 @@
 use std::collections::BTreeSet;
 
 pub use acw_core::component::Spec;
+use acw_core::gist::Named;
 use acw_core::{ChangeSet, ProjectState};
 use acw_rules::component::{Basis, MountingHole, Shape, Unmeasured};
 use serde_json::{Value, json};
@@ -136,6 +137,17 @@ fn groups(holes: &[MountingHole]) -> Vec<MountHoles> {
     groups
 }
 
+/// Whether `library` holds the component a project names so.
+pub(crate) fn knows(library: &[Spec], named: &Named) -> bool {
+    holds(library, &named.id, &named.maker, &named.model)
+}
+
+fn holds(library: &[Spec], id: &str, maker: &str, model: &str) -> bool {
+    library
+        .iter()
+        .any(|own| own.id == id && own.maker == maker && own.model == model)
+}
+
 /// `add_component@1`: the feature, and the component's spec from `library`
 /// when the project does not pin it yet. A part that is built with it
 /// already keeps the sizes the project has.
@@ -161,9 +173,7 @@ pub fn add(
     }
     // NF-12: the name of a component the user's library does not hold came
     // with the project.
-    outcome.quotes_outside_text = !library
-        .iter()
-        .any(|own| own.id == spec.id && own.title() == spec.title());
+    outcome.quotes_outside_text = !holds(library, &spec.id, &spec.maker, &spec.model);
     let measure = &mut outcome.measure;
     measure.insert("name".into(), json!(spec.title()));
     measure.insert("body".into(), json!(body(&spec)));

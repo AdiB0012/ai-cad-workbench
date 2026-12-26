@@ -9,7 +9,7 @@ The AI CAD Workbench is a desktop app where an AI agent builds parametric CAD mo
 | Item | Value |
 | --- | --- |
 | Product | AI CAD Workbench (working title) |
-| Document | Pflichtenheft, version 0.40, draft |
+| Document | Pflichtenheft, version 0.41, draft |
 | Architecture and specification | Drafted by Claude as senior architect and developer |
 | Basis | No separate Lastenheft exists. This document covers both the owner's wishes and the technical answer to them. |
 
@@ -18,6 +18,15 @@ The AI CAD Workbench is a desktop app where an AI agent builds parametric CAD mo
 **Priority.** Must, Should or Could. Anything the product will not do is listed under non-goals in section 1.
 
 **Releases.** R0 spike, R1 MVP (one part that prints and fits), R2 build-around, R3 optimize, R4 later. Section 9 has the plan and the effort.
+
+### Changes in version 0.41
+
+Version 0.41 says where the shopping list of F-706 and the prices of F-409 are (ACW-129). It adds no requirement ID and changes no priority or release: F-409 stays a requirement of R3, and the owner's ticket builds it with F-706. An agent worded it from the ticket; the owner can change it.
+
+| Area | Change |
+| --- | --- |
+| User interface | Section 7, "Layout": the shopping list is a tab of the bottom area. |
+| Data and file formats | `prices.json`: what the user noted about prices. |
 
 ### Changes in version 0.40
 
@@ -737,6 +746,7 @@ my-f1-car/
   interfaces.json       # mating interfaces between parts
   plan.json             # project plan: parts, tasks, order, open questions
   decisions.json        # what the user decided for the whole project
+  prices.json           # prices, packs and suppliers the user typed in, and the currency
   prints.jsonl          # print records and fit feedback, one per line
   components.lock       # component ids, versions, file hashes
   targets.lock          # fit table, material and printer profile the project builds with, values included
@@ -870,7 +880,7 @@ One window with four areas. The chat sits beside the model, never on top of it, 
   - Exported files, print records, the checks and the assistant use the name. A print record keeps the name the part had then.
 - **Centre, 3D viewport:** the model, the selection, section view, measuring, and a ghost preview of pending AI changes.
 - **Right, AI panel:** chat, the current plan as an editable card, the tool-call trace (collapsed by default) and the session cost. A model menu beside Send names the model in use and where it runs, and switches both (F-300, F-313). Each reply names the model that gave it, since the user can switch in the middle of a conversation (UC-08).
-- **Bottom, issues and history:** check results with green, yellow and red badges, and a timeline of features, versions and print records.
+- **Bottom, issues and history:** check results with green, yellow and red badges, the shopping list with the prices the user types in (F-706, F-409), and a timeline of features, versions and print records.
 - **Status bar, below everything:** whether the project is saved, its revision, the time of the last rebuild (NF-02), the model in use and whether it runs on this computer or in the cloud, local-only mode while it is on, and the open connections, with a click to the connection log (F-304). On the project plan it also names what the assistant cost this month (F-305).
 - The user resizes the side panels and the bottom panel by dragging their edge toward the viewport. The viewport keeps the rest. The app remembers the sizes.
 - The window opens where the user left it: its place, its size and whether it was maximized. If the screen it was on is gone, it opens where it can be seen. These settings belong to the computer, not to the project. No key reloads the window or opens something of the browser inside it.

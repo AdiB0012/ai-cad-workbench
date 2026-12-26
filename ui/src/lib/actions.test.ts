@@ -67,6 +67,7 @@ describe('shell actions', () => {
     expect(actions.all().map((a) => a.id)).toEqual([
       'checks.showChecks',
       'checks.showHistory',
+      'checks.showShopping',
       'language.de',
       'language.en',
       'language.toggle',

@@ -12,6 +12,7 @@
   import NextStep from './NextStep.svelte';
   import PrintRecords from './PrintRecords.svelte';
   import ResizeGrip from './ResizeGrip.svelte';
+  import ShoppingList from './ShoppingList.svelte';
 
   let { state, tab }: { state: PanelState; tab: BottomTab } = $props();
 
@@ -29,6 +30,7 @@
         <div class="tabs" role="tablist" aria-label={t('panel.checks.tabs')}>
           {#if view.mode === 'print'}<ActionButton id="checks.showPrints" variant="text" role="tab" />{/if}
           <ActionButton id="checks.showChecks" variant="text" role="tab" />
+          <ActionButton id="checks.showShopping" variant="text" role="tab" />
           <ActionButton id="checks.showHistory" variant="text" role="tab" />
         </div>
         {#if state === 'open' && tab === 'history'}<HistoryFilter />{/if}
@@ -48,6 +50,8 @@
           <IssuesList />
         {:else if tab === 'prints'}
           <PrintRecords />
+        {:else if tab === 'shopping'}
+          <ShoppingList />
         {:else}
           <HistoryList />
         {/if}

@@ -149,6 +149,22 @@ pub trait Geometry {
         ))
     }
 
+    /// Writes `bytes`, which the core made itself, as `<name>.<extension>` to
+    /// the project's `exports/`, and gives the file as it is named there and
+    /// its size (`export_shopping_list@1`, F-706). It replaces no file that
+    /// differs (F-209). A geometry without a project refuses.
+    fn save_export(
+        &mut self,
+        _name: &str,
+        _extension: &str,
+        _bytes: &[u8],
+    ) -> Result<(String, u64), ToolError> {
+        Err(ToolError::new(
+            ErrorCode::InvalidInput,
+            "this session has no project folder, so it has no exports/ to write to",
+        ))
+    }
+
     /// The worker's `check`: the print checks of the part `request`
     /// carries, as [`Geometry::rebuild_part`] takes it, with its `checks`
     /// added: each check by name with its finished limits (F-504, AD-04).
@@ -233,6 +249,9 @@ pub struct Gate {
     /// The files the worker wrote for a slicer to work the print time out
     /// from, by name in the project's cache (F-510).
     files: acw_checks::Kept<checks::Failed, String>,
+    /// How long the parts print, for the file of the shopping list
+    /// ([`Gate::set_print_times`]).
+    pub(crate) times: crate::shopping::PrintTimes,
 }
 
 /// How far a look at a part goes for what the gate has not kept.
@@ -295,6 +314,7 @@ impl Gate {
             checks: acw_checks::Kept::default(),
             ways: acw_checks::Kept::default(),
             files: acw_checks::Kept::default(),
+            times: crate::shopping::PrintTimes::new(),
             pairs: collisions::Pairs::default(),
         }
     }
@@ -551,6 +571,16 @@ impl Gate {
         let mut outcome = Envelope::measured(&MassMeasure::from(weight));
         outcome.affected = vec![part.to_string()];
         Ok(outcome)
+    }
+
+    /// [`Geometry::save_export`].
+    pub(crate) fn save_export(
+        &mut self,
+        name: &str,
+        extension: &str,
+        bytes: &[u8],
+    ) -> Result<(String, u64), ToolError> {
+        self.geometry.save_export(name, extension, bytes)
     }
 
     /// `export@1` on the worker, on `input`'s part of `state` (F-702). The

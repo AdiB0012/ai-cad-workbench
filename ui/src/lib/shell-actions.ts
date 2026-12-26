@@ -77,6 +77,14 @@ export function registerShellActions(actions: Actions, view: View): void {
     },
     pressed: () => view.shownTab === 'history',
   });
+  // F-706: what to print and what to buy, also from the project panel.
+  actions.register({
+    id: 'checks.showShopping',
+    label: () => 'shopping.tab',
+    title: () => 'shopping.show',
+    run: () => view.showShopping(),
+    pressed: () => view.shownTab === 'shopping',
+  });
   // The language button in the status bar switches between the two
   // languages. The palette lists each language by its own name instead of
   // the toggle, so it shows no entry twice (NF-19).

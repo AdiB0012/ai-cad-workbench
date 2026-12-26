@@ -79,6 +79,33 @@ impl std::fmt::Display for Unweighed {
     }
 }
 
+/// Why a part has no mass.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Missing {
+    /// Its rebuild is still to come.
+    Waits,
+    /// It does not rebuild.
+    NotBuilt,
+    /// It has no body yet, or bought parts only.
+    Empty,
+    /// It is made for no printer and material yet, or for some that cannot
+    /// be used.
+    NoTarget,
+    /// Its target gives no walls to count with, or the numbers cannot be
+    /// used.
+    Refused,
+}
+
+impl From<&Unweighed> for Missing {
+    fn from(why: &Unweighed) -> Self {
+        match why {
+            Unweighed::NoBody => Self::Empty,
+            Unweighed::Refused(_) => Self::Refused,
+        }
+    }
+}
+
 /// What the kernel measured of each body in a rebuild result, in the
 /// result's order. Standard parts are not bodies and are left out.
 pub fn bodies_of(result: &Value) -> Result<Vec<BodyGeometry>, Unweighed> {

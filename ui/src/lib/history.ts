@@ -58,6 +58,7 @@ export function said(entry: HistoryEntry): string {
     case 'print':
       return t(entry.result === 'ok' ? 'history.printed' : 'history.printFailed');
     case 'export':
+      if (entry.tool === 'export_shopping_list') return t('history.exportedList', { format: t(entry.format === 'xlsx' ? 'shopping.xlsx' : 'shopping.csv') });
       if (entry.slicer !== null) return t('history.opened', { slicer: entry.slicer });
       if (entry.format !== null) return t('history.exported', { format: entry.format.toUpperCase() });
       return t('history.exportedSlicer');

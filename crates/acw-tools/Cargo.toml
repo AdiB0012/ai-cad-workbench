@@ -15,6 +15,9 @@ acw-checks = { path = "../acw-checks" }
 acw-core = { path = "../acw-core" }
 acw-print = { path = "../acw-print" }
 acw-rules = { path = "../acw-rules" }
+# The shopping list as a sheet for Excel and LibreOffice (F-706). MIT or
+# Apache-2.0; it writes with the zip crate the problem report uses.
+rust_xlsxwriter = { version = "0.107.0", default-features = false }
 schemars = "1.2.3"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
@@ -22,4 +25,6 @@ serde_path_to_error = "0.1.20"
 
 [dev-dependencies]
 tempfile = "3.27.0"
+# Reads the exported sheet back. Already in the lock for the problem report.
+zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 jsonschema = { version = "0.66.1", default-features = false }

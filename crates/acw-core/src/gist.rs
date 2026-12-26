@@ -17,11 +17,12 @@ use serde_json::Value;
 
 use crate::component;
 use crate::graph::{
-    Count, CrossPartRef, Entity, Extrude, Feature, Hole, HoleAt, HoleKind, Operation, Pattern,
-    StandardAt, StandardKind, StandardPart, StandardStyle,
+    Count, CrossPartRef, Entity, Extrude, Feature, Hole, HoleAt, HoleKind, Mirror, Operation,
+    Pattern, StandardAt, StandardKind, StandardPart, StandardStyle,
 };
 use crate::params::Evaluation;
 use crate::rebuild::THROUGH;
+use crate::shopping::pieces;
 use crate::standard;
 use crate::state::ProjectState;
 use crate::units::Dimension;
@@ -117,49 +118,108 @@ pub fn of_part(state: &ProjectState, part: &str, values: &Evaluation) -> Vec<Opt
         .collect()
 }
 
-/// The bought parts of the whole project, each kind once: inserts, screws,
-/// nuts, bearings, shafts, then components, the smallest first.
+/// The bought parts that stand in the whole project, each kind once:
+/// inserts, screws, nuts, bearings, shafts, then components, the smallest
+/// first. What is to be bought, also for the holes that hold nothing yet,
+/// is [`crate::shopping`]'s to say.
 ///
-/// A suppressed feature places nothing. A part counts once for each place it
-/// stands at, and once while it has none (F-111).
+/// A suppressed feature places nothing. A part counts as often as
+/// [`crate::shopping::pieces`] says: once for each place it stands at.
 pub fn bought(state: &ProjectState, values: &Evaluation) -> Vec<Bought> {
-    let mut stands: HashMap<&str, u32> = HashMap::new();
-    for (_, placement) in state.placements() {
-        *stands.entry(placement.part.as_str()).or_default() += 1;
-    }
+    let pieces = pieces(state, values);
     let mut all: Vec<Bought> = Vec::new();
     for part in state.part_ids() {
-        let times = stands.get(part).copied().unwrap_or(1);
-        for (feature, item, count) in Graph::of(state, part, values).places() {
-            let count = count.saturating_mul(times);
-            let holder = Holder {
-                part: part.to_string(),
-                feature,
-                count,
-            };
-            match all.iter_mut().find(|b| b.item == item) {
-                Some(known) => {
-                    known.count = known.count.saturating_add(count);
-                    known.at.push(holder);
-                }
-                None => all.push(Bought {
-                    item,
-                    count,
-                    at: vec![holder],
-                }),
+        let times = pieces.get(part).copied().unwrap_or(1);
+        for placed in Graph::of(state, part, values).placed() {
+            if let Put::Bought { item, .. } = placed.put {
+                let holder = Holder {
+                    part: part.to_string(),
+                    feature: placed.feature,
+                    count: placed.count.saturating_mul(times),
+                };
+                add(&mut all, item, holder);
             }
         }
     }
+    sort(&mut all);
+    all
+}
+
+/// Counts what `holder` holds of `item` in `all`.
+pub(crate) fn add(all: &mut Vec<Bought>, item: Item, holder: Holder) {
+    match all.iter_mut().find(|b| b.item == item) {
+        Some(known) => {
+            known.count = known.count.saturating_add(holder.count);
+            known.at.push(holder);
+        }
+        None => all.push(Bought {
+            item,
+            count: holder.count,
+            at: vec![holder],
+        }),
+    }
+}
+
+/// Puts `all` in the order of the list.
+pub(crate) fn sort(all: &mut [Bought]) {
     all.sort_by(|a, b| {
         a.item
             .order()
             .partial_cmp(&b.item.order())
             .unwrap_or(std::cmp::Ordering::Equal)
     });
-    all
 }
 
 impl Item {
+    /// A standard part of `kind`. A size the tables do not have stays as it
+    /// is written: the rebuild says what is wrong with it.
+    pub(crate) fn standard(
+        kind: StandardKind,
+        style: Option<StandardStyle>,
+        size: &str,
+        length_mm: Option<f64>,
+    ) -> Self {
+        let known = standard::size(kind, style, size).ok();
+        Self {
+            kind: standard::kind_name(kind),
+            size: Some(known.map_or_else(|| size.to_string(), |s| s.name)),
+            style: match (kind, style) {
+                (StandardKind::Screw, Some(StandardStyle::ButtonHead)) => Some("button_head"),
+                (StandardKind::Screw, Some(StandardStyle::Countersunk)) => Some("countersunk"),
+                (StandardKind::Nut, Some(StandardStyle::Thin)) => Some("thin"),
+                _ => None,
+            },
+            // As the app shows it (NF-21), so two screws that read the same are one kind.
+            length_mm: length_mm.map(|mm| (mm * 100.0).round() / 100.0),
+            component: None,
+        }
+    }
+
+    /// Tells one kind of bought part from the others, such as
+    /// `screw.M3.button_head.8`, `bearing.608` or `component.<id>`. A price
+    /// is kept under it, so it never changes for a kind.
+    pub fn key(&self) -> String {
+        let mut key = self.kind.to_string();
+        let mut say = |word: &str| {
+            key.push('.');
+            key.push_str(word);
+        };
+        if let Some(component) = &self.component {
+            say(&component.id);
+            return key;
+        }
+        if let Some(size) = &self.size {
+            say(size);
+        }
+        if let Some(style) = self.style {
+            say(style);
+        }
+        if let Some(length) = self.length_mm {
+            say(&length.to_string());
+        }
+        key
+    }
+
     /// Where it comes in the list: by kind, then the size as a number, so
     /// that M10 comes after M3.
     fn order(&self) -> (usize, f64, &str, &str, f64, &str, &str) {
@@ -194,14 +254,14 @@ impl Item {
 }
 
 /// A part's features as its file holds them.
-struct Graph<'a> {
-    features: Vec<Option<Feature>>,
+pub(crate) struct Graph<'a> {
+    pub features: Vec<Option<Feature>>,
     state: &'a ProjectState,
     values: &'a Evaluation,
 }
 
 impl<'a> Graph<'a> {
-    fn of(state: &'a ProjectState, part: &str, values: &'a Evaluation) -> Self {
+    pub fn of(state: &'a ProjectState, part: &str, values: &'a Evaluation) -> Self {
         let listed = state.part(part).and_then(|graph| graph.get("features"));
         let listed = listed.and_then(Value::as_array);
         // One by one, so that a feature nobody can read costs no other its line.
@@ -213,11 +273,11 @@ impl<'a> Graph<'a> {
         }
     }
 
-    fn feature(&self, id: &str) -> Option<&Feature> {
+    pub fn feature(&self, id: &str) -> Option<&Feature> {
         self.features.iter().flatten().find(|f| f.common().id == id)
     }
 
-    fn length(&self, source: &str) -> Option<f64> {
+    pub fn length(&self, source: &str) -> Option<f64> {
         self.values.resolve(source, Dimension::LENGTH).ok()
     }
 
@@ -351,7 +411,7 @@ impl<'a> Graph<'a> {
         counted(holes.len())
     }
 
-    fn at(&self, at: &HoleAt) -> Option<u32> {
+    pub fn at(&self, at: &HoleAt) -> Option<u32> {
         match at {
             HoleAt::Points(points) => counted(points.len()),
             HoleAt::Sketch { sketch } => self.drawn(sketch),
@@ -394,24 +454,9 @@ impl<'a> Graph<'a> {
             .then_some(whole as u32)
     }
 
-    /// A size the tables do not have stays as it is written: the rebuild
-    /// says what is wrong with it.
     fn standard(&self, f: &StandardPart) -> Item {
-        let known = standard::size(f.kind, f.style, &f.size).ok();
         let length = f.length.as_deref().and_then(|source| self.length(source));
-        Item {
-            kind: standard::kind_name(f.kind),
-            size: Some(known.map_or_else(|| f.size.clone(), |s| s.name)),
-            style: match (f.kind, f.style) {
-                (StandardKind::Screw, Some(StandardStyle::ButtonHead)) => Some("button_head"),
-                (StandardKind::Screw, Some(StandardStyle::Countersunk)) => Some("countersunk"),
-                (StandardKind::Nut, Some(StandardStyle::Thin)) => Some("thin"),
-                _ => None,
-            },
-            // As the app shows it (NF-21), so two screws that read the same are one kind.
-            length_mm: length.map(|mm| (mm * 100.0).round() / 100.0),
-            component: None,
-        }
+        Item::standard(f.kind, f.style, &f.size, length)
     }
 
     fn component(&self, id: &str) -> Item {
@@ -439,12 +484,29 @@ impl<'a> Graph<'a> {
         }
     }
 
-    /// Every feature that places bought parts, in graph order, with how many
-    /// stand in the part because of it: its own, and the copies that
-    /// patterns and mirrors make. A copy counts for the feature it is a copy
-    /// of, also a copy of copies.
-    fn places(&self) -> Vec<(String, Item, u32)> {
-        let mut placed: Vec<(String, Item, u32)> = Vec::new();
+    /// The holes of `f` whose screw goes into a thread of the component they
+    /// are drilled at.
+    fn ends_in_component(&self, f: &Hole) -> bool {
+        let HoleAt::CrossPart(CrossPartRef::Component { component, .. }) = &f.at else {
+            return false;
+        };
+        let Some(Feature::Component(placed)) = self.feature(component) else {
+            return false;
+        };
+        let spec = self.state.component(&placed.component);
+        spec.and_then(|spec| component::pinned(&placed.component, spec).ok())
+            .and_then(|spec| component::holes_for(&spec, f.kind, f.size.as_deref()).ok())
+            // `holes_for` gives the holes of one thread, which are all
+            // threaded or all plain.
+            .is_some_and(|holes| holes.iter().any(|hole| hole.depth_mm.is_some()))
+    }
+
+    /// Every feature that places bought parts or makes holes by kind, in
+    /// graph order, with how many stand in the part because of it: its own,
+    /// and the copies that patterns and mirrors make. A copy counts for the
+    /// feature it is a copy of, also a copy of copies.
+    pub(crate) fn placed(&self) -> Vec<Placed> {
+        let mut placed: Vec<Placed> = Vec::new();
         // What each feature adds itself, by the feature that placed it first.
         let mut adds: HashMap<&str, BTreeMap<usize, u32>> = HashMap::new();
         for feature in self.features.iter().flatten() {
@@ -452,45 +514,89 @@ impl<'a> Graph<'a> {
             if common.suppressed {
                 continue;
             }
-            let (copied, times) = match feature {
-                Feature::Pattern(f) => {
-                    let instances = self.instances(f).unwrap_or(1);
-                    (&f.features, instances.saturating_sub(1))
-                }
-                Feature::Mirror(f) => (&f.features, 1),
+            // Points nobody can count, as in a part that fails: one at least.
+            let (put, count) = match feature {
                 Feature::StandardPart(f) => {
-                    // Points nobody can count, as in a part that fails: one at least.
-                    let count = self.stood(f).unwrap_or(1);
-                    adds.insert(common.id, BTreeMap::from([(placed.len(), count)]));
-                    placed.push((common.id.to_string(), self.standard(f), count));
-                    continue;
+                    let hole = match &f.at {
+                        StandardAt::Hole(at) => Some(at.hole.clone()),
+                        _ => None,
+                    };
+                    let item = self.standard(f);
+                    (Put::Bought { item, hole }, self.stood(f).unwrap_or(1))
                 }
                 // Each is placed by a feature of its own, and none is copied.
                 Feature::Component(f) => {
-                    placed.push((common.id.to_string(), self.component(&f.component), 1));
+                    let item = self.component(&f.component);
+                    (Put::Bought { item, hole: None }, 1)
+                }
+                Feature::Hole(f) if f.kind != HoleKind::Plain => {
+                    let put = Put::Holes {
+                        kind: f.kind,
+                        size: f.size.clone().unwrap_or_default(),
+                        into_component: self.ends_in_component(f),
+                    };
+                    (put, self.points(f).unwrap_or(1))
+                }
+                Feature::Pattern(Pattern { features, .. })
+                | Feature::Mirror(Mirror { features, .. }) => {
+                    let times = match feature {
+                        Feature::Pattern(f) => self.instances(f).unwrap_or(1).saturating_sub(1),
+                        _ => 1,
+                    };
+                    let mut own: BTreeMap<usize, u32> = BTreeMap::new();
+                    for (&at, &count) in features
+                        .iter()
+                        .filter_map(|id| adds.get(id.as_str()))
+                        .flatten()
+                    {
+                        let more = count.saturating_mul(times);
+                        let sum = own.entry(at).or_default();
+                        *sum = sum.saturating_add(more);
+                    }
+                    for (&at, &more) in &own {
+                        if let Some(first) = placed.get_mut(at) {
+                            first.count = first.count.saturating_add(more);
+                        }
+                    }
+                    adds.insert(common.id, own);
                     continue;
                 }
                 _ => continue,
             };
-            let mut own: BTreeMap<usize, u32> = BTreeMap::new();
-            for (&at, &count) in copied
-                .iter()
-                .filter_map(|id| adds.get(id.as_str()))
-                .flatten()
-            {
-                let more = count.saturating_mul(times);
-                let sum = own.entry(at).or_default();
-                *sum = sum.saturating_add(more);
+            if !matches!(feature, Feature::Component(_)) {
+                adds.insert(common.id, BTreeMap::from([(placed.len(), count)]));
             }
-            for (&at, &more) in &own {
-                if let Some((_, _, count)) = placed.get_mut(at) {
-                    *count = count.saturating_add(more);
-                }
-            }
-            adds.insert(common.id, own);
+            placed.push(Placed {
+                feature: common.id.to_string(),
+                put,
+                count,
+            });
         }
         placed
     }
+}
+
+/// What a feature puts into its part, as the lists of bought parts count it.
+pub(crate) enum Put {
+    Bought {
+        item: Item,
+        /// The hole feature whose holes it stands in.
+        hole: Option<String>,
+    },
+    /// Holes by kind (F-503), each made for one standard part.
+    Holes {
+        kind: HoleKind,
+        size: String,
+        /// Their screws go into threads of a component the part holds.
+        into_component: bool,
+    },
+}
+
+/// A feature that puts something into its part, and how often.
+pub(crate) struct Placed {
+    pub feature: String,
+    pub put: Put,
+    pub count: u32,
 }
 
 fn counted(n: usize) -> Option<u32> {
