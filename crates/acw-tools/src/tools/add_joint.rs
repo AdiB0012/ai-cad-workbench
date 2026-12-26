@@ -12,7 +12,7 @@ use crate::spec::{Effect, Group, Risk, Runs, ToolSpec};
 use crate::tools::add_extrude::FEATURE_ERRORS;
 use crate::tools::add_hole::Size;
 use crate::tools::add_pin::FitClass;
-use crate::tools::suggest_joints::{Glue, JointKind, Piece, Side};
+use crate::tools::suggest_joints::{Glue, JointKind, NeedsSupport, Piece};
 use crate::types::{Id, Intent};
 
 pub struct AddJoint;
@@ -126,8 +126,8 @@ pub struct JointMeasure {
     /// How much longer piece b got, when its lugs carry the cones.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub adds_b_mm: Option<f64>,
-    /// The pieces that need support for it as they lie on the plate now.
-    pub needs_support: Vec<Side>,
+    /// The pieces that need support for it.
+    pub needs_support: Vec<NeedsSupport>,
     pub glue: Glue,
     /// What was added to each part.
     pub added: Vec<JointFeatures>,

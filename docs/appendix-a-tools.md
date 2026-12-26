@@ -4,7 +4,7 @@ Dec 26, 2026
 
 ## Document information
 
-**Version.** 0.61, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.62, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** F-201 and F-202, and the R1 requirements the tools serve. Appendix B is the feature graph the tools write. The R0 spike adds two lessons: what an untyped MCP server taught (ACW-13), and how names and references hold (ACW-17, ACW-18).
 
@@ -16,6 +16,15 @@ Dec 26, 2026
 - `spike/appendix-a/check_tools.py` checks every definition against the contract, the tool rules and Appendix B.
 
 From R1, each tool is defined once in Rust, and its schema, documentation and MCP descriptor are generated (NF-24). The generated schemas must accept the examples in this appendix.
+
+### Changes in version 0.62
+
+Version 0.62 says why a piece needs support for a joint, and when it needs none the other way up (ACW-227, F-507, F-504).
+
+| Area | Change |
+| --- | --- |
+| 2.23 Joints between two pieces | Each entry of `needs_support` and `needs_support_flipped` names the `piece` and `why`, with `turn_over` where laying it the other way up helps. The lower end of a lug or a tab on a side wall and the stop of a `slide_catch` lean at 45 degrees. |
+| 2.15 Pins and dovetails | `add_dovetail` takes `sloped`: the end of the run that leans at 45 degrees. |
 
 ### Changes in version 0.61
 
@@ -827,6 +836,7 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 - **Both ends take the same layout and fit.** A pin takes its diameter and length, a dovetail its run, depth and width at the face. `fit` is `press`, `sliding` or `loose`, the fit table's three classes. The male end, a pin or a tail, is built to the layout. The rules engine grows the female end by the fit table's clearance for the class, as the calibration coupon measures it: a printed peg of nominal size in a printed hole (F-501). The rules are in the architecture, "Rules engine".
 - **The layout is the model's, the fit is the table's.** A pin's nominal diameter is a choice of design, like the size of a screw. No call gives a hole's or a slot's size, or a clearance.
 - **Alignment pins** take a dowel pin's diameter (ISO 8734), from 2 to 20 mm. Another diameter is refused when the core builds the feature: `INVALID_INPUT` at the feature's field `diameter`, as the graph names it, and the message lists the sizes. The rules engine adds the size's chamfer at the pin's tip and the socket's mouth, so the parts find each other, and a pin must be longer than its chamfer.
+- **An end that leans.** `sloped` names the end of a dovetail's run, `start` at `from_mm` or `end` at `to_mm`, that leans at 45 degrees. The tail gets shorter towards its top there, and the slot towards its floor. Both ends of the joint name the same end. A slot that stops inside its part has a flat roof when that end is up as the part prints, and prints without support once it leans (F-504). The run must be longer than the tail is deep.
 - **A female end needs a target.** A part with no usable target refuses a pin's hole or a dovetail's slot with `INVALID_INPUT` at `end`, and the message names `set_target`. A pin and a tail need no target.
 - **The measurements** give the numbers built. A pin gives `d_mm`, `length_mm`, `chamfer_mm` for an alignment pin, and `pins`, the ids of the points. A dovetail gives `neck_mm`, the width at the face, `wide_mm`, the width at the far side, `depth_mm`, and `extend_mm`, how far a slot runs past each end of the tail. `fit_source` names the fit table, or is `input` for a male end, whose numbers the call gives.
 - **A default fit table** gives a female end the `FIT_UNCALIBRATED` warning, as a hole by kind gets it (2.13), and so do `set_feature` on one and a pattern or a mirror that copies one.
@@ -943,7 +953,8 @@ After a print, the user says how each hole, seat and joint of the part fits, and
   | `tongue_groove` | A tongue in a groove; prints badly, so `avoid` is true | 1 | yes | glue, for strength |
 
 - **`suggest_joints`** looks at the cut and lists every kind with whether it fits. `why_not` says why one does not: the cut is `too_thin` or `too_thick`, with the least or the most thickness it takes; it is `not_a_strip`, one straight strip of even thickness; there is `no_room` along the seam; the pieces have `no_depth` behind the cut; or a screwdriver has `no_access` to the screws. One kind is `recommended`, the first that fits and needs no support, in an order the cut's form and `comes_apart` give (architecture, "Rules engine"). Where every kind that fits needs support, it is the first of them. It looks at the cut with the sliding fit and the M3 screws that `add_joint` takes when its call names none, so `add_joint` can still refuse a looser fit or a larger screw.
-- **What needs support.** `needs_support` lists the pieces, `a`, `b` or both, that a kind gives a face the print checks would warn about, as the two lie on the plate now, or a plug that reaches under it (F-504, F-506). `needs_support_flipped` says the same for the other side of the cut, for a kind that has one. `widest_screw` names the largest thread whose holes in a flange's lugs, for the screws and the cones, still print without support, where a larger one's do not. `add_joint` gives `needs_support` for the joint it built. It is a word beforehand and refuses nothing.
+- **What needs support.** `needs_support` lists the pieces that a kind gives a face the print checks would warn about, as the two lie on the plate now, or a plug that reaches under it (F-504, F-506). Each entry has the `piece`, `a` or `b`, and `why`: the joint reaches `below` the piece, which would then stand on supports; part of it hangs `over` nothing; a `wide_hole` lies on its side; or there is `no_slope`, since a lower end finds no room to lean at 45 degrees. `turn_over` is true when the piece, laid on the plate the other way up, needs no support for the joint and no more than now for the rest; `set_orientation` lays it that way. `needs_support_flipped` says the same for the other side of the cut, for a kind that has one. `widest_screw` names the largest thread whose holes in a flange's lugs, for the screws and the cones, still print without support, where a larger one's do not. `add_joint` gives `needs_support` for the joint it built. It is a word beforehand and refuses nothing.
+- **Slopes.** The app gives the lower end of a lug or a tab on a side wall, and the stop of a `slide_catch`, a slope of 45 degrees, for the way the pieces lie when the joint is added. A piece that is laid another way later can need support again; the print checks then say so.
 - **`add_joint`** builds the kind on both pieces in one change, so the two halves always match and one undo takes the whole joint back. It makes ordinary features, whose ids start with the joint's: `split_joint`, `alignment_pin`, `dovetail` and `hole` (Appendix B, 4.3). `set_feature` changes one of them like any other, and `delete_feature` removes it. A bow-tie key and a loose pin are parts of their own, `<id>_key` and `<id>_pin`, drawn beside the two pieces as they print and made for the target of piece `a`.
 - **No call gives a size.** The rules engine sizes the joint for the cut's thickness, and the app places it along the seam where both pieces have the material for it (AD-04). `count` asks for another number of places, `screw` for another screw in a flange, and `flip` for the other side of the plate. Both pieces need a target: every clearance is the fit class's, from the fit table of the part whose feature takes it. The room is checked with the larger of the two.
 - **Where the pieces lie.** When the two faces lie on each other as drawn, the joint stands where they meet, and `in_place` is true. Otherwise the pieces were drawn apart: the joint lays the middles of the two faces on each other. Nothing moves either piece.

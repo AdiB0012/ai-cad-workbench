@@ -15,7 +15,7 @@
 use std::collections::BTreeMap;
 
 use acw_checks::Limits;
-use acw_checks::orientation::Lying;
+use acw_checks::orientation::{Lying, turns_over};
 use acw_core::fits::Fits;
 use acw_core::graph::{FitClass, PinEnd};
 use acw_core::{ChangeSet, ProjectState, display};
@@ -35,14 +35,15 @@ use crate::tools::add_joint::{
 };
 use crate::tools::add_pin;
 use crate::tools::suggest_joints::{
-    JointOption, Piece, Side, SuggestJointsInput, Suggested, WhyNot as Reason,
+    JointOption, NeedsSupport, Piece, Side, SuggestJointsInput, Suggested, SupportWhy,
+    WhyNot as Reason,
 };
 
 mod hang;
 mod plan;
 mod section;
 
-use hang::Lay;
+use hang::{Hang, Lay};
 use plan::{Ask, Draft, Joint, Key, Loose, Made, What, WhyNot, step};
 use section::{Cut, Outline, P, Strip, degrees};
 
@@ -61,8 +62,7 @@ struct Meeting {
     cut: Cut,
     strip: Option<Strip>,
     gap_mm: f64,
-    /// The thinnest wall that prints on both pieces' targets; 0 where they
-    /// do not say.
+    /// The thinnest wall that prints on both pieces' targets.
     wall_mm: f64,
     lug: LugSize,
     /// How each piece lies on the plate as it prints.
@@ -87,8 +87,7 @@ impl Meeting {
             Gate::limits_now(model, a.part.as_str())?,
             Gate::limits_now(model, b.part.as_str())?,
         ];
-        let walls = limits.iter().flat_map(|limits| &limits.min_wall_mm);
-        let wall_mm = walls.copied().fold(0.0, f64::max);
+        let wall_mm = limits.iter().map(thinnest_wall).fold(0.0, f64::max);
         let lug = kind::lug(screw.map_or(SCREW, Size::as_str), parts, wall_mm)
             .map_err(|e| ToolError::invalid("screw", e.to_string()))?;
         let outline_a = outline(gate, model, "a", a)?;
@@ -125,15 +124,15 @@ impl Meeting {
     }
 
     /// The pieces that each of `joints` gives something that needs support as
-    /// they lie on the plate (F-504). The worker says which slots end inside
-    /// their piece, for all of them at once.
+    /// they lie on the plate, and why (F-504). The worker says which slots end
+    /// inside their piece, for all of them at once.
     fn needs_support(
         &self,
         gate: &mut Gate,
         model: &ProjectState,
         (a, b): (&Piece, &Piece),
         joints: &[&Joint],
-    ) -> Result<Vec<Vec<Side>>, ToolError> {
+    ) -> Result<Vec<Vec<NeedsSupport>>, ToolError> {
         let [first, second] = &self.lays;
         let mut points: [Points; 2] = Default::default();
         let mut ends = Vec::new();
@@ -149,9 +148,12 @@ impl Meeting {
         let mut first = points[0].ask(gate, model, "a", a)?;
         let mut second = points[1].ask(gate, model, "b", b)?;
         let sides = [
-            (Side::A, plan::Piece::First),
-            (Side::B, plan::Piece::Second),
+            (Side::A, plan::Piece::First, a),
+            (Side::B, plan::Piece::Second, b),
         ];
+        // Whether each piece prints as well with its top on the plate, asked
+        // only once a joint would gain by it.
+        let mut turns: [Option<bool>; 2] = [None; 2];
         let mut all = Vec::new();
         for (joint, ends) in joints.iter().zip(ends) {
             let closed: Vec<bool> = ends
@@ -162,15 +164,34 @@ impl Meeting {
                 })
                 .map(Option::unwrap_or_default)
                 .collect();
-            let mut hang = Vec::new();
-            for ((side, piece), lay) in sides.into_iter().zip(&self.lays) {
-                if hang::needs_support(joint, piece, &self.cut, lay, &closed)
-                    .map_err(unsized_joint)?
-                {
-                    hang.push(side);
-                }
+            let mut needs = Vec::new();
+            for ((side, piece, named), (lay, turns)) in
+                sides.into_iter().zip(self.lays.iter().zip(&mut turns))
+            {
+                let why = |lay: &Lay| {
+                    hang::needs_support(joint, piece, &self.cut, lay, &closed)
+                        .map_err(unsized_joint)
+                };
+                let Some(hang) = why(lay)? else {
+                    continue;
+                };
+                let turn_over = why(&lay.turned_over())?.is_none()
+                    && *turns.get_or_insert_with(|| {
+                        let ways = gate.part_orientations(model, named.part.as_str(), true);
+                        ways.is_ok_and(|found| found.ways.is_some_and(|ways| turns_over(&ways)))
+                    });
+                needs.push(NeedsSupport {
+                    piece: side,
+                    why: match hang {
+                        Hang::Below => SupportWhy::Below,
+                        Hang::Over => SupportWhy::Over,
+                        Hang::WideHole => SupportWhy::WideHole,
+                        Hang::NoSlope => SupportWhy::NoSlope,
+                    },
+                    turn_over,
+                });
             }
-            all.push(hang);
+            all.push(needs);
         }
         Ok(all)
     }
@@ -195,7 +216,7 @@ impl Meeting {
             lug: &self.lug,
             count,
             flip,
-            up: [self.lays[0].up[0], self.lays[0].up[1]],
+            lays: [&self.lays[0], &self.lays[1]],
         }
     }
 
@@ -253,6 +274,17 @@ fn rank(settled: &Result<Joint, WhyNot>) -> u8 {
         Err(WhyNot::NoAccess) => 2,
         Err(WhyNot::NoDepth) => 1,
         _ => 0,
+    }
+}
+
+/// The thinnest wall that prints on a piece's target. An imported printer does
+/// not say how wide its lines are, so it gets two as wide as its nozzle, the
+/// least a wall may be (Hydra Research, "3D Printing Design Rules",
+/// <https://www.hydraresearch3d.com/design-rules>, read 2026-12-26).
+fn thinnest_wall(limits: &Limits) -> f64 {
+    match limits.min_wall_mm {
+        Ok(wall_mm) => wall_mm,
+        Err(_) => 2.0 * limits.smallest_feature_mm,
     }
 }
 
@@ -332,14 +364,15 @@ fn lay(
 ) -> Result<Lay, ToolError> {
     let part = piece.part.as_str();
     let rebuilt = gate.rebuilt(model, part)?.unwrap_or_default();
-    let (up, plate) = Lying::of(&rebuilt).map_or_else(
-        |_| ([0.0, 0.0, 1.0], outline.bbox[0][2]),
-        |lying| (lying.up, lying.min_mm[2]),
+    let (up, plate, top) = Lying::of(&rebuilt).map_or_else(
+        |_| ([0.0, 0.0, 1.0], outline.bbox[0][2], outline.bbox[1][2]),
+        |lying| (lying.up, lying.min_mm[2], lying.max_mm[2]),
     );
     let rises = |way: [f64; 3]| way[0] * up[0] + way[1] * up[1] + way[2] * up[2];
     Ok(Lay {
         up: [rises(outline.x), rises(outline.y), rises(outline.normal)],
         plate_mm: plate - rises(outline.origin),
+        top_mm: top - rises(outline.origin),
         limits,
         table,
         fit,
@@ -730,15 +763,20 @@ impl Building<'_> {
                 width,
                 depth,
                 wall,
+                tip,
             } => {
                 fields["shape"] = json!(shape);
                 fields["end"] = json!(end);
                 fields["at"] = places
                     .iter()
                     .map(|p| {
-                        json!({
+                        let mut point = json!({
                             "id": p.id, "at_mm": place(p.at), "toward_deg": turn(p.toward)
-                        })
+                        });
+                        if let Some(end) = p.sloped {
+                            point["sloped"] = json!(end);
+                        }
+                        point
                     })
                     .collect();
                 for (key, value) in [
@@ -746,6 +784,7 @@ impl Building<'_> {
                     ("width_mm", width),
                     ("depth_mm", depth),
                     ("wall_mm", wall),
+                    ("tip_mm", tip),
                 ] {
                     if let Some(value) = value {
                         fields[key] = json!(step(*value));
@@ -775,6 +814,7 @@ impl Building<'_> {
                 to,
                 depth,
                 width,
+                sloped,
             } => {
                 fields["from_mm"] = place(*from);
                 fields["to_mm"] = place(*to);
@@ -782,6 +822,9 @@ impl Building<'_> {
                 fields["depth_mm"] = json!(depth);
                 if let Some(width) = width {
                     fields["width_mm"] = json!(width);
+                }
+                if let Some(end) = sloped {
+                    fields["sloped"] = json!(end);
                 }
                 fields["fit"] = fit;
                 "dovetail"
@@ -892,7 +935,7 @@ impl Building<'_> {
         model: &ProjectState,
         meeting: &Meeting,
         joint: &Joint,
-        (needs_support, print): (Vec<Side>, Vec<Printed>),
+        (needs_support, print): (Vec<NeedsSupport>, Vec<Printed>),
     ) -> Result<Outcome, ToolError> {
         let count = counted(joint.count);
         let mut buy = Vec::new();

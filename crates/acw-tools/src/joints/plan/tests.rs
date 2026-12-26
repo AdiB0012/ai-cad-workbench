@@ -2,8 +2,11 @@
 //! without the kernel. The kernel's own answers are in
 //! `crates/acw-app/tests/joint_halves.rs`.
 
+use super::super::hang::Lay as Lying;
 use super::super::section::{Outline, Section};
 use super::*;
+use acw_checks::Limits;
+use acw_rules::fit::{Calibration, FitClass, FitTable};
 use acw_rules::standard;
 
 /// Two lines of a 0.4 mm nozzle, which PLA's walls need.
@@ -18,6 +21,42 @@ struct Pieces {
     wall_mm: f64,
     deep: [f64; 2],
     walls: [Option<f64>; 2],
+    /// They lie flat on the plate, `v` up.
+    lays: [Lying; 2],
+}
+
+/// A piece that prints on a P1S in PLA as it stands, with `up` along its own
+/// first and second axis and out of its face, from 0 to `top` high.
+fn lying(up: [f64; 3], top: f64) -> Lying {
+    Lying {
+        up,
+        plate_mm: 0.0,
+        top_mm: top,
+        limits: Limits {
+            overhang_max_deg: 45.0,
+            max_ledge_mm: 0.8,
+            max_rim_mm: 0.4,
+            min_gap_mm: 0.32,
+            hole_max_d_mm: 6.35,
+            bridge_max_span_mm: 10.0,
+            corner_max_turn_deg: 45.0,
+            load: None,
+            wall_max_lean_deg: 45.0,
+            min_wall_mm: Ok(WALL_MM),
+            smallest_feature_mm: 0.4,
+            text_detail_mm: 0.6,
+        },
+        table: FitTable {
+            printer: "bambu-lab-p1s".into(),
+            material: "pla".into(),
+            calibration: Calibration::Uncalibrated,
+            press_mm: 0.1,
+            sliding_mm: 0.2,
+            loose_mm: 0.4,
+            hole_shrink_mm: 0.0,
+        },
+        fit: FitClass::Sliding,
+    }
 }
 
 fn rect(x0: f64, y0: f64, x1: f64, y1: f64) -> Vec<P> {
@@ -26,6 +65,7 @@ fn rect(x0: f64, y0: f64, x1: f64, y1: f64) -> Vec<P> {
 
 impl Pieces {
     fn new(loops: Vec<Vec<P>>) -> Self {
+        let top = loops.iter().flatten().map(|p| p[1]).fold(0.0, f64::max);
         let face = |side: f64| Outline {
             origin: [0.0; 3],
             x: [0.0, 1.0, 0.0],
@@ -50,6 +90,8 @@ impl Pieces {
             wall_mm: WALL_MM,
             deep: [60.0; 2],
             walls: [None; 2],
+            // The second piece's own frame hangs upside down.
+            lays: [lying([0.0, 1.0, 0.0], top), lying([0.0, -1.0, 0.0], top)],
         }
     }
 
@@ -83,7 +125,7 @@ impl Pieces {
             lug: &self.lug,
             count,
             flip,
-            up: [0.0, 1.0],
+            lays: [&self.lays[0], &self.lays[1]],
         };
         let mut settled = Err(WhyNot::NoRoom);
         for draft in drafts(kind, &ask)? {
@@ -325,7 +367,7 @@ fn a_row_moves_off_a_place_that_does_not_hold() {
         lug: &plate.lug,
         count: Some(2),
         flip: false,
-        up: [0.0, 1.0],
+        lays: [&plate.lays[0], &plate.lays[1]],
     };
     let draft = &drafts(Kind::Dovetail, &ask).unwrap()[0];
     let middles = |inside: &dyn Fn(&Probe) -> bool| -> Vec<f64> {
@@ -449,8 +491,8 @@ fn a_pin_joint_has_a_hole_in_each_piece_and_a_loose_pin() {
     }
 }
 
-/// F-504: from a 0.8 mm nozzle two lines are 1.64 mm, beside a pin's hole and
-/// across the pin.
+/// F-504: from a 0.8 mm nozzle two lines are 1.64 mm, beside the bevel at the
+/// mouth of a pin's hole and across the pin.
 #[test]
 fn a_wide_nozzle_takes_a_thicker_pin_in_a_thicker_cut() {
     let from_wide = |thickness| {
@@ -458,8 +500,8 @@ fn a_wide_nozzle_takes_a_thicker_pin_in_a_thicker_cut() {
         plate.wall_mm = 1.64;
         plate.joint(Kind::Pins)
     };
-    assert_eq!(from_wide(5.0), Err(WhyNot::TooThin { needs_mm: 6.18 }));
-    let Some(Loose::Pin(pin)) = from_wide(6.2).unwrap().loose else {
+    assert_eq!(from_wide(5.0), Err(WhyNot::TooThin { needs_mm: 7.1 }));
+    let Some(Loose::Pin(pin)) = from_wide(7.1).unwrap().loose else {
         panic!("no loose pin")
     };
     assert_eq!(pin.diameter_mm, 2.5);
@@ -471,4 +513,40 @@ fn the_same_cut_gives_the_same_joint() {
     for kind in Kind::ALL {
         assert_eq!(tube.joint(kind), tube.joint(kind));
     }
+}
+
+#[test]
+fn a_place_with_an_end_that_leans_counts_once() {
+    // One place holds, with an end that leans and as it is drawn, and no
+    // screwdriver reaches the other one.
+    let probe = |solid, need| Probe {
+        piece: Piece::First,
+        at: [0.0, 0.0],
+        out: 0.0,
+        onward: false,
+        solid,
+        need,
+    };
+    let spot = |x: f64, need| Spot::plain([x, 0.0], [0.0, 1.0], vec![probe(true, need)]);
+    let leaning = Spot {
+        sloped: [Some(RunEnd::Start), Some(RunEnd::End)],
+        grows: 8.5,
+        ..spot(0.0, Need::Room)
+    };
+    let draft = Draft {
+        kind: Kind::Pins,
+        spots: vec![leaning, spot(0.0, Need::Room), spot(40.0, Need::Access)],
+        pick: Pick::Spread,
+        want: 2,
+        least: 2,
+        apart: 20.0,
+        lay: Lay::Pins { diameter: 3.0 },
+    };
+    assert_eq!(draft.settle(&[true, true, false]), Err(WhyNot::NoAccess));
+    // With both, the reason is the room between them.
+    let near = Draft {
+        apart: 80.0,
+        ..draft
+    };
+    assert_eq!(near.settle(&[true, true, true]), Err(WhyNot::NoRoom));
 }

@@ -100,6 +100,13 @@ suite('values in words', () => {
     expect(describe('at', at, 'cover')[0]).toBe('X 10 mm, Y -5,5 mm');
   });
 
+  it('says which end of a joint slopes', () => {
+    const at = [{ id: 'l1', at_mm: [40, 12], toward_deg: 180, sloped: 'end' }];
+    expect(describe('at', at, 'cover')).toEqual(['X 40 mm, Y 12 mm, pointing to 180°, one end sloped by 45°']);
+    expect([fieldLabel('sloped'), describeOne('sloped', 'end', 'cover')]).toEqual(['End that slopes by 45°', 'The end of the run']);
+    expect([fieldLabel('tip_mm'), describeOne('tip_mm', 1.3, 'cover')]).toEqual(['Width of the tip', '1.3 mm']);
+  });
+
   it('calls features by their names, and leaves faces as they are picked', () => {
     expect(describe('features', ['screw_hole', 'rib'], 'cover')).toEqual(['Screw hole', 'Rib']);
     expect(describeOne('on.face', 'floor.end', 'cover')).toBe('floor.end');

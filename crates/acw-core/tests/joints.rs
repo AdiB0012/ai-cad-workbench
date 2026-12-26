@@ -236,6 +236,35 @@ fn a_dovetail_sends_its_tail_or_slot_in_numbers() {
     assert_eq!(request(&narrow)["neck_mm"], json!(6.0));
 }
 
+/// F-504: the end of a dovetail that leans at 45 degrees. The slot's leans the
+/// same way, the fit away from the tail's.
+#[test]
+fn a_dovetail_may_lean_at_one_end() {
+    let flat = built(dovetail(json!({ "end": "tail" })), None);
+    for left_out in ["sloped", "slope"] {
+        assert!(request(&flat).get(left_out).is_none(), "{left_out}");
+    }
+    let tail = built(dovetail(json!({ "end": "tail", "sloped": "end" })), None);
+    assert_eq!(request(&tail)["sloped"], "end");
+    assert_eq!(
+        request(&tail)["slope"],
+        json!({ "extend_mm": 1.0, "planes": [{ "past_mm": 0.0, "falls": [0.0, 1.0] }] })
+    );
+    let slot = built(dovetail(json!({ "sloped": "start" })), Some(&pla_default()));
+    assert_eq!(request(&slot)["sloped"], "start");
+    let past = &request(&slot)["slope"]["planes"][0]["past_mm"];
+    let past = past.as_f64().unwrap() / 2f64.sqrt();
+    assert!((0.2..0.201).contains(&past), "{past}");
+
+    let short = dovetail(json!({ "end": "tail", "sloped": "end", "to": ["-27 mm", "0 mm"] }));
+    let (_, field, message) = refused(&state(graph(short), None));
+    assert_eq!(field, "sloped");
+    assert!(
+        message.contains("runs further than it is deep"),
+        "{message}"
+    );
+}
+
 #[test]
 fn a_female_end_without_a_usable_table_is_refused_at_its_end() {
     let (feature, field, msg) = refused(&state(graph(pin("pin", json!({}))), None));
