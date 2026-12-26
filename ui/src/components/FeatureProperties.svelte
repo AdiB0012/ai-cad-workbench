@@ -135,7 +135,8 @@
       actions.register({
         id: `feature.why.${id}`,
         label: () => 'why.askTitle',
-        params: () => ({ what, value }),
+        // Its button stays when the value changes, and names the new one.
+        params: () => ({ what, value: whys.find((one) => one.id === id)?.value ?? value }),
         pressed: () => answering === id,
         run: () => {
           const sel = selection;

@@ -15,6 +15,7 @@
   import type { Theme, View } from '../lib/view.svelte';
   import { Apart } from '../lib/viewport/apart.svelte';
   import { Framing } from '../lib/viewport/framing';
+  import type { Point } from '../lib/viewport/label-places';
   import { MeshLoader, type LoadedBody } from '../lib/viewport/loader';
   import { measure, refFor, refForEdge, type Line, type Picked } from '../lib/viewport/measure';
   import { parseMesh, SMOOTH_LINES, type ParsedMesh, type SmoothLines } from '../lib/viewport/mesh';
@@ -100,6 +101,8 @@
   let labelled = $state(true);
   /** The sizes of what is picked, which a click changes where they stand (F-107). */
   const onModel = new OnModel(core, menu);
+  /** Where the last click picked, while the view holds still: a second one there is for the model too, so no size may stand in its way. */
+  let clicked = $state.raw<Point | null>(null);
   /** The standard view the camera shows, or `null` once the user turned it (F-109). */
   let shownView = $state<StandardView | null>(null);
   /** Measuring: up to two picked faces or edges, and what the core measured on them (F-109). */
@@ -222,6 +225,7 @@
 
   /** Selects the edge or face under the canvas point `x`, `y`; nothing there clears the selection (F-110). */
   function selectAt(x: number, y: number, add: boolean): void {
+    clicked = [x, y];
     const at = scene ? (scene.pickCutLine(x, y) ?? scene.pickEdgeOrFace(x, y)) : null;
     const target = at ? targetAt(at) : cutTarget(x, y);
     if (at && target) turnTo(at);
@@ -265,6 +269,7 @@
    * stays closed and the refusal shows as for a click.
    */
   async function menuAt(event: PointerEvent): Promise<void> {
+    clicked = [event.offsetX, event.offsetY];
     const at = scene?.pickEdgeOrFace(event.offsetX, event.offsetY);
     const { clientX, clientY } = event;
     const target = at && targetAt(at);
@@ -833,6 +838,7 @@
     shownView = current.view;
     current.oncut = (bodies) => (cutting.through = bodies);
     current.onmove = (byUser) => {
+      clicked = null;
       shownView = current.view;
       before = null;
       if (byUser) {
@@ -1458,7 +1464,7 @@
   {#if webgl}
     {#if scene}
       <SectionHandle {scene} {cutting} />
-      <ViewLabels {scene} {labels} {onModel} locked={noEdit && t(noEdit)} quiet={measuring || joining || cutting.placing} />
+      <ViewLabels {scene} {labels} {onModel} {clicked} locked={noEdit && t(noEdit)} quiet={measuring || joining || cutting.placing} />
       <div class="tools" role="toolbar" aria-label={t('viewport.tools')} aria-orientation="vertical">
         <ActionButton id="viewport.select"><Icon name="select" /></ActionButton>
         <ActionButton id="viewport.measure"><Icon name="measure" /></ActionButton>

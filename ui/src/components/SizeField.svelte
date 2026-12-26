@@ -145,7 +145,7 @@
       bind:this={field}
     />
     {#if isNumber(text)}<span class="unit">{size.unit === 'deg' ? '°' : 'mm'}</span>{/if}
-    <button type="submit" class={['tb', 'btn', { primary: asked === key }]} disabled={locked || onModel.sending}>
+    <button type="submit" class={['tb', 'btn', { primary: asked === key && answer?.ok }]} disabled={locked || onModel.sending}>
       {t(asked === key ? 'size.apply' : 'size.preview')}
     </button>
   </div>

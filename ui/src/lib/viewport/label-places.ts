@@ -42,10 +42,11 @@ const NEAR = 90;
 /**
  * Where each of `wanted` stands, or `null` for one without room: in the
  * order of `wanted`, on a canvas of `size` whose panels are `taken`.
- * `middle` is the middle of the model on it. The same input gives the same
- * places, and a small turn of the view moves them a little.
+ * `middle` is the middle of the model on it, and no label covers a point of
+ * `clear`. The same input gives the same places, and a small turn of the view
+ * moves them a little.
  */
-export function placeLabels(wanted: Wanted[], size: Point, taken: Rect[], middle: Point): (Rect | null)[] {
+export function placeLabels(wanted: Wanted[], size: Point, taken: Rect[], middle: Point, clear: Point[] = []): (Rect | null)[] {
   const boxes = taken.map((rect) => wider(rect, AIR));
   const lines: [Point, Point][] = [];
   const spots = wanted.map((w) => w.spot);
@@ -67,6 +68,7 @@ export function placeLabels(wanted: Wanted[], size: Point, taken: Rect[], middle
           box.top + height <= size[1] - EDGE &&
           !boxes.some((other) => overlap(box, other) || meets(own, other)) &&
           !spots.some((other) => other !== spot && within(other, wider(box, AIR))) &&
+          !clear.some((point) => within(point, wider(box, AIR))) &&
           !lines.some((line) => meets(line, box));
         if (!free) continue;
         boxes.push(wider(box, AIR));

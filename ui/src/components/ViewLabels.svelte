@@ -27,12 +27,14 @@
     scene: ViewportScene;
     labels: ViewLabel[];
     onModel: OnModel;
+    /** Where the last click picked: no label covers it. */
+    clicked: Point | null;
     /** Why no size can be changed now, in words, or `null` when they can. */
     locked: string | null;
     /** Whether a click belongs to the model, as while measuring: a sign then takes none. */
     quiet: boolean;
   }
-  let { scene, labels, onModel, locked, quiet }: Props = $props();
+  let { scene, labels, onModel, clicked, locked, quiet }: Props = $props();
 
   const actions = getContext<Actions>('actions');
 
@@ -148,7 +150,7 @@
       seen.push({ item, spot });
     }
     const wanted = seen.map(({ item, spot }) => ({ kind: item.label.kind, spot, size: item.size }));
-    const places = seen.length > 0 ? placeLabels(wanted, size, taken, scene.middleOnScreen()) : [];
+    const places = seen.length > 0 ? placeLabels(wanted, size, taken, scene.middleOnScreen(), clicked ? [clicked] : []) : [];
     const shown = new Map(seen.flatMap(({ item, spot }, i) => (places[i] ? [[item, { spot, place: places[i] }]] : [])));
     for (const item of standing) {
       if (item === own) continue;
@@ -245,7 +247,7 @@
   };
 
   function grab(event: PointerEvent & { currentTarget: HTMLElement }, label: ViewLabel): void {
-    if (event.button !== 0 || !event.isPrimary || !label.own || locked !== null) return;
+    if (!event.isPrimary || !label.own || locked !== null) return;
     // The arrow stands at one spot of the face, so the drag starts from there.
     const spot = spotOf(label.id);
     const stands = spot && scene.standsAt(spot);
@@ -268,10 +270,19 @@
     layer.querySelector<HTMLElement>(`[data-action="${CSS.escape(action)}"]`)?.focus({ preventScroll: true });
   }
 
+  const canvas = () => layer.parentElement?.querySelector('canvas');
+
   /** The wheel zooms the view over a sign too. */
   function onwheel(event: WheelEvent): void {
     event.preventDefault();
-    layer.parentElement?.querySelector('canvas')?.dispatchEvent(new WheelEvent(event.type, event));
+    canvas()?.dispatchEvent(new WheelEvent(event.type, event));
+  }
+
+  /** Any button but the first is for the model below: a click opens its menu, and a drag moves the view. */
+  function onpointerdown(event: PointerEvent): void {
+    if (event.button === 0) return;
+    event.preventDefault();
+    canvas()?.dispatchEvent(new PointerEvent(event.type, event));
   }
 </script>
 
@@ -295,6 +306,7 @@
         {title}
         onclick={() => actions.run(action)}
         oncontextmenu={(event) => event.preventDefault()}
+        {onpointerdown}
         {onwheel}
       >
         <span>{label.text}</span>
@@ -328,19 +340,19 @@
           disabled={locked !== null}
           onclick={() => actions.run(action)}
           oncontextmenu={(event) => event.preventDefault()}
+          {onpointerdown}
           {onwheel}
         >
           {#if size.field === null}<Icon name="lock" size={12} />{/if}
           <span>{dragged ? ownSizeText(size, onModel.value) : label.text}</span>
         </button>
         {#if drags}
-          <!-- The keyboard types the size in its field, so the arrow is for the pointer alone. -->
+          <!-- The keyboard types the size in its field, so the arrow is for the pointer alone. It has no tooltip, which would cover the number. -->
           <div
             class={['arrow', { dragged }]}
             data-arrow={label.id}
             aria-hidden="true"
-            title={t('size.drag', { what: ownSizeName(size) })}
-            onpointerdown={(event) => grab(event, label)}
+            onpointerdown={(event) => (event.button === 0 ? grab(event, label) : onpointerdown(event))}
             onpointermove={pull}
             onpointerup={() => void onModel.release()}
             onpointercancel={() => onModel.leave()}

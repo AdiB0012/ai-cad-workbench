@@ -1072,3 +1072,176 @@ fn two_halves_are_joined_with_the_recommended_joint_in_one_step() {
 // (F-904, AC-17), and the reprint of what is outdated (F-900). Its test
 // starts from the single part above, printed, and ends with the part
 // rebuilt on the corrected fit and its old print outdated.
+
+/// `inputs` with the field that `path` names holding `value`, as
+/// `set_feature` takes it: the whole top field, as the window sends it.
+fn with_field(inputs: &Value, path: &str, value: f64) -> Value {
+    let Some((list, rest)) = path.split_once('[') else {
+        return json!({ path: value });
+    };
+    let (id, rest) = rest.split_once("].").unwrap();
+    let (shape, field) = rest.split_once('.').unwrap();
+    let mut held = inputs[list].clone();
+    let items = held.as_array_mut().unwrap();
+    let item = items.iter_mut().find(|item| item["id"] == id).unwrap();
+    item[shape][field] = json!(value);
+    json!({ list: held })
+}
+
+/// A size is changed on the model (ACW-151; F-107, F-109): the window asks
+/// for the sizes of what the user picked and sends the new one to the field
+/// or the parameter that holds it. A plate goes from 4 to 7 mm and a hole
+/// from 3 to 4 mm, each one undo step. And a face that can be dragged moves
+/// as far as the core says: the part grows by the face's area times that.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn a_plate_and_a_hole_get_new_sizes_on_the_model() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let run = window::start(dir.path(), None);
+    let part = "plate";
+    let rect = |id: &str, at: [f64; 2], length: f64, width: f64| json!({ "id": id, "rect": { "centre_mm": at, "length_mm": length, "width_mm": width } });
+    let feature = |tool: &str, id: &str, mut input: Value| {
+        input["part"] = json!(part);
+        input["id"] = json!(id);
+        input["intent"] = json!("A plate to resize");
+        run.edit(tool, input);
+    };
+    run.edit("create_part", json!({ "part": part }));
+    run.edit(
+        "set_parameter",
+        json!({ "name": "plate_t", "value": "4 mm" }),
+    );
+    feature(
+        "add_sketch",
+        "outline",
+        json!({ "on": { "plane": "XY" }, "entities": [rect("r", [0.0, 0.0], 60.0, 40.0)] }),
+    );
+    feature(
+        "add_extrude",
+        "base",
+        json!({ "profile": "outline", "distance_mm": { "expr": "plate_t" }, "operation": "new" }),
+    );
+    feature(
+        "add_hole",
+        "bore",
+        json!({ "on": { "face": "base.end" }, "kind": "plain", "diameter_mm": 3, "depth_mm": "through",
+                "at": [{ "id": "a", "at_mm": [-20, 0] }] }),
+    );
+    let sizes = |reference: Value| -> Vec<Value> {
+        let asked = json!({ "part": part, "reference": reference });
+        let answer = run.invoke("model_sizes", asked).unwrap();
+        answer.as_array().unwrap().clone()
+    };
+    let near = |got: &Value, wanted: f64| {
+        let got = got.as_f64().unwrap_or(f64::NAN);
+        assert!((got - wanted).abs() < 1e-9, "{got}, not {wanted}");
+    };
+
+    let steps = run.undo().as_array().unwrap().len();
+    let top = json!({ "face": "base.end" });
+    let thick = sizes(top.clone())[0].clone();
+    assert_eq!(thick["field"], "distance_mm");
+    assert_eq!(thick["faces"], json!(["base.end"]));
+    near(&thick["value"], 4.0);
+    run.edit(
+        "set_parameter",
+        json!({ "name": "plate_t", "value": "7 mm" }),
+    );
+    near(&sizes(top)[0]["value"], 7.0);
+    let rim = json!({ "edge": ["base.end", "bore[a].wall"] });
+    let wide = sizes(rim.clone())[0].clone();
+    assert_eq!(wide["field"], "diameter_mm");
+    near(&wide["value"], 3.0);
+    run.edit(
+        "set_feature",
+        json!({ "part": part, "id": "bore", "set": { "diameter_mm": 4 } }),
+    );
+    near(&sizes(rim)[0]["value"], 4.0);
+    assert_eq!(run.undo().as_array().unwrap().len(), steps + 2);
+    let nothing = json!({ "part": "gone", "reference": { "feature": "base" } });
+    assert_eq!(run.invoke("model_sizes", nothing).unwrap(), json!([]));
+
+    // One of each kind of face an arrow can drag.
+    run.edit(
+        "set_parameter",
+        json!({ "name": "plate_t", "value": "12 mm" }),
+    );
+    feature(
+        "add_hole",
+        "blind",
+        json!({ "on": { "face": "base.end" }, "kind": "plain", "diameter_mm": 5, "depth_mm": 6,
+                "at": [{ "id": "a", "at_mm": [20, 12] }, { "id": "b", "at_mm": [20, -12] }] }),
+    );
+    feature(
+        "add_pin",
+        "peg",
+        json!({ "on": { "face": "base.end" }, "end": "pin", "diameter_mm": 4, "length_mm": 6, "fit": "sliding",
+                "at": [{ "id": "a", "at_mm": [-20, 12] }] }),
+    );
+    // Below, since it leaves its face in two pieces.
+    feature(
+        "add_sketch",
+        "frame",
+        json!({ "on": { "face": "base.start" },
+                "entities": [rect("out", [0.0, 5.0], 16.0, 12.0), rect("in", [0.0, 5.0], 8.0, 6.0)] }),
+    );
+    feature(
+        "add_extrude",
+        "trench",
+        json!({ "profile": "frame", "distance_mm": 3, "direction": "reverse", "operation": "cut" }),
+    );
+    let features = run.part(part)["features"].clone();
+    let features = features.as_array().unwrap();
+    let mut dragged = Vec::new();
+    for id in ["base", "trench", "blind", "peg"] {
+        for size in sizes(json!({ "feature": id })) {
+            let Some(moves) = size["moves"].as_f64() else {
+                continue;
+            };
+            let face = &size["faces"][0];
+            let ask = json!({ "part": part, "what": "area", "refs": [{ "face": face }] });
+            let call = json!({ "tool": "measure", "input": ask });
+            let area = run.invoke("read_call", call).unwrap()["measure"]["area_mm2"].clone();
+            // The one that is named stands for all that move with it: a
+            // shape's other side, and each copy.
+            let own = size["field"].as_str().unwrap();
+            let sides = if own.starts_with("entities") { 2 } else { 1 };
+            let count = size["faces"].as_array().unwrap().len() * sides;
+            let (by, holder) = (0.5, size["feature"].as_str().unwrap());
+            let to = size["value"].as_f64().unwrap() + by;
+            let inputs = &features.iter().find(|f| f["id"] == holder).unwrap()["inputs"];
+            let set = json!({ "part": part, "id": holder, "set": with_field(inputs, own, to) });
+            let draft = run
+                .invoke(
+                    "edit_calls_preview",
+                    json!({ "calls": [{ "tool": "set_feature", "input": set }],
+                            "based_on": run.slices()["project"]["revision"] }),
+                )
+                .unwrap();
+            let grown = &draft["result"]["measure"]["volume_change_mm3"];
+            let grown = grown.as_f64().unwrap_or_else(|| panic!("{size}: {draft}"));
+            let wanted = moves * by * area.as_f64().unwrap() * count as f64;
+            assert!(
+                (grown - wanted).abs() < 0.12 * wanted.abs(),
+                "{size}: the part grows by {grown} mm³, not {wanted}"
+            );
+            dragged.push(format!("{holder} {}", size["name"].as_str().unwrap()));
+        }
+    }
+    assert_eq!(
+        dragged,
+        [
+            "base distance_mm",
+            "outline r.length_mm",
+            "outline r.width_mm",
+            "trench distance_mm",
+            "frame out.length_mm",
+            "frame out.width_mm",
+            "frame in.length_mm",
+            "frame in.width_mm",
+            "blind depth_mm",
+            "peg length_mm",
+        ]
+    );
+    run.stop();
+}

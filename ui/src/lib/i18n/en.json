@@ -915,7 +915,6 @@
   "size.scope": "Where the new value goes",
   "size.everywhere": "Change {name}, everywhere it is used",
   "size.here": "Change this size alone",
-  "size.drag": "Drag to change {what}, in steps of 0.5 mm",
   "selection.panel": "Selection",
   "selection.clear": "Clear the selection",
   "selection.face": "{part}: {name}",
