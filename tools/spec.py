@@ -16,8 +16,8 @@ not need.
     python3 tools/spec.py find "teardrop"   which sections hold these words, with an excerpt each
 
 A document is `pflichtenheft`, `architecture`, `appendix-a` or `appendix-b`.
-`section` prints an outline of a section over LONG characters, unless `--all`
-or `--with` is given.
+Of a section over LONG characters, `section` prints how each paragraph begins,
+or its headings alone, unless `--all` or `--with` is given.
 """
 
 from __future__ import annotations
@@ -39,6 +39,8 @@ FILES = {
 }
 # Characters a section may have before `section` prints its outline instead.
 LONG = 20_000
+# Characters an outline may have before the headings alone replace it.
+OUTLINE = 20_000
 # How much of a paragraph an outline or an excerpt shows.
 SHORT = 160
 
@@ -185,14 +187,27 @@ def show_section(wanted: str, documents: Sequence[str], words: Optional[str], wh
                 if words.casefold() in line.casefold():
                     yield f"\n{part.line + offset}: {line}"
     elif size > LONG and not whole:
-        yield "Its outline, by line. Print a part with --with \"<words>\", or everything with --all."
-        for part in parts:
-            for offset, line in enumerate(part.lines):
-                if line.strip() and not re.match(r"\|[ :|-]+\|\Z", line):
-                    yield f"{part.line + offset:>6} {line[:SHORT]}"
+        yield from outline(parts)
     else:
         for part in parts:
             yield from part.lines
+
+
+def outline(parts: Sequence[Section]) -> Iterator[str]:
+    """How each paragraph and row begins, or the headings alone where that is too long too."""
+    lines = [
+        f"{part.line + offset:>6} {line[:SHORT]}"
+        for part in parts
+        for offset, line in enumerate(part.lines)
+        if line.strip() and not re.match(r"\|[ :|-]+\|\Z", line)
+    ]
+    if len(parts) == 1 or sum(map(len, lines)) <= OUTLINE:
+        yield 'Its outline, by line. Print a part with --with "<words>", or everything with --all.'
+        yield from lines
+        return
+    yield 'Its headings. Print one by its line, such as `section ' + parts[1].where + '`, or a part with --with "<words>".'
+    for part in parts:
+        yield f"{part.line:>6} {part.lines[0]} ({part.size:,})"
 
 
 def excerpt(line: str, at: int, length: int) -> str:

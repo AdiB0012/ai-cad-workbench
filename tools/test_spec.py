@@ -44,6 +44,9 @@ What a test may do.
 """
 
 
+REAL_DOCS = spec.DOCS
+
+
 def run(*argv: str) -> str:
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
@@ -99,6 +102,21 @@ class Lookup(unittest.TestCase):
             some = run("section", "Data", "--with", "another ID")
         self.assertIn("8: - F-101 is another id.", some)
         self.assertNotIn("A folder holds", some)
+
+    def test_a_section_with_a_long_outline_shows_its_headings(self) -> None:
+        with mock.patch.object(spec, "LONG", 60), mock.patch.object(spec, "OUTLINE", 60):
+            out = run("section", "Data")
+        self.assertIn("Its headings", out)
+        self.assertRegex(out, r"5 ### Rules \(\d+\)")
+        self.assertNotIn("F-101", out)
+        self.assertIn("section docs/architecture.md:5", out)
+
+    def test_no_section_of_the_real_documents_floods_a_session(self) -> None:
+        with mock.patch.object(spec, "DOCS", REAL_DOCS):
+            everything = spec.load()
+            for section in everything:
+                size = len(run("section", section.where))
+                self.assertLess(size, 1.6 * spec.LONG, section.where)
 
     def test_find_names_the_sections_with_an_excerpt(self) -> None:
         out = run("find", "FOLDER")

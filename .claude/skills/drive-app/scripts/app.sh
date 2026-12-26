@@ -48,21 +48,31 @@ start() {
   run openbox openbox
   (cd "$root/ui" && run vite node node_modules/vite/bin/vite.js --port 5173 --strictPort)
   wait_for "the window's page" curl -sf http://localhost:5173/
+  # Requests and the model of an earlier start would read as this one's.
+  rm -rf "${out:?}/requests"
+  use_model "$replies"
   if [ -n "$replies" ]; then
     run model python3 "$here/stand_in_model.py" "$replies" "$out/requests"
-    use_model
   fi
   HOME="$out/home" GDK_SCALE=2 LIBGL_ALWAYS_SOFTWARE=1 ACW_PYTHON="$python" run app "$root/target/debug/acw-app"
   wait_for "the app's window" xdotool search --onlyvisible --name "AI CAD Workbench"
   echo "The app runs. Take a picture: $0 shot first"
 }
 
-use_model() { # the app's settings, with the stand-in as its model
+use_model() { # the app's settings, with the stand-in as its model, or without it when $1 is empty
   local id
   id=$(sed -n 's/^ *"identifier": "\(.*\)",*$/\1/p' "$root/crates/acw-app/tauri.conf.json")
-  python3 - "$out/home/.config/$id/settings.json" <<'P'
+  python3 - "$out/home/.config/$id/settings.json" "$1" <<'P'
 import json, pathlib, sys
 file = pathlib.Path(sys.argv[1])
+if not sys.argv[2]:
+    if file.exists():
+        settings = json.loads(file.read_text())
+        models = settings.get("models", {})
+        if models.get("openai_compatible", {}).get("model") == "stand-in:8b":
+            models["provider"] = None
+            file.write_text(json.dumps(settings))
+    sys.exit()
 file.parent.mkdir(parents=True, exist_ok=True)
 settings = json.loads(file.read_text()) if file.exists() else {"schema_version": 9, "local_only": False}
 models = settings.setdefault("models", {"anthropic": {"model": "claude-sonnet-5-5"}, "claude_code": {"model": "claude-sonnet-5-5"}})

@@ -30,7 +30,7 @@ How the owner wants agents to work. Only the owner changes this list.
 
 | | For a ticket | Setup that belongs to no ticket: documents, rules, tooling |
 | --- | --- | --- |
-| Branch | `ACW-<n>-<short-description>`, lowercase words with hyphens; a `claude/...` branch that a cloud session assigns keeps its name | `setup/<short-description>` |
+| Branch | `ACW-<n>-<short-description>`, lowercase words with hyphens. Also in a cloud session: a `claude/...` name it was given is not used | `setup/<short-description>` |
 | Pull request | `ACW-<n>: <what changes>`, with the requirement IDs, such as `ACW-25: named parameters with units (F-102)` | `Setup: <what changes>` |
 
 Commits cite the requirement IDs they implement. Product code always has a ticket.
@@ -46,7 +46,7 @@ Commits cite the requirement IDs they implement. Product code always has a ticke
 | What does a tool take and return? | Appendix A, `docs/appendix-a-tools.md`; the contract in `docs/architecture.md`, "Tool layer contract" |
 | What does a feature graph hold, and how are faces named? | Appendix B, `docs/appendix-b-feature-graph.md`; `docs/architecture.md`, "Geometry worker, feature graph and stable references" |
 | What does a term mean? | Spec section 12, "Glossary" |
-| What belongs to a ticket, what waits on the owner, and what did an agent choose for them? | The ticket in the Jira project `ACW`. Its closing comment has a part "For the owner" |
+| What belongs to a ticket, what waits on the owner, and what did an agent choose for them? | The ticket in the Jira project `ACW`. Its closing comment has a part "For the owner". Spike notes, fit-coupon results and logged hours go on their tickets |
 | What exists, and what comes next? | The code and `git log`. What comes next is the owner's call |
 
 - **Read before you build** every requirement and section the change touches or could contradict, and only those. The documents are far too long to read or grep whole, so ask for the part: `python3 tools/spec.py F-109 AD-17` prints the rows of these IDs and names the sections about them, and `section "<heading>"`, `find "<words>"` and `toc` do the rest. Ask for every ID in one call.
