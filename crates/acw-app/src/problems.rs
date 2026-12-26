@@ -379,7 +379,7 @@ const CALLED: [&str; 5] = [
 /// The other fields of the tools that take any text: ids, sizes and
 /// expressions. A sentence in one of them is left out all the same.
 #[cfg(test)]
-const PLAIN: [&str; 9] = [
+const PLAIN: [&str; 10] = [
     "component",
     "expr",
     "field",
@@ -389,6 +389,7 @@ const PLAIN: [&str; 9] = [
     "printer",
     "targets",
     "value",
+    "values",
 ];
 
 /// What `calls.log` keeps of an event.
