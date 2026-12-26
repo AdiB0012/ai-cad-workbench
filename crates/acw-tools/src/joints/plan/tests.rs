@@ -514,3 +514,39 @@ fn the_same_cut_gives_the_same_joint() {
         assert_eq!(tube.joint(kind), tube.joint(kind));
     }
 }
+
+#[test]
+fn a_place_with_an_end_that_leans_counts_once() {
+    // One place holds, with an end that leans and as it is drawn, and no
+    // screwdriver reaches the other one.
+    let probe = |solid, need| Probe {
+        piece: Piece::First,
+        at: [0.0, 0.0],
+        out: 0.0,
+        onward: false,
+        solid,
+        need,
+    };
+    let spot = |x: f64, need| Spot::plain([x, 0.0], [0.0, 1.0], vec![probe(true, need)]);
+    let leaning = Spot {
+        sloped: [Some(RunEnd::Start), Some(RunEnd::End)],
+        grows: 8.5,
+        ..spot(0.0, Need::Room)
+    };
+    let draft = Draft {
+        kind: Kind::Pins,
+        spots: vec![leaning, spot(0.0, Need::Room), spot(40.0, Need::Access)],
+        pick: Pick::Spread,
+        want: 2,
+        least: 2,
+        apart: 20.0,
+        lay: Lay::Pins { diameter: 3.0 },
+    };
+    assert_eq!(draft.settle(&[true, true, false]), Err(WhyNot::NoAccess));
+    // With both, the reason is the room between them.
+    let near = Draft {
+        apart: 80.0,
+        ..draft
+    };
+    assert_eq!(near.settle(&[true, true, true]), Err(WhyNot::NoRoom));
+}

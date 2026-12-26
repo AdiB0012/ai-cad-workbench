@@ -33,6 +33,10 @@ use super::section::{Cut, P, along, dot, left, len, sub};
 /// Places this close, in mm, are the same: a cut's outline is a chain of
 /// short lines, up to this far off a round wall.
 const SAME_MM: f64 = 0.05;
+/// How far over the plate a flat end the app draws may lie and still lie on
+/// it: what `roofs.py` allows there. Such an end stands where the joint puts
+/// it, not on a chain of lines.
+const ON_PLATE_MM: f64 = 1e-6;
 /// How much steeper than the limit a face may be by rounding, in degrees.
 const SLACK_DEG: f64 = 1e-3;
 /// Into how many lines an arc of a profile is cut.
@@ -301,7 +305,8 @@ fn hanging(made: &Made, cut: &Cut, lay: &Lay, closed: [bool; 2]) -> Result<Optio
                             .into_iter()
                             .filter_map(|end| {
                                 let slope = slope.as_ref().filter(|_| sloped == Some(end));
-                                Some(Close::new(end.sign(), *length, past?, slope))
+                                let trimmed = shape.runs_through();
+                                Some(Close::new(end.sign(), *length, past?, slope, trimmed))
                             })
                             .collect();
                         let stand = lay.stand(place(p.at), way(p.toward), *end == End::Plug);
@@ -347,7 +352,7 @@ fn hanging(made: &Made, cut: &Cut, lay: &Lay, closed: [bool; 2]) -> Result<Optio
                 .filter(|(_, closed)| *closed)
                 .map(|(end, _)| {
                     let slope = (*sloped == Some(end)).then_some(&slope);
-                    Close::new(end.sign() * over, long, size.extend_mm, slope)
+                    Close::new(end.sign() * over, long, size.extend_mm, slope, false)
                 })
                 .collect();
             // The profile lies across the run, which goes to the left of the
@@ -387,17 +392,20 @@ struct Close<'a> {
     /// How far from the run's middle its flat end lies, also where a slope
     /// takes the place of that.
     flat: f64,
+    /// How far over the plate it may lie and still lie on it.
+    near_mm: f64,
     slope: Option<&'a Sloped>,
 }
 
 impl<'a> Close<'a> {
     /// The end on `side` of a run `long` mm long: a flat one `past` its end,
-    /// or one that leans.
-    fn new(side: f64, long: f64, past: f64, slope: Option<&'a Sloped>) -> Self {
+    /// or one that leans. `trimmed` when the piece's own surface cuts it off.
+    fn new(side: f64, long: f64, past: f64, slope: Option<&'a Sloped>, trimmed: bool) -> Self {
         let past = if slope.is_some() { 0.0 } else { past };
         Self {
             side,
             flat: long / 2.0 + past,
+            near_mm: if trimmed { SAME_MM } else { ON_PLATE_MM },
             slope,
         }
     }
@@ -687,7 +695,7 @@ impl Stand {
                 .any(|plane| steep([1.0, plane.falls[0], plane.falls[1]])),
         };
         let corners = || profile.sides.iter().flat_map(|s| [s.from, s.to]);
-        let on_plate = || corners().all(|p| self.over(p, end.at(p)).abs() < SAME_MM);
+        let on_plate = || corners().all(|p| self.over(p, end.at(p)).abs() < end.near_mm);
         if !steep || on_plate() {
             return false;
         }

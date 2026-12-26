@@ -531,10 +531,10 @@ fn only_a_shape_with_a_tip_takes_one() {
 #[test]
 fn a_tab_and_a_lug_may_slope_to_their_wall() {
     let lug = plug(Shape::Lug, layout(Some(12.0), Some(4.5), Some(1.5)));
-    assert_eq!(lug.sloped(1.5).unwrap().extend_mm, 8.486);
+    assert_eq!(lug.sloped(1.5).unwrap().extend_mm, 10.986);
     let tab = plug(Shape::Tab, layout(Some(2.0), Some(10.0), Some(1.5)));
     let sloped = tab.sloped(1.5).unwrap();
-    assert_eq!((sloped.extend_mm, sloped.planes.len()), (12.2, 2));
+    assert_eq!((sloped.extend_mm, sloped.planes.len()), (14.7, 2));
     for shape in [Shape::Tongue, Shape::Finger, Shape::Lap] {
         assert!(!shape.slopes());
         let size = plug(shape, layout(Some(4.0), Some(4.0), None));

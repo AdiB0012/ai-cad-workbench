@@ -95,7 +95,7 @@ struct Spot {
     /// The end of the run that leans into the wall, on the first piece and on
     /// the second, each as its own piece sees it (F-504).
     sloped: [Option<RunEnd>; 2],
-    /// How much further along the wall the joint reaches with it.
+    /// How much further the joint reaches with it along the wall's surface.
     grows: f64,
     /// Whether the joint prints there on both pieces without support, as far
     /// as the place decides that.
@@ -960,7 +960,8 @@ fn tabs(walls: &[Wall], wall: f64, ask: &Ask<'_>) -> Draft {
     let (length, overlap) = (kind::TAB_LENGTH_MM, kind::TAB_OVERLAP_MM);
     let thickness = kind::tab_thickness_mm(ask.wall_mm);
     let reach = ask.gap_mm + thickness;
-    let slope = Sloped::tab(wall, wall + reach, overlap);
+    let slope = Sloped::tab(wall + reach, overlap);
+    let grows = slope.past_mm([wall, -overlap]);
     let spots = walls
         .iter()
         .filter(|w| straight(ask, w, wall, length, reach))
@@ -1023,7 +1024,7 @@ fn tabs(walls: &[Wall], wall: f64, ask: &Ask<'_>) -> Draft {
                     }
                 }
             };
-            spots(spot, stands, slope.extend_mm, |piece, sloped, probes| {
+            spots(spot, stands, grows, |piece, sloped, probes| {
                 if piece == Piece::First {
                     leaning(sloped, probes);
                 }
@@ -1052,6 +1053,7 @@ fn lugs(walls: &[Wall], wall: f64, heads: Piece, ask: &Ask<'_>) -> Draft {
     };
     let (length, reach) = (size.length_mm, size.reach_mm);
     let slope = Sloped::lug(wall, reach);
+    let grows = slope.past_mm([wall, 0.0]);
     let spots = walls
         .iter()
         .filter(|w| straight(ask, w, wall, length, reach))
@@ -1085,7 +1087,7 @@ fn lugs(walls: &[Wall], wall: f64, heads: Piece, ask: &Ask<'_>) -> Draft {
                 Some(standing(piece, w, wall, &lug, ask))
             });
             let spot = Spot::plain(along(w.at, w.out, -wall), w.out, probes);
-            spots(spot, stands, slope.extend_mm, |piece, sloped, probes| {
+            spots(spot, stands, grows, |piece, sloped, probes| {
                 let deep = if piece == Piece::First { first } else { second };
                 roots(piece, w, wall, sloped, (length, deep), &slope, probes);
             })
@@ -1223,8 +1225,9 @@ fn other_end(end: RunEnd) -> RunEnd {
 
 /// Probes for the end of a block `length` long and `deep` thick beside the
 /// wall that leans into it at `end`, in the cut's frame: the wall goes on
-/// behind it. What else stands there may run into the block, since it is the
-/// piece's own.
+/// behind it, as far as the block's root does, so that a wall that curves away
+/// leaves no more of the block in the open than its slope. What else stands
+/// there may run into the block, since it is the piece's own.
 fn roots(
     piece: Piece,
     w: &Wall,
@@ -1235,10 +1238,12 @@ fn roots(
     probes: &mut Vec<Probe>,
 ) {
     let side = if piece == Piece::First { -1.0 } else { 1.0 };
-    for part in [0.5, 1.0] {
-        let run = end.sign() * (length / 2.0 + part * slope.extend_mm);
-        let at = along(along(w.at, left(w.out), run), w.out, -wall);
-        for h in [0.5, deep] {
+    for h in [0.5, deep] {
+        // A plug's profile lies under the face in its own piece.
+        let past = slope.past_mm([0.0, -h]);
+        for part in [0.5, 1.0] {
+            let run = end.sign() * (length / 2.0 + part * past);
+            let at = along(along(w.at, left(w.out), run), w.out, -wall);
             probes.push(Probe {
                 piece,
                 at,
@@ -1254,6 +1259,14 @@ fn roots(
 /// The place `[out of the wall, along it]` from `at` on its surface.
 fn beside_wall(at: P, out: P, [away, run]: [f64; 2]) -> P {
     along(along(at, out, away), left(out), run)
+}
+
+/// Where the spots lie, each place once: one with an end that leans has a
+/// second spot right after it, as it is drawn.
+fn places(spots: &[&Spot]) -> Vec<P> {
+    let mut places: Vec<P> = spots.iter().map(|spot| spot.at).collect();
+    places.dedup();
+    places
 }
 
 impl Draft {
@@ -1292,7 +1305,7 @@ impl Draft {
             }
         }
         if picked.len() < self.least {
-            return Err(match missing.filter(|_| held.len() < self.least) {
+            return Err(match missing.filter(|_| places(&held).len() < self.least) {
                 Some(Need::Access) => WhyNot::NoAccess,
                 Some(Need::Depth) => WhyNot::NoDepth,
                 Some(Need::Room) | None => WhyNot::NoRoom,
@@ -1352,8 +1365,9 @@ impl Draft {
         }
         if picked.is_empty() {
             // One place, or room for one only: nearest to the middle of all.
-            let count = held.len() as f64;
-            let sum = held.iter().fold([0.0, 0.0], |s, p| along(s, p.at, 1.0));
+            let places = places(held);
+            let count = places.len() as f64;
+            let sum = places.iter().fold([0.0, 0.0], |s, at| along(s, *at, 1.0));
             let middle = [sum[0] / count, sum[1] / count];
             picked.extend(
                 held.iter()

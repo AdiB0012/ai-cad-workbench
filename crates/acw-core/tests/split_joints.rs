@@ -219,8 +219,9 @@ fn a_lugs_and_a_tabs_end_may_lean_into_the_wall() {
     let leans = feature(lug.clone(), &at);
     assert!(leans["points"][0].get("sloped").is_none());
     assert_eq!(leans["points"][1]["sloped"], "end");
-    // It grows by what the lean takes, 12 mm / sqrt(2).
-    assert_eq!(leans["slope"]["extend_mm"], json!(8.486));
+    // At the wall, 3 mm out, it grows by what the lean takes, 12 mm / sqrt(2).
+    // It is drawn past that, so that nothing of its flat end is left.
+    assert_eq!(leans["slope"]["extend_mm"], json!(12.486));
     assert_eq!(
         leans["slope"]["planes"],
         json!([{ "past_mm": 11.486, "falls": [1.0, 0.0] }])

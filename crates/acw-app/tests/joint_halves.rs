@@ -610,6 +610,11 @@ fn supports_are_foretold(
                 let needs = needs.as_array().unwrap().iter();
                 let need = needs.clone().find(|need| need["piece"] == json!(side));
                 assert_eq!(!new.is_empty(), need.is_some(), "{name}: {part}: {new:?}");
+                // No reason of the picker's stands for a wall that is too thin.
+                let thin = |found: &&Value| {
+                    ["min_wall", "smallest_feature"].contains(&found["check"].as_str().unwrap())
+                };
+                assert_eq!(new.iter().find(thin), None, "{name}: {part}");
                 if need.is_some_and(|need| need["turn_over"] == json!(true)) {
                     let (over, before) = turned;
                     lay(bench, part, over.as_ref().unwrap());
@@ -797,7 +802,9 @@ fn joints_from_wide_nozzles_leave_no_wall_too_thin() {
     };
     let cases = [
         (vec![plate.clone()], "+Y", 0.6),
-        (vec![plate], "+X", 0.6),
+        (vec![plate.clone()], "+X", 0.6),
+        // Its lugs come within a micrometre of the plate.
+        (vec![plate], "+Y", 0.8),
         (vec![thicker.clone()], "+Y", 0.8),
         (vec![thicker], "+X", 0.8),
         (section("block"), "+Z", 0.8),
@@ -806,6 +813,8 @@ fn joints_from_wide_nozzles_leave_no_wall_too_thin() {
         (section("block"), "+X", 0.8),
         (section("tub"), "+Z", 0.6),
         (section("tub"), "+Z", 0.8),
+        // Its surface curves away behind the end of a lug that leans.
+        (section("wing"), "+Y", 0.4),
     ];
     std::thread::scope(|scope| {
         for (section, up, nozzle_mm) in &cases {

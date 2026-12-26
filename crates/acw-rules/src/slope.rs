@@ -18,8 +18,9 @@
 
 use serde::{Deserialize, Serialize};
 
-/// The flat end of a dovetail's slot is drawn this far past its slope, so
-/// that no two faces meet on one line by accident.
+/// The flat end of a run is drawn this far past the furthest place its slope
+/// goes to, so that all of it is cut away and no two faces meet on one line
+/// by accident.
 const PAST_MM: f64 = 1.0;
 
 /// An end of a run.
@@ -80,24 +81,26 @@ impl Sloped {
 
     /// A lug's: it leans back from the wall. The lug grows by its reach
     /// through the root of two along the wall, so that a screw in its middle
-    /// keeps as much material on the slope's side as on the others.
+    /// keeps as much material on the slope's side as on the others. The slope
+    /// goes on inside the wall, down to the lug's root, so that none of its
+    /// flat end shows where the wall curves away.
     pub fn lug(wall_mm: f64, reach_mm: f64) -> Self {
-        let grows = up(reach_mm * std::f64::consts::FRAC_1_SQRT_2);
+        let past_mm = step(wall_mm + up(reach_mm * std::f64::consts::FRAC_1_SQRT_2));
         Self {
-            extend_mm: grows,
+            extend_mm: step(past_mm + PAST_MM),
             planes: vec![Plane {
-                past_mm: step(wall_mm + grows),
+                past_mm,
                 falls: [1.0, 0.0],
             }],
         }
     }
 
     /// A glue tab's: the strip that stands free of the other wall leans back
-    /// to the cut, and its root to the wall it grows from. The whole strip
-    /// stays as long as a flat one's.
-    pub fn tab(wall_mm: f64, outer_mm: f64, overlap_mm: f64) -> Self {
+    /// to the wall it grows from, as a lug does. The whole strip stays as long
+    /// as a flat one's.
+    pub fn tab(outer_mm: f64, overlap_mm: f64) -> Self {
         Self {
-            extend_mm: step(overlap_mm + outer_mm - wall_mm),
+            extend_mm: step(overlap_mm + outer_mm + PAST_MM),
             planes: vec![
                 Plane {
                     past_mm: step(overlap_mm),
@@ -156,8 +159,10 @@ mod tests {
     fn a_lug_keeps_half_its_reach_beside_the_screw_on_its_slope() {
         let sloped = Sloped::lug(1.5, 12.0);
         assert!(leans_45(&sloped));
-        assert_eq!(sloped.extend_mm, 8.486);
-        // At the wall it is as long as it is drawn, and the front ends short
+        // None of the flat end is left, down to the lug's root in the wall.
+        assert_eq!(sloped.extend_mm, 10.986);
+        assert!((sloped.past_mm([0.0, 0.0]) - 9.986).abs() < 1e-9);
+        // At the wall it goes past the flat end, and the front ends short
         // of the flat end.
         assert!((sloped.past_mm([1.5, 0.0]) - 8.486).abs() < 1e-9);
         assert!((sloped.past_mm([13.5, -4.5]) + 3.514).abs() < 1e-9);
@@ -171,13 +176,14 @@ mod tests {
     #[test]
     fn a_tab_leans_from_the_cut_and_from_its_wall() {
         // A 2 mm strip that keeps 0.2 mm from the other wall, 10 mm over it.
-        let sloped = Sloped::tab(1.5, 3.7, 10.0);
+        let sloped = Sloped::tab(3.7, 10.0);
         assert!(leans_45(&sloped));
-        assert_eq!(sloped.extend_mm, 12.2);
+        assert_eq!(sloped.extend_mm, 14.7);
         // Over the other piece it is never shorter than a flat one.
         assert!(sloped.past_mm([3.7, 10.0]).abs() < 1e-9);
         assert!((sloped.past_mm([1.7, 0.0]) - 10.0).abs() < 1e-9);
-        // Its root goes on along the wall it grows from.
+        // Its root goes on along the wall it grows from, and inside it.
+        assert!((sloped.past_mm([0.0, -10.0]) - 13.7).abs() < 1e-9);
         assert!((sloped.past_mm([1.5, -10.0]) - 12.2).abs() < 1e-9);
         assert!((sloped.past_mm([3.7, -10.0]) - 10.0).abs() < 1e-9);
     }

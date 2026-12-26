@@ -258,7 +258,7 @@ impl SplitSize {
         };
         match self.shape {
             Shape::Lug => Some(Sloped::lug(wall_mm, most(0) - wall_mm)),
-            Shape::Tab => Some(Sloped::tab(wall_mm, most(0), most(1))),
+            Shape::Tab => Some(Sloped::tab(most(0), most(1))),
             _ => None,
         }
     }
