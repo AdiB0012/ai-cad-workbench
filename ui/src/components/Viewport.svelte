@@ -649,7 +649,7 @@
   /** Ghost meshes that did not load, as `[part, why]`. */
   let ghostUnloaded = $state<[string, string][]>([]);
   /** What the cut of a body belongs to, in its name and its colour (F-109). */
-  const thing = (stand: Stand) => cutThing(stand, core.parts, core.meshes, core.bought);
+  const thing = (stand: Stand) => cutThing(stand, core.parts, core.meshes, core.bought, mapLimit !== null);
   $effect(() => {
     scene?.setPaints(new Map(stands.map((stand) => [stand.key, thing(stand).paint])));
   });

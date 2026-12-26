@@ -687,7 +687,6 @@ export class ViewportScene {
       // A collision in view is about two things: the faint ones beside them have no cut to look at.
       const model = this.shown().filter(([key]) => !clash || clash.things.some((keys) => keys.has(key)));
       for (const [key, { mesh, group, parsed, waiting, standard }] of model) {
-        const paint = this.paints.get(key) ?? (standard ? boughtPaint('component') : partPaint(0));
         const seeThrough = this.transparent || waiting || this.replaced.has(key) || clash !== null;
         bodies.push({
           key,
@@ -695,8 +694,7 @@ export class ViewportScene {
           geometry: mesh.geometry,
           matrix: group.matrixWorld,
           cover: () => this.coverOf(parsed),
-          // The overhang map has the colours for itself.
-          paint: this.overhang.shown && !standard ? { ...paint, color: 'plain' } : paint,
+          paint: this.paints.get(key) ?? (standard ? boughtPaint('component') : partPaint(0)),
           opacity: seeThrough ? SEE_THROUGH_CUT : 1,
           ghost: false,
         });

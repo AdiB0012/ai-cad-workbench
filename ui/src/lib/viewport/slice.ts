@@ -37,12 +37,12 @@ export function sliceOf(mesh: ParsedMesh, cover: Cover, normal: Vec3, at: number
   return { points: Float32Array.from(points), faces: Uint32Array.from(faces) };
 }
 
-/** Two directions on the plane across `normal`, each of length 1 and square to the other. The second runs up where the plane does. */
+/** Right and up on the plane across `normal` as someone sees them whom `normal` points at, each of length 1. The second runs up where the plane does. */
 export function onPlane(normal: Vec3): [Vec3, Vec3] {
   const [x, y, z] = normal;
   const level = Math.hypot(x, y);
-  // On a level plane, X runs right and Y up, as the top view shows them.
-  if (level < 1e-6) return [[1, 0, 0], [0, 1, 0]];
+  // On a level plane, Y runs up, as the top view shows it.
+  if (level < 1e-6) return [[Math.sign(z), 0, 0], [0, 1, 0]];
   const across: Vec3 = [-y / level, x / level, 0];
   // `normal` cross `across`.
   return [across, [0 - z * across[1], z * across[0], x * across[1] - y * across[0]]];

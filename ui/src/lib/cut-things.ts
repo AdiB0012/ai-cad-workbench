@@ -24,13 +24,14 @@ function featureOf({ part, handle }: Stand, meshes: PartMesh[]): string | null {
   return meshes.find((mesh) => mesh.part === part)?.bodies.find((body) => body.standard_part && body.handle === handle)?.body ?? null;
 }
 
-/** The thing the body `stand` shows a piece of. */
-export function cutThing(stand: Stand, parts: PartView[], meshes: PartMesh[], bought: Bought[]): CutThing {
+/** The thing the body `stand` shows a piece of. A `plain` part has no colour of its own, as on the overhang map, whose colours say how a face lies. */
+export function cutThing(stand: Stand, parts: PartView[], meshes: PartMesh[], bought: Bought[], plain = false): CutThing {
   const { part } = stand;
   const feature = stand.standard ? featureOf(stand, meshes) : null;
   if (!stand.standard || feature === null) {
     const index = parts.findIndex(({ id }) => id === part);
-    return { id: `part.${part}`, name: partName(part), paint: partPaint(Math.max(index, 0)), target: { part: { part } } };
+    const paint = partPaint(Math.max(index, 0));
+    return { id: `part.${part}`, name: partName(part), paint: plain ? { ...paint, color: 'plain' } : paint, target: { part: { part } } };
   }
   const target: SelectTarget = { features: [{ part, feature }] };
   const item = bought.find(({ at }) => at.some((where) => where.part === part && where.feature === feature))?.item;

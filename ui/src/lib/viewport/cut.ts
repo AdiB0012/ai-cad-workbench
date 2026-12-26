@@ -385,7 +385,8 @@ export class CutLayer {
     this.frame.visible = section !== null && !box.isEmpty();
     this.corners = null;
     if (!section || box.isEmpty()) return;
-    const [right, up] = onPlane(section.way);
+    // As the viewer sees them, who looks at the plane from the side it hides: the lines then run as beside their name in the panel.
+    const [right, up] = onPlane(intoHidden(section));
     const normal = new Vector3(...section.way);
     this.shared.uRight.value.set(...right);
     this.shared.uUp.value.set(...up);
