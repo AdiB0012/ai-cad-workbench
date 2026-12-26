@@ -339,7 +339,8 @@
   </div>
 {/snippet}
 
-<!-- A field as high as its text, so a long one shows whole. A webview that cannot size a field by its content keeps `rows`. -->
+<!-- A field as high as its text, so a long one shows whole. A webview that cannot size a field by its
+     content keeps `rows`, enough for every built-in text, and lets the user pull the field higher. -->
 {#snippet textField(field: Field, label: MessageKey, rows = 1)}
   <div class="field wide">
     <label for={`material-${field}`}>{t(label)}</label>
@@ -607,6 +608,15 @@
     field-sizing: content;
     resize: none;
     overflow-wrap: anywhere;
+  }
+  @supports not (field-sizing: content) {
+    .field textarea {
+      resize: vertical;
+    }
+  }
+  /* While the library database is not open, nothing can be typed. */
+  .field :is(input, textarea, select):disabled {
+    opacity: 0.5;
   }
   /* No choice is cut: one that is wider than the room beside its label goes below it. */
   .field:has(> select) {

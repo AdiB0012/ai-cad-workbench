@@ -175,6 +175,8 @@ test('without the library the built-in materials show and edits are off', async 
   await expect(settings(page).getByRole('alert').first()).toContainText('file is not a database');
   await expect(list(page).getByRole('button')).toHaveCount(7);
   await expect(form(page).getByLabel('Value')).toBeDisabled();
+  // Every field shows that it takes nothing now.
+  for (const name of ['Value', 'Based on', 'Load']) await expect(form(page).getByLabel(name)).toHaveCSS('opacity', '0.5');
   await expect(form(page).getByRole('button', { name: 'Add a copy' })).toBeDisabled();
   expect(errors).toEqual([]);
 });
