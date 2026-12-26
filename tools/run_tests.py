@@ -13,14 +13,20 @@ when CI runs it.
                                             any layer of the set is not built yet
 
 Each suite has a kind: `rust` (cargo), `kernel` (cargo with the geometry
-worker's Python), `python` (the worker's pytest, through uv), `ui` (npm in
-ui/) and `model` (with the worker's Python and a real model, whose key it
-needs and whose use costs money). `--kind rust,kernel` runs only those, as
-CI's jobs do; only the release's evaluation job runs `model`. Kernel and model
-suites take the Python that ACW_PYTHON names, or the runtime in
-target/python-runtime. It stages that runtime with workers/stage_runtime.py
-when there is none, or when the worker's code or locked packages changed
-since it was staged, as the installer would ship them.
+worker's Python), `slicer` (with that and a real slicer), `python` (the
+worker's pytest, through uv), `ui` (npm in ui/) and `model` (with the worker's
+Python and a real model, whose key it needs and whose use costs money).
+`--kind rust,kernel` runs only those, as CI's jobs do; only the release's
+evaluation job runs `model`. Kernel, slicer and model suites take the Python
+that ACW_PYTHON names, or the runtime in target/python-runtime. It stages that
+runtime with workers/stage_runtime.py when there is none, or when the worker's
+code or locked packages changed since it was staged, as the installer would
+ship them.
+
+Slicer suites run the program that ACW_SLICER names: Bambu Studio's or
+OrcaSlicer's, with the presets it ships beside it. Without one they download
+OrcaSlicer on 64-bit Linux (tools/stage_slicer.py) and are left out elsewhere:
+the unit layer slices with a stand-in on every system.
 
 A layer that is not built yet is pending. A run of the release set fails on
 one, and so does a run that names it, unless `--kind` narrows the run: then
@@ -51,6 +57,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterable, Optional, Sequence
 
+import stage_slicer
+
 ROOT = Path(__file__).resolve().parents[1]
 WORKERS = ROOT / "workers"
 UI = ROOT / "ui"
@@ -60,9 +68,12 @@ STAMP = "staged-from.txt"
 # Set in the tests' environment once the worker's Python is checked.
 PYTHON_SET = "ACW_TEST_PYTHON_CHECKED"
 
-KINDS = ("rust", "kernel", "python", "ui", "model")
+KINDS = ("rust", "kernel", "slicer", "python", "ui", "model")
 # The kinds that run with the geometry worker's Python.
-WITH_WORKER = ("kernel", "model")
+WITH_WORKER = ("kernel", "slicer", "model")
+# What IGNORED says of tests that a layer runs with the worker, by the kind of
+# the suite that runs them.
+IN_LAYERS = ("kernel", "slicer")
 COMMIT, RELEASE, WEEKLY = "commit", "release", "weekly"
 # What each set holds, by the `when` of its layers.
 SETS = {COMMIT: (COMMIT,), RELEASE: (COMMIT, RELEASE)}
@@ -76,6 +87,8 @@ UI_FLOWS = "ui-flows"
 # Targets with ignored tests, by name, and what those tests need:
 #   kernel  the geometry worker's Python; the layer that names the target
 #           runs them with it.
+#   slicer  the worker's Python and a slicer; the layer that names the target
+#           runs them with both.
 #   live    a real model and its key; the weekly live check runs them
 #           (.github/workflows/live-models.yml, and the live layer below).
 #   manual  something only a person can give; they run by hand (memory.md).
@@ -94,6 +107,7 @@ IGNORED = {
     "message_after_accept": "kernel",
     "placed_parts": "kernel",
     "problem_report": "kernel",
+    "print_time": "slicer",
     "live": "live",
     # Claude Code signed in with a Claude plan, or on this computer.
     "live_claude_code": "manual",
@@ -180,9 +194,9 @@ LAYERS: tuple[Layer, ...] = (
     ),
     Layer(
         "workflow",
-        "The Single part flow of spec section 2, a message beside running print checks (NF-05) and the evaluation suite's tasks, with a scripted model and the real worker",
+        "The Single part flow of spec section 2, a message beside running print checks (NF-05), what a part takes to print in a real slicer (F-510) and the evaluation suite's tasks, with a scripted model and the real worker",
         COMMIT,
-        rust=("workflow", "message_after_accept", "eval_tasks"),
+        rust=("workflow", "message_after_accept", "print_time", "eval_tasks"),
     ),
     Layer(
         "ui",
@@ -357,8 +371,8 @@ def check(layers: Sequence[Layer], repo: Repo) -> list[str]:
                 f"{where} has ignored tests that no layer runs: add {target.name!r} to IGNORED in "
                 "tools/run_tests.py, with what they need"
             )
-        elif need == "kernel" and target.name not in claimed:
-            problems.append(f"{where} has kernel tests, but no layer names the target {target.name}")
+        elif need in IN_LAYERS and target.name not in claimed:
+            problems.append(f"{where} has {need} tests, but no layer names the target {target.name}")
         elif need == "live" and not any(target.name in layer.ignored for layer in layers):
             problems.append(f"{where} has live tests, but no layer runs the target {target.name}")
     if repo.rust_read:
@@ -406,17 +420,19 @@ def suites(layer: Layer, layers: Sequence[Layer], repo: Repo) -> list[Suite]:
         test_args = tuple(a for n in present for a in ("--test", n))
         out.append(Suite(layer.name, f"rust-{layer.name}", "rust", ROOT, ((*CARGO_TEST, *test_args),)))
         with_ignored = {t.name for t in repo.targets if t.ignored}
-        kernel = [n for n in present if IGNORED.get(n) == "kernel" and n in with_ignored]
-        if kernel:
-            kernel_args = tuple(a for n in kernel for a in ("--test", n))
+        for kind in IN_LAYERS:
+            mine = [n for n in present if IGNORED.get(n) == kind and n in with_ignored]
+            if not mine:
+                continue
+            kind_args = tuple(a for n in mine for a in ("--test", n))
             out.append(
                 Suite(
                     layer.name,
-                    f"kernel-{layer.name}",
-                    "kernel",
+                    f"{kind}-{layer.name}",
+                    kind,
                     ROOT,
                     # The tests print their times, such as NF-02's rebuild.
-                    ((*CARGO_TEST, *kernel_args, "--", "--ignored", "--nocapture"),),
+                    ((*CARGO_TEST, *kind_args, "--", "--ignored", "--nocapture"),),
                 )
             )
     ignored = [n for n in layer.ignored if n in names]
@@ -434,7 +450,7 @@ def suites(layer: Layer, layers: Sequence[Layer], repo: Repo) -> list[Suite]:
             # once time out while loading.
             command = (*command, "--", "--workers=2")
         out.append(Suite(layer.name, name, kind, folder, (command,)))
-    order = {"rust": 0, "python": 1, "ui": 2, "kernel": 3, "model": 4}
+    order = {"rust": 0, "python": 1, "ui": 2, "kernel": 3, "slicer": 4, "model": 5}
     return sorted(out, key=lambda s: order[s.kind])
 
 
@@ -494,6 +510,16 @@ def worker_python() -> Path:
         subprocess.run(command, cwd=ROOT, check=True)
         stamp.write_text(wanted + "\n", encoding="utf-8")
     return staged
+
+
+def slicer_program() -> Optional[Path]:
+    """The slicer the tests run: the one ACW_SLICER names, or the pinned one,
+    downloaded once. None where neither is to be had."""
+    named = os.environ.get("ACW_SLICER")
+    if named:
+        # cargo test runs in each crate's folder.
+        return Path(named).absolute()
+    return stage_slicer.stage() if stage_slicer.supported() else None
 
 
 def program(argv: Sequence[str]) -> list[str]:
@@ -560,16 +586,22 @@ def list_layers(repo: Repo) -> None:
 
 
 def prepare(suite: Suite, env: dict[str, str]) -> Optional[Result]:
-    """Gets what `suite` needs: the UI's packages, or the worker's Python in
-    `env`. A failed result when that does not work, else None."""
+    """Gets what `suite` needs: the UI's packages, or the worker's Python and
+    a slicer in `env`. A result when the suite cannot run: failed, or left
+    out where there is no slicer to run it with. Else None."""
     try:
         if suite.kind == "ui" and not (UI / "node_modules").is_dir():
             print("\n== installing the UI's packages: npm ci", flush=True)
             subprocess.run(program(("npm", "ci")), cwd=UI, check=True)
+        if suite.kind == "slicer":
+            slicer = slicer_program()
+            if slicer is None:
+                return Result(suite.layer, suite.name, "left out", note="ACW_SLICER names no slicer")
+            env["ACW_SLICER"] = str(slicer)
         if suite.kind in WITH_WORKER and PYTHON_SET not in env:
             env["ACW_PYTHON"] = str(worker_python())
             env[PYTHON_SET] = "1"
-    except (subprocess.CalledProcessError, FileNotFoundError) as err:
+    except (subprocess.CalledProcessError, OSError) as err:
         return Result(suite.layer, suite.name, "failed", note=f"could not prepare: {err}")
     return None
 
@@ -586,7 +618,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     kinds = {k for k in args.kind.split(",") if k}
     if kinds - set(KINDS):
         parser.error(f"unknown kind: {', '.join(sorted(kinds - set(KINDS)))}")
-    repo = read_repo(rust=not kinds or bool(kinds & {"rust", "kernel"}))
+    repo = read_repo(rust=not kinds or bool(kinds & {"rust", *IN_LAYERS}))
     problems = check(LAYERS, repo)
     if args.list:
         list_layers(repo)

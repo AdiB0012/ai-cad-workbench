@@ -168,6 +168,40 @@ class Suites(FakeIgnored):
         self.assertIn("rust-golden", suites)
         self.assertNotIn("kernel-golden", suites)
 
+    def test_slicer_targets_run_apart_from_the_kernel_s(self) -> None:
+        layers = (Layer("golden", "golden", COMMIT, rust=("rebuild", "print_time")),)
+        found = repo(target("rebuild", ignored=True), target("print_time", ignored=True))
+        with mock.patch.dict(run_tests.IGNORED, {"print_time": "slicer"}):
+            suites = {suite.name: suite for suite in run_tests.suites(layers[0], layers, found)}
+        self.assertEqual(list(suites), ["rust-golden", "kernel-golden", "slicer-golden"])
+        self.assertEqual(suites["slicer-golden"].kind, "slicer")
+        self.assertEqual(
+            suites["slicer-golden"].commands,
+            ((*run_tests.CARGO_TEST, "--test", "print_time", "--", "--ignored", "--nocapture"),),
+        )
+        self.assertNotIn("print_time", suites["kernel-golden"].commands[0])
+
+    def test_a_slicer_suite_takes_the_named_slicer_or_the_pinned_one(self) -> None:
+        suite = run_tests.Suite("workflow", "slicer-workflow", "slicer", ROOT, ())
+
+        def prepared(named: dict[str, str], supported: bool) -> tuple[object, str]:
+            env = {run_tests.PYTHON_SET: "1"}
+            pinned = Path("/slicer/app/orca-slicer")
+            with (
+                mock.patch.dict(os.environ, named, clear=True),
+                mock.patch.object(run_tests.stage_slicer, "supported", return_value=supported),
+                mock.patch.object(run_tests.stage_slicer, "stage", return_value=pinned),
+            ):
+                result = run_tests.prepare(suite, env)
+            return result, env.get("ACW_SLICER", "")
+
+        own = str(Path("bambu-studio").absolute())
+        self.assertEqual(prepared({"ACW_SLICER": "bambu-studio"}, False), (None, own))
+        self.assertEqual(prepared({}, True), (None, str(Path("/slicer/app/orca-slicer"))))
+        # Elsewhere the suite is left out, and that fails no run.
+        result, slicer = prepared({}, False)
+        self.assertEqual((result.status, slicer), ("left out", ""))
+
     def test_the_ui_flows_take_two_windows_at_once_with_an_installed_chrome_on_windows(self) -> None:
         ui = (Layer("ui", "ui", COMMIT, extra=((run_tests.UI_FLOWS, "ui", run_tests.UI, ("npm", "run", "test:ui")),)),)
 
@@ -192,7 +226,7 @@ class Suites(FakeIgnored):
         claimed = [name for layer in run_tests.LAYERS for name in layer.rust]
         self.assertEqual(len(claimed), len(set(claimed)))
         for name, need in run_tests.IGNORED.items():
-            self.assertIn(need, ("kernel", "live", "manual"), name)
+            self.assertIn(need, ("kernel", "slicer", "live", "manual"), name)
 
 
 class Files(unittest.TestCase):
