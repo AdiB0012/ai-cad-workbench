@@ -615,6 +615,17 @@
     // The forms of the right-click menu and of Assemble mode.
     if (menu.form !== null || view.layoutForm !== null) framing.begin();
   });
+  // An edit in a list, an undo and a redo have no such start. What a build,
+  // a form or a preview did to the model counts from theirs.
+  const underWay = $derived(
+    buildOf !== null || core.pendingChange !== null || previewedFix !== null || menu.bar !== null || menu.form !== null || view.layoutForm !== null,
+  );
+  let wasUnderWay = false;
+  $effect.pre(() => {
+    void core.project?.revision;
+    if (!underWay && !wasUnderWay) framing.edited();
+    wasUnderWay = underWay;
+  });
 
   /**
    * The ghost's meshes have a loader of their own, as each loader keeps one
@@ -638,17 +649,22 @@
   /**
    * The bodies that hid what a change shows when it came: they stay
    * see-through until it is decided, wherever the user looks from (F-205).
+   * Another mode stands the parts elsewhere, so it asks again.
    */
   let aside = $state.raw<ReadonlySet<string>>(NONE);
+  const ghostWaits = $derived(drafted !== null);
   $effect.pre(() => {
-    if (drafted === null) aside = NONE;
+    void [ghostWaits, view.mode];
+    aside = NONE;
   });
+  /** The mode the ghost in the scene was put there for. Its parts and the model's come by themselves after a switch. */
+  let ghostMode: typeof sceneMode | null = null;
   /** Print prep and Analyze mode show the parts a change is about alone. */
   const besideOthers = (mode: string) => mode === 'design' || mode === 'assemble';
 
   /** Takes the bodies aside that hide a part of the ghost from where the view looks now. */
   function stepAside(current: ViewportScene): void {
-    if (drafted === null || !besideOthers(sceneMode)) return;
+    if (drafted === null || !besideOthers(sceneMode) || ghostMode !== sceneMode || sceneMode !== view.mode) return;
     const hidden = hiddenParts();
     const through = new Set([...replaced, ...aside]);
     const parts = [...new Set(inGhost.map((s) => s.part))].filter((part) => !hidden.has(part));
@@ -1028,6 +1044,7 @@
   $effect(() => {
     const current = scene;
     const now = ghost;
+    const mode = view.mode;
     if (!current) {
       return;
     }
@@ -1038,6 +1055,7 @@
       const held = heldBy(current);
       current.setGhost(sceneBodies(now.stands, loaded.bodies));
       inGhost = now.stands;
+      ghostMode = mode;
       ghostUnloaded = loaded.failed;
       followShown(current);
       fitCompared(current);

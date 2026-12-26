@@ -5,8 +5,14 @@
 // says which parts to frame and moves no camera, so it can be tested
 // without WebGL.
 
-/** Whether all of `parts` that shows is inside the picture. */
+/** Whether the picture holds a box around all of `parts` that shows. */
 export type Whole = (parts: string[]) => boolean;
+
+/**
+ * Whether the picture cuts one of `parts`. A box around several has corners
+ * further out than any of them, so each is asked about by itself.
+ */
+const cuts = (parts: string[], whole: Whole) => parts.some((part) => !whole([part]));
 
 export class Framing {
   /** The parts the model has a shape of. */
@@ -49,6 +55,15 @@ export class Framing {
         this.seen.delete(part);
       }
     }
+  }
+
+  /**
+   * The model got a new revision, and no build, form or preview was under
+   * way: an edit by hand, an undo or a redo. It starts and ends at once, so
+   * what the user did with the view before does not count.
+   */
+  edited(): void {
+    this.moved = false;
   }
 
   /** The user turned, moved or zoomed the view, or picked one: it stays there. */
@@ -120,7 +135,7 @@ export class Framing {
     const parts = this.framed.filter((part) => this.opening || drafted.includes(part));
     if (!this.placed && parts.length > 0 && !whole(parts)) return parts;
     const altered = held.filter((part) => this.ghost.has(part) && this.model.has(part));
-    return altered.length === 0 || whole(altered) ? [] : this.outgrown(held, whole);
+    return cuts(altered, whole) ? this.outgrown(held, whole) : [];
   }
 
   /**
@@ -131,7 +146,7 @@ export class Framing {
    * before, such as one close to a hole.
    */
   private outgrown(held: string[], whole: Whole): string[] {
-    if (this.moved || held.length === 0 || whole(held)) return [];
+    if (this.moved || !cuts(held, whole)) return [];
     this.fitted();
     this.framed = held;
     return held;
@@ -143,16 +158,16 @@ export class Framing {
   }
 
   /**
-   * Of `parts`, those to frame: all of them when one was never seen and
-   * `free` says that the view is not the user's. After that only while the
-   * view is as the app left it, and only when they outgrow it, as while the
-   * user types a size. So the view does not jump with every value.
+   * Of `parts`, those to frame while `free` says that the view is not the
+   * user's: all of them when one was never seen. After that only when they
+   * do not fit the picture, as while the user types a size or when a
+   * rejected part comes again. So the view does not jump with every value.
    */
   private next(parts: string[], free: boolean, whole: Whole): string[] {
     if (parts.length === 0) return [];
     const unseen = parts.some((part) => !this.seen.has(part));
     for (const part of parts) this.seen.add(part);
-    if (!(unseen && free) && (this.placed || whole(parts))) return [];
+    if (!free || (!unseen && whole(parts))) return [];
     this.fitted();
     this.framed = parts;
     return parts;

@@ -167,7 +167,7 @@ test('the preview shows whole beside the assistant, whose panel opens with it', 
   await expect.poll(() => takes(page, firstPart(900, 60, 20))).toBeLessThan(1);
 });
 
-test('a new part beside others is framed once, and a later preview moves nothing', async ({ page }) => {
+test('a new part beside others is framed once, and a later preview only when it does not fit', async ({ page }) => {
   await open(page);
   await page.evaluate(() => window.__acwMockCore?.pickFolder('/projects/racer'));
   await project(page).getByRole('button', { name: 'Open project…' }).click();
@@ -186,11 +186,16 @@ test('a new part beside others is framed once, and a later preview moves nothing
   await change(page).getByRole('button', { name: 'Reject' }).click();
   await expect(canvas(page)).toHaveAttribute('data-ghost', '0');
   expect(await camera(page)).toEqual(placed);
+  await plan(page, 'washer', [10, 10, 2]);
+  await build(page);
+  await finish(page);
+  await frames(page);
+  expect(await camera(page)).toEqual(placed);
+  await decide(page, 'Reject');
   await plan(page, 'washer', [80, 80, 2]);
   await build(page);
   await finish(page);
-  await page.waitForTimeout(100);
-  expect(await camera(page)).toEqual(placed);
+  await expect.poll(() => takes(page, corners(80, 80, 2))).toBeLessThan(1);
 });
 
 test('the shape form frames the first shape and follows it while its sizes grow', async ({ page }) => {
@@ -432,6 +437,31 @@ test('parts that hide little of a preview stay solid, and a hidden one that show
   await expect(canvas(page)).toHaveAttribute('data-aside', '4');
 });
 
+test('another mode asks anew which parts hide a change that waits, once its own parts stand there', async ({ page }) => {
+  await openRacer(page);
+  const lower: Call[] = [{ tool: 'set_feature', input: { part: 'nose', id: 'body', set: { distance_mm: 30 } } }];
+  await page.keyboard.press('Control+2');
+  await expect(canvas(page)).toHaveAttribute('data-bodies', '7');
+  await assistant(page).getByRole('tab', { name: 'Assistant' }).click();
+  await preview(page, 'nose', lower);
+  await expect(canvas(page)).toHaveAttribute('data-ghost', '1');
+  // At its place the nose is in plain sight, and in Design mode it lies in the others.
+  await expect(canvas(page)).toHaveAttribute('data-aside', '0');
+  await page.keyboard.press('Control+1');
+  await expect(canvas(page)).toHaveAttribute('data-bodies', '4');
+  await expect(canvas(page)).not.toHaveAttribute('data-aside', '0');
+  const design = await canvas(page).getAttribute('data-aside');
+  await page.keyboard.press('Control+2');
+  await expect(canvas(page)).toHaveAttribute('data-bodies', '7');
+  await expect(canvas(page)).toHaveAttribute('data-aside', '0');
+  await frames(page);
+  await expect(canvas(page)).toHaveAttribute('data-aside', '0');
+  await page.keyboard.press('Control+3');
+  await page.keyboard.press('Control+1');
+  await expect(canvas(page)).toHaveAttribute('data-bodies', '4');
+  await expect(canvas(page)).toHaveAttribute('data-aside', design!);
+});
+
 test('Print prep and Analyze show their parts solid while a change waits inside them', async ({ page }) => {
   await openRacer(page);
   const pictures = async () => {
@@ -588,4 +618,50 @@ test('a longer wheelbase that pushes the wheels out of the picture takes the vie
   await expect.poll(front).toBeGreaterThan(1900);
   await frames(page);
   expect(await camera(page)).toEqual(turned);
+});
+
+test('a redo takes the view along though the user turned it before (F-111)', async ({ page }) => {
+  await openRacer(page);
+  await page.keyboard.press('Control+2');
+  await expect(canvas(page)).toHaveAttribute('data-bodies', '7');
+  await page.locator('[data-layout-parameter]').getByRole('button', { name: /^wheelbase / }).click();
+  const card = page.locator('.layout').getByRole('group', { name: 'wheelbase', exact: true });
+  await card.getByLabel('Value', { exact: true }).fill('1500 mm');
+  await page.keyboard.press('Enter');
+  const front = () => page.evaluate(() => window.__acwScene!.extent('x')![1]);
+  await expect.poll(front).toBeGreaterThan(700);
+  await expect(card).toHaveCount(0);
+  await page.keyboard.press('Control+z');
+  await expect.poll(front).toBeLessThan(700);
+  await page.keyboard.press('f');
+  await orbit(page, 40, 10);
+  await page.keyboard.press('Control+Shift+z');
+  await expect.poll(front).toBeGreaterThan(700);
+  const wheels = [-750, 750].flatMap((x) => [-140, 140].map((y): Point => [x, y, 45]));
+  await expect.poll(() => takes(page, wheels)).toBeLessThan(1);
+});
+
+test('a view that holds each part, but not a box around them all, stays when one of them changes', async ({ page }) => {
+  await openRacer(page);
+  const parts: Point[][] = await page.evaluate(() => {
+    const scene = window.__acwScene! as unknown as { bodies: Map<string, { parsed: { positions: Float32Array } }> };
+    return [...scene.bodies.values()].map(({ parsed: { positions } }) =>
+      Array.from({ length: positions.length / 3 }, (_, i) => [positions[3 * i]!, positions[3 * i + 1]!, positions[3 * i + 2]!] as [number, number, number]),
+    );
+  });
+  const all = parts.flat();
+  const range = (axis: number) => [Math.min(...all.map((p) => p[axis]!)), Math.max(...all.map((p) => p[axis]!))];
+  const around = range(0).flatMap((x) => range(1).flatMap((y) => range(2).map((z): Point => [x, y, z])));
+  await canvas(page).hover();
+  for (let step = 0; step < 60 && (await takes(page, around)) < 1.01; step += 1) {
+    await page.mouse.wheel(0, -40);
+    await frames(page);
+  }
+  expect(await takes(page, around)).toBeGreaterThan(1.01);
+  expect(await takes(page, all)).toBeLessThan(1);
+  const near = await camera(page);
+  await preview(page, 'nose', [{ tool: 'set_feature', input: { part: 'nose', id: 'body', set: { distance_mm: 1 } } }]);
+  await expect(canvas(page)).toHaveAttribute('data-ghost', '1');
+  await frames(page);
+  expect(await camera(page)).toEqual(near);
 });
