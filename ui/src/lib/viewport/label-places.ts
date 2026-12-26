@@ -15,8 +15,8 @@ export interface Rect {
   height: number;
 }
 
-/** What a label speaks of: a picked name, a changed size or a finding. */
-export type LabelKind = 'name' | 'size' | 'sign';
+/** What a label speaks of: a picked name, a changed size, a finding, or a size to change. */
+export type LabelKind = 'name' | 'size' | 'sign' | 'own';
 
 export interface Wanted {
   kind: LabelKind;
@@ -27,7 +27,7 @@ export interface Wanted {
 }
 
 /** Where each kind stands when the spot lies in the middle of the model, as the mockups draw them. */
-const TOWARDS: Record<LabelKind, Point> = { name: [-0.81, 0.59], size: [0.79, 0.61], sign: [0.74, -0.67] };
+const TOWARDS: Record<LabelKind, Point> = { name: [-0.81, 0.59], size: [0.79, 0.61], sign: [0.74, -0.67], own: [0.79, 0.61] };
 
 /** How far from its spot a label's edge may stand. */
 const DISTANCES = [34, 56, 82, 116];
@@ -76,6 +76,41 @@ export function placeLabels(wanted: Wanted[], size: Point, taken: Rect[], middle
     }
     return null;
   });
+}
+
+/** How far beside the model a field stands, in pixels. */
+const BESIDE = 24;
+
+/**
+ * Where the field of a size of `size` pixels opens: beside `model`, which it
+ * would else cover while the user looks at what changes there, on the side
+ * nearest to `spot`. `null` when no side has the room, on a canvas of `room`
+ * whose panels are `taken`.
+ */
+export function placeBeside(spot: Point, size: Point, room: Point, taken: Rect[], model: Rect): Rect | null {
+  const [width, height] = size;
+  const [right, bottom] = [model.left + model.width, model.top + model.height];
+  const [across, down] = [spot[0] - width / 2, spot[1] - height / 2];
+  const sides: Point[] = [
+    [right + BESIDE, down],
+    [model.left - BESIDE - width, down],
+    [across, bottom + BESIDE],
+    [across, model.top - BESIDE - height],
+  ];
+  const boxes = sides
+    .map(([left, top]) => heldIn({ left, top, width, height }, room))
+    .filter((box) => !overlap(box, model) && !taken.some((other) => overlap(wider(box, AIR), other)));
+  const away = (box: Rect) => {
+    const [x, y] = lineEnd(spot, box);
+    return Math.hypot(x - spot[0], y - spot[1]);
+  };
+  return boxes.sort((a, b) => away(a) - away(b))[0] ?? null;
+}
+
+/** `box` moved so far that it stands on a canvas of `size`; one that is larger begins at its top left. */
+export function heldIn(box: Rect, size: Point): Rect {
+  const held = (at: number, length: number, room: number) => Math.max(EDGE, Math.min(at, room - EDGE - length));
+  return { ...box, left: held(box.left, box.width, size[0]), top: held(box.top, box.height, size[1]) };
 }
 
 /** The end of the line from `spot` at the label in `box`: where it meets the box's edge. */

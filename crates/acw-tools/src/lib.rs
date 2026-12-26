@@ -37,6 +37,7 @@ pub mod mass;
 mod mounting;
 pub mod naming;
 mod numbers;
+pub mod on_model;
 pub mod orientation;
 pub mod parameter;
 pub mod policy;

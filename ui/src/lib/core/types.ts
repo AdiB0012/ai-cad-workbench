@@ -1287,6 +1287,22 @@ export interface SizeChange {
   faces: string[];
 }
 
+/** A size of the saved model beside what the user picked, for a click to change it there (F-107, F-109). */
+export interface ModelSize {
+  /** The feature that holds it: the picked one, or the sketch it is made from. */
+  feature: string;
+  /** The size as the rebuild names it, such as `distance_mm` or `outline.width_mm`. */
+  name: string;
+  value: number;
+  unit: 'mm' | 'deg';
+  /** The names of the faces it acts at, the picked one first. */
+  faces: string[];
+  /** Where the feature's inputs hold it, such as `entities[outline].rect.width_mm`; `null` for one the rules engine worked out (F-503). */
+  field: string | null;
+  /** How far a flat face of these moves along its own normal for each millimetre the size grows; `null` where none moves straight. */
+  moves: number | null;
+}
+
 /** Why a part has no mass (F-600). */
 export type MissingMass =
   /** Its rebuild is still to come. */
@@ -2936,6 +2952,8 @@ export interface Commands {
   selection_clear: { args: NoArgs; result: Applied };
   /** A read tool on the committed model, such as `measure` (F-109); it changes nothing. */
   read_call: { args: { tool: string; input: unknown }; result: EditResult };
+  /** The sizes of what `reference` names in `part` of the committed model, as the selection names it (F-107, F-109). It waits for no other command. */
+  model_sizes: { args: { part: string; reference: NonNullable<Selected['reference']> }; result: ModelSize[] };
   /**
    * An export tool, such as `export`, on the committed model: it writes a
    * file to the project's `exports/` and names it (F-702). `label` names the

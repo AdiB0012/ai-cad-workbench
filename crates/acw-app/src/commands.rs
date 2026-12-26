@@ -16,6 +16,7 @@ use tauri_plugin_dialog::DialogExt;
 
 use acw_agent::{Cause, Limit, MAX_IMAGE_BYTES, Outcome};
 use acw_gateway::Provider;
+use acw_tools::on_model::ModelSize;
 use acw_tools::timeline::Page;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
@@ -1823,6 +1824,19 @@ pub async fn read_call<R: Runtime>(
     .await
     .map_err(|err| Failure::new("io", err.to_string()))?
     .map(|(result, _)| result)
+}
+
+/// The sizes the view writes on the committed model beside what the user
+/// picked there: `reference` names it in `part`, as the selection does
+/// (ACW-151; F-109). It changes nothing.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn model_sizes(
+    bench: State<'_, Bench>,
+    part: String,
+    reference: Value,
+) -> Result<Vec<ModelSize>, Failure> {
+    let bench = bench.inner().clone();
+    blocking(move || bench.read(|wb| wb.model_sizes(&part, &reference))).await
 }
 
 /// An export tool on the committed model, such as `export` (F-702): it
