@@ -19,6 +19,9 @@ toml = "1.2.3"
 
 [dev-dependencies]
 tempfile = "3.27.0"
+# A 3MF is a zip file: the test with a real PrusaSlicer writes one. In the
+# tree through acw-app.
+zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [[bin]]
 # A stand-in for a slicer: it writes down the arguments it was started

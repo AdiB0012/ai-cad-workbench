@@ -1,0 +1,58 @@
+{
+  "name": "Test vendor",
+  "version": "01.00.00.00",
+  "machine_list": [
+    {
+      "name": "machine_common",
+      "sub_path": "machine/machine_common.json"
+    },
+    {
+      "name": "Bambu Lab P1S 0.4 nozzle",
+      "sub_path": "machine/Bambu Lab P1S 0.4 nozzle.json"
+    },
+    {
+      "name": "Bambu Lab P1P 0.4 nozzle",
+      "sub_path": "machine/Bambu Lab P1P 0.4 nozzle.json"
+    }
+  ],
+  "process_list": [
+    {
+      "name": "process_common",
+      "sub_path": "process/process_common.json"
+    },
+    {
+      "name": "0.20mm Test @P1S",
+      "sub_path": "process/0.20mm Test @P1S.json"
+    }
+  ],
+  "filament_list": [
+    {
+      "name": "filament_common",
+      "sub_path": "filament/filament_common.json"
+    },
+    {
+      "name": "Bambu PLA Basic @base",
+      "sub_path": "filament/Bambu PLA Basic @base.json"
+    },
+    {
+      "name": "Bambu PLA Basic @P1P",
+      "sub_path": "filament/Bambu PLA Basic @P1P.json"
+    },
+    {
+      "name": "Bambu PLA Basic @P1S",
+      "sub_path": "filament/Bambu PLA Basic @P1S.json"
+    },
+    {
+      "name": "Bambu PETG Basic @P1P",
+      "sub_path": "filament/Bambu PETG Basic @P1P.json"
+    },
+    {
+      "name": "Generic PETG",
+      "sub_path": "filament/Generic PETG.json"
+    },
+    {
+      "name": "Generic TPU",
+      "sub_path": "filament/Generic TPU.json"
+    }
+  ]
+}

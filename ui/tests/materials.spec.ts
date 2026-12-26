@@ -264,10 +264,10 @@ for (const [language, theme] of [
       // Every group shows its fields, and none is red for want of a number.
       for (const box of await dialog.getByRole('checkbox').all()) await box.check();
       const fields = dialog.locator('.form :is(input:not([type="checkbox"]), textarea, select)');
-      await expect(fields).toHaveCount(12);
+      await expect(fields).toHaveCount(14);
       const empty = dialog.locator('.form input[aria-invalid="true"]');
       while ((await empty.count()) > 0) await empty.first().fill('1.5');
-      expect(await looks(fields)).toEqual(Array(12).fill(other));
+      expect(await looks(fields)).toEqual(Array(14).fill(other));
       expect(await cutOff(page), id).toEqual([]);
     }
     expect(errors).toEqual([]);

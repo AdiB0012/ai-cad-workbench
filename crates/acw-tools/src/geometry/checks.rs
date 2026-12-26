@@ -357,6 +357,8 @@ impl Gate {
                 .forget_failures(&version, |failed| !failed.lasting);
             self.ways
                 .forget_failures(&version, |failed| !failed.lasting);
+            self.files
+                .forget_failures(&version, |failed| !failed.lasting);
         }
     }
 

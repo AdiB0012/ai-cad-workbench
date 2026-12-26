@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { Frame, MadeFor, Pose, PreviewView, Weight } from './core';
+import type { Frame, MadeFor, PartSlicing, Pose, PreviewView, SlicedPart, Weight } from './core';
 import type { MessageKey } from './i18n/index.svelte';
 import { previewRows } from './preview';
 
@@ -7,7 +7,7 @@ import { previewRows } from './preview';
 const t = (key: MessageKey, params: Record<string, string | number> = {}) =>
   Object.keys(params).length === 0 ? key : `${key}(${Object.values(params).join(',')})`;
 
-const EMPTY: PreviewView = { parameters: [], targets: [], parts: [], swings: [], sizes: [], meshes: [], skeleton: [], places: [], plates: [], checks: [] };
+const EMPTY: PreviewView = { parameters: [], targets: [], parts: [], swings: [], sizes: [], meshes: [], skeleton: [], places: [], plates: [], checks: [], slicing: [] };
 
 function weight(mass_g: number, material = 'PETG'): Weight {
   return {
@@ -145,6 +145,64 @@ describe('the preview list (F-205)', () => {
       { label: 'preview.volume(Plate)', before: 'preview.cm3(9.60)', after: 'preview.cm3(16.80)', note: null },
       { label: 'preview.volume(Gear)', before: 'preview.cm3(10.00)', after: 'preview.cm3(9.90)', note: null },
     ]);
+  });
+
+  it('says what the change adds to the print, once the slicer worked out both sides (F-510)', () => {
+    const box = { size_mm: [60, 40, 4] as [number, number, number], min_mm: [0, 0, 0] as [number, number, number], volume_mm3: 9600, weight: null };
+    const part = { part: 'mount', name: 'Mount', change: 'changed' as const, fields: [], features: [], before: box, after: box };
+    const waits: PartSlicing = { part: 'mount', supports: false, sliced: null, not_sliced: null };
+    const takes = (time_s: number, grams: number, also: Partial<SlicedPart> = {}): PartSlicing => ({
+      ...waits,
+      sliced: {
+        time_s,
+        grams,
+        support_grams: 0,
+        support_cm3: 0,
+        profile: { slicer: 'orcaslicer', printer: 'P1S', process: 'Standard', filament: 'PLA', layer_height_mm: 0.2, adjusted: false },
+        cost: null,
+        ...also,
+      },
+    });
+    const rows = (before: PartSlicing[], after: PartSlicing[], was: typeof part | null = part) =>
+      previewRows({ ...EMPTY, parts: [{ ...part, change: was ? 'changed' : 'added', before: was ? box : null }], slicing: after }, t, before).filter(({ label }) =>
+        /^preview\.(printTime|filament|support|cost)/.test(label),
+      );
+    const time = 'preview.printTimeIn(Mount,OrcaSlicer)';
+
+    expect(rows([takes(1145, 6)], [takes(1188, 7.2)])).toEqual([
+      { label: time, before: '19 min 5 s', after: '19 min 48 s', note: '+43 s' },
+      { label: 'preview.filament(Mount)', before: '6.0 g', after: '7.2 g', note: '+1.2 g' },
+    ]);
+    // Support that comes, and a thinner wall that costs less.
+    expect(
+      rows(
+        [takes(1200, 8, { cost: { amount: 0.16, currency: 'EUR' } })],
+        [takes(1140, 7, { support_grams: 1.5, support_cm3: 1.2, cost: { amount: 0.14, currency: 'EUR' } })],
+      ),
+    ).toEqual([
+      { label: time, before: '20 min', after: '19 min', note: '−1 min' },
+      { label: 'preview.filament(Mount)', before: '8.0 g', after: '7.0 g', note: '−1.0 g' },
+      { label: 'preview.support(Mount)', before: '0.0 g', after: '1.5 g', note: '+1.5 g' },
+      { label: 'preview.cost(Mount)', before: '€0.16', after: '€0.14', note: '−€0.02' },
+    ]);
+    // A new part has no before, and support it takes none of is no line.
+    expect(rows([], [takes(1188, 7.2)], null)).toEqual([
+      { label: time, before: null, after: '19 min 48 s', note: null },
+      { label: 'preview.filament(Mount)', before: null, after: '7.2 g', note: null },
+    ]);
+    // Until both are there the list says so, and a slicer that failed now says why.
+    const waiting = [{ label: 'preview.printTime(Mount)', before: null, after: null, note: 'preview.slicing' }];
+    expect(rows([takes(1188, 7.2)], [waits])).toEqual(waiting);
+    expect(rows([waits], [takes(1188, 7.2)])).toEqual(waiting);
+    const failed: PartSlicing = { ...waits, not_sliced: { code: 'failed', slicer: 'OrcaSlicer', detail: null } };
+    expect(rows([takes(1188, 7.2)], [failed])).toEqual([
+      { label: 'preview.printTime(Mount)', before: null, after: null, note: 'No print time: OrcaSlicer could not slice the part.' },
+    ]);
+    // No slicer ran, before or after: nothing to say here.
+    expect(rows([failed], [failed])).toEqual([]);
+    expect(rows([takes(1188, 7.2)], [])).toEqual([]);
+    // Nothing that shows changed.
+    expect(rows([takes(1188, 7.2)], [takes(1188.2, 7.21)])).toEqual([]);
   });
 
   it('names a loft that swings out first, with its profiles and what helps (F-101)', () => {

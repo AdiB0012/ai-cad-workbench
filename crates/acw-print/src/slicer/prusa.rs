@@ -128,15 +128,15 @@ fn settings(fields: &BTreeMap<&str, &str>) -> (Settings, Option<String>) {
 }
 
 /// One `key = value` line of an INI file and the section it is in.
-struct Line<'a> {
-    section: &'a str,
-    key: &'a str,
-    value: &'a str,
+pub(crate) struct Line<'a> {
+    pub section: &'a str,
+    pub key: &'a str,
+    pub value: &'a str,
 }
 
 /// The lines of an INI file. Comments, which start with `#` or `;`, and
 /// lines without a key are left out, as in PrusaSlicer.
-fn ini(text: &str) -> Vec<Line<'_>> {
+pub(crate) fn ini(text: &str) -> Vec<Line<'_>> {
     let mut section = "";
     let mut lines = Vec::new();
     for line in text.lines().map(str::trim) {

@@ -3,7 +3,9 @@
   // as the mockup draws it: the printer, its nozzle, the material and the
   // plate (F-800), and whether the fit table was measured on that printer
   // (F-501). A warning the user accepted to print with supports says to turn
-  // them on in the slicer (F-900). Without a part it is the project's target.
+  // them on in the slicer (F-900). Then what the part takes to print there,
+  // as the slicer works it out (F-510). Without a part it is the project's
+  // target.
   import { getContext } from 'svelte';
   import type { CoreState } from '../lib/core-state.svelte';
   import { t } from '../lib/i18n/index.svelte';
@@ -11,6 +13,7 @@
   import { nozzleLabel } from '../lib/target';
   import type { View } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
+  import SliceFacts from './SliceFacts.svelte';
 
   const core = getContext<CoreState>('core');
   const view = getContext<View>('view');
@@ -37,6 +40,7 @@
       </p>
     {/if}
     {#if supports}<p class="what" data-supports>{t('checks.supports')}</p>{/if}
+    {#if part}<SliceFacts part={part.id} place="prep" />{/if}
     <div class="acts">
       <ActionButton id="prep.target" variant="text" />
       {#if table?.step === 'coupon'}<ActionButton id="prep.coupon" variant="text" />{/if}

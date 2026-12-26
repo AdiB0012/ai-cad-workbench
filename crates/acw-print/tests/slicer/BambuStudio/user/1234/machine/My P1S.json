@@ -1,0 +1,6 @@
+{
+  "name": "My P1S",
+  "from": "User",
+  "inherits": "Bambu Lab P1S 0.4 nozzle",
+  "printable_height": "240"
+}
