@@ -1,0 +1,36 @@
+[
+  {"tool": "create_part", "input": {"part": "block"}},
+  {
+    "tool": "add_sketch",
+    "input": {
+      "part": "block",
+      "id": "outline",
+      "intent": "The outline of the block",
+      "on": {"plane": "XY"},
+      "entities": [{"id": "r", "rect": {"centre_mm": [0, 0], "length_mm": 40, "width_mm": 30}}]
+    }
+  },
+  {
+    "tool": "add_extrude",
+    "input": {
+      "part": "block",
+      "id": "block",
+      "intent": "High enough that the screw does not come out below",
+      "profile": "outline",
+      "distance_mm": 12,
+      "operation": "new"
+    }
+  },
+  {
+    "tool": "add_hole",
+    "input": {
+      "part": "block",
+      "id": "insert_hole",
+      "intent": "Holds the cover with one screw",
+      "on": {"face": "block.end"},
+      "kind": "heat_insert",
+      "size": "M3",
+      "at": [{"id": "a", "at_mm": [0, 0]}]
+    }
+  }
+]

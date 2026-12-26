@@ -479,7 +479,9 @@ test('with a project open, every button runs an action the palette lists (NF-20)
       .evaluateAll((nodes) => nodes.map((n) => n.getAttribute('data-action-id') ?? '')),
   );
   const notListed = new Set(['settings.close', 'palette.toggle', 'language.toggle']);
+  // "Why?" of a check that passes is left out too (F-208): a car of thirty parts has hundreds.
+  const passes = (id: string) => id.startsWith('checks.why.');
   for (const id of shown) {
-    expect(listed.has(id) || notListed.has(id), id).toBe(true);
+    expect(listed.has(id) || notListed.has(id) || passes(id), id).toBe(true);
   }
 });

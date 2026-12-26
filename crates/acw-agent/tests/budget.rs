@@ -32,14 +32,20 @@ const FREE: u64 = 6_000;
 /// first number is for what they send there, the second for every tool.
 /// Every tool of Act goes to a model whose request holds twice as much.
 const BUDGETS: [(Phase, u64, u64); 3] = [
-    (Phase::Clarify, 5_300, 5_900),
-    (Phase::Plan, 5_100, 5_750),
-    (Phase::Act, 18_500, 18_500),
+    (Phase::Clarify, 5_300, 6_350),
+    (Phase::Plan, 5_100, 6_200),
+    (Phase::Act, 18_700, 18_700),
 ];
 
 /// The tools a small window goes without: a project plan does not fit there
-/// either (F-901), and the user adds what they decided by hand (F-212).
-const FOR_LARGE: [&str; 2] = ["propose_project_plan", "propose_decision"];
+/// either (F-901), the user adds what they decided by hand (F-212), and the
+/// window says why a value is what it is (F-208).
+const FOR_LARGE: [&str; 4] = [
+    "propose_project_plan",
+    "propose_decision",
+    "explain_value",
+    "get_fit",
+];
 
 fn for_small(mut tools: Vec<ToolDef>) -> Vec<ToolDef> {
     tools.retain(|tool| !FOR_LARGE.contains(&tool.name.as_str()));
@@ -78,10 +84,10 @@ fn the_fixed_part_of_each_phase_stays_within_its_budget() {
     assert!(BUDGETS[0].1 < small && BUDGETS[1].1 < small);
 }
 
-/// A small window does without two tools of Clarify, and the window a local
-/// model builds in has them (F-901, F-212).
+/// A small window does without four tools of Clarify, and the window a local
+/// model builds in has them (F-901, F-212, F-208).
 #[test]
-fn a_small_window_leaves_out_the_proposals_for_the_project() {
+fn a_small_window_leaves_out_what_the_user_has_in_the_window() {
     for (tokens, there) in [
         (Some(8_192), false),
         (Some(16_384), false),

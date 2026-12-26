@@ -23,6 +23,7 @@
 //! - [`prices`]: what the things on that list cost, typed in by hand (F-409).
 //! - [`fits`]: the fit table a part's holes by kind take their numbers
 //!   from, and what each hole took (F-503).
+//! - [`explain`]: why each of those numbers is what it is (F-208).
 //! - [`standard`]: standard parts, from a size's name to finished numbers
 //!   (F-401).
 //! - [`skeleton`]: the project's named planes, axes and points (F-117).
@@ -45,6 +46,7 @@ pub mod component;
 pub mod decisions;
 pub mod display;
 pub mod error;
+pub mod explain;
 pub mod expr;
 pub mod fits;
 pub mod gist;

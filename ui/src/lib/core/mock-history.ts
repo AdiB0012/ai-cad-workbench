@@ -141,6 +141,13 @@ export class MockHistory {
     this.touch(held, from === 'undo' ? { step: 'redo', undone: at } : { step: 'undo', undone: null });
   }
 
+  /** The newest step in place that `wanted` picks, for who set a value (F-208). */
+  newest(wanted: (entry: HistoryEntry) => boolean): HistoryEntry | null {
+    if (this.waiting) return null;
+    const steps = [...this.past, ...this.entries].map(({ entry }) => entry);
+    return steps.reverse().find((entry) => entry.kind === 'change' && entry.undone === null && !entry.lost && wanted(entry)) ?? null;
+  }
+
   /** How many undos or redos reach the entry `id`, or `null`. */
   stepsTo(from: 'undo' | 'redo', id: number): number | null {
     const stack = from === 'undo' ? this.back : this.forth;

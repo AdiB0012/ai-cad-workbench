@@ -39,6 +39,7 @@ use crate::core_executor::{CoreExecutor, from_core, no_executor};
 use crate::edit::position;
 use crate::envelope::{Envelope, Outcome, Warning};
 use crate::error::ToolError;
+use crate::explain::explain_value;
 use crate::geometry::{Gate, Geometry, NoWorker, Placed, Shown};
 use crate::log::{ActionLog, Event, redact, was_redacted};
 use crate::policy::{Actor, Confirm, Context};
@@ -47,6 +48,7 @@ use crate::recovery::{Bench, FixCall, Search};
 use crate::registry::{Confirmation, Executor, Registry};
 use crate::slicer::{NoSlicer, SlicerOpener};
 use crate::spec::Effect;
+use crate::story::{NoStory, Story};
 use crate::tools::{Call, open_in_slicer};
 
 /// One call as a caller makes it.
@@ -109,6 +111,8 @@ pub struct CommandPath {
     gate: Gate,
     /// Opens a part's file for `open_in_slicer` (F-509).
     slicer: Box<dyn SlicerOpener + Send>,
+    /// Who set a value, and when, for `explain_value` (F-208).
+    story: Box<dyn Story + Send>,
     transactions: Transactions,
     turn: Option<Turn>,
     /// The search for the fixes of the last hand edit, when a part's
@@ -146,6 +150,7 @@ impl Bench for Trials<'_> {
             core: self.executor,
             // A trial starts no program.
             slicer: &NoSlicer,
+            story: &NoStory,
             gate: RefCell::new(&mut *self.gate),
         };
         let mut envelope = self.registry.dispatch(&checked, ctx, None, &routed, state);
@@ -201,6 +206,7 @@ impl CommandPath {
             executor,
             gate: Gate::new(geometry),
             slicer: Box::new(NoSlicer),
+            story: Box::new(NoStory),
             transactions,
             turn: None,
             search: None,
@@ -212,6 +218,14 @@ impl CommandPath {
     #[must_use]
     pub fn with_slicer(mut self, slicer: Box<dyn SlicerOpener + Send>) -> Self {
         self.slicer = slicer;
+        self
+    }
+
+    /// `explain_value` names who set a value as `story` knows it from now on
+    /// (F-208). Without one, it names nobody.
+    #[must_use]
+    pub fn with_story(mut self, story: Box<dyn Story + Send>) -> Self {
+        self.story = story;
         self
     }
 
@@ -681,6 +695,7 @@ impl CommandPath {
             registry: &self.registry,
             core: self.executor.as_ref(),
             slicer: self.slicer.as_ref(),
+            story: self.story.as_ref(),
             gate: RefCell::new(&mut self.gate),
         };
         let model = if workspace {
@@ -914,6 +929,7 @@ impl CommandPath {
             registry: &self.registry,
             core: self.executor.as_ref(),
             slicer: self.slicer.as_ref(),
+            story: self.story.as_ref(),
             gate: RefCell::new(&mut self.gate),
         };
         let mut envelope = self.registry.dispatch(&checked, &ctx, None, &routed, model);
@@ -953,6 +969,7 @@ impl CommandPath {
             registry: &self.registry,
             core: self.executor.as_ref(),
             slicer: self.slicer.as_ref(),
+            story: self.story.as_ref(),
             gate: RefCell::new(&mut self.gate),
         };
         let mut envelope = self.registry.dispatch(
@@ -1113,6 +1130,7 @@ impl CommandPath {
             registry: &self.registry,
             core: self.executor.as_ref(),
             slicer: self.slicer.as_ref(),
+            story: self.story.as_ref(),
             gate: RefCell::new(&mut self.gate),
         };
         let mut envelope = self.registry.dispatch(
@@ -1605,6 +1623,8 @@ fn actor_of(source: Source) -> Actor {
 /// fixes an error offers are left out: they are what the core proposed
 /// next, not what the call did, and a search that a crash or a stop ended
 /// early found fewer (F-214).
+/// Who set a value is left out too: it comes from the project's history,
+/// which a replay does not read (F-208).
 fn same_outcome(envelope: &Envelope, logged: &Value) -> Result<(), String> {
     let mut now = serde_json::to_value(envelope).unwrap_or_default();
     redact(&mut now);
@@ -1615,6 +1635,9 @@ fn same_outcome(envelope: &Envelope, logged: &Value) -> Result<(), String> {
             // Advice, not the outcome: another version words it otherwise.
             error.remove("fixes");
             error.remove("example");
+        }
+        if let Some(measure) = side.get_mut("measure") {
+            forget_who(measure);
         }
     }
     if now == then {
@@ -1633,6 +1656,21 @@ fn same_outcome(envelope: &Envelope, logged: &Value) -> Result<(), String> {
             differs.join(", ")
         }
     ))
+}
+
+/// Takes who set a value, and its parameters, out of an `explain_value`
+/// answer.
+fn forget_who(measure: &mut Value) {
+    let Some(measure) = measure.as_object_mut() else {
+        return;
+    };
+    measure.remove("set_by");
+    let parameters = measure.get_mut("parameters").and_then(Value::as_array_mut);
+    for parameter in parameters.into_iter().flatten() {
+        if let Some(parameter) = parameter.as_object_mut() {
+            parameter.remove("set_by");
+        }
+    }
 }
 
 /// What a replay may do that the log alone cannot prove.
@@ -1656,6 +1694,7 @@ pub(crate) fn runs(registry: &Registry, call: &Call) -> bool {
         registry,
         core: &CoreExecutor,
         slicer: &NoSlicer,
+        story: &NoStory,
         gate: RefCell::new(&mut gate),
     };
     let tried = routed.run(call, &Context::user(), &ProjectState::new());
@@ -1671,11 +1710,13 @@ pub(crate) fn runs(registry: &Registry, call: &Call) -> bool {
 /// window and for a turn alike; every other tool goes to the core's executor. `record_print` asks the gate first whether
 /// its part rebuilds with a body, and `open_in_slicer` hands the exported
 /// file to the user's slicer. A check that lists `fixes` tries them as the
-/// window does, with the registry's tools.
+/// window does, with the registry's tools. `explain_value` asks the project's
+/// history who set a value.
 struct Routed<'a> {
     registry: &'a Registry,
     core: &'a dyn Executor,
     slicer: &'a dyn SlicerOpener,
+    story: &'a dyn Story,
     gate: RefCell<&'a mut Gate>,
 }
 
@@ -1747,6 +1788,8 @@ impl Executor for Routed<'_> {
                     .printable(model, input.part.as_str())?;
                 self.core.run(call, ctx, model)
             }
+            // Who set the value is in no model, only in its history (F-208).
+            Call::ExplainValue(input) => explain_value(input, model, self.story),
             other => self.core.run(other, ctx, model),
         }
     }

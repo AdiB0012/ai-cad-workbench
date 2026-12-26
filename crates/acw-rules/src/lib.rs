@@ -43,6 +43,8 @@
 //!   such as the steepest overhang that prints without support.
 //! - [`orientation`]: the four points that score a way to lay a part on
 //!   the plate (F-506).
+//! - [`worked`]: how a number of the rules engine comes about, term by
+//!   term, for the user who asks why (F-208).
 //! - [`mass`]: a printed part's mass, centre of mass and inertia from the
 //!   kernel's measurements, the material's density and the print
 //!   settings, as an estimate (F-600).
@@ -70,6 +72,7 @@ pub mod snap;
 pub mod source;
 pub mod split;
 pub mod standard;
+pub mod worked;
 
 pub use catalog::{Entry, Origin, catalog};
 pub use edit::{HeatValues, ShrinkageValues, Values};
