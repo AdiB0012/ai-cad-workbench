@@ -416,6 +416,12 @@ impl Provider for ClaudeCode {
         let detection = detect(&self.model);
         Box::pin(async move { Ok(detection) })
     }
+
+    /// Claude Code asks the API again by itself, with longer and longer
+    /// waits, before it reports that the API failed.
+    fn tries_again(&self) -> bool {
+        true
+    }
 }
 
 /// `model`, if Claude Code can take it as the value of `--model`: letters,

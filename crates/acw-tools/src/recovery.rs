@@ -15,6 +15,8 @@
 //! - **One fix of each kind**, in this order: another size, another face
 //!   for a broken reference, another feature order, and removing the
 //!   feature. Within a kind the first that rebuilds is taken.
+//! - **A smooth loft that fails gets straight sides** where those work, such
+//!   as one that runs through itself.
 //! - **Two sides that meet only along an edge** get a joint as wide as the
 //!   thinnest wall that prints, by one size that decides where the edge lies.
 //!   So do two shapes of one sketch that touch.
@@ -156,6 +158,9 @@ pub enum FixAction {
     /// The part gets `by_mm` more material at `face`, one side of a drawn
     /// rectangle, for the same reason. The other sides stay.
     Grow { face: String, by_mm: f64 },
+    /// The smooth loft `feature` gets straight sides from each profile to the
+    /// next (F-101).
+    Straighten { feature: String },
     /// Thin walls as thick as they print (F-505).
     Thicker { sizes: Vec<Size> },
     /// A layer closes the narrower hole over a counterbore, and a bearing
@@ -299,6 +304,8 @@ enum Way {
         was: Quantity,
         value: Quantity,
     },
+    /// The failed smooth loft gets straight sides.
+    Straighten,
     AllPieces,
     /// Ask the worker which faces are like the lost one, then try them.
     LookForFaces,
@@ -345,9 +352,11 @@ impl Candidate {
 
     fn group(&self) -> Group {
         match self.way {
-            Way::Smaller { .. } | Way::Set { .. } | Way::Redraw { .. } | Way::Nearer { .. } => {
-                Group::Size
-            }
+            Way::Smaller { .. }
+            | Way::Set { .. }
+            | Way::Redraw { .. }
+            | Way::Nearer { .. }
+            | Way::Straighten => Group::Size,
             Way::AllPieces | Way::LookForFaces | Way::Repick { .. } => Group::Reference,
             Way::Before { .. } | Way::Aside { .. } => Group::Order,
             Way::Remove { .. } => Group::Remove,
@@ -544,6 +553,9 @@ impl Search {
             // and a shallower cut leaves the edge above its floor.
             ErrorCode::KernelFailed if self.edge().is_some() => ways.extend(self.joints(at)),
             ErrorCode::KernelFailed => {
+                if self.is_smooth_loft(at) {
+                    ways.push(Way::Straighten);
+                }
                 for factor in SMALLER {
                     let sizes = self.sizes(at, factor);
                     if !sizes.is_empty() {
@@ -590,6 +602,19 @@ impl Search {
             }));
         }
         candidates
+    }
+
+    /// Whether the feature at `place` is a loft with a smooth surface: through
+    /// three or more profiles, and not `ruled`.
+    fn is_smooth_loft(&self, place: &Place) -> bool {
+        let features = features_of(&self.after, &place.part);
+        position(features, &place.feature).is_some_and(|index| {
+            let feature = &features[index];
+            let profiles = feature.get("profiles").and_then(Value::as_array);
+            text(feature, "type") == Some("loft")
+                && profiles.is_some_and(|profiles| profiles.len() > 2)
+                && feature.get("ruled") != Some(&Value::Bool(true))
+        })
     }
 
     /// The parameter the change sets, at values between the one that worked
@@ -885,6 +910,7 @@ impl Search {
                 }
             }
             Way::Set { size, .. } => self.set_size(size, &mut change, &mut calls)?,
+            Way::Straighten => self.set_field(at, "ruled", json!(true), &mut change, &mut calls)?,
             Way::Redraw {
                 shapes, parameters, ..
             } => {
@@ -1021,25 +1047,38 @@ impl Search {
             }
             return Some(());
         }
-        let key = format!("{}_mm", size.field);
-        let value = json!(size.value_mm);
-        let (part, feature) = (size.part.as_ref()?, size.feature.as_ref()?);
         let place = Place {
-            part: part.clone(),
-            feature: feature.clone(),
+            part: size.part.clone()?,
+            feature: size.feature.clone()?,
         };
-        match self.relation(&place) {
+        let key = format!("{}_mm", size.field);
+        self.set_field(&place, &key, json!(size.value_mm), change, calls)
+    }
+
+    /// Sets the input `key` of the feature at `place` in the refused change
+    /// where that makes or edits it, or else in `calls`, which come before the
+    /// change.
+    fn set_field(
+        &self,
+        place: &Place,
+        key: &str,
+        value: Value,
+        change: &mut Option<FixCall>,
+        calls: &mut Vec<FixCall>,
+    ) -> Option<()> {
+        let Place { part, feature } = place;
+        match self.relation(place) {
             Relation::New => change.as_mut()?.input[key] = value,
-            Relation::Edited => change.as_mut()?.set(&key, value),
+            Relation::Edited => change.as_mut()?.set(key, value),
             Relation::Other => {
                 let known = calls.iter_mut().find(|c: &&mut FixCall| {
                     c.input["part"] == json!(part) && c.input["id"] == json!(feature)
                 });
                 match known {
-                    Some(call) => call.set(&key, value),
+                    Some(call) => call.set(key, value),
                     None => {
                         let mut call = FixCall::set_feature(part, feature);
-                        call.set(&key, value);
+                        call.set(key, value);
                         calls.push(call);
                     }
                 }
@@ -1126,6 +1165,7 @@ impl Search {
                 value: value.value,
                 unit: was.dimension.unit_symbol(),
             },
+            Way::Straighten => FixAction::Straighten { feature },
             Way::AllPieces => FixAction::AllPieces {
                 feature,
                 reference: reference()?,
@@ -1595,6 +1635,9 @@ pub(crate) fn label(action: &FixAction, change: Option<ChangeFate>) -> String {
         }
         FixAction::Grow { face, by_mm } => {
             format!("Add {by_mm} mm of material at {face}, so that the two sides hold together")
+        }
+        FixAction::Straighten { feature } => {
+            format!("Give {feature} straight sides from each profile to the next")
         }
         FixAction::Repick {
             features,

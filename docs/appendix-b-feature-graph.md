@@ -4,7 +4,7 @@ Dec 25, 2026
 
 ## Document information
 
-**Version.** 0.28, draft for review. It completes Pflichtenheft version 0.3, section 5, and architecture version 0.2, "Geometry worker, feature graph and stable references". A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.29, draft for review. It completes Pflichtenheft version 0.3, section 5, and architecture version 0.2, "Geometry worker, feature graph and stable references". A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** The R0 reference tests ACW-17 (inside one part) and ACW-18 (between two parts), in `spike/references/`. Their README has the measurements behind the rules in section 5.
 
@@ -15,6 +15,14 @@ Dec 25, 2026
 - `spike/appendix-b/check_graph.py` checks a part file against the schema and the rules in section 6.
 
 From R1, the schema in `schemas/` is generated from the Rust definition, and it must accept the same files (NF-24).
+
+### Changes in version 0.29
+
+Version 0.29 says that no loft runs through itself (ACW-228, F-101).
+
+| Area | Change |
+| --- | --- |
+| 4.3 | A loft that would run through itself stops with `KERNEL_FAILED`, whatever its profiles are. |
 
 ### Changes in version 0.28
 
@@ -456,7 +464,15 @@ A profile feature names its caps `start` and `end`. For the `normal` and `revers
 
 A loft runs through its profiles in their order. With `ruled`, and through two profiles, its sides are straight from each profile to the next. Otherwise they are one smooth surface that runs through every profile and bends without a jump across it. A profile shapes the loft near it: with profiles spaced evenly, what moving one does falls to about a quarter with each profile further on. A sharp turn still swings out beside it, so draw one as two lofts, or with profiles closer together. A smooth loft does not turn back on itself: the profiles before and after one lie on opposite sides of its plane.
 
-The profiles of a loft need neither the same shape nor as many corners. A corner runs to the corner beside it on the next profile, or to a point of its outline where there is none, so a circle can become a rectangle of 40 x 2 mm and a circle again. Two profiles with notches in different places, such as a C and a T, can be too unlike: the sides between them would run through each other, and the loft stops with `KERNEL_FAILED`. Loft the profiles without their notches then, and cut the notches with a loft of their own. A smooth loft through thin profiles can swing out by more than it is thick, so that it runs through itself, and stops with `KERNEL_FAILED` too. Straight sides make it.
+The profiles of a loft need neither the same shape nor as many corners. A corner runs to the corner beside it on the next profile, or to a point of its outline where there is none, so a circle can become a rectangle of 40 x 2 mm and a circle again.
+
+A loft that would run through itself stops with `KERNEL_FAILED`, and the message says what would work:
+
+- Two profiles with notches in different places, such as a C and a T, can be too unlike: the sides between them would run through each other. Loft the profiles without their notches, and cut the notches with a loft of their own.
+- A smooth loft can swing out by more than it is thick, or past one of its profiles where they are spaced unevenly. Straight sides make it.
+- Two profiles in a row may lie in one plane when one surrounds the other, as at the top of a cup. Beside each other they would leave a fin without thickness. Move one of them out of that plane.
+- Where the plane of one profile cuts through its neighbour, sides would pass through a flat end. Move or turn one of the two.
+- A loft that comes back to where it was can meet itself there. Move the profiles apart, or make it as separate lofts.
 
 A fillet or chamfer blends each named edge together with the edges tangent to it, as the kernel does. Every new face along that chain takes the name of the edge reference, so a reference to the top edge of a box with rounded corners rounds the whole rim. Two references whose edges lie on one chain are refused with `INVALID_INPUT`.
 
