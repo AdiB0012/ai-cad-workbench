@@ -3,6 +3,7 @@
 // and snapshots. The UI never edits these itself (AD-01, F-107): a command
 // goes to the core, and the change comes back as a patch.
 import type {
+  BuildPlatesView,
   Analysis,
   BuildPictures,
   CapabilityName,
@@ -82,6 +83,7 @@ import { NO_COLLISIONS } from './collisions';
 import { locale } from './i18n/index.svelte';
 import { learnNames } from './names.svelte';
 import { decisionsOf, sameList, type DecisionsChange } from './decisions';
+import { plateKey } from './plates';
 import { planOf, samePlan, tidy, type PlanChange } from './project-plan';
 import { itemPrice, notedOf, SHOPPING_LIST, type Noted, type SheetFormat } from './prices';
 import { Timeline } from './timeline.svelte';
@@ -121,6 +123,8 @@ export class CoreState {
   collisions = $state<CollisionsView>(NO_COLLISIONS);
   /** How each part lies on the plate it is made for (F-506, F-801): the core's plates slice. */
   plates = $state<OnPlate[]>([]);
+  /** Several parts on one plate (F-511): the core's build_plates slice. */
+  buildPlates = $state<BuildPlatesView>({ plates: [], parts: [], to_arrange: [] });
   /** The parts' sizes and masses, and what they are together (F-600): the core's analysis slice. */
   analysis = $state<Analysis>({ parts: [], mass_g: null, mass_accuracy_pct: null, pieces: 0, centre_of_mass_mm: null, centre_mass_g: null, placed: false, adrift: [] });
   /** What to print and what to buy (F-706, F-409): the core's shopping slice. */
@@ -216,7 +220,7 @@ export class CoreState {
   /** The slicer that opens the user's parts, and what else could (F-509): the core's slicer slice. */
   slicer = $state<SlicerInUse>({ looked: false, found: [], chosen: null, in_use: null });
   /** What the parts take to print, as the slicer works it out, and what filament costs (F-510): the core's slicing slice. */
-  slicing = $state<SlicingView>({ on: true, currency: 'EUR', prices: {}, parts: [] });
+  slicing = $state<SlicingView>({ on: true, currency: 'EUR', prices: {}, parts: [], plates: [] });
   /** How the run before this one ended, when it did not end as it should (NF-16): the core's last_run slice. */
   lastRun = $state<LastRunView | null>(null);
   /** The projects opened last (ACW-96): the core's recent slice. */
@@ -277,9 +281,9 @@ export class CoreState {
    */
   tools = $state.raw<MenuTool[]>([]);
 
-  /** The part whose export is under way, or {@link SHOPPING_LIST}, if any (F-702). */
+  /** What is being exported: a part, a build plate by its {@link plateKey}, or {@link SHOPPING_LIST}, if any (F-702). */
   exporting = $state<string | null>(null);
-  /** The core's answer to the last export, for the part's row. It holds until the model or the project changes. */
+  /** The core's answer to the last export, for the row of what was exported. It holds until the model or the project changes. */
   exported = $state<{ part: string; result: EditResult } | null>(null);
 
   private readonly core: Core;
@@ -419,6 +423,7 @@ export class CoreState {
     if (set.places !== undefined) this.places = set.places;
     if (set.collisions !== undefined) this.collisions = set.collisions;
     if (set.plates !== undefined) this.plates = set.plates;
+    if (set.build_plates !== undefined) this.buildPlates = set.build_plates;
     if (set.analysis !== undefined) this.analysis = set.analysis;
     if (set.shopping !== undefined) this.shopping = set.shopping;
     if (set.plan !== undefined) this.plan = set.plan;
@@ -1284,6 +1289,12 @@ export class CoreState {
    */
   async openInSlicer(part: string, label: string): Promise<void> {
     await this.sendExport(part, { tool: 'open_in_slicer', input: { part }, label, confirmed: true });
+  }
+
+  /** Writes the build plate `plate` as one 3MF for the slicer, and opens it there with `open` (F-511), as {@link openInSlicer} does with a part. */
+  async exportPlate(plate: number, open: boolean, label: string): Promise<void> {
+    const input = { plate, ...(open ? { open } : {}) };
+    await this.sendExport(plateKey(plate), { tool: 'export_plate', input, label });
   }
 
   /** Writes the shopping list to the project's `exports/`, in the window's language (F-706). `exported` holds the result under {@link SHOPPING_LIST}. */

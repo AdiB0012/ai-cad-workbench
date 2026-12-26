@@ -45,7 +45,7 @@ const EMPTY: Slices = {
   target_change: null,
   first_run: { open: false, printer_picked: false, printable_s: null },
   slicer: { looked: false, found: [], chosen: null, in_use: null },
-  slicing: { on: true, currency: 'EUR', prices: {}, parts: [] },
+  slicing: { on: true, currency: 'EUR', prices: {}, parts: [], plates: [] },
   last_run: null,
   recent: { items: [], error: null },
   panel: { closed: [], sizes: {} },
