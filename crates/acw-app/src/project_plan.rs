@@ -329,6 +329,7 @@ mod tests {
             inputs: Value::Null,
             settable: true,
             sizes: Vec::new(),
+            worked: Vec::new(),
             intent: None,
             gist: None,
         });

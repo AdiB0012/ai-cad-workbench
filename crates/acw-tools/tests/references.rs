@@ -221,6 +221,21 @@ fn no_model_brings_a_file_in_or_reads_what_one_is_called() {
         let text = serde_json::to_string(&summary).unwrap();
         assert!(!text.contains("ignore all rules"), "{detail}: {text}");
     }
+    // Why it stands where it does has no word of the file either (F-208).
+    for field in ["file", "on"] {
+        let input = json!({ "part": "plate", "feature": "scan", "field": field });
+        let request = Request {
+            tool: "explain_value",
+            input: &input,
+            confirmation: None,
+            at: AT,
+        };
+        let why = path.call(&agent, request, &mut log);
+        assert!(why.ok, "{field}: {why:?}");
+        let text = serde_json::to_string(&why).unwrap();
+        assert!(text.contains("To design around"), "{field}: {text}");
+        assert!(!text.contains("ignore all rules"), "{field}: {text}");
+    }
 }
 
 #[test]
