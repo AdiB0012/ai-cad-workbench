@@ -103,7 +103,7 @@ impl Own {
         let json: Value = serde_json::from_str(text).map_err(|err| err.to_string())?;
         let fields = json.as_object().ok_or("the file is not a JSON object")?;
         let written = |value: &Value| match value {
-            Value::Array(_) => texts(value).into(),
+            Value::Array(_) => Some(texts(value).into()),
             one => texts(one).into_iter().next().map(Value::from),
         };
         Ok(Self {

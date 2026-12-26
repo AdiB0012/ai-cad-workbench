@@ -33,6 +33,7 @@ dependencies = [
  "dirs",
  "regex",
  "rusqlite",
+ "rustix",
  "serde",
  "serde_json",
  "tauri",

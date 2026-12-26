@@ -1,0 +1,9 @@
+{
+  "type": "filament",
+  "name": "Bambu PETG Basic @P1P",
+  "instantiation": "true",
+  "inherits": "filament_common",
+  "compatible_printers": [
+    "Bambu Lab P1P 0.4 nozzle"
+  ]
+}

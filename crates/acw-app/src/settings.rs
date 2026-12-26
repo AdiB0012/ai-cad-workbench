@@ -5,7 +5,8 @@
 //! (F-209), whether the assistant looks at pictures of what it built
 //! (F-206), the prices and monthly budgets the user set (F-305), the
 //! printer new projects start with (F-500), the first-run guide (NF-18),
-//! the slicer that opens the user's parts (F-509), and how the user left
+//! the slicer that opens the user's parts (F-509), what filament costs and
+//! whether parts are sliced in the background (F-510), and how the user left
 //! the window and its panels live here. No secret does: keys stay in the
 //! OS keychain (F-306).
 
@@ -32,10 +33,10 @@ pub const SET_ASIDE: &str = "settings.unreadable.json";
 /// no Claude subscription, version 3 no capabilities set by hand, version
 /// 4 no turn limits, version 5 no prices or budgets, version 6 no printer,
 /// version 7 no first-run guide, version 8 no slicer, version 9 no switch
-/// for the assistant's pictures, version 10 no folded sections and version
-/// 11 no window and no panel sizes; each reads as version 12 with the
-/// defaults of what it lacked.
-const SCHEMA_VERSION: u32 = 12;
+/// for the assistant's pictures, version 10 no folded sections, version 11
+/// no window and no panel sizes and version 12 no filament prices; each
+/// reads as version 13 with the defaults of what it lacked.
+const SCHEMA_VERSION: u32 = 13;
 
 /// The app's own settings.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -76,6 +77,78 @@ pub struct AppSettings {
     /// in files before version 12.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub window: Option<WindowPlace>,
+    /// What filament costs, and whether parts are sliced in the background
+    /// (F-510). Missing until the user changes one, and from files before
+    /// version 13.
+    #[serde(default, skip_serializing_if = "PrintingSettings::is_first")]
+    pub printing: PrintingSettings,
+}
+
+/// What a print costs, and whether the slicer works its time out by itself
+/// (F-510).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PrintingSettings {
+    /// Whether the app runs the slicer in the background on each part that
+    /// changed.
+    pub slices: bool,
+    /// The currency of the prices, as an ISO 4217 code, such as `EUR`.
+    pub currency: String,
+    /// What a kilogram costs, by the material's id. A material the user
+    /// entered no price for has none: the app ships no prices.
+    pub prices_per_kg: BTreeMap<String, f64>,
+}
+
+impl Default for PrintingSettings {
+    fn default() -> Self {
+        Self {
+            slices: true,
+            currency: "EUR".into(),
+            prices_per_kg: BTreeMap::new(),
+        }
+    }
+}
+
+/// The range a kilogram's price takes. A currency with small units, such as
+/// the yen, needs large numbers.
+pub const PRICE_PER_KG: std::ops::RangeInclusive<f64> = 0.0..=1_000_000.0;
+
+impl PrintingSettings {
+    /// Whether the user changed nothing.
+    fn is_first(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// What `grams` of `material` cost, if the user entered its price.
+    pub fn cost(&self, material: &str, grams: f64) -> Option<crate::slicing::Cost> {
+        let price = self.prices_per_kg.get(material)?;
+        Some(crate::slicing::Cost {
+            amount: price * grams / 1000.0,
+            currency: self.currency.clone(),
+        })
+    }
+
+    /// The settings, if every price lies in its range and the currency is a
+    /// code; else why not.
+    pub fn checked(self) -> Result<Self, Failure> {
+        let invalid = |detail: String| Err(Failure::new("price_invalid", detail));
+        if self.currency.len() != 3 || !self.currency.bytes().all(|b| b.is_ascii_uppercase()) {
+            return invalid("a currency is a code of three letters, such as EUR".into());
+        }
+        // NaN lies in no range.
+        if !self
+            .prices_per_kg
+            .values()
+            .all(|price| PRICE_PER_KG.contains(price))
+        {
+            return invalid(format!(
+                "a kilogram takes a price of {} to {}",
+                PRICE_PER_KG.start(),
+                PRICE_PER_KG.end()
+            ));
+        }
+        Ok(self)
+    }
 }
 
 fn yes() -> bool {
@@ -137,6 +210,7 @@ impl Default for AppSettings {
             slicer: None,
             panel: PanelSettings::default(),
             window: None,
+            printing: PrintingSettings::default(),
         }
     }
 }
@@ -160,6 +234,7 @@ impl AppSettings {
             && (v >= 10 || self.looks_at_pictures)
             && (v >= 11 || self.panel.closed.is_empty())
             && (v >= 12 || (self.panel.sizes.is_empty() && self.window.is_none()))
+            && (v >= 13 || self.printing == PrintingSettings::default())
     }
 }
 
@@ -617,6 +692,7 @@ pub fn load(folder: &Path) -> Loaded {
                 .limits
                 .checked()
                 .and_then(|_| settings.models.check_costs())
+                .and_then(|()| settings.printing.clone().checked().map(|_| ()))
             {
                 Ok(_) => Loaded {
                     settings: AppSettings {

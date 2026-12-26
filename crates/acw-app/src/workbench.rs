@@ -18,6 +18,7 @@ use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
 use acw_print::PrinterProfile;
+use acw_print::open::Installed;
 use acw_rules::Values;
 use acw_rules::component::edit::Draft;
 use acw_store::{Library, Opened, Opening, Project, Recovery, Session};
@@ -47,7 +48,8 @@ use crate::rebuild_time::{Meter, RebuildView};
 use crate::recent::{HasProject, Look, Recent, RecentView};
 use crate::refusal::Refusal;
 use crate::selection::{Selected, Target};
-use crate::settings::{AppSettings, LimitSettings, PanelSettings, ProviderKind};
+use crate::settings::{AppSettings, LimitSettings, PanelSettings, PrintingSettings, ProviderKind};
+use crate::slicing::{Done, NotSliced, Order, Slicing, SlicingView};
 use crate::target::{MadeFor, TargetChoices};
 use crate::target_change::{TargetChangeView, TargetChanges};
 use crate::turn::{Halt, TurnControl};
@@ -147,6 +149,9 @@ pub struct Slices {
     pub checks: Vec<crate::checks::PartChecksView>,
     /// Which placed parts run into each other or come too near (F-112).
     pub collisions: CollisionsView,
+    /// What each part takes to print, as the user's slicer works it out,
+    /// and what filament costs (F-510).
+    pub slicing: SlicingView,
     /// How long the last rebuild took, for the status bar. `None` until the
     /// open project has rebuilt a part (NF-02).
     pub rebuild: Option<RebuildView>,
@@ -817,6 +822,8 @@ pub struct Workbench {
     checks: Vec<crate::checks::PartChecksView>,
     /// How the placed parts go together (F-112).
     collisions: CollisionsView,
+    /// What the parts take to print (F-510).
+    slicing: Slicing,
     /// What the last change of target did to the open project's parts
     /// (F-805).
     target_changes: TargetChanges,
@@ -1001,6 +1008,7 @@ impl Workbench {
             stood: Vec::new(),
             ghost_stood: Vec::new(),
             ghost_checks: Vec::new(),
+            slicing: Slicing::default(),
             failed: None,
             remade: BTreeSet::new(),
             checks: Vec::new(),
@@ -1494,6 +1502,14 @@ impl Workbench {
     pub fn material_remove(&mut self, id: &str) -> Result<(), Failure> {
         let removed = self.materials.remove(id);
         self.restock();
+        // The price of a material that is gone says nothing any more. A
+        // built-in one is still there, with its own values again (F-510).
+        let gone = !self.materials.view().materials.iter().any(|m| m.id == id);
+        if gone && self.settings.printing.prices_per_kg.contains_key(id) {
+            let mut printing = self.settings.printing.clone();
+            printing.prices_per_kg.remove(id);
+            self.set_printing(printing)?;
+        }
         removed
     }
 
@@ -3535,6 +3551,13 @@ impl Workbench {
             .view(&self.settings.models, self.project_folder().as_deref());
         slices.first_run = crate::first_run::view(&self.settings);
         slices.slicer = self.programs.view();
+        let printing = &self.settings.printing;
+        slices.slicing = SlicingView {
+            on: printing.slices,
+            currency: printing.currency.clone(),
+            prices: printing.prices_per_kg.clone(),
+            parts: self.slicing.parts(Of::Saved).to_vec(),
+        };
         slices.last_run = self.last_run.clone();
         slices.recent = self.recent.view();
         slices.panel = self.settings.panel.clone();
@@ -3619,6 +3642,7 @@ impl Workbench {
                     ),
                     checks: self.checks.clone(),
                     collisions: self.collisions.clone(),
+                    slicing: SlicingView::default(),
                     rebuild: self.meter.view(),
                     // `publish` adds it: it reads the slices above.
                     target_change: None,
@@ -3729,6 +3753,8 @@ impl Workbench {
         let altered = |part: &str| preview.parts.iter().any(|p| p.part == part);
         let checks = self.ghost_checks.iter().filter(|c| altered(&c.part));
         preview.checks = checks.cloned().collect();
+        let slicing = self.slicing.parts(Of::Staged).iter();
+        preview.slicing = slicing.filter(|s| altered(&s.part)).cloned().collect();
         Some(preview)
     }
 
@@ -3778,6 +3804,7 @@ impl Workbench {
         self.check_targets_again();
         self.update_view(None);
         self.update_checks(None);
+        self.update_slicing();
         // A selection lasts while the model has its names (F-106).
         let meshes: Vec<PartMesh> = self.view.iter().map(|v| v.mesh.clone()).collect();
         self.selection = std::mem::take(&mut self.selection)
@@ -3997,6 +4024,115 @@ impl Workbench {
         }
     }
 
+    /// Bring what the parts take to print up to the model and to a change
+    /// that waits for the user, from what the slicer said so far (F-510).
+    /// It comes after [`Workbench::update_checks`], which says whether a
+    /// part needs support.
+    fn update_slicing(&mut self) {
+        self.slicing.clear();
+        self.slicing.use_slicers(self.programs.slicers());
+        let printing = &self.settings.printing;
+        let Phase::Open(open) = &mut self.phase else {
+            return;
+        };
+        let path = &mut open.path;
+        // The second worker writes the slicer's files.
+        if !printing.slices || !self.slicing.has_slicer() || path.aside().is_none() {
+            return;
+        }
+        self.slicing
+            .follow(Of::Saved, &self.checks, printing, |part| {
+                path.to_slice(part)
+            });
+        self.slicing
+            .follow(Of::Staged, &self.ghost_checks, printing, |part| {
+                path.staged_to_slice(part)
+            });
+        let selected: Vec<String> = self.selection.iter().map(|s| s.part.clone()).collect();
+        self.slicing.sort(&selected);
+    }
+
+    /// Whether a part's file is there for the slicer (F-510).
+    pub fn slicing_ready(&self) -> bool {
+        self.slicing.is_ready()
+    }
+
+    /// The part to slice next, with the slicers to try. The caller lets go
+    /// of the workbench while the slicer runs, then brings what came of it
+    /// to [`Workbench::sliced`].
+    pub fn next_slice(&self) -> Option<(Order, Vec<Installed>)> {
+        let Phase::Open(open) = &self.phase else {
+            return None;
+        };
+        let files = acw_store::layout::export_cache_dir(open.root());
+        Some((self.slicing.next(&files)?, self.programs.slicers()))
+    }
+
+    /// Whether `order` is still to be sliced: its part is as it was, and
+    /// nobody has its numbers yet.
+    pub fn still_slices(&self, order: &Order) -> bool {
+        self.slicing.wants(order)
+    }
+
+    /// Takes in what the slicer said of `order`.
+    pub fn sliced(&mut self, order: &Order, outcome: Result<Done, NotSliced>) {
+        self.slicing.done(order, outcome);
+    }
+
+    /// Slices every part again (F-510): the user changed something in the
+    /// slicer, say. A part whose file could not be written gets a new one.
+    pub fn slice_again(&mut self) {
+        self.slicing.again();
+        if let Phase::Open(open) = &mut self.phase {
+            open.path.forget_slicer_files();
+        }
+    }
+
+    /// Whether the app slices the parts in the background, kept in the
+    /// settings file (F-510). As for [`Workbench::set_limits`], it holds even
+    /// when the file cannot be written.
+    pub fn set_slicing(&mut self, on: bool) -> Result<(), Failure> {
+        self.set_printing(PrintingSettings {
+            slices: on,
+            ..self.settings.printing.clone()
+        })
+    }
+
+    /// What a kilogram of the material `id` costs, or that nobody says, and
+    /// the currency of every price, kept in the settings file (F-510).
+    pub fn set_filament_price(
+        &mut self,
+        id: &str,
+        per_kg: Option<f64>,
+        currency: String,
+    ) -> Result<(), Failure> {
+        let known = self.materials.view().materials.iter().any(|m| m.id == id);
+        if !known {
+            return Err(Failure::new(
+                "no_such_material",
+                format!("there is no material {id:?}"),
+            ));
+        }
+        let mut printing = self.settings.printing.clone();
+        printing.currency = currency;
+        match per_kg {
+            Some(price) => printing.prices_per_kg.insert(id.to_owned(), price),
+            None => printing.prices_per_kg.remove(id),
+        };
+        self.set_printing(printing)
+    }
+
+    fn set_printing(&mut self, printing: PrintingSettings) -> Result<(), Failure> {
+        let settings = AppSettings {
+            printing: printing.checked()?,
+            ..self.settings.clone()
+        };
+        let saved = self.save_settings(&settings);
+        self.settings = settings;
+        self.settings_error = saved.as_ref().err().map(|f| f.detail.clone());
+        saved
+    }
+
     /// The next check that waits: the committed model's first, then those of
     /// a change that waits for the user.
     fn waiting_check(&self) -> Option<crate::checks::Run> {
@@ -4019,12 +4155,13 @@ impl Workbench {
     /// Whether the next check can start: something waits for one, and no
     /// part for its rebuild, which comes first.
     pub fn checks_ready(&self) -> bool {
-        self.checks_waiting() && !self.view_waiting()
+        (self.checks_waiting() || self.slicing.wants_file().is_some()) && !self.view_waiting()
     }
 
     /// The next step of the checks, which come once no part waits for its
     /// meshes: first how the parts go together, which takes a moment for a
-    /// part that moved, then the print checks. A geometry with a second
+    /// part that moved, then the print checks, last the files a slicer works
+    /// the print times out from (F-510). A geometry with a second
     /// worker is asked aside, while the window's commands go on (NF-05); any
     /// other checks here.
     pub fn next_check(&mut self) -> NextCheck {
@@ -4042,8 +4179,10 @@ impl Workbench {
                 return NextCheck::Done;
             }
         }
-        let run = self.waiting_check();
-        let (Phase::Open(open), Some(run)) = (&mut self.phase, run) else {
+        let Some(run) = self.waiting_check() else {
+            return self.next_slicer_file();
+        };
+        let Phase::Open(open) = &mut self.phase else {
             return NextCheck::Nothing;
         };
         if let Some(aside) = open.path.aside() {
@@ -4059,6 +4198,24 @@ impl Workbench {
         }
         self.update_checks(Some(&run));
         NextCheck::Done
+    }
+
+    /// The next file for a slicer that the second worker is to write.
+    fn next_slicer_file(&mut self) -> NextCheck {
+        let (Phase::Open(open), Some((of, part))) = (&mut self.phase, self.slicing.wants_file())
+        else {
+            return NextCheck::Nothing;
+        };
+        let question = match of {
+            Of::Saved => open.path.slicer_file_question(part),
+            Of::Staged => open.path.staged_slicer_file_question(part),
+        };
+        match (open.path.aside(), question) {
+            (Some(aside), Some(question)) => NextCheck::Ask(aside, Box::new(question)),
+            // The part does not rebuild any more: the next look at the model
+            // says so.
+            _ => NextCheck::Nothing,
+        }
     }
 
     /// Whether the model still asks `question`.

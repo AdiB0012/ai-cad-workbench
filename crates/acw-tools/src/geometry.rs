@@ -67,6 +67,7 @@ mod collisions;
 mod measuring;
 mod orientation;
 mod places;
+mod slicing;
 pub mod swing;
 
 pub use aside::{Aside, Method, Question};
@@ -74,6 +75,7 @@ pub use checks::PartChecked;
 pub use collisions::{Collision, Collisions, Meets, NotCompared, Shape, Side, Touch};
 pub use orientation::PartOrientations;
 pub use places::Placed;
+pub use slicing::ToSlice;
 
 /// What the name of an exported file says of its part.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -228,6 +230,9 @@ pub struct Gate {
     /// What each pair of placed parts came to, as the worker compared them
     /// (F-112).
     pairs: collisions::Pairs,
+    /// The files the worker wrote for a slicer to work the print time out
+    /// from, by name in the project's cache (F-510).
+    files: acw_checks::Kept<checks::Failed, String>,
 }
 
 /// How far a look at a part goes for what the gate has not kept.
@@ -289,6 +294,7 @@ impl Gate {
             room: KEPT,
             checks: acw_checks::Kept::default(),
             ways: acw_checks::Kept::default(),
+            files: acw_checks::Kept::default(),
             pairs: collisions::Pairs::default(),
         }
     }
@@ -685,19 +691,9 @@ impl Gate {
         let rebuilt = self
             .rebuild(&request)
             .map_err(|err| export_error(part, err))?;
-        let size = acw_checks::orientation::print_size(&rebuilt).ok();
-        let placed = export_slicer_3mf::placement(&target, size);
+        let (placed, layout) = on_plate(state, part, &request, &rebuilt, &name, &target);
         let settings = export_slicer_3mf::settings(&target);
         let supports = self.wants_supports(state, part, &request).then_some(true);
-        let layout = export_slicer_3mf::layout(
-            part,
-            &display::of_part(state, part),
-            &version(&request),
-            &name,
-            &target,
-            placed.plate_center_mm,
-            &lies(&request),
-        );
         let exported = self
             .geometry
             .export_for_slicer(&request, &layout, &label)
@@ -961,6 +957,31 @@ impl Gate {
         }
         outcome
     }
+}
+
+/// Where `part` of `state`, as `request` lays it and `rebuilt` measured it,
+/// goes on the plate of `target`, which `name` names, and the worker's
+/// `print` field for its 3MF (F-509).
+fn on_plate(
+    state: &ProjectState,
+    part: &str,
+    request: &Value,
+    rebuilt: &Value,
+    name: &str,
+    target: &acw_print::Target,
+) -> (export_slicer_3mf::Placement, Value) {
+    let size = acw_checks::orientation::print_size(rebuilt).ok();
+    let placed = export_slicer_3mf::placement(target, size);
+    let layout = export_slicer_3mf::layout(
+        part,
+        &display::of_part(state, part),
+        &version(request),
+        name,
+        target,
+        placed.plate_center_mm,
+        &lies(request),
+    );
+    (placed, layout)
 }
 
 /// The names a feature made in a rebuild result, in the worker's order. A

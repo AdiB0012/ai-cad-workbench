@@ -1,0 +1,12 @@
+{
+  "type": "process",
+  "name": "process_common",
+  "instantiation": "false",
+  "layer_height": "0.28",
+  "wall_loops": "2",
+  "top_shell_layers": "5",
+  "bottom_shell_layers": "3",
+  "sparse_infill_density": "15%",
+  "enable_support": "0",
+  "support_type": "normal(manual)"
+}

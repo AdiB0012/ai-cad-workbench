@@ -1,0 +1,11 @@
+{
+  "type": "machine",
+  "name": "machine_common",
+  "from": "system",
+  "instantiation": "false",
+  "printable_height": "250",
+  "nozzle_diameter": [
+    "0.4"
+  ],
+  "default_bed_type": "Textured PEI Plate"
+}

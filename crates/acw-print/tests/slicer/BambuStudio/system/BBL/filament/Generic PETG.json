@@ -1,0 +1,12 @@
+{
+  "type": "filament",
+  "name": "Generic PETG",
+  "instantiation": "true",
+  "inherits": "filament_common",
+  "filament_density": [
+    "1.27"
+  ],
+  "compatible_printers": [
+    "Bambu Lab P1S 0.4 nozzle"
+  ]
+}

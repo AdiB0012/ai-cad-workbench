@@ -1,0 +1,12 @@
+{
+  "type": "filament",
+  "name": "Bambu PLA Basic @base",
+  "instantiation": "false",
+  "inherits": "filament_common",
+  "filament_density": [
+    "1.26"
+  ],
+  "nozzle_temperature": [
+    "220"
+  ]
+}

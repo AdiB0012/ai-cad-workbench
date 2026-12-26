@@ -30,6 +30,7 @@ use crate::problem_report::{ReportView, Reports, SavedReport, WindowInfo};
 use crate::recent::Look;
 use crate::selection::Target;
 use crate::settings::{LimitSettings, Panel, PanelSettings, PriceSettings, Section};
+use crate::slicing::{self, Order, Workshop};
 use crate::startup::SmokeReport;
 use crate::turn::TurnControl;
 use crate::workbench::{
@@ -103,6 +104,14 @@ pub struct Bench {
     asking_claude_code: Arc<AtomicBool>,
     /// The thread that runs the print checks beside the commands.
     checker: Checker,
+    /// The thread that has the slicer work out what the parts take to print
+    /// (F-510). A part that changed stops its slicer at once: starting one
+    /// again costs nothing.
+    slicing: Checker<Order>,
+    /// Where it does so; `None` for this computer's own folders.
+    workshop: Arc<Mutex<Option<Arc<Workshop>>>>,
+    /// When the window last asked for something.
+    touched: Arc<Mutex<Instant>>,
     /// The window's commands that wait for the workbench. The view's
     /// builder and the checks let them go first.
     queued: Arc<AtomicUsize>,
@@ -191,6 +200,9 @@ impl Default for Bench {
             shown: Arc::new(Mutex::new(shown)),
             viewing: Arc::new(AtomicBool::new(false)),
             checker: Checker::default(),
+            slicing: Checker::letting_outdated_run(Duration::ZERO),
+            workshop: Arc::default(),
+            touched: Arc::new(Mutex::new(Instant::now())),
             asking_claude_code: Arc::new(AtomicBool::new(false)),
             queued: Arc::new(AtomicUsize::new(0)),
             reply: Arc::new(Mutex::new(None)),
@@ -727,6 +739,9 @@ impl Bench {
         app: &AppHandle<R>,
         op: impl FnOnce(&mut Workbench, &str) -> Result<T, Failure>,
     ) -> Result<(T, Applied), Failure> {
+        if turn == Turn::Window {
+            *self.touched.lock().unwrap_or_else(PoisonError::into_inner) = Instant::now();
+        }
         let mut bench = self.workbench(turn);
         let result = op(&mut bench, &clock::now());
         // While the workbench is held: once it is let go, a reply that ends
@@ -743,8 +758,10 @@ impl Bench {
             self.show(app, &mut bench);
         }
         self.checker.follow(|question| bench.still_asked(question));
+        self.slicing.follow(|order| bench.still_slices(order));
         let building = bench.view_waiting();
         let checking = bench.checks_ready();
+        let slicing = bench.slicing_ready();
         let revision = bench.revision();
         let unread = bench.take_unread();
         drop(bench);
@@ -753,6 +770,9 @@ impl Bench {
         }
         if checking {
             self.check(app);
+        }
+        if slicing {
+            self.slice(app);
         }
         if let Some(unread) = unread {
             self.read_history(app, unread);
@@ -887,6 +907,117 @@ impl Bench {
         kept.is_ok()
     }
 
+    /// Has the slicer work out what the parts take to print, one after the
+    /// other, on a thread of its own (F-510). No command waits for it. At
+    /// most one such thread runs.
+    fn slice<R: Runtime>(&self, app: &AppHandle<R>) {
+        let Some(mut working) = self.slicing.start() else {
+            return;
+        };
+        let (bench, app) = (self.clone(), app.clone());
+        let spawned = std::thread::Builder::new()
+            .name("slicing".into())
+            .spawn(move || {
+                loop {
+                    while bench.slice_next(&app) {}
+                    drop(working);
+                    // As for the checks: what came in between was left to
+                    // this thread.
+                    if !bench.read(Workbench::slicing_ready) {
+                        break;
+                    }
+                    let Some(again) = bench.slicing.start() else {
+                        break;
+                    };
+                    working = again;
+                }
+            });
+        if let Err(err) = spawned {
+            crate::report!("the parts are not sliced: no thread: {err}");
+        }
+    }
+
+    /// Slices one part that waits, and says whether there was one.
+    fn slice_next<R: Runtime>(&self, app: &AppHandle<R>) -> bool {
+        if self.slicing.ended() {
+            return false;
+        }
+        let Some(workshop) = self.workshop(app) else {
+            return false;
+        };
+        // Noted while the workbench is held, so the next change finds it.
+        let next = self.read(|wb| {
+            wb.next_slice()
+                .map(|(order, by)| (self.slicing.asks(order), by))
+        });
+        let Some((running, by)) = next else {
+            return false;
+        };
+        let needed = || running.needed();
+        let outcome = if self.is_left_alone(&needed) {
+            slicing::slice(running.question(), &by, &workshop, &needed)
+        } else {
+            None
+        };
+        if let Some(Err(why)) = &outcome {
+            // No path and no name of the user's: see `NotSliced`.
+            crate::report!(
+                "a part was not sliced: {}{}",
+                why.code,
+                why.detail
+                    .as_ref()
+                    .map(|detail| format!(": {detail}"))
+                    .unwrap_or_default()
+            );
+        }
+        let kept = self.change_in_turn(Turn::Background, app, |wb, _| {
+            self.slicing.answered();
+            if let Some(outcome) = outcome {
+                wb.sliced(running.question(), outcome);
+            }
+            Ok(())
+        });
+        kept.is_ok()
+    }
+
+    /// Waits until the window asked for nothing for a moment, and says
+    /// whether the wait was worth it: `needed` still says yes.
+    fn is_left_alone(&self, needed: &dyn Fn() -> bool) -> bool {
+        while needed() {
+            let touched = *self.touched.lock().unwrap_or_else(PoisonError::into_inner);
+            let left = slicing::QUIET.saturating_sub(touched.elapsed());
+            if left.is_zero() {
+                return true;
+            }
+            std::thread::sleep(left.min(GIVE_WAY));
+        }
+        false
+    }
+
+    /// Where slicers run: a test's own place, or this computer's folders.
+    /// `None` when the system names no folder the app may write to.
+    fn workshop<R: Runtime>(&self, app: &AppHandle<R>) -> Option<Arc<Workshop>> {
+        let set = self
+            .workshop
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        if set.is_some() {
+            return set;
+        }
+        Some(Arc::new(Workshop {
+            places: slicer_places(app),
+            cache: app.path().app_cache_dir().ok()?.join(".cache"),
+            run: Arc::new(slicing::run),
+            limit: slicing::LIMIT,
+        }))
+    }
+
+    /// Has the slicing go on at `workshop` from now on: a test's own.
+    pub fn slice_at(&self, workshop: Workshop) {
+        *self.workshop.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::new(workshop));
+    }
+
     /// Stops a streaming reply that is no longer the conversation's turn:
     /// its project closed, or it ended. Called while the workbench is held.
     fn let_go_of_replies(&self, turn: Option<u64>) {
@@ -914,6 +1045,8 @@ impl Bench {
         }
         // So does the check that runs: its worker would go on after the app.
         self.checker.end();
+        // And the slicer, for the same reason.
+        self.slicing.end();
         let mut streaming = None;
         let closed = self.change(app, |wb, _| {
             streaming = self
@@ -934,6 +1067,9 @@ impl Bench {
         }
         if !self.checker.gone(LAST_CHECK_WAIT) {
             crate::report!("the print check under way did not stop on exit");
+        }
+        if !self.slicing.gone(LAST_CHECK_WAIT) {
+            crate::report!("the slicer under way did not stop on exit");
         }
         closed.map(|_| ())
     }
@@ -2120,6 +2256,51 @@ pub async fn looks_set<R: Runtime>(
     on: bool,
 ) -> Result<Applied, Failure> {
     in_background(app, bench, move |wb, _| wb.set_looks(on)).await
+}
+
+/// Says whether the app has the slicer work out what each part takes to
+/// print, in the background (F-510).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn slicing_set<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    on: bool,
+) -> Result<Applied, Failure> {
+    in_background(app, bench, move |wb, _| wb.set_slicing(on)).await
+}
+
+/// Has the slicer work out every part again (F-510), for a user who changed
+/// something in the slicer. It looks for the slicers again first.
+#[tauri::command]
+pub async fn slicing_again<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+) -> Result<Applied, Failure> {
+    let bench = bench.inner().clone();
+    blocking(move || {
+        bench.read(Workbench::programs).look();
+        bench.change(&app, |wb, _| {
+            wb.slice_again();
+            Ok(())
+        })
+    })
+    .await?
+}
+
+/// Keeps what a kilogram of the material `material` costs, or that nobody
+/// says, and the currency of every price (F-510).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn filament_price_set<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    material: String,
+    per_kg: Option<f64>,
+    currency: String,
+) -> Result<Applied, Failure> {
+    in_background(app, bench, move |wb, _| {
+        wb.set_filament_price(&material, per_kg, currency)
+    })
+    .await
 }
 
 /// Keeps which sections of the project panel are folded away, and the size

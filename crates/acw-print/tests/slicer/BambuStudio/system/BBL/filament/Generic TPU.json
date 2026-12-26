@@ -1,0 +1,7 @@
+{
+  "type": "filament",
+  "name": "Generic TPU",
+  "instantiation": "true",
+  "inherits": "filament_common",
+  "compatible_printers": []
+}
