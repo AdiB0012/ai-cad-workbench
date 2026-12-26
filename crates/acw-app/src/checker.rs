@@ -12,6 +12,10 @@
 //! gets [`OUTDATED_FOR`] to end by itself, then its worker is stopped and
 //! the part is checked as it is now. Its answer would never show for the
 //! part as it is: the gate keeps answers by the part's version.
+//!
+//! The slicer that works out a part's print time runs beside the commands in
+//! the same way, on a thread of its own ([`crate::slicing`], F-510). Its
+//! questions are other ones, so the types here take the question's.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -28,35 +32,39 @@ pub const OUTDATED_FOR: Duration = Duration::from_secs(3);
 pub const LAST_CHECK_WAIT: Duration = Duration::from_secs(3);
 
 /// The thread that checks, and the check it is at. A copy is the same one.
-#[derive(Clone)]
-pub struct Checker(Arc<Shared>);
+pub struct Checker<Q = Question>(Arc<Shared<Q>>);
 
-struct Shared {
+impl<Q> Clone for Checker<Q> {
+    fn clone(&self) -> Self {
+        Self(Arc::clone(&self.0))
+    }
+}
+
+struct Shared<Q> {
     /// How long an outdated check goes on.
     outdated_for: Duration,
-    state: Mutex<State>,
+    state: Mutex<State<Q>>,
     idle: Condvar,
     /// The app ends: no check starts, and the running one stops.
     ended: AtomicBool,
 }
 
-#[derive(Default)]
-struct State {
+struct State<Q> {
     /// Whether the thread runs.
     working: bool,
-    running: Option<Arc<Running>>,
+    running: Option<Arc<Running<Q>>>,
 }
 
 /// A question the worker is at.
-pub struct Running {
-    question: Question,
+pub struct Running<Q = Question> {
+    question: Q,
     /// Since when the model does not ask for it any more.
     outdated: Mutex<Option<Instant>>,
-    checker: Checker,
+    checker: Checker<Q>,
 }
 
-impl Running {
-    pub fn question(&self) -> &Question {
+impl<Q> Running<Q> {
+    pub fn question(&self) -> &Q {
         &self.question
     }
 
@@ -70,9 +78,9 @@ impl Running {
 
 /// Held by the thread that checks. Dropping it, also by a panic, says that
 /// the thread is gone.
-pub struct Working(Checker);
+pub struct Working<Q = Question>(Checker<Q>);
 
-impl Drop for Working {
+impl<Q> Drop for Working<Q> {
     fn drop(&mut self) {
         let mut state = self.0.state();
         state.working = false;
@@ -87,24 +95,27 @@ impl Default for Checker {
     }
 }
 
-impl Checker {
+impl<Q> Checker<Q> {
     /// One whose outdated checks go on for `outdated_for`.
     pub fn letting_outdated_run(outdated_for: Duration) -> Self {
         Self(Arc::new(Shared {
             outdated_for,
-            state: Mutex::default(),
+            state: Mutex::new(State {
+                working: false,
+                running: None,
+            }),
             idle: Condvar::new(),
             ended: AtomicBool::new(false),
         }))
     }
 
-    fn state(&self) -> MutexGuard<'_, State> {
+    fn state(&self) -> MutexGuard<'_, State<Q>> {
         self.0.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// For the thread that is to check. `None` when one runs already, and
     /// once the app ends.
-    pub fn start(&self) -> Option<Working> {
+    pub fn start(&self) -> Option<Working<Q>> {
         let mut state = self.state();
         if state.working || self.ended() {
             return None;
@@ -114,7 +125,7 @@ impl Checker {
     }
 
     /// Notes the question the worker gets next, while the model is held.
-    pub fn asks(&self, question: Question) -> Arc<Running> {
+    pub fn asks(&self, question: Q) -> Arc<Running<Q>> {
         let running = Arc::new(Running {
             question,
             outdated: Mutex::new(None),
@@ -132,7 +143,7 @@ impl Checker {
     /// After a change, while the model is held: `asked` says whether the
     /// model still asks a question. One it asks again, such as after an
     /// undo, goes on.
-    pub fn follow(&self, asked: impl FnOnce(&Question) -> bool) {
+    pub fn follow(&self, asked: impl FnOnce(&Q) -> bool) {
         let Some(running) = self.state().running.clone() else {
             return;
         };

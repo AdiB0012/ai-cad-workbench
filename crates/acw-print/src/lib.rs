@@ -33,6 +33,7 @@ pub mod error;
 pub mod library;
 pub mod open;
 pub mod profile;
+pub mod slice;
 pub mod slicer;
 pub mod target;
 pub mod volume;

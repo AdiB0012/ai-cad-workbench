@@ -939,6 +939,12 @@ impl<E: Clone, T: Clone> Kept<E, T> {
         self.order.retain(|key| self.kept.contains_key(key));
     }
 
+    /// Lets go of what is kept under `key`, a result too.
+    pub fn forget(&mut self, key: &str) {
+        self.kept.remove(key);
+        self.order.retain(|k| k != key);
+    }
+
     fn touch(&mut self, key: &str) {
         self.order.retain(|k| k != key);
         self.order.push_back(key.to_string());

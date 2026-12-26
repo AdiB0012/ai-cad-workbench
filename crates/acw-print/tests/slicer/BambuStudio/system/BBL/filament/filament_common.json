@@ -1,0 +1,14 @@
+{
+  "type": "filament",
+  "name": "filament_common",
+  "instantiation": "false",
+  "filament_diameter": [
+    "1.75"
+  ],
+  "filament_density": [
+    "1"
+  ],
+  "nozzle_temperature": [
+    "200"
+  ]
+}

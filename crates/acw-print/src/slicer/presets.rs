@@ -11,7 +11,7 @@ use super::convert::Settings;
 
 /// How many presets may build on each other in one line. The deepest line
 /// OrcaSlicer 2.5 ships has under ten.
-const MAX_DEPTH: usize = 64;
+pub(crate) const MAX_DEPTH: usize = 64;
 
 /// How many presets are searched for one text, which bounds how deep the
 /// search goes.
@@ -211,7 +211,7 @@ impl<'a> Resolver<'a> {
 
 /// The items of a list both slicers write as `a;b;"c;d"`: separated by
 /// semicolons, and quoted with C escapes where an item needs it.
-pub(super) fn split_list(text: &str) -> Vec<String> {
+pub(crate) fn split_list(text: &str) -> Vec<String> {
     let mut items = Vec::new();
     let mut chars = text.chars().peekable();
     loop {
