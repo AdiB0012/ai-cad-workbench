@@ -60,8 +60,12 @@ function faces(opacity: number): MeshStandardMaterial {
   });
 }
 
+/**
+ * The ghost's edges count as see-through also at full strength: those are
+ * drawn after everything else, so no see-through part in front dims them.
+ */
 function dashed(opacity: number): LineDashedMaterial {
-  return new LineDashedMaterial({ dashSize: 1, gapSize: 0.6, transparent: opacity < 1, opacity });
+  return new LineDashedMaterial({ dashSize: 1, gapSize: 0.6, transparent: true, opacity });
 }
 
 export class GhostLayer {
