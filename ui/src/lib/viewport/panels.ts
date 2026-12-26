@@ -2,10 +2,10 @@
 // itself, such as a label or the handle of the cut, lies under one.
 import type { Rect } from './label-places';
 
-/** What the user sees of `el`: a frame that draws nothing and lets clicks through, such as the row around a tool bar, is only what stands in it. */
+/** What the user sees of `el`: a frame that draws nothing and lets clicks through, such as the row around a tool bar, is only what stands in it, and nothing while it is empty. */
 function drawn(el: Element): Element[] {
   const { pointerEvents, backgroundColor } = getComputedStyle(el);
-  const frame = pointerEvents === 'none' && backgroundColor === 'rgba(0, 0, 0, 0)' && el.children.length > 0;
+  const frame = pointerEvents === 'none' && backgroundColor === 'rgba(0, 0, 0, 0)' && (el.children.length > 0 || (el instanceof HTMLElement && !el.textContent));
   return frame ? [...el.children].flatMap(drawn) : [el];
 }
 
