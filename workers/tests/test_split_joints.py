@@ -12,8 +12,10 @@ import math
 from typing import Any
 
 import pytest
+from OCP.BRepAdaptor import BRepAdaptor_Surface
 from OCP.BRepAlgoAPI import BRepAlgoAPI_Common
 from OCP.BRepExtrema import BRepExtrema_DistShapeShape
+from OCP.TopAbs import TopAbs_REVERSED
 from test_holes_patterns import mirror
 from test_rebuild import centre, extrude, main, part, rect, sketch, stops
 
@@ -198,6 +200,84 @@ def test_a_tab_stands_off_the_other_wall_and_behind_its_own() -> None:
     assert clash_mm3(tab, right()) == pytest.approx(0.0, abs=1e-6)
     apart = BRepExtrema_DistShapeShape(named(tab, "j[a].side[back]")[0], solid(right()))
     assert apart.Value() == pytest.approx(0.2)
+
+
+def sloped(feature: dict[str, Any], end: str, extend: float,
+           *planes: tuple[float, float, float]) -> dict[str, Any]:
+    """`feature` with the end `end` of every point leaning at the planes
+    (past the flat end, and how fast it falls ahead and out)."""
+    return {**feature,
+            "points": [{**point, "sloped": end} for point in feature["points"]],
+            "slope": {"extend_mm": extend,
+                      "planes": [{"past_mm": past, "falls": [ahead, out]}
+                                 for past, ahead, out in planes]}}
+
+
+def lean(params: dict[str, Any], name: str) -> list[float]:
+    """How far down each face named `name` looks, in degrees from level."""
+    out = []
+    for face in named(params, name):
+        surface = BRepAdaptor_Surface(face)
+        z = surface.Plane().Axis().Direction().Z()
+        if (face.Orientation() == TopAbs_REVERSED) == surface.Plane().Direct():
+            z = -z
+        out.append(math.degrees(math.asin(max(-1.0, min(1.0, z)))))
+    return sorted(out)
+
+
+def test_the_end_of_a_lug_leans_into_its_wall() -> None:
+    # On the side of the plate at y = 30, whose run goes up: 1 mm inside it,
+    # 2 mm out and 2 mm long, 4 mm thick. The lower end leans at 45 degrees and
+    # reaches 1.415 mm further down at the wall.
+    block_ = [corner(0.0, -4.0), corner(0.0, 0.0, "top"), corner(3.0, 0.0, "side[front]"),
+              corner(3.0, -4.0, "bottom")]
+    flat = joint("plug", LEFT, [("a", 29.0, 3.0, 0.0)], block_, 2.0)
+    lug = left(sloped(flat, "start", 1.415, (2.415, 1.0, 0.0)))
+    result = rebuild_part(lug)
+    section = 2.0 * 2.0 + 2.0 * 1.415 - 2.0
+    assert main(result)["volume_mm3"] == pytest.approx(BLOCK_MM3 + 4.0 * section)
+    assert main(result)["solids"] == 1
+    assert result["features"][-1]["faces_made"] == [
+        "j[a].bottom", "j[a].end", "j[a].side[front]", "j[a].start", "j[a].top"]
+    assert lean(lug, "j[a].start") == pytest.approx([-45.0])
+    assert lean(lug, "j[a].end") == pytest.approx([90.0])
+    assert centre(named(lug, "j[a].start")[0])[1] == pytest.approx(31.0)
+    # The other end is the upper one of the same lug, turned over.
+    turned = left(sloped(flat, "end", 1.415, (2.415, 1.0, 0.0)))
+    assert main(rebuild_part(turned))["volume_mm3"] == pytest.approx(BLOCK_MM3 + 4.0 * section)
+    assert lean(turned, "j[a].end") == pytest.approx([45.0])
+
+
+def test_the_end_of_a_tab_leans_to_the_cut_and_to_its_wall() -> None:
+    # As the lug, but it stands 2 mm over the other piece, 0.2 mm off its wall.
+    strip = [corner(0.0, -2.0), corner(0.0, 0.0), corner(1.2, 0.0, "side[back]"),
+             corner(1.2, 2.0, "top"), corner(2.2, 2.0, "side[front]"),
+             corner(2.2, -2.0, "bottom")]
+    flat = joint("plug", LEFT, [("a", 29.0, 4.5, 0.0)], strip, 1.0)
+    tab = left(sloped(flat, "start", 3.2, (2.0, 0.0, 1.0), (4.2, 1.0, 0.0)))
+    result = rebuild_part(tab)
+    assert main(result)["solids"] == 1
+    # The strip over the other piece ends 2 mm further down at the cut than at
+    # its top. Its root goes on along the wall, and the first plane takes a
+    # corner of that off next to the cut.
+    over = 1.0 * (2.0 * 1.0 + 2.0)
+    free = 1.2 * 1.0 * 2.0
+    under = 2.0 * (1.2 * 2.0 + 1.2 * 1.2 / 2.0) - 1.2**3 / 6.0
+    assert main(result)["volume_mm3"] == pytest.approx(BLOCK_MM3 + over + free + under)
+    assert lean(tab, "j[a].start") == pytest.approx([-45.0, -45.0])
+    assert clash_mm3(tab, right()) == pytest.approx(0.0, abs=1e-6)
+
+
+@pytest.mark.parametrize("change, says", [
+    ({"sloped": "middle"}, "one of start, end"),
+    ({"sloped": "start"}, "needs the planes"),
+])
+def test_an_end_that_cannot_slope_says_why(change: dict[str, Any], says: str) -> None:
+    feature = joint("plug", LEFT, [("a", 0.0, 3.0, 0.0)], box(1.0, 3.0, "top"), 4.0)
+    feature["points"][0].update(change)
+    err = stops(left(feature))
+    assert err.code == "INVALID_INPUT"
+    assert says in err.detail
 
 
 def test_a_copy_of_a_joint_lands_like_any_other() -> None:

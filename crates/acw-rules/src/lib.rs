@@ -27,6 +27,8 @@
 //!   table to the diameters and depths a hole is drilled with.
 //! - [`joint`]: pins, alignment pins and dovetails (F-503), from a fit
 //!   class and the call's layout to the numbers of each end.
+//! - [`slope`]: the ends of a lug, a glue tab and a dovetail that lean at 45
+//!   degrees, so that they print without support (F-504).
 //! - [`snap`]: cantilever snap fits (F-503), from the call's layout, the
 //!   material's strain limit and the fit table to the numbers of the hook
 //!   and its catch.
@@ -63,6 +65,7 @@ pub mod mass;
 pub mod material;
 pub mod orientation;
 pub mod printability;
+pub mod slope;
 pub mod snap;
 pub mod source;
 pub mod split;

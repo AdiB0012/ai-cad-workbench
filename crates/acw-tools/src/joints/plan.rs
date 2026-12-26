@@ -10,9 +10,11 @@
 //! The features are laid out in the cut's frame, with every point rounded
 //! to the micrometre, so the same cut always gives the same joint (NF-09).
 
-use acw_core::graph::{DovetailEnd, SplitEnd, SplitShape};
+use acw_core::graph::{DovetailEnd, RunEnd, SplitEnd, SplitShape};
+use acw_rules::slope::Sloped;
 use acw_rules::split::kind::{self, Kind, LugSize, PinSize};
 
+use super::hang;
 use super::section::{Cut, P, Strip, Wall, along, dot, left, len, sub};
 
 /// What stays under a socket's floor at least: three lines of a 0.4 mm
@@ -90,6 +92,28 @@ struct Spot {
     /// The way the joint points there.
     toward: P,
     probes: Vec<Probe>,
+    /// The end of the run that leans into the wall, on the first piece and on
+    /// the second, each as its own piece sees it (F-504).
+    sloped: [Option<RunEnd>; 2],
+    /// How much further along the wall the joint reaches with it.
+    grows: f64,
+    /// Whether the joint prints there on both pieces without support, as far
+    /// as the place decides that.
+    prints: bool,
+}
+
+impl Spot {
+    /// A place where the joint is built as it is drawn.
+    fn plain(at: P, toward: P, probes: Vec<Probe>) -> Self {
+        Self {
+            at,
+            toward,
+            probes,
+            sloped: [None; 2],
+            grows: 0.0,
+            prints: true,
+        }
+    }
 }
 
 /// How the places are picked.
@@ -126,9 +150,13 @@ enum Lay {
         length: f64,
         width: f64,
         depth: Option<f64>,
+        tip: Option<f64>,
+        /// How far the plug stands out of the first piece.
+        reach: f64,
     },
     Tabs {
         wall: f64,
+        thickness: f64,
     },
     Pins {
         diameter: f64,
@@ -139,8 +167,8 @@ enum Lay {
         from: f64,
         to: f64,
         depth: f64,
-        /// The catch's place: along the strip and across it, from the spot.
-        catch: Option<P>,
+        /// The catch of a run that ends at a stop.
+        catch: Option<Catch>,
     },
     BowTie {
         reach: f64,
@@ -153,6 +181,14 @@ enum Lay {
     },
 }
 
+/// The catch of a sliding joint.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Catch {
+    /// Its place: along the strip and across it, from the spot.
+    at: P,
+    tip: Option<f64>,
+}
+
 /// A point of a feature, with its id.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Place {
@@ -160,6 +196,9 @@ pub struct Place {
     pub at: P,
     /// The way it points, for a feature that has one.
     pub toward: P,
+    /// The end of a lug's or a tab's run that leans into its wall, as the
+    /// piece's own frame sees it.
+    pub sloped: Option<RunEnd>,
 }
 
 /// A feature of a joint, laid out in the cut's frame.
@@ -182,6 +221,9 @@ pub enum What {
         width: Option<f64>,
         depth: Option<f64>,
         wall: Option<f64>,
+        /// None for the rules engine's own, which is made for a 0.4 mm
+        /// nozzle.
+        tip: Option<f64>,
     },
     /// Holes for loose pins. `held` ones take them at a press fit, so they
     /// stay in their piece while the other one goes on at the joint's own
@@ -198,6 +240,8 @@ pub enum What {
         to: P,
         depth: f64,
         width: Option<f64>,
+        /// The end that leans at 45 degrees, `start` at `from`.
+        sloped: Option<RunEnd>,
     },
     /// Holes for screws of a thread: clearance holes, or heat inserts.
     Holes {
@@ -253,8 +297,8 @@ pub struct Ask<'a> {
     pub count: Option<usize>,
     /// The other side of the wall, or of the plate, first.
     pub flip: bool,
-    /// The way up in the cut's frame, so lugs on a plate stand on its top.
-    pub up: P,
+    /// How the two pieces lie on the plate as they print.
+    pub lays: [&'a hang::Lay; 2],
 }
 
 impl Ask<'_> {
@@ -262,6 +306,27 @@ impl Ask<'_> {
     fn floor_mm(&self) -> f64 {
         FLOOR_MM.max(self.wall_mm)
     }
+
+    /// The way up in the cut's frame as the first piece prints, so lugs on a
+    /// plate stand on its top.
+    fn up(&self) -> P {
+        let [x, y, _] = self.lays[0].up;
+        [x, y]
+    }
+
+    /// The thinnest and the thickest cut `kind` takes with these nozzles and
+    /// this fit.
+    fn thickness_mm(&self, kind: Kind) -> (f64, f64) {
+        kind.thickness_mm(self.wall_mm, self.gap_mm)
+    }
+}
+
+/// `tip`, where the rules engine's own for `shape` is too thin.
+fn wider(tip: f64, shape: SplitShape) -> Option<f64> {
+    shape
+        .tip_mm()
+        .is_some_and(|own| tip > own + 1e-9)
+        .then_some(tip)
 }
 
 /// Whether `kind` has another side to stand on or to open to, which a flip
@@ -281,7 +346,7 @@ pub fn flips(kind: Kind) -> bool {
 /// The ways to build `kind` on the cut, the best first.
 pub fn drafts(kind: Kind, ask: &Ask<'_>) -> Result<Vec<Draft>, WhyNot> {
     let thickness = ask.cut.thickness(ask.strip);
-    let (least, most) = kind.thickness_mm();
+    let (least, most) = ask.thickness_mm(kind);
     if thickness < least - CHAIN_MM {
         return Err(WhyNot::TooThin { needs_mm: least });
     }
@@ -332,8 +397,9 @@ fn seam(kind: Kind, thickness: f64, ask: &Ask<'_>) -> Result<Draft, WhyNot> {
         strip.across()
     };
     let thin = |_| WhyNot::TooThin {
-        needs_mm: kind.thickness_mm().0,
+        needs_mm: ask.thickness_mm(kind).0,
     };
+    let mut tip = None;
     let (shape, width, depth, reach, short) = match kind {
         Kind::Lap => {
             let overlap = kind::lap_overlap_mm(thickness);
@@ -346,12 +412,16 @@ fn seam(kind: Kind, thickness: f64, ask: &Ask<'_>) -> Result<Draft, WhyNot> {
             )
         }
         Kind::Scarf => {
-            let reach = kind::scarf_reach_mm(thickness).map_err(thin)?;
+            let tips = kind::scarf_tip_mm(ask.wall_mm, ask.gap_mm);
+            tip = wider(tips, SplitShape::Scarf);
+            let reach = kind::scarf_reach_mm(thickness, tips).map_err(thin)?;
             (SplitShape::Scarf, step(thickness), None, reach, 0.0)
         }
         Kind::VGuide => {
             let width = kind::v_width_mm(thickness);
-            let reach = kind::v_reach_mm(width).map_err(thin)?;
+            let flat = kind::tip_mm(ask.wall_mm);
+            tip = wider(flat, SplitShape::V);
+            let reach = kind::v_reach_mm(width, flat).map_err(thin)?;
             (SplitShape::V, width, None, reach, 0.0)
         }
         // The groove ends inside the piece, so the seam hides it.
@@ -373,11 +443,11 @@ fn seam(kind: Kind, thickness: f64, ask: &Ask<'_>) -> Result<Draft, WhyNot> {
     }
     Ok(Draft {
         kind,
-        spots: vec![Spot {
-            at: strip.at(strip.length / 2.0, middle),
-            toward: across,
+        spots: vec![Spot::plain(
+            strip.at(strip.length / 2.0, middle),
+            across,
             probes,
-        }],
+        )],
         pick: Pick::All,
         want: 1,
         least: 1,
@@ -387,6 +457,8 @@ fn seam(kind: Kind, thickness: f64, ask: &Ask<'_>) -> Result<Draft, WhyNot> {
             length,
             width,
             depth,
+            tip,
+            reach,
         },
     })
 }
@@ -449,6 +521,8 @@ fn fingers(thickness: f64, ask: &Ask<'_>) -> Result<Draft, WhyNot> {
             length: step(whole(strip)),
             width: step(width),
             depth: Some(least),
+            tip: None,
+            reach: least,
         },
     })
 }
@@ -471,6 +545,8 @@ fn puzzle(thickness: f64, ask: &Ask<'_>) -> Result<Draft, WhyNot> {
             length: step(whole(strip)),
             width: neck,
             depth: None,
+            tip: None,
+            reach: step(reach),
         },
     })
 }
@@ -503,7 +579,7 @@ fn through(
     ask: &Ask<'_>,
 ) -> Vec<Spot> {
     let run = whole(strip) / 2.0 + acw_rules::split::PAST_MM;
-    let thinnest = Kind::Finger.thickness_mm().0;
+    let thinnest = ask.thickness_mm(Kind::Finger).0;
     at.filter_map(|x| {
         let sides = strip.sides(x, half)?;
         if sides.common.1 - sides.common.0 < thinnest - 1e-3 {
@@ -534,11 +610,7 @@ fn through(
                 }
             }
         }
-        Some(Spot {
-            at: strip.at(x, middle),
-            toward: strip.way,
-            probes,
-        })
+        Some(Spot::plain(strip.at(x, middle), strip.way, probes))
     })
     .collect()
 }
@@ -614,9 +686,10 @@ fn dovetails(kind: Kind, thickness: f64, ask: &Ask<'_>) -> Result<Draft, WhyNot>
     };
     let row = Row::new(strip, wide + 2.0 * ask.gap_mm + extra, 0.0, ask)?;
     let (low, high) = sides.common;
+    let stop = kind::stop_mm(ask.wall_mm, ask.gap_mm);
     let (from, to) = match (catching, ask.flip) {
-        (true, false) => (low, high - kind::STOP_MM),
-        (true, true) => (high, low + kind::STOP_MM),
+        (true, false) => (low, high - stop),
+        (true, true) => (high, low + stop),
         (false, _) => (low, high),
     };
     let inward = (to - from).signum();
@@ -624,7 +697,7 @@ fn dovetails(kind: Kind, thickness: f64, ask: &Ask<'_>) -> Result<Draft, WhyNot>
     let catch = catching.then(|| {
         [
             tail + wide / 2.0 + beside + kind::CATCH_LENGTH_MM / 2.0,
-            from + 3.0 * inward,
+            from + kind::catch_in_mm(ask.wall_mm, ask.gap_mm) * inward,
         ]
     });
     let mut spots = Vec::new();
@@ -644,11 +717,7 @@ fn dovetails(kind: Kind, thickness: f64, ask: &Ask<'_>) -> Result<Draft, WhyNot>
                 probes.extend(stands(strip.at(x + dx, y), ask.floor_mm(), ask));
             }
         }
-        spots.push(Spot {
-            at: strip.at(x + tail, 0.0),
-            toward: strip.across(),
-            probes,
-        });
+        spots.push(Spot::plain(strip.at(x + tail, 0.0), strip.across(), probes));
     }
     Ok(Draft {
         kind,
@@ -661,7 +730,10 @@ fn dovetails(kind: Kind, thickness: f64, ask: &Ask<'_>) -> Result<Draft, WhyNot>
             from,
             to,
             depth,
-            catch: catch.map(|[dx, y]| [dx - tail, y]),
+            catch: catch.map(|[dx, y]| Catch {
+                at: [dx - tail, y],
+                tip: wider(kind::tip_mm(ask.wall_mm), SplitShape::Catch),
+            }),
         },
     })
 }
@@ -676,7 +748,7 @@ fn bow_ties(thickness: f64, ask: &Ask<'_>) -> Result<Draft, WhyNot> {
     let deep = kind::bow_tie_thickness_mm(thickness);
     let wide = key_width_mm(reach);
     let row = Row::new(strip, wide + 2.0 * ask.gap_mm, 0.0, ask)?;
-    let top = dot(strip.across(), ask.up) >= 0.0;
+    let top = dot(strip.across(), ask.up()) >= 0.0;
     let (open, inward) = if top == ask.flip {
         (sides.common.0, 1.0)
     } else {
@@ -692,11 +764,7 @@ fn bow_ties(thickness: f64, ask: &Ask<'_>) -> Result<Draft, WhyNot> {
                 probes.extend(holds_both(at, reach, ask));
             }
         }
-        spots.push(Spot {
-            at: strip.at(x, open),
-            toward,
-            probes,
-        });
+        spots.push(Spot::plain(strip.at(x, open), toward, probes));
     }
     Ok(Draft {
         kind: Kind::BowTie,
@@ -722,11 +790,10 @@ pub fn key_width_mm(reach_mm: f64) -> f64 {
 fn pins(thickness: f64, ask: &Ask<'_>) -> Result<Draft, WhyNot> {
     let too_thin = |needs_mm| WhyNot::TooThin { needs_mm };
     let diameter = kind::pin_diameter_mm(thickness, ask.wall_mm)
-        .ok_or(too_thin(Kind::Pins.thickness_mm().0))?;
+        .ok_or(too_thin(ask.thickness_mm(Kind::Pins).0))?;
     let length = kind::pin_length_mm(diameter);
     let round = diameter / 2.0 + ask.gap_mm;
-    // A wide nozzle needs more beside the hole.
-    let edge = round + ask.wall_mm;
+    let edge = kind::pin_room_mm(diameter, ask.wall_mm, ask.gap_mm);
     if 2.0 * edge > thickness + 1e-6 {
         return Err(too_thin(step(2.0 * edge)));
     }
@@ -768,14 +835,11 @@ fn pins(thickness: f64, ask: &Ask<'_>) -> Result<Draft, WhyNot> {
         .filter(|p| ask.cut.margin(*p) >= need - 1e-6)
         .map(|at| {
             let ways = [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [-1.0, 0.0], [0.0, -1.0]];
-            Spot {
-                at,
-                toward: [1.0, 0.0],
-                probes: ways
-                    .iter()
-                    .flat_map(|way| holds_both(along(at, *way, round), length, ask))
-                    .collect(),
-            }
+            let probes = ways
+                .iter()
+                .flat_map(|way| holds_both(along(at, *way, round), length, ask))
+                .collect();
+            Spot::plain(at, [1.0, 0.0], probes)
         })
         .collect();
     Ok(Draft {
@@ -806,7 +870,7 @@ fn beside(ask: &Ask<'_>, draft: impl Fn(&[Wall]) -> Draft) -> Vec<Draft> {
     match ask.strip {
         Some(strip) => {
             let across = strip.across();
-            let top = if dot(across, ask.up) >= 0.0 {
+            let top = if dot(across, ask.up()) >= 0.0 {
                 1.0
             } else {
                 -1.0
@@ -894,11 +958,13 @@ fn block(
 /// Glue tabs on the first piece that lie on the wall of the second.
 fn tabs(walls: &[Wall], wall: f64, ask: &Ask<'_>) -> Draft {
     let (length, overlap) = (kind::TAB_LENGTH_MM, kind::TAB_OVERLAP_MM);
-    let reach = ask.gap_mm + kind::TAB_THICKNESS_MM;
+    let thickness = kind::tab_thickness_mm(ask.wall_mm);
+    let reach = ask.gap_mm + thickness;
+    let slope = Sloped::tab(wall, wall + reach, overlap);
     let spots = walls
         .iter()
         .filter(|w| straight(ask, w, wall, length, reach))
-        .map(|w| {
+        .flat_map(|w| {
             let mut probes = Vec::new();
             block(Piece::First, w, wall, length, reach, overlap, &mut probes);
             // The second piece's wall runs on behind the tab, and leaves it
@@ -922,11 +988,46 @@ fn tabs(walls: &[Wall], wall: f64, ask: &Ask<'_>) -> Draft {
                     }
                 }
             }
-            Spot {
-                at: along(w.at, w.out, -wall),
-                toward: w.out,
-                probes,
-            }
+            let tab = |at: P, toward: P| tabs_at(vec![place(at, toward)], wall, thickness);
+            let stands = [Some(standing(Piece::First, w, wall, &tab, ask)), None];
+            let spot = Spot::plain(along(w.at, w.out, -wall), w.out, probes);
+            let leaning = |sloped: RunEnd, probes: &mut Vec<Probe>| {
+                roots(
+                    Piece::First,
+                    w,
+                    wall,
+                    sloped,
+                    (length, overlap),
+                    &slope,
+                    probes,
+                );
+                // Over the second piece the strip is longer the nearer it is
+                // to the cut, and all of it keeps the glue's gap.
+                let run = left(w.out);
+                for h in [0.5, overlap / 2.0, overlap] {
+                    let grown = slope.past_mm([wall + reach, h]).max(0.0);
+                    let at = along(w.at, run, sloped.sign() * (length / 2.0 + grown));
+                    for (a, solid) in [
+                        (-FALL_MM.min(wall), true),
+                        (0.75 * ask.gap_mm, false),
+                        (reach, false),
+                    ] {
+                        probes.push(Probe {
+                            piece: Piece::Second,
+                            at: along(at, w.out, a),
+                            out: h,
+                            onward: false,
+                            solid,
+                            need: Need::Room,
+                        });
+                    }
+                }
+            };
+            spots(spot, stands, slope.extend_mm, |piece, sloped, probes| {
+                if piece == Piece::First {
+                    leaning(sloped, probes);
+                }
+            })
         })
         .collect();
     let (want, least) = along_seam(ask, 8);
@@ -937,7 +1038,7 @@ fn tabs(walls: &[Wall], wall: f64, ask: &Ask<'_>) -> Draft {
         want,
         least,
         apart: length + BETWEEN_MM,
-        lay: Lay::Tabs { wall },
+        lay: Lay::Tabs { wall, thickness },
     }
 }
 
@@ -950,10 +1051,11 @@ fn lugs(walls: &[Wall], wall: f64, heads: Piece, ask: &Ask<'_>) -> Draft {
         (size.insert_lug_mm, size.clearance_lug_mm)
     };
     let (length, reach) = (size.length_mm, size.reach_mm);
+    let slope = Sloped::lug(wall, reach);
     let spots = walls
         .iter()
         .filter(|w| straight(ask, w, wall, length, reach))
-        .map(|w| {
+        .flat_map(|w| {
             let mut probes = Vec::new();
             block(Piece::First, w, wall, length, reach, first, &mut probes);
             block(Piece::Second, w, wall, length, reach, second, &mut probes);
@@ -978,11 +1080,15 @@ fn lugs(walls: &[Wall], wall: f64, heads: Piece, ask: &Ask<'_>) -> Draft {
                 solid: false,
                 need: Need::Access,
             }));
-            Spot {
-                at: along(w.at, w.out, -wall),
-                toward: w.out,
-                probes,
-            }
+            let stands = [(Piece::First, first), (Piece::Second, second)].map(|(piece, deep)| {
+                let lug = |at: P, toward: P| lugs_at(vec![place(at, toward)], wall, size, deep);
+                Some(standing(piece, w, wall, &lug, ask))
+            });
+            let spot = Spot::plain(along(w.at, w.out, -wall), w.out, probes);
+            spots(spot, stands, slope.extend_mm, |piece, sloped, probes| {
+                let deep = if piece == Piece::First { first } else { second };
+                roots(piece, w, wall, sloped, (length, deep), &slope, probes);
+            })
         })
         .collect();
     let (want, least) = along_seam(ask, 6);
@@ -998,6 +1104,150 @@ fn lugs(walls: &[Wall], wall: f64, heads: Piece, ask: &Ask<'_>) -> Draft {
             wall,
             size: size.clone(),
         },
+    }
+}
+
+/// Glue tabs `thickness` thick at `places`, on the first piece.
+fn tabs_at(places: Vec<Place>, wall: f64, thickness: f64) -> What {
+    What::Split {
+        shape: SplitShape::Tab,
+        end: SplitEnd::Plug,
+        places,
+        length: Some(kind::TAB_LENGTH_MM),
+        width: Some(thickness),
+        depth: Some(kind::TAB_OVERLAP_MM),
+        wall: Some(wall),
+        tip: None,
+    }
+}
+
+/// The lugs of a screw flange `deep` thick at `places`.
+fn lugs_at(places: Vec<Place>, wall: f64, size: &LugSize, deep: f64) -> What {
+    What::Split {
+        shape: SplitShape::Lug,
+        end: SplitEnd::Plug,
+        places,
+        length: Some(size.length_mm),
+        width: Some(size.reach_mm),
+        depth: Some(deep),
+        wall: Some(wall),
+        tip: None,
+    }
+}
+
+/// A place on its own, to ask how a lug or a tab stands there.
+fn place(at: P, toward: P) -> Place {
+    Place {
+        id: "p1".into(),
+        at,
+        toward,
+        sloped: None,
+    }
+}
+
+/// How what `build` puts beside the wall at `w` stands on `piece` as that
+/// prints.
+fn standing(
+    piece: Piece,
+    w: &Wall,
+    wall: f64,
+    build: &dyn Fn(P, P) -> What,
+    ask: &Ask<'_>,
+) -> hang::Standing {
+    let made = Made {
+        piece,
+        suffix: String::new(),
+        what: build(along(w.at, w.out, -wall), w.out),
+    };
+    // The rules engine refuses its own sizes only where it refuses the joint
+    // as well, which says so then.
+    hang::standing(
+        &made,
+        ask.cut,
+        ask.lays[usize::from(piece == Piece::Second)],
+    )
+    .unwrap_or(hang::Standing {
+        sloped: None,
+        prints: true,
+    })
+}
+
+/// The ways to build at the place of `spot`, the best first: with the ends
+/// leaning that hang over otherwise, `grows` mm further along the wall, and
+/// as it is drawn where there is no room for that. `stands` says how it
+/// stands on each piece that gets something there, and `room` adds the probes
+/// of an end that leans.
+fn spots(
+    spot: Spot,
+    stands: [Option<hang::Standing>; 2],
+    grows: f64,
+    room: impl Fn(Piece, RunEnd, &mut Vec<Probe>),
+) -> Vec<Spot> {
+    let sloped = stands.map(|s| s.and_then(|s| s.sloped));
+    let prints = stands.iter().flatten().all(|s| s.prints);
+    if sloped == [None; 2] {
+        return vec![Spot { prints, ..spot }];
+    }
+    let mut leaning = Spot {
+        sloped,
+        grows,
+        prints,
+        ..spot.clone()
+    };
+    for (piece, end) in [Piece::First, Piece::Second].into_iter().zip(sloped) {
+        // The run goes the other way as the second piece sees it.
+        let turned = if piece == Piece::First {
+            end
+        } else {
+            end.map(other_end)
+        };
+        if let Some(end) = turned {
+            room(piece, end, &mut leaning.probes);
+        }
+    }
+    vec![
+        leaning,
+        Spot {
+            prints: false,
+            ..spot
+        },
+    ]
+}
+
+fn other_end(end: RunEnd) -> RunEnd {
+    match end {
+        RunEnd::Start => RunEnd::End,
+        RunEnd::End => RunEnd::Start,
+    }
+}
+
+/// Probes for the end of a block `length` long and `deep` thick beside the
+/// wall that leans into it at `end`, in the cut's frame: the wall goes on
+/// behind it. What else stands there may run into the block, since it is the
+/// piece's own.
+fn roots(
+    piece: Piece,
+    w: &Wall,
+    wall: f64,
+    end: RunEnd,
+    (length, deep): (f64, f64),
+    slope: &Sloped,
+    probes: &mut Vec<Probe>,
+) {
+    let side = if piece == Piece::First { -1.0 } else { 1.0 };
+    for part in [0.5, 1.0] {
+        let run = end.sign() * (length / 2.0 + part * slope.extend_mm);
+        let at = along(along(w.at, left(w.out), run), w.out, -wall);
+        for h in [0.5, deep] {
+            probes.push(Probe {
+                piece,
+                at,
+                out: side * h,
+                onward: false,
+                solid: true,
+                need: Need::Room,
+            });
+        }
     }
 }
 
@@ -1032,11 +1282,15 @@ impl Draft {
                 Some(need) => missing = missing.max(Some(need)),
             }
         }
-        let picked = match &self.pick {
-            Pick::All => held.clone(),
-            Pick::Row { own, way } => self.row(&held, own, *way),
-            Pick::Spread => self.spread(&held),
-        };
+        let mut picked = self.picked(&held);
+        // Where as many places print without support, those.
+        let prints: Vec<&Spot> = held.iter().copied().filter(|spot| spot.prints).collect();
+        if (1..held.len()).contains(&prints.len()) {
+            let clean = self.picked(&prints);
+            if clean.len() >= picked.len() {
+                picked = clean;
+            }
+        }
         if picked.len() < self.least {
             return Err(match missing.filter(|_| held.len() < self.least) {
                 Some(Need::Access) => WhyNot::NoAccess,
@@ -1047,16 +1301,30 @@ impl Draft {
         Ok(self.lay(&picked))
     }
 
+    fn picked<'s>(&self, held: &[&'s Spot]) -> Vec<&'s Spot> {
+        match &self.pick {
+            Pick::All => held.to_vec(),
+            Pick::Row { own, way } => self.row(held, own, *way),
+            Pick::Spread => self.spread(held),
+        }
+    }
+
+    /// How much further apart than they have to be two places lie; below zero
+    /// they are too near to each other. An end that leans may reach towards
+    /// the other place.
+    fn spare(&self, p: &Spot, q: &Spot) -> f64 {
+        len(sub(p.at, q.at)) - self.apart - p.grows.max(q.grows) + 1e-6
+    }
+
     /// The held place nearest to each of the row's `own`, which is the own
     /// one where that holds, and never too near to one already picked.
     fn row<'s>(&self, held: &[&'s Spot], own: &[P], way: P) -> Vec<&'s Spot> {
         let mut picked: Vec<&Spot> = Vec::new();
         for own in own {
-            let free = held.iter().copied().filter(|s| {
-                picked
-                    .iter()
-                    .all(|p| len(sub(p.at, s.at)) >= self.apart - 1e-6)
-            });
+            let free = held
+                .iter()
+                .copied()
+                .filter(|s| picked.iter().all(|p| self.spare(p, s) >= 0.0));
             picked
                 .extend(free.min_by(|p, q| len(sub(p.at, *own)).total_cmp(&len(sub(q.at, *own)))));
         }
@@ -1069,11 +1337,11 @@ impl Draft {
     fn spread<'s>(&self, held: &[&'s Spot]) -> Vec<&'s Spot> {
         let mut picked: Vec<&Spot> = Vec::new();
         if self.want >= 2 {
-            let mut best = (self.apart - 1e-6, None);
+            let mut best = (0.0, None);
             for (i, p) in held.iter().enumerate() {
                 for q in &held[i + 1..] {
                     let away = len(sub(p.at, q.at));
-                    if away > best.0 + 1e-6 {
+                    if self.spare(p, q) >= 0.0 && away > best.0 + 1e-6 {
                         best = (away, Some((*p, *q)));
                     }
                 }
@@ -1100,10 +1368,11 @@ impl Draft {
                     .map(|p| len(sub(p.at, s.at)))
                     .fold(f64::INFINITY, f64::min)
             };
-            let mut best = (self.apart - 1e-6, None);
+            let mut best = (0.0, None);
             for spot in held {
                 let far = away(spot);
-                if far > best.0 + 1e-6 {
+                let free = picked.iter().all(|p| self.spare(p, spot) >= 0.0);
+                if free && far > best.0 + 1e-6 {
                     best = (far, Some(*spot));
                 }
             }
@@ -1123,12 +1392,20 @@ impl Draft {
                 .enumerate()
                 .map(|(i, spot)| Place {
                     id: format!("p{}", i + 1),
-                    at: at(spot),
-                    toward: spot.toward,
+                    ..place(at(spot), spot.toward)
                 })
                 .collect()
         };
         let own = places(&|s| s.at);
+        // Beside the wall, each piece's own end leans.
+        let leaning = |piece| -> Vec<Place> {
+            let own = own.iter().cloned().zip(picked);
+            own.map(|(place, spot)| Place {
+                sloped: spot.sloped[usize::from(piece == Piece::Second)],
+                ..place
+            })
+            .collect()
+        };
         let mut joint = Joint {
             features: Vec::new(),
             count: picked.len(),
@@ -1150,6 +1427,8 @@ impl Draft {
                 length,
                 width,
                 depth,
+                tip,
+                reach,
             } => {
                 for (piece, suffix, end) in [
                     (Piece::First, "plug", SplitEnd::Plug),
@@ -1166,30 +1445,15 @@ impl Draft {
                             width: Some(*width),
                             depth: *depth,
                             wall: None,
+                            tip: *tip,
                         },
                     );
                 }
-                joint.adds_mm = match self.kind {
-                    Kind::Puzzle => step(kind::puzzle_room_mm(*width).1),
-                    Kind::Scarf => kind::scarf_reach_mm(*width).unwrap_or_default(),
-                    Kind::VGuide => kind::v_reach_mm(*width).unwrap_or_default(),
-                    _ => depth.unwrap_or_default(),
-                };
+                joint.adds_mm = *reach;
             }
-            Lay::Tabs { wall } => {
-                put(
-                    Piece::First,
-                    "tabs",
-                    What::Split {
-                        shape: SplitShape::Tab,
-                        end: SplitEnd::Plug,
-                        places: own,
-                        length: Some(kind::TAB_LENGTH_MM),
-                        width: Some(kind::TAB_THICKNESS_MM),
-                        depth: Some(kind::TAB_OVERLAP_MM),
-                        wall: Some(*wall),
-                    },
-                );
+            Lay::Tabs { wall, thickness } => {
+                let tabs = tabs_at(leaning(Piece::First), *wall, *thickness);
+                put(Piece::First, "tabs", tabs);
                 joint.adds_mm = kind::TAB_OVERLAP_MM;
             }
             Lay::Pins { diameter } => {
@@ -1227,11 +1491,14 @@ impl Draft {
                                 to: along(spot.at, spot.toward, *to),
                                 depth: *depth,
                                 width: None,
+                                // Its stop leans, so neither the end of the
+                                // slot nor the tail's is a flat roof.
+                                sloped: catch.map(|_| RunEnd::End),
                             },
                         );
                     }
                 }
-                if let Some([x, y]) = catch {
+                if let Some(Catch { at: [x, y], tip }) = catch {
                     // The strip runs to the right of the way across it.
                     let at = |s: &Spot| along(along(s.at, left(s.toward), -x), s.toward, *y);
                     for (piece, suffix, end) in [
@@ -1249,6 +1516,7 @@ impl Draft {
                                 width: None,
                                 depth: None,
                                 wall: None,
+                                tip: *tip,
                             },
                         );
                     }
@@ -1267,6 +1535,7 @@ impl Draft {
                                 to: along(spot.at, spot.toward, *thickness),
                                 depth: *reach,
                                 width: Some(*reach),
+                                sloped: None,
                             },
                         );
                     }
@@ -1288,19 +1557,8 @@ impl Draft {
                     (*heads, "head_lugs", size.clearance_lug_mm),
                     (other, "insert_lugs", size.insert_lug_mm),
                 ] {
-                    put(
-                        piece,
-                        suffix,
-                        What::Split {
-                            shape: SplitShape::Lug,
-                            end: SplitEnd::Plug,
-                            places: own.clone(),
-                            length: Some(size.length_mm),
-                            width: Some(size.reach_mm),
-                            depth: Some(depth),
-                            wall: Some(*wall),
-                        },
-                    );
+                    let lugs = lugs_at(leaning(piece), *wall, size, depth);
+                    put(piece, suffix, lugs);
                 }
                 for (piece, suffix, inserts) in
                     [(*heads, "screw_holes", false), (other, "inserts", true)]
@@ -1330,6 +1588,7 @@ impl Draft {
                             width: Some(size.cone_width_mm),
                             depth: None,
                             wall: None,
+                            tip: None,
                         },
                     );
                 }

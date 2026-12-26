@@ -1,10 +1,10 @@
 # Appendix B – Feature-graph schema
 
-Dec 25, 2026
+Dec 26, 2026
 
 ## Document information
 
-**Version.** 0.29, draft for review. It completes Pflichtenheft version 0.3, section 5, and architecture version 0.2, "Geometry worker, feature graph and stable references". A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.30, draft for review. It completes Pflichtenheft version 0.3, section 5, and architecture version 0.2, "Geometry worker, feature graph and stable references". A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** The R0 reference tests ACW-17 (inside one part) and ACW-18 (between two parts), in `spike/references/`. Their README has the measurements behind the rules in section 5.
 
@@ -15,6 +15,14 @@ Dec 25, 2026
 - `spike/appendix-b/check_graph.py` checks a part file against the schema and the rules in section 6.
 
 From R1, the schema in `schemas/` is generated from the Rust definition, and it must accept the same files (NF-24).
+
+### Changes in version 0.30
+
+Version 0.30 lets the end of a joint lean, so that it prints without support, and lets a tip be wider for a wide nozzle (ACW-227, F-507, F-504).
+
+| Area | Change |
+| --- | --- |
+| 4.3 | A `dovetail`, and a point of a `split_joint` whose shape is a `tab` or a `lug`, take an optional `sloped`: the end of the run that leans at 45 degrees. A `v`, a `scarf` and a `catch` take an optional `tip`. |
 
 ### Changes in version 0.29
 
@@ -448,9 +456,9 @@ Every feature type of F-101 is here. "Output names" are the faces a feature name
 | `component` | `component` (its id in `components.lock`); `on` (plane or face); optional `at` (a point in the plane's frame, default its origin); optional `turn` about the plane's normal; optional `offset` along it; optional `reverse` | the roles in "Components" below: `f.seat`, `f.outer`, `f[m1].wall` and so on |
 | `pin` | `on` (a face); `at` as points or a sketch's, as for a `hole`; `end` (`pin` or `hole`); `diameter`; `length`; `fit` (`press`, `sliding` or `loose`) | `f[<id>].outer` and `f[<id>].top` (a pin's side and tip); `f[<id>].wall` and `f[<id>].floor` (its hole's) |
 | `alignment_pin` | as for a `pin`; `diameter` is a dowel pin size (ISO 8734) | as for a `pin`, and `f[<id>].chamfer` (at the pin's tip, or at the hole's mouth) |
-| `dovetail` | `on` (a face); `from` and `to` (points in the face's frame); `end` (`tail` or `slot`); `depth`; optional `width` at the face, by default 4 times the depth; `fit` | `f.side[left]` and `f.side[right]` (the flanks on each hand, walking from `from` to `to`); `f.top` (a tail's) or `f.floor` (a slot's); `f.start` and `f.end` (a slot's only where it stops inside the part) |
+| `dovetail` | `on` (a face); `from` and `to` (points in the face's frame); `end` (`tail` or `slot`); `depth`; optional `width` at the face, by default 4 times the depth; optional `sloped` (`start` or `end`); `fit` | `f.side[left]` and `f.side[right]` (the flanks on each hand, walking from `from` to `to`); `f.top` (a tail's) or `f.floor` (a slot's); `f.start` and `f.end` (a slot's only where it stops inside the part) |
 | `snap_fit` | `on` (a face); `at` as for a `pin`; `end` (`hook` or `catch`); `toward` (an angle in the face's frame); `length`; `width`; `undercut`; `use` (`once` or `repeated`); `fit` | a hook's `f[<id>].side[front]` (the barb's side), `.side[back]`, `.side[left]` and `.side[right]` (on each hand, looking the way the barb points with the face's normal up), `.top`, `.chamfer` (the lead), `.under` (the barb's underside), `.face[front]` and `.face[back]` (the root's fillets); a catch's `f[<id>].side[front]` and `.side[back]` (its ends toward the arm's tip and toward its root), `.side[left]` and `.side[right]` (on each hand, looking along `toward` with the face's normal up), and `.floor` where it stops inside the part |
-| `split_joint` | `on` (a face); `at`: a list of points, each with an `id`, its place `at` and `toward` (an angle in the face's frame); `shape`; `end` (`plug` or `socket`); `length`, `width`, `depth` and `wall` as the shape takes them; `fit`, on every shape but a `lug` | `f[<id>].<role>`, with the roles in "Joints of a split part" below |
+| `split_joint` | `on` (a face); `at`: a list of points, each with an `id`, its place `at` and `toward` (an angle in the face's frame), and for a `tab` or a `lug` an optional `sloped` (`start` or `end`); `shape`; `end` (`plug` or `socket`); `length`, `width`, `depth`, `wall` and an optional `tip` as the shape takes them; `fit`, on every shape but a `lug` | `f[<id>].<role>`, with the roles in "Joints of a split part" below |
 | `text` | `on` (a face); `text`, one line; `style` (`engraved` or `raised`); `height` of a capital; `depth`; `at` (a point in the face's frame); optional `align` (`left`, `center`, `right`, default `center`); optional `angle` (default 0 deg) | an engraved text's `f.wall` and `f.floor`, a raised one's `f.outer` and `f.top`, each for all its letters |
 
 `operation` on a profile feature is `new`, `add`, `cut` or `intersect`:
@@ -550,7 +558,7 @@ Each part stands on the plane `on` names, seen from the side its normal points t
 
 - **A pin** stands `length` out of the face, `diameter` wide, against the face's outward normal for its hole. Its hole is wider by twice the clearance and deeper by it, so the pin never bottoms out. Every point must lie inside the face.
 - **An alignment pin** takes one of the dowel pin diameters, from 2 to 20 mm, and the rules engine adds the size's chamfer, at 45 degrees, at the pin's tip and at the socket's mouth.
-- **A dovetail**'s cross-section is a trapezoid, `width` wide at the face, with flanks at 60 degrees to the face, so a tail is widest at its top and a slot at its floor. The slot keeps the clearance from the tail on its flanks and its floor, and runs the clearance past each end. The middle of the run must lie inside the face. A slot usually runs out of the part at one end or both, so the tail can slide in; it then has no `start` or `end` face there.
+- **A dovetail**'s cross-section is a trapezoid, `width` wide at the face, with flanks at 60 degrees to the face, so a tail is widest at its top and a slot at its floor. The slot keeps the clearance from the tail on its flanks and its floor, and runs the clearance past each end. The middle of the run must lie inside the face. A slot usually runs out of the part at one end or both, so the tail can slide in; it then has no `start` or `end` face there. The end that `sloped` names leans at 45 degrees: the tail gets shorter towards its top there, and the slot towards its floor, with the clearance kept square to the slope. The run must be longer than the tail is deep.
 
 **Snap fits** follow F-503 too: a cantilever arm with a barb at its tip, the hook, and the pocket the barb springs into, the catch. Each end is a feature of its own, usually in another part, and both carry the same `length`, `width`, `undercut`, `use` and `fit`. The core sizes both from `targets.lock`, so both need a target (AD-04, AD-13).
 
@@ -563,17 +571,19 @@ Each part stands on the plane `on` names, seen from the side its normal points t
 | --- | --- | --- | --- | --- |
 | `tongue` | A rail with straight sides | `width`, `depth` | `side[front]`, `side[back]`, `top`, `start`, `end` | the same, with `floor` for `top` |
 | `finger` | As a tongue, through the whole plate | `width`, `depth` | as a tongue's, and `outer` | as a tongue's |
-| `v` | A rail with flanks at 45 degrees and a blunt tip | `width` | as a finger's | as a tongue's |
+| `v` | A rail with flanks at 45 degrees and a blunt tip | `width`, `tip` | as a finger's | as a tongue's |
 | `puzzle` | A rounded head on a narrower neck, through the plate. `width` is the neck | `width` | as a finger's | as a tongue's, and `chamfer` at its mouth |
 | `lap` | The half of the plate toward `toward`, laid over the other piece. `width` is the whole thickness, `depth` the overlap | `width`, `depth` | `side[back]`, `top`, `outer`, `start`, `end` | `side[back]`, `floor`, `start`, `end` |
-| `scarf` | A slant through the plate at 15 degrees with blunt tips | `width` | as a lap's | as a lap's |
-| `catch` | A small ridge that clicks into its groove | nothing | as a tongue's | as a tongue's |
+| `scarf` | A slant through the plate at 15 degrees with blunt tips | `width`, `tip` | as a lap's | as a lap's |
+| `catch` | A small ridge that clicks into its groove | `tip` | as a tongue's | as a tongue's |
 | `tab` | A strip behind the seam that reaches `depth` over both pieces, for glue | `width`, `depth`, `wall` | `side[front]`, `side[back]`, `top`, `bottom`, `start`, `end` | none |
 | `cone` | A blunt cone with a flank at 45 degrees, which lines two faces up. `width` is its diameter at the face; it stands out by a third of that | `width` | `outer`, `top` | `wall`, `floor` |
 | `lug` | A block beside the wall for a screw, `width` out of the wall and `depth` thick | `width`, `depth`, `wall` | `side[front]`, `top`, `bottom`, `start`, `end` | none |
 
 - **Sizes.** The rules engine draws a plug to the layout. It grows a socket by the fit table's clearance for `fit` on its sides, at its floor and at the ends of its run (AD-04, AD-13), so a part with a socket needs a target. A tab needs one too, since it keeps the clearance from the other piece's wall, and so does a catch's ridge, which stands above the play the clearance leaves. A lug takes no `fit`. The rules are in the architecture, "Rules engine".
 - **`wall`** is how far a tab's or a lug's point lies behind the surface of the wall it stands on. The point must lie on the face, so the block grows out of the wall.
+- **`tip`** is how thick the blunt tip is. Without it, the tip has the rules engine's own width, two lines of a 0.4 mm nozzle. Both ends of a joint carry the same `tip`.
+- **`sloped`** names the end of a tab's or a lug's run at a point that leans at 45 degrees into the wall it stands on, so that it prints without support when that end is the lower one (F-504). The run gets longer there, so the lug keeps the material round its screw and the tab its length. Its face keeps the name `start` or `end`; a tab's is two faces with that name, one at the strip and one at its root. The other shapes have no such end.
 - **Names.** `front` is the side `toward` points to. `start` and `end` are the ends of the run: `end` lies on the left hand, looking along `toward` with the face's normal up. A plug that runs through the plate is cut to the outline of its face, so it never stands out of the part's surface, and the faces it is cut to are `outer`. An end that runs out of the part has no `start`, `end` or `floor` there. A cone has no ends and no sides, so its `toward` changes nothing.
 - Every point must lie inside the face. A cut through a hollow part leaves several faces under one name; `"expect": "all"` takes them together. The same holds for a face that an earlier feature of the joint has cut in two.
 - A joint is no thing of its own in the graph. `add_joint` writes its features on both parts (Appendix A, 2.23), and some joints are built from other types: `alignment_pin`, `dovetail` and `hole`.

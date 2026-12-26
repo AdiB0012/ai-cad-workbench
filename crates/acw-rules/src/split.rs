@@ -36,6 +36,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::Error;
 use crate::fit::{FitClass, FitTable};
 use crate::hole::FitValue;
+use crate::slope::Sloped;
 
 /// A joint's profile.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -71,7 +72,8 @@ impl Shape {
     }
 
     /// The numbers of the layout this shape takes from the call: its width,
-    /// its depth, and how far its point lies behind the wall's surface.
+    /// its depth, how far its point lies behind the wall's surface, and how
+    /// thick its tip is.
     pub fn takes(self) -> Takes {
         let (width, depth, wall) = match self {
             Self::Tongue | Self::Lap | Self::Finger => (true, true, false),
@@ -79,7 +81,30 @@ impl Shape {
             Self::Catch => (false, false, false),
             Self::Tab | Self::Lug => (true, true, true),
         };
-        Takes { width, depth, wall }
+        Takes {
+            width,
+            depth,
+            wall,
+            tip: self.tip_mm().is_some(),
+        }
+    }
+
+    /// How thick the tip of the shape is when its layout does not say: two
+    /// lines of a 0.4 mm nozzle and a little more. None for a shape without
+    /// a tip of its own.
+    pub fn tip_mm(self) -> Option<f64> {
+        match self {
+            Self::V => Some(V_TIP_MM),
+            Self::Catch => Some(CATCH_TOP_MM),
+            Self::Scarf => Some(SCARF_TIP_MM),
+            _ => None,
+        }
+    }
+
+    /// Whether an end of the shape's run may slope to the wall it stands on
+    /// ([`SplitSize::sloped`]).
+    pub fn slopes(self) -> bool {
+        matches!(self, Self::Tab | Self::Lug)
     }
 
     /// Whether the shape is turned about the face's normal, and so has no
@@ -152,6 +177,8 @@ pub struct Takes {
     pub width: bool,
     pub depth: bool,
     pub wall: bool,
+    /// Never needed: a shape that takes one has its own ([`Shape::tip_mm`]).
+    pub tip: bool,
 }
 
 /// Which end of the joint a feature builds.
@@ -178,6 +205,9 @@ pub struct Layout {
     /// How far a tab's or a lug's point lies behind the surface of the wall
     /// it stands on.
     pub wall_mm: Option<f64>,
+    /// How thick the tip of a V, a scarf or a catch is, where a wide nozzle
+    /// needs more than [`Shape::tip_mm`].
+    pub tip_mm: Option<f64>,
 }
 
 /// One corner of an outline: the edge from here to the next corner is a
@@ -217,6 +247,23 @@ pub struct SplitSize {
     pub uses: Vec<FitValue>,
 }
 
+impl SplitSize {
+    /// How an end of the run of a tab or a lug that stands on a wall
+    /// `wall_mm` past its point slopes, so that it prints when that end is
+    /// the lower one. None for every other shape.
+    pub fn sloped(&self, wall_mm: f64) -> Option<Sloped> {
+        let most = |axis: usize| {
+            let places = self.outline.iter().map(|c| c.at_mm[axis]);
+            places.fold(0.0, f64::max)
+        };
+        match self.shape {
+            Shape::Lug => Some(Sloped::lug(wall_mm, most(0) - wall_mm)),
+            Shape::Tab => Some(Sloped::tab(wall_mm, most(0), most(1))),
+            _ => None,
+        }
+    }
+}
+
 /// How far a shape that runs through the cut is drawn past its outline, so
 /// that no two faces lie on each other by accident. A plug is trimmed back.
 pub const PAST_MM: f64 = 1.0;
@@ -231,7 +278,8 @@ pub const SCARF_DEG: f64 = 15.0;
 /// How thick a scarf's tips are left. A sharp tip is thinner than one line;
 /// 1.1 mm is two lines of a 0.4 mm nozzle and a little more, and the other
 /// piece's tip keeps two after the gap, so neither is a thin wall when the
-/// pieces stand on their side (F-504).
+/// pieces stand on their side (F-504). A wider nozzle, or a wider gap, needs
+/// a thicker tip ([`kind::scarf_tip_mm`]).
 pub const SCARF_TIP_MM: f64 = 1.1;
 
 /// A puzzle head's locking angle: how far its arcs undercut. It must stay
@@ -243,7 +291,7 @@ pub const SCARF_TIP_MM: f64 = 1.1;
 pub const PUZZLE_DEG: f64 = 35.0;
 
 /// The flat at a V's tip: two lines of 0.42 mm, a 0.4 mm nozzle's, and a
-/// little more.
+/// little more. A wider nozzle needs a wider one ([`kind::tip_mm`]).
 pub const V_TIP_MM: f64 = 0.9;
 
 /// How much of a cone's diameter at the face its height is: with a flank at
@@ -314,6 +362,10 @@ pub fn split(
     let width = number(takes.width, layout.width_mm, "width")?;
     let depth = number(takes.depth, layout.depth_mm, "depth")?;
     let wall = number(takes.wall, layout.wall_mm, "wall")?;
+    let tip = match layout.tip_mm {
+        None => shape.tip_mm().unwrap_or_default(),
+        given => number(takes.tip, given, "tip")?,
+    };
     let socket = end == End::Socket;
     let c = clearance;
     // The far side of a plug is its top, and of a socket its floor.
@@ -332,19 +384,19 @@ pub fn split(
             (outline, 2.0 * half, deep)
         }
         Shape::V => {
-            let height = v_height(width)?;
+            let height = v_height(width, tip)?;
             // The flanks move out by c, square to themselves, so they meet
             // the face c x sqrt(2) further out. Both sizes are rounded
             // before the tip is taken from them, so a flank leans 45 degrees
             // and not a hair more, which the overhang check would list.
             let half = step(width / 2.0 + if socket { c * 2f64.sqrt() } else { 0.0 });
             let deep = step(height + if socket { c } else { 0.0 });
-            let tip = half - deep;
+            let far_half = half - deep;
             let outline = vec![
                 line(-half, 0.0, None),
                 line(half, 0.0, Some("side[front]")),
-                line(tip, deep, Some(far)),
-                line(-tip, deep, Some("side[back]")),
+                line(far_half, deep, Some(far)),
+                line(-far_half, deep, Some("side[back]")),
             ];
             (outline, 2.0 * half, deep)
         }
@@ -361,9 +413,9 @@ pub fn split(
             (outline, width / 2.0 - inner, deep)
         }
         Shape::Scarf => {
-            let length = scarf_length(width)?;
+            let length = scarf_length(width, tip)?;
             let slope = SCARF_DEG.to_radians();
-            let near = -(width / 2.0 - SCARF_TIP_MM);
+            let near = -(width / 2.0 - tip);
             // The flank moves out by c, square to itself.
             let shift = if socket { c / slope.cos() } else { 0.0 };
             let deep = length + if socket { c } else { 0.0 };
@@ -379,13 +431,10 @@ pub fn split(
         }
         Shape::Puzzle => puzzle(width, socket, c)?,
         Shape::Catch => {
-            // A dovetail with flanks at 60 degrees lets the pieces part by
-            // c / cos(60) before its flanks touch.
-            let play = c / crate::joint::DOVETAIL_FLANK_DEG.to_radians().cos();
-            let height = play + CATCH_INTERFERENCE_MM;
+            let height = catch_height(c);
             // Its flanks lie at 45 degrees, as a V's do.
             let open = if socket { c * 2f64.sqrt() } else { 0.0 };
-            let half = step(height + CATCH_TOP_MM / 2.0 + open);
+            let half = step(height + tip / 2.0 + open);
             let deep = step(height + if socket { c } else { 0.0 });
             let outline = vec![
                 line(-half, 0.0, None),
@@ -480,16 +529,24 @@ fn refused(message: String) -> Error {
 }
 
 /// How high a V of `width_mm` at the face stands, with its flanks at 45
-/// degrees and its tip [`V_TIP_MM`] wide.
-pub fn v_height(width_mm: f64) -> Result<f64, Error> {
-    let height = (width_mm - V_TIP_MM) / 2.0;
+/// degrees and its tip `tip_mm` wide.
+pub fn v_height(width_mm: f64, tip_mm: f64) -> Result<f64, Error> {
+    let height = (width_mm - tip_mm) / 2.0;
     if height <= 0.0 {
         return Err(refused(format!(
-            "a V's tip is {V_TIP_MM} mm wide, so its width must be more than that, not {} mm",
+            "a V's tip is {} mm wide, so its width must be more than that, not {} mm",
+            step(tip_mm),
             step(width_mm)
         )));
     }
     Ok(height)
+}
+
+/// How far a catch's ridge stands out: past the play of its joint, whose
+/// flanks at 60 degrees let the pieces part by c / cos(60) before they touch.
+fn catch_height(clearance_mm: f64) -> f64 {
+    let flank = crate::joint::DOVETAIL_FLANK_DEG.to_radians();
+    clearance_mm / flank.cos() + CATCH_INTERFERENCE_MM
 }
 
 /// How far a cone of `width_mm` at the face stands out of it.
@@ -498,14 +555,15 @@ pub fn cone_height(width_mm: f64) -> f64 {
 }
 
 /// How long a scarf through a cut `thickness_mm` thick is: at
-/// [`SCARF_DEG`], between two tips [`SCARF_TIP_MM`] thick.
-pub fn scarf_length(thickness_mm: f64) -> Result<f64, Error> {
-    let rise = thickness_mm - 2.0 * SCARF_TIP_MM;
+/// [`SCARF_DEG`], between two tips `tip_mm` thick.
+pub fn scarf_length(thickness_mm: f64, tip_mm: f64) -> Result<f64, Error> {
+    let rise = thickness_mm - 2.0 * tip_mm;
     if rise <= 0.0 {
         return Err(refused(format!(
-            "a scarf keeps tips of {SCARF_TIP_MM} mm on both pieces, so the cut must be thicker \
-             than {} mm, not {} mm",
-            2.0 * SCARF_TIP_MM,
+            "a scarf keeps tips of {} mm on both pieces, so the cut must be thicker than {} mm, \
+             not {} mm",
+            step(tip_mm),
+            step(2.0 * tip_mm),
             step(thickness_mm)
         )));
     }
