@@ -607,9 +607,11 @@
     display: flex;
     flex-direction: column;
   }
-  /* The section is a well, so its cards stand out of it. */
+  /* The section is a well, so its cards stand out of it. It is a container,
+     so that what stays in view while it scrolls can be as high as it is. */
   section {
     flex: 1;
+    container-type: size;
     padding: 18px 22px;
     overflow-y: auto;
     background: var(--well);
