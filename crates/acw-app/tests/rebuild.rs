@@ -1569,6 +1569,92 @@ fn a_loft_with_a_sharp_turn_warns_and_a_calm_one_does_not() {
     assert!(mm < 0.01, "{mm}");
 }
 
+/// ACW-201, "Done when": a hole, a sketch and `place_part` work on the flat
+/// side of a smooth side pod, which was a spline surface before.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn the_flat_side_of_a_smooth_side_pod_takes_a_hole_a_sketch_and_a_place() {
+    let scratch = tempfile::tempdir().unwrap();
+    let mut path = open_with_block(scratch.path());
+    let mut hand = |tool: &str, input: Value| {
+        let based_on = path.transactions().revision();
+        let envelope = path.hand(
+            Request {
+                tool,
+                input: &input,
+                confirmation: None,
+                at: "2026-12-26T10:00:00Z",
+            },
+            "edit",
+            based_on,
+            &mut Sinks {
+                journal: &mut NoJournal,
+                log: &mut MemoryLog::default(),
+            },
+        );
+        assert!(envelope.ok, "{tool}: {envelope:?}");
+        Value::Object(envelope.measure)
+    };
+    hand("create_part", json!({ "part": "pod" }));
+    for (i, (z, width)) in [(0, 20), (40, 36), (75, 42), (110, 32)].iter().enumerate() {
+        hand(
+            "add_sketch",
+            json!({ "part": "pod", "id": format!("s{i}"), "intent": "A section",
+                    "on": { "plane": "XY", "offset_mm": z },
+                    "entities": [{ "id": "r", "rect": { "centre_mm": [0, 0],
+                        "length_mm": width, "width_mm": 50, "corner_radius_mm": 6 } }] }),
+        );
+    }
+    hand(
+        "add_loft",
+        json!({ "part": "pod", "id": "body", "intent": "The pod", "operation": "new",
+                "profiles": ["s0", "s1", "s2", "s3"] }),
+    );
+    let side = json!({ "face": "body.side[r.south]" });
+    let near = |change: &Value, volume: f64| {
+        let change = change["volume_change_mm3"].as_f64().unwrap();
+        // The kernel's volume of a whole loft is good to some millionths.
+        assert!((change - volume).abs() < 0.5, "{change} vs {volume}");
+    };
+    let hole = hand(
+        "add_hole",
+        json!({ "part": "pod", "id": "screw", "intent": "Holds the pod to the floor",
+                "on": side, "kind": "plain", "diameter_mm": 5, "depth_mm": 6,
+                "at": [{ "id": "p1", "at_mm": [0, 30] }] }),
+    );
+    near(&hole, -PI / 4.0 * 25.0 * 6.0);
+    hand(
+        "add_sketch",
+        json!({ "part": "pod", "id": "lug_outline", "intent": "The lug's outline", "on": side,
+                "entities": [{ "id": "c", "circle": { "centre_mm": [0, 60], "d_mm": 10 } }] }),
+    );
+    let lug = hand(
+        "add_extrude",
+        json!({ "part": "pod", "id": "lug", "intent": "A lug on the flat side",
+                "profile": "lug_outline", "distance_mm": 4, "operation": "add" }),
+    );
+    near(&lug, PI / 4.0 * 100.0 * 4.0);
+
+    // The flat side, 25 mm from the pod's middle, goes against a plane at
+    // Y = -60 that looks along -Y: the pod reaches 50 mm from there, and only
+    // the lug to the other side of it.
+    hand(
+        "set_skeleton",
+        json!({ "name": "flank", "plane": { "plane": "XZ", "offset_mm": 60 } }),
+    );
+    let placed = hand(
+        "place_part",
+        json!({ "part": "pod", "place": "pod_left", "on": { "skeleton": "flank" }, "anchor": side }),
+    );
+    for (at, y) in [
+        (&placed["origin_mm"], -85.0),
+        (&placed["bbox_mm"]["min"], -110.0),
+        (&placed["bbox_mm"]["max"], -56.0),
+    ] {
+        assert!((at[1].as_f64().unwrap() - y).abs() < 1e-5, "{placed}");
+    }
+}
+
 #[test]
 #[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
 fn an_agent_turn_starts_a_part_lofts_sweeps_cuts_names_and_deletes() {

@@ -40,12 +40,14 @@ from OCP.BRepBuilderAPI import (
     BRepBuilderAPI_MakeEdge,
     BRepBuilderAPI_MakeFace,
     BRepBuilderAPI_MakePolygon,
+    BRepBuilderAPI_MakeVertex,
     BRepBuilderAPI_MakeWire,
     BRepBuilderAPI_Transform,
 )
 from OCP.BRepCheck import BRepCheck_Analyzer
 from OCP.BRepClass import BRepClass_FaceClassifier
 from OCP.BRepClass3d import BRepClass3d_SolidClassifier
+from OCP.BRepExtrema import BRepExtrema_DistShapeShape
 from OCP.BRepFilletAPI import BRepFilletAPI_MakeChamfer, BRepFilletAPI_MakeFillet
 from OCP.BRepGProp import BRepGProp
 from OCP.BRepOffset import BRepOffset_Skin
@@ -86,6 +88,7 @@ from OCP.TopAbs import (
     TopAbs_EDGE,
     TopAbs_FACE,
     TopAbs_IN,
+    TopAbs_ON,
     TopAbs_SOLID,
     TopAbs_WIRE,
 )
@@ -1437,9 +1440,19 @@ CUT_MM3 = 1e-6
 
 
 def _inside(faces: list[TopoDS_Face], point: gp_Pnt) -> bool:
-    """Whether `point` lies inside one of `faces`, not on an edge or outside."""
-    return any(BRepClass_FaceClassifier(face, point, PLACE_MM).State() == TopAbs_IN
-               for face in faces)
+    """Whether `point` lies inside `faces`: in one of them, or on the line
+    where two of them meet, as the flat side of a straight loft through several
+    profiles has one at each profile. A point on their outline lies outside."""
+    states = [BRepClass_FaceClassifier(face, point, PLACE_MM).State() for face in faces]
+    if TopAbs_IN in states:
+        return True
+    beside = [face for face, state in zip(faces, states, strict=True) if state == TopAbs_ON]
+    if len(beside) < 2:
+        return False
+    vertex = BRepBuilderAPI_MakeVertex(point).Vertex()
+    here = [edge for face in beside for edge in edges_of(face)
+            if BRepExtrema_DistShapeShape(vertex, edge).Value() <= PLACE_MM]
+    return bool(here) and all(sum(edge.IsSame(other) for other in here) == 2 for edge in here)
 
 
 def _around(face: TopoDS_Face, point: gp_Pnt, radius: float) -> bool:

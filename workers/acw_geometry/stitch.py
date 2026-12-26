@@ -1,24 +1,37 @@
 """Faces and solids put together from spline surfaces that share their edges.
 
-Every face is the whole of its surface, and two faces that meet use one edge.
-So a solid closes without a gap and without the kernel sewing its faces or
-cutting surfaces with each other. The smooth loft (`loft.py`) and the wall of a
-hollowed body (`hollow.py`) are made this way.
+Every side face is the whole of its surface, and two faces that meet use one
+edge. So a solid closes without a gap and without the kernel sewing its faces
+or cutting surfaces with each other. The smooth loft (`loft.py`) and the wall
+of a hollowed body (`hollow.py`) are made this way. A side that comes out flat
+lies on a plane instead of its spline surface (`flatten`).
 """
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+import itertools
+from collections.abc import Callable, Sequence
 
-from OCP.BRep import BRep_Builder
+import numpy as np
+from OCP.BRep import BRep_Builder, BRep_Tool
 from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace, BRepBuilderAPI_MakeWire
+from OCP.BRepCheck import BRepCheck_Analyzer
+from OCP.BRepTools import BRepTools
 from OCP.collections import Array1_double, Array1_gp_Pnt, Array1_int, Array2_gp_Pnt
-from OCP.Geom import Geom_BSplineCurve, Geom_BSplineSurface
+from OCP.Geom import Geom_BSplineCurve, Geom_BSplineSurface, Geom_Plane
 from OCP.Geom2d import Geom2d_Line
-from OCP.gp import gp_Dir2d, gp_Pln, gp_Pnt, gp_Pnt2d
-from OCP.TopAbs import TopAbs_EDGE, TopAbs_FORWARD, TopAbs_Orientation, TopAbs_REVERSED
+from OCP.gp import gp_Dir, gp_Dir2d, gp_Pln, gp_Pnt, gp_Pnt2d, gp_Vec
+from OCP.TopAbs import (
+    TopAbs_EDGE,
+    TopAbs_FORWARD,
+    TopAbs_Orientation,
+    TopAbs_REVERSED,
+    TopAbs_WIRE,
+)
+from OCP.TopLoc import TopLoc_Location
 from OCP.TopoDS import (
     TopoDS,
+    TopoDS_Compound,
     TopoDS_Edge,
     TopoDS_Face,
     TopoDS_Shell,
@@ -109,6 +122,71 @@ def side(surface: Geom_BSplineSurface, low: TopoDS_Edge, high: TopoDS_Edge,
     wire.Closed(True)
     build.Add(face, wire)
     return face
+
+
+def flatten(sides: Sequence[TopoDS_Face]) -> None:
+    """Lay each of `sides` whose spline surface is flat on a plane (ACW-201).
+
+    A sketch, a hole or a place in the assembly needs a plane, and the kernel
+    knows none in a spline surface, however flat it is. The faces keep their
+    identity, their edges and the way they face.
+    """
+    build, whole = BRep_Builder(), TopoDS_Compound()
+    build.MakeCompound(whole)
+    for face in sides:
+        build.Add(whole, face)
+        surface = BRep_Tool.Surface_s(face, TopLoc_Location())
+        if not isinstance(surface, Geom_BSplineSurface) or (plane := _plane(surface)) is None:
+            continue
+        laid, flat = TopoDS_Face(), Geom_Plane(plane)
+        build.MakeFace(laid, flat, TOLERANCE_MM)
+        for wire in subshapes(face.Oriented(TopAbs_FORWARD), TopAbs_WIRE):
+            build.Add(laid, wire)
+        if BRepCheck_Analyzer(laid).IsValid():
+            build.UpdateFace(face, flat, TopLoc_Location(), TOLERANCE_MM)
+    # The edges still hold their curves on the surfaces that went.
+    BRepTools.RemoveUnusedPCurves_s(whole)
+
+
+def _plane(surface: Geom_BSplineSurface) -> gp_Pln | None:
+    """The plane that holds the whole of `surface` and faces as it does, or
+    None for a surface that bends, closes on itself or folds back over itself.
+
+    A spline surface stays among its control points, so it is flat where these
+    are. A flat one can still fold: a side of a smooth loft may run out past
+    the loft's end by up to a hundredth of a millimetre and back
+    (`acw_geometry.crossing`). On the spline surface that is a face like any
+    other, but the outline it leaves on a plane runs over itself.
+    """
+    if surface.IsUClosed() or surface.IsVClosed():
+        return None
+    points = np.array([[(p.X(), p.Y(), p.Z())
+                        for p in (surface.Pole(i, j) for j in range(1, surface.NbVPoles() + 1))]
+                       for i in range(1, surface.NbUPoles() + 1)])
+    points -= points[0, 0]
+    rim = np.concatenate([points[:-1, 0], points[-1, :-1], points[:0:-1, -1], points[0, :0:-1]])
+    area = np.cross(rim, np.roll(rim, -1, axis=0)).sum(axis=0)
+    size = float(np.linalg.norm(area))
+    if size <= TOLERANCE_MM:
+        return None
+    way = area / size
+    off = points @ way
+    if off.max() - off.min() > TOLERANCE_MM:
+        return None
+    p, du, dv, normal = gp_Pnt(), gp_Vec(), gp_Vec(), gp_Vec(*map(float, way))
+    for u, v in itertools.product(_places(surface.UKnot, surface.NbUKnots()),
+                                  _places(surface.VKnot, surface.NbVKnots())):
+        surface.D1(u, v, p, du, dv)
+        if du.Crossed(dv).Dot(normal) <= 0:
+            return None
+    return gp_Pln(surface.Pole(1, 1), gp_Dir(normal))
+
+
+def _places(knot: Callable[[int], float], count: int) -> list[float]:
+    """The knots, and three places between each two."""
+    knots = [knot(i) for i in range(1, count + 1)]
+    return [a + (b - a) * i / 4 for a, b in zip(knots, knots[1:], strict=False)
+            for i in range(4)] + knots[-1:]
 
 
 def cap(plane: gp_Pln, ring: Sequence[TopoDS_Edge], sense: TopAbs_Orientation) -> TopoDS_Face:

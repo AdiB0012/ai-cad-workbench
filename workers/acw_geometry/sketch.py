@@ -141,7 +141,8 @@ def face_frame(face: TopoDS_Face, feature: str, reference: str) -> Frame:
     """The frame of a sketch on a planar face, by the rules of Appendix B, 4.2."""
     surface = BRepAdaptor_Surface(face)
     if surface.GetType() != GeomAbs_Plane:
-        raise RebuildError("INVALID_INPUT", feature, "a sketch needs a planar face",
+        raise RebuildError("INVALID_INPUT", feature,
+                           "this face is not flat, and only a flat one holds a sketch or a feature",
                            reference=reference)
     plane = surface.Plane()
     normal = outward_normal(face, plane)

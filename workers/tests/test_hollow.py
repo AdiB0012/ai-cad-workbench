@@ -220,13 +220,13 @@ def test_a_curved_body_with_a_hole_is_hollowed_right_or_not_at_all() -> None:
     # The kernel gives a valid solid here that lacks most of its inner faces.
     ring = sketch("ring", [{"id": "c", "circle": {"centre_mm": [0.0, 30.0], "d_mm": 6.0}}],
                   plane="XZ", offset_mm=-60.0)
-    drilled = [*NOSE, ring, extrude("hole", "ring", 120, "cut")]
+    drilled = [*POD, ring, extrude("hole", "ring", 120, "cut")]
     ends = ["body.start", "body.end"]
     stopped = stops(part(*drilled, shell("hollow", ends, WALL)))
     assert (stopped.code, stopped.feature) == ("KERNEL_FAILED", "hollow")
     assert "its faces do not meet" in stopped.detail
     assert "add the shell first" in stopped.detail
-    first = [*NOSE, shell("hollow", ends, WALL), *drilled[-2:]]
+    first = [*POD, shell("hollow", ends, WALL), *drilled[-2:]]
     assert main(rebuild_part(part(*first)))["solids"] == 1
 
 
