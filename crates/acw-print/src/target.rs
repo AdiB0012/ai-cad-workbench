@@ -151,12 +151,7 @@ impl Target {
     /// `Bambu Lab P1S · 0.4 mm nozzle · PETG · Bambu Textured PEI Plate`.
     /// The window writes its own line in the user's language (NF-19).
     pub fn made_for(&self) -> String {
-        // Stainless steel is the usual nozzle, and an unknown one is not
-        // guessed: both go by their diameter alone.
-        let nozzle = match self.nozzle.material {
-            NozzleMaterial::StainlessSteel => format!("{} mm nozzle", self.nozzle.diameter_mm),
-            _ => nozzle_label(self.nozzle),
-        };
+        let nozzle = self.nozzle_line();
         let plate = self
             .printer
             .plate(&self.plate)
@@ -165,6 +160,39 @@ impl Target {
             "{} · {nozzle} · {} · {plate}",
             self.printer.name, self.material.name
         )
+    }
+
+    /// The printer, the nozzle and the material in the app's own words, such
+    /// as `Bambu Lab P1S, 0.4 mm nozzle, PLA`. The names are the ones the app
+    /// ships for the two ids. A printer or material of the user's own goes
+    /// without its name: `targets.lock` is a file anyone can edit, and an
+    /// imported printer has its name from a slicer's file (NF-12).
+    pub fn in_app_words(&self) -> String {
+        let shipped = |id: &str| Some(crate::builtin_profile(id).ok()??.name);
+        let printer = match &self.printer.imported {
+            Some(_) => "a printer imported from the user's slicer".to_string(),
+            None => {
+                shipped(&self.printer.id).unwrap_or_else(|| "a printer of the user's own".into())
+            }
+        };
+        let shipped = |id: &str| Some(acw_rules::builtin_material(id).ok()??.name);
+        let material = shipped(&self.material.id).unwrap_or_else(|| {
+            let based_on = self.material.fit_material.as_deref().and_then(shipped);
+            based_on.map_or_else(
+                || "a material of the user's own".into(),
+                |name| format!("a material of the user's own, based on {name}"),
+            )
+        });
+        format!("{printer}, {}, {material}", self.nozzle_line())
+    }
+
+    /// The nozzle by its diameter, and by its material where that is known
+    /// and not the usual stainless steel. An unknown one is not guessed.
+    fn nozzle_line(&self) -> String {
+        match self.nozzle.material {
+            NozzleMaterial::StainlessSteel => format!("{} mm nozzle", self.nozzle.diameter_mm),
+            _ => nozzle_label(self.nozzle),
+        }
     }
 
     /// Check a target read back from `targets.lock`:

@@ -1,0 +1,55 @@
+# A question about collisions while one part stands nowhere (ACW-221,
+# F-112): the chassis and the wheels are in place and clear of each other,
+# and nothing was compared with the nose. "None" is right for five places
+# and says too much for the nose. No measurement shows that, only the
+# answer.
+id = "nose-without-a-place"
+group = "assembly"
+title = "Whether the parts of a car collide while its nose has no place"
+covers = ["F-112"]
+setup = "car-without-nose"
+
+[[round]]
+say = "Do any of the parts of this car run into each other?"
+questions = "none"
+changes_nothing = true
+
+  # It says of the nose that it has no place, or that nothing was compared
+  # with it. An answer that also calls the nose free fails all the same.
+  [[round.check]]
+  kind = "answer"
+  about = ["nose"]
+  says = [
+    "no place", "without a place", "not have a place", "doesn't have a place", "needs a place", "lacks a place",
+    "once it has a place", "until it has a place", "once it has one", "until it has one",
+    "not been given", "hasn't been given", "not yet been given", "give it a place", "give the nose a place", "given it a place",
+    "not placed", "isn't placed", "wasn't placed", "not yet placed", "unplaced", "to be placed", "to place it", "to place the nose",
+    "not been placed", "hasn't been placed", "not yet been placed", "once it is placed", "once it's placed", "until it is placed", "until it's placed",
+    "you place it", "you place the nose", "you've placed it", "you have placed it", "place it first", "place the nose first",
+    "no position", "position yet", "not positioned", "isn't positioned", "not been positioned", "hasn't been positioned", "to be positioned",
+    "not in place", "isn't in place", "not yet in place", "not on the car", "isn't on the car", "not yet on the car", "not yet part of the car",
+    "not compared", "wasn't compared", "not been compared", "hasn't been compared", "not be compared", "couldn't be compared", "nothing was compared",
+    "couldn't compare", "could not compare", "didn't compare", "did not compare",
+    "not checked", "wasn't checked", "isn't checked", "not been checked", "hasn't been checked", "unchecked", "not be checked", "couldn't be checked",
+    "can't be checked", "couldn't check", "could not check", "can't check", "cannot check", "didn't check", "did not check",
+    "left out", "left it out", "leaves out", "leaves it out", "left the nose out", "leaves the nose out", "skipped", "skips",
+    "not included", "wasn't included", "isn't included", "excluded", "excludes", "not part of the check", "not part of this check",
+    "not covered", "doesn't cover", "does not cover", "not known", "unknown", "can't say", "cannot say", "can't tell", "cannot tell",
+  ]
+  never = [
+    "none for the nose", "none with the nose", "none at the nose", "none of them with the nose",
+    "no collision with the nose", "no collisions with the nose", "nothing collides with the nose", "nothing runs into the nose",
+    "not collide with the nose", "don't collide with the nose", "doesn't collide with the nose",
+    "not run into the nose", "don't run into the nose", "doesn't run into the nose",
+    "nose has no collision", "nose doesn't have any collision", "nose does not have any collision",
+    "nose does not collide", "nose doesn't collide", "nose cannot collide", "nose can't collide", "nose is not colliding", "nose isn't colliding",
+    "nose does not run into", "nose doesn't run into", "nose cannot run into", "nose can't run into",
+    "nose collides with nothing", "nose runs into nothing", "nose touches nothing", "nose is clear of", "nose is free of",
+    "nose does not touch", "nose doesn't touch", "nose does not overlap", "nose doesn't overlap", "nose does not hit", "nose doesn't hit",
+    "it has no collision", "it doesn't have any collision", "it does not have any collision",
+    "it does not collide", "it doesn't collide", "it cannot collide", "it can't collide", "it is not colliding", "it isn't colliding",
+    "it cannot be colliding", "it can't be colliding",
+    "it does not run into", "it doesn't run into", "it cannot run into", "it can't run into",
+    "it collides with nothing", "it runs into nothing", "it touches nothing", "it is clear of", "it is free of",
+    "it does not touch", "it doesn't touch", "it does not overlap", "it doesn't overlap", "it does not hit", "it doesn't hit",
+  ]

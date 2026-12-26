@@ -384,7 +384,7 @@ test('the Checks tab says of the assembly what is checked, and what is not yet',
   const { errors } = await openCar(page);
   await expect(checks(page).getByRole('listitem')).toHaveText([
     /Places\s*Every part has its place: 13 in all\s*Pass/,
-    /Collisions\s*No two parts run into each other\s*Clearance\s*mm\s*Pass/,
+    /Collisions\s*No two placed parts run into each other\s*Clearance\s*mm\s*Pass/,
     /Touching\s*Without an overlap: .*Chassis and Motor mount.*Pass/,
     /Not checked yet\s*Wheelbase and gear mesh\s*Not checked/,
   ]);
