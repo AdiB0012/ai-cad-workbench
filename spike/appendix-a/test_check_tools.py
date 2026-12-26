@@ -82,7 +82,7 @@ def _unknown_requirement(d: dict[str, Any]) -> None:
 
 
 def _duplicate_name(d: dict[str, Any]) -> None:
-    d["catalogue_only"][0]["name"] = "add_hole"
+    d["tools"][0]["name"] = "add_hole"
 
 
 def _missing_feature_tool(d: dict[str, Any]) -> None:

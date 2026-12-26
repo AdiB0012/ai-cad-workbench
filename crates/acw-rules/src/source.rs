@@ -24,6 +24,15 @@ pub struct Source {
     pub checked: String,
 }
 
+/// The titles of the sources a group of values cites, for the user who asks
+/// where a value comes from (F-208).
+pub fn titles(sources: &BTreeMap<String, Source>, cite: &[String]) -> Vec<String> {
+    cite.iter()
+        .filter_map(|key| sources.get(key))
+        .map(|source| source.title.clone())
+        .collect()
+}
+
 /// Check a file's sources against the groups that cite them:
 ///
 /// - every source's key is lowercase words joined by hyphens, and every

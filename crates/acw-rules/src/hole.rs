@@ -64,6 +64,9 @@ use crate::standard::{NutStyle, StandardParts};
 /// read 2026-12-22).
 pub const TAPPED_ENGAGEMENT_D: f64 = 2.0;
 
+/// The title of its source, for the user who asks (F-208).
+pub(crate) const TAPPED_SOURCE: &str = "Plas-Tech 30-20 technical information (TR Fastenings)";
+
 /// How much tighter than its bearing a seat is drawn, past the hole shrink
 /// at the seat's size, in mm per side: the interference of a press fit.
 /// The rule takes the low end of the published starting values, since a
@@ -83,6 +86,12 @@ pub const TAPPED_ENGAGEMENT_D: f64 = 2.0;
 ///   (<https://www.sovol3d.com/blogs/news/3d-printing-bearing-housings-how-to-design-and-fit-bearings-in-fdm-parts>,
 ///   read 2026-12-22).
 pub const SEAT_INTERFERENCE_MM: f64 = 0.05;
+
+/// The titles of its sources, for the user who asks (F-208).
+pub(crate) const SEAT_SOURCES: [&str; 2] = [
+    "3D Print Press Fit Tolerance: The Numbers That Actually Fit (Creative3DP)",
+    "3D Printing Bearing Housings: How to Design and Fit Bearings in FDM Parts (Sovol)",
+];
 
 /// How far the two flat sides of a hole's roof lean from the vertical, in
 /// degrees (F-505). A hole that lies on its side closes over with them

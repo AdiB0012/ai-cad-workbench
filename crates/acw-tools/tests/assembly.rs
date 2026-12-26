@@ -893,12 +893,7 @@ fn measure(path: &mut CommandPath, kernel: &Kernel, input: Value) -> (Envelope, 
 }
 
 /// The same for either tool that measures.
-fn ask(
-    path: &mut CommandPath,
-    kernel: &Kernel,
-    tool: &str,
-    input: Value,
-) -> (Envelope, Value) {
+fn ask(path: &mut CommandPath, kernel: &Kernel, tool: &str, input: Value) -> (Envelope, Value) {
     let request = Request {
         tool,
         input: &input,

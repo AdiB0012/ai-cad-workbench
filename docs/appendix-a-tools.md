@@ -4,7 +4,7 @@ Dec 26, 2026
 
 ## Document information
 
-**Version.** 0.61, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.62, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** F-201 and F-202, and the R1 requirements the tools serve. Appendix B is the feature graph the tools write. The R0 spike adds two lessons: what an untyped MCP server taught (ACW-13), and how names and references hold (ACW-17, ACW-18).
 
@@ -17,14 +17,23 @@ Dec 26, 2026
 
 From R1, each tool is defined once in Rust, and its schema, documentation and MCP descriptor are generated (NF-24). The generated schemas must accept the examples in this appendix.
 
-### Changes in version 0.61
+### Changes in version 0.62
 
-Version 0.61 measures on the cut of the section view (ACW-152, F-109).
+Version 0.62 measures on the cut of the section view (ACW-152, F-109).
 
 | Area | Change |
 | --- | --- |
 | 2.30 Measuring | New: `measure_cut`, which measures the lines a cutting plane leaves on faces. |
-| 3. Catalogue | It is full: 64 full definitions. |
+| 3. Catalogue | It is full: 66 full definitions. |
+
+### Changes in version 0.61
+
+Version 0.61 says why a value is what it is (ACW-133, F-208).
+
+| Area | Change |
+| --- | --- |
+| 2.36 Why a value is what it is | New: what `explain_value` answers, and where each piece of it comes from. |
+| 3. Catalogue | `explain_value` is new and full, and `get_fit` has its full definition: 65 full definitions, and none left with one line. |
 
 ### Changes in version 0.60
 
@@ -1136,9 +1145,27 @@ The shopping list says what the project takes (F-706): the parts to print, the c
 - **`export_shopping_list`** writes the list to `exports/shopping-list.csv` or `.xlsx`, in the language it is asked for, and never over a file that differs (F-209). It is `never_ai`, as the window's two buttons call it: the assistant tells the user where they are. The file has the print times the window shows (F-510).
 - **No text runs as a formula.** Names of parts and suppliers may come with a project from somebody else (NF-12). Every one is a text cell in XLSX. In a CSV it stands in quotes, and one that begins like a formula gets a `'` in front.
 
+### 2.36 Why a value is what it is
+
+`explain_value` answers why a value is what it is (F-208). The core puts the answer together from the project's own records. No model takes part, so the window shows the same answer with no model connected. The answer is data: the window words it in the user's language (NF-19), and the assistant in its reply.
+
+- **What a call asks about** is one of three: a `feature` of a `part`, with the `field` its value stands in; a `check` of a `part`, for the limit it is held to; or a `parameter` alone. Anything else is `INVALID_INPUT` at `part`.
+- **A field** is named as in the feature's add tool: `distance_mm`, `entities[outline].rect.length_mm`, or `at[a].at_mm[0]`. An entry of a list goes by its id. It may also be a number the rules engine works out, such as `diameter_mm` of an insert's hole, which no input holds. A name the feature does not have is `INVALID_INPUT`, with the ones it has. Without `field`, the answer gives every number the app worked out for the feature.
+- **`written`** is the value as the model holds it, such as `plate_t - 2 mm` or `M3`, and `value_resolved` what it comes to. A value with several parts, such as the face a hole is on, has neither.
+- **`reason`** is the intent record of the feature or the parameter (F-207).
+- **`numbers`** are the ones the rules engine worked out for the feature, or the limits of the check, each with the terms that add up to it: `times` the value of `what`, with the titles of the sources it was published in. The size, the kind and the fit of a feature decide all its numbers, any other field the one of its own name. `rule`, `standard_part` and `made_for` say what they were worked out for.
+- **`fits`** are the rows of the fit table the numbers use: what the row holds, and what the hole takes from it, since the hole shrink depends on the size. `fit_source` names the table, and `calibrated` is false for a published default. `corrected` says that the user's own print corrected this feature alone (F-904).
+- **`parameters`** are the ones the value follows, the nearest first, and those they follow themselves. Each has its own value, reason and `set_by`.
+- **`set_by`** says who set the value and when: the user, the assistant, a script or another program, with the reason given for that step where it is another than the feature's. It is the step since which the value has been what it is, as the action logs tell it (F-213). A step that was undone does not count, and a step that only gave a parameter another name set nothing. For a number nobody typed, it is the last step that set one of the inputs or parameters the number follows from: the thickness of a snap fit's arm goes by its length, its undercut and its use, and not by its width. It is left out when the history does not tell, such as for a value from before the first log, or one that was changed outside the app, also when a later step changed something else of the part. The same goes for a number with such an input, since no other step can be called the last. Nobody is named by guess. A replay has no history, so it leaves `set_by` out of the comparison.
+- **`NUMBERS_UNKNOWN`** warns that the numbers cannot be worked out, such as for a part without a target. The reason and who set the value still come.
+- **A check without a limit**, such as the minimum wall on a printer without print settings, is `INVALID_INPUT` at `check`, with the reason.
+- **Outside text.** An answer that names an imported printer is marked as outside text (NF-12). The sources of such a printer are left out.
+
+`get_fit` answers with the same numbers and rows before there is a feature: for a kind of hole with its size, or for a fit class alone. A plain hole is not among the kinds, since it takes its size from the design.
+
 ## 3. Catalogue
 
-"Full" marks the 64 tools defined in full in `tools-v1.json`. They were chosen as the ones an R1 session calls most: reading the model, the clarify and plan steps, every F-101 feature, removing and naming, a new part, its target and removing it, the skeleton and the parts' places on it, naming the sizes, text, holes, pins, dovetails and snap fits, joints between two pieces, checks, collisions, how a part lies on the plate, standard parts, the components of the library, export, the file for the slicer and opening it there. The plan of a project, the offer to remember a decision, and what to print and what to buy are among them too. `measure_cut`, `record_print`, `accept_warning`, `set_clearance`, `set_project_plan`, `set_decisions`, `set_prices` and `export_shopping_list` join them because the window calls them, and `apply_calibration` because the window's one click after a calibration calls it. The others have one-line entries and get full definitions in a later version.
+"Full" marks the 66 tools defined in full in `tools-v1.json`. They were chosen as the ones an R1 session calls most: reading the model, the clarify and plan steps, every F-101 feature, removing and naming, a new part, its target and removing it, the skeleton and the parts' places on it, naming the sizes, text, holes, pins, dovetails and snap fits, joints between two pieces, checks, collisions, how a part lies on the plate, standard parts, the components of the library, export, the file for the slicer and opening it there. The plan of a project, the offer to remember a decision, and what to print and what to buy are among them too. So are why a value is what it is and what a fit comes to. `measure_cut`, `record_print`, `accept_warning`, `set_clearance`, `set_project_plan`, `set_decisions`, `set_prices` and `export_shopping_list` join them because the window calls them, and `apply_calibration` because the window's one click after a calibration calls it. A tool that comes later may have a one-line entry until it gets its full definition.
 
 ### 3.1 Query
 
@@ -1148,6 +1175,7 @@ The shopping list says what the project takes (F-706): the parts to print, the c
 | `measure@1` | yes | read | safe | Exact measurements of faces and edges, a part or two parts (F-109). diameter also gives a hole's depth or a pin's length; axis_distance is between two holes' centres, or from one to a side. | F-109, F-201 |
 | `measure_cut@1` | yes | read | never_ai | Exact measurements on the lines that a cutting plane leaves on faces, as the user clicks them in the section view: a wall between two of them, a hole's depth or width. | F-109 |
 | `find_faces@1` | yes | read | safe | The names of faces (F-106), by feature, role, surface, normal or position. Those of a bought part only with the feature that added or copied it. | F-106, F-110 |
+| `explain_value@1` | yes | read | safe | Why a value or a check's limit is what it is (F-208): its reason, the rule or fit table behind it, who set it when. Call it before you answer such a question. | F-208, F-207, F-501 |
 | `get_shopping_list@1` | yes | read | safe | What to print and buy, with counts and prices (F-706). | F-706, F-409 |
 
 ### 3.2 Analysis
@@ -1201,7 +1229,7 @@ The shopping list says what the project takes (F-706): the parts to print, the c
 | `add_joint@1` | yes | propose | safe | Joins two pieces where they meet, such as the halves of a split part (F-507): one call builds both sides. The app places the joint along the cut and sizes it, with its clearance. Ask suggest_joints first which kinds fit. | F-507, F-503, F-501 |
 | `add_dovetail@1` | yes | propose | safe | A dovetail joint by size and fit class (F-503). Each end is a call on its own part, with the same run, depth, width and fit: end tail builds a rail standing on the face, widening along 60 degree flanks; end slot cuts the slot it slides into, larger by the fit. | F-503, F-501, F-101 |
 | `add_alignment_pin@1` | yes | propose | safe | Alignment pin and socket pair by size and fit class (F-503). Each end is a call on its own part, with the same diameter, length and fit: end pin builds the pins, end hole the sockets, larger by the fit, both with the chamfer of a dowel pin of that size (ISO 8734). | F-503, F-501, F-101 |
-| `get_fit@1` |  | read | safe | What a hole kind and size, or a fit class, resolves to in the part's targets.lock, with its source. | F-501, F-503 |
+| `get_fit@1` | yes | read | safe | What a hole kind and size, or a fit class, comes to in the part's fit table, before it is used (F-501). | F-501, F-503, F-208 |
 | `propose_fit_correction@1` | yes | propose | safe | From the user's fit reports on a part's prints, correct this part's holes, seats and joints that do not fit, and report the same correction in the fit table with the parts it affects. | F-904, F-501 |
 
 ### 3.5 Components

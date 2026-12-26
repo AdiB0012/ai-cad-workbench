@@ -8,7 +8,8 @@
   // copy of the value: the change comes back as a patch.
   // Below it stands what uses the parameter: what the slider moves. A new
   // name follows everywhere, and only a parameter nothing uses can be
-  // deleted (F-102).
+  // deleted (F-102). "Why?" tells its reason, what it follows and who set it
+  // when (F-208).
   import { getContext, tick } from 'svelte';
   import type { Actions } from '../lib/actions';
   import type { EditResult, ParameterView } from '../lib/core';
@@ -22,6 +23,7 @@
   import EditResultLine from './EditResultLine.svelte';
   import ExpressionField from './ExpressionField.svelte';
   import Icon from './Icon.svelte';
+  import WhyAnswer from './WhyAnswer.svelte';
 
   let {
     parameter,
@@ -45,6 +47,9 @@
   let nameField = $state<HTMLInputElement>();
   let row = $state<HTMLElement>();
   const problem = $derived(renaming === null || renaming.trim() === parameter.name ? null : nameProblem(renaming.trim(), taken));
+
+  /** Whether the answer to "Why?" shows. */
+  let asking = $state(false);
 
   const number = $derived(parameter.error === null ? literal(parameter.expression) : null);
   const range = $derived(number ? sliderRange(number.value, number.unit) : null);
@@ -132,10 +137,25 @@
     if (result?.ok && focused) ondeleted?.(name);
   }
 
-  // Renaming and deleting are actions, so the palette lists them (NF-20).
+  function endWhy(): void {
+    asking = false;
+    row?.querySelector<HTMLElement>('[data-action^="parameter.why."]')?.focus();
+  }
+
+  // Asking, renaming and deleting are actions, so the palette lists them (NF-20).
   $effect.pre(() => {
     const { name } = parameter;
     const removes = [
+      actions.register({
+        id: `parameter.why.${name}`,
+        label: () => 'why.askTitle',
+        params: () => ({ what: name, value: parameter.value ?? t('project.noValue') }),
+        pressed: () => asking,
+        run: () => {
+          asking = !asking;
+          if (asking) view.showTree('parameters');
+        },
+      }),
       actions.register({
         id: `parameter.rename.${name}`,
         label: () => 'parameter.rename',
@@ -191,12 +211,15 @@
     {/if}
   </div>
   {#if problem && renaming !== null}<p class="problem" role="status">{t(problem, { name: renaming })}</p>{/if}
-  <ExpressionField
-    value={parameter.expression}
-    label={t('parameter.expression', { name: parameter.name })}
-    read={(text) => typedValue(text, parameter.value)}
-    {commit}
-  />
+  <div class="field">
+    <ExpressionField
+      value={parameter.expression}
+      label={t('parameter.expression', { name: parameter.name })}
+      read={(text) => typedValue(text, parameter.value)}
+      {commit}
+    />
+    <ActionButton id={`parameter.why.${parameter.name}`}><Icon name="why" size={14} /></ActionButton>
+  </div>
   {#if number && range}
     <input
       class="slider"
@@ -220,6 +243,14 @@
     <p class="users" title={users.join(', ')}>
       {users.length > 0 ? t('edit.usedBy', { features: users.join(', ') }) : t('parameter.unused')}
     </p>
+  {/if}
+  {#if asking}
+    <WhyAnswer
+      id={`parameter.${parameter.name}`}
+      question={{ parameter: parameter.name }}
+      what={`${parameter.name} ${parameter.value ?? ''}`}
+      onclose={endWhy}
+    />
   {/if}
 </div>
 
@@ -249,6 +280,21 @@
   .parameter:hover .tools,
   .parameter:focus-within .tools {
     opacity: 1;
+  }
+  /* "Why?" stands beside the value, as in a feature's properties. */
+  .field {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .field > :global(input) {
+    flex: 1;
+    min-width: 0;
+  }
+  .field > :global(.ib) {
+    flex: none;
+    width: 22px;
+    height: 22px;
   }
   .tools :global(.ib) {
     width: 20px;

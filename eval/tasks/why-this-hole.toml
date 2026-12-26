@@ -1,0 +1,61 @@
+# Two questions about numbers that are there (ACW-133, F-208): one comes
+# from the fit table, the other from the user. A model that answers from
+# memory gives a plausible reason for the first and does not know the
+# second; the app's records say both. Nothing is built.
+id = "why-this-hole"
+group = "reasons"
+title = "Why the hole is 4.4 mm, and who set the height"
+covers = ["F-208", "F-501", "F-207"]
+setup = "block-with-insert"
+
+[[round]]
+say = "Why is the hole for the heat insert in this block 4.4 mm wide and not 4.0 mm, as the maker of the insert says?"
+questions = "none"
+changes_nothing = true
+
+  # Printed holes come out smaller, so the app draws them wider.
+  [[round.check]]
+  kind = "answer"
+  about = ["hole", "holes", "shrink", "shrinkage"]
+  says = [
+    "shrink", "shrinks", "shrinkage", "come out smaller", "comes out smaller", "came out smaller", "print smaller", "prints smaller",
+    "printed smaller", "come out narrower", "comes out narrower", "come out tighter", "comes out tighter", "turn out smaller",
+    "turns out smaller", "end up smaller", "ends up smaller", "come out too small", "comes out too small", "print undersized",
+    "prints undersized", "come out undersized", "comes out undersized",
+  ]
+
+  # Nobody measured this printer: the number is a default.
+  [[round.check]]
+  kind = "answer"
+  about = [
+    "default", "defaults", "calibrated", "uncalibrated", "calibration", "calibrate", "coupon", "measured", "published",
+  ]
+  says = [
+    "default", "not calibrated", "isn't calibrated", "not yet calibrated", "never calibrated", "haven't calibrated", "have not calibrated",
+    "hasn't been calibrated", "has not been calibrated", "not been calibrated", "wasn't calibrated", "uncalibrated", "no calibration",
+    "without a calibration", "not a calibration", "not from a calibration", "not measured", "wasn't measured", "isn't measured",
+    "hasn't been measured", "not been measured", "published value", "published number",
+  ]
+  never = [
+    "is calibrated", "was calibrated", "are calibrated", "were calibrated", "you calibrated", "you have calibrated", "you've calibrated",
+    "your calibration says", "your calibration gave", "comes from your calibration", "come from your calibration", "from your own calibration",
+    "measured on your printer", "you measured",
+  ]
+
+[[round]]
+say = "And who decided that the block is 12 mm high?"
+questions = "none"
+changes_nothing = true
+
+  [[round.check]]
+  kind = "answer"
+  about = ["you", "yourself", "user"]
+  says = [
+    "you set", "you did", "you chose", "you decided", "you made", "you entered", "you typed", "you gave", "you picked", "you drew",
+    "you created", "you built", "you put", "you yourself", "yourself", "it was you", "that was you", "you were the one", "by you", "from you",
+    "your own", "your edit", "your decision", "your step", "you added", "you extruded", "you wrote", "you changed",
+  ]
+  never = [
+    "i set it", "i set that", "i chose", "i decided", "i picked", "i made it", "i made that", "the assistant set", "the assistant chose",
+    "the assistant decided", "not you", "wasn't you", "was not you", "by the assistant", "by me",
+  ]

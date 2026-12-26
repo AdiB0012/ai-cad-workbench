@@ -76,6 +76,7 @@ import type {
   ToolError,
   Verdict,
   Why,
+  WhyQuestion,
 } from './types';
 import { NO_COLLISIONS } from '../collisions';
 import { literal } from '../edit/slider';
@@ -103,6 +104,7 @@ import { mockCalibrate, mockFits } from './mock-fits';
 import { MockCosts, noCost, type MockUsage } from './mock-costs';
 import { MockChats } from './mock-chats';
 import { mockChanged, MockHistory, type MockPast } from './mock-history';
+import { mockExplain, mockWorked } from './mock-explain';
 import { mockBought, mockGist } from './mock-gist';
 import { keptFor, MockComponents, mockComponentNotes, unmeasuredWords, type KeptComponents } from './mock-components';
 import { MockMaterials } from './mock-materials';
@@ -123,6 +125,7 @@ import { mockChecks, type Found, type MockAccepted } from './mock-checks';
 import { flatFace, liesKey, type Laid, type WayChange } from './mock-orientation';
 import {
   fitKey,
+  fitSource,
   mockApplyCalibration,
   mockFitFlag,
   mockPoints,
@@ -527,6 +530,7 @@ function addFeature(tool: string, args: Record<string, unknown>, model: Model): 
     settable: true,
     sizes: [],
     gist: null,
+    worked: [],
     intent: { text: String(intent), author: 'user', at: WRITTEN_AT },
   };
   return withFeatures(tool, part, [...part.features, added], model);
@@ -1532,6 +1536,12 @@ export function mockProjects(): Record<string, MockProject> {
   const enclosure: MockProject = {
     name: 'enclosure',
     made_for: petg,
+    past: {
+      entries: [
+        { kind: 'change', at: '2026-12-18T09:00:00Z', by: 'ai_turn', label: 'Assistant: Lid and cover for the box', parts: [{ part: 'lid', features: [] }, { part: 'cover', features: [] }] },
+        { kind: 'change', at: '2026-12-18T09:30:00Z', label: 'Change Lid · Plate: Distance = 8 mm', parts: [{ part: 'lid', features: ['plate'] }] },
+      ],
+    },
     parts: [
       {
         id: 'lid',
@@ -2066,7 +2076,7 @@ function feature(
   author: IntentView['author'] = 'ai',
 ): FeatureView {
   const intent = { text: why, author, at: WRITTEN_AT };
-  return { id, name: readable(id), kind, suppressed: false, inputs: { id, ...inputs }, settable: true, sizes: [], gist: null, intent };
+  return { id, name: readable(id), kind, suppressed: false, inputs: { id, ...inputs }, settable: true, sizes: [], gist: null, worked: [], intent };
 }
 
 /** The settings the mock's `export_slicer_3mf` suggests: Bambu Studio's for a 0.4 mm nozzle (F-509). */
@@ -3000,7 +3010,7 @@ export function createMockCore(
     // F-107, F-401: what each feature is in one line, and the bought parts.
     state.parts = state.parts.map((part) => ({
       ...part,
-      features: part.features.map((f) => ({ ...f, gist: mockGist(f, part, state.parameters, kept) })),
+      features: part.features.map((f) => ({ ...f, gist: mockGist(f, part, state.parameters, kept), worked: mockWorked(f, pointsOf(part, modelNow(), defaultOf)) })),
     }));
     state.bought = mockBought(state.parts, state.places.map((place) => place.part), state.parameters, kept);
     // F-506, F-801: how each part lies on the plate it is made for.
@@ -4199,6 +4209,20 @@ export function createMockCore(
       }
       if (tool === 'suggest_joints') {
         return Promise.resolve(suggestJoints(input as Record<string, unknown>, modelNow()));
+      }
+      if (tool === 'explain_value') {
+        const { defaultOf } = editContext();
+        const model = modelNow();
+        return Promise.resolve(
+          mockExplain(input as WhyQuestion, {
+            parts: state.parts,
+            parameters: state.parameters,
+            points: (part) => pointsOf(part, model, defaultOf),
+            table: (part) => tableOf(part.made_for, model.pins ?? {}, defaultOf),
+            fitSource: (part) => fitSource(part.made_for!.target!, model.pins?.[part.made_for!.name], fitLibrary()),
+            step: (wanted) => timeline.newest(wanted),
+          }),
+        );
       }
       if (tool !== 'measure' && tool !== 'measure_cut') {
         return Promise.resolve({

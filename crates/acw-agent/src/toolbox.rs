@@ -23,7 +23,7 @@ struct Toolbox {
     clarify: Vec<ToolDef>,
     plan: Vec<ToolDef>,
     act: Vec<ToolDef>,
-    /// The tools of `act` that only read.
+    /// The tools of `act` that only read, but [`EXPLAINING`].
     reading: Vec<String>,
 }
 
@@ -59,11 +59,16 @@ static TOOLBOX: LazyLock<Toolbox> = LazyLock::new(|| {
         reading: registry
             .offered(&Context::agent(Phase::Act))
             .into_iter()
-            .filter(|spec| spec.effect == Effect::Read)
+            .filter(|spec| spec.effect == Effect::Read && !EXPLAINING.contains(&spec.name))
             .map(|spec| spec.name.to_string())
             .collect(),
     }
 });
+
+/// The tools that say why a number is what it is (F-208). A build seldom
+/// asks, so one in a small window reaches them through [`USE_TOOL`], and a
+/// small window does without them in Clarify and Plan.
+pub(crate) const EXPLAINING: [&str; 2] = ["explain_value", "get_fit"];
 
 /// The tools every build has besides those that read: they repair what is
 /// there, and start a part.

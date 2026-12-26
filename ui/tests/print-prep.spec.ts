@@ -459,7 +459,9 @@ test('the project tree is folded below the list, and every button is in the pale
     .evaluateAll((nodes) => nodes.map((n) => n.getAttribute('data-action-id') ?? ''));
   // The search field opens the palette itself; the others have another entry in it that does the same.
   const twins = new Set(['palette.toggle', 'language.toggle', 'prep.target', 'prep.coupon', 'prep.showAssistant']);
-  expect(shown.filter((id) => !listed.includes(id) && !twins.has(id))).toEqual([]);
+  // "Why?" of a check that passes is left out too (F-208): a car of thirty parts has hundreds.
+  const passes = (id: string) => id.startsWith('checks.why.');
+  expect(shown.filter((id) => !listed.includes(id) && !twins.has(id) && !passes(id))).toEqual([]);
   expect(errors).toEqual([]);
 });
 

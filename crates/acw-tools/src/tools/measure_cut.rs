@@ -67,9 +67,7 @@ impl<'de> Deserialize<'de> for OnCut {
         let expect = raw.expect;
         match (raw.face, raw.edge, raw.cut) {
             (Some(face), None, Some(cut)) => Ok(Self::Line(CutLine { face, expect, cut })),
-            (Some(face), None, None) => {
-                Ok(Self::Whole(FaceOrEdge::Face(FaceRef { face, expect })))
-            }
+            (Some(face), None, None) => Ok(Self::Whole(FaceOrEdge::Face(FaceRef { face, expect }))),
             (None, Some(edge), None) if expect.is_none() => {
                 Ok(Self::Whole(FaceOrEdge::Edge(EdgeRef { edge })))
             }
@@ -139,7 +137,12 @@ impl Validate for MeasureCutInput {
                 continue;
             };
             lines += 1;
-            if !cut.at_mm.iter().chain(&cut.normal_unit).all(|c| c.is_finite()) {
+            if !cut
+                .at_mm
+                .iter()
+                .chain(&cut.normal_unit)
+                .all(|c| c.is_finite())
+            {
                 return Err(Problem::new(
                     format!("refs[{i}].cut"),
                     "a cut takes finite numbers",

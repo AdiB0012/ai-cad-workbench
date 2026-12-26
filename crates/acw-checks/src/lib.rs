@@ -28,6 +28,8 @@
 //! is the size of its text where it has none, so those checks are left out
 //! ([`Limits::concerning`]).
 //!
+//! [`explain`] says what each limit is made of (F-208).
+//!
 //! What placed parts come to where they stand is no check of a part against a
 //! target: [`collisions`] says what counts there (F-112).
 //!
@@ -37,6 +39,7 @@
 
 pub mod acceptance;
 pub mod collisions;
+pub mod explain;
 pub mod orientation;
 
 use std::collections::{BTreeMap, VecDeque};

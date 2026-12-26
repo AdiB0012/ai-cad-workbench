@@ -20,7 +20,7 @@ use std::sync::OnceLock;
 use serde::{Deserialize, Serialize};
 
 use crate::error::Error;
-use crate::source::Source;
+use crate::source::{Source, titles};
 
 /// The version of the table layout this crate reads.
 pub const SCHEMA_VERSION: u32 = 1;
@@ -354,6 +354,26 @@ impl StandardParts {
                     .map(|(name, i)| (name.as_str(), i))
             })
             .ok_or_else(|| unknown("heat insert", size, names(&self.inserts())))
+    }
+
+    /// Where a thread's sizes were published, by title.
+    pub fn thread_sources(&self, thread: &Thread) -> Vec<String> {
+        titles(&self.screws.sources, &thread.cite)
+    }
+
+    /// Where a nut's sizes were published, by title.
+    pub fn nut_sources(&self, nut: &Nut) -> Vec<String> {
+        titles(&self.nuts.sources, &nut.cite)
+    }
+
+    /// Where an insert's sizes were published, by title.
+    pub fn insert_sources(&self, insert: &Insert) -> Vec<String> {
+        titles(&self.inserts.sources, &insert.cite)
+    }
+
+    /// Where a bearing's sizes were published, by title.
+    pub fn bearing_sources(&self, bearing: &Bearing) -> Vec<String> {
+        titles(&self.bearings.sources, &bearing.cite)
     }
 
     /// The bearings, smallest bore first.

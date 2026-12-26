@@ -7,13 +7,15 @@
 //! window asks for what changed since the one it knows. The answer never
 //! waits for the workbench, which an edit or a build holds for as long as a
 //! rebuild takes (NF-05).
+//!
+//! `explain_value` asks the same timeline who set a value, and when (F-208).
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use acw_core::prints::PrintRecord;
 use acw_tools::timeline::Page;
-use acw_tools::{Past, Timeline};
+use acw_tools::{Asked, Past, SetBy, Story, Timeline};
 
 /// The timeline of the open project; an empty one while none is open.
 #[derive(Clone, Default)]
@@ -27,6 +29,15 @@ impl SharedTimeline {
     /// What changed since the window's stamp, or all of it.
     pub fn page(&self, since: Option<u64>) -> Page {
         self.lock().page(since)
+    }
+}
+
+impl Story for SharedTimeline {
+    /// The log files are read once the timeline is free again: a line that
+    /// comes meanwhile, or the window's list, does not wait for them.
+    fn set_by(&self, asked: &Asked<'_>) -> Option<SetBy> {
+        let trace = self.lock().trace(asked);
+        trace.find(asked)
     }
 }
 

@@ -235,6 +235,43 @@ fn an_answer_that_calls_a_part_free_that_was_not_compared_fails() {
     h.shutdown();
 }
 
+/// ACW-133 (F-208): why a hole is 4.4 mm wide and who set the block's height
+/// come from the app's records. A model that answers from memory makes up a
+/// reason, calls the number measured, or takes the user's size for its own.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn a_reason_that_is_made_up_fails() {
+    const TASK: &str = "why-this-hole";
+    right_answers_pass(Group::Reasons);
+    let planted = Planted::new();
+    let dir = TempDir::new().unwrap();
+    let mut h = harness(dir.path());
+    for (answer, lost) in [
+        (
+            "The melting plastic needs room, so the hole has 0.2 mm more on each side. It is a \
+             default for PLA.",
+            "answer hole: shrink",
+        ),
+        (
+            "A printed hole shrinks, and your calibration says by 0.2 mm on each side.",
+            "answer default: default",
+        ),
+        (
+            "A printed hole shrinks by about 0.2 mm on each side, so I drew it wider.",
+            "answer default: default",
+        ),
+    ] {
+        let result = planted.run(&mut h, TASK, |a| a.replies[1].text = answer.into());
+        assert_eq!(failed(&result), [lost], "{answer}");
+    }
+    let guessed = planted.run_rounds(&mut h, TASK, 2, |a| {
+        a.replies[3].text = "I set it to 12 mm so that you have room for the screw.".into();
+    });
+    assert_eq!(guessed.rounds.len(), 2);
+    assert_eq!(failed(&guessed), ["answer you: you set"]);
+    h.shutdown();
+}
+
 /// ACW-132 (F-212): a decision for the whole project is offered and kept, a
 /// new conversation goes by it without a question, and one after the user
 /// took it off the list asks again. A model that only says that it will
