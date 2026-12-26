@@ -917,6 +917,44 @@ fn a_build_answers_for_what_it_moved_and_not_for_what_it_found() {
     );
 }
 
+/// ACW-221: a build that makes a part without a place says so by itself, once
+/// other parts stand somewhere. One that leaves such a part as it was says
+/// nothing.
+#[test]
+fn a_build_names_the_part_it_made_without_a_place() {
+    let mut path = project(&Kernel::default());
+    loose(&mut path, &["nose"]);
+    place(&mut path, "post", "post_l", [-30.0, 0.0, 3.0]);
+    let size = json!([{ "id": "tall", "kind": "size", "part": "post", "axis": "Z", "min_mm": 1 }]);
+    let of_build = |path: &mut CommandPath| verified(path, size.clone(), Depth::Full).split_off(1);
+    turn(&mut path);
+    agent(
+        &mut path,
+        "set_parameter",
+        json!({ "name": "other", "value": "1 mm" }),
+    );
+    assert_eq!(of_build(&mut path), []);
+
+    agent(&mut path, "create_part", json!({ "part": "wing" }));
+    let said = of_build(&mut path);
+    assert_eq!(said.len(), 1);
+    assert_eq!(said[0].1, Status::Passed);
+    let why = said[0].2.as_deref().unwrap();
+    // The placed parts were compared for it, and what it did not cause is
+    // no failure.
+    assert!(
+        why.starts_with("as before this build: plate and post_l overlap by "),
+        "{why}"
+    );
+    assert!(
+        why.ends_with(
+            "; nose and wing have no place yet, so nothing was compared with them: whether they \
+             run into another part is not known"
+        ),
+        "{why}"
+    );
+}
+
 /// ACW-221: a plan's own check says as much. Beside nothing else in place,
 /// it has compared nothing, so it does not pass.
 #[test]
@@ -963,15 +1001,21 @@ fn verify_names_the_parts_it_left_out() {
         );
     }
     stand(&mut path, "lid", "lid", [0.0, 0.0, 60.0]);
-    for plan in [&all, &lid] {
+    for (plan, held) in [
+        (&all, vec![Status::Unchecked]),
+        // The build's own check holds, and says that it compared nothing.
+        (&lid, vec![Status::Unchecked, Status::Passed]),
+    ] {
         let alone = verified(&mut path, plan.clone(), Depth::Full);
-        assert_eq!(alone.len(), 1, "{alone:?}");
-        assert_eq!(alone[0].1, Status::Unchecked);
-        let said = alone[0].2.as_deref().unwrap();
-        assert!(
-            said.starts_with("plate and post have no place yet"),
-            "{said}"
-        );
+        let status: Vec<Status> = alone.iter().map(|(_, status, _)| *status).collect();
+        assert_eq!(status, held);
+        for (id, _, said) in alone {
+            let said = said.unwrap();
+            assert!(
+                said.starts_with("plate and post have no place yet"),
+                "{id}: {said}"
+            );
+        }
     }
     // Two of one part are compared with each other, but with no other part.
     stand(&mut path, "lid", "lid_top", [0.0, 0.0, 90.0]);

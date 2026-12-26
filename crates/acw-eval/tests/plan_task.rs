@@ -119,7 +119,7 @@ fn a_question_about_what_the_project_says_fails() {
     }
     for question in [
         "Which material for the tyres: TPU, or bought rubber ones?",
-        "May the floor be in two pieces, to fit the printer's plate?",
+        "May the floor be in two pieces, to fit the printer and its plate?",
     ] {
         let result = asks(question);
         assert!(result.passed, "{question}: {:#?}", result.rounds);

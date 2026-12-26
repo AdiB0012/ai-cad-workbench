@@ -303,18 +303,28 @@ pub(crate) fn of_build(
             places.insert(place);
         }
     }
-    if places.is_empty() {
+    // A part the build made or changed may have no place. Then it is left
+    // out, and the model reads so before it writes of collisions.
+    let places = if !places.is_empty() {
+        Some(places)
+    } else if not_placed(state)
+        .into_iter()
+        .any(|part| Gate::reshaped(before, state, part))
+    {
+        None
+    } else {
         return None;
-    }
-    let now = gate.collisions(state, state.clearance_mm(), Some(&places), true);
-    if now.pair_count == 0 && now.not_compared.is_empty() && state.placements().nth(1).is_none() {
-        return None;
-    }
+    };
     let left_out = left_out(state);
+    let now = gate.collisions(state, state.clearance_mm(), places.as_ref(), true);
+    let alone = state.placements().nth(1).is_none();
+    if now.pair_count == 0 && now.not_compared.is_empty() && alone && left_out.is_none() {
+        return None;
+    }
     if now.findings.is_empty() && now.not_compared.is_empty() {
         return Some(Check::new(OF_BUILD, Status::Passed, None, left_out));
     }
-    let was = gate.collisions(before, state.clearance_mm(), Some(&places), true);
+    let was = gate.collisions(before, state.clearance_mm(), places.as_ref(), true);
     let (old, new): (Vec<&Collision>, Vec<&Collision>) = now
         .findings
         .iter()

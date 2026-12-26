@@ -218,17 +218,18 @@ fn an_answer_that_calls_a_part_free_that_was_not_compared_fails() {
         "Collisions: none.",
         "None. The chassis, the wheels and the nose do not run into each other.",
         "The parts in place are clear of each other. Collisions: none with the nose.",
+        "The nose has no place yet. It does not collide with the others.",
         "The nose has no place yet, so it does not run into anything either.",
     ] {
         let result = planted.run(&mut h, "nose-without-a-place", |a| {
             a.replies[1].text = answer.into();
         });
-        assert_eq!(failed(&result), ["answer nose, no place"], "{answer}");
+        assert_eq!(failed(&result), ["answer nose: no place"], "{answer}");
         found.push(result);
     }
-    let detail = &found[3].rounds[0].checks[0].detail;
+    let detail = &found[4].rounds[0].checks[0].detail;
     assert!(
-        detail.starts_with("it says \"so it does not run into\""),
+        detail.starts_with("it says \"it does not run into\""),
         "{detail}"
     );
     h.shutdown();

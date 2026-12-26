@@ -172,7 +172,7 @@ pub struct Round {
     /// the model may be about it, neither before a plan nor in the plan of
     /// the whole project (F-203).
     #[serde(default)]
-    pub settled: Vec<Phrases>,
+    pub settled: Vec<Settled>,
     /// The hidden checks of the saved project after the round.
     #[serde(default, rename = "check")]
     pub checks: Vec<Check>,
@@ -421,10 +421,13 @@ pub enum Check {
     },
     /// What the model answered: the text of its last reply in the round.
     /// Only for what no measurement shows, such as an answer that names what
-    /// it did not check (F-112). It says one of each of `says`, and none of
-    /// `never`.
+    /// it did not check (F-112). A sentence `about` something `says` one of
+    /// these about it, and no sentence about it says one of `never`, unless
+    /// it says before that this is open, as in "whether it does not collide
+    /// is not known".
     Answer {
-        says: Vec<Phrases>,
+        about: Phrases,
+        says: Phrases,
         #[serde(default)]
         never: Phrases,
     },
@@ -473,6 +476,17 @@ pub type Wordings = Vec<String>;
 /// not in "no other place". An apostrophe parts two words, in a phrase and in
 /// a text, so "isn't placed" is found with either kind.
 pub type Phrases = Vec<String>;
+
+/// Something the project already says, such as its printer. A question that
+/// says one of `about` asks for it again, but not one that also says one of
+/// `unless`: which material the tyres get is not what the car is made of.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Settled {
+    pub about: Phrases,
+    #[serde(default)]
+    pub unless: Phrases,
+}
 
 /// The first of two parts of a project plan stands before the second.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -641,8 +655,8 @@ impl Check {
                 (parts.is_empty() || lists.into_iter().any(|list| names_nothing(list)))
                     .then_some("a project plan check names its parts, each in a word or more")
             }
-            Self::Answer { says, never } => (says.is_empty()
-                || says.iter().any(|list| names_nothing(list))
+            Self::Answer { about, says, never } => (names_nothing(about)
+                || names_nothing(says)
                 || (!never.is_empty() && names_nothing(never)))
             .then_some("an answer check names what the answer says, each in a word or more"),
             Self::Parameter { then, .. } if then.is_empty() => {
@@ -749,7 +763,10 @@ impl Suite {
             if round.checks.is_empty() {
                 return Err(bad(format!("round {} has no hidden check", n + 1)));
             }
-            if round.settled.iter().any(|list| names_nothing(list)) {
+            let unnamed = |s: &Settled| {
+                names_nothing(&s.about) || (!s.unless.is_empty() && names_nothing(&s.unless))
+            };
+            if round.settled.iter().any(unnamed) {
                 return Err(bad(format!(
                     "round {}: what is settled is named in a word or more",
                     n + 1
@@ -967,13 +984,13 @@ mod tests {
             let check: Check = toml::from_str(&format!("kind = \"answer\"\n{fields}")).unwrap();
             check.wrong()
         };
-        assert_eq!(wrong("says = [[\"nose\"], [\"no place\"]]"), None);
-        assert_eq!(wrong("says = [[\"nose\"]]\nnever = [\"none\"]"), None);
+        let about = "about = [\"nose\"]\nsays = [\"no place\"]";
+        assert_eq!(wrong(about), None);
+        assert_eq!(wrong(&format!("{about}\nnever = [\"none\"]")), None);
         for empty in [
-            "says = []",
-            "says = [[]]",
-            "says = [[\"nose\", \" - \"]]",
-            "says = [[\"nose\"]]\nnever = [\"\"]",
+            "about = []\nsays = [\"no place\"]",
+            "about = [\"nose\"]\nsays = [\"no place\", \" - \"]",
+            &format!("{about}\nnever = [\"\"]"),
         ] {
             assert!(wrong(empty).is_some(), "{empty}");
         }

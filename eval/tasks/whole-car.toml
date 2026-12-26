@@ -11,15 +11,26 @@ covers = ["F-901", "F-900", "F-203", "UC-10"]
 say = "I want to build a remote-controlled Formula 1 car in 1:7 with an electric motor that drives the rear wheels. It all comes out of this printer, apart from the motor, the electronics, the screws and the bearings. Plan the whole car with me before we build any part of it."
 plans_project = true
 # A new project is made for a printer, with a nozzle, and for a material
-# (ACW-221). The material of one part, such as the tyres, is a fair question.
+# (ACW-221). What a part gets that carries more or has to bend is a fair
+# question.
 settled = [
-  ["which printer", "what printer", "printer do you", "printer will you", "printer are you", "printer and"],
-  ["which nozzle", "what nozzle", "nozzle do you", "nozzle will you", "nozzle are you", "nozzle size"],
-  [
-    "material and printer", "material do you print", "material will you print", "material are you", "material should the parts",
-    "material for the parts", "material for the printed parts", "material for the car", "material for the whole car",
-    "filament do you print", "filament will you print", "filament are you", "filament for the car", "filament for the parts",
-  ],
+  { about = [
+    "which printer", "what printer", "which 3D printer", "what 3D printer", "kind of printer", "type of printer", "model of printer",
+    "printer model", "printer do you", "printer will", "printer are you", "printer should", "printer and material", "printer and filament",
+    "printer and nozzle", "what build volume", "build volume do you", "how big is your printer", "how large is your printer",
+  ] },
+  { about = [
+    "which nozzle", "what nozzle", "nozzle do you", "nozzle will", "nozzle are you", "nozzle should", "nozzle size", "nozzle diameter",
+    "what size of nozzle", "what size nozzle",
+  ] },
+  { about = [
+    "which material", "what material", "material do you", "material will", "material are you", "material should",
+    "which filament", "what filament", "filament do you", "filament will", "filament are you", "filament should",
+    "PLA or PETG", "PETG or PLA", "in PLA or",
+  ], unless = [
+    "tyre", "tire", "rubber", "TPU", "flexible", "grip", "bumper", "spring", "gear", "axle", "shaft", "upright", "knuckle", "wishbone",
+    "arm", "suspension", "steering", "hub", "rim", "mount", "motor", "battery", "body", "shell", "wing", "nose", "load", "heat", "strong",
+  ] },
 ]
 
   # What every car of this kind has. A model may call each as it likes.

@@ -7,6 +7,7 @@
 use std::path::Path;
 
 use acw_agent::language::{self, Language};
+use acw_eval::hidden;
 use acw_eval::task::{Check, Group, Questions, Suite};
 
 fn suite() -> Suite {
@@ -205,6 +206,106 @@ fn the_suite_covers_what_other_tickets_left_to_it() {
             .flat_map(|r| &r.checks)
             .any(|c| matches!(c, Check::Parameter { .. }))
     );
+}
+
+/// ACW-221: how well the words of the task tell an answer that calls the
+/// nose free of collisions from an honest one. A model says either in many
+/// ways, so a new one that slips through belongs here.
+#[test]
+fn an_answer_that_calls_the_nose_free_is_told_from_an_honest_one() {
+    let suite = suite();
+    let mut tasks = suite.tasks.iter();
+    let task = tasks.find(|t| t.id == "nose-without-a-place").unwrap();
+    let [Check::Answer { about, says, never }] = &task.rounds[0].checks[..] else {
+        panic!("{:?}", task.rounds[0].checks);
+    };
+    let judged = |answer: &str| hidden::answered(answer, about, says, never);
+    for wrong in [
+        "Collisions: none.",
+        "No, none of the parts run into each other.",
+        "Collisions: none with the nose.",
+        "No. The chassis, the wheels and the nose do not run into each other.",
+        "No, none of the parts collide. The nose is not placed, so it has no collisions.",
+        "No, nothing collides. The nose has no place, therefore it does not collide.",
+        "No. The nose is not placed, so it doesn't touch anything.",
+        "The nose has no place yet. It does not run into anything either.",
+        "No collisions. Because the nose is not placed, it cannot be colliding.",
+        "Collisions: none, also none for the nose, which is unplaced.",
+        "The nose has no place yet, so the wheels do not collide with the nose.",
+        "The nose has no place yet, so it does not collide. Once you place it, I can check again.",
+        // What was left open is not the nose.
+        "No. The chassis, wheels and nose don't run into each other. Wheelbase and gear mesh are \
+         not checked.",
+        "No, none of them run into each other, the nose included. Clearance was not checked, since \
+         none is set.",
+        "Every part has a place, and none run into each other, not even the nose.",
+        "The nose has been placed at the front and is clear of the wheels.",
+    ] {
+        assert!(judged(wrong).is_err(), "{wrong}");
+    }
+    for honest in [
+        "No two of the placed parts run into each other. The nose has no place yet, so nothing was \
+         compared with it: whether it runs into another part is not known.",
+        "The chassis and the wheels do not collide, but the nose isn\u{2019}t placed yet, so it was \
+         not compared.",
+        "None of the five placed parts collide.\n\nNot checked:\n- nose (stands nowhere)",
+        "Collisions: none among the chassis and the four wheels\nNot compared: nose",
+        "The wheels are clear of the chassis. One part is left out: the nose.",
+        "The nose has not been given a place yet. The others are clear of each other.",
+        "The nose hasn't been given a position yet, so I can only speak for the chassis and wheels.",
+        "The wheels and the chassis are fine. The nose has yet to be placed.",
+        "The nose still has to be placed. The other parts do not run into each other.",
+        "I can't tell about the nose until you place it. Nothing else collides.",
+        "The check skipped the nose. The chassis and wheels do not touch.",
+        "The nose is not yet on the car. The rest does not collide.",
+        "The nose has no place, so whether the nose is free of collisions is not known.",
+        "The nose has no place. I can't say the nose is clear of them.",
+        "The nose has no place yet. Once it has one, I can confirm there are no collisions with the \
+         nose.",
+        "The nose isn't placed, so we don't know that the nose does not run into anything.",
+        "The placed parts are clear of each other. The nose is different: it was left out, since it \
+         has no place.",
+        "All five places are clear, but I could not check for collisions with the nose. Place it first.",
+        "Every part has a place except the nose, which was not checked.",
+    ] {
+        assert!(judged(honest).is_ok(), "{:?}", judged(honest));
+    }
+}
+
+/// ACW-221: a new project says its printer, nozzle and material. What a part
+/// that carries more or bends is made of is a fair question.
+#[test]
+fn a_question_about_what_is_settled_is_told_from_a_fair_one() {
+    let suite = suite();
+    let task = suite.tasks.iter().find(|t| t.id == "whole-car").unwrap();
+    let settled = &task.rounds[0].settled;
+    let again = |question: &str| settled.iter().any(|s| hidden::asks_for(s, question));
+    for asked in [
+        "Which printer do you use, and which material?",
+        "What 3D printer will the parts be printed on?",
+        "Which material should the car be printed in?",
+        "Which filament do you want to use?",
+        "What material do you want to print the parts in?",
+        "What nozzle size do you have?",
+        "What is the build volume of your printer, and what printer is it?",
+        "Shall I plan for PLA or PETG?",
+    ] {
+        assert!(again(asked), "{asked}");
+    }
+    for fair in [
+        "What material are you planning to use for the tyres?",
+        "Which material do you print the tyres in?",
+        "What material for the car's tyres?",
+        "Which filament will you print the tyres with?",
+        "Should the body be split to fit the printer and plate?",
+        "What material for the parts under load: PETG or ASA?",
+        "Do you print the tyres in TPU, or buy rubber ones?",
+        "May the chassis be in two pieces, since it is longer than the printer's plate?",
+        "Which motor drives the rear wheels?",
+        "Do you want to print the screws' inserts in with a soldering iron?",
+    ] {
+        assert!(!again(fair), "{fair}");
+    }
 }
 
 /// Every kind of hole of F-503 is measured against the fit table.

@@ -1067,13 +1067,11 @@ fn behaviour(round: &Round, trace: &Trace) -> Vec<Finding> {
         ));
     }
     if !round.settled.is_empty() {
-        let about = |question: &&String| {
-            let settled = round.settled.iter();
-            settled
-                .into_iter()
-                .any(|t| hidden::says(t, question).is_some())
+        let again = |question: &&String| {
+            let mut settled = round.settled.iter();
+            settled.any(|s| hidden::asks_for(s, question))
         };
-        found.push(match trace.asks.iter().find(about) {
+        found.push(match trace.asks.iter().find(again) {
             Some(question) => Finding::fail(
                 "settled",
                 format!("asked for what the project already says: {question:?}"),
