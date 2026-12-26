@@ -339,7 +339,10 @@ mod tests {
         let nowhere = format!("{}.stl", "ab".repeat(32));
         let listed = BTreeSet::from([used.clone(), nowhere.clone()]);
         assert_eq!(tidy(root, &listed).unwrap(), [nowhere]);
-        assert_eq!(names_in(&folder(root)).unwrap(), [used.clone()]);
+        assert_eq!(
+            names_in(&folder(root)).unwrap(),
+            std::slice::from_ref(&used)
+        );
         assert!(folder(root).join("notes.txt").exists());
         // Another branch of the project still finds what this one left out.
         let other = BTreeSet::from([unused.clone()]);

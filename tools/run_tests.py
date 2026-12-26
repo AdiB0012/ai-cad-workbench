@@ -107,6 +107,7 @@ IGNORED = {
     "stop": "kernel",
     "message_after_accept": "kernel",
     "placed_parts": "kernel",
+    "imported_files": "kernel",
     "problem_report": "kernel",
     "shopping": "kernel",
     "print_time": "slicer",
