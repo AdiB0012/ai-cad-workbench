@@ -2762,7 +2762,7 @@
   "shopping.noLength": "Screws {thread} without a length: {count}. Their threads are there, and no screw is in the model.",
   "shopping.passing": "Clearance holes for {thread}: {holes}, in {parts}. Screws of that size on the list: {screws}. One screw may go through several holes, or its insert or nut is missing.",
   "shopping.unweighed": "{material}: the grams are missing for {count} of the parts, which have no mass yet.",
-  "shopping.untimed": "The print time is missing for {count} of the parts. It comes from your slicer, once it has worked it out.",
+  "shopping.untimed": "The print time is missing for {count} of the parts. It comes from the slicer.",
   "shopping.csv": "CSV",
   "shopping.xlsx": "Excel",
   "shopping.exportShort": "Export {format}",

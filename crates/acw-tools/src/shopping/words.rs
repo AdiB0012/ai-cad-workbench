@@ -96,8 +96,7 @@ static EN: Words = Words {
     total: "Total",
     filament: "Filament: {material}",
     unweighed: "{material}: the grams are missing for {count} of the parts, which have no mass yet.",
-    untimed: "The print time is missing for {count} of the parts. It comes from the slicer, once it \
-              has worked it out.",
+    untimed: "The print time is missing for {count} of the parts. It comes from the slicer.",
     unpriced: "Without a price: {items}.",
     no_length: "Screws {thread} without a length: {count}. Their threads are there, and no screw is \
                 in the model.",
@@ -142,8 +141,7 @@ static DE: Words = Words {
     total: "Summe",
     filament: "Filament: {material}",
     unweighed: "{material}: Von {count} der Teile fehlen die Gramm, sie haben noch kein Gewicht.",
-    untimed: "Bei {count} der Teile fehlt die Druckzeit. Sie kommt aus dem Slicer, sobald er sie \
-              berechnet hat.",
+    untimed: "Bei {count} der Teile fehlt die Druckzeit. Sie kommt aus dem Slicer.",
     unpriced: "Ohne Preis: {items}.",
     no_length: "Schrauben {thread} ohne Länge: {count}. Ihre Gewinde sind da, aber keine Schraube \
                 ist im Modell.",

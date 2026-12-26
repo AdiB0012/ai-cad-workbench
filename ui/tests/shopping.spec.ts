@@ -189,7 +189,7 @@ test("the slicer's print times count for each piece, and one that is missing is 
   await sliceAs({ code: 'no_printer', slicer: 'Bambu Studio', detail: null });
   await expect(cells(page, /^Wheel/).last()).toHaveText('not known');
   await expect(cells(page, /^Wheel/).last()).toHaveAttribute('title', 'No print time: Bambu Studio has no preset for this printer and nozzle.');
-  await expect(bottom(page).getByText('The print time is missing for 4 of the parts. It comes from your slicer, once it has worked it out.')).toBeVisible();
+  await expect(bottom(page).getByText('The print time is missing for 4 of the parts. It comes from the slicer.')).toBeVisible();
   expect(errors).toEqual([]);
 });
 

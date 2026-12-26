@@ -91,6 +91,8 @@ test('without a slicer the part says so, and keeps the app’s own estimate', as
   await openSettings(page, 'Printers and calibration');
   await slicers(page).getByRole('button', { name: 'Look again' }).click();
   await page.keyboard.press('Escape');
+  // The numbers' two lines may still be there for a moment.
+  await expect(facts(page).locator('p')).toHaveCount(1);
   await expect(facts(page).locator('p')).toHaveText('No print time: no slicer was found on this computer.');
   await expect(project(page).getByText(/^≈ \d+(\.\d+)? g/)).toBeVisible();
   await facts(page).getByRole('button', { name: 'Slicer settings…' }).click();

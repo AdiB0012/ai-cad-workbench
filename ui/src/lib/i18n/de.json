@@ -2762,7 +2762,7 @@
   "shopping.noLength": "Schrauben {thread} ohne Länge: {count}. Ihre Gewinde sind da, aber keine Schraube ist im Modell.",
   "shopping.passing": "Durchgangslöcher für {thread}: {holes}, in {parts}. Schrauben dieser Größe auf der Liste: {screws}. Eine Schraube kann durch mehrere Löcher gehen, oder ihre Einschmelzmutter oder Mutter fehlt.",
   "shopping.unweighed": "{material}: Von {count} der Teile fehlen die Gramm, sie haben noch kein Gewicht.",
-  "shopping.untimed": "Bei {count} der Teile fehlt die Druckzeit. Sie kommt aus Ihrem Slicer, sobald er sie berechnet hat.",
+  "shopping.untimed": "Bei {count} der Teile fehlt die Druckzeit. Sie kommt aus dem Slicer.",
   "shopping.csv": "CSV",
   "shopping.xlsx": "Excel",
   "shopping.exportShort": "Als {format} speichern",
