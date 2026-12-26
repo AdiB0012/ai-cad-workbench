@@ -10,7 +10,8 @@
   // submitted it; once it is built and checked, its change waits there for
   // the user's Accept or Reject, and the composer is locked (F-204, F-205).
   // A proposed project plan waits in a card of its own, to be edited and
-  // accepted (F-901).
+  // accepted (F-901). What it offers to remember for the whole project stands
+  // in a small card, and nothing waits for that (F-212).
   // A tool call that needs the user's click waits in a card under its reply,
   // with Allow and Don't allow; Stop still ends the turn (F-209, NF-12). A
   // turn that reached one of its limits says which (F-209).
@@ -35,6 +36,7 @@
   import ActionButton from './ActionButton.svelte';
   import Icon from './Icon.svelte';
   import ModelMenu from './ModelMenu.svelte';
+  import OfferCard from './OfferCard.svelte';
   import PlanCard from './PlanCard.svelte';
   import ProposalCard from './ProposalCard.svelte';
   import ReplyText from './ReplyText.svelte';
@@ -501,6 +503,9 @@
           <p class="note looked">{t('chat.looked', { parts: partNames(message.looked).join(', ') })}</p>
         {/if}
         {#if message.taken_back}<p class="note taken-back">{t('chat.takenBack')}</p>{/if}
+        {#each chat.offers.filter((o) => o.reply === message.id) as offer (offer.at)}
+          <OfferCard {offer} />
+        {/each}
         {#each chat.plans.filter((p) => p.reply === message.id) as plan (plan.reply)}
           <PlanCard {plan} onstart={toReply} />
         {/each}

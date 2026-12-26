@@ -36,9 +36,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::{
-    Answer, Approval, Attached, Called, Conversation, Correction, Entry, Limit, Phase, Plan,
-    PlanInput, PlanState, Proposal, ProposalInput, ProposalState, Ran, Reached, Retry, Selected,
-    Spent, State, Tally, Unsaved, Waiting,
+    Answer, Approval, Attached, Called, Conversation, Correction, Entry, Limit, Offer, OfferState,
+    Phase, Plan, PlanInput, PlanState, Proposal, ProposalInput, ProposalState, Ran, Reached, Retry,
+    Selected, Spent, State, Tally, Unsaved, Waiting,
 };
 
 /// The version of the file's lines.
@@ -101,6 +101,9 @@ struct Step {
     /// The project plans the model proposed (F-901).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     proposals: Vec<SavedProposal>,
+    /// The decisions the model offered to remember (F-212).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    offers: Vec<SavedOffer>,
     state: SavedState,
 }
 
@@ -393,6 +396,33 @@ enum SavedProposalState {
     Declined,
 }
 
+/// A decision the model offered to remember. Once the user kept it, the
+/// project has it too.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SavedOffer {
+    /// Its place among the offers, from 0.
+    at: usize,
+    reply: u64,
+    state: SavedOfferState,
+    decision: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    why: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    replaces: Option<String>,
+    /// It was made after outside text (NF-12).
+    #[serde(default, skip_serializing_if = "is_false")]
+    outside: bool,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum SavedOfferState {
+    Offered,
+    Kept,
+    Declined,
+}
+
 fn is_false(b: &bool) -> bool {
     !*b
 }
@@ -425,6 +455,7 @@ pairs!(PlanState, SavedPlanState:
     Proposed, SetAside, Building, Review, Accepted, Rejected, Unchanged, Stopped, Lost);
 
 pairs!(ProposalState, SavedProposalState: Proposed, SetAside, Accepted, Declined);
+pairs!(OfferState, SavedOfferState: Offered, Kept, Declined);
 
 impl SavedEnd {
     /// How `state` is written; a reply that streams is not.
@@ -815,6 +846,21 @@ impl Conversation {
                     edited: p.edited,
                 })
                 .collect(),
+            offers: self
+                .unsaved
+                .offers
+                .iter()
+                .filter_map(|at| Some((*at, self.offers.get(*at)?)))
+                .map(|(at, offer)| SavedOffer {
+                    at,
+                    reply: offer.reply - before,
+                    state: offer.state.into(),
+                    decision: offer.decision.clone(),
+                    why: offer.why.clone(),
+                    replaces: offer.replaces.clone(),
+                    outside: offer.outside,
+                })
+                .collect(),
             state: SavedState {
                 next_id: self.next_id - before,
                 phase: self.phase,
@@ -854,6 +900,7 @@ impl Conversation {
             entries: self.entries.iter().map(|e| e.id).collect(),
             plans: self.plans.iter().map(|p| p.reply).collect(),
             proposals: self.proposals.iter().map(|p| p.reply).collect(),
+            offers: (0..self.offers.len()).collect(),
         };
     }
 
@@ -874,12 +921,14 @@ impl Conversation {
         let mut entries = BTreeMap::new();
         let mut plans = BTreeMap::new();
         let mut proposals = BTreeMap::new();
+        let mut offers = BTreeMap::new();
         let mut state = None;
         for (i, line) in text.lines().enumerate() {
             let step = read_step(line, i + 1)?;
             entries.extend(step.entries.into_iter().map(|e| (e.id, e)));
             plans.extend(step.plans.into_iter().map(|p| (p.reply, p)));
             proposals.extend(step.proposals.into_iter().map(|p| (p.reply, p)));
+            offers.extend(step.offers.into_iter().map(|o| (o.at, o)));
             state = Some(step.state);
         }
         let state = state.ok_or_else(|| Unreadable("it is empty".into()))?;
@@ -926,6 +975,19 @@ impl Conversation {
                 input: saved.input,
                 state: saved.state.into(),
                 edited: saved.edited,
+            });
+        }
+        for (at, saved) in offers.into_values().enumerate() {
+            if saved.at != at {
+                return Err(Unreadable(format!("its offer {at} is missing")));
+            }
+            chat.offers.push(Offer {
+                reply: ids.of(saved.reply)?,
+                decision: saved.decision,
+                why: saved.why,
+                replaces: saved.replaces,
+                outside: saved.outside,
+                state: saved.state.into(),
             });
         }
         chat.phase = state.phase;

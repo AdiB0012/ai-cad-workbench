@@ -1,0 +1,235 @@
+{
+  "replies": [
+    {
+      "text": "That is worth keeping for the whole project.",
+      "calls": [
+        {
+          "tool": "propose_decision",
+          "input": {
+            "decision": "Always M3 screws in heat-set inserts, wherever something is screwed together",
+            "why": "There are no others at hand"
+          }
+        }
+      ]
+    },
+    {
+      "text": "From now on I use M3 screws in heat-set inserts. If you keep it on the card, I know it in every new conversation too."
+    },
+    {
+      "text": "The project says M3 screws in heat-set inserts, so nothing is open. Here is the plan.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "A 60 x 40 x 8 mm mount with four M3 heat inserts for the board",
+            "steps": [
+              "Create the part board_mount",
+              "A 60 x 40 mm plate, 8 mm thick",
+              "Four holes for M3 heat inserts, 6 mm from the edges"
+            ],
+            "tools": ["create_part", "add_sketch", "add_extrude", "add_hole"],
+            "assertions": [
+              {
+                "id": "long",
+                "kind": "size",
+                "part": "board_mount",
+                "axis": "X",
+                "min_mm": 59.95,
+                "max_mm": 60.05
+              },
+              {
+                "id": "wide",
+                "kind": "size",
+                "part": "board_mount",
+                "axis": "Y",
+                "min_mm": 39.95,
+                "max_mm": 40.05
+              },
+              {
+                "id": "high",
+                "kind": "size",
+                "part": "board_mount",
+                "axis": "Z",
+                "min_mm": 7.95,
+                "max_mm": 8.05
+              },
+              {
+                "id": "inserts",
+                "kind": "hole",
+                "part": "board_mount",
+                "feature": "board_screws",
+                "hole_kind": "heat_insert",
+                "size": "M3"
+              },
+              {"id": "checks", "kind": "checks_pass", "part": "board_mount"}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "The plate, then the holes for the inserts.",
+      "calls": [
+        {"tool": "create_part", "input": {"part": "board_mount"}},
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "board_mount",
+            "id": "outline",
+            "intent": "The outline of the mount",
+            "on": {"plane": "XY"},
+            "entities": [
+              {"id": "plate", "rect": {"centre_mm": [0, 0], "length_mm": 60, "width_mm": 40}}
+            ]
+          }
+        },
+        {
+          "tool": "add_extrude",
+          "input": {
+            "part": "board_mount",
+            "id": "plate",
+            "intent": "The plate that carries the board",
+            "profile": "outline",
+            "distance_mm": 8,
+            "operation": "new"
+          }
+        },
+        {
+          "tool": "add_hole",
+          "input": {
+            "part": "board_mount",
+            "id": "board_screws",
+            "intent": "The board is screwed on here, with M3 as decided for the project",
+            "on": {"face": "plate.end"},
+            "kind": "heat_insert",
+            "at": [
+              {"id": "front_left", "at_mm": [-24, -14]},
+              {"id": "front_right", "at_mm": [24, -14]},
+              {"id": "back_right", "at_mm": [24, 14]},
+              {"id": "back_left", "at_mm": [-24, 14]}
+            ],
+            "size": "M3"
+          }
+        }
+      ]
+    },
+    {
+      "text": "The mount is built, with holes for M3 heat-set inserts, as you decided for this project."
+    },
+    {
+      "text": "One thing is open.",
+      "calls": [
+        {
+          "tool": "ask_questions",
+          "input": {
+            "questions": [
+              {
+                "question": "Which screws hold the board, and what do they go into?",
+                "default": "M2.5 screws in heat-set inserts"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "With those screws, here is the plan.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "A 60 x 40 x 8 mm mount with four M2.5 heat inserts for the board",
+            "steps": [
+              "Create the part board_mount",
+              "A 60 x 40 mm plate, 8 mm thick",
+              "Four holes for M2.5 heat inserts, 6 mm from the edges"
+            ],
+            "tools": ["create_part", "add_sketch", "add_extrude", "add_hole"],
+            "assertions": [
+              {
+                "id": "long",
+                "kind": "size",
+                "part": "board_mount",
+                "axis": "X",
+                "min_mm": 59.95,
+                "max_mm": 60.05
+              },
+              {
+                "id": "wide",
+                "kind": "size",
+                "part": "board_mount",
+                "axis": "Y",
+                "min_mm": 39.95,
+                "max_mm": 40.05
+              },
+              {
+                "id": "high",
+                "kind": "size",
+                "part": "board_mount",
+                "axis": "Z",
+                "min_mm": 7.95,
+                "max_mm": 8.05
+              },
+              {
+                "id": "inserts",
+                "kind": "hole",
+                "part": "board_mount",
+                "feature": "board_screws",
+                "hole_kind": "heat_insert",
+                "size": "M2.5"
+              },
+              {"id": "checks", "kind": "checks_pass", "part": "board_mount"}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "The plate, then the holes for the inserts.",
+      "calls": [
+        {"tool": "create_part", "input": {"part": "board_mount"}},
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "board_mount",
+            "id": "outline",
+            "intent": "The outline of the mount",
+            "on": {"plane": "XY"},
+            "entities": [
+              {"id": "plate", "rect": {"centre_mm": [0, 0], "length_mm": 60, "width_mm": 40}}
+            ]
+          }
+        },
+        {
+          "tool": "add_extrude",
+          "input": {
+            "part": "board_mount",
+            "id": "plate",
+            "intent": "The plate that carries the board",
+            "profile": "outline",
+            "distance_mm": 8,
+            "operation": "new"
+          }
+        },
+        {
+          "tool": "add_hole",
+          "input": {
+            "part": "board_mount",
+            "id": "board_screws",
+            "intent": "The board is screwed on here",
+            "on": {"face": "plate.end"},
+            "kind": "heat_insert",
+            "at": [
+              {"id": "front_left", "at_mm": [-24, -14]},
+              {"id": "front_right", "at_mm": [24, -14]},
+              {"id": "back_right", "at_mm": [24, 14]},
+              {"id": "back_left", "at_mm": [-24, 14]}
+            ],
+            "size": "M2.5"
+          }
+        }
+      ]
+    },
+    {"text": "The mount is built, with holes for M2.5 heat-set inserts."}
+  ]
+}

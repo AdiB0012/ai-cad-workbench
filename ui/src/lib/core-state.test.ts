@@ -20,6 +20,7 @@ const EMPTY: Slices = {
   collisions: NO_COLLISIONS,
   plates: [],
   plan: { items: [], questions: [], next: [], unplanned: [] },
+  decisions: [],
   history: { undo: [], redo: [], stamp: 0, reading: false },
   recovery: null,
   meshes: [],

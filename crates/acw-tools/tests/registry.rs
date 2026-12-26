@@ -256,7 +256,7 @@ fn plan_and_clarify_offer_only_what_leaves_the_model_as_it_is() {
     let ids =
         |ctx: &Context| -> Vec<String> { registry.offered(ctx).iter().map(|s| s.id()).collect() };
     // Appendix A, 2.3: Clarify offers the read tools, ask_questions,
-    // submit_plan and propose_project_plan among them, and the exports,
+    // submit_plan and the two proposals among them, and the exports,
     // which write a file of a part as it is (F-509, F-702). Plan follows
     // the answers and asks no more (F-203).
     let early = [
@@ -271,6 +271,7 @@ fn plan_and_clarify_offer_only_what_leaves_the_model_as_it_is() {
         "mass_properties@1",
         "measure@1",
         "open_in_slicer@1",
+        "propose_decision@1",
         "propose_project_plan@1",
         "score_orientations@1",
         "submit_plan@1",
@@ -288,18 +289,20 @@ fn plan_and_clarify_offer_only_what_leaves_the_model_as_it_is() {
     // Act adds the propose tools, and builds the approved plan
     // without asking or planning again (F-204); it alone corrects a check of
     // that plan. So it has every other tool but
-    // record_print, report_fit, accept_warning, set_project_plan and
-    // set_clearance, which no model sees (never_ai, F-903, F-904, F-900,
-    // F-901, F-112).
+    // record_print, report_fit, accept_warning, set_project_plan,
+    // set_decisions and set_clearance, which no model sees (never_ai, F-903,
+    // F-904, F-900, F-901, F-212, F-112).
     let all = registry.entries().count();
-    assert_eq!(all, 58);
+    assert_eq!(all, 60);
     let act = ids(&Context::agent(Phase::Act));
-    assert_eq!(act.len(), all - 8);
+    assert_eq!(act.len(), all - 10);
     assert!(act.contains(&"correct_checks@1".to_string()));
     assert!(!act.contains(&"ask_questions@1".to_string()));
     assert!(!act.contains(&"submit_plan@1".to_string()));
     assert!(!act.contains(&"propose_project_plan@1".to_string()));
     assert!(!act.contains(&"set_project_plan@1".to_string()));
+    assert!(!act.contains(&"propose_decision@1".to_string()));
+    assert!(!act.contains(&"set_decisions@1".to_string()));
     assert!(!act.contains(&"record_print@1".to_string()));
     assert!(!act.contains(&"report_fit@1".to_string()));
     assert!(!act.contains(&"accept_warning@1".to_string()));
@@ -309,7 +312,7 @@ fn plan_and_clarify_offer_only_what_leaves_the_model_as_it_is() {
     assert_eq!(err.tool.as_deref(), Some("add_extrude@1"));
 
     // An agent without a phase fails closed, with the read tools alone; an
-    // MCP client has no phases and gets the full list but those five and `correct_checks`, which
+    // MCP client has no phases and gets the full list but those six and `correct_checks`, which
     // needs a plan under way, its changes staged like the agent's (F-902).
     let no_phase = Context {
         actor: Actor::Agent,
@@ -321,7 +324,7 @@ fn plan_and_clarify_offer_only_what_leaves_the_model_as_it_is() {
         .filter(|id| !id.contains("export") && !id.contains("slicer"))
         .collect();
     assert_eq!(ids(&no_phase), read);
-    assert_eq!(ids(&Context::mcp_client()).len(), all - 6);
+    assert_eq!(ids(&Context::mcp_client()).len(), all - 7);
 }
 
 /// A change from a tool that does not propose is dropped, and measurements

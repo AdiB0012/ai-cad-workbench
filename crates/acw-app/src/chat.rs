@@ -3,7 +3,9 @@
 //! conversation (AD-01): the window sends a message, and gets the
 //! conversation back in a patch and each piece of the reply as an event.
 
+use acw_agent::memory::{Offer, OfferState};
 use acw_agent::proposal::{Proposal, ProposalInput, ProposalState};
+use acw_agent::saved::Origin;
 use acw_agent::{
     Attached, Called, Check, Confirm, Conversation, Entry, Limit, Limits, Plan, PlanState,
     Question, Ran, Reached, State, Verdict, Waiting,
@@ -40,6 +42,9 @@ pub struct ChatView {
     /// The project plans the model proposed, oldest first, each under its
     /// reply (F-901).
     pub proposals: Vec<ProposalView>,
+    /// The decisions the model offered to remember, oldest first, each under
+    /// its reply (F-212). They hold nothing up.
+    pub offers: Vec<OfferView>,
     /// What the conversation waits for from the user: `answers`,
     /// `approval`, `review`, `confirmation` or `project_plan`.
     pub waiting: Option<&'static str>,
@@ -77,6 +82,7 @@ impl Default for ChatView {
             questions: None,
             plans: Vec::new(),
             proposals: Vec::new(),
+            offers: Vec::new(),
             waiting: None,
             confirming: None,
             limits: LimitsView::default(),
@@ -252,6 +258,24 @@ pub struct ProposalView {
     /// The whole project plan as it would be, while the proposal waits:
     /// what the user edits and accepts.
     pub plan: Option<ProjectPlan>,
+}
+
+/// A decision the model offered to remember (F-212).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct OfferView {
+    /// Its place among the conversation's offers: how the window names it.
+    pub at: usize,
+    /// The reply that offered it.
+    pub reply: u64,
+    /// `offered`, `kept` or `declined`.
+    pub state: &'static str,
+    pub decision: String,
+    pub why: Option<String>,
+    /// The words of the decision it changes.
+    pub replaces: Option<String>,
+    /// It may come from a picture or a file, so the card asks whether the
+    /// user decided it (NF-12).
+    pub outside: bool,
 }
 
 /// The limits a plan raises for its own build, once approved (F-209).
@@ -457,6 +481,7 @@ pub fn view(
             .iter()
             .map(|p| proposal(p, planned))
             .collect(),
+        offers: offers(chat),
         waiting: chat.waiting().map(|w| match w {
             Waiting::Answers => "answers",
             Waiting::Approval => "approval",
@@ -602,6 +627,24 @@ fn proposal(card: &Proposal, planned: Option<&ProjectPlan>) -> ProposalView {
             .filter(|_| waits)
             .map(|planned| proposed(planned, &card.input)),
     }
+}
+
+fn offers(chat: &Conversation) -> Vec<OfferView> {
+    let elsewhere = chat.origin() != Origin::Own;
+    let view = |(at, offer): (usize, &Offer)| OfferView {
+        at,
+        reply: offer.reply,
+        state: match offer.state {
+            OfferState::Offered => "offered",
+            OfferState::Kept => "kept",
+            OfferState::Declined => "declined",
+        },
+        decision: offer.decision.clone(),
+        why: offer.why.clone(),
+        replaces: offer.replaces.clone(),
+        outside: offer.outside || elsewhere,
+    };
+    chat.offers().iter().enumerate().map(view).collect()
 }
 
 fn question(item: &Question) -> QuestionView {
