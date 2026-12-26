@@ -15,7 +15,7 @@ fn suite() -> Suite {
 }
 
 #[test]
-fn the_suite_has_the_20_tasks_of_r1_eight_groups_beside_them_and_the_car_apart() {
+fn the_suite_has_the_20_tasks_of_r1_nine_groups_beside_them_and_the_car_apart() {
     let suite = suite();
     let tasks = |group: Group| suite.tasks.iter().filter(|t| t.group == group).count();
     for group in [Group::Simple, Group::Fits, Group::PrintFix] {
@@ -32,13 +32,14 @@ fn the_suite_has_the_20_tasks_of_r1_eight_groups_beside_them_and_the_car_apart()
     assert_eq!(tasks(Group::Components), 2);
     assert_eq!(tasks(Group::Planning), 1);
     assert_eq!(tasks(Group::Exports), 1);
+    assert_eq!(tasks(Group::Memory), 1);
     // The car's tasks are a second set: a run takes them only by name.
     assert_eq!(tasks(Group::Car), 10);
-    assert_eq!(suite.tasks.len(), 44);
+    assert_eq!(suite.tasks.len(), 45);
     let run = |groups: &[Group]| suite.of_groups(groups).len();
-    assert_eq!(run(&[]), 34);
+    assert_eq!(run(&[]), 35);
     assert_eq!(run(&[Group::Car]), 10);
-    assert_eq!(run(&Group::ALL), 44);
+    assert_eq!(run(&Group::ALL), 45);
 }
 
 /// ACW-111: each part of the car is built and changed twice, and measured
@@ -198,6 +199,17 @@ fn the_suite_covers_what_other_tickets_left_to_it() {
     let answers = rounds().filter(|r| r.checks.iter().any(said));
     assert_eq!(answers.filter(plain).count(), 2);
     assert!(rounds().any(|r| r.plans_project && !r.settled.is_empty()));
+    // F-212: one request in two new conversations: the project's decision
+    // answers what it leaves open, and is asked for once it is gone (ACW-132).
+    let memory = rounds().find(|r| r.keeps).unwrap();
+    assert!(memory.changes_nothing && memory.questions == Questions::None);
+    let after: Vec<_> = rounds().filter(|r| r.new_chat).collect();
+    let [known, gone] = after[..] else {
+        panic!("{} rounds start a new conversation", after.len());
+    };
+    assert_eq!(known.say, gone.say);
+    assert!(!known.forgets && known.questions == Questions::None);
+    assert!(gone.forgets && gone.questions == Questions::Asked && !gone.open.is_empty());
     // F-901: the plan of a whole project, proposed and then changed.
     assert_eq!(rounds().filter(|r| r.plans_project).count(), 2);
     // F-102: a key size is a parameter, and changing it changes what

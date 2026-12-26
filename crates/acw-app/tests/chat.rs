@@ -894,6 +894,86 @@ fn a_proposed_project_plan_waits_for_the_user_and_is_their_edit() {
     assert_eq!(after["plan"], kept["plan"]);
 }
 
+/// ACW-132 (F-212): the assistant offers to remember what the user decided.
+/// Nothing is kept until the click, which is the user's own undo step, and a
+/// new conversation starts with it. A second offer is declined.
+#[test]
+fn an_offered_decision_is_kept_with_a_click_and_known_in_a_new_conversation() {
+    const M3: &str = "Always M3 screws in heat inserts";
+    let offer = |decision: &str| json!({ "decision": decision, "why": "One key" });
+    let model = Arc::new(Scripted::new(
+        "scripted model",
+        [
+            Script::reply(&["Noted."]).calling("propose_decision", offer(M3)),
+            Script::reply(&["From now on."]),
+            Script::reply(&["Noted."]).calling("propose_decision", offer("Print all of it in PLA")),
+            Script::reply(&["Fine."]),
+            Script::reply(&["With M3, then."]),
+        ],
+    ));
+    let s = session(Some(Arc::clone(&model)));
+    let settled = |text: &str| {
+        s.invoke("chat_send", json!({ "text": text })).unwrap();
+        loop {
+            let chat = s.next_chat();
+            if chat["turn"].is_null() {
+                while s.patches.recv_timeout(Duration::from_millis(200)).is_ok() {}
+                return chat;
+            }
+        }
+    };
+    let slices = || s.invoke("project_snapshot", json!({})).unwrap()["slices"].clone();
+
+    let offered = settled("Always M3 screws in heat inserts, please.");
+    assert_eq!(offered["offers"][0]["state"], "offered");
+    assert_eq!(offered["offers"][0]["decision"], M3);
+    assert_eq!(offered["waiting"], Value::Null, "it holds nothing up");
+    let before = slices();
+    assert_eq!(before["decisions"], json!([]));
+
+    let keep = |offer: u64| {
+        s.invoke(
+            "chat_offer_keep",
+            json!({ "offer": offer, "label": "Decision",
+                    "based_on": slices()["project"]["revision"] }),
+        )
+    };
+    assert_eq!(keep(0).unwrap()["result"]["ok"], true);
+    let kept = slices();
+    assert_eq!(kept["chat"]["offers"][0]["state"], "kept");
+    assert_eq!(kept["decisions"][0]["decision"], M3);
+    assert_eq!(kept["decisions"][0]["own"], true);
+    assert_eq!(kept["history"]["undo"], json!(["Decision"]));
+    // A click that comes twice keeps it once.
+    assert_eq!(keep(0).unwrap_err()["code"], "no_offer");
+
+    settled("And everything in PLA.");
+    s.invoke("chat_offer_decline", json!({ "offer": 1 }))
+        .unwrap();
+    let after = slices();
+    assert_eq!(after["chat"]["offers"][1]["state"], "declined");
+    assert_eq!(after["decisions"], kept["decisions"]);
+
+    s.invoke("chat_new", json!({ "drop_unsaved": false }))
+        .unwrap();
+    while s.patches.recv_timeout(Duration::from_millis(200)).is_ok() {}
+    settled("A mount with four screws.");
+    let asked = model.requests();
+    let first = &asked.last().unwrap().messages[0];
+    let text = first.parts.iter().find_map(|part| match part {
+        acw_gateway::Part::Text(text) => Some(text.as_str()),
+        _ => None,
+    });
+    let text = text.unwrap();
+    assert!(text.contains(&format!("1. {M3} (why: One key)")), "{text}");
+    assert!(!text.contains("Print all of it"), "{text}");
+
+    // Only a decision the project has can be confirmed (NF-12).
+    let confirm = |decision: &str| s.invoke("decision_confirm", json!({ "decision": decision }));
+    confirm(M3).unwrap();
+    assert_eq!(confirm("Never M3").unwrap_err()["code"], "no_decision");
+}
+
 /// ACW-37: a rejected build keeps nothing, and the next message starts
 /// afresh in Clarify (F-204, F-205).
 #[test]

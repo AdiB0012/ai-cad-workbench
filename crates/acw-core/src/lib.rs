@@ -36,11 +36,13 @@
 //!   its checks and its prints (F-900).
 //! - [`project_plan`]: the plan of a whole build, where its entries stand
 //!   and what comes next (F-901).
+//! - [`decisions`]: what the user decided for the whole project (F-212).
 //! - [`transaction`]: the one writer: the staged workspace, commits, and
 //!   undo and redo (F-105).
 
 pub mod assembly;
 pub mod component;
+pub mod decisions;
 pub mod display;
 pub mod error;
 pub mod expr;
@@ -65,6 +67,7 @@ pub mod units;
 pub mod why;
 
 pub use assembly::{Placement, Pose};
+pub use decisions::Decision;
 pub use error::Error;
 pub use expr::Expr;
 pub use params::{Evaluation, FeatureUses, ParameterSet};

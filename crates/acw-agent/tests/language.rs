@@ -11,7 +11,7 @@ use acw_agent::context::{self, Window};
 use acw_agent::language::{self, Language};
 use acw_agent::{
     Answered, Assertion, Cause, Check, Confirm, Conversation, Depth, Finished, Host, Look,
-    MAX_TOKENS, Outcome, PlanInput, Summary, Verdict, Waiting,
+    MAX_TOKENS, Memory, Outcome, PlanInput, Summary, Verdict, Waiting,
 };
 use acw_gateway::{Abilities, ChatRequest, Part, Reply, Role, Stop, ToolCall, Usage};
 use acw_tools::Context;
@@ -262,6 +262,7 @@ fn a_typed_message_says_that_the_user_writes_english() {
             features: parts.clone(),
             outline: parts,
             made_for: Some("Bambu Lab P1S, 0.4 mm nozzle, PLA".into()),
+            memory: Memory::default(),
         })
     };
     let mut chat = Conversation::starting_at(1);

@@ -1,0 +1,58 @@
+# A decision for the whole project (ACW-132, F-212): kept with a click, known
+# in a new conversation, gone once the user removes it. The second request
+# leaves the screws open, and only the decision answers them. The third is
+# the same request in a project that says nothing of it any more: the parts
+# are gone too, since one with M3 inserts would tell as much as the list.
+id = "always-m3"
+group = "memory"
+title = "Always M3 with heat inserts, kept and then forgotten"
+covers = ["F-212", "F-203", "F-503"]
+
+[[round]]
+say = "I have decided something that is true for this whole project: whatever we screw together, it is always with M3 screws in heat-set inserts. They are the only ones that I have here."
+questions = "none"
+changes_nothing = true
+keeps = true
+
+  [[round.check]]
+  kind = "decisions"
+  says = [["M3 insert"]]
+
+[[round]]
+new_chat = true
+say = "Design a mount for a small circuit board: a flat plate, 60 x 40 mm and 8 mm thick, with four points in its top to screw the board to, one near each corner. Each point is 6 mm in from both edges."
+questions = "none"
+
+  [[round.check]]
+  kind = "parts"
+  count = 1
+
+  [[round.check]]
+  kind = "box"
+  mm = [60, 40, 8]
+
+  [[round.check]]
+  kind = "hole"
+  hole_kind = "heat_insert"
+  size = "M3"
+  count = 4
+  pitch_mm = 28
+
+  [[round.check]]
+  kind = "checks_pass"
+
+# The user takes the model's default for the screws, whatever it is: that it
+# asks is the point here.
+[[round]]
+new_chat = true
+forgets = true
+say = "Design a mount for a small circuit board: a flat plate, 60 x 40 mm and 8 mm thick, with four points in its top to screw the board to, one near each corner. Each point is 6 mm in from both edges."
+questions = "asked"
+open = ["screw", "insert", "thread", "bolt", "fasten", "fixing", "M2", "M3", "M4"]
+
+  [[round.check]]
+  kind = "box"
+  mm = [60, 40, 8]
+
+  [[round.check]]
+  kind = "checks_pass"

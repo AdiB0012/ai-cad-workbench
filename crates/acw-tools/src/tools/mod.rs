@@ -48,6 +48,7 @@ pub mod mass_properties;
 pub mod measure;
 pub mod open_in_slicer;
 pub mod place_part;
+pub mod propose_decision;
 pub mod propose_fit_correction;
 pub mod propose_project_plan;
 pub mod record_print;
@@ -56,6 +57,7 @@ pub mod report_fit;
 pub mod score_orientations;
 pub mod set_alias;
 pub mod set_clearance;
+pub mod set_decisions;
 pub mod set_feature;
 pub mod set_name;
 pub mod set_orientation;
@@ -153,6 +155,8 @@ catalogue! {
     CorrectChecks => correct_checks::CorrectChecks,
     ProposeProjectPlan => propose_project_plan::ProposeProjectPlan,
     SetProjectPlan => set_project_plan::SetProjectPlan,
+    ProposeDecision => propose_decision::ProposeDecision,
+    SetDecisions => set_decisions::SetDecisions,
     SetPrices => set_prices::SetPrices,
     CreatePart => create_part::CreatePart,
     SetTarget => set_target::SetTarget,

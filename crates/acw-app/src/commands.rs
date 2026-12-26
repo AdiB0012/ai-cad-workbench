@@ -2118,6 +2118,54 @@ pub async fn chat_proposal_decline<R: Runtime>(
     .await
 }
 
+/// Keeps the decision the assistant offered to remember (F-212): the
+/// project has it from then on, as one undo step named `label`. `offer` is
+/// its place among the conversation's offers. One that cannot be kept
+/// answers with its error, and the card still waits.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn chat_offer_keep<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    offer: usize,
+    label: String,
+    based_on: u64,
+) -> Result<Edited, Failure> {
+    let bench = bench.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        bench.change_with(&app, |wb, at| {
+            wb.chat_offer_keep(offer, &label, based_on, at)
+        })
+    })
+    .await
+    .map_err(|err| Failure::new("io", err.to_string()))?
+    .map(|(result, applied)| Edited {
+        revision: applied.revision,
+        result,
+    })
+}
+
+/// Declines the decision the assistant offered to remember: nothing of it is
+/// kept, and this conversation does not offer it again.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn chat_offer_decline<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    offer: usize,
+) -> Result<Applied, Failure> {
+    in_background(app, bench, move |wb, at| wb.chat_offer_decline(offer, at)).await
+}
+
+/// The user says that `decision`, which came with the project, is theirs
+/// too: the assistant follows it from its next message on (F-212, NF-12).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn decision_confirm<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    decision: String,
+) -> Result<Applied, Failure> {
+    in_background(app, bench, move |wb, _| wb.decision_confirm(&decision)).await
+}
+
 /// Looks for the fixes of a part that does not rebuild, such as one that
 /// was broken when its project opened; the fixes slice shows them as they
 /// are found (F-104, F-214).

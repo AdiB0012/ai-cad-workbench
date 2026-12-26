@@ -39,6 +39,7 @@ import type {
   Limits,
   ComponentDraft,
   ComponentsView,
+  DecisionView,
   MaterialsView,
   MaterialValues,
   MenuTool,
@@ -80,6 +81,7 @@ import type {
 import { NO_COLLISIONS } from './collisions';
 import { locale } from './i18n/index.svelte';
 import { learnNames } from './names.svelte';
+import { decisionsOf, sameList, type DecisionsChange } from './decisions';
 import { planOf, samePlan, tidy, type PlanChange } from './project-plan';
 import { itemPrice, notedOf, SHOPPING_LIST, type Noted, type SheetFormat } from './prices';
 import { Timeline } from './timeline.svelte';
@@ -125,6 +127,8 @@ export class CoreState {
   shopping = $state<ShoppingList>({ printed: [], filament: [], time_s: null, untimed: 0, bought: [], passing: [], currency: 'EUR', total: 0, unpriced: [] });
   /** The project plan, with where each entry stands and what comes next (F-901): the core's plan slice. */
   plan = $state<ProjectPlanView>({ items: [], questions: [], next: [], unplanned: [] });
+  /** What the user decided for the whole project (F-212): the core's decisions slice. */
+  decisions = $state.raw<DecisionView[]>([]);
   history = $state<History>({ undo: [], redo: [], stamp: 0, reading: false });
   /** Every change, print and export of the project, in all its sessions (F-213). The History tab brings it up to date. */
   readonly timeline = new Timeline((since) => this.core.invoke('history_read', { since }));
@@ -148,6 +152,7 @@ export class CoreState {
     questions: null,
     plans: [],
     proposals: [],
+    offers: [],
     waiting: null,
     confirming: null,
     // Until the first snapshot brings the core's.
@@ -417,6 +422,7 @@ export class CoreState {
     if (set.analysis !== undefined) this.analysis = set.analysis;
     if (set.shopping !== undefined) this.shopping = set.shopping;
     if (set.plan !== undefined) this.plan = set.plan;
+    if (set.decisions !== undefined) this.decisions = set.decisions;
     if (set.history !== undefined) this.history = set.history;
     if (set.recovery !== undefined) this.recovery = set.recovery;
     if (set.meshes !== undefined) this.meshes = set.meshes;
@@ -726,6 +732,24 @@ export class CoreState {
   }
 
   /**
+   * Changes what the project remembers by hand (F-212). `change` is made on
+   * the list as the edits before it left it. One that changes nothing is not
+   * sent, and resolves to `null`.
+   */
+  editDecisions(change: DecisionsChange, label: string): Promise<EditResult | null> {
+    return this.send(async () => {
+      const before = decisionsOf(this.decisions);
+      const decisions = change(before);
+      if (sameList(before, decisions)) return null;
+      const tool = 'set_decisions';
+      const input = { decisions };
+      return this.editNow({ tool, input }, () =>
+        this.core.invoke('edit_call', { tool, input, label, based_on: this.project?.revision ?? 0 }),
+      );
+    });
+  }
+
+  /**
    * Notes the price, the pack or the supplier of the thing `key` on the
    * shopping list (F-409): one undo step. `change` is made on what is noted
    * as the edits before it left it, so two quick ones both count. One that
@@ -743,6 +767,29 @@ export class CoreState {
         this.core.invoke('edit_call', { tool: 'set_prices', input, label, based_on: this.project?.revision ?? 0 }),
       );
     });
+  }
+
+  /**
+   * Keeps what the assistant offered to remember, as one undo step named
+   * `label` (F-212). Answered as {@link edit}: a refused one leaves the card
+   * as it was.
+   */
+  keepOffer(offer: number, label: string): Promise<EditResult | null> {
+    return this.send(() =>
+      this.editNow({ tool: 'chat_offer_keep', input: { offer } }, () =>
+        this.core.invoke('chat_offer_keep', { offer, label, based_on: this.project?.revision ?? 0 }),
+      ),
+    );
+  }
+
+  /** Says no to what the assistant offered to remember. */
+  declineOffer(offer: number): Promise<boolean> {
+    return this.run('chat_offer_decline', { offer });
+  }
+
+  /** Says that a decision which came with the project is the user's own (NF-12). */
+  confirmDecision(decision: string): Promise<boolean> {
+    return this.run('decision_confirm', { decision });
   }
 
   /**

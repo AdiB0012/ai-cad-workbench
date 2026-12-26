@@ -359,9 +359,9 @@ impl ActionLog for SessionLog {
 /// The fields of the tools that hold what somebody wrote, in words. A test
 /// goes through every tool: a new field without a pattern goes here, or
 /// into [`PLAIN`] when it holds an id, a number or an expression.
-const WRITTEN: [&str; 12] = [
-    "answer", "default", "intent", "note", "options", "proposal", "question", "reason", "steps",
-    "summary", "supplier", "text",
+const WRITTEN: [&str; 14] = [
+    "answer", "decision", "default", "intent", "note", "options", "proposal", "question", "reason",
+    "steps", "summary", "supplier", "text", "why",
 ];
 
 /// The tools whose `name` is what the user calls a part, a feature or an
@@ -838,6 +838,28 @@ mod tests {
             assert!(!log.contains(name), "{log}");
         }
         assert_eq!(lines[1]["input"]["name"], json!("base_t"));
+    }
+
+    /// D-17: what the user decided is theirs to tell.
+    #[test]
+    fn a_call_loses_the_words_of_a_decision() {
+        let dir = tempfile::tempdir().unwrap();
+        let problems = problems(&dir);
+        let entry = json!({ "decision": "m3", "why": "Dana" });
+        let list = json!({ "decisions": [entry] });
+        problems.call(&call("set_decisions@1", list, json!({ "ok": true })));
+        let mut offer = entry.clone();
+        offer["replaces"] = json!(2);
+        problems.call(&call("propose_decision@1", offer, json!({ "ok": true })));
+        let log = problems.calls(10_000);
+        let inputs: Vec<Value> = log
+            .lines()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap()["input"].clone())
+            .collect();
+        let gone = json!({ "decision": "[text of 2 characters]", "why": "[text of 4 characters]" });
+        assert_eq!(inputs[0], json!({ "decisions": [gone] }));
+        assert_eq!(inputs[1]["why"], gone["why"]);
+        assert_eq!(inputs[1]["replaces"], 2);
     }
 
     /// D-16: a project plan keeps its ids and its order, and none of its

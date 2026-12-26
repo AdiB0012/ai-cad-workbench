@@ -102,6 +102,10 @@ pub enum Error {
     BadPlan {
         reason: String,
     },
+    /// The decisions of `decisions.json` are not allowed (F-212).
+    BadDecisions {
+        reason: String,
+    },
     /// The prices of `prices.json` are not allowed (F-409).
     BadPrices {
         reason: String,
@@ -249,6 +253,9 @@ impl fmt::Display for Error {
                 write!(f, "the clearance between parts is a length above 0 mm")
             }
             Self::BadPlan { reason } => write!(f, "the project plan cannot be kept: {reason}"),
+            Self::BadDecisions { reason } => {
+                write!(f, "the project's decisions cannot be kept: {reason}")
+            }
             Self::BadPrices { reason } => write!(f, "the prices cannot be kept: {reason}"),
             Self::NoWorkspace => write!(f, "nothing is staged"),
             Self::Stale { based_on, current } => write!(

@@ -5,9 +5,9 @@
 //! expression, a part's feature graph, an intent record, a manufacturing
 //! target, a bought component, a print record, an element of the skeleton,
 //! a placement, or nothing when it goes away. The project plan is one item,
-//! replaced whole, and so are the prices of the shopping list. Applying a
-//! change set returns its exact inverse, so undo restores the state before
-//! it, item by item (F-105).
+//! replaced whole, and so are the user's decisions and the prices of the
+//! shopping list. Applying a change set returns its exact inverse, so undo
+//! restores the state before it, item by item (F-105).
 //!
 //! The core keeps a manufacturing target as `targets.lock` holds it: a
 //! name and the values it pins (F-800, AD-13). What the values mean is
@@ -21,6 +21,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
 use crate::assembly::Placement;
+use crate::decisions::{self, Decision};
 use crate::error::Error;
 use crate::names::is_identifier;
 use crate::params::ParameterSet;
@@ -102,6 +103,10 @@ pub struct ChangeSet {
     /// (F-901). An empty one takes it away.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plan: Option<ProjectPlan>,
+    /// The decisions of `decisions.json`, all of them, when the change sets
+    /// them (F-212). An empty list takes them away.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decisions: Option<Vec<Decision>>,
     /// The prices of `prices.json`, whole, when the change sets them (F-409).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prices: Option<Prices>,
@@ -161,6 +166,7 @@ impl ChangeSet {
             && self.placements.is_empty()
             && self.clearance_mm.is_none()
             && self.plan.is_none()
+            && self.decisions.is_none()
             && self.prices.is_none()
     }
 
@@ -262,6 +268,12 @@ impl ChangeSet {
         self
     }
 
+    /// Make `decisions` what the user decided for the project (F-212).
+    pub fn set_decisions(mut self, decisions: Vec<Decision>) -> Self {
+        self.decisions = Some(decisions);
+        self
+    }
+
     /// `later` applied after `self`, as one change set: for each item, the
     /// last word wins.
     pub fn then(mut self, later: &ChangeSet) -> Self {
@@ -298,6 +310,9 @@ impl ChangeSet {
         if later.plan.is_some() {
             self.plan.clone_from(&later.plan);
         }
+        if later.decisions.is_some() {
+            self.decisions.clone_from(&later.decisions);
+        }
         if later.prices.is_some() {
             self.prices.clone_from(&later.prices);
         }
@@ -320,6 +335,7 @@ pub struct ProjectState {
     placements: BTreeMap<String, Placement>,
     clearance_mm: Option<f64>,
     plan: ProjectPlan,
+    decisions: Vec<Decision>,
     prices: Prices,
 }
 
@@ -458,6 +474,12 @@ impl ProjectState {
     /// The project plan (F-901). A project without one has an empty plan.
     pub fn plan(&self) -> &ProjectPlan {
         &self.plan
+    }
+
+    /// What the user decided for the whole project, oldest first (F-212).
+    /// The files say nothing of who decided it (NF-12).
+    pub fn decisions(&self) -> &[Decision] {
+        &self.decisions
     }
 
     /// Apply a change set and return its inverse. Items already as the
@@ -617,6 +639,20 @@ impl ProjectState {
                 inverse.plan = Some(self.plan.clone());
             }
         }
+        // F-212: tidy whichever way they come, also from a file somebody
+        // wrote by hand, so that the same words are the same decision.
+        let decisions: Option<Vec<Decision>> = match &change.decisions {
+            None => None,
+            Some(list) => {
+                if let Some(reason) = decisions::problem(list) {
+                    return Err(Error::BadDecisions { reason });
+                }
+                Some(list.iter().map(Decision::tidied).collect())
+            }
+        };
+        if decisions.as_ref().is_some_and(|it| *it != self.decisions) {
+            inverse.decisions = Some(self.decisions.clone());
+        }
         if let Some(prices) = &change.prices {
             if let Some(reason) = prices.problem() {
                 return Err(Error::BadPrices { reason });
@@ -677,6 +713,9 @@ impl ProjectState {
         if let Some(plan) = &change.plan {
             self.plan.clone_from(plan);
         }
+        if let Some(decisions) = decisions {
+            self.decisions = decisions;
+        }
         if let Some(prices) = &change.prices {
             self.prices.clone_from(prices);
         }
@@ -712,6 +751,9 @@ impl ProjectState {
         }
         if self.plan != after.plan {
             change.plan = Some(after.plan.clone());
+        }
+        if self.decisions != after.decisions {
+            change.decisions = Some(after.decisions.clone());
         }
         if self.prices != after.prices {
             change.prices = Some(after.prices.clone());
@@ -894,6 +936,58 @@ mod tests {
         // Taking it away leaves no plan, and undo brings it back.
         let undo = state.apply(&gone).unwrap();
         assert!(state.plan().is_empty());
+        state.apply(&undo).unwrap();
+        assert_eq!(state, before);
+    }
+
+    /// F-212: the decisions are one item, replaced whole.
+    #[test]
+    fn a_change_of_the_decisions_has_an_exact_inverse_and_journals_as_it_is() {
+        let list = |texts: &[&str]| -> Vec<Decision> {
+            let said = |text: &&str| Decision {
+                decision: (*text).into(),
+                made: "2026-12-26T10:00:00Z".into(),
+                ..Decision::default()
+            };
+            texts.iter().map(said).collect()
+        };
+        let mut state = ProjectState::new();
+        assert!(state.decisions().is_empty());
+        let first = ChangeSet::default().set_decisions(list(&["Always M3"]));
+        state.apply(&first).unwrap();
+        let before = state.clone();
+        let change = ChangeSet::default().set_decisions(list(&["PLA only", "Always M3"]));
+        let gone = ChangeSet::default().set_decisions(Vec::new());
+        let mut after = state.clone();
+        let inverse = after.apply(&change).unwrap();
+        assert_eq!(before.diff(&after), change);
+        for set in [&first, &change, &inverse, &gone] {
+            assert!(!set.is_empty());
+            let text = serde_json::to_string(set).unwrap();
+            let back: ChangeSet = serde_json::from_str(&text).unwrap();
+            assert_eq!(&back, set, "{text}");
+        }
+        assert_eq!(first.clone().then(&change).decisions, change.decisions);
+        let nothing = ChangeSet::default();
+        assert_eq!(first.clone().then(&nothing).decisions, first.decisions);
+        after.apply(&inverse).unwrap();
+        assert_eq!(after, before);
+        assert!(state.apply(&first).unwrap().is_empty());
+        // Spaces somebody typed into the file are none of its words.
+        let spaced = ChangeSet::default().set_decisions(list(&[" Always  M3 "]));
+        assert!(state.apply(&spaced).unwrap().is_empty());
+        assert_eq!(state, before);
+        // A list that cannot be kept is refused, with everything beside it.
+        let wrong = ChangeSet::default()
+            .set_parameter("a", "1 mm")
+            .set_decisions(list(&["Always M3", "always M3."]));
+        assert_eq!(
+            state.apply(&wrong).unwrap_err().to_string(),
+            "the project's decisions cannot be kept: decisions 1 and 2 say the same"
+        );
+        assert_eq!(state, before);
+        let undo = state.apply(&gone).unwrap();
+        assert!(state.decisions().is_empty());
         state.apply(&undo).unwrap();
         assert_eq!(state, before);
     }

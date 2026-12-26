@@ -42,6 +42,8 @@ export const REFUSED = [
   'answers_mismatch',
   'plan_invalid',
   'no_plan',
+  'no_offer',
+  'no_decision',
   'budget_reached',
   'context_too_small',
   'no_chat',

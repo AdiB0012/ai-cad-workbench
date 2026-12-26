@@ -21,6 +21,7 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use crate::error::Error;
 
 pub mod chats;
+pub mod decisions;
 pub mod ledger;
 pub mod recent;
 
@@ -96,6 +97,12 @@ pub const MIGRATIONS: &[&str] = &[
     "CREATE TABLE components (
         id TEXT PRIMARY KEY NOT NULL,
         toml TEXT NOT NULL
+    ) STRICT;",
+    // Version 8 (ACW-132, F-212, NF-12): the decisions this user made, in
+    // any project, each as the SHA-256 of its text, its reason and its
+    // time. One that is not here came with a project from somewhere else.
+    "CREATE TABLE own_decisions (
+        sha256 TEXT PRIMARY KEY NOT NULL
     ) STRICT;",
 ];
 
@@ -449,8 +456,8 @@ mod tests {
     #[test]
     fn a_new_library_has_the_current_schema_and_no_rows() {
         let library = Library::in_memory().unwrap();
-        assert_eq!(version(library.path(), &library.conn).unwrap(), 7);
-        assert_eq!(schema_version(), 7);
+        assert_eq!(version(library.path(), &library.conn).unwrap(), 8);
+        assert_eq!(schema_version(), 8);
         assert!(library.ledger_month("2026-12").unwrap().is_empty());
         assert!(library.materials().unwrap().is_empty());
         assert!(library.calibrations().unwrap().is_empty());

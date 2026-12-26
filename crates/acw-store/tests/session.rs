@@ -712,6 +712,59 @@ fn the_project_plan_is_saved_and_read_back() {
     );
 }
 
+/// F-212: the user's decisions are kept with the project, also through a
+/// crash.
+#[test]
+fn the_decisions_are_saved_and_read_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = new_project(&dir);
+    let file = root.join(layout::DECISIONS);
+    let list: Vec<acw_core::Decision> = serde_json::from_value(json!([
+        { "decision": "Always M3 in heat inserts", "why": "One key for all",
+          "made": "2026-12-26T10:00:00Z" },
+        { "decision": "PLA only", "made": "2026-12-26T11:00:00Z" }
+    ]))
+    .unwrap();
+    let edit = |change: ChangeSet, opened: &mut Opened| {
+        let revision = opened.transactions.revision();
+        let journal = opened.session.journal();
+        opened
+            .transactions
+            .edit(Source::Hand, "Edit", change, revision, journal)
+            .unwrap();
+    };
+    let mut opened = ready(&root);
+    // A project without one has no file (NF-22), as every project from
+    // before.
+    edit(
+        ChangeSet::default().set_parameter("track", "160 mm"),
+        &mut opened,
+    );
+    opened.session.autosave(&opened.transactions).unwrap();
+    assert!(!file.exists());
+    edit(
+        ChangeSet::default().set_decisions(list.clone()),
+        &mut opened,
+    );
+    drop(opened);
+    let opened = recover(&root).restore().unwrap();
+    assert_eq!(opened.transactions.state().decisions(), list);
+    drop(opened);
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&fs::read_to_string(&file).unwrap()).unwrap(),
+        json!({ "schema_version": 1, "decisions": list })
+    );
+    let mut opened = ready(&root);
+    assert_eq!(opened.transactions.state().decisions(), list);
+    // The last one gone leaves an empty file, not the old one.
+    edit(ChangeSet::default().set_decisions(Vec::new()), &mut opened);
+    opened.session.autosave(&opened.transactions).unwrap();
+    assert_eq!(
+        fs::read_to_string(&file).unwrap(),
+        "{\n  \"decisions\": [],\n  \"schema_version\": 1\n}\n"
+    );
+}
+
 /// F-409: the prices are kept with the project, also through a crash.
 #[test]
 fn the_prices_are_saved_and_read_back() {
@@ -829,6 +882,21 @@ fn a_broken_layout_file_names_the_file_and_the_problem() {
             layout::PLAN,
             r#"{"schema_version": 1, "plan": {"items": [{"id": "a", "needs": ["b"]}]}}"#,
             "\"b\", which is not in the plan",
+        ),
+        (
+            layout::DECISIONS,
+            r#"{"decisions": []}"#,
+            "schema_version is missing",
+        ),
+        (
+            layout::DECISIONS,
+            r#"{"schema_version": 1, "decisions": [{"decision": "M3", "by": "you"}]}"#,
+            "by",
+        ),
+        (
+            layout::DECISIONS,
+            r#"{"schema_version": 1, "decisions": [{"decision": "M3"}, {"decision": "m3"}]}"#,
+            "decisions 1 and 2 say the same",
         ),
         (
             layout::PRICES,

@@ -448,6 +448,8 @@ export interface Slices {
   shopping: ShoppingList;
   /** The project plan: what is to be built, in which order, and what to work on next (F-901). */
   plan: ProjectPlanView;
+  /** What the user decided for the whole project, oldest first (F-212). */
+  decisions: DecisionView[];
   history: History;
   recovery: RecoveryView | null;
   /** Each part in the model's order, as the viewport shows it. */
@@ -570,8 +572,24 @@ export interface PlanQuestionView {
   answer: string | null;
 }
 
+/** Something the user decided for the whole project, such as "always M3" (F-212, D-17). */
+export interface DecisionView {
+  decision: string;
+  why: string | null;
+  /** When it was made or last reworded, in UTC; empty when the file does not say. */
+  made: string;
+  /** The user made it on this computer, or confirmed it here. One that is not theirs came with the project, and the assistant does not know it (NF-12). */
+  own: boolean;
+}
+
+/** A decision as `set_decisions` takes it, which gets the whole list. */
+export interface DecisionInput {
+  decision: string;
+  why?: string;
+}
+
 /** The sections of the project tree that fold (spec section 7, "Layout"), in their order. */
-export const TREE_SECTIONS = ['parts', 'components', 'features', 'prints', 'parameters'] as const;
+export const TREE_SECTIONS = ['parts', 'components', 'features', 'prints', 'parameters', 'decisions'] as const;
 export type TreeSection = (typeof TREE_SECTIONS)[number];
 
 /** The panels the user can resize (spec section 7, "Layout"). */
@@ -2347,6 +2365,20 @@ export interface ChatProposal {
   plan: ProjectPlan | null;
 }
 
+/** What the assistant offered to remember, under the reply that did (F-212). Nothing of it is kept until the user clicks. */
+export interface ChatOffer {
+  /** Its place among the conversation's offers, which names it. */
+  at: number;
+  reply: number;
+  state: 'offered' | 'kept' | 'declined';
+  decision: string;
+  why: string | null;
+  /** The words of the decision it changes. */
+  replaces: string | null;
+  /** It may come from a picture or a file, so the card asks whether the user decided it (NF-12). */
+  outside: boolean;
+}
+
 /** The pictures of the build that waits for the user's decision, as the assistant gets them (F-205, F-206). */
 export interface BuildPictures {
   parts: PicturedPart[];
@@ -2405,6 +2437,8 @@ export interface ChatView {
   plans: ChatPlan[];
   /** The project plans the assistant proposed, oldest first (F-901). */
   proposals: ChatProposal[];
+  /** What the assistant offered to remember, oldest first (F-212). Nothing waits for the answer. */
+  offers: ChatOffer[];
   /** What the conversation waits for from the user. */
   waiting: 'answers' | 'approval' | 'review' | 'confirmation' | 'project_plan' | null;
   /** The tool call that waits for the user's click, while it waits (F-209, NF-12). */
@@ -2833,6 +2867,15 @@ export interface Commands {
   chat_proposal_accept: { args: { reply: number; plan: ProjectPlan | null; label: string; based_on: number }; result: Edited };
   /** Declines the project plan the reply `reply` proposed: nothing of it is kept. */
   chat_proposal_decline: { args: { reply: number }; result: Applied };
+  /**
+   * Keeps what the assistant offered to remember, the offer at place `offer`: it is the user's edit, one undo step named
+   * `label` (F-212). A refused one is an answer, as for `edit_call`, and the card stays. `no_offer` once it was decided.
+   */
+  chat_offer_keep: { args: { offer: number; label: string; based_on: number }; result: Edited };
+  /** Says no to the offer at place `offer`: the assistant does not offer it again in this conversation. */
+  chat_offer_decline: { args: { offer: number }; result: Applied };
+  /** Says that a decision which came with the project is the user's too (NF-12). The project stays as it is; `no_decision` when it has none of these words. */
+  decision_confirm: { args: { decision: string }; result: Applied };
   /** Looks for the fixes of a part that does not rebuild; the fixes slice shows them as they are found (F-214). */
   fix_search: { args: { part: string }; result: Applied };
   /** Looks for the fixes of what a print check finds at a part; the first one found shows as a preview by itself (F-505). */
@@ -2956,6 +2999,8 @@ export type ChangeCommand =
   | 'chat_reject'
   | 'chat_correct'
   | 'chat_proposal_decline'
+  | 'chat_offer_decline'
+  | 'decision_confirm'
   | 'fix_search'
   | 'fix_finding'
   | 'fix_preview'

@@ -4,7 +4,10 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use acw_core::{Element, Placement, Prices, ProjectPlan, assembly, prices, project_plan, skeleton};
+use acw_core::{
+    Decision, Element, Placement, Prices, ProjectPlan, assembly, decisions, prices, project_plan,
+    skeleton,
+};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
@@ -103,6 +106,15 @@ pub struct Assembly {
 struct PlanFile {
     schema_version: u32,
     plan: ProjectPlan,
+}
+
+/// `decisions.json`: what the user decided for the whole project (F-212,
+/// D-17).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DecisionsFile {
+    schema_version: u32,
+    decisions: Vec<Decision>,
 }
 
 /// `prices.json`: what the things on the shopping list cost (F-409). The
@@ -408,6 +420,28 @@ impl Project {
         let file = PlanFile {
             schema_version: project_plan::SCHEMA_VERSION,
             plan,
+        };
+        write_atomic(&path, &to_json(&path, &file)?)
+    }
+
+    /// The decisions in `decisions.json`, oldest first (F-212). A project
+    /// without the file has none.
+    pub fn read_decisions(&self) -> Result<Vec<Decision>, Error> {
+        let path = self.root.join(layout::DECISIONS);
+        let file = read_versioned::<DecisionsFile>(&path, decisions::SCHEMA_VERSION)?;
+        Ok(file.map(|file| file.decisions).unwrap_or_default())
+    }
+
+    /// Write `decisions.json`, pretty and with sorted keys. A project gets
+    /// the file with its first decision.
+    pub fn write_decisions(&self, decisions: Vec<Decision>) -> Result<(), Error> {
+        let path = self.root.join(layout::DECISIONS);
+        if decisions.is_empty() && !path.exists() {
+            return Ok(());
+        }
+        let file = DecisionsFile {
+            schema_version: decisions::SCHEMA_VERSION,
+            decisions,
         };
         write_atomic(&path, &to_json(&path, &file)?)
     }

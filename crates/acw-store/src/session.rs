@@ -248,6 +248,8 @@ pub fn load_state(project: &Project) -> Result<ProjectState, Error> {
     layout_of(layout::ASSEMBLY, &assembly)?;
     let plan = ChangeSet::default().set_plan(project.read_plan()?);
     layout_of(layout::PLAN, &plan)?;
+    let decisions = ChangeSet::default().set_decisions(project.read_decisions()?);
+    layout_of(layout::DECISIONS, &decisions)?;
     let prices = ChangeSet::default().set_prices(project.read_prices()?);
     layout_of(layout::PRICES, &prices)?;
     change = change
@@ -255,6 +257,7 @@ pub fn load_state(project: &Project) -> Result<ProjectState, Error> {
         .then(&skeleton)
         .then(&assembly)
         .then(&plan)
+        .then(&decisions)
         .then(&prices);
     let intents = project.root().join(layout::INTENT);
     if intents.is_file() {
@@ -331,6 +334,7 @@ pub fn save_state(project: &mut Project, state: &ProjectState) -> Result<(), Err
         clearance_mm: state.clearance_mm(),
     })?;
     project.write_plan(state.plan().clone())?;
+    project.write_decisions(state.decisions().to_vec())?;
     project.write_prices(state.prices().clone())?;
     project.save()?;
     let kept: Vec<&str> = state.part_ids().collect();
