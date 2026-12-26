@@ -23,6 +23,7 @@ use acw_print::open::Installed;
 use acw_print::slice::{Job, PART, Profile, Sliced, Unsuited};
 use acw_print::slicer::Places;
 use acw_tools::geometry::ToSlice;
+use acw_tools::shopping::PrintTimes;
 use serde::Serialize;
 
 use crate::checks::{ChecksState, Of, PartChecksView};
@@ -322,6 +323,14 @@ impl Slicing {
             Of::Saved => &self.model,
             Of::Staged => &self.ghost,
         }
+    }
+
+    /// How long one piece of each part of the committed model prints, in
+    /// seconds, for the shopping list (F-706).
+    pub fn times(&self) -> PrintTimes {
+        let timed =
+            |row: &PartSlicing| Some((row.part.clone(), row.sliced.as_ref()?.sliced.time_s));
+        self.model.iter().filter_map(timed).collect()
     }
 
     /// The part whose file is to be written next.

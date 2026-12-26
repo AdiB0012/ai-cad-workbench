@@ -77,6 +77,8 @@ impl Executor for CoreExecutor {
             // The project's memory (F-212), the same way.
             Call::ProposeDecision(input) => decisions::propose(input, model),
             Call::SetDecisions(input) => decisions::set(input, model),
+            // What things on the shopping list cost (F-409).
+            Call::SetPrices(input) => crate::shopping::set_prices(input, model),
             // Modeling (F-101, F-107).
             Call::AddSketch(input) => add::add_sketch(input, ctx, model),
             Call::EditSketch(input) => add::edit_sketch(input, ctx, model),

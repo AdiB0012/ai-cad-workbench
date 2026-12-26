@@ -12,8 +12,8 @@ use std::time::{Duration, Instant};
 
 use acw_core::prints::Verdict;
 use acw_core::{
-    Author, ChangeSet, Element, FeatureFit, FitReport, Intent, Placement, PrintRecord, PrintResult,
-    Source, Transactions,
+    Author, ChangeSet, Element, FeatureFit, FitReport, Intent, Placement, Prices, PrintRecord,
+    PrintResult, Source, Transactions,
 };
 use acw_store::layout;
 use acw_store::session::{AUTOSAVE_EVERY, load_state};
@@ -765,6 +765,53 @@ fn the_decisions_are_saved_and_read_back() {
     );
 }
 
+/// F-409: the prices are kept with the project, also through a crash.
+#[test]
+fn the_prices_are_saved_and_read_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = new_project(&dir);
+    let file = root.join(layout::PRICES);
+    let edit = |prices: Prices, opened: &mut Opened| {
+        let revision = opened.transactions.revision();
+        let journal = opened.session.journal();
+        let change = ChangeSet::default().set_prices(prices);
+        opened
+            .transactions
+            .edit(Source::Hand, "Price", change, revision, journal)
+            .unwrap();
+    };
+    let prices: Prices = serde_json::from_value(json!({
+        "currency": "CHF",
+        "items": {
+            "bearing.608": { "price": 1.9, "supplier": "Lager, Köln" },
+            "screw.M3.8": { "price": 4.35, "pack": 50 }
+        }
+    }))
+    .unwrap();
+    let mut opened = ready(&root);
+    // No price, no file: every project from before them looks like this.
+    opened.session.autosave(&opened.transactions).unwrap();
+    assert!(!file.exists());
+    edit(prices.clone(), &mut opened);
+    drop(opened);
+    let opened = recover(&root).restore().unwrap();
+    assert_eq!(opened.transactions.state().prices(), &prices);
+    drop(opened);
+    let text = fs::read_to_string(&file).unwrap();
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&text).unwrap(),
+        json!({ "prices": prices, "schema_version": 1 })
+    );
+    let mut opened = ready(&root);
+    assert_eq!(opened.transactions.state().prices(), &prices);
+    edit(Prices::default(), &mut opened);
+    opened.session.autosave(&opened.transactions).unwrap();
+    assert_eq!(
+        fs::read_to_string(&file).unwrap(),
+        "{\n  \"prices\": {},\n  \"schema_version\": 1\n}\n"
+    );
+}
+
 #[test]
 fn a_broken_layout_file_names_the_file_and_the_problem() {
     let dir = tempfile::tempdir().unwrap();
@@ -850,6 +897,21 @@ fn a_broken_layout_file_names_the_file_and_the_problem() {
             layout::DECISIONS,
             r#"{"schema_version": 1, "decisions": [{"decision": "M3"}, {"decision": "m3"}]}"#,
             "decisions 1 and 2 say the same",
+        ),
+        (
+            layout::PRICES,
+            r#"{"prices": {}}"#,
+            "schema_version is missing",
+        ),
+        (
+            layout::PRICES,
+            r#"{"schema_version": 1, "prices": {"items": {"nut.M3": {"price": 1, "shop": "x"}}}}"#,
+            "shop",
+        ),
+        (
+            layout::PRICES,
+            r#"{"schema_version": 1, "prices": {"items": {"nut.M3": {"price": -1}}}}"#,
+            "\"nut.M3\": a price is from 0",
         ),
     ] {
         fs::write(root.join(file), text).unwrap();

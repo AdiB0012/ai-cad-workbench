@@ -18,6 +18,8 @@ use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 
 use acw_core::ProjectState;
+use acw_core::gist::Named;
+use acw_rules::component::builtin;
 
 use crate::envelope::{Envelope, Outcome, Warning};
 use crate::error::{ErrorCode, ToolError};
@@ -243,6 +245,14 @@ fn names_in(input: &Value) -> (Option<String>, Option<String>) {
 /// itself. Only the transaction manager commits (architecture, rule 3).
 pub trait Executor {
     fn run(&self, call: &Call, ctx: &Context, model: &ProjectState) -> Result<Outcome, ToolError>;
+
+    /// Whether the user's component library holds a component under this
+    /// name. Any other name came with the project, so an answer that quotes
+    /// it quotes outside text (NF-12). Without a library, only the
+    /// components that ship with the app are known.
+    fn knows_component(&self, named: &Named) -> bool {
+        builtin().is_ok_and(|library| crate::component::knows(&library, named))
+    }
 }
 
 /// A call that passed the gate and its input checks. Only

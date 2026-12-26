@@ -11,12 +11,13 @@
 //! assembly.json   where each part stands, once one is placed
 //! plan.json       the project plan, once the project has one
 //! decisions.json  what the user decided for the whole project, once they did
+//! prices.json     what the things on the shopping list cost, once one has a price
 //! parts/          one <part>.feat.json per part, and its generated <part>.py
 //! intent.jsonl    design intent, one record per line
 //! prints.jsonl    print records and fit feedback, one per line
 //! checks/         latest check results
 //! logs/agent/     tool-call log per session, and the conversations in chats/
-//! exports/        STEP, STL, 3MF
+//! exports/        STEP, STL, 3MF, the shopping list
 //! .acw/           journal and project lock; not versioned
 //! .cache/         meshes, solids and renders; safe to delete; not versioned
 //! ```

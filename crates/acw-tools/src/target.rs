@@ -26,6 +26,7 @@
 use std::collections::BTreeSet;
 use std::sync::{Arc, PoisonError, RwLock};
 
+use acw_core::gist::Named;
 use acw_core::{ChangeSet, ProjectState, fits};
 use acw_print::{Catalog, Error, Selection, SelectionChange, Target};
 use serde_json::{Value, json};
@@ -88,6 +89,11 @@ impl Executor for LibraryExecutor {
             }
             other => CoreExecutor.run(other, ctx, model),
         }
+    }
+
+    fn knows_component(&self, named: &Named) -> bool {
+        let catalog = self.catalog.read().unwrap_or_else(PoisonError::into_inner);
+        crate::component::knows(catalog.components(), named)
     }
 }
 

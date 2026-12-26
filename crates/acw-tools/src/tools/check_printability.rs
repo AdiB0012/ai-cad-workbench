@@ -21,7 +21,7 @@ pub use acw_checks::{Check as PrintCheck, CheckResult, NotChecked, Status as Che
 #[schemars(inline)]
 pub enum Orientation {
     AsModeled,
-    /// As laid down, else score_orientations' first way.
+    /// As laid down, else the best way.
     Best,
 }
 
@@ -120,7 +120,7 @@ impl Tool for CheckPrintability {
         risk: Risk::Safe,
         executor: &[Runs::Worker, Runs::Rules],
         fit_critical: false,
-        summary: "Print checks of a part against its target, as it lies on the plate (F-504, F-505, F-802).",
+        summary: "Print checks of a part for its target, as it lies on the plate (F-504, F-505, F-802).",
         requirements: &["F-504", "F-802", "F-801", "F-506", "F-505"],
         errors: &[
             ErrorCode::InvalidInput,
