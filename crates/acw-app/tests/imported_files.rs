@@ -324,6 +324,49 @@ fn a_file_the_project_lacks_is_named_and_comes_back_when_it_is_picked_again() {
 }
 
 #[test]
+fn a_file_that_was_changed_counts_as_missing_and_is_mended_by_picking_it_again() {
+    let mut app = App::new();
+    let picked = app.pick_golden(Format::Png);
+    assert!(app.edit(&[keep(&picked), side_view(&picked)]).ok);
+    app.wb.close().unwrap();
+    // As a tool that turns line ends, or one that syncs folders, may leave it.
+    let kept = references::folder(&app.root).join(&picked.file);
+    std::fs::write(&kept, b"changed").unwrap();
+    std::fs::remove_dir_all(references::waiting(&app.root)).unwrap();
+    app.wb.open(&app.root, AT).unwrap();
+    app.wb.publish();
+    assert!(app.wb.snapshot().slices.imports.files[0].missing);
+
+    let again = app.pick_golden(Format::Png);
+    assert!(app.wb.import_back(&again.file).unwrap());
+    app.wb.publish();
+    assert!(!app.wb.snapshot().slices.imports.files[0].missing);
+    assert_eq!(std::fs::read(&kept).unwrap(), file_of(Format::Png).1);
+}
+
+#[test]
+fn a_missing_file_whose_import_was_removed_comes_in_like_any_other() {
+    let mut app = App::new();
+    let picked = app.pick_golden(Format::Png);
+    assert!(app.edit(&[keep(&picked), side_view(&picked)]).ok);
+    app.wb.close().unwrap();
+    std::fs::remove_file(references::folder(&app.root).join(&picked.file)).unwrap();
+    std::fs::remove_dir_all(references::waiting(&app.root)).unwrap();
+    app.wb.open(&app.root, AT).unwrap();
+    let removed = app.edit(&[("set_blueprint", json!({ "id": "side_view" }))]);
+    assert!(removed.ok, "{:?}", removed.error);
+
+    // Nothing holds it now, so the form shows, and the folder does not get it yet.
+    let again = app.pick_golden(Format::Png);
+    assert!(!app.wb.import_back(&again.file).unwrap());
+    assert!(!app.kept(&again.file));
+    assert!(app.edit(&[keep(&again), side_view(&again)]).ok);
+    let files = app.wb.snapshot().slices.imports.files;
+    assert_eq!(files.len(), 1);
+    assert!(!files[0].missing && app.kept(&again.file));
+}
+
+#[test]
 fn a_file_of_another_kind_is_refused_before_anything_reads_it() {
     let app = App::new();
     for (name, bytes, code) in [

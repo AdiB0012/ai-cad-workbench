@@ -2598,6 +2598,9 @@ impl Workbench {
         }
         // F-212: what this edit adds or words anew is the user's.
         self.own.add(&anew, self.materials.shared_library());
+        if !refused(&envelope) {
+            self.no_longer_missing(&brought);
+        }
         Ok(envelope.into())
     }
 
@@ -2896,7 +2899,16 @@ impl Workbench {
         if !path.transactions().is_staging() {
             self.failed = None;
         }
+        if !answers.iter().any(refused) {
+            self.no_longer_missing(&brought);
+        }
         Ok(EditResult::of_all(answers))
+    }
+
+    /// An edit just put `files` into the project's folder, also one that the
+    /// project listed without having it.
+    fn no_longer_missing(&mut self, files: &[&str]) {
+        self.missing.retain(|file| !files.contains(&file.as_str()));
     }
 
     /// What [`Workbench::edit_all`] would answer, and the change as the
@@ -2934,15 +2946,20 @@ impl Workbench {
 
     /// Whether `file`, which the user picked again and which waits in the
     /// project's cache, is one that `references.lock` lists and the folder
-    /// lacks. It is then back in its place, and the parts that hold it are
-    /// rebuilt. The model does not change, so there is no undo step (F-709).
+    /// lacks, or has only a changed copy of. It is then back in its place,
+    /// and the parts that hold it are rebuilt. The model does not change, so
+    /// there is no undo step (F-709).
     pub fn import_back(&mut self, file: &str) -> Result<bool, Failure> {
         if !self.missing.contains(file) {
             return Ok(false);
         }
         let Open { session, path, .. } = self.open_mut()?;
-        acw_store::references::keep(session.project().root(), file)?;
         let model = path.transactions().state();
+        // An edit since took out what used it: it is a file like any other.
+        if model.reference(file).is_none() {
+            return Ok(false);
+        }
+        acw_store::references::keep(session.project().root(), file)?;
         let holders: BTreeSet<String> = model
             .part_ids()
             .filter(|part| acw_tools::references::imported(model, part).contains(&file))

@@ -324,7 +324,7 @@ test('a file Git left out is asked for, and picked again it is back (F-709)', as
   await start(page, '/projects/cloned', 3);
   // Nobody can show an image that is not there.
   await expect(page.getByRole('status', { name: 'View status' })).toContainText('The image of the blueprint “Side view” cannot be shown.');
-  const missing = file(page, 'side view.png').getByText('The project\'s folder does not have this file.', { exact: false });
+  const missing = file(page, 'side view.png').getByText('The project\'s folder does not have this file, or only a changed copy.', { exact: false });
   await expect(missing).toBeVisible();
   await page.evaluate((answer) => window.__acwMockCore?.pickImport(answer), SIDE_VIEW);
   await file(page, 'side view.png').getByRole('button', { name: 'Pick it again…' }).click();

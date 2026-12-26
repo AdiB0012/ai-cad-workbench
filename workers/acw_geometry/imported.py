@@ -134,27 +134,31 @@ def load(file: str, scale: float) -> Loaded:
 
 
 def _bytes(file: str) -> bytes:
-    """The bytes of `file`, which its name must match."""
+    """The bytes of `file`, which its name must match. A copy that is not what
+    its name says gives way to the next folder's: the user picked it again."""
     if FILE.fullmatch(file) is None:
         raise Unreadable("the file is not named by its hash")
     paths = [folder / file for folder in cache.files()]
     if not paths:
         raise Unreadable("the request names no folder with imported files")
-    try:
-        path = next((p for p in paths if p.is_file() and not p.is_symlink()), None)
-        if path is None:
-            raise Unreadable("the file is not in the project's folder: import it again",
-                             "missing")
-        if path.stat().st_size > MAX_BYTES:
-            raise Unreadable(f"the file is larger than {MAX_BYTES // 2**20} MB", "large")
-        data = path.read_bytes()
-    except OSError as err:
-        raise Unreadable("the file in the project's folder cannot be read: "
-                         f"{err.strerror or type(err).__name__}") from err
-    if hashlib.sha256(data).hexdigest() != file.split(".", 1)[0]:
-        raise Unreadable("the file in the project's folder is not the one that was imported: "
-                         "import it again", "missing")
-    return data
+    wrong = Unreadable("the file is not in the project's folder: import it again", "missing")
+    for path in paths:
+        try:
+            if not path.is_file() or path.is_symlink():
+                continue
+            if path.stat().st_size > MAX_BYTES:
+                wrong = Unreadable(f"the file is larger than {MAX_BYTES // 2**20} MB", "large")
+                continue
+            data = path.read_bytes()
+        except OSError as err:
+            wrong = Unreadable("the file in the project's folder cannot be read: "
+                               f"{err.strerror or type(err).__name__}")
+            continue
+        if hashlib.sha256(data).hexdigest() == file.split(".", 1)[0]:
+            return data
+        wrong = Unreadable("the file in the project's folder is not the one that was imported: "
+                           "import it again", "missing")
+    raise wrong
 
 
 def _read(data: bytes, file_format: str, scale: float) -> Loaded:

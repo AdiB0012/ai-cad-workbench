@@ -1152,7 +1152,7 @@
   "reference.kept": "Not to be passed on",
   "reference.edit": "Change source and license of “{file}”",
   "reference.in": "In {parts}",
-  "reference.missing": "The project's folder does not have this file. Pick it again, and it goes back to its place.",
+  "reference.missing": "The project's folder does not have this file, or only a changed copy. Pick it again, and it goes back to its place.",
   "reference.again": "Pick it again…",
   "reference.exportNote": "Uses “{file}”, which you may not pass on. Check that its license allows you to share this part.",
   "field.id": "Name",

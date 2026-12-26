@@ -649,6 +649,7 @@ mod tests {
             "motor.STEP",
             "references.lock",
             "references/4c13.step",
+            "references/.gitattributes",
             "references/.gitignore",
         ] {
             write(root, name, "12345");

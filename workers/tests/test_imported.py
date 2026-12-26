@@ -405,6 +405,16 @@ def test_a_file_that_was_changed_or_is_a_link_is_refused(project: Path, plate_fi
     assert "not in the project's folder" in stops(part(feature(plate_file))).detail
 
 
+def test_a_changed_copy_gives_way_to_one_that_was_picked_again(project: Path, plate_file: str) -> None:
+    kept = project / "references" / plate_file
+    waits = project / ".cache" / "import" / plate_file
+    waits.parent.mkdir(parents=True, exist_ok=True)
+    waits.write_bytes(kept.read_bytes())
+    kept.write_bytes(kept.read_bytes().replace(b"\n", b"\r\n") + b"\0")
+    imported._loaded.clear()
+    assert imported.load(plate_file, 1.0).faces
+
+
 def test_a_size_that_makes_no_sense_is_refused(plate_file: str) -> None:
     assert "check its unit and its scale" in stops(part(feature(plate_file, scale=1e5))).detail
     assert "check its unit and its scale" in stops(part(feature(plate_file, scale=1e-6))).detail

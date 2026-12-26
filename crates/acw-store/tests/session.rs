@@ -656,7 +656,8 @@ fn files_blueprints_and_the_scale_are_saved_and_read_back() {
     assert_eq!(state.blueprint("side"), Some(&blueprint));
     // Nobody said the image may be passed on, so git leaves it out.
     let ignored = fs::read_to_string(root.join("references/.gitignore")).unwrap();
-    assert!(ignored.ends_with(&format!("/{file}\n")), "{ignored}");
+    assert!(ignored.contains("/*.png\n"), "{ignored}");
+    assert!(!ignored.contains(&file), "{ignored}");
     // Saving what was read writes the same bytes.
     let read = |name: &str| fs::read_to_string(root.join(name)).unwrap();
     let names = [layout::PROJECT, layout::REFERENCES_LOCK, layout::BLUEPRINTS];

@@ -1152,7 +1152,7 @@
   "reference.kept": "Nicht weitergeben",
   "reference.edit": "Quelle und Lizenz von „{file}“ ändern",
   "reference.in": "In {parts}",
-  "reference.missing": "Diese Datei fehlt im Projektordner. Wählen Sie sie noch einmal, dann kommt sie an ihren Platz.",
+  "reference.missing": "Diese Datei fehlt im Projektordner oder wurde dort geändert. Wählen Sie sie noch einmal, dann kommt sie an ihren Platz.",
   "reference.again": "Noch einmal wählen…",
   "reference.exportNote": "Nutzt „{file}“, das Sie nicht weitergeben dürfen. Prüfen Sie, ob die Lizenz Ihnen erlaubt, dieses Teil weiterzugeben.",
   "field.id": "Name",

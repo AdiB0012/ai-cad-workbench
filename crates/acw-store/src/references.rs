@@ -16,13 +16,15 @@
 //!   back to the cache, and one it lists comes back from there, so an undo,
 //!   or another branch of the project in git, loses nothing at once.
 //!
-//! A file nobody said may be passed on stays out of git: [`write_ignore`]
-//! lists it in `references/.gitignore` (F-709).
+//! Git leaves out every file here but those the user said may be passed on:
+//! [`write_ignore`] names them in `references/.gitignore` (F-709). It must
+//! not change one either, since a changed file is not the one its name says:
+//! `references/.gitattributes` tells it so.
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::fs;
-use std::io::{ErrorKind, Read as _};
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -41,7 +43,14 @@ const WAITING_BYTES: u64 = 256 * 1024 * 1024;
 /// How `references/.gitignore` starts. A file of that name without this line
 /// is the user's own and is left alone.
 const IGNORE_HEAD: &str = "\
-# Written by AI CAD Workbench. Nobody has said that these files may be passed on, so git leaves them out.
+# Written by AI CAD Workbench. Git leaves out the files here, but for those that may be passed on.
+";
+
+/// `references/.gitattributes`. Git for Windows would otherwise turn the line
+/// ends of a STEP file, which is text.
+const ATTRIBUTES: &str = "\
+# Written by AI CAD Workbench. Each file is named by its content, so git must not change its line ends.
+* -text
 ";
 
 /// The project's folder of files it brought in.
@@ -63,22 +72,24 @@ pub fn stage(root: &Path, format: Format, bytes: &[u8]) -> Result<String, Error>
 }
 
 /// The bytes of `file`, in `references/` or, until it is kept, in the cache.
-/// `None` when neither has it. A link is not followed, and a file that is
-/// not what its name says is refused.
+/// `None` when neither has it. A link is not followed. A copy that is not
+/// what its name says gives way to a good one, and is refused without one.
 pub fn read(root: &Path, file: &str) -> Result<Option<Vec<u8>>, Error> {
-    for dir in [folder(root), waiting(root)] {
-        if let Some(bytes) = bytes_in(&dir, file)? {
-            return Ok(Some(bytes));
-        }
+    match bytes_in(&folder(root), file) {
+        Ok(Some(bytes)) => Ok(Some(bytes)),
+        kept => match bytes_in(&waiting(root), file) {
+            Ok(Some(bytes)) => Ok(Some(bytes)),
+            waits => kept.and(waits),
+        },
     }
-    Ok(None)
 }
 
-/// Copies `file` from the cache into `references/`. `true` when it was not
-/// there yet. An error when neither has it.
+/// Copies `file` from the cache into `references/`, also over a copy there
+/// that is no longer what its name says. `true` when it was not there yet.
+/// An error when neither has it.
 pub fn keep(root: &Path, file: &str) -> Result<bool, Error> {
     let kept = folder(root);
-    if bytes_in(&kept, file)?.is_some() {
+    if bytes_in(&kept, file).is_ok_and(|there| there.is_some()) {
         return Ok(false);
     }
     let Some(bytes) = bytes_in(&waiting(root), file)? else {
@@ -87,6 +98,7 @@ pub fn keep(root: &Path, file: &str) -> Result<bool, Error> {
             message: "the file is no longer there; pick it again".into(),
         });
     };
+    guard(root)?;
     place(&kept, file, &bytes)?;
     Ok(true)
 }
@@ -96,21 +108,21 @@ pub fn put_back(root: &Path, file: &str) -> Result<(), Error> {
     if Format::of(file).is_none() {
         return Ok(());
     }
-    let (from, to) = (folder(root).join(file), waiting(root).join(file));
-    if !is_file(&from) {
+    let (kept, cache) = (folder(root), waiting(root));
+    let (from, to) = (kept.join(file), cache.join(file));
+    if !is_folder(&kept) || !is_file(&from) {
         return Ok(());
     }
-    if is_file(&to) {
+    if bytes_in(&cache, file).is_ok_and(|there| there.is_some()) {
         return fs::remove_file(&from).map_err(io(&from));
     }
-    let cache = waiting(root);
     own_folder(&cache)?;
     fs::rename(&from, &to).map_err(io(&from))
 }
 
 /// Brings `references/` in line with the `listed` files of the lock. The
-/// result names those the project lacks: one that may not be passed on is
-/// not in a clone, for example.
+/// result names those the project lacks, or has no good copy of: one that
+/// may not be passed on is not in a clone, for example.
 pub fn tidy(root: &Path, listed: &BTreeSet<String>) -> Result<Vec<String>, Error> {
     let kept = folder(root);
     for file in names_in(&kept)? {
@@ -118,50 +130,77 @@ pub fn tidy(root: &Path, listed: &BTreeSet<String>) -> Result<Vec<String>, Error
             put_back(root, &file)?;
         }
     }
-    let mut missing = Vec::new();
-    for file in listed {
-        if is_file(&kept.join(file)) {
-            continue;
-        }
+    let mut lacking = Vec::new();
+    for file in missing(root, listed.iter().map(String::as_str)) {
         match bytes_in(&waiting(root), file) {
-            Ok(Some(bytes)) => place(&kept, file, &bytes)?,
-            _ => missing.push(file.clone()),
+            Ok(Some(bytes)) if own_folder(&kept).is_ok() => {
+                guard(root)?;
+                place(&kept, file, &bytes)?;
+            }
+            _ => lacking.push(file.to_string()),
         }
     }
     forget_oldest(&waiting(root), WAITING_BYTES)?;
-    Ok(missing)
+    Ok(lacking)
 }
 
-/// The `listed` files that `references/` does not have.
+/// The `listed` files that `references/` has no good copy of.
 pub fn missing<'f>(root: &Path, listed: impl Iterator<Item = &'f str>) -> Vec<&'f str> {
     let kept = folder(root);
-    listed.filter(|file| !is_file(&kept.join(file))).collect()
+    listed
+        .filter(|file| !bytes_in(&kept, file).is_ok_and(|there| there.is_some()))
+        .collect()
 }
 
-/// Writes `references/.gitignore`: each file that may not be passed on. A
-/// project without one, and without the file, gets none. A `.gitignore` the
-/// user wrote there is left alone.
+/// Makes `references/` ready for a file: git leaves all of them out until
+/// [`write_ignore`] names one, and changes none. So no moment has a file git
+/// may take that nobody said may be passed on, also after an undo or a crash.
+fn guard(root: &Path) -> Result<(), Error> {
+    let kept = folder(root);
+    own_folder(&kept)?;
+    let attributes = kept.join(layout::GITATTRIBUTES);
+    if fs::symlink_metadata(&attributes).is_err() {
+        write_atomic(&attributes, ATTRIBUTES)?;
+    }
+    let ignore = kept.join(layout::GITIGNORE);
+    if fs::symlink_metadata(&ignore).is_err() {
+        write_atomic(&ignore, &ignored(std::iter::empty()))?;
+    }
+    Ok(())
+}
+
+/// What `references/.gitignore` says when only the files `shared` may be
+/// passed on.
+fn ignored<'f>(shared: impl Iterator<Item = &'f str>) -> String {
+    let mut text = String::from(IGNORE_HEAD);
+    for format in Format::ALL {
+        let _ = writeln!(text, "/*.{}", format.extension());
+    }
+    for file in shared {
+        // Only a name made of digits and letters gets here (`Format::of`).
+        let _ = writeln!(text, "!/{file}");
+    }
+    text
+}
+
+/// Writes `references/.gitignore`: every file but those that may be passed
+/// on. A project without files and without the folder gets none. A
+/// `.gitignore` the user wrote there is left alone.
 pub fn write_ignore<'f>(
     root: &Path,
     records: impl Iterator<Item = (&'f str, &'f ReferenceFile)>,
 ) -> Result<(), Error> {
-    let path = folder(root).join(layout::GITIGNORE);
-    let there = is_file(&path);
-    if there && !read_text(&path)?.starts_with(IGNORE_HEAD) {
+    let mut records = records.peekable();
+    if records.peek().is_none() && !is_folder(&folder(root)) {
         return Ok(());
     }
-    let mut text = String::from(IGNORE_HEAD);
-    let mut any = false;
-    for (file, _) in records.filter(|(_, record)| !record.may_share) {
-        any = true;
-        // Only a name made of digits and letters gets here (`Format::of`).
-        let _ = writeln!(text, "/{file}");
+    guard(root)?;
+    let path = folder(root).join(layout::GITIGNORE);
+    if !is_file(&path) || !read_text(&path)?.starts_with(IGNORE_HEAD) {
+        return Ok(());
     }
-    if any || there {
-        own_folder(&folder(root))?;
-        write_atomic(&path, &text)?;
-    }
-    Ok(())
+    let shared = records.filter(|(_, record)| record.may_share);
+    write_atomic(&path, &ignored(shared.map(|(file, _)| file)))
 }
 
 /// The SHA-256 of `bytes` as lowercase hex.
@@ -176,6 +215,12 @@ fn sha256_hex(bytes: &[u8]) -> String {
 /// Whether `path` is a file, and no link to one.
 fn is_file(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|there| there.is_file())
+}
+
+/// Whether `path` is a folder, and no link to one: a shared project could
+/// otherwise have the app take files out of another one.
+fn is_folder(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|there| there.is_dir())
 }
 
 /// Makes `dir`, or refuses one that is a link: a shared project could
@@ -199,10 +244,11 @@ fn place(dir: &Path, file: &str, bytes: &[u8]) -> Result<(), Error> {
     write_atomic_bytes(&dir.join(file), bytes)
 }
 
-/// The bytes of `file` in `dir`, when it is there.
+/// The bytes of `file` in `dir`, when it is there. An error when they are not
+/// what its name says.
 fn bytes_in(dir: &Path, file: &str) -> Result<Option<Vec<u8>>, Error> {
     let path = dir.join(file);
-    if Format::of(file).is_none() || !is_file(&path) {
+    if Format::of(file).is_none() || !is_folder(dir) || !is_file(&path) {
         return Ok(None);
     }
     let wrong = |message: &str| Error::Invalid {
@@ -224,13 +270,13 @@ fn bytes_in(dir: &Path, file: &str) -> Result<Option<Vec<u8>>, Error> {
     Ok(Some(bytes))
 }
 
-/// The files of `dir` that are named as [`stage`] names them.
+/// The files of `dir` that are named as [`stage`] names them. A link to a
+/// folder has none.
 fn names_in(dir: &Path) -> Result<Vec<String>, Error> {
-    let entries = match fs::read_dir(dir) {
-        Ok(entries) => entries,
-        Err(err) if err.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(err) => return Err(io(dir)(err)),
-    };
+    if !is_folder(dir) {
+        return Ok(Vec::new());
+    }
+    let entries = fs::read_dir(dir).map_err(io(dir))?;
     let mut names: Vec<String> = entries
         .flatten()
         .filter_map(|entry| entry.file_name().into_string().ok())
@@ -323,9 +369,27 @@ mod tests {
         let root = dir.path();
         let file = stage(root, Format::Stl, b"wheel").unwrap();
         keep(root, &file).unwrap();
-        fs::write(folder(root).join(&file), "other").unwrap();
+        let path = folder(root).join(&file);
+        fs::write(&path, "other").unwrap();
+        // While a good copy waits, that one counts, and takes its place.
+        assert_eq!(read(root, &file).unwrap().unwrap(), b"wheel");
+        assert!(keep(root, &file).unwrap());
+        assert_eq!(fs::read(&path).unwrap(), b"wheel");
+        fs::write(&path, "other").unwrap();
+        fs::remove_dir_all(waiting(root)).unwrap();
         let err = read(root, &file).unwrap_err().to_string();
         assert!(err.contains("pick it again"), "{err}");
+        // The project lacks it, until it is picked again.
+        let listed = BTreeSet::from([file.clone()]);
+        assert_eq!(tidy(root, &listed).unwrap(), std::slice::from_ref(&file));
+        assert!(keep(root, &file).is_err());
+        stage(root, Format::Stl, b"wheel").unwrap();
+        assert!(tidy(root, &listed).unwrap().is_empty());
+        assert_eq!(fs::read(&path).unwrap(), b"wheel");
+        // A changed copy never takes the place of a good one that waits.
+        fs::write(&path, "other").unwrap();
+        put_back(root, &file).unwrap();
+        assert_eq!(read(root, &file).unwrap().unwrap(), b"wheel");
     }
 
     #[test]
@@ -374,25 +438,31 @@ mod tests {
         assert!(!waiting(root).join("x.step.acw-tmp").exists());
     }
 
+    /// What git makes of it is in `tests/references_in_git.rs`.
     #[test]
-    fn git_leaves_out_what_may_not_be_passed_on() {
+    fn git_leaves_out_all_but_what_may_be_passed_on() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         let (own, theirs) = (record(true), record(false));
         let path = folder(root).join(".gitignore");
-        write_ignore(root, [("own.step", &own)].into_iter()).unwrap();
-        assert!(!path.exists());
+        // A project that never brought a file in gets no folder.
+        write_ignore(root, std::iter::empty()).unwrap();
+        assert!(!folder(root).exists());
         let both = [("own.step", &own), ("theirs.step", &theirs)];
         write_ignore(root, both.into_iter()).unwrap();
         let text = fs::read_to_string(&path).unwrap();
-        assert_eq!(text, format!("{IGNORE_HEAD}/theirs.step\n"));
-        // Once it may be, it is no longer listed.
-        write_ignore(root, [("theirs.step", &own)].into_iter()).unwrap();
-        assert_eq!(fs::read_to_string(&path).unwrap(), IGNORE_HEAD);
-        // The user's own stays.
+        let all = "/*.step\n/*.stl\n/*.png\n/*.jpg\n/*.webp\n";
+        assert_eq!(text, format!("{IGNORE_HEAD}{all}!/own.step\n"));
+        write_ignore(root, std::iter::empty()).unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        assert_eq!(text, format!("{IGNORE_HEAD}{all}"));
+        // The user's own stay.
+        let attributes = folder(root).join(".gitattributes");
         fs::write(&path, "*.stl\n").unwrap();
+        fs::write(&attributes, "* binary\n").unwrap();
         write_ignore(root, both.into_iter()).unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), "*.stl\n");
+        assert_eq!(fs::read_to_string(&attributes).unwrap(), "* binary\n");
     }
 
     #[cfg(unix)]
@@ -408,6 +478,15 @@ mod tests {
         let err = keep(&root, &file).unwrap_err();
         assert!(matches!(err, Error::Invalid { .. }), "{err:?}");
         assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
+        // Nor does it take a file out of what may be another project.
+        fs::write(outside.join(&file), b"motor").unwrap();
+        let other = stage(&root, Format::Step, b"other").unwrap();
+        assert!(tidy(&root, &BTreeSet::new()).unwrap().is_empty());
+        put_back(&root, &file).unwrap();
+        let listed = BTreeSet::from([file.clone(), other]);
+        assert_eq!(tidy(&root, &listed).unwrap().len(), 2);
+        assert_eq!(names_in(&outside).unwrap(), std::slice::from_ref(&file));
+        fs::remove_file(outside.join(&file)).unwrap();
         fs::remove_file(folder(&root)).unwrap();
         // A link in the file's place is replaced, not written through.
         fs::create_dir(folder(&root)).unwrap();
