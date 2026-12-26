@@ -48,7 +48,7 @@ export function listed(items: string[]): string {
   return new Intl.ListFormat(locale(), { type: 'conjunction' }).format(items);
 }
 
-function capitalised(text: string): string {
+export function capitalised(text: string): string {
   return text.charAt(0).toLocaleUpperCase(locale()) + text.slice(1);
 }
 
@@ -144,6 +144,12 @@ const SIZES: Record<string, MessageKey> = {
 /** A size as the rules engine keeps it: to the micrometre, at least to 0.01 mm (NF-21). */
 export function mm(value: number): string {
   return new Intl.NumberFormat(locale(), { minimumFractionDigits: 2, maximumFractionDigits: 3 }).format(value);
+}
+
+/** What a size of the rules engine is called, such as "Nut across flats". */
+export function sizeName(size: string): string {
+  const key = SIZES[size];
+  return key ? capitalised(t(key)) : size;
 }
 
 function sizeWords({ part, feature, size, was_mm, now_mm }: CalibrationSize) {

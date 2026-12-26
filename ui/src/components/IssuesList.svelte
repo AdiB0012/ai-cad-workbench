@@ -16,6 +16,7 @@
   // button: the user may print the part as it is, such as with supports, and
   // the row then says so and takes it back (F-900). The first row says how the part lies on the
   // plate, which every check goes by, and which way prints better (F-506).
+  // "Why?" tells where a check's limits come from (F-208).
   // What a new target did to the parts is listed above them (F-805), and in
   // Assemble mode what holds for the assembly as a whole.
   // The core checks; the panel only shows its checks slice.
@@ -52,6 +53,7 @@
   import PartOrientation from './PartOrientation.svelte';
   import ReportLink from './ReportLink.svelte';
   import TargetChange from './TargetChange.svelte';
+  import WhyAnswer from './WhyAnswer.svelte';
 
   const actions = getContext<Actions>('actions');
   const core = getContext<CoreState>('core');
@@ -288,6 +290,35 @@
     return () => removes.forEach((remove) => remove());
   });
 
+  // F-208: where a check's limits come from.
+  const whyId = (part: string, check: CheckName) => `checks.why.${part}.${check}`;
+  /** The checks whose limits the user asked about, by their actions' ids. */
+  const asked = $state<Record<string, boolean | undefined>>({});
+  $effect.pre(() => {
+    const removes = core.checks.flatMap(({ part, results }) =>
+      results
+        .filter((result) => !foundNothing(result))
+        .map(({ check, status }) => {
+          const id = whyId(part, check);
+          return actions.register({
+            id,
+            label: () => 'why.ask',
+            title: () => 'why.askLimit',
+            params: () => ({ part: partName(part), check: checkName(check) }),
+            pressed: () => asked[id] === true,
+            // A car of thirty parts has hundreds: the palette lists those with a finding.
+            palette: status !== 'pass',
+            run: () => (asked[id] = !asked[id]),
+          });
+        }),
+    );
+    return () => removes.forEach((remove) => remove());
+  });
+  function endWhy(id: string): void {
+    asked[id] = false;
+    root?.querySelector<HTMLElement>(`[data-action="${CSS.escape(id)}"]`)?.focus();
+  }
+
   // The card of the fixes took the focus; when it closes, its row has it again.
   let fixing: { part: string; check: CheckName } | null = null;
   $effect(() => {
@@ -397,6 +428,7 @@
                   {resultDetail(result)}
                   {#if accepted}<span class="accepted">{acceptedLine(accepted)}</span>{/if}
                 </span>
+                <ActionButton id={whyId(part.part, result.check)} variant="text" />
                 {#if shows(result)}<ActionButton id={showId(part.part, result)} variant="text" />{/if}
                 {#if fixes(part, result) && !answering}<ActionButton id={fixId(part.part, result.check)} variant="text" />{/if}
                 {#if accepted}
@@ -407,6 +439,14 @@
                 <span class="status">{accepted ? t('checks.status.accepted') : statusName(result.status)}</span>
                 {#if refusal}<div class="below"><EditResultLine result={refusal} /></div>{/if}
                 {#if answering && result.status === 'warn' && !accepted}<div class="below"><AcceptForm form={answering} /></div>{/if}
+                {#if asked[whyId(part.part, result.check)]}
+                  <WhyAnswer
+                    id={whyId(part.part, result.check)}
+                    question={{ part: part.part, check: result.check }}
+                    what={checkName(result.check)}
+                    onclose={() => endWhy(whyId(part.part, result.check))}
+                  />
+                {/if}
               </li>
             {/each}
             {#if nothing.length > 0}
