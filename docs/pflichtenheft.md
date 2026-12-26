@@ -1,6 +1,6 @@
 # Pflichtenheft – AI CAD Workbench
 
-Dec 24, 2026
+Dec 26, 2026
 
 The AI CAD Workbench is a desktop app where an AI agent builds parametric CAD models from plain language. The agent works only through real, validated modeling tools, so every result can be manufactured. Release 1 targets FDM 3D printing. The reference project is a 1:7 RC Formula 1 car built around off-the-shelf motors, wheels and electronics.
 
@@ -9,7 +9,7 @@ The AI CAD Workbench is a desktop app where an AI agent builds parametric CAD mo
 | Item | Value |
 | --- | --- |
 | Product | AI CAD Workbench (working title) |
-| Document | Pflichtenheft, version 0.38, draft |
+| Document | Pflichtenheft, version 0.39, draft |
 | Architecture and specification | Drafted by Claude as senior architect and developer |
 | Basis | No separate Lastenheft exists. This document covers both the owner's wishes and the technical answer to them. |
 
@@ -18,6 +18,15 @@ The AI CAD Workbench is a desktop app where an AI agent builds parametric CAD mo
 **Priority.** Must, Should or Could. Anything the product will not do is listed under non-goals in section 1.
 
 **Releases.** R0 spike, R1 MVP (one part that prints and fits), R2 build-around, R3 optimize, R4 later. Section 9 has the plan and the effort.
+
+### Changes in version 0.39
+
+Version 0.39 says that a preview always shows what is new (ACW-220). A new part inside an older one did not show, and neither did a part that grew out of the picture. It adds no requirement ID and changes no release. An agent worded it from the ticket, which came from the checks on the owner's computer; the owner can change it.
+
+| Area | Change |
+| --- | --- |
+| AI agent and tools | F-205: what a preview adds or changes shows also inside another part and beyond the edge of the picture, and Reject brings the view back. |
+| Modeling | F-109: the view also keeps a part in the picture that a change makes larger. |
 
 ### Changes in version 0.38
 
@@ -503,7 +512,7 @@ The app has 117 functional requirements in nine areas. Each table gives every re
 | F-106 | Stable references: features point at named faces and edges such as `motor_mount.top`, not raw indices, so upstream edits do not break them. References between parts follow F-119. | Must | R1 |
 | F-107 | Edit by hand: parameter values, feature properties, suppressing and reordering features. Hand edits use the same tools as the AI (F-902). | Must | R1 |
 | F-108 | Sketch editor with constraints: coincident, tangent, distance, angle. | Should | R2 |
-| F-109 | 3D viewport with orbit, pan, zoom, section view, measuring and transparency. Seven standard views, front, back, left, right, top, bottom and isometric, from a menu and from keys. Each part can be hidden, or shown alone; what is hidden belongs to the window, not to the model. The view frames a new part, and a project that opens, by itself, and stays where the user put it. A line between two faces that meet without a crease is lighter than a sharp edge; a setting of the view draws it like one or hides it. Labels on the model name the picked face or edge, say by how much a waiting change alters each size, and mark each open warning and failure at its face, where a click opens its row in the checks; one setting hides them. Measuring takes one or two picked faces or edges: the length of an edge, the diameter and depth of a hole, the distance between two axes, also along X, Y and Z, the shortest distance and the angle, and the gap between two parts where they stand. Every value comes from the kernel and can be copied. In R2, with assemblies, an exploded view: a slider moves the parts apart, each along the way it comes off, and back again. It changes the view only, never the model. | Must | R1 |
+| F-109 | 3D viewport with orbit, pan, zoom, section view, measuring and transparency. Seven standard views, front, back, left, right, top, bottom and isometric, from a menu and from keys. Each part can be hidden, or shown alone; what is hidden belongs to the window, not to the model. The view frames a new part, a project that opens and a part that a change makes outgrow the picture by itself, and stays where the user put it. A line between two faces that meet without a crease is lighter than a sharp edge; a setting of the view draws it like one or hides it. Labels on the model name the picked face or edge, say by how much a waiting change alters each size, and mark each open warning and failure at its face, where a click opens its row in the checks; one setting hides them. Measuring takes one or two picked faces or edges: the length of an edge, the diameter and depth of a hole, the distance between two axes, also along X, Y and Z, the shortest distance and the angle, and the gap between two parts where they stand. Every value comes from the kernel and can be copied. In R2, with assemblies, an exploded view: a slider moves the parts apart, each along the way it comes off, and back again. It changes the view only, never the model. | Must | R1 |
 | F-110 | Selection as context: a clicked face, edge or part goes to the AI as a stable reference, so "make this face 2 mm thicker" works. | Must | R1 |
 | F-111 | Assemblies with placements and joints: fixed, revolute, slider, ball. | Must | R2 |
 | F-112 | Interference and clearance check across the whole assembly. | Must | R2 |
@@ -527,7 +536,7 @@ The agent never edits geometry directly. It calls typed tools, and each tool ret
 | F-202 | Tool groups: modeling, queries (measure, size, mass, list), components, manufacturing (holes by kind, fits, checks, splitting), analysis, export. | Must | R1 |
 | F-203 | Clarify first: before modeling, the AI checks the request for missing or conflicting dimensions. It asks at most 3 focused questions, each with a proposed default. | Must | R1 |
 | F-204 | Plan, act, verify: the AI shows a short plan with parts, key dimensions and components. The user edits or approves it. The AI then builds and checks each step against the plan with measurements. Work that spans sessions is held in the project plan (F-901). | Must | R1 |
-| F-205 | Preview before apply: AI changes show as an overlay with a list of changed parameters. The user accepts or rejects them. | Must | R1 |
+| F-205 | Preview before apply: AI changes show as an overlay with a list of changed parameters. What is new or changed always shows: parts that hide it turn see-through meanwhile, and the view steps back when a part outgrows it. The user accepts or rejects them, and Reject brings the view back. | Must | R1 |
 | F-206 | Visual self-check: after a build, the app renders standard views and a section of each changed part and sends them to a model that can read images, before it says that it is done. The model may repair what looks wrong, but cannot turn a failed check into a pass. The preview shows the user the same pictures. A setting turns the look off. | Should | R1 |
 | F-207 | Design intent record: each feature stores why it exists, for example "M3 heat insert for the top cover screw". | Must | R1 |
 | F-208 | Explain: the user can ask why a value is what it is. The answer comes from the intent record and the rules engine. | Should | R2 |
