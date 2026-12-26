@@ -42,9 +42,11 @@ STANDARD_ROLES = {
 # (section 4.2).
 SIDES = {"south", "east", "north", "west"}
 CORNERS = {"south_east", "north_east", "north_west", "south_west"}
-# The features that place a reference beside the part's bodies: a standard part
-# or a bought component (section 4.3).
-REFERENCE_TYPES = {"standard_part", "component"}
+# The features that place a reference beside the part's bodies: a standard part,
+# a bought component or a file the user brought in (section 4.3).
+REFERENCE_TYPES = {"standard_part", "component", "import"}
+# The features no pattern and no mirror copies (section 4.3).
+ONE_EACH = {"component": "a component", "import": "an import"}
 # The faces a component may have (section 4.3). Which of them it has is in its
 # spec, which the checker does not see.
 COMPONENT_ROLE = re.compile(
@@ -58,6 +60,7 @@ PLANE_FIELDS = {
     ("mirror", "plane"),
     ("standard_part", "on"),
     ("component", "on"),
+    ("import", "on"),
 }
 # The faces of each shape of a split joint, a plug's and a socket's
 # (section 4.3).
@@ -233,8 +236,8 @@ class Rules:
                 self.error(fid, f"at.component: {at['component']!r} is suppressed")
         if f["type"] in {"pattern", "mirror"}:
             for seed in f["features"]:
-                if self.kinds.get(seed) == "component":
-                    self.error(fid, f"features: {seed!r} is a component, and each has its own")
+                if one := ONE_EACH.get(self.kinds.get(seed, "")):
+                    self.error(fid, f"features: {seed!r} is {one}, and each has its own")
         self.check_correction(f)
         for path, ref in walk(f):
             self.check_ref(fid, here, path, ref)
@@ -433,6 +436,11 @@ class Rules:
                 key is None and COMPONENT_ROLE.fullmatch(role)
             ):
                 return None
+        elif t == "import":
+            # The faces of the file, by their places in it. How many it has the
+            # checker cannot see.
+            if key is None and re.fullmatch(r"face\[[1-9][0-9]*\]", role):
+                return None
         elif t == "text":
             # All letters share their names: a floor cut in, a top raised.
             allowed = {"wall", "floor"} if f["style"] == "engraved" else {"outer", "top"}
@@ -466,8 +474,8 @@ class Rules:
         return None
 
     def reference(self, name: str) -> bool:
-        """Whether a name is a face of a standard part, of a copy of one, or of a
-        component."""
+        """Whether a name is a face of a standard part, of a copy of one, of a
+        component, or of an imported file."""
         name = self.aliases.get(name, name)
         # A copy `f[i]/<name>` is a reference's when `<name>` is.
         while (m := NAME.match(name)) and m["sep"] == "/":

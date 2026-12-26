@@ -55,6 +55,7 @@ use crate::core_executor::from_core;
 use crate::envelope::{FeatureAt, Outcome as Envelope, Warning};
 use crate::error::{ErrorCode, ToolError};
 use crate::fit_feedback;
+use crate::references::license_warning;
 use crate::tools::check_printability::Orientation;
 use crate::tools::export::{ExportInput, Exported, Format, VERSION_DIGITS};
 use crate::tools::export_slicer_3mf::{self, ExportSlicer3mfInput, ExportedForSlicer};
@@ -245,6 +246,9 @@ impl Geometry for Unchecked {
 /// How many rebuild results the gate keeps at least. A model with more
 /// than half as many parts keeps two for each part.
 pub const KEPT: usize = 64;
+
+/// How many faces of a file the user brought in one answer lists (F-700).
+const FILE_FACES: usize = 60;
 
 type Outcome = Result<Value, ToolError>;
 
@@ -470,6 +474,11 @@ impl Gate {
         // (F-401); one that lost its last body has no measurements.
         let no_body = was.iter().chain([&result]).all(|r| part_size(r).is_none())
             && was.iter().chain([&result]).any(has_standard_parts);
+        if at.faces_only
+            && let Some(measured) = imported(&result, &at.feature)
+        {
+            return Ok(measured);
+        }
         if at.faces_only || no_body {
             return Ok(Map::from_iter([("faces_made".into(), json!(faces_made))]));
         }
@@ -635,6 +644,7 @@ impl Gate {
             .map_err(|err| export_error(part, err))?;
         let mut outcome = Envelope::measured(&exported);
         outcome.affected = vec![part.to_string()];
+        outcome.warnings.extend(license_warning(state, part));
         Ok(outcome)
     }
 
@@ -762,6 +772,7 @@ impl Gate {
                 .warnings
                 .push(Warning::new("DOES_NOT_FIT").in_part(part).saying(problem));
         }
+        outcome.warnings.extend(license_warning(state, part));
         outcome.affected = vec![part.to_string()];
         // NF-12: the made_for line, and a warning, name the printer; an
         // imported printer's name came from a slicer's file.
@@ -938,6 +949,7 @@ impl Gate {
             .and_then(Value::as_array)
             .ok_or_else(|| broken("it has no `faces`".into()))?;
         let mut found: Vec<(f64, FoundFace)> = Vec::new();
+        let mut of_a_file = false;
         for entry in entries {
             let face = Listed::read(entry)
                 .ok_or_else(|| broken(format!("an entry lacks its name, kind or area: {entry}")))?;
@@ -950,6 +962,7 @@ impl Gate {
             if !face.matches(input) {
                 continue;
             }
+            of_a_file |= face.imported;
             let mut names: Vec<String> = aliases
                 .iter()
                 .filter(|(_, name)| *name == face.name)
@@ -972,9 +985,27 @@ impl Gate {
             found.retain(|(d, _)| *d <= nearest + NEAR_TIE_MM);
         }
         let mut faces: Vec<FoundFace> = found.into_iter().map(|(_, f)| f).collect();
+        // A scanned body has thousands of faces: the largest say where it is.
+        let left_out = if of_a_file {
+            faces.len().saturating_sub(FILE_FACES)
+        } else {
+            0
+        };
+        if left_out > 0 {
+            faces.sort_by(|a, b| b.area_mm2.total_cmp(&a.area_mm2));
+            faces.truncate(FILE_FACES);
+        }
         faces.sort_by(|a, b| a.name.cmp(&b.name));
         let mut outcome = Envelope::measured(&FoundFaces { faces });
         outcome.affected = vec![part.to_string()];
+        if left_out > 0 {
+            outcome
+                .warnings
+                .push(Warning::new("FACES_LEFT_OUT").in_part(part).saying(format!(
+                    "these are the {FILE_FACES} largest faces; {left_out} smaller ones match \
+                     too. Ask by surface, normal or near_mm for the one you need"
+                )));
+        }
         Ok(outcome)
     }
 
@@ -1102,7 +1133,32 @@ pub(crate) fn part_size(result: &Value) -> Option<(f64, Value)> {
     Some((volume, json!({ "min": min, "max": max, "size": size })))
 }
 
-/// Whether a rebuild placed standard parts (F-401).
+/// What a rebuild measured of the file that feature `id` brought in
+/// (F-700): its box where it stands, its solids and its faces. None for
+/// every other feature.
+fn imported(result: &Value, id: &str) -> Option<Map<String, Value>> {
+    let entry = result.get("standard_parts")?.get(id)?;
+    if !is_imported(entry) {
+        return None;
+    }
+    [
+        ("bbox_mm", "bbox_mm"),
+        ("solid_count", "solids"),
+        ("face_count", "faces"),
+    ]
+    .into_iter()
+    .map(|(measured, key)| Some((measured.to_string(), entry.get(key)?.clone())))
+    .collect()
+}
+
+/// Whether an entry of a rebuild's `standard_parts` is a file the user
+/// brought in, which stands among them (F-700).
+pub fn is_imported(entry: &Value) -> bool {
+    entry.get("imported").and_then(Value::as_bool) == Some(true)
+}
+
+/// Whether a rebuild placed standard parts (F-401), or a file the user
+/// brought in (F-700).
 fn has_standard_parts(result: &Value) -> bool {
     result
         .get("standard_parts")
@@ -1294,11 +1350,15 @@ struct Listed<'v> {
     distance: Option<f64>,
     /// Whether they are a standard part's, which is a reference (F-401).
     standard: bool,
+    /// Whether they are those of a file the user brought in, which is one
+    /// too (F-700).
+    imported: bool,
 }
 
 impl<'v> Listed<'v> {
     /// The entry's fields, or None when one is missing or malformed. Only
-    /// `facing`, `distance_mm` and `standard_part` may be absent.
+    /// `facing`, `distance_mm`, `standard_part` and `imported` may be
+    /// absent.
     fn read(entry: &'v Value) -> Option<Self> {
         let facing = match entry.get("facing") {
             None => None,
@@ -1308,16 +1368,18 @@ impl<'v> Listed<'v> {
             None => None,
             Some(v) => Some(v.as_f64()?),
         };
+        let flag = |key: &str| match entry.get(key) {
+            None => Some(false),
+            Some(v) => v.as_bool(),
+        };
         Some(Self {
             name: entry.get("name")?.as_str()?,
             kind: entry.get("kind")?.as_str()?,
             area: entry.get("area_mm2")?.as_f64()?,
             facing,
             distance,
-            standard: match entry.get("standard_part") {
-                None => false,
-                Some(v) => v.as_bool()?,
-            },
+            standard: flag("standard_part")?,
+            imported: flag("imported")?,
         })
     }
 
@@ -1335,11 +1397,11 @@ impl<'v> Listed<'v> {
     }
 
     /// Whether the name passes every filter the call gives. A standard
-    /// part's faces are listed only to a call that names the feature that
-    /// placed them: a screw's faces are no answer to a search for a face
-    /// to drill or to round (F-401).
+    /// part's and an imported file's faces are listed only to a call that
+    /// names the feature that placed them: a screw's faces are no answer to
+    /// a search for a face to drill or to round (F-401, F-700).
     fn matches(&self, input: &FindFacesInput) -> bool {
-        if self.standard && input.feature.is_none() {
+        if (self.standard || self.imported) && input.feature.is_none() {
             return false;
         }
         if let Some(feature) = &input.feature

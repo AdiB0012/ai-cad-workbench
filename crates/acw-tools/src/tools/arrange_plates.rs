@@ -1,5 +1,5 @@
 //! `arrange_plates@1`: lays several parts out on as few build plates as it
-//! finds, one target per plate (F-511; Appendix A, 2.37).
+//! finds, one target per plate (F-511; Appendix A, 2.38).
 
 use std::collections::BTreeSet;
 

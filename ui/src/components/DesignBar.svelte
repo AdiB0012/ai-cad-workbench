@@ -20,18 +20,18 @@
 
 <style>
   /* In the middle of the view where there is room, and never under the view
-     menu, which has the last column's least width. */
+     menu, which has the last column's least width: its longest name is
+     "Ansicht: Rechts". */
   .row {
     flex: none;
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto minmax(118px, 1fr);
+    grid-template-columns: minmax(0, 1fr) auto minmax(144px, 1fr);
   }
   .bar {
     grid-column: 2;
     pointer-events: auto;
     display: flex;
     flex-wrap: wrap;
-    gap: 2px;
     padding: 3px;
     background: var(--panel);
     border: 1px solid var(--border);
@@ -42,7 +42,7 @@
     display: flex;
     align-items: center;
     gap: 5px;
-    padding: 5px 6px;
+    padding: 5px;
   }
   .bar :global(.tb[aria-pressed='true']) {
     background: var(--accent-soft);
@@ -56,7 +56,7 @@
     color: inherit;
   }
   /* A narrow view keeps the names, as the mockup shows them. The German ones are longer. */
-  @container (min-width: 800px) {
+  @container (min-width: 880px) {
     .icon {
       display: flex;
     }
@@ -64,17 +64,23 @@
       display: none;
     }
   }
-  @container (min-width: 865px) {
+  @container (min-width: 975px) {
+    .bar:not(:lang(de)) {
+      gap: 2px;
+    }
     .bar:not(:lang(de)) :global(.tb) {
       padding: 5px 9px;
     }
   }
-  @container (min-width: 910px) {
+  @container (min-width: 1000px) {
     .icon:lang(de) {
       display: flex;
     }
   }
-  @container (min-width: 965px) {
+  @container (min-width: 1100px) {
+    .bar {
+      gap: 2px;
+    }
     .bar :global(.tb) {
       padding: 5px 9px;
     }

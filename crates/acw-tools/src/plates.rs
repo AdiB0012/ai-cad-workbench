@@ -23,6 +23,7 @@ use acw_print::packing::{Lying, Piece as Laid};
 use crate::envelope::{Outcome, Warning};
 use crate::error::{ErrorCode, ToolError};
 use crate::geometry::{Footprint, Gate, Run, lying, too_tall};
+use crate::references::is_reference;
 use crate::tools::arrange_plates::{ArrangePlatesInput, ArrangedPlates, PartCount, PlateCount};
 use crate::tools::change_plates::{ChangePlatesInput, ChangedPlates, PieceRef, PlacePiece, Placed};
 
@@ -84,6 +85,12 @@ struct Laying {
 }
 
 fn laying(gate: &mut Gate, model: &ProjectState, part: &str) -> Result<Laying, ToolError> {
+    if is_reference(model, part) {
+        let message = format!(
+            "{part:?} only holds a file to design around, and nothing of that is printed (F-704)"
+        );
+        return Err(ToolError::invalid("part", message).in_part(part));
+    }
     let (target_name, target) = Gate::target_of(model, part)?;
     let footprint = gate
         .footprint(model, part, Run::All)?

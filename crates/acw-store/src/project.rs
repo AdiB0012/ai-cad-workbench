@@ -5,8 +5,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use acw_core::{
-    Decision, Element, Placement, Plates, Prices, ProjectPlan, assembly, decisions, plates, prices,
-    project_plan, skeleton,
+    Blueprint, Decision, Element, Placement, Plates, Prices, ProjectPlan, ReferenceFile, assembly,
+    blueprint, decisions, plates, prices, project_plan, reference, skeleton,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -26,8 +26,9 @@ pub struct Manifest {
     pub name: String,
     /// The unit values are entered and shown in. Only `mm` in R1 (NF-21).
     pub units: String,
-    /// The project's scale factor for reference and body geometry. It is
-    /// used from R2 (F-103); components always keep their real size.
+    /// How large the project's reference and body geometry is beside the
+    /// real thing, 1/7 for a 1:7 car (F-103). Components always keep their
+    /// real size.
     #[serde(default = "one")]
     pub scale: f64,
     /// The default manufacturing target, by its name in `targets.lock`
@@ -69,6 +70,23 @@ struct TargetsLock {
 struct ComponentsLock {
     schema_version: u32,
     components: BTreeMap<String, serde_json::Value>,
+}
+
+/// `references.lock`: the files the project brought in, by their names in
+/// `references/` (F-700, F-709).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReferencesLock {
+    schema_version: u32,
+    files: BTreeMap<String, ReferenceFile>,
+}
+
+/// `blueprints.json`: the images laid on a plane, by id (F-704).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BlueprintsFile {
+    schema_version: u32,
+    blueprints: BTreeMap<String, Blueprint>,
 }
 
 /// `skeleton.json`: the project's named planes, axes and points (F-117).
@@ -360,6 +378,54 @@ impl Project {
         write_atomic(&path, &to_json(&path, &lock)?)
     }
 
+    /// What `references.lock` holds of each file the project brought in
+    /// (F-700, F-709). A project without the file has none.
+    pub fn read_references(&self) -> Result<BTreeMap<String, ReferenceFile>, Error> {
+        let path = self.root.join(layout::REFERENCES_LOCK);
+        let lock = read_versioned::<ReferencesLock>(&path, reference::SCHEMA_VERSION)?;
+        Ok(lock.map(|lock| lock.files).unwrap_or_default())
+    }
+
+    /// Write `references.lock`, pretty and with sorted keys, and the list of
+    /// the files git leaves out. A project gets them with its first file.
+    pub fn write_references(&self, files: BTreeMap<String, ReferenceFile>) -> Result<(), Error> {
+        let path = self.root.join(layout::REFERENCES_LOCK);
+        if files.is_empty() && !path.exists() {
+            return Ok(());
+        }
+        // Before the lock, so no moment has a file git may take that nobody
+        // said may be passed on.
+        let listed = files.iter().map(|(file, record)| (file.as_str(), record));
+        crate::references::write_ignore(&self.root, listed)?;
+        let lock = ReferencesLock {
+            schema_version: reference::SCHEMA_VERSION,
+            files,
+        };
+        write_atomic(&path, &to_json(&path, &lock)?)
+    }
+
+    /// The blueprints in `blueprints.json`, by id (F-704). A project
+    /// without the file has none.
+    pub fn read_blueprints(&self) -> Result<BTreeMap<String, Blueprint>, Error> {
+        let path = self.root.join(layout::BLUEPRINTS);
+        let file = read_versioned::<BlueprintsFile>(&path, blueprint::SCHEMA_VERSION)?;
+        Ok(file.map(|file| file.blueprints).unwrap_or_default())
+    }
+
+    /// Write `blueprints.json`, pretty and with sorted keys. A project gets
+    /// the file with its first blueprint.
+    pub fn write_blueprints(&self, blueprints: BTreeMap<String, Blueprint>) -> Result<(), Error> {
+        let path = self.root.join(layout::BLUEPRINTS);
+        if blueprints.is_empty() && !path.exists() {
+            return Ok(());
+        }
+        let file = BlueprintsFile {
+            schema_version: blueprint::SCHEMA_VERSION,
+            blueprints,
+        };
+        write_atomic(&path, &to_json(&path, &file)?)
+    }
+
     /// The skeleton in `skeleton.json`, by name (F-117). A project without
     /// the file, such as one from before it, has none.
     pub fn read_skeleton(&self) -> Result<BTreeMap<String, Element>, Error> {
@@ -554,10 +620,10 @@ impl Project {
                 ),
             ));
         }
-        if !(m.scale.is_finite() && m.scale > 0.0) {
+        if !reference::SCALES.contains(&m.scale) {
             return Err(invalid(
                 layout::PROJECT,
-                format!("scale {} must be above 0", m.scale),
+                format!("scale {} must be 0.001 to 100", m.scale),
             ));
         }
         if m.schema_version != SCHEMA_VERSION || self.params.schema_version != SCHEMA_VERSION {

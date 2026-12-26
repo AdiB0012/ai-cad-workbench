@@ -21,7 +21,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use acw_core::rebuild::lies;
-use acw_store::{files, layout};
+use acw_store::{files, layout, references};
 use acw_tools::geometry::{Aside, FileLabel, Method, Question};
 use acw_tools::tools::export::{Exported, Format, laid_tag};
 use acw_tools::tools::export_slicer_3mf;
@@ -522,7 +522,8 @@ pub struct WorkerGeometry {
     runtime: tokio::runtime::Handle,
     /// The project's `.cache/mesh/` folder, as text for the request.
     meshes: Option<String>,
-    /// The project's folder, whose `exports/` takes its exports (F-702).
+    /// The project's folder, whose `exports/` takes its exports (F-702) and
+    /// whose `references/` holds the files its imports name (F-700).
     project: Option<PathBuf>,
     /// While a stopped AI turn's call unwinds, calls fail at once instead of
     /// starting the worker again (F-209).
@@ -541,7 +542,7 @@ struct CheckWorker {
     /// As [`WorkerGeometry`]'s.
     meshes: Option<String>,
     /// The project's folder, whose cache takes the files for a slicer
-    /// (F-510).
+    /// (F-510), and whose `references/` holds the files its imports name.
     project: Option<PathBuf>,
 }
 
@@ -572,6 +573,7 @@ impl Aside for CheckWorker {
                 Err(err) => return Some(Err(err)),
             },
         };
+        let call = with_files(call, self.project.as_deref());
         let answer = self.runtime.block_on(async {
             let call = self.supervisor.call_with_retry(CHECKS, method, call);
             tokio::pin!(call);
@@ -685,6 +687,7 @@ impl WorkerGeometry {
                 method: method.into(),
             });
         }
+        let request = with_files(request, self.project.as_deref());
         let supervisor = &self.supervisor;
         let halt = self.halt.clone();
         self.runtime.block_on(async move {
@@ -958,6 +961,27 @@ pub fn with_meshes(request: &Value, folder: Option<&str>) -> Value {
         fields.insert("mesh_dir".into(), Value::from(folder));
     }
     out
+}
+
+/// The folders of the project at `root` where the worker finds the files an
+/// import names (F-700): `references/`, then the one where a file waits
+/// that is not the project's yet. One that is a link is left out, so a
+/// project that brings such a link along loses its imports and no more.
+pub fn files_dirs(root: &Path) -> Vec<String> {
+    [references::folder(root), references::waiting(root)]
+        .iter()
+        .filter(|dir| !std::fs::symlink_metadata(dir).is_ok_and(|there| there.is_symlink()))
+        .filter_map(|dir| mesh_dir_text(dir))
+        .collect()
+}
+
+/// `request` with those folders of the project at `root`. They are no part
+/// of what the gate keeps an answer by: a file never changes under its name.
+fn with_files(mut request: Value, root: Option<&Path>) -> Value {
+    if let (Some(root), Some(fields)) = (root, request.as_object_mut()) {
+        fields.insert("files_dirs".into(), Value::from(files_dirs(root)));
+    }
+    request
 }
 
 /// The tool error for a worker's failure (architecture, "Error codes"). A

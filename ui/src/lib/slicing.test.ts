@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { NotSlicedCode, SlicedPart } from './core';
 import { setLocale } from './i18n/index.svelte';
-import { difference, exactTime, filament, mayWork, money, printTime, slicedBy, sliceLine, sliceState, sliceTitle, supportText, whyNotSliced } from './slicing';
+import { difference, exactTime, filament, mayWork, money, plateFacts, printTime, slicedBy, sliceLine, sliceState, sliceTitle, supportText, whyNotSliced } from './slicing';
 
 const SLICED: SlicedPart = {
   time_s: 1188,
@@ -42,6 +42,17 @@ describe('what a part takes to print (F-510)', () => {
     );
     // A trace of support would read as 0.0 g of it.
     expect(sliceLine({ ...SLICED, support_grams: 0.04 })).toBe('19 min 48 s · 6.9 g');
+  });
+
+  it('says of a build plate what it is made of too (F-511)', () => {
+    expect(plateFacts({ ...SLICED, time_s: 11_549, grams: 46 }, 'PETG')).toBe('3 h 12 min · 46.0 g PETG');
+    const held = { ...SLICED, grams: 9.32, support_grams: 2.41, cost: { amount: 0.186, currency: 'EUR' } };
+    expect(plateFacts(held, 'PLA')).toBe('19 min 48 s · 9.3 g PLA with 2.4 g support · €0.19');
+    const why = (code: NotSlicedCode, of?: 'plate') => whyNotSliced({ code, slicer: 'Bambu Studio', detail: null }, of);
+    expect(why('failed', 'plate')).toBe('No print time: Bambu Studio could not slice the plate.');
+    expect(why('too_big', 'plate')).toBe('No print time: something is in the way on this plate.');
+    // What has nothing to do with the plate reads as it does for a part.
+    expect(why('no_printer', 'plate')).toBe(why('no_printer'));
   });
 
   it('names the slicer, its layers and the presets the user may pick otherwise', () => {

@@ -1,0 +1,141 @@
+{
+  "features": [
+    {
+      "body": "main",
+      "entities": [
+        {
+          "id": "outline.south",
+          "line": {
+            "from_mm": [
+              -30.0,
+              -20.0
+            ],
+            "to_mm": [
+              30.0,
+              -20.0
+            ]
+          }
+        },
+        {
+          "id": "outline.east",
+          "line": {
+            "from_mm": [
+              30.0,
+              -20.0
+            ],
+            "to_mm": [
+              30.0,
+              20.0
+            ]
+          }
+        },
+        {
+          "id": "outline.north",
+          "line": {
+            "from_mm": [
+              30.0,
+              20.0
+            ],
+            "to_mm": [
+              -30.0,
+              20.0
+            ]
+          }
+        },
+        {
+          "id": "outline.west",
+          "line": {
+            "from_mm": [
+              -30.0,
+              20.0
+            ],
+            "to_mm": [
+              -30.0,
+              -20.0
+            ]
+          }
+        }
+      ],
+      "hash": "1c961afc86fe1f213e61e4056ddff08af404fac2f58be5376f9fbe62449f24fd",
+      "id": "plate_outline",
+      "on": {
+        "offset_mm": 0.0,
+        "plane": "XY"
+      },
+      "type": "sketch"
+    },
+    {
+      "body": "main",
+      "direction": "normal",
+      "distance_mm": 5.0,
+      "hash": "4c78c05200996a7f32906ec15d4fd060a569d9410dd1760bea235e833cd984ba",
+      "id": "plate",
+      "operation": "new",
+      "profile": "plate_outline",
+      "type": "extrude"
+    },
+    {
+      "at_mm": [
+        10.0,
+        0.0
+      ],
+      "file": "4c13b192e9de9955e5f04619261cccd9a6e08049841d82848c9001b374e4111b.step",
+      "hash": "e4fbcc3ea1d284eb64bdd4ae2963de8f1cab0cc3dcf3d641bb81dfd2d376816f",
+      "id": "motor",
+      "offset_mm": 0.0,
+      "on": {
+        "expect": "one",
+        "face": "plate.end"
+      },
+      "origin": "base",
+      "reverse": false,
+      "scale": 1.0,
+      "turn_deg": 45.0,
+      "type": "import",
+      "up": "+Z"
+    },
+    {
+      "body": "main",
+      "entities": [
+        {
+          "circle": {
+            "centre_mm": [
+              10.0,
+              0.0
+            ],
+            "d_mm": 20.0
+          },
+          "id": "rim"
+        },
+        {
+          "circle": {
+            "centre_mm": [
+              10.0,
+              0.0
+            ],
+            "d_mm": 5.0
+          },
+          "id": "bore"
+        }
+      ],
+      "hash": "8796616a17d3bc2be2df6268aa058f378737e934c38afe7f35cc19128cdcc64b",
+      "id": "cap_outline",
+      "on": {
+        "expect": "one",
+        "face": "motor.face[4]"
+      },
+      "type": "sketch"
+    },
+    {
+      "body": "cap",
+      "direction": "normal",
+      "distance_mm": 2.0,
+      "hash": "bee515bb83ce57a2e1354d6653cbb41a1abcc6f834b743f4febdc0c07e85ba6b",
+      "id": "cap",
+      "operation": "new",
+      "profile": "cap_outline",
+      "type": "extrude"
+    }
+  ],
+  "part": "mount"
+}

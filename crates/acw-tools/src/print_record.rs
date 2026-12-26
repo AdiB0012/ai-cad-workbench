@@ -1,6 +1,6 @@
 //! `record_print@1` and `record_plate@1`: the user's word that a part, or
 //! every part on a build plate, was printed (F-903, F-900, F-511; Appendix A,
-//! 2.16 and 2.37).
+//! 2.16 and 2.38).
 //!
 //! The record holds the part's version as the model has it now, the
 //! target the part is made for with every value `targets.lock` pins, the

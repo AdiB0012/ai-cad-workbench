@@ -13,6 +13,7 @@
   import { planLocked } from '../lib/plan-actions';
   import { aboutProject, pageParts, progressOf } from '../lib/plan-page';
   import { addItem, planOf, toBeBuilt, type PlanChange } from '../lib/project-plan';
+  import { ownParts } from '../lib/references';
   import { nameOf } from '../lib/rename';
   import type { Actions } from '../lib/actions';
   import { panelRoom, type View } from '../lib/view.svelte';
@@ -35,7 +36,7 @@
   const parts = $derived(pageParts(shown, core.parts));
   const progress = $derived(progressOf(parts));
   /** The parts that the plan does not name; all of them, while there is no plan. */
-  const outside = $derived(empty ? core.parts.map((part) => part.id) : shown.unplanned);
+  const outside = $derived(empty ? ownParts(core).map((part) => part.id) : shown.unplanned);
   const open = $derived(plan.questions.filter((q) => !q.answer).length);
   /** What the assistant beside the page takes of the window. */
   const beside = $derived(

@@ -26,8 +26,9 @@
   const value = $derived(t('viewport.sectionValue', { value: (section?.at ?? 0).toFixed(2) }));
   const named = $derived(things.length > MOST + 1 ? things.slice(0, MOST) : things);
 
-  /** The swatch as the view fills the cut: its colour with the lines across it. */
-  function swatch({ paint: { color, hatch } }: CutThing): string {
+  /** The swatch as the view fills the cut: its colour with the lines across it, or empty where the cut has no inside. */
+  function swatch({ paint: { color, hatch, open } }: CutThing): string {
+    if (open) return '';
     // A gradient runs across its stripes, clockwise from the top.
     const angle = 180 - HATCHES[hatch]!;
     return `background: repeating-linear-gradient(${angle}deg, color-mix(in srgb, var(--cut-line) 55%, var(--cut-${color})) 0 1px, var(--cut-${color}) 1px 4px)`;

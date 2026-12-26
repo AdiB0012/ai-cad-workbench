@@ -19,6 +19,7 @@ use super::checks::Failed;
 use super::{FileLabel, Gate, Run, ToSlice};
 use crate::envelope::{Outcome, Warning};
 use crate::error::{ErrorCode, ToolError};
+use crate::references::license_warning;
 use crate::tools::export::VERSION_DIGITS;
 use crate::tools::export_plate::{ExportedPlate, TOO_NEAR};
 use crate::tools::export_slicer_3mf;
@@ -368,6 +369,8 @@ impl Gate {
         }
         let mut parts: Vec<String> = plate.pieces.iter().map(|p| p.piece.part.clone()).collect();
         parts.dedup();
+        let licenses = parts.iter().filter_map(|part| license_warning(state, part));
+        outcome.warnings.extend(licenses);
         outcome.affected = parts;
         // NF-12: the made_for line names the printer, whose name came from a
         // slicer's file when it is an imported one.

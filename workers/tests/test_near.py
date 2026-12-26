@@ -1,0 +1,78 @@
+"""The distance between triangles and exact shapes (F-109, F-704), against
+the kernel's own."""
+
+from __future__ import annotations
+
+import math
+
+import numpy as np
+import pytest
+from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeEdge
+from OCP.BRepExtrema import BRepExtrema_DistShapeShape
+from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeSphere
+from OCP.gp import gp_Pnt
+
+from acw_geometry import near
+
+
+def random_pairs(seed: int, count: int = 300) -> tuple[near.Floats, near.Floats]:
+    rng = np.random.default_rng(seed)
+    a = rng.uniform(-1, 1, (count, 3, 3))
+    b = rng.uniform(-1, 1, (count, 3, 3)) + rng.uniform(-1.5, 1.5, (count, 1, 3))
+    return a, b
+
+
+def by_kernel(a: near.Floats, b: near.Floats) -> list[float]:
+    return [BRepExtrema_DistShapeShape(near._shape_of(x), near._shape_of(y)).Value()
+            for x, y in zip(a, b, strict=True)]
+
+
+@pytest.mark.parametrize("flatten", ["triangles", "segments", "points"])
+def test_each_pair_is_as_far_apart_as_the_kernel_says(flatten: str) -> None:
+    a, b = random_pairs(1)
+    if flatten == "segments":
+        a[:, 2] = a[:, 1]
+    elif flatten == "points":
+        a[:] = a[:, :1]
+    assert near._apart(a, b) == pytest.approx(by_kernel(a, b), abs=1e-12)
+
+
+def test_the_nearest_of_many_is_found() -> None:
+    a, b = random_pairs(2)
+    b = b + (0.0, 0.0, 4.0)
+    every = near._apart(np.repeat(a, len(b), axis=0), np.tile(b, (len(a), 1, 1)))
+    assert near.between(a, b) == pytest.approx(every.min(), abs=1e-12)
+    best, close = near.nearest(a, b, 0.5)
+    each = every.reshape(len(a), len(b)).min(axis=1)
+    assert sorted(close) == np.flatnonzero(each <= best + 0.5).tolist()
+    assert (np.diff(each[close]) >= 0).all()
+
+
+def ball(x: float, radius: float) -> near.Floats:
+    return near._standing_for(BRepPrimAPI_MakeSphere(gp_Pnt(x, 1, 2), radius).Shape())
+
+
+def test_two_balls_are_as_far_apart_as_their_middles_say() -> None:
+    gap = 17.0 - 15.0
+    assert near.between(ball(0, 10), ball(17, 5)) == pytest.approx(gap, abs=2 * near.STRAY_MM)
+    exact = BRepPrimAPI_MakeSphere(gp_Pnt(17, 1, 2), 5).Face()
+    # One side is exact now, so only the other one's triangles stray.
+    assert near.to_shape(ball(0, 10), exact) == pytest.approx(gap, abs=near.STRAY_MM)
+
+
+def test_surfaces_that_cross_have_no_gap() -> None:
+    assert near.between(ball(0, 10), ball(12, 5)) == 0.0
+
+
+def test_an_edge_counts_as_a_shape() -> None:
+    top = near._standing_for(BRepPrimAPI_MakeBox(gp_Pnt(0, 0, 0), gp_Pnt(10, 10, 2)).Shape())
+    line = BRepBuilderAPI_MakeEdge(gp_Pnt(-5, 5, 6), gp_Pnt(15, 5, 6)).Edge()
+    assert near.to_shape(top, line) == pytest.approx(4.0, abs=1e-9)
+
+
+def test_the_distance_from_a_point_and_the_area() -> None:
+    a, _ = random_pairs(3)
+    at = [2.0, 0.5, -1.0]
+    points = np.broadcast_to(np.array(at), (len(a), 3, 3))
+    assert near.from_point(at, a) == pytest.approx(near._apart(points, a), abs=1e-12)
+    assert near.area(ball(0, 10)) == pytest.approx(4 * math.pi * 100, rel=0.01)

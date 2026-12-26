@@ -31,6 +31,7 @@ import type {
   Bought,
   FixesView,
   History,
+  ImportsView,
   ParameterView,
   PartChecks,
   PartMesh,
@@ -48,6 +49,7 @@ import type {
   ModelsView,
   PartView,
   Patch,
+  PickedFile,
   Piece,
   OnPlate,
   PanelView,
@@ -133,6 +135,8 @@ export class CoreState {
   plan = $state<ProjectPlanView>({ items: [], questions: [], next: [], unplanned: [] });
   /** What the user decided for the whole project (F-212): the core's decisions slice. */
   decisions = $state.raw<DecisionView[]>([]);
+  /** The files the user brought in, the blueprints and the project's scale (F-700, F-709, F-103): the core's imports slice. */
+  imports = $state.raw<ImportsView>({ one_to: 1, files: [], blueprints: [] });
   history = $state<History>({ undo: [], redo: [], stamp: 0, reading: false });
   /** Every change, print and export of the project, in all its sessions (F-213). The History tab brings it up to date. */
   readonly timeline = new Timeline((since) => this.core.invoke('history_read', { since }));
@@ -428,6 +432,7 @@ export class CoreState {
     if (set.shopping !== undefined) this.shopping = set.shopping;
     if (set.plan !== undefined) this.plan = set.plan;
     if (set.decisions !== undefined) this.decisions = set.decisions;
+    if (set.imports !== undefined) this.imports = set.imports;
     if (set.history !== undefined) this.history = set.history;
     if (set.recovery !== undefined) this.recovery = set.recovery;
     if (set.meshes !== undefined) this.meshes = set.meshes;
@@ -645,6 +650,11 @@ export class CoreState {
    */
   loadMesh(handle: string): Promise<ArrayBuffer> {
     return this.core.mesh(handle);
+  }
+
+  /** The image `file` of a blueprint (F-700). */
+  loadImage(file: string): Promise<Blob> {
+    return this.core.image(file);
   }
 
   /**
@@ -1376,6 +1386,16 @@ export class CoreState {
       this.failed(err);
       return false;
     }
+  }
+
+  /**
+   * Lets the user pick a file to bring in, which the core reads and looks at
+   * (F-700). `null` when they cancel, or why it cannot come in: the form
+   * says so itself. It skips the queue, as the picker stays open for as long
+   * as the user likes.
+   */
+  pickImport(title: string, filter: string): Promise<PickedFile | null | Failure> {
+    return this.answered(this.core.invoke('import_pick', { title, filter }));
   }
 
   /**

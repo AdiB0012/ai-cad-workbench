@@ -289,7 +289,7 @@ fn twelve_parts_of_a_car_lie_on_plates_as_the_file_has_them() {
         }
     }
     let count = |part: &str| {
-        let pieces = all.iter().flat_map(|plate| shown(plate));
+        let pieces = all.iter().flat_map(shown);
         pieces.filter(|(own, _)| own == part).count()
     };
     assert_eq!((count("wheel"), count("nose")), (4, 1));
@@ -301,7 +301,7 @@ fn twelve_parts_of_a_car_lie_on_plates_as_the_file_has_them() {
     // The end plate lies on its side, so it is 40 mm deep and not 3 mm.
     let (_, endplate) = all
         .iter()
-        .flat_map(|plate| shown(plate))
+        .flat_map(shown)
         .find(|(part, _)| part == "endplate")
         .unwrap();
     let mut lengths = endplate.map(|[from, to]| (to - from).round());

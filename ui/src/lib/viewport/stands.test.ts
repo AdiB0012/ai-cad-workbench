@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import type { OnPlate, PartMesh, PlaceChange, PlaceView, Pose } from '../core';
+import type { OnPlate, PartMesh, PieceView, PlaceChange, PlaceView, Pose } from '../core';
 import type { LoadedBody } from './loader';
-import { analyzeGhost, analyzeStands, ghostOf, hiddenKeys, piecesOf, plateGhost, plateStands, replacedBy, sceneBodies, standsOf } from './stands';
+import { analyzeGhost, analyzeStands, ghostOf, hiddenKeys, piecesOf, pieceStands, plateGhost, plateStands, replacedBy, sceneBodies, standsOf } from './stands';
 
 const at = (x: number): Pose => ({ rotation: [[1, 0, 0], [0, 1, 0], [0, 0, 1]], move_mm: [x, 0, 0] });
 
@@ -48,6 +48,22 @@ describe('where the parts stand in the view (F-111)', () => {
     const body = { part: 'wheel', handle: 'w', mesh: {}, waiting: true, standard: false } as LoadedBody;
     const bodies = sceneBodies(standsOf('assemble', MESHES, PLACES), [body]);
     expect(bodies.map((b) => [b.key, b.waiting, b.pose?.move_mm[0]])).toEqual([['wheel_l|w', true, 1], ['wheel_r|w', true, 2]]);
+  });
+});
+
+describe('the pieces on a build plate (F-511)', () => {
+  const piece = (part: string, copy: number, pose: Pose | null) => ({ part, copy, pose, at_mm: [0, 0], size_mm: null, turn_deg: 0, in_the_way: [] }) as PieceView;
+
+  it('stand where they lie there, each with a key of its own', () => {
+    const wheel = mesh('wheel', 'w');
+    wheel.bodies.push({ ...wheel.bodies[0]!, body: 'bearing', handle: 'b', standard_part: true });
+    const stands = pieceStands([wheel, mesh('nose', 'n')], [piece('wheel', 1, at(3)), piece('wheel', 2, at(70)), piece('nose', 1, null), piece('gone', 1, at(1))]);
+    // The bearing is bought; the nose does not lie anywhere, and the last part has no mesh.
+    expect(stands.map((s) => [s.key, s.pose?.move_mm[0], s.piece])).toEqual([
+      ['piece|wheel|1|w', 3, { part: 'wheel', copy: 1 }],
+      ['piece|wheel|2|w', 70, { part: 'wheel', copy: 2 }],
+    ]);
+    expect(hiddenKeys(stands, new Set(['wheel']))).toEqual(['piece|wheel|1|w', 'piece|wheel|2|w']);
   });
 });
 

@@ -10,6 +10,9 @@ A plane may leave several lines on one face, as on the wall of a hole that is
 cut lengthwise. The one nearest to the click counts, and all of it: the kernel
 gives a line in pieces where it crosses the seam of a round face, and the
 window draws it as one.
+
+A face of an STL file has no more than its triangles (F-704). The plane leaves
+a row of points on them, and what they run along is the line.
 """
 
 from __future__ import annotations
@@ -17,16 +20,20 @@ from __future__ import annotations
 import math
 from collections.abc import Sequence
 
+import numpy as np
+from numpy.typing import NDArray
 from OCP.BRepAdaptor import BRepAdaptor_Curve, BRepAdaptor_Surface
 from OCP.BRepAlgoAPI import BRepAlgoAPI_Section
 from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace, BRepBuilderAPI_MakeVertex
 from OCP.BRepExtrema import BRepExtrema_DistShapeShape
-from OCP.GeomAbs import GeomAbs_Line, GeomAbs_Plane
+from OCP.GeomAbs import GeomAbs_Cylinder, GeomAbs_Line, GeomAbs_Plane
 from OCP.gp import gp_Dir, gp_Pln, gp_Pnt
 from OCP.TopoDS import TopoDS_Edge, TopoDS_Face
 
 from acw_geometry.naming import edges_of
 from acw_geometry.placing import SAME_POINT_MM, SAME_WAY_RAD, edge_place, same_place
+
+Floats = NDArray[np.float64]
 
 # A normal shorter than this has no direction.
 SHORTEST = 1e-6
@@ -82,6 +89,81 @@ def line_on(faces: Sequence[TopoDS_Face], at_mm: Sequence[float], normal: Sequen
         line += [piece for piece, near in zip(rest, joined, strict=True) if near]
         rest = [piece for piece, near in zip(rest, joined, strict=True) if not near]
     return line, face
+
+
+def row_on(triangles: Floats, at_mm: Sequence[float], normal: Sequence[float]) -> Floats | None:
+    """The points, in order, of the line that the plane through `at_mm`, square
+    to `normal`, leaves on `triangles`: the line nearest to `at_mm`, or None
+    when the plane goes past them or they lie on it. A closed line ends at the
+    point it starts from."""
+    at, way = np.asarray(at_mm, dtype=np.float64), np.asarray(normal, dtype=np.float64)
+    above = (triangles - at) @ (way / np.linalg.norm(way))
+    if np.abs(above).max(initial=0.0) <= SAME_POINT_MM:
+        return None
+    cut = np.flatnonzero((above >= 0).any(axis=1) & (above < 0).any(axis=1))
+    # Where the plane crosses the sides of the triangles: two of each. A side
+    # that two triangles share gives both of them the same point, since it is
+    # always worked out from the end below the plane to the one above it.
+    ends: list[tuple[bytes, bytes]] = []
+    where: dict[bytes, Floats] = {}
+    for corners, high in zip(triangles[cut], above[cut], strict=True):
+        pair = []
+        for i, j in ((0, 1), (1, 2), (2, 0)):
+            if (high[i] >= 0) == (high[j] >= 0):
+                continue
+            low, up = (i, j) if high[i] < 0 else (j, i)
+            key = corners[low].tobytes() + corners[up].tobytes()
+            where[key] = corners[low] + (corners[up] - corners[low]) * (
+                high[low] / (high[low] - high[up]))
+            pair.append(key)
+        ends.append((pair[0], pair[1]))
+    if not ends:
+        return None
+    a, b = (np.array([where[end[i]] for end in ends]) for i in (0, 1))
+    along = b - a
+    share = np.clip(((at - a) * along).sum(axis=1)
+                    / np.maximum((along * along).sum(axis=1), 1e-300), 0.0, 1.0)
+    first = int(np.argmin(np.linalg.norm(a + along * share[:, None] - at, axis=1)))
+    beside: dict[bytes, list[int]] = {}
+    for i, end in enumerate(ends):
+        for key in end:
+            beside.setdefault(key, []).append(i)
+
+    def walk(key: bytes) -> list[bytes]:
+        """From one end of the first piece to where the line ends, or round."""
+        line, piece = [key], first
+        while len(beside[key]) == 2:
+            piece = next(i for i in beside[key] if i != piece)
+            if piece == first:
+                break
+            key = next(end for end in ends[piece] if end != key)
+            line.append(key)
+        return line
+
+    one = walk(ends[first][1])
+    line = [ends[first][0], *one] if one[-1] == ends[first][0] else [
+        *reversed(walk(ends[first][0])), *one]
+    points = np.array([where[key] for key in line])
+    # The plane may go through a corner of many triangles: one point.
+    apart = np.linalg.norm(np.diff(points, axis=0), axis=1) > SAME_POINT_MM
+    kept = points[np.append(True, apart)]
+    if line[0] == line[-1]:
+        kept[-1] = points[0]
+    return kept if len(kept) > 1 else None
+
+
+def rounded(row: Floats, face: TopoDS_Face) -> Floats:
+    """The points of `row` on the cylinder that the triangles of `face` fit:
+    the plane also cuts the middle of a triangle, which lies a little inside."""
+    surface = BRepAdaptor_Surface(face)
+    if surface.GetType() != GeomAbs_Cylinder:
+        return row
+    axis, radius = surface.Cylinder().Axis(), surface.Cylinder().Radius()
+    at = np.array([axis.Location().X(), axis.Location().Y(), axis.Location().Z()])
+    way = np.array([axis.Direction().X(), axis.Direction().Y(), axis.Direction().Z()])
+    foot = at + np.outer((row - at) @ way, way)
+    out = row - foot
+    return foot + out * (radius / np.linalg.norm(out, axis=1))[:, None]
 
 
 def _lies_on(face: TopoDS_Face, plane: gp_Pln) -> bool:

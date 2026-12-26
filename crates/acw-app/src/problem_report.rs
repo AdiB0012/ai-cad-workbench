@@ -647,6 +647,10 @@ mod tests {
             "notes/logs/kept.md",
             "photo.png",
             "motor.STEP",
+            "references.lock",
+            "references/4c13.step",
+            "references/.gitattributes",
+            "references/.gitignore",
         ] {
             write(root, name, "12345");
         }
@@ -660,11 +664,17 @@ mod tests {
                 "notes/logs/kept.md",
                 "parts/plate.feat.json",
                 "parts/plate.py",
-                "project.toml"
+                "project.toml",
+                // What the user noted about a file comes along, the file not:
+                // its license may forbid to pass it on (F-709).
+                "references.lock"
             ]
         );
-        assert_eq!(found.bytes, 20);
-        assert_eq!(found.left_out, ["motor.STEP", "photo.png"]);
+        assert_eq!(found.bytes, 25);
+        assert_eq!(
+            found.left_out,
+            ["motor.STEP", "photo.png", "references/4c13.step"]
+        );
         assert_eq!(project_files(&root.join("nothing")), Found::default());
     }
 

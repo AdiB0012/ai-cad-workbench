@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { HistoryEntry, HistoryWhat } from './core';
-import { changedBy, dayOf, detail, fate, listed, maker, partsIn, said } from './history';
+import { changedBy, dayOf, detail, fate, listed, maker, partsIn, printFailed, said } from './history';
 import { setLocale } from './i18n/index.svelte';
 
 const PLAIN = { at: '2026-12-19T11:40:00Z', by: 'hand', label: '', parts: [], parameters: [], step: null, undone: null, lost: false, chat: null } as const;
@@ -55,6 +55,20 @@ describe('the history list', () => {
       expect(said(one)).toBe(words);
       expect(detail(one)).toBe(beside);
     }
+  });
+
+  it('counts the pieces of a print, and of a whole build plate (F-511)', () => {
+    const print = (result: 'ok' | 'failed', pieces: number | null) => entry(1, {}, { kind: 'print', result, note: null, version: '1f', pieces });
+    expect([print('ok', 1), print('ok', 4), print('failed', 2)].map(said)).toEqual(['Printed', 'Printed 4 pieces', '2 pieces failed']);
+
+    const good = { part: 'wheel', result: 'ok', pieces: 3, version: '1f' } as const;
+    const bad = { ...good, result: 'failed', pieces: 1 } as const;
+    const plate = (...prints: (typeof good | typeof bad)[]) => entry(1, {}, { kind: 'plate', plate: 2, prints: [...prints], note: 'One came loose' });
+    const all = [plate(good), plate(good, bad), plate(bad)];
+    expect(all.map(said)).toEqual(['Plate 2 printed', 'Plate 2 printed, 1 of 4 pieces failed', 'Plate 2: the print failed']);
+    expect(all.map(printFailed)).toEqual([false, true, true]);
+    expect(all.map(detail)).toEqual(['One came loose', 'One came loose', 'One came loose']);
+    expect([print('ok', 1), print('failed', null), entry(1)].map(printFailed)).toEqual([false, true, false]);
   });
 
   it('says what became of a step the model does not hold', () => {

@@ -11,6 +11,7 @@ import { partName } from './names.svelte';
 import { freePlate, holds, leftOver, openPieces, pickedPiece, pieceKey, piecesOf, pieceName, plateKey, plateNumbered } from './plates';
 import { partOnPlate, plateShown } from './print-prep';
 import { openInSlicerText, pickSlicer } from './project-actions';
+import { isReference } from './references';
 import type { View } from './view.svelte';
 
 const waits = (core: CoreState): MessageKey | null => (core.pendingChange === null ? null : 'design.waiting');
@@ -124,6 +125,7 @@ export function registerPlateActions(actions: Actions, core: CoreState, view: Vi
   const cannotPut = (): MessageKey | null => {
     const part = alone();
     if (view.mode !== 'print' || part === null) return 'plates.whyPickPart';
+    if (isReference(part)) return 'reference.partTitle';
     if (piecesOf(core, part.id) === null) return 'plates.whyNoTarget';
     return waits(core);
   };

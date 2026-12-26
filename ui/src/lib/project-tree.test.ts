@@ -105,7 +105,8 @@ describe('a picked feature', () => {
 
 describe('the sections', () => {
   it('fold by actions, and open what is out of sight', async () => {
-    const { state, view } = await start('/projects/hinges');
+    // The one with imported files has every section.
+    const { state, view } = await start('/projects/traced');
     const actions = new Actions();
     registerTreeActions(actions, state, view);
     for (const section of TREE_SECTIONS) {
@@ -121,6 +122,14 @@ describe('the sections', () => {
     expect(view.closed.size).toBe(0);
   });
 
+  it('leave out the imported files where there are none', async () => {
+    const { state, view } = await start('/projects/hinges');
+    const actions = new Actions();
+    registerTreeActions(actions, state, view);
+    expect(actions.isEnabled('tree.section.imports')).toBe(false);
+    expect(actions.isEnabled('tree.section.parts')).toBe(true);
+  });
+
   it('open for what is shown in them', () => {
     const view = new View();
     for (const section of TREE_SECTIONS) view.fold(section, true);
@@ -129,6 +138,6 @@ describe('the sections', () => {
     view.show({ parameter: 'wall' });
     expect(view.closed.has('parameters')).toBe(false);
     view.show({ part: 'mount', print: 1 });
-    expect([...view.closed]).toEqual(['parts', 'components', 'decisions']);
+    expect([...view.closed]).toEqual(['parts', 'components', 'imports', 'decisions']);
   });
 });

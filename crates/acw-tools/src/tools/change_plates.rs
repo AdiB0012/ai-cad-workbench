@@ -1,5 +1,5 @@
 //! `change_plates@1`: the user moves a piece on its plate or to another
-//! one, turns it, takes it off, or locks a plate (F-511; Appendix A, 2.37).
+//! one, turns it, takes it off, or locks a plate (F-511; Appendix A, 2.38).
 
 use acw_core::plates;
 use schemars::JsonSchema;

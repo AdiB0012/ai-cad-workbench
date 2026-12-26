@@ -163,6 +163,8 @@ def _gone(state: Replay, name: str) -> str:
             return f"its faces were removed by feature {body.names.lost[name]!r}"
     if any(name in held.names.faces for held in state.standard.values()):
         return "it is a face of a standard part, which is not printed with the part"
+    if name.partition(".")[0] in state.imported:
+        return "it is a face of an imported file, which is not printed with the part"
     return "no feature made a face with this name"
 
 

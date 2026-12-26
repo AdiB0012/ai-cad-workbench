@@ -40,6 +40,19 @@ struct Worker {
 impl Geometry for Worker {
     fn rebuild_part(&mut self, request: &Value) -> Result<Value, ToolError> {
         let part = request["part"].as_str().unwrap();
+        let features = request["features"].as_array().unwrap();
+        let mut beside = json!({});
+        for import in features.iter().filter(|f| f["type"] == "import") {
+            beside[import["id"].as_str().unwrap()] = json!({
+                "imported": true, "solids": 1, "faces": 6, "names": {}, "frames": {},
+                "bbox_mm": { "min": [0.0, 0.0, 0.0], "max": [28.0, 28.0, 30.0],
+                             "size": [28.0, 28.0, 30.0] },
+            });
+        }
+        // A part that holds nothing else prints nothing.
+        if features.iter().all(|f| f["type"] == "import") {
+            return Ok(json!({ "features": [], "bodies": {}, "standard_parts": beside }));
+        }
         let number = |at: &str| request.pointer(at).and_then(Value::as_f64).unwrap();
         let x = number("/features/0/entities/0/circle/d_mm");
         let y = if part.starts_with("bar") { x / 2.0 } else { x };
@@ -47,10 +60,11 @@ impl Geometry for Worker {
         if z > 900.0 {
             return Err(ToolError::new(ErrorCode::KernelFailed, "it fails").at_feature("body"));
         }
-        Ok(json!({ "features": [], "bodies": { "main": {
+        let main = json!({
             "volume_mm3": x * y * z,
             "bbox_mm": { "min": [0.0, 0.0, 0.0], "max": [x, y, z] },
-        } } }))
+        });
+        Ok(json!({ "features": [], "standard_parts": beside, "bodies": { "main": main } }))
     }
 
     fn check(&mut self, request: &Value) -> Result<Value, ToolError> {
@@ -666,6 +680,75 @@ fn a_plate_goes_out_as_one_file() {
     );
     let moved = done(&mut path, "export_plate", json!({ "plate": 1 }));
     assert_ne!(moved.measure["version"], json!(version));
+}
+
+/// NF-19: a refusal names its reason, so the window can say it in the user's
+/// language.
+#[test]
+fn a_refusal_says_why_as_data() {
+    let (mut path, _) = project(&[("cube", 200.0, 40.0), ("tower", 50.0, 400.0)]);
+    arrange(&mut path, &[("cube", 1)]);
+    let mut why = |lock: bool, place: Value| {
+        done(
+            &mut path,
+            "change_plates",
+            json!({ "lock": { "plate": 1, "locked": lock } }),
+        );
+        let input = json!({ "place": place });
+        let refused = hand(&mut path, "change_plates", input).error.unwrap();
+        serde_json::to_value(&refused.why).unwrap()
+    };
+    let second = json!({ "part": "cube", "plate": 1 });
+    assert_eq!(
+        why(false, second.clone()),
+        json!({ "kind": "plate_full", "plate": 1 })
+    );
+    assert_eq!(
+        why(true, second),
+        json!({ "kind": "plate_locked", "plate": 1 })
+    );
+    assert_eq!(
+        why(false, json!({ "part": "tower" })),
+        json!({ "kind": "fits_no_plate" })
+    );
+}
+
+/// F-704, F-709: a file to design around is not printed, so it goes on no
+/// plate. A part that is designed with one goes there, and the plate's file
+/// says that the license does not let the user pass that file on.
+#[test]
+fn a_file_to_design_around_lies_on_no_plate() {
+    const FILE: &str = "5e884898da28047151d0e56f8dc6292773603d0d6aabbdd62a11ef721d1542d8.step";
+    let (mut path, _) = project(&[("cube", 40.0, 40.0)]);
+    done(&mut path, "create_part", json!({ "part": "motor" }));
+    done(
+        &mut path,
+        "keep_reference",
+        json!({ "file": FILE, "name": "motor.step", "bytes": 1200, "may_share": false }),
+    );
+    for part in ["motor", "cube"] {
+        let import = json!({ "part": part, "id": "motor_model", "intent": "To design around",
+                             "file": FILE, "on": { "plane": "XY" } });
+        done(&mut path, "add_import", import);
+    }
+    for (tool, input) in [
+        (
+            "arrange_plates",
+            json!({ "pieces": [{ "part": "motor", "count": 1 }] }),
+        ),
+        ("change_plates", json!({ "place": { "part": "motor" } })),
+    ] {
+        let (_, message) = refused(&mut path, tool, input);
+        assert!(message.contains("nothing of that is printed"), "{message}");
+    }
+    arrange(&mut path, &[("cube", 1)]);
+    let file = done(&mut path, "export_plate", json!({ "plate": 1 }));
+    let warned: Vec<_> = file
+        .warnings
+        .iter()
+        .map(|w| (&*w.code, w.part.as_deref()))
+        .collect();
+    assert_eq!(warned, [("REFERENCE_LICENSE", Some("cube"))]);
 }
 
 /// A part that grew where it lies runs into its neighbour: the window says

@@ -195,6 +195,7 @@ pub enum Section {
     Features,
     Prints,
     Parameters,
+    Imports,
     Decisions,
 }
 

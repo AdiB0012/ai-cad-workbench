@@ -9,6 +9,9 @@ dependencies = [
     "build123d==0.13.0",
     # Packs display meshes (mesh.py). Already in the runtime through build123d.
     "numpy==2.5.5",
+    # Finds the faces of STL files and the distances to them (stl.py, near.py),
+    # BSD 3-Clause. Already in the runtime through build123d.
+    "scipy==1.18.1",
     # Writes 3MF files (export.py), BSD 2-Clause. Already in the runtime
     # through build123d, with the same marker: Linux on ARM gets py-lib3mf,
     # which no installer of this app targets.

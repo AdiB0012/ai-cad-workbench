@@ -1,5 +1,5 @@
 //! `export_plate@1`: one 3MF for a slicer with every piece of a build plate
-//! where the app shows it (F-511, F-509; Appendix A, 2.37).
+//! where the app shows it (F-511, F-509; Appendix A, 2.38).
 //!
 //! As `export_slicer_3mf@1` it is a standard 3MF: the user picks the
 //! printer, the filament and the settings in the slicer.

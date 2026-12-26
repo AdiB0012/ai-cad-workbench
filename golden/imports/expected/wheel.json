@@ -1,0 +1,41 @@
+{
+  "bodies": {},
+  "features": [
+    {
+      "faces_made": [],
+      "id": "tyre"
+    }
+  ],
+  "part": "wheel",
+  "references": [],
+  "standard_parts": {
+    "tyre": {
+      "bbox_mm": {
+        "max": [
+          47.142859,
+          0.0,
+          47.131321
+        ],
+        "min": [
+          -47.096717,
+          -42.857145,
+          -47.131321
+        ],
+        "size": [
+          94.239576,
+          42.857145,
+          94.262642
+        ]
+      },
+      "faces": 4,
+      "imported": true,
+      "names": {
+        "tyre.face[1]": 1,
+        "tyre.face[2]": 1,
+        "tyre.face[3]": 1,
+        "tyre.face[4]": 1
+      },
+      "solids": 0
+    }
+  }
+}

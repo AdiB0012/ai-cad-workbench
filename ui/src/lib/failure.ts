@@ -52,6 +52,16 @@ export const REFUSED = [
   'too_many_images',
   'no_image',
   'no_image_input',
+  // A file to import that cannot come in as it is.
+  'import_unreadable',
+  'import_bytes',
+  'import_kind',
+  'import_broken',
+  'import_pixels',
+  'import_empty',
+  'import_faces',
+  'import_size',
+  'import_slow',
   // Values typed into the settings and the libraries.
   'limits_invalid',
   'budget_invalid',
