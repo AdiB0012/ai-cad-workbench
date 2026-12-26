@@ -1,12 +1,11 @@
 <!--
 Title: "ACW-<n>: <what changes>", with the requirement IDs it covers.
-Setup work without a ticket: "Setup: <what changes>".
-Rules: .claude/rules/git.md
+Names: CLAUDE.md, "Workflow"
 -->
 
 ## Ticket
 
-<!-- ACW-<n>, or "Setup" for repository setup work without a ticket. -->
+<!-- ACW-<n> -->
 
 ## Requirements
 
@@ -17,7 +16,7 @@ Rules: .claude/rules/git.md
 ## Documents
 
 - [ ] `docs/` is unchanged
-- [ ] `docs/` changed: the version is bumped and the change table has a new row
+- [ ] `docs/` changed: the sections, or why
 
 ## New dependencies
 
