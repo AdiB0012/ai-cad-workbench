@@ -32,6 +32,7 @@ export function whyText(why: Why): string {
     case 'radius_too_large':
       return t('refused.radius_too_large', { largest: number(why.largest) });
     case 'no_parameter':
+    case 'taken':
     case 'upstream':
       return t(`refused.${why.kind}`, { name: why.name });
     case 'loop':

@@ -28,9 +28,15 @@ interface Made {
   parameters: ParameterView[];
 }
 
-/** The parts of the project a tyre can go on: those with a wheel's parameters. */
+/** The parts of the project a tyre can go on: those with a wheel's parameters, as large as a tyre can be. */
 function wheels({ parts, parameters }: Made): string[] {
-  return parts.map((part) => part.id).filter((id) => ['rim_d', 'windows'].every((size) => parameters.some((p) => p.name === `${id}_${size}`)));
+  const fits = (id: string, [size, least, most]: readonly [string, number, number]) =>
+    parameters.some((p) => {
+      const value = p.name === `${id}_${size}` ? Number.parseFloat(p.value ?? '') : Number.NaN;
+      return value >= least && value <= most;
+    });
+  const sizes = [['rim_d', 40, 110], ['width', 16, 60], ['windows', 3, 8]] as const;
+  return parts.map((part) => part.id).filter((id) => sizes.every((size) => fits(id, size)));
 }
 
 const round = (mm: number) => String(Math.round(mm * 1000) / 1000);

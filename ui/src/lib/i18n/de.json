@@ -2807,6 +2807,7 @@
   "refused.radius_too_large": "Der Radius passt nicht. Der größte passende ist {largest} mm, die Hälfte der kürzeren Seite.",
   "refused.not_readable": "Das ist kein Wert. Geben Sie einen ein, etwa 5 mm, oder eine Rechnung wie 30 mm / 2.",
   "refused.no_parameter": "Es gibt keinen Parameter {name}.",
+  "refused.taken": "Das Projekt hat schon einen Parameter {name}. Wählen Sie einen anderen Namen.",
   "refused.wrong_unit.length": "Hier gehört eine Länge hin, etwa 5 mm.",
   "refused.wrong_unit.angle": "Hier gehört ein Winkel hin, etwa 45 deg.",
   "refused.wrong_unit.number": "Hier gehört eine Zahl ohne Einheit hin.",

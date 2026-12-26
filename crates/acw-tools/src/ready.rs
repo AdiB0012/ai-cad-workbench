@@ -13,9 +13,9 @@
 //!   parameter named after the part, such as `servo_mount_wall`, each
 //!   feature has a reason, and nothing in the project says that the part
 //!   came from here.
-//! - **The numbers come from the data.** A component's sizes are the
-//!   library's, a bearing's and a screw's are the standard's, and a
-//!   clearance is the fit table's (AD-04).
+//! - **The numbers come from the data.** A component's sizes are those the
+//!   project holds of it, else the library's, a bearing's and a screw's are
+//!   the standard's, and a clearance is the fit table's (AD-04).
 //! - **The form keeps the part printable.** Its bounds are part of the file,
 //!   and a test builds and checks every part over all of them, for PLA and
 //!   PETG on the P1S.
@@ -23,7 +23,7 @@
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
-use acw_core::{ChangeSet, ProjectState, display};
+use acw_core::{ChangeSet, ProjectState, Why, display};
 use acw_rules::component::Component;
 use serde_json::{Value, json};
 
@@ -32,6 +32,7 @@ use crate::envelope::{Outcome, Warning};
 use crate::error::ToolError;
 use crate::policy::Context;
 use crate::registry::{Entry, Executor};
+use crate::spec::Risk;
 use crate::tools;
 use crate::tools::add_ready_part::{AddReadyPartInput, MadePart, ReadyPartMeasure, ReadyValue};
 use crate::tools::find_ready_parts::{FindReadyPartsInput, ReadyField, ReadyPart, ReadyPartList};
@@ -39,7 +40,7 @@ use crate::tools::find_ready_parts::{FindReadyPartsInput, ReadyField, ReadyPart,
 pub mod fill;
 pub mod recipe;
 
-use fill::{Form, Making, Origin};
+use fill::{Form, Making, Origin, Parameter};
 use recipe::Recipe;
 
 /// The files, in the order the gallery shows them.
@@ -133,7 +134,8 @@ pub fn make(
         name: &name,
         language: input.language.unwrap_or_default(),
     };
-    let form = fill::fill(recipe, making, &input.values, model, &executor.components())?;
+    let library = executor.components();
+    let form = fill::fill(recipe, making, &input.values, model, &library)?;
     free(&form, model)?;
 
     let mut made = Made::new(model, ctx, executor);
@@ -161,35 +163,47 @@ pub fn calls(
     calls.extend(parameters.map(|set| ("set_parameter".to_string(), set)));
     for step in &recipe.steps {
         if form.holds(step.when.as_deref())? {
-            calls.push((step.tool.clone(), form.input(&step.input)?));
+            let mut input = form.input(&step.input)?;
+            if step.tool == "create_part"
+                && let Some(part) = input["part"].as_str()
+                && let Ok(words) = serde_json::from_value(step.input["name"].clone())
+            {
+                input["name"] = json!(form.name_of(part, &words)?);
+            }
+            calls.push((step.tool.clone(), input));
         }
     }
     Ok(calls)
 }
 
-/// Refuses a part whose parameters would take the names of others that
-/// something uses. Those a deleted part left behind are taken over.
+/// Refuses a part whose parameters would take the names of others. Those
+/// that a deleted part of the same kind left behind are taken over: nothing
+/// uses them, and their reasons are the ones this part writes. Any other is
+/// somebody's own.
 fn free(form: &Form<'_, '_>, model: &ProjectState) -> Result<(), ToolError> {
-    let used = form.parameters.iter().find(|parameter| {
-        let name = &parameter.name;
+    let left_behind = |parameter: &Parameter| {
+        let names = model.params().dependents(&parameter.name);
         let own = |other: &String| form.parameters.iter().any(|p| p.name == *other);
-        let names = model.params().dependents(name);
-        model.params().source(name).is_some()
-            && (names.iter().any(|other| !own(other))
-                || !crate::core_executor::features_using(model, &names).is_empty()
-                || {
-                    let (elements, places) = crate::core_executor::layout_using(model, &names);
-                    !elements.is_empty() || !places.is_empty()
-                })
+        let (elements, places) = crate::core_executor::layout_using(model, &names);
+        let reason = model.intent(&crate::parameter::intent_record(&parameter.name));
+        reason.is_some_and(|reason| parameter.reasons.contains(&reason.text))
+            && names.iter().all(own)
+            && crate::core_executor::features_using(model, &names).is_empty()
+            && elements.is_empty()
+            && places.is_empty()
+    };
+    let taken = form.parameters.iter().find(|parameter| {
+        model.params().source(&parameter.name).is_some() && !left_behind(parameter)
     });
-    match used {
-        Some(parameter) => Err(invalid(
-            "part",
-            format!(
-                "the project uses a parameter {:?} already; pick another id",
-                parameter.name
-            ),
-        )),
+    match taken {
+        Some(Parameter { name, .. }) => {
+            let mut err = invalid(
+                "part",
+                format!("the project has a parameter {name:?} already; pick another id"),
+            );
+            err.why = Some(Why::Taken { name: name.clone() });
+            Err(err)
+        }
         None => Ok(()),
     }
 }
@@ -231,6 +245,15 @@ impl<'a> Made<'a> {
             .iter()
             .find(|entry| entry.spec.name == tool)
             .ok_or_else(|| ToolError::denied(format!("there is no tool {tool:?}")))?;
+        // F-209: a call that waits for the user's click may touch nothing
+        // but what this one makes, such as the new part's target. The user's
+        // word on the whole part is their word on it.
+        let new = |part: &str| self.before.part(part).is_none() && self.after.part(part).is_some();
+        if entry.spec.risk != Risk::Safe && !input["part"].as_str().is_some_and(new) {
+            return Err(ToolError::denied(format!(
+                "{tool} waits for the user's click on its own"
+            )));
+        }
         let call = entry.call(input)?;
         let outcome = self.executor.run(&call, self.ctx, &self.after)?;
         let change: ChangeSet = match outcome.change {

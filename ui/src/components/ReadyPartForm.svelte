@@ -20,6 +20,7 @@
   import { NAME_MAX, nameTaken, partName, readable } from '../lib/names.svelte';
   import {
     fieldKey,
+    READY_ID,
     freeName,
     lengthText,
     namesOf,
@@ -60,7 +61,7 @@
   /** How high the answer and the buttons are, which stay below the fields. */
   let foot = $state(0);
 
-  const fresh = $derived(newPart(named, core.parts));
+  const fresh = $derived(newPart(named, core.parts, READY_ID));
   /** What the part will be called. */
   const called = $derived(fresh.name ?? readable(fresh.part));
   const taken = $derived(nameTaken(core.parts, null, called) !== null);
@@ -80,6 +81,9 @@
   let told = $state.raw<EditResult | null>(null);
   /** The field the core refuses. */
   const wrong = $derived(/^values\.(\w+)$/.exec(shown?.result?.error?.field ?? '')?.[1] ?? null);
+
+  /** The field the core refuses where the form does not show it, such as before its first answer. */
+  const stray = $derived(wrong !== null && !form?.fields.some((field) => field.id === wrong) ? wrong : null);
 
   const live = new Coalescer<string>(async (asked) => {
     const filled = await core.read('find_ready_parts', { ready_part: ready, values: JSON.parse(asked) });
@@ -293,7 +297,13 @@
   <!-- What stops it stays in sight with the buttons, however far the fields scroll. -->
   <div class="choices" bind:offsetHeight={foot}>
     <div class="answer">
-      {#if shown?.result?.ok === false && wrong === null}<EditResultLine result={shown.result} />{/if}
+      {#if shown?.result?.error && stray !== null}
+        <p class="hint bad" role="status" title={shown.result.error.message}>
+          {t('edit.refusedAt', { place: t(fieldKey(ready, stray)), reason: reasonText(shown.result.error) })}
+        </p>
+      {:else if shown?.result?.ok === false && wrong === null}
+        <EditResultLine result={shown.result} />
+      {/if}
       {#if shown && !shown.result && core.failure}<Notice failure={core.failure} dismiss={false} />{/if}
       {#if locked}<p class="hint" role="status">{t(locked)}</p>{/if}
     </div>

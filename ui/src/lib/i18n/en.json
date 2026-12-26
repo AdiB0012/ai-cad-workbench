@@ -2807,6 +2807,7 @@
   "refused.radius_too_large": "It does not fit. The largest that fits is {largest} mm, half the shorter side.",
   "refused.not_readable": "This is no value. Type one such as 5 mm, or a sum such as 30 mm / 2.",
   "refused.no_parameter": "There is no parameter {name}.",
+  "refused.taken": "The project has a parameter {name} already. Choose another name.",
   "refused.wrong_unit.length": "It needs a length, such as 5 mm.",
   "refused.wrong_unit.angle": "It needs an angle, such as 45 deg.",
   "refused.wrong_unit.number": "It needs a number without a unit.",

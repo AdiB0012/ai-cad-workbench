@@ -18,18 +18,22 @@ why = { en = "What goes in", de = "Was hineinkommt" }
 [[fields]]
 id = "inside_l"
 given = "max({holds.length} + 4 mm, 25 mm)"
+at_least = "{holds.length} + 2 * {fit.loose}"
 ask.length = { min = 25.0, max = 160.0, default = 52.0, step = 1.0 }
 why = { en = "The length inside", de = "Die Länge innen" }
 
 [[fields]]
 id = "inside_w"
 given = "max({holds.width} + 4 mm, 20 mm)"
+at_least = "{holds.width} + 2 * {fit.loose}"
 ask.length = { min = 20.0, max = 120.0, default = 32.0, step = 1.0 }
 why = { en = "The width inside", de = "Die Breite innen" }
 
 [[fields]]
 id = "inside_h"
 given = "max({holds.height} + 4 mm, 12 mm)"
+# The rim under the lid reaches 2 mm down.
+at_least = "{holds.height} + 2 mm"
 ask.length = { min = 12.0, max = 80.0, default = 20.0, step = 1.0 }
 why = { en = "The height inside", de = "Die Höhe innen" }
 
@@ -71,7 +75,7 @@ why = { en = "The box is this wide", de = "So breit ist die Box" }
 [[sizes]]
 id = "play"
 value = "{fit.loose}"
-why = { en = "Play between the lid's rim and the box, the loose fit of the fit table", de = "Spiel zwischen dem Rand des Deckels und der Box, die lose Passung der Passungstabelle" }
+why = { en = "Play between the lid's rim and the box, the loose fit of the fit table", de = "Spiel zwischen dem Rand des Deckels und der Box, die Spielpassung der Passungstabelle" }
 
 [[steps]]
 tool = "add_sketch"
@@ -224,7 +228,7 @@ depth_mm = "through"
 
 [[steps]]
 tool = "create_part"
-input = { part = "{part}_lid", name = { en = "{name} lid", de = "{name} Deckel" } }
+input = { part = "{part}_lid", name = { en = "{name} lid", de = "Deckel {name}" } }
 
 [[steps]]
 tool = "add_sketch"

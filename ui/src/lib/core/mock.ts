@@ -1172,6 +1172,8 @@ export interface MockCore extends Core {
   failSaves(failure: Failure | null): void;
   /** Makes every read tool, such as `suggest_joints`, fail with `failure`, or work again with `null`. */
   failReads(failure: Failure | null): void;
+  /** Every form of a ready-made part is refused so, until `null`. */
+  refuseForms(refusal: ReadyRefusal | null): void;
   /** Makes the slicer's 3MF of every part come with `DOES_NOT_FIT` and `reason`, or fit again with `null` (F-802). */
   misfit(reason: string | null): void;
   /** Breaks the search for the fixes of a finding off after what it finds, for `reason`, or lets it end again with `null` (F-505). */
@@ -2323,6 +2325,7 @@ export function createMockCore(
   const holds = new Map<CommandName, Promise<void>>();
   /** Why read tools fail now, or `null`. */
   let readFailure: Failure | null = null;
+  let formRefusal: ReadyRefusal | null = null;
   let startMs: number | null = null;
   let picked: string | null = null;
   let dropping = 0;
@@ -4248,7 +4251,7 @@ export function createMockCore(
         return Promise.resolve(suggestJoints(input as Record<string, unknown>, modelNow()));
       }
       if (tool === 'find_ready_parts') {
-        const answer = mockReadyParts(input as Parameters<typeof mockReadyParts>[0], modelNow());
+        const answer = formRefusal ?? mockReadyParts(input as Parameters<typeof mockReadyParts>[0], modelNow());
         if ('message' in answer) return Promise.resolve(readyRefusal(tool, answer as ReadyRefusal).result);
         return Promise.resolve({ ok: true, measure: answer, warnings: [], affected: [], moves: [], error: null });
       }
@@ -4619,6 +4622,9 @@ export function createMockCore(
     },
     misfit(reason) {
       misfitReason = reason;
+    },
+    refuseForms(refusal) {
+      formRefusal = refusal;
     },
     failReads(failure) {
       readFailure = failure;

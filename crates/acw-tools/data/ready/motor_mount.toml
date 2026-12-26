@@ -20,7 +20,8 @@ why = { en = "The motor it holds", de = "Der Motor, den er hält" }
 
 [[fields]]
 id = "bore"
-given = "{motor.boss} + 1 mm"
+given = "{motor.boss} + max(1 mm, 2 * {fit.loose})"
+at_least = "{motor.boss} + 2 * {fit.loose}"
 ask.length = { min = 4.0, max = "{motor.pitch} - {motor.thread_d} - 5 mm", default = 14.0, step = 0.5 }
 why = { en = "The opening for the boss round the motor's shaft", de = "Die Öffnung für den Bund um die Motorwelle" }
 

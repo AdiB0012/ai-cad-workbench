@@ -9,7 +9,7 @@
 use std::collections::BTreeMap;
 
 use acw_core::units::Dimension;
-use acw_core::{ChangeSet, ProjectState, Why, expr};
+use acw_core::{ChangeSet, ProjectState, Why, display, expr};
 use acw_rules::component::{Category, Component, MountingHole};
 use acw_rules::fit::FitClass;
 use acw_rules::standard::{self, Head};
@@ -64,7 +64,11 @@ pub struct Filled<'r> {
 pub struct Parameter {
     pub name: String,
     pub value: String,
+    /// Its reason in the caller's language.
     pub why: String,
+    /// The reason in each language: what another part of the same kind
+    /// wrote.
+    pub reasons: [String; 2],
 }
 
 /// What a name in braces stands for.
@@ -89,7 +93,9 @@ pub struct Form<'r, 'm> {
     model: ProjectState,
 }
 
-/// Fills in `recipe`'s form with `values`. Every problem names its field.
+/// Fills in `recipe`'s form with `values`. A component the project places
+/// already has the sizes the project holds of it, as the part will be drawn
+/// with those (F-402). Every problem names its field.
 pub fn fill<'r, 'm>(
     recipe: &'r Recipe,
     making: Making<'m>,
@@ -107,6 +113,7 @@ pub fn fill<'r, 'm>(
             format!("{} asks for {}", recipe.id, fields.join(", ")),
         ));
     }
+    let library = crate::component::in_project(library, model);
     let mut form = Form {
         recipe,
         making,
@@ -117,7 +124,7 @@ pub fn fill<'r, 'm>(
     };
     for field in &recipe.fields {
         if form.holds(field.when.as_deref())? {
-            form.ask(field, values.get(&field.id), library)?;
+            form.ask(field, values.get(&field.id), &library)?;
         }
     }
     for size in &recipe.sizes {
@@ -163,7 +170,7 @@ impl<'r> Form<'r, '_> {
             Ask::Component { of, sizes, default } => {
                 self.component(field, typed, library, (of, sizes, default.as_deref()))
             }
-            Ask::Part { made_from } => self.part(field, typed, made_from),
+            Ask::Part { made_from, sizes } => self.part(field, typed, (made_from, sizes)),
             Ask::Choice { any, default } => {
                 let word = word(field, typed)?.unwrap_or_else(|| default.clone());
                 if !any.contains(&word) {
@@ -255,32 +262,47 @@ impl<'r> Form<'r, '_> {
     }
 
     /// A part of the project whose parameters say that it was made from the
-    /// ready-made part `made_from`: the caller's, or the newest one.
+    /// ready-made part `made_from`: the caller's, or the newest one. One
+    /// whose `sizes` the new part is not made for is no choice.
     fn part(
         &mut self,
         field: &'r Field,
         typed: Option<&ReadyValue>,
-        made_from: &str,
+        (made_from, sizes): (&str, &BTreeMap<String, [f64; 2]>),
     ) -> Result<(), ToolError> {
         let of = super::recipe(made_from).ok_or_else(|| self.broken(made_from))?;
-        let mut options: Vec<String> = self
+        let made: Vec<String> = self
             .model
             .part_ids()
             .filter(|part| *part != self.making.part && made_like(&self.model, part, of))
             .map(str::to_string)
             .collect();
+        let misfit = |part: &String| misfit(&self.model, part, sizes);
+        let mut options: Vec<String> = made
+            .iter()
+            .filter(|part| misfit(part).is_none())
+            .cloned()
+            .collect();
         let part = match word(field, typed)? {
             Some(word) if word == NONE => None,
             Some(part) if options.contains(&part) => Some(part),
             Some(part) => {
+                let why = made
+                    .contains(&part)
+                    .then(|| misfit(&part))
+                    .flatten()
+                    .unwrap_or_else(|| {
+                        format!("it is no part made from the ready-made {made_from}")
+                    });
                 return Err(refused(
                     &field.id,
-                    format!(
-                        "{part:?} is no part made from the ready-made {made_from}; use {NONE:?} without one"
-                    ),
+                    format!("{part:?} does not fit: {why}; use {NONE:?} without one"),
                 ));
             }
-            None => options.last().cloned(),
+            None => options
+                .iter()
+                .max_by_key(|part| made_at(&self.model, part))
+                .cloned(),
         };
         options.push(NONE.to_string());
         let text = part.clone().unwrap_or_else(|| NONE.to_string());
@@ -371,8 +393,12 @@ impl<'r> Form<'r, '_> {
             .map_err(|e| ToolError::invalid("part", e.to_string()))?;
         self.answers
             .insert(id.to_string(), Answer::Parameter(name.clone()));
-        let why = self.says(why)?;
-        self.parameters.push(Parameter { name, value, why });
+        self.parameters.push(Parameter {
+            name,
+            value,
+            why: self.says(why)?,
+            reasons: [self.text(&why.en)?, self.text(&why.de)?],
+        });
         Ok(())
     }
 
@@ -392,7 +418,12 @@ impl<'r> Form<'r, '_> {
     fn range(&self, field: &Field) -> Result<[f64; 2], ToolError> {
         match &field.ask {
             Ask::Length { min, max, .. } => {
-                let [least, most] = [self.bound(min)?, self.bound(max)?];
+                let [mut least, most] = [self.bound(min)?, self.bound(max)?];
+                if let Some(text) = &field.at_least
+                    && let Some(known) = self.known(text)?
+                {
+                    least = least.max(self.number(&known, Dimension::LENGTH)?);
+                }
                 if least > most {
                     return Err(refused(
                         &field.id,
@@ -547,10 +578,38 @@ impl<'r> Form<'r, '_> {
 
     /// `words` in the caller's language, filled in.
     fn says(&self, words: &Words) -> Result<String, ToolError> {
-        self.text(match self.making.language {
+        self.text(self.language(words))
+    }
+
+    fn language<'w>(&self, words: &'w Words) -> &'w str {
+        match self.making.language {
             Language::En => &words.en,
             Language::De => &words.de,
-        })
+        }
+    }
+
+    /// What another part that comes along is called, such as the lid of a
+    /// box: `words`, whose `{name}` is cut where the whole would be too
+    /// long, and with a number behind it once a part of the project is
+    /// called so.
+    pub fn name_of(&self, part: &str, words: &Words) -> Result<String, ToolError> {
+        let words = self.language(words);
+        let (before, after) = words.split_once("{name}").unwrap_or((words, ""));
+        let mut name = String::new();
+        for count in 1..=self.model.part_ids().count() + 1 {
+            let number = match count {
+                1 => String::new(),
+                count => format!(" {count}"),
+            };
+            let around = [before, after, &number].map(|text| text.chars().count());
+            let room = display::MAX_NAME_CHARS.saturating_sub(around.iter().sum());
+            let cut: String = self.making.name.chars().take(room).collect();
+            name = format!("{before}{}{after}{number}", cut.trim_end());
+            if display::taken(&self.model, part, &name).is_none() {
+                break;
+            }
+        }
+        Ok(name)
     }
 
     /// The input of a step, filled in.
@@ -641,6 +700,31 @@ fn made_like(model: &ProjectState, part: &str, recipe: &Recipe) -> bool {
     recipe
         .parameters()
         .all(|id| model.params().source(&format!("{part}_{id}")).is_some())
+}
+
+/// When `part` was made, by the first reason it has. The log's clock wrote
+/// it into the project, so the same project gives the same answer.
+fn made_at<'m>(model: &'m ProjectState, part: &str) -> Option<&'m str> {
+    let of = |intent: &&acw_core::Intent| intent.part.as_deref() == Some(part);
+    let reasons = model.intents().map(|(_, intent)| intent).filter(of);
+    reasons.map(|intent| intent.at.as_str()).min()
+}
+
+/// Why a new part is not made for `part`: one of its parameters is out of
+/// what `sizes` gives, as after an edit of the part.
+fn misfit(model: &ProjectState, part: &str, sizes: &BTreeMap<String, [f64; 2]>) -> Option<String> {
+    let values = model.params().evaluate();
+    sizes.iter().find_map(|(size, [least, most])| {
+        let name = format!("{part}_{size}");
+        match values.resolve(&name, Dimension::LENGTH) {
+            Ok(mm) if (least - SLACK_MM..=most + SLACK_MM).contains(&mm) => None,
+            Ok(mm) => Some(format!(
+                "{name} is {} mm, and this part is made for {least} to {most} mm",
+                plain(mm)
+            )),
+            Err(_) => Some(format!("{name} has no value")),
+        }
+    })
 }
 
 /// Why a ready-made part cannot hold `component`: a size it needs that the

@@ -14,9 +14,10 @@ use std::sync::{Arc, RwLock};
 use acw_core::transaction::NoJournal;
 use acw_core::{ProjectState, Transactions};
 use acw_print::Catalog;
+use acw_rules::component::Component;
 use acw_tools::ready::fill::{Making, fill};
 use acw_tools::ready::recipe::{Ask, Bound};
-use acw_tools::ready::{calls, recipe, recipes};
+use acw_tools::ready::{calls, make, recipe, recipes};
 use acw_tools::{
     Actor, CommandPath, Confirmation, Context, Envelope, ErrorCode, LibraryExecutor, MemoryLog,
     Registry, Request, Sinks, Unchecked,
@@ -28,6 +29,9 @@ const AT: &str = "2026-12-26T10:00:00Z";
 /// A project of a user with the built-in library.
 struct Bench {
     path: CommandPath,
+    catalog: Arc<RwLock<Catalog>>,
+    /// The time each edit is made at.
+    at: &'static str,
 }
 
 impl Bench {
@@ -46,11 +50,28 @@ impl Bench {
         Self {
             path: CommandPath::new(
                 Registry::new(),
-                Box::new(LibraryExecutor::new(catalog)),
+                Box::new(LibraryExecutor::new(catalog.clone())),
                 Box::new(Unchecked),
                 Transactions::new(ProjectState::new(), 1),
             ),
+            catalog,
+            at: AT,
         }
+    }
+
+    /// The user measured the component `id` of the library: `with` goes into
+    /// its spec, and nothing is unknown any more.
+    fn library(&mut self, id: &str, with: Value) {
+        let mut catalog = self.catalog.write().unwrap();
+        let mut components = catalog.components().to_vec();
+        let of = components.iter_mut().find(|spec| spec.id == id).unwrap();
+        let mut spec = serde_json::to_value(&*of).unwrap();
+        for (key, value) in with.as_object().unwrap() {
+            spec[key] = value.clone();
+        }
+        spec.as_object_mut().unwrap().remove("unknown");
+        *of = Component::pinned(id, &spec).unwrap();
+        *catalog = catalog.clone().with_components(components);
     }
 
     /// One hand edit, with the click a call may need.
@@ -65,7 +86,7 @@ impl Bench {
                 tool,
                 input: &input,
                 confirmation: confirmation.as_ref(),
-                at: AT,
+                at: self.at,
             },
             tool,
             based_on,
@@ -291,6 +312,123 @@ fn a_component_gives_the_sizes_the_library_knows() {
     assert!(bench.state().component("hitec-hs-422").is_some());
 }
 
+/// F-402: a component the project places keeps the sizes the project has, so
+/// the form goes by those too, whatever the library says meanwhile.
+#[test]
+fn a_component_in_the_project_keeps_the_project_s_sizes() {
+    let mut bench = Bench::new();
+    let mount = |ready: &str, part: &str| json!({ "ready_part": ready, "part": part });
+    bench.does("add_ready_part", mount("motor_mount", "first"));
+    bench.does("add_ready_part", mount("servo_mount", "left"));
+    let motor = "hobbywing-quicrun-3652sl-g2";
+    bench.library(
+        motor,
+        json!({ "envelope": { "shape": "cylinder", "diameter_mm": 42.0, "length_mm": 60.0 } }),
+    );
+    bench.library(
+        "hitec-hs-422",
+        json!({
+            "flange": { "length_mm": 55.0, "width_mm": 20.0, "thickness_mm": 2.5 },
+            "mount": { "holes": [{
+                "thread": "M3", "spacing_x_mm": 49.0, "spacing_y_mm": 10.0, "diameter_mm": 4.4
+            }] }
+        }),
+    );
+    let made = bench.does("add_ready_part", mount("motor_mount", "second"));
+    for size in ["motor_d", "wall"] {
+        let [first, second] = ["first", "second"].map(|part| bench.mm(&format!("{part}_{size}")));
+        assert!((first - second).abs() < 1e-9, "{size}: {first}, {second}");
+    }
+    // The answer says that the library has others now.
+    assert!(
+        made.warnings
+            .iter()
+            .any(|warning| warning.code == "COMPONENT_OUTDATED")
+    );
+    // The servo's holes are still asked for, and the mount is made.
+    let form = bench.form("servo_mount", json!({}));
+    assert_eq!(field(&form, "holes_x")["measure_first"], true);
+    bench.does("add_ready_part", mount("servo_mount", "right"));
+
+    // A project that does not place the servo yet goes by the library.
+    bench.does("delete_part", json!({ "part": "left" }));
+    bench.does("delete_part", json!({ "part": "right" }));
+    let form = bench.form("servo_mount", json!({}));
+    let fields = form["fields"].as_array().unwrap();
+    assert!(fields.iter().all(|field| field["id"] != "holes_x"));
+}
+
+/// What a part holds goes in, also when the user types the size.
+#[test]
+fn a_part_is_never_smaller_than_what_it_holds() {
+    let mut bench = Bench::new();
+    let holds = json!({ "holds": "flysky-fs-ia6b" });
+    let form = bench.form("electronics_box", holds.clone());
+    let least = |id: &str| field(&form, id)["range_mm"][0].as_f64().unwrap();
+    // The receiver is 47 x 26.2 x 15 mm, and the loose fit 0.4 mm.
+    assert_eq!(
+        ["inside_l", "inside_w", "inside_h"].map(least),
+        [47.8, 27.0, 17.0]
+    );
+    let mut values = holds;
+    values["inside_l"] = json!(25);
+    let input = json!({ "ready_part": "electronics_box", "part": "small", "values": values });
+    let (at, why) = refused(&bench.hand("add_ready_part", input));
+    assert_eq!(at, "values.inside_l");
+    assert_eq!(why, "it takes 47.8 mm to 160 mm, not 25 mm");
+    // Without one it takes any size of the form.
+    let form = bench.form("electronics_box", json!({}));
+    assert_eq!(field(&form, "inside_l")["range_mm"][0], 25.0);
+    // The opening for a motor's boss, and a servo's ears.
+    bench.library(
+        "hobbywing-quicrun-3652sl-g2",
+        json!({ "boss": { "diameter_mm": 13.0, "height_mm": 2.0 } }),
+    );
+    let form = bench.form("motor_mount", json!({}));
+    assert_eq!(field(&form, "bore")["known"], true);
+    assert_eq!(field(&form, "bore")["value_mm"], 14.0);
+    assert_eq!(field(&form, "bore")["range_mm"][0], 13.8);
+    bench.library(
+        "hitec-hs-422",
+        json!({ "flange": {
+        "length_mm": 54.85, "width_mm": 20.0, "thickness_mm": 2.5
+    } }),
+    );
+    let form = bench.form("servo_mount", json!({}));
+    assert_eq!(field(&form, "ears")["value_mm"], 54.85);
+    assert_eq!(field(&form, "ears")["range_mm"][0], 54.85);
+}
+
+/// The window's form starts with the tyre's wheel, so a wheel no tyre can go
+/// on must not be it.
+#[test]
+fn a_tyre_starts_with_the_newest_wheel_it_can_go_on() {
+    let mut bench = Bench::new();
+    let wheel = |part: &str| json!({ "ready_part": "wheel", "part": part });
+    bench.at = "2026-12-26T10:00:00Z";
+    bench.does("add_ready_part", wheel("zz_old"));
+    bench.at = "2026-12-26T11:00:00Z";
+    bench.does("add_ready_part", wheel("front"));
+    let form = bench.form("tyre", json!({}));
+    assert_eq!(field(&form, "wheel")["value"], "front");
+    assert_eq!(
+        field(&form, "wheel")["options"],
+        json!(["front", "zz_old", "none"])
+    );
+    // A wheel that got too wide in the parameter list.
+    bench.does(
+        "set_parameter",
+        json!({ "name": "front_width", "value": "62 mm" }),
+    );
+    let form = bench.form("tyre", json!({}));
+    assert_eq!(field(&form, "wheel")["value"], "zz_old");
+    assert_eq!(field(&form, "wheel")["options"], json!(["zz_old", "none"]));
+    let input = json!({ "ready_part": "tyre", "part": "slick", "values": { "wheel": "front" } });
+    let (at, why) = refused(&bench.hand("add_ready_part", input));
+    assert_eq!(at, "values.wheel");
+    assert!(why.contains("front_width is 62 mm"), "{why}");
+}
+
 #[test]
 fn a_tyre_takes_its_sizes_from_the_wheel_and_follows_it() {
     let mut bench = Bench::new();
@@ -397,6 +535,109 @@ fn an_id_whose_parameters_are_in_use_is_refused() {
     let (at, why) = refused(&bench.hand("add_ready_part", wheel));
     assert_eq!(at, "part");
     assert!(why.contains("rear_"), "{why}");
+}
+
+/// Nothing the user made is written over, also when nothing uses it yet.
+#[test]
+fn a_parameter_of_the_user_s_own_is_kept() {
+    let mut bench = Bench::new();
+    let own = json!({ "name": "w_width", "value": "20 mm", "intent": "For the test stand" });
+    bench.does("set_parameter", own);
+    let refusal = bench.hand(
+        "add_ready_part",
+        json!({ "ready_part": "wheel", "part": "w" }),
+    );
+    assert_eq!(refused(&refusal).0, "part");
+    let why = refusal.error.unwrap().why.clone();
+    let name = "w_width".to_string();
+    assert_eq!(why, Some(acw_core::Why::Taken { name }));
+    assert!((bench.mm("w_width") - 20.0).abs() < 1e-9);
+    // What a deleted part of the same kind left is taken over, also when it
+    // was made in the other language.
+    let wheel =
+        |language: &str| json!({ "ready_part": "wheel", "part": "rear", "language": language });
+    bench.does("add_ready_part", wheel("de"));
+    bench.does("delete_part", json!({ "part": "rear" }));
+    bench.does("add_ready_part", wheel("en"));
+}
+
+/// The lid's name follows the box's, whatever that is.
+#[test]
+fn the_lid_of_a_box_gets_a_name_of_its_own() {
+    let mut bench = Bench::new();
+    let mut lid = |part: &str, name: &str, language: &str| {
+        bench.does(
+            "add_ready_part",
+            json!({ "ready_part": "electronics_box", "part": part, "name": name, "language": language }),
+        );
+        let graph = bench.state().part(&format!("{part}_lid")).unwrap();
+        graph["name"].as_str().unwrap().to_string()
+    };
+    assert_eq!(lid("a", "Box", "en"), "Box lid");
+    assert_eq!(lid("b", "Elektronikbox", "de"), "Deckel Elektronikbox");
+    // As long as a name can be.
+    let long = "Box for the receiver of the car that drives in the rain, 2nd";
+    assert_eq!(long.chars().count(), 60);
+    assert_eq!(
+        lid("c", long, "en"),
+        "Box for the receiver of the car that drives in the rain, lid"
+    );
+    // One that is taken gets a number.
+    bench.does(
+        "create_part",
+        json!({ "part": "other", "name": "Case lid" }),
+    );
+    let mut lid = |part: &str, name: &str| {
+        bench.does(
+            "add_ready_part",
+            json!({ "ready_part": "electronics_box", "part": part, "name": name }),
+        );
+        let graph = bench.state().part(&format!("{part}_lid")).unwrap();
+        graph["name"].as_str().unwrap().to_string()
+    };
+    assert_eq!(lid("d", "Case"), "Case lid 2");
+}
+
+/// The window cuts the id it makes from a name at 40 characters
+/// (`READY_ID` in `ui/src/lib/ready.ts`): every part and parameter named
+/// after such an id has a name the project takes.
+#[test]
+fn the_longest_id_of_the_window_makes_every_part() {
+    let mut bench = Bench::new();
+    let part = "w".repeat(43);
+    for recipe in recipes() {
+        bench.does(
+            "add_ready_part",
+            json!({ "ready_part": recipe.id, "part": part }),
+        );
+        bench.undo();
+    }
+}
+
+/// F-209: a call that waits for the user's click runs unasked only on what
+/// the ready-made part itself makes.
+#[test]
+fn a_recipe_changes_nothing_that_was_there() {
+    let mut bench = Bench::new();
+    bench.does("create_part", json!({ "part": "old" }));
+    let tyre = recipe("tyre").unwrap();
+    let mut wrong = tyre.clone();
+    for step in &mut wrong.steps {
+        if step.tool == "set_target" {
+            step.input["part"] = json!("old");
+        }
+    }
+    let input = serde_json::from_value(json!({ "ready_part": "tyre", "part": "slick" })).unwrap();
+    let library = LibraryExecutor::new(bench.catalog.clone());
+    let made = |recipe| make(recipe, &input, &Context::user(), bench.state(), &library);
+    assert!(made(tyre).is_ok());
+    let refusal = made(&wrong).unwrap_err();
+    assert_eq!(refusal.code, ErrorCode::Denied);
+    assert!(
+        refusal.message.contains("set_target"),
+        "{}",
+        refusal.message
+    );
 }
 
 /// A fit comes from the target's table, so a part with a fit needs one.

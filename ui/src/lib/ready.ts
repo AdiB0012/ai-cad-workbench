@@ -21,6 +21,13 @@ export const READY_PARTS = [
 export type ReadyPart = (typeof READY_PARTS)[number];
 
 /**
+ * The longest id a ready-made part gets, before a number behind it. Its
+ * parameters are the id with a field's name behind it, and those have 64
+ * characters at most (crates/acw-tools/tests/ready_parts.rs tries it).
+ */
+export const READY_ID = 40;
+
+/**
  * A picture of each, drawn from the part the form starts with, by a test
  * that also says when one is out of date (crates/acw-app/tests/ready_parts.rs).
  */

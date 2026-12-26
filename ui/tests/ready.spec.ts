@@ -216,6 +216,39 @@ test('the library opens at the servo, and the form is still there after it', asy
   await expect(canvas(page)).toBeVisible();
 });
 
+test('a wheel that got too wide for a tyre is not offered, and a form that cannot be filled in says why', async ({ page }) => {
+  await openProject(page, 'workshop');
+  const start = async (name: string) => {
+    await panel(page).getByRole('button', { name: 'Ready-made parts' }).click();
+    await card(page, name).click();
+  };
+  await start('Wheel');
+  // A long name makes a short id, so its parameters have room behind it.
+  await field(page, 'Name').fill('Wheel for the front axle of the car that drives in the rain');
+  await add(page).click();
+  const id = 'wheel_for_the_front_axle_of_the_car_that';
+  await expect(row(page, id)).toBeVisible();
+  const width = panel(page).getByRole('textbox', { name: `Expression of ${id}_width` });
+  await width.fill('62 mm');
+  await width.press('Enter');
+  await expect(panel(page).getByRole('group', { name: `${id}_width` })).toContainText('62.00 mm');
+  await start('Tyre');
+  await expect(page.getByRole('combobox', { name: 'Wheel', exact: true }).getByRole('option')).toHaveText(['None']);
+  await page.keyboard.press('Escape');
+
+  // Whatever the core refuses before there is a field to show it at.
+  await page.evaluate(() =>
+    window.__acwMockCore?.refuseForms({
+      field: 'values.width',
+      message: 'it takes 16 mm to 60 mm, not 62 mm',
+      why: { kind: 'out_of_range', least: '16', most: '60' },
+    }),
+  );
+  await start('Tyre');
+  await expect(form(page, 'Tyre').getByRole('status')).toHaveText('Refused: Width. It can be 16 to 60 mm.');
+  await expect(add(page)).toBeDisabled();
+});
+
 test('everything fits in German', async ({ page }) => {
   await openProject(page, 'workshop');
   await page.keyboard.press('ControlOrMeta+k');

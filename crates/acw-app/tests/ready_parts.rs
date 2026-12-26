@@ -143,45 +143,35 @@ fn faults(recipe: &Recipe, path: &mut CommandPath, library: &[Component]) -> Vec
         runs.extend((0..4).map(Run::Between));
     }
     let mut faults = Vec::new();
-    let mut seen = Vec::new();
-    for run in runs {
-        let values = filled(recipe, run, path, library);
-        if seen.contains(&values) {
-            continue;
+    // PLA, which the project is made for, and PETG. A tyre is TPU either way.
+    for material in ["pla", "petg"] {
+        let target = json!({ "printer": "bambu-lab-p1s", "material": material });
+        assert!(hand(path, "set_target", &target).ok);
+        let mut seen = Vec::new();
+        for run in &runs {
+            // A bound can follow the fit table, so each material has its own.
+            let values = filled(recipe, *run, path, library);
+            if seen.contains(&values) {
+                continue;
+            }
+            let input = json!({ "ready_part": recipe.id, "part": PART, "values": values });
+            seen.push(values);
+            let made = hand(path, "add_ready_part", &input);
+            if !made.ok {
+                faults.push(format!("{input}, {material}: {:?}", made.error));
+                continue;
+            }
+            let parts = made.measure["parts"].as_array().unwrap();
+            for part in parts.iter().map(|made| &made["part"]) {
+                let findings = found(&checked(path, &json!({ "part": part })));
+                faults.extend(
+                    findings
+                        .iter()
+                        .map(|f| format!("{input}, {part}, {material}: {f:?}")),
+                );
+            }
+            undo(path);
         }
-        let input = json!({ "ready_part": recipe.id, "part": PART, "values": values });
-        seen.push(values);
-        let made = hand(path, "add_ready_part", &input);
-        if !made.ok {
-            faults.push(format!("{input}: {:?}", made.error));
-            continue;
-        }
-        let parts = made.measure["parts"].as_array().unwrap();
-        let parts: Vec<&str> = parts.iter().map(|p| p["part"].as_str().unwrap()).collect();
-        for part in &parts {
-            let findings = found(&checked(path, &json!({ "part": part })));
-            faults.extend(
-                findings
-                    .iter()
-                    .map(|f| format!("{input}, {part}, PLA: {f:?}")),
-            );
-        }
-        undo(path);
-        // The same part for PETG. A tyre is TPU either way.
-        let petg = json!({ "printer": "bambu-lab-p1s", "material": "petg" });
-        assert!(hand(path, "set_target", &petg).ok);
-        let again = hand(path, "add_ready_part", &input);
-        assert!(again.ok, "{input}: {again:?}");
-        for part in &parts {
-            let findings = found(&checked(path, &json!({ "part": part })));
-            faults.extend(
-                findings
-                    .iter()
-                    .map(|f| format!("{input}, {part}, PETG: {f:?}")),
-            );
-        }
-        undo(path);
-        undo(path);
     }
     faults
 }
@@ -275,18 +265,22 @@ fn whole_form(id: &str) {
     let dir = tempfile::TempDir::new().unwrap();
     let library = library();
     let mut path = project(&dir.path().join("ready"), &library);
-    // The wheels a tyre can go on: the smallest and the largest.
+    // The wheels a tyre can go on: the smallest and the largest, with the
+    // lowest and the highest lips.
     if id == "tyre" {
         let ends = [
-            ("small_wheel", "MR115ZZ", 41, 16),
-            ("large_wheel", "608", 110, 60),
+            ("small_wheel", "MR115ZZ", 41, 16, "1 mm"),
+            ("large_wheel", "608", 110, 60, "2 mm"),
         ];
-        for (part, bearing, rim_d, width) in ends {
+        for (part, bearing, rim_d, width, lip) in ends {
             let input = json!({
                 "ready_part": "wheel", "part": part,
                 "values": { "bearing": bearing, "rim_d": rim_d, "width": width }
             });
             let made = hand(&mut path, "add_ready_part", &input);
+            assert!(made.ok, "{made:?}");
+            let lip = json!({ "name": format!("{part}_lip"), "value": lip });
+            let made = hand(&mut path, "set_parameter", &lip);
             assert!(made.ok, "{made:?}");
         }
     }

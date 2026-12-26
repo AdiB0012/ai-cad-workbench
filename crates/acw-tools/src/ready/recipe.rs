@@ -62,6 +62,10 @@ pub struct Field {
     /// as `{motor.boss}`. The form then shows it and does not ask.
     #[serde(default)]
     pub given: Option<String>,
+    /// The least a length can be once what it names is known, such as the
+    /// component that has to go in. Its own least holds beside it.
+    #[serde(default)]
+    pub at_least: Option<String>,
     /// When the field counts at all ([`crate::ready::fill::Form::holds`]).
     #[serde(default)]
     pub when: Option<String>,
@@ -83,8 +87,12 @@ pub enum Ask {
         default: Option<String>,
     },
     /// A part of the project that was made from this ready-made part, or
-    /// none.
-    Part { made_from: String },
+    /// none. `sizes` are its parameters that have to lie between a least and
+    /// a most mm.
+    Part {
+        made_from: String,
+        sizes: BTreeMap<String, [f64; 2]>,
+    },
     /// One of a few words, such as a thread or a bearing.
     Choice { any: Vec<String>, default: String },
     /// A length in mm.

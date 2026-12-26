@@ -42,6 +42,8 @@ pub enum Why {
     Loop { names: Vec<String> },
     /// A field that takes one of a few words got another one.
     NotAChoice { choices: Vec<String> },
+    /// The project has a parameter `name` that is not to be written over.
+    Taken { name: String },
     /// It uses a parameter that has an error itself.
     Upstream { name: String },
 }
