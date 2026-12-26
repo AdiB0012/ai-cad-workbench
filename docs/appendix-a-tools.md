@@ -4,7 +4,7 @@ Dec 26, 2026
 
 ## Document information
 
-**Version.** 0.62, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.64, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** F-201 and F-202, and the R1 requirements the tools serve. Appendix B is the feature graph the tools write. The R0 spike adds two lessons: what an untyped MCP server taught (ACW-13), and how names and references hold (ACW-17, ACW-18).
 
@@ -17,14 +17,32 @@ Dec 26, 2026
 
 From R1, each tool is defined once in Rust, and its schema, documentation and MCP descriptor are generated (NF-24). The generated schemas must accept the examples in this appendix.
 
-### Changes in version 0.62
+### Changes in version 0.64
 
-Version 0.62 adds ready-made parts to start from (ACW-150).
+Version 0.64 adds ready-made parts to start from (ACW-150).
 
 | Area | Change |
 | --- | --- |
 | 2.37 Ready-made parts | New: what `find_ready_parts` lists, and how `add_ready_part` makes a whole part from a short form. |
-| 3. Catalogue | Both tools are new and full: 67 full definitions. |
+| 3. Catalogue | Both tools are new and full: 68 full definitions. |
+
+### Changes in version 0.63
+
+Version 0.63 measures on the cut of the section view (ACW-152, F-109).
+
+| Area | Change |
+| --- | --- |
+| 2.30 Measuring | New: `measure_cut`, which measures the lines a cutting plane leaves on faces. |
+| 3. Catalogue | It is full: 66 full definitions. |
+
+### Changes in version 0.62
+
+Version 0.62 says why a piece needs support for a joint, and when it needs none the other way up (ACW-227, F-507, F-504).
+
+| Area | Change |
+| --- | --- |
+| 2.23 Joints between two pieces | Each entry of `needs_support` and `needs_support_flipped` names the `piece` and `why`, with `turn_over` where laying it the other way up helps. The lower end of a lug or a tab on a side wall and the stop of a `slide_catch` lean at 45 degrees. |
+| 2.15 Pins and dovetails | `add_dovetail` takes `sloped`: the end of the run that leans at 45 degrees. |
 
 ### Changes in version 0.61
 
@@ -650,7 +668,7 @@ This appendix adds the rules in section 2 and fills the catalogue in section 3.
 - **By phase.** Clarify offers only tools that leave the model as it is: the `read` tools, `ask_questions`, `submit_plan`, `propose_project_plan` and `propose_decision` among them, and the export tools of 3.6, whose effect is `io`. A file of a part needs no plan (F-509, F-702). Plan offers the same tools but `ask_questions`: the user has answered, so a request gets one round of questions (F-203). Act adds the `propose` tools, and offers none of those four: the user approved the plan, so Act builds it (F-204; architecture, "Agent phases"). Act alone offers `correct_checks`, since only a build under way has a plan whose checks can turn out wrong (2.8). The user's hand edits, a script, an MCP client and the right-click menu have no such plan, so they have no such tool either.
 - **In a small window.** A build whose model has too little room for every tool of Act gets the ones that read, `set_feature`, `edit_sketch`, `set_parameter`, `delete_feature`, `create_part`, `add_sketch`, `add_extrude` and those its plan names (F-307; architecture, "Context builder"). It has `use_tool` for the others. `use_tool` is the assistant's own and not in this catalogue: with a tool's name it answers what that tool does and takes, and with an input too it is that tool's call, held to the same gate, click and log. Clarify and Plan leave out `propose_project_plan` and `propose_decision` when their instructions and tools take more than two fifths of the room. Such a window holds no plan of a whole project, and the user can still write a decision in the project panel.
 - **`confirm`** tools wait for the user's click.
-- **`never_ai`** tools are in no model's list. `record_print` and `report_fit` are the user's own statements about a print (F-900, F-904), `set_project_plan` is their word on the plan (F-901), and `set_decisions` on what holds for the whole project (F-212). `start_print` (R2) stays out of reach (F-810).
+- **`never_ai`** tools are in no model's list. `measure_cut` measures what the user clicked in a view that no model has (2.30). `record_print` and `report_fit` are the user's own statements about a print (F-900, F-904), `set_project_plan` is their word on the plan (F-901), and `set_decisions` on what holds for the whole project (F-212). `start_print` (R2) stays out of reach (F-810).
 - **After outside text.** Once a turn has read text from outside, every `io` tool and every settings change needs a click. The tool gate enforces this, not the catalogue (NF-12).
 
 ### 2.4 Not tools
@@ -836,6 +854,7 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 - **Both ends take the same layout and fit.** A pin takes its diameter and length, a dovetail its run, depth and width at the face. `fit` is `press`, `sliding` or `loose`, the fit table's three classes. The male end, a pin or a tail, is built to the layout. The rules engine grows the female end by the fit table's clearance for the class, as the calibration coupon measures it: a printed peg of nominal size in a printed hole (F-501). The rules are in the architecture, "Rules engine".
 - **The layout is the model's, the fit is the table's.** A pin's nominal diameter is a choice of design, like the size of a screw. No call gives a hole's or a slot's size, or a clearance.
 - **Alignment pins** take a dowel pin's diameter (ISO 8734), from 2 to 20 mm. Another diameter is refused when the core builds the feature: `INVALID_INPUT` at the feature's field `diameter`, as the graph names it, and the message lists the sizes. The rules engine adds the size's chamfer at the pin's tip and the socket's mouth, so the parts find each other, and a pin must be longer than its chamfer.
+- **An end that leans.** `sloped` names the end of a dovetail's run, `start` at `from_mm` or `end` at `to_mm`, that leans at 45 degrees. The tail gets shorter towards its top there, and the slot towards its floor. Both ends of the joint name the same end. A slot that stops inside its part has a flat roof when that end is up as the part prints, and prints without support once it leans (F-504). The run must be longer than the tail is deep.
 - **A female end needs a target.** A part with no usable target refuses a pin's hole or a dovetail's slot with `INVALID_INPUT` at `end`, and the message names `set_target`. A pin and a tail need no target.
 - **The measurements** give the numbers built. A pin gives `d_mm`, `length_mm`, `chamfer_mm` for an alignment pin, and `pins`, the ids of the points. A dovetail gives `neck_mm`, the width at the face, `wide_mm`, the width at the far side, `depth_mm`, and `extend_mm`, how far a slot runs past each end of the tail. `fit_source` names the fit table, or is `input` for a male end, whose numbers the call gives.
 - **A default fit table** gives a female end the `FIT_UNCALIBRATED` warning, as a hole by kind gets it (2.13), and so do `set_feature` on one and a pattern or a mirror that copies one.
@@ -952,7 +971,8 @@ After a print, the user says how each hole, seat and joint of the part fits, and
   | `tongue_groove` | A tongue in a groove; prints badly, so `avoid` is true | 1 | yes | glue, for strength |
 
 - **`suggest_joints`** looks at the cut and lists every kind with whether it fits. `why_not` says why one does not: the cut is `too_thin` or `too_thick`, with the least or the most thickness it takes; it is `not_a_strip`, one straight strip of even thickness; there is `no_room` along the seam; the pieces have `no_depth` behind the cut; or a screwdriver has `no_access` to the screws. One kind is `recommended`, the first that fits and needs no support, in an order the cut's form and `comes_apart` give (architecture, "Rules engine"). Where every kind that fits needs support, it is the first of them. It looks at the cut with the sliding fit and the M3 screws that `add_joint` takes when its call names none, so `add_joint` can still refuse a looser fit or a larger screw.
-- **What needs support.** `needs_support` lists the pieces, `a`, `b` or both, that a kind gives a face the print checks would warn about, as the two lie on the plate now, or a plug that reaches under it (F-504, F-506). `needs_support_flipped` says the same for the other side of the cut, for a kind that has one. `widest_screw` names the largest thread whose holes in a flange's lugs, for the screws and the cones, still print without support, where a larger one's do not. `add_joint` gives `needs_support` for the joint it built. It is a word beforehand and refuses nothing.
+- **What needs support.** `needs_support` lists the pieces that a kind gives a face the print checks would warn about, as the two lie on the plate now, or a plug that reaches under it (F-504, F-506). Each entry has the `piece`, `a` or `b`, and `why`: the joint reaches `below` the piece, which would then stand on supports; part of it hangs `over` nothing; a `wide_hole` lies on its side; or there is `no_slope`, since a lower end finds no room to lean at 45 degrees. `turn_over` is true when the piece, laid on the plate the other way up, needs no support for the joint and no more than now for the rest; `set_orientation` lays it that way. `needs_support_flipped` says the same for the other side of the cut, for a kind that has one. `widest_screw` names the largest thread whose holes in a flange's lugs, for the screws and the cones, still print without support, where a larger one's do not. `add_joint` gives `needs_support` for the joint it built. It is a word beforehand and refuses nothing.
+- **Slopes.** The app gives the lower end of a lug or a tab on a side wall, and the stop of a `slide_catch`, a slope of 45 degrees, for the way the pieces lie when the joint is added. A piece that is laid another way later can need support again; the print checks then say so.
 - **`add_joint`** builds the kind on both pieces in one change, so the two halves always match and one undo takes the whole joint back. It makes ordinary features, whose ids start with the joint's: `split_joint`, `alignment_pin`, `dovetail` and `hole` (Appendix B, 4.3). `set_feature` changes one of them like any other, and `delete_feature` removes it. A bow-tie key and a loose pin are parts of their own, `<id>_key` and `<id>_pin`, drawn beside the two pieces as they print and made for the target of piece `a`.
 - **No call gives a size.** The rules engine sizes the joint for the cut's thickness, and the app places it along the seam where both pieces have the material for it (AD-04). `count` asks for another number of places, `screw` for another screw in a flange, and `flip` for the other side of the plate. Both pieces need a target: every clearance is the fit class's, from the fit table of the part whose feature takes it. The room is checked with the larger of the two.
 - **Where the pieces lie.** When the two faces lie on each other as drawn, the joint stands where they meet, and `in_place` is true. Otherwise the pieces were drawn apart: the joint lays the middles of the two faces on each other. Nothing moves either piece.
@@ -1068,6 +1088,7 @@ A warning of a print check holds a part at Modeled (AD-17). Some parts are fine 
 - **Two parts.** `to_part` says which part the second reference is of, and `to_place` where it stands. `to_place` alone means another place of the same part. `distance` without references is the gap between the two whole parts; it is 0 when they touch or overlap. Only `distance`, `angle` and `axis_distance` take two parts.
 - **`AS_MODELED`.** A call about two parts that names no place for a part that has one warns with this code and lists its places. What it measured is then not how the parts are built.
 - **Errors.** A place the part does not have is `INVALID_INPUT` at `place` or `to_place`, with the places it has. A reference that does not resolve names its part.
+- **On a cut.** `measure_cut` takes the same quantities on the lines around a cut, as the user clicks them in the section view. Such a line has no name: its reference is the face it lies on with `cut`, a point `at_mm` on the plane next to the line that is meant, and `normal_unit`, the way square to the plane. Both are where the part stands, or in the part's own space without a `place`. The worker cuts the face itself, so the number is as exact as any other. A line counts as an edge, and a whole face or edge can be the second reference. From the middle of a round line, an axis distance goes to a straight line within the plane, whichever way its face leans. A plane that goes past the face is `INVALID_INPUT`. The tool is `never_ai`, as only a click says which plane and which line: a model measures named faces.
 
 ### 2.31 Components
 
@@ -1176,7 +1197,7 @@ The app comes with parts to start from: a motor mount, a servo mount, a bearing 
 
 ## 3. Catalogue
 
-"Full" marks the 67 tools defined in full in `tools-v1.json`. They were chosen as the ones an R1 session calls most: reading the model, the clarify and plan steps, every F-101 feature, removing and naming, a new part, its target and removing it, the skeleton and the parts' places on it, naming the sizes, text, holes, pins, dovetails and snap fits, joints between two pieces, checks, collisions, how a part lies on the plate, standard parts, the components of the library, export, the file for the slicer and opening it there. The plan of a project, the offer to remember a decision, and what to print and what to buy are among them too. So are why a value is what it is, what a fit comes to, and the ready-made parts. `record_print`, `accept_warning`, `set_clearance`, `set_project_plan`, `set_decisions`, `set_prices` and `export_shopping_list` join them because the window calls them, and `apply_calibration` because the window's one click after a calibration calls it. A tool that comes later may have a one-line entry until it gets its full definition.
+"Full" marks the 68 tools defined in full in `tools-v1.json`. They were chosen as the ones an R1 session calls most: reading the model, the clarify and plan steps, every F-101 feature, removing and naming, a new part, its target and removing it, the skeleton and the parts' places on it, naming the sizes, text, holes, pins, dovetails and snap fits, joints between two pieces, checks, collisions, how a part lies on the plate, standard parts, the components of the library, export, the file for the slicer and opening it there. The plan of a project, the offer to remember a decision, and what to print and what to buy are among them too. So are why a value is what it is, what a fit comes to, and the ready-made parts. `measure_cut`, `record_print`, `accept_warning`, `set_clearance`, `set_project_plan`, `set_decisions`, `set_prices` and `export_shopping_list` join them because the window calls them, and `apply_calibration` because the window's one click after a calibration calls it. A tool that comes later may have a one-line entry until it gets its full definition.
 
 ### 3.1 Query
 
@@ -1184,6 +1205,7 @@ The app comes with parts to start from: a motor mount, a servo mount, a bearing 
 | --- | --- | --- | --- | --- | --- |
 | `get_model_summary@1` | yes | read | safe | The model as it is now, in the detail asked for (F-307). | F-307, F-110, F-117, F-901 |
 | `measure@1` | yes | read | safe | Exact measurements of faces and edges, a part or two parts (F-109). diameter also gives a hole's depth or a pin's length; axis_distance is between two holes' centres, or from one to a side. | F-109, F-201 |
+| `measure_cut@1` | yes | read | never_ai | Exact measurements on the lines that a cutting plane leaves on faces, as the user clicks them in the section view: a wall between two of them, a hole's depth or width. | F-109 |
 | `find_faces@1` | yes | read | safe | The names of faces (F-106), by feature, role, surface, normal or position. Those of a bought part only with the feature that added or copied it. | F-106, F-110 |
 | `find_ready_parts@1` | yes | read | safe | The app's ready-made parts to start from (F-100): motor mount, servo mount, bearing block, wheel, tyre, battery tray, electronics box, body post. Look here before you plan one, and say in the plan that it starts from it. With ready_part, what that asks: ask the user only for measure_first. | F-100 |
 | `explain_value@1` | yes | read | safe | Why a value or a check's limit is what it is (F-208): its reason, the rule or fit table behind it, who set it when. Call it before you answer such a question. | F-208, F-207, F-501 |

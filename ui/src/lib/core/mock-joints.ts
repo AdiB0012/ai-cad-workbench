@@ -2,26 +2,27 @@
 // from the core's own answer for two plates of 60 x 80 x 5 mm that meet on
 // their long side, made for PLA on a P1S. Every cut of the mock is that one:
 // it is test data, no geometry (AD-04).
-import type { AddedJoint, JointKind, JointOption, JointSide, SuggestedJoints } from './types';
+import type { AddedJoint, JointKind, JointOption, JointSide, NeedsSupport, SuggestedJoints } from './types';
 
 type Facts = Omit<JointOption, 'kind' | 'fits' | 'recommended'>;
-const BOTH = ['a', 'b'] satisfies JointSide[];
+/** A piece that needs support for a joint, and none with its other side on the plate. */
+const turned = (piece: JointSide, why: NeedsSupport['why']): NeedsSupport => ({ piece, why, turn_over: true });
 const glued = { comes_apart: false, glue: 'needed', screws: false, avoid: false } as const;
 const loose = { comes_apart: true, glue: 'none', screws: false, avoid: false } as const;
 
 const ON_A_PLATE: Record<JointKind, Facts> = {
-  screw_flange: { ...loose, strength: 3, screws: true, count: 2, adds_mm: 2, needs_support: [], needs_support_flipped: BOTH, widest_screw: 'M4' },
+  screw_flange: { ...loose, strength: 3, screws: true, count: 2, adds_mm: 2, needs_support: [], needs_support_flipped: [turned('a', 'below'), turned('b', 'below')], widest_screw: 'M4' },
   pins: { ...glued, strength: 2, count: 2, adds_mm: 0, needs_support: [] },
-  glue_tabs: { ...glued, strength: 2, count: 2, adds_mm: 10, needs_support: ['a'], needs_support_flipped: ['a'] },
-  lap: { ...glued, strength: 3, count: 1, adds_mm: 15, needs_support: ['a'], needs_support_flipped: ['b'] },
-  scarf: { ...glued, strength: 3, count: 1, adds_mm: 10.45, needs_support: ['a'], needs_support_flipped: ['b'] },
+  glue_tabs: { ...glued, strength: 2, count: 2, adds_mm: 10, needs_support: [{ piece: 'a', why: 'over' }], needs_support_flipped: [{ piece: 'a', why: 'below' }] },
+  lap: { ...glued, strength: 3, count: 1, adds_mm: 15, needs_support: [turned('a', 'over')], needs_support_flipped: [turned('b', 'over')] },
+  scarf: { ...glued, strength: 3, count: 1, adds_mm: 10.45, needs_support: [turned('a', 'over')], needs_support_flipped: [turned('b', 'over')] },
   finger: { ...glued, strength: 2, count: 6, adds_mm: 6, needs_support: [] },
   puzzle: { ...loose, strength: 1, glue: 'for_strength', count: 2, adds_mm: 12.326, needs_support: [] },
-  bow_tie: { ...loose, strength: 1, glue: 'for_strength', count: 2, adds_mm: 0, needs_support: [], needs_support_flipped: BOTH },
+  bow_tie: { ...loose, strength: 1, glue: 'for_strength', count: 2, adds_mm: 0, needs_support: [], needs_support_flipped: [turned('a', 'over'), turned('b', 'over')] },
   dovetail: { ...loose, strength: 2, count: 2, adds_mm: 3, needs_support: [] },
   slide_catch: { ...loose, strength: 2, why_not: 'too_thin', least_mm: 10 },
   v_guide: { ...loose, strength: 1, why_not: 'too_thin', least_mm: 8 },
-  tongue_groove: { ...loose, strength: 1, glue: 'for_strength', avoid: true, count: 1, adds_mm: 1.667, needs_support: BOTH },
+  tongue_groove: { ...loose, strength: 1, glue: 'for_strength', avoid: true, count: 1, adds_mm: 1.667, needs_support: [{ piece: 'a', why: 'over' }, { piece: 'b', why: 'over' }] },
 };
 
 /** What `suggest_joints` measures on the mock's cut. */

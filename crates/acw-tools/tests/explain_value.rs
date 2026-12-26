@@ -453,6 +453,13 @@ fn a_number_nobody_typed_names_the_last_input_that_moves_it() {
     let joints = [
         split("v", "socket", json!({ "width": "3 mm" })),
         split("catch", "socket", json!({})),
+        split("v", "socket", json!({ "width": "8 mm", "tip": "0.9 mm" })),
+        split("catch", "socket", json!({ "tip": "0.9 mm" })),
+        split(
+            "scarf",
+            "socket",
+            json!({ "width": "8 mm", "tip": "1.1 mm" }),
+        ),
         split("tab", "plug", sizes),
     ];
     for feature in sized_features().into_iter().chain(joints) {
@@ -519,7 +526,9 @@ fn a_number_nobody_typed_names_the_last_input_that_moves_it() {
         "snap_fit: thickness_mm by length_mm",
         "snap_fit: thickness_mm by use",
         "split_joint: depth_mm by width_mm",
+        "split_joint: depth_mm by tip_mm",
         "split_joint: gap_mm by fit",
+        "split_joint: width_mm by tip_mm",
     ] {
         assert!(moved.contains(each), "{each} is not in {moved:#?}");
     }

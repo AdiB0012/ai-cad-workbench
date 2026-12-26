@@ -26,6 +26,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::Error;
 use crate::fit::{FitClass, FitTable};
 use crate::hole::FitValue;
+use crate::slope::Sloped;
 
 /// What a pin is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -94,6 +95,15 @@ pub struct DovetailSize {
     pub extend_mm: f64,
     /// The values of the fit table the numbers use: none for a tail.
     pub uses: Vec<FitValue>,
+}
+
+impl DovetailSize {
+    /// How an end of the run slopes where the feature asks for it, so that a
+    /// slot that stops inside its piece, and its tail, print whichever way
+    /// up they lie.
+    pub fn sloped(&self) -> Sloped {
+        Sloped::dovetail(self.extend_mm)
+    }
 }
 
 /// The angle between a dovetail's flank and its face, in degrees. The cut

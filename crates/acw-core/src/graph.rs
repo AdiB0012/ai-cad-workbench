@@ -16,6 +16,7 @@ pub use acw_rules::hole::FitValue;
 pub use acw_rules::joint::{DovetailEnd, PinEnd};
 pub use acw_rules::lettering::{TextAlign, TextStyle};
 pub use acw_rules::orientation::{Axis, Up};
+pub use acw_rules::slope::RunEnd;
 pub use acw_rules::snap::{SnapEnd, SnapUse};
 pub use acw_rules::split::{End as SplitEnd, Shape as SplitShape};
 
@@ -1023,6 +1024,11 @@ feature_type!(
         /// The width at the face; 4 times the depth when absent.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub width: Option<Quantity>,
+        /// The end of the run that leans at 45 degrees, `start` at `from`:
+        /// where the tail stops inside the slot's part, so that it prints
+        /// without support (F-504). Both ends are flat when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub sloped: Option<RunEnd>,
         pub fit: FitClass,
         /// Only on the end the fit table sizes.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1066,6 +1072,11 @@ pub struct JointPoint {
     pub id: String,
     pub at: Point,
     pub toward: Quantity,
+    /// The end of the run of a tab or a lug that leans at 45 degrees into
+    /// its wall, the lower one as the part prints, so that it needs no
+    /// support (F-504). Both ends are flat when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sloped: Option<RunEnd>,
 }
 
 feature_type!(
@@ -1093,6 +1104,10 @@ feature_type!(
         /// How far each point lies behind the wall a tab or a lug stands on.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub wall: Option<Quantity>,
+        /// How thick the tip of a V, a scarf or a catch is; the rules
+        /// engine's own, for a 0.4 mm nozzle, when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub tip: Option<Quantity>,
         /// Every shape but a lug, which takes nothing from the fit table.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub fit: Option<FitClass>,

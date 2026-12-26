@@ -578,6 +578,8 @@ fn every_modeling_tool_writes_what_set_feature_reads_back() {
     // Each full modeling tool's catalogue example, run by the core: the
     // feature it writes reads back, through `set_feature`'s own reading,
     // as the input that made it (Appendix A, 2.1, "Edits keep the rules").
+    // `add_ready_part` writes no feature of its own: `ready_parts.rs` tests
+    // the ones it makes with the other tools.
     let registry = Registry::new();
     let ctx = Context::agent(Phase::Act);
     let adds: Vec<_> = registry
@@ -585,6 +587,7 @@ fn every_modeling_tool_writes_what_set_feature_reads_back() {
         .filter(|e| {
             matches!(e.spec.group, Group::Modeling | Group::Component)
                 && e.spec.name.starts_with("add_")
+                && e.spec.name != "add_ready_part"
         })
         .collect();
     assert_eq!(
@@ -1309,6 +1312,7 @@ fn the_query_group_is_read_only_and_offered_in_every_phase() {
             [
                 "explain_value",
                 "find_faces",
+                "find_ready_parts",
                 "get_model_summary",
                 "get_shopping_list",
                 "measure"

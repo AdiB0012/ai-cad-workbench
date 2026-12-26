@@ -4,7 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use acw_core::graph::{SplitEnd, SplitShape};
+use acw_core::graph::{RunEnd, SplitEnd, SplitShape};
 
 use crate::registry::{Problem, Validate};
 use crate::tools::add_pin::FitClass;
@@ -17,6 +17,9 @@ pub struct JointPoint {
     pub id: Id,
     pub at_mm: Point,
     pub toward_deg: Angle,
+    /// The end of a lug's or a tab's run that leans into its wall.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sloped: Option<RunEnd>,
 }
 
 /// The joint's fields. The core checks which of them its shape takes.
@@ -40,6 +43,9 @@ pub struct SplitJointInput {
     pub depth_mm: Option<PositiveLength>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wall_mm: Option<PositiveLength>,
+    /// How thick the tip of a V, a scarf or a catch is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tip_mm: Option<PositiveLength>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fit: Option<FitClass>,
 }

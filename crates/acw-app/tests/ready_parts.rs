@@ -16,7 +16,7 @@
 //! `the_gallery_shows_the_parts_as_the_form_starts` draws them again.
 
 // Test helpers sit outside #[test] functions, where clippy.toml allows unwrap.
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 
 #[allow(
     dead_code,
@@ -183,7 +183,6 @@ fn faults(recipe: &Recipe, path: &mut CommandPath, library: &[Component]) -> Vec
         undo(path);
         undo(path);
     }
-    println!("{}: {} forms", recipe.id, seen.len());
     faults
 }
 

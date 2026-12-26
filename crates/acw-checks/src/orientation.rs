@@ -204,6 +204,33 @@ impl Way {
     }
 }
 
+/// Whether the part, of which `ways` are the ways to lay it down, prints as
+/// well turned over, with its top on the plate: it holds there, fits the
+/// printer and hangs over no more than as it lies now. Only a part that lies
+/// along an axis can say so.
+pub fn turns_over(ways: &[Way]) -> bool {
+    let now = ways.iter().find(|way| way.chosen && way.up.is_some());
+    let over = now.and_then(|now| {
+        let up = now.up.as_deref()?;
+        let over = match up.strip_prefix('+') {
+            Some(axis) => format!("-{axis}"),
+            None => format!("+{}", up.strip_prefix('-')?),
+        };
+        ways.iter()
+            .find(|way| way.up.as_deref() == Some(over.as_str()))
+    });
+    match (now, over) {
+        (Some(now), Some(over)) => {
+            over.trouble() == 0 && over.support_mm3 <= now.support_mm3 + MORE_SUPPORT_MM3
+        }
+        _ => false,
+    }
+}
+
+/// How much more support than now a part turned over may need and still print
+/// as well, in mm^3: what the measures of two ways may differ by.
+const MORE_SUPPORT_MM3: f64 = 1.0;
+
 /// What the worker measured of one way.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 struct MeasuredWay {
@@ -485,6 +512,29 @@ mod tests {
         let ways = score(&answer, &body([60.0, 40.0, 3.0]), &target());
         assert!(ways[0].as_modeled());
         assert_eq!(ways[0].score, ways[1].score);
+    }
+
+    #[test]
+    fn a_part_prints_turned_over_when_that_is_no_worse_than_now() {
+        // Both ends of the section are flat.
+        let standing = laid([0.0, 1.0, 0.0], [60.0, 10.0, 180.0]);
+        assert!(turns_over(&score(&wing(), &standing, &target())));
+        // The other end hangs over more than the edge of a finding.
+        let mut leans = wing();
+        leans["orientations"][2]["support_mm3"] = json!(0.9);
+        assert!(turns_over(&score(&leans, &standing, &target())));
+        leans["orientations"][2]["support_mm3"] = json!(40.0);
+        assert!(!turns_over(&score(&leans, &standing, &target())));
+        // Nothing would hold it there.
+        let mut edge = wing();
+        edge["orientations"][2]["contact_mm2"] = json!(0.0);
+        edge["orientations"][2]["foot_mm"] = json!(0.0);
+        assert!(!turns_over(&score(&edge, &standing, &target())));
+        // The worker measured no way opposite to the one it lies in, or the
+        // part lies in none.
+        let modeled = body([60.0, 180.0, 10.0]);
+        assert!(!turns_over(&score(&wing(), &modeled, &target())));
+        assert!(!turns_over(&[]));
     }
 
     #[test]

@@ -6,6 +6,7 @@
   import { partName } from '../lib/names.svelte';
   import type { EditMenu } from '../lib/menu/edit-menu.svelte';
   import { checkName, facesNamed } from '../lib/checks';
+  import { cutThing, thingsOf } from '../lib/cut-things';
   import { clashDrawing, clashLine, clashShown } from '../lib/collisions';
   import { madeBy } from '../lib/fits';
   import { findingAction, nameLabels, openFindings, signLabels, sizeLabels, type ViewLabel } from '../lib/labels';
@@ -15,18 +16,18 @@
   import { MeshLoader, type LoadedBody } from '../lib/viewport/loader';
   import { measure, refFor, refForEdge, type Line, type Picked } from '../lib/viewport/measure';
   import { parseMesh, SMOOTH_LINES, type ParsedMesh, type SmoothLines } from '../lib/viewport/mesh';
-  import { at, share, snapped, stepFor } from '../lib/viewport/section';
+  import { Cutting } from '../lib/viewport/cutting.svelte';
+  import { BOUGHT_KINDS, PART_COLORS } from '../lib/viewport/cut';
   import {
     ViewportScene,
     betweenFaces,
     hasWebGL2,
-    type Axis,
+    type CutLineAt,
     type EdgeAt,
     type EdgesBetween,
     type FaceAt,
     type SceneBody,
     type SceneColors,
-    type Section,
     type Viewpoint,
   } from '../lib/viewport/scene';
   import { pictureKey, pictureStands } from '../lib/viewport/picture';
@@ -66,6 +67,8 @@
   import Icon from './Icon.svelte';
   import OverhangLegend from './OverhangLegend.svelte';
   import PrintBar from './PrintBar.svelte';
+  import SectionHandle from './SectionHandle.svelte';
+  import SectionPanel from './SectionPanel.svelte';
   import TargetLine from './TargetLine.svelte';
   import ViewLabels from './ViewLabels.svelte';
   import ViewMenu from './ViewMenu.svelte';
@@ -90,20 +93,20 @@
    * lines between smoothly joined faces show, and whether the labels do.
    * They belong to the window, not to the model (AD-01).
    */
-  let section = $state<Section | null>(null);
+  const cutting = new Cutting();
   let transparent = $state(false);
   let smoothLines = $state<SmoothLines>('lighter');
   let labelled = $state(true);
   /** The standard view the camera shows, or `null` once the user turned it (F-109). */
   let shownView = $state<StandardView | null>(null);
-  /** Where the model begins and ends along the section's axis, in mm. */
-  let extent = $state<[number, number] | null>(null);
   /** Measuring: up to two picked faces or edges, and what the core measured on them (F-109). */
   let measuring = $state(false);
-  let picks = $state<{ at: Hit; picked: Picked & { place: string | null }; stamp: string }[]>([]);
+  let picks = $state<{ at: Hit | CutLineAt; picked: Picked & { place: string | null }; stamp: string }[]>([]);
   /** How many of them the scene draws, for tests. */
   let highlighted = $state(0);
   let lines = $state<Line[]>([]);
+  /** The picks changed since the plane of the cut they are on moved, and not by a click. */
+  let settling = false;
   /** Counts the measurements asked for, so only the newest answer shows. */
   let asked = 0;
   /** Which button went down where, to tell a click from a turn or a move of the view. */
@@ -123,6 +126,8 @@
 
   /** What the scene shows under a canvas point: a face, or an edge by the two faces it lies between. */
   type Hit = FaceAt | EdgeAt;
+  /** How long the plane of a cut rests before what was picked on it is measured again, in ms. */
+  const SETTLED_MS = 200;
 
   /** In Print prep, how the part lies on its plate (F-506, F-801). */
   const onPlate = $derived(view.mode === 'print' ? plateOf(core.plates, shownPart?.id) : null);
@@ -190,18 +195,34 @@
     return 'face' in at ? { face: { handle, face: at.face, part } } : { edge: { handle, faces: at.faces, part } };
   }
 
+  /** What a click on the filled cut under the canvas point `x`, `y` selects: the part, or the feature of a bought one (F-109). */
+  function cutTarget(x: number, y: number): SelectTarget | null {
+    const key = scene?.pickCut(x, y) ?? null;
+    const body = key === null ? undefined : bodyOf(key);
+    if (!body) return null;
+    view.pickedPlace = body.place;
+    view.formLast = false;
+    return thing(body).target;
+  }
+
   /** The inspector shows the part at the place that was clicked, also when its selection stays the same (F-111). */
   function turnTo(at: Hit): void {
     view.pickedPlace = bodyOf(at.body)?.place ?? null;
     view.formLast = false;
   }
 
+  /** Sets the cut's plane to the face under the canvas point `x`, `y`, or to the axis of a round one (F-109). */
+  function placeAt(x: number, y: number): void {
+    const face = scene?.pickCutLine(x, y) ?? scene?.pick(x, y);
+    if (scene && face) cutting.place(scene, scene.shapeAt(face));
+  }
+
   /** Selects the edge or face under the canvas point `x`, `y`; nothing there clears the selection (F-110). */
   function selectAt(x: number, y: number, add: boolean): void {
-    const at = scene?.pickEdgeOrFace(x, y);
-    const target = at && targetAt(at);
-    if (at && target) {
-      turnTo(at);
+    const at = scene ? (scene.pickCutLine(x, y) ?? scene.pickEdgeOrFace(x, y)) : null;
+    const target = at ? targetAt(at) : cutTarget(x, y);
+    if (at && target) turnTo(at);
+    if (target) {
       void core.selectTarget(target, add);
     } else if (!add && picksSomething) {
       letGo();
@@ -286,21 +307,31 @@
     turned: body.place === null && isTurned(body),
   });
 
-  /** Picks the edge or face under the canvas point `x`, `y` to be measured; a third pick starts again. */
+  /** What names the pick `at` on `body`. A line around a cut goes by the face it lies on, with the plane (F-109). */
+  function refAt(at: Hit | CutLineAt, body: Stand): Picked['ref'] {
+    if (!('face' in at)) return refForEdge(body.faces, at.faces);
+    const face = refFor(body.faces, at.face);
+    if (!('at' in at)) return face;
+    const cut = scene?.planeOf(at, body.place === null);
+    return face && cut ? { ...face, cut } : null;
+  }
+
+  /** Picks the line around a cut, the edge or the face under the canvas point `x`, `y` to be measured; a third pick starts again. */
   function pickAt(x: number, y: number): void {
-    const at = scene?.pickEdgeOrFace(x, y);
+    const at = scene?.pickCutLine(x, y) ?? scene?.pickEdgeOrFace(x, y);
     const body = at ? bodyOf(at.body) : null;
     if (!at || !body) {
       return;
     }
-    const ref = 'face' in at ? refFor(body.faces, at.face) : refForEdge(body.faces, at.faces);
-    const picked = { ...shownAs(body), ref };
-    picks = [...(picks.length >= 2 ? [] : picks), { at, picked, stamp: stampOf(body) }];
+    const picked = { ...shownAs(body), ref: refAt(at, body) };
+    picks = [...(picks.length >= 2 ? [] : picks), { at, picked, stamp: stampOf(body, at) }];
   }
 
-  /** What the values measured on `body` rest on: the shape of its whole part, and where and how that stands in the view. */
-  function stampOf(body: Stand): string {
-    return JSON.stringify([core.meshes.find((m) => m.part === body.part)?.bodies.map((b) => b.handle), body.pose, shownAs(body)]);
+  /** What the values measured at `at` on `body` rest on: the shape of its whole part, where and how that stands in the view, and where the plane of a cut goes through it, which changes too as the parts come apart. */
+  function stampOf(body: Stand, at: Hit | CutLineAt): string {
+    const cut = 'at' in at ? scene?.planeOf(at, body.place === null) : null;
+    const plane = cut && [...cut.at_mm, ...cut.normal_unit].map((c) => c.toFixed(3));
+    return JSON.stringify([core.meshes.find((m) => m.part === body.part)?.bodies.map((b) => b.handle), body.pose, shownAs(body), plane]);
   }
 
   /** Whether the viewport waits for a click on a piece of a joint (F-507). */
@@ -359,7 +390,8 @@
   /**
    * After the model or what shows of it changed: each pick finds its face
    * or edge again by name in its part's new mesh, at the same place, or is
-   * dropped, also with a part the user hid. The measurements follow.
+   * dropped, also with a part the user hid. A line around a cut moves with
+   * the plane, and goes with it. The measurements follow.
    */
   function keepPicks(): void {
     if (picks.length === 0) {
@@ -368,48 +400,27 @@
     const shown = shownStands();
     const kept = picks.flatMap(({ at, picked }) => {
       for (const body of shown.filter((s) => s.part === picked.part && s.place === picked.place)) {
+        if ('at' in at) {
+          const face = body.key === at.body ? at : found(picked.ref, body);
+          const now = face && 'face' in face ? scene?.cutLineAt({ ...face, at: at.at }) : null;
+          if (now) return [{ at: now, picked: { ...picked, ...shownAs(body), ref: refAt(now, body) }, stamp: stampOf(body, now) }];
+          continue;
+        }
         if (body.key === at.body) {
-          return [{ at, picked: { ...picked, ...shownAs(body) }, stamp: stampOf(body) }];
+          return [{ at, picked: { ...picked, ...shownAs(body) }, stamp: stampOf(body, at) }];
         }
         const now = found(picked.ref, body);
         if (now) {
-          return [{ at: now, picked: { ...picked, ...shownAs(body) }, stamp: stampOf(body) }];
+          return [{ at: now, picked: { ...picked, ...shownAs(body) }, stamp: stampOf(body, now) }];
         }
       }
       return [];
     });
     if (kept.some((k, i) => k.stamp !== picks[i]?.stamp) || kept.length !== picks.length) {
+      // A dragged plane moves many times a second: the kernel is asked once it rests.
+      settling = kept.some(({ at }) => 'at' in at);
       picks = kept;
     }
-  }
-  const AXES: Axis[] = ['x', 'y', 'z'];
-
-  /**
-   * Cuts along `axis`, at the share of the model the cut had on its last
-   * axis, so stepping through X, Y and Z keeps it in place; a new cut goes
-   * through the middle.
-   */
-  function cutAlong(axis: Axis): void {
-    const part = section && extent ? share(section.at, extent) : 0.5;
-    const span = scene?.extent(axis) ?? null;
-    extent = span;
-    section = span ? { axis, at: at(part, span) } : null;
-  }
-
-  /**
-   * After the model or what shows of it changed: the cut stays where it was,
-   * inside what shows, and ends with it. Where the parts `moved`, as into
-   * another mode or on the plate, which holds each part in its middle, it
-   * keeps its share of what shows instead: its old place could hide all of it.
-   */
-  function keepSection(current: ViewportScene, moved: boolean): void {
-    if (!section) {
-      return;
-    }
-    const span = current.extent(section.axis);
-    const now = span && moved && extent ? at(share(section.at, extent), span) : section.at;
-    extent = span;
-    section = span ? { ...section, at: snapped(now, span) } : null;
   }
 
   /**
@@ -440,7 +451,8 @@
     current.setGround(sceneTogether);
     drawn = current.drawn;
     ghosted = current.ghosted;
-    keepSection(current, moved);
+    cutting.follow(current, moved);
+    current.setSection(cutting.section);
     keepPicks();
     if (drawn.bodies === 0) {
       measuring = false;
@@ -483,7 +495,9 @@
     if (!current) return;
     untrack(() => {
       apart.step(current);
-      keepSection(current, false);
+      cutting.follow(current, false);
+      // The parts move through the plane, which cuts them elsewhere then.
+      keepPicks();
     });
   });
 
@@ -638,6 +652,17 @@
   let ghosted = $state(0);
   /** Ghost meshes that did not load, as `[part, why]`. */
   let ghostUnloaded = $state<[string, string][]>([]);
+  /** What the cut of a body belongs to, in its name and its colour (F-109). */
+  const thing = (stand: Stand) => cutThing(stand, core.parts, core.meshes, core.bought, mapLimit !== null);
+  $effect(() => {
+    scene?.setPaints(new Map(stands.map((stand) => [stand.key, thing(stand).paint])));
+  });
+  /** What the plane goes through, each thing once. */
+  const cutThings = $derived.by(() => {
+    const through = new Set(cutting.through);
+    return thingsOf(stands.filter((stand) => through.has(stand.key)), thing);
+  });
+
   /** What the ghost shows: the change that waits in the core, or what the open shape form would make (F-107). */
   const drafted = $derived(core.pendingChange ?? menu.draft);
   /** The parts a waiting change adds, alters or removes: the saved model's bodies of them show see-through. */
@@ -716,7 +741,14 @@
       model: style.getPropertyValue('--model').trim() || '#B8BCC6',
       standardPart: style.getPropertyValue('--standard-part').trim() || '#7C8494',
       modelEdge: style.getPropertyValue('--model-edge').trim() || '#3A3D45',
-      modelCut: style.getPropertyValue('--model-cut').trim() || '#7EA2F0',
+      cut: {
+        parts: Array.from({ length: PART_COLORS }, (_, i) => style.getPropertyValue(`--cut-${i}`).trim() || '#12A594'),
+        bought: Object.fromEntries(BOUGHT_KINDS.map((kind) => [kind, style.getPropertyValue(`--cut-${kind}`).trim() || '#828B99'])) as SceneColors['cut']['bought'],
+        plain: style.getPropertyValue('--cut-plain').trim() || '#A4A9B3',
+        ghost: style.getPropertyValue('--accent').trim() || '#2563EB',
+        line: style.getPropertyValue('--cut-line').trim() || '#2A2C33',
+        frame: style.getPropertyValue('--accent').trim() || '#2563EB',
+      },
       picked: style.getPropertyValue('--accent').trim() || '#2563EB',
       ghost: style.getPropertyValue('--accent').trim() || '#2563EB',
       skeleton: style.getPropertyValue('--muted').trim() || '#62626B',
@@ -792,6 +824,7 @@
     menu.turned = (part) => inScene.some((s) => s.part === part && isTurned(s));
     menu.flat = (piece) => isFlat(piece, core.meshes, loadedBodies);
     shownView = current.view;
+    current.oncut = (bodies) => (cutting.through = bodies);
     current.onmove = (byUser) => {
       shownView = current.view;
       before = null;
@@ -839,8 +872,26 @@
         label: () => 'viewport.section',
         shortcut: 'S',
         enabled: () => drawn.bodies > 0,
-        pressed: () => section !== null,
-        run: () => (section ? (section = null) : cutAlong('z')),
+        pressed: () => cutting.section !== null,
+        run: () => (cutting.section ? cutting.close() : cutting.across(current, 'z')),
+      }),
+      actions.register({
+        id: 'section.place',
+        label: () => 'viewport.sectionPlace',
+        title: () => 'viewport.sectionPlaceTitle',
+        enabled: () => cutting.section !== null,
+        pressed: () => cutting.placing,
+        run: () => {
+          cutting.placing = !cutting.placing;
+          cutting.refused = false;
+        },
+      }),
+      actions.register({
+        id: 'section.flip',
+        label: () => 'viewport.sectionFlip',
+        title: () => 'viewport.sectionFlipTitle',
+        enabled: () => cutting.section !== null,
+        run: () => cutting.flip(),
       }),
       actions.register({
         id: 'viewport.select',
@@ -849,6 +900,7 @@
         pressed: () => !measuring,
         run: () => {
           measuring = false;
+          cutting.placing = false;
           picks = [];
         },
       }),
@@ -858,11 +910,12 @@
         shortcut: 'Escape',
         // Only a selection the user can see is cleared; otherwise Escape
         // goes on, so nothing hidden changes.
-        // The key ends a joint that waits for a click first.
-        enabled: () => joining || (!measuring && picksSomething),
+        // The key first ends what waits for a click: the cut's plane, then a joint.
+        enabled: () => cutting.placing || joining || (!measuring && picksSomething),
         passWhenDisabled: true,
         run: () => {
-          if (joining) menu.joint = null;
+          if (cutting.placing) cutting.placing = false;
+          else if (joining) menu.joint = null;
           else letGo();
         },
       }),
@@ -1238,6 +1291,8 @@
     // Only the picks start a measurement: the core's state that asking
     // changes, such as its count of commands under way, does not.
     untrack(() => {
+      const wait = settling;
+      settling = false;
       if (chosen.length === 0) {
         lines = [];
         return;
@@ -1248,7 +1303,9 @@
         if (ticket === asked) lines = now;
         return ticket === asked;
       };
-      void measure(chosen, (input) => core.read('measure', input), show).then(show);
+      const ask = () => void measure(chosen, (input, tool) => core.read(tool, input), show).then(show);
+      if (wait) setTimeout(() => ticket === asked && ask(), SETTLED_MS);
+      else ask();
     });
   });
 
@@ -1261,7 +1318,12 @@
   });
 
   $effect(() => {
-    scene?.setSection(section ? { ...section } : null);
+    scene?.setSection(cutting.section);
+    untrack(keepPicks);
+  });
+  // The next click belongs to what was started last: measuring, a joint or a form of the tool bar.
+  $effect(() => {
+    if (measuring || joining || menu.bar) cutting.placing = false;
   });
 
   $effect(() => {
@@ -1286,7 +1348,9 @@
     data-bodies={drawn.bodies}
     data-triangles={drawn.triangles}
     data-standard-parts={drawn.standardParts}
-    data-section={section ? `${section.axis}:${section.at.toFixed(2)}` : undefined}
+    data-section={cutting.name}
+    data-section-hides={cutting.section?.hidden}
+    data-cut={cutting.section ? cutThings.map((thing) => thing.id).join(' ') : undefined}
     data-transparent={transparent}
     data-smooth-lines={smoothLines}
     data-picked={highlighted}
@@ -1300,7 +1364,7 @@
     data-zones={drawnPlate?.area.zones.length}
     data-analyze={analyzing ?? undefined}
     data-shows={view.mode === 'analyze' ? subjectKey(subject) : undefined}
-    class:measuring={measuring || joining}
+    class:measuring={measuring || joining || cutting.placing}
     onpointerdown={(event) => {
       // A click of the primary button picks and one of the right button opens
       // the menu; a drag of either turns or moves the view.
@@ -1313,9 +1377,11 @@
         return;
       }
       if (event.button === 2) {
-        if (!measuring && !joining) void menuAt(event);
+        if (!measuring && !joining && !cutting.placing) void menuAt(event);
       } else if (event.button !== 0) {
         return;
+      } else if (cutting.placing) {
+        placeAt(event.offsetX, event.offsetY);
       } else if (joining) {
         joinAt(event.offsetX, event.offsetY);
       } else if (measuring) {
@@ -1329,7 +1395,8 @@
   ></canvas>
   {#if webgl}
     {#if scene}
-      <ViewLabels {scene} {labels} quiet={measuring || joining} />
+      <SectionHandle {scene} {cutting} />
+      <ViewLabels {scene} {labels} quiet={measuring || joining || cutting.placing} />
       <div class="tools" role="toolbar" aria-label={t('viewport.tools')} aria-orientation="vertical">
         <ActionButton id="viewport.select"><Icon name="select" /></ActionButton>
         <ActionButton id="viewport.measure"><Icon name="measure" /></ActionButton>
@@ -1343,11 +1410,13 @@
       <section class="measure" aria-label={t('viewport.measurePanel')}>
         {#if picks.length === 0}
           <p>{t('viewport.measureHint')}</p>
+          {#if cutting.section}<p>{t('viewport.measureCutHint')}</p>{/if}
         {:else}
           <ul class="picked">
             {#each picks as { picked }, i (i)}
               {#if picked.ref}
-                <li>{selectionLabel({ part: picked.part, kind: 'face' in picked.ref ? 'face' : 'edge', reference: picked.ref }, picked.place)}</li>
+                {@const name = selectionLabel({ part: picked.part, kind: 'face' in picked.ref ? 'face' : 'edge', reference: picked.ref }, picked.place)}
+                <li>{'cut' in picked.ref ? t('viewport.measureCutLine', { name }) : name}</li>
               {/if}
             {/each}
           </ul>
@@ -1433,7 +1502,7 @@
       </div>
     {/if}
     {#if view.apart !== null}
-      <div class="section apart" role="group" aria-label={t('layout.apart')}>
+      <div class="apart" role="group" aria-label={t('layout.apart')}>
         <label class="at">
           <span class="name">{t('layout.apart')}</span>
           <input
@@ -1446,7 +1515,7 @@
             aria-valuetext={t('layout.apartValue', { share: Math.round(view.apart * 100) })}
             oninput={(event) => (view.apart = Number(event.currentTarget.value) / 100)}
           />
-          <span class="num share">{t('layout.apartValue', { share: Math.round(view.apart * 100) })}</span>
+          <span class="share">{t('layout.apartValue', { share: Math.round(view.apart * 100) })}</span>
         </label>
         <ActionButton id="layout.together" variant="text" tone="secondary" />
       </div>
@@ -1460,40 +1529,7 @@
         <ActionButton id="clash.done" variant="text" tone="secondary" />
       </div>
     {/if}
-    {#if section && extent}
-      {@const [low, high] = extent}
-      <div class="section" role="group" aria-label={t('viewport.sectionPanel')}>
-        <div class="axes" role="radiogroup" aria-label={t('viewport.sectionAxis')}>
-          {#each AXES as axis (axis)}
-            <label>
-              <input
-                type="radio"
-                name="section-axis"
-                value={axis}
-                checked={section.axis === axis}
-                onchange={() => cutAlong(axis)}
-              />
-              {axis.toUpperCase()}
-            </label>
-          {/each}
-        </div>
-        <label class="at">
-          <span>{t('viewport.sectionAt')}</span>
-          <input
-            type="range"
-            min={low}
-            max={high}
-            step={stepFor(high - low)}
-            value={section.at}
-            aria-valuetext={t('viewport.sectionValue', { value: section.at.toFixed(2) })}
-            oninput={(event) => {
-              if (section) section = { ...section, at: Number(event.currentTarget.value) };
-            }}
-          />
-          <span class="num">{t('viewport.sectionValue', { value: section.at.toFixed(2) })}</span>
-        </label>
-      </div>
-    {/if}
+    {#if scene}<SectionPanel {cutting} things={cutThings} onaxis={(axis) => scene && cutting.across(scene, axis)} />{/if}
     {#if menu.bar}
       <!-- The legend comes and goes while the user types, so it stands beside the form and never moves it. -->
       <div class="tool">
@@ -1566,40 +1602,29 @@
     gap: 8px;
     pointer-events: none;
   }
-  .section {
+  .apart {
     flex: none;
-    align-self: flex-start;
+    align-self: center;
     pointer-events: auto;
     box-sizing: border-box;
-    /* Room for the view menu beside it. */
-    max-width: calc(100% - 136px);
+    max-width: 100%;
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: 6px 12px;
-    padding: 6px 10px;
+    padding: 5px 6px 5px 12px;
     background: var(--panel);
     border: 1px solid var(--border);
     border-radius: 8px;
     font-size: 12px;
     box-shadow: var(--elev-2);
   }
-  .section.apart {
-    align-self: center;
-    max-width: 100%;
-    padding: 5px 6px 5px 12px;
-  }
   /* The slider and its button stay on one line; the pressed button above says what they belong to. */
   @container (max-width: 480px) {
-    .section.apart .name {
+    .apart .name {
       display: none;
     }
   }
-  .axes {
-    display: flex;
-    gap: 8px;
-  }
-  .axes label,
   .at {
     display: flex;
     align-items: center;
@@ -1609,13 +1634,10 @@
     width: 160px;
     accent-color: var(--accent);
   }
-  .num {
+  .share {
     font-variant-numeric: tabular-nums;
-    min-width: 64px;
-    text-align: right;
-  }
-  .num.share {
     min-width: 40px;
+    text-align: right;
   }
   canvas.measuring {
     cursor: crosshair;

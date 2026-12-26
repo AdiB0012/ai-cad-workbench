@@ -80,7 +80,7 @@ from OCP.GeomAbs import (
     GeomAbs_SurfaceOfRevolution,
     GeomAbs_Torus,
 )
-from OCP.gp import gp_Ax1, gp_Ax2, gp_Ax3, gp_Dir, gp_Pnt, gp_Trsf, gp_Vec
+from OCP.gp import gp_Ax1, gp_Ax2, gp_Ax3, gp_Dir, gp_Pln, gp_Pnt, gp_Trsf, gp_Vec
 from OCP.GProp import GProp_GProps
 from OCP.ShapeUpgrade import ShapeUpgrade_UnifySameDomain
 from OCP.Standard import Standard_Failure
@@ -2395,6 +2395,77 @@ def do_pin(replay: Replay, f: dict[str, Any]) -> None:
     _floors_kept(replay.body(body_name, fid), anchors, fid)
 
 
+RUN_ENDS = ("start", "end")
+
+
+@dataclass(frozen=True)
+class Slope:
+    """How an end of a run leans, as the core sent it (F-504): how far past
+    its flat end the run is drawn, and the planes that cut it off there. A
+    plane lies `past` the flat end at the feature's point, and falls back by
+    `ahead` and `out` for each millimetre along the way the feature points
+    and along the way it is swept from its face."""
+
+    extend: float
+    planes: tuple[tuple[float, float, float], ...]
+
+
+def _slope(f: dict[str, Any], end: Any) -> Slope | None:
+    """The slope of the end `end` of a run, or None where both are flat."""
+    if end is None:
+        return None
+    if end not in RUN_ENDS:
+        raise RebuildError("INVALID_INPUT", f["id"],
+                           f"the end that slopes is one of {', '.join(RUN_ENDS)}, not {end!r}")
+    slope = f.get("slope") or {}
+    planes = tuple((float(plane["past_mm"]), *map(float, plane["falls"]))
+                   for plane in slope.get("planes", []))
+    extend = float(slope.get("extend_mm", 0.0))
+    if not planes or extend < 0 or not all(
+            math.isfinite(number) for number in (extend, *(n for plane in planes for n in plane))):
+        raise RebuildError("INVALID_INPUT", f["id"],
+                           "an end that slopes needs the planes that cut it off")
+    return Slope(extend, planes)
+
+
+def _sloped(fid: str, what: str, solid: TopoDS_Shape, names: Names, end: str, slope: Slope,
+            flat: gp_Pnt, away: gp_Vec, ahead: gp_Vec, up: gp_Vec) -> tuple[TopoDS_Shape, Names]:
+    """`solid`, a run drawn past its flat end, cut off at the planes of
+    `slope`. `flat` is where the flat end would meet the feature's point,
+    `away` the way out of the run there, `ahead` the way the feature points
+    and `up` the way it is swept from its face, each one millimetre long.
+    The faces the planes leave are named `end`, as the flat one would be."""
+    box = Bnd_Box()
+    BRepBndLib.Add_s(solid, box)
+    size = math.sqrt(box.SquareExtent())
+    skins = Names()
+    beyond = []
+    for past, falls_ahead, falls_up in slope.planes:
+        at = flat.Translated(away.Multiplied(past))
+        out = gp_Dir(away.Added(ahead.Multiplied(falls_ahead)).Added(up.Multiplied(falls_up)))
+        # Large enough to reach past the whole run from there.
+        reach = 2.0 * size + abs(past)
+        cover = BRepBuilderAPI_MakeFace(gp_Pln(at, out), -reach, reach, -reach, reach)
+        prism = BRepPrimAPI_MakePrism(cover.Face(), gp_Vec(out).Multiplied(reach))
+        prism.Build()
+        if not prism.IsDone():
+            raise RebuildError("KERNEL_FAILED", fid, f"the kernel made no {what}")
+        skins.add(end, [prism.FirstShape()])
+        beyond.append(prism.Shape())
+    cut = BRepAlgoAPI_Cut()
+    cut.SetArguments(_shapes([solid]))
+    cut.SetTools(_shapes(beyond))
+    cut.Build()
+    if not cut.IsDone() or not subshapes(cut.Shape(), TopAbs_SOLID):
+        raise RebuildError("KERNEL_FAILED", fid, f"the kernel made no {what}")
+    kept = cut.Shape()
+    for part in (names, skins):
+        part.carry(BuilderHistory(cut), kept, fid)
+    names.absorb(skins)
+    names.lost.clear()
+    return kept, names
+
+
 def do_dovetail(replay: Replay, f: dict[str, Any]) -> None:
     """One end of a dovetail on a planar face, from `from_mm` to `to_mm`
     in the face's frame (F-503).
@@ -2441,8 +2512,13 @@ def do_dovetail(replay: Replay, f: dict[str, Any]) -> None:
     along = gp_Vec(gp_Dir(run))
     normal = gp_Dir(*frame.normal)
     left = gp_Vec(normal).Crossed(along)
-    up = gp_Vec(normal).Multiplied(depth if tail else -depth)
-    origin = start.Translated(along.Multiplied(-extend))
+    rise = gp_Vec(normal).Multiplied(1.0 if tail else -1.0)
+    up = rise.Multiplied(depth)
+    leans = f.get("sloped")
+    slope = _slope(f, leans)
+    past = [slope.extend if slope is not None and leans == end_ else float(extend)
+            for end_ in RUN_ENDS]
+    origin = start.Translated(along.Multiplied(-past[0]))
     corners = [
         (origin.Translated(left.Multiplied(-neck)), None),
         (origin.Translated(left.Multiplied(neck)), "side[left]"),
@@ -2457,7 +2533,7 @@ def do_dovetail(replay: Replay, f: dict[str, Any]) -> None:
     face = BRepBuilderAPI_MakeFace(wire.Wire(), True)
     if not face.IsDone():
         raise RebuildError("KERNEL_FAILED", fid, f"the kernel made no {end}")
-    prism = BRepPrimAPI_MakePrism(face.Face(), along.Multiplied(run.Magnitude() + 2 * extend))
+    prism = BRepPrimAPI_MakePrism(face.Face(), along.Multiplied(run.Magnitude() + sum(past)))
     prism.Build()
     if not prism.IsDone():
         raise RebuildError("KERNEL_FAILED", fid, f"the kernel made no {end}")
@@ -2468,9 +2544,13 @@ def do_dovetail(replay: Replay, f: dict[str, Any]) -> None:
         made = list(prism.Generated(edge))
         if role is not None and made:
             names.add(f"{fid}.{role}", made)
+    solid = prism.Shape()
+    if slope is not None:
+        flat, away = (start, along.Reversed()) if leans == "start" else (stop, along)
+        solid, names = _sloped(fid, end, solid, names, f"{fid}.{leans}", slope, flat, away,
+                               left, rise)
     anchor = Anchor(fid, middle, normal, None if tail else f"{fid}.floor", kind="dovetail")
-    combine(replay, fid, body_name, "add" if tail else "cut", prism.Shape(), names,
-            anchors=[anchor])
+    combine(replay, fid, body_name, "add" if tail else "cut", solid, names, anchors=[anchor])
     _floors_kept(replay.body(body_name, fid), [anchor], fid)
 
 
@@ -2709,7 +2789,7 @@ def do_split_joint(replay: Replay, f: dict[str, Any]) -> None:
     if not isinstance(extend, (int, float)) or isinstance(extend, bool) or extend < 0:
         raise RebuildError("INVALID_INPUT", fid, "extend_mm must be a length of zero or more")
     turned = f.get("turned", False)
-    run = 0.0 if turned else _length(f, "length_mm") + 2 * extend
+    length = 0.0 if turned else _length(f, "length_mm")
     corners = _corners(f)
     plug = end == "plug"
     out = 1.0 if plug else -1.0
@@ -2731,7 +2811,11 @@ def do_split_joint(replay: Replay, f: dict[str, Any]) -> None:
         ahead = x.Multiplied(math.cos(turn)).Added(y.Multiplied(math.sin(turn)))
         up = gp_Vec(normal).Multiplied(out)
         left = gp_Vec(normal).Crossed(ahead)
-        base = point.Translated(left.Multiplied(-run / 2))
+        leans = spec.get("sloped")
+        slope = _slope(f, leans)
+        past = [slope.extend if slope is not None and leans == end_ else float(extend)
+                for end_ in RUN_ENDS]
+        base = point.Translated(left.Multiplied(-length / 2 - past[0]))
 
         def at(place: list[float], base: gp_Pnt = base, ahead: gp_Vec = ahead,
                up: gp_Vec = up) -> gp_Pnt:
@@ -2745,13 +2829,17 @@ def do_split_joint(replay: Replay, f: dict[str, Any]) -> None:
                 fid, what,
                 [(at(place), None if via is None else at(via), role)
                  for place, via, role in corners],
-                left.Multiplied(run))
+                left.Multiplied(length + sum(past)))
         swept = Names()
         for role, role_faces in made.items():
             swept.add(role, role_faces)
         if f.get("trim", False):
             top = max(place[1] for corner in corners for place in corner[:2] if place is not None)
             solid, swept = _trimmed(fid, what, solid, swept, faces, up.Multiplied(top + 1.0))
+        if slope is not None:
+            away = left.Multiplied(-1.0 if leans == "start" else 1.0)
+            solid, swept = _sloped(fid, what, solid, swept, leans, slope,
+                                   point.Translated(away.Multiplied(length / 2)), away, ahead, up)
         for role, role_faces in swept.faces.items():
             names.add(f"{fid}[{pid}].{role}", role_faces)
         tools.append(solid)

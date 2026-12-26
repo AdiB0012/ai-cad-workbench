@@ -43,8 +43,14 @@ impl Geometry for Kernel {
             let mut names = Vec::new();
             match feature["type"].as_str().unwrap() {
                 "extrude" => {
+                    let from = if request["part"] == "front" {
+                        -DEEP
+                    } else {
+                        0.0
+                    };
                     bodies = json!({ "main": { "volume_mm3": 32400.0, "bbox_mm": {
-                        "min": [0.0, 0.0, 0.0], "max": [1.0, 1.0, 1.0], "size": [1.0, 1.0, 1.0] } } });
+                        "min": [from, -HALF, 0.0], "max": [from + DEEP, HALF, THICK],
+                        "size": [DEEP, 2.0 * HALF, THICK] } } });
                     names = vec![format!("{id}.start"), format!("{id}.end")];
                 }
                 "sketch" => {}
@@ -68,7 +74,8 @@ impl Geometry for Kernel {
                 other => panic!("the stand-in does not know the way {other}"),
             };
             answer["orientation"] = json!({ "up": way,
-                "bbox_mm": { "min": [0.0, 0.0, low], "max": [1.0, 1.0, high] } });
+                "bbox_mm": { "min": [0.0, 0.0, low], "max": [1.0, 1.0, high],
+                             "size": [1.0, 1.0, high - low] } });
         }
         Ok(answer)
     }
@@ -76,6 +83,21 @@ impl Geometry for Kernel {
     fn query(&mut self, request: &Value) -> Result<Value, ToolError> {
         if let Some(answer) = self.instead.lock().unwrap().clone() {
             return answer;
+        }
+        if request["measure"]["what"] == "orientations" {
+            // A plate prints as well on either side, and on either edge.
+            let way = |up: [f64; 3], axis: &str| {
+                json!({ "up": up, "axis": axis, "size_mm": [DEEP, 2.0 * HALF, THICK],
+                        "contact_mm2": 540.0, "foot_mm": 9.0, "overhang_deg": 0.0,
+                        "support_mm3": 0.0, "rough_share": 0.0 })
+            };
+            return Ok(
+                json!({ "volume_mm3": 32400.0, "size_mm": [DEEP, 2.0 * HALF, THICK],
+                "orientations": [
+                    way([0.0, 0.0, 1.0], "+Z"), way([0.0, 0.0, -1.0], "-Z"),
+                    way([0.0, 1.0, 0.0], "+Y"), way([0.0, -1.0, 0.0], "-Y"),
+                ] }),
+            );
         }
         // The front's face looks along +X: its frame is (Y, Z). The rear's
         // looks along -X: its frame is (Y, -Z).
@@ -258,7 +280,9 @@ fn every_kind_is_listed_with_what_it_takes_and_one_is_recommended() {
     assert!(v.get("count").is_none());
     assert_eq!(of("tongue_groove")["avoid"], json!(true));
     // F-504: what needs support as the plates lie is said beforehand, for
-    // either side of the cut where the two differ.
+    // either side of the cut where the two differ, with the reason and
+    // whether the plate needs none on its other side.
+    let turned = |side: &str, why: &str| json!({ "piece": side, "why": why, "turn_over": true });
     let needs = |kind: &str| {
         let joint = of(kind);
         (
@@ -266,10 +290,26 @@ fn every_kind_is_listed_with_what_it_takes_and_one_is_recommended() {
             joint["needs_support_flipped"].clone(),
         )
     };
-    assert_eq!(needs("screw_flange"), (json!([]), json!(["a", "b"])));
+    assert_eq!(
+        needs("screw_flange"),
+        (
+            json!([]),
+            json!([turned("a", "below"), turned("b", "below")])
+        )
+    );
     assert_eq!(needs("pins"), (json!([]), Value::Null));
-    assert_eq!(needs("lap"), (json!(["a"]), json!(["b"])));
-    assert_eq!(needs("tongue_groove"), (json!(["a", "b"]), Value::Null));
+    assert_eq!(
+        needs("lap"),
+        (json!([turned("a", "over")]), json!([turned("b", "over")]))
+    );
+    // Neither side helps a tongue: one of its flanks always looks down.
+    assert_eq!(
+        needs("tongue_groove"),
+        (
+            json!([{ "piece": "a", "why": "over" }, { "piece": "b", "why": "over" }]),
+            Value::Null
+        )
+    );
     assert_eq!(needs("v_guide"), (Value::Null, Value::Null));
     // An insert for a larger screw takes a hole too wide to print on its
     // side.
@@ -309,7 +349,8 @@ fn a_joint_is_recommended_for_the_way_the_pieces_lie() {
     };
     // On their long sides the slant stands upright.
     assert_eq!(ask("+Y"), (json!([]), json!("scarf")));
-    assert_eq!(ask("+Z"), (json!(["a"]), json!("pins")));
+    let slant = json!([{ "piece": "a", "why": "over", "turn_over": true }]);
+    assert_eq!(ask("+Z"), (slant, json!("pins")));
 }
 
 #[test]
@@ -502,6 +543,25 @@ fn one_side_of_a_joint_can_be_changed_by_itself() {
     let err = error(hand(&mut path, "set_feature", set(json!({ "wall_mm": 2 }))));
     assert_eq!(err.code, ErrorCode::InvalidInput);
     assert!(err.message.contains("takes no wall"), "{}", err.message);
+
+    // A tip that was made wider stays when another field changes, and the
+    // parameter it goes by counts as used.
+    let mut path = plates(Made::OnDefaults, &Kernel::default());
+    assert!(hand(&mut path, "add_joint", seam("scarf", json!({}))).ok);
+    let tip = json!({ "name": "tip", "value": "1.4 mm", "intent": "Two lines of the nozzle" });
+    assert!(hand(&mut path, "set_parameter", tip).ok);
+    for fields in [
+        json!({ "tip_mm": { "expr": "tip" } }),
+        json!({ "fit": "loose" }),
+    ] {
+        let changed = hand(&mut path, "set_feature", set(fields));
+        assert!(changed.ok, "{:?}", changed.error);
+    }
+    assert_eq!(features(&path, "rear")[0]["tip"], "tip");
+    let wider = json!({ "name": "tip", "value": "1.5 mm" });
+    let changed = hand(&mut path, "set_parameter", wider);
+    assert!(changed.ok, "{:?}", changed.error);
+    assert_eq!(changed.affected, ["rear"]);
 }
 
 #[test]
