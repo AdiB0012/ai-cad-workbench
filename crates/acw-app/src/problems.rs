@@ -359,17 +359,19 @@ impl ActionLog for SessionLog {
 /// The fields of the tools that hold what somebody wrote, in words. A test
 /// goes through every tool: a new field without a pattern goes here, or
 /// into [`PLAIN`] when it holds an id, a number or an expression.
-const WRITTEN: [&str; 13] = [
-    "answer", "decision", "default", "intent", "note", "options", "proposal", "question", "reason",
-    "steps", "summary", "text", "why",
+const WRITTEN: [&str; 15] = [
+    "answer", "decision", "default", "intent", "license", "note", "options", "proposal",
+    "question", "reason", "source", "steps", "summary", "text", "why",
 ];
 
 /// The tools whose `name` is what the user calls a part, a feature or an
-/// entry of the project plan (D-03, D-16). In every other tool it is an id,
+/// entry of the project plan (D-03, D-16), or what a file of theirs is
+/// called (F-709). In every other tool it is an id,
 /// which stays. One word in small letters could be either, so the tool
 /// decides. A test goes through every tool for it.
-const CALLED: [&str; 4] = [
+const CALLED: [&str; 5] = [
     "create_part",
+    "keep_reference",
     "propose_project_plan",
     "set_name",
     "set_project_plan",

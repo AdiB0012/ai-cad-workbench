@@ -1,0 +1,25 @@
+{
+  "features": [
+    {
+      "at_mm": [
+        0.0,
+        0.0
+      ],
+      "file": "8ecbc1b16fadd6f5b6ef4699c27c8f071e49701872e512e6cea99bf42f3adb8a.stl",
+      "hash": "c8d016275da8038dcb2fa15bb076319762895affcbcee48fe6a9d1b0fb684974",
+      "id": "tyre",
+      "offset_mm": 0.0,
+      "on": {
+        "offset_mm": 0.0,
+        "plane": "XZ"
+      },
+      "origin": "file",
+      "reverse": false,
+      "scale": 142.85714285714286,
+      "turn_deg": 0.0,
+      "type": "import",
+      "up": "+Z"
+    }
+  ],
+  "part": "wheel"
+}

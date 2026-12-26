@@ -5,11 +5,14 @@
 //!
 //! A handle is the SHA-256 of the file's bytes, so the answer never changes
 //! and may be kept for good. Only a handle of 64 hex digits is looked up,
-//! and only in the open project's cache, so the scheme reads no other file.
+//! and only in the open project's cache, so the scheme reads no other file. An
+//! image that a blueprint shows comes the same way from `references/`, by the
+//! SHA-256 of its bytes too.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
+use acw_core::reference::Format;
 use acw_store::layout;
 use tauri::http::{HeaderValue, Response, StatusCode, header};
 
@@ -28,9 +31,30 @@ pub fn file(project: &Path, handle: &str) -> PathBuf {
 }
 
 /// What the scheme answers a request for `path`, the URL's path such as
-/// `/<handle>`, while `project` is the open project's folder.
+/// `/<handle>`, while `project` is the open project's folder. An image of a
+/// blueprint is `/image/<file>`, with the name `references.lock` gives it
+/// (F-700).
 pub fn serve(project: Option<&Path>, path: &str) -> (StatusCode, Vec<u8>) {
-    serve_up_to(project, path, MAX_BYTES)
+    match path.strip_prefix("/image/") {
+        Some(file) => image(project, file),
+        None => serve_up_to(project, path, MAX_BYTES),
+    }
+}
+
+/// The image `file` that the project brought in, or that waits for it: a
+/// name of 64 hex digits and an image's extension, and no other file. The
+/// window reads it as a picture, whatever the bytes say they are.
+fn image(project: Option<&Path>, file: &str) -> (StatusCode, Vec<u8>) {
+    if !Format::of(file).is_some_and(Format::is_image) {
+        return (StatusCode::BAD_REQUEST, b"not an image's name".to_vec());
+    }
+    let Some(project) = project else {
+        return (StatusCode::NOT_FOUND, b"no project is open".to_vec());
+    };
+    match acw_store::references::read(project, file) {
+        Ok(Some(bytes)) => (StatusCode::OK, bytes),
+        _ => (StatusCode::NOT_FOUND, b"no such image".to_vec()),
+    }
 }
 
 /// As [`serve`], for files up to `max` bytes.
@@ -188,5 +212,34 @@ mod tests {
         assert_eq!(reply.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN], app);
         let refused = response((StatusCode::NOT_FOUND, Vec::new()), app);
         assert_eq!(refused.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN], app);
+    }
+
+    #[test]
+    fn a_blueprint_s_image_is_served_by_its_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let bytes = b"\x89PNG\r\n\x1a\nan image";
+        let file = acw_store::references::stage(dir.path(), Format::Png, bytes).unwrap();
+        // Before it is the project's, and after.
+        for _ in 0..2 {
+            let (status, body) = serve(Some(dir.path()), &format!("/image/{file}"));
+            assert_eq!(
+                (status, body.as_slice()),
+                (StatusCode::OK, bytes.as_slice())
+            );
+            acw_store::references::keep(dir.path(), &file).unwrap();
+        }
+        let model = acw_store::references::stage(dir.path(), Format::Stl, b"solid").unwrap();
+        for (path, status) in [
+            (format!("/image/{model}"), StatusCode::BAD_REQUEST),
+            (format!("/image/../{file}"), StatusCode::BAD_REQUEST),
+            (format!("/{file}"), StatusCode::BAD_REQUEST),
+            (format!("/image/{HANDLE}.png"), StatusCode::NOT_FOUND),
+        ] {
+            assert_eq!(serve(Some(dir.path()), &path).0, status, "{path}");
+        }
+        assert_eq!(
+            serve(None, &format!("/image/{file}")).0,
+            StatusCode::NOT_FOUND
+        );
     }
 }

@@ -352,9 +352,9 @@ def look(id_: Any, params: Any, kernel: Kernel) -> dict[str, Any]:
     try:
         return {"jsonrpc": "2.0", "id": id_, "result": read(params, folder)}
     except Unreadable as err:
-        data = {"code": "INVALID_INPUT", "feature": None, "message": str(err)}
+        data = {"code": "INVALID_INPUT", "feature": None, "message": str(err), "why": err.why}
     except MemoryError:
-        data = {"code": "INVALID_INPUT", "feature": None,
+        data = {"code": "INVALID_INPUT", "feature": None, "why": "large",
                 "message": "the file needs more memory than there is"}
     except OSError as err:
         # No path in the message: it may hold a user name (NF-13).
@@ -363,7 +363,7 @@ def look(id_: Any, params: Any, kernel: Kernel) -> dict[str, Any]:
     except Exception as err:  # noqa: BLE001 - the kernel fails on some broken files
         # What the kernel says may quote the file (NF-12): it goes to the log.
         worker_bug(err)
-        data = {"code": "INVALID_INPUT", "feature": None,
+        data = {"code": "INVALID_INPUT", "feature": None, "why": "broken",
                 "message": "the kernel cannot read the file"}
     return error(id_, REBUILD_FAILED, data["message"], data)
 

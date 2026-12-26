@@ -35,10 +35,7 @@ use crate::types::BasePlane;
 pub const NOT_TO_SHARE: &str = "REFERENCE_LICENSE";
 
 /// `keep_reference@1`: what is known of a file, in `references.lock`.
-pub(crate) fn keep(
-    input: &KeepReferenceInput,
-    model: &ProjectState,
-) -> Result<Outcome, ToolError> {
+pub(crate) fn keep(input: &KeepReferenceInput, model: &ProjectState) -> Result<Outcome, ToolError> {
     let record = ReferenceFile {
         name: input.name.as_str().to_string(),
         bytes: input.bytes,
@@ -210,16 +207,19 @@ pub(crate) fn without_unused(mut change: ChangeSet, model: &ProjectState) -> Cha
     change
 }
 
-/// The files the features of `part` name that may not be passed on, a
-/// suppressed one's too (F-709). Each once, with its record.
-pub fn not_to_share<'m>(
-    model: &'m ProjectState,
-    part: &str,
-) -> Vec<(&'m str, &'m ReferenceFile)> {
+/// The files the imports of `part` name, a suppressed one's too. Each once,
+/// by name.
+pub fn imported<'m>(model: &'m ProjectState, part: &str) -> Vec<&'m str> {
     let files: BTreeSet<&str> = features(model)
         .filter(|(of, _)| *of == part)
         .filter_map(|(_, feature)| file_of(feature))
         .collect();
+    files.into_iter().collect()
+}
+
+/// Those of them that may not be passed on (F-709), with their records.
+pub fn not_to_share<'m>(model: &'m ProjectState, part: &str) -> Vec<(&'m str, &'m ReferenceFile)> {
+    let files = imported(model, part);
     model
         .references()
         .filter(|(file, record)| files.contains(file) && !record.may_share)

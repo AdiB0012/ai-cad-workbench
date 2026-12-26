@@ -67,7 +67,12 @@ RECORD = np.dtype([("normal", "<f4", 3), ("corners", "<f4", (3, 3)), ("extra", "
 
 
 class StlError(ValueError):
-    """The bytes are no STL file this app reads; the text says why."""
+    """The bytes are no STL file this app reads; the text says why, and `why`
+    in one word, as `imported.Unreadable` does."""
+
+    def __init__(self, text: str, why: str = "broken") -> None:
+        super().__init__(text)
+        self.why = why
 
 
 @dataclass(frozen=True)
@@ -125,7 +130,7 @@ def read(data: bytes) -> Floats:
     if not np.isfinite(found).all():
         raise StlError("a corner of a triangle has no place")
     if len(found) > MAX_TRIANGLES:
-        raise StlError(too_many(len(found)))
+        raise StlError(too_many(len(found)), "large")
     return found
 
 
@@ -146,7 +151,7 @@ def _binary(data: bytes) -> Floats | None:
     if data[:HEADER].lstrip().startswith(b"solid") and len(data) != start + count * RECORD.itemsize:
         return None
     if count > MAX_TRIANGLES:
-        raise StlError(too_many(count))
+        raise StlError(too_many(count), "large")
     records = np.frombuffer(data, dtype=RECORD, count=count, offset=start)
     return np.asarray(records["corners"], dtype=np.float64)
 
@@ -164,13 +169,13 @@ def _text(data: bytes) -> Floats:
                 rows.append((float(x), float(y), float(z)))
                 if len(rows) > 3 * MAX_TRIANGLES:
                     raise StlError(f"it has more than {MAX_TRIANGLES:,} triangles: make the mesh "
-                                   "coarser first")
+                                   "coarser first", "large")
     except StlError:
         raise
     except ValueError as err:
         raise StlError("a corner of a triangle cannot be read") from err
     if not rows or len(rows) % 3:
-        raise StlError("it holds no whole triangles")
+        raise StlError("it holds no whole triangles", "empty")
     return np.array(rows, dtype=np.float64).reshape(-1, 3, 3)
 
 
@@ -248,12 +253,12 @@ def meshed(corners: Floats, scale: float) -> Meshed:
     size and the same one at 1:7 have the same faces."""
     size = float(np.ptp(corners.reshape(-1, 3), axis=0).max(initial=0.0))
     if size <= 0.0:
-        raise StlError("its triangles have no size")
+        raise StlError("its triangles have no size", "empty")
     # What single precision keeps of a number of this size.
     grain = max(size, float(np.abs(corners).max())) * 2.0 ** -22
     points, triangles = _welded(corners, grain)
     if not len(triangles):
-        raise StlError("its triangles have no area")
+        raise StlError("its triangles have no area", "empty")
     face_of, fits = _faces(points, triangles, grain)
     fits = _agreed(fits)
     # The faces by their first triangle, and the triangles by their face.

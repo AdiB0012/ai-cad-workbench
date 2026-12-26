@@ -176,9 +176,9 @@ LAYERS: tuple[Layer, ...] = (
     ),
     Layer(
         "golden",
-        "Golden projects rebuild to the recorded solids, in the worker and through the core, and placed parts are compared (F-112)",
+        "Golden projects rebuild to the recorded solids, in the worker and through the core, placed parts are compared (F-112), and imported files stand at their real size (F-700)",
         COMMIT,
-        rust=("golden", "rebuild", "rebuild_time", "coupon", "joint_halves", "print_checks", "print_fixes", "placed_parts"),
+        rust=("golden", "rebuild", "rebuild_time", "coupon", "joint_halves", "print_checks", "print_fixes", "placed_parts", "imported_files"),
         python=("test_golden.py", "test_references.py", "test_rebuild_time.py"),
     ),
     Layer(

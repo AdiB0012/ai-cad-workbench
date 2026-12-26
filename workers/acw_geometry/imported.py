@@ -81,7 +81,13 @@ KEEP_BYTES = 2 * MAX_BYTES
 
 
 class Unreadable(ValueError):
-    """The file cannot be used; the text says why, without naming it."""
+    """The file cannot be used; the text says why, without naming it. `why`
+    says it in one word, from which the window makes the user's sentence:
+    `broken`, `empty`, `large` for too many faces, `size`, or `missing`."""
+
+    def __init__(self, text: str, why: str = "broken") -> None:
+        super().__init__(text)
+        self.why = why
 
 
 # ---- Reading -----------------------------------------------------------------
@@ -137,16 +143,17 @@ def _bytes(file: str) -> bytes:
     try:
         path = next((p for p in paths if p.is_file() and not p.is_symlink()), None)
         if path is None:
-            raise Unreadable("the file is not in the project's folder: import it again")
+            raise Unreadable("the file is not in the project's folder: import it again",
+                             "missing")
         if path.stat().st_size > MAX_BYTES:
-            raise Unreadable(f"the file is larger than {MAX_BYTES // 2**20} MB")
+            raise Unreadable(f"the file is larger than {MAX_BYTES // 2**20} MB", "large")
         data = path.read_bytes()
     except OSError as err:
         raise Unreadable("the file in the project's folder cannot be read: "
                          f"{err.strerror or type(err).__name__}") from err
     if hashlib.sha256(data).hexdigest() != file.split(".", 1)[0]:
         raise Unreadable("the file in the project's folder is not the one that was imported: "
-                         "import it again")
+                         "import it again", "missing")
     return data
 
 
@@ -157,7 +164,8 @@ def _read(data: bytes, file_format: str, scale: float) -> Loaded:
     size = float((made.high - made.low).max())
     if not SIZES_MM[0] <= size <= SIZES_MM[1]:
         raise Unreadable(f"it would be {size:.3g} mm large, and the app takes "
-                         f"{SIZES_MM[0]:g} to {SIZES_MM[1]:,.0f} mm: check its unit and its scale")
+                         f"{SIZES_MM[0]:g} to {SIZES_MM[1]:,.0f} mm: check its unit and its scale",
+                         "size")
     return made
 
 
@@ -169,14 +177,14 @@ def _step(data: bytes, scale: float) -> Loaded:
         raise Unreadable("it is no STEP file, or it is broken")
     reader.SetSystemLengthUnit(1.0)
     if reader.TransferRoots() == 0:
-        raise Unreadable("the STEP file holds no shape")
+        raise Unreadable("the STEP file holds no shape", "empty")
     shape = reader.OneShape()
     count = 0 if shape is None or shape.IsNull() else len(faces_of(shape))
     if count == 0:
-        raise Unreadable("the STEP file holds no surface")
+        raise Unreadable("the STEP file holds no surface", "empty")
     if count > MAX_FACES:
         raise Unreadable(f"the STEP file has {count:,} faces, and the most is {MAX_FACES:,}: "
-                         "export the parts you need by themselves")
+                         "export the parts you need by themselves", "large")
     if scale != 1.0:
         larger = gp_Trsf()
         larger.SetScale(gp_Pnt(), scale)
@@ -184,7 +192,7 @@ def _step(data: bytes, scale: float) -> Loaded:
     box = Bnd_Box()
     BRepBndLib.AddOptimal_s(shape, box, False, False)
     if box.IsVoid():
-        raise Unreadable("the STEP file holds no surface")
+        raise Unreadable("the STEP file holds no surface", "empty")
     low, high = box.CornerMin(), box.CornerMax()
     return Loaded(shape, faces_of(shape), _round(low.X(), low.Y(), low.Z()),
                   _round(high.X(), high.Y(), high.Z()), len(subshapes(shape, TopAbs_SOLID)))
@@ -202,7 +210,7 @@ def _stl(data: bytes, scale: float) -> Loaded:
     try:
         found = stl.meshed(stl.read(data), scale)
     except stl.StlError as err:
-        raise Unreadable(str(err)) from err
+        raise Unreadable(str(err), err.why) from err
     faces = [_face(fit, found.corners(i)) for i, fit in enumerate(found.fits)]
     builder = BRep_Builder()
     whole = TopoDS_Compound()

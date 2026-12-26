@@ -1093,10 +1093,14 @@ fn imported(result: &Value, id: &str) -> Option<Map<String, Value>> {
     if !is_imported(entry) {
         return None;
     }
-    [("bbox_mm", "bbox_mm"), ("solid_count", "solids"), ("face_count", "faces")]
-        .into_iter()
-        .map(|(measured, key)| Some((measured.to_string(), entry.get(key)?.clone())))
-        .collect()
+    [
+        ("bbox_mm", "bbox_mm"),
+        ("solid_count", "solids"),
+        ("face_count", "faces"),
+    ]
+    .into_iter()
+    .map(|(measured, key)| Some((measured.to_string(), entry.get(key)?.clone())))
+    .collect()
 }
 
 /// Whether an entry of a rebuild's `standard_parts` is a file the user

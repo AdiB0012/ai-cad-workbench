@@ -1,0 +1,6 @@
+{"schema_version":1,"id":"feature.mount.cap","part":"mount","feature":"cap","text":"A cap that lies on the motor","author":"user","at":"2026-12-26T10:00:00Z"}
+{"schema_version":1,"id":"feature.mount.cap_outline","part":"mount","feature":"cap_outline","text":"The outline of the cap","author":"user","at":"2026-12-26T10:00:00Z"}
+{"schema_version":1,"id":"feature.mount.motor","part":"mount","feature":"motor","text":"The motor this mount holds","author":"user","at":"2026-12-26T10:00:00Z"}
+{"schema_version":1,"id":"feature.mount.plate","part":"mount","feature":"plate","text":"The plate the motor stands on","author":"user","at":"2026-12-26T10:00:00Z"}
+{"schema_version":1,"id":"feature.mount.plate_outline","part":"mount","feature":"plate_outline","text":"The outline of the mount","author":"user","at":"2026-12-26T10:00:00Z"}
+{"schema_version":1,"id":"feature.wheel.tyre","part":"wheel","feature":"tyre","text":"The size of the real tyre, to design the rim into","author":"user","at":"2026-12-26T10:00:00Z"}

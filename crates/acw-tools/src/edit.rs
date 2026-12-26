@@ -37,8 +37,8 @@ use crate::tools::set_feature::SetFeatureInput;
 use crate::tools::split_joint::SplitJointInput;
 use crate::tools::{
     AddExtrude, AddHole, add_alignment_pin, add_boolean, add_chamfer, add_component, add_dovetail,
-    add_fillet, add_import, add_loft, add_mirror, add_pattern, add_pin, add_revolve, add_shell, add_sketch,
-    add_snap_fit, add_standard_part, add_sweep, add_text,
+    add_fillet, add_import, add_loft, add_mirror, add_pattern, add_pin, add_revolve, add_shell,
+    add_sketch, add_snap_fit, add_standard_part, add_sweep, add_text,
 };
 
 /// `move_after` this, and the feature moves to the start of the part.

@@ -33,6 +33,7 @@ use crate::components::{Components, ComponentsView};
 use crate::first_run::FirstRun;
 use crate::fixes::{Failed, FixesView};
 use crate::history::{SharedTimeline, Unread};
+use crate::imports::ImportsView;
 use crate::keys::{KeyStatus, KeysView};
 use crate::materials::{Materials, MaterialsView};
 use crate::memory::{DecisionView, Own};
@@ -152,6 +153,9 @@ pub struct Slices {
     pub checks: Vec<crate::checks::PartChecksView>,
     /// Which placed parts run into each other or come too near (F-112).
     pub collisions: CollisionsView,
+    /// The files the project brought in, its blueprints and its scale
+    /// (F-700, F-709, F-103).
+    pub imports: ImportsView,
     /// What each part takes to print, as the user's slicer works it out,
     /// and what filament costs (F-510).
     pub slicing: SlicingView,
@@ -825,6 +829,9 @@ pub struct Workbench {
     checks: Vec<crate::checks::PartChecksView>,
     /// How the placed parts go together (F-112).
     collisions: CollisionsView,
+    /// The files of `references.lock` that the project's folder lacks
+    /// (F-709).
+    missing: BTreeSet<String>,
     /// What the parts take to print (F-510).
     slicing: Slicing,
     /// What the last change of target did to the open project's parts
@@ -1018,6 +1025,7 @@ impl Workbench {
             remade: BTreeSet::new(),
             checks: Vec::new(),
             collisions: CollisionsView::default(),
+            missing: BTreeSet::new(),
             target_changes: TargetChanges::default(),
             selection: Vec::new(),
             chat: Conversation::starting_at(1),
@@ -2174,6 +2182,9 @@ impl Workbench {
         self.phase = match opening {
             Opening::Ready(opened) => {
                 let root = opened.session.project().root().to_path_buf();
+                let listed = opened.transactions.state().references();
+                let listed = listed.map(|(file, _)| file.to_string()).collect();
+                self.missing = crate::imports::missing(&root, &listed);
                 let geometry = (self.geometry)(&root);
                 let geometry = self.meter.time(geometry);
                 let catalog = Arc::clone(&self.catalog);
@@ -2531,12 +2542,19 @@ impl Workbench {
             confirmation: confirmation.as_ref(),
             at,
         };
+        let root = session.project().root().to_path_buf();
+        let calls = std::iter::once((tool, input));
+        let brought = crate::imports::brought(calls, path.transactions().state());
+        let kept = crate::imports::keep(&root, &brought)?;
         let mut sinks = Sinks {
             journal: session.journal(),
             log,
         };
         let decided = path.transactions().state().decisions().to_vec();
         let envelope = meter.unless(refused, || path.hand(request, label, based_on, &mut sinks));
+        if refused(&envelope) {
+            crate::imports::put_back(&root, &kept);
+        }
         let mut anew = path.transactions().state().decisions().to_vec();
         // Going by the words: one from elsewhere that the edit only tidies
         // or dates is still not the user's (NF-12).
@@ -2826,6 +2844,12 @@ impl Workbench {
         let Open { session, path, log } = self.open_mut()?;
         let requests = requests(path, calls, at)?;
         check_base(path, based_on)?;
+        // F-700: a file the edit brings in is in its place before the edit
+        // runs, and goes back when the edit is refused.
+        let root = session.project().root().to_path_buf();
+        let named = calls.iter().map(|call| (call.tool.as_str(), &call.input));
+        let brought = crate::imports::brought(named, path.transactions().state());
+        let kept = crate::imports::keep(&root, &brought)?;
         let mut sinks = Sinks {
             journal: session.journal(),
             log,
@@ -2834,6 +2858,9 @@ impl Workbench {
             |answers: &Vec<Envelope>| answers.iter().any(refused),
             || path.hand_all(&requests, label, based_on, at, &mut sinks),
         );
+        if answers.iter().any(refused) {
+            crate::imports::put_back(&root, &kept);
+        }
         // As after any edit, an older failure's fixes go, unless one of
         // them waits as a preview.
         if !path.transactions().is_staging() {
@@ -2873,6 +2900,38 @@ impl Workbench {
             result: EditResult::of_all(answers),
             preview,
         })
+    }
+
+    /// Whether `file`, which the user picked again and which waits in the
+    /// project's cache, is one that `references.lock` lists and the folder
+    /// lacks. It is then back in its place, and the parts that hold it are
+    /// rebuilt. The model does not change, so there is no undo step (F-709).
+    pub fn import_back(&mut self, file: &str) -> Result<bool, Failure> {
+        if !self.missing.contains(file) {
+            return Ok(false);
+        }
+        let Open { session, path, .. } = self.open_mut()?;
+        acw_store::references::keep(session.project().root(), file)?;
+        let model = path.transactions().state();
+        let holders: BTreeSet<String> = model
+            .part_ids()
+            .filter(|part| acw_tools::references::imported(model, part).contains(&file))
+            .map(str::to_string)
+            .collect();
+        self.missing.remove(file);
+        let Phase::Open(open) = &mut self.phase else {
+            return Ok(true);
+        };
+        for view in &mut self.view {
+            if let Some(key) = view.key.as_deref()
+                && holders.contains(&view.mesh.part)
+            {
+                open.path.forget_rebuild(key);
+                view.mesh = PartMesh::building(view.mesh.part.clone(), Vec::new());
+                view.measured = None;
+            }
+        }
+        Ok(true)
     }
 
     /// A read tool on the committed model, such as `measure` (F-109). It
@@ -3741,6 +3800,7 @@ impl Workbench {
                     ),
                     checks: self.checks.clone(),
                     collisions: self.collisions.clone(),
+                    imports: crate::imports::view(state, &self.missing),
                     slicing: SlicingView::default(),
                     rebuild: self.meter.view(),
                     // `publish` adds it: it reads the slices above.

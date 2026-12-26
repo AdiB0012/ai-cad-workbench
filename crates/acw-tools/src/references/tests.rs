@@ -78,7 +78,8 @@ fn a_file_is_kept_with_its_source_and_license() {
     assert_eq!(record.license.as_deref(), Some("For own use only"));
     assert!(!record.may_share);
     // Said again, it is the same file.
-    let again = json!({ "file": EXAMPLE_MODEL, "name": "m.step", "bytes": 1200, "may_share": true });
+    let again =
+        json!({ "file": EXAMPLE_MODEL, "name": "m.step", "bytes": 1200, "may_share": true });
     let outcome = keep(&read_input::<KeepReference>(&again).unwrap(), &model).unwrap();
     assert_eq!(outcome.measure["file_count"], json!(1));
     let model = after(&model, outcome);
@@ -210,7 +211,10 @@ fn a_blueprint_is_laid_moved_and_taken_away() {
     let model = kept(&with_part(), EXAMPLE_IMAGE, true);
     let scale = read_input::<SetScale>(&json!({ "one_to": 7 })).unwrap();
     let model = after(&model, set_scale(&scale, &model));
-    let outcome = laid(&model, json!({ "from_px": [300.004, 420.0], "at_mm": [0.00001, 0] }));
+    let outcome = laid(
+        &model,
+        json!({ "from_px": [300.004, 420.0], "at_mm": [0.00001, 0] }),
+    );
     let outcome = outcome.unwrap();
     // F-103: 3600 mm of the car are 514.286 in the project, on 1000 px.
     assert_eq!(outcome.measure["size_mm"], json!([1028.571, 385.714]));
