@@ -230,6 +230,38 @@ fn an_offer_is_made_once() {
     assert_eq!(chat.offers().len(), 2);
 }
 
+/// What the user has decided is not offered again. One in the same words that
+/// came with the project is not theirs, so the user's own word gets a card
+/// (NF-12).
+#[test]
+fn an_offer_of_what_the_user_decided_already_is_refused() {
+    let replacing = |decision: &str, why: &str| {
+        let input = json!({ "decision": decision, "why": why, "replaces": 2 });
+        ("propose_decision", input)
+    };
+    let offers = |decided: &[(u32, &str, Option<&str>)], call: (&str, Value)| {
+        let mut chat = Conversation::starting_at(1);
+        chat.set_summary(Some(knowing(decided, 1)));
+        let next = turn(&mut chat, "Always M3.", &[call]);
+        end(&mut chat, next);
+        if chat.offers().is_empty() {
+            assert!(not_run(&chat).contains("keeps this decision"));
+        }
+        chat.offers().len()
+    };
+    let own = [(2, M3, Some("One key")), (3, "PLA only", None)];
+    assert_eq!(
+        offers(&own, offering("always M3 screws in heat inserts.")),
+        0
+    );
+    assert_eq!(offers(&own, replacing(M3, "One key")), 0);
+    assert_eq!(offers(&own, replacing("PLA only", "One key")), 0);
+    // A new reason for the one it replaces is worth an offer.
+    assert_eq!(offers(&own, replacing(M3, "I have a box of them")), 1);
+    // The one that came with the project is counted, and may say just this.
+    assert_eq!(offers(&[], offering(M3)), 1);
+}
+
 /// A new conversation knows what the user decided, in every phase, on a
 /// model that only talks, and in a window too small for the summary.
 #[test]

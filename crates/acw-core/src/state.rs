@@ -618,13 +618,19 @@ impl ProjectState {
                 inverse.plan = Some(self.plan.clone());
             }
         }
-        if let Some(list) = &change.decisions {
-            if let Some(reason) = decisions::problem(list) {
-                return Err(Error::BadDecisions { reason });
+        // F-212: tidy whichever way they come, also from a file somebody
+        // wrote by hand, so that the same words are the same decision.
+        let decisions: Option<Vec<Decision>> = match &change.decisions {
+            None => None,
+            Some(list) => {
+                if let Some(reason) = decisions::problem(list) {
+                    return Err(Error::BadDecisions { reason });
+                }
+                Some(list.iter().map(Decision::tidied).collect())
             }
-            if *list != self.decisions {
-                inverse.decisions = Some(self.decisions.clone());
-            }
+        };
+        if decisions.as_ref().is_some_and(|it| *it != self.decisions) {
+            inverse.decisions = Some(self.decisions.clone());
         }
         self.params = params;
         for (id, graph) in &change.parts {
@@ -678,8 +684,8 @@ impl ProjectState {
         if let Some(plan) = &change.plan {
             self.plan.clone_from(plan);
         }
-        if let Some(decisions) = &change.decisions {
-            self.decisions.clone_from(decisions);
+        if let Some(decisions) = decisions {
+            self.decisions = decisions;
         }
         Ok(inverse)
     }
@@ -932,6 +938,10 @@ mod tests {
         after.apply(&inverse).unwrap();
         assert_eq!(after, before);
         assert!(state.apply(&first).unwrap().is_empty());
+        // Spaces somebody typed into the file are none of its words.
+        let spaced = ChangeSet::default().set_decisions(list(&[" Always  M3 "]));
+        assert!(state.apply(&spaced).unwrap().is_empty());
+        assert_eq!(state, before);
         // A list that cannot be kept is refused, with everything beside it.
         let wrong = ChangeSet::default()
             .set_parameter("a", "1 mm")

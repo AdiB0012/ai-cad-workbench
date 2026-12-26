@@ -45,16 +45,16 @@ export const addDecision =
   (entry: DecisionInput): DecisionsChange =>
   (list) => [...list, entry];
 
-/** Puts `entry` in the place of the decision that reads `was`. One that is gone by now is not made anew. */
+/** Puts `entry` in the place of the decision that reads `was`, as the core shows it. One that is gone by now is not made anew. */
 export const changeDecision =
   (was: string, entry: DecisionInput): DecisionsChange =>
   (list) =>
-    list.map((it) => (it.decision === was ? entry : it));
+    list.map((it) => (it.decision === oneLine(was) ? entry : it));
 
 export const removeDecision =
   (was: string): DecisionsChange =>
   (list) =>
-    list.filter((it) => it.decision !== was);
+    list.filter((it) => it.decision !== oneLine(was));
 
 /** Why the list cannot keep `text`, in place of the decision that reads `was` where there is one; `null` when it can. */
 export function decisionProblem(text: string, views: DecisionView[], was: string | null): MessageKey | null {

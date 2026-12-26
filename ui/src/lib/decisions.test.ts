@@ -91,6 +91,14 @@ describe('the list', () => {
     expect(await state.confirmDecision('Gone')).toBe(false);
   });
 
+  it('finds a decision whatever its spaces', () => {
+    const views = [{ decision: ' Walls  of 2 mm', why: null, made: '', own: false }];
+    const list = decisionsOf(views);
+    expect(removeDecision(views[0]!.decision)(list)).toEqual([]);
+    const thicker = { decision: 'Walls of 3 mm' };
+    expect(changeDecision(views[0]!.decision, thicker)(list)).toEqual([thicker]);
+  });
+
   it('is locked while the assistant works or its tool waits for the user', async () => {
     const { state } = await start();
     expect(decisionsLocked(state)).toBeNull();

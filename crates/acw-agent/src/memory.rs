@@ -145,8 +145,8 @@ impl Conversation {
     }
 
     /// The offer the call `input` of the reply `reply` makes, or why there is
-    /// none: the user has it on a card already, or said no. `now` are the
-    /// offers the reply made before it.
+    /// none: the user has it on a card already, said no, or decided it before.
+    /// `now` are the offers the reply made before it.
     pub(crate) fn offer_of(
         &self,
         reply: u64,
@@ -179,24 +179,32 @@ impl Conversation {
             None => None,
             // Only what the turn's message lists has a number the model can
             // know.
-            Some(number) => Some(
-                decided
-                    .clone()
-                    .find(|it| it.number == number)
-                    .map(|it| it.decision.clone())
-                    .ok_or_else(|| {
-                        format!(
-                            "This message lists no decision {number} of the user. Leave out \
-                             `replaces` for a new one."
-                        )
-                    })?,
-            ),
+            Some(number) => Some(decided.clone().find(|it| it.number == number).ok_or_else(
+                || {
+                    format!(
+                        "This message lists no decision {number} of the user. Leave out \
+                         `replaces` for a new one."
+                    )
+                },
+            )?),
         };
+        // Only against the user's own: one that came with the project in the
+        // same words is theirs once they keep the offer (NF-12). A new reason
+        // for the one it replaces is worth an offer.
+        let twin = decided
+            .clone()
+            .find(|it| decisions::same(&it.decision, &entry.decision));
+        if twin.is_some_and(|it| Some(it) != replaces || it.why == entry.why) {
+            return Err(
+                "The project keeps this decision of the user already. Go on without offering it."
+                    .into(),
+            );
+        }
         Ok(Some(Offer {
             reply,
             decision: entry.decision,
             why: entry.why,
-            replaces,
+            replaces: replaces.map(|it| it.decision.clone()),
             outside,
             state: OfferState::Offered,
         }))

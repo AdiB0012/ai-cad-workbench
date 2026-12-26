@@ -19,8 +19,8 @@ use crate::tools::set_decisions::{DecisionsMeasure, SetDecisionsInput};
 /// date; the command path stamps every other one.
 pub fn set(input: &SetDecisionsInput, model: &ProjectState) -> Result<Outcome, ToolError> {
     let kept = |entry: &Decision| {
-        let as_it_was = |old: &&Decision| old.decision == entry.decision && old.why == entry.why;
-        model.decisions().iter().find(as_it_was).cloned()
+        let there = model.decisions().iter();
+        there.clone().find(|old| old.says_as(entry)).cloned()
     };
     let list: Vec<Decision> = input
         .decisions
@@ -44,6 +44,10 @@ pub fn set(input: &SetDecisionsInput, model: &ProjectState) -> Result<Outcome, T
 }
 
 /// `propose_decision@1`: whether the project could keep it.
+///
+/// It says nothing of one the project holds in the same words: that may have
+/// come with the project, and the user's click makes it theirs (NF-12). The
+/// conversation knows whose they are, and refuses what the user has decided.
 pub fn propose(input: &ProposeDecisionInput, model: &ProjectState) -> Result<Outcome, ToolError> {
     let there = model.decisions();
     let replaces = match input.replaces {
@@ -62,15 +66,6 @@ pub fn propose(input: &ProposeDecisionInput, model: &ProjectState) -> Result<Out
         input.decision.as_str(),
         input.why.as_ref().map(|t| t.as_str()),
     );
-    let twin = there
-        .iter()
-        .find(|old| same(&old.decision, &entry.decision));
-    if twin.is_some_and(|old| Some(old) != replaces || old.why == entry.why) {
-        return Err(ToolError::invalid(
-            "decision",
-            "the project keeps this decision already: go on without offering it",
-        ));
-    }
     let after = with(there, entry, replaces.map(|old| old.decision.as_str()));
     if let Some(problem) = decisions::problem(&after) {
         return Err(ToolError::invalid("decision", problem));
@@ -171,16 +166,9 @@ mod tests {
         let measure = json!({"offered": true, "decision_count": 2});
         assert_eq!(Value::Object(good.measure), measure);
         assert!(offer(json!({"decision": "Always M4", "replaces": 1})).is_ok());
-        // A new reason for the one it replaces is worth an offer.
-        let anew = json!({"decision": "Always M3", "why": "I have a box", "replaces": 1});
-        assert!(offer(anew).is_ok());
+        // Whose word it is, the tool cannot tell.
+        assert!(offer(json!({"decision": "always m3."})).is_ok());
         let said = |value: Value| offer(value).unwrap_err().to_string();
-        assert!(said(json!({"decision": "always m3."})).contains("already"));
-        assert!(
-            said(json!({"decision": "Always M3", "why": "One key", "replaces": 1}))
-                .contains("already")
-        );
-        assert!(said(json!({"decision": "PLA only", "replaces": 1})).contains("already"));
         assert!(said(json!({"decision": "Always M4", "replaces": 3})).contains("no decision 3"));
         assert!(said(json!({"decision": "Always M4", "replaces": 0})).contains("no decision 0"));
     }
@@ -195,6 +183,7 @@ mod tests {
         let err = offer(json!({"decision": "One more"})).unwrap_err();
         assert!(err.message.contains("at most 20"), "{}", err.message);
         assert!(offer(json!({"decision": "One more", "replaces": 4})).is_ok());
+        assert!(offer(json!({"decision": "rule 4"})).is_ok());
     }
 
     #[test]

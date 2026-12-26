@@ -43,10 +43,18 @@ pub struct Decision {
 
 impl Decision {
     /// Whether the other one says the same in the same words, whatever its
-    /// date and its spaces.
+    /// date.
     pub fn says_as(&self, other: &Self) -> bool {
-        let words = |it: &Self| (tidy(&it.decision), it.why.as_deref().map(tidy));
-        words(self) == words(other)
+        self.decision == other.decision && self.why == other.why
+    }
+
+    /// The decision as a project holds it, with every text [`tidy`].
+    pub fn tidied(&self) -> Self {
+        Self {
+            decision: tidy(&self.decision),
+            why: self.why.as_deref().map(tidy),
+            made: self.made.clone(),
+        }
     }
 }
 

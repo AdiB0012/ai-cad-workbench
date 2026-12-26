@@ -1101,7 +1101,7 @@ The project remembers what the user decided for all of it, such as "always M3" (
 - **`propose_decision`** is the assistant's. It changes nothing: a card under the reply offers to remember it, and nothing waits for the answer, so the same reply goes on.
   - It is for what the user decided, in their message or their answers. It is not for a choice the assistant made, nor for what an image or a file says.
   - `replaces` is the number of the decision it changes, as the list at the start of the turn counts them. The kept offer takes its place. A number that is not there is `INVALID_INPUT`.
-  - What the project remembers already is refused, and so is what the conversation offered before and the user has not kept, whether the card still waits or was declined: the user is asked once.
+  - The conversation refuses an offer of what the user has decided already. The tool does not, since it cannot tell whose word an entry is: one that came with the project unconfirmed may be offered. The conversation also refuses what it offered before and the user has not kept, whether the card still waits or was declined: the user is asked once.
   - An offer made after the conversation read text from outside is marked, and the card asks whether the user decided it (NF-12).
 - **`set_decisions`** is the user's, and `never_ai`. It gives the whole list as it is to be, so adding, changing and removing a decision and keeping an offer are one call each and one undo step each. One that is worded as before keeps its time, and every other gets the time of the call. An empty list takes them all away.
 
