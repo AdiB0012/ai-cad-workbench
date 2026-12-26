@@ -17,6 +17,7 @@
   import { blockerEntries, entryText, stepText, type BlockerEntry } from '../lib/next-step';
   import { partShown } from '../lib/print-prep';
   import { openInSlicerText } from '../lib/project-actions';
+  import { showsReference } from '../lib/references';
   import type { View } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
 
@@ -24,7 +25,11 @@
   const core = getContext<CoreState>('core');
   const view = getContext<View>('view');
 
-  const part = $derived(partShown(core, view));
+  /** The part the bar speaks of; a file to design around has no next step (F-704). */
+  const part = $derived.by(() => {
+    const shown = partShown(core, view);
+    return shown && !showsReference(shown) ? shown : null;
+  });
   const entries = $derived(part ? blockerEntries(part.lifecycle.next.blockers) : []);
   const results = $derived(core.checks.find((c) => c.part === part?.id)?.results ?? []);
 

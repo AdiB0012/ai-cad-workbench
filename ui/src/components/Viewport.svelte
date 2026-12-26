@@ -3,7 +3,7 @@
   import type { Actions } from '../lib/actions';
   import type { CoreState } from '../lib/core-state.svelte';
   import { locale, t } from '../lib/i18n/index.svelte';
-  import { partName } from '../lib/names.svelte';
+  import { partName, readable } from '../lib/names.svelte';
   import type { EditMenu } from '../lib/menu/edit-menu.svelte';
   import { checkName, facesNamed } from '../lib/checks';
   import { cutThing, thingsOf } from '../lib/cut-things';
@@ -12,6 +12,7 @@
   import { findingAction, nameLabels, openFindings, signLabels, sizeLabels, type ViewLabel } from '../lib/labels';
   import type { Theme, View } from '../lib/view.svelte';
   import { Apart } from '../lib/viewport/apart.svelte';
+  import type { SheetDrawing, SheetImage } from '../lib/viewport/blueprints';
   import { Framing } from '../lib/viewport/framing';
   import { MeshLoader, type LoadedBody } from '../lib/viewport/loader';
   import { measure, refFor, refForEdge, type Line, type Picked } from '../lib/viewport/measure';
@@ -48,7 +49,7 @@
     type Ghost,
     type Stand,
   } from '../lib/viewport/stands';
-  import type { SelectTarget, Selected, Vec3 } from '../lib/core';
+  import type { SelectTarget, Selected, Sheet, Vec3 } from '../lib/core';
   import { analysedOf, besideBy, overhangLimit, sides, subjectKey, subjectOf, toolNow } from '../lib/analyze';
   import { skeletonMarks } from '../lib/assembly';
   import { selectionLabel } from '../lib/selection-label';
@@ -61,6 +62,7 @@
   import AssembleBar from './AssembleBar.svelte';
   import DesignBar from './DesignBar.svelte';
   import DesignForm from './DesignForm.svelte';
+  import ImportPanel from './ImportPanel.svelte';
   import Measurements from './Measurements.svelte';
   import ShapeForm from './ShapeForm.svelte';
   import Icon from './Icon.svelte';
@@ -220,9 +222,12 @@
   function selectAt(x: number, y: number, add: boolean): void {
     const at = scene ? (scene.pickCutLine(x, y) ?? scene.pickEdgeOrFace(x, y)) : null;
     const target = at ? targetAt(at) : cutTarget(x, y);
+    const sheet = target ? null : looseSheet(x, y);
     if (at && target) turnTo(at);
     if (target) {
       void core.selectTarget(target, add);
+    } else if (sheet !== null) {
+      actions.run(`blueprint.edit.${sheet}`);
     } else if (!add && picksSomething) {
       letGo();
     }
@@ -652,7 +657,7 @@
   /** Ghost meshes that did not load, as `[part, why]`. */
   let ghostUnloaded = $state<[string, string][]>([]);
   /** What the cut of a body belongs to, in its name and its colour (F-109). */
-  const thing = (stand: Stand) => cutThing(stand, core.parts, core.meshes, core.bought, mapLimit !== null);
+  const thing = (stand: Stand) => cutThing(stand, core.parts, core.meshes, core.bought, core.imports.files, mapLimit !== null);
   $effect(() => {
     scene?.setPaints(new Map(stands.map((stand) => [stand.key, thing(stand).paint])));
   });
@@ -1131,6 +1136,126 @@
     elements = scene?.elements ?? 0;
   });
 
+  // F-700: the blueprints stand where the user models: in Design mode and
+  // beside the parts at their places. A waiting change or an open form shows
+  // them as it leaves them.
+  const sheets = $derived(besideOthers(view.mode) ? (drafted?.blueprints ?? core.imports.blueprints).filter(({ id }) => !view.hiddenSheets.has(id) || id === menu.laying?.id) : []);
+  /** How large each image is, by its file: the project's files, and the one an open form is about. */
+  const sheetSizes = $derived(new Map([...core.imports.files.map((file) => [file.file, file.size_px] as const), ...(menu.laying ? [[menu.laying.file, menu.laying.size_px] as const] : [])]));
+  /** The pictures, by file: `null` for one that does not show, such as a file the project lacks. */
+  let sheetImages = $state.raw<ReadonlyMap<string, SheetImage | null>>(new Map());
+  const loadingSheets = new Set<string>();
+  const sheetFiles = $derived([...new Set(sheets.map(({ blueprint }) => blueprint.file))].sort().join(' '));
+  $effect(() => {
+    const current = scene;
+    const files = sheetFiles.split(' ').filter(Boolean);
+    // A file the user picked again is there now, so it is tried once more.
+    void core.imports.files;
+    if (!current) return;
+    untrack(() => {
+      const kept = [...sheetImages].filter(([file, image]) => files.includes(file) && image !== null);
+      if (kept.length !== sheetImages.size) sheetImages = new Map(kept);
+      for (const file of files) {
+        const size = sheetSizes.get(file);
+        if (sheetImages.has(file) || loadingSheets.has(file) || !size) continue;
+        loadingSheets.add(file);
+        void loadSheet(current, file, size).then((image) => {
+          loadingSheets.delete(file);
+          if (scene === current && sheetFiles.split(' ').includes(file)) sheetImages = new Map([...sheetImages, [file, image]]);
+        });
+      }
+    });
+  });
+
+  /** The picture of the image `file`, small enough for the graphics card, or `null` when it cannot be shown. */
+  async function loadSheet(current: ViewportScene, file: string, [wide, high]: [number, number]): Promise<SheetImage | null> {
+    try {
+      const whole = await createImageBitmap(await core.loadImage(file));
+      const share = current.shrunk([wide, high]);
+      // The core measured the points on an image of this size.
+      if (whole.width !== wide || whole.height !== high) return null;
+      if (share === 1) return whole;
+      const small = await createImageBitmap(whole, { resizeWidth: Math.round(wide * share), resizeHeight: Math.round(high * share), resizeQuality: 'high' });
+      whole.close();
+      return small;
+    } catch {
+      return null;
+    }
+  }
+  /** The blueprints whose image cannot be shown. */
+  const blankSheets = $derived(sheets.filter(({ blueprint }) => sheetImages.get(blueprint.file) === null).map(({ id }) => id));
+
+  const drawnSheets = $derived.by((): SheetDrawing[] =>
+    sheets.flatMap(({ id, blueprint, sheet }) => {
+      const size_px = sheetSizes.get(blueprint.file);
+      const points = menu.laying?.id === id ? menu.laying.points : null;
+      return size_px ? [{ id, file: blueprint.file, sheet, size_px, opacity_pct: blueprint.opacity_pct, points }] : [];
+    }),
+  );
+  /** How many blueprints the view draws, for tests. */
+  let sheeted = $state(0);
+  /** Where the view was before a blueprint's form turned to its image, and the image as it lay last. */
+  let beforeSheet: { at: Viewpoint; users: boolean; revision: number | null } | null = null;
+  let lastSheet: { from: StandardView; sheet: Sheet } | null = null;
+  $effect(() => {
+    const current = scene;
+    const drawings = drawnSheets;
+    const images = new Map([...sheetImages].filter((entry): entry is [string, SheetImage] => entry[1] !== null));
+    const laying = menu.laying;
+    if (!current) return;
+    untrack(() => {
+      current.setBlueprints(drawings, images);
+      sheeted = current.sheets.length;
+      if (laying) keepLooking(current, laying);
+      else leaveSheet(current);
+    });
+  });
+
+  /**
+   * Looks straight at the image whose form is open, once it shows and again
+   * when it faces another way. Once the user has said how large it is, it
+   * stays where it is on the screen, and the model behind it changes its size.
+   */
+  function keepLooking(current: ViewportScene, { id, from }: NonNullable<typeof menu.laying>): void {
+    const now = current.sheets.find((drawing) => drawing.id === id)?.sheet;
+    if (!now) return;
+    beforeSheet ??= { at: current.viewpoint, users: framing.users, revision: core.project?.revision ?? null };
+    const was = lastSheet;
+    lastSheet = { from, sheet: now };
+    // Another name is the same image.
+    if (was && was.from === from && (was.sheet.mm_per_px === now.mm_per_px || current.followSheet(was.sheet, now))) return;
+    // Beside the form, since the user clicks its two points.
+    const form = toolSlot?.firstElementChild?.getBoundingClientRect();
+    current.frameSheet(id, from, form && canvas ? form.right - canvas.getBoundingClientRect().left : 0);
+    framing.move();
+  }
+
+  /** Where the forms of the Design tool bar stand. */
+  let toolSlot = $state<HTMLElement>();
+
+  /** The form is gone. When it changed nothing, the view goes back to where it was, as after Reject. */
+  function leaveSheet(current: ViewportScene): void {
+    const was = beforeSheet;
+    beforeSheet = lastSheet = null;
+    if (!was || was.revision !== (core.project?.revision ?? null)) return;
+    current.goTo(was.at);
+    framing.undone(was.users);
+  }
+
+  /** The blueprint under the canvas point `x`, `y` that a click opens: one the user did not lock (F-704). */
+  function looseSheet(x: number, y: number): string | null {
+    if (view.mode !== 'design' || menu.bar !== null) return null;
+    const id = scene?.pickSheet(x, y)?.id;
+    const laid = core.imports.blueprints.find((b) => b.id === id);
+    return laid && !laid.blueprint.locked && actions.isEnabled(`blueprint.edit.${laid.id}`) ? laid.id : null;
+  }
+
+  /** Sets the next point of the blueprint whose form is open, where the user clicked on its image. */
+  function pointAt(x: number, y: number): void {
+    const at = scene?.pickSheet(x, y);
+    if (at && at.id === menu.laying?.id) menu.laying.onpoint?.(at.px);
+  }
+
   // F-600: where the model balances, which way a part prints, and which of
   // two parts is which. The core says all of it but how far a second part
   // stands aside.
@@ -1357,13 +1482,14 @@
     data-ghost={ghosted}
     data-aside={aside.size}
     data-skeleton={elements}
+    data-blueprints={sheeted}
     data-apart={apartNow}
     data-clash={clashing ? Object.values(clashing).join() : undefined}
     data-plate={drawnPlate ? drawnPlate.area.size_mm.join('x') : undefined}
     data-zones={drawnPlate?.area.zones.length}
     data-analyze={analyzing ?? undefined}
     data-shows={view.mode === 'analyze' ? subjectKey(subject) : undefined}
-    class:measuring={measuring || joining || cutting.placing}
+    class:measuring={measuring || joining || cutting.placing || menu.laying?.onpoint}
     onpointerdown={(event) => {
       // A click of the primary button picks and one of the right button opens
       // the menu; a drag of either turns or moves the view.
@@ -1385,6 +1511,8 @@
         joinAt(event.offsetX, event.offsetY);
       } else if (measuring) {
         pickAt(event.offsetX, event.offsetY);
+      } else if (menu.laying?.onpoint) {
+        pointAt(event.offsetX, event.offsetY);
       } else {
         selectAt(event.offsetX, event.offsetY, event.shiftKey);
       }
@@ -1436,7 +1564,7 @@
         <ActionButton id="selection.clear" variant="text" />
       </section>
     {/if}
-    {#if hiddenCount > 0 || offPlate || waiting > 0 || ghostWaiting > 0 || notShown.length > 0 || ghostNotShown.length > 0}
+    {#if hiddenCount > 0 || offPlate || waiting > 0 || ghostWaiting > 0 || notShown.length > 0 || ghostNotShown.length > 0 || blankSheets.length > 0}
       <ul class="status" role="status" aria-label={t('viewport.status')}>
         {#if offPlate && shownPart}
           <li class="hidden" data-off-plate={offPlate}>
@@ -1468,6 +1596,9 @@
         {/each}
         {#each ghostNotShown as [part, why], i (i)}
           <li class="not-shown">{t('viewport.notShownPreview', { part: partName(part), reason: why })}</li>
+        {/each}
+        {#each blankSheets as id (id)}
+          <li class="not-shown">{t('blueprint.notShown', { name: readable(id) })}</li>
         {/each}
       </ul>
     {/if}
@@ -1531,8 +1662,8 @@
     {#if scene}<SectionPanel {cutting} things={cutThings} onaxis={(axis) => scene && cutting.across(scene, axis)} />{/if}
     {#if menu.bar}
       <!-- The legend comes and goes while the user types, so it stands beside the form and never moves it. -->
-      <div class="tool">
-        {#if menu.bar === 'sketch'}<ShapeForm />{:else}{#key menu.bar}<DesignForm button={menu.bar} />{/key}{/if}
+      <div class="tool" bind:this={toolSlot}>
+        {#if menu.bar === 'sketch'}<ShapeForm />{:else if menu.bar === 'import'}{#key menu.opened}<ImportPanel />{/key}{:else}{#key menu.bar}<DesignForm button={menu.bar} />{/key}{/if}
         {@render legend()}
       </div>
     {/if}

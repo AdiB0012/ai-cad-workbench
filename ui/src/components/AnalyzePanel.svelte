@@ -10,6 +10,7 @@
   import { t } from '../lib/i18n/index.svelte';
   import { showPartMenu, type EditMenu } from '../lib/menu/edit-menu.svelte';
   import { partName } from '../lib/names.svelte';
+  import { ownParts } from '../lib/references';
   import type { View } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
   import PanelSection from './PanelSection.svelte';
@@ -19,6 +20,8 @@
   const menu = getContext<EditMenu>('menu');
 
   let folded = $state(false);
+  /** The parts to weigh: a file to design around weighs nothing (F-704). */
+  const parts = $derived(ownParts(core));
   const tool = $derived(toolNow(core, view));
   /** What all parts are together, where the tool has one value for it. */
   const total = $derived.by(() => {
@@ -31,13 +34,13 @@
 
 {#if core.project}
   <div class="analyze">
-    <PanelSection id="analyze-parts" title={t('analyze.parts')} count={core.parts.length} open={!folded} ontoggle={() => (folded = !folded)}>
-      {#if core.parts.length === 0}
+    <PanelSection id="analyze-parts" title={t('analyze.parts')} count={parts.length} open={!folded} ontoggle={() => (folded = !folded)}>
+      {#if parts.length === 0}
         <p class="empty">{t('project.noParts')}</p>
       {:else}
         {#if tool === 'compare'}<p class="hint">{t(view.reviewing ? 'analyze.pickChanged' : 'analyze.pickTwo')}</p>{/if}
         <ul>
-          {#if core.parts.length > 1 && tool !== 'compare'}
+          {#if parts.length > 1 && tool !== 'compare'}
             <li class="all">
               <ActionButton id="analyze.all" variant="text">
                 <span class="name">{t('analyze.all')}</span>
@@ -45,7 +48,7 @@
               </ActionButton>
             </li>
           {/if}
-          {#each core.parts as { id } (id)}
+          {#each parts as { id } (id)}
             {@const row = partRow(core, view, id)}
             {@const count = core.analysis.parts.find((p) => p.part === id)?.count ?? 1}
             <li data-analyze-part={id} oncontextmenu={(event) => void showPartMenu(core, menu, event, id)}>

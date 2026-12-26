@@ -1,0 +1,95 @@
+{
+  "bodies": [
+    "main",
+    "cap"
+  ],
+  "features": [
+    {
+      "entities": [
+        {
+          "id": "outline",
+          "rect": {
+            "centre": [
+              "0 mm",
+              "0 mm"
+            ],
+            "length": "60 mm",
+            "width": "40 mm"
+          }
+        }
+      ],
+      "id": "plate_outline",
+      "intent": "feature.mount.plate_outline",
+      "on": {
+        "plane": "XY"
+      },
+      "type": "sketch"
+    },
+    {
+      "body": "main",
+      "distance": "plate_t",
+      "id": "plate",
+      "intent": "feature.mount.plate",
+      "operation": "new",
+      "profile": "plate_outline",
+      "type": "extrude"
+    },
+    {
+      "at": [
+        "10 mm",
+        "0 mm"
+      ],
+      "file": "4c13b192e9de9955e5f04619261cccd9a6e08049841d82848c9001b374e4111b.step",
+      "id": "motor",
+      "intent": "feature.mount.motor",
+      "on": {
+        "face": "plate.end"
+      },
+      "origin": "base",
+      "turn": "45 deg",
+      "type": "import"
+    },
+    {
+      "entities": [
+        {
+          "circle": {
+            "centre": [
+              "10 mm",
+              "0 mm"
+            ],
+            "d": "20 mm"
+          },
+          "id": "rim"
+        },
+        {
+          "circle": {
+            "centre": [
+              "10 mm",
+              "0 mm"
+            ],
+            "d": "5 mm"
+          },
+          "id": "bore"
+        }
+      ],
+      "id": "cap_outline",
+      "intent": "feature.mount.cap_outline",
+      "on": {
+        "face": "motor.face[4]"
+      },
+      "type": "sketch"
+    },
+    {
+      "body": "cap",
+      "distance": "2 mm",
+      "id": "cap",
+      "intent": "feature.mount.cap",
+      "operation": "new",
+      "profile": "cap_outline",
+      "type": "extrude"
+    }
+  ],
+  "name": "Motor mount",
+  "part": "mount",
+  "schema_version": 1
+}

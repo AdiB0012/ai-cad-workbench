@@ -30,8 +30,9 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
-import type { BoughtItem, Pose, Vec3 } from '../core';
+import type { BoughtItem, Pose, Sheet, Vec3 } from '../core';
 import type { Spread } from './apart.svelte';
+import { BlueprintLayer, facingOf, placeOf, type Px, shrink, type SheetDrawing, type SheetImage } from './blueprints';
 import { ClashLayer, type ClashDrawing } from './clash';
 import { Cover } from './cover';
 import { boughtPaint, CutLayer, partPaint, spanOf, type CutBody, type CutColors, type CutPaint } from './cut';
@@ -313,6 +314,8 @@ export class ViewportScene {
     polygonOffsetUnits: -1,
     transparent: true,
     opacity: 0.55,
+    // What stands inside a see-through body, such as a ghost, shows through its mark too.
+    depthWrite: false,
   });
   /** Selected and picked edges. Solid, but drawn with the see-through lines: a lighter line lies under the mark, not over it. */
   private readonly selectedEdges = new LineBasicMaterial({ transparent: true });
@@ -330,6 +333,8 @@ export class ViewportScene {
   private readonly skeleton = new SkeletonLayer();
   /** The plate the part prints on, in Print prep (F-801). It takes the grid's place. */
   private readonly plate = new PlateLayer();
+  /** The images the user laid on planes, to model along (F-700). */
+  private readonly blueprints = new BlueprintLayer();
   /** Where the model balances, how it prints and which part is which, in Analyze mode (F-600). */
   private readonly marks = new MarkLayer();
   /** The faces in steps of colour by how far they lean out, in Analyze mode (F-600). */
@@ -385,7 +390,7 @@ export class ViewportScene {
     headlight.position.set(0.3, 0.5, 1);
     this.camera.add(headlight);
     this.scene.add(this.camera);
-    this.scene.add(this.ghost.group, this.skeleton.group, this.plate.group, this.trails.lines, this.marks.group, this.clash.group, this.cut.group);
+    this.scene.add(this.blueprints.group, this.ghost.group, this.skeleton.group, this.plate.group, this.trails.lines, this.marks.group, this.clash.group, this.cut.group);
 
     // Cuts apply to the model only, not to the build plane.
     this.renderer.localClippingEnabled = true;
@@ -593,6 +598,75 @@ export class ViewportScene {
   setSkeleton(marks: SkeletonMark[]): void {
     this.skeleton.set(marks, this.box());
     this.requestRender();
+  }
+
+  /** Draws the blueprints `drawings`, each with its picture of `images`, and nothing else of them (F-700). */
+  setBlueprints(drawings: SheetDrawing[], images: ReadonlyMap<string, SheetImage>): void {
+    this.blueprints.set(drawings, images);
+    this.requestRender();
+  }
+
+  /** The blueprints in view, for tests. */
+  get sheets(): SheetDrawing[] {
+    return this.blueprints.shown;
+  }
+
+  /** How much smaller the picture of an image of `size` pixels is than the image, for this graphics card. */
+  shrunk(size: [number, number]): number {
+    return shrink(size, this.renderer.capabilities.maxTextureSize);
+  }
+
+  /** The nearest blueprint under the point `x`, `y` of the canvas, in CSS pixels, and which of its pixels that is. */
+  pickSheet(x: number, y: number): { id: string; px: Px } | null {
+    const { clientWidth: width, clientHeight: height } = this.renderer.domElement;
+    if (width === 0 || height === 0) {
+      return null;
+    }
+    this.camera.updateMatrixWorld();
+    this.raycaster.setFromCamera(new Vector2((x / width) * 2 - 1, 1 - (y / height) * 2), this.camera);
+    const { origin, direction } = this.raycaster.ray;
+    return this.blueprints.meet(origin, direction);
+  }
+
+  /**
+   * Looks straight at the blueprint `id`, all of it, from the standard view
+   * `view`, in what is left of the picture beside a form that covers
+   * `covered` CSS pixels at its left. Says whether it is there.
+   */
+  frameSheet(id: string, view: StandardView, covered = 0): boolean {
+    const drawing = this.blueprints.shown.find((d) => d.id === id);
+    if (!drawing) return false;
+    const { sheet, size_px } = drawing;
+    const middle = placeOf(sheet, [size_px[0] / 2, size_px[1] / 2]);
+    const radius = Math.max((Math.hypot(...size_px) * sheet.mm_per_px) / 2, 1);
+    const { clientWidth: wide, clientHeight: high } = this.renderer.domElement;
+    // A form over more than half of the picture leaves no room beside it.
+    const left = covered < wide / 2 ? covered : 0;
+    const distance = this.distanceFor(radius, (wide - left) / high);
+    this.place(middle, directionOf(view), distance);
+    if (left > 0) {
+      this.camera.updateMatrixWorld();
+      const mm_per_px = (2 * distance * Math.tan((this.camera.fov * Math.PI) / 360)) / high;
+      const aside = new Vector3().setFromMatrixColumn(this.camera.matrixWorld, 0).multiplyScalar((-left / 2) * mm_per_px);
+      this.place(middle.add(aside), directionOf(view), distance);
+    }
+    return true;
+  }
+
+  /**
+   * Moves the camera so that a blueprint that lay at `was` and lies at `now`
+   * stays where it is on the screen: once the user has typed how large it
+   * really is, the model behind it changes its size and the image does not
+   * jump away from the pointer. Says whether it could: one that faces
+   * another way cannot stay.
+   */
+  followSheet(was: Sheet, now: Sheet): boolean {
+    if (facingOf(was).dot(facingOf(now)) < 1 - 1e-9) return false;
+    const by = now.mm_per_px / was.mm_per_px;
+    const { target, direction, distance } = this.viewpoint;
+    const moved = target.sub(new Vector3(...was.corner_mm)).multiplyScalar(by).add(new Vector3(...now.corner_mm));
+    this.place(moved, direction, distance * by);
+    return true;
   }
 
   /** Draws the plate a part prints on in the grid's place, or the grid again with `null` (F-801). */
@@ -1333,6 +1407,7 @@ export class ViewportScene {
     this.pickedCuts.color.set(colors.picked);
     this.ghost.setColor(colors.ghost);
     this.skeleton.setColors(colors.skeleton, colors.picked, colors.label);
+    this.blueprints.setColors(colors.picked, colors.label);
     this.trails.setColor(colors.skeleton);
     this.clash.setColors(colors.overlap, colors.close, colors.label);
     this.clashFaces.color.set(colors[this.clash.shown?.kind ?? 'close']);
@@ -1459,8 +1534,8 @@ export class ViewportScene {
   /** Where the camera is for that. */
   private aimed(direction: Vector3, middle: Box3 = new Box3(), plate = false): Viewpoint {
     const parts = this.box();
-    // Without a part in view, the skeleton or the plate is all there is to look at.
-    const box = parts.isEmpty() ? this.skeleton.box : parts;
+    // Without a part in view, the skeleton, a blueprint or the plate is all there is to look at.
+    const box = parts.isEmpty() ? this.skeleton.box.union(this.blueprints.box) : parts;
     if (plate || box.isEmpty()) box.union(this.plate.box);
     if (box.isEmpty()) {
       return { target: new Vector3(), direction, distance: HOME_DISTANCE_MM };
@@ -1550,6 +1625,7 @@ export class ViewportScene {
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
     this.skeleton.setScreen(height, this.camera.fov);
+    this.blueprints.setScreen(height, this.camera.fov);
     this.clash.setScreen(height, this.camera.fov);
     this.plate.setScreen(height, this.camera.fov);
     this.marks.setScreen(height, this.camera.fov);
@@ -1633,6 +1709,7 @@ export class ViewportScene {
     this.setBodies([]);
     this.ghost.dispose();
     this.skeleton.dispose();
+    this.blueprints.dispose();
     this.clash.dispose();
     this.trails.dispose();
     this.plate.dispose();

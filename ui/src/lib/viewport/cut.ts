@@ -7,7 +7,8 @@
 // The fill needs no geometry of its own. Seen through a pixel, the plane is
 // inside a closed body when the way behind it leaves the body once more than
 // it enters: the stencil buffer counts that, and the fill is drawn where the
-// count is not zero. So the fill costs the same for any shape, and moving the
+// count is not zero. An imported surface that does not close has no such count
+// and gets no fill. So the fill costs the same for any shape, and moving the
 // plane moves a uniform. Only the outline is worked out from the mesh. The
 // layer lives apart from the scene so that it can be tested without WebGL.
 import {
@@ -58,6 +59,8 @@ export interface CutPaint {
   color: CutColor;
   /** The way of the lines across it, as an index into {@link HATCHES}. */
   hatch: number;
+  /** The surface does not close, as in some imported files: the cut has its lines and no inside (F-704). */
+  open?: true;
 }
 
 /**
@@ -255,7 +258,7 @@ export class CutLayer {
     const found = this.through()
       .reverse()
       .find(({ body, slice }) => {
-        if (body.ghost || besides(body.key)) return false;
+        if (body.ghost || body.paint.open || besides(body.key)) return false;
         const local = point.clone().applyMatrix4(body.matrix.clone().invert());
         return insideSlice(slice, inBody(section, body.matrix).normal, local.toArray());
       });
@@ -347,7 +350,7 @@ export class CutLayer {
       outline.renderOrder = order + 2 * STEP;
       outline.material = body.opacity < 1 ? this.dimOutlines : this.outlines;
     }
-    for (const object of [...counting, fill]) object.visible = slice.faces.length > 0;
+    for (const object of [...counting, fill]) object.visible = slice.faces.length > 0 && !body.paint.open;
   }
 
   /** Where the sheet of every fill stands: over the whole model, on the plane. */

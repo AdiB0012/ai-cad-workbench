@@ -97,6 +97,8 @@ export function mockGist(feature: FeatureView, part: PartView, parameters: Param
       return { what: kind, main: mm(size('height_mm')), count: null };
     case 'pattern':
       return { what: kind, main: null, count: instances(inputs, parameters) };
+    case 'import':
+      return { what: 'import', main: null, count: null };
     case 'component':
       return { what: kind, main: { bought: itemOf(feature, parameters, kept) }, count: null };
     case 'standard_part':

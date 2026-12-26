@@ -95,6 +95,8 @@ import math
 import re
 from typing import Any
 
+import numpy as np
+from numpy.typing import NDArray
 from OCP.Bnd import Bnd_Box
 from OCP.BRep import BRep_Builder, BRep_Tool
 from OCP.BRepMesh import BRepMesh_IncrementalMesh
@@ -115,9 +117,11 @@ from OCP.TopAbs import TopAbs_IN, TopAbs_REVERSED, TopAbs_SOLID, TopAbs_VERTEX, 
 from OCP.TopLoc import TopLoc_Location
 from OCP.TopoDS import TopoDS, TopoDS_Compound, TopoDS_Edge, TopoDS_Face, TopoDS_Shape
 
-from acw_geometry import cuts, mounting
+from acw_geometry import cuts, mounting, near
 from acw_geometry.errors import RebuildError
 from acw_geometry.flat import plane_of
+from acw_geometry.imported import Import, Unreadable, edge_through
+from acw_geometry.imported import moved as points_moved
 from acw_geometry.naming import ShapeSet, edges_of, faces_of, subshapes, unique
 from acw_geometry.orient import Lost, Unsupported, orientations, orientations_request
 from acw_geometry.rebuild import Replay, planar_frame, replay, shared_edges
@@ -190,12 +194,16 @@ class Ref:
 
     def __init__(self, label: str, faces: list[TopoDS_Face], edges: list[TopoDS_Edge],
                  bodies: list[TopoDS_Shape], beside: list[TopoDS_Face] | None = None,
+                 triangles: NDArray[np.float64] | None = None,
                  upright: TopoDS_Face | None = None) -> None:
         self.label = label
         self.faces = faces
         self.edges = edges
         self.bodies = bodies
         self.beside = beside or []
+        # The triangles of a face of an STL file, which say where it ends
+        # (F-704). Its shape in `faces` only says what they fit.
+        self.triangles = triangles
         self.upright = upright
 
     def standing(self, at: TopLoc_Location) -> Ref:
@@ -205,7 +213,9 @@ class Ref:
 
         return Ref(self.label, moved(self.faces),
                    [TopoDS.Edge(edge.Moved(at)) for edge in self.edges],
-                   [body.Moved(at) for body in self.bodies], moved(self.beside))
+                   [body.Moved(at) for body in self.bodies], moved(self.beside),
+                   None if self.triangles is None
+                   else points_moved(self.triangles, at.Transformation()))
 
     @property
     def axes(self) -> tuple[list[TopoDS_Face], list[TopoDS_Edge]]:
@@ -291,11 +301,11 @@ def _check_faces(spec: dict[str, Any]) -> str | None:
     """Why a `faces` query is not one, or None."""
     if set(spec) - {"what", "near_mm"}:
         return "faces takes only near_mm"
-    near = spec.get("near_mm")
-    if near is not None and not (
-            isinstance(near, list) and len(near) == 3
+    point = spec.get("near_mm")
+    if point is not None and not (
+            isinstance(point, list) and len(point) == 3
             and all(isinstance(c, (int, float)) and not isinstance(c, bool) and math.isfinite(c)
-                    for c in near)):
+                    for c in point)):
         return "near_mm is a point: three finite numbers in mm"
     return None
 
@@ -381,8 +391,12 @@ def query(params: dict[str, Any]) -> dict[str, Any]:
         whole = [body.Moved(at) for body in whole]
     refs = [_on_cut(ref, asked) for ref, asked in zip(refs, spec.get("refs") or [], strict=True)]
     if what == "bbox":
+        if refs and refs[0].triangles is not None:
+            return {"bbox_mm": _box_of(refs[0].triangles)}
         return {"bbox_mm": _bbox(refs[0].shapes if refs else whole)}
     if what == "area":
+        if refs and refs[0].triangles is not None:
+            return {"area_mm2": near.area(refs[0].triangles)}
         return {"area_mm2": _area(refs[0].faces if refs else [f for s in whole for f in faces_of(s)],
                                   refs[0] if refs else None)}
     if what in BETWEEN:
@@ -465,11 +479,11 @@ def _gap(ones: list[TopoDS_Shape], others: list[TopoDS_Shape]) -> float:
     return gap
 
 
-def _faces(state: Replay, near: list[float] | None) -> list[dict[str, Any]]:
-    """Every face name of the part's bodies and standard parts, sorted by
-    name, with what its faces are together, and with `near` how far they lie
-    from it."""
-    point = None if near is None else BRepBuilderAPI_MakeVertex(gp_Pnt(*near)).Vertex()
+def _faces(state: Replay, at: list[float] | None) -> list[dict[str, Any]]:
+    """Every face name of the part's bodies, standard parts and imported
+    files, sorted by name, with what its faces are together, and with `at`
+    how far they lie from it."""
+    point = None if at is None else BRepBuilderAPI_MakeVertex(gp_Pnt(*at)).Vertex()
     named: dict[str, list[TopoDS_Face]] = {}
     pieces: dict[str, int] = {}
     for body in state.solids():
@@ -488,6 +502,34 @@ def _faces(state: Replay, near: list[float] | None) -> list[dict[str, Any]]:
         if point is not None:
             entry["distance_mm"] = min(_point_distance(point, face, name) for face in faces)
         listed.append(entry)
+    for held in state.imports():
+        listed += _imported_faces(held, at, point)
+    return sorted(listed, key=lambda entry: entry["name"])
+
+
+def _imported_faces(held: Import, at: list[float] | None,
+                    point: TopoDS_Shape | None) -> list[dict[str, Any]]:
+    """The faces of an imported file, as `_faces` lists those of a body
+    (F-700)."""
+    listed = [{"name": name, **_report(faces, 1), "imported": True}
+              for name, faces in held.names.faces.items()]
+    faces = [faces[0] for faces in held.names.faces.values()]
+    meshed = held.loaded.meshed
+    if meshed is None:
+        for entry, face in zip(listed, faces, strict=True):
+            entry["area_mm2"] = _area([face], None)
+            if point is not None:
+                entry["distance_mm"] = _point_distance(point, face, entry["name"])
+        return listed
+    triangles = held.triangles(list(range(meshed.faces)))
+    assert triangles is not None  # noqa: S101 - a mesh has triangles
+    starts = meshed.starts[:-1]
+    areas = np.add.reduceat(near.areas(triangles), starts)
+    away = None if at is None else np.minimum.reduceat(near.from_point(at, triangles), starts)
+    for i, entry in enumerate(listed):
+        entry["area_mm2"] = float(areas[i])
+        if away is not None:
+            entry["distance_mm"] = float(away[i])
     return listed
 
 
@@ -636,9 +678,15 @@ def _resolve(state: Replay, ref: dict[str, Any]) -> Ref:
     except RebuildError as err:
         # The query is no feature of the part: name only the reference.
         raise QueryError(err.code, err.detail, err.reference) from err
+    except Unreadable as err:
+        raise QueryError("INVALID_INPUT", str(err)) from err
 
 
 def _resolved(state: Replay, ref: dict[str, Any]) -> Ref:
+    names = [ref["face"]] if "face" in ref else ref["edge"]
+    held = state.import_of(names[0])
+    if held is not None and held.loaded.meshed is not None:
+        return _of_mesh(state, held, names)
     if "face" in ref:
         name = ref["face"]
         faces = state.faces(name, ref.get("expect", "one"), "measure")
@@ -651,24 +699,49 @@ def _resolved(state: Replay, ref: dict[str, Any]) -> Ref:
     return Ref(label, [], edges, [_body_of(state, face) for face in beside], beside)
 
 
+def _of_mesh(state: Replay, held: Import, names: list[str]) -> Ref:
+    """A face of an STL file, or the edge between two of them (F-704). Its
+    faces are no neighbours to the kernel, so the file's own lines say which
+    ones meet."""
+    faces = [state.faces(name, "one", "measure")[0] for name in names]
+    if len(names) == 1:
+        return Ref(names[0], faces, [], [held.shape], None,
+                   held.triangles([held.number(names[0]) or 0]))
+    label = f"edge({names[0]}, {names[1]})"
+    lines = held.edges(names[0], names[1])
+    if len(lines) != 1:
+        raise RebuildError("REF_AMBIGUOUS" if lines else "REF_NOT_FOUND", "measure",
+                           f"expected one edge, found {len(lines)}" if lines
+                           else "the two faces share no edge", reference=label)
+    return Ref(label, [], lines, [held.shape], faces)
+
+
 def _on_cut(ref: Ref, asked: dict[str, Any]) -> Ref:
     """`ref` as it is, or for a reference with a `cut` the line that the
     plane leaves on its faces, as the edges it is made of beside the face
     they lie on."""
     if "cut" not in asked:
         return ref
-    normal = asked["cut"]["normal_unit"]
-    found = cuts.line_on(ref.faces, asked["cut"]["at_mm"], normal)
+    at, normal = asked["cut"]["at_mm"], asked["cut"]["normal_unit"]
+    past = QueryError("INVALID_INPUT", f"the plane does not cut {ref.label}", ref.label)
+    if ref.triangles is not None:
+        row = cuts.row_on(ref.triangles, at, normal)
+        if row is None:
+            raise past
+        line = [edge_through(cuts.rounded(row, ref.faces[0]))]
+        return Ref(ref.label, [], line, ref.bodies, ref.faces, None, cuts.upright(line, normal))
+    found = cuts.line_on(ref.faces, at, normal)
     if found is None:
-        raise QueryError("INVALID_INPUT", f"the plane does not cut {ref.label}", ref.label)
+        raise past
     line, face = found
     body = next(body for mine, body in zip(ref.faces, ref.bodies, strict=True) if mine is face)
-    return Ref(ref.label, [], line, [body], [face], cuts.upright(line, normal))
+    return Ref(ref.label, [], line, [body], [face], None, cuts.upright(line, normal))
 
 
 def _body_of(state: Replay, face: TopoDS_Face) -> TopoDS_Shape:
-    """The body `face` lies in, or the standard parts it is one of."""
-    for body in state.solids():
+    """The body `face` lies in, or the standard parts or the imported file it
+    is one of."""
+    for body in [*state.solids(), *state.imports()]:
         if any(face.IsSame(mine) for mine in faces_of(body.shape)):
             return body.shape
     raise QueryError("KERNEL_FAILED", "a named face lies in no body")
@@ -707,7 +780,19 @@ def _area(faces: list[TopoDS_Face], ref: Ref | None) -> float:
     return total
 
 
+def _box_of(triangles: NDArray[np.float64]) -> dict[str, list[float]]:
+    points = triangles.reshape(-1, 3)
+    low, high = points.min(axis=0), points.max(axis=0)
+    return {"min": low.tolist(), "max": high.tolist(), "size": (high - low).tolist()}
+
+
 def _distance(a: Ref, b: Ref) -> float:
+    if a.triangles is not None and b.triangles is not None:
+        return near.between(a.triangles, b.triangles)
+    if a.triangles is not None:
+        return near.to_shape(a.triangles, _compound(b.shapes))
+    if b.triangles is not None:
+        return near.to_shape(b.triangles, _compound(a.shapes))
     dist = BRepExtrema_DistShapeShape(_compound(a.shapes), _compound(b.shapes))
     if not dist.IsDone():
         raise QueryError("KERNEL_FAILED", f"the distance between {a.label} and {b.label} "
@@ -846,6 +931,9 @@ def _intersector(body: TopoDS_Shape) -> IntCurvesFace_ShapeIntersector:
 
 
 def _thickness(ref: Ref | None, whole: list[TopoDS_Shape]) -> float:
+    if ref is not None and ref.triangles is not None:
+        raise QueryError("INVALID_INPUT", "a mesh has no material to measure a thickness in: "
+                         "measure the distance between two of its faces", ref.label)
     if ref is not None:
         if not ref.faces:
             raise QueryError("INVALID_INPUT", "a thickness is measured from a face", ref.label)

@@ -20,6 +20,7 @@
   import { writtenAt } from '../lib/intent';
   import { outdatedText, partOnPlate } from '../lib/print-prep';
   import { openedPart } from '../lib/project-tree';
+  import { isReference } from '../lib/references';
   import { jumpTo } from '../lib/reveal';
   import { targetLine } from '../lib/target';
   import { saidLine } from '../lib/fits';
@@ -106,7 +107,7 @@
 {#snippet prints()}
   {#if shown}
     {#if shown.prints.length === 0}
-      <p class="empty">{t('prints.none', { part: partName(shown.id) })}</p>
+      <p class="empty">{isReference(shown) ? t('reference.partTitle') : t('prints.none', { part: partName(shown.id) })}</p>
     {:else}
       <ul aria-label={t('prints.listOf', { part: partName(shown.id) })} bind:this={list}>
         {#each shown.prints as print (print.id)}
@@ -158,7 +159,7 @@
           <ActionButton id="print.record.submit" variant="text" tone="primary" />
         </div>
       </div>
-    {:else}
+    {:else if !isReference(shown)}
       <div class="buttons start"><ActionButton id={`print.record.${shown.id}`} variant="text" tone="secondary" /></div>
     {/if}
   {/if}

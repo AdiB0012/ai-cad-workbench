@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { called, frames, open, viewPicture } from './app';
+import { called, frames, lineAt, open, viewPicture } from './app';
 
 // What the view frames by itself (F-109; docs/architecture.md, "Viewport",
 // "Framing"): a project as its parts come, the first shape of a new part,
@@ -415,6 +415,18 @@ test('a new part inside older ones shows through them until it is decided, and t
   await preview(page, 'link', [{ tool: 'set_feature', input: { part: 'link', id: 'body', set: { distance_mm: 5 } } }]);
   await expect(canvas(page)).toHaveAttribute('data-aside', '4');
   expect(errors).toEqual([]);
+});
+
+test('a preview shows inside a part that is selected too (F-205, F-110)', async ({ page }) => {
+  await openRacer(page);
+  await project(page).getByRole('button', { name: 'Chassis', exact: true }).click();
+  await preview(page, 'link', boxOf('link', [79, 9, 4]));
+  await expect(canvas(page)).toHaveAttribute('data-aside', '4');
+  // The mark of the selection lies over the chassis, and the ghost's edges over the mark. A corner may fall between two dashes.
+  await frames(page);
+  const lines: number[] = [];
+  for (const corner of corners(79, 9, 4)) lines.push(await lineAt(canvas(page), corner));
+  expect(lines.filter((line) => line > 15).length).toBeGreaterThanOrEqual(4);
 });
 
 test('parts that hide little of a preview stay solid, and a hidden one that shows again does not cover it', async ({ page }) => {

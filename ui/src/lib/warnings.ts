@@ -60,6 +60,8 @@ export function warningNote(warning: ToolWarning, { checks, parts }: Shown): Not
       return say('note', t('warning.asModeled.label'), t('warning.asModeled.text', names));
     case 'ALIAS_REMOVED':
       return say('note', t('warning.alias.label'), t('warning.alias.text', names));
+    case 'REFERENCE_LICENSE':
+      return say('warn', t('warning.license.label'), t('warning.license.text', names));
     case 'DOES_NOT_FIT':
       return say('warn', t('warning.plate.label'), t('export.doesNotFit'));
     case 'SLICER_NOT_OPENED':

@@ -1,0 +1,30 @@
+{
+  "files": {
+    "1fd156ac32deab56b63b12ec4fad3289d2246c0e01591522e7419c1af580f8d5.png": {
+      "bytes": 7031,
+      "license": "Apache-2.0",
+      "may_share": true,
+      "name": "side view.png",
+      "pixels": [
+        900,
+        300
+      ],
+      "source": "Drawn for this repository"
+    },
+    "4c13b192e9de9955e5f04619261cccd9a6e08049841d82848c9001b374e4111b.step": {
+      "bytes": 28079,
+      "license": "Apache-2.0",
+      "may_share": true,
+      "name": "motor.step",
+      "source": "Drawn for this repository"
+    },
+    "8ecbc1b16fadd6f5b6ef4699c27c8f071e49701872e512e6cea99bf42f3adb8a.stl": {
+      "bytes": 24484,
+      "license": "Apache-2.0",
+      "may_share": true,
+      "name": "wheel.stl",
+      "source": "Drawn for this repository"
+    }
+  },
+  "schema_version": 1
+}

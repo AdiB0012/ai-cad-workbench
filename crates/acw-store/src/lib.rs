@@ -7,14 +7,17 @@
 //! params.toml     named parameters and their expressions
 //! targets.lock    the fit table, material and printer profile the project builds with
 //! components.lock the spec of each bought component the project uses, once it has one
+//! references.lock the source and license of each file it brought in, once there is one
 //! skeleton.json   shared planes, axes and points, once the project has one
 //! assembly.json   where each part stands, once one is placed
+//! blueprints.json the images laid on a plane at true scale, once there is one
 //! plan.json       the project plan, once the project has one
 //! decisions.json  what the user decided for the whole project, once they did
 //! prices.json     what the things on the shopping list cost, once one has a price
 //! parts/          one <part>.feat.json per part, and its generated <part>.py
 //! intent.jsonl    design intent, one record per line
 //! prints.jsonl    print records and fit feedback, one per line
+//! references/     the STEP and STL files and images it brought in, named by their hash
 //! checks/         latest check results
 //! logs/agent/     tool-call log per session, and the conversations in chats/
 //! exports/        STEP, STL, 3MF, the shopping list
@@ -40,6 +43,8 @@
 //! tables, the cost ledger (F-305), the projects opened last (ACW-96), and
 //! later the other catalogues of the architecture's "Library database".
 //!
+//! The files a project brings in lie in [`references`] (F-700).
+//!
 //! The assistant's conversations are files of a project too ([`chats`],
 //! D-11). What a line of one means is `acw-agent`'s business.
 //!
@@ -54,6 +59,7 @@ pub mod library;
 pub mod logs;
 pub mod migrate;
 pub mod project;
+pub mod references;
 pub mod session;
 
 pub use chats::{ChatFile, Listed};

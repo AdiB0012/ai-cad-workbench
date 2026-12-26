@@ -162,6 +162,7 @@ export const GISTS = [
   'bearing_seat',
   'standard_part',
   'component',
+  'import',
   'pin',
   'pin_hole',
   'alignment_pin',
@@ -479,6 +480,8 @@ export interface BodyMesh {
   faces: string[][];
   /** The two faces of each edge, by their numbers: which faces meet. */
   edges: [number, number][];
+  /** An imported file whose surface ends somewhere: a cut through it has no inside to fill (F-109, F-704). */
+  open?: true;
 }
 
 /** What the viewport shows of one part (F-109). */
@@ -539,6 +542,8 @@ export interface Slices {
   plan: ProjectPlanView;
   /** What the user decided for the whole project, oldest first (F-212). */
   decisions: DecisionView[];
+  /** The files the user brought in, the blueprints and the project's scale (F-700, F-709, F-103). */
+  imports: ImportsView;
   history: History;
   recovery: RecoveryView | null;
   /** Each part in the model's order, as the viewport shows it. */
@@ -677,8 +682,88 @@ export interface DecisionInput {
   why?: string;
 }
 
+/** What the project brought in (F-700, F-704). Names, sources and licenses are text from outside (NF-12). */
+export interface ImportsView {
+  /** How large the project is beside the real thing: 7 for 1:7 (F-103). */
+  one_to: number;
+  files: ReferenceFile[];
+  blueprints: BlueprintView[];
+}
+
+/** A file the project holds, by what its owner said of it (F-709). */
+export interface ReferenceFile {
+  /** Its name in the project: the hash of its bytes and what it is. */
+  file: string;
+  /** What it was called on the user's disk. */
+  name: string;
+  bytes: number;
+  /** An image's width and height. */
+  size_px: [number, number] | null;
+  source: string | null;
+  license: string | null;
+  /** Whether its license lets the user pass it on. */
+  may_share: boolean;
+  /** The project's folder lacks it. */
+  missing: boolean;
+  /** The parts that hold an import of it. */
+  parts: string[];
+}
+
+/** An image on a plane, as `set_blueprint` takes it. What it can leave out is left out where it says nothing. */
+export interface Blueprint {
+  file: string;
+  plane: BasePlane;
+  offset_mm?: number;
+  /** Read from behind the plane. */
+  reverse?: boolean;
+  turn_deg?: number;
+  from_px: [number, number];
+  to_px: [number, number];
+  apart_mm: number;
+  /** `apart_mm` is that of the real thing, so the project's scale applies. */
+  full_size?: boolean;
+  at_mm?: [number, number];
+  opacity_pct: number;
+  locked?: boolean;
+}
+
+export type BasePlane = 'XY' | 'XZ' | 'YZ';
+
+/** Where an image lies: its corner at the left and top, and the ways its two edges run from there. */
+export interface Sheet {
+  corner_mm: Vec3;
+  right: Vec3;
+  down: Vec3;
+  mm_per_px: number;
+}
+
+export interface BlueprintView {
+  id: string;
+  blueprint: Blueprint;
+  sheet: Sheet;
+}
+
+/** A file the user picked to bring in, as the core read it (F-700). */
+export interface PickedFile {
+  file: string;
+  name: string;
+  bytes: number;
+  size_px: [number, number] | null;
+  model: PickedModel | null;
+  /** The project listed it and lacked it, and has it again: there is nothing to ask. */
+  restored: boolean;
+}
+
+/** What a STEP or STL file holds. The numbers of an STL file are taken for millimetres. */
+export interface PickedModel {
+  size_mm: Vec3;
+  solids: number;
+  faces: number;
+  triangles: number;
+}
+
 /** The sections of the project tree that fold (spec section 7, "Layout"), in their order. */
-export const TREE_SECTIONS = ['parts', 'components', 'features', 'prints', 'parameters', 'decisions'] as const;
+export const TREE_SECTIONS = ['parts', 'components', 'features', 'prints', 'parameters', 'imports', 'decisions'] as const;
 export type TreeSection = (typeof TREE_SECTIONS)[number];
 
 /** The panels the user can resize (spec section 7, "Layout"). */
@@ -1419,6 +1504,8 @@ export interface PreviewView {
   skeleton: ElementChange[];
   /** Each place the change adds, removes, alters or moves. */
   places: PlaceChange[];
+  /** All blueprints as the change leaves them, or `null` when it moves none (F-700). */
+  blueprints: BlueprintView[] | null;
   /** How the change lays each part of its model on the plate. */
   plates: OnPlate[];
   /** The print checks of each part of `parts` that the change adds or alters, as it leaves the part (F-504). */
@@ -3061,6 +3148,11 @@ export interface Commands {
   slicer_use: { args: { slicer: SlicerApp }; result: Applied };
   /** The system's file picker for a slicer's program, which opens the parts from then on; `null` when the user cancels (F-509). */
   slicer_pick: { args: { title: string; filter: string }; result: Applied | null };
+  /**
+   * The system's file picker for a file to bring into the project, which the core reads and looks at; `null` when the
+   * user cancels. Only a file the project lists and lacks changes something: it goes back to its place (F-700, F-709).
+   */
+  import_pick: { args: { title: string; filter: string }; result: PickedFile | null };
   /** Whether the slicer works out what each part takes to print, in the background; the core keeps it in the app's settings (F-510). */
   slicing_set: { args: { on: boolean }; result: Applied };
   /** Slices every part again, after a look for the slicers (F-510). */
@@ -3159,4 +3251,6 @@ export interface Core {
   listen<E extends EventName>(event: E, handler: (payload: Events[E]) => void): Promise<() => void>;
   /** The bytes of the mesh named `handle`, from the `mesh://` scheme (AD-05). */
   mesh(handle: string): Promise<ArrayBuffer>;
+  /** The image named `file` that the user brought in, from the same scheme (F-700). */
+  image(file: string): Promise<Blob>;
 }

@@ -190,6 +190,7 @@ pub enum Feature {
     Hole(Hole),
     StandardPart(StandardPart),
     Component(Component),
+    Import(Import),
     Pin(Pin),
     AlignmentPin(AlignmentPin),
     Dovetail(Dovetail),
@@ -216,6 +217,7 @@ impl Feature {
             Self::Hole(_) => "hole",
             Self::StandardPart(_) => "standard_part",
             Self::Component(_) => "component",
+            Self::Import(_) => "import",
             Self::Pin(_) => "pin",
             Self::AlignmentPin(_) => "alignment_pin",
             Self::Dovetail(_) => "dovetail",
@@ -252,6 +254,7 @@ impl Feature {
             Self::Hole(f) => common!(f),
             Self::StandardPart(f) => common!(f),
             Self::Component(f) => common!(f),
+            Self::Import(f) => common!(f),
             Self::Pin(f) => common!(f),
             Self::AlignmentPin(f) => common!(f),
             Self::Dovetail(f) => common!(f),
@@ -971,6 +974,81 @@ feature_type!(
         pub offset: Option<Quantity>,
         /// `true` turns it round, so that its body goes in where it stood
         /// out.
+        #[serde(default, skip_serializing_if = "is_false")]
+        pub reverse: bool,
+    }
+);
+
+/// What one unit of an STL file is. A STEP file says so itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FileUnit {
+    Mm,
+    Cm,
+    M,
+    Inch,
+}
+
+impl FileUnit {
+    /// The unit in millimetres.
+    pub fn mm(self) -> f64 {
+        match self {
+            Self::Mm => 1.0,
+            Self::Cm => 10.0,
+            Self::M => 1000.0,
+            Self::Inch => 25.4,
+        }
+    }
+}
+
+/// What of an imported file lies at the point it is placed at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FileOrigin {
+    /// The file's own origin.
+    #[default]
+    File,
+    /// The middle of its underside.
+    Base,
+}
+
+feature_type!(
+    /// A STEP or STL file as a reference body (F-700, F-704): something to
+    /// design around or after, such as a maker's model of a motor or a
+    /// scanned body. Like a component it stands beside the part's bodies and
+    /// is in no volume, no check and no export.
+    Import {
+        /// The file in `references/`, by its name there: its SHA-256 and
+        /// what it is, `step` or `stl`.
+        pub file: String,
+        /// What one unit of an STL file is; mm when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub unit: Option<FileUnit>,
+        /// `true` for a model as large as the real thing, which the
+        /// project's scale makes smaller (F-103). Absent, the file is at the
+        /// size it is meant to have, as a component is.
+        #[serde(default, skip_serializing_if = "is_false")]
+        pub full_size: bool,
+        /// The plane it stands on.
+        pub on: PlaneRef,
+        /// The axis of the file that points out of the plane; `+Z` when
+        /// absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub up: Option<Up>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub origin: Option<FileOrigin>,
+        /// Where it stands, in the plane's frame; the frame's origin when
+        /// absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub at: Option<Point>,
+        /// How far it is turned about the plane's normal, counter-clockwise
+        /// seen from outside.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub turn: Option<Quantity>,
+        /// How far it stands off the plane, along the normal.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub offset: Option<Quantity>,
+        /// `true` turns it round, so that it goes in where it stood out.
         #[serde(default, skip_serializing_if = "is_false")]
         pub reverse: bool,
     }

@@ -102,6 +102,17 @@ pub enum Error {
     BadPlan {
         reason: String,
     },
+    /// The project's scale is out of range (F-103).
+    BadScale,
+    /// What `references.lock` would hold of a file is not allowed (F-709).
+    BadReference {
+        reason: &'static str,
+    },
+    /// A blueprint of `blueprints.json` is not allowed (F-704).
+    BadBlueprint {
+        id: String,
+        reason: &'static str,
+    },
     /// The decisions of `decisions.json` are not allowed (F-212).
     BadDecisions {
         reason: String,
@@ -253,6 +264,9 @@ impl fmt::Display for Error {
                 write!(f, "the clearance between parts is a length above 0 mm")
             }
             Self::BadPlan { reason } => write!(f, "the project plan cannot be kept: {reason}"),
+            Self::BadScale => write!(f, "a project's scale is 1:1000 to 100:1"),
+            Self::BadReference { reason } => write!(f, "a reference file: {reason}"),
+            Self::BadBlueprint { id, reason } => write!(f, "blueprint {id:?}: {reason}"),
             Self::BadDecisions { reason } => {
                 write!(f, "the project's decisions cannot be kept: {reason}")
             }

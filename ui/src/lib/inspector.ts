@@ -13,6 +13,7 @@ import { t } from './i18n/index.svelte';
 import { lifecycleLabel } from './lifecycle';
 import { massLine } from './mass';
 import { featureName, partName, pathName, placeName } from './names.svelte';
+import { showsReference } from './references';
 import { madeForLine } from './target';
 import type { View } from './view.svelte';
 
@@ -70,6 +71,7 @@ function tripleLines(name: 'layout.offset' | 'layout.turn' | 'layout.at' | 'layo
 
 /** What the part itself says, at every place it stands at. */
 function partLines(part: PartView): Line[] {
+  if (showsReference(part)) return [[t('inspector.status'), t('reference.part')]];
   return [
     ...(part.made_for ? ([[t('target.madeFor'), madeForLine(part.made_for, t)]] as Line[]) : []),
     ...(part.weight ? ([[t('inspector.mass'), massLine(part.weight, t)]] as Line[]) : []),

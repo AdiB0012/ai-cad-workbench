@@ -24,6 +24,7 @@ use serde_json::{Map, Value, json};
 
 use crate::assembly::{ElementChange, PlaceChange, Stood};
 use crate::checks::PartChecksView;
+use crate::imports::{BlueprintView, blueprints};
 use crate::plate::OnPlate;
 use crate::slicing::PartSlicing;
 use crate::target::TargetChange;
@@ -44,6 +45,10 @@ pub struct PreviewView {
     /// Each place the change adds, removes, alters or moves, by name
     /// (F-119).
     pub places: Vec<PlaceChange>,
+    /// All blueprints as the change leaves them, or `None` when it moves
+    /// none of them (F-700). A new scale moves those of a real thing
+    /// (F-103).
+    pub blueprints: Option<Vec<BlueprintView>>,
     /// Each part the change adds, removes or alters, in the staged model's
     /// order, then the parts it removes.
     pub parts: Vec<PartChange>,
@@ -379,6 +384,10 @@ pub fn view(was: Side<'_>, now: Side<'_>, ghost: Vec<PartMesh>) -> PreviewView {
         targets: crate::target::changes(committed, staged),
         skeleton: crate::assembly::element_changes(committed, staged),
         places,
+        blueprints: {
+            let now = blueprints(staged);
+            (now != blueprints(committed)).then_some(now)
+        },
         parts,
         swings,
         sizes: size_changes(committed, staged, &ghost),

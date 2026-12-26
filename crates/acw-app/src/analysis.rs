@@ -22,6 +22,7 @@ use acw_core::{Pose, ProjectState};
 use acw_rules::mass::together;
 pub use acw_tools::mass::Missing;
 use acw_tools::mass::Weight;
+use acw_tools::references::is_reference;
 use acw_tools::shopping::{self, ShoppingList};
 use serde::Serialize;
 
@@ -94,7 +95,8 @@ pub fn of(state: &ProjectState, built: &BTreeMap<&str, Built<'_>>, stood: &[Stoo
     let mut masses: Vec<(f64, [f64; 3])> = Vec::new();
     let mut standing: Vec<(f64, [f64; 3])> = Vec::new();
     let pieces = pieces(state, &state.params().evaluate());
-    for part in state.part_ids() {
+    // Nothing of a file to design around is printed (F-704).
+    for part in state.part_ids().filter(|part| !is_reference(state, part)) {
         let measured = measured(built, part);
         let weight = measured.and_then(|measured| weighed(&mut weigher, part, measured));
         let places: Vec<Option<Pose>> = stood
@@ -283,6 +285,26 @@ mod tests {
         let centre = found.centre_of_mass_mm.unwrap();
         assert!(close(centre[0], 80.0 / 6.0) && close(centre[2], 10.0 / 6.0));
         assert!(found.placed && found.adrift.is_empty());
+    }
+
+    /// A file to design around weighs nothing and is no part to weigh
+    /// (F-704).
+    #[test]
+    fn a_part_that_only_holds_a_file_is_left_out() {
+        let mut state = model(&["floor", "motor"], &[]);
+        let mut motor = state.part("motor").unwrap().clone();
+        motor["features"] = json!([{ "type": "import", "id": "file", "intent": "i",
+            "file": format!("{}.step", "a".repeat(64)), "on": { "plane": "XY" } }]);
+        let change = ChangeSet::default().set_part("motor", motor);
+        state.apply(&change).unwrap();
+        let floor = solid(4000.0, [0.0; 3]);
+        let built = BTreeMap::from([
+            ("floor", Built::Done(Some(&floor))),
+            ("motor", Built::Done(None)),
+        ]);
+        let found = of(&state, &built, &[]);
+        assert_eq!((found.parts.len(), found.pieces), (1, 1));
+        assert_eq!(found.parts[0].part, "floor");
     }
 
     #[test]

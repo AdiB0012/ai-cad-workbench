@@ -39,6 +39,9 @@ pub enum Role {
     Side(String),
     Face,
     FaceOf(String),
+    /// A face of an imported file, by its place in the file, from 1 on
+    /// (F-700). The file never changes, so the number is a name.
+    FaceNumber(u32),
     Inner(Box<FaceName>),
     Wall,
     Floor,
@@ -98,7 +101,7 @@ impl Role {
             Self::Start => "start",
             Self::End => "end",
             Self::Side(_) => "side",
-            Self::Face | Self::FaceOf(_) => "face",
+            Self::Face | Self::FaceOf(_) | Self::FaceNumber(_) => "face",
             Self::Inner(_) => "inner",
             Self::Wall => "wall",
             Self::Floor => "floor",
@@ -229,6 +232,19 @@ impl<'t> Parser<'t> {
         }
     }
 
+    /// A whole number from 1 on, written the one way there is.
+    fn number(&mut self) -> Result<u32, String> {
+        let start = self.at;
+        let word = self.word(|c| c.is_ascii_digit());
+        match word.parse::<u32>() {
+            Ok(number) if number > 0 && !word.starts_with('0') => Ok(number),
+            _ => {
+                self.at = start;
+                Err(self.fail("expected a face's number, from 1 on"))
+            }
+        }
+    }
+
     fn name(&mut self) -> Result<FaceName, String> {
         let feature = self.identifier()?;
         let key = if self.eat("[") {
@@ -277,9 +293,13 @@ impl<'t> Parser<'t> {
                 Role::Side(curve)
             }
             "face" if self.eat("[") => {
-                let id = self.identifier()?;
+                let role = if self.rest().starts_with(|c: char| c.is_ascii_digit()) {
+                    Role::FaceNumber(self.number()?)
+                } else {
+                    Role::FaceOf(self.identifier()?)
+                };
                 self.expect("]")?;
-                Role::FaceOf(id)
+                role
             }
             "face" => Role::Face,
             "inner" => {
@@ -320,6 +340,7 @@ impl fmt::Display for FaceName {
                 write!(f, ".{}", role.word())?;
                 match role {
                     Role::Side(id) | Role::FaceOf(id) => write!(f, "[{id}]"),
+                    Role::FaceNumber(number) => write!(f, "[{number}]"),
                     Role::Inner(name) => write!(f, "[{name}]"),
                     _ => Ok(()),
                 }
