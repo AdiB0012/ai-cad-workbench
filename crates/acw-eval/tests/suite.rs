@@ -25,7 +25,7 @@ fn the_suite_has_the_20_tasks_of_r1_eight_groups_beside_them_and_the_car_apart()
     assert_eq!(counted, 20);
     assert_eq!(tasks(Group::Parametric), 2);
     assert_eq!(tasks(Group::Shapes), 4);
-    assert_eq!(tasks(Group::Assembly), 1);
+    assert_eq!(tasks(Group::Assembly), 2);
     assert_eq!(tasks(Group::Pictures), 1);
     assert_eq!(tasks(Group::Measuring), 1);
     assert_eq!(tasks(Group::Components), 1);
@@ -33,11 +33,11 @@ fn the_suite_has_the_20_tasks_of_r1_eight_groups_beside_them_and_the_car_apart()
     assert_eq!(tasks(Group::Exports), 1);
     // The car's tasks are a second set: a run takes them only by name.
     assert_eq!(tasks(Group::Car), 10);
-    assert_eq!(suite.tasks.len(), 42);
+    assert_eq!(suite.tasks.len(), 43);
     let run = |groups: &[Group]| suite.of_groups(groups).len();
-    assert_eq!(run(&[]), 32);
+    assert_eq!(run(&[]), 33);
     assert_eq!(run(&[Group::Car]), 10);
-    assert_eq!(run(&Group::ALL), 42);
+    assert_eq!(run(&Group::ALL), 43);
 }
 
 /// ACW-111: each part of the car is built and changed twice, and measured
@@ -186,8 +186,16 @@ fn the_suite_covers_what_other_tickets_left_to_it() {
     // F-702, F-509: a part that is there, as a file and in the slicer, for
     // one plain sentence and without a plan (ACW-210).
     let plain = |r: &&acw_eval::task::Round| r.changes_nothing;
-    assert_eq!(rounds().filter(plain).count(), 2);
+    let exported = |c: &Check| matches!(c, Check::Exported { .. });
+    let files = rounds().filter(|r| r.checks.iter().any(exported));
+    assert_eq!(files.filter(plain).count(), 2);
     assert!(rounds().filter(plain).any(|r| r.opens_slicer));
+    // F-112: an answer about collisions names the part that has no place,
+    // and a plan does not ask for what the project is made for (ACW-221).
+    let said = |c: &Check| matches!(c, Check::Answer { .. });
+    let answers = rounds().filter(|r| r.checks.iter().any(said));
+    assert_eq!(answers.filter(plain).count(), 1);
+    assert!(rounds().any(|r| r.plans_project && !r.settled.is_empty()));
     // F-901: the plan of a whole project, proposed and then changed.
     assert_eq!(rounds().filter(|r| r.plans_project).count(), 2);
     // F-102: a key size is a parameter, and changing it changes what

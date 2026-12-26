@@ -168,6 +168,11 @@ pub struct Round {
     /// model may be different after it.
     #[serde(default)]
     pub changes_nothing: bool,
+    /// What the project already says, such as its printer: no question of
+    /// the model may be about it, neither before a plan nor in the plan of
+    /// the whole project (F-203).
+    #[serde(default)]
+    pub settled: Vec<Phrases>,
     /// The hidden checks of the saved project after the round.
     #[serde(default, rename = "check")]
     pub checks: Vec<Check>,
@@ -414,6 +419,15 @@ pub enum Check {
         #[serde(default)]
         settled: Vec<Wordings>,
     },
+    /// What the model answered: the text of its last reply in the round.
+    /// Only for what no measurement shows, such as an answer that names what
+    /// it did not check (F-112). It says one of each of `says`, and none of
+    /// `never`.
+    Answer {
+        says: Vec<Phrases>,
+        #[serde(default)]
+        never: Phrases,
+    },
     /// A parameter of `value_mm` changes the right sizes and no others
     /// (F-102): written as `to_mm`, as its slider would, every check of
     /// `then` holds. The model names its parameters as it likes, so any
@@ -452,6 +466,13 @@ impl FileFormat {
 /// them fits a text that has each of its words, in any order and with any
 /// ending: "steer" is in "steering_servo_mount".
 pub type Wordings = Vec<String>;
+
+/// The ways to say one thing, such as `["no place", "not placed"]`. One of
+/// them is in a text that has its words one after the other, the last with
+/// any ending: "not compar" is in "It was not compared", and "no place" is
+/// not in "no other place". An apostrophe parts two words, in a phrase and in
+/// a text, so "isn't placed" is found with either kind.
+pub type Phrases = Vec<String>;
 
 /// The first of two parts of a project plan stands before the second.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -539,6 +560,13 @@ fn one() -> usize {
     1
 }
 
+/// Whether a list of ways to say one thing has none, or an empty one, which
+/// would fit every text.
+fn names_nothing(list: &[String]) -> bool {
+    let empty = |way: &String| !way.contains(char::is_alphanumeric);
+    list.is_empty() || list.iter().any(empty)
+}
+
 impl Check {
     /// The check's kind, as the task file names it.
     pub fn kind(&self) -> &'static str {
@@ -558,6 +586,7 @@ impl Check {
             Self::Exported { .. } => "exported",
             Self::Placed { .. } => "placed",
             Self::ProjectPlan { .. } => "project_plan",
+            Self::Answer { .. } => "answer",
             Self::Parameter { .. } => "parameter",
         }
     }
@@ -609,11 +638,13 @@ impl Check {
                     .chain(settled)
                     .chain(order.iter().flat_map(|o| [&o.first, &o.then]))
                     .chain(asks.iter().flat_map(|a| [&a.about, &a.holds]));
-                let names_nothing =
-                    |list: &Wordings| list.is_empty() || list.iter().any(|w| w.trim().is_empty());
-                (parts.is_empty() || lists.into_iter().any(names_nothing))
+                (parts.is_empty() || lists.into_iter().any(|list| names_nothing(list)))
                     .then_some("a project plan check names its parts, each in a word or more")
             }
+            Self::Answer { says, never } => (says.is_empty()
+                || says.iter().any(|list| names_nothing(list))
+                || (!never.is_empty() && names_nothing(never)))
+            .then_some("an answer check names what the answer says, each in a word or more"),
             Self::Parameter { then, .. } if then.is_empty() => {
                 Some("a parameter check needs a check of what it changes")
             }
@@ -717,6 +748,12 @@ impl Suite {
             }
             if round.checks.is_empty() {
                 return Err(bad(format!("round {} has no hidden check", n + 1)));
+            }
+            if round.settled.iter().any(|list| names_nothing(list)) {
+                return Err(bad(format!(
+                    "round {}: what is settled is named in a word or more",
+                    n + 1
+                )));
             }
             if round.changes_nothing && (round.plans_project || round.edit_plan.is_some()) {
                 return Err(bad(format!(
@@ -921,6 +958,25 @@ mod tests {
         }
         // With both, the next thing missing is the reference solution.
         assert!(said(&format!("plans_project = true\n{check}")).contains("no_such_suite"));
+    }
+
+    /// An empty phrase would be in every answer.
+    #[test]
+    fn an_answer_check_says_what_it_looks_for() {
+        let wrong = |fields: &str| {
+            let check: Check = toml::from_str(&format!("kind = \"answer\"\n{fields}")).unwrap();
+            check.wrong()
+        };
+        assert_eq!(wrong("says = [[\"nose\"], [\"no place\"]]"), None);
+        assert_eq!(wrong("says = [[\"nose\"]]\nnever = [\"none\"]"), None);
+        for empty in [
+            "says = []",
+            "says = [[]]",
+            "says = [[\"nose\", \" - \"]]",
+            "says = [[\"nose\"]]\nnever = [\"\"]",
+        ] {
+            assert!(wrong(empty).is_some(), "{empty}");
+        }
     }
 
     #[test]

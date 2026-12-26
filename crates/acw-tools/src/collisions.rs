@@ -6,12 +6,16 @@
 //! not asked to move a wheel it found in the chassis. It is the build's own
 //! when the two things did not meet in the committed model, or meet worse
 //! now.
+//!
+//! **A part without a place is not free of the others.** Nothing is compared
+//! with it, so every answer names it: an answer that only says "none" reads
+//! as if it had been checked too.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use acw_core::{ChangeSet, ProjectState};
 
-use crate::envelope::Outcome;
+use crate::envelope::{Outcome, Warning};
 use crate::error::ToolError;
 use crate::geometry::{Collision, Collisions, Gate, Meets, NotCompared, Placed, Side};
 use crate::tools::check_collisions::{
@@ -26,7 +30,7 @@ use crate::verify::{Check, Depth, Status, round};
 /// assertion's id holds no period, so the two cannot meet.
 const OF_BUILD: &str = "assembly.collisions";
 
-/// How many findings a check spells out.
+/// How many findings a check spells out, and how many parts a sentence names.
 const SPELLED_OUT: usize = 5;
 
 /// An overlap this much larger (mm³, and a share of it) or a gap this much
@@ -34,6 +38,43 @@ const SPELLED_OUT: usize = 5;
 const WORSE_MM3: f64 = 0.01;
 const WORSE_SHARE: f64 = 0.001;
 const WORSE_GAP_MM: f64 = 0.001;
+
+/// The parts of `model` that stand nowhere, by their ids: nothing is compared
+/// with them.
+pub fn not_placed(model: &ProjectState) -> Vec<&str> {
+    let placed: BTreeSet<&str> = model.placements().map(|(_, at)| at.part.as_str()).collect();
+    model
+        .part_ids()
+        .filter(|part| !placed.contains(part))
+        .collect()
+}
+
+/// What an answer about collisions says of the parts that stand nowhere, in
+/// words the model can repeat. None when every part has a place.
+fn left_out(model: &ProjectState) -> Option<String> {
+    let parts = not_placed(model);
+    let who = match parts.as_slice() {
+        [] => return None,
+        [one] => {
+            return Some(format!(
+                "{one} has no place yet, so nothing was compared with it: whether it runs into \
+                 another part is not known"
+            ));
+        }
+        [named @ .., last] if parts.len() <= SPELLED_OUT => {
+            format!("{} and {last}", named.join(", "))
+        }
+        _ => format!(
+            "{} and {} more",
+            parts[..SPELLED_OUT].join(", "),
+            parts.len() - SPELLED_OUT
+        ),
+    };
+    Some(format!(
+        "{who} have no place yet, so nothing was compared with them: whether they run into \
+         another part is not known"
+    ))
+}
 
 /// `check_collisions@1` on `model`: every pair that is near enough is
 /// compared now unless its answer is kept.
@@ -45,7 +86,8 @@ pub(crate) fn check_collisions(
     if model.placements().next().is_none() {
         return Err(ToolError::invalid(
             "places",
-            "no part has a place in the project yet; place_part gives it one",
+            "no part has a place in the project yet, so nothing can be compared; place_part \
+             gives it one",
         ));
     }
     let mut asked: BTreeSet<String> = BTreeSet::new();
@@ -66,7 +108,11 @@ pub(crate) fn check_collisions(
     };
     let places = input.places.as_ref().map(|_| &asked);
     let found = gate.collisions(model, clearance_mm, places, true);
-    Ok(Outcome::measured(&told(&found)))
+    let mut outcome = Outcome::measured(&told(&found, &not_placed(model)));
+    outcome
+        .warnings
+        .extend(left_out(model).map(|why| Warning::new("PARTS_NOT_PLACED").saying(why)));
+    Ok(outcome)
 }
 
 /// `set_clearance@1`: the air the user wants between any two placed parts.
@@ -79,7 +125,7 @@ pub(crate) fn set_clearance(input: &SetClearanceInput) -> Outcome {
     outcome
 }
 
-fn told(found: &Collisions) -> CollisionsMeasure {
+fn told(found: &Collisions, not_placed: &[&str]) -> CollisionsMeasure {
     let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
     // Two places touch once, however many of their screws do.
     let mut touching: Vec<[String; 2]> = Vec::new();
@@ -105,6 +151,12 @@ fn told(found: &Collisions) -> CollisionsMeasure {
             })
             .collect(),
         not_compared_count: count(found.not_compared.len()),
+        not_placed: not_placed
+            .iter()
+            .take(LISTED)
+            .map(ToString::to_string)
+            .collect(),
+        not_placed_count: count(not_placed.len()),
     }
 }
 
@@ -204,11 +256,24 @@ pub(crate) fn asserted(
         .flatten()
         .reduce(f64::max);
     let found = gate.collisions(state, clearance_mm, places.as_ref(), true);
-    judged(
+    let left_out = left_out(state);
+    // With nothing else in place, nothing was compared. That is no pass
+    // while the parts it could run into have no place.
+    let others = state
+        .placements()
+        .filter(|(_, at)| a.part.as_ref().is_none_or(|part| at.part != part.as_str()))
+        .count();
+    let alone = others < if a.part.is_some() { 1 } else { 2 };
+    let check = judged(
         id,
         &found.findings.iter().collect::<Vec<_>>(),
         &found.not_compared.iter().collect::<Vec<_>>(),
-    )
+        left_out.clone(),
+    );
+    if alone && check.status == Status::Passed && left_out.is_some() {
+        return Check::new(id, Status::Unchecked, None, left_out);
+    }
+    check
 }
 
 /// How the parts that the build from `before` to `state` placed, moved or
@@ -245,8 +310,9 @@ pub(crate) fn of_build(
     if now.pair_count == 0 && now.not_compared.is_empty() && state.placements().nth(1).is_none() {
         return None;
     }
+    let left_out = left_out(state);
     if now.findings.is_empty() && now.not_compared.is_empty() {
-        return Some(Check::passed(OF_BUILD, None));
+        return Some(Check::new(OF_BUILD, Status::Passed, None, left_out));
     }
     let was = gate.collisions(before, state.clearance_mm(), Some(&places), true);
     let (old, new): (Vec<&Collision>, Vec<&Collision>) = now
@@ -261,27 +327,41 @@ pub(crate) fn of_build(
     if new.is_empty() && not_compared.is_empty() {
         let note =
             (!old.is_empty()).then(|| format!("as before this build: {}", spelled_out(&old)));
-        return Some(Check::new(OF_BUILD, Status::Passed, None, note));
+        return Some(Check::new(
+            OF_BUILD,
+            Status::Passed,
+            None,
+            both(note, left_out),
+        ));
     }
-    Some(judged(OF_BUILD, &new, &not_compared))
+    Some(judged(OF_BUILD, &new, &not_compared, left_out))
 }
 
-fn judged(id: &str, findings: &[&Collision], not_compared: &[&NotCompared]) -> Check {
-    if !findings.is_empty() {
-        return Check::failed(id, None, spelled_out(findings));
-    }
-    match not_compared.first() {
-        Some(one) => Check::new(
-            id,
-            Status::Unchecked,
-            None,
-            Some(format!(
-                "{} could not be compared: {}",
-                one.places.join(" and "),
-                one.message
-            )),
-        ),
-        None => Check::passed(id, None),
+/// A check of how parts go together. Whatever came of it, it says which
+/// parts it `left_out`.
+fn judged(
+    id: &str,
+    findings: &[&Collision],
+    not_compared: &[&NotCompared],
+    left_out: Option<String>,
+) -> Check {
+    let (status, why) = if !findings.is_empty() {
+        (Status::Failed, Some(spelled_out(findings)))
+    } else if let Some(one) = not_compared.first() {
+        let places = one.places.join(" and ");
+        let why = format!("{places} could not be compared: {}", one.message);
+        (Status::Unchecked, Some(why))
+    } else {
+        (Status::Passed, None)
+    };
+    Check::new(id, status, None, both(why, left_out))
+}
+
+/// Two remarks in one line, or the one there is.
+fn both(first: Option<String>, second: Option<String>) -> Option<String> {
+    match (first, second) {
+        (Some(first), Some(second)) => Some(format!("{first}; {second}")),
+        (first, second) => first.or(second),
     }
 }
 

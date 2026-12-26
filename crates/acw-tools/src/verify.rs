@@ -46,7 +46,9 @@
 //!   one part with everything around it, or all of them (F-112). A build that
 //!   places, moves or changes a placed part is compared without an assertion
 //!   too, as `assembly.collisions`: what it brings about fails, and what was
-//!   so before stays a note ([`crate::collisions`]).
+//!   so before stays a note ([`crate::collisions`]). Either names the parts
+//!   without a place, since nothing was compared with them. An assertion
+//!   that found nothing else in place to compare with is not checked.
 //! - **After each step, only what is kept.** [`Depth::Quick`] reads the
 //!   rebuilds the gate kept and asks the kernel nothing, so it is cheap
 //!   enough to run after every call of a turn. What needs the kernel, and

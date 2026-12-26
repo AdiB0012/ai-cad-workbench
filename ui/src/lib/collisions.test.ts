@@ -66,8 +66,8 @@ describe('what a finding says (F-112)', () => {
 
 describe('the row above the findings', () => {
   it('passes only when every pair was compared', () => {
-    expect(clashSummary(view({}))).toEqual({ status: 'pass', detail: 'No two parts run into each other' });
-    expect(clashSummary(view({ clearance_mm: 0.5 }))).toEqual({ status: 'pass', detail: 'No two parts run into each other, and none are nearer than 0.50 mm' });
+    expect(clashSummary(view({}))).toEqual({ status: 'pass', detail: 'No two placed parts run into each other' });
+    expect(clashSummary(view({ clearance_mm: 0.5 }))).toEqual({ status: 'pass', detail: 'No two placed parts run into each other, and none are nearer than 0.50 mm' });
     expect(clashSummary(view({ not_compared: [{ places: ['wheel_fr'], message: 'does not rebuild' }] })).status).toBe('none');
     expect(clashSummary(view({ state: 'checking', waiting_count: 3 }))).toEqual({ status: 'none', detail: 'Comparing the parts: 3 of 4 pairs are left…' });
     expect(clashSummary(view({ state: 'checking', waiting_parts: ['wheel'] })).detail).toBe('Waiting until the parts are rebuilt: 1…');

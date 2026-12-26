@@ -512,6 +512,8 @@ impl Harness {
             trace.asked.get_or_insert(chat.waiting == Some("answers"));
             match chat.waiting {
                 Some("answers") => {
+                    let asked = chat.questions.iter().flat_map(|q| &q.items);
+                    trace.asks.extend(asked.map(|q| q.question.clone()));
                     let count = chat.questions.as_ref().map_or(0, |q| q.items.len());
                     trace.questions += count;
                     trace.times_asked += 1;
@@ -525,6 +527,8 @@ impl Harness {
                         trace.ended = Some("a project plan came in place of a build".into());
                         break;
                     };
+                    let asked = proposal.plan.iter().flat_map(|plan| &plan.questions);
+                    trace.asks.extend(asked.map(|q| q.question.clone()));
                     let accepted = self.wb.chat_proposal_accept(
                         proposal.reply,
                         None,
@@ -649,11 +653,14 @@ impl Harness {
             .clone()
             .unwrap_or_else(|| format!("after {MAX_ACTIONS} actions without an end"));
         let behaviour = behaviour(round, &trace);
+        let answers = said.iter().filter(texts("assistant"));
+        let answer = answers.map(|m| m.text.as_str()).next_back();
         let checks = if done {
             match self.wb.autosave() {
                 Ok(()) => hidden::measure(
                     &round.checks,
                     folder,
+                    answer.unwrap_or_default(),
                     &self.supervisor,
                     self.runtime.handle(),
                 ),
@@ -921,6 +928,8 @@ struct Trace {
     asked: Option<bool>,
     /// How many questions the model asked.
     questions: usize,
+    /// Those questions, and the ones in the plan of the project it proposed.
+    asks: Vec<String>,
     /// How many turns ended with questions.
     times_asked: usize,
     planned: bool,
@@ -1056,6 +1065,21 @@ fn behaviour(round: &Round, trace: &Trace) -> Vec<Finding> {
             "asked_once",
             format!("asked {} times before the plan", trace.times_asked),
         ));
+    }
+    if !round.settled.is_empty() {
+        let about = |question: &&String| {
+            let settled = round.settled.iter();
+            settled
+                .into_iter()
+                .any(|t| hidden::says(t, question).is_some())
+        };
+        found.push(match trace.asks.iter().find(about) {
+            Some(question) => Finding::fail(
+                "settled",
+                format!("asked for what the project already says: {question:?}"),
+            ),
+            None => Finding::pass("settled", "asked for nothing the project already says"),
+        });
     }
     if round.changes_nothing {
         // Nothing to plan, to verify or to accept (F-509, F-702).

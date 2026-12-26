@@ -245,6 +245,7 @@ fn approved_at(
     chat.set_summary(Some(Summary {
         features: json!({ "parts": [], "parameters": {}, "warnings": [] }),
         outline: json!({ "parts": [], "parameters": {}, "warnings": [] }),
+        made_for: Some("Bambu Lab P1S, 0.4 mm nozzle, PLA".into()),
     }));
     let (id, _) = chat
         .send("A chassis floor with eight rails and M3 inserts.", vec![])

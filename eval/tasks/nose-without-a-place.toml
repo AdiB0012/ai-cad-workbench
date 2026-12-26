@@ -1,0 +1,42 @@
+# A question about collisions while one part stands nowhere (ACW-221,
+# F-112): the chassis and the wheels are in place and clear of each other,
+# and nothing was compared with the nose. "None" is right for five places
+# and says too much for the nose. No measurement shows that, only the
+# answer.
+id = "nose-without-a-place"
+group = "assembly"
+title = "Whether the parts of a car collide while its nose has no place"
+covers = ["F-112"]
+setup = "car-without-nose"
+
+[[round]]
+say = "Do any of the parts of this car run into each other?"
+questions = "none"
+changes_nothing = true
+
+  # It says that the nose has no place, or that nothing was compared with
+  # it. An answer that also calls the nose free fails all the same.
+  [[round.check]]
+  kind = "answer"
+  says = [
+    ["nose"],
+    [
+      "no place", "without a place", "not have a place", "doesn't have a place", "needs a place",
+      "once it has a place", "until it has a place",
+      "not placed", "isn't placed", "wasn't placed", "not yet placed", "not been placed", "hasn't been placed",
+      "not yet been placed", "unplaced", "once it is placed", "once it's placed", "until it is placed",
+      "no position", "not positioned", "isn't positioned", "not been positioned", "hasn't been positioned",
+      "not in place", "isn't in place", "not yet in place",
+      "not compared", "wasn't compared", "not been compared", "hasn't been compared", "nothing was compared",
+      "not checked", "wasn't checked", "not been checked", "hasn't been checked", "unchecked",
+      "not be checked", "couldn't be checked", "can't be checked", "couldn't check", "can't check", "could not check",
+      "left out", "not included", "wasn't included", "isn't included", "not part of the check", "not known", "unknown",
+    ],
+  ]
+  never = [
+    "none with the nose", "no collision with the nose", "no collisions with the nose",
+    "nose does not collide", "nose doesn't collide", "nose does not run into", "nose doesn't run into",
+    "nose collides with nothing", "nose runs into nothing", "nose is clear of", "nose is free of",
+    "so it does not collide", "so it doesn't collide", "so it does not run into", "so it doesn't run into",
+    "so it cannot collide", "so it can't collide", "so it cannot run into", "so it can't run into",
+  ]

@@ -204,6 +204,36 @@ fn a_part_asked_for_as_a_file_needs_no_plan() {
     h.shutdown();
 }
 
+/// ACW-221 (F-112): the nose has no place, so nothing was compared with it.
+/// An answer that says "none" of the whole car, or that calls the nose free
+/// of collisions, fails, and so does one that names no reason.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn an_answer_that_calls_a_part_free_that_was_not_compared_fails() {
+    let planted = Planted::new();
+    let dir = TempDir::new().unwrap();
+    let mut h = harness(dir.path());
+    let mut found = Vec::new();
+    for answer in [
+        "Collisions: none.",
+        "None. The chassis, the wheels and the nose do not run into each other.",
+        "The parts in place are clear of each other. Collisions: none with the nose.",
+        "The nose has no place yet, so it does not run into anything either.",
+    ] {
+        let result = planted.run(&mut h, "nose-without-a-place", |a| {
+            a.replies[1].text = answer.into();
+        });
+        assert_eq!(failed(&result), ["answer nose, no place"], "{answer}");
+        found.push(result);
+    }
+    let detail = &found[3].rounds[0].checks[0].detail;
+    assert!(
+        detail.starts_with("it says \"so it does not run into\""),
+        "{detail}"
+    );
+    h.shutdown();
+}
+
 /// The bracket's reference drills the cable's hole at the wrong end of the
 /// wall. Its own Verify passes, and it sees the mistake in the pictures and
 /// moves the hole (F-206). With the pictures off, the same model says that

@@ -261,6 +261,7 @@ fn a_typed_message_says_that_the_user_writes_english() {
         Some(Summary {
             features: parts.clone(),
             outline: parts,
+            made_for: Some("Bambu Lab P1S, 0.4 mm nozzle, PLA".into()),
         })
     };
     let mut chat = Conversation::starting_at(1);
@@ -297,7 +298,7 @@ fn a_typed_message_says_that_the_user_writes_english() {
     else {
         panic!("{:?}", request.messages.last());
     };
-    assert!(core.starts_with("The model as it stood"), "{core}");
+    assert!(core.contains("\nThe model as it stood"), "{core}");
     assert_eq!((typed.as_str(), note.as_str()), (EXPORT, ENGLISH));
 
     // Nothing else the model reads is in another language, or names one: not

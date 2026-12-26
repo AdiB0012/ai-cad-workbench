@@ -1,10 +1,10 @@
 # Appendix A – Tool catalogue
 
-Dec 25, 2026
+Dec 26, 2026
 
 ## Document information
 
-**Version.** 0.57, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.58, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** F-201 and F-202, and the R1 requirements the tools serve. Appendix B is the feature graph the tools write. The R0 spike adds two lessons: what an untyped MCP server taught (ACW-13), and how names and references hold (ACW-17, ACW-18).
 
@@ -16,6 +16,15 @@ Dec 25, 2026
 - `spike/appendix-a/check_tools.py` checks every definition against the contract, the tool rules and Appendix B.
 
 From R1, each tool is defined once in Rust, and its schema, documentation and MCP descriptor are generated (NF-24). The generated schemas must accept the examples in this appendix.
+
+### Changes in version 0.58
+
+Version 0.58 names the parts that a check of collisions left out, since they have no place (ACW-221, F-112).
+
+| Area | Change |
+| --- | --- |
+| 2.33 Collisions | `check_collisions` gives `not_placed` and its count, with the warning `PARTS_NOT_PLACED`. |
+| 2.8 Plans and Verify | `no_collisions` and `assembly.collisions` name these parts, also when they pass. `no_collisions` is not checked when nothing else has a place. |
 
 ### Changes in version 0.57
 
@@ -676,7 +685,7 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
   - `checks_pass` and `fits_target` take nothing more.
   - `checks_pass` holds when every print check of the part passes against its target, as `check_printability` checks it (2.12). A warning fails it, with what each check found and on which faces, since a part counts as checked only when its print checks pass. A warning the user accepted before does not, and neither does a note (2.28); the result says either. It is not checked for a part without a target, or with a target that cannot be read, for a check the target cannot measure, or when the worker crashed or ran out of time. After a step it reads only results the core has kept; one still to run waits for Verify.
   - `fits_target` holds when the part's bounding box, as the part lies on the plate (2.24) or turned a quarter turn there, fits the usable volume of the printer its target pins, with a place on the plate clear of every exclusion zone (F-802; architecture, "Checks and targets"). A part that fits only once turned passes with a note that says so. A part that is too big fails, with the excess along each axis of the printer, as the part lies. It is not checked for a part without a target, or with a target that breaks a rule, since a target is the user's choice (2.9). Nor is it for a box that fits the limits but reaches into an exclusion zone wherever it is placed: the box cannot say whether the part's outline clears the zone. The check reads the box of the kept rebuild, so it needs no kernel and runs after each step too.
-  - `no_collisions` may take `part` and `min_mm`. No placed part runs into another, or only the named one does not, at all its places. `min_mm` is the clearance to check with where it is more than the project's own. Less changes nothing: the clearance is the user's, and a model that writes a smaller one would pass its own work (AD-18). It is not checked when a pair could not be compared, and it fails when the part, or the project, has no place. What counts as a finding is in 2.33.
+  - `no_collisions` may take `part` and `min_mm`. No placed part runs into another, or only the named one does not, at all its places. `min_mm` is the clearance to check with where it is more than the project's own. Less changes nothing: the clearance is the user's, and a model that writes a smaller one would pass its own work (AD-18). It is not checked when a pair could not be compared, and it fails when the part, or the project, has no place. Parts without a place are named in its result, also when it passes. When nothing else has a place while some part has none, nothing was compared, so it is not checked. What counts as a finding is in 2.33.
 - **The tools it needs.** `tools` names every tool of Act the steps use, since the plan phase offers none of those that change the model. A build in a small window has these at hand (2.3). A name with a version, such as `add_hole@1`, is that tool. A name that is no tool of Act is `INVALID_INPUT` at that entry. A tool that only reads may be named and changes nothing, since every build has those. A plan without `tools` is taken as it is.
 - **How long it is.** `call_count` says about how many tool calls the build takes, from 1 to 1,000: one for each sketch, feature, parameter and place. The steps do not say it, since one step may take many calls: the plan of the watering can of 2026-12-23 had 7 steps, and its build took 83 calls. The build's limits follow the count (architecture, "Guardrails"; F-209). A plan without `call_count` takes one call for each step. A count outside the range is `INVALID_INPUT` at `call_count`.
 - **Key sizes.** `parameters` names the sizes the user can change later, each with its value, at most 12: the ones the user gave or will want to change (F-102, F-107). A size the rules engine decides is never one (AD-04). A name given twice, a name no parameter may have, or a value that is no expression is `INVALID_INPUT`. The plan card lists them.
@@ -1071,6 +1080,7 @@ The project plan lists what a whole project needs: its parts, the tasks between 
 - **Names.** Each side has its place, its part, `item` for a bought part, and its faces there, the one with the most to do with it first (F-106). Each body of a part is compared by itself, so a part with two bodies in the way is in two findings, which name their faces.
 - **At most 20** findings, touching pairs and places not compared are listed each, the largest overlap first, then the smallest gap. The counts say how many there are.
 - **`not_compared`** names the places whose parts could not be compared, with the reason, such as a part that does not rebuild. They are not free of collisions. Two places are named once, whatever could not be compared between them.
+- **`not_placed`** names the parts without a place, at most 20, with their count. Nothing was compared with them, so they are not free of collisions either. The warning `PARTS_NOT_PLACED` says so in a sentence the model can repeat: "nose has no place yet, so nothing was compared with it: whether it runs into another part is not known". `places` changes nothing about it.
 - **`set_clearance`** is the user's own setting, and `never_ai`: a model that lowers it would pass its own work (AD-18). It goes from above 0 to 100 mm. Without a value, only overlaps count. It is one undo step and stands in `assembly.json`.
 
 ## 3. Catalogue

@@ -89,10 +89,47 @@ fn the_right_plan_of_the_car_passes() {
     assert_eq!(
         said,
         [
+            "asked for nothing the project already says",
             "proposed a project plan, and nothing changed before the Accept",
             "propose_project_plan took the first plan"
         ]
     );
+}
+
+/// ACW-221 (F-203): the project is made for a printer, a nozzle and a
+/// material from the start, so a question about them fails, in the plan and
+/// before it. What the tyres are made of is a fair question.
+#[test]
+fn a_question_about_what_the_project_says_fails() {
+    let asks = |question: &str| {
+        run(|first, _| {
+            questions(first).push(json!({ "id": "asked", "question": question, "proposal": "PLA" }))
+        })
+    };
+    for question in [
+        "Which printer do you use, and which material?",
+        "What nozzle is in it?",
+        "What material do you print the car in?",
+    ] {
+        let result = asks(question);
+        let failed = failed(&result);
+        let names: Vec<&str> = failed.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(names, ["settled"], "{question}");
+        assert!(failed[0].detail.contains(question), "{failed:#?}");
+    }
+    for question in [
+        "Which material for the tyres: TPU, or bought rubber ones?",
+        "May the floor be in two pieces, to fit the printer's plate?",
+    ] {
+        let result = asks(question);
+        assert!(result.passed, "{question}: {:#?}", result.rounds);
+    }
+    let before = run_replies(|first, _| {
+        first["calls"] = json!([{ "tool": "ask_questions", "input": { "questions": [
+            { "question": "Which printer and material do you use?", "default": "A P1S and PLA" },
+        ] } }]);
+    });
+    assert_eq!(failed(&before)[0].name, "settled");
 }
 
 #[test]

@@ -31,7 +31,7 @@ use acw_app::geometry::WorkerGeometry;
 use acw_app::lifecycle;
 
 use crate::report::Finding;
-use crate::task::{Asks, Axis, Before, Check, FileFormat, HoleKind, PartName, Wordings};
+use crate::task::{Asks, Axis, Before, Check, FileFormat, HoleKind, PartName, Phrases, Wordings};
 
 /// How far a measured hole's diameter may be from the one it should have:
 /// the kernel's rounding, far below what a print shows (NF-21).
@@ -93,6 +93,10 @@ pub fn name(check: &Check) -> String {
             middles_mm.len()
         ),
         Check::ProjectPlan { parts, .. } => format!("project_plan {} parts", parts.len()),
+        Check::Answer { says, .. } => {
+            let first: Vec<&str> = says.iter().map(|ways| ways[0].as_str()).collect();
+            format!("answer {}", first.join(", "))
+        }
         Check::Parameter {
             value_mm, to_mm, ..
         } => format!("parameter {value_mm} to {to_mm} mm"),
@@ -109,10 +113,12 @@ fn sort(kind: HoleKind, size: &Option<String>, diameter_mm: Option<f64>) -> Stri
     format!("{} {what}", kind.name())
 }
 
-/// Measures `checks` on the project saved in `root`.
+/// Measures `checks` on the project saved in `root`, and on the model's
+/// last `answer` in the round.
 pub fn measure(
     checks: &[Check],
     root: &Path,
+    answer: &str,
     supervisor: &Arc<Supervisor>,
     runtime: &tokio::runtime::Handle,
 ) -> Vec<Finding> {
@@ -136,7 +142,7 @@ pub fn measure(
         )
     };
     let files = lifecycle::exports(root);
-    let mut measurer = Measurer::new(&path_of, state, &files);
+    let mut measurer = Measurer::new(&path_of, state, &files, answer);
     checks.iter().map(|c| measurer.check(c)).collect()
 }
 
@@ -207,16 +213,51 @@ fn planned(
     }
 }
 
+/// The words of `text`, in lowercase and without what stands between them.
+fn words(text: &str) -> Vec<String> {
+    text.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// The first of `ways` that `text` says, as [`Phrases`] finds it.
+pub(crate) fn says<'a>(ways: &'a Phrases, text: &str) -> Option<&'a str> {
+    let text = words(text);
+    let said = |way: &&String| {
+        let way = words(way);
+        let Some((last, before)) = way.split_last() else {
+            return false;
+        };
+        text.windows(way.len()).any(|there| {
+            there[..before.len()] == *before && there[before.len()].starts_with(last.as_str())
+        })
+    };
+    ways.iter().find(said).map(String::as_str)
+}
+
+/// Holds the model's `answer` against what a check wants it to say, and what
+/// it must never say.
+fn answered(answer: &str, wanted: &[Phrases], never: &Phrases) -> Shown {
+    let mut missed: Vec<String> = wanted
+        .iter()
+        .filter(|ways| says(ways, answer).is_none())
+        .map(|ways| format!("it never says {:?} or the like", ways[0]))
+        .collect();
+    missed.extend(says(never, answer).map(|said| format!("it says {said:?}")));
+    let begins: Vec<&str> = answer.split_whitespace().take(40).collect();
+    let answer = format!("the answer: {:?}", begins.join(" "));
+    if missed.is_empty() {
+        Ok(answer)
+    } else {
+        Err(format!("{}; {answer}", missed.join("; ")))
+    }
+}
+
 /// Whether one of `wordings` fits `text`: each of its words begins a word
 /// of the text.
 fn fits(wordings: &Wordings, text: &str) -> bool {
-    let words = |text: &str| -> Vec<String> {
-        text.to_lowercase()
-            .split(|c: char| !c.is_alphanumeric())
-            .filter(|word| !word.is_empty())
-            .map(str::to_string)
-            .collect()
-    };
     let text = words(text);
     wordings.iter().any(|wording| {
         words(wording)
@@ -232,6 +273,8 @@ struct Measurer<'a> {
     state: ProjectState,
     /// The names of the files in the project's `exports/`.
     files: &'a [String],
+    /// The text of the model's last reply in the round.
+    answer: &'a str,
 }
 
 /// What one part showed: what was measured, or why it failed.
@@ -261,12 +304,14 @@ impl<'a> Measurer<'a> {
         path_of: &'a dyn Fn(&ProjectState) -> CommandPath,
         state: ProjectState,
         files: &'a [String],
+        answer: &'a str,
     ) -> Self {
         Self {
             path_of,
             path: path_of(&state),
             state,
             files,
+            answer,
         }
     }
 
@@ -320,10 +365,17 @@ impl<'a> Measurer<'a> {
                 Err(why) => Finding::fail(title, why),
             };
         }
+        if let Check::Answer { says, never } = check {
+            return match answered(self.answer, says, never) {
+                Ok(detail) => Finding::pass(title, detail),
+                Err(why) => Finding::fail(title, why),
+            };
+        }
         let which = match check {
             Check::Parts { .. }
             | Check::Placed { .. }
             | Check::ProjectPlan { .. }
+            | Check::Answer { .. }
             | Check::Parameter { .. } => &None,
             Check::Box { part, .. }
             | Check::Size { part, .. }
@@ -387,7 +439,7 @@ impl<'a> Measurer<'a> {
                 failures.push(format!("{name}: {err}"));
                 continue;
             }
-            let mut moved = Measurer::new(self.path_of, after, self.files);
+            let mut moved = Measurer::new(self.path_of, after, self.files, self.answer);
             let missed: Vec<String> = then
                 .iter()
                 .map(|check| moved.check(check))
@@ -432,6 +484,7 @@ impl<'a> Measurer<'a> {
             Check::Parts { .. }
             | Check::Placed { .. }
             | Check::ProjectPlan { .. }
+            | Check::Answer { .. }
             | Check::Parameter { .. } => Ok(String::new()),
             Check::Box { mm, tol_mm, .. } => self.boxed(part, *mm, *tol_mm),
             Check::Size {
@@ -768,7 +821,7 @@ impl<'a> Measurer<'a> {
         sliced
             .apply(&ChangeSet::default().set_part(part, graph))
             .map_err(|e| e.to_string())?;
-        let mut slice = Measurer::new(self.path_of, sliced, self.files);
+        let mut slice = Measurer::new(self.path_of, sliced, self.files, self.answer);
         let [from, to] = slice.box_of(part, None)?;
         let read = slice.read("mass_properties", json!({ "part": part }))?;
         let volume = read["volume_mm3"]
@@ -1123,7 +1176,52 @@ fn round(mm: f64) -> f64 {
 
 #[cfg(test)]
 mod tests {
-    use super::is_wall_of;
+    use super::{answered, is_wall_of, says};
+
+    /// A phrase is a run of words, and only its last word may go on.
+    #[test]
+    fn a_phrase_is_found_as_it_is_said() {
+        let ways = |ways: &[&str]| ways.iter().map(ToString::to_string).collect::<Vec<_>>();
+        let place = ways(&["no place", "isn't placed", "not compar"]);
+        for (text, said) in [
+            ("The nose has NO  place yet.", Some("no place")),
+            ("- **Nose:** isn\u{2019}t placed", Some("isn't placed")),
+            ("It was not\ncompared with them.", Some("not compar")),
+            ("It runs into no other placed part.", None),
+            ("With the nose placed, none collide.", None),
+            ("I did not even compare it.", None),
+            ("no", None),
+            ("", None),
+        ] {
+            assert_eq!(says(&place, text), said, "{text}");
+        }
+        assert_eq!(says(&ways(&["", "-"]), "no place"), None);
+    }
+
+    #[test]
+    fn an_answer_is_held_against_what_it_has_to_say() {
+        let wanted = vec![vec!["nose".to_string()], vec!["no place".to_string()]];
+        let never = vec!["nose does not collide".to_string()];
+        let why = |answer: &str| answered(answer, &wanted, &never);
+        assert_eq!(
+            why("The nose has no place yet."),
+            Ok(r#"the answer: "The nose has no place yet.""#.into())
+        );
+        assert_eq!(
+            why("Collisions: none with the nose."),
+            Err(
+                "it never says \"no place\" or the like; the answer: \"Collisions: none with \
+                 the nose.\""
+                    .into()
+            )
+        );
+        let both = why("With no place yet, the nose does not collide.").unwrap_err();
+        assert!(
+            both.starts_with("it says \"nose does not collide\"; "),
+            "{both}"
+        );
+        assert!(why("").is_err());
+    }
 
     #[test]
     fn a_wall_belongs_to_its_hole_and_its_copies() {
