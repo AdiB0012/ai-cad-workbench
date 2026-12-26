@@ -87,6 +87,21 @@ export function parseMesh(buffer: ArrayBuffer): ParsedMesh {
   return mesh;
 }
 
+/** The face a triangle belongs to: the range of `faceStart` it falls in. */
+export function faceOf(faceStart: Uint32Array, triangle: number): number {
+  let low = 0;
+  let high = faceStart.length - 2;
+  while (low < high) {
+    const middle = (low + high + 1) >> 1;
+    if (faceStart[middle]! <= triangle) {
+      low = middle;
+    } else {
+      high = middle - 1;
+    }
+  }
+  return low;
+}
+
 /**
  * How the view draws the borders between smoothly joined faces, such as
  * those of a rounding (F-109): like sharp edges, lighter, or not at all.

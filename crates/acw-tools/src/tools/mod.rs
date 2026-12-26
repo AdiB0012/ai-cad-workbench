@@ -46,6 +46,7 @@ pub mod get_shopping_list;
 pub mod make_parameter;
 pub mod mass_properties;
 pub mod measure;
+pub mod measure_cut;
 pub mod open_in_slicer;
 pub mod place_part;
 pub mod propose_decision;
@@ -144,6 +145,7 @@ catalogue! {
     // Query
     GetModelSummary => GetModelSummary,
     Measure => measure::Measure,
+    MeasureCut => measure_cut::MeasureCut,
     FindFaces => find_faces::FindFaces,
     // Analysis
     MassProperties => mass_properties::MassProperties,

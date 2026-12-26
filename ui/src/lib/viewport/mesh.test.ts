@@ -115,7 +115,7 @@ describe('edgeLines', () => {
 
 describe('faceOf', () => {
   it('finds the face a triangle belongs to', async () => {
-    const { faceOf } = await import('./scene');
+    const { faceOf } = await import('./mesh');
     const box = parseMesh(boxMesh([0, 0, 0], [1, 1, 1]));
     // Two triangles per face of a box.
     expect([0, 1, 2, 3, 11].map((t) => faceOf(box.faceStart, t))).toEqual([0, 0, 1, 1, 5]);

@@ -62,14 +62,15 @@ impl MeasureInput {
     pub fn second_part(&self) -> &Id {
         self.to_part.as_ref().unwrap_or(&self.part)
     }
-}
 
-impl Validate for MeasureInput {
+    /// What [`Validate`] asks, with `count` references: a line of a cut is
+    /// one too (`measure_cut@1`).
+    ///
     /// A distance or an angle lies between two references; a radius, a
     /// diameter and a length belong to one; the box, area and thickness are
     /// of one reference or, with none, of the whole part. Between two parts
     /// a distance without references is the gap between them.
-    fn validate(&self) -> Result<(), Problem> {
+    pub(super) fn validate_count(&self, count: usize) -> Result<(), Problem> {
         let other = if self.to_part.is_some() {
             "to_part"
         } else {
@@ -81,7 +82,6 @@ impl Validate for MeasureInput {
                 "only a distance, an angle or an axis_distance is measured to another part",
             ));
         }
-        let count = self.refs.as_ref().map_or(0, List::len);
         let (allowed, needs): (&[usize], &str) = match self.what {
             Quantity::Distance if self.is_of_two() => (
                 &[0, 2],
@@ -112,6 +112,12 @@ impl Validate for MeasureInput {
             ));
         }
         Ok(())
+    }
+}
+
+impl Validate for MeasureInput {
+    fn validate(&self) -> Result<(), Problem> {
+        self.validate_count(self.refs.as_ref().map_or(0, List::len))
     }
 }
 

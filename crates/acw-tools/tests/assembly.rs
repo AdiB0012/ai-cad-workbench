@@ -889,14 +889,24 @@ fn the_summary_names_a_broken_element_and_a_broken_place() {
 
 /// `measure@1` from the window, and what the worker was asked.
 fn measure(path: &mut CommandPath, kernel: &Kernel, input: Value) -> (Envelope, Value) {
+    ask(path, kernel, "measure", input)
+}
+
+/// The same for either tool that measures.
+fn ask(
+    path: &mut CommandPath,
+    kernel: &Kernel,
+    tool: &str,
+    input: Value,
+) -> (Envelope, Value) {
     let request = Request {
-        tool: "measure",
+        tool,
         input: &input,
         confirmation: None,
         at: AT,
     };
     let envelope = path.read(request, &mut MemoryLog::default());
-    path.registry().conforms("measure", &envelope).unwrap();
+    path.registry().conforms(tool, &envelope).unwrap();
     let asked = std::mem::take(&mut *kernel.queries.lock().unwrap());
     assert!(asked.len() <= 1, "one measurement is one question");
     (envelope, asked.into_iter().next().unwrap_or_default())
@@ -954,6 +964,93 @@ fn parts_are_measured_where_they_stand() {
     assert_eq!(other["at"], chassis);
     assert_eq!(other["part"]["part"], "chassis");
     assert_eq!(other["part"]["features"][1]["id"], "floor");
+}
+
+/// F-109: a line of the section view's cut goes to the worker as the face it
+/// lies on with the plane, and all else is as for `measure@1`.
+#[test]
+fn the_lines_of_a_cut_are_measured_where_the_parts_stand() {
+    let kernel = Kernel::default();
+    let mut path = car(&kernel);
+    let front = {
+        let pose = pose(&mut path, "wheel_fl");
+        json!({ "rotation": pose.rotation, "move_mm": pose.move_mm })
+    };
+    let cut = json!({ "at_mm": [150.0, 60.0, 12.0], "normal_unit": [0.0, 1.0, 0.0] });
+    let bore = json!({ "face": "bore[a].wall", "cut": cut });
+    let (alone, asked) = ask(
+        &mut path,
+        &kernel,
+        "measure_cut",
+        json!({ "part": "wheel", "place": "wheel_fl", "what": "length", "refs": [bore] }),
+    );
+    assert!(alone.ok && alone.warnings.is_empty(), "{alone:?}");
+    assert_eq!(asked["part"], "wheel");
+    assert_eq!(
+        asked["measure"],
+        json!({ "what": "length", "refs": [bore], "at": front })
+    );
+
+    // To a whole face of another part, whose places the call left out.
+    let floor = json!({ "face": "floor.end" });
+    let (two, asked) = ask(
+        &mut path,
+        &kernel,
+        "measure_cut",
+        json!({ "part": "wheel", "place": "wheel_fl", "to_part": "chassis",
+                "what": "distance", "refs": [bore, floor] }),
+    );
+    assert_eq!(asked["measure"]["refs"], json!([bore, floor]));
+    assert_eq!(asked["measure"]["to"]["part"]["part"], "chassis");
+    assert_eq!(two.warnings[0].code, "AS_MODELED");
+}
+
+/// A call without a cut is one for `measure@1`, and a plane needs a direction.
+#[test]
+fn a_cut_that_is_none_is_refused_before_the_worker_is_asked() {
+    let kernel = Kernel::default();
+    let mut path = car(&kernel);
+    let cut = |normal: [f64; 3]| json!({ "at_mm": [0.0, 0.0, 0.0], "normal_unit": normal });
+    let (up, none) = (cut([0.0, 0.0, 1.0]), cut([0.0; 3]));
+    for (what, refs, field, says) in [
+        (
+            "distance",
+            json!([{ "face": "a.end" }, { "face": "a.start" }]),
+            "refs",
+            "use measure",
+        ),
+        (
+            "length",
+            json!([{ "face": "a.end", "cut": none }]),
+            "refs[0].cut.normal_unit",
+            "no direction",
+        ),
+        (
+            "length",
+            json!([{ "edge": ["a.end", "a.start"], "cut": up }]),
+            "refs[0]",
+            "a reference is",
+        ),
+        (
+            "distance",
+            json!([{ "face": "a.end", "cut": up }]),
+            "refs",
+            "takes two references, not 1",
+        ),
+        ("bbox", json!([]), "refs", ""),
+    ] {
+        let (refused, asked) = ask(
+            &mut path,
+            &kernel,
+            "measure_cut",
+            json!({ "part": "wheel", "what": what, "refs": refs }),
+        );
+        let error = refused.error.unwrap();
+        assert_eq!(error.code, ErrorCode::InvalidInput, "{refs}");
+        assert_eq!(error.field.as_deref(), Some(field), "{refs}");
+        assert!(error.message.contains(says), "{}", error.message);
+        assert_eq!(asked, Value::Null, "the worker is not asked");
+    }
 }
 
 /// A call about two parts that names no place measures them as modeled, and

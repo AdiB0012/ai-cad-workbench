@@ -11,6 +11,7 @@
   import { t } from '../lib/i18n/index.svelte';
   import type { ViewLabel } from '../lib/labels';
   import { lineEnd, placeLabels, within, type Point, type Rect } from '../lib/viewport/label-places';
+  import { panelsAround } from '../lib/viewport/panels';
   import type { BodySpot, ViewportScene } from '../lib/viewport/scene';
 
   interface Props {
@@ -41,21 +42,6 @@
     spot: BodySpot | null;
     /** The view changed since its spots were looked at. */
     stale: boolean;
-  }
-
-  /** What the user sees of `el`: a frame that draws nothing and lets clicks through, such as the row around a tool bar, is only what stands in it. */
-  function drawn(el: Element): Element[] {
-    const { pointerEvents, backgroundColor } = getComputedStyle(el);
-    const frame = pointerEvents === 'none' && backgroundColor === 'rgba(0, 0, 0, 0)' && el.children.length > 0;
-    return frame ? [...el.children].flatMap(drawn) : [el];
-  }
-
-  /** The panels over the canvas, which no label covers. */
-  function panels(): Rect[] {
-    const { left, top } = layer.getBoundingClientRect();
-    const beside = [...(layer.parentElement?.children ?? [])].filter((el) => el !== layer && !(el instanceof HTMLCanvasElement));
-    const boxes = beside.flatMap(drawn).map((el) => el.getBoundingClientRect());
-    return boxes.filter((r) => r.width > 0 && r.height > 0).map((r) => ({ left: r.left - left, top: r.top - top, width: r.width, height: r.height }));
   }
 
   /** Whether the user sees `spot`: it lies in the picture, beside the panels, and nothing of the model hides it. */
@@ -110,7 +96,7 @@
     const look = () => {
       cancelAnimationFrame(frame);
       const until = performance.now() + LOOK_MS;
-      const taken = standing.length > 0 ? panels() : [];
+      const taken = standing.length > 0 ? panelsAround(layer) : [];
       for (let i = 0; i < standing.length; i += 1) {
         const item = standing[turn % standing.length]!;
         if (item.stale) {
@@ -127,7 +113,7 @@
       for (const item of standing) item.stale = true;
       look();
     };
-    current.onrender = moved;
+    const stop = current.followFrames(moved);
     moved();
     // A panel that opens, grows or closes over the view hides other spots and leaves other room.
     const later = () => {
@@ -139,7 +125,7 @@
     });
     observer.observe(layer.parentElement!, { childList: true, subtree: true, characterData: true });
     return () => {
-      current.onrender = null;
+      stop();
       cancelAnimationFrame(frame);
       observer.disconnect();
     };

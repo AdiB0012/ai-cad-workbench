@@ -1,7 +1,9 @@
 // Measuring in the viewport (F-109). The numbers come from the core's
 // `measure@1`, which the geometry worker runs on the kernel's shapes, never
-// from the mesh: the window only picks faces and edges and names them.
-import type { EditResult } from '../core';
+// from the mesh: the window only picks faces and edges and names them. A
+// line around a cut has no name: `measure_cut@1` takes the face it lies on
+// and the plane, and the worker cuts the face itself.
+import type { EditResult, Vec3 } from '../core';
 import type { MessageKey } from '../i18n/index.svelte';
 import { partName } from '../names.svelte';
 import { reasonText } from '../refusal';
@@ -17,8 +19,13 @@ export interface EdgeRef {
   edge: [string, string];
 }
 
-/** One picked face or edge: its part and the reference that names it, or `null` when none can. */
-export interface Picked<Ref = FaceRef | EdgeRef> {
+/** A line around a cut: the face it lies on, and a point of the plane next to it, where the part is measured. */
+export interface CutRef extends FaceRef {
+  cut: { at_mm: Vec3; normal_unit: Vec3 };
+}
+
+/** One picked face or edge, or line of a cut: its part and the reference that names it, or `null` when none can. */
+export interface Picked<Ref = FaceRef | EdgeRef | CutRef> {
   part: string;
   /** The place it was picked at, in Assemble mode: the part is measured where it stands there. */
   place?: string | null;
@@ -123,7 +130,7 @@ async function* ofFace(ask: Ask): Steps {
   if (area) yield [line('viewport.measureArea', area.area_mm2 as number, 'mm2')];
 }
 
-/** One edge: its length, and how wide it is when it is round. A slanted one gives its size along X, Y and Z. */
+/** One edge, or a line of a cut: its length, and how wide it is when it is round. A slanted one gives its size along X, Y and Z. */
 async function* ofEdge(ask: Ask, turned: boolean): Steps {
   const length = await ask('length');
   if (length) yield [line('viewport.measureLength', length.length_mm as number)];
@@ -169,7 +176,8 @@ async function* between(ask: Ask, turned: boolean, ofTwo: boolean): Steps {
 
 /**
  * What the core measures on the picks: on one face or edge, or between two,
- * which may be of two parts. `read` runs `measure@1`. The lines so far go
+ * which may be of two parts. `read` runs `measure@1`, or `measure_cut@1`
+ * where one of them is a line of a cut. The lines so far go
  * to `show` as they come in, and once it answers `false` nothing more is
  * asked. A measurement the picks cannot give is left out; any other refusal
  * says why.
@@ -179,7 +187,7 @@ async function* between(ask: Ask, turned: boolean, ofTwo: boolean): Steps {
  */
 export async function measure(
   picks: Picked[],
-  read: (input: unknown) => Promise<EditResult | null>,
+  read: (input: unknown, tool: 'measure' | 'measure_cut') => Promise<EditResult | null>,
   show: (lines: Line[]) => boolean = () => true,
 ): Promise<Line[]> {
   const [first, second] = picks;
@@ -193,6 +201,7 @@ export async function measure(
   const there = second?.place ?? null;
   const otherPart = second !== undefined && second.part !== first.part;
   const ofTwo = otherPart || (second !== undefined && there !== at);
+  const onCut = picks.some((p) => p.ref && 'cut' in p.ref);
   const about = {
     part: first.part,
     ...(at === null ? {} : { place: at }),
@@ -200,7 +209,7 @@ export async function measure(
     ...(ofTwo && there !== null ? { to_place: there } : {}),
   };
   const ask: Ask = async (what, ofParts = false) => {
-    const answer = await read({ ...about, what, ...(ofParts ? {} : { refs: picks.map((p) => p.ref) }) });
+    const answer = await read({ ...about, what, ...(ofParts ? {} : { refs: picks.map((p) => p.ref) }) }, onCut ? 'measure_cut' : 'measure');
     if (!answer) throw new Stopped({ key: 'viewport.measureNoAnswer', params: {}, tone: 'failed' });
     if (answer.ok) return answer.measure;
     // Every pair has a distance and every face an area, so a refusal of those has a reason to show.
@@ -208,7 +217,8 @@ export async function measure(
     throw new Stopped({ key: 'viewport.measureFailed', params: { reason: answer.error ? reasonText(answer.error) : '' }, tone: 'failed' });
   };
   const turned = picks.some((p) => p.turned);
-  const steps = second ? between(ask, turned, ofTwo) : 'edge' in first.ref! ? ofEdge(ask, turned) : ofFace(ask);
+  // On a cut the user looks at one place: the gap between the whole parts may be anywhere.
+  const steps = second ? between(ask, turned, ofTwo && !onCut) : 'edge' in first.ref! || onCut ? ofEdge(ask, turned) : ofFace(ask);
   const lines = ofTwo ? asModeled(first, second) : [];
   try {
     for await (const more of steps) {

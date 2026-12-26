@@ -33,6 +33,12 @@ reference takes no `expect`, as the tool's input type says: two faces that
 share more than one edge are `REF_AMBIGUOUS`; name a face of each edge
 instead.
 
+For `measure_cut@1` a face reference may have a `cut`: a point `at_mm` on a
+plane, and `normal_unit`, the way square to it. It then stands for the line
+that the plane leaves on the face, the one nearest to the point, and is
+measured as an edge; see `cuts.py`. The plane is given where the part stands,
+after `at`.
+
 A measurement is made on the part as it was modeled. With `at`, a pose the
 core worked out, the part stands there first, so that a box and what lies
 along X, Y and Z follow the project's axes. With `to`, the second reference
@@ -109,7 +115,7 @@ from OCP.TopAbs import TopAbs_IN, TopAbs_REVERSED, TopAbs_SOLID, TopAbs_VERTEX, 
 from OCP.TopLoc import TopLoc_Location
 from OCP.TopoDS import TopoDS, TopoDS_Compound, TopoDS_Edge, TopoDS_Face, TopoDS_Shape
 
-from acw_geometry import mounting
+from acw_geometry import cuts, mounting
 from acw_geometry.errors import RebuildError
 from acw_geometry.flat import plane_of
 from acw_geometry.naming import ShapeSet, edges_of, faces_of, subshapes, unique
@@ -179,15 +185,18 @@ class QueryError(Exception):
 class Ref:
     """One resolved reference: its shapes, all faces or all edges, and for
     each face the body it lies in. An edge comes with the faces `beside` it,
-    and `bodies` are theirs."""
+    and `bodies` are theirs. A straight line of a cut has the plane that
+    stands `upright` on it."""
 
     def __init__(self, label: str, faces: list[TopoDS_Face], edges: list[TopoDS_Edge],
-                 bodies: list[TopoDS_Shape], beside: list[TopoDS_Face] | None = None) -> None:
+                 bodies: list[TopoDS_Shape], beside: list[TopoDS_Face] | None = None,
+                 upright: TopoDS_Face | None = None) -> None:
         self.label = label
         self.faces = faces
         self.edges = edges
         self.bodies = bodies
         self.beside = beside or []
+        self.upright = upright
 
     def standing(self, at: TopLoc_Location) -> Ref:
         """The same faces and edges with their part standing at `at`."""
@@ -197,6 +206,11 @@ class Ref:
         return Ref(self.label, moved(self.faces),
                    [TopoDS.Edge(edge.Moved(at)) for edge in self.edges],
                    [body.Moved(at) for body in self.bodies], moved(self.beside))
+
+    @property
+    def axes(self) -> tuple[list[TopoDS_Face], list[TopoDS_Edge]]:
+        """What the axis, the line or the plane of it is read from."""
+        return ([self.upright], []) if self.upright is not None else (self.faces, self.edges)
 
     @property
     def shapes(self) -> list[TopoDS_Shape]:
@@ -234,6 +248,11 @@ def check(spec: Any) -> str | None:
                 face is None and isinstance(edge, list) and len(edge) == 2
                 and all(isinstance(name, str) for name in edge)):
             return "a reference is {\"face\": name} or {\"edge\": [face, face]}"
+        if "cut" in ref:
+            if face is None:
+                return "a cut leaves a line on a face, not on an edge"
+            if why := cuts.refused(ref["cut"]):
+                return why
     return None
 
 
@@ -360,6 +379,7 @@ def query(params: dict[str, Any]) -> dict[str, Any]:
         at = _location(spec["at"])
         refs = [ref.standing(at) for ref in refs]
         whole = [body.Moved(at) for body in whole]
+    refs = [_on_cut(ref, asked) for ref, asked in zip(refs, spec.get("refs") or [], strict=True)]
     if what == "bbox":
         return {"bbox_mm": _bbox(refs[0].shapes if refs else whole)}
     if what == "area":
@@ -397,7 +417,7 @@ def _between(what: str, a: Ref, b: Ref) -> dict[str, Any]:
     if what == "angle":
         return {"angle_deg": _angle(a, b)}
     try:
-        distance, along = between_axes((a.faces, a.edges), (b.faces, b.edges))
+        distance, along = between_axes(a.axes, b.axes)
     except NotRound as err:
         raise QueryError("INVALID_INPUT", str(err), a.label) from err
     return {"distance_mm": distance, "along_mm": list(along)}
@@ -409,11 +429,11 @@ def _to_another(state: Replay, spec: dict[str, Any]) -> dict[str, Any]:
     gap between the two parts."""
     to, refs = spec["to"], spec.get("refs") or []
     here, there = _location(spec.get("at")), _location(to.get("at"))
-    a = _resolve(state, refs[0]).standing(here) if refs else None
+    a = _on_cut(_resolve(state, refs[0]).standing(here), refs[0]) if refs else None
     other = to.get("part")
     try:
         second = state if other is None else replay(other)[0]
-        b = _resolve(second, refs[1]).standing(there) if refs else None
+        b = _on_cut(_resolve(second, refs[1]).standing(there), refs[1]) if refs else None
         if b is None and not second.bodies:
             raise QueryError("INVALID_INPUT", "the part has no body to measure")
     except (RebuildError, QueryError) as err:
@@ -629,6 +649,19 @@ def _resolved(state: Replay, ref: dict[str, Any]) -> Ref:
         face for name in ref["edge"] for face in state.faces(name, "all", "measure")
         if any(edge.IsSame(edges[0]) for edge in edges_of(face)))]
     return Ref(label, [], edges, [_body_of(state, face) for face in beside], beside)
+
+
+def _on_cut(ref: Ref, asked: dict[str, Any]) -> Ref:
+    """`ref` as it is, or for a reference with a `cut` the line that the
+    plane leaves on its faces, as an edge beside the face it lies on."""
+    if "cut" not in asked:
+        return ref
+    found = cuts.line_on(ref.faces, asked["cut"]["at_mm"], asked["cut"]["normal_unit"])
+    if found is None:
+        raise QueryError("INVALID_INPUT", f"the plane does not cut {ref.label}", ref.label)
+    line, face = found
+    body = next(body for mine, body in zip(ref.faces, ref.bodies, strict=True) if mine is face)
+    return Ref(ref.label, [], [line], [body], [face], cuts.upright(line, asked["cut"]["normal_unit"]))
 
 
 def _body_of(state: Replay, face: TopoDS_Face) -> TopoDS_Shape:

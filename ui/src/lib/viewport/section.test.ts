@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Vector3 } from 'three';
-import { clipPlane, faceLook, lighterLook } from './scene';
-import { at, share, snapped, stepFor } from './section';
+import { faceLook, lighterLook } from './scene';
+import { at, axisOf, clipPlane, flipped, hides, kept, KEPT_MM, sectionAt, share, sideTowards, snapped, stepFor, wayOf } from './section';
 
 describe('the section slider', () => {
   it('steps by 1, 2 or 5 times a power of ten', () => {
@@ -28,7 +28,7 @@ describe('the section slider', () => {
 describe('the scene', () => {
   it('cuts away what lies above the cut', () => {
     for (const axis of ['x', 'y', 'z'] as const) {
-      const plane = clipPlane({ axis, at: 2 });
+      const plane = clipPlane({ way: wayOf(axis), at: 2, hidden: 'past' });
       const point = (v: number) => new Vector3(...(['x', 'y', 'z'] as const).map((a) => (a === axis ? v : 0)));
       // Three.js clips what lies on the plane's negative side.
       expect(plane.distanceToPoint(point(3))).toBeLessThan(0);
