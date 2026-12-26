@@ -13,7 +13,9 @@
 //! another price into the sheet gets the new sum. A CSV writes numbers with
 //! the language's decimal sign.
 
-use rust_xlsxwriter::{DocProperties, ExcelDateTime, Format, Formula, Workbook, XlsxError};
+use rust_xlsxwriter::{
+    DocProperties, ExcelDateTime, Format, FormatAlign, Formula, Workbook, XlsxError,
+};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -137,6 +139,22 @@ fn width(column: Column) -> f64 {
     }
 }
 
+/// Whether a column holds numbers, which stand at its right side.
+fn is_number(column: Column) -> bool {
+    use Column::{Cost, Count, Grams, GramsEach, Pack, PackPrice, Packs};
+    matches!(
+        column,
+        Count | GramsEach | Grams | PackPrice | Pack | Packs | Cost
+    )
+}
+
+/// Whether a column of text stands beside numbers at its left, which would
+/// touch it.
+fn after_a_number(column: Column) -> bool {
+    let before = place(column).checked_sub(1).map(|i| COLUMNS[i]);
+    !is_number(column) && before.is_some_and(is_number)
+}
+
 /// Where `column` stands in a line.
 fn place(column: Column) -> usize {
     COLUMNS
@@ -162,18 +180,29 @@ fn xlsx(table: &Table) -> Result<Vec<u8>, XlsxError> {
     let when = ExcelDateTime::from_ymd(2000, 1, 1)?;
     book.set_properties(&DocProperties::new().set_creation_datetime(&when));
     let bold = Format::new().set_bold();
+    let indented = Format::new().set_indent(1);
     let grams = Format::new().set_num_format("0.0");
     let money = Format::new().set_num_format("#,##0.00");
     let money_bold = money.clone().set_bold();
     let sheet = book.add_worksheet();
     sheet.set_name(table.words.sheet)?;
     sheet.set_freeze_panes(1, 2)?;
+    // On paper (A4) every column is on one page, below the headings.
+    sheet.set_paper_size(9).set_landscape();
+    sheet.set_print_fit_to_pages(1, 0).set_repeat_rows(0, 0)?;
     // A cost nobody knows yet is an empty text. The library writes 0 for it
     // otherwise, and LibreOffice shows what is written.
     sheet.set_formula_result_default("");
     for (column, name) in COLUMNS.into_iter().zip(&table.header) {
         sheet.set_column_width(at(column), width(column))?;
-        sheet.write_string_with_format(0, at(column), name, &bold)?;
+        let format = if is_number(column) {
+            bold.clone().set_align(FormatAlign::Right)
+        } else if after_a_number(column) {
+            bold.clone().set_indent(1)
+        } else {
+            bold.clone()
+        };
+        sheet.write_string_with_format(0, at(column), name, &format)?;
     }
     let [count, price, pack, packs, cost] = [
         Column::Count,
@@ -207,6 +236,9 @@ fn xlsx(table: &Table) -> Result<Vec<u8>, XlsxError> {
                     sheet.write_formula_with_format(row, at, formula, &money)?;
                 }
                 (_, Cell::Empty) => {}
+                (column, Cell::Text(text)) if after_a_number(column) => {
+                    sheet.write_string_with_format(row, at, text, &indented)?;
+                }
                 (_, Cell::Text(text)) => {
                     sheet.write_string(row, at, text)?;
                 }
