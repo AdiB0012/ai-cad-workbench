@@ -175,11 +175,11 @@ impl Language {
 fn fill(text: &str, values: &[(&str, &str)]) -> String {
     let mut out = String::new();
     let mut rest = text;
-    while let Some((before, after)) = rest.split_once('{') {
+    while let Some((before, (name, after))) = rest
+        .split_once('{')
+        .and_then(|(before, after)| Some((before, after.split_once('}')?)))
+    {
         out.push_str(before);
-        let Some((name, after)) = after.split_once('}') else {
-            break;
-        };
         out.push_str(values.iter().find(|(n, _)| *n == name).map_or("", |v| v.1));
         rest = after;
     }
@@ -326,7 +326,7 @@ mod tests {
     fn a_name_of_the_project_is_filled_in_as_it_is() {
         let filled = fill("Of {a} and {b}.", &[("a", "{b}"), ("b", "x")]);
         assert_eq!(filled, "Of {b} and x.");
-        assert_eq!(fill("{gone}|{open", &[]), "|");
+        assert_eq!(fill("{gone}|{open", &[]), "|{open");
         assert_eq!(
             (EN.number(2.5), DE.number(2.5)),
             ("2.5".into(), "2,5".into())

@@ -486,7 +486,7 @@ impl<'a> Graph<'a> {
 
     /// The holes of `f` whose screw goes into a thread of the component they
     /// are drilled at.
-    fn into_component(&self, f: &Hole) -> bool {
+    fn ends_in_component(&self, f: &Hole) -> bool {
         let HoleAt::CrossPart(CrossPartRef::Component { component, .. }) = &f.at else {
             return false;
         };
@@ -533,7 +533,7 @@ impl<'a> Graph<'a> {
                     let put = Put::Holes {
                         kind: f.kind,
                         size: f.size.clone().unwrap_or_default(),
-                        into_component: self.into_component(f),
+                        into_component: self.ends_in_component(f),
                     };
                     (put, self.points(f).unwrap_or(1))
                 }

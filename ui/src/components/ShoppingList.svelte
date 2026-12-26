@@ -180,6 +180,11 @@
     align-items: center;
     gap: 6px 14px;
     padding: 6px 4px 4px;
+    /* The sum stays in sight while the user types prices further down. */
+    position: sticky;
+    top: -2px;
+    z-index: 1;
+    background: var(--panel);
   }
   .total {
     margin: 0;
@@ -264,8 +269,12 @@
     text-align: left;
     white-space: normal;
   }
+  /* What the keyboard reaches is not hidden below the line that stays. */
+  tbody :global(:is(input, button)) {
+    scroll-margin-top: 88px;
+  }
   .standard {
-    margin-left: 4px;
+    display: inline-block;
     font-size: 12px;
     color: var(--muted);
   }

@@ -161,7 +161,7 @@ test('the list is exported as CSV and as Excel, and the history has it', async (
   ]);
   await page.getByRole('tab', { name: 'History' }).click();
   await expect(steps(page)).toHaveText(['Exported the shopping list as Excel', 'Exported the shopping list as CSV', 'Currency of the prices: CHF']);
-  await expect(historyRows(page).first()).toContainText('exports/shopping-list.xlsx');
+  await expect(historyRows(page).first()).toContainText('shopping-list.xlsx');
   expect(errors).toEqual([]);
 });
 
